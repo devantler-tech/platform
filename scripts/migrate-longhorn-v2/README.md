@@ -536,11 +536,12 @@ the GitOps-managed `longhorn-benchmark` namespace. The workflow records its UID 
 leaves the namespace in place. An incomplete run, including one that reaches the
 Pod's 25-minute deadline, holds with its journal and resources preserved for explicit recovery.
 
-Run `benchmark-v2` only after every volume uses V2 and every replica is back on
-the same three permanent workers. It requires the baseline's hardware, OS,
-huge-page allocation and fio workload. Compare the three-trial medians and
-latency alongside CPU throttling and concurrent platform load. These controlled
-measurements do not establish a universal fourfold performance claim.
+Run `benchmark-v2` after every volume uses V2. The scratch volume needs one
+replica on each of the three baseline workers for the entire run. Production
+volumes can use any of their qualified storage workers. The run requires the
+baseline's hardware, OS, huge-page allocation and fio workload. Compare the
+three-trial medians and latency alongside CPU throttling, backing disk types
+and concurrent platform load. Report the measured change for that configuration.
 
 Each Kubernetes patch tests the observed UID and resource version, and Pod evictions
 carry a UID precondition. Talos reads must report the same hardware UUID as the selected
