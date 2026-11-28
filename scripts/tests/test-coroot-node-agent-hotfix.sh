@@ -83,7 +83,7 @@ grep -qF 'repository: coroot/coroot-node-agent' "${workflow}" ||
 # shellcheck disable=SC2016
 grep -qF 'ref: ${{ env.COROOT_NODE_AGENT_SOURCE_COMMIT }}' "${workflow}" ||
   fail 'the upstream checkout must use the exact pinned commit'
-grep -qF 'go test -tags slicelabels ./ebpftracer ./node ./logs' "${workflow}" ||
+grep -qF 'go test -tags slicelabels ./containers ./ebpftracer ./node ./logs' "${workflow}" ||
   fail 'all patched Coroot node-agent packages must run tests before publish'
 grep -qF 'CGO_ENABLED=1 go build -mod=readonly -tags slicelabels' "${workflow}" ||
   fail 'the reviewed source must be compiled before image creation'
@@ -94,6 +94,8 @@ grep -qF 'cosign sign --yes "${IMAGE}@${DIGEST}"' "${workflow}" ||
 expected_patch_files="$(printf 'diff --git a/%s b/%s\n' \
   go.mod go.mod \
   go.sum go.sum \
+  containers/container.go containers/container.go \
+  containers/log_path_test.go containers/log_path_test.go \
   ebpftracer/tls.go ebpftracer/tls.go \
   ebpftracer/tls_test.go ebpftracer/tls_test.go \
   ebpftracer/tracer.go ebpftracer/tracer.go \
@@ -109,6 +111,10 @@ expected_patch_files="$(printf 'diff --git a/%s b/%s\n' \
   node/net_linux.go node/net_linux.go | LC_ALL=C sort)"
 [[ "$(grep '^diff --git ' "${patch_file}" | LC_ALL=C sort)" == "${expected_patch_files}" ]] ||
   fail 'the compatibility patch must touch exactly the reviewed implementation and regression-test paths'
+grep -qF '+		!strings.HasPrefix(info.Dest, "/var/log/audit/kube/") &&' "${patch_file}" ||
+  fail 'the node agent must not store the audit log a second time'
+grep -qF 'TestResolveFdSkipsForwardedAuditLog' "${patch_file}" ||
+  fail 'the compatibility patch lacks an audit-log exclusion regression test'
 grep -qF 'l7PerfBufferSizePages = 512' "${patch_file}" ||
   fail 'the L7 perf buffer must have sixteen times the upstream burst capacity'
 grep -qF 'TestL7PerfBufferHasBurstHeadroom' "${patch_file}" ||
