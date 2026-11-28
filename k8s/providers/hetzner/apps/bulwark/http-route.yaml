@@ -1,0 +1,40 @@
+---
+# The webmail at mail.${domain}, behind GitHub SSO (#6662). The route reaches
+# only oauth2-proxy; signing in there forwards the request to the auth-proxy,
+# the one caller Bulwark's network policy admits, so nothing reaches Bulwark
+# without the SSO session.
+#
+# The host stays DNS-only, like every company Email host: mail is read and
+# written here, so no third party terminates its TLS.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: bulwark
+  namespace: bulwark
+  annotations:
+    external-dns.kubernetes.io/cloudflare-proxied: "false"
+    gethomepage.dev/enabled: "true"
+    gethomepage.dev/name: Webmail
+    gethomepage.dev/description: Read and write company email in the browser with Bulwark.
+    gethomepage.dev/group: Email
+    gethomepage.dev/icon: mdi-email-open
+    gethomepage.dev/href: https://mail.${domain}
+    gethomepage.dev/pod-selector: app.kubernetes.io/name=bulwark
+spec:
+  parentRefs:
+    - name: platform
+      namespace: kube-system
+      sectionName: https
+  hostnames:
+    - mail.${domain}
+  rules:
+    - filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Strict-Transport-Security
+                value: max-age=63072000; includeSubDomains; preload
+      backendRefs:
+        - name: oauth2-proxy
+          namespace: oauth2-proxy
+          port: 80

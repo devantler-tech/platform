@@ -46,8 +46,8 @@ one, and autoscaled nodes change it. `mail-user` is the login the owner signs in
 ## Mail endpoint
 
 The collector reads JMAP at `https://stalwart.${domain}`, which is
-`stalwart.platform.devantler.tech` in production: the Gateway route `private-mail/private-mail`,
-which also serves `mail.${domain}` until the webmail takes that name (#6662). The route sends
+`stalwart.platform.devantler.tech` in production: the Gateway route `private-mail/private-mail`.
+The webmail has `mail.${domain}`, behind single sign-on (#6662), so it cannot serve the collector. The route sends
 requests straight to the mail server's client adapter, not through single sign-on, so basic
 authentication reaches Stalwart. `mail.devantler.tech` is the mail server's own load balancer. It
 carries SMTP, submission and IMAPS, never HTTPS, so it cannot serve the collector.

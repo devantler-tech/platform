@@ -184,6 +184,8 @@ spec:
             - "https://ksail.${domain}:443/oauth2/callback"
             - "https://longhorn.${domain}/oauth2/callback"
             - "https://longhorn.${domain}:443/oauth2/callback"
+            - "https://mail.${domain}/oauth2/callback"
+            - "https://mail.${domain}:443/oauth2/callback"
             - "https://observability.${domain}/oauth2/callback"
             - "https://observability.${domain}:443/oauth2/callback"
             - "https://policy-reporter.${domain}/oauth2/callback"
