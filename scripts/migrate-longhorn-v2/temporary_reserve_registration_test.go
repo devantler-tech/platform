@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -143,7 +144,7 @@ func TestUnverifiedReserveEnableDisablesOnlyItsOwnDisk(t *testing.T) {
 	}
 	receipt := object{"apiVersion": "v1", "kind": "ConfigMap", "immutable": true, "data": object{"record": string(raw)},
 		"metadata": object{"namespace": namespace, "name": temporaryReserveJournal, "uid": owner, "resourceVersion": "2"}}
-	for _, state := range []string{"enabled", "already disabled", "foreign activation"} {
+	for _, state := range []string{"enabled", "main moved after enable", "main moved, foreign owner", "main moved, replaced receipt", "already disabled", "foreign activation"} {
 		t.Run(state, func(t *testing.T) {
 			disk := retainedReserveDiskSpec(state != "already disabled")
 			registered := activation
@@ -154,6 +155,14 @@ func TestUnverifiedReserveEnableDisablesOnlyItsOwnDisk(t *testing.T) {
 				"metadata": object{"namespace": namespace, "uid": uid, "name": node, "resourceVersion": "43",
 					"annotations": object{temporaryActivationOwner: registered, temporaryReserveOwner: owner}},
 				"spec": object{"disks": object{temporaryReserveDiskName: disk}}}
+			if state == "main moved, foreign owner" {
+				valueObject(storage, "metadata", "annotations")[temporaryReserveOwner] = preparation
+			}
+			liveReceipt := receipt
+			if state == "main moved, replaced receipt" {
+				liveReceipt = object{"apiVersion": "v1", "kind": "ConfigMap", "immutable": true, "data": receipt["data"],
+					"metadata": object{"namespace": namespace, "name": temporaryReserveJournal, "uid": destination, "resourceVersion": "2"}}
+			}
 			writes := 0
 			runner := func(ctx context.Context, body []byte, program string, args ...string) ([]byte, error) {
 				if ctx.Err() != nil {
@@ -161,14 +170,18 @@ func TestUnverifiedReserveEnableDisablesOnlyItsOwnDisk(t *testing.T) {
 				}
 				switch program {
 				case "git":
-					return []byte(source + "\trefs/heads/main\n"), nil
+					current := source
+					if strings.HasPrefix(state, "main moved") {
+						current = strings.Repeat("d", 40)
+					}
+					return []byte(current + "\trefs/heads/main\n"), nil
 				case "kubectl":
 					if len(args) < 5 || !slices.Equal(args[:2], []string{"--context=admin@prod", "--request-timeout=20s"}) {
 						t.Fatalf("unbound reserve command %v", args)
 					}
 					switch {
 					case slices.Equal(args[2:5], []string{"get", "configmap", temporaryReserveJournal}):
-						return json.Marshal(receipt)
+						return json.Marshal(liveReceipt)
 					case slices.Equal(args[2:5], []string{"get", "nodes.longhorn.io", node}):
 						return json.Marshal(storage)
 					case slices.Equal(args[2:5], []string{"patch", "nodes.longhorn.io", node}):
@@ -196,10 +209,18 @@ func TestUnverifiedReserveEnableDisablesOnlyItsOwnDisk(t *testing.T) {
 			if !errors.Is(err, cause) {
 				t.Fatalf("rollback lost the original failure: %v", err)
 			}
-			if state == "enabled" && (writes != 1 || disk["allowScheduling"] != false) {
+			reverts := state == "enabled" || state == "main moved after enable"
+			if reverts && (writes != 1 || disk["allowScheduling"] != false) {
 				t.Fatal("the uncertain scheduling enable was not reverted")
 			}
-			if state != "enabled" && writes != 0 {
+			outcome := "the reserve scheduling rollback is unverified"
+			if reverts || state == "already disabled" {
+				outcome = "reserve scheduling is disabled"
+			}
+			if !strings.Contains(err.Error(), outcome) {
+				t.Fatalf("rollback reported an outcome it did not prove: %v", err)
+			}
+			if !reverts && writes != 0 {
 				t.Fatal("an unnecessary or unowned scheduling write was submitted")
 			}
 		})
@@ -233,5 +254,132 @@ func TestDisabledReserveUsesLonghornDiskPressureReadback(t *testing.T) {
 	disk["storageAvailable"] = float64(85 * recoveryGiB)
 	if resumed, err := inactiveReserveDisk(worker, planned); err != nil || resumed != planned {
 		t.Fatalf("an already bound reserve with retained replicas could not resume: %v", err)
+	}
+}
+
+// Every operation shares this classification, so one table covers the states
+// that separate call sites used to decide for themselves.
+func TestReserveStateHasOneClassification(t *testing.T) {
+	const node = "autoscale-longhorn-v2-1234567890abcdef"
+	record := func(sealed bool) temporaryReserveRegistration {
+		disk := cnpgRecoveryDiskBinding{Node: node, NodeUID: "worker"}
+		if sealed {
+			disk.DiskUUID = "reserve"
+		}
+		return temporaryReserveRegistration{ActivationUID: "activation", Disk: disk}
+	}
+	worker := func(flag any) object {
+		w := object{"metadata": object{"name": node, "uid": "worker", "annotations": object{temporaryActivationOwner: "activation"}},
+			"spec": object{"disks": object{}}, "status": object{"diskStatus": object{}}}
+		if enabled, ok := flag.(bool); ok {
+			valueObject(w, "spec", "disks")[temporaryReserveDiskName] = retainedReserveDiskSpec(enabled)
+			valueObject(w, "metadata", "annotations")[temporaryReserveOwner] = "receipt"
+		}
+		return w
+	}
+	unchanged := func(object) {}
+	for name, tc := range map[string]struct {
+		flag      any
+		sealed    bool
+		immutable bool
+		change    func(object)
+		want      reserveState
+	}{
+		"absent":                     {nil, false, false, unchanged, reserveAbsent},
+		"pending":                    {false, false, false, unchanged, reservePending},
+		"held":                       {false, true, true, unchanged, reserveHeld},
+		"enabled":                    {true, true, true, unchanged, reserveEnabled},
+		"enabled before seal":        {true, false, false, unchanged, reserveUnproven},
+		"sealed but missing":         {nil, true, true, unchanged, reserveUnproven},
+		"identity without seal":      {false, true, false, unchanged, reserveUnproven},
+		"seal without identity":      {false, false, true, unchanged, reserveUnproven},
+		"another worker":             {true, true, true, func(w object) { valueObject(w, "metadata")["uid"] = "other" }, reserveUnproven},
+		"worker being deleted":       {true, true, true, func(w object) { valueObject(w, "metadata")["deletionTimestamp"] = "now" }, reserveUnproven},
+		"another activation":         {true, true, true, func(w object) { valueObject(w, "metadata", "annotations")[temporaryActivationOwner] = "other" }, reserveUnproven},
+		"another receipt":            {true, true, true, func(w object) { valueObject(w, "metadata", "annotations")[temporaryReserveOwner] = "other" }, reserveUnproven},
+		"ownerless disk":             {true, true, true, func(w object) { delete(valueObject(w, "metadata", "annotations"), temporaryReserveOwner) }, reserveUnproven},
+		"leftover owner":             {nil, false, false, func(w object) { valueObject(w, "metadata", "annotations")[temporaryReserveOwner] = "receipt" }, reserveUnproven},
+		"leftover status":            {nil, false, false, func(w object) { valueObject(w, "status", "diskStatus")[temporaryReserveDiskName] = object{} }, reserveUnproven},
+		"changed disk specification": {true, true, true, func(w object) { valueObject(w, "spec", "disks", temporaryReserveDiskName)["path"] = "/dev/other" }, reserveUnproven},
+		"pressure is not a state": {true, true, true, func(w object) {
+			valueObject(w, "status", "diskStatus")[temporaryReserveDiskName] = object{"conditions": []any{
+				object{"type": "Schedulable", "status": "False", "reason": "DiskPressure"}}}
+		}, reserveEnabled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := worker(tc.flag)
+			tc.change(w)
+			receipt := object{"metadata": object{"uid": "receipt"}}
+			if tc.immutable {
+				receipt["immutable"] = true
+			}
+			if got := classifyReserve(w, receipt, record(tc.sealed)); got != tc.want {
+				t.Fatalf("state %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// Enabling the reserve under an unfinished recovery would let Longhorn place a
+// copy on a disk that recovery can never accept.
+func TestReserveChangeWaitsForUnfinishedArchives(t *testing.T) {
+	f := newRecoveredStorageFixture(t)
+	bound := f.p.record
+	reserve := cnpgRecoveryDiskBinding{Selection: temporaryReserveSelection, Node: "worker", NodeUID: "worker-uid",
+		DiskUUID: "reserve", InstanceManager: "manager", DiskName: temporaryReserveDiskName}
+	for name, tc := range map[string]struct {
+		change           func(*cnpgProofRecord)
+		corrupt, allowed bool
+	}{
+		"bound to the original disks": {change: func(*cnpgProofRecord) {}},
+		"not yet bound":               {change: func(r *cnpgProofRecord) { r.Storage = nil }, allowed: true},
+		"already bound to the reserve": {change: func(r *cnpgProofRecord) {
+			storage := *r.Storage
+			storage.Disks = append(slices.Clone(storage.Disks), reserve)
+			r.Storage = &storage
+		}, allowed: true},
+		"bound to a different reserve": {change: func(r *cnpgProofRecord) {
+			storage, other := *r.Storage, reserve
+			other.DiskUUID = "replaced"
+			storage.Disks = append(slices.Clone(storage.Disks), other)
+			r.Storage = &storage
+		}},
+		"verified and retired": {change: func(r *cnpgProofRecord) {
+			*r = recoveredArchiveReceiptFixture(t)
+			r.Phase = cnpgArchiveCredentialRetired
+		}, allowed: true},
+		"cleaned up":            {change: func(r *cnpgProofRecord) { r.Cleaned = true }, allowed: true},
+		"retired without proof": {change: func(r *cnpgProofRecord) { r.Phase = cnpgArchiveCredentialRetired }},
+		"unreadable journal":    {change: func(r *cnpgProofRecord) { r.Cleaned = true }, corrupt: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			record := bound
+			tc.change(&record)
+			cm := ownedCNPGJournalFixture(t, record)
+			body, err := json.Marshal(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.corrupt {
+				body = append(body, '{')
+			}
+			cm["data"] = object{"record": string(body)}
+			a := temporaryV2Activation{c: client{context: "admin@prod", run: func(_ context.Context, _ []byte, program string, args ...string) ([]byte, error) {
+				if program != "kubectl" || len(args) < 5 || !slices.Equal(args[2:4], []string{"get", "configmap"}) {
+					t.Fatalf("unexpected command %s %v", program, args)
+				}
+				if args[4] != "longhorn-v2-db-proof-"+record.Target {
+					return nil, nil
+				}
+				return json.Marshal(cm)
+			}}}
+			if err := a.requireSettledArchives(t.Context(), reserve); (err == nil) != tc.allowed {
+				t.Fatalf("allowed=%t: %v", tc.allowed, err)
+			}
+			gate := a.requireReserveChange(t.Context(), object{}, temporaryReserveRegistration{Disk: reserve})
+			if !tc.allowed && fmt.Sprint(gate) != fmt.Sprint(a.requireSettledArchives(t.Context(), reserve)) {
+				t.Fatalf("a reserve change was not held by the unfinished recovery: %v", gate)
+			}
+		})
 	}
 }

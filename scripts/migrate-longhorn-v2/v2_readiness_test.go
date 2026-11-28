@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -115,6 +116,27 @@ func TestV2RuntimeRequiresAnExactBindingForTheRetainedReserve(t *testing.T) {
 	if err := verifyV2Runtime(s, managers, pools, runtimeStockImage); err != nil {
 		t.Fatal("a healthy reserve carrying existing copies was rejected under disk pressure", err)
 	}
+	// A closed reserve stays part of the runtime only while its replicas match.
+	disk["allowScheduling"] = false
+	replica := object{"apiVersion": "longhorn.io/v1beta2", "kind": "Replica",
+		"metadata": object{"name": "retained-replica", "namespace": "longhorn-system",
+			"uid": "12345678-1234-4234-8234-000000000001", "resourceVersion": "1"},
+		"spec": object{"nodeID": node, "diskID": binding.DiskUUID, "diskPath": text(disk, "path"),
+			"dataEngine": "v2", "volumeSize": "1073741824", "healthyAt": "2026-11-28T00:00:00Z"}}
+	status["storageMaximum"], status["storageScheduled"] = float64(96*recoveryGiB), float64(recoveryGiB)
+	status["scheduledReplica"] = object{"retained-replica": float64(recoveryGiB)}
+	replicas := s.replicas
+	s.replicas = append(slices.Clone(replicas), replica)
+	if err := verifyV2Runtime(s, managers, pools, runtimeStockImage); err != nil {
+		t.Fatal("a closed reserve with an exact replica ledger was rejected", err)
+	}
+	status["scheduledReplica"] = object{"another-replica": float64(recoveryGiB)}
+	if verifyV2Runtime(s, managers, pools, runtimeStockImage) == nil {
+		t.Fatal("a closed reserve was accepted with a ledger that does not match its replicas")
+	}
+	s.replicas = replicas
+	status["storageScheduled"], status["scheduledReplica"] = float64(0), object{}
+	disk["allowScheduling"] = true
 	status["diskUUID"] = primary["diskUUID"]
 	if verifyV2Runtime(s, managers, pools, runtimeStockImage) == nil {
 		t.Fatal("the reserve reused the primary disk identity")

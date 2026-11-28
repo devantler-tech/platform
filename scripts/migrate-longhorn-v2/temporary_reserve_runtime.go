@@ -36,11 +36,7 @@ func observedTemporaryReserve(ctx context.Context, c client, s inventory) (*cnpg
 		return nil, nil
 	}
 	cm, record, err := readTemporaryReserveRegistration(ctx, c, false)
-	if err != nil || value(cm, "immutable") != true ||
-		text(storage, "metadata", "annotations", temporaryReserveOwner) != text(cm, "metadata", "uid") {
-		return nil, errTemporaryActivation
-	}
-	if record.Disk.Node != text(storage, "metadata", "name") || record.Disk.NodeUID != text(storage, "metadata", "uid") {
+	if err != nil || !classifyReserve(storage, cm, record).sealed() {
 		return nil, errTemporaryActivation
 	}
 	if err := verifyTemporaryReserveRun(ctx, c, record); err != nil {
