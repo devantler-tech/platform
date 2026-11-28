@@ -158,13 +158,14 @@ stays quiet by design, exactly as the old Alertmanager did.
   `VolumeAttachment`, because the strand lives in the cloud provider while the
   Kubernetes objects can look consistent; it is read-only, and force-detach
   stays a manual step (#2754).
-- **kube-apiserver audit logs are searchable in Coroot again.** Coroot's
-  node-agent ingests container logs/traces, not host audit-log files, so the
+- **kube-apiserver audit logs are searchable in Coroot again.** The
   previous alloy-audit → Loki pipeline was removed with the migration. The
   `audit-log-forwarder` (`bases/infrastructure/audit-log-forwarder/`,
   a control-plane-only OpenTelemetry Collector DaemonSet) re-introduces that
   capability against Coroot: it tails `/var/log/audit/kube/audit.log` and ships
   it to the Coroot OTLP logs endpoint as the `kube-apiserver-audit` application.
+  It is the only collector of that file: the Coroot node agent skips
+  `/var/log/audit/kube/`, so each event is stored once (#6143).
   Retention in Coroot follows the Coroot CR's `logsTTL` (3d in the base, 7d in
   prod); the on-node file backend (`talos/cluster/enable-audit-logging.yaml`,
   30-day rotation) remains the resilient primary for forensics beyond that
