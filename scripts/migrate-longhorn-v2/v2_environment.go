@@ -47,7 +47,7 @@ func v2Environment(ctx context.Context, c client, pools map[string]migrationPool
 	if err != nil {
 		return inventory{}, err
 	}
-	s.reserve, err = observedTemporaryReserve(ctx, c, s)
+	s.reserve, err = observedTemporaryReserve(ctx, c, &s)
 	if err != nil {
 		return inventory{}, err
 	}

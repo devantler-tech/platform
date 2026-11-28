@@ -50,9 +50,9 @@ func retainedReserveRegistrationChanges(storage object, receiptUID string) []obj
 // operation names the states it accepts:
 //
 //	first registration    absent
-//	seal its identity     pending
+//	seal its identity     pending, with no pending archive
 //	enable scheduling     held, with the current source and no pending archive
-//	runtime and archives  held or enabled
+//	runtime and archives  held or enabled; pending is left out
 //	rollback              held or enabled, without the current source
 type reserveState int
 
@@ -241,12 +241,16 @@ func disabledReserveReplicasMatch(binding cnpgRecoveryDiskBinding, status object
 	return len(seen) == len(ledger) && total == scheduled
 }
 
-// requireReserveReceipt proves only ownership, which is all a rollback needs.
+// requireReserveReceipt proves only ownership, which is all a rollback needs. A
+// receipt that differs is terminal; one that could not be read is worth a retry.
 func (a temporaryV2Activation) requireReserveReceipt(ctx context.Context, receipt object, record temporaryReserveRegistration) error {
 	current, latest, err := readTemporaryReserveRegistration(ctx, a.c, false)
+	if err != nil && !errors.Is(err, errTemporaryActivation) {
+		return err
+	}
 	if err != nil || benchmarkIdentity(current) != benchmarkIdentity(receipt) || latest != record ||
 		text(current, "metadata", "resourceVersion") != text(receipt, "metadata", "resourceVersion") {
-		return errTemporaryActivation
+		return errors.Join(errReadinessTerminal, errTemporaryActivation)
 	}
 	return nil
 }
@@ -431,7 +435,7 @@ func (a temporaryV2Activation) disableUnprovenReserve(ctx context.Context, recei
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 75*time.Second)
 	defer cancel()
 	held := errors.New("the reserve scheduling rollback is unverified")
-	if value(receipt, "immutable") != true || record.Disk.DiskUUID == "" || a.requireReserveReceipt(ctx, receipt, record) != nil {
+	if value(receipt, "immutable") != true || record.Disk.DiskUUID == "" {
 		return errors.Join(cause, held)
 	}
 	read := func(ctx context.Context) (object, bool, error) {
@@ -447,12 +451,12 @@ func (a temporaryV2Activation) disableUnprovenReserve(ctx context.Context, recei
 	}
 	path := "/spec/disks/" + temporaryReserveDiskName + "/allowScheduling"
 	err := waitReadyWithin(ctx, 60*time.Second, func(ctx context.Context) error {
+		if err := a.requireReserveReceipt(ctx, receipt, record); err != nil {
+			return err
+		}
 		storage, enabled, err := read(ctx)
 		if err != nil || !enabled {
 			return err
-		}
-		if err := a.requireReserveReceipt(ctx, receipt, record); err != nil {
-			return errors.Join(errReadinessTerminal, err)
 		}
 		if err := a.c.patch(ctx, "nodes.longhorn.io", "longhorn-system", storage,
 			object{"op": "test", "path": path, "value": true},
@@ -472,7 +476,7 @@ func (a temporaryV2Activation) disableUnprovenReserve(ctx context.Context, recei
 }
 
 func (a temporaryV2Activation) sealReserveRegistration(ctx context.Context, receipt object, record temporaryReserveRegistration, disk cnpgRecoveryDiskBinding) (object, temporaryReserveRegistration, error) {
-	if err := a.requireReserveRegistration(ctx, receipt, record); err != nil {
+	if err := a.requireReserveChange(ctx, receipt, record); err != nil {
 		return nil, temporaryReserveRegistration{}, err
 	}
 	sealed := record

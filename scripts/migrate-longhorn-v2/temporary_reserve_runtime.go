@@ -21,8 +21,10 @@ type temporaryReserveRegistration struct {
 }
 
 // Bind only the optional retained disk. An inventory with the original three
-// disks does not need another journal or native read.
-func observedTemporaryReserve(ctx context.Context, c client, s inventory) (*cnpgRecoveryDiskBinding, error) {
+// disks does not need another journal or native read. A pending disk is empty,
+// owned and closed, so it is left out: a registration that cannot finish must
+// not stop every other operation.
+func observedTemporaryReserve(ctx context.Context, c client, s *inventory) (*cnpgRecoveryDiskBinding, error) {
 	var storage object
 	for _, item := range s.storageNodes {
 		if _, exists := valueObject(item, "spec", "disks")[temporaryReserveDiskName]; exists {
@@ -36,13 +38,21 @@ func observedTemporaryReserve(ctx context.Context, c client, s inventory) (*cnpg
 		return nil, nil
 	}
 	cm, record, err := readTemporaryReserveRegistration(ctx, c, false)
-	if err != nil || !classifyReserve(storage, cm, record).sealed() {
+	if err != nil {
+		return nil, errTemporaryActivation
+	}
+	state := classifyReserve(storage, cm, record)
+	if state == reservePending {
+		_, err := projectReserveRegistration(s, cm, record)
+		return nil, err
+	}
+	if !state.sealed() {
 		return nil, errTemporaryActivation
 	}
 	if err := verifyTemporaryReserveRun(ctx, c, record); err != nil {
 		return nil, err
 	}
-	if err := (temporaryV2Activation{c: c, reader: c.reader}).verifyTemporaryReserveNative(ctx, s, record); err != nil {
+	if err := (temporaryV2Activation{c: c, reader: c.reader}).verifyTemporaryReserveNative(ctx, *s, record); err != nil {
 		return nil, err
 	}
 	return &record.Disk, nil
@@ -91,16 +101,22 @@ func (a temporaryV2Activation) verifyTemporaryReserveNative(ctx context.Context,
 		target.PreparationUID != record.PreparationUID || record.PreparationUID == "" {
 		return errTemporaryActivation
 	}
+	nodes, err := indexed(s.nodes)
+	if err != nil {
+		return errTemporaryActivation
+	}
+	// The recorded boot only dates the activation. A later reboot keeps the same
+	// storage, so bracket the native read with the boot observed now.
+	target.BootID = text(nodes[target.Name], "status", "nodeInfo", "bootID")
+	if !inventoryBoot.MatchString(target.BootID) {
+		return errTemporaryActivation
+	}
 	preparationConfig, err := a.c.get(ctx, "configmap", "longhorn-system", "longhorn-v2-prepare-"+temporaryReserveSelection, false)
 	if err != nil || text(preparationConfig, "metadata", "uid") != target.PreparationUID {
 		return errTemporaryActivation
 	}
 	completed, err := preparedTemporaryBinding(preparationConfig, target)
 	if err != nil || completed.Schema != 3 {
-		return errTemporaryActivation
-	}
-	nodes, err := indexed(s.nodes)
-	if err != nil || text(nodes[target.Name], "status", "nodeInfo", "bootID") != target.BootID {
 		return errTemporaryActivation
 	}
 	address, err := verifyNode(nodes[target.Name], completed, true)
