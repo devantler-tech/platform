@@ -131,7 +131,8 @@
 # transport policy. Their certificate is private-mail/mail-discovery-tls
 # (apps/private-mail/certificate-mail-discovery.yaml), which
 # apps/private-mail/reference-grant-mail-discovery.yaml lets this Gateway read.
-# Each listener serves the one route in apps/private-mail that names it.
+# Each serves the one route in apps/private-mail that names it, and admits routes
+# from that namespace only: no other namespace may answer these names.
 - op: add
   path: /spec/listeners/-
   value:
@@ -148,7 +149,10 @@
           name: mail-discovery-tls
     allowedRoutes:
       namespaces:
-        from: All
+        from: Selector
+        selector:
+          matchLabels:
+            kubernetes.io/metadata.name: private-mail
       kinds:
         - group: gateway.networking.k8s.io
           kind: HTTPRoute
@@ -168,7 +172,10 @@
           name: mail-discovery-tls
     allowedRoutes:
       namespaces:
-        from: All
+        from: Selector
+        selector:
+          matchLabels:
+            kubernetes.io/metadata.name: private-mail
       kinds:
         - group: gateway.networking.k8s.io
           kind: HTTPRoute

@@ -19,31 +19,47 @@ var clientAddressFilter = map[string]any{
 }
 
 // Every route to the mail server's client proxy must set the client address
-// itself, whichever names and paths it serves.
+// itself, whichever names and paths it serves and however many backends a rule
+// has. A rule without a backend, such as a redirect, does not reach the proxy.
 func TestEveryMailRouteSetsTheClientAddress(t *testing.T) {
-	routes := 0
+	seen := map[string]bool{}
 	for _, item := range render(t, "k8s/providers/hetzner/apps") {
 		metadata, _ := item["metadata"].(map[string]any)
-		if item["kind"] != "HTTPRoute" || metadata["namespace"] != "private-mail" {
+		if item["kind"] != "HTTPRoute" {
 			continue
 		}
-		for _, rule := range sequence(t, mapping(t, item["spec"])["rules"]) {
-			backends := sequence(t, mapping(t, rule)["backendRefs"])
-			if backend := mapping(t, backends[0]); len(backends) != 1 || backend["name"] != "private-mail" {
+		namespace, _ := metadata["namespace"].(string)
+		for _, value := range sequence(t, mapping(t, item["spec"])["rules"]) {
+			rule := mapping(t, value)
+			reaches := false
+			backends, _ := rule["backendRefs"].([]any)
+			for _, backend := range backends {
+				ref := mapping(t, backend)
+				target, _ := ref["namespace"].(string)
+				if target == "" {
+					target = namespace
+				}
+				reaches = reaches || (ref["name"] == "private-mail" && target == "private-mail")
+			}
+			if !reaches {
 				continue
 			}
-			routes++
+			name, _ := metadata["name"].(string)
+			seen[name] = true
+			filters, _ := rule["filters"].([]any)
 			found := false
-			for _, filter := range sequence(t, mapping(t, rule)["filters"]) {
+			for _, filter := range filters {
 				found = found || reflect.DeepEqual(filter, clientAddressFilter)
 			}
 			if !found {
-				t.Fatalf("HTTPRoute %s must replace the client address the client sent", metadata["name"])
+				t.Fatalf("HTTPRoute %s/%s must replace the client address the client sent on every rule that reaches the proxy", namespace, name)
 			}
 		}
 	}
-	if routes < 3 {
-		t.Fatalf("the mail route, autoconfig and mta-sts must all be checked, got %d", routes)
+	for _, name := range []string{"private-mail", "autoconfig", "mta-sts"} {
+		if !seen[name] {
+			t.Fatalf("the %s route was not checked, so nothing proves it sets the client address", name)
+		}
 	}
 }
 
@@ -95,7 +111,8 @@ func TestMailDiscoveryServesOnlyItsDocuments(t *testing.T) {
 
 // The listeners present one certificate for the two names, read through a grant
 // that names that Secret only: the mail server's own private-mail-tls stays
-// unreadable to the Gateway.
+// unreadable to the Gateway. They admit routes from the mail namespace only, so no
+// other namespace can answer these names on the trusted certificate.
 func TestMailDiscoveryCertificateIsTheOnlyOneTheGatewayReads(t *testing.T) {
 	apps := render(t, "k8s/providers/hetzner/apps")
 	certificate := mapping(t, object(t, apps, "Certificate", "mail-discovery")["spec"])
@@ -128,12 +145,16 @@ func TestMailDiscoveryCertificateIsTheOnlyOneTheGatewayReads(t *testing.T) {
 			continue
 		}
 		found[hostname] = true
-		refs := mapping(t, listener["tls"])["certificateRefs"]
-		want := []any{map[string]any{"kind": "Secret", "group": "", "namespace": "private-mail", "name": "mail-discovery-tls"}}
-		kinds := mapping(t, listener["allowedRoutes"])["kinds"]
-		if listener["protocol"] != "HTTPS" || listener["port"] != 443 || mapping(t, listener["tls"])["mode"] != "Terminate" || !reflect.DeepEqual(refs, want) ||
-			!reflect.DeepEqual(kinds, []any{map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute"}}) {
-			t.Fatalf("listener %s must terminate TLS for %s with the discovery certificate and admit HTTPRoutes only", name, hostname)
+		wantTLS := map[string]any{
+			"mode":            "Terminate",
+			"certificateRefs": []any{map[string]any{"kind": "Secret", "group": "", "namespace": "private-mail", "name": "mail-discovery-tls"}},
+		}
+		wantRoutes := map[string]any{
+			"namespaces": map[string]any{"from": "Selector", "selector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "private-mail"}}},
+			"kinds":      []any{map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute"}},
+		}
+		if listener["protocol"] != "HTTPS" || listener["port"] != 443 || !reflect.DeepEqual(listener["tls"], wantTLS) || !reflect.DeepEqual(listener["allowedRoutes"], wantRoutes) {
+			t.Fatalf("listener %s must terminate TLS for %s with the discovery certificate and admit HTTPRoutes from the mail namespace only", name, hostname)
 		}
 		if name != "https-"+strings.ReplaceAll(hostname, ".", "-") {
 			t.Fatalf("listener %s must be named after its hostname %s, so the routes find it", name, hostname)
@@ -144,20 +165,20 @@ func TestMailDiscoveryCertificateIsTheOnlyOneTheGatewayReads(t *testing.T) {
 	}
 }
 
-// Senders learn of the policy from this record, so it must name exactly one
-// version and stay DNS-only. Its id changes with the policy the server serves.
-func TestMTASTSMarkerIsPublished(t *testing.T) {
-	endpoints := mapping(t, object(t, render(t, "k8s/providers/hetzner/apps"), "DNSEndpoint", "mail-discovery")["spec"])["endpoints"]
-	want := []any{map[string]any{
-		"dnsName":    "_mta-sts.devantler.tech",
-		"recordTTL":  300,
-		"recordType": "TXT",
-		"targets":    []any{"v=STSv1; id=2026112801"},
-		"providerSpecific": []any{
-			map[string]any{"name": "cloudflare/proxied", "value": "false"},
-		},
-	}}
-	if !reflect.DeepEqual(endpoints, want) {
-		t.Fatalf("the MTA-STS marker must be exactly the reviewed record, got %v", endpoints)
+// Senders act on an MTA-STS policy as soon as this record exists. Nothing in the
+// repository declares the policy the server serves, so no reviewed change could
+// notice it drifting: the record waits for that (#6787). This test is removed, or
+// changed to pin the record, by the change that adds it.
+func TestNoMTASTSMarkerBeforeThePolicyIsDeclared(t *testing.T) {
+	for _, item := range render(t, "k8s/providers/hetzner/apps") {
+		if item["kind"] != "DNSEndpoint" {
+			continue
+		}
+		endpoints, _ := mapping(t, item["spec"])["endpoints"].([]any)
+		for _, value := range endpoints {
+			if name, _ := mapping(t, value)["dnsName"].(string); strings.HasPrefix(name, "_mta-sts.") {
+				t.Fatalf("%s must not be published before the MTA-STS policy is declared and tested (#6787)", name)
+			}
+		}
 	}
 }

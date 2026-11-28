@@ -21,7 +21,6 @@ resources:
   - reference-grant-mail-discovery.yaml
   - http-route-autoconfig.yaml
   - http-route-mta-sts.yaml
-  - dns-endpoint-mail-discovery.yaml
   # Inputs for the one-time mailbox history copy from the existing provider
   # (#5481): its sign-in through a scoped OpenBao role, and the domain's
   # address inventory as an encrypted Secret. Removed with the importer.

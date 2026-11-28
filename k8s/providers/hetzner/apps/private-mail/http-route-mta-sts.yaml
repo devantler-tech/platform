@@ -1,8 +1,12 @@
-# The mail server's transport policy (RFC 8461, #6662), which senders read before
-# delivering: Stalwart serves it at /.well-known/mta-sts.txt with the mail host
-# and the mode. Only that document is served here, by GET. DNS-only, like every
-# company Email host: a proxy in between would terminate the TLS the policy is
-# about.
+# The mail server's transport policy (RFC 8461, #6662), which senders can read
+# before delivering: Stalwart serves it at /.well-known/mta-sts.txt with the mail
+# host and the mode. Only that document is served here, by GET. DNS-only, like
+# every company Email host: a proxy in between would terminate the TLS the policy
+# is about.
+#
+# Nothing tells senders to look for it yet: the `_mta-sts` record comes once the
+# policy is declared in the server's setup and checked (#6787), so that nothing
+# senders act on can change unreviewed.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
