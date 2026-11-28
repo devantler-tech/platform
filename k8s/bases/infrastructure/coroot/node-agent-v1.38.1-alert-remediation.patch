@@ -1,3 +1,58 @@
+diff --git a/containers/container.go b/containers/container.go
+index b2c7fe7..2ae36bf 100644
+--- a/containers/container.go
++++ b/containers/container.go
+@@ -1542,6 +1542,8 @@ func resolveFd(info *proc.FdInfo) (mntId string, logPath string) {
+ 	if info.Flags&os.O_WRONLY != 0 && strings.HasPrefix(info.Dest, "/var/log/") &&
+ 		!strings.HasPrefix(info.Dest, "/var/log/pods/") &&
+ 		!strings.HasPrefix(info.Dest, "/var/log/containers/") &&
++		// The audit-log forwarder already ships these events, so tailing them here stores each one twice.
++		!strings.HasPrefix(info.Dest, "/var/log/audit/kube/") &&
+ 		!strings.HasPrefix(info.Dest, "/var/log/journal/") {
+ 
+ 		logPath = info.Dest
+diff --git a/containers/log_path_test.go b/containers/log_path_test.go
+new file mode 100644
+index 0000000..addc790
+--- /dev/null
++++ b/containers/log_path_test.go
+@@ -0,0 +1,36 @@
++package containers
++
++import (
++	"os"
++	"testing"
++
++	"github.com/coroot/coroot-node-agent/proc"
++)
++
++func TestResolveFdSkipsForwardedAuditLog(t *testing.T) {
++	for _, tc := range []struct {
++		name, dest string
++		flags      int
++		wantPath   string
++	}{
++		{"audit log", "/var/log/audit/kube/audit.log", os.O_WRONLY, ""},
++		{"rotated audit log", "/var/log/audit/kube/audit-2026-11-28T21-00-00.000.log", os.O_WRONLY, ""},
++		{"audit log opened with append", "/var/log/audit/kube/audit.log", os.O_WRONLY | os.O_APPEND, ""},
++		{"other audit file", "/var/log/audit/other.log", os.O_WRONLY, "/var/log/audit/other.log"},
++		{"similar directory", "/var/log/audit/kubelet/audit.log", os.O_WRONLY, "/var/log/audit/kubelet/audit.log"},
++		{"Tetragon events", "/var/log/tetragon/tetragon.log", os.O_WRONLY, "/var/log/tetragon/tetragon.log"},
++		{"container log", "/var/log/containers/app.log", os.O_WRONLY, ""},
++		{"read-only file", "/var/log/app.log", os.O_RDONLY, ""},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			mntId, logPath := resolveFd(&proc.FdInfo{MntId: "42", Flags: tc.flags, Dest: tc.dest})
++			if logPath != tc.wantPath {
++				t.Fatalf("log path for %s is %q, want %q", tc.dest, logPath, tc.wantPath)
++			}
++			// The volume mount is still discovered: only the second copy of the log is skipped.
++			if tc.flags&os.O_WRONLY != 0 && mntId != "42" {
++				t.Fatalf("mount id for %s is %q, want 42", tc.dest, mntId)
++			}
++		})
++	}
++}
 diff --git a/ebpftracer/tls.go b/ebpftracer/tls.go
 index 771b96a..a1f63af 100644
 --- a/ebpftracer/tls.go
