@@ -21,6 +21,59 @@ import (
 
 const namespace = "bulwark"
 
+// The production layers Flux applies, in which a route or a policy could be
+// declared.
+var productionLayers = []string{"apps", "infrastructure", "infrastructure/controllers"}
+
+// webmailHosts are the names that answer the webmail: its hostname under its
+// Flux variable and as it is in production, and the wildcards that cover it.
+var webmailHosts = map[string]bool{
+	"mail.${domain}": true, "mail.platform.devantler.tech": true,
+	"*.${domain}": true, "*.platform.devantler.tech": true, "*.devantler.tech": true,
+}
+
+// webmailHostIn returns the first webmail hostname set under a key that names
+// hosts, anywhere in a Helm value tree. A callback URL that only contains the
+// name (Dex's redirect list) is not one.
+func webmailHostIn(value any, underHostKey bool) string {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, nested := range v {
+			name := strings.ToLower(key)
+			isHost := name == "host" || name == "hosts" || name == "hostname" || name == "hostnames"
+			if host := webmailHostIn(nested, isHost); host != "" {
+				return host
+			}
+		}
+	case []any:
+		for _, nested := range v {
+			if host := webmailHostIn(nested, underHostKey); host != "" {
+				return host
+			}
+		}
+	case string:
+		if underHostKey && webmailHosts[v] {
+			return v
+		}
+	}
+	return ""
+}
+
+// policyRules returns a policy's rules: its spec, or each of its specs.
+func policyRules(policy map[string]any) []map[string]any {
+	var rules []map[string]any
+	if spec, ok := policy["spec"].(map[string]any); ok {
+		rules = append(rules, spec)
+	}
+	specs, _ := policy["specs"].([]any)
+	for _, item := range specs {
+		if rule, ok := item.(map[string]any); ok {
+			rules = append(rules, rule)
+		}
+	}
+	return rules
+}
+
 func root() string {
 	_, file, _, _ := runtime.Caller(0)
 	return filepath.Clean(filepath.Join(filepath.Dir(file), "../../.."))
@@ -288,15 +341,47 @@ func TestBulwarkReachesOnlyStalwartAndAdmitsOnlyTheAuthProxy(t *testing.T) {
 	if !reflect.DeepEqual(deny, map[string]any{"podSelector": map[string]any{}, "policyTypes": []any{"Ingress", "Egress"}}) {
 		t.Fatal("the namespace must deny all ingress and egress by default")
 	}
-	var policies []map[string]any
+	// Allow policies add up, so one permissive policy anywhere undoes the rest.
+	// The namespace holds exactly the default deny and the one Cilium policy.
+	var policies, native []map[string]any
 	for _, item := range objects {
 		metadata, _ := item["metadata"].(map[string]any)
-		if metadata["namespace"] == namespace && strings.HasSuffix(item["kind"].(string), "NetworkPolicy") && item["kind"] != "NetworkPolicy" {
+		kind := item["kind"].(string)
+		if metadata["namespace"] != namespace || !strings.HasSuffix(kind, "NetworkPolicy") {
+			continue
+		}
+		if kind == "NetworkPolicy" {
+			native = append(native, item)
+		} else {
 			policies = append(policies, item)
 		}
 	}
+	if len(native) != 1 {
+		t.Fatalf("the default deny must be the only NetworkPolicy in the namespace, got %d", len(native))
+	}
 	if len(policies) != 1 || policies[0]["kind"] != "CiliumNetworkPolicy" {
 		t.Fatalf("Bulwark must have exactly one Cilium allow policy, got %d", len(policies))
+	}
+	// No cluster-wide policy may admit anything to Bulwark: one that allows
+	// ingress must be limited to another namespace.
+	for _, layer := range productionLayers {
+		for _, item := range render(t, "k8s/providers/hetzner/"+layer) {
+			kind, _ := item["kind"].(string)
+			if !strings.HasSuffix(kind, "ClusterwideNetworkPolicy") && !strings.HasSuffix(kind, "AdminNetworkPolicy") {
+				continue
+			}
+			for _, rule := range policyRules(item) {
+				if rule["ingress"] == nil {
+					continue
+				}
+				selector, _ := rule["endpointSelector"].(map[string]any)
+				labels, _ := selector["matchLabels"].(map[string]any)
+				target, _ := labels["k8s:io.kubernetes.pod.namespace"].(string)
+				if target == "" || target == namespace {
+					t.Fatalf("%s %s in %s admits ingress and may select Bulwark", kind, mapping(t, item["metadata"])["name"], layer)
+				}
+			}
+		}
 	}
 	spec := mapping(t, policies[0]["spec"])
 	if !reflect.DeepEqual(spec["endpointSelector"], map[string]any{"matchLabels": map[string]any{"k8s:app.kubernetes.io/name": "bulwark", "k8s:app.kubernetes.io/instance": "bulwark"}}) {
@@ -384,9 +469,17 @@ func TestBulwarkIsRoutedOnlyThroughTheSSOGate(t *testing.T) {
 	// hostname: under its Flux variable or its literal name, by a wildcard that
 	// covers it, or by naming no hostname on the TLS listener, which matches
 	// every host.
-	for _, layer := range []string{"apps", "infrastructure", "infrastructure/controllers"} {
+	for _, layer := range productionLayers {
 		for _, item := range render(t, "k8s/providers/hetzner/"+layer) {
 			kind, _ := item["kind"].(string)
+			// A chart can render a route from its values, which this render does
+			// not execute, so the hostnames in them are read instead.
+			if kind == "HelmRelease" {
+				values := mapping(t, item["spec"])["values"]
+				if host := webmailHostIn(values, false); host != "" {
+					t.Fatalf("HelmRelease %s in %s configures %q as a hostname, so a chart could serve the webmail's host without the SSO gate", mapping(t, item["metadata"])["name"], layer, host)
+				}
+			}
 			if !strings.HasSuffix(kind, "Route") || kind == "TCPRoute" || kind == "UDPRoute" {
 				continue
 			}
@@ -397,8 +490,7 @@ func TestBulwarkIsRoutedOnlyThroughTheSSOGate(t *testing.T) {
 			spec := mapping(t, item["spec"])
 			hostnames, _ := spec["hostnames"].([]any)
 			for _, hostname := range hostnames {
-				switch hostname {
-				case "mail.${domain}", "mail.platform.devantler.tech", "*.${domain}", "*.platform.devantler.tech", "*.devantler.tech":
+				if name, _ := hostname.(string); webmailHosts[name] {
 					t.Fatalf("%s %s/%s in %s answers %v, so the webmail could be reached without the SSO gate", kind, meta["namespace"], meta["name"], layer, hostname)
 				}
 			}

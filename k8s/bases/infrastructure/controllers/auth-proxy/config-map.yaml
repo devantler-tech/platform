@@ -98,7 +98,7 @@ data:
           entryPoints: ["web"]
           service: data-products
         # Bulwark, the company webmail. Prod-only (it ships only via the hetzner
-        # overlay), so this router is inert on local/CI. Bulwark signs its
+        # overlay), so this router is inert on local/CI. Bulwark derives its
         # cookies' Secure flag and its HSTS from X-Forwarded-Proto, so it needs
         # the real scheme.
         bulwark:
@@ -117,9 +117,10 @@ data:
         # entryPoint is plaintext (:8080) because TLS is terminated out at the
         # Gateway -- so an app that trusts the header would otherwise be told
         # every request arrived over http. Attach it only to routers whose app
-        # builds absolute URLs from the request; apps given an explicit public
-        # hostname (actual-budget's ACTUAL_OPENID_SERVER_HOSTNAME) do not need
-        # it and are deliberately left alone.
+        # builds absolute URLs from the request, or derives cookie security or
+        # HSTS from its scheme (Bulwark). Apps given an explicit public hostname
+        # (actual-budget's ACTUAL_OPENID_SERVER_HOSTNAME) do not need it and are
+        # deliberately left alone.
         forwarded-proto-https:
           headers:
             customRequestHeaders:
