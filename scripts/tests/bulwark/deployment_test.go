@@ -366,7 +366,7 @@ func TestBulwarkIsRoutedOnlyThroughTheSSOGate(t *testing.T) {
 			continue
 		}
 		meta, _ := item["metadata"].(map[string]any)
-		if meta["namespace"] == namespace && !(kind == "HTTPRoute" && meta["name"] == "bulwark") {
+		if meta["namespace"] == namespace && (kind != "HTTPRoute" || meta["name"] != "bulwark") {
 			t.Fatalf("%s %s: only the SSO route may exist in the bulwark namespace", kind, meta["name"])
 		}
 		if meta["namespace"] == namespace {
