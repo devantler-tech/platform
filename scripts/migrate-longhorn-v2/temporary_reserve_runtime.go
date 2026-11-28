@@ -42,7 +42,7 @@ func observedTemporaryReserve(ctx context.Context, c client, s inventory) (*cnpg
 	if err := verifyTemporaryReserveRun(ctx, c, record); err != nil {
 		return nil, err
 	}
-	if err := (temporaryV2Activation{c: c}).verifyTemporaryReserveNative(ctx, s, record); err != nil {
+	if err := (temporaryV2Activation{c: c, reader: c.reader}).verifyTemporaryReserveNative(ctx, s, record); err != nil {
 		return nil, err
 	}
 	return &record.Disk, nil
