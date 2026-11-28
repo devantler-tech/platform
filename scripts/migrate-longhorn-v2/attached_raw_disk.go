@@ -41,8 +41,10 @@ func qualifyAttachedRawDisk(plan attachedRawDiskPlan, node, provider object, dis
 	path := "/dev/disk/by-id/scsi-0HC_Volume_" + strconv.FormatInt(plan.VolumeID, 10)
 	providerID := "hcloud://" + strconv.FormatInt(plan.ServerID, 10)
 	boot := text(node, "status", "nodeInfo", "bootID")
+	assignee, legacyServer := valueObject(provider, "assignee"), provider["server"]
 	if !isolationUID.MatchString(boot) || text(node, "spec", "providerID") != providerID ||
-		provider["id"] != float64(plan.VolumeID) || provider["server"] != float64(plan.ServerID) ||
+		provider["id"] != float64(plan.VolumeID) || text(assignee, "type") != "server" ||
+		assignee["id"] != float64(plan.ServerID) || legacyServer != nil && legacyServer != float64(plan.ServerID) ||
 		provider["size"] != float64(plan.SizeGB) || text(provider, "status") != "available" ||
 		!absentOrEmptyString(value(provider, "format")) || text(provider, "linux_device") != path ||
 		text(provider, "labels", attachedStorageOwnerLabel) != plan.Run ||

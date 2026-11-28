@@ -9,7 +9,8 @@ func TestAttachedRawDiskUsesTheExactProviderAliasAndRejectsDiscoveredData(t *tes
 	const path = "/dev/disk/by-id/scsi-0HC_Volume_121"
 	plan := attachedRawDiskPlan{VolumeID: 121, ServerID: 321, SizeGB: 160, Run: "123", Source: source}
 	for _, fault := range []string{
-		"", "wrong host", "old allocation", "mismatched alias", "duplicate alias", "missing native read",
+		"", "wrong host", "missing native assignee", "wrong assignee type", "conflicting legacy projection",
+		"old allocation", "mismatched alias", "duplicate alias", "missing native read",
 		"filesystem signature", "partition", "read-only device", "undersized backend", "boot identity missing",
 	} {
 		t.Run(fault, func(t *testing.T) {
@@ -19,7 +20,8 @@ func TestAttachedRawDiskUsesTheExactProviderAliasAndRejectsDiscoveredData(t *tes
 				"spec":     object{"providerID": "hcloud://321"},
 				"status":   object{"nodeInfo": object{"bootID": boot}, "conditions": []any{object{"type": "Ready", "status": "True"}}},
 			}
-			provider := object{"id": float64(121), "server": float64(321), "size": float64(160), "status": "available",
+			provider := object{"id": float64(121), "assignee": object{"id": float64(321), "type": "server"},
+				"size": float64(160), "status": "available",
 				"linux_device": path, "labels": object{attachedStorageOwnerLabel: "123", attachedStorageSourceLabel: source}}
 			disk := object{"metadata": object{"type": "Disks.block.talos.dev"},
 				"spec": object{"model": "Volume", "transport": "virtio", "dev_path": "/dev/vdf", "size": float64(160_000_000_000),
@@ -29,6 +31,13 @@ func TestAttachedRawDiskUsesTheExactProviderAliasAndRejectsDiscoveredData(t *tes
 			disks, discovered := []object{disk}, []object{blank}
 			switch fault {
 			case "wrong host":
+				valueObject(provider, "assignee")["id"] = float64(123)
+			case "missing native assignee":
+				delete(provider, "assignee")
+				provider["server"] = float64(321)
+			case "wrong assignee type":
+				valueObject(provider, "assignee")["type"] = "other"
+			case "conflicting legacy projection":
 				provider["server"] = float64(123)
 			case "old allocation":
 				valueObject(provider, "labels")[attachedStorageOwnerLabel] = "122"
