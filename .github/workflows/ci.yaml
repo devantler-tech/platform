@@ -171,7 +171,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@61d8f70f25d7d5deb8bd914136b329b5a59ff43b # v22.7.4
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@6b3ada42edc356f738823b9ebeec3353f5acced3 # v22.10.0
     with:
       apply-signed-fixes: false
       # Same measured eight-slot bound as the helper regression job above;
