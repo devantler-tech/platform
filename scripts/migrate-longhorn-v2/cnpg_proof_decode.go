@@ -73,7 +73,7 @@ func cnpgProofJSONFields() map[string][]string {
 		"Storage":                           {"Activation", "Targets", "Disks"},
 		"Storage.Activation":                identity,
 		"Storage.Targets":                   {"temporary-v1-1", "temporary-v1-2", "temporary-v2-1"},
-		"Storage.Disks[]":                   {"Selection", "Node", "NodeUID", "DiskUUID", "InstanceManager"},
+		"Storage.Disks[]":                   {"Selection", "Node", "NodeUID", "DiskUUID", "InstanceManager", "DiskName"},
 	}
 	for _, kind := range fields["Resources"] {
 		fields["Resources."+kind] = identity
