@@ -102,9 +102,11 @@ still needs the mailbox sign-in.
 
 `TRUSTED_PROXY_DEPTH` stays 1. The auth-proxy trusts no one's `X-Forwarded-*` headers: it drops
 those it receives and writes its own peer, so Bulwark sees exactly one address, an oauth2-proxy
-pod's. It cannot be forged, but Bulwark's sign-in limits then apply to everyone together.
+pod's. It cannot be forged, but Bulwark's sign-in limits are then shared by everyone who comes
+through that pod.
 
-`scripts/tests/bulwark/` pins each of these links, and
+`scripts/tests/bulwark/` pins each of these links, the auth-proxy's scheme header and its refusal to
+trust forwarded headers included, and
 `scripts/tests/test-oauth2-proxy-sso-redirects.sh` pins Dex's callbacks for every SSO-gated host.
 
 ## Limits
@@ -115,3 +117,10 @@ From [Bulwark's sign-out times](https://bulwarkmail.org/docs/guides/organisation
   session older than 12 hours, but Stalwart's own token lifetimes are separate.
 - A sign-out after a limit does not end a sign-in session at the identity provider. If Stalwart
   keeps one, the same browser can sign in again without the password while it lasts.
+- The GitHub SSO session in front of Bulwark is separate and lasts a week, so it normally outlives
+  Bulwark's 12 hours. When it ends first, the page's background requests are answered with a
+  sign-in redirect they cannot follow: reload the page to sign in again. An unsaved draft may be
+  lost.
+- Bulwark cannot be installed as an app: browsers fetch the app manifest without cookies, so the
+  SSO step answers that request with a sign-in redirect. Opening SSO for it would let anyone read
+  the page, so it stays a limit.

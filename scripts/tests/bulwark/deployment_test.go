@@ -379,10 +379,35 @@ func TestBulwarkIsRoutedOnlyThroughTheSSOGate(t *testing.T) {
 		if strings.Contains(string(encoded), `"namespace":"bulwark"`) {
 			t.Fatalf("%s %s/%s refers to the bulwark namespace", kind, meta["namespace"], meta["name"])
 		}
-		hostnames, _ := mapping(t, item["spec"])["hostnames"].([]any)
-		for _, hostname := range hostnames {
-			if hostname == "mail.${domain}" {
-				t.Fatalf("%s %s/%s also serves the webmail's hostname, so a request could reach it without the SSO gate", kind, meta["namespace"], meta["name"])
+	}
+	// No other route, in any layer production applies, may answer the webmail's
+	// hostname: under its Flux variable or its literal name, by a wildcard that
+	// covers it, or by naming no hostname on the TLS listener, which matches
+	// every host.
+	for _, layer := range []string{"apps", "infrastructure", "infrastructure/controllers"} {
+		for _, item := range render(t, "k8s/providers/hetzner/"+layer) {
+			kind, _ := item["kind"].(string)
+			if !strings.HasSuffix(kind, "Route") || kind == "TCPRoute" || kind == "UDPRoute" {
+				continue
+			}
+			meta, _ := item["metadata"].(map[string]any)
+			if meta["namespace"] == namespace && meta["name"] == "bulwark" {
+				continue
+			}
+			spec := mapping(t, item["spec"])
+			hostnames, _ := spec["hostnames"].([]any)
+			for _, hostname := range hostnames {
+				switch hostname {
+				case "mail.${domain}", "mail.platform.devantler.tech", "*.${domain}", "*.platform.devantler.tech", "*.devantler.tech":
+					t.Fatalf("%s %s/%s in %s answers %v, so the webmail could be reached without the SSO gate", kind, meta["namespace"], meta["name"], layer, hostname)
+				}
+			}
+			if len(hostnames) == 0 {
+				for _, parent := range sequence(t, spec["parentRefs"]) {
+					if mapping(t, parent)["sectionName"] != "http" {
+						t.Fatalf("%s %s/%s in %s names no hostname on a listener other than plain HTTP, which would match the webmail's", kind, meta["namespace"], meta["name"], layer)
+					}
+				}
 			}
 		}
 	}
@@ -393,8 +418,7 @@ func TestBulwarkIsRoutedOnlyThroughTheSSOGate(t *testing.T) {
 // and is allowed to reach it, with the scheme the client used.
 func TestBulwarkSitsBehindTheSSOChain(t *testing.T) {
 	objects := render(t, "k8s/providers/hetzner/infrastructure/controllers")
-	var config map[string]any
-	var dynamic string
+	var dynamic, staticConfig string
 	var grants []any
 	var authProxyEgress []any
 	for _, item := range objects {
@@ -402,15 +426,16 @@ func TestBulwarkSitsBehindTheSSOChain(t *testing.T) {
 		name, kind := metadata["name"], item["kind"]
 		switch {
 		case kind == "ConfigMap" && name == "auth-proxy-config":
-			config = mapping(t, item["data"])
+			config := mapping(t, item["data"])
 			dynamic, _ = config["dynamic.yaml"].(string)
+			staticConfig, _ = config["traefik.yaml"].(string)
 		case kind == "ReferenceGrant" && name == "allow-oauth2-proxy-backends":
 			grants = append(grants, sequence(t, mapping(t, item["spec"])["from"])...)
 		case kind == "CiliumNetworkPolicy" && name == "allow-auth-proxy":
 			authProxyEgress = sequence(t, mapping(t, item["spec"])["egress"])
 		}
 	}
-	if dynamic == "" || len(grants) == 0 || len(authProxyEgress) == 0 {
+	if dynamic == "" || staticConfig == "" || len(grants) == 0 || len(authProxyEgress) == 0 {
 		t.Fatal("the controllers render must hold the auth-proxy's routing, its egress and oauth2-proxy's ReferenceGrant")
 	}
 	granted := 0
@@ -422,6 +447,15 @@ func TestBulwarkSitsBehindTheSSOChain(t *testing.T) {
 	if granted != 1 {
 		t.Fatalf("oauth2-proxy's ReferenceGrant must admit Bulwark's route exactly once, got %d", granted)
 	}
+	// TRUSTED_PROXY_DEPTH=1 is right only while the auth-proxy trusts no one's
+	// forwarded headers: its one entry point may carry nothing but its address.
+	var static map[string]any
+	if err := yaml.Unmarshal([]byte(staticConfig), &static); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(mapping(t, static["entryPoints"]), map[string]any{"web": map[string]any{"address": ":8080"}}) {
+		t.Fatalf("the auth-proxy's entry point must not trust forwarded headers, got %v", static["entryPoints"])
+	}
 	var http map[string]any
 	if err := yaml.Unmarshal([]byte(dynamic), &http); err != nil {
 		t.Fatal(err)
@@ -431,6 +465,10 @@ func TestBulwarkSitsBehindTheSSOChain(t *testing.T) {
 	wantRouter := map[string]any{"rule": "Host(`mail.${domain}`)", "entryPoints": []any{"web"}, "middlewares": []any{"forwarded-proto-https"}, "service": "bulwark"}
 	if !reflect.DeepEqual(router, wantRouter) {
 		t.Fatalf("the auth-proxy must route mail.${domain} to Bulwark with the client's scheme restored, got %v", router)
+	}
+	scheme := mapping(t, mapping(t, root["middlewares"])["forwarded-proto-https"])
+	if !reflect.DeepEqual(scheme, map[string]any{"headers": map[string]any{"customRequestHeaders": map[string]any{"X-Forwarded-Proto": "https"}}}) {
+		t.Fatalf("the scheme middleware must set X-Forwarded-Proto to https and nothing else, got %v", scheme)
 	}
 	service := mapping(t, mapping(t, mapping(t, root["services"])["bulwark"])["loadBalancer"])
 	if !reflect.DeepEqual(service["servers"], []any{map[string]any{"url": "http://bulwark.bulwark.svc.cluster.local:80"}}) {
