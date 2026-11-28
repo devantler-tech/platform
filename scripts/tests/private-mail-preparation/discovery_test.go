@@ -6,18 +6,62 @@ import (
 	"testing"
 )
 
+// clientAddressFilter is what every route to the mail server's client proxy must
+// carry: the Gateway writes the client address, and nothing the client sent in
+// its place survives. Without it a request with its own X-Forwarded-For is
+// answered 400, or reaches the server as an address the client chose.
+var clientAddressFilter = map[string]any{
+	"type": "RequestHeaderModifier",
+	"requestHeaderModifier": map[string]any{
+		"set":    []any{map[string]any{"name": "X-Forwarded-For", "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"}},
+		"remove": []any{"Forwarded", "X-Real-IP"},
+	},
+}
+
+// Every route to the mail server's client proxy must set the client address
+// itself, whichever names and paths it serves.
+func TestEveryMailRouteSetsTheClientAddress(t *testing.T) {
+	routes := 0
+	for _, item := range render(t, "k8s/providers/hetzner/apps") {
+		metadata, _ := item["metadata"].(map[string]any)
+		if item["kind"] != "HTTPRoute" || metadata["namespace"] != "private-mail" {
+			continue
+		}
+		for _, rule := range sequence(t, mapping(t, item["spec"])["rules"]) {
+			backends := sequence(t, mapping(t, rule)["backendRefs"])
+			if backend := mapping(t, backends[0]); len(backends) != 1 || backend["name"] != "private-mail" {
+				continue
+			}
+			routes++
+			found := false
+			for _, filter := range sequence(t, mapping(t, rule)["filters"]) {
+				found = found || reflect.DeepEqual(filter, clientAddressFilter)
+			}
+			if !found {
+				t.Fatalf("HTTPRoute %s must replace the client address the client sent", metadata["name"])
+			}
+		}
+	}
+	if routes < 3 {
+		t.Fatalf("the mail route, autoconfig and mta-sts must all be checked, got %d", routes)
+	}
+}
+
 // The names mail software looks up on the domain (#6662). Each serves one document
 // the mail server already produces, by GET, on an exact path: nothing else of
 // Stalwart's web side, sign-in and administration included, is reachable on them.
 // Both stay DNS-only, like every company Email host.
 func TestMailDiscoveryServesOnlyItsDocuments(t *testing.T) {
 	objects := render(t, "k8s/providers/hetzner/apps")
-	hsts := []any{map[string]any{
-		"type": "ResponseHeaderModifier",
-		"responseHeaderModifier": map[string]any{"set": []any{
-			map[string]any{"name": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload"},
-		}},
-	}}
+	filters := []any{
+		map[string]any{
+			"type": "ResponseHeaderModifier",
+			"responseHeaderModifier": map[string]any{"set": []any{
+				map[string]any{"name": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload"},
+			}},
+		},
+		clientAddressFilter,
+	}
 	get := func(path string) any {
 		return map[string]any{"method": "GET", "path": map[string]any{"type": "Exact", "value": path}}
 	}
@@ -37,7 +81,7 @@ func TestMailDiscoveryServesOnlyItsDocuments(t *testing.T) {
 		wantParents := []any{map[string]any{"name": "platform", "namespace": "kube-system", "sectionName": want.listener}}
 		wantRules := []any{map[string]any{
 			"matches":     want.matches,
-			"filters":     hsts,
+			"filters":     filters,
 			"backendRefs": []any{map[string]any{"name": "private-mail", "port": 8080}},
 		}}
 		if !reflect.DeepEqual(spec["hostnames"], []any{want.hostname}) || !reflect.DeepEqual(spec["parentRefs"], wantParents) {

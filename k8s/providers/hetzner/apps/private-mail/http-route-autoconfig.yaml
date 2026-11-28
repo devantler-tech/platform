@@ -33,6 +33,17 @@ spec:
             set:
               - name: Strict-Transport-Security
                 value: max-age=63072000; includeSubDomains; preload
+        # The client proxy takes the client address from X-Forwarded-For, so the
+        # Gateway sets it itself and drops what the client sent, as on the mail
+        # route: a client cannot pose as another address.
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: X-Forwarded-For
+                value: "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
+            remove:
+              - Forwarded
+              - X-Real-IP
       backendRefs:
         - name: private-mail
           port: 8080
