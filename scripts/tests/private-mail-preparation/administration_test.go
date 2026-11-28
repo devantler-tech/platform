@@ -217,10 +217,10 @@ func TestAdministrationExposesOnlyNormalManagement(t *testing.T) {
 	if annotations["gethomepage.dev/enabled"] != "true" || annotations["gethomepage.dev/name"] != "Stalwart" || annotations["gethomepage.dev/href"] != "https://stalwart.${domain}/admin" {
 		t.Fatal("the serving route must register a usable Stalwart Homepage entry on Stalwart's own hostname")
 	}
-	// Stalwart's web side moves to stalwart.${domain}; mail.${domain} keeps
-	// serving it until Bulwark takes that name (#6662).
-	if !reflect.DeepEqual(mapping(t, route["spec"])["hostnames"], []any{"mail.${domain}", "stalwart.${domain}"}) {
-		t.Fatal("administration must answer on its current and its new hostname, and its Homepage link must use one of them")
+	// Stalwart's web side has its own name; mail.${domain} is the Bulwark
+	// webmail's (#6662).
+	if !reflect.DeepEqual(mapping(t, route["spec"])["hostnames"], []any{"stalwart.${domain}"}) {
+		t.Fatal("administration must answer on its own hostname only, the one its Homepage link uses")
 	}
 	certificate := mapping(t, object(t, objects, "Certificate", "private-mail")["spec"])
 	if certificate["secretName"] != "private-mail-tls" || !reflect.DeepEqual(certificate["dnsNames"], []any{"mail.${domain}"}) {
@@ -253,8 +253,8 @@ func TestAdministrationRouteAllowsOnlyBulwarkOrigin(t *testing.T) {
 	for _, path := range []string{"k8s/bases/apps/private-mail-administration", "k8s/providers/hetzner/apps"} {
 		route := object(t, render(t, path), "HTTPRoute", "private-mail")
 		spec := mapping(t, route["spec"])
-		if !reflect.DeepEqual(spec["hostnames"], []any{"mail.${domain}", "stalwart.${domain}"}) {
-			t.Fatalf("%s: the route must serve Stalwart on both hostnames", path)
+		if !reflect.DeepEqual(spec["hostnames"], []any{"stalwart.${domain}"}) {
+			t.Fatalf("%s: the route must serve Stalwart on its own hostname only, so Bulwark's is never shared", path)
 		}
 		var responses []any
 		for _, rule := range sequence(t, spec["rules"]) {
@@ -270,7 +270,7 @@ func TestAdministrationRouteAllowsOnlyBulwarkOrigin(t *testing.T) {
 		if path == "k8s/providers/hetzner/apps" {
 			annotations := mapping(t, mapping(t, route["metadata"])["annotations"])
 			if annotations["external-dns.kubernetes.io/cloudflare-proxied"] != "false" {
-				t.Fatal("both hostnames must be published DNS-only, like the mail host")
+				t.Fatal("the hostname must be published DNS-only, like the mail host")
 			}
 		}
 	}

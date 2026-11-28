@@ -97,6 +97,15 @@ data:
           rule: "Host(`data-products.${domain}`)"
           entryPoints: ["web"]
           service: data-products
+        # Bulwark, the company webmail. Prod-only (it ships only via the hetzner
+        # overlay), so this router is inert on local/CI. Bulwark signs its
+        # cookies' Secure flag and its HSTS from X-Forwarded-Proto, so it needs
+        # the real scheme.
+        bulwark:
+          rule: "Host(`mail.${domain}`)"
+          entryPoints: ["web"]
+          middlewares: ["forwarded-proto-https"]
+          service: bulwark
       middlewares:
         longhorn-read-only-headers:
           headers:
@@ -165,3 +174,8 @@ data:
           loadBalancer:
             servers:
               - url: "http://data-product-controller.data-product-controller.svc.cluster.local:80"
+        # Bulwark (Service bulwark :80 -> pod :3000). Prod-only and inert on local.
+        bulwark:
+          loadBalancer:
+            servers:
+              - url: "http://bulwark.bulwark.svc.cluster.local:80"

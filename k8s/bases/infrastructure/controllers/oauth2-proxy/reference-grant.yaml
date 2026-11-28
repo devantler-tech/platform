@@ -15,6 +15,12 @@ spec:
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
       namespace: actual-budget
+    # The webmail HTTPRoute (bulwark) backends to the oauth2-proxy Service for
+    # SSO. Prod-only (Bulwark ships only via the hetzner overlay); inert on
+    # local/CI where the bulwark namespace has no HTTPRoute.
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: bulwark
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
       namespace: homepage

@@ -54,7 +54,7 @@ func TestIngressPublicProbeHasFixedTargetAndRefusesRedirectsOrLargeBodies(t *tes
 			client := ingressHTTPClient()
 			client.Transport = ingressRoundTrip(func(r *http.Request) (*http.Response, error) {
 				calls++
-				if r.URL.Scheme != "https" || r.URL.Host != "mail.platform.devantler.tech" || r.URL.Path != readinessPath || r.URL.RawQuery != "" || r.Method != "GET" || len(r.Header) != 0 {
+				if r.URL.Scheme != "https" || r.URL.Host != "stalwart.platform.devantler.tech" || r.URL.Path != readinessPath || r.URL.RawQuery != "" || r.Method != "GET" || len(r.Header) != 0 {
 					t.Fatal("probe target or credential boundary changed")
 				}
 				code, body := 200, "ok"

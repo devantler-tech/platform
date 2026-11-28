@@ -1,6 +1,5 @@
-# Bulwark 1.22.0, the webmail for the company mailbox (#6662), launched dark:
-# no route reaches it until #6662's swap step puts it at mail.${domain} behind
-# GitHub SSO. See docs/operations/bulwark.md.
+# Bulwark 1.22.0, the webmail for the company mailbox (#6662), at
+# mail.${domain} behind GitHub SSO. See docs/operations/bulwark.md.
 #
 # Settings, verified against the Bulwark source at 1.22.0 (lib/admin/types.ts,
 # lib/admin/paths.ts, lib/admin/stalwart-admin-access.ts):
@@ -26,7 +25,12 @@
 # - LOGIN_SHOW_REMEMBER_ME, BROWSER_SESSION_SIGN_IN: "remember me" is offered
 #   and off unless ticked; an unticked sign-in lasts until the browser closes.
 #   The idle and maximum session limits are in the ConfigMap's policy.json.
-# - TRUSTED_PROXY_DEPTH=1: sign-in limits key on the address one proxy back.
+# - TRUSTED_PROXY_DEPTH=1: the client address is the rightmost X-Forwarded-For
+#   entry. The auth-proxy (Traefik) trusts no one's X-Forwarded-* headers, so it
+#   drops the ones it receives and writes its own peer as the only entry. A
+#   client cannot add entries, and the address Bulwark sees is always an
+#   oauth2-proxy pod's: its per-address sign-in limits apply to everyone
+#   together. That is acceptable because every request has already passed SSO.
 # - HOSTNAME: Next.js listens on this address; Kubernetes otherwise sets it to
 #   the pod's name.
 #
