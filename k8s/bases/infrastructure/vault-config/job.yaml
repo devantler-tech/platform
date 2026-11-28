@@ -1200,25 +1200,14 @@ spec:
               }
               POLICY
 
-              # The one-time mailbox history copy (#5481): the existing mail
-              # provider's sign-in, and the app password it signs in to the new
-              # mailbox with (the account has two-factor sign-in, so its own
-              # password cannot sign in over IMAP). Exact keys read only, the
-              # same shape as the storage key reader above.
-              bao policy write infra-icloud-readonly - <<'POLICY'
-              path "secret/data/infrastructure/apple/icloud" {
-                capabilities = ["read"]
-              }
-              path "secret/data/infrastructure/email/history-import" {
-                capabilities = ["read"]
-              }
-              path "auth/token/lookup-self" {
-                capabilities = ["read"]
-              }
-              path "auth/token/revoke-self" {
-                capabilities = ["update"]
-              }
-              POLICY
+              # The one-time mailbox history copy was removed from the platform
+              # (#5481); drop its role and the read policy only that role held.
+              # Deleting an absent one succeeds, so re-runs are no-ops, and a
+              # restored snapshot cannot bring the grant back. No workload can
+              # read the two sign-ins it used; they stay in OpenBao until the
+              # maintainer deletes them.
+              bao delete auth/kubernetes/role/email-history-import
+              bao policy delete infra-icloud-readonly
 
               # Read-only replacement preflight (#5836): the Raft membership the
               # quorum judge decides on, and revoking its own token when done.
@@ -1590,20 +1579,6 @@ spec:
                 "token_max_ttl": 3600
               }
               EMAIL_STORAGE_ROLE
-
-              # The one-time mailbox history copy's own identity (#5481). Like
-              # the storage role, it neither seeds a key nor widens the shared
-              # External Secrets role.
-              bao write auth/kubernetes/role/email-history-import - <<'EMAIL_HISTORY_ROLE'
-              {
-                "bound_service_account_names": ["email-history-import"],
-                "bound_service_account_namespaces": ["private-mail"],
-                "token_policies": ["infra-icloud-readonly"],
-                "token_no_default_policy": true,
-                "token_ttl": 3600,
-                "token_max_ttl": 3600
-              }
-              EMAIL_HISTORY_ROLE
 
               # The source-owned SecretStore uses only this namespaced identity.
               # Explicit JSON preserves array/boolean types; no default policy is
