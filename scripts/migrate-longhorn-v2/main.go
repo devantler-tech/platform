@@ -25,6 +25,7 @@ func main() {
 		return
 	}
 	target := os.Getenv("LONGHORN_V2_NODE")
+	var detachedVolume string
 	var authorization error
 	switch operation {
 	case "prepare-worker":
@@ -65,6 +66,8 @@ func main() {
 		authorization = authorizeHostReboot(os.Getenv, target)
 	case "observe-database":
 		authorization = authorizeCNPGObservation(os.Getenv)
+	case observeCNPGStreamOperation:
+		authorization = authorizeCNPGStreamObservation(os.Getenv)
 	case observeCorootKeeperOperation:
 		authorization = authorizeCorootKeeperObservation(os.Getenv)
 	case observeCorootClickHouseOperation:
@@ -74,7 +77,7 @@ func main() {
 	case transferCorootKeeperOperation:
 		_, authorization = authorizeCorootKeeperOperation(os.Getenv, operation)
 	case openBaoPairOperation:
-		_, authorization = authorizeOpenBaoPair(os.Getenv)
+		_, _, authorization = authorizeOpenBaoPair(os.Getenv)
 	case openBaoPairResumeOperation:
 		_, _, authorization = authorizeOpenBaoPairResume(os.Getenv)
 	case cnpgArchiveProofOperation:
@@ -87,6 +90,8 @@ func main() {
 		_, _, authorization = authorizeUmamiStandbyObservation(os.Getenv)
 	case providerCNPGStandbyObservation:
 		_, authorization = authorizeProviderCNPGStandby(os.Getenv)
+	case replaceProviderCNPGStandbyOperation, resumeProviderCNPGStandbyOperation, recoverProviderCNPGStandbyOperation, providerV2SwitchoverOperation:
+		_, authorization = authorizeProviderCNPGReplacement(os.Getenv, operation)
 	case umamiStandbyReplacementOperation, umamiV2SwitchoverOperation:
 		_, _, authorization = authorizeUmamiStandbyTarget(os.Getenv, operation)
 	case weddingV2SwitchoverOperation:
@@ -109,6 +114,8 @@ func main() {
 		authorization = authorizeActualBudgetBackup(os.Getenv)
 	case actualBudgetRestoreOperation, actualBudgetRestoreResume, actualBudgetRestoreRetry:
 		_, authorization = authorizeActualBudgetRestore(os.Getenv)
+	case detachedV1SourceOperation:
+		detachedVolume, authorization = authorizeDetachedV1Source(os.Getenv)
 	case retainV1SourceOperation:
 		authorization = authorizeV1SourceRetention(os.Getenv)
 	case retainProviderSourceOperation:
@@ -130,6 +137,16 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 110*time.Minute)
 	defer cancel()
+	if operation == detachedV1SourceOperation {
+		c := client{run: detachedV1SourceReadCommand, context: "admin@prod"}
+		receipt, err := c.observeDetachedV1Source(ctx, os.Getenv("GITHUB_SHA"), detachedVolume)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Detached V1 source qualification held")
+			os.Exit(1)
+		}
+		fmt.Printf("DETACHED_V1_SOURCE=VERIFIED phase=%s bytes=%d digest=%s writes=0\n", receipt.Phase, receipt.Bytes, receipt.Digest)
+		return
+	}
 	if operation == prepareActualBudgetScratch || operation == retireActualBudgetScratch {
 		confirmation, err := authorizeActualBudgetScratch(os.Getenv)
 		if err == nil {
@@ -314,6 +331,20 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	if operation == observeCNPGStreamOperation {
+		c := client{run: execute, context: "admin@prod"}
+		binding, err := resolveCNPGStreamSource(ctx, c, os.Getenv("LONGHORN_V2_DATABASE"), os.Getenv("GITHUB_SHA"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		role := "primary"
+		if binding.State.InRecovery {
+			role = "standby"
+		}
+		fmt.Printf("CNPG_STREAM_SOURCE=VERIFIED role=%s tlsRefs=BOUND tlsHandshake=UNVERIFIED walSenders=AVAILABLE storage=BOUND writes=0\n", role)
+		return
+	}
 	if operation == observeCorootKeeperOperation {
 		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
 		receipt, err := observeCorootKeeperQuorum(ctx, c, os.Getenv("GITHUB_SHA"), os.Getenv("GITHUB_RUN_ID"))
@@ -367,10 +398,10 @@ func main() {
 		return
 	}
 	if operation == openBaoPairOperation {
-		input, err := authorizeOpenBaoPair(os.Getenv)
+		input, prior, err := authorizeOpenBaoPair(os.Getenv)
 		if err == nil {
 			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
-			err = runOpenBaoPairCutover(ctx, c, input, os.Getenv("GITHUB_SHA"), os.Getenv("GITHUB_RUN_ID"),
+			err = runOpenBaoPairCutover(ctx, c, input, prior, os.Getenv("GITHUB_SHA"), os.Getenv("GITHUB_RUN_ID"),
 				os.Getenv("HCLOUD_TOKEN"), os.Getenv("OPENBAO_VERSION"))
 		}
 		if err != nil {
@@ -475,6 +506,22 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("WEDDING_V2_STANDBY_REPLACEMENT=VERIFIED originalStorage=RETAINED replicas=3 physicalReplay=VERIFIED")
+		return
+	}
+	if operation == replaceProviderCNPGStandbyOperation || operation == resumeProviderCNPGStandbyOperation ||
+		operation == recoverProviderCNPGStandbyOperation || operation == providerV2SwitchoverOperation {
+		replacementContext, stop := context.WithTimeout(ctx, 30*time.Minute)
+		defer stop()
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		if err := runProviderCNPGReplacement(replacementContext, c, os.Getenv, operation); err != nil {
+			fmt.Fprintln(os.Stderr, "Provider database storage operation held:", err)
+			os.Exit(1)
+		}
+		if operation == providerV2SwitchoverOperation {
+			fmt.Println("PROVIDER_CNPG_V2_PRIMARY=VERIFIED originalStorage=RETAINED replicas=3 writerRoute=VERIFIED physicalHistory=VERIFIED")
+			return
+		}
+		fmt.Println("PROVIDER_CNPG_V2_STANDBY_REPLACEMENT=VERIFIED originalStorage=RETAINED replicas=3 physicalReplay=VERIFIED")
 		return
 	}
 	if operation == umamiV2SwitchoverOperation || operation == weddingV2SwitchoverOperation {
