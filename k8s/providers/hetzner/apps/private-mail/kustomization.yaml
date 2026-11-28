@@ -14,6 +14,14 @@ resources:
   - service.yaml
   # Its DNS-only host, mail.devantler.tech.
   - dns-endpoint.yaml
+  # What mail software looks up on the domain itself (#6662): the settings mail
+  # apps ask autoconfig.devantler.tech for, and the transport policy senders
+  # read at mta-sts.devantler.tech. The gateway's listeners name this certificate.
+  - certificate-mail-discovery.yaml
+  - reference-grant-mail-discovery.yaml
+  - http-route-autoconfig.yaml
+  - http-route-mta-sts.yaml
+  - dns-endpoint-mail-discovery.yaml
   # Inputs for the one-time mailbox history copy from the existing provider
   # (#5481): its sign-in through a scoped OpenBao role, and the domain's
   # address inventory as an encrypted Secret. Removed with the importer.

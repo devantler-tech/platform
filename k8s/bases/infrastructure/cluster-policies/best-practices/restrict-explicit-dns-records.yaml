@@ -17,8 +17,9 @@ metadata:
     policies.kyverno.io/description: >-
       Limits explicit ExternalDNS records to the owning product's namespace and
       the approved DNS-only records: the documentation CNAME, company Email's
-      Amazon SES records and the mail server's host. Tenant labels do not grant DNS
-      ownership. New records require a reviewed allow-list change.
+      Amazon SES records, the mail server's host and the mail domain's MTA-STS
+      marker. Tenant labels do not grant DNS ownership. New records require a
+      reviewed allow-list change.
 spec:
   validationActions:
     - Deny
@@ -113,6 +114,19 @@ spec:
             "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
           }
         ]
+    # The mail domain's MTA-STS policy marker (#6662), DNS-only and owned by one
+    # DNSEndpoint in the private-mail namespace. Its id changes with the policy.
+    - name: mailDiscoveryEndpoints
+      expression: >-
+        [
+          {
+            "dnsName": dyn("_mta-sts.devantler.tech"),
+            "recordType": dyn("TXT"),
+            "recordTTL": dyn(300),
+            "targets": dyn(["v=STSv1; id=2026112801"]),
+            "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
+          }
+        ]
   validations:
     # CEL equality compares the complete endpoint list, field by field and
     # without wildcard matching: extra targets, endpoints, routing fields or
@@ -125,7 +139,10 @@ spec:
          object.?spec.?endpoints.orValue([]) == variables.companyMailEndpoints) ||
         (object.metadata.namespace == 'private-mail' &&
          object.metadata.name == 'mail-server' &&
-         object.?spec.?endpoints.orValue([]) == variables.mailServerEndpoints)
+         object.?spec.?endpoints.orValue([]) == variables.mailServerEndpoints) ||
+        (object.metadata.namespace == 'private-mail' &&
+         object.metadata.name == 'mail-discovery' &&
+         object.?spec.?endpoints.orValue([]) == variables.mailDiscoveryEndpoints)
       message: >-
         Explicit DNS records require platform ownership and an approved
         endpoint, target, record type and DNS-only provider configuration.

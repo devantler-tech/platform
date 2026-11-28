@@ -126,3 +126,49 @@
       kinds:
         - group: gateway.networking.k8s.io
           kind: HTTPRoute
+# The names mail software looks up on the domain itself (#6662): autoconfig, where
+# mail apps find their settings, and mta-sts, where senders find the mail server's
+# transport policy. Their certificate is private-mail/mail-discovery-tls
+# (apps/private-mail/certificate-mail-discovery.yaml), which
+# apps/private-mail/reference-grant-mail-discovery.yaml lets this Gateway read.
+# Each listener serves the one route in apps/private-mail that names it.
+- op: add
+  path: /spec/listeners/-
+  value:
+    name: https-autoconfig-devantler-tech
+    hostname: autoconfig.devantler.tech
+    port: 443
+    protocol: HTTPS
+    tls:
+      mode: Terminate
+      certificateRefs:
+        - kind: Secret
+          group: ""
+          namespace: private-mail
+          name: mail-discovery-tls
+    allowedRoutes:
+      namespaces:
+        from: All
+      kinds:
+        - group: gateway.networking.k8s.io
+          kind: HTTPRoute
+- op: add
+  path: /spec/listeners/-
+  value:
+    name: https-mta-sts-devantler-tech
+    hostname: mta-sts.devantler.tech
+    port: 443
+    protocol: HTTPS
+    tls:
+      mode: Terminate
+      certificateRefs:
+        - kind: Secret
+          group: ""
+          namespace: private-mail
+          name: mail-discovery-tls
+    allowedRoutes:
+      namespaces:
+        from: All
+      kinds:
+        - group: gateway.networking.k8s.io
+          kind: HTTPRoute

@@ -1,0 +1,34 @@
+# The mail server's transport policy (RFC 8461, #6662), which senders read before
+# delivering: Stalwart serves it at /.well-known/mta-sts.txt with the mail host
+# and the mode. Only that document is served here, by GET. DNS-only, like every
+# company Email host: a proxy in between would terminate the TLS the policy is
+# about.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: mta-sts
+  namespace: private-mail
+  annotations:
+    external-dns.kubernetes.io/cloudflare-proxied: "false"
+spec:
+  parentRefs:
+    - name: platform
+      namespace: kube-system
+      sectionName: https-mta-sts-devantler-tech
+  hostnames:
+    - mta-sts.devantler.tech
+  rules:
+    - matches:
+        - method: GET
+          path:
+            type: Exact
+            value: /.well-known/mta-sts.txt
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Strict-Transport-Security
+                value: max-age=63072000; includeSubDomains; preload
+      backendRefs:
+        - name: private-mail
+          port: 8080

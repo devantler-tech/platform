@@ -1,0 +1,18 @@
+# Lets the shared platform Gateway (kube-system) terminate TLS for the mail
+# discovery listeners with the Secret from certificate-mail-discovery.yaml. It
+# names that one Secret only: the mail server's own private-mail-tls is not
+# readable through it.
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: platform-gateway-mail-discovery-tls
+  namespace: private-mail
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      namespace: kube-system
+  to:
+    - group: ""
+      kind: Secret
+      name: mail-discovery-tls
