@@ -358,8 +358,9 @@ func TestReserveSurvivesAWorkerReboot(t *testing.T) {
 func TestPendingReserveDoesNotBlockOtherOperations(t *testing.T) {
 	f := newReserveFlow(t)
 	f.broken = true
-	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	f.afterWrite = func(string) { time.AfterFunc(100*time.Millisecond, cancel) }
 	if err := f.a.registerRetainedReserve(ctx); err == nil || !slices.Equal(f.writes, []string{"add"}) || f.enabled() {
 		t.Fatalf("an unusable disk was sealed or opened: %v %v", f.writes, err)
 	}
