@@ -3,8 +3,8 @@
 # the mail server's own load balancer (private-mail-public). These are its
 # public addresses; a new load balancer needs a reviewed change to both this
 # record and restrict-explicit-dns-records, which admits exactly this endpoint
-# list in this namespace and under this name. The domain's MX records still
-# point at iCloud and are not managed here.
+# list in this namespace and under this name. The domain's MX record names this
+# host; devantler-tech/cloudflare manages that record, not this one.
 apiVersion: externaldns.k8s.io/v1alpha1
 kind: DNSEndpoint
 metadata:
