@@ -4,6 +4,8 @@
 # - gh for the GitHub API, jq and yq for JSON and YAML, and curl.
 # - GNU coreutils in place of BusyBox's: the engineer's pre-flight scripts use
 #   GNU `timeout` and `date` options.
+# - Perl, which some of the monorepo's script tests run, and Node.js with npm
+#   for the products and checks written in JavaScript.
 # - Go, from an upstream release: the pre-flight scripts build Go guards whose
 #   go.mod needs a newer Go than Alpine packages, and a run cannot download a
 #   toolchain.
@@ -43,8 +45,9 @@ USER 0
 # published image is pinned by digest wherever it runs, so versions are not
 # pinned here.
 # hadolint ignore=DL3018
-RUN apk add --no-cache coreutils curl github-cli jq yq-go && \
+RUN apk add --no-cache coreutils curl github-cli jq nodejs npm perl yq-go && \
     gh --version && jq --version && yq --version && curl --version && \
+    node --version && npm --version && perl -v && \
     case "$(timeout --version) $(date --version)" in \
       *'GNU coreutils'*' '*'GNU coreutils'*) ;; \
       *) echo 'BusyBox still shadows GNU timeout or date' >&2; exit 1 ;; \
