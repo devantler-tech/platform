@@ -658,6 +658,7 @@ jobs:
               - 'scripts/tests/test-agentic-engineer-lane-store-lease.sh'
               - 'scripts/tests/test-agentic-engineer-lane-store-gateway.sh'
               - 'scripts/tests/test-agentic-engineer-cluster-reader.sh'
+              - 'scripts/tests/test-claude-engineer-lane.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
               - 'scripts/kagent-claude-harness/**'
               - 'scripts/tests/test-anthropic-proxy-envoy-config.sh'
@@ -2771,6 +2772,14 @@ jobs:
         run: |
           shellcheck scripts/tests/test-kagent-claude-harness-wrapper.sh scripts/kagent-claude-harness/claude scripts/kagent-claude-harness/lane-redact
           bash scripts/tests/test-kagent-claude-harness-wrapper.sh
+
+      - name: 🤖 Validate the Claude engineer lane
+        if: needs.changes.outputs.k8s == 'true'
+        # Checks the lane's rendered limits, and runs its sign-in store: signed in with
+        # the subscription at the set effort, no per-token route, and no schedule.
+        run: |
+          shellcheck scripts/tests/test-claude-engineer-lane.sh
+          bash scripts/tests/test-claude-engineer-lane.sh
 
       - name: 🔑 Validate the Anthropic proxy's Envoy bootstrap
         if: needs.changes.outputs.k8s == 'true'

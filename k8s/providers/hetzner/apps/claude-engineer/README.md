@@ -1,0 +1,43 @@
+# The Claude engineer lane on the subscription
+
+Claude Code in kagent, signed in with the subscription and never billed per token
+([devantler-tech/monorepo#4940](https://github.com/devantler-tech/monorepo/issues/4940), ADR 0015). It
+has no schedule. For now it is an agent in kagent's UI that a person starts by hand for a bounded test,
+with no repository, no GitHub credential and no client work or client data.
+
+## What keeps it in
+
+- **Billing:** the image's `claude` wrapper removes every variable that could choose an API key,
+  another provider or another address, and refuses anything that is not a subscription sign-in. The
+  key kagent requires is random, and the API-credit lane's proxy is not among the addresses this
+  sandbox reaches. Extra usage stays off in the account, so a limit stops a run.
+- **Network:** Substrate's gateway carries only what `agent.yaml` names: Anthropic, GitHub without a
+  credential, and the sign-in store. No address, no local network, no cluster service but that store.
+- **Sign-in:** a variable inside the run, read from the store when the run starts. Output passes
+  through a redactor. The agent can read its own sign-in, so a run that sets out to leak it could
+  still send it to a listed host that takes text; no other credential is there to leak.
+- **Effort:** `xhigh`, set in `harness.yaml`. The harness's own default is `medium`.
+
+## Give it its sign-in
+
+Only the maintainer does this. Before it, the store answers 404 and the wrapper runs nothing.
+
+1. Check in the account that extra usage is off.
+2. In a terminal of your own: `claude setup-token`, and approve it in the browser.
+3. In OpenBao, store the token at `secret/apps/kagent/claude-sign-in`, property `token`. Never paste it
+   anywhere else.
+4. Say that it is there. The External Secret that brings it into the cluster merges then, not before:
+   one without its value would hold up production deploys.
+
+## Check it
+
+Open the agent `claude-engineer` in kagent's UI, start a session, and send the message in `probe.md`.
+The run holds when every line ends in `ok`, the account's usage page shows it on the subscription, and
+the API workspace shows nothing.
+
+## Revoke
+
+Do the first step first when a leak is suspected.
+
+1. In the Claude account's settings, log out of all devices and remove the token's authorisation.
+2. Delete the value in OpenBao and take the External Secret out of Git.

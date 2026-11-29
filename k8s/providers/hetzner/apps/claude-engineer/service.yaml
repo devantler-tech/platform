@@ -1,0 +1,14 @@
+# Reached only through Substrate's egress gateway (cilium-network-policy.yaml).
+apiVersion: v1
+kind: Service
+metadata:
+  name: claude-sign-in
+  namespace: agentic-engineer
+spec:
+  selector:
+    app.kubernetes.io/name: claude-sign-in
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP

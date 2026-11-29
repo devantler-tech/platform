@@ -1,0 +1,102 @@
+# Hands the Claude lane its subscription sign-in when a run starts
+# (devantler-tech/monorepo#4940). kagent gives a run only literal variables, so
+# the image's `claude` wrapper reads it here and sets it as a variable inside the
+# run. It is not in the path to Anthropic: the run talks to Anthropic itself.
+#
+# The sign-in is optional, so the store is healthy before it exists. Until then
+# it answers 404 and the wrapper runs nothing.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: claude-sign-in
+  namespace: agentic-engineer
+  labels:
+    app.kubernetes.io/name: claude-sign-in
+    platform.devantler.tech/replica-floor: exempt
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: claude-sign-in
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: claude-sign-in
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: store
+          image: docker.io/rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+          imagePullPolicy: IfNotPresent
+          args:
+            - serve
+            - http
+            - /sign-in
+            - --addr=:8080
+            - --read-only
+            - --copy-links
+            - --dir-cache-time=0
+            - --htpasswd=/access/htpasswd
+            - --config=/tmp/rclone.conf
+            - --cache-dir=/tmp/cache
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 5m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: sign-in
+              mountPath: /sign-in
+              readOnly: true
+            - name: access
+              mountPath: /access
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: sign-in
+          secret:
+            secretName: claude-sign-in
+            optional: true
+            defaultMode: 0440
+            items:
+              - key: token
+                path: token
+        - name: access
+          secret:
+            secretName: claude-sign-in-access
+            defaultMode: 0440
+            items:
+              - key: htpasswd
+                path: htpasswd
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

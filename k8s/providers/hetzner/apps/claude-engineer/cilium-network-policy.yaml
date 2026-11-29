@@ -1,0 +1,25 @@
+# The sign-in store takes requests only from Substrate's egress gateway, which
+# carries them only for a sandbox whose egress policy names it, and it reaches
+# nothing. The namespace's own policy leaves it out
+# (agentic-engineer/cilium-network-policy-agents.yaml).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-claude-sign-in
+  namespace: agentic-engineer
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: claude-sign-in
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
