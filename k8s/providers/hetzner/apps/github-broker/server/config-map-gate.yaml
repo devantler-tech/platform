@@ -130,9 +130,11 @@ data:
                               audiences:
                                 - sts.${domain}
                               require_expiration: true
-                              # The kubelet's tokens last an hour. One that outlives its
-                              # workload, which no offline check can see, is refused.
-                              max_lifetime: 3600s
+                              # What is left of a token's life: the kubelet's last an hour,
+                              # and a minute allows for clocks that differ. A token that
+                              # outlives its workload, which no offline check can see, is
+                              # refused.
+                              max_lifetime: 3660s
                               from_headers:
                                 - name: Authorization
                                   value_prefix: "Bearer "

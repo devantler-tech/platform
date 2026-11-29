@@ -100,7 +100,7 @@ provider="${filters}[] | select(.name == \"envoy.filters.http.jwt_authn\") | .ty
   fail 'every path must require a verified token'
 # The cluster's provider, without its key: the pinned one is a public key alone.
 # shellcheck disable=SC2016 # the literal Flux variable, substituted at deploy time.
-[[ "$(yq -o=json -I=0 "${provider} | .providers.platform | del(.local_jwks)" "${work}/shipped.yaml" | jq -cS .)" == "$(jq -cnS --arg iss "https://${platform_host}" '{issuer: $iss, audiences: ["sts.${domain}"], require_expiration: true, max_lifetime: "3600s", from_headers: [{name: "Authorization", value_prefix: "Bearer "}], forward: true, payload_in_metadata: "platform"}')" ]] ||
+[[ "$(yq -o=json -I=0 "${provider} | .providers.platform | del(.local_jwks)" "${work}/shipped.yaml" | jq -cS .)" == "$(jq -cnS --arg iss "https://${platform_host}" '{issuer: $iss, audiences: ["sts.${domain}"], require_expiration: true, max_lifetime: "3660s", from_headers: [{name: "Authorization", value_prefix: "Bearer "}], forward: true, payload_in_metadata: "platform"}')" ]] ||
   fail "the cluster's provider is not the reviewed one"
 yq "${provider} | .providers.platform.local_jwks.inline_string" "${work}/shipped.yaml" >"${work}/pinned.json"
 jq -e '(.keys | length) == 1 and all(.keys[]; (keys == ["alg", "e", "kid", "kty", "n", "use"]) and .kty == "RSA" and .alg == "RS256" and .use == "sig" and (.n | length) >= 342)' "${work}/pinned.json" >/dev/null ||
@@ -407,8 +407,8 @@ expect 403 'Audiences in Jwt are not allowed' "the API server's audience" "${exc
 expect 401 'Jwt is expired' 'an expired cluster token' "${exchange}" -H "$(workload_bearer '.exp = ($now - 3600) | .iat = ($now - 7200) | .nbf = ($now - 7200)')"
 expect 401 'Jwt verification fails' 'a cluster token without an expiry' "${exchange}" -H "$(workload_bearer 'del(.exp)')"
 # shellcheck disable=SC2016 # $now is a jq variable, not a shell one.
-expect 200 admitted 'a cluster token that lasts just under an hour' "${exchange}" -H "$(workload_bearer '.exp = ($now + 3590)')"
-for life in 7200 86400 31536000 3153600000; do
+expect 200 admitted 'a fresh one-hour cluster token from a clock half a minute ahead' "${exchange}" -H "$(workload_bearer '.exp = ($now + 3630) | .iat = ($now + 30) | .nbf = ($now + 30)')"
+for life in 3800 7200 86400 31536000 3153600000; do
   # shellcheck disable=SC2016 # $now is a jq variable, not a shell one.
   only "a cluster token that lasts ${life} s" -H "$(workload_bearer '.exp = ($now + '"${life}"')')"
   # shellcheck disable=SC2016

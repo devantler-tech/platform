@@ -469,7 +469,7 @@
           "                          audiences:",
           "                            - sts.${domain}",
           "                          require_expiration: true",
-          "                          max_lifetime: 3600s",
+          "                          max_lifetime: 3660s",
           "                          from_headers:",
           "                            - name: Authorization",
           "                              value_prefix: \"Bearer \"",

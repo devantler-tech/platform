@@ -107,7 +107,7 @@ grep -Fxq '  - oidc-issuer/' "${root}/k8s/providers/hetzner/apps/kustomization.y
 # named_elsewhere <root>: the files outside the app, below <root>/k8s, that name the issuer.
 named_elsewhere() {
   local broker="$1/k8s/providers/hetzner/apps/github-broker" file want
-  grep -rlE 'oidc-issuer|oidc\.(\$\{domain\}|platform\.devantler\.tech)' "$1/k8s" | grep -v "^$1/k8s/providers/hetzner/apps/oidc-issuer/" |
+  grep -rlE 'oidc-issuer|oidc\.(\$\{[A-Za-z_]+[}:]|platform\.devantler\.tech)' "$1/k8s" | grep -v "^$1/k8s/providers/hetzner/apps/oidc-issuer/" |
     while IFS= read -r file; do
       case "${file}" in
         "$1/k8s/providers/hetzner/apps/kustomization.yaml") continue ;;
@@ -122,7 +122,7 @@ named_elsewhere() {
 # open_routes <root>: the routes that would answer for any host, or for every name below the domain. Only
 # the redirect of plain HTTP may: it is on the HTTP listener alone.
 open_routes() {
-  grep -rlE 'kind: *["'"'"']?(HTTPRoute|GRPCRoute|TLSRoute)' "$1/k8s" | while IFS= read -r file; do
+  grep -rlE 'kind["'"'"']?: *["'"'"']?(HTTPRoute|GRPCRoute|TLSRoute)' "$1/k8s" | while IFS= read -r file; do
     # A list is a patch, not an object. A file that cannot be read counts as open.
     { yq -N -o=json -I=0 'select(tag == "!!map") | select(.kind == "HTTPRoute" or .kind == "GRPCRoute" or .kind == "TLSRoute")' "${file}" 2>/dev/null ||
       printf '{}\n'; } | jq -r --arg file "${file#"$1/"}" 'select((.spec.hostnames // []) == [] or any(.spec.hostnames[]; startswith("*")))
@@ -149,6 +149,8 @@ kind: CiliumClusterwideNetworkPolicy\nspec:\n  endpointSelector:\n    matchLabel
 kind: ClusterRoleBinding\nsubjects:\n  - {kind: ServiceAccount, name: oidc-issuer, namespace: oidc-issuer}\n
 kind: ReferenceGrant\nmetadata: {name: x, namespace: oidc-issuer}\n
 kind: HTTPRoute\nspec: {hostnames: [oidc.platform.devantler.tech]}\n
+kind: HTTPRoute\nspec: {hostnames: ["oidc.${other_domain}"]}\n
+{"kind": "HTTPRoute", "metadata": {"name": "x"}, "spec": {}}\n
 kind: HTTPRoute\nmetadata: {name: x}\nspec: {hostnames: ["*.${domain}"]}\n
 kind: HTTPRoute\nmetadata: {name: x}\nspec: {parentRefs: [{name: platform}]}\n
 kind: GRPCRoute\nmetadata: {name: x}\nspec: {hostnames: []}\n
