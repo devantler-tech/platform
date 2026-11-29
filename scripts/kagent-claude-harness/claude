@@ -7,10 +7,69 @@
 # adds the whole plugin, which the image bakes in at a pinned commit
 # (devantler-tech/monorepo#4868). Only a prompt run (-p) gets it; any other call,
 # such as the harness's --version probe, passes through unchanged.
+#
+# A harness that sets LANE_SIGN_IN_URL, even to nothing, runs signed in with the
+# subscription and never bills per token (devantler-tech/monorepo#4940). kagent
+# has no setting for that sign-in and gives a run only literal variables, so the
+# wrapper reads it from that address when the run starts. Every variable that
+# could choose another provider, key or address is removed first, for every call,
+# and anything that is not a subscription sign-in is refused. What Claude Code
+# prints passes through lane-redact, which drops the pieces of a reply and keeps
+# the whole: a secret split over pieces would pass. Without LANE_SIGN_IN_URL
+# nothing changes.
 set -eu
-for arg in "$@"; do
-  if [ "${arg}" = "-p" ]; then
-    exec /usr/local/libexec/claude-code/claude "$@" --plugin-dir /opt/agent-plugins/agentic-engineering
-  fi
+if [ -z "${LANE_SIGN_IN_URL+set}" ]; then
+  for arg in "$@"; do
+    if [ "${arg}" = "-p" ]; then
+      exec /usr/local/libexec/claude-code/claude "$@" --plugin-dir /opt/agent-plugins/agentic-engineering
+    fi
+  done
+  exec /usr/local/libexec/claude-code/claude "$@"
+fi
+
+# Captured first, so a failure to list them stops the call instead of removing none.
+lane_environment="$(env)" || exit 1
+lane_names="$(printf '%s\n' "${lane_environment}" | sed -nE 's/^((ANTHROPIC|AWS|AZURE|CLAUDE_CODE_USE|CLAUDE_CODE_SKIP|CLOUD_ML|GOOGLE|GCLOUD|OPENAI|VERTEX)_[A-Za-z0-9_]*|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_API_[A-Za-z0-9_]*)=.*/\1/p')" || exit 1
+for lane_name in ${lane_names}; do
+  unset "${lane_name}"
 done
-exec /usr/local/libexec/claude-code/claude "$@"
+lane_prompt=0
+for lane_arg in "$@"; do
+  case "${lane_arg}" in
+    -p | --print) lane_prompt=1 ;;
+  esac
+done
+if [ "${lane_prompt}" = 0 ]; then
+  exec /usr/local/libexec/claude-code/claude "$@"
+fi
+if [ -z "${LANE_SIGN_IN_URL}" ]; then
+  echo "claude: no address for the sign-in is set; nothing was run" >&2
+  exit 1
+fi
+
+# Claude Code replaces this shell, so a cancel still reaches it. The redactors
+# start first, without the sign-in, and end when Claude Code closes its output;
+# a stop of the whole group must not end them before they have passed it on.
+lane_pipes="$(mktemp -d "${TMPDIR:-/tmp}/lane.XXXXXX")"
+mkfifo "${lane_pipes}/out" "${lane_pipes}/err"
+(trap '' INT TERM; lane-redact --stream <"${lane_pipes}/out" &)
+(trap '' INT TERM; lane-redact <"${lane_pipes}/err" >&2 &)
+exec 3>"${lane_pipes}/out" 4>"${lane_pipes}/err"
+rm -r "${lane_pipes}"
+# The gateway replaces the placeholder with this sandbox's own access to the address.
+CLAUDE_CODE_OAUTH_TOKEN="$(curl -q -fsS --max-time 30 --retry 3 -H 'Authorization: Basic kagent-credential-injected' \
+  "${LANE_SIGN_IN_URL}" 2>/dev/null)" || {
+  echo "claude: the sign-in could not be read; nothing was run" >&2
+  exit 1
+}
+case "${CLAUDE_CODE_OAUTH_TOKEN}" in
+  *[!A-Za-z0-9_-]*) lane_shape=other ;;
+  sk-ant-oat[0-9][0-9]-?*) lane_shape=subscription ;;
+  *) lane_shape=other ;;
+esac
+if [ "${lane_shape}" != subscription ]; then
+  echo "claude: what is stored is not a subscription sign-in; nothing was run" >&2
+  exit 1
+fi
+export CLAUDE_CODE_OAUTH_TOKEN
+exec /usr/local/libexec/claude-code/claude "$@" --plugin-dir /opt/agent-plugins/agentic-engineering >&3 2>&4 3>&- 4>&-
