@@ -160,10 +160,10 @@ issuer_config() {
         else
           (.. | objects | keys_unsorted[] | select(test("^[A-Za-z0-9._/-]+$") | not) | "another patch has a key that is not plain: \(.)"),
           (.cluster // {} | beyond(["apiServer", "controllerManager", "scheduler", "network", "proxy"]) | "another patch sets more of the cluster: \(.)"),
-          (.cluster.apiServer // {} | beyond(["extraArgs", "extraVolumes"]) | "another patch sets more of the API server: \(.)"),
+          (.cluster.apiServer // {} | beyond(["auditPolicy", "extraArgs"]) | "another patch sets more of the API server: \(.)"),
           (.cluster.apiServer.extraArgs // {} | beyond(["oidc-client-id", "oidc-groups-claim", "oidc-groups-prefix",
             "oidc-issuer-url", "oidc-username-claim", "oidc-username-prefix", "feature-gates", "runtime-config",
-            "audit-log-maxage", "audit-log-maxbackup", "audit-log-maxsize", "audit-log-path", "audit-policy-file"]) |
+            "audit-log-maxage", "audit-log-maxbackup", "audit-log-maxsize", "audit-log-path"]) |
             "another patch sets other flags of the API server: \(.)")
         end] | if length == 0 then "none" else .[0] end' <<<"${documents}" 2>/dev/null)" || {
       echo "another patch cannot be judged: ${file}"
@@ -229,6 +229,8 @@ control-planes/second.yaml	text of its own	machine:\n  env:\n    A: "${X:-b}"\n
 control-planes/second.yaml	not plain	KEYS      service-account-is${NOPE}suer: https://issuer.example\n
 control-planes/second.yaml	not plain	KEYS      !!binary c2VydmljZS1hY2NvdW50LWlzc3Vlcg==: https://issuer.example\n
 control-planes/second.yaml	more of the API server	cluster:\n  apiServer:\n    env:\n      A: b\n
+control-planes/second.yaml	more of the API server	cluster:\n  apiServer:\n    extraVolumes:\n      - hostPath: /a\n        mountPath: /b\n
+control-planes/second.yaml	other flags	KEYS      audit-policy-file: /etc/kubernetes/audit/audit-policy.yaml\n
 control-planes/second.yaml	more of the cluster	cluster:\n  controlPlane:\n    endpoint: https://issuer.example:6443\n
 control-planes/second.yaml	more of the cluster	cluster:\n  serviceAccount:\n    key: c2VjcmV0\n
 control-planes/second.yaml	not a mapping	- op: remove\n  path: /cluster/apiServer/extraArgs\n
