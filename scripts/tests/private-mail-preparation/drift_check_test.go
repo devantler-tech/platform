@@ -1,0 +1,342 @@
+package preparation_test
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+const driftCheck = "private-mail-drift-check"
+
+// mailContainer returns one container of the rendered production mail server.
+func mailContainer(t *testing.T, objects []map[string]any, group, name string) map[string]any {
+	t.Helper()
+	pod := mapping(t, mapping(t, mapping(t, object(t, objects, "StatefulSet", "private-mail")["spec"])["template"])["spec"])
+	for _, item := range sequence(t, pod[group]) {
+		if container := mapping(t, item); container["name"] == name {
+			return container
+		}
+	}
+	t.Fatalf("missing mail container %s", name)
+	return nil
+}
+
+// driftCheckPod returns the rendered check's pod and its only container.
+func driftCheckPod(t *testing.T, objects []map[string]any) (pod, check map[string]any) {
+	t.Helper()
+	job := mapping(t, mapping(t, mapping(t, object(t, objects, "CronJob", driftCheck)["spec"])["jobTemplate"])["spec"])
+	pod = mapping(t, mapping(t, job["template"])["spec"])
+	containers := sequence(t, pod["containers"])
+	if len(containers) != 1 || pod["initContainers"] != nil {
+		t.Fatal("the check runs as one container, with no other process next to its inputs")
+	}
+	return pod, mapping(t, containers[0])
+}
+
+// A check that runs twice at once, is retried until it passes, never ends, or is
+// not due can hide a drift or a check that could not run.
+func TestDriftCheckRunsHourlyAndShowsEveryFailure(t *testing.T) {
+	cron := object(t, render(t, "k8s/providers/hetzner/apps"), "CronJob", driftCheck)
+	if mapping(t, cron["metadata"])["namespace"] != "private-mail" {
+		t.Fatal("the check must run beside its inputs")
+	}
+	spec := mapping(t, cron["spec"])
+	minute := regexp.MustCompile(`^([0-9]{1,2}) \* \* \* \*$`).FindStringSubmatch(stringField(t, spec, "schedule"))
+	if minute == nil {
+		t.Fatalf("the check must run every hour, got %v", spec["schedule"])
+	}
+	if at, err := strconv.Atoi(minute[1]); err != nil || at%5 == 0 || at > 59 {
+		t.Fatalf("the check must not start on a round minute, when the cluster's other jobs do, got %s", minute[1])
+	}
+	for field, want := range map[string]any{
+		"concurrencyPolicy": "Forbid", "startingDeadlineSeconds": 300,
+		"successfulJobsHistoryLimit": 1, "failedJobsHistoryLimit": 1,
+		"suspend": nil,
+	} {
+		if spec[field] != want {
+			t.Fatalf("%s = %v, want %v", field, spec[field], want)
+		}
+	}
+	job := mapping(t, mapping(t, spec["jobTemplate"])["spec"])
+	if job["backoffLimit"] != 0 || job["activeDeadlineSeconds"] != 600 {
+		t.Fatalf("a run must fail once and end, got backoffLimit %v and deadline %v", job["backoffLimit"], job["activeDeadlineSeconds"])
+	}
+	template := mapping(t, job["template"])
+	if !reflect.DeepEqual(mapping(t, template["metadata"])["labels"], map[string]any{"app": driftCheck}) {
+		t.Fatal("the pod's label is what the network policy admits")
+	}
+	if mapping(t, template["spec"])["restartPolicy"] != "Never" {
+		t.Fatal("a failed check must not be restarted until it passes")
+	}
+}
+
+// The check signs in as the administrator, so its pod gets nothing it does not need.
+func TestDriftCheckPodIsRestricted(t *testing.T) {
+	pod, check := driftCheckPod(t, render(t, "k8s/providers/hetzner/apps"))
+	if pod["automountServiceAccountToken"] != false || pod["serviceAccountName"] != nil || pod["hostNetwork"] != nil || pod["hostPID"] != nil || pod["hostIPC"] != nil {
+		t.Fatal("the check must not gain host or Kubernetes API authority")
+	}
+	if !reflect.DeepEqual(pod["securityContext"], map[string]any{
+		"runAsNonRoot": true, "runAsUser": 65532, "runAsGroup": 65532, "fsGroup": 65532,
+		"fsGroupChangePolicy": "OnRootMismatch", "seccompProfile": map[string]any{"type": "RuntimeDefault"},
+	}) {
+		t.Fatalf("unexpected pod security context: %v", pod["securityContext"])
+	}
+	if !reflect.DeepEqual(check["securityContext"], map[string]any{
+		"runAsNonRoot": true, "allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true,
+		"capabilities": map[string]any{"drop": []any{"ALL"}}, "seccompProfile": map[string]any{"type": "RuntimeDefault"},
+		"seLinuxOptions": map[string]any{},
+	}) {
+		t.Fatalf("unexpected container security context: %v", check["securityContext"])
+	}
+	resources := mapping(t, check["resources"])
+	for _, kind := range []string{"requests", "limits"} {
+		values := mapping(t, resources[kind])
+		if values["cpu"] == nil || values["memory"] == nil || len(values) != 2 {
+			t.Fatalf("the check must bound its CPU and memory, got %s %v", kind, values)
+		}
+	}
+}
+
+// The check declares its own plan, so any flag the setup does not have, or has
+// and the check lacks, is reported as drift that nobody made.
+func TestDriftCheckDeclaresWhatTheSetupDeclares(t *testing.T) {
+	objects := render(t, "k8s/providers/hetzner/apps")
+	pod, check := driftCheckPod(t, objects)
+	setup := mailContainer(t, objects, "initContainers", "configure")
+	if setup["command"] != nil {
+		t.Fatal("the setup's flags must all be arguments, where the check takes them from")
+	}
+	if args := sequence(t, setup["args"]); !reflect.DeepEqual(check["args"], args) {
+		t.Fatalf("the check must run with the setup's flags\n check: %v\n setup: %v", check["args"], args)
+	}
+	// The server is found through its Service's environment variable: no DNS.
+	service := object(t, objects, "Service", "private-mail-management")
+	if mapping(t, service["metadata"])["namespace"] != "private-mail" || !reflect.DeepEqual(service["spec"], map[string]any{
+		"type": "ClusterIP", "selector": map[string]any{"app": "private-mail"},
+		"ports": []any{map[string]any{"name": "management", "port": 8080, "targetPort": "management"}},
+	}) {
+		t.Fatalf("the management Service must lead to the server's management port, and only there: %v", service["spec"])
+	}
+	if !reflect.DeepEqual(check["command"], []any{
+		"/usr/local/bin/private-mail-bootstrap", "check", "--url=http://$(PRIVATE_MAIL_MANAGEMENT_SERVICE_HOST):8080",
+	}) || pod["enableServiceLinks"] != true {
+		t.Fatalf("the check must run the read-only subcommand against the management Service, got %v", check["command"])
+	}
+	for _, port := range sequence(t, mailContainer(t, objects, "containers", "private-mail")["ports"]) {
+		if named := mapping(t, port); named["name"] == "management" && named["containerPort"] == 8080 {
+			return
+		}
+	}
+	t.Fatal("the server's management port is not 8080, which the network policy admits")
+}
+
+// Another image would compare the server with another version's plan.
+func TestDriftCheckRunsTheServersImage(t *testing.T) {
+	objects := render(t, "k8s/providers/hetzner/apps")
+	_, check := driftCheckPod(t, objects)
+	image := stringField(t, check, "image")
+	if !regexp.MustCompile(`^ghcr\.io/devantler-tech/platform-private-mail-bootstrap@sha256:[a-f0-9]{64}$`).MatchString(image) {
+		t.Fatalf("the check's image is not pinned by digest: %s", image)
+	}
+	for group, name := range map[string]string{"initContainers": "configure", "containers": "private-mail"} {
+		if other := mailContainer(t, objects, group, name)["image"]; other != image {
+			t.Fatalf("the check runs %s and %s runs %v", image, name, other)
+		}
+	}
+}
+
+// The check compares no password and no relay secret, so it is not given any
+// but the one it signs in with. Each input is the setup's own.
+func TestDriftCheckHoldsOnlyItsFourInputs(t *testing.T) {
+	objects := render(t, "k8s/providers/hetzner/apps")
+	pod, check := driftCheckPod(t, objects)
+	input := func(secret, key, path string) any {
+		return map[string]any{"secret": map[string]any{"name": secret, "items": []any{map[string]any{"key": key, "path": path}}}}
+	}
+	if !reflect.DeepEqual(pod["volumes"], []any{map[string]any{"name": "check-inputs", "projected": map[string]any{
+		"defaultMode": 0o440,
+		"sources": []any{
+			input("private-mail-settings", "settings.json", "settings.json"),
+			input("private-mail-admin", "password", "administrator-password"),
+			input("private-mail-relay", "username", "relay-username"),
+			input("private-mail-aliases", "aliases", "maintainer-aliases"),
+		},
+	}}}) {
+		t.Fatalf("the check must hold exactly its four inputs, got %v", pod["volumes"])
+	}
+	if !reflect.DeepEqual(check["volumeMounts"], []any{map[string]any{"name": "check-inputs", "mountPath": "/etc/private-mail", "readOnly": true}}) {
+		t.Fatalf("the check must mount its inputs alone, read-only, got %v", check["volumeMounts"])
+	}
+	if check["env"] != nil || check["envFrom"] != nil {
+		t.Fatal("the check takes no input from its environment")
+	}
+
+	// The setup reads the same key of the same Secret for each of them.
+	setup := map[string]string{}
+	server := mapping(t, mapping(t, mapping(t, object(t, objects, "StatefulSet", "private-mail")["spec"])["template"])["spec"])
+	for _, item := range sequence(t, server["volumes"]) {
+		volume := mapping(t, item)
+		if volume["name"] != "private-inputs" {
+			continue
+		}
+		for _, source := range sequence(t, mapping(t, volume["projected"])["sources"]) {
+			secret := mapping(t, mapping(t, source)["secret"])
+			for _, value := range sequence(t, secret["items"]) {
+				entry := mapping(t, value)
+				setup[stringField(t, entry, "path")] = stringField(t, secret, "name") + "/" + stringField(t, entry, "key")
+			}
+		}
+	}
+	for path, want := range map[string]string{
+		"settings.json": "private-mail-settings/settings.json", "administrator-password": "private-mail-admin/password",
+		"relay-username": "private-mail-relay/username", "maintainer-aliases": "private-mail-aliases/aliases",
+	} {
+		if setup[path] != want {
+			t.Fatalf("the setup reads %s from %q and the check from %q", path, setup[path], want)
+		}
+	}
+}
+
+// Only the check's pods may reach the management port, and they may reach nothing
+// else. The expected rules are whole, so that an added peer, port or rule, or a
+// dropped deny, is a failure.
+func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
+	objects := render(t, "k8s/providers/hetzner/apps")
+	policies := map[string]map[string]any{}
+	for _, item := range objects {
+		metadata, _ := item["metadata"].(map[string]any)
+		if metadata["namespace"] == "private-mail" && strings.Contains(fmt.Sprint(item["kind"]), "NetworkPolicy") {
+			policies[stringField(t, metadata, "name")] = mapping(t, item["spec"])
+		}
+	}
+	if len(policies) != 2 || policies["private-mail"] == nil || policies[driftCheck] == nil {
+		t.Fatalf("only the server's and the check's policies may grant traffic in the mail namespace, got %d", len(policies))
+	}
+
+	tcp := func(ports ...string) any {
+		var list []any
+		for _, port := range ports {
+			list = append(list, map[string]any{"port": port, "protocol": "TCP"})
+		}
+		return []any{map[string]any{"ports": list}}
+	}
+	pods := func(app string) any {
+		return []any{map[string]any{"matchLabels": map[string]any{"k8s:io.kubernetes.pod.namespace": "private-mail", "app": app}}}
+	}
+	notIn := func(key, value string) any {
+		return []any{map[string]any{"key": key, "operator": "NotIn", "values": []any{value}}}
+	}
+	notPods := []any{"world", "host", "remote-node", "kube-apiserver", "ingress", "health", "init", "unmanaged"}
+	otherNamespaces := map[string]any{"matchExpressions": notIn("k8s:io.kubernetes.pod.namespace", "private-mail")}
+
+	if want := map[string]any{
+		"endpointSelector": map[string]any{"matchLabels": map[string]any{"app": driftCheck}},
+		"egress":           []any{map[string]any{"toEndpoints": pods("private-mail"), "toPorts": tcp("8080")}},
+		"egressDeny": []any{
+			map[string]any{"toEntities": notPods},
+			map[string]any{"toEndpoints": []any{otherNamespaces}},
+		},
+	}; !reflect.DeepEqual(policies[driftCheck], want) {
+		t.Fatalf("the check may reach the management port and nothing else, not even DNS\n got: %v\nwant: %v", policies[driftCheck], want)
+	}
+
+	server := policies["private-mail"]
+	if !reflect.DeepEqual(server["endpointSelector"], map[string]any{"matchLabels": map[string]any{"app": "private-mail"}}) {
+		t.Fatal("the server's policy must select the server")
+	}
+	if want := []any{
+		map[string]any{"fromEntities": []any{"ingress"}, "toPorts": tcp("8081")},
+		map[string]any{"fromCIDR": []any{"10.0.1.250/32"}, "toPorts": tcp("1025", "1587", "1465", "1993")},
+		map[string]any{"fromEndpoints": pods(driftCheck), "toPorts": tcp("8080")},
+	}; !reflect.DeepEqual(server["ingress"], want) {
+		t.Fatalf("only the check's pods may reach the management port, and nothing else may be admitted\n got: %v\nwant: %v", server["ingress"], want)
+	}
+	// Without its denies the port is open to the node's own processes, which
+	// Cilium always admits, and to whatever a namespace-wide policy grants.
+	if want := []any{
+		map[string]any{"fromEntities": []any{"all"}, "toPorts": tcp("18080", "18081")},
+		map[string]any{"fromEntities": notPods, "toPorts": tcp("8080")},
+		map[string]any{"fromEndpoints": []any{
+			otherNamespaces,
+			map[string]any{
+				"matchLabels":      map[string]any{"k8s:io.kubernetes.pod.namespace": "private-mail"},
+				"matchExpressions": notIn("k8s:app", driftCheck),
+			},
+		}, "toPorts": tcp("8080")},
+	}; !reflect.DeepEqual(server["ingressDeny"], want) {
+		t.Fatalf("every source but the check's pods must stay denied\n got: %v\nwant: %v", server["ingressDeny"], want)
+	}
+}
+
+// A failed run, a run that never finishes and a check that no longer exists are
+// reported by the platform's CronJob failure detector, which must be able to see
+// them: the first failure must alert, and one late hourly run must not.
+func TestDriftCheckIsWatched(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(root(), "k8s/bases/components/coroot-cronjob-failure-alert/cron-job-cronjob-failure-alert.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var detector struct {
+		Spec struct {
+			JobTemplate struct {
+				Spec struct {
+					Template struct {
+						Spec struct {
+							Containers []struct {
+								Env []struct{ Name, Value string }
+							}
+						}
+					}
+				}
+			} `yaml:"jobTemplate"`
+		}
+	}
+	if err := yaml.Unmarshal(raw, &detector); err != nil {
+		t.Fatal(err)
+	}
+	var watched []string
+	for _, container := range detector.Spec.JobTemplate.Spec.Template.Spec.Containers {
+		for _, variable := range container.Env {
+			if variable.Name == "WATCH" {
+				watched = append(watched, strings.Fields(variable.Value)...)
+			}
+		}
+	}
+	found := 0
+	for _, entry := range watched {
+		target, tuning, _ := strings.Cut(entry, ":")
+		if target != "private-mail/"+driftCheck {
+			continue
+		}
+		found++
+		threshold, stale, _ := strings.Cut(tuning, ":")
+		seconds, err := strconv.Atoi(stale)
+		if threshold != "1" || err != nil || seconds <= 2*60*60 || seconds > 3*60*60 {
+			t.Fatalf("the first failed run must alert, and two missed runs too, got %s", entry)
+		}
+	}
+	if found != 1 {
+		t.Fatalf("the detector must watch the check once, got %d entries", found)
+	}
+	objects := render(t, "k8s/providers/hetzner/apps")
+	for _, kind := range []string{"Role", "RoleBinding"} {
+		grants := 0
+		for _, item := range objects {
+			metadata, _ := item["metadata"].(map[string]any)
+			if item["kind"] == kind && metadata["namespace"] == "private-mail" && metadata["name"] == "cronjob-failure-alert" {
+				grants++
+			}
+		}
+		if grants != 1 {
+			t.Fatalf("the detector cannot read the check without its %s", kind)
+		}
+	}
+}

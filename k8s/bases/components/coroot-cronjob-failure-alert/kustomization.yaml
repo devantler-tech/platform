@@ -5,7 +5,9 @@ kind: Component
 # forever without anyone noticing (platform#2915). The ServiceAccount, Secret and
 # CronJob run in Coroot's observability namespace; each watched namespace gets
 # its own Role and RoleBinding, so the detector can read only the CronJobs it is
-# told to watch. Enabled by the hetzner provider only, like the Velero
+# told to watch. The Role for private-mail is with that app (hetzner/apps/private-mail),
+# because its namespace does not exist yet when this component is applied.
+# Enabled by the hetzner provider only, like the Velero
 # maintenance alert, because the Slack webhook is wired only there.
 resources:
   - service-account-cronjob-failure-alert.yaml

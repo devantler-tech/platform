@@ -57,8 +57,8 @@ env_value() { yq eval "${container_path}.env[] | select(.name == \"$1\") | .valu
   fail 'binding must grant only the detector ServiceAccount'
 pass 'RBAC is get on the one watched CronJob and list on Jobs in umami'
 
-[ "$(env_value WATCH)" = 'umami/umami-provision-tenants:2:3600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600' ] ||
-  fail 'watch list must include the Umami and Kubescape reconcile loops and the stranded-node sensor'
+[ "$(env_value WATCH)" = 'umami/umami-provision-tenants:2:3600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000' ] ||
+  fail 'watch list must include the Umami and Kubescape reconcile loops, the stranded-node sensor and the mail drift check'
 [ "$(yq eval '.metadata.namespace' "$kubescape_role")" = kubescape ] || fail 'Kubescape Role must be namespaced to kubescape'
 [ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "$kubescape_role")" = kubescape-hostdata-cleanup ] ||
   fail 'the Kubescape CronJob grant must name only the host-data cleanup'
@@ -88,10 +88,32 @@ observability_binding="${bundle_dir}/role-binding-cronjob-failure-alert-observab
   fail 'observability binding must grant only the detector ServiceAccount'
 pass 'the observability sensors have the same narrow read-only alert grant'
 
+# The mail namespace is created in the apps layer, after this component, so its
+# grant is with the app. There it must be exactly as narrow as the others.
+mail_dir="${root_dir}/k8s/providers/hetzner/apps/private-mail"
+mail_role="${mail_dir}/role-cronjob-failure-alert.yaml"
+mail_binding="${mail_dir}/role-binding-cronjob-failure-alert.yaml"
+[ "$(yq eval '.metadata.namespace + "/" + .metadata.name' "$mail_role")" = private-mail/cronjob-failure-alert ] ||
+  fail 'mail Role must be namespaced to private-mail'
+[ "$(yq eval -o=json -I=0 '.rules' "$mail_role")" = '[{"apiGroups":["batch"],"resources":["cronjobs"],"resourceNames":["private-mail-drift-check"],"verbs":["get"]},{"apiGroups":["batch"],"resources":["jobs"],"verbs":["list"]}]' ] ||
+  fail 'the mail grant must be get on the drift check and list on Jobs'
+[ "$(yq eval '.metadata.namespace + "/" + .roleRef.kind + "/" + .roleRef.name' "$mail_binding")" = private-mail/Role/cronjob-failure-alert ] ||
+  fail 'mail binding must reference the namespaced Role'
+[ "$(yq eval '[.subjects[] | .kind + "/" + .namespace + "/" + .name] | join(",")' "$mail_binding")" = ServiceAccount/observability/cronjob-failure-alert ] ||
+  fail 'mail binding must grant only the detector ServiceAccount'
+pass 'the mail drift check has the same narrow read-only alert grant'
+
 # Every watched namespace must carry its own grant, or the check fails at 403.
 for target in $(env_value WATCH); do
   target=${target%%:*}
   ns=${target%%/*}
+  if [ "$ns" = private-mail ]; then
+    for resource in role role-binding; do
+      grep -Fqx "  - ${resource}-cronjob-failure-alert.yaml" "${mail_dir}/kustomization.yaml" ||
+        fail "watched namespace ${ns} has no ${resource} in its app"
+    done
+    continue
+  fi
   grep -Fq "role-cronjob-failure-alert-${ns}.yaml" "$kustomization" ||
     fail "watched namespace ${ns} has no Role in the component"
   grep -Fq "role-binding-cronjob-failure-alert-${ns}.yaml" "$kustomization" ||

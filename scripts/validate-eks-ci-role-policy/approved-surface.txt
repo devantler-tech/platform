@@ -226,6 +226,8 @@ rbac.authorization.k8s.io/v1|RoleBinding|observability|prune-protected-orphan-al
 
 rbac.authorization.k8s.io/v1|RoleBinding|openbao|vault-config 53bb1afd798d1b0738b2f8e057ed6b11249fab7ff4686c1d6192ff5867faace0
 
+rbac.authorization.k8s.io/v1|RoleBinding|private-mail|cronjob-failure-alert 0921e1e04bea15818d63ecf98ee9b902b8dd38af415e4e047912826b987eef49
+
 rbac.authorization.k8s.io/v1|RoleBinding|umami|cronjob-failure-alert 5690e39bf27d91ce2997a31baf6b763b9afd4496138551d44dc4dd3b41dc9665
 
 rbac.authorization.k8s.io/v1|RoleBinding|umami|kyverno:background-controller:mutate-umami-primary 3f31d907bde666aff69c0dc7af3f80379b781374b6c0f9e5cfd826aefaa9d0d2
@@ -279,6 +281,8 @@ rbac.authorization.k8s.io/v1|Role|observability|cronjob-failure-alert 91708549be
 rbac.authorization.k8s.io/v1|Role|observability|prune-protected-orphan-alert eb058ca5848d40ebfceb2d4394c412cbfd40565b02497701045ddd830cc8f169
 
 rbac.authorization.k8s.io/v1|Role|openbao|vault-config 37b5f51d7b93004e260491347b49179eae212f7e8fd5627ab8836546c72d2e12
+
+rbac.authorization.k8s.io/v1|Role|private-mail|cronjob-failure-alert b3aec38eeea39bda0907a6f9e8e94443594bc0cb812bb9ea975721e3f5c7aeed
 
 rbac.authorization.k8s.io/v1|Role|umami|cronjob-failure-alert 8215bddf80a876380901d2d6f53302dbe0145072c7839cd0cfd86be60d27367d
 

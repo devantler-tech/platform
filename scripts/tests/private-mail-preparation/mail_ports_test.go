@@ -7,8 +7,9 @@ import (
 
 // Production opens SMTP, both submission ports and IMAPS to the mail server's
 // own load balancer alone, at exactly the private address it is pinned to and
-// that the server trusts for PROXY headers. Management and the recovery and
-// adapter listeners stay denied from every source.
+// that the server trusts for PROXY headers. The recovery and adapter listeners
+// stay denied from every source, and management from every source but the drift
+// check (TestDriftCheckNetworkIsExactInBothDirections).
 func TestProductionAdmitsMailPortsFromItsLoadBalancerOnly(t *testing.T) {
 	objects := render(t, "k8s/providers/hetzner/apps")
 	service := object(t, objects, "Service", "private-mail-public")
@@ -45,7 +46,7 @@ func TestProductionAdmitsMailPortsFromItsLoadBalancerOnly(t *testing.T) {
 		return found
 	}
 
-	admitted := 0
+	admitted, checks := 0, 0
 	for _, item := range sequence(t, policy["ingress"]) {
 		rule := mapping(t, item)
 		switch {
@@ -61,12 +62,17 @@ func TestProductionAdmitsMailPortsFromItsLoadBalancerOnly(t *testing.T) {
 			if !reflect.DeepEqual(ports(rule), map[any]bool{"1025": true, "1587": true, "1465": true, "1993": true}) {
 				t.Fatal("the load balancer may reach the four mail listeners only")
 			}
+		case rule["fromEndpoints"] != nil:
+			checks++
+			if !reflect.DeepEqual(ports(rule), map[any]bool{"8080": true}) {
+				t.Fatal("the drift check may reach the management port only")
+			}
 		default:
 			t.Fatalf("unexpected ingress source: %v", rule)
 		}
 	}
-	if admitted != 1 {
-		t.Fatalf("want exactly one load-balancer rule, got %d", admitted)
+	if admitted != 1 || checks != 1 {
+		t.Fatalf("want exactly one load-balancer rule and one drift-check rule, got %d and %d", admitted, checks)
 	}
 
 	denied := map[any]bool{}
