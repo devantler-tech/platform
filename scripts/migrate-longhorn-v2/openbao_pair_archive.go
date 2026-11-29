@@ -5,9 +5,27 @@ import (
 	"encoding/json"
 )
 
+// An attempt that never evicted its member copied nothing, so a later routine
+// restart cannot have made its unused destinations stale. The Pod, its node and
+// its attachments belong to that restart. The claims, volumes and provider disks
+// are the source itself and must be the very same objects.
+func sameOpenBaoRetainedStorage(previous, next openBaoProviderStorage) bool {
+	if previous.Member.Namespace != next.Member.Namespace || previous.Member.Name != next.Member.Name ||
+		previous.StatefulSet != next.StatefulSet {
+		return false
+	}
+	for i, disk := range previous.Disks {
+		disk.Attachment = next.Disks[i].Attachment
+		if disk != next.Disks[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func bindOpenBaoStageReuse(previous openBaoPairRecord, next openBaoPairPlan, confirmedRun string) (openBaoPairPlan, [3]benchmarkResource, error) {
 	if !previous.valid() || !previous.RolledBack || previous.Phase != openBaoPairStaged || previous.Evicting ||
-		previous.Plan.Run != confirmedRun || previous.Plan.Run == next.Run || previous.Plan.Original != next.Original ||
+		previous.Plan.Run != confirmedRun || previous.Plan.Run == next.Run || !sameOpenBaoRetainedStorage(previous.Plan.Original, next.Original) ||
 		next.StagingRun != "" || next.StagingSource != "" {
 		return openBaoPairPlan{}, [3]benchmarkResource{}, errOpenBaoProviderStorage
 	}
@@ -44,7 +62,7 @@ func observeReusableOpenBaoStage(ctx context.Context, c client, next openBaoPair
 	if err := verifyInterruptedOpenBaoAttempt(ctx, c, previous.Plan.Run, previous.Plan.Source); err != nil {
 		return openBaoPairRecord{}, "", err
 	}
-	j := openBaoPairJournal{client: c, record: previous}
+	j := openBaoPairJournal{client: c, record: openBaoPairRecord{Plan: next}}
 	storage, err := j.readCopyStorage(ctx, token, 3, true)
 	if err != nil {
 		return openBaoPairRecord{}, "", err
@@ -72,7 +90,8 @@ func archiveRestoredOpenBaoAttempt(ctx context.Context, c client, next openBaoPa
 	payload := text(active, "data", "record")
 	var previous openBaoPairRecord
 	if (expected != "" && payload != expected) || json.Unmarshal([]byte(payload), &previous) != nil || !previous.valid() || !previous.RolledBack ||
-		previous.Plan.Input.Member != next.Input.Member || previous.Plan.Run == next.Run {
+		previous.Plan.Input.Member != next.Input.Member || previous.Plan.Run == next.Run ||
+		!sameOpenBaoRetainedStorage(previous.Plan.Original, next.Original) {
 		return errOpenBaoProviderStorage
 	}
 	j := openBaoPairJournal{client: c, id: benchmarkIdentity(active), record: previous}
@@ -82,7 +101,8 @@ func archiveRestoredOpenBaoAttempt(ctx context.Context, c client, next openBaoPa
 	if err := verifyInterruptedOpenBaoAttempt(ctx, c, previous.Plan.Run, previous.Plan.Source); err != nil {
 		return err
 	}
-	if _, err := j.readServingOriginalPair(ctx, token); err != nil {
+	serving := openBaoPairJournal{client: c, record: openBaoPairRecord{Plan: next}}
+	if _, err := serving.readServingOriginalPair(ctx, token); err != nil {
 		return err
 	}
 	for _, id := range []benchmarkResource{previous.StageAssets[2], previous.CopyAssets[2]} {
