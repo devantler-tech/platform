@@ -211,8 +211,14 @@ func (j openBaoPairJournal) readCopyStorage(ctx context.Context, token string, h
 	if err != nil {
 		return storage, err
 	}
+	readProvider := c.readProviderVolume
+	if readProvider == nil {
+		readProvider = func(ctx context.Context, handle string) (object, error) {
+			return readOpenBaoProviderVolume(ctx, nil, token, handle)
+		}
+	}
 	for i, disk := range r.Plan.Original.Disks {
-		storage.provider[i], err = readOpenBaoProviderVolume(ctx, nil, token, disk.ProviderHandle)
+		storage.provider[i], err = readProvider(ctx, disk.ProviderHandle)
 		if err != nil {
 			return storage, err
 		}

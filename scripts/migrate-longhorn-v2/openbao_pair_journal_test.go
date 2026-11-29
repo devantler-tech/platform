@@ -366,7 +366,7 @@ func TestOpenBaoRetryOnlyUsesAnOwnedPairFromBeforeEviction(t *testing.T) {
 	if !previous.valid() {
 		t.Fatal("invalid previous attempt fixture")
 	}
-	for _, problem := range []string{"", "unrolled", "evicted", "uncertain copy", "wrong dispatch", "same run", "foreign original"} {
+	for _, problem := range []string{"", "unrolled", "evicted", "uncertain copy", "wrong dispatch", "same run", "foreign original", "foreign volume", "foreign provider disk", "resized source", "replaced workload", "restarted member"} {
 		t.Run(problem, func(t *testing.T) {
 			old, next, confirmed := previous, plan, plan.Run
 			next.Run = "987654321"
@@ -383,10 +383,30 @@ func TestOpenBaoRetryOnlyUsesAnOwnedPairFromBeforeEviction(t *testing.T) {
 				next.Run = old.Plan.Run
 			case "foreign original":
 				next.Original.Disks[0].PVC.UID = "ea7ae5dd-dc8b-4207-a89b-a2e6ba5d3412"
+			case "foreign volume":
+				next.Original.Disks[1].PV.UID = "ea7ae5dd-dc8b-4207-a89b-a2e6ba5d3412"
+			case "foreign provider disk":
+				next.Original.Disks[1].ProviderHandle += "1"
+			case "resized source":
+				next.Original.Disks[0].Bytes *= 2
+			case "replaced workload":
+				next.Original.StatefulSet.UID = "ea7ae5dd-dc8b-4207-a89b-a2e6ba5d3412"
+			case "restarted member":
+				next.Original.Member.UID = "7c1f27bb-4d5c-4f0a-9d05-0a5e5c0f5b55"
+				next.Original.Node = "prod-worker-9"
+				next.Original.Disks[0].Attachment = benchmarkResource{Name: "csi-data", UID: "8d8d7fb4-7a0f-4b44-8e0c-1b7f6f3a3a0b"}
+				next.Original.Disks[1].Attachment = benchmarkResource{Name: "csi-audit", UID: "0d4e0f27-9f6a-4d8e-8f4f-2d7f3f0f9b7c"}
 			}
+			// Keep each plan internally valid, so only the storage binding can refuse it.
+			digest, err := openBaoProviderStorageDigest(next.Original)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next.Input.Digest = digest
+			permitted := problem == "" || problem == "restarted member"
 			bound, assets, err := bindOpenBaoStageReuse(old, next, confirmed)
-			if (err == nil) != (problem == "") {
-				t.Fatalf("bound=%t: %v", problem == "", err)
+			if (err == nil) != permitted {
+				t.Fatalf("bound=%t: %v", permitted, err)
 			}
 			if err == nil && (!(openBaoPairRecord{Plan: bound, Phase: openBaoPairPlanned, StageAssets: assets}).valid() ||
 				assets[0] != pair[0].Intent.StagingClaim || assets[1] != pair[1].Intent.StagingClaim || assets[2] != (benchmarkResource{})) {
