@@ -138,6 +138,77 @@ args() { tr '\n' '|' <"${work}/$1/args"; }
   fail "a spaced argument was split: $(args spaced)"
 [[ "$(STUB_EXIT=3 run failing '' -p)" == 3 ]] || fail "Claude Code's exit status was lost"
 
+# A harness that sets LANE_SIGN_IN_URL: the subscription sign-in, never an API key.
+grep -Fxq 'COPY --chmod=0755 lane-redact /usr/local/bin/lane-redact' "${dockerfile}" ||
+  fail 'the Dockerfile does not put lane-redact on PATH'
+mkdir -p "${work}/bin"
+cp "${context}/lane-redact" "${work}/bin/lane-redact"
+# The stub curl answers with $STUB_SIGN_IN and records what it was asked; without one it fails.
+cat >"${work}/bin/curl" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$@" >"${STUB_DIR:?}/curl"
+[ -n "${STUB_SIGN_IN:-}" ] || exit 22
+printf '%s' "${STUB_SIGN_IN}"
+STUB
+# The stub Claude Code prints its environment on both outputs, as a run that leaks by accident would.
+cat >"${work}/real-claude" <<'STUB'
+#!/bin/sh
+env >"${STUB_DIR:?}/env"
+echo "$$" >"${STUB_DIR}/pid"
+echo "line one"
+echo "token=${CLAUDE_CODE_OAUTH_TOKEN:-none}"
+echo "error ${CLAUDE_CODE_OAUTH_TOKEN:-none} end" >&2
+cat >"${STUB_DIR}/stdin"
+exit "${STUB_EXIT:-0}"
+STUB
+chmod +x "${work}/bin/curl" "${work}/bin/lane-redact" "${work}/real-claude"
+sign_in=sk-ant-oat01-Abc_def-0123456789abcdef
+# signed <name> <sign-in>: one prompt run with a sign-in address; its status is in ${status}.
+signed() {
+  mkdir -p "${work}/$1"
+  status=0
+  printf 'input' | PATH="${work}/bin:${PATH}" STUB_DIR="${work}/$1" STUB_SIGN_IN="$2" \
+    LANE_SIGN_IN_URL=http://sign-in.test/token ANTHROPIC_API_KEY=kagent-credential-injected \
+    ANTHROPIC_AUTH_TOKEN=leftover ANTHROPIC_BASE_URL=http://proxy.test \
+    sh "${work}/claude" -p --resume abc >"${work}/$1/out" 2>"${work}/$1/err" || status=$?
+}
+signed signed-in "${sign_in}"
+[[ "${status}" == 0 ]] || fail "a signed-in run failed: $(cat "${work}/signed-in/err")"
+# The redactors outlive Claude Code for a moment.
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  grep -q 'end' "${work}/signed-in/err" && grep -q 'token=' "${work}/signed-in/out" && break
+  sleep 0.2
+done
+grep -qx "CLAUDE_CODE_OAUTH_TOKEN=${sign_in}" "${work}/signed-in/env" || fail 'the sign-in did not reach Claude Code'
+if grep -Eq '^ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)=' "${work}/signed-in/env"; then
+  fail 'a signed-in run still has what API billing needs'
+fi
+grep -Fxq 'Authorization: Basic kagent-credential-injected' "${work}/signed-in/curl" ||
+  fail 'the sign-in is not asked for with the placeholder the gateway replaces'
+[[ "$(cat "${work}/signed-in/stdin")" == input ]] || fail "a signed-in run's input did not reach Claude Code"
+grep -qx 'line one' "${work}/signed-in/out" || fail "a signed-in run's output was lost"
+grep -qx 'token=\[redacted\]' "${work}/signed-in/out" || fail 'the sign-in reached the output'
+grep -qx 'error \[redacted\] end' "${work}/signed-in/err" || fail 'the sign-in reached the error output'
+STUB_EXIT=3 signed signed-in-failing "${sign_in}"
+[[ "${status}" == 3 ]] || fail "a signed-in run lost Claude Code's exit status"
+# An API key, anything else, or no answer stops the run before Claude Code.
+for stored in sk-ant-api03-Abc_def-0123456789abcdef kagent-credential-injected ''; do
+  name="refused-${stored:-empty}"
+  signed "${name}" "${stored}"
+  [[ "${status}" != 0 && ! -e "${work}/${name}/env" ]] || fail "a run started with ${stored:-no sign-in}"
+done
+# A harness without the address keeps what kagent set, and other calls never read the sign-in.
+mkdir -p "${work}/unset"
+printf '' | PATH="${work}/bin:${PATH}" STUB_DIR="${work}/unset" ANTHROPIC_API_KEY=kagent-credential-injected \
+  sh "${work}/claude" -p >/dev/null 2>&1 || fail 'a run without a sign-in address failed'
+[[ ! -e "${work}/unset/curl" ]] || fail 'a run without a sign-in address asked for one'
+grep -qx 'ANTHROPIC_API_KEY=kagent-credential-injected' "${work}/unset/env" ||
+  fail 'a run without a sign-in address lost its API key'
+mkdir -p "${work}/probe"
+printf '' | PATH="${work}/bin:${PATH}" STUB_DIR="${work}/probe" LANE_SIGN_IN_URL=http://sign-in.test/token \
+  sh "${work}/claude" --version >/dev/null 2>&1 || fail 'the version probe failed with a sign-in address'
+[[ ! -e "${work}/probe/curl" ]] || fail 'the version probe asked for the sign-in'
+
 grep -Fq 'bash scripts/tests/test-kagent-claude-harness-wrapper.sh' "${root}/.github/workflows/ci.yaml" ||
   fail 'CI does not run this test'
 

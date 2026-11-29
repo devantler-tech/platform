@@ -7,10 +7,46 @@
 # adds the whole plugin, which the image bakes in at a pinned commit
 # (devantler-tech/monorepo#4868). Only a prompt run (-p) gets it; any other call,
 # such as the harness's --version probe, passes through unchanged.
+#
+# A harness that sets LANE_SIGN_IN_URL runs signed in with the subscription and
+# never with an API key (devantler-tech/monorepo#4940). kagent has no setting for
+# that sign-in and gives a run only literal variables, so the wrapper reads it
+# from that address when the run starts. It removes what kagent sets for API
+# billing, refuses anything that is not a subscription sign-in, and passes what
+# Claude Code prints through lane-redact. A harness without it is unchanged.
 set -eu
+prompt=0
 for arg in "$@"; do
-  if [ "${arg}" = "-p" ]; then
-    exec /usr/local/libexec/claude-code/claude "$@" --plugin-dir /opt/agent-plugins/agentic-engineering
-  fi
+  if [ "${arg}" = "-p" ]; then prompt=1; fi
 done
-exec /usr/local/libexec/claude-code/claude "$@"
+if [ "${prompt}" = 0 ]; then
+  exec /usr/local/libexec/claude-code/claude "$@"
+fi
+if [ -z "${LANE_SIGN_IN_URL:-}" ]; then
+  exec /usr/local/libexec/claude-code/claude "$@" --plugin-dir /opt/agent-plugins/agentic-engineering
+fi
+
+unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL CLAUDE_CODE_OAUTH_TOKEN
+# Claude Code replaces this shell, so a cancel still reaches it. The redactors
+# start first, without the sign-in, and end when Claude Code closes its output.
+pipes="$(mktemp -d)"
+mkfifo "${pipes}/out" "${pipes}/err"
+(lane-redact <"${pipes}/out" &)
+(lane-redact <"${pipes}/err" >&2 &)
+exec 3>"${pipes}/out" 4>"${pipes}/err"
+rm -r "${pipes}"
+# The gateway replaces the placeholder with this sandbox's own access to the address.
+CLAUDE_CODE_OAUTH_TOKEN="$(curl -fsS --max-time 30 --retry 3 -H 'Authorization: Basic kagent-credential-injected' \
+  "${LANE_SIGN_IN_URL}" 2>/dev/null)" || {
+  echo "claude: the sign-in could not be read; nothing was run" >&2
+  exit 1
+}
+case "${CLAUDE_CODE_OAUTH_TOKEN}" in
+  sk-ant-oat[0-9][0-9]-?*) ;;
+  *)
+    echo "claude: what is stored is not a subscription sign-in; nothing was run" >&2
+    exit 1
+    ;;
+esac
+export CLAUDE_CODE_OAUTH_TOKEN
+exec /usr/local/libexec/claude-code/claude "$@" --plugin-dir /opt/agent-plugins/agentic-engineering >&3 2>&4 3>&- 4>&-

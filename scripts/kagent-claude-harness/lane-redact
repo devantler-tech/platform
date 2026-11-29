@@ -1,0 +1,4 @@
+#!/bin/sh
+# Copy standard input to standard output without anything shaped like an
+# Anthropic sign-in or key. A run uses it on whatever it keeps or sends.
+exec awk '{ gsub(/sk-ant-[a-z0-9]+-[A-Za-z0-9_-]+/, "[redacted]"); print; fflush() }'

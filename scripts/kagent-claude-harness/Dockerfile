@@ -76,6 +76,7 @@ COPY --from=plugin /tmp/src/plugins/agentic-engineering /opt/agent-plugins/agent
 RUN mkdir -p /usr/local/libexec/claude-code && \
     mv /usr/local/bin/claude /usr/local/libexec/claude-code/claude
 COPY --chmod=0755 claude /usr/local/bin/claude
+COPY --chmod=0755 lane-redact /usr/local/bin/lane-redact
 RUN claude --version && \
     test -f /opt/agent-plugins/agentic-engineering/.claude-plugin/plugin.json
 
