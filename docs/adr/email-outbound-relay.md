@@ -21,8 +21,10 @@ are unchanged.
   terms allow ordinary mailbox mail from our own domain.
 - **The mail domain is an SES identity** with 2048-bit Easy DKIM, plus a custom
   MAIL FROM domain on a subdomain, so both SPF and DKIM align for DMARC. SES
-  signs every relayed message. It rewrites Message-ID and Date, which can break
-  Stalwart's own signature, but SES's aligned signature still passes DMARC.
+  signs every relayed message. It rewrites Message-ID and Date, which breaks a
+  signature the server made before that, and no DNS record publishes the keys
+  the server makes itself. So the server does not sign: SES's aligned signature
+  is the only one, and a receiver never shows a failing one beside it.
 - **Stalwart relays all outbound mail** to the SES SMTP endpoint on port 587,
   with STARTTLS and SMTP authentication.
 - **One send-only credential.** An IAM user may only `ses:SendRawEmail` on that

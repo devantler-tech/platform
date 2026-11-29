@@ -232,6 +232,22 @@ func render(v inputs) ([]byte, error) {
 		// Implicit-TLS submission (RFC 8314), served on 465.
 		listeners["submissions"] = mailListener(implicitSubmissionListener, "smtp", "0.0.0.0:1465", true)
 	}
+	stageData := map[string]any{
+		"addAuthResultsHeader": inbound("true", "false"), "addReceivedHeader": inbound("true", "false"),
+		"addReturnPathHeader": inbound("true", "false"), "script": expression("false"),
+	}
+	senderChecks := senderAuth(inbound, v.mailProxySource != "")
+	// The server never signs mail it sends for a signed-in sender; Amazon SES
+	// signs every relayed message. Upstream would sign with keys the server makes
+	// itself, which no DNS record publishes, and SES rewrites Message-ID and Date
+	// afterwards, so that signature can only fail and it shows as a DKIM failure
+	// beside the valid one. The setting moved from SenderAuth to MtaStageData in
+	// the 1.x schema. "false" is upstream's own value for "do not sign".
+	if profile.v1 {
+		stageData["dkimSignDomain"] = expression("false")
+	} else {
+		senderChecks["dkimSignDomain"] = expression("false")
+	}
 	operations := []map[string]any{
 		// Match the tagged variant so replay keeps the same console tracer. A
 		// second matching tracer is refused by the native CLI, never chosen by age.
@@ -303,15 +319,12 @@ func render(v inputs) ([]byte, error) {
 			"unpackDirectory": nil, "oauthClientId": nil,
 		}}),
 		// Upstream keys these on local port 25; the inbound listener is 1025.
-		update("MtaStageData", map[string]any{
-			"addAuthResultsHeader": inbound("true", "false"), "addReceivedHeader": inbound("true", "false"),
-			"addReturnPathHeader": inbound("true", "false"), "script": expression("false"),
-		}),
+		update("MtaStageData", stageData),
 		update("MtaStageEhlo", map[string]any{"rejectNonFqdn": inbound("true", "false")}),
 		update("MtaExtensions", map[string]any{"vrfy": expression("false"), "expn": expression("false")}),
 		// Verification takes bare constants: a quoted value is ignored and the
 		// server falls back to relaxed on every listener.
-		update("SenderAuth", senderAuth(inbound, v.mailProxySource != "")),
+		update("SenderAuth", senderChecks),
 		// Bans expire after a day; upstream bans never expire.
 		update("Security", map[string]any{"authBanPeriod": day, "abuseBanPeriod": day, "loiterBanPeriod": day, "scanBanPeriod": day}),
 		// Without egress Pyzor lookups only time out, and they would also send

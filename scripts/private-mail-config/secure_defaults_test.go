@@ -59,6 +59,12 @@ func inboundOnly(value, otherwise string) map[string]any {
 	return map[string]any{"match": map[string]any{"0": map[string]any{"if": "listener == 'smtp-inbound'", "then": value}}, "else": otherwise}
 }
 
+// notSigned is the expression that keeps the server from signing: upstream treats
+// "false" as no domain to sign for.
+func notSigned() map[string]any {
+	return map[string]any{"match": map[string]any{}, "else": "false"}
+}
+
 // TestSecureDefaultsAreDeclared pins every audited setting (#5387) so a later
 // change cannot silently drop one back to the upstream default.
 func TestSecureDefaultsAreDeclared(t *testing.T) {
@@ -70,6 +76,8 @@ func TestSecureDefaultsAreDeclared(t *testing.T) {
 			"arcVerify": inboundOnly("relaxed", "disable"), "dkimStrict": true,
 			"spfEhloVerify": inboundOnly("relaxed", "disable"), "spfFromVerify": inboundOnly("relaxed", "disable"),
 			"reverseIpVerify": inboundOnly("relaxed", "disable"),
+			// Amazon SES signs every relayed message; the server does not.
+			"dkimSignDomain": notSigned(),
 		},
 		"MtaStageData": {
 			"addAuthResultsHeader": inboundOnly("true", "false"), "addReceivedHeader": inboundOnly("true", "false"),
@@ -176,6 +184,8 @@ func TestSenderAuthReadbackRefusesWeakerVerification(t *testing.T) {
 		{"reverse IP disabled", "reverseIpVerify", map[string]any{"match": map[string]any{}, "else": "disable"}, false},
 		{"DMARC relaxed", "dmarcVerify", inboundOnly("relaxed", "disable"), false},
 		{"DMARC strict on every listener", "dmarcVerify", map[string]any{"match": map[string]any{}, "else": "strict"}, false},
+		{"the server signs its senders' mail, as upstream does", "dkimSignDomain", map[string]any{"match": map[string]any{"0": map[string]any{"if": "is_local_domain(sender_domain) && !is_empty(authenticated_as)", "then": "sender_domain"}}, "else": "false"}, false},
+		{"the server signs every message", "dkimSignDomain", map[string]any{"match": map[string]any{}, "else": "sender_domain"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stored := map[string]any{"id": "singleton"}
@@ -208,15 +218,31 @@ func TestSenderAuthIsTheSameOnTheCandidateSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, op := range ops {
-		if op.Object == "SenderAuth" {
-			if !reflect.DeepEqual(op, want) {
-				t.Fatalf("candidate inbound checks differ: %v", op.Value)
-			}
-			return
+	checks := map[string]any{}
+	for field, value := range want.Value {
+		// Only where the signing setting lives differs: 1.x names it on MtaStageData.
+		if field != "dkimSignDomain" {
+			checks[field] = value
 		}
 	}
-	t.Fatal("candidate plan declares no inbound checks")
+	found, signing := false, false
+	for _, op := range ops {
+		switch op.Object {
+		case "SenderAuth":
+			if op.Type != want.Type || !reflect.DeepEqual(op.Value, checks) {
+				t.Fatalf("candidate inbound checks differ: %v", op.Value)
+			}
+			found = true
+		case "MtaStageData":
+			if !reflect.DeepEqual(op.Value["dkimSignDomain"], notSigned()) {
+				t.Fatalf("the candidate plan must turn signing off on MtaStageData, got %v", op.Value["dkimSignDomain"])
+			}
+			signing = true
+		}
+	}
+	if !found || !signing {
+		t.Fatal("candidate plan declares no inbound checks, or leaves the server signing")
+	}
 }
 
 // TestSenderChecksNeedTheRealClientAddress keeps SPF and reverse-IP off, and
@@ -233,7 +259,15 @@ func TestSenderChecksNeedTheRealClientAddress(t *testing.T) {
 	for _, version := range []string{"", "1.0.3"} {
 		v := fixture()
 		v.RuntimeVersion = version
-		if got := planObjectsFor(t, v)["SenderAuth"].Value; !reflect.DeepEqual(got, want) {
+		expected := map[string]any{}
+		for field, value := range want {
+			expected[field] = value
+		}
+		// 1.x declares the signing setting on MtaStageData instead.
+		if version == "" {
+			expected["dkimSignDomain"] = notSigned()
+		}
+		if got := planObjectsFor(t, v)["SenderAuth"].Value; !reflect.DeepEqual(got, expected) {
 			t.Fatalf("runtime %q without the load balancer's address declares inbound checks %v", version, got)
 		}
 	}
