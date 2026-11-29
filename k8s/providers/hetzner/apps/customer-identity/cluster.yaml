@@ -16,7 +16,7 @@ metadata:
 spec:
   # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
   imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie
-  instances: 3
+  instances: 2
   # The platform's storage tier for database pods (as every production
   # database declares). CNPG ignores a priorityClassName change, so the
   # matching env var is what rolls the instances when it changes.
@@ -24,8 +24,9 @@ spec:
   env:
     - name: PLATFORM_DATABASE_PRIORITY_CLASS
       value: hcloud-volume-workload
-  # Allocate replacement members on V2. Retain the existing Hetzner claims
-  # and baseline worker placement during the database migration.
+  # Members run on Longhorn V2. CNPG removes the highest-numbered standby when
+  # this count drops and deletes its claim; the Hetzner volumes they leave behind
+  # keep their Retain policy and are not deleted.
   storage:
     size: 10Gi
     storageClass: longhorn-v2
