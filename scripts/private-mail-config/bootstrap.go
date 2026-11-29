@@ -192,7 +192,7 @@ prepared:
 	if err != nil || validateInventoryFor(inventory, v.RuntimeVersion) != nil || validateRecipientOwnership(inventory, v) != nil {
 		return fmt.Errorf("initial inventory: %w", errConfiguration)
 	}
-	v.accountIDs, err = managedAccountIDs(inventory, v)
+	v.accountIDs, v.domainID, err = managedAccountIDs(inventory, v)
 	if err != nil {
 		return fmt.Errorf("initial inventory: %w", errConfiguration)
 	}

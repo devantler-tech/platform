@@ -231,6 +231,12 @@ func TestCheckReportsDrift(t *testing.T) {
 		"stored relay user":       {change: func(s storedObjects) { s["MtaRoute"]["ses"]["authUsername"] = "AKIAEXAMPLE000000001" }, object: "MtaRoute"},
 		"declared relay user":     {input: "relay-username", list: "AKIAEXAMPLE000000001", object: "MtaRoute"},
 		"declared alias added":    {input: "maintainer-aliases", list: "former-a@example.test,later@example.test", object: "Account"},
+		"domain makes keys again": {change: func(s storedObjects) {
+			s["Domain"]["domain"]["dkimManagement"] = map[string]any{"@type": "Automatic"}
+		}, object: "Domain"},
+		"signing key made by hand": {change: func(s storedObjects) {
+			s["DkimSignature"] = map[string]map[string]any{"key": {"id": "key", "domainId": "domain"}}
+		}, object: "DkimSignature"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := checkInputs(t)

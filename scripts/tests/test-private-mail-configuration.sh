@@ -1090,6 +1090,63 @@ cat "$threading/expression.ndjson" >>"$threading/remove.ndjson"
 threading_apply remove.ndjson
 threading_drift SieveSystemScript
 threading_state | jq -e '.total==0 and .scripts==[] and .expression=={match:{},else:"false"}' >/dev/null
+# Nothing to sign with (#6791). The setup's domain made no keys at the first normal
+# start, so a message stays unsigned even when a setting is changed by hand to
+# upstream's value. The control: with the keys an earlier setup's domain makes, the
+# same setting on the same server puts two signatures on the message.
+signing_keys() {
+  printf '%s' '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:DkimSignature/query",{"limit":16,"calculateTotal":true},"keys"],["x:Domain/query",{"limit":16},"ids"],["x:Domain/get",{"#ids":{"resultOf":"ids","name":"x:Domain/query","path":"/ids"},"properties":["dkimManagement"]},"domains"]]}' >"$scratch/signing-keys-request.json"
+  protocol_curl --fail --silent --show-error --max-time 10 --config /proof/administrator.curl --header 'Content-Type: application/json' \
+    --data-binary @/proof/signing-keys-request.json "http://$name:8080/jmap" |
+    jq -er '"\(.methodResponses[2][1].list|if length==1 then .[0].dkimManagement["@type"] else error("ambiguous fixture domain") end) \(.methodResponses[0][1].total)"'
+}
+expect_signing_keys() {
+  local expected=$1 attempt found=''
+  for ((attempt = 0; attempt < 30; attempt++)); do
+    found=$(signing_keys)
+    [ "$found" != "$expected" ] || return 0
+    sleep 1
+  done
+  echo "FAIL: the domain's key management and number of keys are '$found', not '$expected'" >&2
+  return 1
+}
+manage_signing_keys() {
+  jq -cn --arg type "$1" '{"@type":"upsert",object:"Domain",matchOn:["name"],value:{domain:{name:"example.test",dkimManagement:{"@type":$type}}}}' >"$threading/keys.ndjson"
+  threading_apply keys.ndjson
+}
+# Only a restart loads a changed setting or key.
+expect_signatures() {
+  local case_name=$1 expected=$2 attempt found
+  docker restart --time 30 "$name" >/dev/null
+  for ((attempt = 0; attempt < 60; attempt++)); do
+    if docker exec "$name" curl --fail --silent --max-time 2 http://127.0.0.1:8080/healthz/ready >/dev/null 2>&1; then break; fi
+    sleep 1
+  done
+  threading_message "$case_name" "Message-ID: <$case_name@example.test>\\r\\n"
+  threading_submit "$case_name"
+  threading_read "$case_name"
+  found=$(tr -d '\r' <"$threading/$case_name.stored" | sed '/^$/q' | grep -ci '^DKIM-Signature:' || true)
+  if [ "$found" != "$expected" ]; then
+    echo "FAIL: the $case_name message carries $found DKIM signatures, not $expected" >&2
+    return 1
+  fi
+}
+expect_signing_keys 'Manual 0'
+jq -cn '{"@type":"update",object:"SenderAuth",value:{dkimSignDomain:{match:{"0":{if:"is_local_domain(sender_domain) && !is_empty(authenticated_as)",then:"sender_domain"}},else:"false"}}}' >"$threading/signing.ndjson"
+threading_apply signing.ndjson
+expect_signatures without-keys 0
+manage_signing_keys Automatic
+expect_signing_keys 'Automatic 2'
+expect_signatures with-keys 2
+threading_drift Domain
+# Manual makes no key, but keeps and reports the stored ones.
+manage_signing_keys Manual
+expect_signing_keys 'Manual 2'
+threading_drift DkimSignature
+echo 'PASS: the server has nothing to sign with, and a key is reported'
+# Leave the store as an earlier setup made it: an automatic domain with its two keys.
+manage_signing_keys Automatic
+expect_signing_keys 'Automatic 2'
 # Exercise the recovery driver's real JMAP lifecycle before taking the copy.
 # Only the synthetic fixture identity is translated; requests and cleanup run
 # against the same pinned server used by the production recovery reader.
@@ -1240,6 +1297,8 @@ threading_submit rerun
 threading_read rerun
 threading_expect rerun '<rerun@example.test>'
 echo 'PASS: the setup, rerun on a store without the script, adds exactly the declared one'
+expect_signing_keys 'Manual 0'
+echo 'PASS: the setup, rerun on a store whose domain made signing keys, removes them'
 protocol_curl --fail --silent --show-error --max-time 10 "http://$name:8080/admin/login" >"$scratch/refreshed-interface.html"
 if grep -q 'previous-ui-cache-canary' "$scratch/refreshed-interface.html"; then
   echo 'FAIL: bootstrap reused the previous cached administration bundle' >&2
@@ -1276,6 +1335,7 @@ cmp -s "$threading/declared.json" "$threading/repeat.json" || {
   echo 'FAIL: another run of the setup changed or repeated the script' >&2
   exit 1
 }
+expect_signing_keys 'Manual 0'
 docker logs "$name" >"$scratch/server.log" 2>&1
 for log in "$scratch/smtp-auth-server.log" "$scratch/server.log"; do
   assert_diagnostic_log_privacy "$log" "$scratch/inputs/"*-password "$scratch/old-maintainer-password" "$scratch/client-password"

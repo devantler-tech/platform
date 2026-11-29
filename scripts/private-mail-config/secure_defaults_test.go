@@ -82,7 +82,8 @@ var signingSettings = map[string][]string{
 
 // TestTheServerSignsNothingItSends covers every signing setting in both schemas,
 // so no kind of outgoing mail can be left signing. 1.x names a sender's mail on
-// MtaStageData instead of SenderAuth.
+// MtaStageData instead of SenderAuth: the 1.0.2 and 1.0.3 servers store and return
+// every field there, and each schema refuses the other's place for it (#6791).
 func TestTheServerSignsNothingItSends(t *testing.T) {
 	for _, version := range []string{"", "1.0.3"} {
 		v := productionFixture()
