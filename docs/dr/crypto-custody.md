@@ -216,11 +216,19 @@ together with `scripts/tests/github-broker-gate.reviewed.json`. It trusts that k
 until the pin changes, whatever the cluster signs with, and octo-sts keeps every key
 it has once seen until it restarts. So after a **leak**:
 
-1. First remove the `platform` provider, its requirement and its policy from the gate,
-   and deploy that. The holder of the old key is refused from then on, and the reload
-   of the broker's pods clears what octo-sts remembers.
+1. First replace the pinned key, in both files, with a public key made for this and
+   whose private half is thrown away, and deploy that. The holder of the leaked key is
+   refused from then on, and the reload of the broker's pods clears what octo-sts
+   remembers:
+
+   ```sh
+   openssl genrsa 2048 2>/dev/null | openssl rsa -noout -modulus 2>/dev/null |
+     cut -d= -f2 | xxd -r -p | openssl base64 -A | tr '+/' '-_' | tr -d '='
+   ```
+
+   The output is the new `n`. Change the `kid` too.
 2. Then change the cluster's key.
-3. Put the provider back with the new public key, through a reviewed change.
+3. Pin the new public key, through a reviewed change.
 
 After a planned change of the key, steps 2 and 3 are enough. Until the pin is the new
 key, the agents' and Crossplane's tokens are refused and GitHub's callers go on.
