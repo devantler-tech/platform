@@ -1,6 +1,8 @@
 package emailcredentials_test
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -34,6 +36,93 @@ func TestCoversFollowsOpenBaoPolicyPaths(t *testing.T) {
 	}
 }
 
+type grant struct{ policy, path string }
+
+// policyGrants reads every path of every policy the configuration writes. OpenBao
+// accepts a policy as HCL or as JSON, and the configuration holds both. A policy
+// it cannot read in full is an error, never a policy without paths.
+func policyGrants(configuration string) (map[grant]bool, error) {
+	write := regexp.MustCompile(`^\s*bao policy write (\S+) - <<'?([A-Z_]+)'?$`)
+	hcl := regexp.MustCompile(`(?m)^\s*path\s+"([^"]+)"\s*\{`)
+	variable := regexp.MustCompile(`\$\{?[A-Za-z_]+\}?`)
+	grants := map[grant]bool{}
+	lines := strings.Split(configuration, "\n")
+	read := 0
+	for i := 0; i < len(lines); i++ {
+		match := write.FindStringSubmatch(lines[i])
+		if match == nil {
+			continue
+		}
+		name, end := strings.Trim(match[1], `"`), match[2]
+		var body []string
+		closed := false
+		for i++; i < len(lines); i++ {
+			if strings.TrimSpace(lines[i]) == end {
+				closed = true
+				break
+			}
+			body = append(body, lines[i])
+		}
+		text := strings.TrimSpace(strings.Join(body, "\n"))
+		var paths []string
+		if strings.HasPrefix(text, "{") {
+			var policy struct {
+				Path map[string]json.RawMessage `json:"path"`
+			}
+			if err := json.Unmarshal([]byte(text), &policy); err != nil {
+				return nil, fmt.Errorf("policy %s: %w", name, err)
+			}
+			for path := range policy.Path {
+				paths = append(paths, path)
+			}
+		} else {
+			for _, found := range hcl.FindAllStringSubmatch(text, -1) {
+				paths = append(paths, found[1])
+			}
+		}
+		if !closed || len(paths) == 0 {
+			return nil, fmt.Errorf("policy %s was not read", name)
+		}
+		for _, path := range paths {
+			// A shell variable can hold any one segment.
+			grants[grant{name, variable.ReplaceAllString(path, "+")}] = true
+		}
+		read++
+	}
+	// Counted in command position, so a comment naming the command is not one.
+	if written := len(regexp.MustCompile(`(?m)^\s*bao policy write\b`).FindAllString(configuration, -1)); written != read {
+		return nil, fmt.Errorf("read %d of the %d policies the configuration writes", read, written)
+	}
+	return grants, nil
+}
+
+func TestPolicyGrantsReadsHCLAndJSONAndRefusesWhatItCannotRead(t *testing.T) {
+	grants, err := policyGrants("  bao policy write one - <<'POLICY'\n  path \"secret/data/a\" {\n    capabilities = [\"read\"]\n  }\n  POLICY\n" +
+		"  bao policy write \"two-$env\" - <<TWO\n  {\"path\": {\"secret/data/b/$env\": {\"capabilities\": [\"read\"]},\n  \"secret/data/c\": {}}}\n  TWO\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []grant{{"one", "secret/data/a"}, {"two-$env", "secret/data/b/+"}, {"two-$env", "secret/data/c"}} {
+		if !grants[want] {
+			t.Errorf("the scan did not see %v", want)
+		}
+	}
+	if len(grants) != 3 {
+		t.Errorf("want 3 grants, got %v", grants)
+	}
+	for name, unreadable := range map[string]string{
+		"a policy from a file":   "  bao policy write one /tmp/policy.hcl\n",
+		"a policy without paths": "  bao policy write one - <<'POLICY'\n  POLICY\n",
+		"broken JSON":            "  bao policy write one - <<'POLICY'\n  {\"path\": \n  POLICY\n",
+		"JSON without paths":     "  bao policy write one - <<'POLICY'\n  {\"name\": \"one\"}\n  POLICY\n",
+		"an unclosed policy":     "  bao policy write one - <<'POLICY'\n  path \"secret/data/a\" {\n",
+	} {
+		if _, err := policyGrants(unreadable); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+}
+
 // The one-time mailbox history copy was removed (#5481). The two sign-ins it
 // read stay in OpenBao until the maintainer deletes them, so no workload's
 // policy may reach either one again, by name or through a wildcard, and the
@@ -43,23 +132,19 @@ func TestNoWorkloadPolicyReachesTheRetiredHistoryCopySignIns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	type grant struct{ policy, path string }
-	grants := map[grant]bool{}
-	policy := ""
-	writes := regexp.MustCompile(`^\s*bao policy write (\S+)`)
-	paths := regexp.MustCompile(`^\s*path\s+"([^"]+)"`)
-	for _, line := range strings.Split(string(data), "\n") {
-		if match := writes.FindStringSubmatch(line); match != nil {
-			policy = match[1]
-		}
-		if match := paths.FindStringSubmatch(line); match != nil {
-			grants[grant{policy, match[1]}] = true
-		}
+	grants, err := policyGrants(string(data))
+	if err != nil {
+		t.Fatal(err)
 	}
 	// The maintainer's own sign-in administers every path, and the scan must
-	// see the policies it judges.
+	// see the policies it judges, in both forms.
 	admin := grant{"vault-admin", "*"}
-	for _, known := range []grant{admin, {"infra-email-aliases-readonly", "secret/data/infrastructure/email/aliases"}} {
+	for _, known := range []grant{
+		admin,
+		{"infra-email-aliases-readonly", "secret/data/infrastructure/email/aliases"},
+		{"app-business-site-preview-dex-readonly", "secret/data/apps/business-site-dev/oidc"},
+		{"app-bookkeeper-$collector_environment-readonly", "secret/data/apps/bookkeeper/+"},
+	} {
 		if !grants[known] {
 			t.Fatalf("the policy scan did not see %v", known)
 		}
