@@ -142,6 +142,10 @@ func TestBothPublicationPathsStageTheAdministrationArtifacts(t *testing.T) {
 			} {
 				t.Run(runtime.version, func(t *testing.T) {
 					profile := profiles[i]
+					required, err := schemaFor(profile.Runtime)
+					if err != nil || required.version != runtime.version || required.cli != runtime.cli {
+						t.Fatal("the setup requires other tool versions than its image carries")
+					}
 					if profile.Runtime != runtime.version || !strings.HasPrefix(profile.Server, "v"+runtime.version+"@sha256:") ||
 						!strings.HasPrefix(profile.CLI, runtime.cli+"@sha256:") || profile.Image != runtime.image {
 						t.Fatal("runtime must use the matching pinned server, CLI and publication repository")

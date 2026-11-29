@@ -83,3 +83,38 @@ func TestMailServesOnlyTheVerifiedV2Store(t *testing.T) {
 		})
 	}
 }
+
+// The setup decides by a file beside the store in /var/lib/stalwart which server may
+// open the store in /var/lib/stalwart-v2 (scripts/private-mail-config/store_generation.go).
+// So it must see the whole of one claim at both paths.
+func TestSetupSeesTheServedStoreAtBothPaths(t *testing.T) {
+	production := render(t, "k8s/providers/hetzner/apps")
+	pod := mapping(t, mapping(t, mapping(t, object(t, production, "StatefulSet", "private-mail")["spec"])["template"])["spec"])
+	claims := map[string]string{}
+	for _, item := range sequence(t, pod["volumes"]) {
+		volume := mapping(t, item)
+		if claim, ok := volume["persistentVolumeClaim"].(map[string]any); ok {
+			claims[stringField(t, volume, "name")] = stringField(t, claim, "claimName")
+		}
+	}
+	seen := map[string]string{}
+	for _, item := range sequence(t, mailContainer(t, production, "initContainers", "configure")["volumeMounts"]) {
+		mount := mapping(t, item)
+		path := filepath.Clean(stringField(t, mount, "mountPath"))
+		for _, store := range []string{"/var/lib/stalwart", "/var/lib/stalwart-v2"} {
+			if strings.HasPrefix(path, store+"/") {
+				t.Fatalf("the mount at %s hides a part of the claim from the setup", path)
+			}
+			if path != store {
+				continue
+			}
+			if mount["subPath"] != nil || mount["subPathExpr"] != nil {
+				t.Fatalf("the setup sees only a part of the claim at %s", path)
+			}
+			seen[path] = claims[stringField(t, mount, "name")]
+		}
+	}
+	if seen["/var/lib/stalwart"] == "" || seen["/var/lib/stalwart"] != seen["/var/lib/stalwart-v2"] {
+		t.Fatalf("the setup must see the same claim at both paths, got %v", seen)
+	}
+}

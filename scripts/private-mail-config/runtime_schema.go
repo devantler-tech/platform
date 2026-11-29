@@ -9,17 +9,17 @@ import (
 )
 
 type runtimeSchema struct {
-	version, domainEnabled, implicitTLS, applicationEnabled, applicationInterval, aliasEnabled, relayHostField string
-	v1                                                                                                         bool
+	version, cli, domainEnabled, implicitTLS, applicationEnabled, applicationInterval, aliasEnabled, relayHostField string
+	v1                                                                                                              bool
 }
 
 // schemaFor selects an audited schema. Omission preserves the deployed baseline.
 func schemaFor(version string) (runtimeSchema, error) {
 	switch version {
 	case "", "0.16.27":
-		return runtimeSchema{"0.16.27", "isEnabled", "tlsImplicit", "enabled", "autoUpdateFrequency", "enabled", "address", false}, nil
+		return runtimeSchema{"0.16.27", "1.0.13", "isEnabled", "tlsImplicit", "enabled", "autoUpdateFrequency", "enabled", "address", false}, nil
 	case "1.0.2", "1.0.3":
-		return runtimeSchema{version, "enable", "implicitTls", "enable", "autoUpdateInterval", "enable", "host", true}, nil
+		return runtimeSchema{version, "1.0.14", "enable", "implicitTls", "enable", "autoUpdateInterval", "enable", "host", true}, nil
 	default:
 		return runtimeSchema{}, errConfiguration
 	}
@@ -34,14 +34,16 @@ func nativeSchemaBool(chosen, foreign json.RawMessage) (bool, error) {
 	return value, nil
 }
 
-// verifyRuntimeTools refuses an incompatible migration toolchain before store access.
-func verifyRuntimeTools(ctx context.Context, runtime bootstrapRuntime, serverVersion string) error {
+// verifyRuntimeTools refuses a server or CLI of another version before store access.
+func verifyRuntimeTools(ctx context.Context, runtime bootstrapRuntime, profile runtimeSchema) error {
 	for _, tool := range []struct{ path, version string }{
-		{runtime.server, serverVersion},
-		{runtime.cli, "stalwart-cli 1.0.14"},
+		{runtime.server, profile.version},
+		{runtime.cli, "stalwart-cli " + profile.cli},
 	} {
 		versionCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		command := exec.CommandContext(versionCtx, tool.path, "--version")
+		// An inherited CONFIG_PATH would start the server instead.
+		command.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin"}
 		var output boundedOutput
 		command.Stdout, command.Stderr, command.WaitDelay = &output, &output, time.Second
 		err := command.Run()
