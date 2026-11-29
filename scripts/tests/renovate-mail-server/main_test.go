@@ -1,0 +1,150 @@
+// Package renovatemailserver checks that Renovate offers no update of the mail
+// server, or of its command line tool, to the next generation. A 1.x server
+// damages a 0.16 store by opening it, so that upgrade is a migration.
+package renovatemailserver
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// bounds are the versions offered of each image that the setup image is built from.
+var bounds = map[string]string{
+	"ghcr.io/stalwartlabs/cli":      "<1.1.0",
+	"ghcr.io/stalwartlabs/stalwart": "<1.0.0",
+}
+
+type rule map[string]any
+
+func (r rule) names() []string {
+	values, _ := r["matchPackageNames"].([]any)
+	var names []string
+	for _, value := range values {
+		names = append(names, fmt.Sprint(value))
+	}
+	return names
+}
+
+// mayMatch is false only for a rule whose packages are all literally others.
+func (r rule) mayMatch(image string) bool {
+	return len(r.names()) == 0 || slices.ContainsFunc(r.names(), func(name string) bool {
+		return strings.EqualFold(name, image) || strings.HasPrefix(name, "/") || strings.ContainsAny(name, "*?![{(")
+	})
+}
+
+func readFile(t *testing.T, path string) []byte {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot locate the test file")
+	}
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func readRules(t *testing.T) []rule {
+	t.Helper()
+	var config struct {
+		PackageRules []rule `json:"packageRules"`
+	}
+	if err := json.Unmarshal(readFile(t, ".github/renovate.json"), &config); err != nil {
+		t.Fatal(err)
+	}
+	return config.PackageRules
+}
+
+// problems lists every way the rules offer an image beyond its bound. A later
+// rule wins, so none after the bound may set another.
+func problems(rules []rule, image string) []string {
+	index := slices.IndexFunc(rules, func(r rule) bool { return slices.Equal(r.names(), []string{image}) })
+	if index < 0 {
+		return []string{"no rule names only " + image}
+	}
+	var out []string
+	if got := rules[index]["allowedVersions"]; got != bounds[image] {
+		out = append(out, fmt.Sprintf("%s must be offered only %s, got %v", image, bounds[image], got))
+	}
+	for key := range rules[index] {
+		if !slices.Contains([]string{"description", "matchPackageNames", "allowedVersions"}, key) {
+			out = append(out, fmt.Sprintf("the bound of %s must not be narrowed by %s", image, key))
+		}
+	}
+	for _, later := range rules[index+1:] {
+		if later["allowedVersions"] != nil && later.mayMatch(image) {
+			out = append(out, fmt.Sprintf("a later rule replaces the bound of %s: %v", image, later.names()))
+		}
+	}
+	return out
+}
+
+func TestRenovateHoldsTheMailServerInItsGeneration(t *testing.T) {
+	for image := range bounds {
+		for _, problem := range problems(readRules(t), image) {
+			t.Error(problem)
+		}
+	}
+}
+
+// A renamed or added image would be offered without a bound.
+func TestEveryMailServerImageHasABound(t *testing.T) {
+	built := regexp.MustCompile(`(?m)^FROM (ghcr\.io/stalwartlabs/[^:@ ]+)`).FindAllSubmatch(readFile(t, "scripts/private-mail-config/Dockerfile"), -1)
+	var images []string
+	for _, match := range built {
+		images = append(images, string(match[1]))
+	}
+	slices.Sort(images)
+	if want := slices.Sorted(maps.Keys(bounds)); !slices.Equal(images, want) {
+		t.Fatalf("the setup image is built from %v, and the bounds cover %v", images, want)
+	}
+}
+
+// Each unsafe variant of the committed rules must be caught for its own reason.
+func TestCheckRejectsUnsafeRules(t *testing.T) {
+	for image := range bounds {
+		rules := readRules(t)
+		index := slices.IndexFunc(rules, func(r rule) bool { return slices.Equal(r.names(), []string{image}) })
+		if index < 0 {
+			t.Fatalf("no rule names only %s", image)
+		}
+		edit := func(key string, value any) []rule {
+			edited := slices.Clone(rules)
+			edited[index] = maps.Clone(rules[index])
+			edited[index][key] = value
+			return edited
+		}
+		later := func(r rule) []rule { return append(slices.Clone(rules), r) }
+		for name, tc := range map[string]struct {
+			rules  []rule
+			reason string
+		}{
+			"missing":                 {slices.Delete(slices.Clone(rules), index, index+1), "no rule names only"},
+			"admits the next one":     {edit("allowedVersions", "<3.0.0"), "must be offered only"},
+			"has no bound":            {edit("allowedVersions", nil), "must be offered only"},
+			"major only":              {edit("matchUpdateTypes", []any{"major"}), "narrowed by matchUpdateTypes"},
+			"one file only":           {edit("matchFileNames", []any{"Dockerfile"}), "narrowed by matchFileNames"},
+			"replaced for everything": {later(rule{"allowedVersions": "<9.0.0"}), "a later rule replaces"},
+			"replaced by a glob":      {later(rule{"matchPackageNames": []any{"ghcr.io/stalwartlabs/**"}, "allowedVersions": "<9.0.0"}), "a later rule replaces"},
+			"replaced by a regex":     {later(rule{"matchPackageNames": []any{"/stalwart/"}, "allowedVersions": "<9.0.0"}), "a later rule replaces"},
+			"replaced by exclusion":   {later(rule{"matchPackageNames": []any{"!other"}, "allowedVersions": "<9.0.0"}), "a later rule replaces"},
+			"replaced in other case":  {later(rule{"matchPackageNames": []any{"other", strings.ToUpper(image)}, "allowedVersions": "<9.0.0"}), "a later rule replaces"},
+		} {
+			if got := strings.Join(problems(tc.rules, image), "\n"); !strings.Contains(got, tc.reason) {
+				t.Errorf("%s, %s: want a problem containing %q, got %q", image, name, tc.reason, got)
+			}
+		}
+		if got := problems(later(rule{"matchPackageNames": []any{"ghcr.io/other/image"}, "allowedVersions": "<9.0.0"}), image); len(got) != 0 {
+			t.Errorf("%s: a bound of another package was refused: %v", image, got)
+		}
+	}
+}
