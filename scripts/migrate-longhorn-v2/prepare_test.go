@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -173,7 +174,7 @@ func (f *preparationAPI) run(_ context.Context, input []byte, program string, ar
 			switch args[1] {
 			case "settings.longhorn.io":
 				setting := resource(args[2])
-				setting["value"] = "100"
+				setting["value"] = strconv.Itoa(longhornOverProvisioningPercent)
 				if args[2] == "storage-minimal-available-percentage" {
 					setting["value"] = "25"
 				}

@@ -192,7 +192,7 @@ func authorizeV1ReservationRepair(getenv func(string) string, target string) err
 // verifyV1ReservationSettings binds the reservation math to Longhorn's
 // existing logical allocation and physical free-space settings.
 func verifyV1ReservationSettings(ctx context.Context, c client) error {
-	for name, expected := range map[string]string{"storage-over-provisioning-percentage": "100", "storage-minimal-available-percentage": "25"} {
+	for name, expected := range map[string]string{"storage-over-provisioning-percentage": strconv.Itoa(longhornOverProvisioningPercent), "storage-minimal-available-percentage": "25"} {
 		setting, err := c.get(ctx, "settings.longhorn.io", "longhorn-system", name, false)
 		if err != nil || text(setting, "value") != expected {
 			return errors.New("live scheduling settings differ from the reviewed V1 budget")
