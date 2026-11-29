@@ -138,18 +138,34 @@ issuer_config() {
       return
     }
   # Talos merges extraArgs key by key, so the same flag in another patch would replace this list, and a
-  # deletion ($patch) or a JSON patch (a list) could take it away. KSail also loads .yml and .json. So
-  # every other file here is parsed, whatever it is called, and judged by its decoded keys: a spelling
-  # grep would miss (an escape, an anchor, an alias) decodes to the same key.
+  # deletion ($patch) or a JSON patch (a list) could take it away. So every other file KSail could load,
+  # whatever it is called, is parsed, and may set only what the reviewed patches set today: of the
+  # cluster's settings these five, of the API server's these two, and of its flags these. Every key is
+  # plain text, and a placeholder KSail expands before parsing is only a bare variable: a default would
+  # bring text of its own.
   while IFS= read -r -d '' file; do
     [[ "${file}" != "${patch}" ]] || continue
+    if grep -oE '[$][{][^}]*[}]?' "${file}" | grep -vqE '^[$][{][A-Z0-9_]+[}]$'; then
+      echo "another patch has a placeholder with text of its own (${file})"
+      return
+    fi
     documents="$(yq -o=json -I=0 'explode(.)' "${file}" 2>/dev/null)" && [[ -n "${documents}" ]] || {
       echo "another patch cannot be read: ${file}"
       return
     }
-    others="$(jq -rse 'if any(.[]; type != "object" and . != null) then "a patch that is not a mapping"
-      else [.[] | .. | objects | keys[] | select(test("^([$]patch|service-account-(issuer|jwks-uri|signing-key-file|key-file)|api-audiences|anonymous-auth)$"))] |
-        if length == 0 then "none" else "another patch sets or deletes the API server'"'"'s token settings: " + join(" ") end end' <<<"${documents}")" || {
+    others="$(jq -rse '
+      def beyond($allowed): [keys_unsorted[]] - $allowed | if length > 0 then join(" ") else empty end;
+      [.[] | select(. != null) |
+        if type != "object" then "a patch that is not a mapping"
+        else
+          (.. | objects | keys_unsorted[] | select(test("^[A-Za-z0-9._/-]+$") | not) | "another patch has a key that is not plain: \(.)"),
+          (.cluster // {} | beyond(["apiServer", "controllerManager", "scheduler", "network", "proxy"]) | "another patch sets more of the cluster: \(.)"),
+          (.cluster.apiServer // {} | beyond(["extraArgs", "extraVolumes"]) | "another patch sets more of the API server: \(.)"),
+          (.cluster.apiServer.extraArgs // {} | beyond(["oidc-client-id", "oidc-groups-claim", "oidc-groups-prefix",
+            "oidc-issuer-url", "oidc-username-claim", "oidc-username-prefix", "feature-gates", "runtime-config",
+            "audit-log-maxage", "audit-log-maxbackup", "audit-log-maxsize", "audit-log-path", "audit-policy-file"]) |
+            "another patch sets other flags of the API server: \(.)")
+        end] | if length == 0 then "none" else .[0] end' <<<"${documents}" 2>/dev/null)" || {
       echo "another patch cannot be judged: ${file}"
       return
     }
@@ -159,6 +175,9 @@ issuer_config() {
     }
   done < <(find "$1" \( -type f -o -type l \) -print0)
 }
+# KSail renders production from this folder alone.
+[[ "$(yq '.spec.cluster.distributionConfig' "${root}/ksail.prod.yaml")" == talos ]] ||
+  fail 'production is not rendered from talos/, so nothing here guards its API server'
 reason="$(issuer_config "${root}/talos")"
 [[ -z "${reason}" ]] || fail "${reason}"
 cp -R "${root}/talos" "${work}/talos"
@@ -180,29 +199,43 @@ del(.cluster.apiServer.extraArgs["service-account-jwks-uri"])	not the reviewed o
 .cluster.apiServer.extraArgs["anonymous-auth"] = "true"	not the reviewed ones
 CASES
 cp "${root}/talos/control-planes/accept-public-token-issuer.yaml" "${patch}"
-# second <file> <reason> <content>: another patch with that name and content must be refused for that reason.
-second() {
+# Another patch, with that name and content, must be refused for that reason.
+readonly second_keys='cluster:\n  apiServer:\n    extraArgs:\n'
+while IFS=$'\t' read -r name want content; do
   mkdir "${work}/second-${count}"
   cp -R "${root}/talos" "${work}/second-${count}/talos"
-  printf '%b' "$3" >"${work}/second-${count}/talos/$1"
+  printf '%b' "${content//KEYS/${second_keys}}" >"${work}/second-${count}/talos/${name}"
   got="$(issuer_config "${work}/second-${count}/talos")"
-  [[ "${got}" == *"$2"* ]] || fail "a second patch may change the issuers: $1 $3 (got: ${got:-accepted})"
+  [[ "${got}" == *"${want}"* ]] || fail "another patch may change the issuers: ${name} ${content} (got: ${got:-accepted})"
   count=$((count + 1))
-}
-readonly set_issuer='cluster:\n  apiServer:\n    extraArgs:\n      service-account-issuer: https://issuer.example\n'
-second cluster/second.yaml 'another patch sets' "${set_issuer}"
-second control-planes/second.yml 'another patch sets' "${set_issuer}"
-second control-planes/second.json 'another patch sets' '{"cluster":{"apiServer":{"extraArgs":{"service-account-issuer":"https://issuer.example"}}}}'
-second control-planes/second 'another patch sets' "${set_issuer}"
-second cluster/second.yaml 'another patch sets' 'machine: {}\n---\n'"${set_issuer}"
-second control-planes/second.yaml 'another patch sets' 'cluster:\n  apiServer:\n    extraArgs:\n      "service\\u002daccount-issuer": https://issuer.example\n'
-second control-planes/second.yaml 'another patch sets' 'x: &a\n  service-account-issuer: https://issuer.example\ncluster:\n  apiServer:\n    extraArgs:\n      <<: *a\n'
-second control-planes/second.yaml 'another patch sets' 'cluster:\n  apiServer:\n    extraArgs:\n      $patch: delete\n'
-second control-planes/second.yaml 'another patch sets' 'cluster:\n  apiServer:\n    $patch: delete\n'
-second control-planes/second.yaml 'not a mapping' '- op: remove\n  path: /cluster/apiServer/extraArgs\n'
-second control-planes/second.json 'not a mapping' '[{"op":"remove","path":"/cluster/apiServer/extraArgs"}]'
-second control-planes/second.yaml 'cannot be read' 'cluster: [\n'
-second control-planes/second.yaml 'another patch sets' 'cluster:\n  apiServer:\n    extraArgs:\n      api-audiences: https://issuer.example\n'
+done <<'CASES'
+cluster/second.yaml	other flags	KEYS      service-account-issuer: https://issuer.example\n
+control-planes/second.yml	other flags	KEYS      service-account-issuer: https://issuer.example\n
+control-planes/second	other flags	KEYS      service-account-issuer: https://issuer.example\n
+cluster/second.yaml	other flags	machine: {}\n---\nKEYS      service-account-issuer: https://issuer.example\n
+control-planes/second.json	other flags	{"cluster":{"apiServer":{"extraArgs":{"service-account-issuer":"https://issuer.example"}}}}
+control-planes/second.yaml	other flags	KEYS      "service\\u002daccount-issuer": https://issuer.example\n
+control-planes/second.yaml	other flags	KEYS      service_account_jwks_uri: https://issuer.example\n
+control-planes/second.yaml	other flags	KEYS      service-account-signing-endpoint: /run/signer.sock\n
+control-planes/second.yaml	other flags	KEYS      service-account-max-token-expiration: 24h\n
+control-planes/second.yaml	other flags	KEYS      api-audiences: https://issuer.example\n
+control-planes/second.yaml	other flags	KEYS      anonymous-auth: "true"\n
+control-planes/second.yaml	not plain	KEYS      anonymous-auth=true: ""\n
+control-planes/second.yaml	not plain	KEYS      $patch: delete\n
+control-planes/second.yaml	not plain	cluster:\n  apiServer:\n    $patch: delete\n
+control-planes/second.yaml	not plain	$patch: delete\n
+control-planes/second.yaml	text of its own	cluster:\n  apiServer:\n    "${X:-$patch}": delete\n
+control-planes/second.yaml	text of its own	machine:\n  env:\n    A: "${X:-b}"\n
+control-planes/second.yaml	not plain	KEYS      service-account-is${NOPE}suer: https://issuer.example\n
+control-planes/second.yaml	not plain	KEYS      !!binary c2VydmljZS1hY2NvdW50LWlzc3Vlcg==: https://issuer.example\n
+control-planes/second.yaml	more of the API server	cluster:\n  apiServer:\n    env:\n      A: b\n
+control-planes/second.yaml	more of the cluster	cluster:\n  controlPlane:\n    endpoint: https://issuer.example:6443\n
+control-planes/second.yaml	more of the cluster	cluster:\n  serviceAccount:\n    key: c2VjcmV0\n
+control-planes/second.yaml	not a mapping	- op: remove\n  path: /cluster/apiServer/extraArgs\n
+control-planes/second.json	not a mapping	[{"op":"remove","path":"/cluster/apiServer/extraArgs"}]
+control-planes/second.yaml	cannot be read	cluster: [\n
+control-planes/second.yaml	cannot be judged	cluster:\n  apiServer:\n    - extraArgs\n
+CASES
 
 # The proxy's own image and arguments, with Flux's substitution done. Outside the cluster it needs a
 # kubeconfig; this one points at a closed port, so a request it lets through fails upstream (not 403)
