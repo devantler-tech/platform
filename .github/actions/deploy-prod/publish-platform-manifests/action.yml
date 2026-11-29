@@ -12,8 +12,8 @@ inputs:
     default: ""
   ghcr-token:
     description: >-
-      GHCR PAT with write:packages for push, signing, attestation, and
-      promotion, and read:packages for reading the evidence back. The
+      Token with packages: write for push, signing, attestation, and
+      promotion, and for reading the evidence back. The
       evidence-verification step below reuses this token as GH_TOKEN for
       `gh attestation verify --bundle-from-oci`, which reads each bundle from
       the registry beside the image rather than from the GitHub Attestations

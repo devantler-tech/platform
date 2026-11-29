@@ -348,7 +348,7 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
 
 **Required GitHub Secrets:**
 
-- `GHCR_TOKEN` — long-lived PAT (owner: `devantler`) with `write:packages` scope, used only for OCI push/signing. It is **not** a pull credential.
+- `GHCR_TOKEN` — long-lived PAT (owner: `devantler`) with `write:packages` scope, used only for OCI push/signing by the recovery, manual and rebuild deploys. The merge-queue deploy uses its built-in token (#6827). It is **not** a pull credential.
 - `SOPS_AGE_KEY` — Age private key for SOPS secret decryption.
 - `HCLOUD_TOKEN` — Hetzner Cloud API token (read/write), used by the KSail Hetzner provider and by the Hetzner CCM / CSI at runtime.
 - `KUBE_CONFIG` — kubeconfig for the prod cluster (must contain the `admin@prod` context).
