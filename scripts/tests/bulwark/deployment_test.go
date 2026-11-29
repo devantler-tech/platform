@@ -8,13 +8,18 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -595,14 +600,28 @@ func TestBulwarkIsRoutedOnlyThroughTheSSOGate(t *testing.T) {
 	}
 }
 
+// authProxyConfig returns the auth-proxy's static and dynamic configuration, and
+// the dynamic one's text.
+func authProxyConfig(t *testing.T, objects []map[string]any) (static, dynamic map[string]any, text string) {
+	t.Helper()
+	data := mapping(t, objectIn(t, objects, "ConfigMap", ssoNamespace, "auth-proxy-config")["data"])
+	staticText, _ := data["traefik.yaml"].(string)
+	text, _ = data["dynamic.yaml"].(string)
+	if err := yaml.Unmarshal([]byte(staticText), &static); err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal([]byte(text), &dynamic); err != nil {
+		t.Fatal(err)
+	}
+	return static, dynamic, text
+}
+
 // The SSO chain in front of Bulwark: oauth2-proxy may be named by Bulwark's
 // route, the auth-proxy forwards mail.${domain} to the Bulwark Service only,
 // and is allowed to reach it, with the scheme the client used.
 func TestBulwarkSitsBehindTheSSOChain(t *testing.T) {
 	objects := production(t)
-	config := mapping(t, objectIn(t, objects, "ConfigMap", ssoNamespace, "auth-proxy-config")["data"])
-	dynamic, _ := config["dynamic.yaml"].(string)
-	staticConfig, _ := config["traefik.yaml"].(string)
+	static, dynamic, _ := authProxyConfig(t, objects)
 	grants := sequence(t, mapping(t, objectIn(t, objects, "ReferenceGrant", ssoNamespace, "allow-oauth2-proxy-backends")["spec"])["from"])
 	authProxyEgress := sequence(t, mapping(t, objectIn(t, objects, "CiliumNetworkPolicy", ssoNamespace, "allow-auth-proxy")["spec"])["egress"])
 	granted := 0
@@ -616,18 +635,10 @@ func TestBulwarkSitsBehindTheSSOChain(t *testing.T) {
 	}
 	// TRUSTED_PROXY_DEPTH=1 is right only while the auth-proxy trusts no one's
 	// forwarded headers: its one entry point may carry nothing but its address.
-	var static map[string]any
-	if err := yaml.Unmarshal([]byte(staticConfig), &static); err != nil {
-		t.Fatal(err)
-	}
 	if !reflect.DeepEqual(mapping(t, static["entryPoints"]), map[string]any{"web": map[string]any{"address": ":8080"}}) {
 		t.Fatalf("the auth-proxy's entry point must not trust forwarded headers, got %v", static["entryPoints"])
 	}
-	var http map[string]any
-	if err := yaml.Unmarshal([]byte(dynamic), &http); err != nil {
-		t.Fatal(err)
-	}
-	root := mapping(t, http["http"])
+	root := mapping(t, dynamic["http"])
 	router := mapping(t, mapping(t, root["routers"])["bulwark"])
 	wantRouter := map[string]any{"rule": "Host(`mail.${domain}`)", "entryPoints": []any{"web"}, "middlewares": []any{"forwarded-proto-https"}, "service": "bulwark"}
 	if !reflect.DeepEqual(router, wantRouter) {
@@ -653,6 +664,85 @@ func TestBulwarkSitsBehindTheSSOChain(t *testing.T) {
 	}
 	if found != 1 {
 		t.Fatalf("the auth-proxy must have exactly one egress rule to Bulwark's pods on 3000, got %d", found)
+	}
+}
+
+// plainHost matches one host written out in full, on the platform's domain or
+// elsewhere.
+var plainHost = regexp.MustCompile(`^([a-z0-9-]+\.)*(\$\{domain\}|[a-z0-9-]+)$`)
+
+// servesOtherHosts reports whether a Traefik rule matches only hosts other than
+// the webmail's. Only Host with one written-out host proves that: HostRegexp, a
+// negation, or an alternative without a host may all match the webmail's.
+func servesOtherHosts(rule ast.Expr) bool {
+	switch e := rule.(type) {
+	case *ast.ParenExpr:
+		return servesOtherHosts(e.X)
+	case *ast.BinaryExpr:
+		if e.Op == token.LAND {
+			return servesOtherHosts(e.X) || servesOtherHosts(e.Y)
+		}
+		return e.Op == token.LOR && servesOtherHosts(e.X) && servesOtherHosts(e.Y)
+	case *ast.CallExpr:
+		matcher, _ := e.Fun.(*ast.Ident)
+		if matcher == nil || matcher.Name != "Host" || len(e.Args) != 1 {
+			return false
+		}
+		argument, _ := e.Args[0].(*ast.BasicLit)
+		if argument == nil {
+			return false
+		}
+		host, err := strconv.Unquote(argument.Value)
+		return err == nil && plainHost.MatchString(host) && !webmailHosts[host]
+	}
+	return false
+}
+
+// Nothing in the auth-proxy's configuration but Bulwark's own router and service
+// may lead to Bulwark or answer its hostname: a second way in could skip what
+// the reviewed router sets, or send the webmail's visitors elsewhere.
+func TestNothingElseInTheAuthProxyLeadsToBulwark(t *testing.T) {
+	static, dynamic, text := authProxyConfig(t, production(t))
+	// Another provider would add routers, and CNAME flattening (hostResolver) lets
+	// a router match a host it does not name. The entry points are pinned above.
+	wantStatic := map[string]any{"entryPoints": static["entryPoints"], "log": static["log"], "providers": map[string]any{"file": map[string]any{"filename": "/etc/traefik/dynamic.yaml"}}}
+	if !reflect.DeepEqual(static, wantStatic) {
+		t.Fatalf("the auth-proxy must take its routing from the reviewed file only and change nothing about how it is read, got %v", static)
+	}
+	// Flux fills in variables and Traefik templates, both out of this test's sight.
+	if rest := strings.ReplaceAll(text, "${domain}", ""); strings.Contains(rest, "${") || strings.Contains(rest, "{{") {
+		t.Fatal("the auth-proxy's routing may hold no variable but ${domain} and no template")
+	}
+	for protocol := range dynamic {
+		// A TCP router is matched before any HTTP router.
+		if protocol != "http" {
+			t.Fatalf("the auth-proxy must route HTTP only, got %q", protocol)
+		}
+	}
+	for section, value := range mapping(t, dynamic["http"]) {
+		if section != "routers" && section != "middlewares" && section != "services" {
+			t.Fatalf("the auth-proxy's %q is not part of the reviewed configuration", section)
+		}
+		for name, entry := range mapping(t, value) {
+			if name == "bulwark" && section != "middlewares" {
+				continue
+			}
+			encoded, err := json.Marshal(map[string]any{name: entry})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(strings.ToLower(string(encoded)), "bulwark") {
+				t.Fatalf("%q in the auth-proxy's %s names Bulwark, which only its own router and service may", name, section)
+			}
+			if section != "routers" {
+				continue
+			}
+			rule, _ := mapping(t, entry)["rule"].(string)
+			// Traefik reads a rule as a Go expression.
+			if parsed, err := parser.ParseExpr(rule); err != nil || !servesOtherHosts(parsed) {
+				t.Fatalf("the auth-proxy's router %q may answer the webmail's host, because its rule does not limit it to other hosts: %s", name, rule)
+			}
+		}
 	}
 }
 
