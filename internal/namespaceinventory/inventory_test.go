@@ -167,7 +167,7 @@ func TestEventAliasesAreOneObject(t *testing.T) {
 }
 
 func TestIncompleteOrUnboundObservationDiscardsEverything(t *testing.T) {
-	for _, failure := range []string{"discovery failed", "changed discovery", "wrong group version", "missing namespace scope", "missing list verb", "remote deletable API", "partial APIService roster", "changed APIService roster", "full Secret response", "missing items", "continued list", "unknown remainder", "duplicate UID", "duplicate UID different kind", "duplicate identical item", "namespace replaced", "deadline on final read", "redirect", "oversized", "duplicate field"} {
+	for _, failure := range []string{"discovery failed", "changed discovery", "another core version", "another core resource version", "unversioned group resources", "wrong group version", "missing namespace scope", "missing list verb", "remote deletable API", "partial APIService roster", "changed APIService roster", "full Secret response", "missing items", "continued list", "unknown remainder", "duplicate UID", "duplicate UID different kind", "duplicate identical item", "namespace replaced", "deadline on final read", "redirect", "oversized", "duplicate field"} {
 		t.Run(failure, func(t *testing.T) {
 			result, err := observeFixture(t, failure)
 			if err == nil || len(result.Bindings()) != 0 {
@@ -309,7 +309,13 @@ func observeFixtureInNamespace(t *testing.T, failure, namespace string) (Invento
 				w.WriteHeader(503)
 				return
 			}
-			respond(`{"apiVersion":"v1","kind":"APIVersions","versions":["v1"]}`)
+			// The production API's answer to /api, and to /api/v1 below, states no
+			// apiVersion; every other discovery answer does.
+			stated := ""
+			if failure == "another core version" {
+				stated = `"apiVersion":"v2",`
+			}
+			respond(`{` + stated + `"kind":"APIVersions","versions":["v1"],"serverAddressByClientCIDRs":[{"clientCIDR":"0.0.0.0/0","serverAddress":"192.0.2.1:6443"}]}`)
 			return
 		}
 		if r.URL.Path == "/apis" {
@@ -353,7 +359,14 @@ func observeFixtureInNamespace(t *testing.T, failure, namespace string) (Invento
 			if failure == "missing list verb" {
 				verbs = `["get","delete"]`
 			}
-			body := fmt.Sprintf(`{"apiVersion":"v1","kind":"APIResourceList","groupVersion":%q,"resources":[{"name":%q,"kind":%q,"namespaced":true,"verbs":%s},{"name":"widgets/status","kind":"Widget","namespaced":true,"verbs":["get","update"]}]}`, gv, resource, kind, verbs)
+			stated := `"apiVersion":"v1",`
+			switch {
+			case failure == "another core resource version" && gv == "v1":
+				stated = `"apiVersion":"v2",`
+			case gv == "v1" || failure == "unversioned group resources":
+				stated = ""
+			}
+			body := fmt.Sprintf(`{%s"kind":"APIResourceList","groupVersion":%q,"resources":[{"name":%q,"kind":%q,"namespaced":true,"verbs":%s},{"name":"widgets/status","kind":"Widget","namespaced":true,"verbs":["get","update"]}]}`, stated, gv, resource, kind, verbs)
 			if failure == "missing namespace scope" {
 				body = strings.Replace(body, `"namespaced":true,`, "", 1)
 			}
