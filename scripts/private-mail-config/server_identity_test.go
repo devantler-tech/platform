@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -277,6 +278,45 @@ func TestServicesReadbackRefusesAStoredPOP3Entry(t *testing.T) {
 	stored["services"] = services
 	if policyMatches(declared, stored, "") {
 		t.Fatal("a stored POP3 service was accepted")
+	}
+}
+
+// The MTA-STS policy names the host the server calls itself and nothing else, in
+// the mode that refuses nothing. Readback compares the hosts exactly, so a host,
+// mode or lifetime changed in the web interface is drift.
+func TestTheSenderTLSPolicyIsDeclaredAndReadBackExactly(t *testing.T) {
+	for _, test := range []struct {
+		args []string
+		host string
+	}{
+		{nil, "mail.example.test"},
+		{[]string{"--hostname=smtp.example.test"}, "smtp.example.test"},
+	} {
+		declared := renderWithNames(t, test.args...)["MtaSts"].Value
+		want := map[string]any{
+			"mode": "testing", "maxAge": float64(7 * 24 * 60 * 60 * 1000),
+			"mxHosts": map[string]any{test.host: true},
+		}
+		if !reflect.DeepEqual(declared, want) {
+			t.Fatalf("%v: the sender TLS policy differs: %v", test.args, declared)
+		}
+		if !policyMatches(declared, maps.Clone(want), "") {
+			t.Fatalf("%v: the declared sender TLS policy was refused", test.args)
+		}
+		for field, drifted := range map[string]any{
+			"mode": "enforce", "maxAge": float64(24 * 60 * 60 * 1000),
+			"mxHosts": map[string]any{test.host: true, "other.example.test": true},
+		} {
+			stored := maps.Clone(want)
+			stored[field] = drifted
+			if policyMatches(declared, stored, "") {
+				t.Fatalf("%v: a drifted %s was accepted", test.args, field)
+			}
+			delete(stored, field)
+			if policyMatches(declared, stored, "") {
+				t.Fatalf("%v: a missing %s was accepted", test.args, field)
+			}
+		}
 	}
 }
 

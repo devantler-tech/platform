@@ -93,8 +93,9 @@ func policyMatches(want, actual any, key string) bool {
 	switch key {
 	// A listener's PROXY trust is compared exactly: an expected empty trust
 	// must not accept a trust that an earlier plan left in place. So are the
-	// advertised services: a stored POP3 entry must not survive.
-	case "match", "enabledPermissions", "disabledPermissions", "bind", "urlPrefix", "events", "roleIds", "defaultUserRoleIds", "defaultAdminRoleIds", "redirectUris", "requireScopes", "key", "overrideProxyTrustedNetworks", "services":
+	// advertised services, and the MTA-STS hosts: a stored POP3 entry or a host that
+	// is not declared must not survive.
+	case "match", "enabledPermissions", "disabledPermissions", "bind", "urlPrefix", "events", "roleIds", "defaultUserRoleIds", "defaultAdminRoleIds", "redirectUris", "requireScopes", "key", "overrideProxyTrustedNetworks", "services", "mxHosts":
 		return reflect.DeepEqual(want, actual)
 	}
 	if wm, ok := want.(map[string]any); ok {
