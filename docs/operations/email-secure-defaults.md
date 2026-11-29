@@ -111,6 +111,20 @@ from AWS's documentation: nothing was sent through SES to find out.
 - **1.x.** There a vacation reply has an empty envelope sender too, so test one through
   SES before adopting that runtime.
 
+## Own address blocked
+
+Mail at home stops while the server is fine and mail works on other networks: the
+server has blocked the home network's address. Unusual web requests or many wrong
+passwords from one address cause it. It ends by itself after a day. To lift it earlier:
+
+1. Sign in to `/admin` as the mail administrator from another network, for example a
+   phone on mobile data.
+2. Delete the address under **Settings > Security > Blocked IPs**.
+3. Run `ReloadBlockedIps` (**Reload: Blocked IPs list**) under
+   **Management > Actions**.
+
+Deleting the address alone changes nothing: the server keeps using the list it loaded.
+
 ## Spam filter rules
 
 The image fetches the stalwartlabs/spam-filter v3.0.2 release by its digest.

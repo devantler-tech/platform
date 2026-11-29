@@ -1519,6 +1519,24 @@ for proxy_enabled in true false; do
   administration_cli query BlockedIp --fields id,address,reason,createdAt,expiresAt --json >"$scratch/proxy-retained-blocks.jsonl"
   jq -sS '[.[]|select(.address=="192.0.2.30" or .address=="192.0.2.31")]|sort_by(.id)' "$scratch/proxy-retained-blocks.jsonl" >"$scratch/proxy-retained-blocks.json"
   cmp "$scratch/protected-blocks-before.json" "$scratch/proxy-retained-blocks.json"
+  # Lifting a block takes both steps of "Own address blocked" in
+  # docs/operations/email-secure-defaults.md: a deleted entry still blocks until the
+  # server reloads the list.
+  jq -se '[.[]|select(.address=="198.51.100.9")|.id]|if length==1 then . else error("ambiguous blocked address") end' "$scratch/proxy-retained-blocks.jsonl" |
+    administration_cli delete BlockedIp --stdin >"$scratch/lift.out" 2>"$scratch/lift.err"
+  printf '%s\n' '{"@type":"create","object":"Action","value":{"reload":{"@type":"ReloadBlockedIps"}}}' >"$scratch/lift.ndjson"
+  for lift_step in delete:502 reload:200; do
+    if [ "$lift_step" = reload:200 ]; then
+      administration_cli apply --file /proof/lift.ndjson --json >"$scratch/lift.jsonl" 2>>"$scratch/lift.err"
+    fi
+    status=$(protocol_curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
+      --header 'X-Forwarded-For: 198.51.100.9' "http://$name:8081/healthz/ready")
+    [ "$status" = "${lift_step#*:}" ] || {
+      echo "FAIL: a blocked address got $status after the ${lift_step%:*} step, not ${lift_step#*:}" >&2
+      exit 1
+    }
+  done
+  echo 'PASS: a deleted block is lifted only when the server reloads its blocked addresses'
   docker rm -fv "$proxy_name" >/dev/null
   proxy_started=0
 done
