@@ -19,6 +19,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 )
 
 const (
@@ -651,6 +653,154 @@ func TestBulwarkSitsBehindTheSSOChain(t *testing.T) {
 	}
 	if found != 1 {
 		t.Fatalf("the auth-proxy must have exactly one egress rule to Bulwark's pods on 3000, got %d", found)
+	}
+}
+
+// networkPoliciesIn returns every network policy in an object: the object
+// itself, or one that a Kyverno rule, a KRO graph or chart values would create.
+func networkPoliciesIn(value any) []map[string]any {
+	var found []map[string]any
+	switch v := value.(type) {
+	case map[string]any:
+		if kind, _ := v["kind"].(string); strings.HasSuffix(kind, "NetworkPolicy") {
+			found = append(found, v)
+		}
+		for _, nested := range v {
+			found = append(found, networkPoliciesIn(nested)...)
+		}
+	case []any:
+		for _, nested := range v {
+			found = append(found, networkPoliciesIn(nested)...)
+		}
+	}
+	return found
+}
+
+// admitsIngress reports whether a rule lets anything in. Cilium reads an empty
+// rule as "nothing", Kubernetes as "everything".
+func admitsIngress(kind string, rule map[string]any) bool {
+	if rule["ingress"] == nil {
+		return false
+	}
+	entries, ok := rule["ingress"].([]any)
+	if !ok {
+		return true
+	}
+	for _, entry := range entries {
+		fields, _ := entry.(map[string]any)
+		if fields == nil || len(fields) > 0 || !strings.HasPrefix(kind, "Cilium") {
+			return true
+		}
+	}
+	return false
+}
+
+// maySelectAuthProxy reports whether a policy's selector may match the
+// auth-proxy's pods. Kyverno and the scheduler label pods as they start, so only
+// the labels known here rule a selector out: the pods' app and namespace, and
+// CloudNativePG's label, which only database pods carry.
+func maySelectAuthProxy(selector any) bool {
+	encoded, err := json.Marshal(selector)
+	if err != nil || selector == nil {
+		return true
+	}
+	var parsed metav1.LabelSelector
+	plain := strings.NewReplacer(`"k8s:`, `"`, `"any:`, `"`).Replace(string(encoded))
+	if err := json.Unmarshal([]byte(plain), &parsed); err != nil {
+		return true
+	}
+	compiled, err := metav1.LabelSelectorAsSelector(&parsed)
+	if err != nil {
+		return true
+	}
+	known := []string{"app", "io.kubernetes.pod.namespace", "cnpg.io/cluster"}
+	pod := labels.Set{"app": "auth-proxy", "io.kubernetes.pod.namespace": ssoNamespace}
+	requirements, _ := compiled.Requirements()
+	for _, requirement := range requirements {
+		if slices.Contains(known, requirement.Key()) && !requirement.Matches(pod) {
+			return false
+		}
+	}
+	return true
+}
+
+// The auth-proxy is the only barrier in front of Bulwark and checks nothing
+// itself, so only oauth2-proxy's pods may reach it. Allow policies add up, so
+// every policy any layer applies, or would generate, is read.
+func TestAuthProxyAdmitsOnlyOAuth2Proxy(t *testing.T) {
+	objects := production(t)
+	pods := mapping(t, mapping(t, mapping(t, objectIn(t, objects, "Deployment", ssoNamespace, "auth-proxy")["spec"])["template"])["metadata"])
+	if app := mapping(t, pods["labels"])["app"]; app != "auth-proxy" {
+		t.Fatalf("the policies are read for pods labelled app=auth-proxy, but the auth-proxy's are labelled %v", app)
+	}
+	allow := objectIn(t, objects, "CiliumNetworkPolicy", ssoNamespace, "allow-auth-proxy")
+	spec := mapping(t, allow["spec"])
+	wantSpec := map[string]any{
+		"endpointSelector": map[string]any{"matchLabels": map[string]any{"app": "auth-proxy"}},
+		"ingress": []any{map[string]any{
+			"fromEndpoints": []any{map[string]any{"matchLabels": map[string]any{"app": "oauth2-proxy", "k8s:io.kubernetes.pod.namespace": ssoNamespace}}},
+			"toPorts":       []any{map[string]any{"ports": []any{map[string]any{"port": "8080", "protocol": "TCP"}}}},
+		}},
+		"egress": spec["egress"],
+	}
+	if allow["specs"] != nil || !reflect.DeepEqual(spec, wantSpec) {
+		t.Fatalf("allow-auth-proxy must admit exactly oauth2-proxy's pods on 8080, got selector %v, ingress %v and specs %v", spec["endpointSelector"], spec["ingress"], allow["specs"])
+	}
+	for _, layer := range productionLayers(t) {
+		for _, item := range layer.objects {
+			metadata, _ := item["metadata"].(map[string]any)
+			home, _ := metadata["namespace"].(string)
+			if home == ssoNamespace && item["kind"] == "CiliumNetworkPolicy" && metadata["name"] == "allow-auth-proxy" {
+				continue
+			}
+			for _, policy := range networkPoliciesIn(item) {
+				// A policy acts in the namespace it names, else in its object's. A
+				// cluster-wide one acts in all of them, and a template may become any.
+				kind, _ := policy["kind"].(string)
+				target, _ := policy["namespace"].(string)
+				if own, _ := policy["metadata"].(map[string]any); own["namespace"] != nil {
+					target, _ = own["namespace"].(string)
+				}
+				if target == "" && (kind == "NetworkPolicy" || kind == "CiliumNetworkPolicy") {
+					target = home
+				}
+				if target != "" && target != ssoNamespace && !strings.ContainsAny(target, "{$") {
+					continue
+				}
+				generated, _ := policy["data"].(map[string]any)
+				rules := append(policyRules(policy), policyRules(generated)...)
+				// A bare kind and name only refers to a policy. A body without a
+				// readable rule (a template, a Kyverno clone) cannot be judged.
+				if len(rules) == 0 && (policy["spec"] != nil || policy["specs"] != nil || policy["data"] != nil || policy["clone"] != nil) {
+					t.Fatalf("%v %v in %s holds a %s whose rules cannot be read, so it may admit ingress to the auth-proxy", item["kind"], metadata["name"], layer.path, kind)
+				}
+				for _, rule := range rules {
+					selector := rule["endpointSelector"]
+					if kind == "NetworkPolicy" {
+						selector = rule["podSelector"]
+					}
+					if admitsIngress(kind, rule) && maySelectAuthProxy(selector) {
+						t.Fatalf("%v %v in %s holds a %s that admits ingress to the auth-proxy beside allow-auth-proxy", item["kind"], metadata["name"], layer.path, kind)
+					}
+				}
+			}
+			// A chart can render a policy from its values, which this render does
+			// not execute, so a chart beside the auth-proxy may not mention one.
+			if item["kind"] != "HelmRelease" {
+				continue
+			}
+			release := mapping(t, item["spec"])
+			if home != ssoNamespace && release["targetNamespace"] != ssoNamespace {
+				continue
+			}
+			encoded, err := json.Marshal(release)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if release["valuesFrom"] != nil || strings.Contains(strings.ToLower(string(encoded)), "networkpolicy") {
+				t.Fatalf("HelmRelease %v in %s may render a network policy beside the auth-proxy's", metadata["name"], layer.path)
+			}
+		}
 	}
 }
 
