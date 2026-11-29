@@ -107,7 +107,7 @@ node() { # name [control-plane]
 
 block() { # node free-percent
   jq -nc --arg n "$1" --argjson p "$2" '{metadata:{name:$n},spec:{disks:{"longhorn-v2":{diskType:"block"},"default-disk":{diskType:"filesystem"}}},status:{diskStatus:{
-    "longhorn-v2":{diskType:"block",storageMaximum:1000,storageAvailable:($p*10)},
+    "longhorn-v2":{diskType:"block",storageMaximum:1000,storageAvailable:($p*10),conditions:[{type:"Ready",status:"True"}]},
     "default-disk":{diskType:"filesystem",storageMaximum:1000,storageAvailable:10}}}}'
 }
 
@@ -191,9 +191,10 @@ run_case
 head -n1 "${case_dir}/alerts.jsonl" | jq -e '[.[].labels.alertname] == ["StrandedAutoscalerNode", "LonghornDiskSpaceLow"]' >/dev/null ||
   fail 'a stranded node and a low disk must both alert'
 
-for problem in http-error wrong-kind paginated empty no-block-disk no-capacity text-size missing-status unreachable; do
-  new_case "disk-$problem" "${baseline[@]}"
-  case "$problem" in
+# One corruption per kind of broken Longhorn read. Each is run alone and beside a
+# stranded node, whose alert must still be delivered.
+break_disks() { # problem
+  case "$1" in
     http-error) printf '403' >"${case_dir}/disk-code" ;;
     wrong-kind) printf '{"kind":"Status","items":[]}' >"${case_dir}/disks.json" ;;
     paginated) disks "$(block node-a 90)" | jq '.metadata.continue = "next"' >"${case_dir}/disks.json" ;;
@@ -203,21 +204,32 @@ for problem in http-error wrong-kind paginated empty no-block-disk no-capacity t
     text-size) disks "$(block node-a 90 | jq -c '.status.diskStatus["longhorn-v2"].storageAvailable = "900"')" >"${case_dir}/disks.json" ;;
     missing-status) disks "$(block node-a 90)" "$(block node-b 90 | jq -c 'del(.status.diskStatus["longhorn-v2"])')" >"${case_dir}/disks.json" ;;
     unreachable) touch "${case_dir}/disk-unreachable" ;;
+    not-ready) disks "$(block node-a 90)" "$(block node-b 90 | jq -c '.status.diskStatus["longhorn-v2"].conditions = [{type:"Ready",status:"False"}]')" >"${case_dir}/disks.json" ;;
   esac
+}
+for problem in http-error wrong-kind paginated empty no-block-disk no-capacity text-size missing-status unreachable not-ready; do
+  new_case "disk-$problem" "${baseline[@]}"
+  break_disks "$problem"
   run_case
   [ "$result" != 0 ] || fail "${problem} disk data must fail the Job rather than claim free space"
   [ ! -e "${case_dir}/alerts.jsonl" ] || fail "${problem} disk data must not deliver a partial result"
+  grep -q 'ERROR: ' "${case_dir}/output.log" || fail "${problem} disk data must be reported"
   new_case "disk-$problem-stranded" "${baseline[@]}" "$(node autoscale-cx33-3132cc6ce1a4b0c9)"
-  case "$problem" in
-    unreachable) touch "${case_dir}/disk-unreachable" ;;
-    *) printf '403' >"${case_dir}/disk-code" ;;
-  esac
+  break_disks "$problem"
   run_case
   [ "$result" != 0 ] || fail "${problem} disk data must fail the Job even when a node is stranded"
   head -n1 "${case_dir}/alerts.jsonl" | jq -e '[.[].labels.alertname] == ["StrandedAutoscalerNode"]' >/dev/null ||
-    fail "a failed Longhorn read must not hide the stranded node"
-  grep -q 'ERROR: kube API returned HTTP' "${case_dir}/output.log" || fail 'the Longhorn failure must be reported'
+    fail "${problem} disk data must not hide the stranded node"
 done
+
+# A disk that is not Ready fails the Job but must not hide a low disk elsewhere.
+new_case disk-not-ready-low "${baseline[@]}"
+disks "$(block node-a 10)" "$(block node-b 90 | jq -c '.status.diskStatus["longhorn-v2"].conditions = [{type:"Ready",status:"False"}]')" >"${case_dir}/disks.json"
+run_case
+[ "$result" != 0 ] || fail 'a disk that is not Ready must fail the Job'
+head -n1 "${case_dir}/alerts.jsonl" | jq -e '[.[].labels | {alertname, node}] == [{alertname: "LonghornDiskSpaceLow", node: "node-a"}]' >/dev/null ||
+  fail 'a disk that is not Ready must not hide a low disk elsewhere'
+grep -q 'without usable data: node-b/longhorn-v2' "${case_dir}/output.log" || fail 'the unusable disk must be named'
 
 # Broken reads must fail, never report "nothing stranded".
 for problem in http-error wrong-kind paginated empty no-control-plane no-pools; do

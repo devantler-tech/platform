@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -199,13 +200,13 @@ func verifyV1ReservationWriteSettings(ctx context.Context, c client) error {
 // verifyV1ReservationSettings binds the reservation math to Longhorn's
 // existing logical allocation and physical free-space settings.
 func verifyV1ReservationSettings(ctx context.Context, c client) error {
-	return verifyV1Settings(ctx, c, longhornOverProvisioningPercent)
+	return verifyV1Settings(ctx, c, 100, longhornOverProvisioningPercent)
 }
 
-func verifyV1Settings(ctx context.Context, c client, percent int) error {
-	for name, expected := range map[string]string{"storage-over-provisioning-percentage": strconv.Itoa(percent), "storage-minimal-available-percentage": "25"} {
+func verifyV1Settings(ctx context.Context, c client, percents ...int) error {
+	for name, accepted := range map[string][]int{"storage-over-provisioning-percentage": percents, "storage-minimal-available-percentage": {25}} {
 		setting, err := c.get(ctx, "settings.longhorn.io", "longhorn-system", name, false)
-		if err != nil || text(setting, "value") != expected {
+		if err != nil || !slices.ContainsFunc(accepted, func(percent int) bool { return text(setting, "value") == strconv.Itoa(percent) }) {
 			return errors.New("live scheduling settings differ from the reviewed V1 budget")
 		}
 	}

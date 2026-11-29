@@ -233,7 +233,7 @@ func TestV1ReservationWritesRefuseTheLargerPercentage(t *testing.T) {
 			t.Fatalf("%s%%: %v", percent, err)
 		}
 		readErr := verifyV1ReservationSettings(t.Context(), p.c)
-		if (readErr == nil) != (percent == "300") {
+		if (readErr == nil) != (percent != "200") {
 			t.Fatalf("%s%% read: %v", percent, readErr)
 		}
 	}

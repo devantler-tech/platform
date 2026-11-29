@@ -67,6 +67,9 @@ func actualBudgetScratchDisk(node, storage object) (string, int64, object, bool)
 }
 
 func prepareActualBudgetReservation(ctx context.Context, c client, source, run, digest string) error {
+	if err := verifyV1ReservationWriteSettings(ctx, c); err != nil {
+		return err
+	}
 	if _, err := observeActualBudgetStaging(ctx, c); err != nil {
 		return err
 	}
