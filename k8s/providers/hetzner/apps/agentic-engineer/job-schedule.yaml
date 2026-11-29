@@ -152,8 +152,9 @@ spec:
                       safe, the store started moments ago: wait out the difference plus
                       a second, if that is under 10 minutes, then refresh the lease as in
                       step b and check again. If it is still not safe, or the refresh
-                      fails or names another owner, upload nothing, leave the lease
-                      alone and report it.
+                      fails or names another owner, leave the lease alone, stop the
+                      run and report it, and skip step 4's refresh, every write under
+                      memory/ and the UNLOCK.
                 2. Restore your native memory from the lane store: list memory/ with
                    `dav PROPFIND memory/ -H 'Depth: 1'`, list each folder it shows the
                    same way, and download every file into ~/lane-memory/ with a GET;
@@ -199,7 +200,8 @@ spec:
                    leave the lease alone and report it. When every write under memory/
                    succeeded, release the lease at once with
                    `dav UNLOCK memory/ -H 'Lock-Token: <t>'`, so that a run cut off after
-                   it stops no later run. Then upload this session's
+                   it stops no later run. When no status came back, or a 5xx, send it
+                   again, three times at most. Then upload this session's
                    transcript (the newest Claude Code session JSONL under your Claude
                    config directory) and your run report, with no If header, to
                    runs/<UTC date>/transcript.jsonl and runs/<UTC date>/report.md. If an

@@ -4,7 +4,7 @@
 # kagent starts each run whether or not the last one has finished, and a run has no time
 # limit, so two runs can overlap (devantler-tech/monorepo#4910). Before a run touches its memory it
 # takes an exclusive WebDAV LOCK on the lane store's memory/, writes there only with that lock's
-# token, and releases it last (job-schedule.yaml). This starts the store's own pinned rclone image
+# token, and releases it when its memory is whole (job-schedule.yaml). This starts the store's own pinned rclone image
 # with the Deployment's own arguments, minus the credential the egress gateway adds, and proves:
 # - a held lease refuses every other run, including many at once;
 # - the store fences memory/: it refuses a write there without the lease's token, and lets the
@@ -73,7 +73,7 @@ for rule in 'A 423 means another run holds it' 'Never remove a lease you did not
   'its owner is yours' 'header on every PUT' 'of any folder inside' 'list each folder it shows the' \
   'leave the lease alone' 'A 412' 'never UNLOCK it' 'wait out the difference' 'The lease lapses four' \
   'at least every two hours' 'you lost it' 'no later run may take that for whole' \
-  'every write under' 'and the UNLOCK' 'send it again, three times at'; do
+  'and the UNLOCK' 'send it again, three times at'; do
   [[ "$(at "${rule}")" -ge 0 ]] || fail "the run message no longer says: ${rule}"
 done
 # The lease is finite until the upload, so that a run that dies does not stop every later run until
@@ -85,6 +85,9 @@ lease='Second-14400'
 # Only the refresh before the upload is endless. Waiting out a fresh store's token is not that refresh.
 [[ "$(tr -s ' \n' ' ' <<<"${prompt}")" == *'then refresh the lease as in step b and check again.'* ]] ||
   fail "the run message's wait for a safe token does not refresh the lease as step b does"
+# Only a run whose memory is whole releases the endless lease, and a reply that got lost does not keep it.
+[[ "$(tr -s ' \n' ' ' <<<"${prompt}")" == *"When every write under memory/ succeeded, release the lease at once with \`dav UNLOCK memory/ -H 'Lock-Token: <t>'\`, so that a run cut off after it stops no later run. When no status came back, or a 5xx, send it again, three times at most. Then upload this session's"* ]] ||
+  fail 'the run message does not release the lease exactly when the memory is whole'
 pattern='(<[?]xml [^`]*</D:lockinfo>)'
 [[ "${prompt}" =~ ${pattern} ]] || fail 'the run message gives no lock body'
 lockinfo="${BASH_REMATCH[1]}"
