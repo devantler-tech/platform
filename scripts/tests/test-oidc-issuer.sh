@@ -164,12 +164,13 @@ issuer_config() {
   # Talos merges extraArgs key by key, so the same flag in another patch would replace this list, and a
   # deletion ($patch) or a JSON patch (a list) could take it away. So every other file KSail could load,
   # whatever it is called, is parsed, and may set only what the reviewed patches set today: of the
-  # cluster's settings these five, of the API server's these two, and of its flags these. Every key is
+  # documents these kinds, of the cluster's settings these five, of the API server's these two, and of
+  # its flags these (a later Talos configures the API server in documents of its own). Every key is
   # plain text, and a placeholder KSail expands before parsing is only a bare variable: a default would
   # bring text of its own.
   while IFS= read -r -d '' file; do
     [[ "${file}" != "${patch}" ]] || continue
-    if grep -oE '[$][{][^}]*[}]?' "${file}" | grep -vqE '^[$][{][A-Z0-9_]+[}]$'; then
+    if grep -oE '[$][{][^}]*[}]?' "${file}" | grep -vE '^[$][{][A-Z0-9_]+[}]$' >/dev/null; then
       echo "another patch has a placeholder with text of its own (${file})"
       return
     fi
@@ -183,6 +184,8 @@ issuer_config() {
         if type != "object" then "a patch that is not a mapping"
         else
           (.. | objects | keys_unsorted[] | select(test("^[A-Za-z0-9._/-]+$") | not) | "another patch has a key that is not plain: \(.)"),
+          ({(.kind // "machine and cluster" | tostring): 1} | beyond(["machine and cluster", "HostnameConfig", "ImageVerificationConfig",
+            "NetworkDefaultActionConfig", "NetworkRuleConfig", "RawVolumeConfig", "VolumeConfig"]) | "another patch is a document of another kind: \(.)"),
           (.cluster // {} | beyond(["apiServer", "controllerManager", "scheduler", "network", "proxy"]) | "another patch sets more of the cluster: \(.)"),
           (.cluster.apiServer // {} | beyond(["extraArgs", "extraVolumes"]) | "another patch sets more of the API server: \(.)"),
           (.cluster.apiServer.extraArgs // {} | beyond(["oidc-client-id", "oidc-groups-claim", "oidc-groups-prefix",
@@ -255,6 +258,9 @@ control-planes/second.yaml	not plain	KEYS      !!binary c2VydmljZS1hY2NvdW50LWlz
 control-planes/second.yaml	more of the API server	cluster:\n  apiServer:\n    env:\n      A: b\n
 control-planes/second.yaml	more of the cluster	cluster:\n  controlPlane:\n    endpoint: https://issuer.example:6443\n
 control-planes/second.yaml	more of the cluster	cluster:\n  serviceAccount:\n    key: c2VjcmV0\n
+control-planes/second.yaml	another kind	apiVersion: v1alpha1\nkind: KubeAPIServerConfig\n
+control-planes/second.yaml	another kind	apiVersion: v1alpha1\nkind: KubeAuthenticationConfig\n
+cluster/second.yaml	another kind	machine: {}\n---\napiVersion: v1alpha1\nkind: KubeAPIServerConfig\n
 control-planes/second.yaml	not a mapping	- op: remove\n  path: /cluster/apiServer/extraArgs\n
 control-planes/second.json	not a mapping	[{"op":"remove","path":"/cluster/apiServer/extraArgs"}]
 control-planes/second.yaml	cannot be read	cluster: [\n
