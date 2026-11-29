@@ -1,6 +1,6 @@
 // Package bulwark_test pins the security-critical settings of the Bulwark
-// webmail (#6662) in the production apps render: how users sign in, what the
-// server may reach, the session limits, and that only the GitHub SSO chain
+// webmail (#6662) in what Flux applies in production: how users sign in, what
+// the server may reach, the session limits, and that only the GitHub SSO chain
 // reaches it.
 package bulwark_test
 
@@ -924,17 +924,19 @@ func TestAuthProxyAdmitsOnlyOAuth2Proxy(t *testing.T) {
 				continue
 			}
 			for _, policy := range networkPoliciesIn(item) {
-				// A policy acts in the namespace it names, else in its object's. A
-				// cluster-wide one acts in all of them, and a template may become any.
+				// A policy acts in the namespace it names, else in its object's, and a
+				// template may become any. A cluster-wide one acts in all of them,
+				// whatever it names.
 				kind, _ := policy["kind"].(string)
 				target, _ := policy["namespace"].(string)
 				if own, _ := policy["metadata"].(map[string]any); own["namespace"] != nil {
 					target, _ = own["namespace"].(string)
 				}
-				if target == "" && (kind == "NetworkPolicy" || kind == "CiliumNetworkPolicy") {
+				if target == "" {
 					target = home
 				}
-				if target != "" && target != ssoNamespace && !strings.ContainsAny(target, "{$") {
+				namespaced := kind == "NetworkPolicy" || kind == "CiliumNetworkPolicy"
+				if namespaced && target != "" && target != ssoNamespace && !strings.ContainsAny(target, "{$") {
 					continue
 				}
 				generated, _ := policy["data"].(map[string]any)
