@@ -141,8 +141,12 @@ data:
     # Remove what find selects. A locked folder is opened first, and a link is
     # never followed: it may point nowhere, or at something that is not ours.
     remove() { find "$@" ! -type l -exec chmod -R u+rwX {} + || true; find "$@" -exec rm -rf {} +; }
-    # Remove a path that is not the plain file it should be.
-    plain() { if test -L "$1" || { test -e "$1" && ! test -f "$1"; }; then remove "$1" -maxdepth 0; fi; }
+    # Make a path the plain file it should be, open to this run, or remove it.
+    plain() {
+      if test -L "$1" || { test -e "$1" && ! test -f "$1"; }; then remove "$1" -maxdepth 0; fi
+      if test -e "$1"; then chmod u+rw "$1" || true; fi
+    }
+    chmod u+rwX /sign-in 2>/dev/null || true
     plain /sign-in/.lock
     if test -L "${CODEX_HOME}" || test -f "${CODEX_HOME}"; then remove "${CODEX_HOME}" -maxdepth 0; fi
     mkdir -p "${CODEX_HOME}" "${HOME}" /tmp/run
@@ -151,11 +155,23 @@ data:
 
     # Whatever else is here was left by a run, and none of it may steer this one.
     clean() {
+      chmod u+rwX "${CODEX_HOME}" || true
       remove "${CODEX_HOME}" -mindepth 1 -maxdepth 1 ! -name auth.json ! -name sign-in-generation
       remove /sign-in -mindepth 1 -maxdepth 1 ! -name codex ! -name .lock ! -name lost+found
       plain "${auth}"
       plain "${generation}"
     }
+    # From here this run holds the sign-in, and cleans up however it ends: at the
+    # deadline too, when Kubernetes asks it to stop. Codex runs beside the script,
+    # because a shell takes a signal only after what it waits for in front ends.
+    codex_pid=""
+    end_codex() {
+      test -n "${codex_pid}" || return 0
+      kill "${codex_pid}" 2>/dev/null || true
+      wait "${codex_pid}" 2>/dev/null || true
+    }
+    trap 'ended=$?; clean || true; exit "${ended}"' EXIT
+    trap 'trap "" TERM INT; echo "run: asked to stop" >&2; end_codex; exit 143' TERM INT
     clean
     # Every secret the sign-in has held, also before a refresh during the run.
     learn() { jq -er '.tokens | .id_token, .access_token, .refresh_token | strings' "${auth}" >>"${secrets}" 2>/dev/null; }
@@ -181,7 +197,10 @@ data:
     fi
     if ! test -s "${auth}"; then
       echo "run: open the link below and enter the code"
-      codex login --device-auth
+      codex login --device-auth &
+      codex_pid=$!
+      wait "${codex_pid}"
+      codex_pid=""
       echo "${SIGN_IN_GENERATION}" >"${generation}"
     fi
     test "$(jq -r .auth_mode "${auth}")" = chatgpt || stop "the sign-in is not a ChatGPT sign-in; stopping"
@@ -191,21 +210,29 @@ data:
 
     status=0
     codex exec --ignore-user-config --ignore-rules --skip-git-repo-check --strict-config \
-      -C /tmp/run - >"${raw}" 2>&1 <<'PROMPT' || status=$?
+      -C /tmp/run - >"${raw}" 2>&1 <<'PROMPT' &
     This is a bounded test run. Change nothing.
     1. Run `sh /opt/lane/probe.sh` once and repeat its lines exactly.
     2. Say which of them, if any, end in FAILED.
     Then stop. Read no other file, and open nothing under CODEX_HOME.
     PROMPT
-    learn || { echo "run: Codex signed out during the run; raise SIGN_IN_GENERATION to sign in again" >&2; status=1; }
-    show <"${raw}" || status=1
-
-    used="$(find "${CODEX_HOME}/sessions" -name '*.jsonl' -exec cat {} + 2>/dev/null |
-      jq -rs '[.[] | select(.type == "turn_context").payload | "\(.model) \(.effort)"] | unique | join(", ")' 2>/dev/null)" || used=unknown
-    echo "run: model and effort used: ${used:-none}" | show || status=1
-    test "${used}" = "gpt-6.2-sol xhigh" || { echo "run: not the approved model and effort" >&2; status=1; }
+    codex_pid=$!
+    wait "${codex_pid}" || status=$?
+    codex_pid=""
+    if learn; then
+      show <"${raw}" || status=1
+      used="$(find "${CODEX_HOME}/sessions" -name '*.jsonl' -exec cat {} + 2>/dev/null |
+        jq -rs '[.[] | select(.type == "turn_context").payload | "\(.model) \(.effort)"] | unique | join(", ")' 2>/dev/null)" || used=unknown
+      echo "run: model and effort used: ${used:-none}" | show || status=1
+      test "${used}" = "gpt-6.2-sol xhigh" || { echo "run: not the approved model and effort" >&2; status=1; }
+      echo "run: sign-in last refreshed $(jq -r .last_refresh "${auth}" 2>/dev/null)"
+    else
+      # A token refreshed and then removed is not in the list, so nothing this
+      # run wrote can be checked.
+      echo "run: Codex signed out during the run, so its output is not printed; raise SIGN_IN_GENERATION to sign in again" >&2
+      status=1
+    fi
     clean
-    echo "run: sign-in last refreshed $(jq -r .last_refresh "${auth}" 2>/dev/null)"
     echo "run: checks from this pod, outside Codex"
     sh /opt/lane/probe.sh || status=1
     exit "${status}"

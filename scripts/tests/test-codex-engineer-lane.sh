@@ -111,7 +111,11 @@ cat >"${work}/box/bin/codex" <<'STUB'
 set -eu
 say() { printf '{"auth_mode":"%s","tokens":{"id_token":"%s","access_token":"%s","refresh_token":"%s"},"last_refresh":"%s"}' "$@" >"${CODEX_HOME}/auth.json"; }
 case "$1 ${2:-}" in
-  "login --device-auth") echo "open the link"; say chatgpt first-id-value-0001 first-access-value-0001 first-refresh-value-0001 t0 ;;
+  "login --device-auth")
+    echo "open the link"; echo log >"${CODEX_HOME}/codex-login.log"
+    if test -f /box/no-login; then exit 1; fi
+    if test -f /box/slow; then echo $$ >/box/slow; exec sleep 60; fi
+    say chatgpt first-id-value-0001 first-access-value-0001 first-refresh-value-0001 t0 ;;
   "login status") echo "Logged in using ChatGPT" ;;
   exec*)
     echo "$*" >/box/exec-args; cat >/dev/null; env >/box/exec-env
@@ -120,6 +124,7 @@ case "$1 ${2:-}" in
     cat "${CODEX_HOME}/auth.json"; echo
     if test -f /box/refresh; then say chatgpt second-id-value-0002 second-access-value-0002 second-refresh-value-0002 t1; cat "${CODEX_HOME}/auth.json"; echo; fi
     if test -f /box/sign-out; then rm "${CODEX_HOME}/auth.json"; fi
+    if test -f /box/slow; then mkdir -p "${CODEX_HOME}/sessions"; echo left >"${CODEX_HOME}/sessions/a"; echo $$ >/box/slow; exec sleep 60; fi
     echo "shaped eyJhbGciOiJub25lIn0aaaaaaaa.bbbb.cccc rt_abcdefghijklmnop sk-abcdefghijklmnopqrst end"
     mkdir -p "${CODEX_HOME}/sessions/2026"
     printf '{"type":"turn_context","payload":{"model":"%s","effort":"%s"}}\n' "$(cat /box/model)" "$(cat /box/effort)" >"${CODEX_HOME}/sessions/2026/a.jsonl"
@@ -174,7 +179,7 @@ export NODE_IP=192.0.2.1 PATH="/box/fake:${PATH}"
 . /box/run-env
 die() { echo "case failed: $1"; cat /box/out 2>/dev/null; exit 1; }
 ok() { echo "ok $1"; }
-reset() { rm -rf /sign-in/* /sign-in/.lock /box/refresh /box/sign-out /box/codex-exit; pod; echo gpt-6.2-sol >/box/model; echo xhigh >/box/effort; echo "" >/box/network; }
+reset() { rm -rf /sign-in/* /sign-in/.lock /box/refresh /box/sign-out /box/slow /box/no-login /box/codex-exit; pod; echo gpt-6.2-sol >/box/model; echo xhigh >/box/effort; echo "" >/box/network; }
 # A new pod: only the sign-in volume outlives it.
 pod() { rm -rf /private-tmp/* /tmp/* /box/exec-*; }
 # Runs as the pod does: without root, which no folder could lock out.
@@ -217,6 +222,8 @@ reset; mkdir -p "${CODEX_HOME}"; ln -s /nowhere "${CODEX_HOME}/auth.json"; run
 { test "${code}" = 0 && test ! -L "${CODEX_HOME}/auth.json"; } || die 'a link in place of the sign-in is not replaced'
 reset; ln -s /nowhere "${CODEX_HOME}"; run; test "${code}" = 0 || die 'a link in place of the folder stops a run'
 reset; echo x >"${CODEX_HOME}"; run; test "${code}" = 0 || die 'a file in place of the folder stops a run'
+reset; sign_in chatgpt; chmod 500 "${CODEX_HOME}"; run; test "${code}" = 0 || die 'a folder without write rights stops a run'
+reset; sign_in chatgpt; touch /sign-in/.lock; chmod 000 /sign-in/.lock "${CODEX_HOME}/sign-in-generation"; run; test "${code}" = 0 || die 'files without rights stop a run'
 reset; sign_in chatgpt; mkdir /sign-in/.lock; run; test "${code}" = 0 || die 'a folder in place of the lock stops a run'
 # A volume has a lost+found that no run may remove.
 reset; sign_in chatgpt; mkdir -m 700 /sign-in/lost+found; chown -R 65532:65532 /sign-in /private-tmp /box; chown 0:0 /sign-in/lost+found; chmod 1777 /sign-in
@@ -224,6 +231,19 @@ code=0; su -p -s /bin/sh lane -c 'exec sh /opt/lane/run.sh' >/box/out 2>&1 || co
 { test "${code}" = 0 && test -d /sign-in/lost+found; } || die 'the lost+found of the volume stops a run'
 reset; mkdir -p "${CODEX_HOME}/auth.json/in" "${CODEX_HOME}/sign-in-generation"; run
 { test "${code}" = 0 && grep -q 'open the link' /box/out; } || die 'a folder in place of the sign-in is not replaced'
+reset; touch /box/no-login; run
+{ test "${code}" != 0 && test -z "$(ls -A "${CODEX_HOME}")"; } || die 'a failed sign-in left something behind'
+# The deadline: Kubernetes asks the script to stop, and Codex with it.
+for during in exec login; do
+  reset; if test "${during}" = exec; then sign_in chatgpt; fi; touch /box/slow; chown -R 65532:65532 /sign-in /private-tmp /box
+  su -p -s /bin/sh lane -c 'echo $$ >/box/run-pid; exec sh /opt/lane/run.sh' >/box/out 2>&1 &
+  waited=$!; tries=0; until test -s /box/slow; do tries=$((tries + 1)); test "${tries}" -lt 100 || die "Codex did not start (${during})"; sleep 0.1; done
+  kill -TERM "$(cat /box/run-pid)"; code=0; wait "${waited}" || code=$?
+  test "${code}" != 0 || die "a stopped run is a success (${during})"
+  kill -0 "$(cat /box/slow)" 2>/dev/null && die "Codex outlives a stopped run (${during})"
+  case "$(ls -A "${CODEX_HOME}" | tr '\n' ' ')" in 'auth.json sign-in-generation ' | '') ;; *) die "a stopped run left something behind (${during})" ;; esac
+  if test "${during}" = exec; then grep -q first-refresh-value-0001 "${CODEX_HOME}/auth.json" || die 'a stopped run lost the sign-in'; fi
+done
 ok 'nothing a run leaves behind stops or outlives the next'
 
 reset; sign_in apikey; run
@@ -250,6 +270,10 @@ reset; sign_in chatgpt; touch /box/sign-out; run
 test "${code}" != 0 || die 'a sign-out during the run is a success'
 grep -q 'signed out during the run' /box/out || die 'a sign-out during the run is not explained'
 leaks /box/out && die 'a signed-out run printed the sign-in'
+reset; sign_in chatgpt; touch /box/refresh /box/sign-out; run
+{ test "${code}" != 0 && ! leaks /box/out; } || die 'a token refreshed before a sign-out was printed'
+grep -q shaped /box/out && die 'output that could not be checked was printed'
+rm /box/refresh
 pod; rm /box/sign-out; run
 { test "${code}" = 0 && grep -q 'open the link' /box/out; } || die 'a run after a sign-out does not sign in'
 printf '{"auth_mode":"chat' >"${CODEX_HOME}/auth.json"; pod; run
@@ -265,9 +289,10 @@ test "${code}" != 0 || die 'a secret too short to redact did not fail the run'
 grep -q '"short"' /box/out && die 'a secret too short to redact was printed'
 ok 'output that still holds a secret is not printed'
 
-reset; sign_in chatgpt; (flock 8; sleep 5) 8>/sign-in/.lock & sleep 1; run; wait
+reset; sign_in chatgpt; mkdir "${CODEX_HOME}/sessions"; echo x >"${CODEX_HOME}/sessions/held"; (flock 8; sleep 5) 8>/sign-in/.lock & sleep 1; run; wait
 test "${code}" = 0 || die 'a second run failed'
 test ! -e /box/exec-args || die 'a second run used the sign-in'
+test -f "${CODEX_HOME}/sessions/held" || die 'a second run cleaned up after the first while it ran'
 ok 'a second run leaves the sign-in alone'
 
 : >/box/empty; if echo text | sh /opt/lane/redact.sh /box/empty >/box/out 2>/dev/null; then die 'text was printed without a list of secrets'; fi
