@@ -224,7 +224,7 @@ administration_cli() (
     --env "STALWART_URL=http://$name:8080" --env STALWART_USER=operator@example.test --env STALWART_PASSWORD \
     --mount "type=bind,source=$scratch,target=/proof" "$cli" "$@"
 )
-# The declared limit is five messages a second from one address (MtaInboundThrottle in
+# The server refuses the sixth connection from one address in a second (MtaInboundThrottle in
 # scripts/private-mail-config), and every client here can get the same address. A fast
 # runner sends more, so each SMTP client first waits long enough to stay below it (#6851).
 protocol_curl() {
