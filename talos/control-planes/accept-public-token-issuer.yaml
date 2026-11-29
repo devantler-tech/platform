@@ -4,8 +4,10 @@
 # value is accepted. The former issuer is never dropped until every pod has renewed its token: nothing
 # needs it gone, and kube-proxy was cut off when it was dropped too early.
 #
-# Right after this is applied, the maintainer changes the issuer name of the Anthropic federation
-# (docs/dr/crypto-custody.md), within 20 minutes.
+# Anthropic's federation must name the first value too (docs/dr/crypto-custody.md). While the two differ,
+# the kagent lane cannot renew its model access. The maintainer changed the federation shortly before
+# this switch, so renewal failed until the lane's token was next renewed, at most 24 minutes after the
+# API servers restarted.
 #
 # service-account-jwks-uri makes the discovery document name the public address of the keys. Without it
 # the document would name the API server's own address, which nothing outside the cluster can verify.
