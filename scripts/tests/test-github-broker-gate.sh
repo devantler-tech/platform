@@ -5,7 +5,10 @@
 # 1. Static wiring: the Service and the network policy reach only the gate's
 #    port, the gate forwards to octo-sts on the pod's loopback, GitHub's keys
 #    are fetched over verified TLS, and the set of allowed callers is exactly
-#    the devantler-tech organization.
+#    the devantler-tech organization. Beyond these named rules, everything that
+#    decides who reaches octo-sts is exactly what was last reviewed
+#    (github-broker-gate.reviewed.json), so that a setting nobody thought of
+#    cannot open a way around the gate.
 # 2. Behaviour: runs the shipped config in the Deployment's own pinned Envoy,
 #    with GitHub's key fetch replaced by a local test key and octo-sts by a
 #    fixed "admitted" reply, then sends signed test tokens. Each way a caller
@@ -103,6 +106,73 @@ allowed="$(yq -o=json -I=0 "[${rbac} | .policies | to_entries[] | {\"policy\": .
 [[ "${allowed}" == "[{\"policy\":\"devantler-tech-workflows\",\"principals\":[{\"sourced_metadata\":{\"metadata_source\":\"DYNAMIC\",\"metadata_matcher\":{\"filter\":\"envoy.filters.http.jwt_authn\",\"path\":[{\"key\":\"github_actions\"},{\"key\":\"repository_owner_id\"}],\"value\":{\"string_match\":{\"exact\":\"${org_id}\"}}}}}]}]" ]] ||
   fail "the allowed callers changed: ${allowed}"
 
+# reviewed <broker directory>: everything that decides who reaches octo-sts, as one JSON document. The
+# images are left out: their pins are checked above and move on their own.
+reviewed() {
+  local gate
+  gate="$(yq -o=json -I=0 '.data["envoy.yaml"] | from_yaml' "$1/server/config-map-gate.yaml")" || return 1
+  jq -nS --argjson gate "${gate}" \
+    --argjson deployment "$(yq -o=json -I=0 'del(.spec.template.spec.containers[].image)' "$1/server/deployment.yaml")" \
+    --argjson service "$(yq -o=json -I=0 '.' "$1/service.yaml")" \
+    --argjson route "$(yq -o=json -I=0 '.' "$1/http-route.yaml")" \
+    --argjson cilium "$(yq -o=json -I=0 '.' "$1/cilium-network-policy.yaml")" \
+    --argjson network "$(yq -o=json -I=0 '.' "$1/network-policy.yaml")" \
+    --argjson files "$(yq -o=json -I=0 '.' "$1/kustomization.yaml")" \
+    --argjson server "$(yq -o=json -I=0 '.' "$1/server/kustomization.yaml")" \
+    '{gate: $gate, deployment: $deployment, service: $service, route: $route, cilium: $cilium, network: $network, files: $files, server: $server}'
+}
+golden="${root}/scripts/tests/github-broker-gate.reviewed.json"
+reviewed "${dir}" >"${work}/now.json" || fail 'the broker cannot be read'
+if ! diff -u "${golden}" "${work}/now.json" >"${work}/reviewed.diff"; then
+  cat "${work}/reviewed.diff" >&2
+  fail "what decides who reaches octo-sts is not what was reviewed. Review each line above, then write it to ${golden#"${root}/"}"
+fi
+# Each of these opens a way around the gate that no named rule above looks for.
+loosenings=0
+while IFS=$'\t' read -r file mutation; do
+  rm -rf "${work:?}/loose"
+  cp -R "${dir}" "${work}/loose"
+  if [[ "${file}" == gate ]]; then
+    yq '.data["envoy.yaml"]' "${dir}/server/config-map-gate.yaml" | yq "${mutation}" >"${work}/loose.yaml"
+    CONFIG="$(cat "${work}/loose.yaml")" yq -i '.data["envoy.yaml"] = strenv(CONFIG)' "${work}/loose/server/config-map-gate.yaml"
+  else
+    yq -i "${mutation}" "${work}/loose/${file}"
+  fi
+  reviewed "${work}/loose" >"${work}/loose.json" || fail "the loosened broker cannot be read: ${mutation}"
+  ! diff -q "${golden}" "${work}/loose.json" >/dev/null || fail "this would pass unreviewed: ${file} ${mutation}"
+  loosenings=$((loosenings + 1))
+done <<'CASES'
+gate	.static_resources.clusters[1].transport_socket.typed_config.common_tls_context.validation_context.trust_chain_verification = "ACCEPT_UNTRUSTED"
+gate	.static_resources.listeners[0].default_filter_chain = {"filters": [{"name": "envoy.filters.network.tcp_proxy"}]}
+gate	.static_resources.listeners[0].filter_chains += [{"filters": []}]
+gate	.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.route_config.virtual_hosts[0].routes |= [{"match": {"path": "/sts/exchange", "headers": [{"name": "x-open", "present_match": true}]}, "route": {"cluster": "octo_sts"}, "typed_per_filter_config": {"envoy.filters.http.jwt_authn": {"disabled": true}}}] + .
+gate	del(.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.route_config.virtual_hosts[0].routes[0].match.headers)
+gate	del(.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.route_config.virtual_hosts[0].routes[0].match.headers[1])
+gate	.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.route_config.request_headers_to_add = [{"header": {"key": "authorization", "value": "x"}}]
+gate	.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters[0].typed_config.bypass_cors_preflight = true
+gate	.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters[0].typed_config.providers.github_actions.from_params = ["token"]
+gate	.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters[1].typed_config.shadow_rules = {}
+gate	.static_resources.clusters[0].load_assignment.endpoints[0].lb_endpoints += [{}]
+gate	.admin = {"address": {"socket_address": {"address": "0.0.0.0", "port_value": 9901}}}
+gate	.dynamic_resources = {}
+server/deployment.yaml	.spec.template.spec.containers[1].env += [{"name": "HTTPS_PROXY", "value": "http://proxy.example"}]
+server/deployment.yaml	.spec.template.spec.containers[1].envFrom = [{"configMapRef": {"name": "x"}}]
+server/deployment.yaml	.spec.template.spec.containers += [{"name": "extra"}]
+server/deployment.yaml	.spec.template.spec.initContainers = [{"name": "extra"}]
+server/deployment.yaml	.spec.template.spec.hostNetwork = true
+server/deployment.yaml	.spec.template.spec.containers[1].args = ["x"]
+cilium-network-policy.yaml	.spec.egress[0].toFQDNs += [{"matchPattern": "*"}]
+cilium-network-policy.yaml	.spec.ingress[0].fromEntities = ["all"]
+cilium-network-policy.yaml	.spec.endpointSelector = {}
+network-policy.yaml	.spec.policyTypes = ["Egress"]
+service.yaml	.spec.type = "LoadBalancer"
+service.yaml	.spec.ports += [{"name": "octo", "port": 8080, "targetPort": 8080}]
+http-route.yaml	.spec.rules += [{"backendRefs": [{"name": "other", "port": 80}]}]
+kustomization.yaml	.patches = [{"path": "x.yaml"}]
+server/kustomization.yaml	.resources += ["other.yaml"]
+CASES
+((loosenings == 28)) || fail "only ${loosenings} loosenings were tried"
+
 # --- 2. Behaviour -------------------------------------------------------------
 
 b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
@@ -179,6 +249,33 @@ expect 403 'RBAC: access denied' 'no organization claim' "${exchange}" -H "$(bea
 expect 403 'RBAC: access denied' 'the organization ID as a number, not a string' "${exchange}" -H "$(bearer ".repository_owner_id = ${org_id}")"
 expect 403 'RBAC: access denied' 'an organization ID with a suffix' "${exchange}" -H "$(bearer ".repository_owner_id = \"${org_id}0\"")"
 expect 404 '' 'an admitted caller on any other path' '/' -H "$(bearer .)"
+# octo-sts must see the verified token and no other. Every other shape of the header is refused, whether
+# the token check or the route does it.
+good="$(token "${work}/key.pem" "$(claims .)")"
+foreign="$(token "${work}/other-key.pem" "$(claims '.repository_owner_id = "1"')")"
+# only <message> [curl args...]: the request is refused and did not reach octo-sts.
+only() {
+  local message="$1" got
+  shift
+  got="$(curl -s -o "${work}/body" -w '%{http_code}' "$@" "${base}${exchange}")"
+  [[ "${got}" =~ ^4[0-9][0-9]$ ]] || fail "${message}: expected a refusal, got HTTP ${got} ($(head -c 200 "${work}/body"))"
+  ! grep -Fq admitted "${work}/body" || fail "${message}: it reached octo-sts"
+}
+for shape in "x Bearer ${good}" "Basic x Bearer ${good}" $'x\tBearer '"${good}" $'\x80Bearer '"${good}" \
+  $'x\xc3\xa9 Bearer '"${good}" "Bearer ${good} x" "Bearer ${good}"$'\tx' "Bearer ${good}"$'\x80' "Bearer ${good}," \
+  "Bearer ${good},Bearer ${foreign}" "Bearer ${good}, Bearer ${good}" "Bearer  ${good}" "bearer ${good}" "BEARER ${good}" \
+  "Bearer ${good}=" "Bearer ${good}.x" "Bearer Bearer ${good}" "Bearer ${foreign} Bearer ${good}" "${good}"; do
+  only "the header '${shape//${good}/TOKEN}'" -H "Authorization: ${shape}"
+  only "the header '${shape//${good}/TOKEN}' beside another credential header" \
+    -H "Authorization: ${shape}" -H "Grpc-Metadata-Authorization: Bearer ${foreign}"
+done
+only 'two Authorization headers' -H "Authorization: Bearer ${good}" -H "Authorization: Bearer ${foreign}"
+only 'two Authorization headers, the other way round' -H "Authorization: Bearer ${foreign}" -H "Authorization: Bearer ${good}"
+for name in Grpc-Metadata-Authorization grpc-metadata-authorization GRPC-METADATA-AUTHORIZATION; do
+  only "the good token beside ${name}" -H "Authorization: Bearer ${good}" -H "${name}: Bearer ${foreign}"
+  only "the good token beside an empty ${name}" -H "Authorization: Bearer ${good}" -H "${name};"
+done
+expect 200 admitted 'the good token on its own' "${exchange}" -H "Authorization: Bearer ${good}"
 expect 400 '' 'an escaped slash' '/sts%2Fexchange' -H "$(bearer .)"
 
 # The admitted budget runs out within the minute, and refusals neither spend it

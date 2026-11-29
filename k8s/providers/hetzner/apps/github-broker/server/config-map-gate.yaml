@@ -68,9 +68,20 @@ data:
                         - name: broker
                           domains: ["*"]
                           routes:
-                            # octo-sts's only exchange endpoint.
+                            # octo-sts's only exchange endpoint. octo-sts reads the
+                            # Authorization header itself, so the token verified
+                            # here must be the only one it can see: the header is
+                            # exactly one bearer token, and no other header carries
+                            # one. Anything else ends at the 404 below.
                             - match:
                                 path: /sts/exchange
+                                headers:
+                                  - name: authorization
+                                    string_match:
+                                      safe_regex:
+                                        regex: Bearer [A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+
+                                  - name: grpc-metadata-authorization
+                                    present_match: false
                               route:
                                 cluster: octo_sts
                                 timeout: 30s
