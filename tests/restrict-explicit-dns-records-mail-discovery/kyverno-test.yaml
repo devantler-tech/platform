@@ -1,0 +1,28 @@
+---
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-explicit-dns-records-mail-discovery
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-explicit-dns-records.yaml
+resources:
+  - resources.yaml
+variables: ../restrict-explicit-dns-records-create/values.yaml
+results:
+  # The mail domain's exact MTA-STS marker, in its own namespace and name.
+  - policy: restrict-explicit-dns-records
+    resources:
+      - private-mail/mail-discovery
+    kind: DNSEndpoint
+    result: pass
+  # The same record elsewhere, or under another name, does not inherit it.
+  - policy: restrict-explicit-dns-records
+    resources:
+      - aws/mail-discovery
+    kind: DNSEndpoint
+    result: fail
+  - policy: restrict-explicit-dns-records
+    resources:
+      - private-mail/mta-sts
+    kind: DNSEndpoint
+    result: fail
