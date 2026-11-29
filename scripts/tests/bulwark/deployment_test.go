@@ -109,16 +109,20 @@ var webmailHosts = map[string]bool{
 	"*.${domain}": true, "*.platform.devantler.tech": true, "*.devantler.tech": true,
 }
 
-// webmailHostIn returns the first webmail hostname set under a key that names
-// hosts, anywhere in a Helm value tree. A callback URL that only contains the
-// name (Dex's redirect list) is not one.
+// hostKeys are the Helm value keys that name hosts, in lower case.
+var hostKeys = map[string]bool{"host": true, "hosts": true, "hostname": true, "hostnames": true}
+
+// webmailHostIn returns the first webmail hostname in a Helm value tree that is
+// a map's key or is set anywhere below a key that names hosts. A callback URL
+// that only contains the name (Dex's redirect list) is not one.
 func webmailHostIn(value any, underHostKey bool) string {
 	switch v := value.(type) {
 	case map[string]any:
 		for key, nested := range v {
-			name := strings.ToLower(key)
-			isHost := name == "host" || name == "hosts" || name == "hostname" || name == "hostnames"
-			if host := webmailHostIn(nested, isHost); host != "" {
+			if webmailHosts[key] {
+				return key
+			}
+			if host := webmailHostIn(nested, underHostKey || hostKeys[strings.ToLower(key)]); host != "" {
 				return host
 			}
 		}
@@ -134,6 +138,75 @@ func webmailHostIn(value any, underHostKey bool) string {
 		}
 	}
 	return ""
+}
+
+// openRoutesIn returns the chart routes in a Helm value tree that are switched on
+// without naming a host. Such a route answers every host on its listener, the
+// webmail's included. A route is a map under a key that ends like one, or inside
+// a map of them.
+func openRoutesIn(value any, at string, isRoute bool) []string {
+	var open []string
+	switch v := value.(type) {
+	case map[string]any:
+		on, decided := routeIsOn(v)
+		if isRoute && on && !namesHost(v) {
+			open = append(open, at)
+		}
+		for key, nested := range v {
+			name := strings.ToLower(key)
+			named := slices.ContainsFunc([]string{"route", "routes", "ingress", "ingresses", "gateway", "gatewayapi"}, func(end string) bool { return strings.HasSuffix(name, end) })
+			if named && nested == true {
+				open = append(open, at+"."+key)
+			}
+			open = append(open, openRoutesIn(nested, at+"."+key, named || (isRoute && !decided))...)
+		}
+	case []any:
+		for _, nested := range v {
+			open = append(open, openRoutesIn(nested, at, isRoute)...)
+		}
+	}
+	return open
+}
+
+// routeIsOn reports whether a chart route is switched on, and whether the map
+// says so either way. Templates take any value but false, zero and nothing as
+// true; a route that only names its parent is on by default.
+func routeIsOn(route map[string]any) (on, decided bool) {
+	for _, key := range []string{"enabled", "create"} {
+		if flag, set := route[key]; set {
+			on = on || (flag != nil && flag != false && flag != 0 && flag != "")
+			decided = true
+		}
+	}
+	if !decided && (route["parentRefs"] != nil || route["parentRef"] != nil) {
+		return true, true
+	}
+	return on, decided
+}
+
+// namesHost reports whether a chart route names every host it answers: under its
+// own host keys when it has any, else in a map below it.
+func namesHost(value any) bool {
+	route, _ := value.(map[string]any)
+	own, named, below := false, false, false
+	for key, nested := range route {
+		if !hostKeys[strings.ToLower(key)] {
+			below = below || namesHost(nested)
+			continue
+		}
+		own = true
+		hosts, isList := nested.([]any)
+		if !isList {
+			hosts = []any{nested}
+		}
+		complete := len(hosts) > 0
+		for _, entry := range hosts {
+			host, _ := entry.(string)
+			complete = complete && ((host != "" && host != "*") || namesHost(entry))
+		}
+		named = named || complete
+	}
+	return named || (!own && below)
 }
 
 // policyRules returns a policy's rules: its spec, or each of its specs.
@@ -570,9 +643,16 @@ func TestBulwarkIsRoutedOnlyThroughTheSSOGate(t *testing.T) {
 			// A chart can render a route from its values, which this render does
 			// not execute, so the hostnames in them are read instead.
 			if kind == "HelmRelease" {
-				values := mapping(t, item["spec"])["values"]
+				release, values := mapping(t, item["metadata"]), mapping(t, item["spec"])["values"]
 				if host := webmailHostIn(values, false); host != "" {
-					t.Fatalf("HelmRelease %s in %s configures %q as a hostname, so a chart could serve the webmail's host without the SSO gate", mapping(t, item["metadata"])["name"], layer.path, host)
+					t.Fatalf("HelmRelease %s in %s configures %q as a hostname, so a chart could serve the webmail's host without the SSO gate", release["name"], layer.path, host)
+				}
+				for _, open := range openRoutesIn(values, "values", false) {
+					// Cilium's gatewayAPI switches on its controller, which is no route.
+					if release["namespace"] == "kube-system" && release["name"] == "cilium" && open == "values.gatewayAPI" {
+						continue
+					}
+					t.Fatalf("HelmRelease %s in %s switches on %s without naming its hosts, so a chart could serve the webmail's host without the SSO gate", release["name"], layer.path, open)
 				}
 			}
 			if !strings.HasSuffix(kind, "Route") || kind == "TCPRoute" || kind == "UDPRoute" {
