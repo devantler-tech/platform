@@ -29,7 +29,10 @@ inputs:
     description: talosconfig for the prod cluster (secrets.TALOS_CONFIG) used by `ksail cluster update`.
     required: true
   ghcr-token:
-    description: GHCR PAT with write:packages (secrets.GHCR_TOKEN) for OCI push and signing; every pull path uses the Git/SOPS credential.
+    description: >-
+      Token with packages: write for OCI push and signing, and for reading the published evidence back.
+      The merge-queue deploy passes the job's built-in token; the recovery, manual and rebuild paths
+      still pass secrets.GHCR_TOKEN (#6827). The cluster pulls anonymously.
     required: true
   hcloud-token:
     description: Hetzner Cloud API token (secrets.HCLOUD_TOKEN) used by the KSail Hetzner provider and CCM/CSI.
