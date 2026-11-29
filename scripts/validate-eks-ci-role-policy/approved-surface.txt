@@ -168,7 +168,7 @@ rbac.authorization.k8s.io/v1|ClusterRole||posture-staleness-alert c5392838c5033c
 
 rbac.authorization.k8s.io/v1|ClusterRole||prune-protected-orphan-alert 412965024e343f73a81799dc5944b143e0402b5d1dddac146988ddd405b71f3d
 
-rbac.authorization.k8s.io/v1|ClusterRole||stranded-autoscaler-node-alerter c5d8847738aaa1d7b5d4b59ecea6082d14b51cf65d70bf5907b4e57884301901
+rbac.authorization.k8s.io/v1|ClusterRole||stranded-autoscaler-node-alerter 25d1d08e59e3dc477dca3a0286b8407733272395bcdda066bccc5f86dbc9bdc4
 
 rbac.authorization.k8s.io/v1|ClusterRole||stranded-volume-attach-alert a5a71f505b337e2699648c1e7473bef68f4c4574ad1272018e0900742282978c
 

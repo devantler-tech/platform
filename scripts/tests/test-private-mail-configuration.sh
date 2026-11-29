@@ -156,7 +156,7 @@ run_bootstrap() {
     --security-opt no-new-privileges:true \
     --mount "type=bind,source=$scratch/etc,target=/etc/stalwart,readonly" \
     --mount "type=bind,source=$scratch/inputs,target=/etc/private-mail,readonly" \
-    --mount "type=bind,source=$scratch/data,target=/var/lib/stalwart" \
+    --mount "type=bind,source=${bootstrap_data:-$scratch/data},target=/var/lib/stalwart" \
     --mount "type=bind,source=$scratch/tmp,target=/tmp" \
     "${bootstrap_options[@]}" \
     "$name-bootstrap-image" "$@" >"$scratch/bootstrap.log" 2>&1 || bootstrap_status=$?
@@ -597,29 +597,32 @@ protocol_curl --fail --silent --show-error --max-time 10 --config /proof/adminis
 # Read the outbound relay back from the serving process, independently of the
 # initializer's own verification. Every remote recipient must take the one SES
 # route with required, verified STARTTLS. The secret is never requested.
-jq -cn '{using:["urn:ietf:params:jmap:core","urn:stalwart:jmap"],methodCalls:[
-  ["x:MtaRoute/query",{limit:16,calculateTotal:true},"routes-query"],
-  ["x:MtaRoute/get",{"#ids":{resultOf:"routes-query",name:"x:MtaRoute/query",path:"/ids"},properties:["@type","name","address","port","protocol","implicitTls","allowInvalidCerts","authUsername"]},"routes"],
-  ["x:MtaTlsStrategy/query",{limit:16,calculateTotal:true},"tls-query"],
-  ["x:MtaTlsStrategy/get",{"#ids":{resultOf:"tls-query",name:"x:MtaTlsStrategy/query",path:"/ids"},properties:["name","startTls","allowInvalidCerts","dane","mtaSts"]},"tls"],
-  ["x:MtaOutboundStrategy/get",{ids:["singleton"],properties:["route","tls"]},"outbound"]]}' >"$scratch/relay-request.json"
-protocol_curl --fail --silent --show-error --max-time 10 --config /proof/administrator.curl \
-  --header 'Content-Type: application/json' --data-binary @/proof/relay-request.json "http://$name:8080/jmap" >"$scratch/relay-readback.json"
-jq -e --rawfile user "$scratch/inputs/relay-username" --arg local "'local'" --arg ses "'ses'" --arg tls "'ses-tls'" '
-  (.methodResponses[1][1].list|map(select(.name=="ses"))) as $route |
-  (.methodResponses[3][1].list|map(select(.name=="ses-tls"))) as $strategy |
-  .methodResponses[4][1].list as $outbound |
-  ($route|length)==1 and $route[0]["@type"]=="Relay" and $route[0].address=="email-smtp.eu-central-1.amazonaws.com" and
-  $route[0].port==587 and $route[0].protocol=="smtp" and $route[0].implicitTls==false and
-  $route[0].allowInvalidCerts==false and $route[0].authUsername==$user and
-  ($strategy|length)==1 and $strategy[0].startTls=="require" and $strategy[0].allowInvalidCerts==false and
-  $strategy[0].dane=="disable" and $strategy[0].mtaSts=="disable" and
-  ($outbound|length)==1 and $outbound[0].tls=={"match":{},"else":$tls} and
-  $outbound[0].route=={"match":{"0":{"if":"is_local_domain(rcpt_domain)","then":$local}},"else":$ses}
-' "$scratch/relay-readback.json" >/dev/null || {
-  echo 'FAIL: remote mail is not routed through the verified SES relay' >&2
-  exit 1
+verify_relay() {
+  jq -cn '{using:["urn:ietf:params:jmap:core","urn:stalwart:jmap"],methodCalls:[
+    ["x:MtaRoute/query",{limit:16,calculateTotal:true},"routes-query"],
+    ["x:MtaRoute/get",{"#ids":{resultOf:"routes-query",name:"x:MtaRoute/query",path:"/ids"},properties:["@type","name","address","port","protocol","implicitTls","allowInvalidCerts","authUsername"]},"routes"],
+    ["x:MtaTlsStrategy/query",{limit:16,calculateTotal:true},"tls-query"],
+    ["x:MtaTlsStrategy/get",{"#ids":{resultOf:"tls-query",name:"x:MtaTlsStrategy/query",path:"/ids"},properties:["name","startTls","allowInvalidCerts","dane","mtaSts"]},"tls"],
+    ["x:MtaOutboundStrategy/get",{ids:["singleton"],properties:["route","tls"]},"outbound"]]}' >"$scratch/relay-request.json"
+  protocol_curl --fail --silent --show-error --max-time 10 --config /proof/administrator.curl \
+    --header 'Content-Type: application/json' --data-binary @/proof/relay-request.json "http://$name:8080/jmap" >"$scratch/relay-readback.json"
+  jq -e --rawfile user "$scratch/inputs/relay-username" --arg local "'local'" --arg ses "'ses'" --arg tls "'ses-tls'" '
+    (.methodResponses[1][1].list|map(select(.name=="ses"))) as $route |
+    (.methodResponses[3][1].list|map(select(.name=="ses-tls"))) as $strategy |
+    .methodResponses[4][1].list as $outbound |
+    ($route|length)==1 and $route[0]["@type"]=="Relay" and $route[0].address=="email-smtp.eu-central-1.amazonaws.com" and
+    $route[0].port==587 and $route[0].protocol=="smtp" and $route[0].implicitTls==false and
+    $route[0].allowInvalidCerts==false and $route[0].authUsername==$user and
+    ($strategy|length)==1 and $strategy[0].startTls=="require" and $strategy[0].allowInvalidCerts==false and
+    $strategy[0].dane=="disable" and $strategy[0].mtaSts=="disable" and
+    ($outbound|length)==1 and $outbound[0].tls=={"match":{},"else":$tls} and
+    $outbound[0].route=={"match":{"0":{"if":"is_local_domain(rcpt_domain)","then":$local}},"else":$ses}
+  ' "$scratch/relay-readback.json" >/dev/null || {
+    echo 'FAIL: remote mail is not routed through the verified SES relay' >&2
+    exit 1
+  }
 }
+verify_relay
 echo 'PASS: remote mail is routed through the SES relay with required, verified TLS'
 # The first normal start imports the spam filter rules from the image's derived
 # copy, with no network. Wait for the import, then require every rule, tag, file
@@ -663,7 +666,7 @@ run_check() {
     --entrypoint /usr/local/bin/private-mail-bootstrap "$name-bootstrap-image" \
     check --url "http://$name:8080" "${identity_flags[@]}" >"$scratch/check.log" 2>&1 || check_status=$?
   # The check prints one fixed line that names at most a registry object.
-  grep -E '^Email configuration (matches|drift in [A-Za-z ]+:|check could not run: [a-z ]+$)' "$scratch/check.log" | head -1 | cut -c1-160 >&2 || true
+  grep -E '^Email configuration (matches|drift( in [A-Za-z ]+)?:|check could not run: [a-z ]+$)' "$scratch/check.log" | head -1 | cut -c1-160 >&2 || true
   return "$check_status"
 }
 set_pyzor() {
@@ -1578,6 +1581,24 @@ for proxy_enabled in true false; do
   administration_cli query BlockedIp --fields id,address,reason,createdAt,expiresAt --json >"$scratch/proxy-retained-blocks.jsonl"
   jq -sS '[.[]|select(.address=="192.0.2.30" or .address=="192.0.2.31")]|sort_by(.id)' "$scratch/proxy-retained-blocks.jsonl" >"$scratch/proxy-retained-blocks.json"
   cmp "$scratch/protected-blocks-before.json" "$scratch/proxy-retained-blocks.json"
+  # Lifting a block takes both steps of "Own address blocked" in
+  # docs/operations/email-secure-defaults.md: a deleted entry still blocks until the
+  # server reloads the list.
+  jq -se '[.[]|select(.address=="198.51.100.9")|.id]|if length==1 then . else error("ambiguous blocked address") end' "$scratch/proxy-retained-blocks.jsonl" |
+    administration_cli delete BlockedIp --stdin >"$scratch/lift.out" 2>"$scratch/lift.err"
+  printf '%s\n' '{"@type":"create","object":"Action","value":{"reload":{"@type":"ReloadBlockedIps"}}}' >"$scratch/lift.ndjson"
+  for lift_step in delete:502 reload:200; do
+    if [ "$lift_step" = reload:200 ]; then
+      administration_cli apply --file /proof/lift.ndjson --json >"$scratch/lift.jsonl" 2>>"$scratch/lift.err"
+    fi
+    status=$(protocol_curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
+      --header 'X-Forwarded-For: 198.51.100.9' "http://$name:8081/healthz/ready")
+    [ "$status" = "${lift_step#*:}" ] || {
+      echo "FAIL: a blocked address got $status after the ${lift_step%:*} step, not ${lift_step#*:}" >&2
+      exit 1
+    }
+  done
+  echo 'PASS: a deleted block is lifted only when the server reloads its blocked addresses'
   docker rm -fv "$proxy_name" >/dev/null
   proxy_started=0
 done
@@ -1614,17 +1635,20 @@ echo 'PASS: the production inbound sender checks are stored and read back'
 # plan declares, so this names each one itself: one the plan lost would be at upstream's
 # value, which signs. "false" is upstream's own value for "do not sign".
 signing_settings='["SenderAuth/dkimSignDomain","DsnReportSettings/dkimSignDomain","DkimReportSettings/dkimSignDomain","SpfReportSettings/dkimSignDomain","TlsReportSettings/dkimSignDomain","DmarcReportSettings/aggregateDkimSignDomain","DmarcReportSettings/failureDkimSignDomain","SieveSystemInterpreter/dkimSignDomain","SieveUserInterpreter/dkimSignDomain"]'
-jq -cn --argjson settings "$signing_settings" '{using:["urn:ietf:params:jmap:core","urn:stalwart:jmap"],methodCalls:
-  [$settings[]|. as $tag|split("/")|["x:\(.[0])/get",{ids:["singleton"],properties:[.[1]]},$tag]]}' >"$scratch/signing-settings-request.json"
-protocol_curl --fail --silent --show-error --max-time 10 --config /proof/administrator.curl \
-  --header 'Content-Type: application/json' --data-binary @/proof/signing-settings-request.json "http://$name:8080/jmap" >"$scratch/signing-settings.json"
-jq -e --argjson settings "$signing_settings" '
-  [.methodResponses[]|.[2] as $tag|($tag|split("/")) as [$object, $field]|
-    select(.[0]=="x:\($object)/get" and (.[1].list|length)==1 and .[1].list[0][$field]=={match: {}, else: "false"})|$tag] == $settings
-' "$scratch/signing-settings.json" >/dev/null || {
-  echo 'FAIL: a setting that can sign mail is not off' >&2
-  exit 1
+verify_signing_settings() {
+  jq -cn --argjson settings "$signing_settings" '{using:["urn:ietf:params:jmap:core","urn:stalwart:jmap"],methodCalls:
+    [$settings[]|. as $tag|split("/")|["x:\(.[0])/get",{ids:["singleton"],properties:[.[1]]},$tag]]}' >"$scratch/signing-settings-request.json"
+  protocol_curl --fail --silent --show-error --max-time 10 --config /proof/administrator.curl \
+    --header 'Content-Type: application/json' --data-binary @/proof/signing-settings-request.json "http://$name:8080/jmap" >"$scratch/signing-settings.json"
+  jq -e --argjson settings "$signing_settings" '
+    [.methodResponses[]|.[2] as $tag|($tag|split("/")) as [$object, $field]|
+      select(.[0]=="x:\($object)/get" and (.[1].list|length)==1 and .[1].list[0][$field]=={match: {}, else: "false"})|$tag] == $settings
+  ' "$scratch/signing-settings.json" >/dev/null || {
+    echo 'FAIL: a setting that can sign mail is not off' >&2
+    exit 1
+  }
 }
+verify_signing_settings
 echo 'PASS: every setting that can sign mail is stored as off'
 # The --hostname flag, not the settings, names the server, and only the
 # services the server serves are advertised: no POP3 or ManageSieve, IMAP and
@@ -1727,4 +1751,264 @@ for pass in removes unchanged; do
   fi
 done
 echo 'PASS: setup without --hostname removes the implicit-TLS listener, starts, and repeats idempotently'
+# A rebuild (#5387): the setup gives the same service on a store it did not make, and
+# changes nothing that belongs to a person. First the maintainer's account gets what a
+# person adds on the account page and from mail and calendar apps, a second factor last.
+rebuild=$scratch/rebuild
+mkdir "$rebuild"
+# Sends a request as an account. Every method in it must succeed.
+rebuild_jmap() {
+  local account=$1 request=$2
+  protocol_curl --fail --silent --show-error --max-time 15 --config "/proof/$account.curl" --header 'Content-Type: application/json' \
+    --data-binary "@/proof/rebuild/$request-request.json" "http://$name:8080/jmap" >"$rebuild/$request.json"
+  jq -e 'all(.methodResponses[]; .[0]!="error" and ([.[1].notCreated,.[1].notUpdated]|all(.[]; (.//{}|length)==0)))' "$rebuild/$request.json" >/dev/null || {
+    echo "FAIL: the $request request was refused" >&2
+    return 1
+  }
+}
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=maintainer@example.test' -addext 'subjectAltName=email:maintainer@example.test' \
+  -keyout "$rebuild/person.key" -out "$rebuild/person.crt" >"$rebuild/person.log" 2>&1
+printf 'keep;\r\n' >"$rebuild/filter.sieve"
+protocol_curl --fail --silent --show-error --max-time 10 --config /proof/human.curl --header 'Content-Type: application/sieve' \
+  --data-binary @/proof/rebuild/filter.sieve "http://$name:8080/jmap/upload/$maintainer_id/" >"$rebuild/filter.json"
+jq -cn --arg account "$maintainer_id" --rawfile key "$rebuild/person.crt" --slurpfile filter "$rebuild/filter.json" '
+  {using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:submission", "urn:ietf:params:jmap:sieve", "urn:stalwart:jmap"], methodCalls: [
+    ["x:PublicKey/set", {create: {key: {description: "Rebuild proof", key: $key}}}, "key"],
+    ["x:AccountSettings/set", {update: {singleton: {timeZone: "Pacific/Auckland"}}}, "settings"],
+    ["Identity/set", {accountId: $account, create: {identity: {name: "Rebuild proof", email: "maintainer@example.test"}}}, "identity"],
+    ["SieveScript/set", {accountId: $account, create: {filter: {name: "rebuild", blobId: $filter[0].blobId}}, onSuccessActivateScript: "#filter"}, "filter"]]}' >"$rebuild/person-request.json"
+rebuild_jmap human person
+# The calendar with its events was stored above. These are a task list and a contact.
+for item in MKCALENDAR:cal:tasks PUT:cal:tasks/task.ics PUT:card:default/person.vcf; do
+  IFS=: read -r method service path <<<"$item"
+  case "$path" in
+    *.ics) content=(--header 'Content-Type: text/calendar; charset=utf-8' --data-binary $'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//fixture//EN\r\nBEGIN:VTODO\r\nUID:rebuild-task\r\nDTSTAMP:20260101T000000Z\r\nSUMMARY:Synthetic\r\nEND:VTODO\r\nEND:VCALENDAR\r\n') ;;
+    *.vcf) content=(--header 'Content-Type: text/vcard; charset=utf-8' --data-binary $'BEGIN:VCARD\r\nVERSION:4.0\r\nUID:rebuild-person\r\nFN:Synthetic\r\nEND:VCARD\r\n') ;;
+    *) content=() ;;
+  esac
+  protocol_curl --fail --silent --show-error --max-time 10 --config /proof/human.curl --request "$method" "${content[@]}" \
+    "http://$name:8080/dav/$service/maintainer@example.test/$path" >"$rebuild/item.xml"
+done
+openssl rand -hex 20 | tr -d '\n' >"$rebuild/second-factor"
+second_factor_bytes() { printf '%b' "$(printf '%s' "$1" | sed 's/../\\x&/g')"; }
+second_factor_bytes "$(cat "$rebuild/second-factor")" | base32 | tr -d '=\n' >"$rebuild/second-factor.base32"
+jq -cn --rawfile password "$scratch/inputs/maintainer-password" --rawfile secret "$rebuild/second-factor.base32" '
+  {using: ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"], methodCalls: [
+    ["x:AccountPassword/set", {update: {singleton: {currentSecret: $password, "otpAuth/otpUrl": "otpauth://totp/Stalwart:maintainer?secret=\($secret)&issuer=Stalwart"}}}, "second-factor"]]}' >"$rebuild/second-factor-request.json"
+rebuild_jmap human second-factor
+# The code an authenticator app shows now (RFC 6238: SHA-1, 30 seconds, six digits).
+second_factor_code() {
+  local digest offset
+  digest=$(second_factor_bytes "$(printf '%016x' "$(($(date +%s) / 30))")" |
+    openssl dgst -sha1 -mac HMAC -macopt "hexkey:$(cat "$rebuild/second-factor")")
+  digest=${digest##* }
+  offset=$((16#${digest:39:1} * 2))
+  printf '%06d' "$(((16#${digest:offset:8} & 0x7fffffff) % 1000000))"
+}
+# Everything the server keeps for a person, by identifier, content hash and count, with
+# each account as the administrator sees it. No secret is readable there.
+census() {
+  local output=$1 home=maintainer%40example.test
+  local -a collections=()
+  jq -cn --arg account "$maintainer_id" '{using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:submission", "urn:ietf:params:jmap:sieve", "urn:stalwart:jmap"], methodCalls: [
+    ["Mailbox/get", {accountId: $account, ids: null, properties: ["name", "parentId", "role", "totalEmails", "unreadEmails"]}, "folders"],
+    ["Email/query", {accountId: $account, limit: 64, calculateTotal: true}, "query"],
+    ["Email/get", {accountId: $account, "#ids": {resultOf: "query", name: "Email/query", path: "/ids"}, properties: ["blobId", "threadId", "mailboxIds", "keywords", "receivedAt"]}, "messages"],
+    ["Identity/get", {accountId: $account, ids: null}, "identities"],
+    ["SieveScript/get", {accountId: $account, ids: null}, "filters"],
+    ["x:PublicKey/query", {limit: 16}, "query"],
+    ["x:PublicKey/get", {"#ids": {resultOf: "query", name: "x:PublicKey/query", path: "/ids"}}, "public keys"],
+    ["x:AccountSettings/get", {ids: ["singleton"]}, "account settings"]]}' >"$rebuild/personal-request.json"
+  rebuild_jmap client personal
+  jq -cn '{using: ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"], methodCalls: [
+    ["x:Account/query", {limit: 16}, "query"],
+    ["x:Account/get", {"#ids": {resultOf: "query", name: "x:Account/query", path: "/ids"}}, "accounts"]]}' >"$rebuild/accounts-request.json"
+  rebuild_jmap administrator accounts
+  for collection in cal/$home cal/$home/default cal/$home/work cal/$home/tasks card/$home card/$home/default; do
+    collections+=("http://$name:8080/dav/$collection/")
+  done
+  # No --fail: a collection that is gone is a difference, reported below.
+  protocol_curl --silent --show-error --max-time 15 --config /proof/client.curl --request PROPFIND --header 'Depth: 1' \
+    --header 'Content-Type: application/xml' --data '<propfind xmlns="DAV:"><prop><getetag/></prop></propfind>' \
+    "${collections[@]}" >"$rebuild/collections.xml"
+  jq -nS --rawfile collections "$rebuild/collections.xml" --slurpfile personal "$rebuild/personal.json" --slurpfile accounts "$rebuild/accounts.json" '
+    [$personal[0].methodResponses[], $accounts[0].methodResponses[]] as $responses |
+    ($responses|map(select(.[2]!="query")|{key: .[2], value: (.[1].list|map(del(.usedDiskQuota))|sort_by(.id))})|from_entries) +
+    {"calendars, tasks and contacts": ([$collections|scan("<D:response>.*?</D:response>")]|sort), "number of messages": ($responses[]|select(.[0]=="Email/query")|.[1].total)}' >"$output"
+}
+expect() {
+  local what=$1 wanted=$2 found=$3
+  [ "$found" = "$wanted" ] || {
+    echo "FAIL: $what gave '$found', not '$wanted'" >&2
+    exit 1
+  }
+}
+expect_census() {
+  local changed
+  census "$rebuild/census-now.json"
+  changed=$(jq -r --slurpfile before "$rebuild/census.json" '[keys[] as $part|select(.[$part]!=$before[0][$part])|$part]|join("; ")' "$rebuild/census-now.json")
+  expect "$1: what changed in the stored data" '' "$changed"
+}
+census "$rebuild/census.json"
+jq -e '(.messages|length)==."number of messages" and (.messages|length)>0 and (.folders|length)>0 and (.accounts|length)==3 and
+  ([.accounts[]|select(.name=="maintainer").credentials[]|select(.otpAuth)]|length)==1 and
+  ([.accounts[]|select(.name=="maintainer").credentials[]|select(."@type"=="AppPassword")]|length)==1 and
+  (."public keys"|length)==1 and (.identities|map(select(.name=="Rebuild proof"))|length)==1 and
+  (.filters|map(select(.name=="rebuild" and .isActive))|length)==1 and ."account settings"[0].timeZone=="Pacific/Auckland" and
+  ([."calendars, tasks and contacts"[]|select(test("/(work/(event|series|task)|tasks/task)[.]ics<|/default/person[.]vcf<"))]|length)==5' "$rebuild/census.json" >/dev/null || {
+  echo 'FAIL: the census does not hold what the maintainer stored' >&2
+  exit 1
+}
+# Each sign-in attempt reads its own file, and no password becomes an argument.
+page_answer() {
+  local account=$1 password=$2 code=$3 request
+  request=$(mktemp "$rebuild/page.XXXXXXXXXX")
+  jq -cn --arg account "$account@example.test" --rawfile password "$password" --arg code "$code" '
+    {type: "authCode", accountName: $account, accountSecret: $password, clientId: "stalwart-webui", redirectUri: "https://web.example.test/account/oauth/callback"}
+    + (if $code=="" then {} else {mfaToken: $code} end)' >"$request"
+  protocol_curl --fail --silent --show-error --max-time 10 --header 'Content-Type: application/json' \
+    --data-binary "@/proof/rebuild/${request##*/}" "http://$name:8080/api/auth" | jq -r '.type'
+}
+session_status() {
+  local account=$1 password=$2 config
+  config=$(mktemp "$rebuild/session.XXXXXXXXXX")
+  printf 'user = "%s@example.test:%s"\n' "$account" "$(cat "$password")" >"$config"
+  protocol_curl --silent --show-error --max-time 10 --config "/proof/rebuild/${config##*/}" --output /dev/null \
+    --write-out '%{http_code}' "http://$name:8080/jmap/session"
+}
+expect_sign_ins() {
+  local when=$1
+  expect "$when: the maintainer's password with the code" authenticated "$(page_answer maintainer "$scratch/inputs/maintainer-password" "$(second_factor_code)")"
+  expect "$when: the maintainer's password without the code" mfaRequired "$(page_answer maintainer "$scratch/inputs/maintainer-password" '')"
+  expect "$when: the maintainer's password in an app" 402 "$(session_status maintainer "$scratch/inputs/maintainer-password")"
+  expect "$when: the app password" 200 "$(session_status maintainer "$scratch/client-password")"
+  expect "$when: the administrator's password" 200 "$(session_status operator "$scratch/inputs/administrator-password")"
+  expect "$when: the agents' password" 200 "$(session_status agents "$scratch/inputs/agent-password")"
+}
+# Runs the setup on a stopped store, with the inputs as they are now, and serves it.
+run_setup() {
+  local what=$1 data=$2
+  docker stop --time 30 "$name" >/dev/null
+  docker rm "$name" >/dev/null
+  bootstrap_data=$data run_bootstrap "${identity_flags[@]}" || {
+    echo "FAIL: the setup did not run on $what" >&2
+    exit 1
+  }
+  start_server serving "$data"
+}
+expect_sign_ins 'before the setup ran again'
+# Production declares the aliases in their own input.
+cp "$scratch/check-inputs/maintainer-aliases" "$scratch/inputs/maintainer-aliases"
+run_setup 'the store it made' "$scratch/data"
+expect_sign_ins 'after the setup ran again'
+expect_census 'after the setup ran again'
+echo "PASS: the setup, rerun, changes nothing of a person's: second factor, keys, app password, mail, identity, filter, calendars, tasks and contacts"
+# A restored store can be older than the declaration. One rule is loosened by hand before
+# the copy is taken, so the setup must run on the copy, and serving it is not enough.
+printf '%s\n' '{"@type":"update","object":"MtaStageRcpt","value":{"rewrite":{"match":{},"else":"false"},"allowRelaying":{"match":{},"else":"true"}}}' >"$rebuild/older.ndjson"
+administration_cli apply --file /proof/rebuild/older.ndjson --json >"$rebuild/older.jsonl" 2>"$rebuild/older.err"
+jq -se 'length > 0 and ([.[]|select(.status=="error")]|length==0)' "$rebuild/older.jsonl" >/dev/null
+docker stop --time 30 "$name" >/dev/null
+store_digest() {
+  (
+    cd "$scratch/data"
+    find . -type f -print0 | sort -z | xargs -0 sha256sum
+  )
+}
+store_digest >"$rebuild/original.sha256"
+test -s "$rebuild/original.sha256"
+cp -a "$scratch/data" "$rebuild/data"
+run_setup 'a restored copy' "$rebuild/data"
+expect_sign_ins 'on the rebuilt copy'
+expect_census 'on the rebuilt copy'
+# The last answer to one submission: 250 accepted, 501 sender or 550 recipient refused,
+# 503 without a sign-in.
+submission() {
+  local port=$1 sender=$2 recipient=$3
+  local -a url=(--ssl-reqd --url "smtp://mail.example.test:$port") login=(--config /proof/agent.curl)
+  [ "$port" != 1465 ] || url=(--url "smtps://mail.example.test:$port")
+  [ -n "$sender" ] || login=()
+  protocol_curl --silent --max-time 15 --cacert /proof/etc/tls/tls.crt --connect-to "mail.example.test:$port:$name:$port" "${url[@]}" "${login[@]}" \
+    --mail-from "${sender:-agents@example.test}" --mail-rcpt "$recipient" --upload-file /proof/known.eml --output /dev/null --write-out '%{response_code}' || true
+}
+for port in 1587 1465; do
+  expect "on the rebuilt copy: the agents to the maintainer on $port" 250 "$(submission "$port" agents@example.test maintainer@example.test)"
+  expect "on the rebuilt copy: the agents to another account on $port" 550 "$(submission "$port" agents@example.test operator@example.test)"
+  expect "on the rebuilt copy: the agents to an outside address on $port" 550 "$(submission "$port" agents@example.test someone@remote.example.test)"
+  expect "on the rebuilt copy: the agents as another sender on $port" 501 "$(submission "$port" operator@example.test maintainer@example.test)"
+  expect "on the rebuilt copy: a submission without a sign-in on $port" 503 "$(submission "$port" '' maintainer@example.test)"
+done
+# The inbound port: an outside recipient is refused, and the maintainer's mail arrives.
+printf 'From: sender@remote.example.test\r\nTo: maintainer@example.test\r\nSubject: Rebuild proof\r\nMessage-ID: <rebuilt@remote.example.test>\r\n\r\nDisposable fixture.\r\n' >"$rebuild/delivered.eml"
+inbound() {
+  protocol_curl --silent --max-time 15 --cacert /proof/etc/tls/tls.crt --connect-to "mail.example.test:1025:$name:1025" --ssl-reqd --url smtp://mail.example.test:1025 \
+    --mail-from sender@remote.example.test --mail-rcpt "$1" --upload-file /proof/rebuild/delivered.eml --output /dev/null --write-out '%{response_code}' || true
+}
+expect 'on the rebuilt copy: an anonymous relay' 550 "$(inbound someone@other.example.test)"
+expect 'on the rebuilt copy: a message from outside' 250 "$(inbound maintainer@example.test)"
+jq -cn --arg account "$maintainer_id" '{using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], methodCalls: [
+  ["Email/query", {accountId: $account, limit: 64}, "query"],
+  ["Email/get", {accountId: $account, "#ids": {resultOf: "query", name: "Email/query", path: "/ids"}, properties: ["messageId"]}, "messages"]]}' >"$rebuild/arrived-request.json"
+for ((attempt = 0; attempt < 15; attempt++)); do
+  rebuild_jmap client arrived
+  arrived=$(jq '[.methodResponses[1][1].list[]|select(.messageId==["rebuilt@remote.example.test"])]|length' "$rebuild/arrived.json")
+  [ "$arrived" = 0 ] || break
+  sleep 1
+done
+expect 'on the rebuilt copy: the copies of that message in the mailbox' 1 "$arrived"
+verify_relay
+verify_signing_settings
+expect_signing_keys 'Manual 0'
+expect_check() {
+  local what=$1 wanted=$2 found=0
+  run_check || found=$?
+  expect "$what: the drift check" "$wanted" "$found $(head -1 "$scratch/check.log" | cut -c1-160)"
+}
+matches='0 Email configuration matches the declared configuration.'
+changed_by_hand='1 Email configuration drift in SpamPyzor: it differs from the declared configuration or could not be read; the next start restores it.'
+expect_check 'on the rebuilt copy' "$matches"
+set_pyzor true
+expect_check 'on the rebuilt copy, changed by hand' "$changed_by_hand"
+echo 'PASS: the setup, run on a restored copy, gives the declared service with the same accounts, sign-ins and data'
+# An account that nobody declared, such as a person's second mailbox, does not stop the
+# setup. The check reports it, and reports a changed setting first.
+undeclared='1 Email configuration drift: the server holds an account that is not declared.'
+jq -cn --arg domain "$domain_id" '{"@type": "create", object: "Account", value: {second: {"@type": "User", name: "second", domainId: $domain}}}' >"$rebuild/second.ndjson"
+administration_cli apply --file /proof/rebuild/second.ndjson --json >"$rebuild/second.jsonl" 2>"$rebuild/second.err"
+jq -se 'length > 0 and ([.[]|select(.status=="error")]|length==0)' "$rebuild/second.jsonl" >/dev/null
+expect_check 'with an undeclared account and a change by hand' "$changed_by_hand"
+# A partial recovery: the declared passwords are not the ones the store was made with.
+# The three accounts' passwords and the relay user follow the declaration. The second
+# factor and the app password belong to the store, so the maintainer signs in with the
+# declared password and the same authenticator, and an app signs in as before.
+mkdir "$rebuild/earlier"
+cp "$scratch/inputs/"*-password "$rebuild/earlier/"
+for account in administrator maintainer agent; do
+  openssl rand -hex 32 | tr -d '\n' >"$rebuild/$account-password"
+  mv "$rebuild/$account-password" "$scratch/inputs/$account-password"
+done
+printf 'AKIA%s' "$(openssl rand -hex 8 | tr 'a-f' 'A-F')" >"$rebuild/relay-username"
+mv "$rebuild/relay-username" "$scratch/inputs/relay-username"
+cp "$scratch/inputs/administrator-password" "$scratch/inputs/relay-username" "$scratch/check-inputs/"
+printf 'user = "operator@example.test:%s"\n' "$(cat "$scratch/inputs/administrator-password")" >"$scratch/administrator.curl"
+run_setup 'a copy with an undeclared account and other declared passwords' "$rebuild/data"
+expect_sign_ins 'with other declared passwords'
+expect "with other declared passwords: the maintainer's earlier password with the code" failure "$(page_answer maintainer "$rebuild/earlier/maintainer-password" "$(second_factor_code)")"
+expect "with other declared passwords: the administrator's earlier password" 401 "$(session_status operator "$rebuild/earlier/administrator-password")"
+expect "with other declared passwords: the agents' earlier password" 401 "$(session_status agents "$rebuild/earlier/agent-password")"
+verify_relay
+expect_check 'with an undeclared account' "$undeclared"
+administration_cli query Account --fields id,name --json >"$rebuild/named.jsonl"
+jq -se '[.[]|select(.name=="second")|.id]|if length==1 then . else error("ambiguous undeclared account") end' "$rebuild/named.jsonl" |
+  administration_cli delete Account --stdin >"$rebuild/second-delete.out" 2>"$rebuild/second-delete.err"
+expect_check 'without the undeclared account' "$matches"
+echo 'PASS: an undeclared account is reported and does not stop the setup'
+echo "PASS: other declared passwords replace the accounts' own, and leave the second factor and the app password"
+docker stop --time 30 "$name" >/dev/null
+store_digest >"$rebuild/original-after.sha256"
+cmp -s "$rebuild/original.sha256" "$rebuild/original-after.sha256" || {
+  echo 'FAIL: the rebuild on a copy changed the original store' >&2
+  exit 1
+}
+echo 'PASS: the rebuild left the original store unchanged'
 echo 'PASS: native mail configuration, receiving continuity, ownership refusal, cached UI upgrade, replay, TLS, account restrictions, per-client proxy bans and explicit rollback'

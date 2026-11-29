@@ -1,10 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -18,6 +20,7 @@ type preparationAPI struct {
 	postReset         bool
 	staleSource       bool
 	v2Off             bool
+	overProvisioning  string
 	conflict          bool
 	staleLayout       bool
 	replacedPartition bool
@@ -173,7 +176,7 @@ func (f *preparationAPI) run(_ context.Context, input []byte, program string, ar
 			switch args[1] {
 			case "settings.longhorn.io":
 				setting := resource(args[2])
-				setting["value"] = "100"
+				setting["value"] = cmp.Or(f.overProvisioning, strconv.Itoa(longhornOverProvisioningPercent))
 				if args[2] == "storage-minimal-available-percentage" {
 					setting["value"] = "25"
 				}

@@ -30,9 +30,8 @@ inputs:
     required: true
   ghcr-token:
     description: >-
-      Token with packages: write for OCI push and signing, and for reading the published evidence back.
-      The merge-queue deploy passes the job's built-in token; the recovery, manual and rebuild paths
-      still pass secrets.GHCR_TOKEN (#6827). The cluster pulls anonymously.
+      The job's built-in token, with packages: write, for OCI push and signing and for reading the
+      published evidence back. The cluster pulls anonymously.
     required: true
   hcloud-token:
     description: Hetzner Cloud API token (secrets.HCLOUD_TOKEN) used by the KSail Hetzner provider and CCM/CSI.

@@ -94,6 +94,7 @@ func TestV1ScratchHeadroomWritesOnceAndProvesReadback(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, p := newPreparationAPI(t, "draining")
+			f.overProvisioning = "100"
 			f.v2Off = tc.name != "V2 enabled"
 			f.s = v1ReservationFixture(true)
 			f.storage = f.s.storageNodes[0]

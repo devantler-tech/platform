@@ -1,4 +1,5 @@
-# The alerter compares node names with the declared autoscaler pools. It lists
+# The alerter compares node names with the declared autoscaler pools and reads the
+# free space of Longhorn's block disks. It lists nodes and Longhorn
 # nodes and nothing else: it cannot cordon, drain, delete or read any Secret.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -7,6 +8,12 @@ metadata:
 rules:
   - apiGroups:
       - ""
+    resources:
+      - nodes
+    verbs:
+      - list
+  - apiGroups:
+      - longhorn.io
     resources:
       - nodes
     verbs:
