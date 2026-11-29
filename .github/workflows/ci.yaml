@@ -171,7 +171,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@61d8f70f25d7d5deb8bd914136b329b5a59ff43b # v22.7.4
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@6b3ada42edc356f738823b9ebeec3353f5acced3 # v22.10.0
     with:
       apply-signed-fixes: false
       # Same measured eight-slot bound as the helper regression job above;
@@ -663,6 +663,7 @@ jobs:
               - 'scripts/kagent-claude-harness/**'
               - 'scripts/tests/test-anthropic-proxy-envoy-config.sh'
               - 'scripts/tests/test-github-broker-gate.sh'
+              - 'scripts/tests/test-oidc-issuer.sh'
               - 'scripts/select-velero-rebuild-backups.jq'
               - 'scripts/tests/test-velero-data-mover-resources.sh'
               - 'scripts/tests/test-velero-cancellation-release.sh'
@@ -2786,6 +2787,14 @@ jobs:
         run: |
           shellcheck scripts/tests/test-github-broker-gate.sh
           bash scripts/tests/test-github-broker-gate.sh
+
+      - name: 🪪 Validate the public token issuer's proxy
+        if: needs.changes.outputs.k8s == 'true'
+        # Proves the proxy is dark and reaches only the API server, then runs its
+        # own image and proves it can answer only the issuer's two documents.
+        run: |
+          shellcheck scripts/tests/test-oidc-issuer.sh
+          bash scripts/tests/test-oidc-issuer.sh
 
       - name: 💾 Validate the Velero maintenance OOM alert
         if: needs.changes.outputs.k8s == 'true'

@@ -1,0 +1,24 @@
+# The proxy reaches only the API server, and nothing reaches the proxy yet (deployment.yaml: dark).
+# The Gateway's ingress rule comes with the route.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-oidc-issuer
+  namespace: oidc-issuer
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s:app.kubernetes.io/name: oidc-issuer
+      k8s:app.kubernetes.io/instance: oidc-issuer
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  egress:
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+            - port: "6443"
+              protocol: TCP

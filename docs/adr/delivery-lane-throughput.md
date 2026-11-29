@@ -193,7 +193,9 @@ lock for 36 of 198 hours, 18%.
    introduced. The first delivery restricts the merge-queue deploy only, and no change skips its
    deploy yet. Before one may, the recovery, manual and rebuild deploys run from the same list too.
    Otherwise a file outside the list could still reach production through one of them, without the
-   proof its own change would have carried. From then on a queued change deploys when anything on
+   proof its own change would have carried. The manual deploy does so now. The recovery and
+   rebuild deploys follow in the next delivery: a recovery runs `main`'s copy of the list, so the
+   scripts they need must be on that list before they restrict. From then on a queued change deploys when anything on
    the list differs from its base, and also whenever the comparison cannot be made. Every workflow
    file and the Go module files stay on the list at first. The post-merge observer must judge
    whether production is behind `main` by the same list. Today it uses the `k8s` filter

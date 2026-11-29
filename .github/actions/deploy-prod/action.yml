@@ -44,9 +44,9 @@ inputs:
     description: >-
       Remove every tracked file that scripts/production-inputs/inputs.txt does
       not list from the working tree before any tool is installed or production
-      is read. The merge-queue deploy sets it, so a file outside that list
-      cannot influence a deploy and a dependency the list misses fails here or
-      at the step that needs it. Default-off: recovery, manual and rebuild
+      is read. The merge-queue and manual deploys set it, so a file outside
+      that list cannot influence them and a dependency the list misses fails
+      here or at the step that needs it. Default-off: recovery and rebuild
       deploys keep the whole checkout. Needs Go on the runner.
     required: false
     default: "false"
@@ -66,11 +66,10 @@ runs:
           bash scripts/verify-prod-recovery-source.sh "${RECOVERY_SOURCE_SHA}"
         fi
 
-    # Everything below runs from the declared production inputs alone. The two
-    # gates above keep their pinned places. The signer gate gives the same
-    # answer in a working tree that holds only the inputs, which the command's
-    # tests prove; the recovery gate does nothing in a merge-queue deploy, the
-    # only caller that sets this input.
+    # Everything below runs from the declared production inputs alone. The
+    # recovery gate above keeps its pinned place. It does nothing in a merge-queue deploy. In a
+    # manual deploy it reads the whole checkout, and the publisher runs it again
+    # after the restriction, where it compares the files that remain.
     - name: 🧹 Keep only the declared production inputs
       if: inputs.production-inputs-only == 'true'
       shell: bash
