@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/devantler-tech/platform/internal/productioninputs"
 )
 
 // deployEntrypoints is everything the production deploy jobs run from the
@@ -312,7 +314,7 @@ func uncovered(repository string) (traced, missing []string, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	list, err := parseInputs(string(text))
+	list, err := productioninputs.Parse(string(text))
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", listPath, err)
 	}
@@ -321,7 +323,7 @@ func uncovered(repository string) (traced, missing []string, err error) {
 		return nil, nil, err
 	}
 	for _, file := range traced {
-		if !list.covers(file) {
+		if !list.Covers(file) {
 			missing = append(missing, file)
 		}
 	}

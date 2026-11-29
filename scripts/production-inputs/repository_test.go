@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/devantler-tech/platform/internal/productioninputs"
 )
 
 const (
@@ -28,8 +30,8 @@ const (
 	classifierStep = `answer=production=true
 checked_out="$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null || true)"
 if [ -n "$QUEUE_HEAD_SHA" ] && [ "$checked_out" = "$QUEUE_HEAD_SHA" ] &&
-  git diff --quiet --end-of-options "$QUEUE_BASE_SHA" "$QUEUE_HEAD_SHA" -- scripts/production-inputs go.mod go.sum .github/workflows/ci.yaml 2>/dev/null; then
-  reported="$(go run ./scripts/production-inputs changed --base "$QUEUE_BASE_SHA" --head "$QUEUE_HEAD_SHA" || true)"
+  git diff --quiet --end-of-options "$QUEUE_BASE_SHA" "$QUEUE_HEAD_SHA" -- scripts/production-inputs internal/productioninputs go.mod go.sum .github/workflows/ci.yaml 2>/dev/null; then
+  reported="$(GOWORK=off go run ./scripts/production-inputs changed --base "$QUEUE_BASE_SHA" --head "$QUEUE_HEAD_SHA" || true)"
   if [ "$reported" = production=false ]; then
     answer=production=false
   fi
@@ -74,6 +76,7 @@ type step struct {
 
 type workflow struct {
 	Jobs map[string]struct {
+		If      string            `yaml:"if"`
 		Outputs map[string]string `yaml:"outputs"`
 		Steps   []step            `yaml:"steps"`
 	} `yaml:"jobs"`
@@ -235,6 +238,33 @@ func wiringFault(ci, manual, rebuild, deploy string) string {
 	if classified != 1 {
 		return "the changes job must classify production inputs exactly once"
 	}
+	return selectionFault(queue)
+}
+
+// selectionFault names the first way the deploy job stops following the answer. The
+// job itself runs for every change the k8s filter matches, so each one still waits
+// its turn behind every validator and takes the production lock. Only its publishing
+// step is skipped, and only for an explicit false.
+func selectionFault(queue workflow) string {
+	for _, job := range []string{"wait-for-production-turn", "deploy-prod"} {
+		if queue.Jobs[job].If != "github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true'" {
+			return job + " must run for every change the k8s filter matches"
+		}
+	}
+	for _, candidate := range queue.Jobs["deploy-prod"].Steps {
+		if candidate.Uses == actionUse && candidate.If != "needs.changes.outputs.production != 'false'" {
+			return "only an explicit production=false may skip the deploy"
+		}
+	}
+	filters, reads := "", "\n              - 'internal/productioninputs/**'\n"
+	for _, candidate := range queue.Jobs["changes"].Steps {
+		if candidate.ID == "filter" {
+			filters, _ = candidate.With["filters"].(string)
+		}
+	}
+	if !strings.Contains(filters, strings.ReplaceAll(reads, "            ", "")) {
+		return "a change to the list's reader must be validated and deployed"
+	}
 	return ""
 }
 
@@ -301,7 +331,7 @@ func TestWorkflowsRunEveryDeployFromProductionInputs(t *testing.T) {
 			"          recovery-source-sha: ${{ github.sha }}\n          ghcr-token",
 			"          production-inputs-only: \"true\"\n          recovery-source-sha: ${{ github.sha }}\n          ghcr-token"), deploy},
 		"the classifier starts from false": {replace(ci, "          answer=production=true\n", "          answer=production=false\n"), manual, rebuild, deploy},
-		"the classifier may judge its own change": {replace(ci, " -- scripts/production-inputs go.mod go.sum .github/workflows/ci.yaml 2>/dev/null; then\n",
+		"the classifier may judge its own change": {replace(ci, " -- scripts/production-inputs internal/productioninputs go.mod go.sum .github/workflows/ci.yaml 2>/dev/null; then\n",
 			" -- go.mod go.sum 2>/dev/null; then\n"), manual, rebuild, deploy},
 		"the checked-out commit is not confirmed": {replace(ci, "          if [ -n \"$QUEUE_HEAD_SHA\" ] && [ \"$checked_out\" = \"$QUEUE_HEAD_SHA\" ] &&\n",
 			"          if [ -n \"$QUEUE_HEAD_SHA\" ] &&\n"), manual, rebuild, deploy},
@@ -313,7 +343,13 @@ func TestWorkflowsRunEveryDeployFromProductionInputs(t *testing.T) {
 			"        id: production-inputs\n        continue-on-error: true\n"), manual, rebuild, deploy},
 		"the classifier runs for pull requests only": {replace(ci, "        id: production-inputs\n        if: github.event_name == 'merge_group'\n",
 			"        id: production-inputs\n        if: github.event_name == 'pull_request'\n"), manual, rebuild, deploy},
-		"the answer is not exported": {replace(ci, "      production: ${{ steps.production-inputs.outputs.production }}\n", ""), manual, rebuild, deploy},
+		"the answer is not exported":        {replace(ci, "      production: ${{ steps.production-inputs.outputs.production }}\n", ""), manual, rebuild, deploy},
+		"the deploy ignores the answer":     {replace(ci, "        if: needs.changes.outputs.production != 'false'\n        # Shared with cd.yaml", "        # Shared with cd.yaml"), manual, rebuild, deploy},
+		"a missing answer skips the deploy": {replace(ci, "        if: needs.changes.outputs.production != 'false'\n        # Shared with cd.yaml", "        if: needs.changes.outputs.production == 'true'\n        # Shared with cd.yaml"), manual, rebuild, deploy},
+		"the whole deploy job is skipped": {strings.Replace(ci, "    if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true'\n    runs-on: ubuntu-latest\n    environment: prod\n",
+			"    if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true' && needs.changes.outputs.production != 'false'\n    runs-on: ubuntu-latest\n    environment: prod\n", 1), manual, rebuild, deploy},
+		"a workspace file may redirect the classifier":  {replace(ci, "GOWORK=off go run ./scripts/production-inputs changed", "go run ./scripts/production-inputs changed"), manual, rebuild, deploy},
+		"a change to the list's reader is not selected": {replace(ci, "              - 'internal/productioninputs/**'\n", ""), manual, rebuild, deploy},
 	} {
 		if wiringFault(mutated[0], mutated[1], mutated[2], mutated[3]) == "" {
 			t.Errorf("%s: the wiring check did not notice", name)
@@ -416,7 +452,7 @@ func contains(values []string, wanted string) bool {
 
 func TestTheListCoversEverythingTheDeployCanReach(t *testing.T) {
 	root := repositoryRoot(t)
-	list, err := parseInputs(readFile(t, root, listPath))
+	list, err := productioninputs.Parse(readFile(t, root, listPath))
 	if err != nil {
 		t.Fatal(err)
 	}

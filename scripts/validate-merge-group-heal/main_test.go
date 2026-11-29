@@ -30,13 +30,14 @@ jobs:
           QUEUE_RECEIPT: ${{ needs.changes.outputs.queue_receipt }}
         run: go run ./scripts/verify-merge-group-queued check
       - id: production-deploy
+        if: needs.changes.outputs.production != 'false'
         uses: ./.github/actions/deploy-prod
         with:
           sops-age-key: placeholder
 ` + productionOutcomeStep + `
   merge-group-queue-membership:
     needs: [changes, deploy-prod]
-    if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true' && needs.deploy-prod.result == 'success'
+    if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true' && needs.changes.outputs.production != 'false' && needs.deploy-prod.result == 'success'
     permissions:
       pull-requests: read # read the PR's merge-queue state
     outputs:
@@ -60,6 +61,7 @@ jobs:
       always() &&
       github.event_name == 'merge_group' &&
       needs.changes.outputs.k8s == 'true' &&
+      needs.changes.outputs.production != 'false' &&
       needs.deploy-prod.outputs.stopped_before_production != 'true' &&
       (needs.deploy-prod.result == 'failure' ||
        needs.deploy-prod.result == 'cancelled' ||
@@ -423,6 +425,7 @@ func TestValidateWorkflowContractRejectsBrokenHealContracts(t *testing.T) {
 		{
 			name: "deploy job does not reach the deploy composite",
 			old: `      - id: production-deploy
+        if: needs.changes.outputs.production != 'false'
         uses: ./.github/actions/deploy-prod
         with:
           sops-age-key: placeholder`,

@@ -583,7 +583,18 @@ func TestMergeQueueProductionRoutesUseTheCheckedAction(t *testing.T) {
 			return s[:cut] + strings.Replace(s[cut:], "        uses: ./.github/actions/deploy-prod\n", "        uses: ./.github/actions/other\n", 1)
 		},
 		"merge-queue deploy step is skipped": func(s string) string {
-			return strings.Replace(s, "        uses: ./.github/actions/deploy-prod\n", "        if: false\n        uses: ./.github/actions/deploy-prod\n", 1)
+			return strings.Replace(s, "        if: needs.changes.outputs.production != 'false'\n", "        if: false\n", 1)
+		},
+		"the deploy step needs a positive answer": func(s string) string {
+			return strings.Replace(s, "        if: needs.changes.outputs.production != 'false'\n", "        if: needs.changes.outputs.production == 'true'\n", 1)
+		},
+		"the deploy step's condition grows": func(s string) string {
+			return strings.Replace(s, "        if: needs.changes.outputs.production != 'false'\n", "        if: needs.changes.outputs.production != 'false' && false\n", 1)
+		},
+		"the recovery takes the deploy's condition": func(s string) string {
+			cut := strings.Index(s, "  heal-prod-on-failure:\n")
+			return s[:cut] + strings.Replace(s[cut:], "        uses: ./.github/actions/deploy-prod\n",
+				"        if: needs.changes.outputs.production != 'false'\n        uses: ./.github/actions/deploy-prod\n", 1)
 		},
 		"merge-queue deploy step suppresses failure": func(s string) string {
 			return strings.Replace(s, "        uses: ./.github/actions/deploy-prod\n", "        continue-on-error: true\n        uses: ./.github/actions/deploy-prod\n", 1)

@@ -197,8 +197,8 @@ jobs:
       talos: ${{ steps.filter.outputs.talos }}
       queue_receipt: ${{ steps.queue-receipt.outputs.receipt }}
       # Whether a queued change alters anything a production deploy can read; empty
-      # on pull requests. Reported only: the deploy below still follows the k8s
-      # filter (#5077).
+      # on pull requests. The deploy job publishes unless this is an explicit
+      # "false" (#5077).
       production: ${{ steps.production-inputs.outputs.production }}
     steps:
       - name: 📑 Checkout
@@ -238,8 +238,8 @@ jobs:
           answer=production=true
           checked_out="$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null || true)"
           if [ -n "$QUEUE_HEAD_SHA" ] && [ "$checked_out" = "$QUEUE_HEAD_SHA" ] &&
-            git diff --quiet --end-of-options "$QUEUE_BASE_SHA" "$QUEUE_HEAD_SHA" -- scripts/production-inputs go.mod go.sum .github/workflows/ci.yaml 2>/dev/null; then
-            reported="$(go run ./scripts/production-inputs changed --base "$QUEUE_BASE_SHA" --head "$QUEUE_HEAD_SHA" || true)"
+            git diff --quiet --end-of-options "$QUEUE_BASE_SHA" "$QUEUE_HEAD_SHA" -- scripts/production-inputs internal/productioninputs go.mod go.sum .github/workflows/ci.yaml 2>/dev/null; then
+            reported="$(GOWORK=off go run ./scripts/production-inputs changed --base "$QUEUE_BASE_SHA" --head "$QUEUE_HEAD_SHA" || true)"
             if [ "$reported" = production=false ]; then
               answer=production=false
             fi
@@ -791,6 +791,7 @@ jobs:
               # The production input list, its classifier and its tests decide what a
               # deploy may read (#5077), so a change to any of them takes the deploy.
               - 'scripts/production-inputs/**'
+              - 'internal/productioninputs/**'
               - 'scripts/validate-merge-group-heal/**'
               - 'scripts/run-ksail-prod.sh'
               - '.github/actions/deploy-prod/**'
@@ -4341,7 +4342,9 @@ jobs:
   # production can receive a revision that validator then rejects (#4148).
   # scripts/guard-deploy-waits-for-merge-group-validators.sh enforces this.
   deploy-prod:
-    name: 🚀 Deploy to Prod
+    # A change that publishes nothing gets another name: the post-merge wait reads a
+    # successful "🚀 Deploy to Prod" as proof that this change reached production.
+    name: ${{ needs.changes.outputs.production == 'false' && '🚀 Nothing to deploy to Prod' || '🚀 Deploy to Prod' }}
     needs:
       [
         changes,
@@ -4406,6 +4409,11 @@ jobs:
 
       - name: 🚀 Deploy to Production
         id: production-deploy
+        # A change that alters no production input has nothing to publish. Only an
+        # explicit "false" skips this step: a missing answer deploys. The job still
+        # waits its turn behind every validator and takes the production lock, so
+        # no change merges while a deploy or a recovery is running (#5077).
+        if: needs.changes.outputs.production != 'false'
         # Shared with cd.yaml's manual deploy via this composite action so the
         # merge-queue and manual paths can never drift. Secrets are passed as
         # inputs because composite actions cannot read `secrets` directly.
@@ -4454,7 +4462,7 @@ jobs:
     # merges would publish main without its change. A failed read
     # fails this job visibly and writes no answer, so the heal never runs on a
     # guess. It is not part of the required checks: it gates nothing.
-    if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true' && needs.deploy-prod.result == 'success'
+    if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true' && needs.changes.outputs.production != 'false' && needs.deploy-prod.result == 'success'
     runs-on: ubuntu-latest
     # The check polls until the PR merges, or leaves and the queue drains (at most 120
     # reads, 30s apart).
@@ -4508,12 +4516,14 @@ jobs:
     # leaves prod on the same unmerged artifact (#3091); the membership job above
     # decides that case. It does NOT fire when the queue preflight refused the
     # entry before the composite ran: production was never touched, so a
-    # restore deploy would only hold the lock and a runner (#4937). An empty or
+    # restore deploy would only hold the lock and a runner (#4937). Nor for a
+    # change that alters no production input: its deploy job publishes nothing. An empty or
     # missing output keeps every other case on the heal path.
     if: >-
       always() &&
       github.event_name == 'merge_group' &&
       needs.changes.outputs.k8s == 'true' &&
+      needs.changes.outputs.production != 'false' &&
       needs.deploy-prod.outputs.stopped_before_production != 'true' &&
       (needs.deploy-prod.result == 'failure' ||
        needs.deploy-prod.result == 'cancelled' ||

@@ -44,6 +44,7 @@ internal/hubblepolicy/
 internal/longhornmigration/
 internal/longhorninventory/
 internal/namespaceinventory/
+internal/productioninputs/
 internal/strictjson/
 
 # Programs the deploy runs.
