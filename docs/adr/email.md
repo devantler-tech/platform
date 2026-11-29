@@ -429,8 +429,9 @@ The compiler accepts an explicit `runtimeVersion` of `0.16.27`, `1.0.2`, or
 `1.0.3`. Omitting it selects the deployed 0.16.27 schema. Unknown, empty, null
 or duplicate selectors are refused. Both 1.0 profiles use native property
 names, audited normal-user permissions, and Web Interface 2.0.4. Their inventory
-and alias checks reject foreign or mixed schema fields. Before opening the
-datastore, each 1.0 profile requires its exact server version and CLI 1.0.14.
+and alias checks reject foreign or mixed schema fields. Before a server opens
+the datastore, every profile requires its exact server version and CLI: 1.0.13
+for 0.16.27, and 1.0.14 for the 1.0 profiles.
 To stage the verified 1.0.3 asset, run this from the repository root with
 `build_dir` set to an existing absolute build directory.
 
@@ -448,7 +449,13 @@ continue to require the legacy image repository. Selecting the candidate for
 serving requires a separate deployment.
 
 Selecting a schema does not migrate a datastore. Stalwart 1.0 refuses stores
-created before 1.0. A coordinated upgrade requires the
+created before 1.0. A 1.x server damages a 0.16 store by opening it, so the
+setup decides before it starts one: a store that 1.x made has the file
+`.private-mail-store-generation` beside it, and a 0.16 store has none. The
+0.16.27 profile refuses a volume with that file. The 1.0 profiles refuse a store
+without it, and write it on an empty volume before the first start.
+
+A coordinated upgrade requires the
 [upstream migration procedure](https://stalw.art/docs/migration/upgrade-0-16/):
 an empty target, a retained source and its external dependencies, stopped
 writers for final synchronization, full verification with no error or mismatch

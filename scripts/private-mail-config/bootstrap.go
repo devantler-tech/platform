@@ -88,8 +88,11 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 	v.mailProxySource = runtime.mailProxySource
 	runtime.names.apply(&v)
 	profile, err := schemaFor(v.RuntimeVersion)
-	if err != nil || (profile.v1 && verifyRuntimeTools(ctx, runtime, profile.version) != nil) {
+	if err != nil {
 		return errConfiguration
+	}
+	if verifyRuntimeTools(ctx, runtime, profile) != nil {
+		return fmt.Errorf("tool versions: %w", errConfiguration)
 	}
 	if runtime.applicationFile == "" {
 		runtime.applicationDigest, err = pinnedApplicationDigestFor(v.RuntimeVersion)
@@ -118,6 +121,9 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 			result = errConfiguration
 		}
 	}()
+	if verifyStoreGeneration(runtime.dataDir, profile) != nil {
+		return fmt.Errorf("store generation: %w", errConfiguration)
+	}
 	work, err := os.MkdirTemp("", "private-mail-bootstrap-")
 	if err != nil {
 		return errConfiguration

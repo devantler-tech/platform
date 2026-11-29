@@ -145,6 +145,8 @@ proxy_version="$(sed -nE 's/^FROM caddy:([0-9]+\.[0-9]+\.[0-9]+)@sha256:[0-9a-f]
 }
 grep -Eq "^v${proxy_version//./\\.}([[:space:]]|$)" "$scratch/client-proxy-version.txt"
 
+# More options for the setup's container.
+bootstrap_options=()
 run_bootstrap() {
   local bootstrap_status=0 bootstrap_stage
   # Bind-mounted files belong to the invoking unprivileged user. Keep one
@@ -156,11 +158,12 @@ run_bootstrap() {
     --mount "type=bind,source=$scratch/inputs,target=/etc/private-mail,readonly" \
     --mount "type=bind,source=${bootstrap_data:-$scratch/data},target=/var/lib/stalwart" \
     --mount "type=bind,source=$scratch/tmp,target=/tmp" \
+    "${bootstrap_options[@]}" \
     "$name-bootstrap-image" "$@" >"$scratch/bootstrap.log" 2>&1 || bootstrap_status=$?
   if [ "$bootstrap_status" != 0 ]; then
     # Emit fixed stage labels only. Native diagnostics and fixture credentials
     # stay in the private scratch directory, never the hosted job output.
-    for bootstrap_stage in 'initial inventory' 'native apply' 'policy readback'; do
+    for bootstrap_stage in 'tool versions' 'store generation' 'initial inventory' 'native apply' 'policy readback'; do
       if grep -Fq "$bootstrap_stage:" "$scratch/bootstrap.log"; then
         printf 'NATIVE_BOOTSTRAP_FAILURE_STAGE=%s\n' "$bootstrap_stage" >&2
       fi
@@ -330,6 +333,59 @@ verify_rendered_self_checks() {
   echo 'PASS: actual rendered self-checks accept native health and reject an unreachable endpoint'
 }
 run_bootstrap
+# The setup decides by the versions and by the file beside the store. A server that
+# opens the store changes its files, so a refusal before the start keeps every one.
+store_files() (
+  cd "$scratch/data/data"
+  find . -type f -print0 | sort -z | xargs -0 sha256sum
+)
+# A container changes the volume, so that the next one cannot see an older state of it.
+in_volume() {
+  docker run --rm --network none --read-only --user "$fixture_user" --cap-drop ALL \
+    --security-opt no-new-privileges:true --workdir /var/lib/stalwart \
+    --mount "type=bind,source=$scratch/data,target=/var/lib/stalwart" \
+    --entrypoint /bin/sh "$name-bootstrap-image" -ec "$1"
+}
+expect_refusal() {
+  local stage=$1 before=$scratch/store-before-refusal.sha256
+  store_files >"$before"
+  test -s "$before"
+  if run_bootstrap; then
+    echo "FAIL: the setup accepted what its $stage check refuses" >&2
+    exit 1
+  fi
+  grep -Fq "$stage:" "$scratch/bootstrap.log" || {
+    echo "FAIL: the setup did not refuse at its $stage check" >&2
+    exit 1
+  }
+  store_files | cmp -s - "$before" || {
+    echo "FAIL: a server opened the store before the $stage check refused it" >&2
+    exit 1
+  }
+}
+in_volume 'echo 1 >.private-mail-store-generation'
+expect_refusal 'store generation'
+in_volume 'rm .private-mail-store-generation'
+# An image with another server: a stand-in that prints a version, and that records
+# that it was started.
+stand_in_server() {
+  printf '%s\n' '#!/bin/sh' "if [ \"\$1\" = --version ]; then echo $1; exit; fi" \
+    'echo started >/tmp/stand-in-started' 'exit 1' >"$scratch/stand-in-$1"
+  chmod 755 "$scratch/stand-in-$1"
+  bootstrap_options=(--mount "type=bind,source=$scratch/stand-in-$1,target=/usr/local/bin/stalwart,readonly")
+}
+stand_in_server 1.2.1
+expect_refusal 'tool versions'
+test ! -e "$scratch/tmp/stand-in-started"
+# The control: its version is all that kept it from being started.
+stand_in_server 0.16.27
+if run_bootstrap; then
+  echo 'FAIL: the setup accepted a server that never served' >&2
+  exit 1
+fi
+test -e "$scratch/tmp/stand-in-started"
+rm "$scratch/tmp/stand-in-started"
+bootstrap_options=()
 # The actual pinned server must honor the recovery override while keeping the
 # normal Service's port closed. Probe from a separate network client, without
 # --fail on the negative: any HTTP response there would show an open endpoint.
@@ -342,6 +398,12 @@ fi
 echo 'PASS: native recovery management is separate from normal administration'
 docker stop "$name" >/dev/null
 docker rm "$name" >/dev/null
+# The other control: that start did change the files.
+if store_files | cmp -s - "$scratch/store-before-refusal.sha256"; then
+  echo 'FAIL: a server that opened the store left no trace in its files' >&2
+  exit 1
+fi
+echo 'PASS: another server and a store of 1.x are refused before a server opens the store'
 start_server preparation
 # Setup without --hostname on a fresh store stores only the listeners the
 # previous setup image accepts, so a deployment can be healed back to it.

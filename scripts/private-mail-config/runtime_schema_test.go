@@ -2,13 +2,10 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // TestSelectedRuntimeEmitsItsNativeSchema protects policy and asset selection across both APIs.
@@ -216,53 +213,6 @@ func TestSchemaSelectionRefusesForeignNullFields(t *testing.T) {
 				t.Fatalf("%s %s accepted a foreign null field", version, family)
 			}
 		}
-	}
-}
-
-// TestNewRuntimeChecksMatchedToolsBeforeOpeningTheDatastore fences incompatible native binaries.
-func TestNewRuntimeChecksMatchedToolsBeforeOpeningTheDatastore(t *testing.T) {
-	for _, tc := range []struct {
-		selected, server, cli string
-		starts                bool
-	}{
-		{"1.0.2", "1.0.2", "stalwart-cli 1.0.14", true},
-		{"1.0.2", "0.16.27", "stalwart-cli 1.0.14", false},
-		{"1.0.2", "1.0.2", "stalwart-cli 1.0.13", false},
-		{"1.0.2", "1.0.2 extra", "stalwart-cli 1.0.14", false},
-		{"1.0.3", "1.0.3", "stalwart-cli 1.0.14", true},
-		{"1.0.3", "1.0.2", "stalwart-cli 1.0.14", false},
-	} {
-		t.Run(tc.selected+"/"+tc.server+"/"+tc.cli, func(t *testing.T) {
-			dir := bootstrapInputs(t)
-			data := t.TempDir()
-			started := filepath.Join(data, "started")
-			server, cli := filepath.Join(data, "server"), filepath.Join(data, "cli")
-			for path, body := range map[string]string{
-				server: "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' '" + tc.server + "'; exit; fi\nprintf started > '" + started + "'\nexec /bin/sleep 30\n",
-				cli:    "#!/bin/sh\nprintf '%s\\n' '" + tc.cli + "'\n",
-			} {
-				if err := os.WriteFile(path, []byte(body), 0700); err != nil {
-					t.Fatal(err)
-				}
-			}
-			settings, err := os.ReadFile(filepath.Join(dir, "settings.json"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			settings = bytes.Replace(settings, []byte("{"), []byte(`{"runtimeVersion":"`+tc.selected+`",`), 1)
-			if err := os.WriteFile(filepath.Join(dir, "settings.json"), settings, 0600); err != nil {
-				t.Fatal(err)
-			}
-			asset, digest := applicationAssetFixture(t)
-			r := bootstrapRuntime{server: server, cli: cli, dataDir: data, url: "http://127.0.0.1:1", startup: 200 * time.Millisecond, shutdown: time.Second, applicationFile: asset, applicationDigest: digest}
-			if bootstrap(context.Background(), dir, r) == nil {
-				t.Fatal("non-serving fixture unexpectedly bootstrapped")
-			}
-			_, err = os.Stat(started)
-			if (err == nil) != tc.starts {
-				t.Fatal("unmatched tools opened the datastore, or matched tools were refused")
-			}
-		})
 	}
 }
 
