@@ -288,6 +288,10 @@ func render(v inputs) ([]byte, error) {
 			"privateKey":  map[string]any{"@type": "File", "filePath": "/etc/stalwart/tls/tls.key"},
 		}}),
 		update("SystemSettings", map[string]any{"defaultHostname": v.Hostname, "defaultDomainId": "#domain", "defaultCertificateId": "#mail-tls", "proxyTrustedNetworks": map[string]bool{}, "services": advertisedServices(v.webHostname)}),
+		// The MTA-STS policy senders fetch. Testing mode refuses nothing: a sender that
+		// cannot meet it still delivers. Upstream builds the hosts from its MX list,
+		// so they are named here, and a changed policy needs a new record id.
+		update("MtaSts", map[string]any{"mode": "testing", "maxAge": 7 * day, "mxHosts": map[string]bool{v.Hostname: true}}),
 		// Named listeners are prepared while the recovery-only process ignores them.
 		// Public activation separately removes recovery mode and supplies TLS files.
 		upsert("NetworkListener", []string{"name"}, listeners),

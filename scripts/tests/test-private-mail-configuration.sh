@@ -668,7 +668,11 @@ management_status=$(protocol_curl --silent --show-error --max-time 10 --header '
   --data-binary @/proof/management-request.json --output /dev/null --write-out '%{http_code}' "http://$name:8080/jmap")
 [ "$management_status" = 401 ]
 printf 'From: agents@example.test\r\nTo: maintainer@example.test\r\nSubject: Native policy proof\r\nMessage-ID: <mail-policy@example.test>\r\n\r\nPreserved native mail fixture.\r\n' >"$scratch/known.eml"
-smtp=(--silent --show-error --max-time 15 --cacert /proof/etc/tls/tls.crt --connect-to "mail.example.test:1587:$name:1587" --ssl-reqd --url smtp://mail.example.test:1587 --mail-from agents@example.test --upload-file /proof/known.eml)
+# The STARTTLS submission has its own Message-ID, so its stored copy can be told
+# from the other copies of this message.
+sed 's/<mail-policy@example\.test>/<agent-submission@example.test>/' "$scratch/known.eml" >"$scratch/agent.eml"
+grep -q '^Message-ID: <agent-submission@example\.test>' "$scratch/agent.eml"
+smtp=(--silent --show-error --max-time 15 --cacert /proof/etc/tls/tls.crt --connect-to "mail.example.test:1587:$name:1587" --ssl-reqd --url smtp://mail.example.test:1587 --mail-from agents@example.test --upload-file /proof/agent.eml)
 auth_advertised() {
   grep -Eqi '^< 250[- ]AUTH([ =]|$)' "$1"
 }
@@ -796,6 +800,31 @@ upload_status=$(protocol_curl --silent --max-time 10 --config /proof/administrat
 echo 'PASS: uploads are open at the maintainer'"'"'s own upload URL only'
 protocol_curl --fail --silent --show-error --max-time 10 --config /proof/human.curl --cacert /proof/etc/tls/tls.crt --connect-to "mail.example.test:1993:$name:1993" 'imaps://mail.example.test:1993/INBOX;UID=1' >"$scratch/known-read.eml"
 grep -q 'Preserved native mail fixture.' "$scratch/known-read.eml"
+# The server signs a message from a signed-in sender when it is queued, whether it
+# stays here or leaves through the relay, and Amazon SES refuses one that already
+# carries two signatures (#6790). Without the declared setting the agent's
+# submission carries both. Find it by its own Message-ID, so another copy of the
+# message cannot stand in for it, and require that none of its headers is one.
+submission_found=''
+for uid in 1 2 3 4 5 6 7 8 9 10; do
+  protocol_curl --fail --silent --max-time 10 --config /proof/human.curl --cacert /proof/etc/tls/tls.crt --connect-to "mail.example.test:1993:$name:1993" \
+    "imaps://mail.example.test:1993/INBOX;UID=$uid" >"$scratch/submission-read.eml" 2>/dev/null || continue
+  tr -d '\r' <"$scratch/submission-read.eml" | sed '/^$/q' >"$scratch/submission-read.headers"
+  if grep -q '^Message-ID: <agent-submission@example\.test>$' "$scratch/submission-read.headers"; then
+    submission_found=$uid
+    break
+  fi
+done
+if [ -z "$submission_found" ]; then
+  echo "FAIL: the agent's submission was not found by its Message-ID" >&2
+  exit 1
+fi
+signatures=$(grep -ci '^DKIM-Signature:' "$scratch/submission-read.headers" || true)
+if [ "$signatures" != 0 ]; then
+  echo "FAIL: a signed-in sender's message carries $signatures DKIM signatures" >&2
+  exit 1
+fi
+echo 'PASS: a message from a signed-in sender leaves the queue without a DKIM signature'
 # Exercise the recovery driver's real JMAP lifecycle before taking the copy.
 # Only the synthetic fixture identity is translated; requests and cleanup run
 # against the same pinned server used by the production recovery reader.
@@ -1156,6 +1185,21 @@ autodiscover_servers=$(tr -d '\t\r' <"$scratch/autodiscover.xml" | awk '
   /^<\/Protocol>/ { print type, host, port, ssl }' | LC_ALL=C sort)
 if [ "$autodiscover_servers" != $'IMAP smtp.example.test 993 on\nSMTP smtp.example.test 465 on' ]; then
   echo 'FAIL: autodiscover does not advertise exactly the served mail services' >&2
+  exit 1
+fi
+# The MTA-STS policy other mail servers fetch, whole: the host the server calls
+# itself, in the mode that refuses nothing.
+protocol_curl --fail --silent --show-error --max-time 10 \
+  "http://$name:8080/.well-known/mta-sts.txt" >"$scratch/mta-sts.txt"
+if [ "$(tr -d '\r' <"$scratch/mta-sts.txt")" != $'version: STSv1\nmode: testing\nmax_age: 604800\nmx: smtp.example.test' ]; then
+  echo 'FAIL: the served MTA-STS policy is not the declared one' >&2
+  exit 1
+fi
+# The second address mail apps ask for the same setup document.
+protocol_curl --fail --silent --show-error --max-time 10 \
+  "http://$name:8080/mail/config-v1.1.xml?emailaddress=maintainer@example.test" >"$scratch/autoconfig-root.xml"
+if [ ! -s "$scratch/autoconfig-root.xml" ] || ! cmp -s "$scratch/autoconfig.xml" "$scratch/autoconfig-root.xml"; then
+  echo 'FAIL: the two autoconfig addresses serve different documents' >&2
   exit 1
 fi
 # Mail clients see the name in the SMTP greeting, here on implicit-TLS

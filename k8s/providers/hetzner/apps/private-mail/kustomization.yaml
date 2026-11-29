@@ -10,6 +10,13 @@ resources:
   - service.yaml
   # Its DNS-only host, mail.devantler.tech.
   - dns-endpoint.yaml
+  # What mail software looks up on the domain itself (#6662): the settings mail
+  # apps ask autoconfig.devantler.tech for, and the transport policy senders
+  # read at mta-sts.devantler.tech. The gateway's listeners name this certificate.
+  - certificate-mail-discovery.yaml
+  - reference-grant-mail-discovery.yaml
+  - http-route-autoconfig.yaml
+  - http-route-mta-sts.yaml
 patches:
   # Production has retained credential custody. Never infer a fresh installation
   # from missing records while an older backup is being restored.
