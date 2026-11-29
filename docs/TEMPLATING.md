@@ -77,14 +77,17 @@ with your own public key and re-encrypt every `*.enc.yaml` file in the repo.
 
 GitHub Actions expect:
 
-- Secrets: `GHCR_TOKEN`, `SOPS_AGE_KEY`, `HCLOUD_TOKEN`, `KUBE_CONFIG`,
-  `TALOS_CONFIG`, `WG_SERVER_PRIVATE_KEY` (plus the optional, DR-only
+- Secrets: `SOPS_AGE_KEY`, `HCLOUD_TOKEN`, `KUBE_CONFIG`, `TALOS_CONFIG`,
+  `WG_SERVER_PRIVATE_KEY` (plus the optional, DR-only
   `DR_GH_ADMIN_TOKEN`)
 
 No GitHub App key is among them. Shared workflows that need more than their
 built-in token, such as the release, get one from the token broker, which serves
 devantler-tech repositories only. A copy outside devantler-tech has to run its
 own broker or give those workflows another token.
+
+Deploys publish the manifests package with the job's built-in token, so the package must give the
+repository the Write role (package settings, Manage Actions access).
 
 See `.github/workflows/` for the exact names.
 
