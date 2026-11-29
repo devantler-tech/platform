@@ -686,6 +686,16 @@ kernel-argument fields stay compatible. The dependency updates cover CEL,
 Cilium, Flux and the Kubernetes utility module. The Talos machinery and YAML
 encoder versions stay the same.
 
+**7.216.59**, commit `b37554aaddaef8a952c21d8d2df2b817c1268ee3`, keeps the Talos
+generator, the API and the chart byte for byte. The configuration manager adds
+the Hetzner private network to the address selection of every node (`kubelet`
+`nodeIP.validSubnets`) and of every control plane's etcd (`advertisedSubnets`),
+unless a patch already selects addresses; no patch here does. It adds no
+extension, installer or kernel-argument field, so the fold's input and output are
+unchanged. The dependency updates cover the AWS SDK, vCluster, Flux, the Copilot
+SDK and Kubernetes patch releases. The Talos machinery and YAML encoder versions
+stay the same.
+
 ```bash
 go run ./scripts/reconcile-talos-kernel-args --check-pins
 go run ./scripts/reconcile-talos-kernel-args ksail.prod.yaml controlplane.yaml worker.yaml
