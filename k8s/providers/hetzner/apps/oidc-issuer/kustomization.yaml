@@ -7,6 +7,7 @@ resources:
   - service-account.yaml
   - deployment.yaml
   - service.yaml
+  - http-route.yaml
   - pod-disruption-budget.yaml
   - network-policy.yaml
   - cilium-network-policy.yaml

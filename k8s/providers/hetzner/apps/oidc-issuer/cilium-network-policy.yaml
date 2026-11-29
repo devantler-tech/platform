@@ -1,5 +1,4 @@
-# The proxy reaches only the API server, and nothing reaches the proxy yet (deployment.yaml: dark).
-# The Gateway's ingress rule comes with the route.
+# The proxy reaches only the API server, and only the Gateway reaches the proxy (http-route.yaml).
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -13,6 +12,13 @@ spec:
   enableDefaultDeny:
     ingress: true
     egress: true
+  ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "8001"
+              protocol: TCP
   egress:
     - toEntities:
         - kube-apiserver

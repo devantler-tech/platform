@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Prove the public token issuer's proxy (devantler-tech/monorepo ADR 0020, decision 10; #6606) can
-# serve exactly the issuer's two public documents, and that nothing can reach it yet.
+# serve exactly the issuer's two public documents, and that only the Gateway can reach it.
 #
-# 1. Static: the rendered app is dark (no route, no ingress rule), the proxy reaches only the API
-#    server, its account has no binding, and its arguments are exactly the reviewed ones. Each way to
+# 1. Static: one route publishes exactly the two documents, to read, only the Gateway reaches the
+#    proxy, the proxy reaches only the API server, its account has no binding, and its arguments are exactly the reviewed ones. Each way to
 #    loosen that is refused.
 # 2. The API server's issuers: exactly the reviewed ones, in their reviewed order, in one patch. The first
 #    signs. Dropping the former one cuts pods that still hold its tokens off from the API server, so
@@ -50,10 +50,10 @@ check() {
     def kind($k): [.[] | select(.kind == $k)];
     def one($k): kind($k) | if length == 1 then .[0] else {} end;
     one("Deployment") as $d | $d.spec.template.spec as $pod | ($pod.containers // [] | .[0] // {}) as $c |
-    one("CiliumNetworkPolicy") as $cnp | one("Service") as $svc |
+    one("CiliumNetworkPolicy") as $cnp | one("Service") as $svc | one("HTTPRoute").spec as $route |
     {"app.kubernetes.io/name": "oidc-issuer", "app.kubernetes.io/instance": "oidc-issuer"} as $labels |
-    if ([.[].kind] | sort) != ["CiliumNetworkPolicy", "Deployment", "Namespace", "NetworkPolicy", "PodDisruptionBudget", "Service", "ServiceAccount"]
-      then "the app is not exactly the dark proxy: \([.[].kind] | sort | join(" "))"
+    if ([.[].kind] | sort) != ["CiliumNetworkPolicy", "Deployment", "HTTPRoute", "Namespace", "NetworkPolicy", "PodDisruptionBudget", "Service", "ServiceAccount"]
+      then "the app is not exactly the proxy and its route: \([.[].kind] | sort | join(" "))"
     elif any(.[]; .kind != "Namespace" and .metadata.namespace != "oidc-issuer") then "a resource is outside the namespace"
     elif one("Namespace").metadata.labels["pod-security.kubernetes.io/enforce"] != "restricted" then "the namespace is not restricted"
     elif one("ServiceAccount").automountServiceAccountToken != false or $pod.automountServiceAccountToken != false then "the token is mounted automatically"
@@ -69,7 +69,17 @@ check() {
     elif any($pod.volumes[]; has("secret") or has("hostPath")) then "the pod mounts a secret or the host"
     elif $cnp.spec.endpointSelector.matchLabels != ($labels | with_entries(.key |= "k8s:" + .)) then "the policy does not select the proxy"
     elif $cnp.spec.enableDefaultDeny != {"ingress": true, "egress": true} then "the policy is not deny-by-default both ways"
-    elif ($cnp.spec | has("ingress")) then "the proxy is not dark: something may reach it"
+    elif $cnp.spec.ingress != [{"fromEntities": ["ingress"], "toPorts": [{"ports": [{"port": "8001", "protocol": "TCP"}]}]}]
+      then "something besides the Gateway may reach the proxy"
+    elif $route.parentRefs != [{"name": "platform", "namespace": "kube-system", "sectionName": "https"}] then "the route is not on the HTTPS listener alone"
+    elif $route.hostnames != ["oidc.${domain}"] then "the route answers for another host"
+    elif ($route.rules | length) != 1 or ($route.rules[0] | keys) != ["backendRefs", "filters", "matches"] then "the route has more than its one rule"
+    elif $route.rules[0].matches != [{"method": "GET", "path": {"type": "Exact", "value": "/.well-known/openid-configuration"}},
+      {"method": "GET", "path": {"type": "Exact", "value": "/openid/v1/jwks"}}] then "the route publishes more than the two documents"
+    elif $route.rules[0].backendRefs != [{"name": "oidc-issuer", "port": 80}] then "the route leads elsewhere"
+    elif [$route.rules[0].filters[] | .type] != ["RequestHeaderModifier", "ResponseHeaderModifier"] or
+      $route.rules[0].filters[0].requestHeaderModifier != {"remove": ["Authorization", "Cookie", "Impersonate-User", "Impersonate-Uid", "Impersonate-Group"]}
+      then "a caller can pass its own credential or identity on"
     elif $cnp.spec.egress != [{"toEntities": ["kube-apiserver"], "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}, {"port": "6443", "protocol": "TCP"}]}]}]
       then "the proxy reaches more than the API server"
     elif one("NetworkPolicy").spec != {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]} then "the namespace is not closed by default"
@@ -85,10 +95,11 @@ kubectl kustomize "${app}" | yq -o=json -I=0 '.' | jq -s '.' >"${work}/app.json"
 reason="$(check "${work}/app.json")" || fail 'the checks did not run'
 [[ -z "${reason}" ]] || fail "${reason}"
 grep -Fxq '  - oidc-issuer/' "${root}/k8s/providers/hetzner/apps/kustomization.yaml" || fail 'the app is not in the production apps overlay'
-# Dark means no route anywhere, not only in this app.
-if grep -rlE 'oidc-issuer|oidc\.\$\{domain\}' "${root}/k8s" --include='*.yaml' | grep -v "^${app}/" | grep -vFx "${root}/k8s/providers/hetzner/apps/kustomization.yaml" | grep -q .; then
-  fail 'something outside the app names the issuer, so it may no longer be dark'
-fi
+# No other route may lead here or answer for this host.
+while IFS= read -r file; do
+  [[ "${file}" == "${app}/http-route.yaml" ]] && continue
+  grep -qE 'oidc-issuer|^ +- "?oidc\.\$\{domain\}' "${file}" && fail "another route names the issuer: ${file#"${root}/"}"
+done < <(grep -rlE '^kind: (HTTPRoute|GRPCRoute|TLSRoute|ReferenceGrant)' "${root}/k8s" --include='*.yaml')
 
 count=0
 while IFS=$'\t' read -r mutation want; do
@@ -98,9 +109,22 @@ while IFS=$'\t' read -r mutation want; do
   [[ "${got}" == *"${want}"* ]] || fail "the mutation was not refused for its reason: ${mutation} (got: ${got:-accepted})"
   count=$((count + 1))
 done <<'CASES'
-. += [{"kind":"HTTPRoute","metadata":{"name":"oidc-issuer","namespace":"oidc-issuer"}}]	not exactly the dark proxy
-. += [{"kind":"ClusterRoleBinding","metadata":{"name":"oidc-issuer","namespace":"oidc-issuer"}}]	not exactly the dark proxy
-(.[] | select(.kind == "CiliumNetworkPolicy") | .spec.ingress) = [{"fromEntities":["ingress"]}]	not dark
+. += [{"kind":"HTTPRoute","metadata":{"name":"other","namespace":"oidc-issuer"}}]	not exactly the proxy and its route
+. += [{"kind":"ClusterRoleBinding","metadata":{"name":"oidc-issuer","namespace":"oidc-issuer"}}]	not exactly the proxy and its route
+(.[] | select(.kind == "CiliumNetworkPolicy") | .spec.ingress) = [{"fromEntities":["ingress"]}]	besides the Gateway
+(.[] | select(.kind == "CiliumNetworkPolicy") | .spec.ingress[0].fromEntities) = ["world"]	besides the Gateway
+(.[] | select(.kind == "CiliumNetworkPolicy") | .spec.ingress) += [{"fromEndpoints":[{}]}]	besides the Gateway
+(.[] | select(.kind == "HTTPRoute") | .spec.parentRefs[0].sectionName) = "http"	HTTPS listener alone
+(.[] | select(.kind == "HTTPRoute") | .spec.hostnames) += ["example.com"]	another host
+(.[] | select(.kind == "HTTPRoute") | .spec.rules) += [{"backendRefs":[{"name":"oidc-issuer","port":80}]}]	more than its one rule
+(.[] | select(.kind == "HTTPRoute") | .spec.rules[0].timeouts) = {"request":"0s"}	more than its one rule
+(.[] | select(.kind == "HTTPRoute") | .spec.rules[0].matches[0].path) = {"type":"PathPrefix","value":"/"}	more than the two documents
+(.[] | select(.kind == "HTTPRoute") | .spec.rules[0].matches) += [{"path":{"type":"Exact","value":"/api"}}]	more than the two documents
+(.[] | select(.kind == "HTTPRoute") | .spec.rules[0].matches[1]) |= del(.method)	more than the two documents
+(.[] | select(.kind == "HTTPRoute") | .spec.rules[0].backendRefs[0].name) = "other"	leads elsewhere
+(.[] | select(.kind == "HTTPRoute") | .spec.rules[0].filters[0].requestHeaderModifier.remove) -= ["Authorization"]	its own credential
+(.[] | select(.kind == "HTTPRoute") | .spec.rules[0].filters[0].requestHeaderModifier.set) = [{"name":"Impersonate-User","value":"x"}]	its own credential
+(.[] | select(.kind == "HTTPRoute") | .spec.rules[0].filters) |= .[1:]	its own credential
 (.[] | select(.kind == "CiliumNetworkPolicy") | .spec.enableDefaultDeny.ingress) = false	deny-by-default
 (.[] | select(.kind == "CiliumNetworkPolicy") | .spec.egress[0].toEntities) = ["world"]	more than the API server
 (.[] | select(.kind == "CiliumNetworkPolicy") | .spec.egress) += [{"toEntities":["world"]}]	more than the API server
@@ -300,4 +324,4 @@ grep -Fq "'scripts/tests/test-oidc-issuer.sh'" "${root}/.github/workflows/ci.yam
 grep -Fq "'talos/**'" "${root}/.github/workflows/ci.yaml" || fail 'a change to the issuers does not run this test'
 
 completed=1
-printf 'oidc issuer: PASS (dark; %s loosenings refused)\n' "${count}"
+printf 'oidc issuer: PASS (published; %s loosenings refused)\n' "${count}"
