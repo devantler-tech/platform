@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path"
@@ -88,7 +89,7 @@ type action struct {
 }
 
 // wiringFault names the first way the workflows and the action fail to run
-// the merge-queue deploy, and only that deploy, from the production inputs.
+// the merge-queue and manual deploys, and only those, from the production inputs.
 func wiringFault(ci, manual, rebuild, deploy string) string {
 	var queue, cd, dr workflow
 	var composite action
@@ -134,14 +135,38 @@ func wiringFault(ci, manual, rebuild, deploy string) string {
 	if len(queued) != 1 || queued[0].With[restrictInput] != "true" {
 		return "the merge-queue deploy must call the action once with the restriction on"
 	}
+	manually := calls(cd, "deploy-prod")
+	if len(manually) != 1 || manually[0].With[restrictInput] != "true" {
+		return "the manual deploy must call the action once with the restriction on"
+	}
+	// Nothing else may run in the manual deploy. The restriction removes tracked
+	// files only, so a step before it could leave an untracked copy behind.
+	if steps := cd.Jobs["deploy-prod"].Steps; len(steps) != 3 || !strings.HasPrefix(steps[0].Uses, "actions/checkout@") ||
+		!strings.HasPrefix(steps[1].Uses, "actions/setup-go@") || steps[2].Uses != actionUse || steps[2].If != "" || steps[2].Continue != nil {
+		return "the manual deploy must be exactly the checkout, the Go setup and the unconditional deploy"
+	}
+	// The restriction is a Go program, so each job that asks for it installs the
+	// pinned toolchain before the action runs.
+	for name, parsed := range map[string]workflow{"ci": queue, "cd": cd} {
+		ready := false
+		for _, candidate := range parsed.Jobs["deploy-prod"].Steps {
+			if strings.HasPrefix(candidate.Uses, "actions/setup-go@") && candidate.If == "" && candidate.Continue == nil &&
+				candidate.With["go-version-file"] == "go.mod" {
+				ready = true
+			}
+			if candidate.Uses == actionUse && !ready {
+				return "the " + name + " deploy must install the pinned Go before the action restricts the working tree"
+			}
+		}
+	}
 	for name, parsed := range map[string]workflow{"ci": queue, "cd": cd, "dr-rebuild": dr} {
 		for job, definition := range parsed.Jobs {
 			for _, candidate := range definition.Steps {
-				if name == "ci" && job == "deploy-prod" {
+				if name != "dr-rebuild" && job == "deploy-prod" {
 					continue
 				}
 				if _, set := candidate.With[restrictInput]; set {
-					return "only the merge-queue deploy may set the restriction: " + name + " " + job
+					return "only the merge-queue and manual deploys may set the restriction: " + name + " " + job
 				}
 			}
 		}
@@ -177,7 +202,7 @@ func wiringFault(ci, manual, rebuild, deploy string) string {
 	return ""
 }
 
-func TestWorkflowsRunOnlyTheQueueDeployFromProductionInputs(t *testing.T) {
+func TestWorkflowsRunTheQueueAndManualDeploysFromProductionInputs(t *testing.T) {
 	root := repositoryRoot(t)
 	ci, manual := readFile(t, root, workflowPath), readFile(t, root, manualPath)
 	rebuild, deploy := readFile(t, root, rebuildPath), readFile(t, root, actionPath)
@@ -214,8 +239,15 @@ func TestWorkflowsRunOnlyTheQueueDeployFromProductionInputs(t *testing.T) {
 			}
 			return string(moved)
 		}()},
-		"the manual deploy restricts too": {ci, replace(manual, "          wg-server-private-key: ${{ secrets.WG_SERVER_PRIVATE_KEY }}\n",
-			"          wg-server-private-key: ${{ secrets.WG_SERVER_PRIVATE_KEY }}\n          production-inputs-only: \"true\"\n"), rebuild, deploy},
+		"the manual deploy stops restricting": {ci, replace(manual, "          production-inputs-only: \"true\"\n", ""), rebuild, deploy},
+		"the manual deploy turns it off":      {ci, replace(manual, "production-inputs-only: \"true\"", "production-inputs-only: \"false\""), rebuild, deploy},
+		"the manual deploy runs a step before the action": {ci, replace(manual, "      - name: 🚀 Deploy to Production\n",
+			"      - run: cp SECURITY.md k8s/\n\n      - name: 🚀 Deploy to Production\n"), rebuild, deploy},
+		"the manual deploy has no Go": {ci, regexp.MustCompile(`uses: actions/setup-go@(\S+ # v\S+\n\s+with:\n\s+go-version-file: go\.mod\n\s+cache: false\n)`).
+			ReplaceAllString(manual, "uses: actions/setup-node@$1"), rebuild, deploy},
+		"the rebuild restricts before its scripts are proved": {ci, manual, replace(rebuild,
+			"          recovery-source-sha: ${{ github.sha }}\n          ghcr-token",
+			"          production-inputs-only: \"true\"\n          recovery-source-sha: ${{ github.sha }}\n          ghcr-token"), deploy},
 		"the classifier starts from false": {replace(ci, "          answer=production=true\n", "          answer=production=false\n"), manual, rebuild, deploy},
 		"the classifier may judge its own change": {replace(ci, " -- scripts/production-inputs go.mod go.sum .github/workflows/ci.yaml 2>/dev/null; then\n",
 			" -- go.mod go.sum 2>/dev/null; then\n"), manual, rebuild, deploy},
@@ -246,21 +278,19 @@ func mappingValue(node *yaml.Node, key string) *yaml.Node {
 	return &yaml.Node{}
 }
 
-// The trace starts from what the deploy job runs. A step that runs something
-// else would start a branch the trace never walks.
-func TestTraceStartsFromEverythingTheDeployJobRuns(t *testing.T) {
-	root := repositoryRoot(t)
-	var parsed workflow
-	if err := yaml.Unmarshal([]byte(readFile(t, root, workflowPath)), &parsed); err != nil {
-		t.Fatal(err)
-	}
-	steps := parsed.Jobs["deploy-prod"].Steps
-	if len(steps) == 0 {
-		t.Fatal("the workflow has no deploy job to trace")
-	}
+// A file in the runner's home directory, such as ~/.talos/config, is not in the repository.
+var homePath = regexp.MustCompile(`~/\.[A-Za-z0-9_./-]+`)
+
+// untraced names what one job runs, from the first step the starts function
+// accepts, that the trace does not start from, and counts what it compared.
+func untraced(job []step, starts func(step) bool) (missing []string, compared int) {
 	program := regexp.MustCompile(`go run \./(\S+)`)
-	local := 0
-	for _, current := range steps {
+	started := false
+	for _, current := range job {
+		if !started && !starts(current) {
+			continue
+		}
+		started = true
 		var named []string
 		if strings.HasPrefix(current.Uses, "./") {
 			named = append(named, strings.TrimPrefix(current.Uses, "./"))
@@ -269,18 +299,57 @@ func TestTraceStartsFromEverythingTheDeployJobRuns(t *testing.T) {
 			named = append(named, match[1])
 		}
 		// Any other repository path in an inline command is a branch too.
-		for _, match := range literalPath.FindAllStringSubmatch(current.Run, -1) {
+		for _, match := range literalPath.FindAllStringSubmatch(homePath.ReplaceAllString(current.Run, ""), -1) {
 			named = append(named, match[1])
 		}
 		for _, entry := range named {
-			local++
-			if !contains(deployEntrypoints, path.Clean(entry)) {
-				t.Errorf("the deploy job runs %s, which the trace does not start from", entry)
+			compared++
+			entry = path.Clean(entry)
+			// The trace starts from the whole deploy action, nested actions included.
+			if !contains(deployEntrypoints, entry) && !strings.HasPrefix(entry, path.Dir(actionPath)+"/") {
+				missing = append(missing, entry)
 			}
 		}
 	}
-	if local < 2 {
-		t.Fatalf("found %d local commands in the deploy job; the test no longer reads it", local)
+	return missing, compared
+}
+
+// The trace starts from what every production deploy runs. A step that runs
+// something else would start a branch the trace never walks. The recovery and
+// rebuild jobs validate the whole checkout first, so they are read from the
+// step that begins their deploy.
+func TestTraceStartsFromEverythingTheDeployJobsRun(t *testing.T) {
+	root := repositoryRoot(t)
+	everything := func(step) bool { return true }
+	for _, deploy := range []struct {
+		workflow, job string
+		starts        func(step) bool
+		fewest        int
+	}{
+		{workflowPath, "deploy-prod", everything, 2},
+		{workflowPath, "heal-prod-on-failure", func(current step) bool { return current.Uses == actionUse }, 2},
+		{manualPath, "deploy-prod", everything, 1},
+		{rebuildPath, "rebuild", func(current step) bool {
+			return strings.Contains(current.Run, "scripts/verify-prod-recovery-source.sh")
+		}, 10},
+	} {
+		var parsed workflow
+		if err := yaml.Unmarshal([]byte(readFile(t, root, deploy.workflow)), &parsed); err != nil {
+			t.Fatal(err)
+		}
+		steps := parsed.Jobs[deploy.job].Steps
+		missing, compared := untraced(steps, deploy.starts)
+		for _, entry := range missing {
+			t.Errorf("%s %s runs %s, which the trace does not start from", deploy.workflow, deploy.job, entry)
+		}
+		if compared < deploy.fewest {
+			t.Errorf("%s %s: compared %d local commands; the test no longer reads the deploy", deploy.workflow, deploy.job, compared)
+		}
+		// A command added to any of these jobs must be noticed.
+		added := append(append([]step{}, steps...), step{Run: "./scripts/not-traced.sh"})
+		if missing, _ := untraced(added, deploy.starts); !contains(missing, "scripts/not-traced.sh") {
+			t.Errorf("%s %s: an added command went unnoticed", deploy.workflow, deploy.job)
+		}
 	}
 }
 
@@ -319,6 +388,9 @@ func TestTheListCoversEverythingTheDeployCanReach(t *testing.T) {
 		actionPath,
 		".github/actions/deploy-prod/publish-platform-manifests/action.yml",
 		"scripts/detach-flux-root-pull-secret.sh",
+		// What only the recovery and rebuild deploys run.
+		"scripts/check-flux-orphaned-objects.sh",
+		"scripts/restart-uncapped-talos-coredns.sh",
 		"scripts/run-ksail-prod.sh",
 		"scripts/tests/test-pvc-prune-safety.sh",
 		"scripts/verify-merge-group-queued/main.go",
@@ -448,8 +520,9 @@ func TestReadsFromGitHistoryAreReviewed(t *testing.T) {
 		// cat-file -e checks that the base commit exists. archive unpacks the
 		// base commit, of which only k8s/providers/hetzner is rendered.
 		"scripts/tests/test-pvc-prune-safety.sh": "archive cat-file",
-		// diff --quiet compares the working tree with its commit. It runs only
-		// in recovery deploys, which keep the whole checkout.
+		// diff --quiet compares the working tree with its commit and reads no
+		// content into the deploy. After the restriction it compares the tracked
+		// files that remain.
 		"scripts/verify-prod-recovery-source.sh": "diff",
 		// show and ls-tree read the committed copy and mode of five named files: the
 		// wedding cipher, the production bootstrap kustomization and the three recipe
@@ -541,6 +614,40 @@ func TestTheRestrictedTreeIsSelfContained(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Log(strings.TrimSpace(report.String()))
+
+	// The recovery gate runs again when a manual deploy publishes. It must still
+	// accept the restricted tree, and still refuse an edited production input.
+	unchanged := func() bool {
+		for _, scope := range [][]string{nil, {"--cached"}} {
+			command := exec.Command("git", append([]string{"--no-replace-objects", "-C", clone, "diff", "--quiet", "--no-ext-diff"}, scope...)...)
+			err := command.Run()
+			var exit *exec.ExitError
+			if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+				t.Fatal(err)
+			}
+			if err != nil {
+				return false
+			}
+		}
+		return true
+	}
+	if !unchanged() {
+		t.Error("the recovery gate would refuse the restricted working tree")
+	}
+	edited := filepath.Join(clone, "ksail.prod.yaml")
+	original, err := os.ReadFile(edited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(edited, append(append([]byte{}, original...), '#'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if unchanged() {
+		t.Error("the recovery gate would accept an edited production input")
+	}
+	if err := os.WriteFile(edited, original, 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	remaining := splitNUL([]byte(git(clone, "ls-files", "-z")))
 	var scripts, programs []string

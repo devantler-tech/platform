@@ -13,14 +13,25 @@ import (
 	"strings"
 )
 
-// deployEntrypoints is everything the merge-queue deploy job runs itself: the
-// two commands in its own steps and the action it calls. The tests keep this
-// equal to the job in .github/workflows/ci.yaml, so the command needs no YAML
-// parser when it runs inside that job.
+// deployEntrypoints is everything the production deploy jobs run from the
+// restricted working tree, or will once they restrict it: the merge-queue,
+// manual, recovery and rebuild deploys. The recovery and rebuild jobs validate
+// the whole checkout first; only what they run from their deploy on is listed.
+// The tests keep this equal to the jobs in .github/workflows, so the command
+// needs no YAML parser when it runs inside one.
 var deployEntrypoints = []string{
 	"scripts/verify-merge-group-queued",
 	"scripts/production-inputs",
 	".github/actions/deploy-prod",
+	"scripts/check-flux-orphaned-objects.sh",
+	"scripts/detach-flux-root-pull-secret.sh",
+	"scripts/guard-cilium-homogeneous-device-rollout.sh",
+	"scripts/guard-longhorn-ui-baseline-context.sh",
+	"scripts/restart-uncapped-talos-coredns.sh",
+	"scripts/run-ksail-prod.sh",
+	"scripts/select-velero-rebuild-backups.jq",
+	"scripts/verify-prod-recovery-source.sh",
+	"scripts/wait-for-platform-flux-revision.sh",
 }
 
 // implicitInputs are files a tool the deploy runs loads without being told to, so no

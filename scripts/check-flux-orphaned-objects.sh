@@ -465,7 +465,7 @@ report_pre_existing() {
   [[ -s "$1" ]] || return 0
   echo "::warning::$(wc -l <"$1" | tr -d ' ') object(s) outside every inventory predate ${since} in creation and Flux write times; they are not failed on here:"
   print_findings "$1"
-  echo "If a retirement removed their manifests on purpose, delete them by hand once nothing depends on them (AGENTS.md, \"Persistence retirement is always two-stage\"); the prune-protected-orphan-alert CronJob escalates them after its grace period (#3503)."
+  echo "If a retirement removed their manifests on purpose, delete them by hand once nothing depends on them (the rule \"Persistence retirement is always two-stage\"); the prune-protected-orphan-alert CronJob escalates them after its grace period (#3503)."
   summary "- Flux orphaned objects older than ${since}, not failed on:"
   summarise_findings "$1"
 }
