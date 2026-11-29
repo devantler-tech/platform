@@ -237,12 +237,12 @@ func render(v inputs) ([]byte, error) {
 		"addReturnPathHeader": inbound("true", "false"), "script": expression("false"),
 	}
 	senderChecks := senderAuth(inbound, v.mailProxySource != "")
-	// The server never signs mail it sends for a signed-in sender; Amazon SES
-	// signs every relayed message. Upstream would sign with keys the server makes
-	// itself, which no DNS record publishes, and SES rewrites Message-ID and Date
-	// afterwards, so that signature can only fail and it shows as a DKIM failure
-	// beside the valid one. The setting moved from SenderAuth to MtaStageData in
-	// the 1.x schema. "false" is upstream's own value for "do not sign".
+	// The server signs nothing it sends; Amazon SES signs every relayed message.
+	// Upstream signs a signed-in sender's mail, delivery notices, Sieve replies and
+	// reports, each with two self-made keys (Ed25519 and RSA), and SES refuses a
+	// message with two DKIM-Signature headers ("Duplicate header"), so none of it
+	// is delivered. "false" is upstream's own value for "do not sign". A sender's
+	// mail is set on SenderAuth in 0.16.27 and on MtaStageData in the 1.x schema.
 	if profile.v1 {
 		stageData["dkimSignDomain"] = expression("false")
 	} else {
@@ -332,9 +332,18 @@ func render(v inputs) ([]byte, error) {
 		update("SpamPyzor", map[string]any{"enable": false}),
 		update("SpamClassifier", map[string]any{"holdSamplesFor": 30 * day}),
 		// Failure reports carry message content to whoever a sender's domain names.
-		update("DmarcReportSettings", map[string]any{"failureSendFrequency": expression("false")}),
-		update("DkimReportSettings", map[string]any{"sendFrequency": expression("false")}),
-		update("SpfReportSettings", map[string]any{"sendFrequency": expression("false")}),
+		update("DmarcReportSettings", map[string]any{
+			"failureSendFrequency":    expression("false"),
+			"aggregateDkimSignDomain": expression("false"), "failureDkimSignDomain": expression("false"),
+		}),
+		update("DkimReportSettings", map[string]any{"sendFrequency": expression("false"), "dkimSignDomain": expression("false")}),
+		update("SpfReportSettings", map[string]any{"sendFrequency": expression("false"), "dkimSignDomain": expression("false")}),
+		// The rest of what the server writes itself: delivery notices, TLS reports
+		// and Sieve replies (vacation and redirects).
+		update("DsnReportSettings", map[string]any{"dkimSignDomain": expression("false")}),
+		update("TlsReportSettings", map[string]any{"dkimSignDomain": expression("false")}),
+		update("SieveSystemInterpreter", map[string]any{"dkimSignDomain": expression("false")}),
+		update("SieveUserInterpreter", map[string]any{"dkimSignDomain": expression("false")}),
 		update("DataRetention", map[string]any{"expungeTrashAfter": 30 * day}),
 		// The server seeds the first two only into an empty collection, so all
 		// three are declared to keep a fresh store equal to production.

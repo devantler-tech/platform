@@ -65,6 +65,45 @@ func notSigned() map[string]any {
 	return map[string]any{"match": map[string]any{}, "else": "false"}
 }
 
+// signingSettings names every setting that can sign mail the server sends, in the
+// 0.16.27 schema. Upstream signs with two keys, and Amazon SES refuses a message
+// that carries two DKIM-Signature headers, so any one of them left at upstream's
+// default stops that mail from being delivered.
+var signingSettings = map[string][]string{
+	"SenderAuth":             {"dkimSignDomain"},
+	"DsnReportSettings":      {"dkimSignDomain"},
+	"DkimReportSettings":     {"dkimSignDomain"},
+	"SpfReportSettings":      {"dkimSignDomain"},
+	"TlsReportSettings":      {"dkimSignDomain"},
+	"DmarcReportSettings":    {"aggregateDkimSignDomain", "failureDkimSignDomain"},
+	"SieveSystemInterpreter": {"dkimSignDomain"},
+	"SieveUserInterpreter":   {"dkimSignDomain"},
+}
+
+// TestTheServerSignsNothingItSends covers every signing setting in both schemas,
+// so no kind of outgoing mail can be left signing. 1.x names a sender's mail on
+// MtaStageData instead of SenderAuth.
+func TestTheServerSignsNothingItSends(t *testing.T) {
+	for _, version := range []string{"", "1.0.3"} {
+		v := productionFixture()
+		v.RuntimeVersion = version
+		objects := planObjectsFor(t, v)
+		for object, fields := range signingSettings {
+			if object == "SenderAuth" && version != "" {
+				object = "MtaStageData"
+			}
+			for _, field := range fields {
+				if got := objects[object].Value[field]; !reflect.DeepEqual(got, notSigned()) {
+					t.Fatalf("runtime %q: %s.%s must turn signing off, got %v", version, object, field, got)
+				}
+			}
+		}
+		if _, present := objects["SenderAuth"].Value["dkimSignDomain"]; present != (version == "") {
+			t.Fatalf("runtime %q must not name the signing setting where its schema has none", version)
+		}
+	}
+}
+
 // TestSecureDefaultsAreDeclared pins every audited setting (#5387) so a later
 // change cannot silently drop one back to the upstream default.
 func TestSecureDefaultsAreDeclared(t *testing.T) {
@@ -83,16 +122,23 @@ func TestSecureDefaultsAreDeclared(t *testing.T) {
 			"addAuthResultsHeader": inboundOnly("true", "false"), "addReceivedHeader": inboundOnly("true", "false"),
 			"addReturnPathHeader": inboundOnly("true", "false"),
 		},
-		"MtaStageEhlo":        {"rejectNonFqdn": inboundOnly("true", "false")},
-		"MtaExtensions":       {"vrfy": map[string]any{"match": map[string]any{}, "else": "false"}, "expn": map[string]any{"match": map[string]any{}, "else": "false"}},
-		"Security":            {"authBanPeriod": day, "abuseBanPeriod": day, "loiterBanPeriod": day, "scanBanPeriod": day},
-		"SpamPyzor":           {"enable": false},
-		"SpamClassifier":      {"holdSamplesFor": 30 * day},
-		"SpamSettings":        {"spamFilterRulesUrl": "file://" + spamRulesPath},
-		"DmarcReportSettings": {"failureSendFrequency": map[string]any{"match": map[string]any{}, "else": "false"}},
-		"DkimReportSettings":  {"sendFrequency": map[string]any{"match": map[string]any{}, "else": "false"}},
-		"SpfReportSettings":   {"sendFrequency": map[string]any{"match": map[string]any{}, "else": "false"}},
-		"DataRetention":       {"expungeTrashAfter": 30 * day},
+		"MtaStageEhlo":   {"rejectNonFqdn": inboundOnly("true", "false")},
+		"MtaExtensions":  {"vrfy": map[string]any{"match": map[string]any{}, "else": "false"}, "expn": map[string]any{"match": map[string]any{}, "else": "false"}},
+		"Security":       {"authBanPeriod": day, "abuseBanPeriod": day, "loiterBanPeriod": day, "scanBanPeriod": day},
+		"SpamPyzor":      {"enable": false},
+		"SpamClassifier": {"holdSamplesFor": 30 * day},
+		"SpamSettings":   {"spamFilterRulesUrl": "file://" + spamRulesPath},
+		"DmarcReportSettings": {
+			"failureSendFrequency":    map[string]any{"match": map[string]any{}, "else": "false"},
+			"aggregateDkimSignDomain": notSigned(), "failureDkimSignDomain": notSigned(),
+		},
+		"DkimReportSettings":     {"sendFrequency": map[string]any{"match": map[string]any{}, "else": "false"}, "dkimSignDomain": notSigned()},
+		"SpfReportSettings":      {"sendFrequency": map[string]any{"match": map[string]any{}, "else": "false"}, "dkimSignDomain": notSigned()},
+		"DsnReportSettings":      {"dkimSignDomain": notSigned()},
+		"TlsReportSettings":      {"dkimSignDomain": notSigned()},
+		"SieveSystemInterpreter": {"dkimSignDomain": notSigned()},
+		"SieveUserInterpreter":   {"dkimSignDomain": notSigned()},
+		"DataRetention":          {"expungeTrashAfter": 30 * day},
 	} {
 		op, ok := ops[object]
 		if !ok || op.Type != "update" {
