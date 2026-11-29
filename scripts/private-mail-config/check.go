@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -49,7 +50,7 @@ func checkCommand(args []string, log io.Writer) int {
 	defer cancel()
 	ctx, timeout := context.WithTimeout(ctx, 2*time.Minute)
 	defer timeout()
-	v, err := loadInputs(*dir)
+	v, err := loadCheckInputs(*dir)
 	if err != nil {
 		return unknown("private inputs")
 	}
@@ -67,6 +68,9 @@ func checkCommand(args []string, log io.Writer) int {
 	request, err := inventoryRequestFor(v.RuntimeVersion)
 	if err != nil {
 		return unknown("runtime version")
+	}
+	if !reachable(ctx, *endpoint) {
+		return unknown("server unreachable")
 	}
 	inventory, err := m.request(ctx, "/jmap", request)
 	if err != nil {
@@ -103,6 +107,55 @@ func checkCommand(args []string, log io.Writer) int {
 		return checkUnknown
 	}
 	return checkMatches
+}
+
+// checkPlaceholders stand in for the credentials the check is not given. The
+// readback compares no password and no relay secret, so they only satisfy the
+// plan's format rules: the check sends none of them anywhere.
+var checkPlaceholders = map[string]string{
+	"maintainer-password": strings.Repeat("maintainerplaceholder", 2),
+	"agent-password":      strings.Repeat("agentplaceholder", 3),
+	"relay-password":      "B" + strings.Repeat("A", 43),
+}
+
+// loadCheckInputs reads only the inputs the check uses: the settings, the
+// administrator password it signs in with, and the relay user name and aliases
+// it compares. The list of aliases is required here: without it they would be
+// compared with the settings' own, or not at all.
+func loadCheckInputs(dir string) (inputs, error) {
+	if _, err := os.Lstat(filepath.Join(dir, "maintainer-aliases")); err != nil {
+		return inputs{}, errConfiguration
+	}
+	return readInputs(dir, checkPlaceholders)
+}
+
+// checkConnectWait is how long the check waits for the server to accept a
+// connection. Every run is a new pod with its own network identity, and the
+// server's node drops its packets until it has learned that identity.
+var checkConnectWait = 30 * time.Second
+
+// reachable waits until the server accepts a connection. Only connecting is tried
+// again: the server is asked once, and whatever it answers is reported.
+func reachable(ctx context.Context, endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, checkConnectWait)
+	defer cancel()
+	dialer := net.Dialer{Timeout: 2 * time.Second}
+	for {
+		connection, err := dialer.DialContext(ctx, "tcp", u.Host)
+		if err == nil {
+			_ = connection.Close()
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
 }
 
 // objectError names the registry object whose readback failed.
