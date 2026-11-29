@@ -1,17 +1,21 @@
 ---
-# The API server accepts the cluster's public token issuer beside its former one, and still signs with
-# the former (devantler-tech/monorepo ADR 0020, decision 10, step 1; platform#6606). The first value
-# signs, every value is accepted, so this changes no token. Switching the order is a later, separately
-# approved change, and the former issuer is never dropped until every pod has renewed its token.
+# The API server signs tokens as the cluster's public token issuer, and still accepts its former one
+# (devantler-tech/monorepo ADR 0020, decision 10, step 3; platform#6606). The first value signs, every
+# value is accepted. The former issuer is never dropped until every pod has renewed its token: nothing
+# needs it gone, and kube-proxy was cut off when it was dropped too early.
+#
+# Right after this is applied, the maintainer changes the issuer name of the Anthropic federation
+# (docs/dr/crypto-custody.md), within 20 minutes.
+#
+# service-account-jwks-uri makes the discovery document name the public address of the keys. Without it
+# the document would name the API server's own address, which nothing outside the cluster can verify.
 #
 # Talos's own default is the former value alone, and a list here replaces it, so both must be named.
 # `api-audiences` is deliberately not set here: Talos keeps it at the API server's address.
-#
-# No other patch sets this flag. Talos merges extraArgs key by key, so a second value in another patch
-# would replace this list: extend this file instead.
 cluster:
   apiServer:
     extraArgs:
       service-account-issuer:
-        - https://5.75.215.250:6443
         - https://oidc.platform.devantler.tech
+        - https://5.75.215.250:6443
+      service-account-jwks-uri: https://oidc.platform.devantler.tech/openid/v1/jwks

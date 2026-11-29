@@ -132,7 +132,7 @@ issuer_config() {
     echo 'the issuer patch is missing'
     return
   }
-  [[ "$(yq -o=json -I=0 '.' "${patch}")" == "{\"cluster\":{\"apiServer\":{\"extraArgs\":{\"service-account-issuer\":[\"${former_issuer}\",\"${public_issuer}\"]}}}}" ]] ||
+  [[ "$(yq -o=json -I=0 '.' "${patch}")" == "{\"cluster\":{\"apiServer\":{\"extraArgs\":{\"service-account-issuer\":[\"${public_issuer}\",\"${former_issuer}\"],\"service-account-jwks-uri\":\"${public_issuer}/openid/v1/jwks\"}}}}" ]] ||
     {
       echo "the API server's issuers are not the reviewed ones"
       return
@@ -156,6 +156,8 @@ del(.cluster.apiServer.extraArgs["service-account-issuer"][0])	not the reviewed 
 del(.cluster.apiServer.extraArgs["service-account-issuer"][1])	not the reviewed ones
 .cluster.apiServer.extraArgs["service-account-issuer"] |= reverse	not the reviewed ones
 .cluster.apiServer.extraArgs["service-account-issuer"] += ["https://issuer.example"]	not the reviewed ones
+del(.cluster.apiServer.extraArgs["service-account-jwks-uri"])	not the reviewed ones
+.cluster.apiServer.extraArgs["service-account-jwks-uri"] = "https://issuer.example/openid/v1/jwks"	not the reviewed ones
 .cluster.apiServer.extraArgs["api-audiences"] = "https://oidc.platform.devantler.tech"	not the reviewed ones
 .cluster.apiServer.extraArgs["anonymous-auth"] = "true"	not the reviewed ones
 CASES
