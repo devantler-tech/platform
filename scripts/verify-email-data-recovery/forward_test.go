@@ -70,6 +70,7 @@ func TestSourceSessionFailureReportsOnlyTheApprovedCategory(t *testing.T) {
 		want   string
 	}{
 		{http.StatusUnauthorized, "private provider error", "source-session-unauthorized"},
+		{http.StatusPaymentRequired, "private provider error", "source-session-second-factor"},
 		{http.StatusForbidden, "private provider error", "source-session-forbidden"},
 		{http.StatusNotFound, "private provider error", "source-session-not-found"},
 		{http.StatusTemporaryRedirect, "private provider error", "source-session-http"},
