@@ -190,6 +190,8 @@ spec:
             - "https://observability.${domain}:443/oauth2/callback"
             - "https://policy-reporter.${domain}/oauth2/callback"
             - "https://policy-reporter.${domain}:443/oauth2/callback"
+            - "https://stalwart.${domain}/oauth2/callback"
+            - "https://stalwart.${domain}:443/oauth2/callback"
             - "https://vault.${domain}/oauth2/callback"
             - "https://vault.${domain}:443/oauth2/callback"
             # actual-budget (sync-server) hardcodes its OIDC callback path as

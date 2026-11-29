@@ -61,14 +61,12 @@ func TestCollectorReadsMailThroughTheGatewayRoute(t *testing.T) {
 		t.Fatal("the mail route must stay on the shared Gateway's HTTPS listener")
 	}
 	rules, _ := field(t, route, "spec", "rules").([]any)
-	if len(rules) == 0 {
-		t.Fatal("the mail route has no rule")
-	}
-	for _, item := range rules {
-		rule, _ := item.(map[string]any)
+	// The collector reads the session, calls the API and downloads attachments.
+	for _, path := range []string{"/jmap/session", "/jmap/", "/jmap/download/a/b/invoice.pdf"} {
+		rule := ruleServing(t, rules, path)
 		// An oauth2-proxy hop would answer basic-auth JMAP with a sign-in redirect.
 		if !reflect.DeepEqual(rule["backendRefs"], []any{map[string]any{"name": "private-mail", "port": 8080}}) {
-			t.Fatalf("the mail route must send JMAP straight to the mail server, got %v", rule["backendRefs"])
+			t.Fatalf("the mail route must send %s straight to the mail server, got %v", path, rule["backendRefs"])
 		}
 		filters, _ := rule["filters"].([]any)
 		for _, entry := range filters {
@@ -136,6 +134,45 @@ func TestCollectorReadsMailThroughTheGatewayRoute(t *testing.T) {
 			}
 		}
 	}
+}
+
+// ruleServing returns the rule the Gateway picks for a path: the longest exact
+// match, else the longest prefix of whole path segments. A match of another kind
+// is refused, because this cannot tell which paths it takes.
+func ruleServing(t *testing.T, rules []any, path string) map[string]any {
+	t.Helper()
+	var found map[string]any
+	best := -1
+	for _, item := range rules {
+		rule, _ := item.(map[string]any)
+		matches, _ := rule["matches"].([]any)
+		if matches == nil {
+			matches = []any{map[string]any{"path": map[string]any{"type": "PathPrefix", "value": "/"}}}
+		}
+		for _, entry := range matches {
+			match, _ := entry.(map[string]any)
+			matcher, _ := match["path"].(map[string]any)
+			kind, _ := matcher["type"].(string)
+			value, _ := matcher["value"].(string)
+			prefix := strings.TrimSuffix(value, "/")
+			rank := -1
+			switch {
+			case len(match) != 1 || (kind != "Exact" && kind != "PathPrefix"):
+				t.Fatalf("the mail route has a match this test cannot judge: %v", match)
+			case kind == "Exact" && value == path:
+				rank = 1<<16 + len(value)
+			case kind == "PathPrefix" && (path == prefix || strings.HasPrefix(path, prefix+"/")):
+				rank = len(value)
+			}
+			if rank > best {
+				found, best = rule, rank
+			}
+		}
+	}
+	if found == nil {
+		t.Fatalf("the mail route serves no %s", path)
+	}
+	return found
 }
 
 func egressNamesHostOnHTTPS(policy map[string]any, host string) bool {

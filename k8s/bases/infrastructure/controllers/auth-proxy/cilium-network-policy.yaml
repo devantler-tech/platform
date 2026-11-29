@@ -184,6 +184,17 @@ spec:
         - ports:
             - port: "3000"
               protocol: TCP
+    # The mail server's own pages (Service private-mail :8080 -> its client proxy
+    # :8081). Requests here have passed the maintainer-team SSO gate. Prod-only;
+    # inert on local/CI where the private-mail namespace has no pods.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: private-mail
+            app: private-mail
+      toPorts:
+        - ports:
+            - port: "8081"
+              protocol: TCP
     # Actual Budget upstream (personal finance app; Service actual-budget-actualbudget :5006).
     - toEndpoints:
         - matchLabels:

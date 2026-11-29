@@ -16,7 +16,7 @@ was checked against the Stalwart v0.16.27 source.
 | Inbound checks | Non-FQDN HELO rejection; Received and Return-Path headers | on `smtp-inbound` only | The same port-25 keying left them off. |
 | Inbound checks | Authentication-Results header | on `smtp-inbound` only | Outbound mail no longer carries this server's verdicts. |
 | SMTP | VRFY and EXPN | off | Address enumeration. |
-| Bans | Period for authentication, abuse, loiter and scan bans | one day | Upstream bans never expire. Web clients reach the server with their own address (#5448). |
+| Bans | Period for authentication, abuse, loiter and scan bans | one day | Upstream bans never expire. Mail apps and programs reach the server with their own address (#5448). People on its web pages come through the GitHub sign-on and share one ([below](#bans-and-limits-on-the-web-pages)). |
 | Logging | Bans and blocked addresses | logged | They name only an address. Sign-in and mail activity stay out of the console log (#5416). |
 | Outbound | DKIM signing by the server | off for everything it sends: a sender's mail, delivery notices, Sieve replies, and DKIM, SPF, DMARC and TLS reports | Amazon SES signs every relayed message for the domain, and refuses a message that already carries two `DKIM-Signature` headers (`554 Transaction failed: Duplicate header 'DKIM-Signature'`). Upstream signs each of these with two keys it makes itself (Ed25519 and RSA), so SES refused a sender's mail to an outside address. Delivery notices (empty envelope sender) and Sieve redirects (the original author's From) may still be refused for other reasons, which is not tested. A sender's mail is set on `SenderAuth` in 0.16.27 and on `MtaStageData` in 1.x. |
 | Outbound | Own `Message-ID` as `References` (system Sieve script `reply-threading`, run at the DATA stage) | a signed-in sender's message without `References` | Amazon SES replaces the `Message-ID` of every message it relays, so a reply names one the sent copy does not have and is not grouped with it (#6809). SES leaves `References` alone, and a reply repeats it. The script only writes that header above the message, so the rest of it and the sent copy do not change. A message that has `References` is left alone: a reply repeats those, and the sent copy has them too. The server could add to them only by writing the whole message out again, and loses lines it cannot parse. A script that fails leaves the message unchanged. |
@@ -31,6 +31,65 @@ was checked against the Stalwart v0.16.27 source.
 | Advertised services | What autoconfig, autodiscover and the PACC document offer | IMAP and SMTP at the default hostname with implicit TLS only (993, 465); JMAP, CalDAV, CardDAV and WebDAV at the web host; no POP3 or ManageSieve | Upstream also advertises POP3 and ManageSieve, which this server does not serve. Upstream always offers 465 for SMTP, so without `--hostname` it is offered but not served, as before. Read back exactly, so a stored POP3 entry is drift. |
 | Advertised services | MTA-STS policy for other mail servers | mode `testing`, lifetime seven days, the mail host only | Testing refuses nothing: a sender that cannot meet the policy still delivers. Upstream takes the hosts from its own MX list and lets the web interface change all three, so a drift would go unseen and no longer match the published record id. Read back exactly. A changed policy needs a new `_mta-sts` record id. |
 | HTTP | Upload endpoint | refused except at the maintainer's own upload URL | The endpoint ignores the JMAP permission list, and the access rule runs before sign-in, so it can only name the maintainer's account in the path. Another signed-in account can still store an unusable temporary upload there, counted against the maintainer's upload quota. On the first start of an empty store, before the account exists, uploads stay refused for everyone. |
+
+## Web pages behind the GitHub sign-on
+
+People sign in with GitHub before they reach the mail server's own sign-in,
+account and administration pages at `stalwart.${domain}`. The route
+(`k8s/bases/apps/private-mail-administration/http-route.yaml`) sends everything
+to oauth2-proxy except these paths, which go straight to the server as before:
+
+| Open path | Match | Who calls it |
+| --- | --- | --- |
+| `/jmap` | whole path segments | The webmail, in the browser and on its server; the bookkeeper; the agents' account, which can read mail only here; the account and administration pages once signed in. |
+| `/dav` | whole path segments | Calendar and contact apps on phones and computers, and the webmail's server. |
+| `/auth/token` | exact | The webmail's server, to exchange and renew its tokens; the account and administration pages. |
+| `/.well-known/jmap` | exact | The webmail, in the browser and on its server (its readiness check too). |
+| `/.well-known/caldav`, `/.well-known/carddav` | exact | Calendar and contact apps, and the webmail's server, to find `/dav`. |
+| `/.well-known/oauth-authorization-server` | exact | The webmail's server, to find the sign-in page. |
+| `/healthz/ready` | exact | `scripts/diagnose-email-startup`, which asks from outside. |
+
+`/jmap` and `/dav` ask for a mailbox sign-in themselves (without one, the JMAP
+session document names no account). `/auth/token` takes only a code or token the
+server issued, and the rest are public documents. The setup
+and the drift check reach the server inside the cluster, and autoconfig and
+MTA-STS have routes of their own, so none of them uses this list. A new entry
+needs a caller that cannot sign in with GitHub. The tests in
+`scripts/tests/private-mail-preparation` and `scripts/tests/bulwark` fail when the
+list changes, when an open match is neither exact nor a listed prefix, and when
+anything else leads straight to the server.
+
+Behind the sign-on, the auth-proxy forwards only the server's own pages and the
+API they call: `/`, `/login`, `/device`, `/account`, `/admin` and `/api`. The sign-on
+decides only who reaches the pages. The server ignores the identity headers it
+adds, and the mailbox sign-in stays.
+
+### Bans and limits on the web pages
+
+Through the sign-on, every person reaches the server with the address of one of
+the oauth2-proxy pods, and the server counts failed sign-ins and anonymous
+requests per address. Everyone on the pages therefore shares those counts. After
+100 failed sign-ins in a day the server bans that pod's address for a day, and
+the pages answer 502 through that pod. Mail apps, programs and the webmail's mail
+traffic go on, because they reach the server with their own addresses. To end it
+early, give oauth2-proxy new pods, and so new addresses:
+
+```sh
+kubectl --context admin@prod -n oauth2-proxy rollout restart deployment oauth2-proxy
+```
+
+### When GitHub or Dex is down
+
+Mail apps, programs and people already signed in to the webmail keep working. If
+oauth2-proxy itself is down, the webmail stops too, as before, and mail apps and
+programs still work. An administrator reaches the pages with the cluster's
+[admin access](../oidc-kubectl.md), which needs neither GitHub nor Dex and is
+not affected by a ban. The mailbox sign-in stays:
+
+```sh
+kubectl --context admin@prod -n private-mail port-forward pod/private-mail-0 8080:8080
+# then open http://localhost:8080/admin
+```
 
 ## Drift check
 
