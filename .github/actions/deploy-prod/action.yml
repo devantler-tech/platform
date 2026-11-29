@@ -43,8 +43,8 @@ inputs:
   production-inputs-only:
     description: >-
       Remove every tracked file that scripts/production-inputs/inputs.txt does
-      not list from the working tree before any tool is installed or production
-      is read. Every caller sets it, so a file outside that list cannot
+      not list from the working tree before this action installs a tool or
+      reads production. Every caller sets it, so a file outside that list cannot
       influence a deploy and a dependency the list misses fails here or at the
       step that needs it. Needs Go on the runner.
     required: false

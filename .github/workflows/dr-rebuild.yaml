@@ -244,8 +244,8 @@ jobs:
 
       - name: 🧹 Keep only the declared production inputs
         # Everything above validates the whole checkout. Everything below creates
-        # and fills the cluster from the same files every other deploy reads, so
-        # nothing outside scripts/production-inputs/inputs.txt can reach it.
+        # and fills the cluster from the tracked files every other deploy reads:
+        # those that scripts/production-inputs/inputs.txt lists.
         run: go run ./scripts/production-inputs restrict
 
       - name: 🏗️ Create cluster

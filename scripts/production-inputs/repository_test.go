@@ -66,6 +66,7 @@ type step struct {
 	Uses     string         `yaml:"uses"`
 	Run      string         `yaml:"run"`
 	Shell    string         `yaml:"shell"`
+	Dir      string         `yaml:"working-directory"`
 	Continue any            `yaml:"continue-on-error"`
 	With     map[string]any `yaml:"with"`
 	Env      map[string]any `yaml:"env"`
@@ -147,15 +148,31 @@ func wiringFault(ci, manual, rebuild, deploy string) string {
 	}
 	// The restriction is a Go program, so each job that asks for it installs the
 	// pinned toolchain before the action runs.
-	for name, parsed := range map[string]workflow{"ci": queue, "cd": cd} {
-		ready := false
-		for _, candidate := range parsed.Jobs["deploy-prod"].Steps {
+	for _, deploy := range []struct {
+		name  string
+		steps []step
+	}{
+		{"queue", queue.Jobs["deploy-prod"].Steps},
+		{"manual", cd.Jobs["deploy-prod"].Steps},
+		{"recovery", queue.Jobs["heal-prod-on-failure"].Steps},
+		{"rebuild", dr.Jobs["rebuild"].Steps},
+	} {
+		ready, restricted := false, false
+		for _, candidate := range deploy.steps {
+			// Once restricted, nothing may bring back what the restriction removed.
+			if restricted && (strings.HasPrefix(candidate.Uses, "actions/checkout@") ||
+				strings.Contains(candidate.Run, "sparse-checkout") || len(historyReads("step.sh", candidate.Run)) > 0) {
+				return "the " + deploy.name + " deploy may not restore files after it restricted the working tree"
+			}
 			if strings.HasPrefix(candidate.Uses, "actions/setup-go@") && candidate.If == "" && candidate.Continue == nil &&
 				candidate.With["go-version-file"] == "go.mod" {
 				ready = true
 			}
-			if candidate.Uses == actionUse && !ready {
-				return "the " + name + " deploy must install the pinned Go before the action restricts the working tree"
+			if candidate.Uses == actionUse || strings.TrimSpace(candidate.Run) == restrictRun {
+				restricted = true
+			}
+			if restricted && !ready {
+				return "the " + deploy.name + " deploy must install the pinned Go before the action restricts the working tree"
 			}
 		}
 	}
@@ -174,6 +191,7 @@ func wiringFault(ci, manual, rebuild, deploy string) string {
 	}
 	if at < 0 || at+2 >= len(rebuilt) || strings.TrimSpace(rebuilt[at+1].Run) != restrictRun || rebuilt[at+1].If != "" ||
 		rebuilt[at+1].Continue != nil || rebuilt[at+1].Uses != "" || len(rebuilt[at+1].Env) != 0 ||
+		rebuilt[at+1].Shell != "" || rebuilt[at+1].Dir != "" ||
 		rebuilt[at+2].Run != "./scripts/run-ksail-prod.sh cluster create" {
 		return "the rebuild must restrict its working tree between the recovery gate and the cluster"
 	}
@@ -241,13 +259,19 @@ func TestWorkflowsRunEveryDeployFromProductionInputs(t *testing.T) {
 		return strings.Replace(text, old, replacement, 1)
 	}
 	for name, mutated := range map[string][4]string{
-		"the queue deploy stops restricting":    {replace(ci, queueSetting, ""), manual, rebuild, deploy},
-		"the queue deploy turns it off":         {replace(ci, queueSetting, strings.Replace(queueSetting, "true", "false", 1)), manual, rebuild, deploy},
-		"the recovery deploy stops restricting": {replace(ci, healSetting, "          recovery-source-sha:"), manual, rebuild, deploy},
-		"the recovery deploy turns it off":      {replace(ci, healSetting, strings.Replace(healSetting, "true", "false", 1)), manual, rebuild, deploy},
-		"the rebuild stops restricting":         {ci, manual, replace(rebuild, rebuildStep, "        run: \"true\"\n"), deploy},
-		"the rebuild may skip the restriction":  {ci, manual, replace(rebuild, rebuildStep, "        if: false\n"+rebuildStep), deploy},
-		"the rebuild ignores its failure":       {ci, manual, replace(rebuild, rebuildStep, "        continue-on-error: true\n"+rebuildStep), deploy},
+		"the queue deploy stops restricting":          {replace(ci, queueSetting, ""), manual, rebuild, deploy},
+		"the queue deploy turns it off":               {replace(ci, queueSetting, strings.Replace(queueSetting, "true", "false", 1)), manual, rebuild, deploy},
+		"the recovery deploy stops restricting":       {replace(ci, healSetting, "          recovery-source-sha:"), manual, rebuild, deploy},
+		"the recovery deploy turns it off":            {replace(ci, healSetting, strings.Replace(healSetting, "true", "false", 1)), manual, rebuild, deploy},
+		"the rebuild stops restricting":               {ci, manual, replace(rebuild, rebuildStep, "        run: \"true\"\n"), deploy},
+		"the rebuild's shell ignores the restriction": {ci, manual, replace(rebuild, rebuildStep, "        shell: \"true {0}\"\n"+rebuildStep), deploy},
+		"the rebuild restores the checkout": {ci, manual, replace(rebuild, "      - name: 🔓 Detach the root source from its pull secret\n",
+			"      - run: git sparse-checkout disable\n\n      - name: 🔓 Detach the root source from its pull secret\n"), deploy},
+		"the recovery checks out again": {replace(ci, "      - name: 🧹 Verify nothing the failed deploy applied outlived the heal\n",
+			"      - uses: actions/checkout@v7\n\n      - name: 🧹 Verify nothing the failed deploy applied outlived the heal\n"), manual, rebuild, deploy},
+		"the rebuild has no Go":                {ci, manual, strings.ReplaceAll(rebuild, "actions/setup-go@", "actions/setup-node@"), deploy},
+		"the rebuild may skip the restriction": {ci, manual, replace(rebuild, rebuildStep, "        if: false\n"+rebuildStep), deploy},
+		"the rebuild ignores its failure":      {ci, manual, replace(rebuild, rebuildStep, "        continue-on-error: true\n"+rebuildStep), deploy},
 		"the restriction becomes optional": {ci, manual, rebuild,
 			replace(deploy, "      run: "+restrictRun+"\n", "      run: "+restrictRun+" || true\n")},
 		"the restriction is always on": {ci, manual, rebuild, replace(deploy, "      if: "+restrictGuard+"\n", "")},
