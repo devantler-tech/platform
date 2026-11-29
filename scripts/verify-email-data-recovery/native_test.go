@@ -41,11 +41,14 @@ func (f fixtureIdentityTransport) RoundTrip(request *http.Request) (*http.Respon
 	cloned.SetBasicAuth("maintainer@example.test", f.password)
 	return f.base.RoundTrip(cloned)
 }
-func TestNativeRecoveryMarkerLifecycle(t *testing.T) {
+
+// nativeAccount signs in to the fixture's account with one of its secrets.
+func nativeAccount(t *testing.T, credential string) (context.Context, *mailboxClient) {
+	t.Helper()
 	if os.Getenv("EMAIL_RECOVERY_NATIVE_TEST") != "1" {
 		t.Skip("requires the isolated native Email fixture")
 	}
-	data, err := os.ReadFile("/proof/inputs/maintainer-password")
+	data, err := os.ReadFile("/proof/" + credential) // #nosec G304 -- the fixture's own private file.
 	if err != nil || len(data) < 16 || len(data) > 4096 {
 		t.Fatal("native fixture credential unavailable")
 	}
@@ -56,10 +59,89 @@ func TestNativeRecoveryMarkerLifecycle(t *testing.T) {
 	}
 	client.http.Transport = fixtureIdentityTransport{base: client.http.Transport, password: password}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	if err = client.session(ctx); err != nil {
 		t.Fatalf("native account session: %s", err)
 	}
+	return ctx, client
+}
+
+// TestNativeRecoveryPopulate gives the account what a real one holds, through
+// the protocols mail and calendar apps use, with the kind of credential the
+// proof signs in with. The events and the task change the calendar collection
+// after its last calendar change.
+func TestNativeRecoveryPopulate(t *testing.T) {
+	ctx, client := nativeAccount(t, "client-password")
+	calendar := "/dav/cal/maintainer@example.test/work"
+	component := func(kind, uid, fields string) string {
+		return "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//fixture//EN\r\nBEGIN:" + kind + "\r\nUID:" + uid +
+			"\r\nDTSTAMP:20260101T000000Z\r\nSUMMARY:Synthetic\r\n" + fields + "END:" + kind + "\r\nEND:VCALENDAR\r\n"
+	}
+	for _, request := range []struct{ name, method, path, body string }{
+		{"calendar", "MKCALENDAR", calendar, ""},
+		{"event", http.MethodPut, calendar + "/event.ics", component("VEVENT", "event", "DTSTART:20260105T090000Z\r\nDTEND:20260105T100000Z\r\n")},
+		{"recurring event", http.MethodPut, calendar + "/series.ics", component("VEVENT", "series", "DTSTART:20260106T090000Z\r\nDTEND:20260106T100000Z\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\n")},
+		{"task", http.MethodPut, calendar + "/task.ics", component("VTODO", "task", "DUE:20260107T090000Z\r\n")},
+	} {
+		if _, err := client.request(ctx, request.method, request.path, "text/calendar; charset=utf-8", []byte(request.body)); err != nil {
+			t.Fatalf("native %s was not stored: %#v", request.name, err)
+		}
+	}
+	// An app that lists the sending identities makes the server derive them.
+	if _, err := client.call(ctx, "Identity/get", object{"ids": nil, "properties": []any{"id"}}); err != nil {
+		t.Fatalf("native identities: %s", err)
+	}
+}
+
+// nativeCensus takes a census twice. The pinned server answers every method of
+// it; a repeated census of an unchanged store is identical and verifies against
+// itself; and neither census made the server store anything.
+func nativeCensus(ctx context.Context, t *testing.T, client *mailboxClient) storeCensus {
+	t.Helper()
+	feeds := func() (states [4]string) {
+		for i, collection := range []string{"Mailbox", "Calendar", "CalendarEvent", "Identity"} {
+			feed, err := client.changeFeed(ctx, collection)
+			if err != nil {
+				t.Fatalf("native %s feed: %s", collection, err)
+			}
+			states[i] = feed.state
+		}
+		return states
+	}
+	before := feeds()
+	census, err := client.census(ctx)
+	if err != nil {
+		t.Fatalf("native store census: %s", err)
+	}
+	repeated, err := client.census(ctx)
+	if err != nil || repeated != census {
+		t.Fatal("native store census changed without a write")
+	}
+	if feeds() != before {
+		t.Fatal("native store census changed the store")
+	}
+	if _, err = censusVerdicts(census, census, repeated); err != nil {
+		t.Fatalf("native store census verdicts: %s", err)
+	}
+	return census
+}
+
+// TestNativeRecoveryPopulatedCensus runs against a freshly started server, whose
+// cache no longer knows which change was the last calendar change: the serving
+// one, and the restored copy in the recovery mode of the proof's reader.
+func TestNativeRecoveryPopulatedCensus(t *testing.T) {
+	ctx, client := nativeAccount(t, "client-password")
+	client.disposable = os.Getenv("EMAIL_RECOVERY_NATIVE_COPY") == "1"
+	census := nativeCensus(ctx, t, client)
+	// The server's own calendar, the populated one, and one identity per address.
+	if census.calendars != 2 || census.events != 2 || census.tasks != 1 || census.identities != 3 {
+		t.Fatalf("native populated census miscounted its synthetic store: %+v", census)
+	}
+	t.Logf("EMAIL_RECOVERY_NATIVE_CENSUS=PASS copy=%t", client.disposable)
+}
+
+func TestNativeRecoveryMarkerLifecycle(t *testing.T) {
+	ctx, client := nativeAccount(t, "inputs/maintainer-password")
 	nonce, err := randomRecoveryValue()
 	if err != nil {
 		t.Fatal("native nonce unavailable")
@@ -76,24 +158,12 @@ func TestNativeRecoveryMarkerLifecycle(t *testing.T) {
 	if _, err = client.verifyMessage(ctx, marker.identity); err != nil {
 		t.Fatalf("native marker read: %s", err)
 	}
-	// The pinned server answers every census method; a repeated census of an
-	// unchanged store is identical and verifies against itself.
-	census, err := client.census(ctx)
-	if err != nil {
-		t.Fatalf("native store census: %s", err)
-	}
-	repeated, err := client.census(ctx)
-	if err != nil || repeated != census {
-		t.Fatal("native store census changed without a write")
-	}
-	if _, err = censusVerdicts(census, census, repeated); err != nil {
-		t.Fatalf("native store census verdicts: %s", err)
-	}
-	reader, err := newRetainedMailboxClientInWindow(client.endpoint, password, window)
+	nativeCensus(ctx, t, client)
+	reader, err := newRetainedMailboxClientInWindow(client.endpoint, client.password, window)
 	if err != nil {
 		t.Fatal("native read-only fixture endpoint refused")
 	}
-	reader.http.Transport = fixtureIdentityTransport{base: reader.http.Transport, password: password}
+	reader.http.Transport = fixtureIdentityTransport{base: reader.http.Transport, password: client.password}
 	if err = reader.session(ctx); err != nil {
 		t.Fatal("native read-only fixture session refused")
 	}

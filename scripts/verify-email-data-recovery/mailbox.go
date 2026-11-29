@@ -30,6 +30,8 @@ func (mailboxHTTPStatus) Error() string { return "mailbox-http" }
 type mailboxClient struct {
 	account, endpoint, password string
 	http                        *http.Client
+	// disposable marks the restored copy, where a server-side write is harmless.
+	disposable bool
 }
 
 func newMailboxClient(endpoint, password string) (*mailboxClient, error) {
@@ -69,11 +71,11 @@ func (c *mailboxClient) request(ctx context.Context, method, path, contentType s
 	return data, nil
 }
 
-// mailboxMethods names the JMAP capability of each permitted method. Census
-// reads that can initialize defaults require an unchanged collection state.
+// mailboxMethods names the JMAP capability of each permitted method. A census
+// sends a read that can initialize defaults only where nothing can be created.
 var mailboxMethods = map[string]string{
 	"Email/get": jmapMail, "Email/query": jmapMail, "Email/set": jmapMail,
-	"Mailbox/get": jmapMail, "Mailbox/set": jmapMail, "Mailbox/query": jmapMail,
+	"Mailbox/get": jmapMail, "Mailbox/set": jmapMail, "Mailbox/query": jmapMail, "Mailbox/changes": jmapMail,
 	"Calendar/get": "urn:ietf:params:jmap:calendars", "CalendarEvent/query": "urn:ietf:params:jmap:calendars", "CalendarEvent/get": "urn:ietf:params:jmap:calendars",
 	"Calendar/changes":      "urn:ietf:params:jmap:calendars",
 	"CalendarEvent/changes": "urn:ietf:params:jmap:calendars",
