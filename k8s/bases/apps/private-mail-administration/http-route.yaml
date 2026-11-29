@@ -16,11 +16,9 @@ spec:
     - name: platform
       namespace: kube-system
       sectionName: https
-  # Stalwart's web side moves to stalwart.${domain}, so that the Bulwark
-  # webmail can take mail.${domain} (#6662). Both names serve it until the
-  # swap; the gateway's wildcard certificate covers both.
+  # Stalwart's web side (JMAP, OAuth sign-in, /account, /admin, DAV) has its own
+  # name; mail.${domain} is the Bulwark webmail's (#6662).
   hostnames:
-    - mail.${domain}
     - stalwart.${domain}
   rules:
     - backendRefs:

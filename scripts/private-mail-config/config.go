@@ -232,6 +232,22 @@ func render(v inputs) ([]byte, error) {
 		// Implicit-TLS submission (RFC 8314), served on 465.
 		listeners["submissions"] = mailListener(implicitSubmissionListener, "smtp", "0.0.0.0:1465", true)
 	}
+	stageData := map[string]any{
+		"addAuthResultsHeader": inbound("true", "false"), "addReceivedHeader": inbound("true", "false"),
+		"addReturnPathHeader": inbound("true", "false"), "script": expression("false"),
+	}
+	senderChecks := senderAuth(inbound, v.mailProxySource != "")
+	// The server signs nothing it sends; Amazon SES signs every relayed message.
+	// Upstream signs a signed-in sender's mail, delivery notices, Sieve replies and
+	// reports, each with two self-made keys (Ed25519 and RSA), and SES refuses a
+	// message with two DKIM-Signature headers ("Duplicate header"). "false" is
+	// upstream's own value for "do not sign". A sender's mail is set on SenderAuth
+	// in 0.16.27 and on MtaStageData in the 1.x schema.
+	if profile.v1 {
+		stageData["dkimSignDomain"] = expression("false")
+	} else {
+		senderChecks["dkimSignDomain"] = expression("false")
+	}
 	operations := []map[string]any{
 		// Match the tagged variant so replay keeps the same console tracer. A
 		// second matching tracer is refused by the native CLI, never chosen by age.
@@ -303,15 +319,12 @@ func render(v inputs) ([]byte, error) {
 			"unpackDirectory": nil, "oauthClientId": nil,
 		}}),
 		// Upstream keys these on local port 25; the inbound listener is 1025.
-		update("MtaStageData", map[string]any{
-			"addAuthResultsHeader": inbound("true", "false"), "addReceivedHeader": inbound("true", "false"),
-			"addReturnPathHeader": inbound("true", "false"), "script": expression("false"),
-		}),
+		update("MtaStageData", stageData),
 		update("MtaStageEhlo", map[string]any{"rejectNonFqdn": inbound("true", "false")}),
 		update("MtaExtensions", map[string]any{"vrfy": expression("false"), "expn": expression("false")}),
 		// Verification takes bare constants: a quoted value is ignored and the
 		// server falls back to relaxed on every listener.
-		update("SenderAuth", senderAuth(inbound, v.mailProxySource != "")),
+		update("SenderAuth", senderChecks),
 		// Bans expire after a day; upstream bans never expire.
 		update("Security", map[string]any{"authBanPeriod": day, "abuseBanPeriod": day, "loiterBanPeriod": day, "scanBanPeriod": day}),
 		// Without egress Pyzor lookups only time out, and they would also send
@@ -319,9 +332,18 @@ func render(v inputs) ([]byte, error) {
 		update("SpamPyzor", map[string]any{"enable": false}),
 		update("SpamClassifier", map[string]any{"holdSamplesFor": 30 * day}),
 		// Failure reports carry message content to whoever a sender's domain names.
-		update("DmarcReportSettings", map[string]any{"failureSendFrequency": expression("false")}),
-		update("DkimReportSettings", map[string]any{"sendFrequency": expression("false")}),
-		update("SpfReportSettings", map[string]any{"sendFrequency": expression("false")}),
+		update("DmarcReportSettings", map[string]any{
+			"failureSendFrequency":    expression("false"),
+			"aggregateDkimSignDomain": expression("false"), "failureDkimSignDomain": expression("false"),
+		}),
+		update("DkimReportSettings", map[string]any{"sendFrequency": expression("false"), "dkimSignDomain": expression("false")}),
+		update("SpfReportSettings", map[string]any{"sendFrequency": expression("false"), "dkimSignDomain": expression("false")}),
+		// The rest of what the server writes itself: delivery notices, TLS reports
+		// and Sieve replies (vacation and redirects).
+		update("DsnReportSettings", map[string]any{"dkimSignDomain": expression("false")}),
+		update("TlsReportSettings", map[string]any{"dkimSignDomain": expression("false")}),
+		update("SieveSystemInterpreter", map[string]any{"dkimSignDomain": expression("false")}),
+		update("SieveUserInterpreter", map[string]any{"dkimSignDomain": expression("false")}),
 		update("DataRetention", map[string]any{"expungeTrashAfter": 30 * day}),
 		// The server seeds the first two only into an empty collection, so all
 		// three are declared to keep a fresh store equal to production.

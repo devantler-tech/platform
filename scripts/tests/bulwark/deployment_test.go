@@ -1,6 +1,7 @@
 // Package bulwark_test pins the security-critical settings of the Bulwark
 // webmail (#6662) in the production apps render: how users sign in, what the
-// server may reach, the session limits, and that nothing routes to it yet.
+// server may reach, the session limits, and that only the GitHub SSO chain
+// reaches it.
 package bulwark_test
 
 import (
@@ -19,6 +20,59 @@ import (
 )
 
 const namespace = "bulwark"
+
+// The production layers Flux applies, in which a route or a policy could be
+// declared.
+var productionLayers = []string{"apps", "infrastructure", "infrastructure/controllers"}
+
+// webmailHosts are the names that answer the webmail: its hostname under its
+// Flux variable and as it is in production, and the wildcards that cover it.
+var webmailHosts = map[string]bool{
+	"mail.${domain}": true, "mail.platform.devantler.tech": true,
+	"*.${domain}": true, "*.platform.devantler.tech": true, "*.devantler.tech": true,
+}
+
+// webmailHostIn returns the first webmail hostname set under a key that names
+// hosts, anywhere in a Helm value tree. A callback URL that only contains the
+// name (Dex's redirect list) is not one.
+func webmailHostIn(value any, underHostKey bool) string {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, nested := range v {
+			name := strings.ToLower(key)
+			isHost := name == "host" || name == "hosts" || name == "hostname" || name == "hostnames"
+			if host := webmailHostIn(nested, isHost); host != "" {
+				return host
+			}
+		}
+	case []any:
+		for _, nested := range v {
+			if host := webmailHostIn(nested, underHostKey); host != "" {
+				return host
+			}
+		}
+	case string:
+		if underHostKey && webmailHosts[v] {
+			return v
+		}
+	}
+	return ""
+}
+
+// policyRules returns a policy's rules: its spec, or each of its specs.
+func policyRules(policy map[string]any) []map[string]any {
+	var rules []map[string]any
+	if spec, ok := policy["spec"].(map[string]any); ok {
+		rules = append(rules, spec)
+	}
+	specs, _ := policy["specs"].([]any)
+	for _, item := range specs {
+		if rule, ok := item.(map[string]any); ok {
+			rules = append(rules, rule)
+		}
+	}
+	return rules
+}
 
 func root() string {
 	_, file, _, _ := runtime.Caller(0)
@@ -278,31 +332,71 @@ func TestBulwarkRunsRestricted(t *testing.T) {
 }
 
 // Bulwark's server may reach only Stalwart's web side on 443, and the names it
-// resolves on the way. Nothing may reach Bulwark yet: no ingress rule, no
-// route. The swap step that serves it behind GitHub SSO changes this test.
-func TestBulwarkReachesOnlyStalwartAndIsNotRoutedYet(t *testing.T) {
+// resolves on the way. Only the auth-proxy's pods may reach Bulwark, on the
+// port it serves: oauth2-proxy is the one thing in front of them, so a request
+// that did not pass the GitHub SSO gate has no path to it.
+func TestBulwarkReachesOnlyStalwartAndAdmitsOnlyTheAuthProxy(t *testing.T) {
 	objects := production(t)
 	deny := mapping(t, object(t, objects, "NetworkPolicy", "default-deny")["spec"])
 	if !reflect.DeepEqual(deny, map[string]any{"podSelector": map[string]any{}, "policyTypes": []any{"Ingress", "Egress"}}) {
 		t.Fatal("the namespace must deny all ingress and egress by default")
 	}
-	var policies []map[string]any
+	// Allow policies add up, so one permissive policy anywhere undoes the rest.
+	// The namespace holds exactly the default deny and the one Cilium policy.
+	var policies, native []map[string]any
 	for _, item := range objects {
 		metadata, _ := item["metadata"].(map[string]any)
-		if metadata["namespace"] == namespace && strings.HasSuffix(item["kind"].(string), "NetworkPolicy") && item["kind"] != "NetworkPolicy" {
+		kind := item["kind"].(string)
+		if metadata["namespace"] != namespace || !strings.HasSuffix(kind, "NetworkPolicy") {
+			continue
+		}
+		if kind == "NetworkPolicy" {
+			native = append(native, item)
+		} else {
 			policies = append(policies, item)
 		}
 	}
+	if len(native) != 1 {
+		t.Fatalf("the default deny must be the only NetworkPolicy in the namespace, got %d", len(native))
+	}
 	if len(policies) != 1 || policies[0]["kind"] != "CiliumNetworkPolicy" {
 		t.Fatalf("Bulwark must have exactly one Cilium allow policy, got %d", len(policies))
+	}
+	// No cluster-wide policy may admit anything to Bulwark: one that allows
+	// ingress must be limited to another namespace.
+	for _, layer := range productionLayers {
+		for _, item := range render(t, "k8s/providers/hetzner/"+layer) {
+			kind, _ := item["kind"].(string)
+			if !strings.HasSuffix(kind, "ClusterwideNetworkPolicy") && !strings.HasSuffix(kind, "AdminNetworkPolicy") {
+				continue
+			}
+			for _, rule := range policyRules(item) {
+				if rule["ingress"] == nil {
+					continue
+				}
+				selector, _ := rule["endpointSelector"].(map[string]any)
+				labels, _ := selector["matchLabels"].(map[string]any)
+				target, _ := labels["k8s:io.kubernetes.pod.namespace"].(string)
+				if target == "" || target == namespace {
+					t.Fatalf("%s %s in %s admits ingress and may select Bulwark", kind, mapping(t, item["metadata"])["name"], layer)
+				}
+			}
+		}
 	}
 	spec := mapping(t, policies[0]["spec"])
 	if !reflect.DeepEqual(spec["endpointSelector"], map[string]any{"matchLabels": map[string]any{"k8s:app.kubernetes.io/name": "bulwark", "k8s:app.kubernetes.io/instance": "bulwark"}}) {
 		t.Fatal("the allow policy must select Bulwark's pods")
 	}
-	for _, key := range []string{"ingress", "ingressDeny", "egressDeny"} {
+	wantIngress := []any{map[string]any{
+		"fromEndpoints": []any{map[string]any{"matchLabels": map[string]any{"app": "auth-proxy", "k8s:io.kubernetes.pod.namespace": "oauth2-proxy"}}},
+		"toPorts":       []any{map[string]any{"ports": []any{map[string]any{"port": "3000", "protocol": "TCP"}}}},
+	}}
+	if !reflect.DeepEqual(spec["ingress"], wantIngress) {
+		t.Fatalf("ingress must be exactly the auth-proxy's pods on 3000, so SSO cannot be bypassed, got %v", spec["ingress"])
+	}
+	for _, key := range []string{"ingressDeny", "egressDeny"} {
 		if _, present := spec[key]; present {
-			t.Fatalf("no %s rule is admitted before the route exists", key)
+			t.Fatalf("no %s rule is part of the reviewed policy", key)
 		}
 	}
 	stalwart := "stalwart.${domain}"
@@ -322,22 +416,168 @@ func TestBulwarkReachesOnlyStalwartAndIsNotRoutedYet(t *testing.T) {
 	if !reflect.DeepEqual(spec["egress"], wantEgress) {
 		t.Fatalf("egress must be exactly Stalwart's web side on 443 and its DNS lookup, got %v", spec["egress"])
 	}
+}
+
+// The public route ends at oauth2-proxy and nowhere else: it names no Bulwark
+// backend, adds no request header (a forwarded identity header would be the
+// client's word), serves one hostname and is DNS-only. Nothing else routes to
+// the namespace, and no other route serves the webmail's hostname.
+func TestBulwarkIsRoutedOnlyThroughTheSSOGate(t *testing.T) {
+	objects := production(t)
+	route := object(t, objects, "HTTPRoute", "bulwark")
+	metadata := mapping(t, route["metadata"])
+	if mapping(t, metadata["annotations"])["external-dns.kubernetes.io/cloudflare-proxied"] != "false" {
+		t.Fatal("the webmail's hostname must be published DNS-only, like every company Email host")
+	}
+	spec := mapping(t, route["spec"])
+	if !reflect.DeepEqual(spec["hostnames"], []any{"mail.${domain}"}) {
+		t.Fatalf("the route must serve the webmail's one hostname, got %v", spec["hostnames"])
+	}
+	wantRules := []any{map[string]any{
+		"filters": []any{map[string]any{
+			"type": "ResponseHeaderModifier",
+			"responseHeaderModifier": map[string]any{"set": []any{
+				map[string]any{"name": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload"},
+			}},
+		}},
+		"backendRefs": []any{map[string]any{"name": "oauth2-proxy", "namespace": "oauth2-proxy", "port": 80}},
+	}}
+	if !reflect.DeepEqual(spec["rules"], wantRules) {
+		t.Fatalf("the route must send everything to oauth2-proxy and change only the HSTS header, got %v", spec["rules"])
+	}
 	for _, item := range objects {
 		kind, _ := item["kind"].(string)
 		if !strings.HasSuffix(kind, "Route") && kind != "Ingress" && kind != "ReferenceGrant" {
 			continue
 		}
-		metadata, _ := item["metadata"].(map[string]any)
-		if metadata["namespace"] == namespace {
-			t.Fatalf("%s %s: nothing routes to Bulwark before the SSO-gated swap", kind, metadata["name"])
+		meta, _ := item["metadata"].(map[string]any)
+		if meta["namespace"] == namespace && (kind != "HTTPRoute" || meta["name"] != "bulwark") {
+			t.Fatalf("%s %s: only the SSO route may exist in the bulwark namespace", kind, meta["name"])
+		}
+		if meta["namespace"] == namespace {
+			continue
 		}
 		encoded, err := json.Marshal(item["spec"])
 		if err != nil {
 			t.Fatal(err)
 		}
 		if strings.Contains(string(encoded), `"namespace":"bulwark"`) {
-			t.Fatalf("%s %s/%s refers to the bulwark namespace", kind, metadata["namespace"], metadata["name"])
+			t.Fatalf("%s %s/%s refers to the bulwark namespace", kind, meta["namespace"], meta["name"])
 		}
+	}
+	// No other route, in any layer production applies, may answer the webmail's
+	// hostname: under its Flux variable or its literal name, by a wildcard that
+	// covers it, or by naming no hostname on the TLS listener, which matches
+	// every host.
+	for _, layer := range productionLayers {
+		for _, item := range render(t, "k8s/providers/hetzner/"+layer) {
+			kind, _ := item["kind"].(string)
+			// A chart can render a route from its values, which this render does
+			// not execute, so the hostnames in them are read instead.
+			if kind == "HelmRelease" {
+				values := mapping(t, item["spec"])["values"]
+				if host := webmailHostIn(values, false); host != "" {
+					t.Fatalf("HelmRelease %s in %s configures %q as a hostname, so a chart could serve the webmail's host without the SSO gate", mapping(t, item["metadata"])["name"], layer, host)
+				}
+			}
+			if !strings.HasSuffix(kind, "Route") || kind == "TCPRoute" || kind == "UDPRoute" {
+				continue
+			}
+			meta, _ := item["metadata"].(map[string]any)
+			if meta["namespace"] == namespace && meta["name"] == "bulwark" {
+				continue
+			}
+			spec := mapping(t, item["spec"])
+			hostnames, _ := spec["hostnames"].([]any)
+			for _, hostname := range hostnames {
+				if name, _ := hostname.(string); webmailHosts[name] {
+					t.Fatalf("%s %s/%s in %s answers %v, so the webmail could be reached without the SSO gate", kind, meta["namespace"], meta["name"], layer, hostname)
+				}
+			}
+			if len(hostnames) == 0 {
+				for _, parent := range sequence(t, spec["parentRefs"]) {
+					if mapping(t, parent)["sectionName"] != "http" {
+						t.Fatalf("%s %s/%s in %s names no hostname on a listener other than plain HTTP, which would match the webmail's", kind, meta["namespace"], meta["name"], layer)
+					}
+				}
+			}
+		}
+	}
+}
+
+// The SSO chain in front of Bulwark: oauth2-proxy may be named by Bulwark's
+// route, the auth-proxy forwards mail.${domain} to the Bulwark Service only,
+// and is allowed to reach it, with the scheme the client used.
+func TestBulwarkSitsBehindTheSSOChain(t *testing.T) {
+	objects := render(t, "k8s/providers/hetzner/infrastructure/controllers")
+	var dynamic, staticConfig string
+	var grants []any
+	var authProxyEgress []any
+	for _, item := range objects {
+		metadata, _ := item["metadata"].(map[string]any)
+		name, kind := metadata["name"], item["kind"]
+		switch {
+		case kind == "ConfigMap" && name == "auth-proxy-config":
+			config := mapping(t, item["data"])
+			dynamic, _ = config["dynamic.yaml"].(string)
+			staticConfig, _ = config["traefik.yaml"].(string)
+		case kind == "ReferenceGrant" && name == "allow-oauth2-proxy-backends":
+			grants = append(grants, sequence(t, mapping(t, item["spec"])["from"])...)
+		case kind == "CiliumNetworkPolicy" && name == "allow-auth-proxy":
+			authProxyEgress = sequence(t, mapping(t, item["spec"])["egress"])
+		}
+	}
+	if dynamic == "" || staticConfig == "" || len(grants) == 0 || len(authProxyEgress) == 0 {
+		t.Fatal("the controllers render must hold the auth-proxy's routing, its egress and oauth2-proxy's ReferenceGrant")
+	}
+	granted := 0
+	for _, entry := range grants {
+		if reflect.DeepEqual(entry, map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "namespace": namespace}) {
+			granted++
+		}
+	}
+	if granted != 1 {
+		t.Fatalf("oauth2-proxy's ReferenceGrant must admit Bulwark's route exactly once, got %d", granted)
+	}
+	// TRUSTED_PROXY_DEPTH=1 is right only while the auth-proxy trusts no one's
+	// forwarded headers: its one entry point may carry nothing but its address.
+	var static map[string]any
+	if err := yaml.Unmarshal([]byte(staticConfig), &static); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(mapping(t, static["entryPoints"]), map[string]any{"web": map[string]any{"address": ":8080"}}) {
+		t.Fatalf("the auth-proxy's entry point must not trust forwarded headers, got %v", static["entryPoints"])
+	}
+	var http map[string]any
+	if err := yaml.Unmarshal([]byte(dynamic), &http); err != nil {
+		t.Fatal(err)
+	}
+	root := mapping(t, http["http"])
+	router := mapping(t, mapping(t, root["routers"])["bulwark"])
+	wantRouter := map[string]any{"rule": "Host(`mail.${domain}`)", "entryPoints": []any{"web"}, "middlewares": []any{"forwarded-proto-https"}, "service": "bulwark"}
+	if !reflect.DeepEqual(router, wantRouter) {
+		t.Fatalf("the auth-proxy must route mail.${domain} to Bulwark with the client's scheme restored, got %v", router)
+	}
+	scheme := mapping(t, mapping(t, root["middlewares"])["forwarded-proto-https"])
+	if !reflect.DeepEqual(scheme, map[string]any{"headers": map[string]any{"customRequestHeaders": map[string]any{"X-Forwarded-Proto": "https"}}}) {
+		t.Fatalf("the scheme middleware must set X-Forwarded-Proto to https and nothing else, got %v", scheme)
+	}
+	service := mapping(t, mapping(t, mapping(t, root["services"])["bulwark"])["loadBalancer"])
+	if !reflect.DeepEqual(service["servers"], []any{map[string]any{"url": "http://bulwark.bulwark.svc.cluster.local:80"}}) {
+		t.Fatalf("the auth-proxy must forward only to the Bulwark Service, got %v", service["servers"])
+	}
+	wantEgress := map[string]any{
+		"toEndpoints": []any{map[string]any{"matchLabels": map[string]any{"k8s:io.kubernetes.pod.namespace": namespace, "k8s:app.kubernetes.io/name": "bulwark", "k8s:app.kubernetes.io/instance": "bulwark"}}},
+		"toPorts":     []any{map[string]any{"ports": []any{map[string]any{"port": "3000", "protocol": "TCP"}}}},
+	}
+	found := 0
+	for _, rule := range authProxyEgress {
+		if reflect.DeepEqual(rule, wantEgress) {
+			found++
+		}
+	}
+	if found != 1 {
+		t.Fatalf("the auth-proxy must have exactly one egress rule to Bulwark's pods on 3000, got %d", found)
 	}
 }
 

@@ -100,7 +100,7 @@ jobs:
           # The agent replaces this module with the copy beside it: the release does not build on the fixed OTLP log API.
           git -C ../cluster-agent apply "${CLUSTER_AGENT_PATCH}"
           git diff --check
-          go test -tags slicelabels ./ebpftracer ./node ./logs
+          go test -tags slicelabels ./containers ./ebpftracer ./node ./logs
           # The agent still reads Prometheus labels as a slice, which newer releases put behind this tag.
           CGO_ENABLED=1 go build -mod=readonly -tags slicelabels \
             -ldflags "-extldflags='-Wl,-z,lazy' -X 'github.com/coroot/coroot-node-agent/flags.Version=${VERSION}'" \

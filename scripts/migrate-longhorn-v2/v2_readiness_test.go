@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -68,6 +69,82 @@ func TestV2RuntimeRejectsTheEarlierRebuiltPermanentWorkerRoute(t *testing.T) {
 	s, managers := v2ReadinessFixtureForRoute(true)
 	if verifyV2Runtime(s, managers, pools, runtimeStockImage) == nil {
 		t.Fatal("the temporary-only route accepted raw storage on original workers")
+	}
+}
+
+func TestV2RuntimeRequiresAnExactBindingForTheRetainedReserve(t *testing.T) {
+	pools, err := configuredMigrationPools(poolConfigFixture())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, managers := v2ReadinessFixture()
+	var owner object
+	for _, node := range s.nodes {
+		if text(node, "metadata", "labels", migrationPoolLabel) == "v2" {
+			owner = node
+			break
+		}
+	}
+	node := text(owner, "metadata", "name")
+	storage, err := indexed(s.storageNodes)
+	if err != nil || node == "" {
+		t.Fatal("the fixture needs the retained-layout storage worker")
+	}
+	lh := storage[node]
+	spec := valueObject(lh, "spec", "disks")
+	statuses := valueObject(lh, "status", "diskStatus")
+	disk := blockDisks()["longhorn-v2"].(object)
+	spec["longhorn-v2-retained"] = disk
+	primary := valueObject(lh, "status", "diskStatus", "longhorn-v2")
+	primary["instanceManagerName"] = "manager-for-retained-worker"
+	statuses["longhorn-v2-retained"] = object{
+		"diskUUID": "retained-disk", "diskPath": text(disk, "path"), "diskType": "block", "diskDriver": "aio",
+		"instanceManagerName": "manager-for-retained-worker",
+		"conditions":          []any{object{"type": "Ready", "status": "True"}, object{"type": "Schedulable", "status": "True"}},
+	}
+	if verifyV2Runtime(s, managers, pools, runtimeStockImage) == nil {
+		t.Fatal("an additional disk was accepted without a verified binding")
+	}
+	binding := cnpgRecoveryDiskBinding{Selection: temporaryReserveSelection, Node: node, NodeUID: text(lh, "metadata", "uid"),
+		DiskUUID: "retained-disk", InstanceManager: "manager-for-retained-worker", DiskName: "longhorn-v2-retained"}
+	s.reserve = &binding
+	if err := verifyV2Runtime(s, managers, pools, runtimeStockImage); err != nil {
+		t.Fatal("the exact bound reserve was rejected", err)
+	}
+	status := statuses["longhorn-v2-retained"].(object)
+	status["conditions"] = []any{object{"type": "Ready", "status": "True"}, object{"type": "Schedulable", "status": "False", "reason": "DiskPressure"}}
+	if err := verifyV2Runtime(s, managers, pools, runtimeStockImage); err != nil {
+		t.Fatal("a healthy reserve carrying existing copies was rejected under disk pressure", err)
+	}
+	// A closed reserve stays part of the runtime only while its replicas match.
+	disk["allowScheduling"] = false
+	replica := object{"apiVersion": "longhorn.io/v1beta2", "kind": "Replica",
+		"metadata": object{"name": "retained-replica", "namespace": "longhorn-system",
+			"uid": "12345678-1234-4234-8234-000000000001", "resourceVersion": "1"},
+		"spec": object{"nodeID": node, "diskID": binding.DiskUUID, "diskPath": text(disk, "path"),
+			"dataEngine": "v2", "volumeSize": "1073741824", "healthyAt": "2026-11-28T00:00:00Z"}}
+	status["storageMaximum"], status["storageScheduled"] = float64(96*recoveryGiB), float64(recoveryGiB)
+	status["scheduledReplica"] = object{"retained-replica": float64(recoveryGiB)}
+	replicas := s.replicas
+	s.replicas = append(slices.Clone(replicas), replica)
+	if err := verifyV2Runtime(s, managers, pools, runtimeStockImage); err != nil {
+		t.Fatal("a closed reserve with an exact replica ledger was rejected", err)
+	}
+	status["scheduledReplica"] = object{"another-replica": float64(recoveryGiB)}
+	if verifyV2Runtime(s, managers, pools, runtimeStockImage) == nil {
+		t.Fatal("a closed reserve was accepted with a ledger that does not match its replicas")
+	}
+	s.replicas = replicas
+	status["storageScheduled"], status["scheduledReplica"] = float64(0), object{}
+	disk["allowScheduling"] = true
+	status["diskUUID"] = primary["diskUUID"]
+	if verifyV2Runtime(s, managers, pools, runtimeStockImage) == nil {
+		t.Fatal("the reserve reused the primary disk identity")
+	}
+	status["diskUUID"] = binding.DiskUUID
+	status["diskPath"] = "/dev/another-path"
+	if verifyV2Runtime(s, managers, pools, runtimeStockImage) == nil {
+		t.Fatal("a different raw mapper was accepted")
 	}
 }
 
