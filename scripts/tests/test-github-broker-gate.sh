@@ -41,7 +41,7 @@ fail() {
   printf 'FAIL: github-broker gate: %s\n' "$1" >&2
   exit 1
 }
-for tool in curl docker jq openssl xxd yq; do
+for tool in curl docker jq kubectl openssl xxd yq; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
 
@@ -55,7 +55,10 @@ hcm='.static_resources.listeners[0].filter_chains[0].filters[0].typed_config'
 filters="${hcm}.http_filters"
 
 image="$(yq '.spec.template.spec.containers[] | select(.name == "gate") | .image' "${deployment}")"
-[[ "${image}" == docker.io/envoyproxy/envoy:*@sha256:* ]] || fail "unexpected gate image: ${image}"
+[[ "${image}" =~ ^docker\.io/envoyproxy/envoy:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]] || fail "unexpected gate image: ${image}"
+# This container holds both Apps' keys.
+octo_image="$(yq '.spec.template.spec.containers[] | select(.name == "octo-sts") | .image' "${deployment}")"
+[[ "${octo_image}" =~ ^ghcr\.io/octo-sts/app:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]] || fail "unexpected octo-sts image: ${octo_image}"
 args="$(yq -o=json -I=0 '.spec.template.spec.containers[] | select(.name == "gate") | .args' "${deployment}")"
 [[ "${args}" == '["--config-path","/etc/github-broker/gate/envoy.yaml","--log-level","warn"]' ]] ||
   fail "unexpected gate args: ${args}"
@@ -106,72 +109,126 @@ allowed="$(yq -o=json -I=0 "[${rbac} | .policies | to_entries[] | {\"policy\": .
 [[ "${allowed}" == "[{\"policy\":\"devantler-tech-workflows\",\"principals\":[{\"sourced_metadata\":{\"metadata_source\":\"DYNAMIC\",\"metadata_matcher\":{\"filter\":\"envoy.filters.http.jwt_authn\",\"path\":[{\"key\":\"github_actions\"},{\"key\":\"repository_owner_id\"}],\"value\":{\"string_match\":{\"exact\":\"${org_id}\"}}}}}]}]" ]] ||
   fail "the allowed callers changed: ${allowed}"
 
-# reviewed <broker directory>: everything that decides who reaches octo-sts, as one JSON document. The
+# reviewed <repository>: everything that decides who reaches octo-sts, as it is rendered for production, as
+# one JSON document: every object of the apps layer in the broker's namespace or naming the broker, the
+# broker's own layer, and the Flux Kustomization that applies it. The gate's configuration is kept as text
+# without its comment lines, since Flux and Envoy read the text and not what a parser makes of it. The
 # images are left out: their pins are checked above and move on their own.
 reviewed() {
-  local gate
-  gate="$(yq -o=json -I=0 '.data["envoy.yaml"] | from_yaml' "$1/server/config-map-gate.yaml")" || return 1
-  jq -nS --argjson gate "${gate}" \
-    --argjson deployment "$(yq -o=json -I=0 'del(.spec.template.spec.containers[].image)' "$1/server/deployment.yaml")" \
-    --argjson service "$(yq -o=json -I=0 '.' "$1/service.yaml")" \
-    --argjson route "$(yq -o=json -I=0 '.' "$1/http-route.yaml")" \
-    --argjson cilium "$(yq -o=json -I=0 '.' "$1/cilium-network-policy.yaml")" \
-    --argjson network "$(yq -o=json -I=0 '.' "$1/network-policy.yaml")" \
-    --argjson files "$(yq -o=json -I=0 '.' "$1/kustomization.yaml")" \
-    --argjson server "$(yq -o=json -I=0 '.' "$1/server/kustomization.yaml")" \
-    '{gate: $gate, deployment: $deployment, service: $service, route: $route, cilium: $cilium, network: $network, files: $files, server: $server}'
+  local apps server flux
+  apps="$(kubectl kustomize "$1/k8s/providers/hetzner/apps" | yq -o=json -I=0 '.' | jq -cs '[.[] | select(tostring | test("github-broker"))]')" || return 1
+  server="$(kubectl kustomize "$1/k8s/providers/hetzner/apps/github-broker/server" | yq -o=json -I=0 '.' | jq -cs '.')" || return 1
+  flux="$(yq -o=json -I=0 '.' "$1/k8s/clusters/prod/flux-kustomization-github-broker.yaml" | jq -cs '.')" || return 1
+  jq -nS --argjson apps "${apps}" --argjson server "${server}" --argjson flux "${flux}" '
+    def plain: if .kind == "ConfigMap" then .data |= map_values(split("\n") | map(select(test("^ *#") | not))) else . end
+      | if .kind == "Deployment" then del(.spec.template.spec.containers[].image) else . end;
+    {apps: ($apps | map(plain) | sort_by(.kind, .metadata.name)), server: ($server | map(plain) | sort_by(.kind, .metadata.name)), flux: $flux}'
 }
+# placeholders <repository>: every placeholder Flux would substitute in the broker's files, comments
+# included, other than the domain. One with a default, or one spread over lines, could delete what is
+# between its ends.
+placeholders() {
+  grep -rnE '[$][{]' "$1/k8s/providers/hetzner/apps/github-broker" "$1/k8s/clusters/prod/flux-kustomization-github-broker.yaml" |
+    sed 's/[$][{]domain[}]//g' | grep -E '[$][{]' || true
+}
+# named_elsewhere <repository>: the files outside the broker's own that name it, beyond the reviewed ones.
+named_elsewhere() {
+  grep -rl 'github-broker' "$1/k8s" | sed "s#^$1/##" | grep -v '^k8s/providers/hetzner/apps/github-broker/' |
+    grep -vFx -e k8s/providers/hetzner/apps/kustomization.yaml -e k8s/clusters/prod/kustomization.yaml \
+      -e k8s/clusters/prod/flux-kustomization-github-broker.yaml -e k8s/bases/infrastructure/vault-config/job.yaml \
+      -e k8s/bases/infrastructure/cluster-security-exceptions/github-broker-gate.yaml \
+      -e k8s/bases/infrastructure/cluster-security-exceptions/kustomization.yaml || true
+}
+[[ -z "$(placeholders "${root}")" ]] || fail "the broker's files have a placeholder besides the domain: $(placeholders "${root}")"
+[[ -z "$(named_elsewhere "${root}")" ]] || fail "another file names the broker: $(named_elsewhere "${root}")"
 golden="${root}/scripts/tests/github-broker-gate.reviewed.json"
-reviewed "${dir}" >"${work}/now.json" || fail 'the broker cannot be read'
+reviewed "${root}" >"${work}/now.json" || fail 'the broker cannot be rendered'
 if ! diff -u "${golden}" "${work}/now.json" >"${work}/reviewed.diff"; then
   cat "${work}/reviewed.diff" >&2
   fail "what decides who reaches octo-sts is not what was reviewed. Review each line above, then write it to ${golden#"${root}/"}"
 fi
-# Each of these opens a way around the gate that no named rule above looks for.
+# Each of these opens a way around the gate that no named rule above looks for. It is refused by the
+# reviewed document, by the placeholder rule or by the rule on who names the broker.
+mkdir -p "${work}/loose"
+cp -R "${root}/k8s" "${work}/loose/k8s"
 loosenings=0
-while IFS=$'\t' read -r file mutation; do
-  rm -rf "${work:?}/loose"
-  cp -R "${dir}" "${work}/loose"
-  if [[ "${file}" == gate ]]; then
-    yq '.data["envoy.yaml"]' "${dir}/server/config-map-gate.yaml" | yq "${mutation}" >"${work}/loose.yaml"
-    CONFIG="$(cat "${work}/loose.yaml")" yq -i '.data["envoy.yaml"] = strenv(CONFIG)' "${work}/loose/server/config-map-gate.yaml"
-  else
-    yq -i "${mutation}" "${work}/loose/${file}"
+while IFS=$'\t' read -r file kind mutation; do
+  case "${file}" in
+    gate) path=k8s/providers/hetzner/apps/github-broker/server/config-map-gate.yaml ;;
+    k8s/*) path="${file}" ;;
+    *) path="k8s/providers/hetzner/apps/github-broker/${file}" ;;
+  esac
+  [[ "${kind}" == new ]] || cp "${root}/${path}" "${work}/before"
+  case "${kind}" in
+    config)
+      yq '.data["envoy.yaml"]' "${root}/${path}" | yq "${mutation}" >"${work}/loose.yaml"
+      CONFIG="$(cat "${work}/loose.yaml")" yq -i '.data["envoy.yaml"] = strenv(CONFIG)' "${work}/loose/${path}"
+      ;;
+    object) yq -i "${mutation}" "${work}/loose/${path}" ;;
+    text) perl -0pi -e "${mutation}" "${work}/loose/${path}" ;;
+    append) printf '%b' "${mutation}" >>"${work}/loose/${path}" ;;
+    new) printf '%b' "${mutation}" >"${work}/loose/${path}" ;;
+    *) fail "unknown kind of loosening: ${kind}" ;;
+  esac
+  [[ "${kind}" == new ]] || ! cmp -s "${work}/before" "${work}/loose/${path}" || fail "the loosening changed nothing: ${file} ${mutation}"
+  if [[ -z "$(placeholders "${work}/loose")" && -z "$(named_elsewhere "${work}/loose")" ]]; then
+    reviewed "${work}/loose" >"${work}/loose.json" 2>/dev/null || true
+    ! diff -q "${golden}" "${work}/loose.json" >/dev/null || fail "this would pass unreviewed: ${file} ${mutation}"
   fi
-  reviewed "${work}/loose" >"${work}/loose.json" || fail "the loosened broker cannot be read: ${mutation}"
-  ! diff -q "${golden}" "${work}/loose.json" >/dev/null || fail "this would pass unreviewed: ${file} ${mutation}"
+  if [[ "${kind}" == new ]]; then rm -f "${work:?}/loose/${path:?}"; else cp "${work}/before" "${work}/loose/${path}"; fi
   loosenings=$((loosenings + 1))
 done <<'CASES'
-gate	.static_resources.clusters[1].transport_socket.typed_config.common_tls_context.validation_context.trust_chain_verification = "ACCEPT_UNTRUSTED"
-gate	.static_resources.listeners[0].default_filter_chain = {"filters": [{"name": "envoy.filters.network.tcp_proxy"}]}
-gate	.static_resources.listeners[0].filter_chains += [{"filters": []}]
-gate	.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.route_config.virtual_hosts[0].routes |= [{"match": {"path": "/sts/exchange", "headers": [{"name": "x-open", "present_match": true}]}, "route": {"cluster": "octo_sts"}, "typed_per_filter_config": {"envoy.filters.http.jwt_authn": {"disabled": true}}}] + .
-gate	del(.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.route_config.virtual_hosts[0].routes[0].match.headers)
-gate	del(.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.route_config.virtual_hosts[0].routes[0].match.headers[1])
-gate	.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.route_config.request_headers_to_add = [{"header": {"key": "authorization", "value": "x"}}]
-gate	.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters[0].typed_config.bypass_cors_preflight = true
-gate	.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters[0].typed_config.providers.github_actions.from_params = ["token"]
-gate	.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters[1].typed_config.shadow_rules = {}
-gate	.static_resources.clusters[0].load_assignment.endpoints[0].lb_endpoints += [{}]
-gate	.admin = {"address": {"socket_address": {"address": "0.0.0.0", "port_value": 9901}}}
-gate	.dynamic_resources = {}
-server/deployment.yaml	.spec.template.spec.containers[1].env += [{"name": "HTTPS_PROXY", "value": "http://proxy.example"}]
-server/deployment.yaml	.spec.template.spec.containers[1].envFrom = [{"configMapRef": {"name": "x"}}]
-server/deployment.yaml	.spec.template.spec.containers += [{"name": "extra"}]
-server/deployment.yaml	.spec.template.spec.initContainers = [{"name": "extra"}]
-server/deployment.yaml	.spec.template.spec.hostNetwork = true
-server/deployment.yaml	.spec.template.spec.containers[1].args = ["x"]
-cilium-network-policy.yaml	.spec.egress[0].toFQDNs += [{"matchPattern": "*"}]
-cilium-network-policy.yaml	.spec.ingress[0].fromEntities = ["all"]
-cilium-network-policy.yaml	.spec.endpointSelector = {}
-network-policy.yaml	.spec.policyTypes = ["Egress"]
-service.yaml	.spec.type = "LoadBalancer"
-service.yaml	.spec.ports += [{"name": "octo", "port": 8080, "targetPort": 8080}]
-http-route.yaml	.spec.rules += [{"backendRefs": [{"name": "other", "port": 80}]}]
-kustomization.yaml	.patches = [{"path": "x.yaml"}]
-server/kustomization.yaml	.resources += ["other.yaml"]
+gate	config	.static_resources.clusters[1].transport_socket.typed_config.common_tls_context.validation_context.trust_chain_verification = "ACCEPT_UNTRUSTED"
+gate	config	.static_resources.listeners[0].default_filter_chain = {"filters": [{"name": "envoy.filters.network.tcp_proxy"}]}
+gate	config	.static_resources.listeners[0].filter_chains += [{"filters": []}]
+gate	config	.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.route_config.virtual_hosts[0].routes |= [{"match": {"path": "/sts/exchange", "headers": [{"name": "x-open", "present_match": true}]}, "route": {"cluster": "octo_sts"}, "typed_per_filter_config": {"envoy.filters.http.jwt_authn": {"disabled": true}}}] + .
+gate	config	del(.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.route_config.virtual_hosts[0].routes[0].match.headers)
+gate	config	del(.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.route_config.virtual_hosts[0].routes[0].match.headers[1])
+gate	config	.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.route_config.request_headers_to_add = [{"header": {"key": "authorization", "value": "x"}}]
+gate	config	.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters[0].typed_config.bypass_cors_preflight = true
+gate	config	.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters[0].typed_config.providers.github_actions.from_params = ["token"]
+gate	config	.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters[1].typed_config.shadow_rules = {}
+gate	config	.static_resources.clusters[0].load_assignment.endpoints[0].lb_endpoints += [{}]
+gate	config	.admin = {"address": {"socket_address": {"address": "0.0.0.0", "port_value": 9901}}}
+gate	config	.dynamic_resources = {}
+gate	text	s/( +)transport_socket:/$1!ignore transport_socket:/
+gate	text	s/( +)(- name: authorization\n)/$1# \x24{domain:=\n$1$2/; s/( +)(- name: grpc-metadata-authorization\n +present_match: false\n)/$1$2$1# }\n/
+gate	text	s/( +)(- name: authorization\n)/$1# \x24{x:-\n$1$2/
+gate	object	.metadata.name = "other"
+gate	object	.metadata.annotations["kustomize.toolkit.fluxcd.io/ssa"] = "Ignore"
+gate	object	.data["extra.yaml"] = "x"
+server/deployment.yaml	object	.spec.template.spec.containers[1].env += [{"name": "HTTPS_PROXY", "value": "http://proxy.example"}]
+server/deployment.yaml	object	.spec.template.spec.containers[1].envFrom = [{"configMapRef": {"name": "x"}}]
+server/deployment.yaml	object	.spec.template.spec.containers += [{"name": "extra"}]
+server/deployment.yaml	object	.spec.template.spec.initContainers = [{"name": "extra"}]
+server/deployment.yaml	object	.spec.template.spec.hostNetwork = true
+server/deployment.yaml	object	.spec.template.spec.containers[1].args = ["x"]
+cilium-network-policy.yaml	object	.spec.egress[0].toFQDNs += [{"matchPattern": "*"}]
+cilium-network-policy.yaml	object	.spec.ingress[0].fromEntities = ["all"]
+cilium-network-policy.yaml	object	.spec.endpointSelector = {}
+network-policy.yaml	object	.spec.policyTypes = ["Egress"]
+service.yaml	object	.spec.type = "LoadBalancer"
+service.yaml	object	.spec.ports += [{"name": "octo", "port": 8080, "targetPort": 8080}]
+http-route.yaml	object	.spec.rules += [{"backendRefs": [{"name": "other", "port": 80}]}]
+namespace.yaml	append	---\napiVersion: cilium.io/v2\nkind: CiliumNetworkPolicy\nmetadata: {name: open, namespace: github-broker}\nspec: {endpointSelector: {}, ingress: [{fromEntities: [all]}]}\n
+pod-disruption-budget.yaml	append	---\napiVersion: v1\nkind: Service\nmetadata: {name: open, namespace: github-broker}\nspec: {ports: [{port: 8080}]}\n
+service-account.yaml	append	---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\nmetadata: {name: github-broker}\n
+external-secret.yaml	object	.spec.data = []
+secret-store.yaml	object	.spec.provider = {}
+kustomization.yaml	object	.namePrefix = "x-"
+kustomization.yaml	object	.labels = [{"pairs": {"a": "b"}}]
+server/kustomization.yaml	object	.images = [{"name": "ghcr.io/octo-sts/app", "newName": "ghcr.io/other/app"}] | .commonAnnotations = {"a": "b"}
+k8s/providers/hetzner/apps/kustomization.yaml	object	.patches += [{"target": {"kind": "CiliumNetworkPolicy", "name": "allow-github-broker"}, "patch": "- op: remove\n  path: /spec/egress"}]
+k8s/clusters/prod/flux-kustomization-github-broker.yaml	object	.spec.patches = [{"patch": "x"}]
+k8s/clusters/prod/flux-kustomization-github-broker.yaml	object	.spec.images = [{"name": "ghcr.io/octo-sts/app", "newName": "ghcr.io/other/app"}]
+k8s/clusters/prod/flux-kustomization-github-broker.yaml	object	.spec.path = "elsewhere"
+k8s/clusters/prod/flux-kustomization-github-broker.yaml	object	.spec.postBuild.substitute = {"domain": "example.com"}
+k8s/providers/hetzner/infrastructure/open.yaml	new	kind: CiliumNetworkPolicy\nmetadata: {name: open, namespace: github-broker}\n
 CASES
-((loosenings == 28)) || fail "only ${loosenings} loosenings were tried"
+((loosenings == 46)) || fail "only ${loosenings} loosenings were tried"
+for bad in ghcr.io/evil/app:latest ghcr.io/octo-sts/app:0.14.4 'ghcr.io/octo-sts/app@sha256:0000000000000000000000000000000000000000000000000000000000000000' ghcr.io/octo-sts/app-x:1@sha256:0000000000000000000000000000000000000000000000000000000000000000; do
+  [[ ! "${bad}" =~ ^ghcr\.io/octo-sts/app:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]] || fail "this octo-sts image would pass: ${bad}"
+done
 
 # --- 2. Behaviour -------------------------------------------------------------
 

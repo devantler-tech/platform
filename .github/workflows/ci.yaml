@@ -662,6 +662,7 @@ jobs:
               - 'scripts/kagent-claude-harness/**'
               - 'scripts/tests/test-anthropic-proxy-envoy-config.sh'
               - 'scripts/tests/test-github-broker-gate.sh'
+              - 'scripts/tests/github-broker-gate.reviewed.json'
               - 'scripts/tests/test-oidc-issuer.sh'
               - 'talos/**'
               - 'scripts/select-velero-rebuild-backups.jq'
