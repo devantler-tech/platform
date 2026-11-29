@@ -10,20 +10,90 @@ import (
 	"errors"
 	"io"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 )
 
-const namespace = "bulwark"
+const (
+	namespace = "bulwark"
+	// ssoNamespace holds oauth2-proxy and the auth-proxy behind it.
+	ssoNamespace = "oauth2-proxy"
+)
 
-// The production layers Flux applies, in which a route or a policy could be
-// declared.
-var productionLayers = []string{"apps", "infrastructure", "infrastructure/controllers"}
+// layer is one directory Flux applies in production, with what it renders to.
+type layer struct {
+	path    string
+	objects []map[string]any
+}
+
+// productionLayers renders everything Flux applies in production from this
+// repository: the cluster's entry point and every Flux Kustomization reached
+// from it. A layer that cannot be read in full fails the test, because a route
+// or a policy could be in it.
+func productionLayers(t *testing.T) []layer {
+	t.Helper()
+	paths := []string{"clusters/prod"}
+	var layers []layer
+	for i := 0; i < len(paths); i++ {
+		objects := render(t, "k8s/"+paths[i])
+		if len(objects) == 0 {
+			t.Fatalf("layer %s renders nothing", paths[i])
+		}
+		layers = append(layers, layer{paths[i], objects})
+		for _, item := range objects {
+			group, _ := item["apiVersion"].(string)
+			if item["kind"] != "Kustomization" || !strings.HasPrefix(group, "kustomize.toolkit.fluxcd.io/") {
+				continue
+			}
+			if dir := layerPath(t, item); dir != "" && !slices.Contains(paths, dir) {
+				paths = append(paths, dir)
+			}
+		}
+	}
+	if len(layers) == 1 {
+		t.Fatal("no Flux Kustomization was found, so no layer was read")
+	}
+	return layers
+}
+
+// layerPath returns the directory of this repository that a Flux Kustomization
+// applies, or nothing for one that applies another repository's artifact. The
+// latter cannot be rendered here, so it must be held to its own namespace, and
+// that may not be one of the sign-in chain's.
+func layerPath(t *testing.T, kustomization map[string]any) string {
+	t.Helper()
+	metadata, spec := mapping(t, kustomization["metadata"]), mapping(t, kustomization["spec"])
+	source := mapping(t, spec["sourceRef"])
+	home, _ := metadata["namespace"].(string)
+	sourceHome, _ := source["namespace"].(string)
+	if sourceHome == "" {
+		sourceHome = home
+	}
+	if source["kind"] == "OCIRepository" && source["name"] == "flux-system" && sourceHome == "flux-system" {
+		for _, field := range []string{"components", "images", "kubeConfig", "namePrefix", "nameSuffix", "patches", "targetNamespace"} {
+			if spec[field] != nil {
+				t.Fatalf("Flux Kustomization %s/%v sets %s, so it applies something other than what its directory renders to", home, metadata["name"], field)
+			}
+		}
+		dir, _ := spec["path"].(string)
+		if dir == "" {
+			t.Fatalf("Flux Kustomization %s/%v names no path", home, metadata["name"])
+		}
+		return path.Clean(dir)
+	}
+	account, _ := spec["serviceAccountName"].(string)
+	if home == "" || account == "" || spec["targetNamespace"] != home || home == namespace || home == ssoNamespace {
+		t.Fatalf("Flux Kustomization %s/%v applies %v %s/%v, which cannot be rendered here, and is not held to a namespace outside the sign-in chain", home, metadata["name"], source["kind"], sourceHome, source["name"])
+	}
+	return ""
+}
 
 // webmailHosts are the names that answer the webmail: its hostname under its
 // Flux variable and as it is in production, and the wildcards that cover it.
@@ -79,17 +149,24 @@ func root() string {
 	return filepath.Clean(filepath.Join(filepath.Dir(file), "../../.."))
 }
 
-func render(t *testing.T, path string) []map[string]any {
+// rendered keeps each render, because several tests read every layer.
+var rendered = map[string][]map[string]any{}
+
+func render(t *testing.T, dir string) []map[string]any {
 	t.Helper()
-	out, err := exec.Command("kubectl", "kustomize", filepath.Join(root(), path)).CombinedOutput()
+	if objects, done := rendered[dir]; done {
+		return objects
+	}
+	out, err := exec.Command("kubectl", "kustomize", filepath.Join(root(), dir)).CombinedOutput()
 	if err != nil {
-		t.Fatalf("render %s: %v: %s", path, err, out)
+		t.Fatalf("render %s: %v: %s", dir, err, out)
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(out))
 	var objects []map[string]any
 	for {
 		var object map[string]any
 		if err := decoder.Decode(&object); errors.Is(err, io.EOF) {
+			rendered[dir] = objects
 			return objects
 		} else if err != nil {
 			t.Fatal(err)
@@ -100,9 +177,14 @@ func render(t *testing.T, path string) []map[string]any {
 	}
 }
 
+// production returns the objects of every production layer.
 func production(t *testing.T) []map[string]any {
 	t.Helper()
-	return render(t, "k8s/providers/hetzner/apps")
+	var objects []map[string]any
+	for _, layer := range productionLayers(t) {
+		objects = append(objects, layer.objects...)
+	}
+	return objects
 }
 
 func mapping(t *testing.T, value any) map[string]any {
@@ -124,6 +206,11 @@ func sequence(t *testing.T, value any) []any {
 }
 
 func object(t *testing.T, objects []map[string]any, kind, name string) map[string]any {
+	t.Helper()
+	return objectIn(t, objects, kind, namespace, name)
+}
+
+func objectIn(t *testing.T, objects []map[string]any, kind, namespace, name string) map[string]any {
 	t.Helper()
 	var found map[string]any
 	for _, item := range objects {
@@ -364,8 +451,8 @@ func TestBulwarkReachesOnlyStalwartAndAdmitsOnlyTheAuthProxy(t *testing.T) {
 	}
 	// No cluster-wide policy may admit anything to Bulwark: one that allows
 	// ingress must be limited to another namespace.
-	for _, layer := range productionLayers {
-		for _, item := range render(t, "k8s/providers/hetzner/"+layer) {
+	for _, layer := range productionLayers(t) {
+		for _, item := range layer.objects {
 			kind, _ := item["kind"].(string)
 			if !strings.HasSuffix(kind, "ClusterwideNetworkPolicy") && !strings.HasSuffix(kind, "AdminNetworkPolicy") {
 				continue
@@ -378,7 +465,7 @@ func TestBulwarkReachesOnlyStalwartAndAdmitsOnlyTheAuthProxy(t *testing.T) {
 				labels, _ := selector["matchLabels"].(map[string]any)
 				target, _ := labels["k8s:io.kubernetes.pod.namespace"].(string)
 				if target == "" || target == namespace {
-					t.Fatalf("%s %s in %s admits ingress and may select Bulwark", kind, mapping(t, item["metadata"])["name"], layer)
+					t.Fatalf("%s %s in %s admits ingress and may select Bulwark", kind, mapping(t, item["metadata"])["name"], layer.path)
 				}
 			}
 		}
@@ -454,7 +541,8 @@ func TestBulwarkIsRoutedOnlyThroughTheSSOGate(t *testing.T) {
 		if meta["namespace"] == namespace && (kind != "HTTPRoute" || meta["name"] != "bulwark") {
 			t.Fatalf("%s %s: only the SSO route may exist in the bulwark namespace", kind, meta["name"])
 		}
-		if meta["namespace"] == namespace {
+		// The grant that lets Bulwark's route name oauth2-proxy is pinned below.
+		if meta["namespace"] == namespace || (kind == "ReferenceGrant" && meta["namespace"] == ssoNamespace && meta["name"] == "allow-oauth2-proxy-backends") {
 			continue
 		}
 		encoded, err := json.Marshal(item["spec"])
@@ -469,15 +557,15 @@ func TestBulwarkIsRoutedOnlyThroughTheSSOGate(t *testing.T) {
 	// hostname: under its Flux variable or its literal name, by a wildcard that
 	// covers it, or by naming no hostname on the TLS listener, which matches
 	// every host.
-	for _, layer := range productionLayers {
-		for _, item := range render(t, "k8s/providers/hetzner/"+layer) {
+	for _, layer := range productionLayers(t) {
+		for _, item := range layer.objects {
 			kind, _ := item["kind"].(string)
 			// A chart can render a route from its values, which this render does
 			// not execute, so the hostnames in them are read instead.
 			if kind == "HelmRelease" {
 				values := mapping(t, item["spec"])["values"]
 				if host := webmailHostIn(values, false); host != "" {
-					t.Fatalf("HelmRelease %s in %s configures %q as a hostname, so a chart could serve the webmail's host without the SSO gate", mapping(t, item["metadata"])["name"], layer, host)
+					t.Fatalf("HelmRelease %s in %s configures %q as a hostname, so a chart could serve the webmail's host without the SSO gate", mapping(t, item["metadata"])["name"], layer.path, host)
 				}
 			}
 			if !strings.HasSuffix(kind, "Route") || kind == "TCPRoute" || kind == "UDPRoute" {
@@ -491,13 +579,13 @@ func TestBulwarkIsRoutedOnlyThroughTheSSOGate(t *testing.T) {
 			hostnames, _ := spec["hostnames"].([]any)
 			for _, hostname := range hostnames {
 				if name, _ := hostname.(string); webmailHosts[name] {
-					t.Fatalf("%s %s/%s in %s answers %v, so the webmail could be reached without the SSO gate", kind, meta["namespace"], meta["name"], layer, hostname)
+					t.Fatalf("%s %s/%s in %s answers %v, so the webmail could be reached without the SSO gate", kind, meta["namespace"], meta["name"], layer.path, hostname)
 				}
 			}
 			if len(hostnames) == 0 {
 				for _, parent := range sequence(t, spec["parentRefs"]) {
 					if mapping(t, parent)["sectionName"] != "http" {
-						t.Fatalf("%s %s/%s in %s names no hostname on a listener other than plain HTTP, which would match the webmail's", kind, meta["namespace"], meta["name"], layer)
+						t.Fatalf("%s %s/%s in %s names no hostname on a listener other than plain HTTP, which would match the webmail's", kind, meta["namespace"], meta["name"], layer.path)
 					}
 				}
 			}
@@ -509,27 +597,12 @@ func TestBulwarkIsRoutedOnlyThroughTheSSOGate(t *testing.T) {
 // route, the auth-proxy forwards mail.${domain} to the Bulwark Service only,
 // and is allowed to reach it, with the scheme the client used.
 func TestBulwarkSitsBehindTheSSOChain(t *testing.T) {
-	objects := render(t, "k8s/providers/hetzner/infrastructure/controllers")
-	var dynamic, staticConfig string
-	var grants []any
-	var authProxyEgress []any
-	for _, item := range objects {
-		metadata, _ := item["metadata"].(map[string]any)
-		name, kind := metadata["name"], item["kind"]
-		switch {
-		case kind == "ConfigMap" && name == "auth-proxy-config":
-			config := mapping(t, item["data"])
-			dynamic, _ = config["dynamic.yaml"].(string)
-			staticConfig, _ = config["traefik.yaml"].(string)
-		case kind == "ReferenceGrant" && name == "allow-oauth2-proxy-backends":
-			grants = append(grants, sequence(t, mapping(t, item["spec"])["from"])...)
-		case kind == "CiliumNetworkPolicy" && name == "allow-auth-proxy":
-			authProxyEgress = sequence(t, mapping(t, item["spec"])["egress"])
-		}
-	}
-	if dynamic == "" || staticConfig == "" || len(grants) == 0 || len(authProxyEgress) == 0 {
-		t.Fatal("the controllers render must hold the auth-proxy's routing, its egress and oauth2-proxy's ReferenceGrant")
-	}
+	objects := production(t)
+	config := mapping(t, objectIn(t, objects, "ConfigMap", ssoNamespace, "auth-proxy-config")["data"])
+	dynamic, _ := config["dynamic.yaml"].(string)
+	staticConfig, _ := config["traefik.yaml"].(string)
+	grants := sequence(t, mapping(t, objectIn(t, objects, "ReferenceGrant", ssoNamespace, "allow-oauth2-proxy-backends")["spec"])["from"])
+	authProxyEgress := sequence(t, mapping(t, objectIn(t, objects, "CiliumNetworkPolicy", ssoNamespace, "allow-auth-proxy")["spec"])["egress"])
 	granted := 0
 	for _, entry := range grants {
 		if reflect.DeepEqual(entry, map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "namespace": namespace}) {
