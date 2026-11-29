@@ -106,6 +106,41 @@ func TestRuntimeSettingsEnableTheCustomerDirectory(t *testing.T) {
 	}
 }
 
+// The maintainer switched on requests and quotes for test customers. Billing is
+// a separate decision, and no other capability is on.
+func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
+	doc := manifest(t, "k8s/providers/hetzner/apps/business-site/external-secret-runtime.yaml")
+	source, ok := field(t, doc, "spec", "target", "template", "data", "portal-settings").(string)
+	if !ok {
+		t.Fatal("missing runtime settings template")
+	}
+	got := map[string]string{}
+	for _, line := range strings.Split(render(t, source), "\n") {
+		name, value, _ := strings.Cut(line, "=")
+		if !strings.HasPrefix(name, "PORTAL_") || !strings.HasSuffix(name, "_FLAG") {
+			continue
+		}
+		if _, repeated := got[name]; repeated {
+			t.Errorf("%s is set twice", name)
+		}
+		got[name] = value
+	}
+	const on = `{"defaultVariant":"on","variants":[{"name":"on","value":true}]}`
+	want := []string{
+		"PORTAL_IDENTITY_FLAG", "PORTAL_SUPPORT_FLAG", "PORTAL_REQUESTS_FLAG", "PORTAL_TRIAGE_FLAG",
+		"PORTAL_PROPOSALS_FLAG", "PORTAL_PROPOSAL_SHARING_FLAG", "PORTAL_PROPOSAL_ACCEPTANCE_FLAG",
+	}
+	for _, name := range want {
+		if got[name] != on {
+			t.Errorf("%s is %q, want it on", name, got[name])
+		}
+		delete(got, name)
+	}
+	for name := range got {
+		t.Errorf("%s is set without a decision", name)
+	}
+}
+
 func TestRuntimeTokenAndOrganizationUseTheApprovedExactRecord(t *testing.T) {
 	doc := manifest(t, "k8s/providers/hetzner/apps/business-site/external-secret-runtime.yaml")
 	if got := field(t, doc, "spec", "target", "template", "data", "portal-zitadel-token"); got != "{{ .portal_zitadel_token }}" {

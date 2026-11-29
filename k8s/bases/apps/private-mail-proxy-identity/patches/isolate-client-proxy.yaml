@@ -11,6 +11,16 @@ spec:
         - ports:
             - port: "8081"
               protocol: TCP
+    # People who passed the GitHub sign-on, on the web pages
+    # (private-mail-administration/http-route.yaml).
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: oauth2-proxy
+            app: auth-proxy
+      toPorts:
+        - ports:
+            - port: "8081"
+              protocol: TCP
   ingressDeny:
     - fromEntities:
         - all

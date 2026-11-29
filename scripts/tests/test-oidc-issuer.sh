@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Prove the public token issuer's proxy (devantler-tech/monorepo ADR 0020, decision 10; #6606) can
-# serve exactly the issuer's two public documents, and that nothing can reach it yet.
+# serve exactly the issuer's two public documents, and that only the Gateway can reach it.
 #
-# 1. Static: the rendered app is dark (no route, no ingress rule), the proxy reaches only the API
-#    server, its account has no binding, and its arguments are exactly the reviewed ones. Each way to
+# 1. Static: one route publishes exactly the two documents, to read, only the Gateway reaches the
+#    proxy, the proxy reaches only the API server, its account has no binding, and its arguments are exactly the reviewed ones. Each way to
 #    loosen that is refused.
 # 2. The API server's issuers: exactly the reviewed ones, in their reviewed order, in one patch. The first
 #    signs. Dropping the former one cuts pods that still hold its tokens off from the API server, so
@@ -50,10 +50,10 @@ check() {
     def kind($k): [.[] | select(.kind == $k)];
     def one($k): kind($k) | if length == 1 then .[0] else {} end;
     one("Deployment") as $d | $d.spec.template.spec as $pod | ($pod.containers // [] | .[0] // {}) as $c |
-    one("CiliumNetworkPolicy") as $cnp | one("Service") as $svc |
+    one("CiliumNetworkPolicy") as $cnp | one("Service") as $svc | one("HTTPRoute").spec as $route |
     {"app.kubernetes.io/name": "oidc-issuer", "app.kubernetes.io/instance": "oidc-issuer"} as $labels |
-    if ([.[].kind] | sort) != ["CiliumNetworkPolicy", "Deployment", "Namespace", "NetworkPolicy", "PodDisruptionBudget", "Service", "ServiceAccount"]
-      then "the app is not exactly the dark proxy: \([.[].kind] | sort | join(" "))"
+    if ([.[].kind] | sort) != ["CiliumNetworkPolicy", "Deployment", "HTTPRoute", "Namespace", "NetworkPolicy", "PodDisruptionBudget", "Service", "ServiceAccount"]
+      then "the app is not exactly the proxy and its route: \([.[].kind] | sort | join(" "))"
     elif any(.[]; .kind != "Namespace" and .metadata.namespace != "oidc-issuer") then "a resource is outside the namespace"
     elif one("Namespace").metadata.labels["pod-security.kubernetes.io/enforce"] != "restricted" then "the namespace is not restricted"
     elif one("ServiceAccount").automountServiceAccountToken != false or $pod.automountServiceAccountToken != false then "the token is mounted automatically"
@@ -69,7 +69,18 @@ check() {
     elif any($pod.volumes[]; has("secret") or has("hostPath")) then "the pod mounts a secret or the host"
     elif $cnp.spec.endpointSelector.matchLabels != ($labels | with_entries(.key |= "k8s:" + .)) then "the policy does not select the proxy"
     elif $cnp.spec.enableDefaultDeny != {"ingress": true, "egress": true} then "the policy is not deny-by-default both ways"
-    elif ($cnp.spec | has("ingress")) then "the proxy is not dark: something may reach it"
+    elif $cnp.spec.ingress != [{"fromEntities": ["ingress"], "toPorts": [{"ports": [{"port": "8001", "protocol": "TCP"}]}]}]
+      then "something besides the Gateway may reach the proxy"
+    elif $route.parentRefs != [{"name": "platform", "namespace": "kube-system", "sectionName": "https"}] then "the route is not on the HTTPS listener alone"
+    elif $route.hostnames != ["oidc.${domain}"] then "the route answers for another host"
+    elif ($route.rules | length) != 1 or ($route.rules[0] | keys) != ["backendRefs", "filters", "matches"] then "the route has more than its one rule"
+    elif $route.rules[0].matches != [{"method": "GET", "path": {"type": "Exact", "value": "/.well-known/openid-configuration"}},
+      {"method": "GET", "path": {"type": "Exact", "value": "/openid/v1/jwks"}}] then "the route publishes more than the two documents"
+    elif $route.rules[0].backendRefs != [{"name": "oidc-issuer", "port": 80}] then "the route leads elsewhere"
+    elif [$route.rules[0].filters[] | .type] != ["RequestHeaderModifier", "ResponseHeaderModifier"] or
+      $route.rules[0].filters[0].requestHeaderModifier != {"remove": ["Authorization", "Cookie",
+        "Impersonate-User", "Impersonate-Uid", "Impersonate-Group", "Sec-WebSocket-Protocol", "Audit-ID"]}
+      then "a caller can pass its own credential or identity on"
     elif $cnp.spec.egress != [{"toEntities": ["kube-apiserver"], "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}, {"port": "6443", "protocol": "TCP"}]}]}]
       then "the proxy reaches more than the API server"
     elif one("NetworkPolicy").spec != {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]} then "the namespace is not closed by default"
@@ -85,12 +96,33 @@ kubectl kustomize "${app}" | yq -o=json -I=0 '.' | jq -s '.' >"${work}/app.json"
 reason="$(check "${work}/app.json")" || fail 'the checks did not run'
 [[ -z "${reason}" ]] || fail "${reason}"
 grep -Fxq '  - oidc-issuer/' "${root}/k8s/providers/hetzner/apps/kustomization.yaml" || fail 'the app is not in the production apps overlay'
-# Dark means no route anywhere, not only in this app.
-if grep -rlE 'oidc-issuer|oidc\.\$\{domain\}' "${root}/k8s" --include='*.yaml' | grep -v "^${app}/" | grep -vFx "${root}/k8s/providers/hetzner/apps/kustomization.yaml" | grep -q .; then
-  fail 'something outside the app names the issuer, so it may no longer be dark'
-fi
+# Nothing outside the app may lead here, answer for this host, open the namespace or bind the account. So
+# nothing there names any of them, in whatever kind of file and however it is written.
+# named_elsewhere <root>: the files outside the app, below <root>/k8s, that name the issuer.
+named_elsewhere() {
+  grep -rlE 'oidc-issuer|oidc\.\$\{domain\}' "$1/k8s" | grep -v "^$1/k8s/providers/hetzner/apps/oidc-issuer/" |
+    grep -vFx "$1/k8s/providers/hetzner/apps/kustomization.yaml" || true
+}
+elsewhere="$(named_elsewhere "${root}")"
+[[ -z "${elsewhere}" ]] || fail "something outside the app names the issuer: ${elsewhere}"
 
 count=0
+while IFS= read -r line; do
+  mkdir -p "${work}/elsewhere-${count}/k8s/bases/x"
+  printf '%b' "${line}" >"${work}/elsewhere-${count}/k8s/bases/x/other.yaml"
+  [[ -n "$(named_elsewhere "${work}/elsewhere-${count}")" ]] || fail "a file outside the app may name the issuer: ${line}"
+  count=$((count + 1))
+done <<'CASES'
+kind: HTTPRoute\nspec:\n  hostnames: ["oidc.${domain}"]\n
+kind: HTTPRoute\nspec:\n  hostnames:\n    - 'oidc.${domain}'\n
+kind: HelmRelease\nspec:\n  values:\n    httpRoute:\n      hostnames:\n        - oidc.${domain}\n
+patches:\n  - patch: |-\n      - op: add\n        path: /spec/hostnames/-\n        value: oidc.${domain}\n
+kind: CiliumNetworkPolicy\nmetadata:\n  namespace: oidc-issuer\n
+kind: CiliumClusterwideNetworkPolicy\nspec:\n  endpointSelector:\n    matchLabels:\n      k8s:io.kubernetes.pod.namespace: oidc-issuer\n
+kind: ClusterRoleBinding\nsubjects:\n  - {kind: ServiceAccount, name: oidc-issuer, namespace: oidc-issuer}\n
+kind: ReferenceGrant\nmetadata: {name: x, namespace: oidc-issuer}\n
+CASES
+
 while IFS=$'\t' read -r mutation want; do
   jq "${mutation}" "${work}/app.json" >"${work}/mutant.json" || fail "the mutation does not apply: ${mutation}"
   jq -e --slurp '.[0] != .[1]' "${work}/app.json" "${work}/mutant.json" >/dev/null || fail "the mutation changed nothing: ${mutation}"
@@ -98,9 +130,22 @@ while IFS=$'\t' read -r mutation want; do
   [[ "${got}" == *"${want}"* ]] || fail "the mutation was not refused for its reason: ${mutation} (got: ${got:-accepted})"
   count=$((count + 1))
 done <<'CASES'
-. += [{"kind":"HTTPRoute","metadata":{"name":"oidc-issuer","namespace":"oidc-issuer"}}]	not exactly the dark proxy
-. += [{"kind":"ClusterRoleBinding","metadata":{"name":"oidc-issuer","namespace":"oidc-issuer"}}]	not exactly the dark proxy
-(.[] | select(.kind == "CiliumNetworkPolicy") | .spec.ingress) = [{"fromEntities":["ingress"]}]	not dark
+. += [{"kind":"HTTPRoute","metadata":{"name":"other","namespace":"oidc-issuer"}}]	not exactly the proxy and its route
+. += [{"kind":"ClusterRoleBinding","metadata":{"name":"oidc-issuer","namespace":"oidc-issuer"}}]	not exactly the proxy and its route
+(.[] | select(.kind == "CiliumNetworkPolicy") | .spec.ingress) = [{"fromEntities":["ingress"]}]	besides the Gateway
+(.[] | select(.kind == "CiliumNetworkPolicy") | .spec.ingress[0].fromEntities) = ["world"]	besides the Gateway
+(.[] | select(.kind == "CiliumNetworkPolicy") | .spec.ingress) += [{"fromEndpoints":[{}]}]	besides the Gateway
+(.[] | select(.kind == "HTTPRoute") | .spec.parentRefs[0].sectionName) = "http"	HTTPS listener alone
+(.[] | select(.kind == "HTTPRoute") | .spec.hostnames) += ["example.com"]	another host
+(.[] | select(.kind == "HTTPRoute") | .spec.rules) += [{"backendRefs":[{"name":"oidc-issuer","port":80}]}]	more than its one rule
+(.[] | select(.kind == "HTTPRoute") | .spec.rules[0].timeouts) = {"request":"0s"}	more than its one rule
+(.[] | select(.kind == "HTTPRoute") | .spec.rules[0].matches[0].path) = {"type":"PathPrefix","value":"/"}	more than the two documents
+(.[] | select(.kind == "HTTPRoute") | .spec.rules[0].matches) += [{"path":{"type":"Exact","value":"/api"}}]	more than the two documents
+(.[] | select(.kind == "HTTPRoute") | .spec.rules[0].matches[1]) |= del(.method)	more than the two documents
+(.[] | select(.kind == "HTTPRoute") | .spec.rules[0].backendRefs[0].name) = "other"	leads elsewhere
+(.[] | select(.kind == "HTTPRoute") | .spec.rules[0].filters[0].requestHeaderModifier.remove) -= ["Authorization"]	its own credential
+(.[] | select(.kind == "HTTPRoute") | .spec.rules[0].filters[0].requestHeaderModifier.set) = [{"name":"Impersonate-User","value":"x"}]	its own credential
+(.[] | select(.kind == "HTTPRoute") | .spec.rules[0].filters) |= .[1:]	its own credential
 (.[] | select(.kind == "CiliumNetworkPolicy") | .spec.enableDefaultDeny.ingress) = false	deny-by-default
 (.[] | select(.kind == "CiliumNetworkPolicy") | .spec.egress[0].toEntities) = ["world"]	more than the API server
 (.[] | select(.kind == "CiliumNetworkPolicy") | .spec.egress) += [{"toEntities":["world"]}]	more than the API server
@@ -127,20 +172,60 @@ CASES
 # issuer_config <talos directory>: prints the first reason the API server's issuer settings are not acceptable.
 readonly former_issuer=https://5.75.215.250:6443 public_issuer=https://oidc.platform.devantler.tech
 issuer_config() {
-  local patch="$1/control-planes/accept-public-token-issuer.yaml" others
+  local patch="$1/control-planes/accept-public-token-issuer.yaml" file documents others
   [[ -f "${patch}" ]] || {
     echo 'the issuer patch is missing'
     return
   }
-  [[ "$(yq -o=json -I=0 '.' "${patch}")" == "{\"cluster\":{\"apiServer\":{\"extraArgs\":{\"service-account-issuer\":[\"${former_issuer}\",\"${public_issuer}\"]}}}}" ]] ||
+  [[ "$(yq -o=json -I=0 '.' "${patch}")" == "{\"cluster\":{\"apiServer\":{\"extraArgs\":{\"service-account-issuer\":[\"${public_issuer}\",\"${former_issuer}\"],\"service-account-jwks-uri\":\"${public_issuer}/openid/v1/jwks\"}}}}" ]] ||
     {
       echo "the API server's issuers are not the reviewed ones"
       return
     }
-  # Talos merges extraArgs key by key, so the same flag in another patch would replace this list.
-  others="$(grep -rlE 'service-account-(issuer|jwks-uri|signing-key-file|key-file)|api-audiences|anonymous-auth' "$1" --include='*.yaml' | grep -vFx "${patch}" || true)"
-  [[ -z "${others}" ]] || echo "another patch sets the API server's token settings: ${others}"
+  # Talos merges extraArgs key by key, so the same flag in another patch would replace this list, and a
+  # deletion ($patch) or a JSON patch (a list) could take it away. So every other file KSail could load,
+  # whatever it is called, is parsed, and may set only what the reviewed patches set today: of the
+  # documents these kinds, of the cluster's settings these five, of the API server's these two, and of
+  # its flags these (a later Talos configures the API server in documents of its own). Every key is
+  # plain text, and a placeholder KSail expands before parsing is only a bare variable: a default would
+  # bring text of its own.
+  while IFS= read -r -d '' file; do
+    [[ "${file}" != "${patch}" ]] || continue
+    if grep -oE '[$][{][^}]*[}]?' "${file}" | grep -vE '^[$][{][A-Z0-9_]+[}]$' >/dev/null; then
+      echo "another patch has a placeholder with text of its own (${file})"
+      return
+    fi
+    documents="$(yq -o=json -I=0 'explode(.)' "${file}" 2>/dev/null)" && [[ -n "${documents}" ]] || {
+      echo "another patch cannot be read: ${file}"
+      return
+    }
+    others="$(jq -rse '
+      def beyond($allowed): [keys_unsorted[]] - $allowed | if length > 0 then join(" ") else empty end;
+      [.[] | select(. != null) |
+        if type != "object" then "a patch that is not a mapping"
+        else
+          (.. | objects | keys_unsorted[] | select(test("^[A-Za-z0-9._/-]+$") | not) | "another patch has a key that is not plain: \(.)"),
+          ({(.kind // "machine and cluster" | tostring): 1} | beyond(["machine and cluster", "HostnameConfig", "ImageVerificationConfig",
+            "NetworkDefaultActionConfig", "NetworkRuleConfig", "RawVolumeConfig", "VolumeConfig"]) | "another patch is a document of another kind: \(.)"),
+          (.cluster // {} | beyond(["apiServer", "controllerManager", "scheduler", "network", "proxy"]) | "another patch sets more of the cluster: \(.)"),
+          (.cluster.apiServer // {} | beyond(["extraArgs", "extraVolumes"]) | "another patch sets more of the API server: \(.)"),
+          (.cluster.apiServer.extraArgs // {} | beyond(["oidc-client-id", "oidc-groups-claim", "oidc-groups-prefix",
+            "oidc-issuer-url", "oidc-username-claim", "oidc-username-prefix", "feature-gates", "runtime-config",
+            "audit-log-maxage", "audit-log-maxbackup", "audit-log-maxsize", "audit-log-path", "audit-policy-file"]) |
+            "another patch sets other flags of the API server: \(.)")
+        end] | if length == 0 then "none" else .[0] end' <<<"${documents}" 2>/dev/null)" || {
+      echo "another patch cannot be judged: ${file}"
+      return
+    }
+    [[ "${others}" == none ]] || {
+      echo "${others} (${file})"
+      return
+    }
+  done < <(find "$1" \( -type f -o -type l \) -print0)
 }
+# KSail renders production from this folder alone.
+[[ "$(yq '.spec.cluster.distributionConfig' "${root}/ksail.prod.yaml")" == talos ]] ||
+  fail 'production is not rendered from talos/, so nothing here guards its API server'
 reason="$(issuer_config "${root}/talos")"
 [[ -z "${reason}" ]] || fail "${reason}"
 cp -R "${root}/talos" "${work}/talos"
@@ -156,13 +241,52 @@ del(.cluster.apiServer.extraArgs["service-account-issuer"][0])	not the reviewed 
 del(.cluster.apiServer.extraArgs["service-account-issuer"][1])	not the reviewed ones
 .cluster.apiServer.extraArgs["service-account-issuer"] |= reverse	not the reviewed ones
 .cluster.apiServer.extraArgs["service-account-issuer"] += ["https://issuer.example"]	not the reviewed ones
+del(.cluster.apiServer.extraArgs["service-account-jwks-uri"])	not the reviewed ones
+.cluster.apiServer.extraArgs["service-account-jwks-uri"] = "https://issuer.example/openid/v1/jwks"	not the reviewed ones
 .cluster.apiServer.extraArgs["api-audiences"] = "https://oidc.platform.devantler.tech"	not the reviewed ones
 .cluster.apiServer.extraArgs["anonymous-auth"] = "true"	not the reviewed ones
 CASES
 cp "${root}/talos/control-planes/accept-public-token-issuer.yaml" "${patch}"
-printf 'cluster:\n  apiServer:\n    extraArgs:\n      service-account-issuer: %s\n' "${public_issuer}" >"${work}/talos/cluster/second.yaml"
-[[ "$(issuer_config "${work}/talos")" == *'another patch sets'* ]] || fail 'a second patch may replace the issuers'
-count=$((count + 1))
+# Another patch, with that name and content, must be refused for that reason.
+readonly second_keys='cluster:\n  apiServer:\n    extraArgs:\n'
+while IFS=$'\t' read -r name want content; do
+  mkdir "${work}/second-${count}"
+  cp -R "${root}/talos" "${work}/second-${count}/talos"
+  printf '%b' "${content//KEYS/${second_keys}}" >"${work}/second-${count}/talos/${name}"
+  got="$(issuer_config "${work}/second-${count}/talos")"
+  [[ "${got}" == *"${want}"* ]] || fail "another patch may change the issuers: ${name} ${content} (got: ${got:-accepted})"
+  count=$((count + 1))
+done <<'CASES'
+cluster/second.yaml	other flags	KEYS      service-account-issuer: https://issuer.example\n
+control-planes/second.yml	other flags	KEYS      service-account-issuer: https://issuer.example\n
+control-planes/second	other flags	KEYS      service-account-issuer: https://issuer.example\n
+cluster/second.yaml	other flags	machine: {}\n---\nKEYS      service-account-issuer: https://issuer.example\n
+control-planes/second.json	other flags	{"cluster":{"apiServer":{"extraArgs":{"service-account-issuer":"https://issuer.example"}}}}
+control-planes/second.yaml	other flags	KEYS      "service\\u002daccount-issuer": https://issuer.example\n
+control-planes/second.yaml	other flags	KEYS      service_account_jwks_uri: https://issuer.example\n
+control-planes/second.yaml	other flags	KEYS      service-account-signing-endpoint: /run/signer.sock\n
+control-planes/second.yaml	other flags	KEYS      service-account-max-token-expiration: 24h\n
+control-planes/second.yaml	other flags	KEYS      api-audiences: https://issuer.example\n
+control-planes/second.yaml	other flags	KEYS      anonymous-auth: "true"\n
+control-planes/second.yaml	not plain	KEYS      anonymous-auth=true: ""\n
+control-planes/second.yaml	not plain	KEYS      $patch: delete\n
+control-planes/second.yaml	not plain	cluster:\n  apiServer:\n    $patch: delete\n
+control-planes/second.yaml	not plain	$patch: delete\n
+control-planes/second.yaml	text of its own	cluster:\n  apiServer:\n    "${X:-$patch}": delete\n
+control-planes/second.yaml	text of its own	machine:\n  env:\n    A: "${X:-b}"\n
+control-planes/second.yaml	not plain	KEYS      service-account-is${NOPE}suer: https://issuer.example\n
+control-planes/second.yaml	not plain	KEYS      !!binary c2VydmljZS1hY2NvdW50LWlzc3Vlcg==: https://issuer.example\n
+control-planes/second.yaml	more of the API server	cluster:\n  apiServer:\n    env:\n      A: b\n
+control-planes/second.yaml	more of the cluster	cluster:\n  controlPlane:\n    endpoint: https://issuer.example:6443\n
+control-planes/second.yaml	more of the cluster	cluster:\n  serviceAccount:\n    key: c2VjcmV0\n
+control-planes/second.yaml	another kind	apiVersion: v1alpha1\nkind: KubeAPIServerConfig\n
+control-planes/second.yaml	another kind	apiVersion: v1alpha1\nkind: KubeAuthenticationConfig\n
+cluster/second.yaml	another kind	machine: {}\n---\napiVersion: v1alpha1\nkind: KubeAPIServerConfig\n
+control-planes/second.yaml	not a mapping	- op: remove\n  path: /cluster/apiServer/extraArgs\n
+control-planes/second.json	not a mapping	[{"op":"remove","path":"/cluster/apiServer/extraArgs"}]
+control-planes/second.yaml	cannot be read	cluster: [\n
+control-planes/second.yaml	cannot be judged	cluster:\n  apiServer:\n    - extraArgs\n
+CASES
 
 # The proxy's own image and arguments, with Flux's substitution done. Outside the cluster it needs a
 # kubeconfig; this one points at a closed port, so a request it lets through fails upstream (not 403)
@@ -227,4 +351,4 @@ grep -Fq "'scripts/tests/test-oidc-issuer.sh'" "${root}/.github/workflows/ci.yam
 grep -Fq "'talos/**'" "${root}/.github/workflows/ci.yaml" || fail 'a change to the issuers does not run this test'
 
 completed=1
-printf 'oidc issuer: PASS (dark; %s loosenings refused)\n' "${count}"
+printf 'oidc issuer: PASS (published; %s loosenings refused)\n' "${count}"

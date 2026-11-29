@@ -70,7 +70,8 @@ repository to its dedicated main-only publisher; other images keep their own
 signer requirements.
 
 The administration Service and HTTPS route select only normal management port
-8080. The network policy admits only gateway ingress there, explicitly denies
+8080. The network policy admits only the gateway and the auth-proxy there
+([the GitHub sign-on](#amendment-29-november-2026-github-sign-on-in-front-of-the-web-pages)), explicitly denies
 recovery and prepared mail ports from every source, and permits egress only to
 DNS and to the Amazon SES relay on port 587 ([the relay decision](email-outbound-relay.md));
 the preparation base alone keeps its all-egress denial. The route registers an Email Homepage entry in the Email section at its
@@ -279,6 +280,23 @@ only it used: its workload, network access and OpenBao grant, the operation
 that started it and the publisher of its image. No copy can start again.
 Removing it deletes no mail on either side.
 
+### Amendment, 29 November 2026: GitHub sign-on in front of the web pages
+
+The maintainer decided that people sign in with GitHub before they reach the
+mail server's own sign-in, account and administration pages. The mailbox
+password and two-factor code are still asked for after that, on the same pages.
+
+The route on `stalwart.${domain}` sends everything to the platform's sign-on
+(oauth2-proxy, Dex, GitHub, the maintainers team), except a short list of paths
+that mail apps and programs call, which cannot sign in with GitHub. The default
+is closed, so a path nobody thought of is behind the sign-on. The list and the
+caller of each path are in
+[Email secure defaults](../operations/email-secure-defaults.md#web-pages-behind-the-github-sign-on).
+
+Only routing, the sign-on's own configuration and network policies change, so
+the mail server does not restart. A rollback is a revert of that change, and
+does not restart it either.
+
 ## Prepared account configuration
 
 The default-off command `go run ./scripts/private-mail-config` prepares a native
@@ -358,6 +376,9 @@ preserving accounts, mail and certificates on replay. It replaces the complete
 permission set and expression maps so stale grants or recipient branches cannot
 survive. The normal server reads TLS files at `/etc/stalwart/tls/tls.crt` and
 `/etc/stalwart/tls/tls.key`; its default certificate references that object.
+It reads them when it starts and does not watch them, so Reloader restarts it
+when cert-manager renews the certificate: about half a minute, every two months
+or so, without an announcement. No other secret restarts it.
 
 The human account retains normal authenticated SMTP and IMAP over TLS. Personal
 Inbox history has no digest expiry policy. The separate agent account has only

@@ -120,30 +120,6 @@ cleanup before removing retained resources. Do not delete storage keys while a
 restore operation or encrypted backend may still need them. A workflow rerun is
 refused; diagnose before a new confirmed dispatch.
 
-The confirmed `Observe Retained Email Recovery` workflow performs a read-only
-diagnosis of invocation `41561215415`. Its target is fixed in reviewed code. It
-binds the namespace, reader UID and declared workload, samples readiness without
-authentication, and only then reads the existing account credential to check a
-JMAP session. It performs no mailbox write, new restore or cleanup. A successful
-observation does not establish message recovery. Its output contains only a
-status code and closed stage names. Future recovery failures distinguish reader
-forwarding, readiness, session and message checks instead of grouping them.
-
-With confirmation `verify-retained-email-parity`, the same workflow also binds
-the configured original reader and claim UIDs and compares the diagnostic
-message with the reviewed serving workload. Its read-only JMAP client checks
-both copies twice. A missing or expired original backup does not prevent this
-comparison. `EMAIL_RETAINED_PARITY=VERIFIED` reports present message parity.
-The original trial stays unverified.
-
-With confirmation `verify-fresh-retained-email-parity`, the workflow checks
-the separately retained fresh restore. The protected witness binds the
-namespace, reader, claim, backup and download. The backup must still be
-unexpired and the completed transfer must match its mailbox snapshot and the
-encrypted scratch claim. The observer compares the one diagnostic from the
-protected run's creation window on both copies. Its receipt reports message
-parity.
-
 The pass receipt covers message recovery, the store census, encrypted disposable
 storage, source retention and disposal of the restored copy. It does not
 establish an independent cluster rebuild, archive migration, transport delivery

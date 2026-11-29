@@ -1,6 +1,9 @@
 package preparation_test
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 func TestClientIdentityBundleReplacesUntrustedForwardingHeaders(t *testing.T) {
 	objects := render(t, "k8s/bases/apps/private-mail-client-identity")
@@ -10,8 +13,10 @@ func TestClientIdentityBundleReplacesUntrustedForwardingHeaders(t *testing.T) {
 		t.Fatal("the Email opt-in must select its directly reachable origin rather than a shared HTTP proxy")
 	}
 	rules := sequence(t, mapping(t, route["spec"])["rules"])
-	if len(rules) != 1 {
-		t.Fatal("client identity must cover the entire administration route")
+	// The second rule leads to the sign-on, never to the server
+	// (TestWebPagesAreBehindTheSignOn).
+	if len(rules) != 2 || mapping(t, rules[1])["backendRefs"] == nil || reflect.DeepEqual(mapping(t, rules[1])["backendRefs"], mailServerBackend) {
+		t.Fatal("client identity must cover every rule that reaches the administration service")
 	}
 	rule := mapping(t, rules[0])
 	filters := sequence(t, rule["filters"])

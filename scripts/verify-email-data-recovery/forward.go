@@ -87,6 +87,24 @@ func sourceSessionFailure(err error) string {
 	return "source-session"
 }
 
+// readerHealth samples the fixed readiness URL without credentials.
+// Its body is ignored; the client's redirect and proxy refusals still apply.
+func readerHealth(ctx context.Context, c *mailboxClient) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint+"/healthz/ready", nil)
+	if err != nil {
+		return 0, errors.New("health-request")
+	}
+	response, err := c.http.Do(req)
+	if err != nil {
+		return 0, errors.New("health-transport")
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode < 100 || response.StatusCode > 599 {
+		return 0, errors.New("health-status")
+	}
+	return response.StatusCode, nil
+}
+
 // A connection before the reader starts listening can close kubectl's entire
 // forwarding stream. Reopen it through the same identity check on transport
 // failure. An HTTP response means the tunnel can still carry the next probe.
@@ -103,7 +121,7 @@ func waitReaderReady(ctx context.Context, endpoint string, stop func(), reopen f
 		if err != nil {
 			return false, err
 		}
-		status, err := observationHealth(ctx, probe)
+		status, err := readerHealth(ctx, probe)
 		if err != nil {
 			stop()
 			stop = nil

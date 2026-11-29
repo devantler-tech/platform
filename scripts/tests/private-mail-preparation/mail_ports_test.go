@@ -46,7 +46,7 @@ func TestProductionAdmitsMailPortsFromItsLoadBalancerOnly(t *testing.T) {
 		return found
 	}
 
-	admitted, checks := 0, 0
+	admitted, checks, pages := 0, 0, 0
 	for _, item := range sequence(t, policy["ingress"]) {
 		rule := mapping(t, item)
 		switch {
@@ -62,6 +62,8 @@ func TestProductionAdmitsMailPortsFromItsLoadBalancerOnly(t *testing.T) {
 			if !reflect.DeepEqual(ports(rule), map[any]bool{"1025": true, "1587": true, "1465": true, "1993": true}) {
 				t.Fatal("the load balancer may reach the four mail listeners only")
 			}
+		case reflect.DeepEqual(rule, webIngress("8081")[1]):
+			pages++
 		case rule["fromEndpoints"] != nil:
 			checks++
 			if !reflect.DeepEqual(ports(rule), map[any]bool{"8080": true}) {
@@ -71,8 +73,8 @@ func TestProductionAdmitsMailPortsFromItsLoadBalancerOnly(t *testing.T) {
 			t.Fatalf("unexpected ingress source: %v", rule)
 		}
 	}
-	if admitted != 1 || checks != 1 {
-		t.Fatalf("want exactly one load-balancer rule and one drift-check rule, got %d and %d", admitted, checks)
+	if admitted != 1 || checks != 1 || pages != 1 {
+		t.Fatalf("want exactly one load-balancer rule, one drift-check rule and one auth-proxy rule, got %d, %d and %d", admitted, checks, pages)
 	}
 
 	denied := map[any]bool{}

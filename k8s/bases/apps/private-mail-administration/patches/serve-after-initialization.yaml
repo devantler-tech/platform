@@ -5,6 +5,9 @@ metadata:
   namespace: private-mail
   # Checkov scans this fragment on its own; these keys follow the base StatefulSet's skip1-skip3.
   annotations:
+    # The server reads its certificate when it starts, so a renewal restarts it
+    # (#6832). Name no other secret: their changes wait for an announced restart.
+    secret.reloader.stakater.com/reload: private-mail-tls
     checkov.io/skip4: "CKV_K8S_14=the kustomization's images transformer pins this repository-only reference to the signed bootstrap digest"
     checkov.io/skip5: "CKV_K8S_43=the kustomization's images transformer pins this repository-only reference to the signed bootstrap digest"
     checkov.io/skip6: "CKV_K8S_15=IfNotPresent is safe because the rendered image is digest-pinned by the kustomization's images transformer"

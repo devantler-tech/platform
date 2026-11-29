@@ -12,12 +12,15 @@
 #   store started, so a run trusts one only once it is a minute behind the
 #   store's clock; this relies on node clocks agreeing within a minute. A run
 #   that dies before releasing the lease leaves it held, and every later run
-#   stops at it; restarting this Deployment frees it.
+#   stops at it until it lapses, four hours after it was taken or last
+#   refreshed; restarting this Deployment frees it sooner. A run that dies
+#   while uploading its memory leaves a lease that never lapses, because the
+#   memory is then half written: compare it with a backup before restarting.
 # - reader (8081): read only, with no credential of its own. Only the
 #   Kubernetes API server reaches it, so a reader needs the
 #   services/proxy grant in role-lane-store-reader.yaml.
 #
-# One replica on a ReadWriteOnce volume: the lane runs once a day.
+# One replica on a ReadWriteOnce volume: the lane runs one run at a time.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

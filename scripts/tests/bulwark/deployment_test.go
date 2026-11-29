@@ -1,7 +1,8 @@
 // Package bulwark_test pins the security-critical settings of the Bulwark
 // webmail (#6662) in what Flux applies in production: how users sign in, what
 // the server may reach, the session limits, and that only the GitHub SSO chain
-// reaches it.
+// reaches it. mail_pages_test.go pins that same chain in front of the mail
+// server's own pages.
 package bulwark_test
 
 import (
@@ -112,28 +113,28 @@ var webmailHosts = map[string]bool{
 // hostKeys are the Helm value keys that name hosts, in lower case.
 var hostKeys = map[string]bool{"host": true, "hosts": true, "hostname": true, "hostnames": true}
 
-// webmailHostIn returns the first webmail hostname in a Helm value tree that is
+// hostIn returns the first of the given hostnames in a Helm value tree that is
 // a map's key or is set anywhere below a key that names hosts. A callback URL
 // that only contains the name (Dex's redirect list) is not one.
-func webmailHostIn(value any, underHostKey bool) string {
+func hostIn(value any, names map[string]bool, underHostKey bool) string {
 	switch v := value.(type) {
 	case map[string]any:
 		for key, nested := range v {
-			if webmailHosts[key] {
+			if names[key] {
 				return key
 			}
-			if host := webmailHostIn(nested, underHostKey || hostKeys[strings.ToLower(key)]); host != "" {
+			if host := hostIn(nested, names, underHostKey || hostKeys[strings.ToLower(key)]); host != "" {
 				return host
 			}
 		}
 	case []any:
 		for _, nested := range v {
-			if host := webmailHostIn(nested, underHostKey); host != "" {
+			if host := hostIn(nested, names, underHostKey); host != "" {
 				return host
 			}
 		}
 	case string:
-		if underHostKey && webmailHosts[v] {
+		if underHostKey && names[v] {
 			return v
 		}
 	}
@@ -633,10 +634,15 @@ func TestBulwarkIsRoutedOnlyThroughTheSSOGate(t *testing.T) {
 			t.Fatalf("%s %s/%s refers to the bulwark namespace", kind, meta["namespace"], meta["name"])
 		}
 	}
-	// No other route, in any layer production applies, may answer the webmail's
-	// hostname: under its Flux variable or its literal name, by a wildcard that
-	// covers it, or by naming no hostname on the TLS listener, which matches
-	// every host.
+	onlyRouteAnswering(t, webmailHosts, namespace, "bulwark")
+}
+
+// onlyRouteAnswering fails when another route, in any layer production applies,
+// may answer one of the names: under its Flux variable or its literal name, by a
+// wildcard that covers it, or by naming no hostname on the TLS listener, which
+// matches every host.
+func onlyRouteAnswering(t *testing.T, names map[string]bool, home, route string) {
+	t.Helper()
 	for _, layer := range productionLayers(t) {
 		for _, item := range layer.objects {
 			kind, _ := item["kind"].(string)
@@ -644,35 +650,35 @@ func TestBulwarkIsRoutedOnlyThroughTheSSOGate(t *testing.T) {
 			// not execute, so the hostnames in them are read instead.
 			if kind == "HelmRelease" {
 				release, values := mapping(t, item["metadata"]), mapping(t, item["spec"])["values"]
-				if host := webmailHostIn(values, false); host != "" {
-					t.Fatalf("HelmRelease %s in %s configures %q as a hostname, so a chart could serve the webmail's host without the SSO gate", release["name"], layer.path, host)
+				if host := hostIn(values, names, false); host != "" {
+					t.Fatalf("HelmRelease %s in %s configures %q as a hostname, so a chart could serve %s/%s's host without the SSO gate", release["name"], layer.path, host, home, route)
 				}
 				for _, open := range openRoutesIn(values, "values", false) {
 					// Cilium's gatewayAPI switches on its controller, which is no route.
 					if release["namespace"] == "kube-system" && release["name"] == "cilium" && open == "values.gatewayAPI" {
 						continue
 					}
-					t.Fatalf("HelmRelease %s in %s switches on %s without naming its hosts, so a chart could serve the webmail's host without the SSO gate", release["name"], layer.path, open)
+					t.Fatalf("HelmRelease %s in %s switches on %s without naming its hosts, so a chart could serve %s/%s's host without the SSO gate", release["name"], layer.path, open, home, route)
 				}
 			}
 			if !strings.HasSuffix(kind, "Route") || kind == "TCPRoute" || kind == "UDPRoute" {
 				continue
 			}
 			meta, _ := item["metadata"].(map[string]any)
-			if meta["namespace"] == namespace && meta["name"] == "bulwark" {
+			if meta["namespace"] == home && meta["name"] == route {
 				continue
 			}
 			spec := mapping(t, item["spec"])
 			hostnames, _ := spec["hostnames"].([]any)
 			for _, hostname := range hostnames {
-				if name, _ := hostname.(string); webmailHosts[name] {
-					t.Fatalf("%s %s/%s in %s answers %v, so the webmail could be reached without the SSO gate", kind, meta["namespace"], meta["name"], layer.path, hostname)
+				if name, _ := hostname.(string); names[name] {
+					t.Fatalf("%s %s/%s in %s answers %v, so %s/%s's host could be reached without the SSO gate", kind, meta["namespace"], meta["name"], layer.path, hostname, home, route)
 				}
 			}
 			if len(hostnames) == 0 {
 				for _, parent := range sequence(t, spec["parentRefs"]) {
 					if mapping(t, parent)["sectionName"] != "http" {
-						t.Fatalf("%s %s/%s in %s names no hostname on a listener other than plain HTTP, which would match the webmail's", kind, meta["namespace"], meta["name"], layer.path)
+						t.Fatalf("%s %s/%s in %s names no hostname on a listener other than plain HTTP, which would match %s/%s's", kind, meta["namespace"], meta["name"], layer.path, home, route)
 					}
 				}
 			}
@@ -752,17 +758,17 @@ func TestBulwarkSitsBehindTheSSOChain(t *testing.T) {
 var plainHost = regexp.MustCompile(`^([a-z0-9-]+\.)*(\$\{domain\}|[a-z0-9-]+)$`)
 
 // servesOtherHosts reports whether a Traefik rule matches only hosts other than
-// the webmail's. Only Host with one written-out host proves that: HostRegexp, a
-// negation, or an alternative without a host may all match the webmail's.
-func servesOtherHosts(rule ast.Expr) bool {
+// the given ones. Only Host with one written-out host proves that: HostRegexp, a
+// negation, or an alternative without a host may all match them.
+func servesOtherHosts(rule ast.Expr, names map[string]bool) bool {
 	switch e := rule.(type) {
 	case *ast.ParenExpr:
-		return servesOtherHosts(e.X)
+		return servesOtherHosts(e.X, names)
 	case *ast.BinaryExpr:
 		if e.Op == token.LAND {
-			return servesOtherHosts(e.X) || servesOtherHosts(e.Y)
+			return servesOtherHosts(e.X, names) || servesOtherHosts(e.Y, names)
 		}
-		return e.Op == token.LOR && servesOtherHosts(e.X) && servesOtherHosts(e.Y)
+		return e.Op == token.LOR && servesOtherHosts(e.X, names) && servesOtherHosts(e.Y, names)
 	case *ast.CallExpr:
 		matcher, _ := e.Fun.(*ast.Ident)
 		if matcher == nil || matcher.Name != "Host" || len(e.Args) != 1 {
@@ -773,7 +779,7 @@ func servesOtherHosts(rule ast.Expr) bool {
 			return false
 		}
 		host, err := strconv.Unquote(argument.Value)
-		return err == nil && plainHost.MatchString(host) && !webmailHosts[host]
+		return err == nil && plainHost.MatchString(host) && !names[host]
 	}
 	return false
 }
@@ -819,7 +825,7 @@ func TestNothingElseInTheAuthProxyLeadsToBulwark(t *testing.T) {
 			}
 			rule, _ := mapping(t, entry)["rule"].(string)
 			// Traefik reads a rule as a Go expression.
-			if parsed, err := parser.ParseExpr(rule); err != nil || !servesOtherHosts(parsed) {
+			if parsed, err := parser.ParseExpr(rule); err != nil || !servesOtherHosts(parsed, webmailHosts) {
 				t.Fatalf("the auth-proxy's router %q may answer the webmail's host, because its rule does not limit it to other hosts: %s", name, rule)
 			}
 		}

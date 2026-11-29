@@ -14,8 +14,10 @@ This adapter is needed because the pinned Gateway controller does not emit an
 upstream PROXY envelope, while Stalwart evaluates connection bans before HTTP
 forwarding headers. A listener-scoped local override avoids an address-wide
 allowed-IP exception. The adapter receives no credential, mailbox or TLS-key
-volume; Cilium limits the frontend to the Gateway identity and explicitly fences
-native and recovery endpoints. The address check in Caddy supplements
+volume; Cilium limits the frontend to the Gateway's and the auth-proxy's
+identities and explicitly fences native and recovery endpoints. The auth-proxy
+carries the [web pages behind the GitHub sign-on](email-secure-defaults.md#web-pages-behind-the-github-sign-on);
+the one address it sends is the oauth2-proxy pod's. The address check in Caddy supplements
 that identity policy and cannot replace it.
 
 The configuration helper's `useProxyClientIP` setting defaults to false and
@@ -52,7 +54,9 @@ change is part of this preparation.
 
 Rollback restores the explicit disabled provider and receiver settings, selects
 the administration bundle and declares `--proxy-client-ip=false` on its initializer
-when an enabled legacy setting also needs overriding. Retain data,
+when an enabled legacy setting also needs overriding. The administration bundle
+serves the web pages on port 8080, so the auth-proxy's egress rule moves there
+from 8081 in the same change. Retain data,
 credentials and client access rules throughout. A successful source test is not
 production identity or recovery evidence.
 
