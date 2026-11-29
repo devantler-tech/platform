@@ -89,7 +89,7 @@ type action struct {
 }
 
 // wiringFault names the first way the workflows and the action fail to run
-// the merge-queue and manual deploys, and only those, from the production inputs.
+// every production deploy from the production inputs.
 func wiringFault(ci, manual, rebuild, deploy string) string {
 	var queue, cd, dr workflow
 	var composite action
@@ -159,14 +159,32 @@ func wiringFault(ci, manual, rebuild, deploy string) string {
 			}
 		}
 	}
+	healed := calls(queue, "heal-prod-on-failure")
+	if len(healed) != 1 || healed[0].With[restrictInput] != "true" {
+		return "the recovery deploy must call the action once with the restriction on"
+	}
+	// The rebuild publishes without the action, so it restricts in a step of its
+	// own: straight after the recovery gate, before anything is created.
+	rebuilt := dr.Jobs["rebuild"].Steps
+	at := -1
+	for index, candidate := range rebuilt {
+		if candidate.ID == "verify_recovery_source" {
+			at = index
+		}
+	}
+	if at < 0 || at+2 >= len(rebuilt) || strings.TrimSpace(rebuilt[at+1].Run) != restrictRun || rebuilt[at+1].If != "" ||
+		rebuilt[at+1].Continue != nil || rebuilt[at+1].Uses != "" || len(rebuilt[at+1].Env) != 0 ||
+		rebuilt[at+2].Run != "./scripts/run-ksail-prod.sh cluster create" {
+		return "the rebuild must restrict its working tree between the recovery gate and the cluster"
+	}
 	for name, parsed := range map[string]workflow{"ci": queue, "cd": cd, "dr-rebuild": dr} {
 		for job, definition := range parsed.Jobs {
 			for _, candidate := range definition.Steps {
-				if name != "dr-rebuild" && job == "deploy-prod" {
+				if (name != "dr-rebuild" && job == "deploy-prod") || (name == "ci" && job == "heal-prod-on-failure") {
 					continue
 				}
 				if _, set := candidate.With[restrictInput]; set {
-					return "only the merge-queue and manual deploys may set the restriction: " + name + " " + job
+					return "only a deploy through the action may set the restriction: " + name + " " + job
 				}
 			}
 		}
@@ -202,7 +220,7 @@ func wiringFault(ci, manual, rebuild, deploy string) string {
 	return ""
 }
 
-func TestWorkflowsRunTheQueueAndManualDeploysFromProductionInputs(t *testing.T) {
+func TestWorkflowsRunEveryDeployFromProductionInputs(t *testing.T) {
 	root := repositoryRoot(t)
 	ci, manual := readFile(t, root, workflowPath), readFile(t, root, manualPath)
 	rebuild, deploy := readFile(t, root, rebuildPath), readFile(t, root, actionPath)
@@ -210,6 +228,11 @@ func TestWorkflowsRunTheQueueAndManualDeploysFromProductionInputs(t *testing.T) 
 		t.Fatal(fault)
 	}
 
+	const (
+		queueSetting = "          # scripts/production-inputs/inputs.txt cannot influence this deploy.\n          production-inputs-only: \"true\"\n"
+		healSetting  = "          production-inputs-only: \"true\"\n          recovery-source-sha:"
+		rebuildStep  = "        run: " + restrictRun + "\n"
+	)
 	replace := func(text, old, replacement string) string {
 		t.Helper()
 		if strings.Count(text, old) != 1 {
@@ -218,14 +241,19 @@ func TestWorkflowsRunTheQueueAndManualDeploysFromProductionInputs(t *testing.T) 
 		return strings.Replace(text, old, replacement, 1)
 	}
 	for name, mutated := range map[string][4]string{
-		"the queue deploy stops restricting": {replace(ci, "          production-inputs-only: \"true\"\n", ""), manual, rebuild, deploy},
-		"the queue deploy turns it off":      {replace(ci, "production-inputs-only: \"true\"", "production-inputs-only: \"false\""), manual, rebuild, deploy},
+		"the queue deploy stops restricting":    {replace(ci, queueSetting, ""), manual, rebuild, deploy},
+		"the queue deploy turns it off":         {replace(ci, queueSetting, strings.Replace(queueSetting, "true", "false", 1)), manual, rebuild, deploy},
+		"the recovery deploy stops restricting": {replace(ci, healSetting, "          recovery-source-sha:"), manual, rebuild, deploy},
+		"the recovery deploy turns it off":      {replace(ci, healSetting, strings.Replace(healSetting, "true", "false", 1)), manual, rebuild, deploy},
+		"the rebuild stops restricting":         {ci, manual, replace(rebuild, rebuildStep, "        run: \"true\"\n"), deploy},
+		"the rebuild may skip the restriction":  {ci, manual, replace(rebuild, rebuildStep, "        if: false\n"+rebuildStep), deploy},
+		"the rebuild ignores its failure":       {ci, manual, replace(rebuild, rebuildStep, "        continue-on-error: true\n"+rebuildStep), deploy},
 		"the restriction becomes optional": {ci, manual, rebuild,
 			replace(deploy, "      run: "+restrictRun+"\n", "      run: "+restrictRun+" || true\n")},
 		"the restriction is always on": {ci, manual, rebuild, replace(deploy, "      if: "+restrictGuard+"\n", "")},
 		"the restriction is on by default": {ci, manual, rebuild,
-			replace(deploy, "deploys keep the whole checkout. Needs Go on the runner.\n    required: false\n    default: \"false\"",
-				"deploys keep the whole checkout. Needs Go on the runner.\n    required: false\n    default: \"true\"")},
+			replace(deploy, "step that needs it. Needs Go on the runner.\n    required: false\n    default: \"false\"",
+				"step that needs it. Needs Go on the runner.\n    required: false\n    default: \"true\"")},
 		"the restriction moves after tool setup": {ci, manual, rebuild, func() string {
 			var parsed yaml.Node
 			if err := yaml.Unmarshal([]byte(deploy), &parsed); err != nil {
@@ -245,7 +273,7 @@ func TestWorkflowsRunTheQueueAndManualDeploysFromProductionInputs(t *testing.T) 
 			"      - run: cp SECURITY.md k8s/\n\n      - name: 🚀 Deploy to Production\n"), rebuild, deploy},
 		"the manual deploy has no Go": {ci, regexp.MustCompile(`uses: actions/setup-go@(\S+ # v\S+\n\s+with:\n\s+go-version-file: go\.mod\n\s+cache: false\n)`).
 			ReplaceAllString(manual, "uses: actions/setup-node@$1"), rebuild, deploy},
-		"the rebuild restricts before its scripts are proved": {ci, manual, replace(rebuild,
+		"the rebuild passes the publisher a setting it does not have": {ci, manual, replace(rebuild,
 			"          recovery-source-sha: ${{ github.sha }}\n          ghcr-token",
 			"          production-inputs-only: \"true\"\n          recovery-source-sha: ${{ github.sha }}\n          ghcr-token"), deploy},
 		"the classifier starts from false": {replace(ci, "          answer=production=true\n", "          answer=production=false\n"), manual, rebuild, deploy},

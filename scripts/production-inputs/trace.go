@@ -14,8 +14,7 @@ import (
 )
 
 // deployEntrypoints is everything the production deploy jobs run from the
-// restricted working tree, or will once they restrict it: the merge-queue,
-// manual, recovery and rebuild deploys. The recovery and rebuild jobs validate
+// restricted working tree: the merge-queue, manual, recovery and rebuild deploys. The recovery and rebuild jobs validate
 // the whole checkout first; only what they run from their deploy on is listed.
 // The tests keep this equal to the jobs in .github/workflows, so the command
 // needs no YAML parser when it runs inside one.
