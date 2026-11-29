@@ -140,7 +140,8 @@ spec:
                       refresh it at least every two hours, with
                       `dav LOCK memory/ -H 'Timeout: Second-14400' -H 'If: (<t>)'` and no
                       body. On any reply but a 200 whose owner is yours you lost it:
-                      from then on upload nothing under memory/ and report it.
+                      report it, and in step 4 skip the refresh, every write under
+                      memory/ and the UNLOCK.
                    c. The store numbers its tokens up from the second it started, and an
                       UNLOCK checks only the token, so a restarted store could hand your
                       token to another run whose lease your UNLOCK would then release.
@@ -150,7 +151,7 @@ spec:
                       Until it is safe, never UNLOCK it. If the LOCK reply shows it is not yet
                       safe, the store started moments ago: wait out the difference plus
                       a second, if that is under 10 minutes, then refresh the lease as in
-                      step 4 and check again. If it is still not safe, or the refresh
+                      step b and check again. If it is still not safe, or the refresh
                       fails or names another owner, upload nothing, leave the lease
                       alone and report it.
                 2. Restore your native memory from the lane store: list memory/ with
@@ -186,15 +187,19 @@ spec:
                    where `<t>` is your Lock-Token value. From here on the lease no
                    longer lapses: a run cut off in the middle of its upload leaves
                    memory half written, and no later run may take that for whole.
-                   You still hold the lease only
+                   When no status came back, or a 5xx, send it again, three times at
+                   most: it may have taken effect. You still hold the lease only
                    if the reply is 200 and its owner is yours. On any other reply,
-                   upload nothing, leave the lease alone and report it. Otherwise upload
+                   upload nothing under memory/, leave the lease alone and report it. Otherwise upload
                    ~/lane-memory/ back to memory/ one file at a time, with that same If
                    header on every PUT and on the `dav MKCOL` of any folder inside
                    memory/: the store refuses a write under memory/ that lacks the
                    lease's token, and a second write with one token while the first is
                    still running. A 412 or 423 means you lost the lease: stop uploading,
-                   leave the lease alone and report it. Then upload this session's
+                   leave the lease alone and report it. When every write under memory/
+                   succeeded, release the lease at once with
+                   `dav UNLOCK memory/ -H 'Lock-Token: <t>'`, so that a run cut off after
+                   it stops no later run. Then upload this session's
                    transcript (the newest Claude Code session JSONL under your Claude
                    config directory) and your run report, with no If header, to
                    runs/<UTC date>/transcript.jsonl and runs/<UTC date>/report.md. If an
@@ -207,9 +212,7 @@ spec:
                    runs/<UTC date>/transcript-<HHMMSS>/, keeping each file's name: the
                    run's cost is measured from the session and all its subagents.
                    Create a missing folder with `dav MKCOL` before writing into it, and
-                   check that every upload succeeded. Last, when every write under
-                   memory/ succeeded, release the lease with
-                   `dav UNLOCK memory/ -H 'Lock-Token: <t>'`.
+                   check that every upload succeeded.
 
                 This run may open, update and review devantler-tech pull requests and
                 issues, per AGENTS.md. It never merges. Only when genuinely blocked on a

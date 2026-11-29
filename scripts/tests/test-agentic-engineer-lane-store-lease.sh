@@ -51,7 +51,8 @@ for tool in curl docker yq; do
 done
 
 # The run message checks for memory/, takes the lease, checks its token against the clock,
-# downloads, refreshes, uploads one file at a time with the token, and releases the lease last.
+# downloads, refreshes, uploads one file at a time with the token, and releases the lease as soon as
+# its memory is whole, before it uploads its transcript: a run cut off there must not hold it.
 # The body this test locks with is the one the run message gives.
 prompt="$(yq '.spec.template.spec.containers[] | select(.name == "schedule") | .env[] |
   select(.name == "PROMPT") | .value' "${dir}/job-schedule.yaml")"
@@ -63,7 +64,7 @@ at() {
 previous=-1
 for step in "dav PROPFIND memory/ -H 'Depth: 0'" 'Take the lease with' 'at least 60 below a reply' \
   "dav PROPFIND memory/ -H 'Depth: 1'" 'download every file' 'however the run ended, refresh the lease' \
-  "dav LOCK memory/ -H 'Timeout: Infinite' -H 'If:" 'one file at a time' "dav UNLOCK memory/ -H 'Lock-Token:"; do
+  "dav LOCK memory/ -H 'Timeout: Infinite' -H 'If:" 'one file at a time' "dav UNLOCK memory/ -H 'Lock-Token:" "upload this session's"; do
   position="$(at "${step}")"
   [[ "${position}" -gt "${previous}" ]] || fail "the run message does not say, in order: ${step}"
   previous="${position}"
@@ -71,7 +72,8 @@ done
 for rule in 'A 423 means another run holds it' 'Never remove a lease you did not take' \
   'its owner is yours' 'header on every PUT' 'of any folder inside' 'list each folder it shows the' \
   'leave the lease alone' 'A 412' 'never UNLOCK it' 'wait out the difference' 'The lease lapses four' \
-  'at least every two hours' 'you lost it' 'no later run may take that for whole'; do
+  'at least every two hours' 'you lost it' 'no later run may take that for whole' \
+  'every write under' 'and the UNLOCK' 'send it again, three times at'; do
   [[ "$(at "${rule}")" -ge 0 ]] || fail "the run message no longer says: ${rule}"
 done
 # The lease is finite until the upload, so that a run that dies does not stop every later run until
@@ -80,6 +82,9 @@ timeouts="$(grep -oE 'Timeout: [A-Za-z0-9-]+' <<<"${prompt}" | tr '\n' ' ')"
 [[ "${timeouts}" == 'Timeout: Second-14400 Timeout: Second-14400 Timeout: Infinite ' ]] ||
   fail "the run message's LOCKs do not ask for four hours, four hours and no end: ${timeouts}"
 lease='Second-14400'
+# Only the refresh before the upload is endless. Waiting out a fresh store's token is not that refresh.
+[[ "$(tr -s ' \n' ' ' <<<"${prompt}")" == *'then refresh the lease as in step b and check again.'* ]] ||
+  fail "the run message's wait for a safe token does not refresh the lease as step b does"
 pattern='(<[?]xml [^`]*</D:lockinfo>)'
 [[ "${prompt}" =~ ${pattern} ]] || fail 'the run message gives no lock body'
 lockinfo="${BASH_REMATCH[1]}"
@@ -273,11 +278,14 @@ status="$(put lapsed-write /memory/MEMORY.md "${brief}")"
 cut_off="$(token cut-off)"
 [[ "$(refresh cut-off-endless "${cut_off}" Infinite)" == 200 ]] || fail "the holder could not make its lease endless: $(body cut-off-endless)"
 names cut-off-endless "$(owner 25)" || fail "the endless lease does not name its holder: $(body cut-off-endless)"
-if curl -sS -o /dev/null --max-time 2 --limit-rate 64k -X PUT -H "If: (${cut_off})" \
-  --data-binary @<(head -c 4194304 /dev/zero) "${url}/memory/cut-off.md" 2>/dev/null; then
-  fail 'the upload that should be cut off completed, so this case shows nothing'
-fi
+status=0
+curl -sS -o /dev/null --max-time 2 --limit-rate 64k -X PUT -H "If: (${cut_off})" \
+  --data-binary @<(head -c 4194304 /dev/zero) "${url}/memory/cut-off.md" 2>/dev/null || status=$?
+[[ "${status}" == 28 ]] || fail "the upload was not cut off in the middle (curl ${status}), so this case shows nothing"
 sleep 6
+got="$(dav half GET /memory/cut-off.md):$(wc -c <"${work}/half.body" | tr -d ' ')"
+[[ "${got}" =~ ^200:([1-9][0-9]*)$ && "${BASH_REMATCH[1]}" -lt 4194304 ]] ||
+  fail "the cut off upload left no half written file (${got}), so this case shows nothing"
 [[ "$(lock after-cut-off "$(owner 26)")" == 423 ]] || fail 'a run cut off while uploading handed its half written memory on'
 [[ "$(unlock cut-off-released "${cut_off}")" == 204 ]] || fail 'the endless lease could not be released'
 
