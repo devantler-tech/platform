@@ -805,13 +805,18 @@ misconfigurations:
   # authenticates with it: the vault-backup snapshot container logs in to OpenBao through its
   # Kubernetes auth method (the checkov.io/skip1 CKV_K8S_38 annotation on both workloads records
   # the same reason), the security-progress collector reads its scan results through the API, and
-  # the Agentic Engineer lane's cluster-reader proxy reads the API as its read-only account.
+  # the Agentic Engineer lane's cluster-reader proxy reads the API as its read-only account, and the
+  # token issuer's proxy reads the issuer's two public documents (scripts/tests/test-oidc-issuer.sh
+  # fails if its pod or account mounts a token automatically). The rule's source confirms it: it
+  # inspects `input.spec`, which for a Deployment is not the pod's spec. Reported upstream as
+  # https://github.com/aquasecurity/trivy/discussions/11784: remove these entries once that is fixed.
   - id: KSV-0036
     paths:
       - k8s/bases/infrastructure/vault-backup/job.yaml
       - k8s/bases/infrastructure/vault-backup/cron-job.yaml
       - k8s/bases/infrastructure/coroot/components/security-progress/deployment.yaml
       - k8s/providers/hetzner/apps/agentic-engineer/deployment-cluster-reader.yaml
+      - k8s/providers/hetzner/apps/oidc-issuer/deployment.yaml
     statement: >-
       The pods disable token automounting and project a short-lived token only into the container
       that authenticates with it; the check cannot see the pod-level setting.
