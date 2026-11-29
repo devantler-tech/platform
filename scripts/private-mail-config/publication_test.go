@@ -46,8 +46,8 @@ func publicationFixture(t *testing.T) assetPublicationFixture {
 	}
 	write(filepath.Join(assetDir, "webui-pins.json"), string(pins), 0644)
 	write(filepath.Join(assetDir, "webui-v1-pins.json"), `{
-  "version": "2.0.4",
-  "url": "https://github.com/stalwartlabs/webui/releases/download/v2.0.4/webui.zip",
+  "version": "2.1.2",
+  "url": "https://github.com/stalwartlabs/webui/releases/download/v2.1.2/webui.zip",
   "sha256": "73dd270926cf548ff40a41a8f7a523667df1f2cd665ed680de45711a1c2d04b2",
   "license_sha256": "a7c6bf8df7d8fb707af606599f275e0eb192cd28492c95593b0608ca966c8df1"
 }`, 0644)
@@ -84,9 +84,9 @@ case "$output" in "$RUNNER_TEMP/"*) ;; *) exit 64 ;; esac
 case "$url" in
   https://github.com/stalwartlabs/webui/releases/download/v1.0.11/webui.zip)
     if [ "${FAKE_DOWNLOAD_BAD:-}" = zip ]; then printf 'altered' >"$output"; else cp "$ASSET_FIXTURE_ROOT/asset-source" "$output"; fi ;;
-  https://github.com/stalwartlabs/webui/releases/download/v2.0.4/webui.zip)
+  https://github.com/stalwartlabs/webui/releases/download/v2.1.2/webui.zip)
     cp "$ASSET_FIXTURE_ROOT/asset-v1-source" "$output" ;;
-  https://raw.githubusercontent.com/stalwartlabs/webui/v1.0.11/LICENSES/AGPL-3.0-only.txt|https://raw.githubusercontent.com/stalwartlabs/webui/v2.0.4/LICENSES/AGPL-3.0-only.txt)
+  https://raw.githubusercontent.com/stalwartlabs/webui/v1.0.11/LICENSES/AGPL-3.0-only.txt|https://raw.githubusercontent.com/stalwartlabs/webui/v2.1.2/LICENSES/AGPL-3.0-only.txt)
     if [ "${FAKE_DOWNLOAD_BAD:-}" = license ]; then printf 'altered' >"$output"; else cp "$ASSET_FIXTURE_ROOT/license-source" "$output"; fi ;;
   *) exit 65 ;;
 esac
@@ -113,7 +113,10 @@ func TestBothPublicationPathsStageTheAdministrationArtifacts(t *testing.T) {
 			Steps    []struct{ Name, Run string }
 			Strategy struct {
 				Matrix struct {
-					Include []struct{ Runtime, Server, CLI, Image string }
+					Include []struct {
+						Runtime, Server, CLI, Image string
+						SpamRules                   string `yaml:"spam_rules"`
+					}
 				}
 			}
 		}
@@ -136,9 +139,9 @@ func TestBothPublicationPathsStageTheAdministrationArtifacts(t *testing.T) {
 			if len(profiles) != 2 {
 				t.Fatalf("publication must cover the deployed and candidate versions, got %d profiles", len(profiles))
 			}
-			for i, runtime := range []struct{ version, cli, asset, image string }{
-				{"0.16.27", "1.0.13", "verified admin asset fixture\n", "ghcr.io/devantler-tech/platform-private-mail-bootstrap"},
-				{"1.0.3", "1.0.14", "verified 1.0 admin asset fixture\n", "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate"},
+			for i, runtime := range []struct{ version, cli, rulesPath, rulesDigest, asset, image string }{
+				{"0.16.27", "1.0.13", spamRulesPath, spamRulesSHA256, "verified admin asset fixture\n", "ghcr.io/devantler-tech/platform-private-mail-bootstrap"},
+				{"1.2.1", "2.0.1", spamRulesV1Path, spamRulesV1SHA256, "verified 1.0 admin asset fixture\n", "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate"},
 			} {
 				t.Run(runtime.version, func(t *testing.T) {
 					profile := profiles[i]
@@ -152,7 +155,7 @@ func TestBothPublicationPathsStageTheAdministrationArtifacts(t *testing.T) {
 					}
 					f := publicationFixture(t)
 					if output, err := f.run(script, "STALWART_RUNTIME="+profile.Runtime,
-						"STALWART_SERVER_PIN="+profile.Server, "STALWART_CLI_PIN="+profile.CLI); err != nil {
+						"STALWART_SERVER_PIN="+profile.Server, "STALWART_CLI_PIN="+profile.CLI, "SPAM_RULES_PIN="+profile.SpamRules); err != nil {
 						t.Fatalf("publication producer failed: %v: %s", err, output)
 					}
 					buildRecipe, err := os.ReadFile(filepath.Join(f.runner, "private-mail-build", "Dockerfile"))
@@ -160,8 +163,12 @@ func TestBothPublicationPathsStageTheAdministrationArtifacts(t *testing.T) {
 						!strings.Contains(string(buildRecipe), "FROM ghcr.io/stalwartlabs/cli:"+profile.CLI+" AS cli\n") {
 						t.Fatal("staged recipe does not select the required server and CLI")
 					}
+					if strings.Count(string(buildRecipe), "\nADD --checksum=sha256:"+runtime.rulesDigest+" https://github.com/stalwartlabs/spam-filter/releases/") != 1 ||
+						strings.Count(string(buildRecipe), " --output "+runtime.rulesPath+"\n") != 1 {
+						t.Fatal("staged recipe does not select the spam rules that the plan names")
+					}
 					stripsServerCapability := strings.Contains(string(buildRecipe), "\nUSER 0\nRUN setcap -r /usr/local/bin/stalwart")
-					if stripsServerCapability != (runtime.version == "1.0.3") {
+					if stripsServerCapability != (runtime.version == "1.2.1") {
 						t.Fatal("only the candidate recipe must remove Stalwart's privileged-port file capability as root")
 					}
 					for name, want := range map[string]string{"webui.zip": runtime.asset, "webui.LICENSE": "fixture license\n"} {

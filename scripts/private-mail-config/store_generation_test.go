@@ -22,13 +22,13 @@ func TestStoreGenerationIsDecidedBeforeTheServerStarts(t *testing.T) {
 		{name: "0.16 on a marked empty volume", version: "0.16.27", marker: "1\n", markerAfter: "1\n"},
 		{name: "0.16 with an unknown marker", version: "0.16.27", store: true, marker: "0\n", markerAfter: "0\n"},
 		{name: "0.16 with a dangling marker", version: "0.16.27", store: true, markerLink: "missing"},
-		{name: "1.x on an empty volume", version: "1.0.3", starts: true, markerAfter: "1\n"},
-		{name: "1.x on an unmarked store", version: "1.0.3", store: true},
-		{name: "1.x on an unmarked linked store", version: "1.0.3", storeLink: "missing"},
-		{name: "1.x on a marked store", version: "1.0.3", store: true, marker: "1\n", starts: true, markerAfter: "1\n"},
-		{name: "1.x with an unknown marker", version: "1.0.3", store: true, marker: "2\n", markerAfter: "2\n"},
-		{name: "1.x with an unfinished marker", version: "1.0.3", store: true, marker: "1", markerAfter: "1"},
-		{name: "1.x with a linked marker", version: "1.0.3", store: true, markerLink: "elsewhere", markerAfter: "1\n"},
+		{name: "1.x on an empty volume", version: "1.2.1", starts: true, markerAfter: "1\n"},
+		{name: "1.x on an unmarked store", version: "1.2.1", store: true},
+		{name: "1.x on an unmarked linked store", version: "1.2.1", storeLink: "missing"},
+		{name: "1.x on a marked store", version: "1.2.1", store: true, marker: "1\n", starts: true, markerAfter: "1\n"},
+		{name: "1.x with an unknown marker", version: "1.2.1", store: true, marker: "2\n", markerAfter: "2\n"},
+		{name: "1.x with an unfinished marker", version: "1.2.1", store: true, marker: "1", markerAfter: "1"},
+		{name: "1.x with a linked marker", version: "1.2.1", store: true, markerLink: "elsewhere", markerAfter: "1\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, started := runtimeFixture(t, matchedTools(t, tc.version))
@@ -64,13 +64,13 @@ func TestStoreGenerationIsDecidedBeforeTheServerStarts(t *testing.T) {
 
 // A setup that does not hold the volume leaves it as it is.
 func TestStoreGenerationIsDecidedUnderTheVolumeLock(t *testing.T) {
-	r, started := runtimeFixture(t, matchedTools(t, "1.0.3"))
+	r, started := runtimeFixture(t, matchedTools(t, "1.2.1"))
 	lock, err := os.OpenFile(filepath.Join(r.dataDir, ".private-mail-bootstrap.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = lock.Close() }()
-	dir := inputsFor(t, "1.0.3")
+	dir := inputsFor(t, "1.2.1")
 	for _, held := range []bool{true, false} {
 		operation := syscall.LOCK_UN
 		if held {
@@ -94,7 +94,7 @@ func TestStoreGenerationRefusesWhatItCannotReadOrWrite(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, version := range []string{"0.16.27", "1.0.3"} {
+	for _, version := range []string{"0.16.27", "1.2.1"} {
 		profile, err := schemaFor(version)
 		if err != nil {
 			t.Fatal(err)

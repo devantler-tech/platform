@@ -82,10 +82,10 @@ var signingSettings = map[string][]string{
 
 // TestTheServerSignsNothingItSends covers every signing setting in both schemas,
 // so no kind of outgoing mail can be left signing. 1.x names a sender's mail on
-// MtaStageData instead of SenderAuth: the 1.0.2 and 1.0.3 servers store and return
+// MtaStageData instead of SenderAuth: the 1.2.1 server stores and returns
 // every field there, and each schema refuses the other's place for it (#6791).
 func TestTheServerSignsNothingItSends(t *testing.T) {
-	for _, version := range []string{"", "1.0.3"} {
+	for _, version := range []string{"", "1.2.1"} {
 		v := productionFixture()
 		v.RuntimeVersion = version
 		objects := planObjectsFor(t, v)
@@ -158,7 +158,7 @@ func TestSecureDefaultsAreDeclared(t *testing.T) {
 // every schema. Only the interpreter of people's filters is limited: the server's own
 // script needs no redirect, and a limit there would not reach a person's filter.
 func TestFiltersRedirectNothing(t *testing.T) {
-	for _, version := range []string{"", "1.0.2", "1.0.3"} {
+	for _, version := range []string{"", "1.2.1"} {
 		v := productionFixture()
 		v.RuntimeVersion = version
 		objects := planObjectsFor(t, v)
@@ -268,13 +268,12 @@ func TestSenderAuthReadbackRefusesWeakerVerification(t *testing.T) {
 }
 
 // TestSenderAuthIsTheSameOnTheCandidateSchema keeps the 1.x candidate's inbound
-// checks equal to 0.16.27's. That v1.0.3 names these fields and constants the
-// same way was checked against its source (crates/registry/src/schema/
-// structs.rs); this test only keeps the plans equal and cannot detect a rename.
+// checks equal to 0.16.27's. That 1.2.1 names these fields and constants the
+// same way is proved on the real server; this test only keeps the plans equal.
 func TestSenderAuthIsTheSameOnTheCandidateSchema(t *testing.T) {
 	want := planObjects(t)["SenderAuth"]
 	v := productionFixture()
-	v.RuntimeVersion = "1.0.3"
+	v.RuntimeVersion = "1.2.1"
 	plan, err := render(v)
 	if err != nil {
 		t.Fatal(err)
@@ -321,7 +320,7 @@ func TestSenderChecksNeedTheRealClientAddress(t *testing.T) {
 		"arcVerify": inboundOnly("relaxed", "disable"), "dkimStrict": true,
 		"spfEhloVerify": off, "spfFromVerify": off, "reverseIpVerify": off,
 	}
-	for _, version := range []string{"", "1.0.3"} {
+	for _, version := range []string{"", "1.2.1"} {
 		v := fixture()
 		v.RuntimeVersion = version
 		expected := map[string]any{}

@@ -18,8 +18,8 @@ func schemaFor(version string) (runtimeSchema, error) {
 	switch version {
 	case "", "0.16.27":
 		return runtimeSchema{"0.16.27", "1.0.13", "isEnabled", "tlsImplicit", "enabled", "autoUpdateFrequency", "enabled", "address", false}, nil
-	case "1.0.2", "1.0.3":
-		return runtimeSchema{version, "1.0.14", "enable", "implicitTls", "enable", "autoUpdateInterval", "enable", "host", true}, nil
+	case "1.2.1":
+		return runtimeSchema{version, "2.0.1", "enable", "implicitTls", "enable", "autoUpdateInterval", "enable", "host", true}, nil
 	default:
 		return runtimeSchema{}, errConfiguration
 	}
@@ -88,6 +88,7 @@ func inventoryRequestFor(version string) ([]byte, error) {
 }
 
 // mailboxPermissionsFor applies the audited normal-user permission delta only.
+// The mail rules and sender lists of 1.2 stay out: filters are Sieve scripts here.
 func mailboxPermissionsFor(profile runtimeSchema) map[string]bool {
 	permissions := normalMailboxPermissions()
 	if profile.v1 {

@@ -11,10 +11,10 @@ import (
 
 // TestReplyThreadingIsDeclaredForSignedInSendersOnly pins the one script, matched by
 // its name so that a rerun updates it, and the expression that runs it. Both schemas
-// name the fields alike: v1.0.3's SieveSystemScript (crates/registry/src/schema/
+// name the fields alike: v1.2.1's SieveSystemScript (crates/registry/src/schema/
 // structs.rs) has name, description, isActive and contents, and MtaStageData.script.
 func TestReplyThreadingIsDeclaredForSignedInSendersOnly(t *testing.T) {
-	for _, version := range []string{"", "1.0.2", "1.0.3"} {
+	for _, version := range []string{"", "1.2.1"} {
 		v := productionFixture()
 		v.RuntimeVersion = version
 		plan, err := render(v)
