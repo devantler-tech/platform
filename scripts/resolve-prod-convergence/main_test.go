@@ -531,6 +531,7 @@ func TestResolveJudgesMergedChangesAsTheQueueDid(t *testing.T) {
 
 	// The list leaves itself out, so a change to it counts only through what it names.
 	const renamed = "renamed"
+	const removed = "removed"
 	const list = "k8s/\nother/\ntalos-gone/\n"
 	tests := []struct {
 		name    string
@@ -552,6 +553,8 @@ func TestResolveJudgesMergedChangesAsTheQueueDid(t *testing.T) {
 		{name: "a change puts its file on the list",
 			changes: []map[string]string{{"talos-test/a.yaml": "1", productioninputs.Path: list + "talos-test/\n"}}, want: behind},
 		{name: "the list is gone after the change", changes: []map[string]string{{"talos-test/a.yaml": "1", productioninputs.Path: ""}}, want: behind},
+		{name: "a later change undoes the filtered half of one that deploys",
+			changes: []map[string]string{{"talos-test/a.yaml": "1", "other/a": "1"}, {"talos-test/a.yaml": removed}}, want: behind},
 		{name: "a rename moves a listed file off the list",
 			changes: []map[string]string{{"talos-gone/seed.yaml": renamed, "talos-test/a.yaml": "1"}}, want: behind},
 		{name: "the list was unreadable before the change",
@@ -570,6 +573,10 @@ func TestResolveJudgesMergedChangesAsTheQueueDid(t *testing.T) {
 			base := commitAll(t, dir, "base")
 			for _, change := range tt.changes {
 				for name, content := range change {
+					if content == removed {
+						gitCmd(t, dir, "rm", "--quiet", name)
+						continue
+					}
 					if content == renamed {
 						gitCmd(t, dir, "mv", name, "renamed-"+filepath.Base(name))
 						continue

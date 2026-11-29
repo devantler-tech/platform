@@ -27,7 +27,8 @@
 | Status check timeout | 120 minutes |
 
 A queued change runs the `merge_group` event of `ci.yaml`: about 23 jobs. When the change matches
-the `k8s` path filter the run also deploys the candidate to production, before it merges:
+the `k8s` path filter the run also deploys the candidate to production, before it merges. A change
+that touches no production input takes the same steps and skips only the publishing in step 3:
 
 1. Validation jobs run in parallel.
 2. `Wait for the production deployment turn` holds the candidate until every change ahead of it is

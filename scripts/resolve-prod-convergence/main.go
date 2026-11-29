@@ -205,27 +205,19 @@ func (j *judge) commit(commit string) (result, error) {
 		return result{}, err
 	}
 
-	input, pattern, err := j.filterMatch(commit, j.mainSHA)
-	if err != nil {
-		return result{}, err
-	}
-	if input == "" {
-		return result{verdict: converged, detail: fmt.Sprintf("prod runs %s; no deploy input changed up to main %s", commit, j.mainSHA)}, nil
-	}
-
 	merged, err := j.mergedChanges(commit)
 	if err != nil {
 		return result{}, err
 	}
 	for _, change := range merged {
-		deploys, err := j.deploys(change)
+		input, pattern, err := j.deployInput(change)
 		if err != nil {
 			return result{}, err
 		}
-		if deploys {
+		if input != "" {
 			return result{
 				verdict: behind,
-				detail: fmt.Sprintf("prod runs %s; %s, merged to main %s since, selects a deploy; deploy input %s changed (pattern %s)",
+				detail: fmt.Sprintf("prod runs %s; %s, merged to main %s since, selects a deploy; it changed deploy input %s (pattern %s)",
 					commit, change.commit, j.mainSHA, input, pattern),
 			}, nil
 		}
@@ -300,31 +292,32 @@ func (j *judge) mergedChanges(from string) ([]mergedChange, error) {
 	return merged, nil
 }
 
-// deploys reports whether the merge queue deploys this change: it matches the
-// paths filter and touches a path the list covers before or after it.
-func (j *judge) deploys(change mergedChange) (bool, error) {
-	input, _, err := j.filterMatch(change.parent, change.commit)
+// deployInput returns the path and pattern that make the merge queue deploy this
+// change: it matches the paths filter and touches a path the list covers before or
+// after it. Both are empty for a change the queue does not deploy.
+func (j *judge) deployInput(change mergedChange) (string, string, error) {
+	input, pattern, err := j.filterMatch(change.parent, change.commit)
 	if err != nil || input == "" {
-		return false, err
+		return "", "", err
 	}
 	before, readable := j.productionInputs(change.parent)
 	if !readable {
-		return true, nil
+		return input, pattern, nil
 	}
 	after, readable := j.productionInputs(change.commit)
 	if !readable {
-		return true, nil
+		return input, pattern, nil
 	}
 	paths, err := j.changedPaths(change.parent, change.commit)
 	if err != nil {
-		return false, err
+		return "", "", err
 	}
 	for _, path := range paths {
 		if before.Covers(path) || after.Covers(path) {
-			return true, nil
+			return input, pattern, nil
 		}
 	}
-	return false, nil
+	return "", "", nil
 }
 
 // productionInputs reads the list as one commit holds it.
