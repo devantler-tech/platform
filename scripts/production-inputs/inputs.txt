@@ -2,9 +2,9 @@
 #
 # One repository path per line. A directory ends in "/". No patterns.
 #
-# The merge-queue and manual deploys run from a working tree that holds only
-# these paths, so a file that is not listed cannot influence them. A queued
-# change alters production only when it changes a listed path.
+# Every production deploy runs from a working tree that holds only these paths,
+# so a file that is not listed cannot influence one. A queued change alters
+# production only when it changes a listed path.
 #
 # Add a path in the same change that makes the deploy read it. The tests beside
 # this file fail when the list misses a script, sourced library, Go package or

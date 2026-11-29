@@ -99,10 +99,6 @@ const orphanCheckStep = `      - name: verify nothing outlived the failed deploy
           FLUX_ORPHANS_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           FLUX_ORPHANS_RECOVERY_SHA: ${{ steps.recovery-baseline.outputs.sha }}
         run: |
-          if [[ ! -f scripts/check-flux-orphaned-objects.sh ]]; then
-            echo '- Flux orphaned objects: main predates the check; not run.' >>"${GITHUB_STEP_SUMMARY}"
-            exit 0
-          fi
           : "${FLUX_ORPHANS_SINCE:?the merge group creation time is required}"
           ./scripts/check-flux-orphaned-objects.sh
 `
