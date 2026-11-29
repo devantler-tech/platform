@@ -55,6 +55,7 @@ func TestBackupHeadroomStopsOnActivityOrUnconfirmedWrite(t *testing.T) {
 	for _, mode := range []string{"complete", "active backup", "active upload", "lost patch reply", "disk replaced after write"} {
 		t.Run(mode, func(t *testing.T) {
 			f, preparation := newPreparationAPI(t, "draining")
+			f.overProvisioning = "100"
 			f.v2Off = true
 			f.s = v1ReservationFixture(true)
 			for _, node := range f.s.storageNodes[1:] {

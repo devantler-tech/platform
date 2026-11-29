@@ -86,6 +86,7 @@ case "$url" in
     cat "${CASE_DIR}/code" ;;
   */apis/longhorn.io/v1beta2/namespaces/longhorn-system/nodes\?limit=500)
     [ -n "$output" ] || exit 91
+    [ ! -e "${CASE_DIR}/disk-unreachable" ] || exit 7
     cat "${CASE_DIR}/disks.json" >"$output"
     cat "${CASE_DIR}/disk-code" ;;
   *alertmanager-*/api/v2/alerts)
@@ -105,7 +106,7 @@ node() { # name [control-plane]
 }
 
 block() { # node free-percent
-  jq -nc --arg n "$1" --argjson p "$2" '{metadata:{name:$n},status:{diskStatus:{
+  jq -nc --arg n "$1" --argjson p "$2" '{metadata:{name:$n},spec:{disks:{"longhorn-v2":{diskType:"block"},"default-disk":{diskType:"filesystem"}}},status:{diskStatus:{
     "longhorn-v2":{diskType:"block",storageMaximum:1000,storageAvailable:($p*10)},
     "default-disk":{diskType:"filesystem",storageMaximum:1000,storageAvailable:10}}}}'
 }
@@ -190,20 +191,32 @@ run_case
 head -n1 "${case_dir}/alerts.jsonl" | jq -e '[.[].labels.alertname] == ["StrandedAutoscalerNode", "LonghornDiskSpaceLow"]' >/dev/null ||
   fail 'a stranded node and a low disk must both alert'
 
-for problem in http-error wrong-kind paginated empty no-block-disk no-capacity text-size; do
+for problem in http-error wrong-kind paginated empty no-block-disk no-capacity text-size missing-status unreachable; do
   new_case "disk-$problem" "${baseline[@]}"
   case "$problem" in
     http-error) printf '403' >"${case_dir}/disk-code" ;;
     wrong-kind) printf '{"kind":"Status","items":[]}' >"${case_dir}/disks.json" ;;
     paginated) disks "$(block node-a 90)" | jq '.metadata.continue = "next"' >"${case_dir}/disks.json" ;;
     empty) printf '{"kind":"NodeList","metadata":{},"items":[]}' >"${case_dir}/disks.json" ;;
-    no-block-disk) disks "$(block node-a 90 | jq -c 'del(.status.diskStatus["longhorn-v2"])')" >"${case_dir}/disks.json" ;;
+    no-block-disk) disks "$(block node-a 90 | jq -c 'del(.spec.disks["longhorn-v2"]) | del(.status.diskStatus["longhorn-v2"])')" >"${case_dir}/disks.json" ;;
     no-capacity) disks "$(block node-a 90 | jq -c '.status.diskStatus["longhorn-v2"].storageMaximum = 0')" >"${case_dir}/disks.json" ;;
     text-size) disks "$(block node-a 90 | jq -c '.status.diskStatus["longhorn-v2"].storageAvailable = "900"')" >"${case_dir}/disks.json" ;;
+    missing-status) disks "$(block node-a 90)" "$(block node-b 90 | jq -c 'del(.status.diskStatus["longhorn-v2"])')" >"${case_dir}/disks.json" ;;
+    unreachable) touch "${case_dir}/disk-unreachable" ;;
   esac
   run_case
   [ "$result" != 0 ] || fail "${problem} disk data must fail the Job rather than claim free space"
   [ ! -e "${case_dir}/alerts.jsonl" ] || fail "${problem} disk data must not deliver a partial result"
+  new_case "disk-$problem-stranded" "${baseline[@]}" "$(node autoscale-cx33-3132cc6ce1a4b0c9)"
+  case "$problem" in
+    unreachable) touch "${case_dir}/disk-unreachable" ;;
+    *) printf '403' >"${case_dir}/disk-code" ;;
+  esac
+  run_case
+  [ "$result" != 0 ] || fail "${problem} disk data must fail the Job even when a node is stranded"
+  head -n1 "${case_dir}/alerts.jsonl" | jq -e '[.[].labels.alertname] == ["StrandedAutoscalerNode"]' >/dev/null ||
+    fail "a failed Longhorn read must not hide the stranded node"
+  grep -q 'ERROR: kube API returned HTTP' "${case_dir}/output.log" || fail 'the Longhorn failure must be reported'
 done
 
 # Broken reads must fail, never report "nothing stranded".

@@ -147,6 +147,7 @@ func TestV1ReservationRepairWritesOnceAndRequiresNativeRecovery(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, p := newPreparationAPI(t, "draining")
+			f.overProvisioning = "100"
 			f.s = v1ReservationFixture(tc.name == "already healthy")
 			f.node, f.storage = f.s.nodes[0], f.s.storageNodes[0]
 			current := v1ReservationFixture(true)
@@ -218,5 +219,22 @@ func TestV1ReservationRepairRequiresItsOwnFixedDispatch(t *testing.T) {
 	env["GITHUB_RUN_ATTEMPT"] = "2"
 	if authorizeV1ReservationRepair(getenv, "prod-worker-1") == nil {
 		t.Fatal("repair accepted a workflow rerun")
+	}
+}
+
+// Plans written for 100% overprovisioning must not run under the reviewed
+// larger percentage: they would lower a reservation that needs no change.
+func TestV1ReservationWritesRefuseTheLargerPercentage(t *testing.T) {
+	for _, percent := range []string{"300", "200", "100"} {
+		f, p := newPreparationAPI(t, "draining")
+		f.overProvisioning = percent
+		err := verifyV1ReservationWriteSettings(t.Context(), p.c)
+		if (err == nil) != (percent == "100") {
+			t.Fatalf("%s%%: %v", percent, err)
+		}
+		readErr := verifyV1ReservationSettings(t.Context(), p.c)
+		if (readErr == nil) != (percent == "300") {
+			t.Fatalf("%s%% read: %v", percent, readErr)
+		}
 	}
 }

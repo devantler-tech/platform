@@ -189,10 +189,21 @@ func authorizeV1ReservationRepair(getenv func(string) string, target string) err
 	return authorizeWorkflow(getenv, "repair-longhorn-v1-reservation")
 }
 
+// A written reservation is sized for 100% overprovisioning. Under the larger
+// reviewed percentage Longhorn already admits more than the plan computes, so
+// writing it would lower a reservation that needs no change. Refuse instead.
+func verifyV1ReservationWriteSettings(ctx context.Context, c client) error {
+	return verifyV1Settings(ctx, c, 100)
+}
+
 // verifyV1ReservationSettings binds the reservation math to Longhorn's
 // existing logical allocation and physical free-space settings.
 func verifyV1ReservationSettings(ctx context.Context, c client) error {
-	for name, expected := range map[string]string{"storage-over-provisioning-percentage": strconv.Itoa(longhornOverProvisioningPercent), "storage-minimal-available-percentage": "25"} {
+	return verifyV1Settings(ctx, c, longhornOverProvisioningPercent)
+}
+
+func verifyV1Settings(ctx context.Context, c client, percent int) error {
+	for name, expected := range map[string]string{"storage-over-provisioning-percentage": strconv.Itoa(percent), "storage-minimal-available-percentage": "25"} {
 		setting, err := c.get(ctx, "settings.longhorn.io", "longhorn-system", name, false)
 		if err != nil || text(setting, "value") != expected {
 			return errors.New("live scheduling settings differ from the reviewed V1 budget")
@@ -212,7 +223,7 @@ func repairV1Reservation(ctx context.Context, c client, source string) error {
 	if err := sourceCurrent(ctx, c.run, source); err != nil {
 		return err
 	}
-	if err := verifyV1ReservationSettings(ctx, c); err != nil {
+	if err := verifyV1ReservationWriteSettings(ctx, c); err != nil {
 		return err
 	}
 	s, err := c.snapshot(ctx)

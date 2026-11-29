@@ -184,40 +184,44 @@ spec:
                     exit 1
                   fi
 
-                  # The same bounded read for the Longhorn nodes that hold the disks.
+                  # The same bounded read for the Longhorn nodes that hold the disks. A
+                  # failed or malformed read must never hide a stranded node, so it is
+                  # recorded and fails the Job only after those alerts are delivered.
+                  disk_error=""
+                  low="[]"
                   code=$(curl -sS --retry 3 --retry-delay 2 --retry-all-errors \
                     --max-time 15 --retry-max-time 30 -o "$DISKS" -w '%{http_code}' \
                     --cacert "$SA_DIR/ca.crt" \
                     -H "Authorization: Bearer $(cat "$SA_DIR/token")" \
-                    "$KUBE_API/apis/longhorn.io/v1beta2/namespaces/longhorn-system/nodes?limit=500")
+                    "$KUBE_API/apis/longhorn.io/v1beta2/namespaces/longhorn-system/nodes?limit=500") || code=000
                   if [ "$code" != "200" ]; then
-                    echo "ERROR: kube API returned HTTP $code listing Longhorn nodes"
-                    exit 1
-                  fi
-                  # Every block disk must report a capacity and a free size, and at
-                  # least one must exist. Anything else is a broken read.
-                  if ! jq -e '.kind == "NodeList" and (.metadata.continue // "") == ""
-                        and ([.items[].status.diskStatus // {} | to_entries[].value | select(.diskType == "block")] as $blocks
+                    disk_error="kube API returned HTTP $code listing Longhorn nodes"
+                  # Every configured block disk must report a capacity and a free size, and
+                  # at least one must exist. Anything else, including a disk without a
+                  # status, is a broken read and never "enough space".
+                  elif ! jq -e '.kind == "NodeList" and (.metadata.continue // "") == ""
+                        and ([.items[] as $n | ($n.spec.disks // {}) | to_entries[] | select(.value.diskType == "block")
+                              | ($n.status.diskStatus // {})[.key]] as $blocks
                           | ($blocks | length) > 0
-                          and all($blocks[]; (.storageMaximum | type) == "number" and .storageMaximum > 0
-                            and (.storageAvailable | type) == "number" and .storageAvailable >= 0))' "$DISKS" >/dev/null; then
-                    echo "ERROR: unexpected Longhorn disk data"
-                    exit 1
-                  fi
-                  low=$(jq -c --argjson floor "$DISK_FREE_PERCENT" --arg e "$ENDS" '
-                    [ .items[] | .metadata.name as $n | (.status.diskStatus // {}) | to_entries[]
-                      | select(.value.diskType == "block")
-                      | (.value.storageAvailable * 100 / .value.storageMaximum | floor) as $free
+                          and all($blocks[]; type == "object" and (.storageMaximum | type) == "number" and .storageMaximum > 0
+                            and (.storageAvailable | type) == "number" and .storageAvailable >= 0))' "$DISKS" >/dev/null 2>&1; then
+                    disk_error="unexpected Longhorn disk data"
+                  else
+                    low=$(jq -c --argjson floor "$DISK_FREE_PERCENT" --arg e "$ENDS" '
+                    [ .items[] as $node | ($node.spec.disks // {}) | to_entries[] | select(.value.diskType == "block")
+                      | .key as $disk | ($node.status.diskStatus[$disk]) as $status
+                      | ($status.storageAvailable * 100 / $status.storageMaximum | floor) as $free
                       | select($free < $floor)
                       | {
-                          labels: { alertname: "LonghornDiskSpaceLow", severity: "warning", node: $n, disk: .key },
+                          labels: { alertname: "LonghornDiskSpaceLow", severity: "warning", node: $node.metadata.name, disk: $disk },
                           annotations: {
-                            summary: "Longhorn disk \(.key) on \($n) has \($free)% free space",
+                            summary: "Longhorn disk \($disk) on \($node.metadata.name) has \($free)% free space",
                             description: "Physical free space on this thin-provisioned disk is below \($floor)%. At 25% Longhorn places no more replicas on it; a full disk stops every volume that has a replica there. Free space, move replicas or add capacity.",
                             runbook: "docs/dr/runbook.md: LonghornDiskSpaceLow, under Stranded autoscaler nodes on a LIVE cluster."
                           },
                           endsAt: $e
                         } ]' "$DISKS")
+                  fi
 
                   # A node is stranded when its name has the autoscaler prefix
                   # and its pool (the name without the trailing -<hex> suffix)
@@ -253,6 +257,10 @@ spec:
                     echo "checked $total node(s); every autoscaler node belongs to a declared pool ($DECLARED_POOLS)"
                   fi
                   if [ "$n" -eq 0 ]; then
+                    if [ -n "$disk_error" ]; then
+                      echo "ERROR: $disk_error"
+                      exit 1
+                    fi
                     echo "every Longhorn block disk has at least $DISK_FREE_PERCENT% free space"
                     exit 0
                   fi
@@ -275,6 +283,10 @@ spec:
                     exit 1
                   fi
                   echo "posted $n alert(s) to $delivered alertmanager peer(s)"
+                  if [ -n "$disk_error" ]; then
+                    echo "ERROR: $disk_error"
+                    exit 1
+                  fi
           volumes:
             - name: scratch
               emptyDir:
