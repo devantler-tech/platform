@@ -4342,7 +4342,9 @@ jobs:
   # production can receive a revision that validator then rejects (#4148).
   # scripts/guard-deploy-waits-for-merge-group-validators.sh enforces this.
   deploy-prod:
-    name: 🚀 Deploy to Prod
+    # A change that publishes nothing gets another name: the post-merge wait reads a
+    # successful "🚀 Deploy to Prod" as proof that this change reached production.
+    name: ${{ needs.changes.outputs.production == 'false' && '🚀 Nothing to deploy to Prod' || '🚀 Deploy to Prod' }}
     needs:
       [
         changes,
