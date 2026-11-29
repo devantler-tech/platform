@@ -209,9 +209,18 @@ DRIVER
 
 container="$(docker create --network none --user 0 --entrypoint sh "${image}" /box/driver.sh)"
 docker cp -q "${work}/box" "${container}:/box"
-docker start -a "${container}" >"${work}/out" 2>&1 || { cat "${work}/out" >&2; fail 'a case failed'; }
-[[ "$(tail -n 1 "${work}/out")" == 'done' ]] || { cat "${work}/out" >&2; fail 'the cases did not all run'; }
-[[ "$(grep -c '^ok ' "${work}/out")" -eq 8 ]] || { cat "${work}/out" >&2; fail 'not every case ran'; }
+docker start -a "${container}" >"${work}/out" 2>&1 || {
+  cat "${work}/out" >&2
+  fail 'a case failed'
+}
+[[ "$(tail -n 1 "${work}/out")" == 'done' ]] || {
+  cat "${work}/out" >&2
+  fail 'the cases did not all run'
+}
+[[ "$(grep -c '^ok ' "${work}/out")" -eq 8 ]] || {
+  cat "${work}/out" >&2
+  fail 'not every case ran'
+}
 cat "${work}/out"
 completed=1
 printf 'PASS: Codex lane\n'
