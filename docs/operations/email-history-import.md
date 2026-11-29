@@ -43,6 +43,11 @@ The copy command requires the separate literal confirmation
 
 ## Running the copy in production
 
+**Retired.** The maintainer ended the copy on 28 November 2026 and deleted the
+destination sign-in. The ExternalSecret that read both sign-ins is removed, so
+the copy can no longer start. The rest of the importer is removed separately;
+what follows describes how it ran.
+
 The maintainer keeps the existing provider's `username` and app-specific
 `password` in OpenBao at `infrastructure/apple/icloud`, which only the
 `email-history-import` role can read. The `email-history-import` ExternalSecret
