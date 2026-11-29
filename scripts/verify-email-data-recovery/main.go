@@ -13,13 +13,8 @@ import (
 	"time"
 )
 
-// main selects one independently authorized recovery operation; unknown flags fail closed.
+// main runs the recovery proof; any argument fails closed.
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == "--observe-retained" {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		os.Exit(runRecoveryObservation(ctx, os.Getenv, kubectl{}, os.Stdout))
-	}
 	if len(os.Args) != 1 {
 		_, _ = fmt.Fprintln(os.Stdout, "EMAIL_DATA_RECOVERY=UNVERIFIED stage=dispatch cleanup=NOT_STARTED")
 		os.Exit(2)
@@ -44,7 +39,7 @@ func runRecovery(ctx context.Context, env func(string) string, k kubernetes, out
 			return 2
 		}
 		closeSource()
-		if _, err = fmt.Fprintln(output, "EMAIL_DATA_RECOVERY_PREFLIGHT=PASS source-session=VERIFIED writes=0"); err != nil {
+		if _, err = fmt.Fprintln(output, "EMAIL_DATA_RECOVERY_PREFLIGHT=PASS source-session=VERIFIED source-census=VERIFIED writes=0"); err != nil {
 			return 2
 		}
 		return 0

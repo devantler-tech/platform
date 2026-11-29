@@ -76,9 +76,9 @@ DNS and to the Amazon SES relay on port 587 ([the relay decision](email-outbound
 the preparation base alone keeps its all-egress denial. The route registers an Email Homepage entry in the Email section at its
 authenticated administration path. Inclusion prepares browser evaluation; it does not prove
 the Homepage entry, authentication or any production behavior until observed.
-The route serves both `mail.${domain}` and `stalwart.${domain}`, DNS-only, and the Homepage entry
-links to `stalwart.${domain}/admin`: Stalwart's web side moves there so that the Bulwark webmail
-can take `mail.${domain}` ([#6662](https://github.com/devantler-tech/platform/issues/6662)). The
+The route serves `stalwart.${domain}` only, DNS-only, and the Homepage entry links to
+`stalwart.${domain}/admin`. The webmail, Bulwark, has `mail.${domain}`, behind GitHub SSO
+([#6662](https://github.com/devantler-tech/platform/issues/6662)). The
 route adds CORS response headers that allow only Bulwark's origin, `https://mail.${domain}`,
 without credentials; Stalwart's own permissive CORS stays off.
 Public mail, DNS migration, credential custody, history import and restoration
@@ -271,6 +271,14 @@ step must be safe to heal back from. The change lands in three units:
 To roll back further than unit 2, roll back unit 3 first, so that the
 `submissions` listener is gone before the previous image starts.
 
+### Amendment, 28 November 2026: no further history copy
+
+The maintainer decided on 28 November 2026 that nothing more is copied from
+iCloud (#5481). The one-time history importer is removed with everything that
+only it used: its workload, network access and OpenBao grant, the operation
+that started it and the publisher of its image. No copy can start again.
+Removing it deletes no mail on either side.
+
 ## Prepared account configuration
 
 The default-off command `go run ./scripts/private-mail-config` prepares a native
@@ -350,6 +358,9 @@ preserving accounts, mail and certificates on replay. It replaces the complete
 permission set and expression maps so stale grants or recipient branches cannot
 survive. The normal server reads TLS files at `/etc/stalwart/tls/tls.crt` and
 `/etc/stalwart/tls/tls.key`; its default certificate references that object.
+It reads them when it starts and does not watch them, so Reloader restarts it
+when cert-manager renews the certificate: about half a minute, every two months
+or so, without an announcement. No other secret restarts it.
 
 The human account retains normal authenticated SMTP and IMAP over TLS. Personal
 Inbox history has no digest expiry policy. The separate agent account has only

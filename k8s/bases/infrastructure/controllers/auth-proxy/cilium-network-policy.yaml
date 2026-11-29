@@ -173,6 +173,17 @@ spec:
         - ports:
             - port: "8082"
               protocol: TCP
+    # Bulwark upstream, the company webmail (Service bulwark :80 -> pod :3000).
+    # Requests here have passed the maintainer-team SSO gate.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: bulwark
+            k8s:app.kubernetes.io/name: bulwark
+            k8s:app.kubernetes.io/instance: bulwark
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP
     # Actual Budget upstream (personal finance app; Service actual-budget-actualbudget :5006).
     - toEndpoints:
         - matchLabels:

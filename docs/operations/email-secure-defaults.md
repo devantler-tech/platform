@@ -18,6 +18,8 @@ was checked against the Stalwart v0.16.27 source.
 | SMTP | VRFY and EXPN | off | Address enumeration. |
 | Bans | Period for authentication, abuse, loiter and scan bans | one day | Upstream bans never expire. Web clients reach the server with their own address (#5448). |
 | Logging | Bans and blocked addresses | logged | They name only an address. Sign-in and mail activity stay out of the console log (#5416). |
+| Outbound | DKIM signing by the server | off for everything it sends: a sender's mail, delivery notices, Sieve replies, and DKIM, SPF, DMARC and TLS reports | Amazon SES signs every relayed message for the domain, and refuses a message that already carries two `DKIM-Signature` headers (`554 Transaction failed: Duplicate header 'DKIM-Signature'`). Upstream signs each of these with two keys it makes itself (Ed25519 and RSA), so SES refused a sender's mail to an outside address. Delivery notices (empty envelope sender) and Sieve redirects (the original author's From) may still be refused for other reasons, which is not tested. A sender's mail is set on `SenderAuth` in 0.16.27 and on `MtaStageData` in 1.x. |
+| Outbound | Own `Message-ID` as `References` (system Sieve script `reply-threading`, run at the DATA stage) | a signed-in sender's message without `References` | Amazon SES replaces the `Message-ID` of every message it relays, so a reply names one the sent copy does not have and is not grouped with it (#6809). SES leaves `References` alone, and a reply repeats it. The script only writes that header above the message, so the rest of it and the sent copy do not change. A message that has `References` is left alone: a reply repeats those, and the sent copy has them too. The server could add to them only by writing the whole message out again, and loses lines it cannot parse. A script that fails leaves the message unchanged. |
 | Spam | Pyzor lookups | off | Egress allows only DNS and the relay, so they only time out, and they would also send message digests to a third party. |
 | Spam | Classifier training samples | kept 30 days | Samples are private message data. |
 | Spam | Filter rules | spam-filter v3.0.2 from the image, without the shortened-link list | The upstream default downloads the latest release, which egress blocks, so every score was zero. See [Spam filter rules](#spam-filter-rules). |
@@ -27,6 +29,7 @@ was checked against the Stalwart v0.16.27 source.
 | Submission | Sign-in required and offered over TLS, sender checked, submission throttle | on both `submission` (587, STARTTLS) and `submissions` (465, implicit TLS, served only with `--hostname`) | Each rule is built from one list of the submission listeners, whether or not 465 is served. A rule that named only one would let the other accept mail without sign-in. Without `--hostname` the setup removes a stored `submissions` listener, so the previous setup image can start on the store. |
 | Server names | Default hostname; web host | `--hostname` (production: `mail.devantler.tech`), else the settings' `hostname`; `--web-hostname` (production: `stalwart.platform.devantler.tech`) | The default hostname is the SMTP greeting and EHLO name and the host mail apps are given for IMAP and SMTP. The serving process's `STALWART_PUBLIC_URL` names the same web host for OAuth and JMAP. |
 | Advertised services | What autoconfig, autodiscover and the PACC document offer | IMAP and SMTP at the default hostname with implicit TLS only (993, 465); JMAP, CalDAV, CardDAV and WebDAV at the web host; no POP3 or ManageSieve | Upstream also advertises POP3 and ManageSieve, which this server does not serve. Upstream always offers 465 for SMTP, so without `--hostname` it is offered but not served, as before. Read back exactly, so a stored POP3 entry is drift. |
+| Advertised services | MTA-STS policy for other mail servers | mode `testing`, lifetime seven days, the mail host only | Testing refuses nothing: a sender that cannot meet the policy still delivers. Upstream takes the hosts from its own MX list and lets the web interface change all three, so a drift would go unseen and no longer match the published record id. Read back exactly. A changed policy needs a new `_mta-sts` record id. |
 | HTTP | Upload endpoint | refused except at the maintainer's own upload URL | The endpoint ignores the JMAP permission list, and the access rule runs before sign-in, so it can only name the maintainer's account in the path. Another signed-in account can still store an unusable temporary upload there, counted against the maintainer's upload quota. On the first start of an empty store, before the account exists, uploads stay refused for everyone. |
 
 ## Drift check
@@ -35,10 +38,37 @@ was checked against the Stalwart v0.16.27 source.
 configuration back as the managed administrator and compares it with the
 declared plan, without writing. It exits 0 when they match, 1 on drift (a
 setting changed by hand, an unexpected listener or account, or a setting it
-could not read) and 2 when it could not run. A scheduled Job runs it so a change
-made in the web interface is reported before the next start reverts it. Give it
-the same `--mail-proxy-source`, `--hostname` and `--web-hostname` as the setup:
-without them it declares the settings' hostname and reports drift.
+could not read) and 2 when it could not run. Give it the same flags as the setup:
+without `--mail-proxy-source`, `--hostname` and `--web-hostname` it declares the
+settings' hostname and reports drift.
+
+It reads four inputs: `settings.json`, `administrator-password`, `relay-username`
+and `maintainer-aliases`. It cannot run without each of them. The readback
+compares no password and no relay secret, so the check never opens the setup's
+other inputs, even when they are mounted. It waits up to 30 seconds for the
+server to accept a connection, then asks once and reports what it got.
+
+In production the CronJob `private-mail/private-mail-drift-check` runs it at 37
+minutes past every hour. It notices a change made in the web interface that is
+still there at a run; a start before that run reverts the change unseen. The
+kustomization copies the setup's flags and the server's image digest onto it, so
+neither can differ. Its pods reach the server's management port through the
+`private-mail-management` Service, without DNS, and nothing else; no other source
+reaches that port. To run it now, and follow it to its one line:
+
+```sh
+job="private-mail-drift-check-$(date +%s)"
+kubectl -n private-mail create job --from=cronjob/private-mail-drift-check "$job"
+kubectl -n private-mail logs --follow --pod-running-timeout=5m "job/$job"
+```
+
+A failed run is not retried. The `cronjob-failure-alert` detector
+([alerting](../dr/alerting.md)) reports a failed run within 15 minutes, no
+finished run for two and a half hours, and a CronJob that no longer exists. It
+posts them to the platform's alert webhook, which is Slack. Slack is no longer a
+channel to the maintainer, so until
+[#4683](https://github.com/devantler-tech/platform/issues/4683) moves the alerts
+to GitHub issues a drift is visible in the Job and in that channel only.
 
 ## Spam filter rules
 

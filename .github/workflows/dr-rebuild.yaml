@@ -207,7 +207,7 @@ jobs:
         # deploy-prod action; renovate keeps the pin current in all places.
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.216.43"
+          KSAIL_VERSION: "7.216.59"
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           .github/scripts/setup-ksail.sh
@@ -241,6 +241,12 @@ jobs:
           RECOVERY_SOURCE_SHA: ${{ github.sha }}
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/verify-prod-recovery-source.sh "${RECOVERY_SOURCE_SHA}"
+
+      - name: 🧹 Keep only the declared production inputs
+        # Everything above validates the whole checkout. Everything below creates
+        # and fills the cluster from the tracked files every other deploy reads:
+        # those that scripts/production-inputs/inputs.txt lists.
+        run: go run ./scripts/production-inputs restrict
 
       - name: 🏗️ Create cluster
         # From-zero provisioning: Hetzner servers, Talos boot, CCM, CSI. Writes

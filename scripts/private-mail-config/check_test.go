@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // TestCheckEndpointIsAPlainClusterOrigin refuses endpoints that would send the
@@ -56,7 +57,8 @@ func TestReadbackNamesTheDriftedObject(t *testing.T) {
 // TestCheckNeverReportsAMatchWithoutReadingTheServer keeps a refused or
 // unreachable server from looking like a clean result.
 func TestCheckNeverReportsAMatchWithoutReadingTheServer(t *testing.T) {
-	input, _ := relayInputs(t)
+	shortConnectWait(t, 50*time.Millisecond)
+	input := checkInputs(t)
 	var mu sync.Mutex
 	users := map[string]bool{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

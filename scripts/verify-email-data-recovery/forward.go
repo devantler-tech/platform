@@ -73,6 +73,9 @@ func sourceSessionFailure(err error) string {
 		switch status {
 		case http.StatusUnauthorized:
 			return "source-session-unauthorized"
+		// The mail server answers a first factor alone with 402.
+		case http.StatusPaymentRequired:
+			return "source-session-second-factor"
 		case http.StatusForbidden:
 			return "source-session-forbidden"
 		case http.StatusNotFound:
@@ -82,6 +85,24 @@ func sourceSessionFailure(err error) string {
 		}
 	}
 	return "source-session"
+}
+
+// readerHealth samples the fixed readiness URL without credentials.
+// Its body is ignored; the client's redirect and proxy refusals still apply.
+func readerHealth(ctx context.Context, c *mailboxClient) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint+"/healthz/ready", nil)
+	if err != nil {
+		return 0, errors.New("health-request")
+	}
+	response, err := c.http.Do(req)
+	if err != nil {
+		return 0, errors.New("health-transport")
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode < 100 || response.StatusCode > 599 {
+		return 0, errors.New("health-status")
+	}
+	return response.StatusCode, nil
 }
 
 // A connection before the reader starts listening can close kubectl's entire
@@ -100,7 +121,7 @@ func waitReaderReady(ctx context.Context, endpoint string, stop func(), reopen f
 		if err != nil {
 			return false, err
 		}
-		status, err := observationHealth(ctx, probe)
+		status, err := readerHealth(ctx, probe)
 		if err != nil {
 			stop()
 			stop = nil
@@ -142,7 +163,9 @@ func (d *recoveryDriver) forward(ctx context.Context, ns, pod, uid string) (stri
 	if err := verify(); err != nil {
 		return "", nil, err
 	}
-	childCtx, cancel := context.WithCancel(ctx)
+	// Only stop ends the forwarding: a cancelled run still needs it to remove its
+	// own message from the source.
+	childCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	cmd := exec.CommandContext(childCtx, "kubectl", "--context=admin@prod", "--namespace="+ns, "port-forward", "pod/"+pod, "0:8080", "--address=127.0.0.1", "--pod-running-timeout=15s")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

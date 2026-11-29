@@ -22,14 +22,10 @@ patches:
   - path: patches/isolate-administration.yaml
 images:
   - name: ghcr.io/devantler-tech/platform-private-mail-bootstrap
-    # The Stalwart 0.16.27 bootstrap published and signed from 4bfd0e6e (the
-    # merge of #6769) by Publish Email Bootstrap run 46155779256.
+    # The Stalwart 0.16.27 bootstrap published and signed from e272b2ac (the
+    # merge of #6824) by Publish Email Bootstrap run 46277632956.
     #
-    # That publication adds, to cec94ffd08af before it
-    # (OpenBao aliases #6635, inbound checks #6647, pinned spam rules #6651,
-    # the inert history importer #6435, Caddy 2.11.9 #6565): the --hostname
-    # and --web-hostname flags, implicit-TLS submission with --hostname only,
-    # uploads at the maintainer's own upload URL, and no POP3 or ManageSieve
-    # in autoconfig. Adopted without flags, so it stores nothing the earlier
-    # image refuses and a heal back to that image starts.
-    digest: sha256:13bc123718ae246b5987e02a936228341bf8a511910df2b062bf289ec4be0e7a
+    # That publication changes one thing in 93c6abbf before it: the mailbox's
+    # permissions no longer include editing an app password or API key (#6824).
+    # A heal back to the earlier image starts and restores its list.
+    digest: sha256:6b1c244531fc9fb5d09670d103d9ac23c513a2f21f89d0d2efdf9e62188e66a9

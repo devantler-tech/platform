@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -151,13 +152,18 @@ type mergeQueueProductionJob struct {
 	// function makes a publishing job eligible after the gate before it FAILED,
 	// which is the bypass this distinction exists to refuse.
 	mayOverrideDependencyStatus bool
+	// deployStepCondition is the one condition the deploy step may carry. Skipping that
+	// step publishes nothing, so it cannot put an unsigned artifact into production; a
+	// change that must be published may not be skipped, which is why only this exact
+	// text is accepted and scripts/production-inputs pins how its answer is made.
+	deployStepCondition string
 }
 
 // mergeQueueProductionJobs are the ci.yaml jobs that reach production. Both
 // must go through the checked shared action, or the ordering contract covers
 // only the direct-push route.
 var mergeQueueProductionJobs = []mergeQueueProductionJob{
-	{name: "deploy-prod"},
+	{name: "deploy-prod", deployStepCondition: "needs.changes.outputs.production != 'false'"},
 	// The unsuccessful-path cleanup: it re-deploys main's signed artifact after
 	// deploy-prod fails or is cancelled, so `always()` is REQUIRED here and
 	// refusing it would break the healing this repo added deliberately.
@@ -1062,7 +1068,7 @@ func validateProductionRoutes(ci string) error {
 			return fmt.Errorf("merge-queue workflow is missing the %s job", jobName)
 		}
 		if _, err := requireEnforcedStep(
-			job, usesAction(sharedDeployAction),
+			withoutDeployCondition(job, production), usesAction(sharedDeployAction),
 			fmt.Errorf(
 				"merge-queue job %s no longer uses %s, so it can publish to production through logic this contract never checks",
 				jobName, sharedDeployAction,
@@ -1145,6 +1151,25 @@ func validateMergeQueueContractGate(documents map[string]any, jobs map[string]an
 	// The job is the same question one level up: a skipped or failure-suppressed
 	// job still satisfies the `needs` that production depends on.
 	return enforcesFailure(gate, "the "+mergeQueueContractGateJob+" job")
+}
+
+// withoutDeployCondition returns the job as the enforcement rules should read it: the
+// deploy step without the one condition it may carry. Every other condition stays and
+// is refused as before.
+func withoutDeployCondition(job map[string]any, production mergeQueueProductionJob) map[string]any {
+	steps, _ := job["steps"].([]any)
+	read := make([]any, 0, len(steps))
+	for _, raw := range steps {
+		step, _ := raw.(map[string]any)
+		if production.deployStepCondition != "" && step != nil && usesAction(sharedDeployAction)(step) &&
+			step["if"] == production.deployStepCondition {
+			step = maps.Clone(step)
+			delete(step, "if")
+			raw = step
+		}
+		read = append(read, raw)
+	}
+	return map[string]any{"steps": read}
 }
 
 // refuseDependencyStatusOverride is the merge-queue counterpart to the

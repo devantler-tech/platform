@@ -7,8 +7,9 @@ browser talks JMAP straight to Stalwart, and the server handles the OAuth sign-i
 session limits.
 
 It is a third-party app, so it runs in production only (ADR 0016), in the `bulwark` namespace
-(`k8s/providers/hetzner/apps/bulwark/`). It is launched dark: it runs and must report ready, but
-nothing routes to it until the swap step of #6662.
+(`k8s/providers/hetzner/apps/bulwark/`). It is served at `https://mail.${domain}`, behind GitHub
+SSO; Stalwart's web side (JMAP, sign-in, account and admin pages, CalDAV and CardDAV) is at
+`https://stalwart.${domain}`.
 
 ## Decisions
 
@@ -41,8 +42,8 @@ The maintainer's decisions of 2026-11-25:
 - One replica. Without a shared store (Valkey), sessions, sign-in limits and admin state are per
   pod, and they live on scratch volumes.
 - The pod runs under restricted pod security with a read-only root filesystem, as UID 65532.
-- The network policy admits no ingress. Egress is `stalwart.${domain}` on 443 and the DNS lookups
-  for it. Readiness (`/api/health/ready`) proves that path: it needs an answer from Stalwart's
+- The network policy admits ingress on 3000 from the auth-proxy's pods only. Egress is
+  `stalwart.${domain}` on 443 and the DNS lookups for it. Readiness (`/api/health/ready`) proves that path: it needs an answer from Stalwart's
   session resource. Liveness (`/api/health/live`) does not, so a mail outage never restarts Bulwark.
 
 `scripts/tests/bulwark/` pins these settings. Run `go test ./scripts/tests/bulwark/`.
@@ -81,18 +82,32 @@ Bulwark is pinned by tag and digest in `deployment.yaml`, and the test pins the 
 4. Update the image in `deployment.yaml` and in `scripts/tests/bulwark/deployment_test.go`, then
    validate the manifests and run the tests.
 
-## Planned route
+## How a request reaches it
 
-The swap step of #6662 puts Bulwark at `mail.${domain}` behind GitHub SSO, like the platform's
-other SSO-gated apps (for example `budget.${domain}`):
+`mail.${domain}` is served like the platform's other SSO-gated apps (for example `budget.${domain}`):
 
-- An HTTPRoute in `bulwark` for `mail.${domain}` sends traffic to the `oauth2-proxy` Service. It
-  needs an entry in oauth2-proxy's ReferenceGrant and stays DNS-only.
-- The auth-proxy routes the host to the `bulwark` Service and needs an egress rule to it.
-- Bulwark's network policy then admits ingress on 3000 from the auth-proxy pods only, not from
-  the Gateway, so the SSO step cannot be bypassed.
-- `TRUSTED_PROXY_DEPTH` is checked against that proxy chain.
-- The SSO cookie's `__Host-` prefix lands before this route.
+1. The HTTPRoute in `bulwark` sends everything to the `oauth2-proxy` Service. It is DNS-only, as
+   every company Email host is, and oauth2-proxy's ReferenceGrant admits it.
+2. oauth2-proxy signs the user in with GitHub and lets only members of the maintainers team
+   through. Dex accepts the callback on `mail.${domain}`, and the session cookie has the
+   `__Host-` prefix, so no other host can set it.
+3. The auth-proxy (Traefik) forwards the request to the `bulwark` Service. It restores
+   `X-Forwarded-Proto: https`, which Bulwark's cookie and HSTS settings depend on.
+4. Bulwark's network policy admits only the auth-proxy's pods, not the Gateway, so the sign-in
+   cannot be bypassed.
+
+The browser then talks JMAP straight to `stalwart.${domain}`, which answers with CORS headers for
+`https://mail.${domain}` only: a page on any other origin cannot read its answers. Every request
+still needs the mailbox sign-in.
+
+`TRUSTED_PROXY_DEPTH` stays 1. The auth-proxy trusts no one's `X-Forwarded-*` headers: it drops
+those it receives and writes its own peer, so Bulwark sees exactly one address, an oauth2-proxy
+pod's. It cannot be forged, but Bulwark's sign-in limits are then shared by everyone who comes
+through that pod.
+
+`scripts/tests/bulwark/` pins each of these links, the auth-proxy's scheme header and its refusal to
+trust forwarded headers included, and
+`scripts/tests/test-oauth2-proxy-sso-redirects.sh` pins Dex's callbacks for every SSO-gated host.
 
 ## Limits
 
@@ -102,3 +117,10 @@ From [Bulwark's sign-out times](https://bulwarkmail.org/docs/guides/organisation
   session older than 12 hours, but Stalwart's own token lifetimes are separate.
 - A sign-out after a limit does not end a sign-in session at the identity provider. If Stalwart
   keeps one, the same browser can sign in again without the password while it lasts.
+- The GitHub SSO session in front of Bulwark is separate and lasts a week, so it normally outlives
+  Bulwark's 12 hours. When it ends first, the page's background requests are answered with a
+  sign-in redirect they cannot follow: reload the page to sign in again. An unsaved draft may be
+  lost.
+- Bulwark cannot be installed as an app: browsers fetch the app manifest without cookies, so the
+  SSO step answers that request with a sign-in redirect. Opening SSO for it would let anyone read
+  the page, so it stays a limit.

@@ -5,22 +5,26 @@ resources:
   # The mail store is encrypted at rest; its key comes from OpenBao (#5387).
   - ../../../../bases/apps/email-encrypted-storage
   - secret-settings.enc.yaml
-  # The one-time mailbox history copy (#5481): a suspended template the
-  # dispatched operation starts, and the only endpoints it may reach.
-  - cron-job-history-import.yaml
-  - cilium-network-policy-history-import.yaml
   # The mail server's own load balancer for SMTP, submission and IMAPS (#5481);
   # submission is served on 587 and, with implicit TLS, on 465.
   - service.yaml
   # Its DNS-only host, mail.devantler.tech.
   - dns-endpoint.yaml
-  # Inputs for the one-time mailbox history copy from the existing provider
-  # (#5481): its sign-in through a scoped OpenBao role, and the domain's
-  # address inventory as an encrypted Secret. Removed with the importer.
-  - service-account-history-import.yaml
-  - secret-store-history-import.yaml
-  - external-secret-history-import.yaml
-  - secret-history-import-addresses.enc.yaml
+  # What mail software looks up on the domain itself (#6662): the settings mail
+  # apps ask autoconfig.devantler.tech for, and the transport policy senders
+  # read at mta-sts.devantler.tech. The gateway's listeners name this certificate.
+  - certificate-mail-discovery.yaml
+  - reference-grant-mail-discovery.yaml
+  - http-route-autoconfig.yaml
+  - http-route-mta-sts.yaml
+  - dns-endpoint-mail-discovery.yaml
+  # The hourly comparison of the serving configuration with the declared one
+  # (#6802), its path to the management port, and the alert's read of its runs.
+  - cron-job-drift-check.yaml
+  - service-management.yaml
+  - cilium-network-policy-drift-check.yaml
+  - role-cronjob-failure-alert.yaml
+  - role-binding-cronjob-failure-alert.yaml
 patches:
   # Production has retained credential custody. Never infer a fresh installation
   # from missing records while an older backup is being restored.
@@ -86,14 +90,14 @@ patches:
       name: private-mail
       namespace: private-mail
     path: patches/admit-mail-load-balancer.yaml
-  # The one-time history copy writes into the mailbox over IMAPS (#5481).
+  # The management port is reachable from the drift check only.
   - target:
       group: cilium.io
       version: v2
       kind: CiliumNetworkPolicy
       name: private-mail
       namespace: private-mail
-    path: patches/admit-history-import.yaml
+    path: patches/admit-drift-check.yaml
   # The public mail hostname, for submission and IMAPS clients (#5481).
   - target:
       group: cert-manager.io
@@ -102,8 +106,8 @@ patches:
       name: private-mail
       namespace: private-mail
     path: patches/certify-mail-hostname.yaml
-# The selector uses the same signed setup image as the server. A parent image
-# transformer does not pin a container added here.
+# The selector and the drift check use the same signed setup image as the server.
+# A parent image transformer does not pin a container added here.
 replacements:
   - source:
       kind: StatefulSet
@@ -117,3 +121,22 @@ replacements:
           namespace: private-mail
         fieldPaths:
           - spec.template.spec.initContainers.[name=select-mail-store].image
+      - select:
+          kind: CronJob
+          name: private-mail-drift-check
+          namespace: private-mail
+        fieldPaths:
+          - spec.jobTemplate.spec.template.spec.containers.[name=check].image
+  # The check must declare what the setup declares, so it takes the setup's flags.
+  - source:
+      kind: StatefulSet
+      name: private-mail
+      namespace: private-mail
+      fieldPath: spec.template.spec.initContainers.[name=configure].args
+    targets:
+      - select:
+          kind: CronJob
+          name: private-mail-drift-check
+          namespace: private-mail
+        fieldPaths:
+          - spec.jobTemplate.spec.template.spec.containers.[name=check].args

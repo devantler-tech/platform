@@ -1,5 +1,5 @@
-# Nothing routes here yet: the route behind GitHub SSO arrives with #6662's
-# swap step, together with the ingress rule that admits it.
+# The auth-proxy forwards mail.${domain} here once oauth2-proxy has signed the
+# user in; the network policy admits only its pods.
 apiVersion: v1
 kind: Service
 metadata:

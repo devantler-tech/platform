@@ -771,18 +771,20 @@ misconfigurations:
       set for it to execute at all; each container drops every other capability and runs as the
       non-root image identity.
 
-  # KSV-0013 "image tag" on two StatefulSet patch fragments. Each names only the repository of the
-  # platform bootstrap image: private-mail-administration/kustomization.yaml pins it by digest with
-  # its images transformer, and private-mail-proxy-identity copies that same reference onto the
-  # client-proxy container with a replacement, so every rendered container is digest-pinned. Writing
-  # the digest into the fragments as well would leave two copies to keep in step.
+  # KSV-0013 "image tag" on two StatefulSet patch fragments and the drift check's CronJob. Each names
+  # only the repository of the platform bootstrap image:
+  # private-mail-administration/kustomization.yaml pins it by digest with its images transformer, and
+  # private-mail-proxy-identity and hetzner/apps/private-mail copy that same reference onto the
+  # client-proxy and check containers with a replacement, so every rendered container is
+  # digest-pinned. Writing the digest into these files as well would leave copies to keep in step.
   - id: KSV-0013
     paths:
       - k8s/bases/apps/private-mail-administration/patches/serve-after-initialization.yaml
       - k8s/bases/apps/private-mail-proxy-identity/patches/add-client-proxy.yaml
+      - k8s/providers/hetzner/apps/private-mail/cron-job-drift-check.yaml
     statement: >-
-      The fragments name only the image repository; the kustomization's images transformer and
-      replacement pin every rendered container to the signed bootstrap image digest.
+      The files name only the image repository; the kustomization's images transformer and
+      replacements pin every rendered container to the signed bootstrap image digest.
 
   # KSV-0118 "default security context" on the add-client-proxy and serve-from-encrypted-storage
   # fragments. The first adds one container and carries that container's full securityContext;
@@ -805,13 +807,18 @@ misconfigurations:
   # authenticates with it: the vault-backup snapshot container logs in to OpenBao through its
   # Kubernetes auth method (the checkov.io/skip1 CKV_K8S_38 annotation on both workloads records
   # the same reason), the security-progress collector reads its scan results through the API, and
-  # the Agentic Engineer lane's cluster-reader proxy reads the API as its read-only account.
+  # the Agentic Engineer lane's cluster-reader proxy reads the API as its read-only account, and the
+  # token issuer's proxy reads the issuer's two public documents (scripts/tests/test-oidc-issuer.sh
+  # fails if its pod or account mounts a token automatically). The rule's source confirms it: it
+  # inspects `input.spec`, which for a Deployment is not the pod's spec. Reported upstream as
+  # https://github.com/aquasecurity/trivy/discussions/11784: remove these entries once that is fixed.
   - id: KSV-0036
     paths:
       - k8s/bases/infrastructure/vault-backup/job.yaml
       - k8s/bases/infrastructure/vault-backup/cron-job.yaml
       - k8s/bases/infrastructure/coroot/components/security-progress/deployment.yaml
       - k8s/providers/hetzner/apps/agentic-engineer/deployment-cluster-reader.yaml
+      - k8s/providers/hetzner/apps/oidc-issuer/deployment.yaml
     statement: >-
       The pods disable token automounting and project a short-lived token only into the container
       that authenticates with it; the check cannot see the pod-level setting.

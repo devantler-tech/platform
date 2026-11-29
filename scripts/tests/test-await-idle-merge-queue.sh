@@ -389,7 +389,12 @@ assert_workflow 'the observer runs only on an explicit yes' "$workflow" "$observ
 assert_workflow 'the observer still takes the production lock' "$workflow" "$observer.concurrency.group" 'prod-deploy'
 # The script finds a change's deploy by the name GitHub records the job under, and only the
 # merge queue runs that job.
-assert_workflow 'the queue deploy job has the name the script looks for' "$ci_workflow" '.jobs.deploy-prod.name' "$deploy_job"
+# A change that alters no production input publishes nothing, so its job takes another
+# name and the script counts it as a change that did not deploy.
+assert_workflow 'the queue deploy job has the name the script looks for' "$ci_workflow" '.jobs.deploy-prod.name' \
+  "\${{ needs.changes.outputs.production == 'false' && '🚀 Nothing to deploy to Prod' || '${deploy_job}' }}"
+assert_workflow 'under the condition that skips its deploy' "$ci_workflow" \
+  '.jobs.deploy-prod.steps[] | select(.uses == "./.github/actions/deploy-prod") | .if' "needs.changes.outputs.production != 'false'"
 assert_workflow 'and runs only for the merge queue' "$ci_workflow" '.jobs.deploy-prod.if | contains("github.event_name == '"'"'merge_group'"'"'")' 'true'
 assert_equal 'the script names that job' 1 "$(grep -cFx -- "deploy_job='${deploy_job}'" "$script")"
 

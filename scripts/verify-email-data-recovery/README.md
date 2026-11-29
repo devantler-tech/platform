@@ -6,17 +6,23 @@ environment. It shares the production deployment lock. It does not move the
 serving claim.
 
 Use `verify-email-data-recovery-preflight` to verify the serving claim, backup
-configuration, private inventory credential, and read-only mailbox session.
-This confirmation cannot create a mailbox marker or a restore. A failed check
-reports its named stage without request details or credentials.
+configuration, private inventory credential, read-only mailbox session and store
+census. This confirmation cannot create a mailbox marker or a restore. A failed
+check reports its named stage without request details or credentials.
 
 The server uses the encrypted V2 claim `email-data-encrypted-v2`
 (storage class `email-encrypted-v2`). The previous claim is retained separately
 from the serving pod.
 The driver verifies the serving pod, claim and backend identity, then imports one
 uniquely identified diagnostic message into an unsubscribed test mailbox. JMAP
-import does not submit an outgoing message. The current account credential stays
-in runner memory and is never installed in the restored pod.
+import does not submit an outgoing message. The account has two-factor sign-in,
+so the proof signs in with an app password that the maintainer makes for it,
+saves as the production environment's `EMAIL_RECOVERY_APP_PASSWORD` secret and
+deletes after the proof. The server stores app passwords with the account, so the
+same one opens the restored copy. It stays in runner memory, in no process
+environment, and is never installed in the restored pod. It must not come from
+OpenBao through an ExternalSecret: deleting an entry that one still reads fails
+every production deploy.
 
 The driver also takes a census of the account's store before and after the
 backup and again from the restored copy: mailboxes, messages, calendars with
@@ -24,11 +30,28 @@ their events, tasks, and account settings (sending identities, Sieve filter
 scripts and the vacation response). It reads identities, counts and object
 types only, never content, and keeps the counts in memory. An unchanged source
 requires equal restored counts; a source that changed while the backup ran
-bounds each restored count by its two readings. Calendar and identity counts
-require the state from a preceding changes query to match the list response.
-The census leaves an untouched collection empty and refuses a change during
-listing. The receipt names each category `VERIFIED`, or `EMPTY` where
-the source held none (for example, no tasks), and never a count.
+bounds each restored count by its two readings. The receipt names each category
+`VERIFIED`, or `EMPTY` where the source held none (for example, no tasks), and
+never a count.
+
+Both modes take the first census before anything is written. On the serving
+account a census sends no write, and no read that could make the server create
+something:
+
+- Calendars are listed only when their change feed names one, and the feed must
+  be in the same state before and after the listing. The state the listing
+  itself reports is not compared: after a restart it is the collection's last
+  change of any kind, so it differs from the feed once an event has changed.
+- Sending identities are counted from their change feed. Listing them makes the
+  server store what it derives from the account's addresses, so only the
+  restored copy also reads each one back.
+- An account that never had a mailbox is refused, because querying it creates
+  its folders.
+
+A refused census names its part: `source-census-` or `reader-census-` followed
+by `mailboxes`, `messages`, `calendars`, `calendar-objects`, `identities`,
+`filters` or `vacation`. `reader-census-comparison` means the restored counts
+differ from the source's.
 
 A fresh Velero filesystem backup selects the Email pod and includes its related
 claim, which the controller needs to capture persistent data. Scratch-volume
@@ -86,36 +109,16 @@ recovery starts.
 
 Any failed, ambiguous or interrupted operation is unverified. The driver retains
 uncertain resources and keys for inspection instead of retrying, adopting a
-replacement or deleting by name. Source markers can remain after a failure.
+replacement or deleting by name. A failure before the backup is requested removes
+the invocation's own test message and folder again, also when the run is
+cancelled, and reports `cleanup=NOT_STARTED` only when that removal was verified.
+Source markers can remain after any later failure, or where the server's answer
+to their creation or removal was lost; the receipt then says `cleanup=RETAINED`.
 Use the workflow run ID to identify that invocation's diagnostic namespace and
 backup, inspect controller completion and resource UIDs, and establish safe
 cleanup before removing retained resources. Do not delete storage keys while a
 restore operation or encrypted backend may still need them. A workflow rerun is
 refused; diagnose before a new confirmed dispatch.
-
-The confirmed `Observe Retained Email Recovery` workflow performs a read-only
-diagnosis of invocation `41561215415`. Its target is fixed in reviewed code. It
-binds the namespace, reader UID and declared workload, samples readiness without
-authentication, and only then reads the existing account credential to check a
-JMAP session. It performs no mailbox write, new restore or cleanup. A successful
-observation does not establish message recovery. Its output contains only a
-status code and closed stage names. Future recovery failures distinguish reader
-forwarding, readiness, session and message checks instead of grouping them.
-
-With confirmation `verify-retained-email-parity`, the same workflow also binds
-the configured original reader and claim UIDs and compares the diagnostic
-message with the reviewed serving workload. Its read-only JMAP client checks
-both copies twice. A missing or expired original backup does not prevent this
-comparison. `EMAIL_RETAINED_PARITY=VERIFIED` reports present message parity.
-The original trial stays unverified.
-
-With confirmation `verify-fresh-retained-email-parity`, the workflow checks
-the separately retained fresh restore. The protected witness binds the
-namespace, reader, claim, backup and download. The backup must still be
-unexpired and the completed transfer must match its mailbox snapshot and the
-encrypted scratch claim. The observer compares the one diagnostic from the
-protected run's creation window on both copies. Its receipt reports message
-parity.
 
 The pass receipt covers message recovery, the store census, encrypted disposable
 storage, source retention and disposal of the restored copy. It does not
@@ -133,7 +136,9 @@ not show that an independently held copy of that password opens the backup.
 Local validation is `go test -race ./scripts/verify-email-data-recovery`, `go vet`
 and the package's normal lint check. The native Email configuration fixture also
 runs the real driver client against the pinned server to exercise message
-import, content validation, the store census and safe cleanup. Production
+import, content validation, the store census and safe cleanup. It takes the
+census of an account that holds events and tasks, with an app password, from a
+restarted server and from the copy in the reader's recovery mode. Production
 recovery remains unverified until the confirmed protected workflow itself passes.
 The native restored server also uses the reader's generated capability settings,
 proving that the pinned executable can start with its required file capability.

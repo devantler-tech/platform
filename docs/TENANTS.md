@@ -139,9 +139,10 @@ them, such as adding its cleanup finalizer). KRO-rendered Tenant children get no
 such exception. KRO's bind permission names the constructor's four exact roles,
 including `tenant-edit`, rather than the unrelated built-in `edit` role.
 
-- The release and template-sync workflows mint a **GitHub App token** from the
-  org-level `APP_CLIENT_ID` variable and `APP_PRIVATE_KEY` secret — already available to
-  every repo in the org, so no per-repo setup is needed.
+- The release and template-sync workflows get their GitHub token from the **token
+  broker**, so a tenant stores no App key. Each calling job grants `id-token: write`,
+  and the broker's organization-wide policies admit every devantler-tech repository, so
+  no other per-repo setup is needed.
 
 ## 4. How publishing & trust fit together
 

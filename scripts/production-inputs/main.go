@@ -2,9 +2,9 @@
 // it alter what a production deploy does?
 //
 // The production inputs are declared in inputs.txt beside this file: one
-// repository path per line, a directory ending in "/". The merge-queue deploy
-// runs from a working tree that holds only those paths (restrict), so a file
-// outside the list cannot influence a deploy, and a dependency the list misses
+// repository path per line, a directory ending in "/". Every production
+// deploy runs from a working tree that holds only those paths (restrict), so a
+// file outside the list cannot influence one, and a dependency the list misses
 // fails that deploy instead of passing unnoticed. A queued change therefore
 // alters production only when it changes a listed path (changed).
 //
@@ -35,7 +35,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"flag"
@@ -43,92 +42,17 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
+
+	"github.com/devantler-tech/platform/internal/productioninputs"
 )
 
 // listPath is the declared list, relative to the repository root.
-const listPath = "scripts/production-inputs/inputs.txt"
+const listPath = productioninputs.Path
 
 var shaPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
-
-// inputs is a parsed list: directories keep their trailing slash.
-type inputs struct {
-	dirs  []string
-	files map[string]bool
-}
-
-// parseInputs reads the list format. It refuses anything that is not a plain
-// repository-relative path, because the same lines become sparse-checkout
-// patterns, where a wildcard or a negation would mean something else.
-func parseInputs(text string) (inputs, error) {
-	list := inputs{files: map[string]bool{}}
-	seen := map[string]bool{}
-	scanner := bufio.NewScanner(strings.NewReader(text))
-	for number := 1; scanner.Scan(); number++ {
-		line := scanner.Text()
-		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if line != strings.TrimSpace(line) {
-			return inputs{}, fmt.Errorf("line %d: surrounding whitespace", number)
-		}
-		if strings.ContainsAny(line, "*?[]!\\\"' \t") {
-			return inputs{}, fmt.Errorf("line %d: %q is not a plain path", number, line)
-		}
-		directory := strings.HasSuffix(line, "/")
-		clean := path.Clean(line)
-		if directory {
-			clean += "/"
-		}
-		if clean != line || strings.HasPrefix(line, "/") || strings.HasPrefix(line, "../") || line == "../" || line == "./" {
-			return inputs{}, fmt.Errorf("line %d: %q is not a normalized repository path", number, line)
-		}
-		if seen[line] {
-			return inputs{}, fmt.Errorf("line %d: %q is listed twice", number, line)
-		}
-		seen[line] = true
-		if directory {
-			list.dirs = append(list.dirs, line)
-		} else {
-			list.files[line] = true
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return inputs{}, err
-	}
-	if len(seen) == 0 {
-		return inputs{}, errors.New("the list is empty")
-	}
-	sort.Strings(list.dirs)
-	return list, nil
-}
-
-// covers reports whether the list holds the path.
-func (list inputs) covers(file string) bool {
-	if list.files[file] {
-		return true
-	}
-	for _, directory := range list.dirs {
-		if strings.HasPrefix(file, directory) {
-			return true
-		}
-	}
-	return false
-}
-
-// entries returns every list entry, sorted.
-func (list inputs) entries() []string {
-	all := append([]string{}, list.dirs...)
-	for file := range list.files {
-		all = append(all, file)
-	}
-	sort.Strings(all)
-	return all
-}
 
 // git runs one git command in the repository and returns its standard output.
 func git(repository string, arguments ...string) ([]byte, error) {
@@ -153,15 +77,15 @@ func splitNUL(output []byte) []string {
 }
 
 // listAt reads and parses the list as one commit holds it.
-func listAt(repository, commit string) (inputs, error) {
+func listAt(repository, commit string) (productioninputs.List, error) {
 	if _, err := git(repository, "cat-file", "-e", commit+":"+listPath); err != nil {
-		return inputs{}, fmt.Errorf("commit %s has no %s", commit, listPath)
+		return productioninputs.List{}, fmt.Errorf("commit %s has no %s", commit, listPath)
 	}
 	text, err := git(repository, "show", commit+":"+listPath)
 	if err != nil {
-		return inputs{}, err
+		return productioninputs.List{}, err
 	}
-	return parseInputs(string(text))
+	return productioninputs.Parse(string(text))
 }
 
 // decision is the answer for one queued change and the evidence behind it.
@@ -203,7 +127,7 @@ func decide(repository, base, head string) decision {
 	}
 	var touched []string
 	for _, file := range changed {
-		if baseList.covers(file) || headList.covers(file) {
+		if baseList.Covers(file) || headList.Covers(file) {
 			touched = append(touched, file)
 		}
 	}
@@ -254,7 +178,7 @@ func tracked(repository string) ([]string, error) {
 }
 
 // links returns the tracked symbolic links and submodules the list covers.
-func links(repository string, list inputs) ([]string, error) {
+func links(repository string, list productioninputs.List) ([]string, error) {
 	output, err := git(repository, "ls-files", "--stage", "-z")
 	if err != nil {
 		return nil, err
@@ -267,7 +191,7 @@ func links(repository string, list inputs) ([]string, error) {
 			return nil, fmt.Errorf("unexpected index record %q", record)
 		}
 		mode, _, _ := strings.Cut(fields, " ")
-		if (mode == "120000" || mode == "160000") && list.covers(file) {
+		if (mode == "120000" || mode == "160000") && list.Covers(file) {
 			found = append(found, file)
 		}
 	}
@@ -275,9 +199,9 @@ func links(repository string, list inputs) ([]string, error) {
 }
 
 // staleEntries returns the list entries that match no tracked file.
-func staleEntries(list inputs, files []string) []string {
+func staleEntries(list productioninputs.List, files []string) []string {
 	var stale []string
-	for _, entry := range list.entries() {
+	for _, entry := range list.Entries() {
 		matched := false
 		for _, file := range files {
 			if file == entry || (strings.HasSuffix(entry, "/") && strings.HasPrefix(file, entry)) {
@@ -298,7 +222,7 @@ func restrict(repository string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	list, err := parseInputs(string(text))
+	list, err := productioninputs.Parse(string(text))
 	if err != nil {
 		return fmt.Errorf("%s: %w", listPath, err)
 	}
@@ -320,7 +244,7 @@ func restrict(repository string, stdout io.Writer) error {
 	// An anchored pattern per entry: "/k8s/" keeps that directory and nothing
 	// named k8s deeper in the tree.
 	var patterns strings.Builder
-	for _, entry := range list.entries() {
+	for _, entry := range list.Entries() {
 		patterns.WriteString("/" + entry + "\n")
 	}
 	command := exec.Command("git", "-C", repository, "sparse-checkout", "set", "--no-cone", "--stdin")
@@ -336,7 +260,7 @@ func restrict(repository string, stdout io.Writer) error {
 		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
 			return statErr
 		}
-		switch covered := list.covers(file); {
+		switch covered := list.Covers(file); {
 		case covered && !present:
 			return fmt.Errorf("production input %s is missing from the working tree", file)
 		case !covered && present:

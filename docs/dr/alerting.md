@@ -143,7 +143,12 @@ stays quiet by design, exactly as the old Alertmanager did.
   carries a per-target failure threshold and completion-age window, and also
   alerts when a watched CronJob no longer exists. Each watched namespace grants
   it `get` on that CronJob and `list` on Jobs, and nothing else. The detector is
-  active after its read-only production validation.
+  active after its read-only production validation. The hourly
+  `private-mail/private-mail-drift-check` alerts on its first failed run, which is
+  a drift or a check that could not run, and after two and a half hours without a
+  finished run ([the check](../operations/email-secure-defaults.md#drift-check)).
+  Its grant is applied with the mail app, a layer later than the detector, so on a
+  rebuild the detector's own runs fail until that app is applied (#6802).
 - **A stranded volume attach alerts within about fifteen minutes.** On
   2026-07-01 one hcloud volume that stayed attached to a departed node took all
   prod delivery down for nine hours: the rescheduled `openbao-0` logged
@@ -158,13 +163,15 @@ stays quiet by design, exactly as the old Alertmanager did.
   `VolumeAttachment`, because the strand lives in the cloud provider while the
   Kubernetes objects can look consistent; it is read-only, and force-detach
   stays a manual step (#2754).
-- **kube-apiserver audit logs are searchable in Coroot again.** Coroot's
-  node-agent ingests container logs/traces, not host audit-log files, so the
+- **kube-apiserver audit logs are searchable in Coroot again.** The
   previous alloy-audit → Loki pipeline was removed with the migration. The
   `audit-log-forwarder` (`bases/infrastructure/audit-log-forwarder/`,
   a control-plane-only OpenTelemetry Collector DaemonSet) re-introduces that
   capability against Coroot: it tails `/var/log/audit/kube/audit.log` and ships
   it to the Coroot OTLP logs endpoint as the `kube-apiserver-audit` application.
+  It is the only collector of that file: the Coroot node agent skips
+  `/var/log/audit/kube/` (#6143). Re-creating a forwarder pod sends the current
+  audit log again, so those events can appear twice.
   Retention in Coroot follows the Coroot CR's `logsTTL` (3d in the base, 7d in
   prod); the on-node file backend (`talos/cluster/enable-audit-logging.yaml`,
   30-day rotation) remains the resilient primary for forensics beyond that

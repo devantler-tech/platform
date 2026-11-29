@@ -2,9 +2,9 @@
 #
 # One repository path per line. A directory ends in "/". No patterns.
 #
-# The merge-queue deploy runs from a working tree that holds only these paths,
-# so a file that is not listed cannot influence a deploy. A queued change
-# alters production only when it changes a listed path.
+# Every production deploy runs from a working tree that holds only these paths,
+# so a file that is not listed cannot influence one. A queued change alters
+# production only when it changes a listed path.
 #
 # Add a path in the same change that makes the deploy read it. The tests beside
 # this file fail when the list misses a script, sourced library, Go package or
@@ -44,6 +44,7 @@ internal/hubblepolicy/
 internal/longhornmigration/
 internal/longhorninventory/
 internal/namespaceinventory/
+internal/productioninputs/
 internal/strictjson/
 
 # Programs the deploy runs.
@@ -63,6 +64,7 @@ scripts/validate-eks-ci-role-policy/approved-surface.txt
 
 # Scripts the deploy runs, the libraries they source and the data they read.
 scripts/admit-coroot-baseline-context.sh
+scripts/check-flux-orphaned-objects.sh
 scripts/check-flux-prune-failures.sh
 scripts/cosign-failure-lib.sh
 scripts/detach-flux-root-pull-secret.sh
@@ -75,6 +77,7 @@ scripts/reassert-flux-root-verify.sh
 scripts/reconcile-flux-workloads.sh
 scripts/register-talos-factory-schematic.sh
 scripts/report-cilium-rollout-gate-suppression.sh
+scripts/restart-uncapped-talos-coredns.sh
 scripts/retire-arc-pool.sh
 scripts/run-ksail-prod.sh
 scripts/select-velero-rebuild-backups.jq

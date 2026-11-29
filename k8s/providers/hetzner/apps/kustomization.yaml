@@ -6,7 +6,7 @@ resources:
   # Platform-owned administration; public mail remains separately gated.
   - private-mail/
   # Bulwark, the company mailbox's webmail (#6662): a third-party app, so
-  # production only (ADR 0016), and launched dark, with no route yet.
+  # production only (ADR 0016), at mail.${domain} behind GitHub SSO.
   - bulwark/
   # The product owns deploy/documentation; this production-only tenant registers
   # the signed source and an identity limited to its DNS endpoint resources.
@@ -19,6 +19,8 @@ resources:
   # The GitHub token broker (octo-sts, devantler-tech/monorepo ADR 0020): a
   # third-party app, so production only (ADR 0016).
   - github-broker/
+  # The public token issuer's documents (ADR 0020, #6606): dark, with no route yet.
+  - oidc-issuer/
   # Prod-only tenant: the UniFi network managed declaratively through Crossplane
   # Managed Resources (providers/hetzner/apps/unifi/). Lives in the hetzner apps
   # overlay because its provider and the controller API it reaches are

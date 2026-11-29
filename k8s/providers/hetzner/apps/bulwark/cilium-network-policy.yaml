@@ -4,10 +4,10 @@
 # the pod. Everything else, including the telemetry, update check and other
 # outside hosts that NO_THIRD_PARTY_TRAFFIC already turns off, stays blocked.
 #
-# No ingress is admitted yet: nothing routes to Bulwark until #6662's swap
-# step. That step serves it behind GitHub SSO, so its requests will come from
-# the oauth2-proxy namespace's auth-proxy pods, not straight from the Gateway,
-# and the ingress rule added then must name those pods.
+# Ingress is admitted from the oauth2-proxy namespace's auth-proxy pods only, on
+# 3000. The public route (http-route.yaml) ends at oauth2-proxy, which forwards
+# a request to the auth-proxy only after the GitHub SSO sign-in, so no rule
+# admits the Gateway or anything else: the sign-in cannot be bypassed.
 #
 # DNS carries an L7 rule so the toFQDNs rule can learn Stalwart's addresses.
 # The image resolves names with musl, which stops at the first refused answer,
@@ -23,6 +23,15 @@ spec:
     matchLabels:
       k8s:app.kubernetes.io/name: bulwark
       k8s:app.kubernetes.io/instance: bulwark
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: auth-proxy
+            k8s:io.kubernetes.pod.namespace: oauth2-proxy
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP
   egress:
     - toFQDNs:
         - matchName: stalwart.${domain}

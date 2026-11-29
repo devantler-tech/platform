@@ -1,0 +1,104 @@
+# Reports a mail server setting that no longer matches the declared one (#6802).
+# The setup restores every setting at the server's next start, so until then
+# nothing else notices a change made in the web interface.
+#
+# The check signs in as the administrator, reads, compares and never writes. A
+# drift or a check that could not run fails the Job. cronjob-failure-alert
+# watches it, and reports a failed run, no finished run, and a missing CronJob.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: private-mail-drift-check
+  namespace: private-mail
+  annotations:
+    checkov.io/skip1: "CKV_K8S_14=the replacement in this kustomization copies the server's digest-pinned image onto this container"
+    checkov.io/skip2: "CKV_K8S_43=the replacement in this kustomization copies the server's digest-pinned image onto this container"
+    checkov.io/skip3: "CKV_K8S_15=IfNotPresent is safe because the rendered image is digest-pinned by this kustomization's replacement"
+spec:
+  schedule: "37 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      # A retry could pass after the failure, and the failure would never show.
+      backoffLimit: 0
+      # The check stops itself after two minutes. The rest is for a node that must
+      # pull the image first.
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app: private-mail-drift-check
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          # Puts PRIVATE_MAIL_MANAGEMENT_SERVICE_HOST in the environment, so the
+          # pod needs no DNS.
+          enableServiceLinks: true
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: check
+              image: ghcr.io/devantler-tech/platform-private-mail-bootstrap
+              imagePullPolicy: IfNotPresent
+              command:
+                - /usr/local/bin/private-mail-bootstrap
+                - check
+                - --url=http://$(PRIVATE_MAIL_MANAGEMENT_SERVICE_HOST):8080
+              # The setup's own flags, copied from its container by the
+              # kustomization's replacement. Any other flag would report drift.
+              args: []
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 100m
+                  memory: 128Mi
+              securityContext:
+                runAsNonRoot: true
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+                seccompProfile:
+                  type: RuntimeDefault
+                seLinuxOptions: {}
+              volumeMounts:
+                - name: check-inputs
+                  mountPath: /etc/private-mail
+                  readOnly: true
+          volumes:
+            # Only what the check reads: no mailbox password and no relay password.
+            - name: check-inputs
+              projected:
+                defaultMode: 0440
+                sources:
+                  - secret:
+                      name: private-mail-settings
+                      items:
+                        - key: settings.json
+                          path: settings.json
+                  - secret:
+                      name: private-mail-admin
+                      items:
+                        - key: password
+                          path: administrator-password
+                  - secret:
+                      name: private-mail-relay
+                      items:
+                        - key: username
+                          path: relay-username
+                  - secret:
+                      name: private-mail-aliases
+                      items:
+                        - key: aliases
+                          path: maintainer-aliases

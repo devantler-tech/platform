@@ -195,7 +195,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.216.43"
+          KSAIL_VERSION: "7.216.59"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 
@@ -340,6 +340,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      - name: ⚙️ Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
       - name: 🚀 Deploy to Production
         # The deploy logic (push → sign → attest → reconcile → cluster update)
         # is shared with ci.yaml's merge-queue deploy via this composite action,
@@ -355,3 +361,6 @@ jobs:
           ghcr-token: ${{ secrets.GHCR_TOKEN }}
           hcloud-token: ${{ secrets.HCLOUD_TOKEN }}
           wg-server-private-key: ${{ secrets.WG_SERVER_PRIVATE_KEY }}
+          # Run from the declared production inputs alone, as the merge-queue
+          # deploy does.
+          production-inputs-only: "true"

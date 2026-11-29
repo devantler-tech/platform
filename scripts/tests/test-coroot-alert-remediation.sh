@@ -149,7 +149,7 @@ readonly vulnerability_manifest_capacity=50000000
 coroot_node_agent_image="$(yq -er '.spec.nodeAgent.image.name' "${coroot}")" ||
   fail 'the Coroot node-agent image pin is missing'
 readonly coroot_node_agent_image
-[[ "${coroot_node_agent_image}" == 'ghcr.io/devantler-tech/platform-coroot-node-agent:v1.38.1-alerts.1-adb150c0a8c590b13d548a272d09535809f52702@sha256:df15440e7005c4b5e3b3354a9c55ff54e6926177f69654d647181c4b3137d589' ]] ||
+[[ "${coroot_node_agent_image}" == 'ghcr.io/devantler-tech/platform-coroot-node-agent:v1.38.1-alerts.1-96d1430793015a59161241edef3707cca2bdfbab@sha256:914dcffceed9178446b43207c6137e4590b94c83228dd9c106bb54b8a6479509' ]] ||
   fail 'the Coroot node-agent must use the exact signed alert-remediation build'
 
 coroot_provider="$(yq -er '.spec.nodeAgent.env[] | select(.name == "PROVIDER") | .value' "${coroot}")" ||
