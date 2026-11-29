@@ -124,11 +124,11 @@ func TestSelectedRuntimeEmitsItsNativeSchema(t *testing.T) {
 						t.Fatal("receiving alias schema changed")
 					}
 					p := m["permissions"].(map[string]any)["enabledPermissions"].(map[string]any)
-					wantCount := 244
+					wantCount := 242
 					if version != "0.16.27" {
-						wantCount = 248
+						wantCount = 246
 					}
-					if len(p) != wantCount || p["authenticate"] != true || p["jmapEmailGet"] != true || p["sysAccountUpdate"] != nil {
+					if len(p) != wantCount || p["authenticate"] != true || p["jmapEmailGet"] != true || p["sysAccountUpdate"] != nil || p["sysAppPasswordUpdate"] != nil || p["sysApiKeyUpdate"] != nil {
 						t.Fatal("mailbox grants broadened or incomplete")
 					}
 					found["account"] = true
