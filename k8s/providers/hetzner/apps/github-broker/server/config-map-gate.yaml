@@ -8,15 +8,17 @@
 # token is not from an allowed caller, before octo-sts or GitHub sees it:
 # - a GitHub Actions token, verified against GitHub's keys, for this broker's
 #   audience, from the devantler-tech organization (repository_owner_id
-#   178524219, which survives renames and cannot be re-registered).
+#   178524219, which survives renames and cannot be re-registered);
+# - a service-account token of this cluster, verified against the keys its
+#   public issuer publishes (apps/oidc-issuer), for this broker's audience,
+#   whose subject is exactly one of the named workloads (platform#6606).
 #
 # Admitted requests then go through octo-sts's own trust policy check, and are
 # limited per pod so a runaway caller cannot drain the quota either.
 #
 # Only the maintainer's own systems are callers (ADR 0020): never a customer,
-# not even for its own repositories. Adding a platform workload means adding a
-# second provider for the cluster's service-account issuer, with principals on
-# its exact `sub` (platform#6606), reviewed here.
+# not even for its own repositories. Adding a platform workload means adding its
+# exact `sub` to the platform-workloads policy, reviewed here.
 #
 # scripts/tests/test-github-broker-gate.sh runs this config in Envoy with
 # signed test tokens and checks each rule.
@@ -79,8 +81,9 @@ data:
                               direct_response:
                                 status: 404
                     http_filters:
-                      # 1. Every request carries a GitHub Actions token for this
-                      #    broker, verified against GitHub's published keys.
+                      # 1. Every request carries a token for this broker from GitHub
+                      #    Actions or from this cluster, verified against the keys
+                      #    that issuer publishes.
                       - name: envoy.filters.http.jwt_authn
                         typed_config:
                           "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
@@ -106,11 +109,39 @@ data:
                                   failed_refetch_duration: 30s
                                 retry_policy:
                                   num_retries: 3
+                            # This cluster's service-account tokens. Its issuer is
+                            # public, so its keys are fetched like GitHub's. If they
+                            # cannot be fetched, only these tokens are refused.
+                            platform:
+                              issuer: https://oidc.${domain}
+                              audiences:
+                                - sts.${domain}
+                              require_expiration: true
+                              from_headers:
+                                - name: Authorization
+                                  value_prefix: "Bearer "
+                              forward: true
+                              payload_in_metadata: platform
+                              remote_jwks:
+                                http_uri:
+                                  uri: https://oidc.${domain}/openid/v1/jwks
+                                  cluster: platform_oidc
+                                  timeout: 5s
+                                cache_duration: 600s
+                                async_fetch:
+                                  # A failed first fetch must not hold up GitHub's callers.
+                                  fast_listener: true
+                                  failed_refetch_duration: 30s
+                                retry_policy:
+                                  num_retries: 3
                           rules:
                             - match:
                                 prefix: /
                               requires:
-                                provider_name: github_actions
+                                requires_any:
+                                  requirements:
+                                    - provider_name: github_actions
+                                    - provider_name: platform
                       # 2. Only allowed callers pass. Everything else gets 403.
                       - name: envoy.filters.http.rbac
                         typed_config:
@@ -132,6 +163,21 @@ data:
                                         value:
                                           string_match:
                                             exact: "178524219"
+                              # One entry per workload, by its exact subject.
+                              platform-workloads:
+                                permissions:
+                                  - any: true
+                                principals:
+                                  - sourced_metadata:
+                                      metadata_source: DYNAMIC
+                                      metadata_matcher:
+                                        filter: envoy.filters.http.jwt_authn
+                                        path:
+                                          - key: platform
+                                          - key: sub
+                                        value:
+                                          string_match:
+                                            exact: system:serviceaccount:kagent-credentials:github-token-refresher
                       # 3. Admitted callers share a per-pod budget, so even an
                       #    allowed caller in a loop cannot drain the Apps' quota.
                       - name: envoy.filters.http.local_ratelimit
@@ -194,3 +240,31 @@ data:
                     - san_type: DNS
                       matcher:
                         exact: token.actions.githubusercontent.com
+        # This cluster's public token signing keys (apps/oidc-issuer), fetched the
+        # same way and for the same reason.
+        - name: platform_oidc
+          type: LOGICAL_DNS
+          dns_lookup_family: V4_ONLY
+          connect_timeout: 5s
+          load_assignment:
+            cluster_name: platform_oidc
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address:
+                          address: oidc.${domain}
+                          port_value: 443
+          transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+              sni: oidc.${domain}
+              common_tls_context:
+                validation_context:
+                  trusted_ca:
+                    filename: /etc/ssl/certs/ca-certificates.crt
+                  match_typed_subject_alt_names:
+                    - san_type: DNS
+                      matcher:
+                        exact: oidc.${domain}
