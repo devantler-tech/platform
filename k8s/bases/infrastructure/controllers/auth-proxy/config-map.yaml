@@ -107,14 +107,16 @@ data:
           middlewares: ["forwarded-proto-https"]
           service: bulwark
         # The mail server's own pages: sign-in, device sign-in, account and
-        # administration, with the API they call. What mail apps and programs
-        # call never comes here: the HTTPRoute sends it straight to the server.
+        # administration, with the API they call. The /ui-* style sheet and script
+        # and /auth/logout belong to the pages of the 1.x server. What mail apps and
+        # programs call never comes here: the HTTPRoute sends it straight to the
+        # server.
         # Every request from here reaches the server as one client address, and
         # the server limits and bans by address, so a path that is not one of
         # its pages stops here with Traefik's 404. Prod-only, so this router is
         # inert on local/CI.
         stalwart:
-          rule: "Host(`stalwart.${domain}`) && PathRegexp(`^/((login|device|account|admin|api)(/.*)?)?$`)"
+          rule: "Host(`stalwart.${domain}`) && PathRegexp(`^/((login|device|account|admin|api)(/.*)?|ui-[0-9a-f]+[.](css|js)|auth/logout)?$`)"
           entryPoints: ["web"]
           service: private-mail
       middlewares:

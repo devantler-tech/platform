@@ -62,9 +62,11 @@ list changes, when an open match is neither exact nor a listed prefix, and when
 anything else leads straight to the server.
 
 Behind the sign-on, the auth-proxy forwards only the server's own pages and the
-API they call: `/`, `/login`, `/device`, `/account`, `/admin` and `/api`. The sign-on
-decides only who reaches the pages. The server ignores the identity headers it
-adds, and the mailbox sign-in stays.
+API they call: `/`, `/login`, `/device`, `/account`, `/admin` and `/api`. For the
+pages of the 1.x server it also forwards `/ui-<hash>.css`, `/ui-<hash>.js` and
+`/auth/logout`, each exactly; 0.16.27 serves nothing there. The sign-on decides only
+who reaches the pages. The server ignores the identity headers it adds, and the
+mailbox sign-in stays.
 
 ### Bans and limits on the web pages
 
