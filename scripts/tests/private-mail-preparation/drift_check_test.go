@@ -252,11 +252,10 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 	if !reflect.DeepEqual(server["endpointSelector"], map[string]any{"matchLabels": map[string]any{"app": "private-mail"}}) {
 		t.Fatal("the server's policy must select the server")
 	}
-	if want := []any{
-		map[string]any{"fromEntities": []any{"ingress"}, "toPorts": tcp("8081")},
+	if want := append(webIngress("8081"),
 		map[string]any{"fromCIDR": []any{"10.0.1.250/32"}, "toPorts": tcp("1025", "1587", "1465", "1993")},
 		map[string]any{"fromEndpoints": pods(driftCheck), "toPorts": tcp("8080")},
-	}; !reflect.DeepEqual(server["ingress"], want) {
+	); !reflect.DeepEqual(server["ingress"], want) {
 		t.Fatalf("only the check's pods may reach the management port, and nothing else may be admitted\n got: %v\nwant: %v", server["ingress"], want)
 	}
 	// Without its denies the port is open to the node's own processes, which

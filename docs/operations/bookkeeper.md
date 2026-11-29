@@ -37,7 +37,7 @@ platform's public HTTPS JMAP endpoint. Egress allows those two destinations on 4
 lookups only. The chart and container are pinned to their verified v1.0.0 publication digests.
 
 The owner creates the app password signed in as that mailbox on the mail server's account page,
-`https://stalwart.platform.devantler.tech/account/`, names it after the collector and its environment,
+`https://stalwart.platform.devantler.tech/account/` (after the GitHub sign-on), names it after the collector and its environment,
 and gives it an expiry he will renew. The collector calls only `Mailbox/get`, `Email/query`,
 `Email/get`, `Email/set` for its two keywords, and attachment downloads. Leave the password's
 allowed addresses empty: the server sees the address of the node that runs the Job, not a fixed
@@ -48,8 +48,8 @@ one, and autoscaled nodes change it. `mail-user` is the login the owner signs in
 The collector reads JMAP at `https://stalwart.${domain}`, which is
 `stalwart.platform.devantler.tech` in production: the Gateway route `private-mail/private-mail`.
 The webmail has `mail.${domain}`, behind single sign-on (#6662), so it cannot serve the collector. The route sends
-requests straight to the mail server's client adapter, not through single sign-on, so basic
-authentication reaches Stalwart. `mail.devantler.tech` is the mail server's own load balancer. It
+`/jmap` straight to the mail server's client adapter, not through single sign-on as it sends the web
+pages, so basic authentication reaches Stalwart. `mail.devantler.tech` is the mail server's own load balancer. It
 carries SMTP, submission and IMAPS, never HTTPS, so it cannot serve the collector.
 
 The collector refuses a JMAP session whose URLs name another host than its mail URL. Stalwart builds

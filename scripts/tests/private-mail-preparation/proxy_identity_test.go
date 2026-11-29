@@ -1,6 +1,9 @@
 package preparation_test
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 func TestProxyIdentityKeepsNativeBackendFencedAndProxyCredentialless(t *testing.T) {
 	objects := render(t, "k8s/bases/apps/private-mail-proxy-identity")
@@ -40,15 +43,8 @@ func TestProxyIdentityKeepsNativeBackendFencedAndProxyCredentialless(t *testing.
 		t.Fatal("proxy must receive configuration without credentials, TLS keys or mailbox data")
 	}
 	policy := mapping(t, object(t, objects, "CiliumNetworkPolicy", "private-mail")["spec"])
-	allowed := sequence(t, policy["ingress"])
-	if len(allowed) != 1 {
-		t.Fatal("unexpected administration access path")
-	}
-	rule := mapping(t, allowed[0])
-	entities := sequence(t, rule["fromEntities"])
-	allowedPorts := sequence(t, mapping(t, sequence(t, rule["toPorts"])[0])["ports"])
-	if len(entities) != 1 || entities[0] != "ingress" || len(allowedPorts) != 1 || mapping(t, allowedPorts[0])["port"] != "8081" {
-		t.Fatal("only the gateway identity may reach the frontend")
+	if !reflect.DeepEqual(policy["ingress"], webIngress("8081")) {
+		t.Fatal("only the gateway and auth-proxy identities may reach the frontend")
 	}
 	denied := map[any]bool{}
 	for _, item := range sequence(t, policy["ingressDeny"]) {

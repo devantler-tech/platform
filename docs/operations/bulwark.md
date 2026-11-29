@@ -17,7 +17,8 @@ The maintainer's decisions of 2026-11-25:
 
 - Bulwark serves `mail.${domain}`; Stalwart's web side moves to `stalwart.${domain}`.
 - Bulwark sits behind GitHub SSO, and the mailbox sign-in is only Stalwart's own OAuth login: the
-  mail password and two-factor code are typed on Stalwart's page, never Bulwark's.
+  mail password and two-factor code are typed on Stalwart's page, never Bulwark's. Since
+  29 November 2026 that page is behind GitHub SSO too.
 - Sessions end after 15 minutes without activity and 12 hours after sign-in. "Remember me" is
   offered and off unless ticked.
 - Uploads are allowed for the maintainer's account only. That is a Stalwart setting, changed in
@@ -95,6 +96,12 @@ Bulwark is pinned by tag and digest in `deployment.yaml`, and the test pins the 
    `X-Forwarded-Proto: https`, which Bulwark's cookie and HSTS settings depend on.
 4. Bulwark's network policy admits only the auth-proxy's pods, not the Gateway, so the sign-in
    cannot be bypassed.
+
+The sign-in button opens Stalwart's sign-in page at `stalwart.${domain}`, which is behind the same
+SSO on its own host: the browser is sent through GitHub once there too, then sees the page. After the
+mailbox sign-in Stalwart returns the browser to the webmail, and Bulwark's server fetches the tokens
+from `/auth/token`, which needs no SSO. [Email secure
+defaults](email-secure-defaults.md#web-pages-behind-the-github-sign-on) lists the paths that stay open.
 
 The browser then talks JMAP straight to `stalwart.${domain}`, which answers with CORS headers for
 `https://mail.${domain}` only: a page on any other origin cannot read its answers. Every request

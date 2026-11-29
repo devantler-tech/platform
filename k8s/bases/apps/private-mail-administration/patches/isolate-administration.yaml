@@ -11,6 +11,15 @@ spec:
         - ports:
             - port: "8080"
               protocol: TCP
+    # People who passed the GitHub sign-on, on the web pages (http-route.yaml).
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: oauth2-proxy
+            app: auth-proxy
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
   # Recovery binds every interface. Deny also fences initialization and retries
   # if another namespace policy grants ingress to this endpoint.
   ingressDeny:

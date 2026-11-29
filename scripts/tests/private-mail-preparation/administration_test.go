@@ -151,13 +151,8 @@ func TestAdministrationExposesOnlyNormalManagement(t *testing.T) {
 		t.Fatal("only normal management may be selected by the Service")
 	}
 	policy := mapping(t, object(t, objects, "CiliumNetworkPolicy", "private-mail")["spec"])
-	ingress := sequence(t, policy["ingress"])
-	if len(ingress) != 1 || !reflect.DeepEqual(mapping(t, ingress[0])["fromEntities"], []any{"ingress"}) {
-		t.Fatal("only gateway ingress may reach administration")
-	}
-	allowed := sequence(t, mapping(t, sequence(t, mapping(t, ingress[0])["toPorts"])[0])["ports"])
-	if len(allowed) != 1 || mapping(t, allowed[0])["port"] != "8080" {
-		t.Fatal("gateway ingress must not allow recovery or mail ports")
+	if !reflect.DeepEqual(policy["ingress"], webIngress("8080")) {
+		t.Fatal("only the gateway and the auth-proxy may reach administration, and no recovery or mail port")
 	}
 	denies := sequence(t, policy["ingressDeny"])
 	if len(denies) != 1 || !reflect.DeepEqual(mapping(t, denies[0])["fromEntities"], []any{"all"}) {
@@ -233,7 +228,8 @@ func TestAdministrationExposesOnlyNormalManagement(t *testing.T) {
 // origin and allow no credentials; Stalwart's own permissive CORS stays off.
 // A wildcard origin, an allowed credential or a dropped header would widen or
 // break that, so the whole response policy is pinned in the base and in the
-// production render, where the route must also stay DNS-only on both names.
+// production render, where the route must also stay DNS-only on both names. The
+// pages behind the sign-on are called from no other origin, so they get HSTS alone.
 func TestAdministrationRouteAllowsOnlyBulwarkOrigin(t *testing.T) {
 	want := map[string]any{
 		"type": "ResponseHeaderModifier",
@@ -264,8 +260,14 @@ func TestAdministrationRouteAllowsOnlyBulwarkOrigin(t *testing.T) {
 				}
 			}
 		}
-		if len(responses) != 1 || !reflect.DeepEqual(responses[0], want) {
-			t.Fatalf("%s: the response policy must be exactly HSTS and CORS for Bulwark's origin, got %v", path, responses)
+		signOn := map[string]any{
+			"type": "ResponseHeaderModifier",
+			"responseHeaderModifier": map[string]any{"set": []any{
+				map[string]any{"name": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload"},
+			}},
+		}
+		if !reflect.DeepEqual(responses, []any{want, signOn}) {
+			t.Fatalf("%s: the response policy must be exactly HSTS and CORS for Bulwark's origin on the open paths and HSTS on the rest, got %v", path, responses)
 		}
 		if path == "k8s/providers/hetzner/apps" {
 			annotations := mapping(t, mapping(t, route["metadata"])["annotations"])
