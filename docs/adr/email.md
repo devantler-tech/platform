@@ -271,6 +271,14 @@ step must be safe to heal back from. The change lands in three units:
 To roll back further than unit 2, roll back unit 3 first, so that the
 `submissions` listener is gone before the previous image starts.
 
+### Amendment, 28 November 2026: no further history copy
+
+The maintainer decided on 28 November 2026 that nothing more is copied from
+iCloud (#5481). The one-time history importer is removed with everything that
+only it used: its workload, network access and OpenBao grant, the operation
+that started it and the publisher of its image. No copy can start again.
+Removing it deletes no mail on either side.
+
 ## Prepared account configuration
 
 The default-off command `go run ./scripts/private-mail-config` prepares a native

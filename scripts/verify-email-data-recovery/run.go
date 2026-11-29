@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -96,15 +95,7 @@ func (d *recoveryDriver) preflight(ctx context.Context) (string, error) {
 		}
 	}
 	d.stage = "mailbox-credential"
-	secret, found, err := d.lookup(ctx, "Secret", "private-mail-maintainer", "private-mail")
-	if err != nil || !found {
-		return "", errors.New("mailbox-credential")
-	}
-	password, err := base64.StdEncoding.DecodeString(text(child(secret, "data"), "password"))
-	if err != nil || len(password) < 16 || len(password) > 4096 {
-		return "", errors.New("mailbox-credential")
-	}
-	return string(password), nil
+	return mailboxPassword(d.env)
 }
 func (d *recoveryDriver) ref(kind, name, ns string) (ownedReference, error) {
 	ref, ok := d.refs[(ownedReference{kind: kind, name: name, namespace: ns}).key()]

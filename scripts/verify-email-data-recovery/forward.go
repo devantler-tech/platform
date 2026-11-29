@@ -73,6 +73,9 @@ func sourceSessionFailure(err error) string {
 		switch status {
 		case http.StatusUnauthorized:
 			return "source-session-unauthorized"
+		// The mail server answers a first factor alone with 402.
+		case http.StatusPaymentRequired:
+			return "source-session-second-factor"
 		case http.StatusForbidden:
 			return "source-session-forbidden"
 		case http.StatusNotFound:

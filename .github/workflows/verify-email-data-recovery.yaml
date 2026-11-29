@@ -70,6 +70,8 @@ jobs:
         env:
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          # An app password the maintainer makes for this proof and deletes after it.
+          EMAIL_RECOVERY_APP_PASSWORD: ${{ secrets.EMAIL_RECOVERY_APP_PASSWORD }}
           EMAIL_DATA_RECOVERY_CONFIRM: ${{ inputs.confirm }}
         run: |
           set +x
@@ -84,6 +86,11 @@ jobs:
           export KUBECONFIG="$private_dir/kubeconfig"
           printf '%s' "$KUBE_CONFIG" > "$KUBECONFIG"
           unset KUBE_CONFIG
+          stage=mailbox-credential
+          [[ -n "$EMAIL_RECOVERY_APP_PASSWORD" && ${#EMAIL_RECOVERY_APP_PASSWORD} -le 512 ]] || fail
+          export EMAIL_RECOVERY_APP_PASSWORD_FILE="$private_dir/app-password"
+          printf '%s' "$EMAIL_RECOVERY_APP_PASSWORD" > "$EMAIL_RECOVERY_APP_PASSWORD_FILE"
+          unset EMAIL_RECOVERY_APP_PASSWORD
           stage=stable-api
           if ! ./scripts/use-prod-stable-api-endpoint.sh >/dev/null; then
             fail
