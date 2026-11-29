@@ -193,7 +193,8 @@ itself and deploys go through again.
 **Re-register the issuer's keys after anything that replaces the cluster secret
 bundle:** a rebuild from zero, a restore into a new cluster, or a
 service-account key rotation. Until then every exchange is rejected and the lane
-makes no model calls. Nothing else breaks.
+makes no model calls, and the token broker refuses the platform's own workloads
+(below). GitHub's callers and everything inside the cluster go on.
 
 1. Read the issuer and its current keys with the maintainer's OIDC identity,
    which the `oidc-service-account-issuer-discovery` binding allows:
@@ -208,6 +209,29 @@ makes no model calls. Nothing else breaks.
    (`system:serviceaccount:kagent-credentials:anthropic-federation`) and
    audience (`https://api.anthropic.com`) stay as they are.
 3. Confirm the anthropic-proxy's token refresher logs a successful exchange.
+
+**The token broker's gate pins the same public key**, as `local_jwks` of the
+`platform` provider in `k8s/providers/hetzner/apps/github-broker/server/config-map-gate.yaml`,
+together with `scripts/tests/github-broker-gate.reviewed.json`. It trusts that key
+until the pin changes, whatever the cluster signs with, and octo-sts keeps every key
+it has once seen until it restarts. So after a **leak**:
+
+1. First replace the pinned key, in both files, with a public key made for this and
+   whose private half is thrown away, and deploy that. The holder of the leaked key is
+   refused from then on, and the reload of the broker's pods clears what octo-sts
+   remembers:
+
+   ```sh
+   openssl genrsa 2048 2>/dev/null | openssl rsa -noout -modulus 2>/dev/null |
+     cut -d= -f2 | xxd -r -p | openssl base64 -A | tr '+/' '-_' | tr -d '='
+   ```
+
+   The output is the new `n`. Change the `kid` too.
+2. Then change the cluster's key.
+3. Pin the new public key, through a reviewed change.
+
+After a planned change of the key, steps 2 and 3 are enough. Until the pin is the new
+key, the agents' and Crossplane's tokens are refused and GitHub's callers go on.
 
 A leaked signing key lets its holder mint service-account tokens, including
 ones the federation accepts, so it is the same cluster-rebuild event as a
