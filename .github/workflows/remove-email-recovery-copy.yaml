@@ -1,0 +1,242 @@
+---
+# One-off removal of the copy that the Email restore proof left behind. Run
+# 46255217884 restored the mail store into an isolated, encrypted copy and
+# verified it, then refused at its own inventory check and removed nothing. The
+# maintainer approved the proof, including the removal of its copy, on
+# 29 November 2026 (#6256). Remove this workflow once a run has reported
+# COMPLETE.
+#
+# Every object is pinned by name and by the UID read after that run, and all of
+# them are verified before the first delete. The removal resumes from any prefix
+# of its order: reader, claim, volume and Longhorn volume, data download,
+# namespace, StorageClass. A different UID or an out-of-order absence refuses.
+# The namespace holds the volume's encryption key, so it goes only after the
+# volume is gone. The volume leaves on its own, through ordinary CSI detach and
+# its Delete policy: nothing here deletes a volume or a VolumeAttachment, removes
+# a finalizer or forces anything. The proof's Backup is left to expire by itself.
+# The serving mail claims must stay bound to the same volumes before and after.
+name: Remove Email Recovery Copy
+
+"on":
+  # checkov:skip=CKV_GHA_7:Not a build. The typed confirmation is the interlock; every
+  # target is pinned in this file and nothing is built or published.
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type remove-email-recovery-copy
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: prod-deploy
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  remove:
+    name: Remove the restore proof's Email copy
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: prod
+    permissions:
+      contents: read
+    steps:
+      - name: Require the confirmed first-attempt main dispatch
+        shell: bash
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main || "$GITHUB_REPOSITORY" != devantler-tech/platform || "$GITHUB_WORKFLOW_REF" != devantler-tech/platform/.github/workflows/remove-email-recovery-copy.yaml@refs/heads/main || "$GITHUB_ACTOR" != devantler || "$GITHUB_RUN_ATTEMPT" != 1 || "$CONFIRM" != remove-email-recovery-copy ]]; then
+            echo 'EMAIL_RECOVERY_COPY_REMOVAL=REFUSED stage=dispatch' >&2
+            exit 2
+          fi
+
+      - name: Install the repository-approved Kubernetes client
+        shell: bash
+        env:
+          KUBECTL_VERSION: v1.36.2
+          KUBECTL_SHA256: 1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82
+        run: |
+          set -euo pipefail
+          kubectl_path="$RUNNER_TEMP/kubectl"
+          curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-redirs 3 --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 \
+            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" -o "$kubectl_path"
+          printf '%s  %s\n' "$KUBECTL_SHA256" "$kubectl_path" | sha256sum --check --quiet
+          mkdir -p "$RUNNER_TEMP/tools"
+          install -m 0755 "$kubectl_path" "$RUNNER_TEMP/tools/kubectl"
+          printf '%s\n' "$RUNNER_TEMP/tools" >>"$GITHUB_PATH"
+
+      - name: Verify and remove the copy
+        shell: bash
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          set -euo pipefail
+          umask 077
+          private_dir="$(mktemp -d)"
+          trap 'rm -rf "$private_dir"' EXIT
+          printf '%s' "$KUBE_CONFIG" >"$private_dir/kubeconfig"
+          export KUBECONFIG="$private_dir/kubeconfig"
+          k() { kubectl --context admin@prod --request-timeout=30s "$@" 2>>"$private_dir/client-errors"; }
+          jq() { command jq "$@" 2>>"$private_dir/client-errors"; }
+          fail() { echo "EMAIL_RECOVERY_COPY_REMOVAL=REFUSED stage=$1" >&2; exit 2; }
+          removed() { echo "EMAIL_RECOVERY_COPY_REMOVAL=REMOVED object=$1"; }
+          removal_timeout=180
+          release_timeout=600
+
+          # Reviewed identities, read after run 46255217884.
+          copy=46255217884
+          name="email-data-recovery-$copy"
+          transfer="$name-download"
+          volume=pvc-c8be7679-3d64-47b6-8191-b44d6ef9c0a5
+          reader_uid=f087c80c-8509-43be-9112-ebfd5394214b
+          claim_uid=2c007e22-78c8-45be-8dfa-88696cfac203
+          # One object: its pinned UID, how to read it and, when this run may
+          # delete it, where.
+          select_object() {
+            object="$1" path=""
+            case "$object" in
+              reader) uid="$reader_uid" get=(pod reader -n "$name") path="/api/v1/namespaces/$name/pods/reader" ;;
+              claim) uid="$claim_uid" get=(persistentvolumeclaim data -n "$name") path="/api/v1/namespaces/$name/persistentvolumeclaims/data" ;;
+              volume) uid=d59875ce-9016-4315-b065-75696996dcf2 get=(persistentvolume "$volume") ;;
+              backend) uid=2cbcdd80-94e7-41de-8314-49d014329459 get=(volumes.longhorn.io "$volume" -n longhorn-system) ;;
+              transfer) uid=f0f7ba58-5234-461f-93dd-f619547cf85d get=(datadownloads.velero.io "$transfer" -n velero) path="/apis/velero.io/v2alpha1/namespaces/velero/datadownloads/$transfer" ;;
+              namespace) uid=909dd53c-59f6-4918-9533-4c905dccd819 get=(namespace "$name") path="/api/v1/namespaces/$name" ;;
+              class) uid=932bee42-4158-4447-91b3-5ba2972ae01d get=(storageclasses.storage.k8s.io "$name") path="/apis/storage.k8s.io/v1/storageclasses/$name" ;;
+            esac
+          }
+
+          # Present with the pinned UID, or absent; any other UID refuses. Only a
+          # successful NotFound read proves absence: kubectl prints nothing for
+          # it, and any other failure refuses.
+          present() {
+            select_object "$1"
+            k get "${get[@]}" --ignore-not-found -o json >"$private_dir/$object.json" || fail "$object-read"
+            [[ -s "$private_dir/$object.json" ]] || return 1
+            jq -e --arg uid "$uid" '.metadata.uid == $uid' "$private_dir/$object.json" >/dev/null || fail "$object-replaced"
+          }
+          absent() { if present "$1"; then fail "$1-present"; fi; }
+          # Whether the last read found the object, and what it must look like.
+          found() { [[ -s "$private_dir/$1.json" ]]; }
+          verify() {
+            if ! found "$1"; then return 0; fi
+            jq -e --arg copy "$copy" --arg name "$name" --arg volume "$volume" --arg claim "$claim_uid" --argjson claimed "$claimed" "$2" "$private_dir/$1.json" >/dev/null || fail "$1-identity"
+          }
+          # An object can be gone only after the one before it.
+          requires() { if found "$1" && ! found "$2"; then fail order; fi; }
+
+          # The mail namespace's claims, which must be bound and stay the same.
+          serving() {
+            k -n private-mail get persistentvolumeclaims -o json >"$private_dir/serving.json" || fail serving-read
+            jq -ceS --arg volume "$volume" '
+              [.items[] | {name: .metadata.name, uid: .metadata.uid, volume: .spec.volumeName, phase: .status.phase}] | sort_by(.name)
+              | select((["email-data-encrypted", "email-data-encrypted-v2", "private-mail-data"] - map(.name) == [])
+                and all(.[]; .phase == "Bound" and (.uid | type == "string" and length > 0)
+                  and (.volume | type == "string" and startswith("pvc-")) and .volume != $volume))' "$private_dir/serving.json" >"$private_dir/serving-$1" || fail serving-binding
+          }
+          # Nothing that could use the copy, or own a user of it, beyond the
+          # reader and its claim.
+          inventory() {
+            k -n "$name" get pods,persistentvolumeclaims,services,deployments.apps,statefulsets.apps,daemonsets.apps,replicasets.apps,jobs.batch,cronjobs.batch -o json >"$private_dir/inventory.json" || fail inventory-read
+            jq -e --arg reader "$reader_uid" --arg claim "$claim_uid" '[.items[].metadata.uid] - [$reader, $claim] == []' "$private_dir/inventory.json" >/dev/null || fail inventory
+          }
+          # The finished transfer's helper pod and claims are gone.
+          helpers() {
+            k -n velero get pods,persistentvolumeclaims -o json >"$private_dir/helpers.json" || fail helpers-read
+            jq -e --arg transfer "$transfer" '[.items[].metadata.name | select(startswith($transfer))] == []' "$private_dir/helpers.json" >/dev/null || fail helpers
+          }
+          # No other volume was made from the copy's class.
+          class_users() {
+            k get persistentvolumes -o json >"$private_dir/volumes.json" || fail class-users-read
+            jq -e --arg name "$name" --arg volume "$volume" '[.items[] | select(.spec.storageClassName == $name) | .metadata.name] - [$volume] == []' "$private_dir/volumes.json" >/dev/null || fail class-users
+          }
+
+          # What each object found must be; the quoted variables are jq's own.
+          # shellcheck disable=SC2016
+          identities() {
+            verify namespace '.metadata.labels["app.kubernetes.io/part-of"] == "email-data-recovery" and .metadata.labels["email.devantler.tech/data-recovery"] == $copy'
+            verify reader 'any(.spec.volumes[]; .persistentVolumeClaim.claimName == "data")'
+            verify claim '.status.phase == "Bound" and .spec.volumeName == $volume and .spec.storageClassName == $name'
+            verify volume '.spec.storageClassName == $name and .spec.persistentVolumeReclaimPolicy == "Delete"
+              and .spec.csi.driver == "driver.longhorn.io" and .spec.csi.volumeHandle == $volume
+              and .spec.claimRef.namespace == $name and .spec.claimRef.name == "data" and .spec.claimRef.uid == $claim'
+            # While the claim exists the Longhorn volume names it and its volume.
+            # Longhorn clears those references after they are gone, never to others.
+            verify backend '.spec.encrypted == true
+              and ([.status.kubernetesStatus | [.namespace, .pvcName, .pvName], [$name, "data", $volume]] | transpose
+                | all(.[]; .[0] == .[1] or (($claimed | not) and (.[0] // "") == "")))'
+            verify transfer '.status.phase == "Completed" and .spec.targetVolume.namespace == $name and .spec.targetVolume.pvc == "data"'
+            verify class '.provisioner == "driver.longhorn.io" and .reclaimPolicy == "Delete"'
+          }
+
+          # Verify everything before the first delete.
+          serving before
+          for each in reader claim volume backend transfer namespace class; do
+            if present "$each"; then :; fi
+          done
+          requires reader claim
+          requires claim volume
+          requires claim backend
+          requires volume transfer
+          requires backend transfer
+          requires transfer namespace
+          requires namespace class
+          claimed=false
+          if found claim; then claimed=true; fi
+          identities
+          inventory
+          helpers
+          class_users
+
+          # Wait for a NotFound read; a replacement refuses.
+          gone() {
+            local deadline=$((SECONDS + $2))
+            while present "$1"; do
+              (( SECONDS < deadline )) || fail "$1-timeout"
+              sleep 2
+            done
+            removed "$1"
+          }
+          # Delete one pinned object. An object already being deleted is only
+          # waited on.
+          remove() {
+            if present "$1" && jq -e '.metadata.deletionTimestamp == null' "$private_dir/$1.json" >/dev/null; then
+              jq -n --arg uid "$uid" '{apiVersion:"v1",kind:"DeleteOptions",preconditions:{uid:$uid},propagationPolicy:"Foreground"}' >"$private_dir/delete-options.json"
+              k delete --raw="$path" -f "$private_dir/delete-options.json" >"$private_dir/delete-result" || fail "$1-delete"
+            fi
+            gone "$1" "$removal_timeout"
+          }
+          # The ordinary CSI detach, which closes the encrypted device.
+          detached() {
+            local deadline=$((SECONDS + release_timeout)) attached
+            while :; do
+              k get volumeattachments.storage.k8s.io -o json >"$private_dir/attachments.json" || fail detach-read
+              attached="$(jq -er --arg volume "$volume" '[.items[] | select(.spec.source.persistentVolumeName == $volume)] | length' "$private_dir/attachments.json")" || fail detach-read
+              if (( attached == 0 )); then break; fi
+              (( SECONDS < deadline )) || fail detach-timeout
+              sleep 2
+            done
+          }
+
+          remove reader
+          detached
+          remove claim
+          gone volume "$release_timeout"
+          gone backend "$removal_timeout"
+          remove transfer
+          # The key goes with the namespace, so the volume must still be gone and
+          # nothing new may use the namespace.
+          absent volume
+          absent backend
+          inventory
+          remove namespace
+          class_users
+          remove class
+          for each in reader claim volume backend transfer namespace class; do
+            absent "$each"
+          done
+          serving after
+          cmp -s "$private_dir/serving-before" "$private_dir/serving-after" || fail serving-changed
+          echo "EMAIL_RECOVERY_COPY_REMOVAL=COMPLETE serving=UNCHANGED"
