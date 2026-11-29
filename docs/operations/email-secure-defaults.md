@@ -37,17 +37,37 @@ was checked against the Stalwart v0.16.27 source.
 configuration back as the managed administrator and compares it with the
 declared plan, without writing. It exits 0 when they match, 1 on drift (a
 setting changed by hand, an unexpected listener or account, or a setting it
-could not read) and 2 when it could not run. Nothing runs it on a schedule yet
-([#6802](https://github.com/devantler-tech/platform/issues/6802)), so it is run by
-hand. Give it the same flags as the setup: without `--mail-proxy-source`,
-`--hostname` and `--web-hostname` it declares the settings' hostname and reports
-drift.
+could not read) and 2 when it could not run. Give it the same flags as the setup:
+without `--mail-proxy-source`, `--hostname` and `--web-hostname` it declares the
+settings' hostname and reports drift.
 
 It reads four inputs: `settings.json`, `administrator-password`, `relay-username`
 and `maintainer-aliases`. It cannot run without each of them. The readback
 compares no password and no relay secret, so the check never opens the setup's
 other inputs, even when they are mounted. It waits up to 30 seconds for the
 server to accept a connection, then asks once and reports what it got.
+
+In production the CronJob `private-mail/private-mail-drift-check` runs it at 37
+minutes past every hour. It notices a change made in the web interface that is
+still there at a run; a start before that run reverts the change unseen. The
+kustomization copies the setup's flags and the server's image digest onto it, so
+neither can differ. Its pods reach the server's management port through the
+`private-mail-management` Service, without DNS, and nothing else; no other source
+reaches that port. To run it now, and follow it to its one line:
+
+```sh
+job="private-mail-drift-check-$(date +%s)"
+kubectl -n private-mail create job --from=cronjob/private-mail-drift-check "$job"
+kubectl -n private-mail logs --follow --pod-running-timeout=5m "job/$job"
+```
+
+A failed run is not retried. The `cronjob-failure-alert` detector
+([alerting](../dr/alerting.md)) reports a failed run within 15 minutes, no
+finished run for two and a half hours, and a CronJob that no longer exists. It
+posts them to the platform's alert webhook, which is Slack. Slack is no longer a
+channel to the maintainer, so until
+[#4683](https://github.com/devantler-tech/platform/issues/4683) moves the alerts
+to GitHub issues a drift is visible in the Job and in that channel only.
 
 ## Spam filter rules
 

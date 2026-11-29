@@ -17,6 +17,13 @@ resources:
   - reference-grant-mail-discovery.yaml
   - http-route-autoconfig.yaml
   - http-route-mta-sts.yaml
+  # The hourly comparison of the serving configuration with the declared one
+  # (#6802), its path to the management port, and the alert's read of its runs.
+  - cron-job-drift-check.yaml
+  - service-management.yaml
+  - cilium-network-policy-drift-check.yaml
+  - role-cronjob-failure-alert.yaml
+  - role-binding-cronjob-failure-alert.yaml
 patches:
   # Production has retained credential custody. Never infer a fresh installation
   # from missing records while an older backup is being restored.
@@ -82,6 +89,14 @@ patches:
       name: private-mail
       namespace: private-mail
     path: patches/admit-mail-load-balancer.yaml
+  # The management port is reachable from the drift check only.
+  - target:
+      group: cilium.io
+      version: v2
+      kind: CiliumNetworkPolicy
+      name: private-mail
+      namespace: private-mail
+    path: patches/admit-drift-check.yaml
   # The public mail hostname, for submission and IMAPS clients (#5481).
   - target:
       group: cert-manager.io
@@ -90,8 +105,8 @@ patches:
       name: private-mail
       namespace: private-mail
     path: patches/certify-mail-hostname.yaml
-# The selector uses the same signed setup image as the server. A parent image
-# transformer does not pin a container added here.
+# The selector and the drift check use the same signed setup image as the server.
+# A parent image transformer does not pin a container added here.
 replacements:
   - source:
       kind: StatefulSet
@@ -105,3 +120,22 @@ replacements:
           namespace: private-mail
         fieldPaths:
           - spec.template.spec.initContainers.[name=select-mail-store].image
+      - select:
+          kind: CronJob
+          name: private-mail-drift-check
+          namespace: private-mail
+        fieldPaths:
+          - spec.jobTemplate.spec.template.spec.containers.[name=check].image
+  # The check must declare what the setup declares, so it takes the setup's flags.
+  - source:
+      kind: StatefulSet
+      name: private-mail
+      namespace: private-mail
+      fieldPath: spec.template.spec.initContainers.[name=configure].args
+    targets:
+      - select:
+          kind: CronJob
+          name: private-mail-drift-check
+          namespace: private-mail
+        fieldPaths:
+          - spec.jobTemplate.spec.template.spec.containers.[name=check].args

@@ -44,6 +44,8 @@
 #                                                   maintenance run, even after a retry succeeds (platform)
 #   * openbao/vault-snapshot                      — OpenBao raft-snapshot backup (platform)
 #   * openbao/umami-db-rotation                   — weekly blue/green rotation of Umami's DB login (platform)
+#   * private-mail/private-mail-drift-check       — compares the mail server's serving configuration with
+#                                                   the declared one (platform)
 #   * umami/umami-provision-tenants               — provisions Umami tenant websites (platform)
 # The fleetdm namespace is pre-listed too: the app is disabled on prod today (its
 # namespace does not exist), but its Helm chart ships a `fleet-vulnprocessing`
@@ -73,8 +75,8 @@ spec:
     staleness, prune-protected orphans,
     Velero maintenance OOM) / Coroot reconcilers (alert autosuppression, cloud
     pricing, application health, risk acceptance), the OpenBao
-    raft-snapshot backup, the Umami database-login rotation, and Umami tenant
-    provisioning.
+    raft-snapshot backup, the Umami database-login rotation, the mail server
+    drift check, and Umami tenant provisioning.
     Namespace-scoped to the infrastructure namespaces that run these, so a CronJob
     in any unexpected namespace still surfaces for review.
   posture:
@@ -91,6 +93,7 @@ spec:
             - longhorn-system
             - observability
             - openbao
+            - private-mail
             - umami
             # Disabled on prod today, but its chart ships a fleet-vulnprocessing
             # CronJob — pre-listed so re-enabling fleetdm won't re-trip C-0026.

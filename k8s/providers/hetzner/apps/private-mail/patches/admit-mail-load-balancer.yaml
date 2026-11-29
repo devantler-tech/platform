@@ -2,7 +2,8 @@
 # balancer only (#5481). Its pinned private address must equal the private-ipv4
 # annotation on the private-mail-public Service and the --mail-proxy-source the
 # server trusts. externalTrafficPolicy Local keeps that address as the source.
-# Management and the recovery and adapter listeners stay denied from every source.
+# Management and the recovery and adapter listeners stay denied from every source;
+# admit-drift-check.yaml then opens management to one pod label.
 - op: test
   path: /spec/ingressDeny/0/toPorts/0/ports
   value:

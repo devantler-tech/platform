@@ -771,18 +771,20 @@ misconfigurations:
       set for it to execute at all; each container drops every other capability and runs as the
       non-root image identity.
 
-  # KSV-0013 "image tag" on two StatefulSet patch fragments. Each names only the repository of the
-  # platform bootstrap image: private-mail-administration/kustomization.yaml pins it by digest with
-  # its images transformer, and private-mail-proxy-identity copies that same reference onto the
-  # client-proxy container with a replacement, so every rendered container is digest-pinned. Writing
-  # the digest into the fragments as well would leave two copies to keep in step.
+  # KSV-0013 "image tag" on two StatefulSet patch fragments and the drift check's CronJob. Each names
+  # only the repository of the platform bootstrap image:
+  # private-mail-administration/kustomization.yaml pins it by digest with its images transformer, and
+  # private-mail-proxy-identity and hetzner/apps/private-mail copy that same reference onto the
+  # client-proxy and check containers with a replacement, so every rendered container is
+  # digest-pinned. Writing the digest into these files as well would leave copies to keep in step.
   - id: KSV-0013
     paths:
       - k8s/bases/apps/private-mail-administration/patches/serve-after-initialization.yaml
       - k8s/bases/apps/private-mail-proxy-identity/patches/add-client-proxy.yaml
+      - k8s/providers/hetzner/apps/private-mail/cron-job-drift-check.yaml
     statement: >-
-      The fragments name only the image repository; the kustomization's images transformer and
-      replacement pin every rendered container to the signed bootstrap image digest.
+      The files name only the image repository; the kustomization's images transformer and
+      replacements pin every rendered container to the signed bootstrap image digest.
 
   # KSV-0118 "default security context" on the add-client-proxy and serve-from-encrypted-storage
   # fragments. The first adds one container and carries that container's full securityContext;

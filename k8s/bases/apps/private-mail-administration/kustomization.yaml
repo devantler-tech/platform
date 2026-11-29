@@ -22,12 +22,12 @@ patches:
   - path: patches/isolate-administration.yaml
 images:
   - name: ghcr.io/devantler-tech/platform-private-mail-bootstrap
-    # The Stalwart 0.16.27 bootstrap published and signed from 1b16044f (the
-    # merge of #6790) by Publish Email Bootstrap run 46222423632.
+    # The Stalwart 0.16.27 bootstrap published and signed from 551b29c4 (the
+    # merge of #6805) by Publish Email Bootstrap run 46235781923.
     #
-    # That publication adds one thing to 4bfd0e6e before it: the server signs
-    # nothing it sends, because Amazon SES signs every relayed message and
-    # refuses one that already carries two DKIM signatures. It stores only
-    # settings the earlier image neither declares nor reads back, so a heal
-    # back to that image starts, and the signing stays off.
-    digest: sha256:7d655d6f5eb66147ce67400bdd28e3b8d82596c37d90eb4f69719a575e969e36
+    # That publication adds three things to 1b16044f before it: the MTA-STS
+    # policy is declared and read back (#6799), the history importer is gone
+    # (#6801), and the drift check reads only the four inputs it uses (#6805).
+    # It stores only settings the earlier image neither declares nor reads back,
+    # so a heal back to that image starts.
+    digest: sha256:6fe12670df3b2b05bfcd9889db6f028ff37627e5ef40aa74c771bcb1e0d77a83

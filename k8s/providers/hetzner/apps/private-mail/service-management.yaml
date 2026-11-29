@@ -1,0 +1,16 @@
+# The mail server's management port, for the drift check only (#6802). The
+# private-mail Service leads to the client proxy instead, which accepts requests
+# from the gateway only. The network policy admits no other pod on this port.
+apiVersion: v1
+kind: Service
+metadata:
+  name: private-mail-management
+  namespace: private-mail
+spec:
+  type: ClusterIP
+  selector:
+    app: private-mail
+  ports:
+    - name: management
+      port: 8080
+      targetPort: management
