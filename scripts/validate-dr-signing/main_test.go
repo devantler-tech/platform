@@ -905,7 +905,7 @@ const drPublisherStep = `      - name: 📦 Publish evidenced manifests to GHCR
         uses: ./.github/actions/deploy-prod/publish-platform-manifests
         with:
           recovery-source-sha: ${{ github.sha }}
-          ghcr-token: ${{ secrets.GHCR_TOKEN }}
+          ghcr-token: ${{ github.token }}
           hcloud-token: ${{ secrets.HCLOUD_TOKEN }}
 `
 
@@ -954,7 +954,7 @@ func TestDRWorkflowContractRejectsEachAblation(t *testing.T) {
         # uses: ./.github/actions/deploy-prod/publish-platform-manifests
         uses: ./.github/actions/other-publisher
         with:
-          ghcr-token: ${{ secrets.GHCR_TOKEN }}
+          ghcr-token: ${{ github.token }}
           hcloud-token: ${{ secrets.HCLOUD_TOKEN }}
 `,
 			wantErr: "shared publication action",
@@ -966,7 +966,7 @@ func TestDRWorkflowContractRejectsEachAblation(t *testing.T) {
         id: publish_platform_manifest
         run: |
           echo "uses: ./.github/actions/deploy-prod/publish-platform-manifests"
-          echo "ghcr-token: ${{ secrets.GHCR_TOKEN }}"
+          echo "ghcr-token: ${{ github.token }}"
           echo "hcloud-token: ${{ secrets.HCLOUD_TOKEN }}"
 `,
 			wantErr: "shared publication action",
@@ -980,7 +980,7 @@ func TestDRWorkflowContractRejectsEachAblation(t *testing.T) {
 
       - name: 🔑 Unrelated step that merely names the credentials
         run: |
-          echo "ghcr-token: ${{ secrets.GHCR_TOKEN }}"
+          echo "ghcr-token: ${{ github.token }}"
           echo "hcloud-token: ${{ secrets.HCLOUD_TOKEN }}"
 `,
 			wantErr: "publication credentials",
@@ -992,7 +992,7 @@ func TestDRWorkflowContractRejectsEachAblation(t *testing.T) {
         id: publish_platform_manifest
         uses: ./.github/actions/deploy-prod/publish-platform-manifests
         with:
-          ghcr-token: ${{ secrets.GHCR_TOKEN }}
+          ghcr-token: ${{ github.token }}
 `,
 			wantErr: "hcloud-token",
 		},
@@ -1004,7 +1004,7 @@ func TestDRWorkflowContractRejectsEachAblation(t *testing.T) {
         if: false
         uses: ./.github/actions/deploy-prod/publish-platform-manifests
         with:
-          ghcr-token: ${{ secrets.GHCR_TOKEN }}
+          ghcr-token: ${{ github.token }}
           hcloud-token: ${{ secrets.HCLOUD_TOKEN }}
 `,
 			wantErr: "declares a condition",
@@ -1017,7 +1017,7 @@ func TestDRWorkflowContractRejectsEachAblation(t *testing.T) {
         continue-on-error: true
         uses: ./.github/actions/deploy-prod/publish-platform-manifests
         with:
-          ghcr-token: ${{ secrets.GHCR_TOKEN }}
+          ghcr-token: ${{ github.token }}
           hcloud-token: ${{ secrets.HCLOUD_TOKEN }}
 `,
 			wantErr: "continue-on-error",

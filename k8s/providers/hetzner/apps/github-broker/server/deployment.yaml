@@ -6,13 +6,10 @@
 #   only tokens whose audience is this domain.
 # - APP_CONFIG_FILE names both Apps (see external-secret.yaml).
 # - OCTOSTS_ALLOWED_ISSUERS: exchanges are refused before any OIDC discovery
-#   unless the token's issuer is exactly GitHub Actions'. This first phase
-#   serves GitHub Actions callers only. Service-account callers arrive with
-#   platform#6606, which needs a stable service-account issuer and an API
-#   server authentication config that allows anonymous reads of only the two
-#   issuer discovery paths, tested on a local KSail cluster first.
+#   unless the token's issuer is exactly GitHub Actions' or this cluster's
+#   public issuer (apps/oidc-issuer, platform#6606).
 # - OCTOSTS_OIDC_BLOCK_PRIVATE_IPS: OIDC discovery and key fetches never
-#   connect to private addresses; the one allowed issuer is public.
+#   connect to private addresses; both allowed issuers are public.
 # - No sticky store is configured, so a trust policy that grants
 #   `checks: write` should pin one App.
 # - Audit records are the pod logs. EVENT_INGRESS_URI stays unset, so no
@@ -132,7 +129,7 @@ spec:
             - name: APP_CONFIG_FILE
               value: /etc/github-broker/apps/config.yaml
             - name: OCTOSTS_ALLOWED_ISSUERS
-              value: https://token.actions.githubusercontent.com
+              value: https://token.actions.githubusercontent.com,https://oidc.${domain}
             - name: OCTOSTS_OIDC_BLOCK_PRIVATE_IPS
               value: "true"
             - name: OTEL_TRACES_EXPORTER

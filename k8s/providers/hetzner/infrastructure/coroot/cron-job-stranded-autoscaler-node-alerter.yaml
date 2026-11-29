@@ -20,6 +20,12 @@
 # fails CI when the two differ, so removing a pool there without updating this
 # list (or the other way round) cannot merge.
 #
+# It also reports a Longhorn block disk with less than DISK_FREE_PERCENT physical
+# free space. A V2 disk has no file system, so no file-system alert sees it fill,
+# and Longhorn's thin volumes may reserve three times a disk (the Longhorn
+# HelmRelease's storageOverProvisioningPercentage). Longhorn places no replica
+# below 25% free, so the alert fires before that floor is reached.
+#
 # NO SILENT ZERO. Every read either succeeds with a complete, well-formed node
 # list or fails the Job. A list with no nodes, a continuation token (a truncated
 # page), or a missing control-plane node is a broken read, never "nothing
@@ -30,7 +36,7 @@
 #
 # TIME BUDGET. Every curl call caps both each attempt (--max-time) and its whole
 # retry sequence (--retry-max-time), because curl restarts --max-time on each
-# retry. Worst case is about 45s for the node read and 30s per Alertmanager
+# retry. Worst case is about 45s for each of the two reads and 30s per Alertmanager
 # peer, well inside the 180s Job deadline, so one unreachable peer cannot use up
 # the time the healthy peer needs.
 #
@@ -39,8 +45,8 @@
 # `endsAt` of three missed runs, so it self-resolves once the node is gone and a
 # broken Job degrades to "the alert resolves", never to a stuck alert.
 #
-# READ-ONLY BY CONSTRUCTION. The ClusterRole grants `list` on nodes and nothing
-# else. This never cordons, drains or deletes; the removal procedure is
+# READ-ONLY BY CONSTRUCTION. The ClusterRole grants `list` on nodes and Longhorn
+# nodes, and nothing else. This never cordons, drains or deletes; the removal procedure is
 # docs/dr/runbook.md, "Stranded autoscaler nodes on a LIVE cluster".
 #
 # PROD-ONLY: autoscaler pools and Alertmanager exist only in the hetzner
@@ -99,6 +105,10 @@ spec:
                 # ksail.prod.yaml by scripts/tests/test-stranded-autoscaler-node-alerter.sh.
                 - name: DECLARED_POOLS
                   value: "autoscale-cx43 autoscale-cx53 autoscale-arc-runners autoscale-longhorn-v1 autoscale-longhorn-v2"
+                # Warn while there is still room to act: Longhorn stops placing
+                # replicas below 25% free.
+                - name: DISK_FREE_PERCENT
+                  value: "40"
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -133,6 +143,7 @@ spec:
                   KUBE_API="https://${KUBERNETES_SERVICE_HOST}:${KUBERNETES_SERVICE_PORT_HTTPS}"
                   SA_DIR="/var/run/secrets/kubernetes.io/serviceaccount"
                   NODES="/tmp/nodes.json"
+                  DISKS="/tmp/disks.json"
 
                   if [ -z "$(printf '%s' "$DECLARED_POOLS" | tr -d ' ')" ]; then
                     echo "ERROR: DECLARED_POOLS is empty; every autoscaler node would read as stranded"
@@ -173,6 +184,50 @@ spec:
                     exit 1
                   fi
 
+                  # The same bounded read for the Longhorn nodes that hold the disks. A
+                  # failed or malformed read must never hide a stranded node, so it is
+                  # recorded and fails the Job only after those alerts are delivered.
+                  disk_error=""
+                  low="[]"
+                  code=$(curl -sS --retry 3 --retry-delay 2 --retry-all-errors \
+                    --max-time 15 --retry-max-time 30 -o "$DISKS" -w '%{http_code}' \
+                    --cacert "$SA_DIR/ca.crt" \
+                    -H "Authorization: Bearer $(cat "$SA_DIR/token")" \
+                    "$KUBE_API/apis/longhorn.io/v1beta2/namespaces/longhorn-system/nodes?limit=500") || code=000
+                  if [ "$code" != "200" ]; then
+                    disk_error="kube API returned HTTP $code listing Longhorn nodes"
+                  # Every configured block disk must report a capacity, a free size and Ready.
+                  # A disk that does not, including one without a status, is named and
+                  # fails the Job. Usable disks elsewhere are still checked.
+                  elif ! disk_state=$(jq -ce --argjson floor "$DISK_FREE_PERCENT" --arg e "$ENDS" '
+                      if .kind != "NodeList" or (.metadata.continue // "") != "" then error("unexpected list") else . end
+                      | [ .items[] as $node | ($node.spec.disks // {}) | to_entries[] | select(.value.diskType == "block")
+                          | {node: $node.metadata.name, disk: .key, status: (($node.status.diskStatus // {})[.key])} ] as $disks
+                      | if ($disks | length) == 0 then error("no block disk") else . end
+                      | def usable: (.status | type) == "object"
+                          and any(.status.conditions[]?; .type == "Ready" and .status == "True")
+                          and (.status.storageMaximum | type) == "number" and .status.storageMaximum > 0
+                          and (.status.storageAvailable | type) == "number" and .status.storageAvailable >= 0;
+                      { bad: [ $disks[] | select(usable | not) | "\(.node)/\(.disk)" ],
+                        low: [ $disks[] | select(usable)
+                          | (.status.storageAvailable * 100 / .status.storageMaximum | floor) as $free
+                          | select($free < $floor)
+                          | { labels: { alertname: "LonghornDiskSpaceLow", severity: "warning", node: .node, disk: .disk },
+                              annotations: {
+                                summary: "Longhorn disk \(.disk) on \(.node) has \($free)% free space",
+                                description: "Physical free space on this thin-provisioned disk is below \($floor)%. At 25% Longhorn places no more replicas on it; a full disk stops every volume that has a replica there. Free space, move replicas or add capacity.",
+                                runbook: "docs/dr/runbook.md: LonghornDiskSpaceLow, under Stranded autoscaler nodes on a LIVE cluster."
+                              },
+                              endsAt: $e } ] }' "$DISKS" 2>/dev/null); then
+                    disk_error="unexpected Longhorn disk data"
+                  else
+                    low=$(printf '%s' "$disk_state" | jq -c '.low')
+                    bad=$(printf '%s' "$disk_state" | jq -r '.bad | join(", ")')
+                    if [ -n "$bad" ]; then
+                      disk_error="Longhorn block disks without usable data: $bad"
+                    fi
+                  fi
+
                   # A node is stranded when its name has the autoscaler prefix
                   # and its pool (the name without the trailing -<hex> suffix)
                   # is not declared. A name that does not have the <pool>-<hex>
@@ -200,12 +255,21 @@ spec:
                             endsAt: $e
                           } ]' "$NODES")
 
+                  stranded=$(printf '%s' "$alerts" | jq -r 'length')
+                  alerts=$(printf '%s\n%s\n' "$alerts" "$low" | jq -cs 'add')
                   n=$(printf '%s' "$alerts" | jq -r 'length')
-                  if [ "$n" -eq 0 ]; then
+                  if [ "$stranded" -eq 0 ]; then
                     echo "checked $total node(s); every autoscaler node belongs to a declared pool ($DECLARED_POOLS)"
+                  fi
+                  if [ "$n" -eq 0 ]; then
+                    if [ -n "$disk_error" ]; then
+                      echo "ERROR: $disk_error"
+                      exit 1
+                    fi
+                    echo "every Longhorn block disk has at least $DISK_FREE_PERCENT% free space"
                     exit 0
                   fi
-                  printf '%s' "$alerts" | jq -r '.[] | "stranded: \(.labels.node) (pool \(.labels.pool))"'
+                  printf '%s' "$alerts" | jq -r '.[] | "\(.labels.alertname): \(.labels.node) (\(.labels.pool // .labels.disk))"'
 
                   # --fail makes a rejected POST observable; the Job fails only
                   # when no peer accepted the alerts.
@@ -224,6 +288,10 @@ spec:
                     exit 1
                   fi
                   echo "posted $n alert(s) to $delivered alertmanager peer(s)"
+                  if [ -n "$disk_error" ]; then
+                    echo "ERROR: $disk_error"
+                    exit 1
+                  fi
           volumes:
             - name: scratch
               emptyDir:

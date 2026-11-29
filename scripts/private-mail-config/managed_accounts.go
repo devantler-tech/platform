@@ -5,6 +5,22 @@ import (
 	"strings"
 )
 
+// undeclaredAccount reports an account beside the managed ones. The server makes
+// none of its own without an external directory, which the setup clears. The setup
+// accepts one, so that a person's second mailbox cannot stop the server; only the
+// check reports it.
+func undeclaredAccount(raw []byte, managed map[string]string) bool {
+	var response struct {
+		Methods [][]json.RawMessage `json:"methodResponses"`
+	}
+	if json.Unmarshal(raw, &response) != nil || len(response.Methods) != 13 {
+		return true
+	}
+	// Each managed ID is one of the census's own, which are unique.
+	accounts, err := receivingObjects(response.Methods[9:11], "Account", "accounts")
+	return err != nil || len(accounts) != len(managed)
+}
+
 // managedAccountIDs binds password updates to the complete non-secret census.
 // A missing account is created explicitly; an upsert must never race into a replacement.
 // It also returns the mail domain's stored ID, or "" when the domain does not exist yet.

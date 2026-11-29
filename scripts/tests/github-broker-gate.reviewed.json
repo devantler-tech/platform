@@ -16,6 +16,9 @@
               },
               {
                 "matchName": "token.actions.githubusercontent.com"
+              },
+              {
+                "matchName": "oidc.${domain}"
               }
             ],
             "toPorts": [
@@ -452,11 +455,27 @@
           "                              failed_refetch_duration: 30s",
           "                            retry_policy:",
           "                              num_retries: 3",
+          "                        platform:",
+          "                          issuer: https://oidc.${domain}",
+          "                          audiences:",
+          "                            - sts.${domain}",
+          "                          require_expiration: true",
+          "                          max_lifetime: 3660s",
+          "                          from_headers:",
+          "                            - name: Authorization",
+          "                              value_prefix: \"Bearer \"",
+          "                          forward: true",
+          "                          payload_in_metadata: platform",
+          "                          local_jwks:",
+          "                            inline_string: '{\"keys\":[{\"kty\":\"RSA\",\"kid\":\"CCIRepP3Y0MQnp_zGdkz0C-fkIt-jItgv0vRHZ_qgSg\",\"alg\":\"RS256\",\"use\":\"sig\",\"n\":\"xrPdKKOfqYXnco2CAHMfqqchsjY_nqBTo2nE564JJSmnITWSwEKmnCI1_SE8kGzkjGuBk4l9tomdoq8B-hes1gkSQ3ztiaHMoyXMr-m685PWbP928PYGdvzBsksDF2hbtBz2iaytgPoMi3p4qLxZ23ltoBPHGI-XfONGzyhLmmP48hScq6SaBCxn3jX9VtZGimqPOEp8wn8g8ILiUNi0z23e31GINKmF62yJozph9nRbyOvcuCaKnkNb6hGF6PA6KVlbbYq0kWdAzlXRwbD_fYSAZCTPlHXIsOhGQpWglVgYSnLrBlBa_c5ZpSqVM6NpDuYaoNpaxtXx980GUQmcHjMdo0Ad3N6U2VtG1Wuj9uiPOXyREWkWe04ZTxXMwCNpHdG69TOO3Tms9UW2g3XdsusSi3FO2v9lqItuVm33UMkf7wBfPqYxhX0WZY5owVxdo1devCght8J7nHszAdUmF2QoHbeuvJMuust86TBJ7wDyKbWjYB09byHZYBLoncXI-cNE8Pw3soe6ZejWphV1XfD_OYXrRBaCnPmwvwLG6GOtxb4isJEvK-HgpTXJ3n879j2UukEbGiFMbotCPd9wHmszRNuaz0KaubvF_kg30-mDuuY6M5hIYEdF1oVWWdnB4MghjxgyREVcaYVzWZqWvH49bPMZxNZmWPYT8tI8Cbk\",\"e\":\"AQAB\"}]}'",
           "                      rules:",
           "                        - match:",
           "                            prefix: /",
           "                          requires:",
-          "                            provider_name: github_actions",
+          "                            requires_any:",
+          "                              requirements:",
+          "                                - provider_name: github_actions",
+          "                                - provider_name: platform",
           "                  - name: envoy.filters.http.rbac",
           "                    typed_config:",
           "                      \"@type\": type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBAC",
@@ -477,6 +496,20 @@
           "                                    value:",
           "                                      string_match:",
           "                                        exact: \"178524219\"",
+          "                          platform-workloads:",
+          "                            permissions:",
+          "                              - any: true",
+          "                            principals:",
+          "                              - sourced_metadata:",
+          "                                  metadata_source: DYNAMIC",
+          "                                  metadata_matcher:",
+          "                                    filter: envoy.filters.http.jwt_authn",
+          "                                    path:",
+          "                                      - key: platform",
+          "                                      - key: sub",
+          "                                    value:",
+          "                                      string_match:",
+          "                                        exact: system:serviceaccount:kagent-credentials:github-token-refresher",
           "                  - name: envoy.filters.http.local_ratelimit",
           "                    typed_config:",
           "                      \"@type\": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit",
@@ -663,7 +696,7 @@
                   },
                   {
                     "name": "OCTOSTS_ALLOWED_ISSUERS",
-                    "value": "https://token.actions.githubusercontent.com"
+                    "value": "https://token.actions.githubusercontent.com,https://oidc.${domain}"
                   },
                   {
                     "name": "OCTOSTS_OIDC_BLOCK_PRIVATE_IPS",
