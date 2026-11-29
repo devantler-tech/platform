@@ -1171,6 +1171,21 @@ if [ "$autodiscover_servers" != $'IMAP smtp.example.test 993 on\nSMTP smtp.examp
   echo 'FAIL: autodiscover does not advertise exactly the served mail services' >&2
   exit 1
 fi
+# The MTA-STS policy other mail servers fetch, whole: the host the server calls
+# itself, in the mode that refuses nothing.
+protocol_curl --fail --silent --show-error --max-time 10 \
+  "http://$name:8080/.well-known/mta-sts.txt" >"$scratch/mta-sts.txt"
+if [ "$(tr -d '\r' <"$scratch/mta-sts.txt")" != $'version: STSv1\nmode: testing\nmax_age: 604800\nmx: smtp.example.test' ]; then
+  echo 'FAIL: the served MTA-STS policy is not the declared one' >&2
+  exit 1
+fi
+# The second address mail apps ask for the same setup document.
+protocol_curl --fail --silent --show-error --max-time 10 \
+  "http://$name:8080/mail/config-v1.1.xml?emailaddress=maintainer@example.test" >"$scratch/autoconfig-root.xml"
+if [ ! -s "$scratch/autoconfig-root.xml" ] || ! cmp -s "$scratch/autoconfig.xml" "$scratch/autoconfig-root.xml"; then
+  echo 'FAIL: the two autoconfig addresses serve different documents' >&2
+  exit 1
+fi
 # Mail clients see the name in the SMTP greeting, here on implicit-TLS
 # submission. The probe signs in as nobody, so it delivers nothing.
 if protocol_curl --verbose --silent --max-time 15 --cacert /proof/etc/tls/tls.crt \
