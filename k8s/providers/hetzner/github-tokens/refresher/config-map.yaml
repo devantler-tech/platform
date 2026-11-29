@@ -1,0 +1,75 @@
+# Keeps one workload's GitHub token fresh (devantler-tech/monorepo ADR 0020,
+# platform#6606). Each workload that needs a token deploys this on its own, with
+# its own identity, so no pod holds more than one workload's. It exchanges the
+# pod's service-account token at the GitHub token broker for an installation
+# token of botantler-1 or botantler-2, which lives one hour, and writes it to
+# one Secret, in the shape the workload reads (DATA, a jq expression).
+#
+# No App key is involved, and what the token may do is the broker's reviewed
+# policy (.github/chainguard/<IDENTITY>.sts.yaml in devantler-tech/.github).
+# Tokens travel in files on a memory volume, never in arguments, the
+# environment or the log.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: github-token-refresher
+  namespace: kagent-credentials
+  annotations:
+    # The scripts use shell expansions, which Flux would otherwise fill in.
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+data:
+  refresh.sh: |
+    #!/bin/sh
+    set -eu
+    umask 077
+    : "${WORK:=/work}" "${IDENTITY_TOKEN:=/var/run/secrets/broker/token}" "${API:=https://kubernetes.default.svc}"
+    : "${API_ACCESS:=/var/run/secrets/kube-api}" "${RETRY:=60}"
+    say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1"; }
+    # bearer <token file> <header file>: the Authorization header, as a curl config file.
+    bearer() { printf 'Authorization: Bearer %s' "$(cat "$1")" >"$2"; }
+    refresh() {
+      bearer "$IDENTITY_TOKEN" "$WORK/broker.header" || return 1
+      status=0
+      code=$(curl -sS --max-time 30 -o "$WORK/response" -w '%{http_code}' --get \
+        --data-urlencode "scope=$SCOPE" --data-urlencode "identity=$IDENTITY" \
+        -H "@$WORK/broker.header" "$BROKER/sts/exchange") || status=$?
+      if [ "$status" -ne 0 ] || [ "$code" != 200 ]; then
+        say "the broker gave no token (curl $status, HTTP $code)" >&2
+        return 1
+      fi
+      # Only one answer with one well-formed installation token is ever written.
+      if ! jq -es 'length == 1 and (.[0].token | type) == "string" and (.[0].token | test("\\Aghs_[A-Za-z0-9_.-]{20,}\\z"))' \
+        "$WORK/response" >/dev/null 2>&1; then
+        say 'the broker answered without an installation token' >&2
+        return 1
+      fi
+      jq -ce "{data: ($DATA | map_values(@base64))}" "$WORK/response" >"$WORK/patch" || return 1
+      bearer "$API_ACCESS/token" "$WORK/api.header" || return 1
+      code=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' --cacert "$API_ACCESS/ca.crt" \
+        -X PATCH -H 'Content-Type: application/merge-patch+json' -H "@$WORK/api.header" --data-binary "@$WORK/patch" \
+        "$API/api/v1/namespaces/$NAMESPACE/secrets/$SECRET?fieldManager=github-token-refresher") || status=$?
+      if [ "$status" -ne 0 ] || [ "$code" != 200 ]; then
+        say "the Secret was not written (curl $status, HTTP $code)" >&2
+        return 1
+      fi
+      date +%s >"$WORK/refreshed"
+      say 'refreshed the GitHub token'
+    }
+    while :; do
+      date +%s >"$WORK/alive"
+      if refresh; then wait=$INTERVAL; else wait=$RETRY; fi
+      rm -f "$WORK/broker.header" "$WORK/api.header" "$WORK/response" "$WORK/patch"
+      if [ "${1:-}" = once ]; then [ "$wait" = "$INTERVAL" ]; exit; fi
+      sleep "$wait"
+    done
+  fresh.sh: |
+    #!/bin/sh
+    # Ready while the last written token is younger than the workload allows.
+    set -eu
+    [ "$(($(date +%s) - $(cat "${WORK:-/work}/refreshed")))" -lt "$STALE_AFTER" ]
+  alive.sh: |
+    #!/bin/sh
+    # Alive while the loop comes round. An attempt and the wait after it take at
+    # most a minute more than the interval.
+    set -eu
+    [ "$(($(date +%s) - $(cat "${WORK:-/work}/alive")))" -lt "$((INTERVAL + 300))" ]

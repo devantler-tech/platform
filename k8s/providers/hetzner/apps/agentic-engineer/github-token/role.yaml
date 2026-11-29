@@ -1,0 +1,12 @@
+# Write-only: the refresher replaces the contents of one Secret and can read
+# none, not even that one.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: github-token-writer
+  namespace: agentic-engineer
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [brokered-github-token]
+    verbs: [patch]
