@@ -645,8 +645,8 @@ func TestManifests(t *testing.T) {
 		}
 	}
 	for _, d := range at(t, read(t, "agentic-engineer/egress-policy-github.yaml"), "spec", "destinations").([]any) {
-		if auth, ok := d.(map[string]any)["authentication"]; ok && at(t, auth, "secretKeyRef", "name") != "github-token" {
-			t.Error("the gateway must not inject the broker's token before it is seen to be refreshed in production")
+		if auth, ok := d.(map[string]any)["authentication"]; ok && at(t, auth, "secretKeyRef", "name") != "brokered-github-token" {
+			t.Error("the gateway must inject the broker's token")
 		}
 	}
 	// The refreshers wait for the broker, whose pods wait for apps. In a layer the platform waits for, they would
@@ -685,7 +685,7 @@ func TestManifests(t *testing.T) {
 	if raw, err := os.ReadFile(apps + "agentic-engineer/kustomization.yaml"); err != nil || !bytes.Contains(raw, []byte("\n  - github-token\n")) {
 		t.Error("the app does not deploy github-token", err)
 	}
-	// Dark: until the token is seen to be refreshed in production, only the refresher's own files may name its Secret.
+	// Only the refresher's own files and the gateway's policy may name its Secret.
 	named := 0
 	err = filepath.WalkDir(k8s, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -696,12 +696,13 @@ func TestManifests(t *testing.T) {
 			return err
 		}
 		named++
-		if !strings.Contains(path, "/agentic-engineer/github-token/") && !strings.Contains(path, "/github-tokens/agentic-engineer/") {
+		if !strings.Contains(path, "/agentic-engineer/github-token/") && !strings.Contains(path, "/github-tokens/agentic-engineer/") &&
+			!strings.HasSuffix(path, "/agentic-engineer/egress-policy-github.yaml") {
 			t.Errorf("%s names the refresher's Secret", path)
 		}
 		return nil
 	})
-	if err != nil || named != 3 {
-		t.Errorf("%d files name the Secret, not the three of the refresher (%v)", named, err)
+	if err != nil || named != 4 {
+		t.Errorf("%d files name the Secret, not the refresher's three and the gateway's (%v)", named, err)
 	}
 }
