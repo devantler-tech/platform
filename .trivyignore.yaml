@@ -808,8 +808,8 @@ misconfigurations:
   # the Agentic Engineer lane's cluster-reader proxy reads the API as its read-only account, and the
   # token issuer's proxy reads the issuer's two public documents (scripts/tests/test-oidc-issuer.sh
   # fails if its pod or account mounts a token automatically). The rule's source confirms it: it
-  # inspects `input.spec`, which for a Deployment is not the pod's spec. Remove these entries once
-  # aquasecurity/trivy-checks makes it read the pod template.
+  # inspects `input.spec`, which for a Deployment is not the pod's spec. Reported upstream as
+  # https://github.com/aquasecurity/trivy/discussions/11784: remove these entries once that is fixed.
   - id: KSV-0036
     paths:
       - k8s/bases/infrastructure/vault-backup/job.yaml
