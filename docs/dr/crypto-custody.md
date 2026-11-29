@@ -184,6 +184,12 @@ exactly the one the API server signs with
 service-account token for each model access token, so the registered keys must
 match the cluster's.
 
+**When the two names differ** every exchange is rejected (HTTP 401). A running proxy
+stays ready, but one that starts anew never does, so the `apps` layer is not ready
+and every production deploy waits for it, the one that would fix the name too.
+Restore the registered name in the Claude Console first: the proxy then starts by
+itself and deploys go through again.
+
 **Re-register the issuer's keys after anything that replaces the cluster secret
 bundle:** a rebuild from zero, a restore into a new cluster, or a
 service-account key rotation. Until then every exchange is rejected and the lane
