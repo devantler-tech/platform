@@ -5,10 +5,9 @@ import (
 	"encoding/json"
 )
 
-// An attempt that never evicted its member copied nothing, so a later routine
-// restart cannot have made its unused destinations stale. The Pod, its node and
-// its attachments belong to that restart. The claims, volumes and provider disks
-// are the source itself and must be the very same objects.
+// A restart replaces the Pod, its node and its attachments, but never the claims,
+// volumes and provider disks that hold the data. Two plans describe the same
+// source only while all of the latter are the very same objects.
 func sameOpenBaoRetainedStorage(previous, next openBaoProviderStorage) bool {
 	if previous.Member.Namespace != next.Member.Namespace || previous.Member.Name != next.Member.Name ||
 		previous.StatefulSet != next.StatefulSet {
@@ -42,7 +41,8 @@ func observeReusableOpenBaoStage(ctx context.Context, c client, next openBaoPair
 	if err != nil {
 		return openBaoPairRecord{}, "", err
 	}
-	if current == nil {
+	archived := current == nil
+	if archived {
 		// A previous retry may have archived the old journal before creating
 		// its successor. The explicit run only permits that exact archive.
 		name += "-attempt-" + confirmedRun
@@ -58,6 +58,11 @@ func observeReusableOpenBaoStage(ctx context.Context, c client, next openBaoPair
 	}
 	if _, _, err := bindOpenBaoStageReuse(previous, next, confirmedRun); err != nil {
 		return openBaoPairRecord{}, "", err
+	}
+	// Another attempt can have written to the staged volumes since a record was
+	// archived. Only the active record vouches for them across a restart.
+	if archived && previous.Plan.Original != next.Original {
+		return openBaoPairRecord{}, "", errOpenBaoProviderStorage
 	}
 	if err := verifyInterruptedOpenBaoAttempt(ctx, c, previous.Plan.Run, previous.Plan.Source); err != nil {
 		return openBaoPairRecord{}, "", err
@@ -101,7 +106,13 @@ func archiveRestoredOpenBaoAttempt(ctx context.Context, c client, next openBaoPa
 	if err := verifyInterruptedOpenBaoAttempt(ctx, c, previous.Plan.Run, previous.Plan.Source); err != nil {
 		return err
 	}
-	serving := openBaoPairJournal{client: c, record: openBaoPairRecord{Plan: next}}
+	// A member that was evicted and restored must still have the peers its attempt
+	// recorded. An attempt that never evicted it disturbed nothing, so the serving
+	// member and peers are those of the new plan.
+	serving := j
+	if !previous.Evicting {
+		serving.record = openBaoPairRecord{Plan: next}
+	}
 	if _, err := serving.readServingOriginalPair(ctx, token); err != nil {
 		return err
 	}
