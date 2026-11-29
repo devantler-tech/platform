@@ -234,7 +234,7 @@ func render(v inputs) ([]byte, error) {
 	}
 	stageData := map[string]any{
 		"addAuthResultsHeader": inbound("true", "false"), "addReceivedHeader": inbound("true", "false"),
-		"addReturnPathHeader": inbound("true", "false"), "script": expression("false"),
+		"addReturnPathHeader": inbound("true", "false"), "script": replyThreadingStage(),
 	}
 	senderChecks := senderAuth(inbound, v.mailProxySource != "")
 	// The server signs nothing it sends; Amazon SES signs every relayed message.
@@ -322,6 +322,7 @@ func render(v inputs) ([]byte, error) {
 			"urlPrefix":       map[string]bool{"/admin": true, "/account": true},
 			"unpackDirectory": nil, "oauthClientId": nil,
 		}}),
+		upsert("SieveSystemScript", []string{"name"}, map[string]any{"reply-threading": replyThreading()}),
 		// Upstream keys these on local port 25; the inbound listener is 1025.
 		update("MtaStageData", stageData),
 		update("MtaStageEhlo", map[string]any{"rejectNonFqdn": inbound("true", "false")}),

@@ -830,6 +830,266 @@ if [ "$signatures" != 0 ]; then
   exit 1
 fi
 echo 'PASS: a message from a signed-in sender leaves the queue without a DKIM signature'
+# Reply threading (#6809). Amazon SES replaces the Message-ID of what it relays, so a
+# message that starts a conversation carries its own as References, which every reply
+# repeats. Nothing else in any message may change. Each trial message names its case
+# in its first line and is compared byte for byte with the copy that was delivered.
+threading=$scratch/threading
+mkdir "$threading"
+threading_message() {
+  local case_name=$1 headers=$2 body=${3:-'Disposable fixture.\r\n'}
+  # The headers and body are fixture constants that hold printf escapes.
+  # shellcheck disable=SC2059
+  printf "X-Threading-Case: $case_name\r\nFrom: operator@example.test\r\nTo: operator@example.test\r\nSubject: Threading $case_name\r\n$headers\r\n$body" >"$threading/$case_name.eml"
+}
+threading_submit() {
+  protocol_curl --fail --silent --show-error --max-time 15 --config /proof/administrator.curl --cacert /proof/etc/tls/tls.crt \
+    --connect-to "mail.example.test:1587:$name:1587" --ssl-reqd --url smtp://mail.example.test:1587 \
+    --mail-from operator@example.test --mail-rcpt operator@example.test --upload-file "/proof/threading/$1.eml"
+}
+threading_receive() {
+  local case_name=$1 recipient=$2
+  protocol_curl --fail --silent --show-error --max-time 15 --cacert /proof/etc/tls/tls.crt \
+    --connect-to "mail.example.test:1025:$name:1025" --ssl-reqd --url smtp://mail.example.test:1025 \
+    --mail-from sender@remote.example.test --mail-rcpt "$recipient" --upload-file "/proof/threading/$case_name.eml"
+}
+# Splits the operator's stored messages into one file per case, until the named case
+# has arrived. Every UID is read over one connection: this server's IMAP search does
+# not find a message by a header.
+threading_read() {
+  local awaited=$1 attempt mailbox
+  for ((attempt = 0; attempt < 15; attempt++)); do
+    [ ! -s "$threading/$awaited.stored" ] || return 0
+    for mailbox in INBOX 'Junk%20Mail'; do
+      protocol_curl --silent --max-time 30 --config /proof/administrator.curl --cacert /proof/etc/tls/tls.crt \
+        --connect-to "mail.example.test:1993:$name:1993" --write-out '=====END\n' \
+        "imaps://mail.example.test:1993/$mailbox;UID=[1-40]" || true
+    done >"$threading/mailbox"
+    LC_ALL=C awk -v dir="$threading" '
+      $0 == "=====END" { if (name != "") { printf "%s", text >(dir "/" name ".stored"); close(dir "/" name ".stored") } text = ""; name = ""; next }
+      /^X-Threading-Case: [a-z-]+\r$/ && name == "" { name = $2; sub(/\r$/, "", name) }
+      { text = text $0 "\n" }' "$threading/mailbox"
+    [ ! -s "$threading/$awaited.stored" ] || return 0
+    sleep 1
+  done
+  echo "FAIL: the $awaited message was not delivered" >&2
+  return 1
+}
+# The stored copy must be the server's two delivery lines, then exactly the given
+# References header or none, then the submitted bytes.
+threading_expect() {
+  local case_name=$1 references=$2
+  {
+    printf 'Delivered-To: operator@example.test\r\nX-Spam-Status: No\r\n'
+    if [ -n "$references" ]; then printf 'References: %s\r\n' "$references"; fi
+    cat "$threading/$case_name.eml"
+  } >"$threading/$case_name.expected"
+  if ! cmp -s "$threading/$case_name.expected" "$threading/$case_name.stored"; then
+    echo "FAIL: the $case_name message was not delivered with ${references:-no added reference} and otherwise unchanged" >&2
+    exit 1
+  fi
+}
+# The stored script and the expression that runs it, without the object's ID.
+threading_state() {
+  printf '%s' '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:SieveSystemScript/query",{"limit":16,"calculateTotal":true},"ids"],["x:SieveSystemScript/get",{"#ids":{"resultOf":"ids","name":"x:SieveSystemScript/query","path":"/ids"},"properties":["name","isActive","contents"]},"scripts"],["x:MtaStageData/get",{"ids":["singleton"],"properties":["script"]},"stage"]]}' >"$threading/state-request.json"
+  protocol_curl --fail --silent --show-error --max-time 10 --config /proof/administrator.curl --header 'Content-Type: application/json' \
+    --data-binary @/proof/threading/state-request.json "http://$name:8080/jmap" |
+    jq -S '{total: .methodResponses[0][1].total, scripts: [.methodResponses[1][1].list[]|del(.id)], expression: .methodResponses[2][1].list[0].script}'
+}
+threading_apply() {
+  administration_cli apply --file "/proof/threading/$1" --json >"$threading/apply.jsonl" 2>"$threading/apply.err"
+  jq -se 'length > 0 and ([.[]|select(.status=="error")]|length==0)' "$threading/apply.jsonl" >/dev/null
+}
+# Requires that the drift check names the object that was changed by hand.
+threading_drift() {
+  local object=$1 check_status=0
+  run_check || check_status=$?
+  if [ "$check_status" != 1 ] || ! grep -Fq "Email configuration drift in $object:" "$scratch/check.log"; then
+    echo "FAIL: the drift check did not report a $object changed by hand" >&2
+    exit 1
+  fi
+}
+threading_jmap() {
+  protocol_curl --fail --silent --show-error --max-time 10 --config /proof/human.curl --header 'Content-Type: application/json' \
+    --data-binary "@/proof/threading/$1-request.json" "http://$name:8080/jmap" >"$threading/$1.json"
+}
+threading_state >"$threading/declared.json"
+jq -e --arg script "'reply-threading'" '
+  .total==1 and (.scripts|length)==1 and .scripts[0].name=="reply-threading" and .scripts[0].isActive==true and
+  .expression=={match:{"0":{if:"authenticated_as != '"''"'",then:$script}},else:"false"}' "$threading/declared.json" >/dev/null || {
+  echo 'FAIL: the server does not hold exactly the declared script and expression' >&2
+  exit 1
+}
+# Odd headers and parts, with what this server loses whenever it writes a message out
+# again: a header line without a colon, and a line that starts like a boundary.
+odd='X-Empty:\r\nX-Odd : spaced \t\r\nx-lower:none\r\nX-Folded: one\r\n two\r\n\tthree\r\nX-Twice: 1\r\nX-Twice: 2\r\nX-Text: bl\303\245b\303\246r \370\r\nDate: not a date\r\nthis line is no header\r\nX-Blank-Fold: a\r\n \r\nX-Last: yes\r\n'
+parts='preamble\r\n--outer\r\nContent-Type: multipart/alternative;\r\n boundary=outer2\r\n\r\n--outer2\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\nbl\303\245b\303\246r\r\n\r\n--outer2\r\nContent-Type: text/html\r\n\r\n<p>x</p>\r\n--outer2--\r\nbetween\r\n--outer\r\n\r\nno part headers\r\n--outer\r\nContent-Type: message/rfc822\r\n\r\nFrom: a@remote.example.test\r\nReferences: <inside@example.test>\r\nMessage-ID: <attached@example.test>\r\n\r\nattached\r\n\r\n--outer\r\nContent-Type: text/plain\r\n\r\ntext\r\n--outermost: a line that starts like the boundary\r\n--outer-like, too\r\nmore text\r\n--outer\r\nContent-Type: application/pdf; name="a.pdf"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename="a.pdf"\r\n\r\nJVBERi0xLjQKJcOkw7zDtsOfCjIgMCBvYmoK\r\nPDwvTGVuZ3RoIDMgMCBSPj4K\r\n--outer--\r\nepilogue\r\n'
+threading_message starts 'Message-ID: <starts@example.test>\r\n'
+threading_message folded "Message-ID:\\r\\n <folded@example.test>\\r\\n${odd}"
+threading_message parts "Message-ID: <parts@example.test>\\r\\n${odd}MIME-Version: 1.0\\r\\nContent-Type: multipart/mixed; boundary=\"outer\"\\r\\n" "$parts"
+# A conversation's own References are kept as they are, in order, whatever they hold:
+# a reply repeats them, and the sent copy carries them too.
+threading_message replies "References: <a@example.test>\\r\\n\\t<b@example.test>\\r\\nMessage-ID: <replies@example.test>\\r\\n${odd}MIME-Version: 1.0\\r\\nContent-Type: multipart/mixed; boundary=\"outer\"\\r\\n" "$parts"
+threading_message repeats 'References: <repeats@example.test>\r\nMessage-ID: <repeats@example.test>\r\n'
+threading_message odd-references 'references : <a@example.test> (a comment)\r\n <b@example.test>\r\nReferences:\r\nMessage-ID: <odd-references@example.test>\r\nthis line is no header\r\n'
+# Anything but one plain identifier is no reference, so none is written.
+threading_message no-identifier ''
+threading_message empty-identifier 'Message-ID:\r\n'
+threading_message two-identifiers 'Message-ID: <two-a@example.test>\r\nMessage-ID: <two-b@example.test>\r\n'
+threading_message commented-identifier 'Message-ID: <commented@example.test> (why)\r\n'
+threading_message split-identifier 'Message-ID: <split\r\n X-Injected: yes@example.test>\r\n'
+threading_message bare-identifier 'Message-ID: bare@example.test\r\n'
+threading_cases=(starts folded parts replies repeats odd-references no-identifier empty-identifier two-identifiers commented-identifier split-identifier bare-identifier)
+for threading_case in "${threading_cases[@]}"; do
+  threading_submit "$threading_case" >"$threading/submit.out" 2>"$threading/submit.err" || {
+    echo "FAIL: the $threading_case message was refused" >&2
+    exit 1
+  }
+done
+for threading_case in "${threading_cases[@]}"; do
+  threading_read "$threading_case"
+  case "$threading_case" in
+    starts | folded | parts) threading_expect "$threading_case" "<$threading_case@example.test>" ;;
+    *) threading_expect "$threading_case" '' ;;
+  esac
+done
+# The agent's submission, read above, takes the same path and keeps its limits.
+if [ "$(grep -ci '^References:' "$scratch/submission-read.headers")" != 1 ] ||
+  ! grep -q '^References: <agent-submission@example\.test>$' "$scratch/submission-read.headers"; then
+  echo "FAIL: the agent's submission does not carry its own identifier as its one reference" >&2
+  exit 1
+fi
+# Mail from another server is not a submission: the same message arrives without one.
+threading_message inbound 'Message-ID: <inbound@example.test>\r\n'
+threading_receive inbound operator@example.test >"$threading/receive.out" 2>"$threading/receive.err"
+threading_read inbound
+tail -c "$(wc -c <"$threading/inbound.eml" | tr -d ' ')" "$threading/inbound.stored" >"$threading/inbound.tail"
+if ! cmp -s "$threading/inbound.eml" "$threading/inbound.tail" || grep -qi '^References:' "$threading/inbound.stored"; then
+  echo 'FAIL: mail from another server was changed as if it had been submitted here' >&2
+  exit 1
+fi
+echo 'PASS: a submitted message that starts a conversation carries its own Message-ID as References, and nothing else changes'
+# Webmail submits over JMAP, without a listener. Submit one message that starts a
+# conversation and one that continues one, then deliver a reply to each as SES makes
+# it: it names SES's identifiers and repeats the References of what it answers. Both
+# must join the sent copy, which itself must not change. The control reply names only
+# SES's identifiers, as every reply did before, and must not join.
+printf '%s' '{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail","urn:ietf:params:jmap:submission"],"methodCalls":[["Identity/get",{"accountId":"ACCOUNT"},"identities"],["Mailbox/query",{"accountId":"ACCOUNT","filter":{"role":"sent"}},"sent"]]}' |
+  sed "s/ACCOUNT/$maintainer_account/g" >"$threading/sender-request.json"
+threading_jmap sender
+jq -cn --arg account "$maintainer_account" --slurpfile sender "$threading/sender.json" '
+  ($sender[0].methodResponses[0][1].list|map(select(.email=="maintainer@example.test"))[0].id) as $identity |
+  ($sender[0].methodResponses[1][1].ids[0]) as $sent |
+  def message($name; $references): {mailboxIds: {($sent): true}, from: [{email: "maintainer@example.test"}], to: [{email: "operator@example.test"}],
+    subject: ("Threading " + $name), messageId: [$name + "@example.test"], references: $references,
+    "header:X-Threading-Case:asText": $name, bodyStructure: {type: "text/plain", partId: "text"}, bodyValues: {text: {value: "Disposable fixture.\n"}}};
+  def submission($name): {emailId: ("#" + $name), identityId: $identity, envelope: {mailFrom: {email: "maintainer@example.test"}, rcptTo: [{email: "operator@example.test"}]}};
+  {using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:submission"], methodCalls: [
+    ["Email/set", {accountId: $account, create: {"webmail-starts": message("webmail-starts"; null), "webmail-continues": message("webmail-continues"; ["earlier@remote.example.test"])}}, "create"],
+    ["EmailSubmission/set", {accountId: $account, create: {starts: submission("webmail-starts"), continues: submission("webmail-continues")}}, "submit"]]}' >"$threading/webmail-request.json"
+threading_jmap webmail
+jq -e '(.methodResponses[0][1].created|length)==2 and .methodResponses[1][0]=="EmailSubmission/set" and (.methodResponses[1][1].created|length)==2' "$threading/webmail.json" >/dev/null || {
+  echo 'FAIL: webmail could not submit the fixture messages' >&2
+  exit 1
+}
+for threading_case in webmail-starts webmail-continues; do
+  blob=$(jq -er --arg name "$threading_case" '.methodResponses[0][1].created[$name].blobId' "$threading/webmail.json")
+  protocol_curl --fail --silent --show-error --max-time 10 --config /proof/human.curl "http://$name:8080/jmap/download/$maintainer_account/$blob/message.eml" >"$threading/$threading_case.eml"
+  threading_read "$threading_case"
+done
+threading_expect webmail-starts '<webmail-starts@example.test>'
+threading_expect webmail-continues ''
+reply() {
+  # shellcheck disable=SC2059
+  printf "From: operator@remote.example.test\r\nTo: maintainer@example.test\r\nSubject: Re: Threading $2\r\nMessage-ID: <$1@remote.example.test>\r\nIn-Reply-To: <$1-ses@eu-central-1.amazonses.com>\r\nReferences: $3<$1-ses@eu-central-1.amazonses.com>\r\n\r\nDisposable fixture.\r\n" >"$threading/$1.eml"
+  threading_receive "$1" maintainer@example.test >"$threading/receive.out" 2>"$threading/receive.err"
+}
+# The references each reply repeats are read from the delivered copy, not assumed.
+repeated() { tr -d '\r' <"$threading/$1.stored" | sed -n 's/^References: \(.*\)$/\1 /p' | head -1; }
+reply reply-starts webmail-starts "$(repeated webmail-starts)"
+reply reply-continues webmail-continues "$(repeated webmail-continues)"
+reply reply-before webmail-starts ''
+jq -cn --arg account "$maintainer_account" --slurpfile webmail "$threading/webmail.json" '
+  [$webmail[0].methodResponses[0][1].created[].id] as $ids |
+  {using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], methodCalls: [
+    ["Email/get", {accountId: $account, ids: $ids, properties: ["blobId", "threadId", "messageId", "references"]}, "sent"],
+    ["Email/query", {accountId: $account, limit: 32}, "all"],
+    ["Email/get", {accountId: $account, "#ids": {resultOf: "all", name: "Email/query", path: "/ids"}, properties: ["threadId", "messageId"]}, "mailbox"]]}' >"$threading/threads-request.json"
+threads_complete=0
+for ((attempt = 0; attempt < 15; attempt++)); do
+  threading_jmap threads
+  if jq -e '[.methodResponses[2][1].list[].messageId[0]] | contains(["reply-starts@remote.example.test", "reply-continues@remote.example.test", "reply-before@remote.example.test"])' "$threading/threads.json" >/dev/null; then
+    threads_complete=1
+    break
+  fi
+  sleep 1
+done
+[ "$threads_complete" = 1 ] || {
+  echo 'FAIL: a fixture reply was not delivered' >&2
+  exit 1
+}
+jq -e --slurpfile webmail "$threading/webmail.json" '
+  ([.methodResponses[2][1].list[]|select(.messageId!=null)|{key: .messageId[0], value: .threadId}]|from_entries) as $thread |
+  ([.methodResponses[0][1].list[]|{key: .messageId[0], value: .}]|from_entries) as $sent |
+  $sent["webmail-starts@example.test"].references==null and
+  $sent["webmail-continues@example.test"].references==["earlier@remote.example.test"] and
+  $sent["webmail-starts@example.test"].blobId==$webmail[0].methodResponses[0][1].created["webmail-starts"].blobId and
+  $sent["webmail-continues@example.test"].blobId==$webmail[0].methodResponses[0][1].created["webmail-continues"].blobId and
+  $thread["reply-starts@remote.example.test"]==$sent["webmail-starts@example.test"].threadId and
+  $thread["reply-continues@remote.example.test"]==$sent["webmail-continues@example.test"].threadId and
+  $thread["reply-before@remote.example.test"]!=$sent["webmail-starts@example.test"].threadId' "$threading/threads.json" >/dev/null || {
+  echo 'FAIL: a reply was not grouped with the sent copy it answers, or the sent copy changed' >&2
+  exit 1
+}
+# Later checks count the maintainer's messages, so this mailbox is left as it was.
+jq -c --arg account "$maintainer_account" --slurpfile webmail "$threading/webmail.json" '
+  ([.methodResponses[2][1].list[]|select((.messageId//[""])[0]|startswith("reply-"))|.id] + [$webmail[0].methodResponses[0][1].created[].id]) as $ids |
+  {using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], methodCalls: [["Email/set", {accountId: $account, destroy: $ids}, "remove"]]}' "$threading/threads.json" >"$threading/remove-request.json"
+threading_jmap remove
+jq -e '(.methodResponses[0][1].destroyed|length)==5' "$threading/remove.json" >/dev/null
+echo 'PASS: a reply is grouped with the message it answers, and the sent copy does not change'
+# An expression changed by hand is reported, and so is the script's text. The server
+# refuses a text it cannot compile, so a script that fails while it runs is the worst
+# one that can be stored: it must leave the message as it was submitted, although it
+# has already edited it. Only a restart loads a changed script.
+jq -c 'select(.object=="SieveSystemScript" or .object=="MtaStageData")' "$scratch/client-replay.ndjson" >"$threading/declared.ndjson"
+[ "$(wc -l <"$threading/declared.ndjson" | tr -d ' ')" = 2 ]
+printf '%s\n' '{"@type":"update","object":"MtaStageData","value":{"script":{"match":{},"else":"false"}}}' >"$threading/expression.ndjson"
+threading_apply expression.ndjson
+threading_drift MtaStageData
+threading_apply declared.ndjson
+run_check || {
+  echo 'FAIL: the drift check still reported drift after the expression was restored' >&2
+  exit 1
+}
+jq -cn '{"@type":"upsert",object:"SieveSystemScript",matchOn:["name"],value:{broken:{name:"reply-threading",isActive:true,contents:"this does not compile;"}}}' >"$threading/uncompilable.ndjson"
+if threading_apply uncompilable.ndjson; then
+  echo 'FAIL: the server stored a script it cannot compile' >&2
+  exit 1
+fi
+jq -cn --arg text 'require ["editheader", "ihave", "vnd.stalwart.expressions"];
+addheader "X-Script-Ran" "yes";
+deleteheader "Subject";
+error "deliberate failure";' '{"@type":"upsert",object:"SieveSystemScript",matchOn:["name"],value:{failing:{name:"reply-threading",isActive:true,contents:$text}}}' >"$threading/failing.ndjson"
+threading_apply failing.ndjson
+threading_drift SieveSystemScript
+docker restart --time 30 "$name" >/dev/null
+for ((attempt = 0; attempt < 60; attempt++)); do
+  if docker exec "$name" curl --fail --silent --max-time 2 http://127.0.0.1:8080/healthz/ready >/dev/null 2>&1; then break; fi
+  sleep 1
+done
+threading_message failing 'Message-ID: <failing@example.test>\r\n'
+threading_submit failing
+threading_read failing
+threading_expect failing ''
+echo 'PASS: a script that fails delivers the message unchanged, and a hand-changed script or expression is reported'
+# Leave the store as one the setup has not run on yet: no script, and no message
+# runs one. The setup's later rerun must bring back exactly the declared state.
+printf '%s\n' '{"@type":"destroy","object":"SieveSystemScript","value":{"name":"reply-threading"}}' >"$threading/remove.ndjson"
+cat "$threading/expression.ndjson" >>"$threading/remove.ndjson"
+threading_apply remove.ndjson
+threading_drift SieveSystemScript
+threading_state | jq -e '.total==0 and .scripts==[] and .expression=={match:{},else:"false"}' >/dev/null
 # Exercise the recovery driver's real JMAP lifecycle before taking the copy.
 # Only the synthetic fixture identity is translated; requests and cleanup run
 # against the same pinned server used by the production recovery reader.
@@ -970,6 +1230,16 @@ protocol_curl --fail --silent --show-error --max-time 10 --config /proof/human.c
   --header 'Content-Type: application/json' --data-binary @/proof/expiry-query.json "http://$name:8080/jmap" >"$scratch/expiry-restored.json"
 jq -e '.methodResponses[0][0]=="Email/query"' "$scratch/expiry-restored.json" >/dev/null
 echo 'PASS: native client credential and primary expiration survive complete initializer re-entry'
+threading_state >"$threading/rerun.json"
+cmp -s "$threading/declared.json" "$threading/rerun.json" || {
+  echo 'FAIL: the setup, rerun on a store without the script, did not bring back the declared state' >&2
+  exit 1
+}
+threading_message rerun 'Message-ID: <rerun@example.test>\r\n'
+threading_submit rerun
+threading_read rerun
+threading_expect rerun '<rerun@example.test>'
+echo 'PASS: the setup, rerun on a store without the script, adds exactly the declared one'
 protocol_curl --fail --silent --show-error --max-time 10 "http://$name:8080/admin/login" >"$scratch/refreshed-interface.html"
 if grep -q 'previous-ui-cache-canary' "$scratch/refreshed-interface.html"; then
   echo 'FAIL: bootstrap reused the previous cached administration bundle' >&2
@@ -1001,6 +1271,11 @@ verify_receiving_aliases
 for alias in former-a former-b; do
   cmp "$scratch/$alias-receiving-before.json" "$scratch/$alias-receiving-metadata.json"
 done
+threading_state >"$threading/repeat.json"
+cmp -s "$threading/declared.json" "$threading/repeat.json" || {
+  echo 'FAIL: another run of the setup changed or repeated the script' >&2
+  exit 1
+}
 docker logs "$name" >"$scratch/server.log" 2>&1
 for log in "$scratch/smtp-auth-server.log" "$scratch/server.log"; do
   assert_diagnostic_log_privacy "$log" "$scratch/inputs/"*-password "$scratch/old-maintainer-password" "$scratch/client-password"
