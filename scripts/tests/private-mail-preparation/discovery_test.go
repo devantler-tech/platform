@@ -1,6 +1,7 @@
 package preparation_test
 
 import (
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -165,20 +166,67 @@ func TestMailDiscoveryCertificateIsTheOnlyOneTheGatewayReads(t *testing.T) {
 	}
 }
 
-// Senders act on an MTA-STS policy as soon as this record exists. Nothing in the
-// repository declares the policy the server serves, so no reviewed change could
-// notice it drifting: the record waits for that (#6787). This test is removed, or
-// changed to pin the record, by the change that adds it.
-func TestNoMTASTSMarkerBeforeThePolicyIsDeclared(t *testing.T) {
-	for _, item := range render(t, "k8s/providers/hetzner/apps") {
+// Senders learn of the MTA-STS policy from this record and keep their copy until its
+// id changes. So the record is exactly the reviewed one, and its id belongs to
+// exactly the policy below: a change to the declared policy, or to the host it names,
+// fails here until it comes with a new id.
+func TestTheMTASTSRecordBelongsToTheDeclaredPolicy(t *testing.T) {
+	const (
+		id     = "2026112901"
+		policy = `update("MtaSts", map[string]any{"mode": "testing", "maxAge": 7 * day, "mxHosts": map[string]bool{v.Hostname: true}}),`
+		host   = "--hostname=mail.devantler.tech"
+	)
+	apps := render(t, "k8s/providers/hetzner/apps")
+	want := []any{map[string]any{
+		"dnsName":    "_mta-sts.devantler.tech",
+		"recordTTL":  300,
+		"recordType": "TXT",
+		"targets":    []any{"v=STSv1; id=" + id},
+		"providerSpecific": []any{
+			map[string]any{"name": "cloudflare/proxied", "value": "false"},
+		},
+	}}
+	if endpoints := mapping(t, object(t, apps, "DNSEndpoint", "mail-discovery")["spec"])["endpoints"]; !reflect.DeepEqual(endpoints, want) {
+		t.Fatalf("the MTA-STS record must be exactly the reviewed one, got %v", endpoints)
+	}
+	records := 0
+	for _, item := range apps {
 		if item["kind"] != "DNSEndpoint" {
 			continue
 		}
 		endpoints, _ := mapping(t, item["spec"])["endpoints"].([]any)
 		for _, value := range endpoints {
 			if name, _ := mapping(t, value)["dnsName"].(string); strings.HasPrefix(name, "_mta-sts.") {
-				t.Fatalf("%s must not be published before the MTA-STS policy is declared and tested (#6787)", name)
+				records++
 			}
 		}
+	}
+	if records != 1 {
+		t.Fatalf("exactly one MTA-STS record may exist, got %d", records)
+	}
+
+	const rule = "give the record a new id, and update the id and the policy here together"
+	plan, err := os.ReadFile("../../private-mail-config/config.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(plan), `update("MtaSts"`) != 1 || strings.Count(string(plan), policy) != 1 {
+		t.Fatalf("the declared MTA-STS policy changed: %s", rule)
+	}
+	pod := mapping(t, mapping(t, mapping(t, object(t, apps, "StatefulSet", "private-mail")["spec"])["template"])["spec"])
+	named := 0
+	for _, value := range sequence(t, pod["initContainers"]) {
+		container := mapping(t, value)
+		if container["name"] != "configure" {
+			continue
+		}
+		for _, arg := range sequence(t, container["args"]) {
+			if arg == host {
+				named++
+			}
+		}
+	}
+	if named != 1 {
+		t.Fatalf("the host the MTA-STS policy names changed: %s", rule)
 	}
 }
