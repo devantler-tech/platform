@@ -796,6 +796,19 @@ upload_status=$(protocol_curl --silent --max-time 10 --config /proof/administrat
 echo 'PASS: uploads are open at the maintainer'"'"'s own upload URL only'
 protocol_curl --fail --silent --show-error --max-time 10 --config /proof/human.curl --cacert /proof/etc/tls/tls.crt --connect-to "mail.example.test:1993:$name:1993" 'imaps://mail.example.test:1993/INBOX;UID=1' >"$scratch/known-read.eml"
 grep -q 'Preserved native mail fixture.' "$scratch/known-read.eml"
+# UID 1 is the message the agent sent through authenticated submission. The
+# server signs such a message when it is queued, whether it stays here or leaves
+# through the relay, and Amazon SES refuses one that already carries two
+# signatures (#6790). Without the declared setting this message carries both, so
+# its own headers, found here, are read and none of them is a signature.
+tr -d '\r' <"$scratch/known-read.eml" | sed '/^$/q' >"$scratch/known-read.headers"
+grep -q '^Subject: Native policy proof$' "$scratch/known-read.headers"
+signatures=$(grep -ci '^DKIM-Signature:' "$scratch/known-read.headers" || true)
+if [ "$signatures" != 0 ]; then
+  echo "FAIL: a signed-in sender's message carries $signatures DKIM signatures" >&2
+  exit 1
+fi
+echo 'PASS: a message from a signed-in sender leaves the queue without a DKIM signature'
 # Exercise the recovery driver's real JMAP lifecycle before taking the copy.
 # Only the synthetic fixture identity is translated; requests and cleanup run
 # against the same pinned server used by the production recovery reader.
