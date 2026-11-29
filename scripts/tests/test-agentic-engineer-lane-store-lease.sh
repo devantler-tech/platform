@@ -13,6 +13,8 @@
 # - only the holder's token releases the lease;
 # - a lease nobody releases lapses on its own after the time the run message asks for, a refresh
 #   starts that time again, and a lapsed lease's former holder can write and release nothing;
+# - the refresh before the upload makes the lease endless, so a run cut off while it uploads, whose
+#   memory is half written, stops every later run instead of handing that memory on;
 # - a store restart frees the lease and refuses the former holder's writes and release;
 # - the store numbers its tokens up from the second it started, so a token at least 60 below a
 #   reply's Date is never handed out again after a restart. A token above it can be, and an
@@ -61,7 +63,7 @@ at() {
 previous=-1
 for step in "dav PROPFIND memory/ -H 'Depth: 0'" 'Take the lease with' 'at least 60 below a reply' \
   "dav PROPFIND memory/ -H 'Depth: 1'" 'download every file' 'however the run ended, refresh the lease' \
-  "dav LOCK memory/ -H 'Timeout: Second-14400' -H 'If:" 'one file at a time' "dav UNLOCK memory/ -H 'Lock-Token:"; do
+  "dav LOCK memory/ -H 'Timeout: Infinite' -H 'If:" 'one file at a time' "dav UNLOCK memory/ -H 'Lock-Token:"; do
   position="$(at "${step}")"
   [[ "${position}" -gt "${previous}" ]] || fail "the run message does not say, in order: ${step}"
   previous="${position}"
@@ -69,14 +71,14 @@ done
 for rule in 'A 423 means another run holds it' 'Never remove a lease you did not take' \
   'its owner is yours' 'header on every PUT' 'of any folder inside' 'list each folder it shows the' \
   'leave the lease alone' 'A 412' 'never UNLOCK it' 'wait out the difference' 'The lease lapses four' \
-  'at least every two hours'; do
+  'at least every two hours' 'you lost it' 'no later run may take that for whole'; do
   [[ "$(at "${rule}")" -ge 0 ]] || fail "the run message no longer says: ${rule}"
 done
-# Every lease the run message asks for is the same finite one: a run that dies would otherwise hold
-# an endless lease, and stop every later run until someone restarts the store.
-timeouts="$(grep -oE 'Timeout: [A-Za-z0-9-]+' <<<"${prompt}" | sort | uniq -c | tr -s ' ')"
-[[ "${timeouts}" == ' 2 Timeout: Second-14400' ]] ||
-  fail "the run message's two LOCKs do not both ask for four hours: ${timeouts}"
+# The lease is finite until the upload, so that a run that dies does not stop every later run until
+# someone restarts the store, and endless from the upload on, when memory may be half written.
+timeouts="$(grep -oE 'Timeout: [A-Za-z0-9-]+' <<<"${prompt}" | tr '\n' ' ')"
+[[ "${timeouts}" == 'Timeout: Second-14400 Timeout: Second-14400 Timeout: Infinite ' ]] ||
+  fail "the run message's LOCKs do not ask for four hours, four hours and no end: ${timeouts}"
 lease='Second-14400'
 pattern='(<[?]xml [^`]*</D:lockinfo>)'
 [[ "${prompt}" =~ ${pattern} ]] || fail 'the run message gives no lock body'
@@ -239,18 +241,18 @@ status="$(unlock released "${first}")"
 [[ "${status}" == 204 ]] || fail "the holder could not release the lease: ${status} $(body released)"
 [[ "$(put after-release /memory/topic.md)" == 201 ]] || fail 'memory/ stayed fenced after the release'
 
-# A run that dies never releases its lease. It lapses on its own, proven here with a lease of three
+# A run that dies never releases its lease. It lapses on its own, proven here with a lease of eight
 # seconds in place of four hours: until then it holds, a refresh starts its time again, and after it
 # the next run takes it while the former holder's token writes, refreshes and releases nothing.
-[[ "$(lock brief "$(owner 20)" Second-3)" == 200 ]] || fail "a run could not take a brief lease: $(body brief)"
-lasts brief Second-3 || fail "the store does not grant a brief lease the time asked for: $(body brief)"
+[[ "$(lock brief "$(owner 20)" Second-8)" == 200 ]] || fail "a run could not take a brief lease: $(body brief)"
+lasts brief Second-8 || fail "the store does not grant a brief lease the time asked for: $(body brief)"
 brief="$(token brief)"
-sleep 2
+sleep 4
 [[ "$(lock before-lapse "$(owner 21)")" == 423 ]] || fail 'a lease lapsed before its time'
-[[ "$(refresh brief-again "${brief}" Second-3)" == 200 ]] || fail "a brief lease could not be refreshed: $(body brief-again)"
-sleep 2
+[[ "$(refresh brief-again "${brief}" Second-8)" == 200 ]] || fail "a brief lease could not be refreshed: $(body brief-again)"
+sleep 5
 [[ "$(lock before-second-lapse "$(owner 22)")" == 423 ]] || fail "a refresh did not start the lease's time again"
-sleep 2
+sleep 5
 status="$(lock after-lapse "$(owner 23)")"
 [[ "${status}" == 200 ]] || fail "a lease nobody released did not lapse: ${status} $(body after-lapse)"
 successor="$(token after-lapse)"
@@ -259,15 +261,25 @@ names after-lapse "$(owner 23)" || fail "the next run does not hold the lapsed l
 status="$(put lapsed-write /memory/MEMORY.md "${brief}")"
 [[ "${status}" == 412 ]] || fail "the store took a write with a lapsed lease: ${status}"
 [[ "$(refresh lapsed-refresh "${brief}")" != 200 ]] || fail 'a lapsed lease could be refreshed'
+[[ "$(refresh lapsed-endless "${brief}" Infinite)" != 200 ]] || fail 'a lapsed lease could be made endless'
 [[ "$(unlock lapsed-unlock "${brief}")" != 204 ]] || fail 'a lapsed lease could be released'
 [[ "$(lock still-successor "$(owner 24)")" == 423 ]] || fail "the lapsed holder's UNLOCK released the next run's lease"
 [[ "$(put successor-write /memory/MEMORY.md "${successor}")" == 201 ]] || fail 'the next run could not write under its lease'
 [[ "$(unlock successor-released "${successor}")" == 204 ]] || fail 'the next run could not release its lease'
-# Control: the endless lease this replaces does not lapse in that time.
-[[ "$(lock endless "$(owner 25)" Infinite)" == 200 ]] || fail 'a run could not take an endless lease'
-sleep 5
-[[ "$(lock against-endless "$(owner 26)")" == 423 ]] || fail 'an endless lease lapsed, so the lapse above shows nothing'
-[[ "$(unlock endless-released "$(token endless)")" == 204 ]] || fail 'the endless lease could not be released'
+
+# A run cut off while it uploads. Its last refresh made its lease endless, so the half written file it
+# leaves is handed to nobody: the next run is refused long after the lease's first time ran out.
+[[ "$(lock cut-off "$(owner 25)" Second-3)" == 200 ]] || fail "a run could not take a lease: $(body cut-off)"
+cut_off="$(token cut-off)"
+[[ "$(refresh cut-off-endless "${cut_off}" Infinite)" == 200 ]] || fail "the holder could not make its lease endless: $(body cut-off-endless)"
+names cut-off-endless "$(owner 25)" || fail "the endless lease does not name its holder: $(body cut-off-endless)"
+if curl -sS -o /dev/null --max-time 2 --limit-rate 64k -X PUT -H "If: (${cut_off})" \
+  --data-binary @<(head -c 4194304 /dev/zero) "${url}/memory/cut-off.md" 2>/dev/null; then
+  fail 'the upload that should be cut off completed, so this case shows nothing'
+fi
+sleep 6
+[[ "$(lock after-cut-off "$(owner 26)")" == 423 ]] || fail 'a run cut off while uploading handed its half written memory on'
+[[ "$(unlock cut-off-released "${cut_off}")" == 204 ]] || fail 'the endless lease could not be released'
 
 # Of many runs that try at once, exactly one takes the lease.
 racers=20

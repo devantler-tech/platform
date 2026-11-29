@@ -71,10 +71,9 @@ spec:
               value: agentic-engineer
             # The pace uses each month's credit up (maintainer direction,
             # 2026-11-29; the monorepo's cadence guide, The kagent lane). This
-            # one starts a run every half hour until the end of November and
-            # then nothing, so that November's rest is used and December's
-            # credit is not touched. It is replaced by "15 5,13,21 * * *", three
-            # runs a day, on 1 December.
+            # one starts a run every half hour until the end of November 2026, so
+            # that November's rest is used. It starts nothing in December, and is
+            # replaced by "15 5,13,21 * * *", three runs a day, on 1 December.
             - name: SCHEDULE
               value: "15,45 * 29,30 11 *"
             - name: TIME_ZONE
@@ -138,7 +137,10 @@ spec:
                       it. Never remove a lease you did not take. Any other reply also
                       stops the run before it touches memory. The lease lapses four
                       hours after it was taken or last refreshed, so in a longer run
-                      refresh it as in step 4 at least every two hours.
+                      refresh it at least every two hours, with
+                      `dav LOCK memory/ -H 'Timeout: Second-14400' -H 'If: (<t>)'` and no
+                      body. On any reply but a 200 whose owner is yours you lost it:
+                      from then on upload nothing under memory/ and report it.
                    c. The store numbers its tokens up from the second it started, and an
                       UNLOCK checks only the token, so a restarted store could hand your
                       token to another run whose lease your UNLOCK would then release.
@@ -180,8 +182,11 @@ spec:
                    your turn to wait for a notification, and never end it before step
                    4 is done.
                 4. Before you stop, however the run ended, refresh the lease with
-                   `dav LOCK memory/ -H 'Timeout: Second-14400' -H 'If: (<t>)'`, no body,
-                   where `<t>` is your Lock-Token value. You still hold the lease only
+                   `dav LOCK memory/ -H 'Timeout: Infinite' -H 'If: (<t>)'`, no body,
+                   where `<t>` is your Lock-Token value. From here on the lease no
+                   longer lapses: a run cut off in the middle of its upload leaves
+                   memory half written, and no later run may take that for whole.
+                   You still hold the lease only
                    if the reply is 200 and its owner is yours. On any other reply,
                    upload nothing, leave the lease alone and report it. Otherwise upload
                    ~/lane-memory/ back to memory/ one file at a time, with that same If

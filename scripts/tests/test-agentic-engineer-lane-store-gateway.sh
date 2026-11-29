@@ -162,7 +162,7 @@ grep -q 'multistatus' "${work}/listed" || fail 'the listing has no multistatus b
 token="$(header locked Lock-Token)"
 [[ "${token}" =~ ^\<[0-9]+\>$ ]] || fail "the lease reply carried no Lock-Token: ${token}"
 grep -Fq ">${owner}<" "${work}/locked" || fail 'the lease reply does not name its holder'
-[[ "$(reply refreshed LOCK memory/ -H 'Timeout: Second-14400' -H "If: (${token})")" == 200 ]] || fail 'the refresh did not hold the lease'
+[[ "$(reply refreshed LOCK memory/ -H 'Timeout: Infinite' -H "If: (${token})")" == 200 ]] || fail 'the refresh did not hold the lease'
 grep -Fq ">${owner}<" "${work}/refreshed" || fail 'the refresh does not name the holder'
 put="$(curl -sS -o /dev/null -w '%{http_code}' -X PUT -H "${A}" -H "If: (${token})" --data-binary memory "${url}/memory/MEMORY.md")"
 [[ "${put}" == 201 ]] || fail "a PUT with the lease's token did not land: ${put}"
