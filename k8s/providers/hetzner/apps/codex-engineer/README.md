@@ -3,40 +3,49 @@
 One Codex run at a time in its own namespace, signed in with the ChatGPT plan and never billed per
 token ([devantler-tech/monorepo#4941](https://github.com/devantler-tech/monorepo/issues/4941), ADR
 0015). It is delivered suspended. For now a run does one bounded task that changes nothing: it has no
-repository and no GitHub credential.
+repository and no GitHub credential, and nothing of it is kept but the sign-in and the log.
 
 ## What keeps it in
 
 - **Network:** only the hosts in `cilium-network-policy.yaml`, by name, also inside the TLS handshake.
-  No address, no local network, no cluster, and no lookup of any other name.
-- **Billing:** `api.openai.com` is not reachable, no API key is in the pod, and Codex signs out and
-  stops if it finds one.
+  No address, no local network, no cluster, and no lookup of any other name. The name is checked, not
+  what is asked for inside the connection: a listed host that serves other sites under the same
+  certificate can serve those too.
+- **Billing:** `api.openai.com` is not reachable, also not on another host's address, no API key is in
+  the pod, and Codex signs out and stops if it finds one. The network cannot see plan credits: buying
+  or reloading them stays off in the account.
 - **Settings:** model, effort and disabled features are in a read-only file. A run ignores the settings
-  the agent could write, and nothing but the sign-in outlives a run in Codex's own folder.
+  the agent could write, and its home and working folders are gone with the pod.
 - **Sign-in:** made in the pod by device code and kept on its own volume, outside backups. Codex writes
-  a refreshed sign-in back to the same file. Output and transcripts are redacted before they are
-  printed or kept, and a text that cannot be checked is not printed.
+  a refreshed sign-in back to the same file. Output is redacted before it is printed, and a text that
+  cannot be checked is not printed.
 
 The agent can read its own sign-in, so a run that sets out to leak it could still send it to a listed
 host that takes text. No other credential is there to leak.
 
 ## Check without a sign-in
 
-The Job `codex-engineer-probe` runs when this folder is deployed and prints what the pod can reach:
-`kubectl -n codex-engineer logs job/codex-engineer-probe`. It also binds the two claims, which the
-apps layer waits for.
+The Job `codex-engineer-probe` runs when it is deployed and prints what the pod can reach:
+`kubectl -n codex-engineer logs job/codex-engineer-probe`. It also binds the claim, which the apps
+layer waits for. Raise its `probe-revision` to run it again.
+
+**Resume the lane only when its log ends in `every check holds`.** When an allowed host is not
+reachable, keep it suspended and find out why; `cilium-network-policy.yaml` says why `serverNames`
+must not simply be dropped.
 
 ## Sign in
 
-Start a run. Without a sign-in it prints a link and a one-time code in its log and waits 15 minutes.
-Open the link, check that it is OpenAI's, and enter the code. Nothing is copied from another machine.
+Start a run. When it needs a sign-in it prints a link and a one-time code in its log and waits 15
+minutes. Open the link, check that it is OpenAI's, and enter the code. Nothing is copied from another
+machine. Raise `SIGN_IN_GENERATION` in `cron-job.yaml` to replace a sign-in, for example a revoked one.
 
 ## Revoke
 
-1. Set `suspend: true` in `cron-job.yaml` and merge.
-2. End the session: in ChatGPT's security settings, log out of all devices.
-   This is what stops a copied sign-in from working. The maintainer's other sign-ins end too.
-3. Remove the file: delete the `sign-in` claim through Git, as *Deleting a protected volume* in the
-   repository's `AGENTS.md` says, or sign in again, which replaces it.
+Do the first step first when a leak is suspected.
 
-Do step 2 first when a leak is suspected.
+1. In ChatGPT's security settings, log out of all devices. This is what stops a copied sign-in from
+   working. The maintainer's other sign-ins end too.
+2. Set `suspend: true` in `cron-job.yaml` and merge.
+3. Raise `SIGN_IN_GENERATION`, so the next run removes the old file and signs in again. To remove it
+   without a next run, delete the claim in two stages, as the repository's `AGENTS.md` says under
+   *Persistence retirement is always two-stage*.

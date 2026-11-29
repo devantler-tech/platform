@@ -19,8 +19,13 @@ spec:
     spec:
       # A run is never repeated on its own: a retry would spend the plan again.
       backoffLimit: 0
+      # A hung run would hold the sign-in and, with Forbid, every later run.
+      activeDeadlineSeconds: 1500
       template:
         metadata:
+          annotations:
+            # Keeps the files out of backups (persistent-volume-claim.yaml).
+            backup.velero.io/backup-volumes-excludes: sign-in
           labels:
             app.kubernetes.io/name: codex-engineer
         spec:
@@ -43,9 +48,8 @@ spec:
             seccompProfile:
               type: RuntimeDefault
           initContainers:
-            # Codex, checked against its pinned checksum on every run: the cached
-            # download is on a volume an earlier run could have written to, and
-            # the program itself is on one no run can write to.
+            # Codex, checked against its pinned checksum on every run and put on a
+            # volume no run can write to.
             - name: install
               image: docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
               imagePullPolicy: IfNotPresent
@@ -71,8 +75,8 @@ spec:
               volumeMounts:
                 - name: program
                   mountPath: /opt/codex
-                - name: work
-                  mountPath: /work
+                - name: tmp
+                  mountPath: /tmp
                 - name: scripts
                   mountPath: /opt/lane
                   readOnly: true
@@ -83,9 +87,12 @@ spec:
               command: ["sh", "/opt/lane/run.sh"]
               env:
                 - name: HOME
-                  value: /work/home
+                  value: /tmp/home
                 - name: CODEX_HOME
                   value: /sign-in/codex
+                # Raise it to replace the sign-in (README.md).
+                - name: SIGN_IN_GENERATION
+                  value: "1"
                 - name: NODE_IP
                   valueFrom:
                     fieldRef:
@@ -102,8 +109,6 @@ spec:
                 - name: program
                   mountPath: /opt/codex
                   readOnly: true
-                - name: work
-                  mountPath: /work
                 - name: sign-in
                   mountPath: /sign-in
                 - name: private
@@ -120,9 +125,6 @@ spec:
             - name: program
               emptyDir:
                 sizeLimit: 1Gi
-            - name: work
-              persistentVolumeClaim:
-                claimName: work
             - name: sign-in
               persistentVolumeClaim:
                 claimName: sign-in

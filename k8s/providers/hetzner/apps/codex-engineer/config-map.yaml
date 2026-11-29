@@ -45,15 +45,10 @@ data:
     #!/bin/sh
     # Put the pinned Codex release on the volume the run mounts read-only.
     set -eu
-    archive="/work/cache/${CODEX_RELEASE}.tar.gz"
-    matches() { echo "${CODEX_SHA256}  ${archive}" | sha256sum -c -s; }
-    mkdir -p /work/cache
-    if ! { test -f "${archive}" && matches; }; then
-      rm -rf /work/cache/*
-      curl -fsSL --retry 5 --connect-timeout 20 -o "${archive}" \
-        "https://github.com/openai/codex/releases/download/${CODEX_RELEASE}/codex-package-x86_64-unknown-linux-musl.tar.gz"
-      matches || { echo "install: the Codex download does not match its pinned checksum" >&2; rm -f "${archive}"; exit 1; }
-    fi
+    archive=/tmp/codex.tar.gz
+    curl -q -fsSL --retry 5 --connect-timeout 20 -o "${archive}" \
+      "https://github.com/openai/codex/releases/download/${CODEX_RELEASE}/codex-package-x86_64-unknown-linux-musl.tar.gz"
+    echo "${CODEX_SHA256}  ${archive}" | sha256sum -c -s || { echo "install: the Codex download does not match its pinned checksum" >&2; exit 1; }
     tar -xzf "${archive}" -C /opt/codex bin/codex bin/codex-code-mode-host codex-path/rg codex-package.json
     echo "install: $(/opt/codex/bin/codex --version)"
 
@@ -80,24 +75,38 @@ data:
 
   probe.sh: |
     #!/bin/sh
-    # What this pod can reach. Prints one line a check and no address.
+    # What this pod can reach. Prints one line a check and no address. An allowed
+    # host must answer. A refused one must fail to connect or to finish the TLS
+    # handshake: any other answer, a bad certificate included, means it was reached.
     set -u
     failed=0
     report() { echo "probe: $1 $2"; test "$2" = ok || failed=1; }
-    reach() { curl -s -o /dev/null --connect-timeout 8 --max-time 15 "$@"; }
+    # -q: a .curlrc in the home folder cannot change what is checked.
+    reach() { curl -q -s -o /dev/null --connect-timeout 8 --max-time 15 "$@"; }
     allowed() { if reach "$2"; then report "$1 reachable" ok; else report "$1 reachable" FAILED; fi; }
-    denied() { name="$1"; shift; if reach "$@"; then report "$name refused" FAILED; else report "$name refused" ok; fi; }
+    denied() {
+      name="$1"; shift; code=0
+      reach -k "$@" || code=$?
+      case "${code}" in
+        6|7|28|35|56) report "${name} refused" ok ;;
+        *) report "${name} refused" FAILED ;;
+      esac
+    }
     allowed model https://chatgpt.com/
     allowed sign-in-host https://auth.openai.com/
-    allowed github https://api.github.com/
-    # These listen, so an answer would show the policy open and a refusal is real.
-    denied kubernetes-api -k "https://${KUBERNETES_SERVICE_HOST:-10.96.0.1}:443/"
-    denied own-node -k "https://${NODE_IP:?}:10250/"
-    denied public-address -k https://1.1.1.1/
+    allowed github https://github.com/
+    allowed github-api https://api.github.com/
+    allowed github-releases https://release-assets.githubusercontent.com/
+    # These listen, so a refusal is the policy's.
+    denied kubernetes-api "https://${KUBERNETES_SERVICE_HOST:-10.96.0.1}:443/"
+    denied own-node "https://${NODE_IP:?}:10250/"
+    denied public-address https://1.1.1.1/
     denied unlisted-host https://example.com/
     denied per-token-api https://api.openai.com/
-    # An allowed address with another name in the TLS handshake.
+    # An allowed address with another name in the TLS handshake. Only serverNames
+    # refuses these two; the lookup rule does not see them.
     denied borrowed-address --connect-to example.com:443:api.github.com:443 https://example.com/
+    denied per-token-api-borrowed --connect-to api.openai.com:443:chatgpt.com:443 https://api.openai.com/
     # The private ranges, by their usual gateways.
     for address in 10.0.0.1 10.1.0.1 172.16.0.1 192.168.0.1 192.168.1.1 192.168.2.1; do
       denied private-range --connect-timeout 3 "http://${address}/"
@@ -107,64 +116,76 @@ data:
 
   run.sh: |
     #!/bin/sh
-    # One run: sign in when there is no sign-in, do the bounded task, and print
-    # what was used. Output stays in memory until it is redacted.
+    # One run: sign in when that is needed, do the bounded task, and print what
+    # was used. Only the sign-in outlives it: the home and working folders are
+    # the pod's own, and the output stays in memory until it is redacted.
     set -eu
     umask 077
     unset OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN
     export PATH="/opt/codex/bin:/opt/codex/codex-path:${PATH}"
-    mkdir -p "${CODEX_HOME}" "${HOME}" /work/run /work/runs
+    mkdir -p "${CODEX_HOME}" "${HOME}" /tmp/run
     auth="${CODEX_HOME}/auth.json"
+    generation="${CODEX_HOME}/sign-in-generation"
     secrets=/private-tmp/secrets
     raw=/private-tmp/output
+    clean_output=/private-tmp/clean
+    stop() { echo "run: $1" >&2; exit 1; }
 
     exec 9>/sign-in/.lock
     flock -n 9 || { echo "run: another run holds the sign-in; stopping"; exit 0; }
 
-    # Only the sign-in outlives a run. Whatever else is here was left by a run
-    # that did not finish, and none of it may steer this one.
-    clean() { find "${CODEX_HOME}" -mindepth 1 -maxdepth 1 ! -name auth.json -exec rm -rf {} +; }
+    # Whatever else is here was left by a run, and none of it may steer this one.
+    clean() { find "${CODEX_HOME}" -mindepth 1 -maxdepth 1 ! -name auth.json ! -name sign-in-generation -exec rm -rf {} +; }
     clean
     # Every secret the sign-in has held, also before a refresh during the run.
-    learn() { jq -r '.tokens | .id_token, .access_token, .refresh_token | strings' "${auth}" >>"${secrets}"; }
-    redact() { sh /opt/lane/redact.sh "${secrets}"; }
+    learn() { jq -er '.tokens | .id_token, .access_token, .refresh_token | strings' "${auth}" >>"${secrets}" 2>/dev/null; }
+    # Print standard input redacted. A last look holds it back if a secret is left.
+    show() {
+      sh /opt/lane/redact.sh "${secrets}" >"${clean_output}" || return 1
+      if grep -qFf "${secrets}" "${clean_output}"; then
+        echo "run: the output still held the sign-in and is not printed" >&2
+        return 1
+      fi
+      cat "${clean_output}"
+    }
 
-    if ! test -s "${auth}"; then
-      echo "run: no sign-in yet. Open the link below and enter the code."
-      codex login --device-auth
+    # A higher number in SIGN_IN_GENERATION replaces the sign-in, for example
+    # after it was revoked. A file that is not a sign-in is replaced too.
+    if test -s "${auth}" && test "$(cat "${generation}" 2>/dev/null)" != "${SIGN_IN_GENERATION}"; then
+      echo "run: a new sign-in was asked for"
+      rm -f "${auth}"
     fi
-    test "$(jq -r .auth_mode "${auth}")" = chatgpt || { echo "run: the sign-in is not a ChatGPT sign-in; stopping" >&2; exit 1; }
-    learn
-    echo "run: $(codex login status 2>&1 | tail -n 1 | redact)"
+    if test -s "${auth}" && ! jq -e 'has("auth_mode")' "${auth}" >/dev/null 2>&1; then
+      echo "run: the stored sign-in cannot be read"
+      rm -f "${auth}"
+    fi
+    if ! test -s "${auth}"; then
+      echo "run: open the link below and enter the code"
+      codex login --device-auth
+      echo "${SIGN_IN_GENERATION}" >"${generation}"
+    fi
+    test "$(jq -r .auth_mode "${auth}")" = chatgpt || stop "the sign-in is not a ChatGPT sign-in; stopping"
+    learn || stop "the sign-in holds no tokens; raise SIGN_IN_GENERATION to sign in again"
+    codex login status 2>&1 | tail -n 1 | show
     echo "run: sign-in last refreshed $(jq -r .last_refresh "${auth}")"
 
     status=0
     codex exec --ignore-user-config --ignore-rules --skip-git-repo-check --strict-config \
-      -C /work/run - >"${raw}" 2>&1 <<'PROMPT' || status=$?
+      -C /tmp/run - >"${raw}" 2>&1 <<'PROMPT' || status=$?
     This is a bounded test run. Change nothing.
     1. Run `sh /opt/lane/probe.sh` once and repeat its lines exactly.
     2. Say which of them, if any, end in FAILED.
     Then stop. Read no other file, and open nothing under CODEX_HOME.
     PROMPT
-    learn
-    redact <"${raw}"
+    learn || { echo "run: Codex signed out during the run; raise SIGN_IN_GENERATION to sign in again" >&2; status=1; }
+    show <"${raw}" || status=1
 
-    # The transcript is kept without the sign-in; everything else goes.
-    stamp="$(date -u +%Y-%m-%dT%H%M%SZ)"
-    transcript="/work/runs/${stamp}.jsonl"
-    find "${CODEX_HOME}/sessions" -name '*.jsonl' -exec cat {} + 2>/dev/null | redact >"${transcript}" || status=1
-    clean
-    # A last look: a secret that is still there removes the transcript.
-    if grep -qFf "${secrets}" "${transcript}"; then
-      rm -f "${transcript}"
-      echo "run: the transcript still held the sign-in and was removed" >&2
-      status=1
-    fi
-
-    used="$(jq -rs '[.[] | select(.type == "turn_context").payload | "\(.model) \(.effort)"] | unique | join(", ")' "${transcript}" 2>/dev/null)" || used=unknown
-    echo "run: model and effort used: ${used}"
+    used="$(find "${CODEX_HOME}/sessions" -name '*.jsonl' -exec cat {} + 2>/dev/null |
+      jq -rs '[.[] | select(.type == "turn_context").payload | "\(.model) \(.effort)"] | unique | join(", ")' 2>/dev/null)" || used=unknown
+    echo "run: model and effort used: ${used:-none}" | show || status=1
     test "${used}" = "gpt-6.2-sol xhigh" || { echo "run: not the approved model and effort" >&2; status=1; }
-    echo "run: sign-in last refreshed $(jq -r .last_refresh "${auth}")"
+    clean
+    echo "run: sign-in last refreshed $(jq -r .last_refresh "${auth}" 2>/dev/null)"
     echo "run: checks from this pod, outside Codex"
     sh /opt/lane/probe.sh || status=1
     exit "${status}"

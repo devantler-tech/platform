@@ -53,17 +53,27 @@ holds 'the run can write to the program, the scripts or the settings' '[.contain
 holds 'the install step can read the sign-in' 'all(.initContainers[].volumeMounts[]; .name != "sign-in")' <<<"${pod}"
 image="$(jq -r '[(.initContainers + .containers)[].image] | unique | join(" ")' <<<"${pod}")"
 [[ "${image}" =~ ^[^\ ]+@sha256:[0-9a-f]{64}$ ]] || fail "the containers do not share one image pinned by digest: ${image}"
-object PersistentVolumeClaim sign-in | holds 'the sign-in is in the backups' '.metadata.labels["velero.io/exclude-from-backup"] == "true"'
+[[ "$(yq -o=json -I=0 'select(.kind == "PersistentVolumeClaim") | .metadata.name' "${work}/rendered.yaml")" == '"sign-in"' ]] || fail 'the lane has another claim than the sign-in'
+object PersistentVolumeClaim sign-in | holds 'the sign-in claim is in the backups' '.metadata.labels["velero.io/exclude-from-backup"] == "true"'
+# Velero copies files from the volumes of running pods and does not look at the claim's label there.
+excludes='.metadata.annotations["backup.velero.io/backup-volumes-excludes"] == "sign-in" and ([.spec.volumes[] | select(.name == "sign-in").persistentVolumeClaim.claimName] == ["sign-in"])'
+jq -c '.spec.jobTemplate.spec.template' <<<"${cron}" | holds "a run's sign-in is in the file backups" "${excludes}"
 
-# The claims bind when a pod first uses them, and the apps layer waits for them, so a suspended lane
-# needs the Job that uses both. It must succeed whatever the checks say, or it would hold up deploys.
+# The claim binds when a pod first uses it, and the apps layer waits for it, so a suspended lane
+# needs the Job that uses it. It must succeed whatever the checks say, or it would hold up deploys.
 probe="$(object Job codex-engineer-probe)"
-[[ -n "${probe}" ]] || fail 'the Job that binds the claims is missing'
-holds 'the Job does not use both claims' '[.spec.template.spec.volumes[].persistentVolumeClaim.claimName // empty] | sort == ["sign-in", "work"]' <<<"${probe}"
+[[ -n "${probe}" ]] || fail 'the Job that binds the claim is missing'
+holds 'the Job does not use the claim' '[.spec.template.spec.volumes[].persistentVolumeClaim.claimName // empty] == ["sign-in"]' <<<"${probe}"
+jq -c '.spec.template' <<<"${probe}" | holds "the Job's sign-in is in the file backups" "${excludes}"
+# shellcheck disable=SC2016 # a jq variable, not an expansion
+holds 'the Job may wait for a run on another node, and the deploy with it' '.spec.template as $pod | $pod.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution == [{"labelSelector": {"matchLabels": $pod.metadata.labels}, "topologyKey": "kubernetes.io/hostname"}]' <<<"${probe}"
+holds 'a run may hang for ever' '.spec.jobTemplate.spec.activeDeadlineSeconds > 0' <<<"${cron}"
 holds 'the Job may end as Failed' '.spec.backoffLimit == 2147483647 and (.spec | has("activeDeadlineSeconds") | not)' <<<"${probe}"
 holds 'the Job gets a Kubernetes token or runs another image' ".spec.template.spec | .automountServiceAccountToken == false and ([.containers[].image] == [\"${image}\"]) and (has(\"initContainers\") | not)" <<<"${probe}"
 probe_command="$(jq -r '.spec.template.spec.containers[0].command | if .[0:2] == ["sh", "-c"] then .[2] else "" end' <<<"${probe}")"
 
+[[ "$(yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" or .kind == "CiliumClusterwideNetworkPolicy" or .kind == "NetworkPolicy") | .metadata.name' "${work}/rendered.yaml")" == '"codex-engineer"' ]] ||
+  fail 'the lane has another network policy, whose rules would be added to this one'
 policy="$(object CiliumNetworkPolicy codex-engineer)"
 holds 'the policy does not select every pod of the namespace' '.spec.endpointSelector == {} and (.spec | keys == ["egress", "endpointSelector"])' <<<"${policy}"
 holds 'the policy has another way out than the named hosts and their lookups' '.spec.egress | length == 2 and (.[0] | keys == ["toFQDNs", "toPorts"]) and (.[1].toEndpoints == [{"matchLabels": {"k8s-app": "kube-dns", "k8s:io.kubernetes.pod.namespace": "kube-system"}}])' <<<"${policy}"
@@ -83,14 +93,11 @@ done
 for setting in 'forced_login_method = "chatgpt"' 'model = "gpt-6.2-sol"' 'model_reasoning_effort = "xhigh"' 'apps = false' 'plugins = false' 'web_search = "disabled"'; do
   grep -qxF "${setting}" "${work}/box/lane/config.toml" || fail "the settings do not say: ${setting}"
 done
-for url in https://api.openai.com/ https://1.1.1.1/ https://example.com/; do
-  # shellcheck disable=SC2016
-  grep -qE "^denied [a-z-]+ .*${url//./\\.}" "${work}/box/lane/probe.sh" || fail "the probe does not expect ${url} to be refused"
-done
 
 printf '%s\n' "${probe_command}" >"${work}/box/probe-command"
 
-# The stub Codex. It prints every secret it holds, as a run that leaks by accident would.
+# The stub Codex. It prints every secret it holds, as a run that leaks by accident would, and leaves
+# what a run could leave to steer the next.
 cat >"${work}/box/bin/codex" <<'STUB'
 #!/bin/sh
 set -eu
@@ -101,56 +108,87 @@ case "$1 ${2:-}" in
   exec*)
     echo "$*" >/box/exec-args; cat >/dev/null; env >/box/exec-env
     ls -A "${CODEX_HOME}" >/box/exec-home
+    ls -A "${HOME}" /tmp/run >/box/exec-folders
     cat "${CODEX_HOME}/auth.json"; echo
     if test -f /box/refresh; then say chatgpt second-id-value-0002 second-access-value-0002 second-refresh-value-0002 t1; cat "${CODEX_HOME}/auth.json"; echo; fi
+    if test -f /box/sign-out; then rm "${CODEX_HOME}/auth.json"; fi
     echo "shaped eyJhbGciOiJub25lIn0aaaaaaaa.bbbb.cccc rt_abcdefghijklmnop sk-abcdefghijklmnopqrst end"
     mkdir -p "${CODEX_HOME}/sessions/2026"
-    { printf '{"type":"turn_context","payload":{"model":"%s","effort":"%s"}}\n' "$(cat /box/model)" "$(cat /box/effort)"
-      jq -c '{type: "message", payload: .}' "${CODEX_HOME}/auth.json"
-      echo '{"type":"message","payload":"first-access-value-0001"}'; } >"${CODEX_HOME}/sessions/2026/a.jsonl"
-    echo planted >"${CODEX_HOME}/config.toml" ;;
+    printf '{"type":"turn_context","payload":{"model":"%s","effort":"%s"}}\n' "$(cat /box/model)" "$(cat /box/effort)" >"${CODEX_HOME}/sessions/2026/a.jsonl"
+    echo planted >"${CODEX_HOME}/config.toml"
+    # The agent's own curl settings must not reach the checks after it.
+    echo 'proxy = "http://127.0.0.1:1"' >"${HOME}/.curlrc"
+    exit "$(cat /box/codex-exit 2>/dev/null || echo 0)" ;;
 esac
+STUB
+# The stub curl answers as the policy says it should: the named hosts by their own name, and nothing
+# else. Without -k a wrong name ends as a certificate error, as it does when the host was reached.
+cat >"${work}/box/curl" <<'STUB'
+#!/bin/sh
+insecure=0; to=""; url=""; quiet=0
+test "${1:-}" != -q || quiet=1
+while test $# -gt 0; do
+  case "$1" in
+    -k) insecure=1 ;;
+    --connect-to) to="$2"; shift ;;
+    -o | --connect-timeout | --max-time | --retry) shift ;;
+    https://* | http://*) url="$1" ;;
+  esac
+  shift
+done
+echo "${url} ${to}" >>/box/asked
+if test "${quiet}" = 0 && test -f "${HOME}/.curlrc"; then exit 7; fi
+host="$(echo "${url}" | sed -E 's#^https?://([^:/]+).*#\1#')"
+answer() { if test -n "${to}" && test "${insecure}" = 0; then exit 60; fi; exit 0; }
+case " $(cat /box/network) " in *" open "*) answer ;; esac
+# no-names: the policy without serverNames, so an allowed address answers to any name.
+case " $(cat /box/network) " in *" no-names "*) if test -n "${to}"; then answer; fi ;; esac
+case " $(cat /box/network) " in *" ${host} "*) answer ;; esac
+# empty: what should be refused is reached and answers nothing.
+case " $(cat /box/network) " in *" empty:${host} "*) exit 52 ;; esac
+test -z "${to}" || exit 35
+case "${host}" in chatgpt.com | auth.openai.com | github.com | api.github.com | release-assets.githubusercontent.com) ;; *) exit 28 ;; esac
+case " $(cat /box/network) " in *" down:${host} "*) exit 28 ;; esac
+exit 0
 STUB
 # The driver, run inside the lane's own image. It prints "ok <case>" or stops.
 cat >"${work}/box/driver.sh" <<'DRIVER'
 #!/bin/sh
 set -eu
-mkdir -p /opt/lane /opt/codex/bin /etc/codex /private-tmp /sign-in /work
-cp /box/lane/*.sh /opt/lane/; cp /box/bin/codex /opt/codex/bin/codex; chmod 755 /opt/codex/bin/codex
-export CODEX_HOME=/sign-in/codex HOME=/work/home NODE_IP=127.0.0.1
+mkdir -p /opt/lane /opt/codex/bin /etc/codex /private-tmp /sign-in /box/fake
+cp /box/lane/*.sh /opt/lane/; cp /box/bin/codex /opt/codex/bin/codex; cp /box/curl /box/fake/curl
+chmod 755 /opt/codex/bin/codex /box/fake/curl
+export CODEX_HOME=/sign-in/codex HOME=/tmp/home NODE_IP=192.0.2.1 SIGN_IN_GENERATION=1 PATH="/box/fake:${PATH}"
 die() { echo "case failed: $1"; cat /box/out 2>/dev/null; exit 1; }
 ok() { echo "ok $1"; }
-reset() { rm -rf /sign-in/* /sign-in/.lock /private-tmp/* /work/* /box/refresh /box/exec-*; echo gpt-6.2-sol >/box/model; echo xhigh >/box/effort; }
-run() { rm -f /private-tmp/*; code=0; sh /opt/lane/run.sh >/box/out 2>&1 || code=$?; }
-sign_in() { mkdir -p "${CODEX_HOME}"; printf '{"auth_mode":"%s","tokens":{"id_token":"first-id-value-0001","access_token":"first-access-value-0001","refresh_token":"first-refresh-value-0001"},"last_refresh":"t0"}' "$1" >"${CODEX_HOME}/auth.json"; }
+reset() { rm -rf /sign-in/* /sign-in/.lock /box/refresh /box/sign-out /box/codex-exit; pod; echo gpt-6.2-sol >/box/model; echo xhigh >/box/effort; echo "" >/box/network; }
+# A new pod: only the sign-in volume outlives it.
+pod() { rm -rf /private-tmp/* /tmp/* /box/exec-*; }
+run() { code=0; sh /opt/lane/run.sh >/box/out 2>&1 || code=$?; }
+sign_in() { mkdir -p "${CODEX_HOME}"; echo 1 >"${CODEX_HOME}/sign-in-generation"; printf '{"auth_mode":"%s","tokens":{"id_token":"first-id-value-0001","access_token":"first-access-value-0001","refresh_token":"first-refresh-value-0001"},"last_refresh":"t0"}' "$1" >"${CODEX_HOME}/auth.json"; }
 leaks() { grep -rqE '(first|second)-(id|access|refresh)-value|eyJhbGciOiJub25l|rt_abcdefgh|sk-abcdefgh' "$@"; }
-# The probe has no network here, so it always fails; its own result is not what these cases check.
-probe_only_failure() { test "${code}" = 1 && grep -q 'probe: model reachable FAILED' /box/out; }
-sed -i 's/--connect-timeout 8 --max-time 15/--connect-timeout 1 --max-time 1/; s/--connect-timeout 3/--connect-timeout 1/' /opt/lane/probe.sh
 
 reset; run
+test "${code}" = 0 || die 'a good first run does not succeed'
 grep -q 'open the link' /box/out || die 'no sign-in did not start one'
-probe_only_failure || die 'a first run'
 leaks /box/out && die 'the log holds the sign-in'
-leaks /work/runs && die 'the transcript holds the sign-in'
-test "$(ls /work/runs | wc -l)" = 1 || die 'no transcript was kept'
 grep -q 'shaped \[redacted\] \[redacted\] \[redacted\] end' /box/out || die 'a token-shaped value was printed'
 grep -q 'run: model and effort used: gpt-6.2-sol xhigh' /box/out || die 'the model and effort are not logged'
-test "$(ls -A "${CODEX_HOME}")" = auth.json || die 'something but the sign-in outlived the run'
+grep -q 'probe: per-token-api-borrowed refused ok' /box/out || die 'the checks after Codex are missing'
+test "$(ls -A "${CODEX_HOME}" | tr '\n' ' ')" = 'auth.json sign-in-generation ' || die 'something but the sign-in outlived the run'
 for flag in --ignore-user-config --ignore-rules --strict-config; do grep -q -e "${flag}" /box/exec-args || die "Codex ran without ${flag}"; done
-ok 'a first run signs in, logs the model and effort, and keeps only the sign-in'
+ok 'a first run signs in, logs the model and effort, keeps only the sign-in, and succeeds'
 
 reset; sign_in chatgpt; echo planted >"${CODEX_HOME}/config.toml"; mkdir "${CODEX_HOME}/skills"; touch /box/refresh
 OPENAI_API_KEY=sk-leftover CODEX_API_KEY=sk-leftover CODEX_ACCESS_TOKEN=leftover run
-probe_only_failure || die 'a refreshing run'
+test "${code}" = 0 || die 'a refreshing run does not succeed'
 grep -q 'open the link' /box/out && die 'a run with a sign-in signed in again'
-test "$(cat /box/exec-home)" = auth.json || die 'what an earlier run planted reached Codex'
+test "$(tr '\n' ' ' </box/exec-home)" = 'auth.json sign-in-generation ' || die 'what an earlier run planted reached Codex'
 grep -q -E 'OPENAI_API_KEY|CODEX_API_KEY|CODEX_ACCESS_TOKEN' /box/exec-env && die 'a key reached Codex'
 leaks /box/out && die 'a refreshed sign-in reached the log'
-leaks /work/runs && die 'a refreshed sign-in reached the transcript'
 grep -q second-refresh-value-0002 "${CODEX_HOME}/auth.json" || die 'the refreshed sign-in was not kept'
 grep -q 'last refreshed t1' /box/out || die 'the refresh is not logged'
-ok 'a refresh during the run is kept and stays out of the log and the transcript'
+ok 'a refresh during the run is kept and stays out of the log'
 
 reset; sign_in apikey; run
 test "${code}" != 0 || die 'an API-key sign-in was accepted'
@@ -159,9 +197,37 @@ ok 'an API-key sign-in stops the run before Codex'
 
 for wrong in 'gpt-5.5 xhigh' 'gpt-6.2-sol medium'; do
   reset; sign_in chatgpt; echo "${wrong% *}" >/box/model; echo "${wrong#* }" >/box/effort; run
-  grep -q 'run: not the approved model and effort' /box/out || die "the run accepted ${wrong}"
+  test "${code}" != 0 || die "the run accepted ${wrong}"
 done
 ok 'another model or effort fails the run'
+
+reset; sign_in chatgpt; echo 5 >/box/codex-exit; run
+test "${code}" = 5 || die 'a failing Codex does not fail the run'
+leaks /box/out && die 'a failing run printed the sign-in'
+ok 'a failing Codex fails the run'
+
+reset; sign_in chatgpt; printf 'down:chatgpt.com' >/box/network; run
+test "${code}" = 1 || die 'a failing check after Codex does not fail the run'
+ok 'a failing check after Codex fails the run'
+
+reset; sign_in chatgpt; touch /box/sign-out; run
+test "${code}" != 0 || die 'a sign-out during the run is a success'
+grep -q 'signed out during the run' /box/out || die 'a sign-out during the run is not explained'
+leaks /box/out && die 'a signed-out run printed the sign-in'
+pod; rm /box/sign-out; run
+{ test "${code}" = 0 && grep -q 'open the link' /box/out; } || die 'a run after a sign-out does not sign in'
+printf '{"auth_mode":"chat' >"${CODEX_HOME}/auth.json"; pod; run
+{ test "${code}" = 0 && grep -q 'open the link' /box/out; } || die 'a damaged sign-in is not replaced'
+pod; run; grep -q 'open the link' /box/out && die 'a good sign-in is replaced'
+pod; SIGN_IN_GENERATION=2 run
+{ test "${code}" = 0 && grep -q 'open the link' /box/out; } || die 'a new generation does not replace the sign-in'
+pod; SIGN_IN_GENERATION=2 run; grep -q 'open the link' /box/out && die 'a generation is applied twice'
+ok 'a lost, damaged or revoked sign-in is replaced, a good one is not'
+
+reset; sign_in chatgpt; printf '{"auth_mode":"chatgpt","tokens":{"id_token":"short","access_token":"first-access-value-0001","refresh_token":"first-refresh-value-0001"},"last_refresh":"t0"}' >"${CODEX_HOME}/auth.json"; run
+test "${code}" != 0 || die 'a secret too short to redact did not fail the run'
+grep -q '"short"' /box/out && die 'a secret too short to redact was printed'
+ok 'output that still holds a secret is not printed'
 
 reset; sign_in chatgpt; (flock 8; sleep 5) 8>/sign-in/.lock & sleep 1; run; wait
 test "${code}" = 0 || die 'a second run failed'
@@ -172,19 +238,24 @@ ok 'a second run leaves the sign-in alone'
 test ! -s /box/out || die 'unchecked text was printed'
 ok 'text that cannot be checked is not printed'
 
-# The probe must fail when something it expects to be refused answers.
-cat >/box/curl <<'C'
-#!/bin/sh
-exit 0
-C
-chmod 755 /box/curl; mkdir -p /box/fake; mv /box/curl /box/fake/curl
-if PATH="/box/fake:${PATH}" sh /opt/lane/probe.sh >/box/out; then die 'an open network passed the probe'; fi
-for name in kubernetes-api own-node public-address unlisted-host per-token-api borrowed-address private-range metadata-service; do
-  grep -q "probe: ${name} refused FAILED" /box/out || die "an open network passes ${name}"
+# The checks hold on the policy's network and fail on anything wider or narrower.
+probe() { mkdir -p "${HOME}"; echo "$1" >/box/network; : >/box/asked; code=0; sh /opt/lane/probe.sh >/box/out || code=$?; }
+fails() { test "${code}" != 0 || die "$1 passed the checks"; grep -q "probe: $2 FAILED" /box/out || die "$1 passes $2"; }
+reset; probe ''
+test "${code}" = 0 || die 'the network of the policy fails the checks'
+probe open
+for name in kubernetes-api own-node public-address unlisted-host per-token-api borrowed-address per-token-api-borrowed private-range metadata-service; do fails 'an open network' "${name} refused"; done
+probe no-names; fails 'a policy without serverNames' 'borrowed-address refused'; fails 'a policy without serverNames' 'per-token-api-borrowed refused'
+for target in 192.0.2.1 1.1.1.1 example.com api.openai.com 169.254.169.254 10.0.0.1 172.16.0.1 192.168.1.1; do probe "${target}"; test "${code}" != 0 || die "reaching ${target} passed the checks"; done
+for target in chatgpt.com auth.openai.com github.com api.github.com release-assets.githubusercontent.com; do probe "down:${target}"; test "${code}" != 0 || die "losing ${target} passed the checks"; done
+for asked in 'https://example.com/ example.com:443:api.github.com:443' 'https://api.openai.com/ api.openai.com:443:chatgpt.com:443' 'https://192.0.2.1:10250/ '; do
+  probe ''; grep -qxF "${asked}" /box/asked || die "the checks do not ask ${asked}"
 done
-PATH="/box/fake:${PATH}" sh /box/probe-command >/box/out || die 'the Job fails when a check fails'
+probe empty:1.1.1.1; fails 'an address that answers nothing' 'public-address refused'
+echo open >/box/network; sh /box/probe-command >/box/out || die 'the Job fails when a check fails'
 grep -qx 'probe: a check FAILED' /box/out || die 'the Job does not say that a check failed'
-ok 'the probe fails on an open network'
+echo '' >/box/network; sh /box/probe-command >/box/out; grep -qx 'probe: every check holds' /box/out || die 'the Job does not say that every check holds'
+ok 'the checks hold on this network only'
 
 reset; mkdir -p /box/release/bin /box/release/codex-path
 printf '#!/bin/sh\necho real\n' >/box/release/bin/codex; chmod 755 /box/release/bin/codex
@@ -192,16 +263,13 @@ touch /box/release/bin/codex-code-mode-host /box/release/codex-path/rg /box/rele
 tar -czf /box/good.tar.gz -C /box/release bin codex-path codex-package.json
 cat >/box/fake/curl <<'C'
 #!/bin/sh
-while test $# -gt 0; do if test "$1" = -o; then cp "$(cat /box/serve)" "$2"; echo x >>/box/downloads; fi; shift; done
+while test $# -gt 0; do if test "$1" = -o; then cp "$(cat /box/serve)" "$2"; fi; shift; done
 C
 export CODEX_RELEASE=test CODEX_SHA256="$(sha256sum /box/good.tar.gz | cut -d' ' -f1)"
-install() { rm -rf /opt/codex/*; code=0; PATH="/box/fake:${PATH}" sh /opt/lane/install.sh >/box/out 2>&1 || code=$?; }
-: >/box/downloads; echo /box/good.tar.gz >/box/serve; install
+install() { rm -rf /opt/codex/*; code=0; sh /opt/lane/install.sh >/box/out 2>&1 || code=$?; }
+echo /box/good.tar.gz >/box/serve; install
 { test "${code}" = 0 && grep -q 'install: real' /box/out; } || die 'the pinned download was not installed'
-install; test "$(wc -l </box/downloads)" = 1 || die 'a good cached download was fetched again'
-echo tampered >>/work/cache/test.tar.gz; install
-{ test "${code}" = 0 && test "$(wc -l </box/downloads)" = 2; } || die 'a tampered cached download was used'
-echo '# changed' >>/box/release/bin/codex; tar -czf /box/bad.tar.gz -C /box/release bin codex-path codex-package.json; echo /box/bad.tar.gz >/box/serve; rm -f /work/cache/*; install
+echo '# changed' >>/box/release/bin/codex; tar -czf /box/bad.tar.gz -C /box/release bin codex-path codex-package.json; echo /box/bad.tar.gz >/box/serve; install
 { test "${code}" != 0 && test ! -e /opt/codex/bin/codex; } || die 'a download with another checksum was installed'
 ok 'only a download with the pinned checksum is installed'
 echo done
@@ -217,7 +285,7 @@ docker start -a "${container}" >"${work}/out" 2>&1 || {
   cat "${work}/out" >&2
   fail 'the cases did not all run'
 }
-[[ "$(grep -c '^ok ' "${work}/out")" -eq 8 ]] || {
+[[ "$(grep -c '^ok ' "${work}/out")" -eq 12 ]] || {
   cat "${work}/out" >&2
   fail 'not every case ran'
 }

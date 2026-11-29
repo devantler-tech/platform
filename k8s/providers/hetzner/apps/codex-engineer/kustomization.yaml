@@ -7,8 +7,7 @@ kind: Kustomization
 resources:
   - namespace.yaml
   - service-account.yaml
-  - persistent-volume-claim-sign-in.yaml
-  - persistent-volume-claim-work.yaml
+  - persistent-volume-claim.yaml
   - config-map.yaml
   - cilium-network-policy.yaml
   - cron-job.yaml
