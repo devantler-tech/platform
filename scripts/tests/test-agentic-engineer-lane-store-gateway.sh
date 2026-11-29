@@ -157,12 +157,12 @@ owner='agentic-engineer 2026-11-11T05:15:00Z 0123456789abcdef'
 [[ "$(reply created MKCOL memory/)" == 201 ]] || fail "MKCOL did not create memory/: $(head -c 300 "${work}/created")"
 [[ "$(reply listed PROPFIND memory/ -H 'Depth: 1')" == 207 ]] || fail "PROPFIND did not list memory/: $(head -c 300 "${work}/listed")"
 grep -q 'multistatus' "${work}/listed" || fail 'the listing has no multistatus body'
-[[ "$(reply locked LOCK memory/ -H 'Timeout: Infinite' -H 'Content-Type: application/xml' --data-binary "${lockinfo/OWNER/${owner}}")" == 200 ]] ||
+[[ "$(reply locked LOCK memory/ -H 'Timeout: Second-14400' -H 'Content-Type: application/xml' --data-binary "${lockinfo/OWNER/${owner}}")" == 200 ]] ||
   fail "LOCK did not take the lease: $(head -c 300 "${work}/locked")"
 token="$(header locked Lock-Token)"
 [[ "${token}" =~ ^\<[0-9]+\>$ ]] || fail "the lease reply carried no Lock-Token: ${token}"
 grep -Fq ">${owner}<" "${work}/locked" || fail 'the lease reply does not name its holder'
-[[ "$(reply refreshed LOCK memory/ -H 'Timeout: Infinite' -H "If: (${token})")" == 200 ]] || fail 'the refresh did not hold the lease'
+[[ "$(reply refreshed LOCK memory/ -H 'Timeout: Second-14400' -H "If: (${token})")" == 200 ]] || fail 'the refresh did not hold the lease'
 grep -Fq ">${owner}<" "${work}/refreshed" || fail 'the refresh does not name the holder'
 put="$(curl -sS -o /dev/null -w '%{http_code}' -X PUT -H "${A}" -H "If: (${token})" --data-binary memory "${url}/memory/MEMORY.md")"
 [[ "${put}" == 201 ]] || fail "a PUT with the lease's token did not land: ${put}"
