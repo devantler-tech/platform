@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 )
 
 // storeCensus counts what one account's store holds, without reading any
@@ -14,6 +13,16 @@ type storeCensus struct {
 	mailboxes, messages, calendars, events, tasks, identities, sieveScripts int
 	vacation                                                                bool
 }
+
+// censusRefusal names the part of a census that refused. The parts are a fixed
+// set, so a receipt can name one without carrying anything from the account.
+type censusRefusal struct {
+	part string
+	err  error
+}
+
+func (r censusRefusal) Error() string { return "census-" + r.part + ": " + r.err.Error() }
+func (r censusRefusal) Unwrap() error { return r.err }
 
 // calendarPage stays well inside the server's 500-object read limit.
 const calendarPage = 256
@@ -41,38 +50,43 @@ func (c *mailboxClient) count(ctx context.Context, method string) (int, error) {
 	return queryTotal(result)
 }
 
-type collectionChanges struct {
-	state       string
-	liveChanges bool
+// changeFeed is one reading of a collection's change feed from its beginning:
+// the last change, and the entries the feed leaves in place. Reading it never
+// makes the server create anything; an untouched collection is in state "n".
+type changeFeed struct {
+	state string
+	live  []any
 }
 
-func (c *mailboxClient) collectionChanges(ctx context.Context, collection string) (collectionChanges, error) {
+func (c *mailboxClient) changeFeed(ctx context.Context, collection string) (changeFeed, error) {
 	changes, err := c.call(ctx, collection+"/changes", object{"sinceState": "n"})
 	if err != nil {
-		return collectionChanges{}, err
+		return changeFeed{}, err
 	}
-	result := collectionChanges{state: text(changes, "newState")}
-	if text(changes, "oldState") != "n" || result.state == "" || changes["hasMoreChanges"] != false {
-		return collectionChanges{}, fmt.Errorf("census %s: incomplete change state", collection)
+	feed := changeFeed{state: text(changes, "newState")}
+	if text(changes, "oldState") != "n" || feed.state == "" || changes["hasMoreChanges"] != false {
+		return changeFeed{}, errors.New("incomplete change state")
 	}
 	for _, field := range []string{"created", "updated", "destroyed"} {
 		rows, ok := changes[field].([]any)
-		if !ok || (result.state == "n" && len(rows) != 0) {
-			return collectionChanges{}, fmt.Errorf("census %s: inconsistent changes", collection)
+		if !ok || (feed.state == "n" && len(rows) != 0) {
+			return changeFeed{}, errors.New("inconsistent changes")
 		}
-		if field != "destroyed" && len(rows) != 0 {
-			result.liveChanges = true
+		if field != "destroyed" {
+			feed.live = append(feed.live, rows...)
 		}
 	}
-	return result, nil
+	return feed, nil
 }
 
-// listAll avoids initializing an untouched collection. An initialized
-// collection must retain its state while listed, so regenerated entries
-// cannot pass as restored data.
+// listAll counts an initialized collection by listing it. Listing one that holds
+// nothing can make the server create a default entry, so that one is never
+// listed. The feed must be in the same state before and after the listing. The
+// state the listing itself reports is no evidence: a restarted server reports
+// the collection's last change there, which for calendars includes the events.
 func (c *mailboxClient) listAll(ctx context.Context, collection string) (int, error) {
-	changes, err := c.collectionChanges(ctx, collection)
-	if err != nil || changes.state == "n" {
+	before, err := c.changeFeed(ctx, collection)
+	if err != nil || len(before.live) == 0 {
 		return 0, err
 	}
 	result, err := c.call(ctx, collection+"/get", object{"ids": nil, "properties": []any{"id"}})
@@ -80,13 +94,32 @@ func (c *mailboxClient) listAll(ctx context.Context, collection string) (int, er
 		return 0, err
 	}
 	list, ok := result["list"].([]any)
-	if text(result, "state") != changes.state {
-		return 0, fmt.Errorf("census %s: collection changed during listing", collection)
-	}
 	if !ok || len(items(result, "list")) != len(list) || !noneMissing(result) {
 		return 0, errors.New("census-list")
 	}
+	after, err := c.changeFeed(ctx, collection)
+	if err != nil || after.state != before.state {
+		return 0, errors.New("collection changed during listing")
+	}
 	return len(list), nil
+}
+
+// identities counts the sending identities from their change feed. Listing them
+// makes the server compare them with the account's addresses and store what it
+// adds or removes, so only a disposable copy also reads each one back.
+func (c *mailboxClient) identities(ctx context.Context) (int, error) {
+	feed, err := c.changeFeed(ctx, "Identity")
+	if err != nil || len(feed.live) == 0 || !c.disposable {
+		return len(feed.live), err
+	}
+	result, err := c.call(ctx, "Identity/get", object{"ids": feed.live, "properties": []any{"id"}})
+	if err != nil {
+		return 0, err
+	}
+	if len(items(result, "list")) != len(feed.live) || !noneMissing(result) {
+		return 0, errors.New("census-identities")
+	}
+	return len(feed.live), nil
 }
 
 // noneMissing requires a /get answer's notFound list to be present and empty.
@@ -163,48 +196,57 @@ func (c *mailboxClient) calendarObjects(ctx context.Context) (events, tasks int,
 	return events, tasks, nil
 }
 
-// census reads the account's store census, refusing a calendar or identity
-// collection that was changed while being counted.
+// census reads the account's store census. It sends no write, never makes the
+// serving account's server store anything, and refuses a calendar collection
+// that was changed while being counted. A refusal names its part.
 func (c *mailboxClient) census(ctx context.Context) (storeCensus, error) {
 	var s storeCensus
-	var err error
-	if s.mailboxes, err = c.count(ctx, "Mailbox/query"); err != nil {
-		return s, err
+	// Querying an account's mailboxes for the first time creates its folders.
+	mailboxes, err := c.changeFeed(ctx, "Mailbox")
+	if err == nil && mailboxes.state == "n" {
+		err = errors.New("unused account")
+	}
+	if err == nil {
+		s.mailboxes, err = c.count(ctx, "Mailbox/query")
+	}
+	if err != nil {
+		return s, censusRefusal{"mailboxes", err}
 	}
 	if s.messages, err = c.count(ctx, "Email/query"); err != nil {
-		return s, err
+		return s, censusRefusal{"messages", err}
 	}
 	if s.calendars, err = c.listAll(ctx, "Calendar"); err != nil {
-		return s, err
+		return s, censusRefusal{"calendars", err}
 	}
 	if s.calendars > 0 {
-		if s.events, s.tasks, err = c.calendarObjects(ctx); err != nil {
-			return s, err
-		}
+		s.events, s.tasks, err = c.calendarObjects(ctx)
 	} else {
-		// Calendar/get established that no calendar exists. A calendar event
-		// query can create a default calendar when the server rebuilds its
-		// cache. Use the owner's change feed here to reject surviving events
-		// or tasks while allowing a collection whose last objects were deleted.
-		changes, err := c.collectionChanges(ctx, "CalendarEvent")
-		if err != nil || changes.liveChanges {
-			return s, errors.New("census-calendar-objects-without-calendar")
+		// A calendar event query can create a default calendar when the server
+		// rebuilds its cache. Use the owner's change feed here to reject
+		// surviving events or tasks while allowing a collection whose last
+		// objects were deleted.
+		var objects changeFeed
+		if objects, err = c.changeFeed(ctx, "CalendarEvent"); err == nil && len(objects.live) != 0 {
+			err = errors.New("census-calendar-objects-without-calendar")
 		}
 	}
-	if s.identities, err = c.listAll(ctx, "Identity"); err != nil {
-		return s, err
+	if err != nil {
+		return s, censusRefusal{"calendar-objects", err}
+	}
+	if s.identities, err = c.identities(ctx); err != nil {
+		return s, censusRefusal{"identities", err}
 	}
 	if s.sieveScripts, err = c.count(ctx, "SieveScript/query"); err != nil {
-		return s, err
+		return s, censusRefusal{"filters", err}
 	}
 	result, err := c.call(ctx, "VacationResponse/get", object{"ids": []any{"singleton"}, "properties": []any{"id"}})
 	if err != nil {
-		return s, err
+		return s, censusRefusal{"vacation", err}
 	}
 	list := items(result, "list")
 	s.vacation = len(list) == 1 && text(list[0], "id") == "singleton"
 	if !s.vacation {
-		return s, errors.New("census-vacation")
+		return s, censusRefusal{"vacation", errors.New("census-vacation")}
 	}
 	return s, nil
 }
