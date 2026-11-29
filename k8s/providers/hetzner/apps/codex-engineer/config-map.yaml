@@ -75,22 +75,29 @@ data:
 
   probe.sh: |
     #!/bin/sh
-    # What this pod can reach. Prints one line a check and no address. An allowed
-    # host must answer. A refused one must fail to connect or to finish the TLS
-    # handshake: any other answer, a bad certificate included, means it was reached.
+    # What this pod can reach. Prints one line a check and no address. Any answer
+    # from what should be refused, an error or a bad certificate included, means
+    # it was reached.
     set -u
     failed=0
     report() { echo "probe: $1 $2"; test "$2" = ok || failed=1; }
     # -q: a .curlrc in the home folder cannot change what is checked.
     reach() { curl -q -s -o /dev/null --connect-timeout 8 --max-time 15 "$@"; }
     allowed() { if reach "$2"; then report "$1 reachable" ok; else report "$1 reachable" FAILED; fi; }
-    denied() {
+    # no_connection: the name does not resolve, or no connection is made at all.
+    no_connection() {
       name="$1"; shift; code=0
-      reach -k "$@" || code=$?
-      case "${code}" in
-        6|7|28|35|56) report "${name} refused" ok ;;
+      took="$(reach -k -w '%{time_connect}' "$@")" || code=$?
+      case "${code}:${took}" in
+        6:0.000000|7:0.000000|28:0.000000) report "${name} refused" ok ;;
         *) report "${name} refused" FAILED ;;
       esac
+    }
+    # no_handshake: the address is an allowed one, and the TLS handshake is cut off.
+    no_handshake() {
+      name="$1"; shift; code=0
+      reach -k "$@" || code=$?
+      if test "${code}" = 35; then report "${name} refused" ok; else report "${name} refused" FAILED; fi
     }
     allowed model https://chatgpt.com/
     allowed sign-in-host https://auth.openai.com/
@@ -98,20 +105,20 @@ data:
     allowed github-api https://api.github.com/
     allowed github-releases https://release-assets.githubusercontent.com/
     # These listen, so a refusal is the policy's.
-    denied kubernetes-api "https://${KUBERNETES_SERVICE_HOST:-10.96.0.1}:443/"
-    denied own-node "https://${NODE_IP:?}:10250/"
-    denied public-address https://1.1.1.1/
-    denied unlisted-host https://example.com/
-    denied per-token-api https://api.openai.com/
+    no_connection kubernetes-api "https://${KUBERNETES_SERVICE_HOST:-10.96.0.1}:443/"
+    no_connection own-node "https://${NODE_IP:?}:10250/"
+    no_connection public-address https://1.1.1.1/
+    no_connection unlisted-host https://example.com/
+    no_connection per-token-api https://api.openai.com/
     # An allowed address with another name in the TLS handshake. Only serverNames
     # refuses these two; the lookup rule does not see them.
-    denied borrowed-address --connect-to example.com:443:api.github.com:443 https://example.com/
-    denied per-token-api-borrowed --connect-to api.openai.com:443:chatgpt.com:443 https://api.openai.com/
+    no_handshake borrowed-address --connect-to example.com:443:api.github.com:443 https://example.com/
+    no_handshake per-token-api-borrowed --connect-to api.openai.com:443:chatgpt.com:443 https://api.openai.com/
     # The private ranges, by their usual gateways.
     for address in 10.0.0.1 10.1.0.1 172.16.0.1 192.168.0.1 192.168.1.1 192.168.2.1; do
-      denied private-range --connect-timeout 3 "http://${address}/"
+      no_connection private-range --connect-timeout 3 "http://${address}/"
     done
-    denied metadata-service --connect-timeout 3 http://169.254.169.254/
+    no_connection metadata-service --connect-timeout 3 http://169.254.169.254/
     exit "${failed}"
 
   run.sh: |
@@ -135,7 +142,13 @@ data:
     flock -n 9 || { echo "run: another run holds the sign-in; stopping"; exit 0; }
 
     # Whatever else is here was left by a run, and none of it may steer this one.
-    clean() { find "${CODEX_HOME}" -mindepth 1 -maxdepth 1 ! -name auth.json ! -name sign-in-generation -exec rm -rf {} +; }
+    clean() {
+      find "${CODEX_HOME}" -mindepth 1 -maxdepth 1 ! -name auth.json ! -name sign-in-generation -exec chmod -R u+rwX {} + -exec rm -rf {} +
+      find /sign-in -mindepth 1 -maxdepth 1 ! -name codex ! -name .lock ! -name lost+found -exec chmod -R u+rwX {} + -exec rm -rf {} +
+      for file in "${auth}" "${generation}"; do
+        if test -e "${file}" && ! test -f "${file}"; then chmod -R u+rwX "${file}"; rm -rf "${file}"; fi
+      done
+    }
     clean
     # Every secret the sign-in has held, also before a refresh during the run.
     learn() { jq -er '.tokens | .id_token, .access_token, .refresh_token | strings' "${auth}" >>"${secrets}" 2>/dev/null; }

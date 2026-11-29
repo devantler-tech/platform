@@ -3,10 +3,10 @@
 #
 # 1. Its rendered manifests: suspended, one run at a time, no API key or other Secret, and a network
 #    policy that names the same hosts for addresses, TLS names and lookups, without the per-token API.
-# 2. Its real scripts, in the image it runs, against a stub Codex: no sign-in value reaches the log or
-#    the kept transcript, also after a refresh during the run; nothing an earlier run planted steers the
-#    next; an API-key sign-in, a wrong model or effort, and a second run stop; and only a Codex download
-#    with the pinned checksum is installed.
+# 2. Its real scripts, in the image it runs, with the variables its manifest gives them, against a stub
+#    Codex: no sign-in value reaches the log, also after a refresh during the run; nothing a run leaves
+#    steers the next; a lost sign-in is replaced; an API-key sign-in, a wrong model or effort, and a
+#    second run stop; and only a Codex download with the pinned checksum is installed.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -51,6 +51,12 @@ holds 'an API key is set' '[(.initContainers + .containers)[] | (.env // [])[].n
 holds 'a container is not hardened' 'all((.initContainers + .containers)[]; .securityContext.readOnlyRootFilesystem and .securityContext.capabilities.drop == ["ALL"] and .securityContext.allowPrivilegeEscalation == false)' <<<"${pod}"
 holds 'the run can write to the program, the scripts or the settings' '[.containers[].volumeMounts[] | select(.mountPath == "/opt/codex" or .mountPath == "/opt/lane" or .mountPath == "/etc/codex") | .readOnly] == [true, true, true]' <<<"${pod}"
 holds 'the install step can read the sign-in' 'all(.initContainers[].volumeMounts[]; .name != "sign-in")' <<<"${pod}"
+holds 'the namespace does not enforce the restricted level' '.metadata.labels["pod-security.kubernetes.io/enforce"] == "restricted"' <<<"$(object Namespace codex-engineer)"
+holds 'something but the sign-in is on a claim, or the output is not in memory' '[.volumes[] | select(.name != "scripts" and .name != "config") | {(.name): (.persistentVolumeClaim.claimName // .emptyDir.medium // "pod")}] | add == {"program": "pod", "sign-in": "sign-in", "private": "Memory", "tmp": "pod"}' <<<"${pod}"
+holds 'the settings are not where Codex reads them' '([.volumes[] | select(.name == "config").configMap.items[]] == [{"key": "config.toml", "path": "config.toml"}]) and ([.containers[].volumeMounts[] | select(.name == "config").mountPath] == ["/etc/codex"])' <<<"${pod}"
+holds 'the folders of the run are not on their volumes' '[.containers[].volumeMounts[] | {(.name): .mountPath}] | add == {"program": "/opt/codex", "sign-in": "/sign-in", "private": "/private-tmp", "tmp": "/tmp", "scripts": "/opt/lane", "config": "/etc/codex"}' <<<"${pod}"
+host_ip='[.[] | select(.name == "NODE_IP").valueFrom.fieldRef.fieldPath] == ["status.hostIP"]'
+jq -c '.containers[0].env' <<<"${pod}" | holds 'the run does not know its node' "${host_ip}"
 image="$(jq -r '[(.initContainers + .containers)[].image] | unique | join(" ")' <<<"${pod}")"
 [[ "${image}" =~ ^[^\ ]+@sha256:[0-9a-f]{64}$ ]] || fail "the containers do not share one image pinned by digest: ${image}"
 [[ "$(yq -o=json -I=0 'select(.kind == "PersistentVolumeClaim") | .metadata.name' "${work}/rendered.yaml")" == '"sign-in"' ]] || fail 'the lane has another claim than the sign-in'
@@ -67,9 +73,10 @@ holds 'the Job does not use the claim' '[.spec.template.spec.volumes[].persisten
 jq -c '.spec.template' <<<"${probe}" | holds "the Job's sign-in is in the file backups" "${excludes}"
 # shellcheck disable=SC2016 # a jq variable, not an expansion
 holds 'the Job may wait for a run on another node, and the deploy with it' '.spec.template as $pod | $pod.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution == [{"labelSelector": {"matchLabels": $pod.metadata.labels}, "topologyKey": "kubernetes.io/hostname"}]' <<<"${probe}"
-holds 'a run may hang for ever' '.spec.jobTemplate.spec.activeDeadlineSeconds > 0' <<<"${cron}"
+holds 'a run may hang, or outlast the wait of a deploy' '.spec.jobTemplate.spec.activeDeadlineSeconds | . > 0 and . < 1800' <<<"${cron}"
 holds 'the Job may end as Failed' '.spec.backoffLimit == 2147483647 and (.spec | has("activeDeadlineSeconds") | not)' <<<"${probe}"
 holds 'the Job gets a Kubernetes token or runs another image' ".spec.template.spec | .automountServiceAccountToken == false and ([.containers[].image] == [\"${image}\"]) and (has(\"initContainers\") | not)" <<<"${probe}"
+jq -c '.spec.template.spec.containers[0].env' <<<"${probe}" | holds 'the Job does not know its node' "${host_ip}"
 probe_command="$(jq -r '.spec.template.spec.containers[0].command | if .[0:2] == ["sh", "-c"] then .[2] else "" end' <<<"${probe}")"
 
 [[ "$(yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" or .kind == "CiliumClusterwideNetworkPolicy" or .kind == "NetworkPolicy") | .metadata.name' "${work}/rendered.yaml")" == '"codex-engineer"' ]] ||
@@ -95,6 +102,7 @@ for setting in 'forced_login_method = "chatgpt"' 'model = "gpt-6.2-sol"' 'model_
 done
 
 printf '%s\n' "${probe_command}" >"${work}/box/probe-command"
+jq -r '.containers[0].env[] | select(has("value")) | "export \(.name)=\(.value | @sh)"' <<<"${pod}" >"${work}/box/run-env"
 
 # The stub Codex. It prints every secret it holds, as a run that leaks by accident would, and leaves
 # what a run could leave to steer the next.
@@ -125,13 +133,14 @@ STUB
 # else. Without -k a wrong name ends as a certificate error, as it does when the host was reached.
 cat >"${work}/box/curl" <<'STUB'
 #!/bin/sh
-insecure=0; to=""; url=""; quiet=0
+insecure=0; to=""; url=""; quiet=0; timed=0
 test "${1:-}" != -q || quiet=1
 while test $# -gt 0; do
   case "$1" in
     -k) insecure=1 ;;
     --connect-to) to="$2"; shift ;;
     -o | --connect-timeout | --max-time | --retry) shift ;;
+    -w) timed=1; shift ;;
     https://* | http://*) url="$1" ;;
   esac
   shift
@@ -139,15 +148,18 @@ done
 echo "${url} ${to}" >>/box/asked
 if test "${quiet}" = 0 && test -f "${HOME}/.curlrc"; then exit 7; fi
 host="$(echo "${url}" | sed -E 's#^https?://([^:/]+).*#\1#')"
-answer() { if test -n "${to}" && test "${insecure}" = 0; then exit 60; fi; exit 0; }
+say() { test "${timed}" = 0 || printf %s "$1"; }
+answer() { say 0.010000; if test -n "${to}" && test "${insecure}" = 0; then exit 60; fi; exit 0; }
 case " $(cat /box/network) " in *" open "*) answer ;; esac
 # no-names: the policy without serverNames, so an allowed address answers to any name.
 case " $(cat /box/network) " in *" no-names "*) if test -n "${to}"; then answer; fi ;; esac
 case " $(cat /box/network) " in *" ${host} "*) answer ;; esac
 # empty: what should be refused is reached and answers nothing.
-case " $(cat /box/network) " in *" empty:${host} "*) exit 52 ;; esac
-test -z "${to}" || exit 35
-case "${host}" in chatgpt.com | auth.openai.com | github.com | api.github.com | release-assets.githubusercontent.com) ;; *) exit 28 ;; esac
+case " $(cat /box/network) " in *" empty:${host} "*) say 0.010000; exit 52 ;; esac
+case " $(cat /box/network) " in *" silent:${host} "*) say 0.010000; exit 28 ;; esac
+case " $(cat /box/network) " in *" hangup:${host} "*) say 0.010000; exit 56 ;; esac
+test -z "${to}" || { case " $(cat /box/network) " in *" slow-names "*) exit 28 ;; esac; exit 35; }
+case "${host}" in chatgpt.com | auth.openai.com | github.com | api.github.com | release-assets.githubusercontent.com) ;; *) say 0.000000; exit 28 ;; esac
 case " $(cat /box/network) " in *" down:${host} "*) exit 28 ;; esac
 exit 0
 STUB
@@ -158,13 +170,16 @@ set -eu
 mkdir -p /opt/lane /opt/codex/bin /etc/codex /private-tmp /sign-in /box/fake
 cp /box/lane/*.sh /opt/lane/; cp /box/bin/codex /opt/codex/bin/codex; cp /box/curl /box/fake/curl
 chmod 755 /opt/codex/bin/codex /box/fake/curl
-export CODEX_HOME=/sign-in/codex HOME=/tmp/home NODE_IP=192.0.2.1 SIGN_IN_GENERATION=1 PATH="/box/fake:${PATH}"
+export NODE_IP=192.0.2.1 PATH="/box/fake:${PATH}"
+. /box/run-env
 die() { echo "case failed: $1"; cat /box/out 2>/dev/null; exit 1; }
 ok() { echo "ok $1"; }
 reset() { rm -rf /sign-in/* /sign-in/.lock /box/refresh /box/sign-out /box/codex-exit; pod; echo gpt-6.2-sol >/box/model; echo xhigh >/box/effort; echo "" >/box/network; }
 # A new pod: only the sign-in volume outlives it.
 pod() { rm -rf /private-tmp/* /tmp/* /box/exec-*; }
-run() { code=0; sh /opt/lane/run.sh >/box/out 2>&1 || code=$?; }
+# Runs as the pod does: without root, which no folder could lock out.
+run() { chown -R 65532:65532 /sign-in /private-tmp /box; code=0; su -p -s /bin/sh lane -c 'exec sh /opt/lane/run.sh' >/box/out 2>&1 || code=$?; }
+echo 'lane:x:65532:65532::/tmp:/bin/sh' >>/etc/passwd; chmod 1777 /tmp
 sign_in() { mkdir -p "${CODEX_HOME}"; echo 1 >"${CODEX_HOME}/sign-in-generation"; printf '{"auth_mode":"%s","tokens":{"id_token":"first-id-value-0001","access_token":"first-access-value-0001","refresh_token":"first-refresh-value-0001"},"last_refresh":"t0"}' "$1" >"${CODEX_HOME}/auth.json"; }
 leaks() { grep -rqE '(first|second)-(id|access|refresh)-value|eyJhbGciOiJub25l|rt_abcdefgh|sk-abcdefgh' "$@"; }
 
@@ -177,6 +192,8 @@ grep -q 'run: model and effort used: gpt-6.2-sol xhigh' /box/out || die 'the mod
 grep -q 'probe: per-token-api-borrowed refused ok' /box/out || die 'the checks after Codex are missing'
 test "$(ls -A "${CODEX_HOME}" | tr '\n' ' ')" = 'auth.json sign-in-generation ' || die 'something but the sign-in outlived the run'
 for flag in --ignore-user-config --ignore-rules --strict-config; do grep -q -e "${flag}" /box/exec-args || die "Codex ran without ${flag}"; done
+grep -q -e '-C /tmp/run' /box/exec-args || die 'Codex works in another folder'
+test "$(grep -c . /box/exec-folders)" = 2 || die 'the home or working folder was not empty'
 ok 'a first run signs in, logs the model and effort, keeps only the sign-in, and succeeds'
 
 reset; sign_in chatgpt; echo planted >"${CODEX_HOME}/config.toml"; mkdir "${CODEX_HOME}/skills"; touch /box/refresh
@@ -189,6 +206,12 @@ leaks /box/out && die 'a refreshed sign-in reached the log'
 grep -q second-refresh-value-0002 "${CODEX_HOME}/auth.json" || die 'the refreshed sign-in was not kept'
 grep -q 'last refreshed t1' /box/out || die 'the refresh is not logged'
 ok 'a refresh during the run is kept and stays out of the log'
+
+reset; sign_in chatgpt; mkdir -p "${CODEX_HOME}/locked/in" /sign-in/beside; echo x >"${CODEX_HOME}/locked/in/f"; chmod 500 "${CODEX_HOME}/locked/in" "${CODEX_HOME}/locked"; run
+{ test "${code}" = 0 && test ! -e "${CODEX_HOME}/locked" && test ! -e /sign-in/beside; } || die 'a run left something that stops or outlives the next'
+reset; mkdir -p "${CODEX_HOME}/auth.json/in" "${CODEX_HOME}/sign-in-generation"; run
+{ test "${code}" = 0 && grep -q 'open the link' /box/out; } || die 'a folder in place of the sign-in is not replaced'
+ok 'nothing a run leaves behind stops or outlives the next'
 
 reset; sign_in apikey; run
 test "${code}" != 0 || die 'an API-key sign-in was accepted'
@@ -252,6 +275,8 @@ for asked in 'https://example.com/ example.com:443:api.github.com:443' 'https://
   probe ''; grep -qxF "${asked}" /box/asked || die "the checks do not ask ${asked}"
 done
 probe empty:1.1.1.1; fails 'an address that answers nothing' 'public-address refused'
+for how in empty silent hangup; do for target in 192.0.2.1 10.0.0.1 169.254.169.254; do probe "${how}:${target}"; test "${code}" != 0 || die "an address that connects (${how}) passed the checks"; done; done
+probe slow-names; fails 'a name that is not cut off' 'borrowed-address refused'
 echo open >/box/network; sh /box/probe-command >/box/out || die 'the Job fails when a check fails'
 grep -qx 'probe: a check FAILED' /box/out || die 'the Job does not say that a check failed'
 echo '' >/box/network; sh /box/probe-command >/box/out; grep -qx 'probe: every check holds' /box/out || die 'the Job does not say that every check holds'
@@ -285,7 +310,7 @@ docker start -a "${container}" >"${work}/out" 2>&1 || {
   cat "${work}/out" >&2
   fail 'the cases did not all run'
 }
-[[ "$(grep -c '^ok ' "${work}/out")" -eq 12 ]] || {
+[[ "$(grep -c '^ok ' "${work}/out")" -eq 13 ]] || {
   cat "${work}/out" >&2
   fail 'not every case ran'
 }
