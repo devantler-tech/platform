@@ -807,9 +807,10 @@ protocol_curl --fail --silent --show-error --max-time 10 --config /proof/human.c
 grep -q 'Preserved native mail fixture.' "$scratch/known-read.eml"
 # The server signs a message from a signed-in sender when it is queued, whether it
 # stays here or leaves through the relay, and Amazon SES refuses one that already
-# carries two signatures (#6790). Without the declared setting the agent's
-# submission carries both. Find it by its own Message-ID, so another copy of the
-# message cannot stand in for it, and require that none of its headers is one.
+# carries two signatures (#6790). The declared setting and the missing keys each keep
+# them off, and each is proved apart from the other below. Find the agent's submission
+# by its own Message-ID, so another copy of the message cannot stand in for it, and
+# require that none of its headers is one.
 submission_found=''
 for uid in 1 2 3 4 5 6 7 8 9 10; do
   protocol_curl --fail --silent --max-time 10 --config /proof/human.curl --cacert /proof/etc/tls/tls.crt --connect-to "mail.example.test:1993:$name:1993" \
@@ -1051,7 +1052,12 @@ echo 'PASS: a reply is grouped with the message it answers, and the sent copy do
 # A filter redirects nothing (#6791). A redirected message keeps its author's From, so
 # Amazon SES refuses it, and the server tells nobody: a message whose filter kept no copy
 # here was gone. It must be in the mailbox, and nothing may be queued for the other
-# address. The earlier outside message shows that the queue is read.
+# address. The earlier outside message shows that the queue is read. Mail apps are told
+# the limit, so that one can say that a forward does nothing.
+jq -e --arg account "$maintainer_account" '.accounts[$account].accountCapabilities["urn:ietf:params:jmap:sieve"].maxNumberRedirects==0' "$scratch/maintainer-session.json" >/dev/null || {
+  echo 'FAIL: mail apps are not told that a filter redirects nothing' >&2
+  exit 1
+}
 printf '%s' 'redirect "elsewhere@remote.example.test";' >"$threading/redirect.sieve"
 protocol_curl --fail --silent --show-error --max-time 10 --config /proof/human.curl --header 'Content-Type: application/sieve' \
   --data-binary @/proof/threading/redirect.sieve "http://$name:8080/jmap/upload/$maintainer_account/" >"$threading/redirect-upload.json"
@@ -1136,7 +1142,8 @@ threading_state | jq -e '.total==0 and .scripts==[] and .expression=={match:{},e
 # Nothing to sign with (#6791). The setup's domain made no keys at the first normal
 # start, so a message stays unsigned even when a setting is changed by hand to
 # upstream's value. The control: with the keys an earlier setup's domain makes, the
-# same setting on the same server puts two signatures on the message.
+# same setting on the same server puts two signatures on the message. The plan's own
+# setting then takes them off, although the keys are still there.
 signing_keys() {
   printf '%s' '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:DkimSignature/query",{"limit":16,"calculateTotal":true},"keys"],["x:Domain/query",{"limit":16},"ids"],["x:Domain/get",{"#ids":{"resultOf":"ids","name":"x:Domain/query","path":"/ids"},"properties":["dkimManagement"]},"domains"]]}' >"$scratch/signing-keys-request.json"
   protocol_curl --fail --silent --show-error --max-time 10 --config /proof/administrator.curl --header 'Content-Type: application/json' \
@@ -1181,12 +1188,16 @@ expect_signatures without-keys 0
 manage_signing_keys Automatic
 expect_signing_keys 'Automatic 2'
 expect_signatures with-keys 2
+jq -c 'select(.object=="SenderAuth")' "$scratch/client-replay.ndjson" >"$threading/declared-signing.ndjson"
+[ "$(wc -l <"$threading/declared-signing.ndjson" | tr -d ' ')" = 1 ]
+threading_apply declared-signing.ndjson
+expect_signatures with-keys-declared 0
 threading_drift Domain
 # Manual makes no key, but keeps and reports the stored ones.
 manage_signing_keys Manual
 expect_signing_keys 'Manual 2'
 threading_drift DkimSignature
-echo 'PASS: the server has nothing to sign with, and a key is reported'
+echo 'PASS: the missing keys and the declared setting each keep mail unsigned, and a key is reported'
 # Leave the store as an earlier setup made it: an automatic domain with its two keys.
 manage_signing_keys Automatic
 expect_signing_keys 'Automatic 2'
