@@ -145,7 +145,9 @@ func (d *recoveryDriver) forward(ctx context.Context, ns, pod, uid string) (stri
 	if err := verify(); err != nil {
 		return "", nil, err
 	}
-	childCtx, cancel := context.WithCancel(ctx)
+	// Only stop ends the forwarding: a cancelled run still needs it to remove its
+	// own message from the source.
+	childCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	cmd := exec.CommandContext(childCtx, "kubectl", "--context=admin@prod", "--namespace="+ns, "port-forward", "pod/"+pod, "0:8080", "--address=127.0.0.1", "--pod-running-timeout=15s")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

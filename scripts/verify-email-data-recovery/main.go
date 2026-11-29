@@ -44,7 +44,7 @@ func runRecovery(ctx context.Context, env func(string) string, k kubernetes, out
 			return 2
 		}
 		closeSource()
-		if _, err = fmt.Fprintln(output, "EMAIL_DATA_RECOVERY_PREFLIGHT=PASS source-session=VERIFIED writes=0"); err != nil {
+		if _, err = fmt.Fprintln(output, "EMAIL_DATA_RECOVERY_PREFLIGHT=PASS source-session=VERIFIED source-census=VERIFIED writes=0"); err != nil {
 			return 2
 		}
 		return 0
