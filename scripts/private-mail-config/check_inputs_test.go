@@ -231,6 +231,7 @@ func TestCheckReportsDrift(t *testing.T) {
 		"stored relay user":       {change: func(s storedObjects) { s["MtaRoute"]["ses"]["authUsername"] = "AKIAEXAMPLE000000001" }, object: "MtaRoute"},
 		"declared relay user":     {input: "relay-username", list: "AKIAEXAMPLE000000001", object: "MtaRoute"},
 		"declared alias added":    {input: "maintainer-aliases", list: "former-a@example.test,later@example.test", object: "Account"},
+		"filters may redirect":    {change: func(s storedObjects) { s["SieveUserInterpreter"]["singleton"]["maxRedirects"] = float64(1) }, object: "SieveUserInterpreter"},
 		"domain makes keys again": {change: func(s storedObjects) {
 			s["Domain"]["domain"]["dkimManagement"] = map[string]any{"@type": "Automatic"}
 		}, object: "Domain"},

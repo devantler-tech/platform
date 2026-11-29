@@ -353,7 +353,9 @@ func render(v inputs) ([]byte, error) {
 		update("DsnReportSettings", map[string]any{"dkimSignDomain": expression("false")}),
 		update("TlsReportSettings", map[string]any{"dkimSignDomain": expression("false")}),
 		update("SieveSystemInterpreter", map[string]any{"dkimSignDomain": expression("false")}),
-		update("SieveUserInterpreter", map[string]any{"dkimSignDomain": expression("false")}),
+		// A redirect keeps its author's From, so Amazon SES refuses it, and the server tells
+		// nobody. Without one the message stays in the mailbox.
+		update("SieveUserInterpreter", map[string]any{"dkimSignDomain": expression("false"), "maxRedirects": 0}),
 		update("DataRetention", map[string]any{"expungeTrashAfter": 30 * day}),
 		// The server seeds the first two only into an empty collection, so all
 		// three are declared to keep a fresh store equal to production.

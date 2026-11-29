@@ -138,8 +138,9 @@ func TestSecureDefaultsAreDeclared(t *testing.T) {
 		"DsnReportSettings":      {"dkimSignDomain": notSigned()},
 		"TlsReportSettings":      {"dkimSignDomain": notSigned()},
 		"SieveSystemInterpreter": {"dkimSignDomain": notSigned()},
-		"SieveUserInterpreter":   {"dkimSignDomain": notSigned()},
-		"DataRetention":          {"expungeTrashAfter": 30 * day},
+		// Amazon SES refuses a redirect of an outside author's message.
+		"SieveUserInterpreter": {"dkimSignDomain": notSigned(), "maxRedirects": float64(0)},
+		"DataRetention":        {"expungeTrashAfter": 30 * day},
 	} {
 		op, ok := ops[object]
 		if !ok || op.Type != "update" {
@@ -149,6 +150,23 @@ func TestSecureDefaultsAreDeclared(t *testing.T) {
 			if !reflect.DeepEqual(op.Value[field], value) {
 				t.Fatalf("%s.%s = %v, want %v", object, field, op.Value[field], value)
 			}
+		}
+	}
+}
+
+// TestFiltersRedirectNothing keeps a message that a person's filter redirects, in
+// every schema. Only the interpreter of people's filters is limited: the server's own
+// script needs no redirect, and a limit there would not reach a person's filter.
+func TestFiltersRedirectNothing(t *testing.T) {
+	for _, version := range []string{"", "1.0.2", "1.0.3"} {
+		v := productionFixture()
+		v.RuntimeVersion = version
+		objects := planObjectsFor(t, v)
+		if got := objects["SieveUserInterpreter"].Value["maxRedirects"]; got != float64(0) {
+			t.Fatalf("runtime %q: a filter may redirect %v times", version, got)
+		}
+		if got, declared := objects["SieveSystemInterpreter"].Value["maxRedirects"]; declared {
+			t.Fatalf("runtime %q: the server's own scripts are limited to %v redirects", version, got)
 		}
 	}
 }

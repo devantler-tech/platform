@@ -1048,6 +1048,49 @@ jq -c --arg account "$maintainer_account" --slurpfile webmail "$threading/webmai
 threading_jmap remove
 jq -e '(.methodResponses[0][1].destroyed|length)==5' "$threading/remove.json" >/dev/null
 echo 'PASS: a reply is grouped with the message it answers, and the sent copy does not change'
+# A filter redirects nothing (#6791). A redirected message keeps its author's From, so
+# Amazon SES refuses it, and the server tells nobody: a message whose filter kept no copy
+# here was gone. It must be in the mailbox, and nothing may be queued for the other
+# address. The earlier outside message shows that the queue is read.
+printf '%s' 'redirect "elsewhere@remote.example.test";' >"$threading/redirect.sieve"
+protocol_curl --fail --silent --show-error --max-time 10 --config /proof/human.curl --header 'Content-Type: application/sieve' \
+  --data-binary @/proof/threading/redirect.sieve "http://$name:8080/jmap/upload/$maintainer_account/" >"$threading/redirect-upload.json"
+jq -cn --arg account "$maintainer_account" --slurpfile upload "$threading/redirect-upload.json" '
+  {using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:sieve"], methodCalls: [
+    ["SieveScript/set", {accountId: $account, create: {redirect: {name: "redirect", blobId: $upload[0].blobId}}, onSuccessActivateScript: "#redirect"}, "activate"]]}' >"$threading/filter-request.json"
+threading_jmap filter
+filter_id=$(jq -er '.methodResponses[0][1].created.redirect.id' "$threading/filter.json")
+printf 'From: author@remote.example.test\r\nTo: maintainer@example.test\r\nSubject: Redirected\r\nMessage-ID: <redirected@remote.example.test>\r\n\r\nDisposable fixture.\r\n' >"$threading/redirected.eml"
+threading_receive redirected maintainer@example.test >"$threading/receive.out" 2>"$threading/receive.err"
+jq -cn --arg account "$maintainer_account" '{using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], methodCalls: [
+  ["Email/query", {accountId: $account, limit: 32}, "all"],
+  ["Email/get", {accountId: $account, "#ids": {resultOf: "all", name: "Email/query", path: "/ids"}, properties: ["messageId"]}, "mailbox"]]}' >"$threading/kept-request.json"
+redirected_id=''
+for ((attempt = 0; attempt < 15; attempt++)); do
+  threading_jmap kept
+  redirected_id=$(jq -er '[.methodResponses[1][1].list[]|select(.messageId==["redirected@remote.example.test"])|.id]|if length<2 then .[0]//"" else error("ambiguous fixture message") end' "$threading/kept.json")
+  [ -z "$redirected_id" ] || break
+  sleep 1
+done
+[ -n "$redirected_id" ] || {
+  echo 'FAIL: a message that a filter redirects was not kept' >&2
+  exit 1
+}
+printf '%s' '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:QueuedMessage/query",{"limit":32},"ids"],["x:QueuedMessage/get",{"#ids":{"resultOf":"ids","name":"x:QueuedMessage/query","path":"/ids"},"properties":["recipients"]},"queue"]]}' >"$threading/queue-request.json"
+protocol_curl --fail --silent --show-error --max-time 10 --config /proof/administrator.curl --header 'Content-Type: application/json' \
+  --data-binary @/proof/threading/queue-request.json "http://$name:8080/jmap" >"$threading/queue.json"
+jq -e '[.methodResponses[1][1].list[].recipients|tostring]|any(.[]; contains("someone@remote.example.test")) and all(.[]; contains("elsewhere@remote.example.test")|not)' "$threading/queue.json" >/dev/null || {
+  echo 'FAIL: a filter queued a message for another address' >&2
+  exit 1
+}
+jq -cn --arg account "$maintainer_account" --arg message "$redirected_id" --arg filter "$filter_id" '
+  {using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:sieve"], methodCalls: [
+    ["Email/set", {accountId: $account, destroy: [$message]}, "message"],
+    ["SieveScript/set", {accountId: $account, onSuccessDeactivateScript: true}, "deactivate"],
+    ["SieveScript/set", {accountId: $account, destroy: [$filter]}, "filter"]]}' >"$threading/unfilter-request.json"
+threading_jmap unfilter
+jq -e --arg message "$redirected_id" --arg filter "$filter_id" '.methodResponses[0][1].destroyed==[$message] and .methodResponses[2][1].destroyed==[$filter]' "$threading/unfilter.json" >/dev/null
+echo 'PASS: a message that a filter redirects is kept, and nothing is sent on'
 # An expression changed by hand is reported, and so is the script's text. The server
 # refuses a text it cannot compile, so a script that fails while it runs is the worst
 # one that can be stored: it must leave the message as it was submitted, although it
