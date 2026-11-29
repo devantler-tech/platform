@@ -288,7 +288,7 @@ jobs:
         uses: ./.github/actions/deploy-prod/publish-platform-manifests
         with:
           recovery-source-sha: ${{ github.sha }}
-          ghcr-token: ${{ secrets.GHCR_TOKEN }}
+          ghcr-token: ${{ github.token }}
           hcloud-token: ${{ secrets.HCLOUD_TOKEN }}
 
       - name: 🔁 Trigger Flux reconciliation

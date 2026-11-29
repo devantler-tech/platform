@@ -218,10 +218,11 @@ type drPublisherCredential struct {
 	expression string
 }
 
-// drPublisherCredentials are the two secrets the shared publication action needs.
+// drPublisherCredentials are the two credentials the shared publication action needs. The registry one
+// is the job's built-in token, so no stored registry credential exists (#6827).
 // Asserted on the publisher STEP's `with` mapping, not anywhere in the job.
 var drPublisherCredentials = []drPublisherCredential{
-	{"ghcr-token", "${{ secrets.GHCR_TOKEN }}"},
+	{"ghcr-token", "${{ github.token }}"},
 	{"hcloud-token", "${{ secrets.HCLOUD_TOKEN }}"},
 }
 

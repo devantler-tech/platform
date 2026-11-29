@@ -58,7 +58,8 @@ these simultaneously and you cannot recover.
 > credential: every first-party package is public (#6272). Export
 > `HCLOUD_TOKEN`, `WG_SERVER_PRIVATE_KEY`, and a usable SOPS Age key for
 > create/update; workload reconciliation also requires the SOPS key.
-> Publication additionally needs `GHCR_TOKEN`.
+> Publication additionally needs `GHCR_TOKEN`: a personal token with package write access, created
+> for the occasion and revoked after it. No stored one exists.
 
 ---
 
@@ -812,9 +813,8 @@ gh secret set TALOS_CONFIG --env prod --repo devantler-tech/platform < ~/.talos/
 Nothing in production holds a GHCR pull credential (#6272). Every first-party
 package the cluster uses is public, so the root Flux source, tenant sources,
 Kyverno's signature reads, kubelet image pulls and Talos' node-level signature
-verification all read `ghcr.io` anonymously. The GitHub `prod` environment's
-`GHCR_TOKEN` only pushes and signs artifacts, and only `workload push` in
-`scripts/run-ksail-prod.sh` uses it.
+verification all read `ghcr.io` anonymously. Deploys push and sign with the job's built-in
+token, and only `workload push` in `scripts/run-ksail-prod.sh` uses it.
 
 Both production entrypoints run `scripts/detach-flux-root-pull-secret.sh`
 before `latest` can move: it proves an anonymous pull of the synced artifact,
