@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"strings"
 )
 
 // A restart replaces the Pod, its node and its attachments, but never the claims,
@@ -41,8 +42,7 @@ func observeReusableOpenBaoStage(ctx context.Context, c client, next openBaoPair
 	if err != nil {
 		return openBaoPairRecord{}, "", err
 	}
-	archived := current == nil
-	if archived {
+	if current == nil {
 		// A previous retry may have archived the old journal before creating
 		// its successor. The explicit run only permits that exact archive.
 		name += "-attempt-" + confirmedRun
@@ -59,10 +59,8 @@ func observeReusableOpenBaoStage(ctx context.Context, c client, next openBaoPair
 	if _, _, err := bindOpenBaoStageReuse(previous, next, confirmedRun); err != nil {
 		return openBaoPairRecord{}, "", err
 	}
-	// Another attempt can have written to the staged volumes since a record was
-	// archived. Only the active record vouches for them across a restart.
-	if archived && previous.Plan.Original != next.Original {
-		return openBaoPairRecord{}, "", errOpenBaoProviderStorage
+	if err := verifyOpenBaoStageUnwritten(ctx, c, previous); err != nil {
+		return openBaoPairRecord{}, "", err
 	}
 	if err := verifyInterruptedOpenBaoAttempt(ctx, c, previous.Plan.Run, previous.Plan.Source); err != nil {
 		return openBaoPairRecord{}, "", err
@@ -84,6 +82,40 @@ func observeReusableOpenBaoStage(ctx context.Context, c client, next openBaoPair
 		return openBaoPairRecord{}, "", err
 	}
 	return previous, payload, nil
+}
+
+// Only an attempt that evicted its member copies data into the staged volumes,
+// and it can have used them under a run of its own. They stay reusable while the
+// complete journal inventory shows no such attempt.
+func verifyOpenBaoStageUnwritten(ctx context.Context, c client, previous openBaoPairRecord) error {
+	items, err := c.list(ctx, "configmaps", openBaoPairJournalNamespace)
+	if err != nil {
+		return err
+	}
+	journal := openBaoPairJournalName(previous.Plan.Input.Member)
+	run, source := previous.Plan.stagingOwner()
+	seen := false
+	for _, item := range items {
+		name := text(item, "metadata", "name")
+		if name != journal && !strings.HasPrefix(name, journal+"-attempt-") {
+			continue
+		}
+		var attempt openBaoPairRecord
+		if json.Unmarshal([]byte(text(item, "data", "record")), &attempt) != nil || !attempt.valid() {
+			return errOpenBaoProviderStorage
+		}
+		if stagedBy, stagedAt := attempt.Plan.stagingOwner(); stagedBy != run || stagedAt != source {
+			continue
+		}
+		if attempt.Evicting {
+			return errOpenBaoProviderStorage
+		}
+		seen = seen || attempt == previous
+	}
+	if !seen {
+		return errOpenBaoProviderStorage
+	}
+	return nil
 }
 
 func archiveRestoredOpenBaoAttempt(ctx context.Context, c client, next openBaoPairPlan, token, expected string) error {

@@ -18,6 +18,8 @@ type openBaoRestartFixture struct {
 	objects  map[string]object
 	archives int
 	deletes  int
+	assignee float64
+	noList   bool
 }
 
 const openBaoRestartServer = 4242
@@ -26,7 +28,7 @@ func newOpenBaoRestartFixture(t *testing.T) *openBaoRestartFixture {
 	t.Helper()
 	plan := openBaoPairPlanFixture(t)
 	pair := openBaoReboundPairFixture(t)
-	f := &openBaoRestartFixture{objects: map[string]object{}, previous: openBaoPairRecord{
+	f := &openBaoRestartFixture{assignee: openBaoRestartServer, objects: map[string]object{}, previous: openBaoPairRecord{
 		Plan: plan, Phase: openBaoPairStaged, RolledBack: true,
 		Destinations: [2]openBaoStorageRebind{pair[0].Intent, pair[1].Intent},
 		StageAssets: [3]benchmarkResource{pair[0].Intent.StagingClaim, pair[1].Intent.StagingClaim,
@@ -166,8 +168,8 @@ func (f *openBaoRestartFixture) client(t *testing.T) client {
 			disk := disks[handle]
 			id, _ := strconv.ParseInt(handle, 10, 64)
 			return object{"id": float64(id), "size": float64(disk.Bytes >> 30), "status": "available",
-				"linux_device": "/dev/disk/by-id/scsi-0HC_Volume_" + handle, "server": float64(openBaoRestartServer),
-				"assignee": object{"type": "server", "id": float64(openBaoRestartServer)},
+				"linux_device": "/dev/disk/by-id/scsi-0HC_Volume_" + handle, "server": f.assignee,
+				"assignee": object{"type": "server", "id": f.assignee},
 				"labels": object{"managed-by": "csi-driver", "pv-name": disk.PV.Name, "pvc-name": disk.PVC.Name,
 					"pvc-namespace": openBaoNamespace}}, nil
 		},
@@ -185,6 +187,11 @@ func (f *openBaoRestartFixture) client(t *testing.T) client {
 				args = args[1:]
 			}
 			switch {
+			case args[0] == "get" && strings.HasPrefix(args[2], "--") && args[1] == "configmaps":
+				if f.noList {
+					return json.Marshal(object{"items": []object{}})
+				}
+				return json.Marshal(object{"items": f.list("configmap")})
 			case args[0] == "get" && strings.HasPrefix(args[2], "--"):
 				return json.Marshal(object{"items": f.list(args[1])})
 			case args[0] == "get":
@@ -228,34 +235,61 @@ func (f *openBaoRestartFixture) evicted() openBaoPairRecord {
 	return record
 }
 
-func TestOpenBaoReuseReadsTheRestartedMemberAndTrustsOnlyTheActiveRecord(t *testing.T) {
-	for _, state := range []string{"restarted", "already archived", "archived then restarted", "staged claim replaced", "staged volume attached", "evicted"} {
+func TestOpenBaoReuseReadsTheRestartedMemberWhileItsStageIsUnwritten(t *testing.T) {
+	for state, permitted := range map[string]bool{
+		"restarted": true, "archived after the restart": true, "archived by an interrupted retry": true,
+		"evicted attempt on other claims": true, "evicted attempt on the same claims": false,
+		"unreadable journal": false, "incomplete inventory": false, "staged claim replaced": false,
+		"staged volume attached": false, "evicted": false,
+	} {
 		t.Run(state, func(t *testing.T) {
 			f := newOpenBaoRestartFixture(t)
 			active := "configmap/" + openBaoPairJournalName("openbao-1")
 			switch state {
-			case "already archived", "archived then restarted":
+			case "archived after the restart":
 				delete(f.objects, active)
-				if state == "already archived" {
-					f.previous.Plan = f.plan(t, f.previous.Plan.Run)
-					for i := range f.previous.Destinations {
-						f.previous.Destinations[i].Source = f.previous.Plan.Original.Disks[i]
-					}
+				f.previous.Plan = f.plan(t, f.previous.Plan.Run)
+				for i := range f.previous.Destinations {
+					f.previous.Destinations[i].Source = f.previous.Plan.Original.Disks[i]
 				}
 				f.journal("-attempt-"+f.previous.Plan.Run, f.previous)
+			case "archived by an interrupted retry":
+				delete(f.objects, active)
+				f.journal("-attempt-"+f.previous.Plan.Run, f.previous)
+			case "evicted attempt on the same claims", "evicted attempt on other claims":
+				other := f.evicted()
+				other.Plan.Run = "555"
+				if state == "evicted attempt on the same claims" {
+					other.Plan.StagingRun, other.Plan.StagingSource = f.previous.Plan.Run, f.previous.Plan.Source
+				} else {
+					for i, kind := range [2]string{"data", "audit"} {
+						other.StageAssets[i].Name = "lh-openbao-staging-" + kind + "-555"
+						other.Destinations[i].StagingClaim = other.StageAssets[i]
+					}
+				}
+				other.StageAssets[2].Name = "lh-openbao-stage-555"
+				for i := range other.Destinations {
+					other.Destinations[i].Run, other.Destinations[i].StagingRun = "555", other.Plan.StagingRun
+				}
+				for i, fence := range [2]string{"lh-openbao-storage-555", "lh-openbao-claims-555"} {
+					other.FenceAssets[2*i].Name, other.FenceAssets[2*i+1].Name = fence, fence
+				}
+				if !other.valid() {
+					t.Fatal("the other attempt must be valid, so only its eviction can refuse it")
+				}
+				f.journal("-attempt-555", other)
+			case "unreadable journal":
+				f.journal("-attempt-555", openBaoPairRecord{})
+			case "incomplete inventory":
+				f.noList = true
 			case "staged claim replaced":
 				valueObject(f.objects["persistentvolumeclaims/lh-openbao-staging-data-123"], "metadata")["uid"] = "ea7ae5dd-dc8b-4207-a89b-a2e6ba5d3412"
 			case "staged volume attached":
 				valueObject(f.objects["volumes.longhorn.io/"+f.previous.Destinations[0].DestinationVolume.Name], "status")["state"] = "attached"
 			case "evicted":
-				record := f.evicted()
-				if !record.valid() {
-					t.Fatal("the evicted attempt must be a valid record, so only the eviction itself can refuse it")
-				}
-				f.journal("", record)
+				f.journal("", f.evicted())
 			}
 			record, _, err := observeReusableOpenBaoStage(t.Context(), f.client(t), f.next, f.previous.Plan.Run, "token")
-			permitted := state == "restarted" || state == "already archived"
 			if (err == nil) != permitted {
 				t.Fatalf("reuse permitted=%t: %v", permitted, err)
 			}
@@ -286,50 +320,51 @@ func TestOpenBaoRefusesAValidEvictedAttempt(t *testing.T) {
 }
 
 func TestOpenBaoArchivesOnlyARolledBackAttemptOnTheSameServingStorage(t *testing.T) {
-	for _, state := range []string{"restarted", "foreign journal storage", "another provider disk serves", "evicted before the restart", "a fence remains"} {
+	for state, permitted := range map[string]bool{
+		"restarted": true, "evicted member recreated": true, "evicted and a peer restarted": false,
+		"evicted and the member moved": false, "foreign journal storage": false,
+		"disk attached to another server": false, "a fence remains": false,
+	} {
 		t.Run(state, func(t *testing.T) {
 			f := newOpenBaoRestartFixture(t)
-			next := f.next
+			record := &f.previous
 			switch state {
+			case "evicted member recreated", "evicted and a peer restarted", "evicted and the member moved":
+				*record = f.evicted()
+				record.Plan.Original.Node, record.Plan.Survivors = f.next.Original.Node, f.next.Survivors
+				if state == "evicted and a peer restarted" {
+					record.Plan.Survivors[1].Pod.UID = "ea7ae5dd-dc8b-4207-a89b-a2e6ba5d3412"
+				}
+				if state == "evicted and the member moved" {
+					record.Plan.Original.Node = "worker-1"
+				}
 			case "foreign journal storage":
-				record := f.previous
 				record.Plan.Original.Disks[0].PV.UID = "ea7ae5dd-dc8b-4207-a89b-a2e6ba5d3412"
-				record.Destinations[0].Source = record.Plan.Original.Disks[0]
-				digest, err := openBaoProviderStorageDigest(record.Plan.Original)
-				if err != nil {
-					t.Fatal(err)
-				}
-				record.Plan.Input.Digest = digest
-				f.previous = record
-				f.journal("", record)
-			case "another provider disk serves":
-				next.Original.Disks[0].ProviderHandle = "999"
-				f.previous.Plan.Original.Disks[0].ProviderHandle = "999"
-				f.previous.Destinations[0].Source = f.previous.Plan.Original.Disks[0]
-				digest, err := openBaoProviderStorageDigest(f.previous.Plan.Original)
-				if err != nil {
-					t.Fatal(err)
-				}
-				f.previous.Plan.Input.Digest = digest
-				f.journal("", f.previous)
-			case "evicted before the restart":
-				f.previous = f.evicted()
-				f.journal("", f.previous)
+			case "disk attached to another server":
+				f.assignee = 1
 			case "a fence remains":
-				f.previous.FenceUser = "fixture-admin"
-				name := "lh-openbao-storage-" + f.previous.Plan.Run
-				f.previous.FenceAssets[0] = benchmarkResource{Name: name, UID: "5e9c845a-9019-4979-b76e-74012bc03270"}
+				record.FenceUser = "fixture-admin"
+				name := "lh-openbao-storage-" + record.Plan.Run
+				record.FenceAssets[0] = benchmarkResource{Name: name, UID: "5e9c845a-9019-4979-b76e-74012bc03270"}
 				f.add(keeperPolicyKind, object{"metadata": object{"name": name, "uid": "5e9c845a-9019-4979-b76e-74012bc03270", "resourceVersion": "3"}})
-				f.journal("", f.previous)
 			}
-			if !f.previous.valid() {
-				t.Fatal("the recorded attempt must be valid, so only its storage can refuse it")
+			for i := range record.Destinations {
+				record.Destinations[i].Source = record.Plan.Original.Disks[i]
 			}
-			err := archiveRestoredOpenBaoAttempt(t.Context(), f.client(t), next, "token", "")
-			if (err == nil) != (state == "restarted") {
-				t.Fatalf("archive permitted=%t: %v", state == "restarted", err)
+			digest, err := openBaoProviderStorageDigest(record.Plan.Original)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if want := map[bool]int{true: 1}[state == "restarted"]; f.archives != want || f.deletes != want {
+			record.Plan.Input.Digest = digest
+			if !record.valid() {
+				t.Fatal("the recorded attempt must be valid, so only its storage or peers can refuse it")
+			}
+			f.journal("", *record)
+			err = archiveRestoredOpenBaoAttempt(t.Context(), f.client(t), f.next, "token", "")
+			if (err == nil) != permitted {
+				t.Fatalf("archive permitted=%t: %v", permitted, err)
+			}
+			if want := map[bool]int{true: 1}[permitted]; f.archives != want || f.deletes != want {
 				t.Fatalf("archives=%d deletes=%d", f.archives, f.deletes)
 			}
 		})
