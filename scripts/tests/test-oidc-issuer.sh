@@ -128,9 +128,15 @@ CASES
 readonly former_issuer=https://5.75.215.250:6443 public_issuer=https://oidc.platform.devantler.tech
 issuer_config() {
   local patch="$1/control-planes/accept-public-token-issuer.yaml" others
-  [[ -f "${patch}" ]] || { echo 'the issuer patch is missing'; return; }
+  [[ -f "${patch}" ]] || {
+    echo 'the issuer patch is missing'
+    return
+  }
   [[ "$(yq -o=json -I=0 '.' "${patch}")" == "{\"cluster\":{\"apiServer\":{\"extraArgs\":{\"service-account-issuer\":[\"${former_issuer}\",\"${public_issuer}\"]}}}}" ]] ||
-    { echo "the API server's issuers are not the reviewed ones"; return; }
+    {
+      echo "the API server's issuers are not the reviewed ones"
+      return
+    }
   # Talos merges extraArgs key by key, so the same flag in another patch would replace this list.
   others="$(grep -rlE 'service-account-(issuer|jwks-uri|signing-key-file|key-file)|api-audiences|anonymous-auth' "$1" --include='*.yaml' | grep -vFx "${patch}" || true)"
   [[ -z "${others}" ]] || echo "another patch sets the API server's token settings: ${others}"
