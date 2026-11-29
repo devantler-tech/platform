@@ -1,0 +1,46 @@
+# The only hosts the Codex lane reaches: ChatGPT for the model, OpenAI's sign-in
+# host, and GitHub, also for the Codex release itself. serverNames checks the
+# name inside the TLS handshake, because these hosts share addresses with
+# others. api.openai.com is left out on purpose: it is where usage is billed per
+# token. There is no rule for the local network, the cluster or its API.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: codex-engineer
+  namespace: codex-engineer
+spec:
+  endpointSelector: {}
+  egress:
+    - toFQDNs:
+        - matchName: chatgpt.com
+        - matchName: auth.openai.com
+        - matchName: github.com
+        - matchName: api.github.com
+        - matchName: release-assets.githubusercontent.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+          serverNames:
+            - chatgpt.com
+            - auth.openai.com
+            - github.com
+            - api.github.com
+            - release-assets.githubusercontent.com
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchName: chatgpt.com
+              - matchName: auth.openai.com
+              - matchName: github.com
+              - matchName: api.github.com
+              - matchName: release-assets.githubusercontent.com

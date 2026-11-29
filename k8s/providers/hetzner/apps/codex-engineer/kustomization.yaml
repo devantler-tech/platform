@@ -1,0 +1,15 @@
+# The Codex engineer lane (devantler-tech/monorepo#4941, ADR 0015): one Codex run
+# at a time, signed in with the ChatGPT plan. Production only, and suspended:
+# README.md says how it is started, checked and revoked.
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - service-account.yaml
+  - persistent-volume-claim-sign-in.yaml
+  - persistent-volume-claim-work.yaml
+  - config-map.yaml
+  - cilium-network-policy.yaml
+  - cron-job.yaml
+  - job.yaml

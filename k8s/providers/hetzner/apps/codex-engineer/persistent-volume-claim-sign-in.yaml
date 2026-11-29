@@ -1,0 +1,17 @@
+# The lane's ChatGPT sign-in and nothing else. Codex writes a refreshed sign-in
+# back into the same file, so it must outlive the pod; cron-job.yaml removes
+# everything else Codex leaves beside it. A sign-in is replaced by signing in
+# again, so it is kept out of backups.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sign-in
+  namespace: codex-engineer
+  labels:
+    velero.io/exclude-from-backup: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
