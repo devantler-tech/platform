@@ -147,9 +147,11 @@ named_elsewhere() {
 }
 [[ -z "$(placeholders "${root}")" ]] || fail "the broker's files have a placeholder besides the domain: $(placeholders "${root}")"
 [[ -z "$(named_elsewhere "${root}")" ]] || fail "another file names the broker: $(named_elsewhere "${root}")"
+# Compared by content: the formatter lays the file out its own way.
 golden="${root}/scripts/tests/github-broker-gate.reviewed.json"
+jq -S '.' "${golden}" >"${work}/reviewed.json" || fail 'the reviewed document cannot be read'
 reviewed "${root}" >"${work}/now.json" || fail 'the broker cannot be rendered'
-if ! diff -u "${golden}" "${work}/now.json" >"${work}/reviewed.diff"; then
+if ! diff -u "${work}/reviewed.json" "${work}/now.json" >"${work}/reviewed.diff"; then
   cat "${work}/reviewed.diff" >&2
   fail "what decides who reaches octo-sts is not what was reviewed. Review each line above, then write it to ${golden#"${root}/"}"
 fi
@@ -180,7 +182,7 @@ while IFS=$'\t' read -r file kind mutation; do
   if [[ -z "$(placeholders "${work}/loose")" && -z "$(named_elsewhere "${work}/loose")" ]]; then
     # A loosening that only breaks the render would prove nothing.
     reviewed "${work}/loose" >"${work}/loose.json" || fail "the loosened broker does not render: ${file} ${mutation}"
-    ! diff -q "${golden}" "${work}/loose.json" >/dev/null || fail "this would pass unreviewed: ${file} ${mutation}"
+    ! diff -q "${work}/reviewed.json" "${work}/loose.json" >/dev/null || fail "this would pass unreviewed: ${file} ${mutation}"
   fi
   if [[ "${kind}" == new ]]; then rm -f "${work:?}/loose/${path:?}"; else cp "${work}/before" "${work}/loose/${path}"; fi
   loosenings=$((loosenings + 1))
