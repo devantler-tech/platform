@@ -220,8 +220,8 @@ The confirmation input must be exactly `verify-openbao-backup-recovery`.
 It uses the protected production environment and the shared deployment lock.
 
 The workflow downloads a fresh, complete snapshot from the existing independent
-backup store and binds that download to the listed object. It reads the three
-original Email credential records, then ends its production connection before
+backup store and binds that download to the listed object. It reads the three Email
+credential records (`infrastructure/email/…`), then ends its production connection before
 restoring in a disposable, non-root, network-disabled server. It verifies all
 record fields and a fresh unseal with the retained recovery key. Production
 storage, credentials and backup objects are never changed by this verification.
