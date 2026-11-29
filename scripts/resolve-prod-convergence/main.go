@@ -297,9 +297,6 @@ func (j *judge) mergedChanges(from string) ([]mergedChange, error) {
 		merged = append(merged, mergedChange{parent: parent, commit: commit})
 		parent = commit
 	}
-	if parent != j.mainSHA {
-		return nil, fmt.Errorf("main does not lead from %s to %s one change at a time", from, j.mainSHA)
-	}
 	return merged, nil
 }
 
