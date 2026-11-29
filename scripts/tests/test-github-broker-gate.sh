@@ -111,18 +111,24 @@ allowed="$(yq -o=json -I=0 "[${rbac} | .policies | to_entries[] | {\"policy\": .
 
 # reviewed <repository>: everything that decides who reaches octo-sts, as it is rendered for production, as
 # one JSON document: every object of the apps layer in the broker's namespace or naming the broker, the
-# broker's own layer, and the Flux Kustomization that applies it. The gate's configuration is kept as text
-# without its comment lines, since Flux and Envoy read the text and not what a parser makes of it. The
-# images are left out: their pins are checked above and move on their own.
+# broker's own layer, and the two Flux Kustomizations that apply them, as the cluster's own layer renders
+# them. The gate's configuration is kept as text without its comment lines, since Flux and Envoy read the
+# text and not what a parser makes of it. Of a rendered image the repository is kept, and whether it has a
+# tag and a digest: those move on their own.
 reviewed() {
   local apps server flux
   apps="$(kubectl kustomize "$1/k8s/providers/hetzner/apps" | yq -o=json -I=0 '.' | jq -cs '[.[] | select(tostring | test("github-broker"))]')" || return 1
   server="$(kubectl kustomize "$1/k8s/providers/hetzner/apps/github-broker/server" | yq -o=json -I=0 '.' | jq -cs '.')" || return 1
-  flux="$(yq -o=json -I=0 '.' "$1/k8s/clusters/prod/flux-kustomization-github-broker.yaml" | jq -cs '.')" || return 1
+  flux="$(kubectl kustomize "$1/k8s/clusters/prod" | yq -o=json -I=0 'select(.kind == "Kustomization" and (.metadata.name == "github-broker" or .metadata.name == "apps"))' | jq -cs '.')" || return 1
+  # A render without these objects would compare nothing.
+  [[ "$(jq 'length' <<<"${apps}")/$(jq 'length' <<<"${server}")/$(jq 'length' <<<"${flux}")" =~ ^[1-9][0-9]*/[1-9][0-9]*/[1-9][0-9]*$ ]] || return 1
   jq -nS --argjson apps "${apps}" --argjson server "${server}" --argjson flux "${flux}" '
     def plain: if .kind == "ConfigMap" then .data |= map_values(split("\n") | map(select(test("^ *#") | not))) else . end
-      | if .kind == "Deployment" then del(.spec.template.spec.containers[].image) else . end;
-    {apps: ($apps | map(plain) | sort_by(.kind, .metadata.name)), server: ($server | map(plain) | sort_by(.kind, .metadata.name)), flux: $flux}'
+      | if .kind == "Deployment" then .spec.template.spec |= with_entries(if .key | test("ontainers$") then .value |= map(.image |= (tostring
+          | sub(":[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$"; " by tag and digest"))) else . end) else . end;
+    # How the apps layer is timed and judged healthy decides nothing here.
+    def timing: del(.spec.interval, .spec.timeout, .spec.retryInterval, .spec.dependsOn, .spec.healthChecks, .spec.healthCheckExprs, .spec.decryption);
+    {apps: ($apps | map(plain) | sort_by(.kind, .metadata.name)), server: ($server | map(plain) | sort_by(.kind, .metadata.name)), flux: ($flux | map(timing) | sort_by(.metadata.name))}'
 }
 # placeholders <repository>: every placeholder Flux would substitute in the broker's files, comments
 # included, other than the domain. One with a default, or one spread over lines, could delete what is
@@ -172,7 +178,8 @@ while IFS=$'\t' read -r file kind mutation; do
   esac
   [[ "${kind}" == new ]] || ! cmp -s "${work}/before" "${work}/loose/${path}" || fail "the loosening changed nothing: ${file} ${mutation}"
   if [[ -z "$(placeholders "${work}/loose")" && -z "$(named_elsewhere "${work}/loose")" ]]; then
-    reviewed "${work}/loose" >"${work}/loose.json" 2>/dev/null || true
+    # A loosening that only breaks the render would prove nothing.
+    reviewed "${work}/loose" >"${work}/loose.json" || fail "the loosened broker does not render: ${file} ${mutation}"
     ! diff -q "${golden}" "${work}/loose.json" >/dev/null || fail "this would pass unreviewed: ${file} ${mutation}"
   fi
   if [[ "${kind}" == new ]]; then rm -f "${work:?}/loose/${path:?}"; else cp "${work}/before" "${work}/loose/${path}"; fi
@@ -217,7 +224,13 @@ external-secret.yaml	object	.spec.data = []
 secret-store.yaml	object	.spec.provider = {}
 kustomization.yaml	object	.namePrefix = "x-"
 kustomization.yaml	object	.labels = [{"pairs": {"a": "b"}}]
-server/kustomization.yaml	object	.images = [{"name": "ghcr.io/octo-sts/app", "newName": "ghcr.io/other/app"}] | .commonAnnotations = {"a": "b"}
+server/kustomization.yaml	object	.images = [{"name": "ghcr.io/octo-sts/app", "newName": "ghcr.io/other/app", "newTag": "1.2.3"}]
+server/kustomization.yaml	object	.images = [{"name": "ghcr.io/octo-sts/app", "newTag": "0.14.4"}]
+server/kustomization.yaml	object	.images = [{"name": "docker.io/envoyproxy/envoy", "newName": "ghcr.io/other/envoy"}]
+server/kustomization.yaml	object	.commonAnnotations = {"a": "b"}
+k8s/clusters/prod/kustomization.yaml	object	.patches += [{"target": {"kind": "Kustomization"}, "patch": "- op: add\n  path: /spec/images\n  value: [{name: ghcr.io/octo-sts/app, newName: ghcr.io/other/app}]"}]
+k8s/clusters/base/flux-kustomization-apps.yaml	object	.spec.patches = [{"target": {"kind": "CiliumNetworkPolicy"}, "patch": "x"}]
+k8s/clusters/base/flux-kustomization-apps.yaml	object	.spec.postBuild.substitute = {"domain": "example.com"}
 k8s/providers/hetzner/apps/kustomization.yaml	object	.patches += [{"target": {"kind": "CiliumNetworkPolicy", "name": "allow-github-broker"}, "patch": "- op: remove\n  path: /spec/egress"}]
 k8s/clusters/prod/flux-kustomization-github-broker.yaml	object	.spec.patches = [{"patch": "x"}]
 k8s/clusters/prod/flux-kustomization-github-broker.yaml	object	.spec.images = [{"name": "ghcr.io/octo-sts/app", "newName": "ghcr.io/other/app"}]
@@ -225,7 +238,7 @@ k8s/clusters/prod/flux-kustomization-github-broker.yaml	object	.spec.path = "els
 k8s/clusters/prod/flux-kustomization-github-broker.yaml	object	.spec.postBuild.substitute = {"domain": "example.com"}
 k8s/providers/hetzner/infrastructure/open.yaml	new	kind: CiliumNetworkPolicy\nmetadata: {name: open, namespace: github-broker}\n
 CASES
-((loosenings == 46)) || fail "only ${loosenings} loosenings were tried"
+((loosenings == 52)) || fail "only ${loosenings} loosenings were tried"
 for bad in ghcr.io/evil/app:latest ghcr.io/octo-sts/app:0.14.4 'ghcr.io/octo-sts/app@sha256:0000000000000000000000000000000000000000000000000000000000000000' ghcr.io/octo-sts/app-x:1@sha256:0000000000000000000000000000000000000000000000000000000000000000; do
   [[ ! "${bad}" =~ ^ghcr\.io/octo-sts/app:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]] || fail "this octo-sts image would pass: ${bad}"
 done

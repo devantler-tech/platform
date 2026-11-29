@@ -312,6 +312,40 @@
       "apiVersion": "kustomize.toolkit.fluxcd.io/v1",
       "kind": "Kustomization",
       "metadata": {
+        "name": "apps",
+        "namespace": "flux-system"
+      },
+      "spec": {
+        "force": false,
+        "path": "providers/hetzner/apps",
+        "postBuild": {
+          "substituteFrom": [
+            {
+              "kind": "ConfigMap",
+              "name": "variables-base"
+            },
+            {
+              "kind": "ConfigMap",
+              "name": "variables-cluster"
+            },
+            {
+              "kind": "Secret",
+              "name": "variables-cluster"
+            }
+          ]
+        },
+        "prune": true,
+        "sourceRef": {
+          "kind": "OCIRepository",
+          "name": "flux-system"
+        },
+        "wait": true
+      }
+    },
+    {
+      "apiVersion": "kustomize.toolkit.fluxcd.io/v1",
+      "kind": "Kustomization",
+      "metadata": {
         "annotations": {
           "ksail.devantler.tech/reconcile-exclude": "true"
         },
@@ -319,14 +353,8 @@
         "namespace": "flux-system"
       },
       "spec": {
-        "dependsOn": [
-          {
-            "name": "apps"
-          }
-        ],
         "force": false,
-        "interval": "10m",
-        "path": "providers/__PROVIDER__/apps/github-broker/server",
+        "path": "providers/hetzner/apps/github-broker/server",
         "postBuild": {
           "substituteFrom": [
             {
@@ -340,12 +368,10 @@
           ]
         },
         "prune": true,
-        "retryInterval": "2m",
         "sourceRef": {
           "kind": "OCIRepository",
           "name": "flux-system"
         },
-        "timeout": "5m",
         "wait": true
       }
     }
@@ -574,6 +600,7 @@
                   "--log-level",
                   "warn"
                 ],
+                "image": "docker.io/envoyproxy/envoy by tag and digest",
                 "imagePullPolicy": "IfNotPresent",
                 "livenessProbe": {
                   "failureThreshold": 3,
@@ -658,6 +685,7 @@
                     "value": "none"
                   }
                 ],
+                "image": "ghcr.io/octo-sts/app by tag and digest",
                 "imagePullPolicy": "IfNotPresent",
                 "livenessProbe": {
                   "failureThreshold": 3,
