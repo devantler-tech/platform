@@ -157,7 +157,7 @@ owner='agentic-engineer 2026-11-11T05:15:00Z 0123456789abcdef'
 [[ "$(reply created MKCOL memory/)" == 201 ]] || fail "MKCOL did not create memory/: $(head -c 300 "${work}/created")"
 [[ "$(reply listed PROPFIND memory/ -H 'Depth: 1')" == 207 ]] || fail "PROPFIND did not list memory/: $(head -c 300 "${work}/listed")"
 grep -q 'multistatus' "${work}/listed" || fail 'the listing has no multistatus body'
-[[ "$(reply locked LOCK memory/ -H 'Timeout: Infinite' -H 'Content-Type: application/xml' --data-binary "${lockinfo/OWNER/${owner}}")" == 200 ]] ||
+[[ "$(reply locked LOCK memory/ -H 'Timeout: Second-14400' -H 'Content-Type: application/xml' --data-binary "${lockinfo/OWNER/${owner}}")" == 200 ]] ||
   fail "LOCK did not take the lease: $(head -c 300 "${work}/locked")"
 token="$(header locked Lock-Token)"
 [[ "${token}" =~ ^\<[0-9]+\>$ ]] || fail "the lease reply carried no Lock-Token: ${token}"
