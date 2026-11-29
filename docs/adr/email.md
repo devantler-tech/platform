@@ -459,6 +459,19 @@ configuration slice changes no running workload, public route or DNS record.
 Client setup, private credential handoff, migration, public sender-authentication
 proof and a production backup restore remain in #5030.
 
+### Rebuild on a restored store
+
+The native fixture gives the maintainer's account what a person adds (a second
+factor, public key, app password, identity, filter, calendar, task list and contact),
+runs the setup on a copy of the store and serves the copy. Every account, sign-in and
+item is as before; the agents' limits, the relay and the signing settings are the
+declared ones; new mail arrives, the drift check matches and the original store is
+unchanged. When the declared passwords are not the store's, they replace the three
+accounts' own, and the second factor and the app password stay. Not proven: the
+fixture is synthetic and copies a stopped store, the relay's password cannot be read
+back, and the production restore proof (run 46271434127) opens the restored store
+without the setup.
+
 ### Receiving continuity
 
 Private settings may optionally declare `maintainerAliases`, a list of up to
