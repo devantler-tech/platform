@@ -240,9 +240,9 @@ func render(v inputs) ([]byte, error) {
 	// The server signs nothing it sends; Amazon SES signs every relayed message.
 	// Upstream signs a signed-in sender's mail, delivery notices, Sieve replies and
 	// reports, each with two self-made keys (Ed25519 and RSA), and SES refuses a
-	// message with two DKIM-Signature headers ("Duplicate header"), so none of it
-	// is delivered. "false" is upstream's own value for "do not sign". A sender's
-	// mail is set on SenderAuth in 0.16.27 and on MtaStageData in the 1.x schema.
+	// message with two DKIM-Signature headers ("Duplicate header"). "false" is
+	// upstream's own value for "do not sign". A sender's mail is set on SenderAuth
+	// in 0.16.27 and on MtaStageData in the 1.x schema.
 	if profile.v1 {
 		stageData["dkimSignDomain"] = expression("false")
 	} else {
