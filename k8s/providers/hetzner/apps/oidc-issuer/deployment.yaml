@@ -3,11 +3,11 @@
 # its own service account, so anonymous access to the API server stays off.
 #
 # DARK: no route and no ingress rule lead here yet. Until the API server signs with the public issuer,
-# its discovery document names the API server's own address, which must not be published. The route
-# comes in its own change, after that switch is verified.
+# its discovery document names the former issuer, so no verifier of the public one would accept it.
+# The route comes in its own change, after that switch is verified.
 #
 # kubectl proxy is the whole program. It answers exactly two paths, refuses every method but GET and
-# HEAD, and accepts one Host. The role behind it allows only get on those two paths, so a request past
+# HEAD, and accepts one Host. (\Q and \E make the substituted domain literal, so its dots match only dots.) The role behind it allows only get on those two paths, so a request past
 # the filter would still be refused by the API server. (HEAD is refused there, as the role has no head.)
 # Both paths are exact: a doubled, dotted or encoded path never matches.
 apiVersion: apps/v1
@@ -60,7 +60,7 @@ spec:
             - proxy
             - --address=0.0.0.0
             - --port=8001
-            - --accept-hosts=^oidc\.${domain}$
+            - --accept-hosts=^oidc\.\Q${domain}\E$
             - --accept-paths=^/(\.well-known/openid-configuration|openid/v1/jwks)$
             - --reject-methods=^.?.?$,^.....+$,^[^G]..$,^G[^E].$,^GE[^T]$,^[^H]...$,^H[^E]..$,^HE[^A].$,^HEA[^D]$
           env:

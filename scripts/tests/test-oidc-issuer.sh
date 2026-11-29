@@ -37,7 +37,7 @@ done
 
 # Literal on purpose: Flux fills in the domain, and the backslash belongs to the regular expression.
 # shellcheck disable=SC2016
-args_want='["proxy","--address=0.0.0.0","--port=8001","--accept-hosts=^oidc\\.${domain}$","--accept-paths=^/(\\.well-known/openid-configuration|openid/v1/jwks)$","--reject-methods=^.?.?$,^.....+$,^[^G]..$,^G[^E].$,^GE[^T]$,^[^H]...$,^H[^E]..$,^HE[^A].$,^HEA[^D]$"]'
+args_want='["proxy","--address=0.0.0.0","--port=8001","--accept-hosts=^oidc\\.\\Q${domain}\\E$","--accept-paths=^/(\\.well-known/openid-configuration|openid/v1/jwks)$","--reject-methods=^.?.?$,^.....+$,^[^G]..$,^G[^E].$,^GE[^T]$,^[^H]...$,^H[^E]..$,^HE[^A].$,^HEA[^D]$"]'
 
 # check <rendered.json>: an array of the app's documents. Prints the first reason it is not acceptable.
 check() {
@@ -161,7 +161,7 @@ for path in "${documents[@]}"; do
   for method in POST PUT PATCH DELETE OPTIONS TRACE PROPFIND CONNECTX; do
     [[ "$(status "${method}" "${path}")" == 403 ]] || fail "the proxy lets ${method} ${path} through"
   done
-  for other in elsewhere.example oidcXplatform.example.test.evil.example "evil-${host}" "${host}.evil.example"; do
+  for other in elsewhere.example oidc.platformXexample.test oidc.platform.exampleXtest oidcXplatform.example.test.evil.example "evil-${host}" "${host}.evil.example"; do
     [[ "$(status GET "${path}" "${other}")" == 403 ]] || fail "the proxy accepts Host ${other}"
   done
 done
