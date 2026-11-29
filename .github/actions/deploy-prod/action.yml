@@ -66,10 +66,8 @@ runs:
           bash scripts/verify-prod-recovery-source.sh "${RECOVERY_SOURCE_SHA}"
         fi
 
-    # Everything below runs from the declared production inputs alone. The two
-    # gates above keep their pinned places. The signer gate gives the same
-    # answer in a working tree that holds only the inputs, which the command's
-    # tests prove. The recovery gate does nothing in a merge-queue deploy. In a
+    # Everything below runs from the declared production inputs alone. The
+    # recovery gate above keeps its pinned place. It does nothing in a merge-queue deploy. In a
     # manual deploy it reads the whole checkout, and the publisher runs it again
     # after the restriction, where it compares the files that remain.
     - name: 🧹 Keep only the declared production inputs

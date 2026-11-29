@@ -139,6 +139,12 @@ func wiringFault(ci, manual, rebuild, deploy string) string {
 	if len(manually) != 1 || manually[0].With[restrictInput] != "true" {
 		return "the manual deploy must call the action once with the restriction on"
 	}
+	// Nothing else may run in the manual deploy. The restriction removes tracked
+	// files only, so a step before it could leave an untracked copy behind.
+	if steps := cd.Jobs["deploy-prod"].Steps; len(steps) != 3 || !strings.HasPrefix(steps[0].Uses, "actions/checkout@") ||
+		!strings.HasPrefix(steps[1].Uses, "actions/setup-go@") || steps[2].Uses != actionUse || steps[2].If != "" || steps[2].Continue != nil {
+		return "the manual deploy must be exactly the checkout, the Go setup and the unconditional deploy"
+	}
 	// The restriction is a Go program, so each job that asks for it installs the
 	// pinned toolchain before the action runs.
 	for name, parsed := range map[string]workflow{"ci": queue, "cd": cd} {
@@ -235,6 +241,8 @@ func TestWorkflowsRunTheQueueAndManualDeploysFromProductionInputs(t *testing.T) 
 		}()},
 		"the manual deploy stops restricting": {ci, replace(manual, "          production-inputs-only: \"true\"\n", ""), rebuild, deploy},
 		"the manual deploy turns it off":      {ci, replace(manual, "production-inputs-only: \"true\"", "production-inputs-only: \"false\""), rebuild, deploy},
+		"the manual deploy runs a step before the action": {ci, replace(manual, "      - name: 🚀 Deploy to Production\n",
+			"      - run: cp SECURITY.md k8s/\n\n      - name: 🚀 Deploy to Production\n"), rebuild, deploy},
 		"the manual deploy has no Go": {ci, regexp.MustCompile(`uses: actions/setup-go@(\S+ # v\S+\n\s+with:\n\s+go-version-file: go\.mod\n\s+cache: false\n)`).
 			ReplaceAllString(manual, "uses: actions/setup-node@$1"), rebuild, deploy},
 		"the rebuild restricts before its scripts are proved": {ci, manual, replace(rebuild,
@@ -513,8 +521,8 @@ func TestReadsFromGitHistoryAreReviewed(t *testing.T) {
 		// base commit, of which only k8s/providers/hetzner is rendered.
 		"scripts/tests/test-pvc-prune-safety.sh": "archive cat-file",
 		// diff --quiet compares the working tree with its commit and reads no
-		// content into the deploy. After the restriction it compares the files that
-		// remain, which are all a restricted deploy can read.
+		// content into the deploy. After the restriction it compares the tracked
+		// files that remain.
 		"scripts/verify-prod-recovery-source.sh": "diff",
 		// show and ls-tree read the committed copy and mode of five named files: the
 		// wedding cipher, the production bootstrap kustomization and the three recipe
@@ -610,13 +618,18 @@ func TestTheRestrictedTreeIsSelfContained(t *testing.T) {
 	// The recovery gate runs again when a manual deploy publishes. It must still
 	// accept the restricted tree, and still refuse an edited production input.
 	unchanged := func() bool {
-		command := exec.Command("git", "--no-replace-objects", "-C", clone, "diff", "--quiet", "--no-ext-diff")
-		err := command.Run()
-		var exit *exec.ExitError
-		if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
-			t.Fatal(err)
+		for _, scope := range [][]string{nil, {"--cached"}} {
+			command := exec.Command("git", append([]string{"--no-replace-objects", "-C", clone, "diff", "--quiet", "--no-ext-diff"}, scope...)...)
+			err := command.Run()
+			var exit *exec.ExitError
+			if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+				t.Fatal(err)
+			}
+			if err != nil {
+				return false
+			}
 		}
-		return err == nil
+		return true
 	}
 	if !unchanged() {
 		t.Error("the recovery gate would refuse the restricted working tree")
