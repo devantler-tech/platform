@@ -33,26 +33,26 @@ func TestRestoredStorageMustBeSeparateEncryptedAndBoundToCreatedClaim(t *testing
 	csi := child(child(pv, "spec"), "csi")
 	setScratchKeyRefs(csi, i.namespace)
 	volume := object{"metadata": object{"name": "pvc-target-volume", "uid": "target-longhorn-uid"}, "spec": object{"encrypted": true, "numberOfReplicas": float64(3), "dataEngine": "v2"}}
-	if err := proveRestoredStorage(pvc, pv, volume, i, "target-claim-uid", "source-volume", false); err != nil {
+	if err := proveRestoredStorage(pvc, pv, volume, i, "target-claim-uid", "source-volume"); err != nil {
 		t.Fatal("isolated encrypted V2 restored volume was refused")
 	}
 	child(volume, "spec")["dataEngine"] = "v1"
-	if proveRestoredStorage(pvc, pv, volume, i, "target-claim-uid", "source-volume", false) == nil {
+	if proveRestoredStorage(pvc, pv, volume, i, "target-claim-uid", "source-volume") == nil {
 		t.Fatal("fresh recovery accepted legacy V1 storage")
 	}
 	child(volume, "spec")["dataEngine"] = "v2"
 	csi["nodePublishSecretRef"] = object{"name": "email-storage-key", "namespace": "private-mail"}
-	if proveRestoredStorage(pvc, pv, volume, i, "target-claim-uid", "source-volume", false) == nil {
+	if proveRestoredStorage(pvc, pv, volume, i, "target-claim-uid", "source-volume") == nil {
 		t.Fatal("restore accepted a volume bound to the live mailbox key")
 	}
 	setScratchKeyRefs(csi, i.namespace)
 	child(volume, "spec")["encrypted"] = false
-	if proveRestoredStorage(pvc, pv, volume, i, "target-claim-uid", "source-volume", false) == nil {
+	if proveRestoredStorage(pvc, pv, volume, i, "target-claim-uid", "source-volume") == nil {
 		t.Fatal("plaintext restored storage was accepted")
 	}
 	child(volume, "spec")["encrypted"] = true
 	child(pv, "spec")["claimRef"] = object{"namespace": "private-mail", "name": servingClaim, "uid": "source-claim-uid"}
-	if proveRestoredStorage(pvc, pv, volume, i, "target-claim-uid", "source-volume", false) == nil {
+	if proveRestoredStorage(pvc, pv, volume, i, "target-claim-uid", "source-volume") == nil {
 		t.Fatal("serving volume was accepted as isolated storage")
 	}
 }

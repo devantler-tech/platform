@@ -87,8 +87,6 @@ type recoveryDriver struct {
 	created map[string]bool
 	// verdicts are the closed census results of a verified restore.
 	verdicts map[string]string
-	// protection is set only for disposal of a retained copy; see verifyProtection.
-	protection protectionPoint
 }
 
 func (d *recoveryDriver) lookup(ctx context.Context, kind, name, ns string) (object, bool, error) {

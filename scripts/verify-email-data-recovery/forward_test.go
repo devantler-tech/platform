@@ -63,6 +63,35 @@ func TestMailboxSessionMustPreserveTheOriginalAccount(t *testing.T) {
 	}
 }
 
+// A real local HTTP server distinguishes readiness from successful transport.
+// This probe must send no credential and never follow a server-selected URL.
+func TestReaderHealthReportsStatusWithoutAuthenticationOrRedirects(t *testing.T) {
+	for _, status := range []int{200, 401, 403, 503, 302} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			targetReads := 0
+			target := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) { targetReads++ }))
+			defer target.Close()
+			source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "GET" || r.URL.Path != "/healthz/ready" || r.Header.Get("Authorization") != "" {
+					t.Error("probe sent an unexpected request or credential")
+				}
+				w.Header().Set("Location", target.URL)
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte("private-health-canary"))
+			}))
+			defer source.Close()
+			c, e := newMailboxClient(source.URL, "private-unused-credential")
+			if e != nil {
+				t.Fatal("local fixture refused")
+			}
+			got, e := readerHealth(context.Background(), c)
+			if e != nil || got != status || targetReads != 0 {
+				t.Fatal("health status was lost or redirect followed")
+			}
+		})
+	}
+}
+
 func TestSourceSessionFailureReportsOnlyTheApprovedCategory(t *testing.T) {
 	for _, tc := range []struct {
 		status int

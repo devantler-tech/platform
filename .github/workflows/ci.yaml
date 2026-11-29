@@ -272,7 +272,6 @@ jobs:
               - 'scripts/private-mail-config/**'
               - 'scripts/verify-email-data-recovery/**'
               - '.github/workflows/verify-email-data-recovery.yaml'
-              - '.github/workflows/observe-email-data-recovery.yaml'
               - 'ksail.yaml'
               - 'ksail.prod.yaml'
               - '.sops.yaml'
