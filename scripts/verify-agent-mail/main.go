@@ -1,0 +1,138 @@
+// Command verify-agent-mail proves what the agents' mail account may do on the
+// company mail server: submit to the maintainer, and nothing else. It reads the
+// account's credential from the macOS Keychain at run time and prints verdicts
+// only, never an address, a credential or a server reply.
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const (
+	server = "mail.devantler.tech"
+	port   = "465"
+	// The Keychain item the maintainer creates once; its account is the agents'
+	// address and its password the account's.
+	keychainService = "devantler-tech-agent-mail"
+	maintainer      = "ned@devantler.tech"
+	// example.com publishes a null MX, so nothing could be delivered there even
+	// if the server wrongly accepted it.
+	stranger = "nobody@example.com"
+)
+
+var addressPattern = regexp.MustCompile(`^[a-z0-9._-]{1,64}@devantler\.tech$`)
+
+type credential struct{ address, password string }
+
+// keychain reads the item through the system's own tool, which is the only
+// program its access list names.
+func keychain(ctx context.Context) (credential, error) {
+	refused := errors.New("keychain")
+	attributes, err := exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-s", keychainService).Output()
+	if err != nil {
+		return credential{}, refused
+	}
+	address := ""
+	for _, line := range strings.Split(string(attributes), "\n") {
+		if value, found := strings.CutPrefix(strings.TrimSpace(line), `"acct"<blob>="`); found {
+			address = strings.TrimSuffix(value, `"`)
+		}
+	}
+	password, err := exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-s", keychainService, "-w").Output()
+	if err != nil {
+		return credential{}, refused
+	}
+	found := credential{address, strings.TrimRight(string(password), "\r\n")}
+	if !addressPattern.MatchString(found.address) || found.address == maintainer || len(found.password) < 16 {
+		return credential{}, refused
+	}
+	return found, nil
+}
+
+// dialer opens one verified implicit-TLS connection to the submission port.
+type dialer func(ctx context.Context) (net.Conn, error)
+
+func submissionServer(ctx context.Context) (net.Conn, error) {
+	d := tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second}, Config: &tls.Config{ServerName: server, MinVersion: tls.VersionTLS12}}
+	return d.DialContext(ctx, "tcp", net.JoinHostPort(server, port))
+}
+
+func main() {
+	send := flag.Bool("send", false, "also submit one marked test message to the maintainer")
+	flag.Parse()
+	ctx, stop := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer stop()
+	account, err := keychain(ctx)
+	if err != nil {
+		fmt.Println("AGENT_MAIL=UNVERIFIED stage=keychain")
+		os.Exit(2)
+	}
+	os.Exit(run(ctx, submissionServer, account, *send, os.Stdout))
+}
+
+// run performs every check, each on a connection of its own, and reports all of
+// them: a refusal that does not hold must not hide another. The test message goes
+// out only when every check held, and sent says whether the server took it.
+func run(ctx context.Context, open dialer, account credential, send bool, out io.Writer) int {
+	type check struct {
+		name  string
+		prove func(*session) error
+	}
+	checks := []check{
+		{"anonymous-relay", func(s *session) error { return anonymousRefused(s, account.address) }},
+		{"maintainer-recipient", func(s *session) error { return recipientAccepted(s, account, maintainer) }},
+		{"other-recipient", func(s *session) error { return recipientRefused(s, account, stranger) }},
+		{"own-recipient", func(s *session) error { return recipientRefused(s, account, account.address) }},
+		{"second-recipient", func(s *session) error { return secondRecipientRefused(s, account) }},
+		{"other-sender", func(s *session) error { return senderRefused(s, account, maintainer) }},
+	}
+	failed, sent := false, false
+	report := func(c check) (bool, error) {
+		verdict, held := "VERIFIED", true
+		if err := attempt(ctx, open, c.prove); err != nil {
+			verdict, held, failed = "FAILED reason="+reason(err), false, true
+		}
+		_, err := fmt.Fprintf(out, "%s=%s\n", c.name, verdict)
+		return held, err
+	}
+	for _, c := range checks {
+		if _, err := report(c); err != nil {
+			return 2
+		}
+	}
+	if send && !failed {
+		held, err := report(check{"test-message", func(s *session) error { return submitTest(s, account) }})
+		if err != nil {
+			return 2
+		}
+		sent = held
+	}
+	summary, code := "PASS", 0
+	if failed {
+		summary, code = "UNVERIFIED", 1
+	}
+	if _, err := fmt.Fprintf(out, "AGENT_MAIL=%s sent=%t\n", summary, sent); err != nil {
+		return 2
+	}
+	return code
+}
+
+func attempt(ctx context.Context, open dialer, prove func(*session) error) error {
+	s, err := connect(ctx, open)
+	if err != nil {
+		return err
+	}
+	defer s.close()
+	return prove(s)
+}
