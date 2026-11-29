@@ -57,7 +57,7 @@ if attested="$(gh attestation verify "oci://${subject}@${digest}" --bundle-from-
   done
 fi
 
-if output="$(go run ./scripts/resolve-prod-convergence --digest "$digest" --subject "$subject" --main-ref "$main_ref")"; then
+if output="$(GOWORK=off go run ./scripts/resolve-prod-convergence --digest "$digest" --subject "$subject" --main-ref "$main_ref")"; then
   rc=0
 else
   rc=$?

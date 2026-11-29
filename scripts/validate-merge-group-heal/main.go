@@ -32,6 +32,7 @@ import (
 const expectedHealCondition = "always() && " +
 	"github.event_name == 'merge_group' && " +
 	"needs.changes.outputs.k8s == 'true' && " +
+	"needs.changes.outputs.production != 'false' && " +
 	"needs.deploy-prod.outputs.stopped_before_production != 'true' && " +
 	"(needs.deploy-prod.result == 'failure' || " +
 	"needs.deploy-prod.result == 'cancelled' || " +
@@ -230,7 +231,7 @@ func validateMembershipJob(workflow string) error {
 		},
 		{
 			line: "    if: github.event_name == 'merge_group' && " +
-				"needs.changes.outputs.k8s == 'true' && needs.deploy-prod.result == 'success'",
+				"needs.changes.outputs.k8s == 'true' && needs.changes.outputs.production != 'false' && needs.deploy-prod.result == 'success'",
 			description: "successful-deploy condition",
 		},
 		{line: "      pull-requests: read # read the PR's merge-queue state", description: "pull-request read permission"},

@@ -195,8 +195,9 @@ lock for 36 of 198 hours, 18%.
    would have carried. A recovery runs `main`'s copy
    of the list, so a script it needs must be on that list before a recovery step starts to call it. A queued change that matches the `k8s` filter deploys when anything on the list differs from
    its base, and also whenever the comparison cannot be made. A listed file the filter does not
-   match still deploys with the next change that does, as it did before. A change that does not deploy
-   still needs every validator its deploy would have waited for. Every workflow
+   match still deploys with the next change that does, as it did before. The deploy
+   job of a change that does not deploy still runs: it waits behind every validator and takes the
+   production lock, so nothing merges during a deploy or a recovery, and skips only publishing. Every workflow
    file and the Go module files stay on the list at first. The post-merge observer
    (`scripts/resolve-prod-convergence`) judges each merged change by the same rule. By the filter
    alone it would read production as behind after every change that did not deploy and redeploy

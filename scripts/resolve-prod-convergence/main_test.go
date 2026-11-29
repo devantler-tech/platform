@@ -529,7 +529,9 @@ func TestRunReportsFlagErrorsOnTheVerdictLine(t *testing.T) {
 func TestResolveJudgesMergedChangesAsTheQueueDid(t *testing.T) {
 	t.Parallel()
 
-	const list = "k8s/\n" + productioninputs.Path + "\n"
+	// The list leaves itself out, so a change to it counts only through what it names.
+	const renamed = "renamed"
+	const list = "k8s/\nother/\ntalos-gone/\n"
 	tests := []struct {
 		name    string
 		changes []map[string]string
@@ -537,15 +539,21 @@ func TestResolveJudgesMergedChangesAsTheQueueDid(t *testing.T) {
 	}{
 		{name: "filtered but not listed", changes: []map[string]string{{"talos-test/a.yaml": "1"}}, want: converged},
 		{name: "listed and filtered", changes: []map[string]string{{"k8s/app.yaml": "2"}}, want: behind},
-		{name: "listed but not filtered", changes: []map[string]string{{productioninputs.Path: list + "other/\n"}}, want: converged},
+		{name: "listed but not filtered", changes: []map[string]string{{"k8s-notes": "1"}}, want: converged},
 		{name: "one change holds a filtered path and a listed one",
-			changes: []map[string]string{{"talos-test/a.yaml": "1", productioninputs.Path: list + "other/\n"}}, want: behind},
+			changes: []map[string]string{{"talos-test/a.yaml": "1", "other/a": "1"}}, want: behind},
 		{name: "two changes hold one half each",
-			changes: []map[string]string{{"talos-test/a.yaml": "1"}, {productioninputs.Path: list + "other/\n"}}, want: converged},
+			changes: []map[string]string{{"talos-test/a.yaml": "1"}, {"other/a": "1"}}, want: converged},
+		{name: "a later change holds the filtered half",
+			changes: []map[string]string{{"other/a": "1"}, {"talos-test/a.yaml": "1"}}, want: converged},
 		{name: "the deploying change is not the last", changes: []map[string]string{{"k8s/app.yaml": "2"}, {"docs/readme.md": "2"}}, want: behind},
 		{name: "a change takes its file off the list",
-			changes: []map[string]string{{"talos-test/a.yaml": "1", productioninputs.Path: "k8s/\ntalos-test/\n"}}, want: behind},
+			changes: []map[string]string{{"talos-gone/a.yaml": "1", productioninputs.Path: "k8s/\nother/\n"}}, want: behind},
+		{name: "a change puts its file on the list",
+			changes: []map[string]string{{"talos-test/a.yaml": "1", productioninputs.Path: list + "talos-test/\n"}}, want: behind},
 		{name: "the list is gone after the change", changes: []map[string]string{{"talos-test/a.yaml": "1", productioninputs.Path: ""}}, want: behind},
+		{name: "a rename moves a listed file off the list",
+			changes: []map[string]string{{"talos-gone/seed.yaml": renamed, "talos-test/a.yaml": "1"}}, want: behind},
 		{name: "the list was unreadable before the change",
 			changes: []map[string]string{{productioninputs.Path: "k8s/*\n"}, {"talos-test/a.yaml": "1"}}, want: behind},
 	}
@@ -556,11 +564,16 @@ func TestResolveJudgesMergedChangesAsTheQueueDid(t *testing.T) {
 			gitCmd(t, dir, "init", "--quiet", "--initial-branch=main")
 			writeFile(t, dir, ".github/workflows/ci.yaml", fixtureWorkflow)
 			writeFile(t, dir, "k8s/app.yaml", "1")
+			writeFile(t, dir, "talos-gone/seed.yaml", strings.Repeat("line\n", 20))
 			writeFile(t, dir, "docs/readme.md", "1")
 			writeFile(t, dir, productioninputs.Path, list)
 			base := commitAll(t, dir, "base")
 			for _, change := range tt.changes {
 				for name, content := range change {
+					if content == renamed {
+						gitCmd(t, dir, "mv", name, "renamed-"+filepath.Base(name))
+						continue
+					}
 					writeFile(t, dir, name, content)
 				}
 				commitAll(t, dir, "change")
@@ -583,5 +596,19 @@ func TestResolveRefusesAHistoryItCannotWalk(t *testing.T) {
 	got := resolve(configFor(f), stubFor(t, verifiedAttestation(f.ejected)).runner())
 	if got.verdict != unknown {
 		t.Fatalf("verdict = %s (%s), want UNKNOWN", got.verdict, got.detail)
+	}
+
+	// A merge commit is one change, however many commits its other side holds.
+	writeFile(t, f.dir, productioninputs.Path, "k8s/\n")
+	base := commitAll(t, f.dir, "list")
+	gitCmd(t, f.dir, "checkout", "--quiet", "-b", "side")
+	for _, content := range []string{"1", "2"} {
+		writeFile(t, f.dir, "talos-test/a.yaml", content)
+		commitAll(t, f.dir, "side "+content)
+	}
+	gitCmd(t, f.dir, "checkout", "--quiet", "main")
+	gitCmd(t, f.dir, "merge", "--quiet", "--no-ff", "-m", "merge side", "side")
+	if got := resolve(configFor(f), stubFor(t, verifiedAttestation(base)).runner()); got.verdict != converged {
+		t.Fatalf("verdict = %s (%s), want CONVERGED", got.verdict, got.detail)
 	}
 }
