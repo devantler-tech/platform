@@ -190,17 +190,17 @@ lock for 36 of 198 hours, 18%.
    outside it cannot influence the deploy. A script or file the deploy runs but the list misses
    fails the deploy. A step that only scans a directory, or that skips its work when a file is
    absent, would do less without failing, so each step is audited for both when the list is
-   introduced. The first delivery restricts the merge-queue deploy only, and no change skips its
-   deploy yet. Before one may, the recovery, manual and rebuild deploys run from the same list too.
-   Otherwise a file outside the list could still reach production through one of them, without the
-   proof its own change would have carried. All of them do so now. A recovery runs `main`'s copy
-   of the list, so a script it needs must be on that list before a recovery step starts to call it. From then on a queued change deploys when anything on
-   the list differs from its base, and also whenever the comparison cannot be made. Every workflow
-   file and the Go module files stay on the list at first. The post-merge observer must judge
-   whether production is behind `main` by the same list. Today it uses the `k8s` filter
-   (`scripts/resolve-prod-convergence`); left as it is, it would read production as behind after
-   every change that did not deploy and redeploy `main`, and the saving would be gone. It changes
-   in the delivery that first lets a change skip its deploy.
+   introduced. The merge-queue, recovery, manual and rebuild deploys all run from it. Otherwise a file outside
+   the list could still reach production through one of them, without the proof its own change
+   would have carried. A recovery runs `main`'s copy
+   of the list, so a script it needs must be on that list before a recovery step starts to call it. A queued change that matches the `k8s` filter deploys when anything on the list differs from
+   its base, and also whenever the comparison cannot be made. A listed file the filter does not
+   match still deploys with the next change that does, as it did before. A change that does not deploy
+   still needs every validator its deploy would have waited for. Every workflow
+   file and the Go module files stay on the list at first. The post-merge observer
+   (`scripts/resolve-prod-convergence`) judges each merged change by the same rule. By the filter
+   alone it would read production as behind after every change that did not deploy and redeploy
+   `main`, and the saving would be gone.
 3. **Pull-request checks do less runner work where that costs no proof**: run the Go validation
    once ([#6204](https://github.com/devantler-tech/platform/issues/6204)), push a change once per
    round ([monorepo#5009](https://github.com/devantler-tech/monorepo/issues/5009)), and reduce the

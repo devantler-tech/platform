@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/devantler-tech/platform/internal/productioninputs"
 )
 
 const testDigest = "sha256:6cb49cc4c4c2c66b451150ffcd393959fe3630715fddb733046cad04174ab046"
@@ -518,5 +520,68 @@ func TestRunReportsFlagErrorsOnTheVerdictLine(t *testing.T) {
 	lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
 	if got != 2 || len(lines) != 1 || !strings.HasPrefix(lines[0], "UNKNOWN ") {
 		t.Fatalf("run() = %d, %q; want exit 2 and one UNKNOWN line", got, out.String())
+	}
+}
+
+// A change that touches no production input merges without a deploy, so production
+// is not behind it. Each merged change is judged as the queue judged it: alone, by
+// the paths filter and by the list before and after it.
+func TestResolveJudgesMergedChangesAsTheQueueDid(t *testing.T) {
+	t.Parallel()
+
+	const list = "k8s/\n" + productioninputs.Path + "\n"
+	tests := []struct {
+		name    string
+		changes []map[string]string
+		want    verdict
+	}{
+		{name: "filtered but not listed", changes: []map[string]string{{"talos-test/a.yaml": "1"}}, want: converged},
+		{name: "listed and filtered", changes: []map[string]string{{"k8s/app.yaml": "2"}}, want: behind},
+		{name: "listed but not filtered", changes: []map[string]string{{productioninputs.Path: list + "other/\n"}}, want: converged},
+		{name: "one change holds a filtered path and a listed one",
+			changes: []map[string]string{{"talos-test/a.yaml": "1", productioninputs.Path: list + "other/\n"}}, want: behind},
+		{name: "two changes hold one half each",
+			changes: []map[string]string{{"talos-test/a.yaml": "1"}, {productioninputs.Path: list + "other/\n"}}, want: converged},
+		{name: "the deploying change is not the last", changes: []map[string]string{{"k8s/app.yaml": "2"}, {"docs/readme.md": "2"}}, want: behind},
+		{name: "a change takes its file off the list",
+			changes: []map[string]string{{"talos-test/a.yaml": "1", productioninputs.Path: "k8s/\ntalos-test/\n"}}, want: behind},
+		{name: "the list is gone after the change", changes: []map[string]string{{"talos-test/a.yaml": "1", productioninputs.Path: ""}}, want: behind},
+		{name: "the list was unreadable before the change",
+			changes: []map[string]string{{productioninputs.Path: "k8s/*\n"}, {"talos-test/a.yaml": "1"}}, want: behind},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			gitCmd(t, dir, "init", "--quiet", "--initial-branch=main")
+			writeFile(t, dir, ".github/workflows/ci.yaml", fixtureWorkflow)
+			writeFile(t, dir, "k8s/app.yaml", "1")
+			writeFile(t, dir, "docs/readme.md", "1")
+			writeFile(t, dir, productioninputs.Path, list)
+			base := commitAll(t, dir, "base")
+			for _, change := range tt.changes {
+				for name, content := range change {
+					writeFile(t, dir, name, content)
+				}
+				commitAll(t, dir, "change")
+			}
+			got := resolve(configFor(fixture{dir: dir}), stubFor(t, verifiedAttestation(base)).runner())
+			if got.verdict != tt.want {
+				t.Fatalf("verdict = %s (%s), want %s", got.verdict, got.detail, tt.want)
+			}
+		})
+	}
+}
+
+// A history that does not lead to main one change at a time could hide a change
+// that selected a deploy, so it is never judged.
+func TestResolveRefusesAHistoryItCannotWalk(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	gitCmd(t, f.dir, "merge", "--quiet", "--no-ff", "-m", "merge", "ejected")
+
+	got := resolve(configFor(f), stubFor(t, verifiedAttestation(f.ejected)).runner())
+	if got.verdict != unknown {
+		t.Fatalf("verdict = %s (%s), want UNKNOWN", got.verdict, got.detail)
 	}
 }

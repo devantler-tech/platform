@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/devantler-tech/platform/internal/productioninputs"
 )
 
 const (
@@ -28,7 +30,7 @@ const (
 	classifierStep = `answer=production=true
 checked_out="$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null || true)"
 if [ -n "$QUEUE_HEAD_SHA" ] && [ "$checked_out" = "$QUEUE_HEAD_SHA" ] &&
-  git diff --quiet --end-of-options "$QUEUE_BASE_SHA" "$QUEUE_HEAD_SHA" -- scripts/production-inputs go.mod go.sum .github/workflows/ci.yaml 2>/dev/null; then
+  git diff --quiet --end-of-options "$QUEUE_BASE_SHA" "$QUEUE_HEAD_SHA" -- scripts/production-inputs internal/productioninputs go.mod go.sum .github/workflows/ci.yaml 2>/dev/null; then
   reported="$(go run ./scripts/production-inputs changed --base "$QUEUE_BASE_SHA" --head "$QUEUE_HEAD_SHA" || true)"
   if [ "$reported" = production=false ]; then
     answer=production=false
@@ -74,6 +76,8 @@ type step struct {
 
 type workflow struct {
 	Jobs map[string]struct {
+		If      string            `yaml:"if"`
+		Needs   any               `yaml:"needs"`
 		Outputs map[string]string `yaml:"outputs"`
 		Steps   []step            `yaml:"steps"`
 	} `yaml:"jobs"`
@@ -235,7 +239,121 @@ func wiringFault(ci, manual, rebuild, deploy string) string {
 	if classified != 1 {
 		return "the changes job must classify production inputs exactly once"
 	}
+	return selectionFault(queue)
+}
+
+// deploySelection is the only condition under which a queued change deploys.
+const deploySelection = "github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true' && needs.changes.outputs.production != 'false'"
+
+// requiredDeployStep finds the step that holds the merge to the selected deployment.
+func requiredDeployStep(queue workflow) (step, int) {
+	var found step
+	count := 0
+	for _, candidate := range queue.Jobs["ci-required-checks"].Steps {
+		if _, reads := candidate.Env["DEPLOY_RESULT"]; reads {
+			found = candidate
+			count++
+		}
+	}
+	return found, count
+}
+
+// selectionFault names the first way the deploy, the wait before it and the
+// required check stop following the classifier's answer together.
+func selectionFault(queue workflow) string {
+	for _, job := range []string{"wait-for-production-turn", "deploy-prod"} {
+		if queue.Jobs[job].If != deploySelection {
+			return job + " must run for exactly the changes that deploy"
+		}
+	}
+	required, count := requiredDeployStep(queue)
+	if count != 1 || required.If != "" || required.Continue != nil || required.Uses != "" || required.Shell != "" {
+		return "exactly one plain step must require the selected deployment"
+	}
+	needed := func(job string) []string {
+		listed, _ := queue.Jobs[job].Needs.([]any)
+		var names []string
+		for _, name := range listed {
+			text, _ := name.(string)
+			names = append(names, text)
+		}
+		return names
+	}
+	gate := needed("ci-required-checks")
+	var results []string
+	for _, name := range needed("deploy-prod") {
+		if !contains(gate, name) {
+			return "the required check must need " + name + ", which the deploy waits for"
+		}
+		if name != "wait-for-production-turn" {
+			results = append(results, "${{ needs."+name+".result }}")
+		}
+	}
+	if len(results) == 0 || required.Env["VALIDATOR_RESULTS"] != strings.Join(results, " ") {
+		return "a skipped deployment must require every validator the deployment waits for"
+	}
+	for name, value := range map[string]string{
+		"EVENT_NAME":         "${{ github.event_name }}",
+		"K8S_CHANGED":        "${{ needs.changes.outputs.k8s }}",
+		"PRODUCTION_CHANGED": "${{ needs.changes.outputs.production }}",
+		"DEPLOY_RESULT":      "${{ needs.deploy-prod.result }}",
+		"WAIT_RESULT":        "${{ needs.wait-for-production-turn.result }}",
+	} {
+		if required.Env[name] != value {
+			return "the required check must read " + name + " from the workflow"
+		}
+	}
 	return ""
+}
+
+// The required check accepts a skipped deployment for exactly one kind of queued
+// change, and only beside complete validation.
+func TestRequiredCheckHoldsTheSelectedDeployment(t *testing.T) {
+	root := repositoryRoot(t)
+	var queue workflow
+	if err := yaml.Unmarshal([]byte(readFile(t, root, workflowPath)), &queue); err != nil {
+		t.Fatal(err)
+	}
+	required, count := requiredDeployStep(queue)
+	if count != 1 {
+		t.Fatalf("found %d steps that read the deployment's result, want 1", count)
+	}
+	results := []string{"success", "failure", "cancelled", "skipped"}
+	tried := 0
+	for _, event := range []string{"merge_group", "pull_request", "push"} {
+		for _, k8s := range []string{"true", "false", ""} {
+			for _, production := range []string{"true", "false", ""} {
+				for _, deployed := range results {
+					for _, waited := range []string{"success", "skipped"} {
+						for _, validators := range []string{"success success", "success skipped", "failure success"} {
+							skips := event == "merge_group" && k8s == "true" && production == "false"
+							want := false
+							switch {
+							case skips:
+								want = deployed == "skipped" && waited == "skipped" && validators == "success success"
+							case event == "merge_group" && k8s == "true":
+								want = deployed == "success"
+							case (event == "merge_group" && k8s == "false") || (event == "pull_request" && (k8s == "true" || k8s == "false")):
+								want = deployed == "skipped"
+							}
+							command := exec.Command("bash", "-e", "-o", "pipefail", "-c", required.Run)
+							command.Env = append(os.Environ(), "EVENT_NAME="+event, "K8S_CHANGED="+k8s, "PRODUCTION_CHANGED="+production,
+								"DEPLOY_RESULT="+deployed, "WAIT_RESULT="+waited, "VALIDATOR_RESULTS="+validators)
+							output, err := command.CombinedOutput()
+							tried++
+							if (err == nil) != want {
+								t.Errorf("event=%q k8s=%q production=%q deploy=%q wait=%q validators=%q: passed=%t, want %t: %s",
+									event, k8s, production, deployed, waited, validators, err == nil, want, output)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if tried != 3*3*3*4*2*3 {
+		t.Fatalf("tried %d combinations", tried)
+	}
 }
 
 func TestWorkflowsRunEveryDeployFromProductionInputs(t *testing.T) {
@@ -301,7 +419,7 @@ func TestWorkflowsRunEveryDeployFromProductionInputs(t *testing.T) {
 			"          recovery-source-sha: ${{ github.sha }}\n          ghcr-token",
 			"          production-inputs-only: \"true\"\n          recovery-source-sha: ${{ github.sha }}\n          ghcr-token"), deploy},
 		"the classifier starts from false": {replace(ci, "          answer=production=true\n", "          answer=production=false\n"), manual, rebuild, deploy},
-		"the classifier may judge its own change": {replace(ci, " -- scripts/production-inputs go.mod go.sum .github/workflows/ci.yaml 2>/dev/null; then\n",
+		"the classifier may judge its own change": {replace(ci, " -- scripts/production-inputs internal/productioninputs go.mod go.sum .github/workflows/ci.yaml 2>/dev/null; then\n",
 			" -- go.mod go.sum 2>/dev/null; then\n"), manual, rebuild, deploy},
 		"the checked-out commit is not confirmed": {replace(ci, "          if [ -n \"$QUEUE_HEAD_SHA\" ] && [ \"$checked_out\" = \"$QUEUE_HEAD_SHA\" ] &&\n",
 			"          if [ -n \"$QUEUE_HEAD_SHA\" ] &&\n"), manual, rebuild, deploy},
@@ -314,6 +432,13 @@ func TestWorkflowsRunEveryDeployFromProductionInputs(t *testing.T) {
 		"the classifier runs for pull requests only": {replace(ci, "        id: production-inputs\n        if: github.event_name == 'merge_group'\n",
 			"        id: production-inputs\n        if: github.event_name == 'pull_request'\n"), manual, rebuild, deploy},
 		"the answer is not exported": {replace(ci, "      production: ${{ steps.production-inputs.outputs.production }}\n", ""), manual, rebuild, deploy},
+		"the deploy ignores the answer": {replace(ci, "    # \"false\" skips it: a missing answer deploys (#5077).\n    if: "+deploySelection+"\n",
+			"    if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true'\n"), manual, rebuild, deploy},
+		"a missing answer skips the deploy":       {strings.ReplaceAll(ci, "needs.changes.outputs.production != 'false'", "needs.changes.outputs.production == 'true'"), manual, rebuild, deploy},
+		"the required check reads another answer": {replace(ci, "          PRODUCTION_CHANGED: ${{ needs.changes.outputs.production }}\n", "          PRODUCTION_CHANGED: \"false\"\n"), manual, rebuild, deploy},
+		"a skipped deploy forgets a validator": {replace(ci, "            ${{ needs.validate-matcher-efficacy.result }}\n            ${{ needs.validate-talos.result }}\n            ${{ needs.validate-root-verify-merge-group.result }}\n            ${{ needs.validate-rgd-templates-merge-group.result }}\n        run:",
+			"            ${{ needs.validate-talos.result }}\n            ${{ needs.validate-root-verify-merge-group.result }}\n            ${{ needs.validate-rgd-templates-merge-group.result }}\n        run:"), manual, rebuild, deploy},
+		"the required check may be skipped": {replace(ci, "      - name: 🚀 Require the selected production deployment\n", "      - name: 🚀 Require the selected production deployment\n        if: false\n"), manual, rebuild, deploy},
 	} {
 		if wiringFault(mutated[0], mutated[1], mutated[2], mutated[3]) == "" {
 			t.Errorf("%s: the wiring check did not notice", name)
@@ -416,7 +541,7 @@ func contains(values []string, wanted string) bool {
 
 func TestTheListCoversEverythingTheDeployCanReach(t *testing.T) {
 	root := repositoryRoot(t)
-	list, err := parseInputs(readFile(t, root, listPath))
+	list, err := productioninputs.Parse(readFile(t, root, listPath))
 	if err != nil {
 		t.Fatal(err)
 	}

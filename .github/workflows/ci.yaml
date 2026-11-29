@@ -197,8 +197,8 @@ jobs:
       talos: ${{ steps.filter.outputs.talos }}
       queue_receipt: ${{ steps.queue-receipt.outputs.receipt }}
       # Whether a queued change alters anything a production deploy can read; empty
-      # on pull requests. Reported only: the deploy below still follows the k8s
-      # filter (#5077).
+      # on pull requests. A change that matches the k8s filter deploys unless this is
+      # an explicit "false" (#5077).
       production: ${{ steps.production-inputs.outputs.production }}
     steps:
       - name: 📑 Checkout
@@ -238,7 +238,7 @@ jobs:
           answer=production=true
           checked_out="$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null || true)"
           if [ -n "$QUEUE_HEAD_SHA" ] && [ "$checked_out" = "$QUEUE_HEAD_SHA" ] &&
-            git diff --quiet --end-of-options "$QUEUE_BASE_SHA" "$QUEUE_HEAD_SHA" -- scripts/production-inputs go.mod go.sum .github/workflows/ci.yaml 2>/dev/null; then
+            git diff --quiet --end-of-options "$QUEUE_BASE_SHA" "$QUEUE_HEAD_SHA" -- scripts/production-inputs internal/productioninputs go.mod go.sum .github/workflows/ci.yaml 2>/dev/null; then
             reported="$(go run ./scripts/production-inputs changed --base "$QUEUE_BASE_SHA" --head "$QUEUE_HEAD_SHA" || true)"
             if [ "$reported" = production=false ]; then
               answer=production=false
@@ -791,6 +791,7 @@ jobs:
               # The production input list, its classifier and its tests decide what a
               # deploy may read (#5077), so a change to any of them takes the deploy.
               - 'scripts/production-inputs/**'
+              - 'internal/productioninputs/**'
               - 'scripts/validate-merge-group-heal/**'
               - 'scripts/run-ksail-prod.sh'
               - '.github/actions/deploy-prod/**'
@@ -4309,7 +4310,7 @@ jobs:
   wait-for-production-turn:
     name: 🧾 Wait for the production deployment turn
     needs: [changes]
-    if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true'
+    if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true' && needs.changes.outputs.production != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -4360,7 +4361,9 @@ jobs:
         validate-rgd-templates-merge-group,
         wait-for-production-turn,
       ]
-    if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true'
+    # A change that alters no production input has nothing to deploy. Only an explicit
+    # "false" skips it: a missing answer deploys (#5077).
+    if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true' && needs.changes.outputs.production != 'false'
     runs-on: ubuntu-latest
     environment: prod
     # Shared with the CD workflow (cd.yaml) so a manual deploy and a
@@ -4884,11 +4887,43 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           K8S_CHANGED: ${{ needs.changes.outputs.k8s }}
+          PRODUCTION_CHANGED: ${{ needs.changes.outputs.production }}
           DEPLOY_RESULT: ${{ needs.deploy-prod.result }}
+          WAIT_RESULT: ${{ needs.wait-for-production-turn.result }}
+          # A deploy starts only after every one of these succeeded. Without a deploy
+          # nothing else would refuse one that was skipped, so this step does.
+          VALIDATOR_RESULTS: >-
+            ${{ needs.changes.result }}
+            ${{ needs.validate-repository-guards.result }}
+            ${{ needs.validate-independent-guards.result }}
+            ${{ needs.test-publish-release-recovery.result }}
+            ${{ needs.validate-go-regressions.result }}
+            ${{ needs.validate-webapp-compiler.result }}
+            ${{ needs.validate-floating-image-tags.result }}
+            ${{ needs.validate-helm-post-renderers.result }}
+            ${{ needs.validate-eks-authorization.result }}
+            ${{ needs.validate-publication-contract.result }}
+            ${{ needs.validate-matcher-efficacy.result }}
+            ${{ needs.validate-talos.result }}
+            ${{ needs.validate-root-verify-merge-group.result }}
+            ${{ needs.validate-rgd-templates-merge-group.result }}
         run: |
-          case "$EVENT_NAME:$K8S_CHANGED" in
-            merge_group:true) expected=success ;;
-            merge_group:false|pull_request:true|pull_request:false) expected=skipped ;;
+          case "$EVENT_NAME:$K8S_CHANGED:$PRODUCTION_CHANGED" in
+            merge_group:true:false)
+              expected=skipped
+              if [ "$WAIT_RESULT" != skipped ]; then
+                echo "::error::The wait for a production turn was $WAIT_RESULT although nothing deploys"
+                exit 1
+              fi
+              for result in $VALIDATOR_RESULTS; do
+                if [ "$result" != success ]; then
+                  echo "::error::A change may skip its deployment only when every validator the deployment waits for succeeded; one was $result"
+                  exit 1
+                fi
+              done
+              ;;
+            merge_group:true:*) expected=success ;;
+            merge_group:false:*|pull_request:true:*|pull_request:false:*) expected=skipped ;;
             *) echo '::error::Cannot determine production deployment selection'; exit 1 ;;
           esac
           if [ "$DEPLOY_RESULT" != "$expected" ]; then

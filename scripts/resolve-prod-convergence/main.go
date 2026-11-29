@@ -11,8 +11,8 @@
 //
 // It prints one line, "<VERDICT> <detail>", and exits with:
 //
-//	0  CONVERGED  the attested commit is main, or an ancestor with no deploy-input change since
-//	1  BEHIND     an ancestor of main, but a deploy input changed since (prod missed a merge)
+//	0  CONVERGED  the attested commit is main, or an ancestor and nothing merged since selects a deploy
+//	1  BEHIND     an ancestor of main, but a change merged since selects a deploy (prod missed it)
 //	1  DIVERGED   not reachable from main; redeploying main converges it
 //	2  UNKNOWN    anything could not be read or verified; never reported as CONVERGED
 //
@@ -30,9 +30,13 @@
 // published again from another run. Each attested commit is judged, and the
 // least converged verdict wins.
 //
-// Deploy inputs are the paths-filter patterns of the `changes` job in
-// .github/workflows/ci.yaml, read at the main revision being compared, so this
-// command and the deploy trigger cannot disagree about what a deploy input is.
+// A merged change missed its deploy when the merge queue would have deployed it:
+// it touches a path the `k8s` paths-filter of the `changes` job in
+// .github/workflows/ci.yaml names, read at the main revision being compared, and
+// a path the production input list covers, read before and after the change. Both
+// halves come from where the deploy trigger reads them, so this command and the
+// trigger cannot disagree. Each merged change is judged on its own, as the queue
+// judged it. A list that cannot be read counts every path, as it does there.
 //
 // The caller must have each attested commit's object locally (for an ejected
 // merge-group artifact, fetch it by SHA first); a missing object is UNKNOWN.
@@ -51,6 +55,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/devantler-tech/platform/internal/productioninputs"
 )
 
 type verdict string
@@ -199,25 +205,139 @@ func (j *judge) commit(commit string) (result, error) {
 		return result{}, err
 	}
 
-	changed, err := gitOutputRaw(j.cfg, j.run, "diff", "--name-only", "--no-renames", "-z", commit, j.mainSHA, "--")
+	input, pattern, err := j.filterMatch(commit, j.mainSHA)
 	if err != nil {
-		return result{}, fmt.Errorf("diff %s..%s: %w", commit, j.mainSHA, err)
+		return result{}, err
 	}
-	for _, path := range strings.Split(string(changed), "\x00") {
-		if path == "" {
-			continue
+	if input == "" {
+		return result{verdict: converged, detail: fmt.Sprintf("prod runs %s; no deploy input changed up to main %s", commit, j.mainSHA)}, nil
+	}
+
+	merged, err := j.mergedChanges(commit)
+	if err != nil {
+		return result{}, err
+	}
+	for _, change := range merged {
+		deploys, err := j.deploys(change)
+		if err != nil {
+			return result{}, err
 		}
+		if deploys {
+			return result{
+				verdict: behind,
+				detail: fmt.Sprintf("prod runs %s; %s, merged to main %s since, selects a deploy; deploy input %s changed (pattern %s)",
+					commit, change.commit, j.mainSHA, input, pattern),
+			}, nil
+		}
+	}
+	return result{
+		verdict: converged,
+		detail: fmt.Sprintf("prod runs %s; none of the %d changes merged up to main %s selects a deploy",
+			commit, len(merged), j.mainSHA),
+	}, nil
+}
+
+// filterMatch returns the first path between two commits that the paths filter
+// names, and the pattern that names it. Both are empty when none does.
+func (j *judge) filterMatch(from, to string) (string, string, error) {
+	paths, err := j.changedPaths(from, to)
+	if err != nil {
+		return "", "", err
+	}
+	for _, path := range paths {
 		for i, m := range j.matchers {
 			if m.MatchString(path) {
-				return result{
-					verdict: behind,
-					detail: fmt.Sprintf("prod runs %s; main %s changed deploy input %s (pattern %s)",
-						commit, j.mainSHA, path, j.patterns[i]),
-				}, nil
+				return path, j.patterns[i], nil
 			}
 		}
 	}
-	return result{verdict: converged, detail: fmt.Sprintf("prod runs %s; no deploy input changed up to main %s", commit, j.mainSHA)}, nil
+	return "", "", nil
+}
+
+func (j *judge) changedPaths(from, to string) ([]string, error) {
+	changed, err := gitOutputRaw(j.cfg, j.run, "diff", "--name-only", "--no-renames", "-z", from, to, "--")
+	if err != nil {
+		return nil, fmt.Errorf("diff %s..%s: %w", from, to, err)
+	}
+	var paths []string
+	for _, path := range strings.Split(string(changed), "\x00") {
+		if path != "" {
+			paths = append(paths, path)
+		}
+	}
+	return paths, nil
+}
+
+// mergedChange is one step of main: a commit and what it was merged onto.
+type mergedChange struct {
+	parent, commit string
+}
+
+// mergedChanges lists the steps main took from the attested commit, in order. It
+// refuses a history that does not lead from one to the other step by step, because
+// a step it cannot see could have selected a deploy.
+func (j *judge) mergedChanges(from string) ([]mergedChange, error) {
+	listed, err := gitOutput(j.cfg, j.run, "rev-list", "--reverse", "--first-parent", from+".."+j.mainSHA)
+	if err != nil {
+		return nil, fmt.Errorf("list the changes %s..%s: %w", from, j.mainSHA, err)
+	}
+	var merged []mergedChange
+	parent := from
+	for _, commit := range strings.Fields(listed) {
+		if !commitPattern.MatchString(commit) {
+			return nil, fmt.Errorf("git listed %q, not a commit", commit)
+		}
+		actual, err := gitOutput(j.cfg, j.run, "rev-parse", "--verify", "--end-of-options", commit+"^1")
+		if err != nil {
+			return nil, fmt.Errorf("read the parent of %s: %w", commit, err)
+		}
+		if actual != parent {
+			return nil, fmt.Errorf("main does not lead from %s to %s one change at a time", from, j.mainSHA)
+		}
+		merged = append(merged, mergedChange{parent: parent, commit: commit})
+		parent = commit
+	}
+	if parent != j.mainSHA {
+		return nil, fmt.Errorf("main does not lead from %s to %s one change at a time", from, j.mainSHA)
+	}
+	return merged, nil
+}
+
+// deploys reports whether the merge queue deploys this change: it matches the
+// paths filter and touches a path the list covers before or after it.
+func (j *judge) deploys(change mergedChange) (bool, error) {
+	input, _, err := j.filterMatch(change.parent, change.commit)
+	if err != nil || input == "" {
+		return false, err
+	}
+	before, readable := j.productionInputs(change.parent)
+	if !readable {
+		return true, nil
+	}
+	after, readable := j.productionInputs(change.commit)
+	if !readable {
+		return true, nil
+	}
+	paths, err := j.changedPaths(change.parent, change.commit)
+	if err != nil {
+		return false, err
+	}
+	for _, path := range paths {
+		if before.Covers(path) || after.Covers(path) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// productionInputs reads the list as one commit holds it.
+func (j *judge) productionInputs(commit string) (productioninputs.List, bool) {
+	text, err := gitOutputRaw(j.cfg, j.run, "show", commit+":"+productioninputs.Path)
+	if err != nil {
+		return productioninputs.List{}, false
+	}
+	list, err := productioninputs.Parse(string(text))
+	return list, err == nil
 }
 
 func (j *judge) loadDeployInputs() error {
