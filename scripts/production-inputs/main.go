@@ -2,11 +2,12 @@
 // it alter what a production deploy does?
 //
 // The production inputs are declared in inputs.txt beside this file: one
-// repository path per line, a directory ending in "/". The merge-queue deploy
-// runs from a working tree that holds only those paths (restrict), so a file
-// outside the list cannot influence a deploy, and a dependency the list misses
-// fails that deploy instead of passing unnoticed. A queued change therefore
-// alters production only when it changes a listed path (changed).
+// repository path per line, a directory ending in "/". The merge-queue and
+// manual deploys run from a working tree that holds only those paths
+// (restrict), so a file outside the list cannot influence them, and a
+// dependency the list misses fails that deploy instead of passing unnoticed. A
+// queued change therefore alters production only when it changes a listed path
+// (changed).
 //
 // Usage:
 //
