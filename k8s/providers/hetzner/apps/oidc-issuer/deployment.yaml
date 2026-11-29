@@ -2,9 +2,7 @@
 # else (devantler-tech/monorepo ADR 0020, decision 10; #6606). It reads both from the API server with
 # its own service account, so anonymous access to the API server stays off.
 #
-# DARK: no route and no ingress rule lead here yet. Until the API server signs with the public issuer,
-# its discovery document names the former issuer, so no verifier of the public one would accept it.
-# The route comes in its own change, after that switch is verified.
+# Published at https://oidc.${domain} (http-route.yaml), since the API server signs with that issuer.
 #
 # kubectl proxy is the whole program. It answers exactly two paths, refuses every method but GET and
 # HEAD, and accepts one Host. Both paths are exact: a doubled, dotted or encoded path never matches.
