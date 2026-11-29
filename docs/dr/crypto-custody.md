@@ -209,6 +209,12 @@ makes no model calls. Nothing else breaks.
    audience (`https://api.anthropic.com`) stay as they are.
 3. Confirm the anthropic-proxy's token refresher logs a successful exchange.
 
+**The token broker's gate pins the same public key**, as `local_jwks` in
+`k8s/providers/hetzner/apps/github-broker/server/config-map-gate.yaml`. After a new
+key, replace it there through a reviewed change, together with
+`scripts/tests/github-broker-gate.reviewed.json`. Until then the agents' and
+Crossplane's tokens are refused and GitHub's callers go on.
+
 A leaked signing key lets its holder mint service-account tokens, including
 ones the federation accepts, so it is the same cluster-rebuild event as a
 leaked talosconfig. Re-register only the new cluster's keys.

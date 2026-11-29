@@ -81,6 +81,10 @@ check() {
       $route.rules[0].filters[0].requestHeaderModifier != {"remove": ["Authorization", "Cookie",
         "Impersonate-User", "Impersonate-Uid", "Impersonate-Group", "Sec-WebSocket-Protocol", "Audit-ID"]}
       then "a caller can pass its own credential or identity on"
+    elif $route.rules[0].filters[1].responseHeaderModifier != {
+      "remove": ["Audit-Id", "X-Kubernetes-Pf-Flowschema-Uid", "X-Kubernetes-Pf-Prioritylevel-Uid"],
+      "set": [{"name": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload"}, {"name": "X-Content-Type-Options", "value": "nosniff"}]}
+      then "the answer is not cleaned as reviewed"
     elif $cnp.spec.egress != [{"toEntities": ["kube-apiserver"], "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}, {"port": "6443", "protocol": "TCP"}]}]}]
       then "the proxy reaches more than the API server"
     elif one("NetworkPolicy").spec != {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]} then "the namespace is not closed by default"
@@ -97,12 +101,35 @@ reason="$(check "${work}/app.json")" || fail 'the checks did not run'
 [[ -z "${reason}" ]] || fail "${reason}"
 grep -Fxq '  - oidc-issuer/' "${root}/k8s/providers/hetzner/apps/kustomization.yaml" || fail 'the app is not in the production apps overlay'
 # Nothing outside the app may lead here, answer for this host, open the namespace or bind the account. So
-# nothing there names any of them, in whatever kind of file and however it is written.
+# nothing there names any of them, in whatever kind of file and however it is written. The one exception
+# is the token broker, which verifies this issuer's tokens: three of its files, each of exactly the
+# reviewed kind in the broker's own namespace, and none of them a route, a grant or a binding.
 # named_elsewhere <root>: the files outside the app, below <root>/k8s, that name the issuer.
 named_elsewhere() {
-  grep -rlE 'oidc-issuer|oidc\.\$\{domain\}' "$1/k8s" | grep -v "^$1/k8s/providers/hetzner/apps/oidc-issuer/" |
-    grep -vFx "$1/k8s/providers/hetzner/apps/kustomization.yaml" || true
+  local broker="$1/k8s/providers/hetzner/apps/github-broker" file want
+  grep -rlE 'oidc-issuer|oidc\.(\$\{domain\}|platform\.devantler\.tech)' "$1/k8s" | grep -v "^$1/k8s/providers/hetzner/apps/oidc-issuer/" |
+    while IFS= read -r file; do
+      case "${file}" in
+        "$1/k8s/providers/hetzner/apps/kustomization.yaml") continue ;;
+        "${broker}/server/config-map-gate.yaml") want='ConfigMap github-broker' ;;
+        "${broker}/server/deployment.yaml") want='Deployment github-broker' ;;
+        "${broker}/cilium-network-policy.yaml") want='CiliumNetworkPolicy github-broker' ;;
+        *) want='' ;;
+      esac
+      [[ -n "${want}" && "$(yq -N '.kind + " " + .metadata.namespace' "${file}" 2>/dev/null)" == "${want}" ]] || printf '%s\n' "${file}"
+    done
 }
+# open_routes <root>: the routes that would answer for any host, or for every name below the domain. Only
+# the redirect of plain HTTP may: it is on the HTTP listener alone.
+open_routes() {
+  grep -rlE 'kind: *["'"'"']?(HTTPRoute|GRPCRoute|TLSRoute)' "$1/k8s" | while IFS= read -r file; do
+    # A list is a patch, not an object. A file that cannot be read counts as open.
+    { yq -N -o=json -I=0 'select(tag == "!!map") | select(.kind == "HTTPRoute" or .kind == "GRPCRoute" or .kind == "TLSRoute")' "${file}" 2>/dev/null ||
+      printf '{}\n'; } | jq -r --arg file "${file#"$1/"}" 'select((.spec.hostnames // []) == [] or any(.spec.hostnames[]; startswith("*")))
+        | select([$file, .metadata.name, [.spec.parentRefs[]?.sectionName]] != ["k8s/bases/infrastructure/gateway/http-route.yaml", "http-redirect", ["http"]]) | $file'
+  done
+}
+[[ -z "$(open_routes "${root}")" ]] || fail "a route answers for any host: $(open_routes "${root}")"
 elsewhere="$(named_elsewhere "${root}")"
 [[ -z "${elsewhere}" ]] || fail "something outside the app names the issuer: ${elsewhere}"
 
@@ -110,7 +137,7 @@ count=0
 while IFS= read -r line; do
   mkdir -p "${work}/elsewhere-${count}/k8s/bases/x"
   printf '%b' "${line}" >"${work}/elsewhere-${count}/k8s/bases/x/other.yaml"
-  [[ -n "$(named_elsewhere "${work}/elsewhere-${count}")" ]] || fail "a file outside the app may name the issuer: ${line}"
+  [[ -n "$(named_elsewhere "${work}/elsewhere-${count}")$(open_routes "${work}/elsewhere-${count}")" ]] || fail "a file outside the app may answer for the issuer: ${line}"
   count=$((count + 1))
 done <<'CASES'
 kind: HTTPRoute\nspec:\n  hostnames: ["oidc.${domain}"]\n
@@ -121,6 +148,27 @@ kind: CiliumNetworkPolicy\nmetadata:\n  namespace: oidc-issuer\n
 kind: CiliumClusterwideNetworkPolicy\nspec:\n  endpointSelector:\n    matchLabels:\n      k8s:io.kubernetes.pod.namespace: oidc-issuer\n
 kind: ClusterRoleBinding\nsubjects:\n  - {kind: ServiceAccount, name: oidc-issuer, namespace: oidc-issuer}\n
 kind: ReferenceGrant\nmetadata: {name: x, namespace: oidc-issuer}\n
+kind: HTTPRoute\nspec: {hostnames: [oidc.platform.devantler.tech]}\n
+kind: HTTPRoute\nmetadata: {name: x}\nspec: {hostnames: ["*.${domain}"]}\n
+kind: HTTPRoute\nmetadata: {name: x}\nspec: {parentRefs: [{name: platform}]}\n
+kind: GRPCRoute\nmetadata: {name: x}\nspec: {hostnames: []}\n
+kind: HTTPRoute\nmetadata: {name: http-redirect}\nspec: {parentRefs: [{name: platform, sectionName: https}]}\n
+kind: HTTPRoute\nspec: {hostnames: [
+a: b\n---\nkind: TLSRoute\nmetadata: {name: x}\nspec: {hostnames: ["*"]}\n
+CASES
+# The broker's three files are excepted only as what they are.
+while IFS=$'\t' read -r name line; do
+  mkdir -p "${work}/elsewhere-${count}/k8s/providers/hetzner/apps/github-broker/server"
+  printf '%b' "${line}" >"${work}/elsewhere-${count}/k8s/providers/hetzner/apps/github-broker/${name}"
+  [[ -n "$(named_elsewhere "${work}/elsewhere-${count}")" ]] || fail "a broker file may name the issuer: ${name} ${line}"
+  count=$((count + 1))
+done <<'CASES'
+server/config-map-gate.yaml	kind: HTTPRoute\nmetadata: {namespace: github-broker}\nspec: {hostnames: ["oidc.${domain}"]}\n
+server/config-map-gate.yaml	kind: ConfigMap\nmetadata: {namespace: github-broker}\ndata: {a: "oidc.${domain}"}\n---\nkind: HTTPRoute\nmetadata: {namespace: github-broker}\n
+server/deployment.yaml	kind: Deployment\nmetadata: {namespace: oidc-issuer}\n
+cilium-network-policy.yaml	kind: CiliumNetworkPolicy\nmetadata: {namespace: oidc-issuer}\n
+cilium-network-policy.yaml	kind: CiliumClusterwideNetworkPolicy\nmetadata: {name: oidc-issuer}\n
+server/http-route.yaml	kind: HTTPRoute\nmetadata: {namespace: github-broker}\nspec: {hostnames: ["oidc.${domain}"]}\n
 CASES
 
 while IFS=$'\t' read -r mutation want; do
@@ -146,6 +194,8 @@ done <<'CASES'
 (.[] | select(.kind == "HTTPRoute") | .spec.rules[0].filters[0].requestHeaderModifier.remove) -= ["Authorization"]	its own credential
 (.[] | select(.kind == "HTTPRoute") | .spec.rules[0].filters[0].requestHeaderModifier.set) = [{"name":"Impersonate-User","value":"x"}]	its own credential
 (.[] | select(.kind == "HTTPRoute") | .spec.rules[0].filters) |= .[1:]	its own credential
+(.[] | select(.kind == "HTTPRoute") | .spec.rules[0].filters[1].responseHeaderModifier.remove) -= ["Audit-Id"]	not cleaned
+(.[] | select(.kind == "HTTPRoute") | .spec.rules[0].filters[1].responseHeaderModifier.set) |= .[1:]	not cleaned
 (.[] | select(.kind == "CiliumNetworkPolicy") | .spec.enableDefaultDeny.ingress) = false	deny-by-default
 (.[] | select(.kind == "CiliumNetworkPolicy") | .spec.egress[0].toEntities) = ["world"]	more than the API server
 (.[] | select(.kind == "CiliumNetworkPolicy") | .spec.egress) += [{"toEntities":["world"]}]	more than the API server

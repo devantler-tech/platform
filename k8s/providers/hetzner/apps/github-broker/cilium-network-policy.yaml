@@ -2,10 +2,10 @@
 # gate's port (8081); octo-sts's own port (8080) is reachable only from the
 # gate, over the pod's loopback. It reaches only:
 # - GitHub's API, to read trust policies and mint installation tokens;
-# - GitHub Actions' OIDC issuer, for its discovery document and keys.
+# - GitHub Actions' OIDC issuer, for its discovery document and keys;
+# - this cluster's own public token issuer (apps/oidc-issuer), for the same.
 # DNS carries an L7 rule so the toFQDNs rule can learn GitHub's addresses.
-# Service-account callers, and the API-server egress their issuer needs,
-# arrive with platform#6606.
+# It never reaches the API server: the public issuer serves what it needs.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -27,6 +27,7 @@ spec:
     - toFQDNs:
         - matchName: api.github.com
         - matchName: token.actions.githubusercontent.com
+        - matchName: oidc.${domain}
       toPorts:
         - ports:
             - port: "443"
