@@ -358,6 +358,9 @@ preserving accounts, mail and certificates on replay. It replaces the complete
 permission set and expression maps so stale grants or recipient branches cannot
 survive. The normal server reads TLS files at `/etc/stalwart/tls/tls.crt` and
 `/etc/stalwart/tls/tls.key`; its default certificate references that object.
+It reads them when it starts and does not watch them, so Reloader restarts it
+when cert-manager renews the certificate: about half a minute, every two months
+or so, without an announcement. No other secret restarts it.
 
 The human account retains normal authenticated SMTP and IMAP over TLS. Personal
 Inbox history has no digest expiry policy. The separate agent account has only
