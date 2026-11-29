@@ -57,12 +57,10 @@ timeout="$(env_value EXECUTION_TIMEOUT)"
 [[ "$(env_value PAUSED)" =~ ^(true|false)$ ]] || fail 'PAUSED is not a boolean'
 [[ "$(env_value SCHEDULE)" =~ ^[^[:space:]]+([[:space:]][^[:space:]]+){4}$ ]] ||
   fail 'the schedule is not five cron fields, which kagent requires'
-# The pace decides what the lane spends, so only the reviewed ones pass: three runs a day, and the half
-# hours of the last two days of November 2026 (the monorepo's cadence guide, The kagent lane).
-case "$(env_value SCHEDULE)" in
-  '15 5,13,21 * * *' | '15,45 * 29,30 11 *') ;;
-  *) fail "the schedule $(env_value SCHEDULE) is not one of the reviewed paces" ;;
-esac
+# The pace decides what the lane spends, so only the reviewed one passes: the half hours of the last two
+# days of November 2026 (the monorepo's cadence guide, The kagent lane). #6834 sets the next one.
+[[ "$(env_value SCHEDULE)" == '15,45 * 29,30 11 *' ]] ||
+  fail "the schedule $(env_value SCHEDULE) is not the reviewed pace"
 [[ -n "$(env_value TIME_ZONE)" && "$(env_value TIME_ZONE)" != Local ]] ||
   fail 'the time zone is not a fixed IANA zone, which kagent requires'
 request_id="$(yq "${container} | .env[] | select(.name == \"REQUEST_ID\") | .valueFrom.fieldRef.fieldPath" "${job}")"

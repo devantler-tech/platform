@@ -72,8 +72,8 @@ spec:
             # The pace uses each month's credit up (maintainer direction,
             # 2026-11-29; the monorepo's cadence guide, The kagent lane). This
             # one starts a run every half hour until the end of November 2026, so
-            # that November's rest is used. It starts nothing in December, and is
-            # replaced by "15 5,13,21 * * *", three runs a day, on 1 December.
+            # that November's rest is used. It starts nothing in December: #6834
+            # sets the pace from then on, from what these runs cost.
             - name: SCHEDULE
               value: "15,45 * 29,30 11 *"
             - name: TIME_ZONE
