@@ -53,7 +53,8 @@ type checkServer struct {
 	requests []string
 }
 
-func newCheckServer(t *testing.T, change func(storedObjects)) *checkServer {
+// others are the accounts it holds beside the three the setup declares.
+func newCheckServer(t *testing.T, change func(storedObjects), others ...map[string]any) *checkServer {
 	t.Helper()
 	v := fixture()
 	v.MaintainerAliases = []string{"former-a"}
@@ -94,11 +95,11 @@ func newCheckServer(t *testing.T, change func(storedObjects)) *checkServer {
 	if change != nil {
 		change(stored)
 	}
-	inventory := receivingInventory([]map[string]any{
+	inventory := receivingInventory(append([]map[string]any{
 		receivingOwner("administrator-id", "operator", map[string]any{}),
 		receivingOwner("maintainer-id", "maintainer", map[string]any{"0": nativeAlias("former-a")}),
 		receivingOwner("agent-id", "agents", map[string]any{}),
-	}, nil)
+	}, others...), nil)
 	s := &checkServer{users: map[string]bool{}}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -252,6 +253,32 @@ func TestCheckReportsDrift(t *testing.T) {
 				t.Fatal("drift report names a value")
 			}
 		})
+	}
+}
+
+// TestCheckReportsAnUndeclaredAccount covers what the setup itself accepts: an
+// account beside the three it declares, such as a person's second mailbox. Its
+// name is never printed, and it hides no other drift.
+func TestCheckReportsAnUndeclaredAccount(t *testing.T) {
+	account := func(kind string, domain any) map[string]any {
+		owner := receivingOwner("second-id", "private-canary", map[string]any{})
+		owner["@type"], owner["domainId"] = kind, domain
+		return owner
+	}
+	for name, second := range map[string]map[string]any{
+		"a person": account("User", "domain"), "a group": account("Group", "domain"), "without a domain": account("User", nil),
+	} {
+		t.Run(name, func(t *testing.T) {
+			status, log := runCheck(checkInputs(t), newCheckServer(t, nil, second).URL)
+			if status != checkDrift || log != "Email configuration drift: the server holds an account that is not declared.\n" {
+				t.Fatalf("status %d: %s", status, log)
+			}
+		})
+	}
+	change := func(s storedObjects) { s["SpamPyzor"]["singleton"]["enable"] = true }
+	status, log := runCheck(checkInputs(t), newCheckServer(t, change, account("User", "domain")).URL)
+	if status != checkDrift || !strings.HasPrefix(log, "Email configuration drift in SpamPyzor:") {
+		t.Fatalf("an undeclared account hid another drift: status %d: %s", status, log)
 	}
 }
 

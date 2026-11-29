@@ -103,6 +103,10 @@ could not read) and 2 when it could not run. Give it the same flags as the setup
 without `--mail-proxy-source`, `--hostname` and `--web-hostname` it declares the
 settings' hostname and reports drift.
 
+An account that is not declared, such as a person's second mailbox, does not stop the
+setup, and a start does not remove it. The check reports it, without its name, when
+nothing else differs.
+
 It reads four inputs: `settings.json`, `administrator-password`, `relay-username`
 and `maintainer-aliases`. It cannot run without each of them. The readback
 compares no password and no relay secret, so the check never opens the setup's
@@ -165,6 +169,20 @@ from AWS's documentation: nothing was sent through SES to find out.
   as it is.
 - **1.x.** There a vacation reply has an empty envelope sender too, so test one through
   SES before adopting that runtime.
+
+## Own address blocked
+
+Mail at home stops while the server is fine and mail works on other networks: the
+server has blocked the home network's address. Unusual web requests or many wrong
+passwords from one address cause it. It ends by itself after a day. To lift it earlier:
+
+1. Sign in to `/admin` as the mail administrator from another network, for example a
+   phone on mobile data.
+2. Delete the address under **Settings > Security > Blocked IPs**.
+3. Run `ReloadBlockedIps` (**Reload: Blocked IPs list**) under
+   **Management > Actions**.
+
+Deleting the address alone changes nothing: the server keeps using the list it loaded.
 
 ## Spam filter rules
 
