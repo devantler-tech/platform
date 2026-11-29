@@ -104,11 +104,29 @@ func (d *recoveryDriver) ref(kind, name, ns string) (ownedReference, error) {
 	}
 	return ref, nil
 }
+
+// takeCensus reports a refused census as the store and the part that refused.
+func (d *recoveryDriver) takeCensus(ctx context.Context, store string, c *mailboxClient) (storeCensus, error) {
+	d.stage = store + "-census"
+	census, err := c.census(ctx)
+	var refusal censusRefusal
+	if errors.As(err, &refusal) {
+		d.stage += "-" + refusal.part
+	}
+	return census, err
+}
+
 func (d *recoveryDriver) openSource(ctx context.Context) (*mailboxClient, func(), error) {
 	password, err := d.preflight(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
+	return d.connectSource(ctx, password)
+}
+
+// connectSource signs in to the serving mailbox and takes a census, so a store
+// that cannot be counted is refused before anything is written.
+func (d *recoveryDriver) connectSource(ctx context.Context, password string) (*mailboxClient, func(), error) {
 	d.stage = "source-forward"
 	endpoint, stopSource, err := d.forward(ctx, "private-mail", "private-mail-0", d.source.podUID)
 	if err != nil {
@@ -124,7 +142,35 @@ func (d *recoveryDriver) openSource(ctx context.Context) (*mailboxClient, func()
 		d.stage = sourceSessionFailure(err)
 		return nil, nil, err
 	}
+	if _, err = d.takeCensus(ctx, "source", original); err != nil {
+		stopSource()
+		return nil, nil, err
+	}
 	return original, stopSource, nil
+}
+
+// markSource creates the diagnostic message and counts the store that holds it.
+// No backup has been requested yet, so a refusal removes the message again, even
+// in a cancelled run. The run counts as started unless that removal was verified.
+func (d *recoveryDriver) markSource(ctx context.Context, original *mailboxClient) (*mailboxMarker, storeCensus, error) {
+	d.stage = "source-marker"
+	nonce, err := randomRecoveryValue()
+	if err != nil {
+		return nil, storeCensus{}, err
+	}
+	d.started = true
+	marker, err := original.createMarker(ctx, nonce)
+	var census storeCensus
+	if err == nil {
+		census, err = d.takeCensus(ctx, "source", original)
+	}
+	if err != nil {
+		cleanupCtx, finish := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer finish()
+		d.started = original.cleanupMarker(cleanupCtx, marker) != nil
+		return nil, storeCensus{}, err
+	}
+	return marker, census, nil
 }
 
 func (d *recoveryDriver) execute(ctx context.Context) error {
@@ -133,19 +179,8 @@ func (d *recoveryDriver) execute(ctx context.Context) error {
 		return err
 	}
 	defer stopSource()
-	d.stage = "source-marker"
-	nonce, err := randomRecoveryValue()
-	if err != nil {
-		return err
-	}
 	after := time.Now().UTC().Truncate(time.Second)
-	d.started = true
-	marker, err := original.createMarker(ctx, nonce)
-	if err != nil {
-		return err
-	}
-	d.stage = "source-census"
-	sourceBefore, err := original.census(ctx)
+	marker, sourceBefore, err := d.markSource(ctx, original)
 	if err != nil {
 		return err
 	}
@@ -188,8 +223,7 @@ func (d *recoveryDriver) execute(ctx context.Context) error {
 	if err = d.sourceRetained(ctx); err != nil {
 		return err
 	}
-	d.stage = "source-census"
-	sourceAfter, err := original.census(ctx)
+	sourceAfter, err := d.takeCensus(ctx, "source", original)
 	if err != nil {
 		return err
 	}
@@ -278,7 +312,7 @@ func (d *recoveryDriver) execute(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	recovered.account = original.account
+	recovered.account, recovered.disposable = original.account, true
 	d.stage = "reader-session"
 	if err = recovered.session(ctx); err != nil {
 		return err
@@ -287,11 +321,11 @@ func (d *recoveryDriver) execute(ctx context.Context) error {
 	if _, err = recovered.verifyMessage(ctx, marker.identity); err != nil {
 		return err
 	}
-	d.stage = "reader-census"
-	restored, err := recovered.census(ctx)
+	restored, err := d.takeCensus(ctx, "reader", recovered)
 	if err != nil {
 		return err
 	}
+	d.stage = "reader-census-comparison"
 	if d.verdicts, err = censusVerdicts(sourceBefore, sourceAfter, restored); err != nil {
 		return err
 	}

@@ -3,26 +3,35 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
 
 // censusStore is a JMAP account in the response shapes the pinned server
-// returned for a disposable user on 2026-11-25.
+// returned for a disposable user on 2026-11-25. Like a restarted server, it
+// reports the collection's last change of any kind when its calendars are
+// listed, and the last calendar change in their change feed.
 type censusStore struct {
 	mailboxes, messages, calendars, identities, scripts int
 	objects                                             []string // JSCalendar @type per calendar object
 	vacation                                            bool
 	mutate                                              func(method string, args, result object)
+	answer                                              func(method string, args object) object // takes precedence where it answers
 	methods                                             []string
 }
 
 func (s *censusStore) serve(t *testing.T) *mailboxClient {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/jmap/session" {
+			_, _ = w.Write([]byte(`{"primaryAccounts":{"urn:ietf:params:jmap:mail":"company-account"},"accounts":{"company-account":{"isReadOnly":false}}}`))
+			return
+		}
 		var body object
 		if json.NewDecoder(r.Body).Decode(&body) != nil {
 			http.Error(w, "request", http.StatusBadRequest)
@@ -35,6 +44,13 @@ func (s *censusStore) serve(t *testing.T) *mailboxClient {
 		if len(using) != 2 || using[0] != "urn:ietf:params:jmap:core" || using[1] != mailboxMethods[method] {
 			t.Errorf("%s did not declare exactly its capability", method)
 		}
+		ids := func(count int) []any {
+			list := []any{}
+			for i := range count {
+				list = append(list, fmt.Sprintf("id%d", i))
+			}
+			return list
+		}
 		query := func(total int) object {
 			ids := []any{}
 			position, _ := args["position"].(float64)
@@ -44,30 +60,43 @@ func (s *censusStore) serve(t *testing.T) *mailboxClient {
 			}
 			return object{"queryState": "q1", "canCalculateChanges": true, "position": position, "ids": ids, "total": float64(total)}
 		}
-		listed := func(count int) object {
+		changes := func(live int) object {
+			return object{"oldState": "n", "newState": "s1", "hasMoreChanges": false, "created": ids(live), "updated": []any{}, "destroyed": []any{}}
+		}
+		listed := func(wanted []any) object {
 			list := []any{}
-			for i := range count {
-				list = append(list, object{"id": fmt.Sprintf("id%d", i)})
+			for _, id := range wanted {
+				list = append(list, object{"id": id})
 			}
-			return object{"state": "s1", "list": list, "notFound": []any{}}
+			return object{"state": "s9", "list": list, "notFound": []any{}}
 		}
 		var result object
-		switch method {
-		case "Mailbox/query":
+		if s.answer != nil {
+			result = s.answer(method, args)
+		}
+		switch {
+		case result != nil:
+		case method == "Mailbox/changes":
+			result = changes(s.mailboxes)
+		case method == "Mailbox/query":
 			result = query(s.mailboxes)
-		case "Email/query":
+		case method == "Email/query":
 			result = query(s.messages)
-		case "SieveScript/query":
+		case method == "SieveScript/query":
 			result = query(s.scripts)
-		case "CalendarEvent/query":
+		case method == "CalendarEvent/query":
 			result = query(len(s.objects))
-		case "Calendar/changes", "Identity/changes", "CalendarEvent/changes":
-			result = object{"oldState": "n", "newState": "s1", "hasMoreChanges": false, "created": []any{}, "updated": []any{}, "destroyed": []any{}}
-		case "Calendar/get":
-			result = listed(s.calendars)
-		case "Identity/get":
-			result = listed(s.identities)
-		case "CalendarEvent/get":
+		case method == "Calendar/changes":
+			result = changes(s.calendars)
+		case method == "CalendarEvent/changes":
+			result = changes(0)
+		case method == "Identity/changes":
+			result = changes(s.identities)
+		case method == "Calendar/get":
+			result = listed(ids(s.calendars))
+		case method == "Identity/get":
+			result = listed(args["ids"].([]any))
+		case method == "CalendarEvent/get":
 			list := []any{}
 			for _, id := range args["ids"].([]any) {
 				var index int
@@ -75,13 +104,14 @@ func (s *censusStore) serve(t *testing.T) *mailboxClient {
 				list = append(list, object{"id": id, "@type": s.objects[index]})
 			}
 			result = object{"state": "q1", "list": list, "notFound": []any{}}
-		case "VacationResponse/get":
+		case method == "VacationResponse/get":
 			result = object{"state": "s1", "list": []any{}, "notFound": []any{"singleton"}}
 			if s.vacation {
 				result = object{"state": "s1", "list": []any{object{"id": "singleton"}}, "notFound": []any{}}
 			}
 		default:
 			t.Errorf("census called %s", method)
+			result = object{}
 		}
 		result["accountId"] = "company-account"
 		if s.mutate != nil {
@@ -99,23 +129,97 @@ func (s *censusStore) serve(t *testing.T) *mailboxClient {
 	return client
 }
 
-func TestCensusLeavesUninitializedCollectionsUntouched(t *testing.T) {
+// creating names the reads that make the server store something in a collection
+// that holds nothing, or, for identities, in one that is out of date.
+var creating = []string{"Calendar/get", "CalendarEvent/get", "CalendarEvent/query", "Identity/get"}
+
+// An untouched collection, and one whose last entry was deleted, count as empty
+// without a read that could fill them.
+func TestCensusNeverListsACollectionThatHoldsNothing(t *testing.T) {
+	for name, empty := range map[string]func(object){
+		"untouched": func(feed object) { feed["newState"], feed["created"] = "n", []any{} },
+		"emptied":   func(feed object) { feed["created"], feed["destroyed"] = []any{}, []any{"id0"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := censusFixture()
+			store.mutate = func(method string, _, result object) {
+				if strings.HasSuffix(method, "/changes") && method != "Mailbox/changes" {
+					empty(result)
+				}
+			}
+			client := store.serve(t)
+			client.disposable = true
+			census, err := client.census(context.Background())
+			if err != nil || census.calendars != 0 || census.events != 0 || census.identities != 0 {
+				t.Fatalf("an empty collection did not remain empty: %v", err)
+			}
+			for _, method := range store.methods {
+				if slices.Contains(creating, method) {
+					t.Fatalf("census could initialize an empty collection through %s", method)
+				}
+			}
+		})
+	}
+}
+
+// A first mailbox query creates an account's folders.
+func TestCensusRefusesAnUnusedAccountWithoutQueryingIt(t *testing.T) {
 	store := censusFixture()
 	store.mutate = func(method string, _, result object) {
-		if strings.HasSuffix(method, "/changes") {
-			result["newState"] = "n"
+		if method == "Mailbox/changes" {
+			result["newState"], result["created"] = "n", []any{}
 		}
 	}
+	_, err := store.serve(t).census(context.Background())
+	if refusedPart(err) != "mailboxes" || !slices.Equal(store.methods, []string{"Mailbox/changes"}) {
+		t.Fatalf("an unused account was queried through %v: %v", store.methods, err)
+	}
+}
+
+// Listing identities can store new ones and drop old ones, so the serving
+// account is counted from its feed alone. The restored copy reads each one back.
+func TestCensusReadsIdentitiesBackFromADisposableCopyOnly(t *testing.T) {
+	store := censusFixture()
 	census, err := store.serve(t).census(context.Background())
-	if err != nil || census.calendars != 0 || census.events != 0 || census.identities != 0 {
-		t.Fatalf("an untouched collection did not remain empty: %v", err)
+	if err != nil || census.identities != 1 || slices.Contains(store.methods, "Identity/get") {
+		t.Fatalf("the serving account's identities were listed or miscounted: %+v, %v", census, err)
 	}
-	for _, method := range store.methods {
-		switch method {
-		case "Calendar/get", "CalendarEvent/get", "CalendarEvent/query", "Identity/get":
-			t.Fatalf("census could initialize an empty collection through %s", method)
-		}
+	for name, test := range map[string]struct {
+		mutate func(object)
+		part   string
+	}{
+		"every identity":     {func(object) {}, ""},
+		"missing identity":   {func(result object) { result["list"], result["notFound"] = []any{}, []any{"id0"} }, "identities"},
+		"short answer":       {func(result object) { result["list"] = []any{} }, "identities"},
+		"unreported missing": {func(result object) { delete(result, "notFound") }, "identities"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := censusFixture()
+			store.mutate = func(method string, _, result object) {
+				if method == "Identity/get" {
+					test.mutate(result)
+				}
+			}
+			client := store.serve(t)
+			client.disposable = true
+			census, err := client.census(context.Background())
+			if refusedPart(err) != test.part || (err == nil && census.identities != 1) || !slices.Contains(store.methods, "Identity/get") {
+				t.Fatalf("restored identities: %+v, %v", census, err)
+			}
+		})
 	}
+}
+
+// refusedPart is the part a census refused, or empty when it did not refuse.
+func refusedPart(err error) string {
+	var refusal censusRefusal
+	if errors.As(err, &refusal) {
+		return refusal.part
+	}
+	if err != nil {
+		return "unnamed"
+	}
+	return ""
 }
 
 func TestCensusChecksInitializedEventsAfterLastCalendarRemoved(t *testing.T) {
@@ -141,7 +245,7 @@ func TestCensusChecksInitializedEventsAfterLastCalendarRemoved(t *testing.T) {
 			}
 			census, err := store.serve(t).census(context.Background())
 			for _, method := range store.methods {
-				if method == "CalendarEvent/query" || method == "CalendarEvent/get" {
+				if slices.Contains(creating, method) {
 					t.Fatalf("%s can initialize a default calendar", method)
 				}
 			}
@@ -151,8 +255,37 @@ func TestCensusChecksInitializedEventsAfterLastCalendarRemoved(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), "census-calendar-objects-without-calendar") {
+			if refusedPart(err) != "calendar-objects" || !strings.Contains(err.Error(), "census-calendar-objects-without-calendar") {
 				t.Fatalf("orphaned calendar content did not fail the census: %v", err)
+			}
+		})
+	}
+}
+
+// The feed is read before and after the listing. A change between the two, by
+// another app or by the listing itself, refuses the collection.
+func TestCensusRefusesACalendarChangedWhileItIsListed(t *testing.T) {
+	for name, change := range map[string]func(feed object){
+		"unchanged": func(object) {},
+		"created":   func(feed object) { feed["newState"], feed["created"] = "s2", []any{"id0", "id1", "id2"} },
+		"updated":   func(feed object) { feed["newState"], feed["updated"] = "s2", []any{"id0"} },
+		"withheld":  func(feed object) { feed["accountId"] = "another-account" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := censusFixture()
+			listed := false
+			store.mutate = func(method string, _, result object) {
+				listed = listed || method == "Calendar/get"
+				if listed && method == "Calendar/changes" {
+					change(result)
+				}
+			}
+			want := "calendars"
+			if name == "unchanged" {
+				want = ""
+			}
+			if _, err := store.serve(t).census(context.Background()); refusedPart(err) != want {
+				t.Fatalf("census of a %s calendar collection: %v", name, err)
 			}
 		})
 	}
@@ -253,18 +386,8 @@ func TestCensusRefusesIncompleteOrUnknownAnswers(t *testing.T) {
 		"negative-total":     func(_ string, _, result object) { result["total"] = float64(-1) },
 		"missing-list-state": func(_ string, _, result object) { delete(result, "state") },
 		"listed-not-found": func(method string, _, result object) {
-			if method == "Identity/get" {
-				result["notFound"] = []any{"id9"}
-			}
-		},
-		"calendar-created-during-list": func(method string, _, result object) {
 			if method == "Calendar/get" {
-				result["state"] = "s2"
-			}
-		},
-		"identity-created-during-list": func(method string, _, result object) {
-			if method == "Identity/get" {
-				result["state"] = "s2"
+				result["notFound"] = []any{"id9"}
 			}
 		},
 		"incomplete-identity-state": func(method string, _, result object) {
@@ -286,8 +409,8 @@ func TestCensusRefusesIncompleteOrUnknownAnswers(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			store := censusFixture()
 			store.mutate = mutate
-			if _, err := store.serve(t).census(context.Background()); err == nil {
-				t.Fatal("an incomplete or unknown census answer was accepted")
+			if _, err := store.serve(t).census(context.Background()); refusedPart(err) == "" || refusedPart(err) == "unnamed" {
+				t.Fatalf("an incomplete or unknown census answer was accepted or its part was not named: %v", err)
 			}
 		})
 	}

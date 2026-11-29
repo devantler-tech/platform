@@ -1093,12 +1093,24 @@ threading_state | jq -e '.total==0 and .scripts==[] and .expression=={match:{},e
 # Exercise the recovery driver's real JMAP lifecycle before taking the copy.
 # Only the synthetic fixture identity is translated; requests and cleanup run
 # against the same pinned server used by the production recovery reader.
-docker run --rm --network "container:$name" --user "$fixture_user" --cpus 1 --memory 128m \
-  --read-only --cap-drop ALL --security-opt no-new-privileges:true --workdir /proof \
-  --env EMAIL_RECOVERY_NATIVE_TEST=1 \
-  --mount "type=bind,source=$scratch,target=/proof,readonly" \
-  --entrypoint /proof/email-recovery-native.test "$name-bootstrap-image" \
-  -test.run '^TestNativeRecoveryMarkerLifecycle$' -test.timeout 120s -test.v
+recovery_native() {
+  local proof=$1
+  shift
+  docker run --rm --network "container:$name" --user "$fixture_user" --cpus 1 --memory 128m \
+    --read-only --cap-drop ALL --security-opt no-new-privileges:true --workdir /proof \
+    --env EMAIL_RECOVERY_NATIVE_TEST=1 "$@" \
+    --mount "type=bind,source=$scratch,target=/proof,readonly" \
+    --entrypoint /proof/email-recovery-native.test "$name-bootstrap-image" \
+    -test.run "^$proof\$" -test.timeout 120s -test.v
+}
+recovery_native TestNativeRecoveryMarkerLifecycle
+# The same proof on a real account's store: calendars whose events changed last,
+# counted by a restarted server. A restart keeps the container and its log.
+recovery_native TestNativeRecoveryPopulate
+docker restart --time 30 "$name" >/dev/null
+docker exec "$name" curl --fail --silent --max-time 2 --retry 60 --retry-delay 1 --retry-all-errors \
+  --output /dev/null http://127.0.0.1:8080/healthz/ready
+recovery_native TestNativeRecoveryPopulatedCensus
 
 # Prime the native application cache with a previous unversioned bundle. An
 # upgrade must invalidate that cache while preserving the Application identity.
@@ -1128,6 +1140,7 @@ if [ "$recovery_mail_status" = 200 ]; then
   if jq -e '.methodResponses|length==2 and .[0][0]=="Email/query" and .[1][0]=="Email/get"' \
     "$scratch/recovery-mail-result.json" >/dev/null; then
     verify_receiving_aliases
+    recovery_native TestNativeRecoveryPopulatedCensus --env EMAIL_RECOVERY_NATIVE_COPY=1
     echo 'EMAIL_RECOVERY_PROTOCOL=MAILBOX_READ_VERIFIED mode=recovery'
   elif jq -e '.methodResponses|length>0 and all(.[]; .[0]=="error" and (.[1].type=="forbidden" or .[1].type=="unknownMethod"))' \
     "$scratch/recovery-mail-result.json" >/dev/null; then
