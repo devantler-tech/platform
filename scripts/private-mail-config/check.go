@@ -103,6 +103,12 @@ func checkCommand(args []string, log io.Writer) int {
 		_, _ = fmt.Fprintf(log, "Email configuration drift in %s: it differs from the declared configuration or could not be read; the next start restores it.\n", object)
 		return checkDrift
 	}
+	// Last, because a start does not remove it: it must not hide another drift. Its
+	// name is private.
+	if undeclaredAccount(inventory, v.accountIDs) {
+		_, _ = fmt.Fprintln(log, "Email configuration drift: the server holds an account that is not declared.")
+		return checkDrift
+	}
 	if _, err := fmt.Fprintln(log, "Email configuration matches the declared configuration."); err != nil {
 		return checkUnknown
 	}

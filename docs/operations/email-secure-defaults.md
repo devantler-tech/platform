@@ -44,6 +44,10 @@ could not read) and 2 when it could not run. Give it the same flags as the setup
 without `--mail-proxy-source`, `--hostname` and `--web-hostname` it declares the
 settings' hostname and reports drift.
 
+An account that is not declared, such as a person's second mailbox, does not stop the
+setup, and a start does not remove it. The check reports it, without its name, when
+nothing else differs.
+
 It reads four inputs: `settings.json`, `administrator-password`, `relay-username`
 and `maintainer-aliases`. It cannot run without each of them. The readback
 compares no password and no relay secret, so the check never opens the setup's

@@ -604,7 +604,7 @@ run_check() {
     --entrypoint /usr/local/bin/private-mail-bootstrap "$name-bootstrap-image" \
     check --url "http://$name:8080" "${identity_flags[@]}" >"$scratch/check.log" 2>&1 || check_status=$?
   # The check prints one fixed line that names at most a registry object.
-  grep -E '^Email configuration (matches|drift in [A-Za-z ]+:|check could not run: [a-z ]+$)' "$scratch/check.log" | head -1 | cut -c1-160 >&2 || true
+  grep -E '^Email configuration (matches|drift( in [A-Za-z ]+)?:|check could not run: [a-z ]+$)' "$scratch/check.log" | head -1 | cut -c1-160 >&2 || true
   return "$check_status"
 }
 set_pyzor() {
@@ -1890,6 +1890,13 @@ expect_check 'on the rebuilt copy' "$matches"
 set_pyzor true
 expect_check 'on the rebuilt copy, changed by hand' "$changed_by_hand"
 echo 'PASS: the setup, run on a restored copy, gives the declared service with the same accounts, sign-ins and data'
+# An account that nobody declared, such as a person's second mailbox, does not stop the
+# setup. The check reports it, and reports a changed setting first.
+undeclared='1 Email configuration drift: the server holds an account that is not declared.'
+jq -cn --arg domain "$domain_id" '{"@type": "create", object: "Account", value: {second: {"@type": "User", name: "second", domainId: $domain}}}' >"$rebuild/second.ndjson"
+administration_cli apply --file /proof/rebuild/second.ndjson --json >"$rebuild/second.jsonl" 2>"$rebuild/second.err"
+jq -se 'length > 0 and ([.[]|select(.status=="error")]|length==0)' "$rebuild/second.jsonl" >/dev/null
+expect_check 'with an undeclared account and a change by hand' "$changed_by_hand"
 # A partial recovery: the declared passwords are not the ones the store was made with.
 # The three accounts' passwords and the relay user follow the declaration. The second
 # factor and the app password belong to the store, so the maintainer signs in with the
@@ -1904,13 +1911,18 @@ printf 'AKIA%s' "$(openssl rand -hex 8 | tr 'a-f' 'A-F')" >"$rebuild/relay-usern
 mv "$rebuild/relay-username" "$scratch/inputs/relay-username"
 cp "$scratch/inputs/administrator-password" "$scratch/inputs/relay-username" "$scratch/check-inputs/"
 printf 'user = "operator@example.test:%s"\n' "$(cat "$scratch/inputs/administrator-password")" >"$scratch/administrator.curl"
-run_setup 'a copy with other declared passwords' "$rebuild/data"
+run_setup 'a copy with an undeclared account and other declared passwords' "$rebuild/data"
 expect_sign_ins 'with other declared passwords'
 expect "with other declared passwords: the maintainer's earlier password with the code" failure "$(page_answer maintainer "$rebuild/earlier/maintainer-password" "$(second_factor_code)")"
 expect "with other declared passwords: the administrator's earlier password" 401 "$(session_status operator "$rebuild/earlier/administrator-password")"
 expect "with other declared passwords: the agents' earlier password" 401 "$(session_status agents "$rebuild/earlier/agent-password")"
 verify_relay
-expect_check 'with other declared passwords' "$matches"
+expect_check 'with an undeclared account' "$undeclared"
+administration_cli query Account --fields id,name --json >"$rebuild/named.jsonl"
+jq -se '[.[]|select(.name=="second")|.id]|if length==1 then . else error("ambiguous undeclared account") end' "$rebuild/named.jsonl" |
+  administration_cli delete Account --stdin >"$rebuild/second-delete.out" 2>"$rebuild/second-delete.err"
+expect_check 'without the undeclared account' "$matches"
+echo 'PASS: an undeclared account is reported and does not stop the setup'
 echo "PASS: other declared passwords replace the accounts' own, and leave the second factor and the app password"
 docker stop --time 30 "$name" >/dev/null
 store_digest >"$rebuild/original-after.sha256"
