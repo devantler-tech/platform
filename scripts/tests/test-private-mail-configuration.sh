@@ -1434,6 +1434,22 @@ jq -e '
   exit 1
 }
 echo 'PASS: the production inbound sender checks are stored and read back'
+# Every setting that can sign mail, read back whole. The setup compares only what its
+# plan declares, so this names each one itself: one the plan lost would be at upstream's
+# value, which signs. "false" is upstream's own value for "do not sign".
+signing_settings='["SenderAuth/dkimSignDomain","DsnReportSettings/dkimSignDomain","DkimReportSettings/dkimSignDomain","SpfReportSettings/dkimSignDomain","TlsReportSettings/dkimSignDomain","DmarcReportSettings/aggregateDkimSignDomain","DmarcReportSettings/failureDkimSignDomain","SieveSystemInterpreter/dkimSignDomain","SieveUserInterpreter/dkimSignDomain"]'
+jq -cn --argjson settings "$signing_settings" '{using:["urn:ietf:params:jmap:core","urn:stalwart:jmap"],methodCalls:
+  [$settings[]|. as $tag|split("/")|["x:\(.[0])/get",{ids:["singleton"],properties:[.[1]]},$tag]]}' >"$scratch/signing-settings-request.json"
+protocol_curl --fail --silent --show-error --max-time 10 --config /proof/administrator.curl \
+  --header 'Content-Type: application/json' --data-binary @/proof/signing-settings-request.json "http://$name:8080/jmap" >"$scratch/signing-settings.json"
+jq -e --argjson settings "$signing_settings" '
+  [.methodResponses[]|.[2] as $tag|($tag|split("/")) as [$object, $field]|
+    select(.[0]=="x:\($object)/get" and (.[1].list|length)==1 and .[1].list[0][$field]=={match: {}, else: "false"})|$tag] == $settings
+' "$scratch/signing-settings.json" >/dev/null || {
+  echo 'FAIL: a setting that can sign mail is not off' >&2
+  exit 1
+}
+echo 'PASS: every setting that can sign mail is stored as off'
 # The --hostname flag, not the settings, names the server, and only the
 # services the server serves are advertised: no POP3 or ManageSieve, IMAP and
 # SMTP at the mail host with implicit TLS, the HTTP services at the web host.
