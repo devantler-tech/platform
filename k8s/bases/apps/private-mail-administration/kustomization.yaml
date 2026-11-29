@@ -22,12 +22,12 @@ patches:
   - path: patches/isolate-administration.yaml
 images:
   - name: ghcr.io/devantler-tech/platform-private-mail-bootstrap
-    # The Stalwart 0.16.27 bootstrap published and signed from 551b29c4 (the
-    # merge of #6805) by Publish Email Bootstrap run 46235781923.
+    # The Stalwart 0.16.27 bootstrap published and signed from 93c6abbf (the
+    # merge of #6815) by Publish Email Bootstrap run 46258769834.
     #
-    # That publication adds three things to 1b16044f before it: the MTA-STS
-    # policy is declared and read back (#6799), the history importer is gone
-    # (#6801), and the drift check reads only the four inputs it uses (#6805).
-    # It stores only settings the earlier image neither declares nor reads back,
-    # so a heal back to that image starts.
-    digest: sha256:6fe12670df3b2b05bfcd9889db6f028ff37627e5ef40aa74c771bcb1e0d77a83
+    # That publication adds one thing to 551b29c4 before it: a signed-in
+    # sender's message that starts a conversation carries its own Message-ID as
+    # References, so replies are grouped with it (#6815). A heal back to the
+    # earlier image starts: it sets the expression to false and leaves the
+    # script stored but unused.
+    digest: sha256:821934e1e8c13ccfad32f1f13b0cc25889a31ac962577996e9dfb9769532bddc
