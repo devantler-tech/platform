@@ -7,9 +7,13 @@
 # The route comes in its own change, after that switch is verified.
 #
 # kubectl proxy is the whole program. It answers exactly two paths, refuses every method but GET and
-# HEAD, and accepts one Host. (\Q and \E make the substituted domain literal, so its dots match only dots.) The role behind it allows only get on those two paths, so a request past
-# the filter would still be refused by the API server. (HEAD is refused there, as the role has no head.)
-# Both paths are exact: a doubled, dotted or encoded path never matches.
+# HEAD, and accepts one Host. Both paths are exact: a doubled, dotted or encoded path never matches.
+# \Q and \E make the substituted domain literal, so its dots match only dots.
+#
+# The filter is the boundary. Behind it the account has no binding of its own, only the reads every
+# account gets by default: these two documents, and also API discovery, the version, the health paths
+# and a few public cluster objects. None of them reaches a Secret, a ConfigMap or a workload. (HEAD is
+# refused there, as those roles have no head.)
 apiVersion: apps/v1
 kind: Deployment
 metadata:

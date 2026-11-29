@@ -165,7 +165,7 @@ for path in "${documents[@]}"; do
     [[ "$(status GET "${path}" "${other}")" == 403 ]] || fail "the proxy accepts Host ${other}"
   done
 done
-for path in / /api /apis /version /healthz /readyz /metrics /openid /openid/v1 /openid/v2 /openid/v3 /.well-known/ \
+for path in / /api /api/v1 /apis /apis/apps /version /version/ /healthz /livez /readyz /openapi /openapi/v3 /metrics /openid /openid/v1 /openid/v2 /openid/v3 /.well-known/ \
   /.well-known/openid-configuration/ /.well-known/openid-configurationx /openid/v1/jwks/ /openid/v1/jwks/x /openid/v1/jwksx \
   /x/.well-known/openid-configuration /api/v1/secrets /api/v1/namespaces/default/pods/x/exec /%2e%2e/api \
   '/openid/v1/jwks%2f..%2f..%2f..%2fapi' '/openid/v1/jwks%00' '/openid/v1/jwks;x'; do
