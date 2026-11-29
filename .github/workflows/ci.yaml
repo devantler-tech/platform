@@ -664,6 +664,7 @@ jobs:
               - 'scripts/tests/test-anthropic-proxy-envoy-config.sh'
               - 'scripts/tests/test-github-broker-gate.sh'
               - 'scripts/tests/test-oidc-issuer.sh'
+              - 'talos/**'
               - 'scripts/select-velero-rebuild-backups.jq'
               - 'scripts/tests/test-velero-data-mover-resources.sh'
               - 'scripts/tests/test-velero-cancellation-release.sh'
