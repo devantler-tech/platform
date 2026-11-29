@@ -4686,6 +4686,8 @@ jobs:
         # from the happy path.
         uses: ./.github/actions/deploy-prod
         with:
+          # Run from main's declared production inputs, as every deploy does.
+          production-inputs-only: "true"
           recovery-source-sha: ${{ steps.recovery-baseline.outputs.sha }}
           sops-age-key: ${{ secrets.SOPS_AGE_KEY }}
           kube-config: ${{ secrets.KUBE_CONFIG }}
@@ -4707,20 +4709,15 @@ jobs:
         # may have deliberately retired them. Older ones are listed as a warning
         # until they are deleted by hand (#3503). Read-only, against the kubeconfig the
         # re-deploy restored, after its reconcile waited for every flux-system
-        # Kustomization to apply main. During this PR's own merge-group run, main
-        # still predates the check; keep that one legacy heal path working, as
-        # the root source repair above does. The changes job keeps it unreachable
-        # once the check is on main, and the heal contract pins this script.
+        # Kustomization to apply main. The re-deploy
+        # left only the declared production inputs in the working tree, so a
+        # missing script fails here; the heal contract pins this step whole.
         shell: bash
         env:
           FLUX_ORPHANS_SINCE: ${{ github.event.merge_group.head_commit.timestamp }}
           FLUX_ORPHANS_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           FLUX_ORPHANS_RECOVERY_SHA: ${{ steps.recovery-baseline.outputs.sha }}
         run: |
-          if [[ ! -f scripts/check-flux-orphaned-objects.sh ]]; then
-            echo '- Flux orphaned objects: main predates the check; not run.' >>"${GITHUB_STEP_SUMMARY}"
-            exit 0
-          fi
           : "${FLUX_ORPHANS_SINCE:?the merge group creation time is required}"
           ./scripts/check-flux-orphaned-objects.sh
 

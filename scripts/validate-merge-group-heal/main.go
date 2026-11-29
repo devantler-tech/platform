@@ -56,16 +56,10 @@ const (
             rev-parse --verify 'HEAD^{commit}')"
           [[ "${recovery_sha}" =~ ^[0-9a-f]{40}$ ]]
           printf 'sha=%s\n' "${recovery_sha}" >>"${GITHUB_OUTPUT}"`
-	// The whole script of the step. Its only early exit is the legacy branch for
-	// a main that predates the check, which the repository guards keep unreachable
-	// once the check is on main: it fails when the check's script is missing.
-	// Pinning the script whole stops any other early exit, and a missing
-	// boundary from silently failing every older orphan.
+	// The whole script of the step. Pinning it stops an early exit, which would
+	// skip the check in a heal that reports success, and a missing boundary from
+	// silently failing every older orphan. A missing check script fails the step.
 	orphanCheckRun = `        run: |
-          if [[ ! -f scripts/check-flux-orphaned-objects.sh ]]; then
-            echo '- Flux orphaned objects: main predates the check; not run.' >>"${GITHUB_STEP_SUMMARY}"
-            exit 0
-          fi
           : "${FLUX_ORPHANS_SINCE:?the merge group creation time is required}"
           ./scripts/check-flux-orphaned-objects.sh`
 )
