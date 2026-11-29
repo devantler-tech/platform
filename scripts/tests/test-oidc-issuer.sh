@@ -5,7 +5,10 @@
 # 1. Static: the rendered app is dark (no route, no ingress rule), the proxy reaches only the API
 #    server, its account has no binding, and its arguments are exactly the reviewed ones. Each way to
 #    loosen that is refused.
-# 2. Behaviour: runs the Deployment's own pinned image with its own arguments, and proves it refuses
+# 2. The API server's issuers: exactly the reviewed ones, in their reviewed order, in one patch. The first
+#    signs. Dropping the former one cuts pods that still hold its tokens off from the API server, so
+#    this fails until that is decided (#6606).
+# 3. Behaviour: runs the Deployment's own pinned image with its own arguments, and proves it refuses
 #    every other path, every other method and every other Host before the API server sees them.
 set -euo pipefail
 
@@ -121,6 +124,46 @@ done <<'CASES'
 (.[] | select(.kind == "Service") | .spec.type) = "LoadBalancer"	lead to the proxy alone
 CASES
 
+# issuer_config <talos directory>: prints the first reason the API server's issuer settings are not acceptable.
+readonly former_issuer=https://5.75.215.250:6443 public_issuer=https://oidc.platform.devantler.tech
+issuer_config() {
+  local patch="$1/control-planes/accept-public-token-issuer.yaml" others
+  [[ -f "${patch}" ]] || {
+    echo 'the issuer patch is missing'
+    return
+  }
+  [[ "$(yq -o=json -I=0 '.' "${patch}")" == "{\"cluster\":{\"apiServer\":{\"extraArgs\":{\"service-account-issuer\":[\"${former_issuer}\",\"${public_issuer}\"]}}}}" ]] ||
+    {
+      echo "the API server's issuers are not the reviewed ones"
+      return
+    }
+  # Talos merges extraArgs key by key, so the same flag in another patch would replace this list.
+  others="$(grep -rlE 'service-account-(issuer|jwks-uri|signing-key-file|key-file)|api-audiences|anonymous-auth' "$1" --include='*.yaml' | grep -vFx "${patch}" || true)"
+  [[ -z "${others}" ]] || echo "another patch sets the API server's token settings: ${others}"
+}
+reason="$(issuer_config "${root}/talos")"
+[[ -z "${reason}" ]] || fail "${reason}"
+cp -R "${root}/talos" "${work}/talos"
+patch="${work}/talos/control-planes/accept-public-token-issuer.yaml"
+while IFS=$'\t' read -r mutation want; do
+  cp "${root}/talos/control-planes/accept-public-token-issuer.yaml" "${patch}"
+  yq -i "${mutation}" "${patch}"
+  got="$(issuer_config "${work}/talos")"
+  [[ "${got}" == *"${want}"* ]] || fail "the issuer change was not refused: ${mutation} (got: ${got:-accepted})"
+  count=$((count + 1))
+done <<'CASES'
+del(.cluster.apiServer.extraArgs["service-account-issuer"][0])	not the reviewed ones
+del(.cluster.apiServer.extraArgs["service-account-issuer"][1])	not the reviewed ones
+.cluster.apiServer.extraArgs["service-account-issuer"] |= reverse	not the reviewed ones
+.cluster.apiServer.extraArgs["service-account-issuer"] += ["https://issuer.example"]	not the reviewed ones
+.cluster.apiServer.extraArgs["api-audiences"] = "https://oidc.platform.devantler.tech"	not the reviewed ones
+.cluster.apiServer.extraArgs["anonymous-auth"] = "true"	not the reviewed ones
+CASES
+cp "${root}/talos/control-planes/accept-public-token-issuer.yaml" "${patch}"
+printf 'cluster:\n  apiServer:\n    extraArgs:\n      service-account-issuer: %s\n' "${public_issuer}" >"${work}/talos/cluster/second.yaml"
+[[ "$(issuer_config "${work}/talos")" == *'another patch sets'* ]] || fail 'a second patch may replace the issuers'
+count=$((count + 1))
+
 # The proxy's own image and arguments, with Flux's substitution done. Outside the cluster it needs a
 # kubeconfig; this one points at a closed port, so a request it lets through fails upstream (not 403)
 # and one it refuses gets 403.
@@ -180,6 +223,8 @@ done
 
 grep -Fq 'bash scripts/tests/test-oidc-issuer.sh' "${root}/.github/workflows/ci.yaml" || fail 'CI does not run this test'
 grep -Fq "'scripts/tests/test-oidc-issuer.sh'" "${root}/.github/workflows/ci.yaml" || fail 'a change to this test does not run it'
+
+grep -Fq "'talos/**'" "${root}/.github/workflows/ci.yaml" || fail 'a change to the issuers does not run this test'
 
 completed=1
 printf 'oidc issuer: PASS (dark; %s loosenings refused)\n' "${count}"
