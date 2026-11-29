@@ -34,41 +34,6 @@ was checked against the Stalwart v0.16.27 source.
 | Advertised services | MTA-STS policy for other mail servers | mode `testing`, lifetime seven days, the mail host only | Testing refuses nothing: a sender that cannot meet the policy still delivers. Upstream takes the hosts from its own MX list and lets the web interface change all three, so a drift would go unseen and no longer match the published record id. Read back exactly. A changed policy needs a new `_mta-sts` record id. |
 | HTTP | Upload endpoint | refused except at the maintainer's own upload URL | The endpoint ignores the JMAP permission list, and the access rule runs before sign-in, so it can only name the maintainer's account in the path. Another signed-in account can still store an unusable temporary upload there, counted against the maintainer's upload quota. On the first start of an empty store, before the account exists, uploads stay refused for everyone. |
 
-## Other outgoing mail
-
-What the server sends outside besides a sender's own message (#6791). The replies,
-redirects and notices were observed on the 0.16.27 server with a stand-in relay; the
-reports and calendar mail are read from its source. What Amazon SES does with each is
-from AWS's documentation: nothing was sent through SES to find out.
-
-| Mail | Envelope sender | From | Amazon SES |
-| --- | --- | --- | --- |
-| Vacation reply | the account | the account | sends it |
-| DMARC aggregate and TLS reports | `noreply-dmarc@` or `noreply-tls@` the mail domain | the same | sends it |
-| Calendar invitations and alarms | an address of the mail domain | the same | sends it |
-| A filter's redirect | the account | the message's author | refuses it, unless the author is in the mail domain |
-| Delivery notice to an outside sender | empty | `MAILER-DAEMON@` the mail domain | not documented |
-
-- **What SES checks.** It sends only from a verified identity, and checks the From,
-  Source, Sender and Return-Path addresses (`554 Message rejected: Email address is
-  not verified`, [SMTP responses](https://docs.aws.amazon.com/ses/latest/dg/troubleshoot-smtp.html)).
-  The mail domain is the only identity the relay may use, and the relay's policy
-  allows only a From in that domain (`554 Access denied`,
-  [address conditions](https://docs.aws.amazon.com/ses/latest/dg/control-user-access.html)).
-- **Redirects.** Either rule refuses an outside author's From. The server sends no
-  notice about mail it made itself, so it redirects nothing.
-- **Delivery notices to a sender here** never reach SES. The server delivers them.
-- **Delivery notices to an outside sender** follow only when the server accepted a
-  message and could not deliver it: a person's filter rejects it (`reject`), it cannot
-  be read, its account may no longer receive, or delivery keeps failing for days. An
-  outside sender cannot ask for one. AWS says the envelope sender must be
-  [a valid address](https://repost.aws/knowledge-center/ses-501-errors-smtp-endpoint)
-  and names no exception for an empty one. If SES refuses it, the outside sender is
-  not told. No message is lost here that its recipient meant to keep, so this is left
-  as it is.
-- **1.x.** There a vacation reply has an empty envelope sender too, so test one through
-  SES before adopting that runtime.
-
 ## Drift check
 
 `private-mail-bootstrap check --url http://<host>:8080` reads the serving
@@ -106,6 +71,41 @@ posts them to the platform's alert webhook, which is Slack. Slack is no longer a
 channel to the maintainer, so until
 [#4683](https://github.com/devantler-tech/platform/issues/4683) moves the alerts
 to GitHub issues a drift is visible in the Job and in that channel only.
+
+## Other outgoing mail
+
+What the server sends outside besides a sender's own message (#6791). The replies,
+redirects and notices were observed on the 0.16.27 server with a stand-in relay; the
+reports and calendar mail are read from its source. What Amazon SES does with each is
+from AWS's documentation: nothing was sent through SES to find out.
+
+| Mail | Envelope sender | From | Amazon SES |
+| --- | --- | --- | --- |
+| Vacation reply | the account | the account | sends it |
+| DMARC aggregate and TLS reports | `noreply-dmarc@` or `noreply-tls@` the mail domain | the same | sends it |
+| Calendar invitations and alarms | an address of the mail domain | the same | sends it |
+| A filter's redirect | the account | the message's author | refuses it, unless the author is in the mail domain |
+| Delivery notice to an outside sender | empty | `MAILER-DAEMON@` the mail domain | not documented |
+
+- **What SES checks.** It sends only from a verified identity, and checks the From,
+  Source, Sender and Return-Path addresses (`554 Message rejected: Email address is
+  not verified`, [SMTP responses](https://docs.aws.amazon.com/ses/latest/dg/troubleshoot-smtp.html)).
+  The mail domain is the only identity the relay may use, and the relay's policy
+  allows only a From in that domain (`554 Access denied`,
+  [address conditions](https://docs.aws.amazon.com/ses/latest/dg/control-user-access.html)).
+- **Redirects.** Either rule refuses an outside author's From. The server sends no
+  notice about mail it made itself, so it redirects nothing.
+- **Delivery notices to a sender here** never reach SES. The server delivers them.
+- **Delivery notices to an outside sender** follow only when the server accepted a
+  message and could not deliver it: a person's filter rejects it (`reject`), it cannot
+  be read, its account may no longer receive, or delivery keeps failing for days. An
+  outside sender cannot ask for one. AWS says the envelope sender must be
+  [a valid address](https://repost.aws/knowledge-center/ses-501-errors-smtp-endpoint)
+  and names no exception for an empty one. If SES refuses it, the outside sender is
+  not told. No message is lost here that its recipient meant to keep, so this is left
+  as it is.
+- **1.x.** There a vacation reply has an empty envelope sender too, so test one through
+  SES before adopting that runtime.
 
 ## Spam filter rules
 
