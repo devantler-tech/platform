@@ -69,9 +69,7 @@
         },
         "ingress": [
           {
-            "fromEntities": [
-              "ingress"
-            ],
+            "fromEntities": ["ingress"],
             "toPorts": [
               {
                 "ports": [
@@ -151,9 +149,7 @@
         "namespace": "github-broker"
       },
       "spec": {
-        "hostnames": [
-          "sts.${domain}"
-        ],
+        "hostnames": ["sts.${domain}"],
         "parentRefs": [
           {
             "name": "platform",
@@ -172,9 +168,7 @@
             "filters": [
               {
                 "requestHeaderModifier": {
-                  "remove": [
-                    "Cookie"
-                  ]
+                  "remove": ["Cookie"]
                 },
                 "type": "RequestHeaderModifier"
               },
@@ -225,10 +219,7 @@
       },
       "spec": {
         "podSelector": {},
-        "policyTypes": [
-          "Ingress",
-          "Egress"
-        ]
+        "policyTypes": ["Ingress", "Egress"]
       }
     },
     {
@@ -637,9 +628,7 @@
                 "securityContext": {
                   "allowPrivilegeEscalation": false,
                   "capabilities": {
-                    "drop": [
-                      "ALL"
-                    ]
+                    "drop": ["ALL"]
                   },
                   "privileged": false,
                   "readOnlyRootFilesystem": true,
@@ -733,9 +722,7 @@
                 "securityContext": {
                   "allowPrivilegeEscalation": false,
                   "capabilities": {
-                    "drop": [
-                      "ALL"
-                    ]
+                    "drop": ["ALL"]
                   },
                   "privileged": false,
                   "readOnlyRootFilesystem": true,
