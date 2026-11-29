@@ -1,4 +1,13 @@
 #!/bin/sh
 # Copy standard input to standard output without anything shaped like an
 # Anthropic sign-in or key. A run uses it on whatever it keeps or sends.
-exec awk '{ gsub(/sk-ant-[a-z0-9]+-[A-Za-z0-9_-]+/, "[redacted]"); print; fflush() }'
+#
+# --stream, for Claude Code's own output: also drop the events that carry a
+# reply in pieces, because a secret split over several of them would pass. The
+# whole reply follows in its own event. A string that only mentions such an
+# event has escaped quotes and is kept.
+stream=0
+if [ "${1:-}" = --stream ]; then stream=1; fi
+exec awk -v stream="${stream}" '
+  stream && /"type" *: *"content_block_delta"/ { next }
+  { gsub(/sk-ant-[a-z0-9]+-[A-Za-z0-9_-]+/, "[redacted]"); print; fflush() }'

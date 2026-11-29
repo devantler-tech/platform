@@ -14,8 +14,9 @@
 # wrapper reads it from that address when the run starts. Every variable that
 # could choose another provider, key or address is removed first, for every call,
 # and anything that is not a subscription sign-in is refused. What Claude Code
-# prints passes through lane-redact, without partial messages: a secret split
-# over several of them would pass it. Without LANE_SIGN_IN_URL nothing changes.
+# prints passes through lane-redact, which drops the pieces of a reply and keeps
+# the whole: a secret split over pieces would pass. Without LANE_SIGN_IN_URL
+# nothing changes.
 set -eu
 if [ -z "${LANE_SIGN_IN_URL+set}" ]; then
   for arg in "$@"; do
@@ -26,20 +27,17 @@ if [ -z "${LANE_SIGN_IN_URL+set}" ]; then
   exec /usr/local/libexec/claude-code/claude "$@"
 fi
 
-for lane_name in $(env | sed -nE 's/^((ANTHROPIC|AWS|AZURE|CLAUDE_CODE_USE|CLAUDE_CODE_SKIP|CLOUD_ML|GOOGLE|GCLOUD|OPENAI|VERTEX)_[A-Za-z0-9_]*|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_API_[A-Za-z0-9_]*)=.*/\1/p'); do
+# Captured first, so a failure to list them stops the call instead of removing none.
+lane_environment="$(env)" || exit 1
+lane_names="$(printf '%s\n' "${lane_environment}" | sed -nE 's/^((ANTHROPIC|AWS|AZURE|CLAUDE_CODE_USE|CLAUDE_CODE_SKIP|CLOUD_ML|GOOGLE|GCLOUD|OPENAI|VERTEX)_[A-Za-z0-9_]*|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_API_[A-Za-z0-9_]*)=.*/\1/p')" || exit 1
+for lane_name in ${lane_names}; do
   unset "${lane_name}"
 done
 lane_prompt=0
-lane_left=$#
-while [ "${lane_left}" -gt 0 ]; do
-  lane_arg="$1"
-  shift
-  lane_left=$((lane_left - 1))
+for lane_arg in "$@"; do
   case "${lane_arg}" in
-    --include-partial-messages) continue ;;
     -p | --print) lane_prompt=1 ;;
   esac
-  set -- "$@" "${lane_arg}"
 done
 if [ "${lane_prompt}" = 0 ]; then
   exec /usr/local/libexec/claude-code/claude "$@"
@@ -54,7 +52,7 @@ fi
 # a stop of the whole group must not end them before they have passed it on.
 lane_pipes="$(mktemp -d "${TMPDIR:-/tmp}/lane.XXXXXX")"
 mkfifo "${lane_pipes}/out" "${lane_pipes}/err"
-(trap '' INT TERM; lane-redact <"${lane_pipes}/out" &)
+(trap '' INT TERM; lane-redact --stream <"${lane_pipes}/out" &)
 (trap '' INT TERM; lane-redact <"${lane_pipes}/err" >&2 &)
 exec 3>"${lane_pipes}/out" 4>"${lane_pipes}/err"
 rm -r "${lane_pipes}"

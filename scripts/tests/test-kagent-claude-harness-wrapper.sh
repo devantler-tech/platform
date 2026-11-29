@@ -162,6 +162,11 @@ echo "line one"
 echo "token=${CLAUDE_CODE_OAUTH_TOKEN:-none}"
 echo "error ${CLAUDE_CODE_OAUTH_TOKEN:-none} end" >&2
 while [ -e "${STUB_DIR}/wait" ]; do sleep 0.1; done
+printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_start","index":0}}'
+for piece in sk-ant-o at01-Abc_def-0123 456789abcdef; do
+  printf '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"%s"}}}\n' "${piece}"
+done
+printf '%s\n' '{"type":"assistant","text":"says \"type\":\"content_block_delta\" sk-ant-oat01-Abc_def-0123456789abcdef end"}'
 echo "last line"
 cat >"${STUB_DIR}/stdin"
 exit "${STUB_EXIT:-0}"
@@ -173,7 +178,8 @@ billing=(ANTHROPIC_API_KEY=kagent-credential-injected ANTHROPIC_AUTH_TOKEN=lefto
   ANTHROPIC_CUSTOM_HEADERS=x ANTHROPIC_FOUNDRY_API_KEY=x ANTHROPIC_PROFILE=x ANTHROPIC_FEDERATION_RULE_ID=x
   ANTHROPIC_VERTEX_PROJECT_ID=x CLAUDE_CODE_USE_BEDROCK=1 CLAUDE_CODE_USE_VERTEX=1 CLAUDE_CODE_USE_FOUNDRY=1
   CLAUDE_CODE_SKIP_BEDROCK_AUTH=1 AWS_BEARER_TOKEN_BEDROCK=x AWS_REGION=x CLOUD_ML_REGION=x
-  GOOGLE_APPLICATION_CREDENTIALS=x CLAUDE_CODE_OAUTH_TOKEN=leftover CLAUDE_CODE_API_KEY_HELPER_TTL_MS=1)
+  GOOGLE_APPLICATION_CREDENTIALS=x GCLOUD_PROJECT=x AZURE_API_KEY=x OPENAI_API_KEY=x VERTEX_REGION_CLAUDE=x
+  CLAUDE_CODE_OAUTH_TOKEN=leftover CLAUDE_CODE_API_KEY_HELPER_TTL_MS=1)
 # call <name> <sign-in> <args...>: one call with all of that set; its status is in ${status}.
 address=http://sign-in.test/token
 call() {
@@ -204,19 +210,27 @@ eventually() {
   done
   fail "${what}"
 }
-call signed-in "${sign_in}" -p --include-partial-messages --resume 'a b'
+call signed-in "${sign_in}" -p --include-partial-messages --setting-sources "" --resume 'a b'
 [[ "${status}" == 0 ]] || fail "a signed-in run failed: $(cat "${work}/signed-in/err")"
 eventually "a signed-in run's output was lost" grep -qx 'last line' "${work}/signed-in/out"
 eventually "a signed-in run's error output was lost" grep -q 'end' "${work}/signed-in/err"
-[[ "$(args signed-in)" == "-p|--resume|a b|--plugin-dir|${plugin}|" ]] ||
+[[ "$(args signed-in)" == "-p|--include-partial-messages|--setting-sources||--resume|a b|--plugin-dir|${plugin}|" ]] ||
   fail "a signed-in run got other arguments: $(args signed-in)"
 clean_env signed-in
 grep -qx "CLAUDE_CODE_OAUTH_TOKEN=${sign_in}" "${work}/signed-in/env" || fail 'the sign-in did not reach Claude Code'
 grep -qx 'CLAUDE_CODE_EFFORT_LEVEL=xhigh' "${work}/signed-in/env" || fail 'a signed-in run lost its effort'
+[[ "$(head -n 3 "${work}/signed-in/curl" | tr '\n' ' ')" == '-q -fsS --max-time ' ]] || fail 'the sign-in is asked for without a limit, or with the settings of another'
 grep -Fxq 'Authorization: Basic kagent-credential-injected' "${work}/signed-in/curl" ||
   fail 'the sign-in is not asked for with the placeholder the gateway replaces'
 [[ "$(cat "${work}/signed-in/stdin")" == input ]] || fail "a signed-in run's input did not reach Claude Code"
-[[ "$(tr '\n' '|' <"${work}/signed-in/out")" == 'line one|token=[redacted]|last line|' ]] ||
+cat >"${work}/expected" <<'EXPECTED'
+line one
+token=[redacted]
+{"type":"stream_event","event":{"type":"content_block_start","index":0}}
+{"type":"assistant","text":"says \"type\":\"content_block_delta\" [redacted] end"}
+last line
+EXPECTED
+cmp -s "${work}/expected" "${work}/signed-in/out" ||
   fail "a signed-in run printed something else: $(cat "${work}/signed-in/out")"
 [[ "$(cat "${work}/signed-in/err")" == 'error [redacted] end' ]] || fail 'the sign-in reached the error output'
 [[ -z "$(ls -A "${work}/tmp")" ]] || fail 'a signed-in run left its pipes behind'
@@ -240,6 +254,15 @@ for stored in sk-ant-api03-Abc_def-0123456789abcdef kagent-credential-injected "
 done
 STUB_CURL_EXIT=18 call cut-off "${sign_in}" -p
 [[ "${status}" != 0 && ! -e "${work}/cut-off/env" ]] || fail 'a run started with an answer that was cut off'
+# If the variables cannot be listed, none could be removed.
+mkdir -p "${work}/broken" "${work}/no-env"
+cp "${work}/bin/curl" "${work}/bin/lane-redact" "${work}/broken/"
+printf '#!/bin/sh\nexit 1\n' >"${work}/broken/env"
+chmod +x "${work}/broken/env"
+status=0
+printf '' | PATH="${work}/broken:${PATH}" STUB_DIR="${work}/no-env" STUB_SIGN_IN="${sign_in}" ANTHROPIC_API_KEY=x \
+  LANE_SIGN_IN_URL=http://sign-in.test/token sh "${work}/claude" -p >/dev/null 2>&1 || status=$?
+[[ "${status}" != 0 && ! -e "${work}/no-env/args" ]] || fail 'a run started without removing what bills per token'
 address='' call no-address "${sign_in}" -p
 [[ "${status}" != 0 && ! -e "${work}/no-address/env" ]] || fail 'a run started with an empty sign-in address'
 # The long form is a prompt run too, and a call that is none never reads the sign-in or keeps a key.
