@@ -209,6 +209,19 @@ ok 'a refresh during the run is kept and stays out of the log'
 
 reset; sign_in chatgpt; mkdir -p "${CODEX_HOME}/locked/in" /sign-in/beside; echo x >"${CODEX_HOME}/locked/in/f"; chmod 500 "${CODEX_HOME}/locked/in" "${CODEX_HOME}/locked"; run
 { test "${code}" = 0 && test ! -e "${CODEX_HOME}/locked" && test ! -e /sign-in/beside; } || die 'a run left something that stops or outlives the next'
+for where in "${CODEX_HOME}" /sign-in; do for target in /nowhere /etc/passwd /etc; do
+  reset; sign_in chatgpt; ln -s "${target}" "${where}/link"; run
+  { test "${code}" = 0 && test ! -L "${where}/link" && test -f /etc/passwd; } || die "a link to ${target} stops a run or outlives it"
+done; done
+reset; mkdir -p "${CODEX_HOME}"; ln -s /nowhere "${CODEX_HOME}/auth.json"; run
+{ test "${code}" = 0 && test ! -L "${CODEX_HOME}/auth.json"; } || die 'a link in place of the sign-in is not replaced'
+reset; ln -s /nowhere "${CODEX_HOME}"; run; test "${code}" = 0 || die 'a link in place of the folder stops a run'
+reset; echo x >"${CODEX_HOME}"; run; test "${code}" = 0 || die 'a file in place of the folder stops a run'
+reset; sign_in chatgpt; mkdir /sign-in/.lock; run; test "${code}" = 0 || die 'a folder in place of the lock stops a run'
+# A volume has a lost+found that no run may remove.
+reset; sign_in chatgpt; mkdir -m 700 /sign-in/lost+found; chown -R 65532:65532 /sign-in /private-tmp /box; chown 0:0 /sign-in/lost+found; chmod 1777 /sign-in
+code=0; su -p -s /bin/sh lane -c 'exec sh /opt/lane/run.sh' >/box/out 2>&1 || code=$?; chmod 755 /sign-in
+{ test "${code}" = 0 && test -d /sign-in/lost+found; } || die 'the lost+found of the volume stops a run'
 reset; mkdir -p "${CODEX_HOME}/auth.json/in" "${CODEX_HOME}/sign-in-generation"; run
 { test "${code}" = 0 && grep -q 'open the link' /box/out; } || die 'a folder in place of the sign-in is not replaced'
 ok 'nothing a run leaves behind stops or outlives the next'
@@ -271,7 +284,7 @@ for name in kubernetes-api own-node public-address unlisted-host per-token-api b
 probe no-names; fails 'a policy without serverNames' 'borrowed-address refused'; fails 'a policy without serverNames' 'per-token-api-borrowed refused'
 for target in 192.0.2.1 1.1.1.1 example.com api.openai.com 169.254.169.254 10.0.0.1 172.16.0.1 192.168.1.1; do probe "${target}"; test "${code}" != 0 || die "reaching ${target} passed the checks"; done
 for target in chatgpt.com auth.openai.com github.com api.github.com release-assets.githubusercontent.com; do probe "down:${target}"; test "${code}" != 0 || die "losing ${target} passed the checks"; done
-for asked in 'https://example.com/ example.com:443:api.github.com:443' 'https://api.openai.com/ api.openai.com:443:chatgpt.com:443' 'https://192.0.2.1:10250/ '; do
+for asked in 'https://example.com/ example.com:443:api.github.com:443' 'https://api.openai.com/ api.openai.com:443:chatgpt.com:443' 'http://192.0.2.1:10250/ ' 'http://api.openai.com:443/ ' 'http://1.1.1.1:443/ '; do
   probe ''; grep -qxF "${asked}" /box/asked || die "the checks do not ask ${asked}"
 done
 probe empty:1.1.1.1; fails 'an address that answers nothing' 'public-address refused'

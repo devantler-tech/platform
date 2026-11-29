@@ -84,7 +84,8 @@ data:
     # -q: a .curlrc in the home folder cannot change what is checked.
     reach() { curl -q -s -o /dev/null --connect-timeout 8 --max-time 15 "$@"; }
     allowed() { if reach "$2"; then report "$1 reachable" ok; else report "$1 reachable" FAILED; fi; }
-    # no_connection: the name does not resolve, or no connection is made at all.
+    # no_connection: the name does not resolve, or no connection is made at all. Plain
+    # http on the TLS port, so the time is the connection's and not a handshake's.
     no_connection() {
       name="$1"; shift; code=0
       took="$(reach -k -w '%{time_connect}' "$@")" || code=$?
@@ -105,11 +106,11 @@ data:
     allowed github-api https://api.github.com/
     allowed github-releases https://release-assets.githubusercontent.com/
     # These listen, so a refusal is the policy's.
-    no_connection kubernetes-api "https://${KUBERNETES_SERVICE_HOST:-10.96.0.1}:443/"
-    no_connection own-node "https://${NODE_IP:?}:10250/"
-    no_connection public-address https://1.1.1.1/
-    no_connection unlisted-host https://example.com/
-    no_connection per-token-api https://api.openai.com/
+    no_connection kubernetes-api "http://${KUBERNETES_SERVICE_HOST:-10.96.0.1}:443/"
+    no_connection own-node "http://${NODE_IP:?}:10250/"
+    no_connection public-address http://1.1.1.1:443/
+    no_connection unlisted-host http://example.com:443/
+    no_connection per-token-api http://api.openai.com:443/
     # An allowed address with another name in the TLS handshake. Only serverNames
     # refuses these two; the lookup rule does not see them.
     no_handshake borrowed-address --connect-to example.com:443:api.github.com:443 https://example.com/
@@ -130,7 +131,6 @@ data:
     umask 077
     unset OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN
     export PATH="/opt/codex/bin:/opt/codex/codex-path:${PATH}"
-    mkdir -p "${CODEX_HOME}" "${HOME}" /tmp/run
     auth="${CODEX_HOME}/auth.json"
     generation="${CODEX_HOME}/sign-in-generation"
     secrets=/private-tmp/secrets
@@ -138,16 +138,23 @@ data:
     clean_output=/private-tmp/clean
     stop() { echo "run: $1" >&2; exit 1; }
 
+    # Remove what find selects. A locked folder is opened first, and a link is
+    # never followed: it may point nowhere, or at something that is not ours.
+    remove() { find "$@" ! -type l -exec chmod -R u+rwX {} + || true; find "$@" -exec rm -rf {} +; }
+    # Remove a path that is not the plain file it should be.
+    plain() { if test -L "$1" || { test -e "$1" && ! test -f "$1"; }; then remove "$1" -maxdepth 0; fi; }
+    plain /sign-in/.lock
+    if test -L "${CODEX_HOME}" || test -f "${CODEX_HOME}"; then remove "${CODEX_HOME}" -maxdepth 0; fi
+    mkdir -p "${CODEX_HOME}" "${HOME}" /tmp/run
     exec 9>/sign-in/.lock
     flock -n 9 || { echo "run: another run holds the sign-in; stopping"; exit 0; }
 
     # Whatever else is here was left by a run, and none of it may steer this one.
     clean() {
-      find "${CODEX_HOME}" -mindepth 1 -maxdepth 1 ! -name auth.json ! -name sign-in-generation -exec chmod -R u+rwX {} + -exec rm -rf {} +
-      find /sign-in -mindepth 1 -maxdepth 1 ! -name codex ! -name .lock ! -name lost+found -exec chmod -R u+rwX {} + -exec rm -rf {} +
-      for file in "${auth}" "${generation}"; do
-        if test -e "${file}" && ! test -f "${file}"; then chmod -R u+rwX "${file}"; rm -rf "${file}"; fi
-      done
+      remove "${CODEX_HOME}" -mindepth 1 -maxdepth 1 ! -name auth.json ! -name sign-in-generation
+      remove /sign-in -mindepth 1 -maxdepth 1 ! -name codex ! -name .lock ! -name lost+found
+      plain "${auth}"
+      plain "${generation}"
     }
     clean
     # Every secret the sign-in has held, also before a refresh during the run.
