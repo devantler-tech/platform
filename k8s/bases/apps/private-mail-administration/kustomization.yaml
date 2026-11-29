@@ -22,14 +22,12 @@ patches:
   - path: patches/isolate-administration.yaml
 images:
   - name: ghcr.io/devantler-tech/platform-private-mail-bootstrap
-    # The Stalwart 0.16.27 bootstrap published and signed from 4bfd0e6e (the
-    # merge of #6769) by Publish Email Bootstrap run 46155779256.
+    # The Stalwart 0.16.27 bootstrap published and signed from 1b16044f (the
+    # merge of #6790) by Publish Email Bootstrap run 46222423632.
     #
-    # That publication adds, to cec94ffd08af before it
-    # (OpenBao aliases #6635, inbound checks #6647, pinned spam rules #6651,
-    # the inert history importer #6435, Caddy 2.11.9 #6565): the --hostname
-    # and --web-hostname flags, implicit-TLS submission with --hostname only,
-    # uploads at the maintainer's own upload URL, and no POP3 or ManageSieve
-    # in autoconfig. Adopted without flags, so it stores nothing the earlier
-    # image refuses and a heal back to that image starts.
-    digest: sha256:13bc123718ae246b5987e02a936228341bf8a511910df2b062bf289ec4be0e7a
+    # That publication adds one thing to 4bfd0e6e before it: the server signs
+    # nothing it sends, because Amazon SES signs every relayed message and
+    # refuses one that already carries two DKIM signatures. It stores only
+    # settings the earlier image neither declares nor reads back, so a heal
+    # back to that image starts, and the signing stays off.
+    digest: sha256:7d655d6f5eb66147ce67400bdd28e3b8d82596c37d90eb4f69719a575e969e36
