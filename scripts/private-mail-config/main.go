@@ -52,7 +52,11 @@ func privateInput(dir, name string, limit int64) (data []byte, result error) {
 }
 
 // loadInputs validates the settings and credential files needed for configuration.
-func loadInputs(dir string) (inputs, error) {
+func loadInputs(dir string) (inputs, error) { return readInputs(dir, nil) }
+
+// readInputs is loadInputs, except that a credential named in placeholders takes
+// that value and its file is never opened.
+func readInputs(dir string, placeholders map[string]string) (inputs, error) {
 	var v inputs
 	fail := func() (inputs, error) { return inputs{}, errConfiguration }
 	b, err := privateInput(dir, "settings.json", 4096)
@@ -125,6 +129,10 @@ func loadInputs(dir string) (inputs, error) {
 		{"administrator-password", &v.administratorPassword}, {"maintainer-password", &v.maintainerPassword}, {"agent-password", &v.agentPassword},
 		{"relay-username", &v.relayUsername}, {"relay-password", &v.relayPassword},
 	} {
+		if value, ok := placeholders[target.name]; ok {
+			*target.value = value
+			continue
+		}
 		b, err = privateInput(dir, target.name, 128)
 		if err != nil {
 			return fail()

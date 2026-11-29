@@ -37,10 +37,17 @@ was checked against the Stalwart v0.16.27 source.
 configuration back as the managed administrator and compares it with the
 declared plan, without writing. It exits 0 when they match, 1 on drift (a
 setting changed by hand, an unexpected listener or account, or a setting it
-could not read) and 2 when it could not run. A scheduled Job runs it so a change
-made in the web interface is reported before the next start reverts it. Give it
-the same `--mail-proxy-source`, `--hostname` and `--web-hostname` as the setup:
-without them it declares the settings' hostname and reports drift.
+could not read) and 2 when it could not run. Nothing runs it on a schedule yet
+([#6802](https://github.com/devantler-tech/platform/issues/6802)), so it is run by
+hand. Give it the same flags as the setup: without `--mail-proxy-source`,
+`--hostname` and `--web-hostname` it declares the settings' hostname and reports
+drift.
+
+It reads four inputs: `settings.json`, `administrator-password`, `relay-username`
+and `maintainer-aliases`. It cannot run without each of them. The readback
+compares no password and no relay secret, so the check never opens the setup's
+other inputs, even when they are mounted. It waits up to 30 seconds for the
+server to accept a connection, then asks once and reports what it got.
 
 ## Spam filter rules
 
