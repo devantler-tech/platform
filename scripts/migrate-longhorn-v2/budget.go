@@ -7,7 +7,7 @@ import (
 )
 
 func verifyBudgetSettings(ctx context.Context, c client) error {
-	for name, expected := range map[string]string{"storage-over-provisioning-percentage": "100", "storage-minimal-available-percentage": "25", "v2-data-engine": "true"} {
+	for name, expected := range map[string]string{"storage-over-provisioning-percentage": strconv.Itoa(longhornOverProvisioningPercent), "storage-minimal-available-percentage": "25", "v2-data-engine": "true"} {
 		setting, err := c.get(ctx, "settings.longhorn.io", "longhorn-system", name, false)
 		if err != nil || text(setting, "value") != expected {
 			return errors.New("live storage scheduling settings differ from the reviewed capacity budget")

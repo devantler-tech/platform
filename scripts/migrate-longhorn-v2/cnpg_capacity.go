@@ -10,6 +10,16 @@ import (
 
 const recoveryGiB = uint64(1024 * 1024 * 1024)
 
+// Longhorn volumes are thin: a claim reserves its full size but uses only what
+// was written. Longhorn limits reservations to this percentage of a disk. The
+// separate 25% physical free-space floor still limits what is really stored.
+const longhornOverProvisioningPercent = 300
+
+// The most a disk may have reserved, using Longhorn's own scheduling formula.
+func longhornLogicalLimit(maximum, reserve uint64) uint64 {
+	return (maximum - reserve) * longhornOverProvisioningPercent / 100
+}
+
 // Captured after independent verification of the prepared encrypted raw
 // partition and running instance-manager process. This is a continuity binding,
 // not evidence that a caller may infer from the capacity response itself.
@@ -19,7 +29,7 @@ type cnpgRecoveryDiskBinding struct {
 }
 
 // Checks one fresh allocation snapshot, not an atomic reservation. The caller
-// must prove current 100% overprovisioning / 25% minimum-free settings, the V2
+// must prove the reviewed overprovisioning and 25% minimum-free settings, the V2
 // runtime, complete inventories and exclusive proof allocation ownership; then
 // re-read immediately before creation and verify all three actual replicas.
 // Physical free space already includes snapshots and orphans: subtracting
@@ -144,19 +154,20 @@ func verifyRecoveryClaimCapacity(claimSize string, nodes, replicas, backingImage
 		scheduled, scheduledOK := nativeObservationUint(d["storageScheduled"])
 		ledger, ledgerOK := d["scheduledReplica"].(object)
 		backing, backingOK := d["scheduledBackingImage"].(object)
-		if !maxOK || !freeOK || !scheduledOK || maximum == 0 || maximum > b.maximum || available > maximum || scheduled > maximum || !ledgerOK || !reflect.DeepEqual(ledger, assigned[b.DiskUUID]) || (d["scheduledBackingImage"] != nil && !backingOK) || len(backing) != 0 {
+		const reserve, margin = 4 * recoveryGiB, 2 * recoveryGiB
+		if !maxOK || !freeOK || !scheduledOK || maximum < reserve || maximum > b.maximum || available > maximum || scheduled > longhornLogicalLimit(maximum, reserve) || !ledgerOK || !reflect.DeepEqual(ledger, assigned[b.DiskUUID]) || (d["scheduledBackingImage"] != nil && !backingOK) || len(backing) != 0 {
 			return refused
 		}
+		limit := longhornLogicalLimit(maximum, reserve)
 		var total uint64
 		for _, raw := range ledger {
 			bytes, valid := nativeObservationUint(raw)
-			if !valid || bytes == 0 || bytes > maximum || total > maximum-bytes {
+			if !valid || bytes == 0 || bytes > maximum || total+bytes > limit {
 				return refused
 			}
 			total += bytes
 		}
-		const reserve, margin = 4 * recoveryGiB, 2 * recoveryGiB
-		if total != scheduled || maximum < reserve {
+		if total != scheduled {
 			return refused
 		}
 		if value(n, "spec", "disks", b.name, "allowScheduling") == false {
@@ -178,14 +189,14 @@ func verifyRecoveryClaimCapacity(claimSize string, nodes, replicas, backingImage
 		}
 		// Longhorn excludes disks below its native limit before choosing a
 		// placement. Another disk on this host can cover the allocation.
-		if scheduled+request > maximum-reserve || available <= maximum/4 {
+		if scheduled+request > limit || available <= maximum/4 {
 			continue
 		}
 		// Stronger than the native scheduler: retain both reviewed reserves in
 		// physical headroom as well as logical commitments. Strict > matches
 		// Longhorn's physical free-space rule; SPDK usable maximum may be less
 		// than the independently measured raw partition.
-		if scheduled+request+margin > maximum-reserve || available <= request+reserve+margin || available-request-reserve-margin <= maximum/4 {
+		if scheduled+request+margin > limit || available <= request+reserve+margin || available-request-reserve-margin <= maximum/4 {
 			return refused
 		}
 		eligibleHosts[b.Node] = true

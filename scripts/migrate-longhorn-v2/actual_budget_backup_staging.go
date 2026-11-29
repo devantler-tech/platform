@@ -43,6 +43,11 @@ func observeActualBudgetStaging(ctx context.Context, c client) (actualBudgetStag
 }
 
 func verifyActualBudgetStagingCapacity(ctx context.Context, c client) error {
+	// The clone placement below reasons about disks Longhorn would refuse at 100%.
+	// A larger limit would admit them, so this check is only sound at 100%.
+	if err := verifyV1ReservationWriteSettings(ctx, c); err != nil {
+		return err
+	}
 	s, err := observeV1BackupStagingInventory(ctx, c)
 	if err != nil {
 		return err

@@ -91,7 +91,7 @@ func authorizeV1BackupHeadroom(getenv func(string) string) error {
 }
 
 func (c client) observeV1BackupHeadroom(ctx context.Context) (v1BackupHeadroom, error) {
-	if err := verifyV1ReservationSettings(ctx, c); err != nil {
+	if err := verifyV1ReservationWriteSettings(ctx, c); err != nil {
 		return v1BackupHeadroom{}, err
 	}
 	v2, err := c.get(ctx, "settings.longhorn.io", "longhorn-system", "v2-data-engine", false)

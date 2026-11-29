@@ -48,6 +48,13 @@ spec:
       # Match the number of workers so every volume is replicated across
       # all available nodes.
       defaultReplicaCount: ${longhorn_replica_count:=3}
+      # Volumes are thin: a claim reserves its full size but stores only what was
+      # written. On 29 November 2026 each V2 disk had 125 of 139 GiB reserved and
+      # about 10 GiB written, and all data still to be migrated measured about
+      # 90 GiB per disk. Reservations may therefore reach three times a disk, while
+      # the 25% free-space floor still limits what is really stored. Change this
+      # together with longhornOverProvisioningPercent in scripts/migrate-longhorn-v2.
+      storageOverProvisioningPercentage: 300
       # Redistribute replicas onto fresh nodes as the worker pool changes.
       # With auto-balance disabled (the Longhorn default), a worker roll — the
       # cx33→cx43 server-type migration, a Talos version bump, or autoscaler
