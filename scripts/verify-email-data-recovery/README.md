@@ -15,8 +15,14 @@ The server uses the encrypted V2 claim `email-data-encrypted-v2`
 from the serving pod.
 The driver verifies the serving pod, claim and backend identity, then imports one
 uniquely identified diagnostic message into an unsubscribed test mailbox. JMAP
-import does not submit an outgoing message. The current account credential stays
-in runner memory and is never installed in the restored pod.
+import does not submit an outgoing message. The account has two-factor sign-in,
+so the proof signs in with an app password that the maintainer makes for it,
+saves as the production environment's `EMAIL_RECOVERY_APP_PASSWORD` secret and
+deletes after the proof. The server stores app passwords with the account, so the
+same one opens the restored copy. It stays in runner memory, in no process
+environment, and is never installed in the restored pod. It must not come from
+OpenBao through an ExternalSecret: deleting an entry that one still reads fails
+every production deploy.
 
 The driver also takes a census of the account's store before and after the
 backup and again from the restored copy: mailboxes, messages, calendars with
