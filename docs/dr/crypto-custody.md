@@ -176,10 +176,19 @@ the existing cluster keeps serving traffic until DNS cuts over.
 The cluster secret bundle also holds the key that signs every service-account
 token. One party outside the cluster trusts it: the Anthropic workload identity
 federation of the Agentic Engineer's kagent lane. Its federation rule trusts the
-cluster's issuer with the issuer's public keys **registered inline**, because
-the issuer is not publicly reachable. The lane's Anthropic proxy exchanges a
+cluster's issuer, `https://oidc.platform.devantler.tech`, with the issuer's public
+keys **registered inline**. Anthropic compares the issuer's name as text and
+fetches nothing, and each rule binds one issuer, so the registered name must be
+exactly the one the API server signs with
+(`talos/control-planes/accept-public-token-issuer.yaml`, first value). The lane's Anthropic proxy exchanges a
 service-account token for each model access token, so the registered keys must
 match the cluster's.
+
+**When the two names differ** every exchange is rejected (HTTP 401). A running proxy
+stays ready, but one that starts anew never does, so the `apps` layer is not ready
+and every production deploy waits for it, the one that would fix the name too.
+Restore the registered name in the Claude Console first: the proxy then starts by
+itself and deploys go through again.
 
 **Re-register the issuer's keys after anything that replaces the cluster secret
 bundle:** a rebuild from zero, a restore into a new cluster, or a
