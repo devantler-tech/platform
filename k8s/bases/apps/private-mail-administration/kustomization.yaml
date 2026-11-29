@@ -22,12 +22,10 @@ patches:
   - path: patches/isolate-administration.yaml
 images:
   - name: ghcr.io/devantler-tech/platform-private-mail-bootstrap
-    # The Stalwart 0.16.27 bootstrap published and signed from 93c6abbf (the
-    # merge of #6815) by Publish Email Bootstrap run 46258769834.
+    # The Stalwart 0.16.27 bootstrap published and signed from e272b2ac (the
+    # merge of #6824) by Publish Email Bootstrap run 46277632956.
     #
-    # That publication adds one thing to 551b29c4 before it: a signed-in
-    # sender's message that starts a conversation carries its own Message-ID as
-    # References, so replies are grouped with it (#6815). A heal back to the
-    # earlier image starts: it sets the expression to false and leaves the
-    # script stored but unused.
-    digest: sha256:821934e1e8c13ccfad32f1f13b0cc25889a31ac962577996e9dfb9769532bddc
+    # That publication changes one thing in 93c6abbf before it: the mailbox's
+    # permissions no longer include editing an app password or API key (#6824).
+    # A heal back to the earlier image starts and restores its list.
+    digest: sha256:6b1c244531fc9fb5d09670d103d9ac23c513a2f21f89d0d2efdf9e62188e66a9
