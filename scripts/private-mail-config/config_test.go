@@ -45,24 +45,32 @@ func TestPrivateInputsCannotChangePolicyOrInjectExpressions(t *testing.T) {
 }
 
 func TestPlanPreservesIdentitiesAndRestrictsLocalRecipients(t *testing.T) {
-	b, err := render(fixture())
+	v := fixture()
+	v.domainID = "b"
+	b, err := render(v)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var operations []map[string]any
+	removals := 0
 	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
 		var op map[string]any
 		if err = json.Unmarshal([]byte(line), &op); err != nil {
 			t.Fatal(err)
 		}
-		// The one removal the plan may hold is the implicit-TLS submission
-		// listener, by its unique name, when the deployment does not serve it.
-		if op["@type"] == "destroy" && !reflect.DeepEqual(op, map[string]any{"@type": "destroy", "object": "NetworkListener", "value": map[string]any{"name": "submissions"}}) {
-			t.Fatal("configuration destroys existing mail")
+		// The plan may hold two removals: the implicit-TLS submission listener, by
+		// its unique name, when the deployment does not serve it, and the mail
+		// domain's signing keys, by its ID.
+		if op["@type"] == "destroy" {
+			removals++
+			if !reflect.DeepEqual(op, map[string]any{"@type": "destroy", "object": "NetworkListener", "value": map[string]any{"name": "submissions"}}) &&
+				!reflect.DeepEqual(op, map[string]any{"@type": "destroy", "object": "DkimSignature", "value": map[string]any{"domainId": "b"}}) {
+				t.Fatal("configuration destroys existing mail")
+			}
 		}
 		operations = append(operations, op)
 	}
-	if len(operations) < 8 {
+	if removals != 2 || len(operations) < 8 {
 		t.Fatal("configuration families missing")
 	}
 	for _, want := range []string{

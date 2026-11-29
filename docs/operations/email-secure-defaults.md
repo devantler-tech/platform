@@ -18,8 +18,10 @@ was checked against the Stalwart v0.16.27 source.
 | SMTP | VRFY and EXPN | off | Address enumeration. |
 | Bans | Period for authentication, abuse, loiter and scan bans | one day | Upstream bans never expire. Mail apps and programs reach the server with their own address (#5448). People on its web pages come through the GitHub sign-on and share one ([below](#bans-and-limits-on-the-web-pages)). |
 | Logging | Bans and blocked addresses | logged | They name only an address. Sign-in and mail activity stay out of the console log (#5416). |
-| Outbound | DKIM signing by the server | off for everything it sends: a sender's mail, delivery notices, Sieve replies, and DKIM, SPF, DMARC and TLS reports | Amazon SES signs every relayed message for the domain, and refuses a message that already carries two `DKIM-Signature` headers (`554 Transaction failed: Duplicate header 'DKIM-Signature'`). Upstream signs each of these with two keys it makes itself (Ed25519 and RSA), so SES refused a sender's mail to an outside address. Delivery notices (empty envelope sender) and Sieve redirects (the original author's From) may still be refused for other reasons, which is not tested. A sender's mail is set on `SenderAuth` in 0.16.27 and on `MtaStageData` in 1.x. |
+| Outbound | DKIM signing by the server | off for everything it sends: a sender's mail, delivery notices, Sieve replies, and DKIM, SPF, DMARC and TLS reports | Amazon SES signs every relayed message for the domain, and refuses a message that already carries two `DKIM-Signature` headers (`554 Transaction failed: Duplicate header 'DKIM-Signature'`). Upstream signs each of these with two keys it makes itself (Ed25519 and RSA), so SES refused a sender's mail to an outside address. What SES does with the rest of it is under [Other outgoing mail](#other-outgoing-mail). A sender's mail is set on `SenderAuth` in 0.16.27 and on `MtaStageData` in 1.x. |
+| Outbound | Signing keys | the mail domain makes none (`Manual`), and a key it already has is removed | Upstream makes two at the first normal start, and `Manual` keeps the ones an earlier setup's domain made. Without a key the server signs nothing, even when a setting above was changed by hand. A key of the mail domain is drift, whoever made it. Nothing outside the server changes: its DNS management is `Manual` too, so it publishes no record for a key, and Amazon SES signs with its own. The previous setup still starts on the store. Its domain then makes two new keys, which its settings do not use. |
 | Outbound | Own `Message-ID` as `References` (system Sieve script `reply-threading`, run at the DATA stage) | a signed-in sender's message without `References` | Amazon SES replaces the `Message-ID` of every message it relays, so a reply names one the sent copy does not have and is not grouped with it (#6809). SES leaves `References` alone, and a reply repeats it. The script only writes that header above the message, so the rest of it and the sent copy do not change. A message that has `References` is left alone: a reply repeats those, and the sent copy has them too. The server could add to them only by writing the whole message out again, and loses lines it cannot parse. A script that fails leaves the message unchanged. |
+| Outbound | Redirects by a person's Sieve filter | none (`maxRedirects` 0) | A redirected message keeps its author's From, so Amazon SES refuses it, and the server tells nobody: a message whose filter kept no copy here was gone. The redirect now does nothing, so the message stays in the mailbox and the filter's other actions still run. The server tells mail apps the limit (`maxNumberRedirects`), from which the webmail knows that a forward does nothing. This includes redirects that SES would accept and those to an address here. The previous setup does not declare it, so it leaves the 0 in place. See [Other outgoing mail](#other-outgoing-mail). |
 | Spam | Pyzor lookups | off | Egress allows only DNS and the relay, so they only time out, and they would also send message digests to a third party. |
 | Spam | Classifier training samples | kept 30 days | Samples are private message data. |
 | Spam | Filter rules | spam-filter v3.0.2 from the image, without the shortened-link list | The upstream default downloads the latest release, which egress blocks, so every score was zero. See [Spam filter rules](#spam-filter-rules). |
@@ -128,6 +130,41 @@ posts them to the platform's alert webhook, which is Slack. Slack is no longer a
 channel to the maintainer, so until
 [#4683](https://github.com/devantler-tech/platform/issues/4683) moves the alerts
 to GitHub issues a drift is visible in the Job and in that channel only.
+
+## Other outgoing mail
+
+What the server sends outside besides a sender's own message (#6791). The replies,
+redirects and notices were observed on the 0.16.27 server with a stand-in relay; the
+reports and calendar mail are read from its source. What Amazon SES does with each is
+from AWS's documentation: nothing was sent through SES to find out.
+
+| Mail | Envelope sender | From | Amazon SES |
+| --- | --- | --- | --- |
+| Vacation reply | the account | the account | sends it |
+| DMARC aggregate and TLS reports | `noreply-dmarc@` or `noreply-tls@` the mail domain | the same | sends it |
+| Calendar invitations and alarms | an address of the mail domain | the same | sends it |
+| A filter's redirect | the account | the message's author | refuses it, unless the author is in the mail domain |
+| Delivery notice to an outside sender | empty | `MAILER-DAEMON@` the mail domain | not documented |
+
+- **What SES checks.** It sends only from a verified identity, and checks the From,
+  Source, Sender and Return-Path addresses (`554 Message rejected: Email address is
+  not verified`, [SMTP responses](https://docs.aws.amazon.com/ses/latest/dg/troubleshoot-smtp.html)).
+  The mail domain is the only identity the relay may use, and the relay's policy
+  allows only a From in that domain (`554 Access denied`,
+  [address conditions](https://docs.aws.amazon.com/ses/latest/dg/control-user-access.html)).
+- **Redirects.** Either rule refuses an outside author's From. The server sends no
+  notice about mail it made itself, so it redirects nothing.
+- **Delivery notices to a sender here** never reach SES. The server delivers them.
+- **Delivery notices to an outside sender** follow only when the server accepted a
+  message and could not deliver it: a person's filter rejects it (`reject`), it cannot
+  be read, its account may no longer receive, or delivery keeps failing for days. An
+  outside sender cannot ask for one. AWS says the envelope sender must be
+  [a valid address](https://repost.aws/knowledge-center/ses-501-errors-smtp-endpoint)
+  and names no exception for an empty one. If SES refuses it, the outside sender is
+  not told. No message is lost here that its recipient meant to keep, so this is left
+  as it is.
+- **1.x.** There a vacation reply has an empty envelope sender too, so test one through
+  SES before adopting that runtime.
 
 ## Spam filter rules
 

@@ -235,7 +235,7 @@ func command(args []string, log io.Writer) int {
 	if err != nil || validateInventoryFor(inventory, v.RuntimeVersion) != nil || validateRecipientOwnership(inventory, v) != nil {
 		return fail()
 	}
-	v.accountIDs, err = managedAccountIDs(inventory, v)
+	v.accountIDs, v.domainID, err = managedAccountIDs(inventory, v)
 	if err != nil {
 		return fail()
 	}

@@ -21,9 +21,10 @@ are unchanged.
   terms allow ordinary mailbox mail from our own domain.
 - **The mail domain is an SES identity** with 2048-bit Easy DKIM, plus a custom
   MAIL FROM domain on a subdomain, so both SPF and DKIM align for DMARC. SES
-  signs every relayed message, so the server signs none. Its automatic keys
-  would add two signatures, and SES refuses a message with two `DKIM-Signature`
-  headers: outside mail sent on 2026-11-29 was bounced that way.
+  signs every relayed message, so the server signs none and keeps no signing
+  key. Upstream's automatic keys would add two signatures, and SES refuses a
+  message with two `DKIM-Signature` headers: outside mail sent on 2026-11-29 was
+  bounced that way.
 - **Stalwart relays all outbound mail** to the SES SMTP endpoint on port 587,
   with STARTTLS and SMTP authentication.
 - **One send-only credential.** An IAM user may only `ses:SendRawEmail` on that

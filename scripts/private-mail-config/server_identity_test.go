@@ -546,8 +546,8 @@ func TestUnflaggedSetupAcceptsAndRemovesAStoredImplicitSubmissionListener(t *tes
 		}
 		removed, declared := false, false
 		for _, op := range ops {
-			if op.Type == "destroy" {
-				removed = reflect.DeepEqual(op.Value, map[string]any{"name": "submissions"}) && op.Object == "NetworkListener"
+			if op.Type == "destroy" && op.Object == "NetworkListener" {
+				removed = reflect.DeepEqual(op.Value, map[string]any{"name": "submissions"})
 			}
 			if op.Object == "NetworkListener" && op.Type == "upsert" {
 				_, declared = op.Value["submissions"]

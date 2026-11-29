@@ -31,6 +31,8 @@ type inputs struct {
 	// password derived from its secret (docs/adr/email-outbound-relay.md).
 	relayUsername, relayPassword string
 	accountIDs                   map[string]string
+	// domainID is the mail domain's stored ID, or empty before the setup created it.
+	domainID string
 	// mailProxySource is the mail load balancer's private IPv4 address, given
 	// only by the deployment's --mail-proxy-source flag, never by private input.
 	mailProxySource string
@@ -268,7 +270,7 @@ func render(v inputs) ([]byte, error) {
 		// Declare the existing local authentication state explicitly. A main
 		// recovery must clear a later external directory rather than retain it.
 		update("Authentication", map[string]any{"directoryId": nil}),
-		upsert("Domain", []string{"name"}, map[string]any{"domain": map[string]any{"name": v.Domain, profile.domainEnabled: true, "allowRelaying": false, "catchAllAddress": nil, "subAddressing": map[string]any{"@type": "Disabled"}, "dkimManagement": map[string]any{"@type": "Automatic"}, "dnsManagement": map[string]any{"@type": "Manual"}}}),
+		upsert("Domain", []string{"name"}, map[string]any{"domain": map[string]any{"name": v.Domain, profile.domainEnabled: true, "allowRelaying": false, "catchAllAddress": nil, "subAddressing": map[string]any{"@type": "Disabled"}, "dkimManagement": manualSigningKeys(), "dnsManagement": map[string]any{"@type": "Manual"}}}),
 	}
 	if len(newAccounts) != 0 {
 		operations = append(operations, map[string]any{"@type": "create", "object": "Account", "value": newAccounts})
@@ -278,6 +280,9 @@ func render(v inputs) ([]byte, error) {
 		// Without --hostname no implicit-TLS listener is declared, and one a
 		// flagged setup stored is removed. The native CLI runs removals first.
 		operations = append(operations, implicitSubmissionRemoval())
+	}
+	if v.domainID != "" {
+		operations = append(operations, signingKeyRemoval(v.domainID))
 	}
 	operations = append(operations, []map[string]any{
 		// Address the exact ID returned by the upsert and replace the whole
@@ -348,7 +353,9 @@ func render(v inputs) ([]byte, error) {
 		update("DsnReportSettings", map[string]any{"dkimSignDomain": expression("false")}),
 		update("TlsReportSettings", map[string]any{"dkimSignDomain": expression("false")}),
 		update("SieveSystemInterpreter", map[string]any{"dkimSignDomain": expression("false")}),
-		update("SieveUserInterpreter", map[string]any{"dkimSignDomain": expression("false")}),
+		// A redirect keeps its author's From, so Amazon SES refuses it, and the server tells
+		// nobody. Without one the message stays in the mailbox.
+		update("SieveUserInterpreter", map[string]any{"dkimSignDomain": expression("false"), "maxRedirects": 0}),
 		update("DataRetention", map[string]any{"expungeTrashAfter": 30 * day}),
 		// The server seeds the first two only into an empty collection, so all
 		// three are declared to keep a fresh store equal to production.

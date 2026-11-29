@@ -807,9 +807,10 @@ protocol_curl --fail --silent --show-error --max-time 10 --config /proof/human.c
 grep -q 'Preserved native mail fixture.' "$scratch/known-read.eml"
 # The server signs a message from a signed-in sender when it is queued, whether it
 # stays here or leaves through the relay, and Amazon SES refuses one that already
-# carries two signatures (#6790). Without the declared setting the agent's
-# submission carries both. Find it by its own Message-ID, so another copy of the
-# message cannot stand in for it, and require that none of its headers is one.
+# carries two signatures (#6790). The declared setting and the missing keys each keep
+# them off, and each is proved apart from the other below. Find the agent's submission
+# by its own Message-ID, so another copy of the message cannot stand in for it, and
+# require that none of its headers is one.
 submission_found=''
 for uid in 1 2 3 4 5 6 7 8 9 10; do
   protocol_curl --fail --silent --max-time 10 --config /proof/human.curl --cacert /proof/etc/tls/tls.crt --connect-to "mail.example.test:1993:$name:1993" \
@@ -1048,6 +1049,54 @@ jq -c --arg account "$maintainer_account" --slurpfile webmail "$threading/webmai
 threading_jmap remove
 jq -e '(.methodResponses[0][1].destroyed|length)==5' "$threading/remove.json" >/dev/null
 echo 'PASS: a reply is grouped with the message it answers, and the sent copy does not change'
+# A filter redirects nothing (#6791). A redirected message keeps its author's From, so
+# Amazon SES refuses it, and the server tells nobody: a message whose filter kept no copy
+# here was gone. It must be in the mailbox, and nothing may be queued for the other
+# address. The earlier outside message shows that the queue is read. Mail apps are told
+# the limit, so that one can say that a forward does nothing.
+jq -e --arg account "$maintainer_account" '.accounts[$account].accountCapabilities["urn:ietf:params:jmap:sieve"].maxNumberRedirects==0' "$scratch/maintainer-session.json" >/dev/null || {
+  echo 'FAIL: mail apps are not told that a filter redirects nothing' >&2
+  exit 1
+}
+printf '%s' 'redirect "elsewhere@remote.example.test";' >"$threading/redirect.sieve"
+protocol_curl --fail --silent --show-error --max-time 10 --config /proof/human.curl --header 'Content-Type: application/sieve' \
+  --data-binary @/proof/threading/redirect.sieve "http://$name:8080/jmap/upload/$maintainer_account/" >"$threading/redirect-upload.json"
+jq -cn --arg account "$maintainer_account" --slurpfile upload "$threading/redirect-upload.json" '
+  {using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:sieve"], methodCalls: [
+    ["SieveScript/set", {accountId: $account, create: {redirect: {name: "redirect", blobId: $upload[0].blobId}}, onSuccessActivateScript: "#redirect"}, "activate"]]}' >"$threading/filter-request.json"
+threading_jmap filter
+filter_id=$(jq -er '.methodResponses[0][1].created.redirect.id' "$threading/filter.json")
+printf 'From: author@remote.example.test\r\nTo: maintainer@example.test\r\nSubject: Redirected\r\nMessage-ID: <redirected@remote.example.test>\r\n\r\nDisposable fixture.\r\n' >"$threading/redirected.eml"
+threading_receive redirected maintainer@example.test >"$threading/receive.out" 2>"$threading/receive.err"
+jq -cn --arg account "$maintainer_account" '{using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], methodCalls: [
+  ["Email/query", {accountId: $account, limit: 32}, "all"],
+  ["Email/get", {accountId: $account, "#ids": {resultOf: "all", name: "Email/query", path: "/ids"}, properties: ["messageId"]}, "mailbox"]]}' >"$threading/kept-request.json"
+redirected_id=''
+for ((attempt = 0; attempt < 15; attempt++)); do
+  threading_jmap kept
+  redirected_id=$(jq -er '[.methodResponses[1][1].list[]|select(.messageId==["redirected@remote.example.test"])|.id]|if length<2 then .[0]//"" else error("ambiguous fixture message") end' "$threading/kept.json")
+  [ -z "$redirected_id" ] || break
+  sleep 1
+done
+[ -n "$redirected_id" ] || {
+  echo 'FAIL: a message that a filter redirects was not kept' >&2
+  exit 1
+}
+printf '%s' '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:QueuedMessage/query",{"limit":32},"ids"],["x:QueuedMessage/get",{"#ids":{"resultOf":"ids","name":"x:QueuedMessage/query","path":"/ids"},"properties":["recipients"]},"queue"]]}' >"$threading/queue-request.json"
+protocol_curl --fail --silent --show-error --max-time 10 --config /proof/administrator.curl --header 'Content-Type: application/json' \
+  --data-binary @/proof/threading/queue-request.json "http://$name:8080/jmap" >"$threading/queue.json"
+jq -e '[.methodResponses[1][1].list[].recipients|tostring]|any(.[]; contains("someone@remote.example.test")) and all(.[]; contains("elsewhere@remote.example.test")|not)' "$threading/queue.json" >/dev/null || {
+  echo 'FAIL: a filter queued a message for another address' >&2
+  exit 1
+}
+jq -cn --arg account "$maintainer_account" --arg message "$redirected_id" --arg filter "$filter_id" '
+  {using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:sieve"], methodCalls: [
+    ["Email/set", {accountId: $account, destroy: [$message]}, "message"],
+    ["SieveScript/set", {accountId: $account, onSuccessDeactivateScript: true}, "deactivate"],
+    ["SieveScript/set", {accountId: $account, destroy: [$filter]}, "filter"]]}' >"$threading/unfilter-request.json"
+threading_jmap unfilter
+jq -e --arg message "$redirected_id" --arg filter "$filter_id" '.methodResponses[0][1].destroyed==[$message] and .methodResponses[2][1].destroyed==[$filter]' "$threading/unfilter.json" >/dev/null
+echo 'PASS: a message that a filter redirects is kept, and nothing is sent on'
 # An expression changed by hand is reported, and so is the script's text. The server
 # refuses a text it cannot compile, so a script that fails while it runs is the worst
 # one that can be stored: it must leave the message as it was submitted, although it
@@ -1090,6 +1139,68 @@ cat "$threading/expression.ndjson" >>"$threading/remove.ndjson"
 threading_apply remove.ndjson
 threading_drift SieveSystemScript
 threading_state | jq -e '.total==0 and .scripts==[] and .expression=={match:{},else:"false"}' >/dev/null
+# Nothing to sign with (#6791). The setup's domain made no keys at the first normal
+# start, so a message stays unsigned even when a setting is changed by hand to
+# upstream's value. The control: with the keys an earlier setup's domain makes, the
+# same setting on the same server puts two signatures on the message. The plan's own
+# setting then takes them off, although the keys are still there.
+signing_keys() {
+  printf '%s' '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:DkimSignature/query",{"limit":16,"calculateTotal":true},"keys"],["x:Domain/query",{"limit":16},"ids"],["x:Domain/get",{"#ids":{"resultOf":"ids","name":"x:Domain/query","path":"/ids"},"properties":["dkimManagement"]},"domains"]]}' >"$scratch/signing-keys-request.json"
+  protocol_curl --fail --silent --show-error --max-time 10 --config /proof/administrator.curl --header 'Content-Type: application/json' \
+    --data-binary @/proof/signing-keys-request.json "http://$name:8080/jmap" |
+    jq -er '"\(.methodResponses[2][1].list|if length==1 then .[0].dkimManagement["@type"] else error("ambiguous fixture domain") end) \(.methodResponses[0][1].total)"'
+}
+expect_signing_keys() {
+  local expected=$1 attempt found=''
+  for ((attempt = 0; attempt < 30; attempt++)); do
+    found=$(signing_keys)
+    [ "$found" != "$expected" ] || return 0
+    sleep 1
+  done
+  echo "FAIL: the domain's key management and number of keys are '$found', not '$expected'" >&2
+  return 1
+}
+manage_signing_keys() {
+  jq -cn --arg type "$1" '{"@type":"upsert",object:"Domain",matchOn:["name"],value:{domain:{name:"example.test",dkimManagement:{"@type":$type}}}}' >"$threading/keys.ndjson"
+  threading_apply keys.ndjson
+}
+# Only a restart loads a changed setting or key.
+expect_signatures() {
+  local case_name=$1 expected=$2 attempt found
+  docker restart --time 30 "$name" >/dev/null
+  for ((attempt = 0; attempt < 60; attempt++)); do
+    if docker exec "$name" curl --fail --silent --max-time 2 http://127.0.0.1:8080/healthz/ready >/dev/null 2>&1; then break; fi
+    sleep 1
+  done
+  threading_message "$case_name" "Message-ID: <$case_name@example.test>\\r\\n"
+  threading_submit "$case_name"
+  threading_read "$case_name"
+  found=$(tr -d '\r' <"$threading/$case_name.stored" | sed '/^$/q' | grep -ci '^DKIM-Signature:' || true)
+  if [ "$found" != "$expected" ]; then
+    echo "FAIL: the $case_name message carries $found DKIM signatures, not $expected" >&2
+    return 1
+  fi
+}
+expect_signing_keys 'Manual 0'
+jq -cn '{"@type":"update",object:"SenderAuth",value:{dkimSignDomain:{match:{"0":{if:"is_local_domain(sender_domain) && !is_empty(authenticated_as)",then:"sender_domain"}},else:"false"}}}' >"$threading/signing.ndjson"
+threading_apply signing.ndjson
+expect_signatures without-keys 0
+manage_signing_keys Automatic
+expect_signing_keys 'Automatic 2'
+expect_signatures with-keys 2
+jq -c 'select(.object=="SenderAuth")' "$scratch/client-replay.ndjson" >"$threading/declared-signing.ndjson"
+[ "$(wc -l <"$threading/declared-signing.ndjson" | tr -d ' ')" = 1 ]
+threading_apply declared-signing.ndjson
+expect_signatures with-keys-declared 0
+threading_drift Domain
+# Manual makes no key, but keeps and reports the stored ones.
+manage_signing_keys Manual
+expect_signing_keys 'Manual 2'
+threading_drift DkimSignature
+echo 'PASS: the missing keys and the declared setting each keep mail unsigned, and a key is reported'
+# Leave the store as an earlier setup made it: an automatic domain with its two keys.
+manage_signing_keys Automatic
+expect_signing_keys 'Automatic 2'
 # Exercise the recovery driver's real JMAP lifecycle before taking the copy.
 # Only the synthetic fixture identity is translated; requests and cleanup run
 # against the same pinned server used by the production recovery reader.
@@ -1240,6 +1351,8 @@ threading_submit rerun
 threading_read rerun
 threading_expect rerun '<rerun@example.test>'
 echo 'PASS: the setup, rerun on a store without the script, adds exactly the declared one'
+expect_signing_keys 'Manual 0'
+echo 'PASS: the setup, rerun on a store whose domain made signing keys, removes them'
 protocol_curl --fail --silent --show-error --max-time 10 "http://$name:8080/admin/login" >"$scratch/refreshed-interface.html"
 if grep -q 'previous-ui-cache-canary' "$scratch/refreshed-interface.html"; then
   echo 'FAIL: bootstrap reused the previous cached administration bundle' >&2
@@ -1276,6 +1389,7 @@ cmp -s "$threading/declared.json" "$threading/repeat.json" || {
   echo 'FAIL: another run of the setup changed or repeated the script' >&2
   exit 1
 }
+expect_signing_keys 'Manual 0'
 docker logs "$name" >"$scratch/server.log" 2>&1
 for log in "$scratch/smtp-auth-server.log" "$scratch/server.log"; do
   assert_diagnostic_log_privacy "$log" "$scratch/inputs/"*-password "$scratch/old-maintainer-password" "$scratch/client-password"
@@ -1434,6 +1548,22 @@ jq -e '
   exit 1
 }
 echo 'PASS: the production inbound sender checks are stored and read back'
+# Every setting that can sign mail, read back whole. The setup compares only what its
+# plan declares, so this names each one itself: one the plan lost would be at upstream's
+# value, which signs. "false" is upstream's own value for "do not sign".
+signing_settings='["SenderAuth/dkimSignDomain","DsnReportSettings/dkimSignDomain","DkimReportSettings/dkimSignDomain","SpfReportSettings/dkimSignDomain","TlsReportSettings/dkimSignDomain","DmarcReportSettings/aggregateDkimSignDomain","DmarcReportSettings/failureDkimSignDomain","SieveSystemInterpreter/dkimSignDomain","SieveUserInterpreter/dkimSignDomain"]'
+jq -cn --argjson settings "$signing_settings" '{using:["urn:ietf:params:jmap:core","urn:stalwart:jmap"],methodCalls:
+  [$settings[]|. as $tag|split("/")|["x:\(.[0])/get",{ids:["singleton"],properties:[.[1]]},$tag]]}' >"$scratch/signing-settings-request.json"
+protocol_curl --fail --silent --show-error --max-time 10 --config /proof/administrator.curl \
+  --header 'Content-Type: application/json' --data-binary @/proof/signing-settings-request.json "http://$name:8080/jmap" >"$scratch/signing-settings.json"
+jq -e --argjson settings "$signing_settings" '
+  [.methodResponses[]|.[2] as $tag|($tag|split("/")) as [$object, $field]|
+    select(.[0]=="x:\($object)/get" and (.[1].list|length)==1 and .[1].list[0][$field]=={match: {}, else: "false"})|$tag] == $settings
+' "$scratch/signing-settings.json" >/dev/null || {
+  echo 'FAIL: a setting that can sign mail is not off' >&2
+  exit 1
+}
+echo 'PASS: every setting that can sign mail is stored as off'
 # The --hostname flag, not the settings, names the server, and only the
 # services the server serves are advertised: no POP3 or ManageSieve, IMAP and
 # SMTP at the mail host with implicit TLS, the HTTP services at the web host.
