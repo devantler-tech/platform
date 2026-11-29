@@ -78,7 +78,8 @@ check() {
       {"method": "GET", "path": {"type": "Exact", "value": "/openid/v1/jwks"}}] then "the route publishes more than the two documents"
     elif $route.rules[0].backendRefs != [{"name": "oidc-issuer", "port": 80}] then "the route leads elsewhere"
     elif [$route.rules[0].filters[] | .type] != ["RequestHeaderModifier", "ResponseHeaderModifier"] or
-      $route.rules[0].filters[0].requestHeaderModifier != {"remove": ["Authorization", "Cookie", "Impersonate-User", "Impersonate-Uid", "Impersonate-Group"]}
+      $route.rules[0].filters[0].requestHeaderModifier != {"remove": ["Authorization", "Cookie",
+        "Impersonate-User", "Impersonate-Uid", "Impersonate-Group", "Sec-WebSocket-Protocol", "Audit-ID"]}
       then "a caller can pass its own credential or identity on"
     elif $cnp.spec.egress != [{"toEntities": ["kube-apiserver"], "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}, {"port": "6443", "protocol": "TCP"}]}]}]
       then "the proxy reaches more than the API server"
@@ -95,13 +96,33 @@ kubectl kustomize "${app}" | yq -o=json -I=0 '.' | jq -s '.' >"${work}/app.json"
 reason="$(check "${work}/app.json")" || fail 'the checks did not run'
 [[ -z "${reason}" ]] || fail "${reason}"
 grep -Fxq '  - oidc-issuer/' "${root}/k8s/providers/hetzner/apps/kustomization.yaml" || fail 'the app is not in the production apps overlay'
-# No other route may lead here or answer for this host.
-while IFS= read -r file; do
-  [[ "${file}" == "${app}/http-route.yaml" ]] && continue
-  grep -qE 'oidc-issuer|^ +- "?oidc\.\$\{domain\}' "${file}" && fail "another route names the issuer: ${file#"${root}/"}"
-done < <(grep -rlE '^kind: (HTTPRoute|GRPCRoute|TLSRoute|ReferenceGrant)' "${root}/k8s" --include='*.yaml')
+# Nothing outside the app may lead here, answer for this host, open the namespace or bind the account. So
+# nothing there names any of them, in whatever kind of file and however it is written.
+# named_elsewhere <root>: the files outside the app, below <root>/k8s, that name the issuer.
+named_elsewhere() {
+  grep -rlE 'oidc-issuer|oidc\.\$\{domain\}' "$1/k8s" | grep -v "^$1/k8s/providers/hetzner/apps/oidc-issuer/" |
+    grep -vFx "$1/k8s/providers/hetzner/apps/kustomization.yaml" || true
+}
+elsewhere="$(named_elsewhere "${root}")"
+[[ -z "${elsewhere}" ]] || fail "something outside the app names the issuer: ${elsewhere}"
 
 count=0
+while IFS= read -r line; do
+  mkdir -p "${work}/elsewhere-${count}/k8s/bases/x"
+  printf '%b' "${line}" >"${work}/elsewhere-${count}/k8s/bases/x/other.yaml"
+  [[ -n "$(named_elsewhere "${work}/elsewhere-${count}")" ]] || fail "a file outside the app may name the issuer: ${line}"
+  count=$((count + 1))
+done <<'CASES'
+kind: HTTPRoute\nspec:\n  hostnames: ["oidc.${domain}"]\n
+kind: HTTPRoute\nspec:\n  hostnames:\n    - 'oidc.${domain}'\n
+kind: HelmRelease\nspec:\n  values:\n    httpRoute:\n      hostnames:\n        - oidc.${domain}\n
+patches:\n  - patch: |-\n      - op: add\n        path: /spec/hostnames/-\n        value: oidc.${domain}\n
+kind: CiliumNetworkPolicy\nmetadata:\n  namespace: oidc-issuer\n
+kind: CiliumClusterwideNetworkPolicy\nspec:\n  endpointSelector:\n    matchLabels:\n      k8s:io.kubernetes.pod.namespace: oidc-issuer\n
+kind: ClusterRoleBinding\nsubjects:\n  - {kind: ServiceAccount, name: oidc-issuer, namespace: oidc-issuer}\n
+kind: ReferenceGrant\nmetadata: {name: x, namespace: oidc-issuer}\n
+CASES
+
 while IFS=$'\t' read -r mutation want; do
   jq "${mutation}" "${work}/app.json" >"${work}/mutant.json" || fail "the mutation does not apply: ${mutation}"
   jq -e --slurp '.[0] != .[1]' "${work}/app.json" "${work}/mutant.json" >/dev/null || fail "the mutation changed nothing: ${mutation}"

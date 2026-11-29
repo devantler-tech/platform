@@ -2,8 +2,10 @@
 # may read them, as everyone may read GitHub's: they hold the issuer's name and its public signing
 # keys. Every other path and method ends here (404), before the proxy, which refuses them again.
 #
-# No caller's credential or impersonation header reaches the API server: kubectl proxy would pass a
-# caller's own Authorization on instead of its own.
+# The route removes the headers by which a caller could bring a credential or an identity of its own:
+# kubectl proxy would pass a caller's Authorization on instead of its own. It also removes the caller's
+# Audit-ID, which the API server would write into its audit log, and from the answer the headers that
+# describe the API server.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -35,8 +37,14 @@ spec:
               - Impersonate-User
               - Impersonate-Uid
               - Impersonate-Group
+              - Sec-WebSocket-Protocol
+              - Audit-ID
         - type: ResponseHeaderModifier
           responseHeaderModifier:
+            remove:
+              - Audit-Id
+              - X-Kubernetes-Pf-Flowschema-Uid
+              - X-Kubernetes-Pf-Prioritylevel-Uid
             set:
               - name: Strict-Transport-Security
                 value: max-age=63072000; includeSubDomains; preload
