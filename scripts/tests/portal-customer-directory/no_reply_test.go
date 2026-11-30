@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -125,7 +126,8 @@ func TestNoReplySenderNeverRepeatsAFailedTest(t *testing.T) {
 	for _, mode := range []string{"send-fails", "timeout", "policy-broken", "other-error"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newNoReplyFixture(t)
-			if output, err := f.run("test-2026-12", mode); err == nil {
+			output, err := f.run("test-2026-12", mode)
+			if err == nil || mode == "policy-broken" && !strings.Contains(output, "FAILED: no-reply test test-2026-12: SES accepted another sender") {
 				t.Fatalf("failure was not reported: %s", output)
 			}
 			if output, err := f.run("test-2026-12", "ok"); err != nil || f.sent("provider-1/_test") != 1 {
@@ -141,12 +143,74 @@ func TestNoReplySenderSendsNothingWithoutItsRecord(t *testing.T) {
 		{"test-2026-12", "ignored"},
 		{"test-2026-12", "race"},
 		{"Bad Nonce", "ok"},
+		{"ends-with-a-", "ok"},
+		{strings.Repeat("a", 41), "ok"},
 	} {
-		t.Run(tc.mode, func(t *testing.T) {
+		t.Run(tc.nonce+"/"+tc.mode, func(t *testing.T) {
 			f := newNoReplyFixture(t)
 			if output, err := f.run(tc.nonce, tc.mode); err == nil || f.sent("provider-1/_test") != 0 {
 				t.Fatalf("sent without a record: %q %v", output, err)
 			}
 		})
+	}
+}
+
+// An evicted speculative deploy leaves B behind; its heal brings A back.
+func TestNoReplySenderKeepsARecordOfEveryNonce(t *testing.T) {
+	f := newNoReplyFixture(t)
+	for _, nonce := range []string{"test-nonce-a", "test-nonce-b", "test-nonce-a", "test-nonce-b"} {
+		if output, err := f.run(nonce, "ok"); err != nil {
+			t.Fatalf("%s: %q %v", nonce, output, err)
+		}
+	}
+	if got := f.sent("provider-1/_test"); got != 2 {
+		t.Fatalf("two values sent %d mails", got)
+	}
+}
+
+func TestNoReplySenderIsWiredInAndRunsLast(t *testing.T) {
+	doc := manifest(t, "k8s/providers/hetzner/apps/customer-identity/cron-job-setup.yaml")
+	containers, ok := field(t, doc, "spec", "jobTemplate", "spec", "template", "spec", "containers").([]any)
+	if !ok || len(containers) != 1 {
+		t.Fatal("expected the setup container")
+	}
+	container, ok := containers[0].(map[string]any)
+	if !ok {
+		t.Fatal("setup container is not a mapping")
+	}
+	command, ok := container["command"].([]any)
+	if !ok || len(command) == 0 {
+		t.Fatal("missing setup command")
+	}
+	script, ok := command[len(command)-1].(string)
+	if !ok {
+		t.Fatal("the setup script must be a string")
+	}
+	parts := regexp.MustCompile(`(?m)^test_no_reply_sender$`).Split(script, -1)
+	if len(parts) != 2 {
+		t.Fatalf("expected one unconditional call, found %d", len(parts)-1)
+	}
+	// Only the summary may follow, so nothing can fail or write after the mail.
+	const summary = `^\s*summary="[^"\n]*"\nif \(\(\$\{#changes\[@\]\}\)\); then\n  log [^\n]*\nelse\n  log [^\n]*\nfi\s*$`
+	if !regexp.MustCompile(summary).MatchString(parts[1]) {
+		t.Fatalf("the sender test must run last; after it: %s", parts[1])
+	}
+	env, ok := container["env"].([]any)
+	if !ok {
+		t.Fatal("missing setup environment")
+	}
+	for _, entry := range env {
+		variable, ok := entry.(map[string]any)
+		if !ok || variable["name"] != "NO_REPLY_TEST_NONCE" {
+			continue
+		}
+		nonce, ok := variable["value"].(string)
+		if !ok || nonce == "" {
+			t.Fatal("a declared nonce must be a literal value")
+		}
+		f := newNoReplyFixture(t)
+		if output, err := f.run(nonce, "ok"); err != nil || f.sent("provider-1/_test") != 1 {
+			t.Fatalf("the declared nonce does not work: %q %v", output, err)
+		}
 	}
 }
