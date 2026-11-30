@@ -63,12 +63,8 @@ this setting.
 ## Data on Longhorn V2
 
 [`patches/serve-data-from-longhorn-v2.yaml`](patches/serve-data-from-longhorn-v2.yaml)
-moves the data volume to the `actual-budget-data-v2` claim
-([#5809](https://github.com/devantler-tech/platform/issues/5809)). Its init
-container copies the chart's claim once, compares every file, and refuses to
-start the app when a check fails. The chart's claim stays as the rollback copy:
-do not delete it.
-
-The init container also refuses to start when the original changed after the
-copy. Only a rollback to the original can cause that, and then each claim holds
-data the other does not. Compare them before choosing one.
+serves the data from the `actual-budget-data-v2` claim
+([#5809](https://github.com/devantler-tech/platform/issues/5809)). Its content
+was copied from the chart's claim on 2026-11-30, and every file was compared
+before the app started on it. The chart's claim is unused and stays as the
+rollback copy: do not delete it.

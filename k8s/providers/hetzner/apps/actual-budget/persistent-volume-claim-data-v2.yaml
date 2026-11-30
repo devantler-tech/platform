@@ -1,5 +1,5 @@
-# The budget's data on Longhorn V2. The chart's own claim stays as it was: it is
-# the read-only source of the one-time copy and the rollback copy.
+# The budget's data on Longhorn V2. The chart's own claim is unused and kept as
+# the rollback copy.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

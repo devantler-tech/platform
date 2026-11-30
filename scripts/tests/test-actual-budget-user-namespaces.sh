@@ -158,12 +158,8 @@ jq -e '[.[] | select(.kind == "Deployment") |
   (.spec.template.spec.containers | length) == 2 and
   (.spec.template.spec.volumes | map(select(has("persistentVolumeClaim")) |
       {(.name): .persistentVolumeClaim}) | add) == {
-    "data": {"claimName": "actual-budget-data-v2"},
-    "data-original": {"claimName": "actual-budget-actualbudget-data", "readOnly": true}} and
-  ([.spec.template.spec.containers[].volumeMounts[] | select(.name == "data-original")] | length) == 0 and
-  (.spec.template.spec.initContainers | map(select(.name == "copy-original-data"))[0].volumeMounts |
-    map(select(.name == "data-original"))) ==
-    [{"name": "data-original", "mountPath": "/original", "readOnly": true}]] == [true]' \
-  "${scratch_dir}/on-workload.json" >/dev/null || fail 'one writer must serve the V2 claim and only the copy may read the original'
+    "data": {"claimName": "actual-budget-data-v2"}} and
+  (.spec.template.spec | has("initContainers") | not)] == [true]' \
+  "${scratch_dir}/on-workload.json" >/dev/null || fail 'one writer must serve only the V2 claim'
 
 printf 'PASS: Actual Budget runs in its own user namespace in production; the setting changes only hostUsers and enforcement, and rollback preserves storage\n'
