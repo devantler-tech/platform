@@ -1,6 +1,6 @@
 # The sign-in store takes requests only from Substrate's egress gateway, which
-# carries them only for a sandbox whose egress policy names it, and it reaches
-# nothing. The namespace's own policy leaves it out
+# carries them only for a sandbox whose egress policy names it. It connects to
+# nothing (lookups are allowed in every namespace). The namespace's own policy leaves it out
 # (agentic-engineer/cilium-network-policy-agents.yaml).
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy

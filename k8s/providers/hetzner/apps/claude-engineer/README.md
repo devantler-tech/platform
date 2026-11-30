@@ -15,14 +15,16 @@ with no repository, no GitHub credential and no client work or client data.
   credential, and the sign-in store. No address, no local network, no cluster service but that store.
 - **Sign-in:** a variable inside the run, read from the store when the run starts. Output passes
   through a redactor. The agent can read its own sign-in, so a run that sets out to leak it could
-  still send it to a listed host that takes text; no other credential is there to leak.
+  still send it to a listed host that takes text; no other credential is there to leak. Claude Code's
+  own session file in the sandbox is not redacted, and it is part of the sandbox's snapshot.
 - **Effort:** `xhigh`, set in `harness.yaml`. The harness's own default is `medium`.
 
 ## Give it its sign-in
 
 Only the maintainer does this. Before it, the store answers 404 and the wrapper runs nothing.
 
-1. Check in the account that extra usage is off.
+1. Check that the limit on what a run reaches of kagent's controller is deployed (`allow-kagent` in
+   `k8s/bases/infrastructure/kagent`), and in the account that extra usage is off.
 2. In a terminal of your own: `claude setup-token`, and approve it in the browser.
 3. In OpenBao, store the token at `secret/apps/kagent/claude-sign-in`, property `token`. Never paste it
    anywhere else.
@@ -40,4 +42,5 @@ the API workspace shows nothing.
 Do the first step first when a leak is suspected.
 
 1. In the Claude account's settings, log out of all devices and remove the token's authorisation.
-2. Delete the value in OpenBao and take the External Secret out of Git.
+2. Take the External Secret out of Git, delete the Secret `claude-sign-in` it made, and then the value
+   in OpenBao. The other way round, the External Secret fails and holds up production deploys.

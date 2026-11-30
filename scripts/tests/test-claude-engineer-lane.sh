@@ -38,6 +38,7 @@ object() { kind="$1" name="$2" yq -o=json -I=0 'select(.kind == strenv(kind) and
 holds() { jq -e "$2" >/dev/null || fail "$1"; }
 store=http://claude-sign-in.agentic-engineer.svc.cluster.local:8080
 
+object Harness claude-subscription | holds 'the harness is another runtime' '(.spec | keys == ["claude", "env", "substrate", "workload"]) and .spec.claude == {}'
 object Harness claude-subscription | holds 'the harness does not run the wrapper signed in, at the set effort' \
   "(.spec.env | map({(.name): .value}) | add) == {\"LANE_SIGN_IN_URL\": \"${store}/token\", \"CLAUDE_CODE_EFFORT_LEVEL\": \"xhigh\", \"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC\": \"1\"} and .spec.substrate.workerPoolRef.name == \"claude-engineer\" and (.spec.workload.image | test(\"^ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}\$\")) and (.spec.workload | keys == [\"image\"])"
 object ModelConfig claude-subscription | holds 'the model is not the approved one on its own address, with a key that is none' \
@@ -51,6 +52,23 @@ origins="$(yq -o=json -I=0 '[select(.kind == "EgressPolicy").spec.destinations[]
 [[ "${origins}" == "[\"${store}\",\"https://api.github.com\",\"https://github.com\"]" ]] || fail "the sandbox may reach something else: ${origins}"
 object EgressPolicy claude-engineer-github | holds 'the proof has a GitHub credential' 'all(.spec.destinations[]; has("authentication") | not)'
 object EgressPolicy claude-sign-in | holds 'the store is reached with another credential' '.spec.destinations[0].authentication == {"header": "Authorization", "prefix": "Basic ", "secretKeyRef": {"name": "claude-sign-in-access", "key": "basic"}}'
+object Agent claude-engineer | holds 'the agent uses another template' \
+  '(.spec | keys == ["egressPolicyRefs", "harnessRef", "template"]) and .spec.template == {"ref": {"name": "claude-engineer"}}'
+object ExternalSecret claude-sign-in-access | holds 'the store checks another user than the gateway sends' \
+  '(.spec.target.template.data.htpasswd | test("htpasswd \"claude-engineer\" .password")) and (.spec.target.template.data.basic | test("printf \"claude-engineer:%s\" .password"))'
+# What production applies: the lane is in its layer, the gateway may reach the store, and no other egress
+# policy covers it. An origin is a whole host, or starts with one wildcard label.
+for layer in apps infrastructure; do
+  kubectl kustomize "${root}/k8s/providers/hetzner/${layer}" >"${work}/${layer}.yaml"
+done
+[[ "$(yq 'select(.kind == "Agent" and .metadata.name == "claude-engineer").metadata.name' "${work}/apps.yaml")" == claude-engineer ]] ||
+  fail 'the layer does not have the lane'
+yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "allow-egress-gateway")' "${work}/infrastructure.yaml" |
+  holds 'the gateway may not reach the store' '[.spec.egress[] | select(.toEndpoints[0].matchLabels["app.kubernetes.io/name"] == "claude-sign-in")] == [{"toEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "agentic-engineer", "app.kubernetes.io/name": "claude-sign-in"}}], "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}]}]'
+yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/apps.yaml" >"${work}/egress.json"
+jq -se '(map(select(.metadata.name == "claude-sign-in")) | length == 1) and (length >= 4)' "${work}/egress.json" >/dev/null || fail 'the egress policies were not all examined'
+jq -se '[.[] | select(.metadata.name != "claude-sign-in") | .spec.destinations[].origin | select(test("//(claude-sign-in|[*])[.].*svc[.]cluster[.]local"))] == []' "${work}/egress.json" >/dev/null ||
+  fail 'another egress policy covers the store'
 # No other agent may name the store, and nothing here runs on its own.
 if grep -rl 'claude-sign-in' "${root}/k8s" --include='*.yaml' | grep -v -e "^${lane}/" -e '/cilium-network-policy' | grep -q .; then
   fail 'something outside the lane names the sign-in store'
