@@ -523,7 +523,7 @@ func rehearsalMigrate(i invocation, image string) object {
 		object{"name": "data", "persistentVolumeClaim": object{"claimName": "data"}}, migratedVolume)
 	// The scratch copy of the settings, accounts and queue is in this memory, which counts
 	// towards the limit and ends with the Pod.
-	child(child(items(child(pod, "spec"), "containers")[0], "resources"), "requests")["memory"] = "1100Mi"
+	child(child(items(child(pod, "spec"), "containers")[0], "resources"), "requests")["memory"] = "256Mi"
 	volumes, _ := child(pod, "spec")["volumes"].([]any)
 	volumes[len(volumes)-1] = object{"name": "tmp", "emptyDir": object{"medium": "Memory", "sizeLimit": "256Mi"}}
 	return pod

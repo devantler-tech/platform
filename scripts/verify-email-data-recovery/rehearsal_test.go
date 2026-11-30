@@ -914,6 +914,9 @@ func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 		if got, want := child(child(step, "resources"), "limits")["memory"], child(child(overlay[n], "resources"), "limits")["memory"]; got != want {
 			t.Errorf("step %d has %v, and production %v", n, got, want)
 		}
+		if got, want := child(child(step, "resources"), "requests")["memory"], child(child(overlay[n], "resources"), "requests")["memory"]; n == 0 && got != want {
+			t.Errorf("the migration requests %v, and production %v", got, want)
+		}
 	}
 	// Nothing but the arguments selects the version, as in production.
 	secret, err := setupSecret(i, mailAccounts{})
