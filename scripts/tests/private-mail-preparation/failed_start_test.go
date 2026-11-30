@@ -21,6 +21,8 @@ func TestAFailedStartIsReplacedByTheDeployedTemplate(t *testing.T) {
 		for _, item := range sequence(t, pod["initContainers"]) {
 			if container := mapping(t, item); container["restartPolicy"] != "Never" || container["restartPolicyRules"] != nil {
 				t.Errorf("%s: %v restarts in place", path, container["name"])
+			} else if container["terminationMessagePolicy"] != "FallbackToLogsOnError" {
+				t.Errorf("%s: the status does not say why %v failed", path, container["name"])
 			}
 		}
 		for _, item := range sequence(t, pod["containers"]) {
