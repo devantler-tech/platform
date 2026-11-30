@@ -100,7 +100,13 @@ echo done
 DRIVER
 container="$(docker create --network none --entrypoint sh "${image}" /box/driver.sh)"
 docker cp -q "${work}/box" "${container}:/box"
-docker start -a "${container}" >"${work}/out" 2>&1 || { cat "${work}/out" >&2; fail 'a case of the store failed'; }
-[[ "$(tail -n 1 "${work}/out")" == 'done' ]] || { cat "${work}/out" >&2; fail 'the cases of the store did not all run'; }
+docker start -a "${container}" >"${work}/out" 2>&1 || {
+  cat "${work}/out" >&2
+  fail 'a case of the store failed'
+}
+[[ "$(tail -n 1 "${work}/out")" == 'done' ]] || {
+  cat "${work}/out" >&2
+  fail 'the cases of the store did not all run'
+}
 completed=1
 printf 'PASS: Claude lane\n'
