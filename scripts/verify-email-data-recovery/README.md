@@ -158,7 +158,7 @@ credentials.
    and limits of these three steps with the overlay (`private-mail-1x`).
 6. `server`: the candidate, started as it would serve. The folder, the counts, every
    message's identity and flags and the bytes of the newest 50 of at most 4 MiB each must be unchanged, the
-   outgoing queue must be empty, and the update-rules task must import the pinned rules.
+   outgoing queue may hold only reports that this server wrote itself, and the update-rules task must import the pinned rules.
 
 Every step has no egress. The candidate is the digest in `candidate-image.txt`; while
 that file is empty the rehearsal refuses. The workflow verifies the publisher's
