@@ -5,6 +5,7 @@
     name: select-mail-store
     image: ghcr.io/devantler-tech/platform-private-mail-bootstrap
     imagePullPolicy: IfNotPresent
+    restartPolicy: Never
     command: ["/usr/bin/sh", "-c"]
     args:
       - |
