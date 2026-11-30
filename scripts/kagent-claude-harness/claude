@@ -96,8 +96,9 @@ fi
 # The lane's switch is an issue: a run starts only while it is open, and one that
 # is under way ends within about a minute of it being closed, or after ten
 # minutes in which nobody could say. The gateway replaces the placeholder.
+lane_placeholder=kagent-credential-injected
 lane_switch() {
-  curl -q -fsS --max-time 20 -H 'Authorization: Bearer kagent-credential-injected' "${LANE_SWITCH_URL}" 2>/dev/null |
+  curl -q -fsS --max-time 20 -H "Authorization: Bearer ${lane_placeholder}" "${LANE_SWITCH_URL}" 2>/dev/null |
     jq -r 'if .pull_request == null and (.state == "open" or .state == "closed") then .state else "unknown" end' 2>/dev/null || echo unknown
 }
 if [ -z "${LANE_SWITCH_URL:-}" ] || [ "$(lane_switch)" != open ]; then
