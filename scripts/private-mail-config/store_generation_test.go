@@ -106,7 +106,7 @@ func TestStoreGenerationRefusesWhatItCannotReadOrWrite(t *testing.T) {
 			t.Fatalf("%s accepted a volume that cannot be read", version)
 		}
 	}
-	if writeStoreGeneration(file, storeGenerationV1) == nil {
+	if created, err := writeStoreGeneration(file, storeGenerationV1); created || err == nil {
 		t.Fatal("a file in the marker's place was replaced")
 	}
 }

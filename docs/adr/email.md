@@ -462,13 +462,22 @@ that runs it: `private-mail-bootstrap migrate --source <volume> --target <volume
 It needs no credential and no network. Before it writes anything it requires the
 exact tool versions, a source volume that is read-only and holds an unmarked store
 that no server on the node has open, an empty target, an answer to every question
-of the tool, and an empty outgoing queue. Then it puts a marker that both profiles
-refuse on the target, copies and compares the whole store, and accepts only the
-losses it knows: settings that 1.x does not have. The marker of a 1.x store replaces
-the first one last. A run that ends early leaves a target that no server and no
-later run accepts: discard it and use a new volume. The tool's state, which its
-rollback needs and which holds secrets, stays beside the store in
-`.private-mail-migration`. Nothing runs the command yet.
+of the tool, and, in a scratch copy without any mail, an empty outgoing queue, every
+account and no unknown loss. Then it puts a marker that both profiles refuse on the
+target, copies and compares the whole store, and accepts exactly the reported losses
+in `migration-losses.txt`: settings that 1.x does not have. The marker of a 1.x store
+replaces the first one last. The tool's state, which its rollback needs and which
+holds secrets, stays beside the store in `.private-mail-migration`. Nothing runs the
+command yet. Its exit says what to do with the new volume:
+
+- 0: the store is migrated and verified.
+- 2: nothing was written. Both volumes can be used again.
+- 3: no server and no later run accepts it. Discard it and use a new one.
+- 4: the store is migrated and verified, but the result was not reported or the marker
+  may not be on the disk. Keep it, run no migration again, and let the setup decide.
+
+A run that is killed leaves its scratch copy in `/tmp`, and it holds the settings and
+the queue. `/tmp` must therefore be memory that ends with the Pod.
 
 The store does not record which 0.16 release wrote it, and the tool accepts only
 what 0.16.27 wrote, so the deployed version must be 0.16.27. Some things do not
