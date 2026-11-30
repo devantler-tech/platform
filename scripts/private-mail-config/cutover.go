@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
+	"syscall"
 )
 
 // attemptOption names one activation. A second one needs a new claim, whose name it is,
@@ -37,6 +39,40 @@ func retiredMark(attempt string) string { return "retired " + attempt + "\n" }
 // servedMarker is beside a 1.x store that a server may have accepted mail into. A
 // volume that has it is never discarded.
 const servedMarker = ".private-mail-served"
+
+// lockVolume keeps migrate, the setup and retire of two Pods from working on one target at
+// once: what one of them read stays true until it has written. The lock is the directory
+// itself, so it leaves no file, and it ends with the process. It is for one machine.
+func lockVolume(dir string) (release func(), err error) {
+	directory, err := os.Open(dir) // #nosec G304 -- the mounted volume.
+	if err != nil {
+		return nil, errConfiguration
+	}
+	release = func() { _ = directory.Close() }
+	if syscall.Flock(int(directory.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		release()
+		return nil, errConfiguration
+	}
+	return release, nil
+}
+
+// migrated says that a volume holds a finished copy. A marker alone is not one: the setup
+// also writes it on an empty volume, before there is a store. A served copy keeps its mark
+// when the migration's record is removed later.
+func migrated(dir string) bool {
+	generation, err := markerIn(dir, storeGenerationMarker)
+	if err != nil || generation != storeGenerationV1 {
+		return false
+	}
+	if info, err := os.Lstat(filepath.Join(dir, "data")); err != nil || !info.IsDir() {
+		return false
+	}
+	if info, err := os.Lstat(filepath.Join(dir, migrationState)); err == nil && info.IsDir() {
+		return true
+	}
+	served, err := markerIn(dir, servedMarker)
+	return err == nil && served == storeGenerationV1
+}
 
 var errServedVolume = errors.New("served volume")
 
@@ -88,6 +124,13 @@ func (v volumes) adopted(attempt string) bool {
 // server may have run since, so a finished copy can be behind its source. The marker
 // says unfinished until everything else is gone.
 func (m migration) discard() error {
+	if info, err := os.Lstat(m.target); err != nil || !info.IsDir() {
+		return errServedVolume
+	}
+	if m.unwrittenClaim() {
+		m.discarding()
+		return errors.Join(os.Remove(filepath.Join(m.target, storeGenerationMarker)), m.disk.syncEntry(m.target))
+	}
 	v, err := readVolumes(m.source, m.target)
 	if err != nil || v.served != "" || v.retired != "" {
 		return errServedVolume
@@ -101,12 +144,14 @@ func (m migration) discard() error {
 		if info, err := os.Lstat(filepath.Join(m.target, migrationState)); err != nil || !info.IsDir() {
 			return errServedVolume
 		}
+		m.discarding()
 		if err := m.disk.replaceMarker(m.target, storeGenerationMarker, storeGenerationUnfinished); err != nil {
 			return err
 		}
 	default:
 		return errServedVolume
 	}
+	m.discarding()
 	entries, err := os.ReadDir(m.target)
 	if err != nil {
 		return err
@@ -125,6 +170,39 @@ func (m migration) discard() error {
 	return errors.Join(os.Remove(filepath.Join(m.target, storeGenerationMarker)), m.disk.syncEntry(m.target))
 }
 
+// discarding notes that the target is no longer as it was found.
+func (m migration) discarding() {
+	if m.discarded != nil {
+		*m.discarded = true
+	}
+}
+
+// unwrittenClaim says that a run ended between making the first marker and writing it
+// whole. Nothing was copied then, so the marker is alone on the volume.
+func (m migration) unwrittenClaim() bool {
+	entries, err := os.ReadDir(m.target)
+	if err != nil {
+		return false
+	}
+	alone := false
+	for _, entry := range entries {
+		switch name := entry.Name(); {
+		case name == "lost+found":
+		case name == storeGenerationMarker && entry.Type().IsRegular():
+			alone = true
+		default:
+			return false
+		}
+	}
+	info, err := os.Lstat(filepath.Join(m.target, storeGenerationMarker))
+	if !alone || err != nil || info.Size() >= int64(len(storeGenerationUnfinished)) {
+		return false
+	}
+	content, err := os.ReadFile(filepath.Join(m.target, storeGenerationMarker))
+	retired, markErr := markerIn(m.source, storeGenerationMarker)
+	return err == nil && markErr == nil && retired == "" && strings.HasPrefix(storeGenerationUnfinished, string(content))
+}
+
 // retireCommand is the last step before a 1.x server may start: from here on the old
 // store must not be served. It writes one file beside each store and opens neither.
 func retireCommand(args []string, log io.Writer) int {
@@ -138,6 +216,12 @@ func retireCommand(args []string, log io.Writer) int {
 		_, _ = fmt.Fprintln(log, "Email store retirement refused invalid arguments.")
 		return 2
 	}
+	release, err := lockVolume(*target)
+	if err != nil {
+		_, _ = fmt.Fprintln(log, "Email store retirement refused; another step holds the volume.")
+		return 2
+	}
+	defer release()
 	if retire(realDisk, *source, *target, attempt.value) != nil {
 		_, _ = fmt.Fprintln(log, "Email store retirement refused; serving must remain stopped.")
 		return 2
@@ -149,7 +233,7 @@ func retireCommand(args []string, log io.Writer) int {
 // retire marks the old store first. Until the new one is marked too, no server started.
 func retire(disk migrationDisk, source, target, attempt string) error {
 	v, err := readVolumes(source, target)
-	if err != nil || v.generation != storeGenerationV1 {
+	if err != nil || !migrated(target) {
 		return errConfiguration
 	}
 	if info, err := os.Lstat(filepath.Join(source, "data")); err != nil || !info.IsDir() || !unlocked(source) {
@@ -169,7 +253,7 @@ func retire(disk migrationDisk, source, target, attempt string) error {
 		return errConfiguration
 	}
 	if v.served == storeGenerationV1 {
-		return nil
+		return disk.syncEntry(target)
 	}
 	return disk.replaceMarker(target, servedMarker, storeGenerationV1)
 }

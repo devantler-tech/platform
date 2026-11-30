@@ -456,7 +456,7 @@ func TestMigrationTellsARefusalFromAFailure(t *testing.T) {
 		3: {true, errors.New("step"), "failed at its step; discard the new volume."},
 		4: {true, errMarkerUnsynced, "Keep the new volume, run no migration again, mount it anew, and let the setup decide"},
 	} {
-		if message, status := migrationResult(result.claimed, result.err); status != want || !strings.Contains(message, result.message) {
+		if message, status := migrationResult(result.claimed, false, result.err); status != want || !strings.Contains(message, result.message) {
 			t.Fatalf("ended with %d: %s", status, message)
 		}
 		unreported := map[int]int{0: 4, 2: 2, 3: 3, 4: 4}
@@ -648,7 +648,7 @@ func TestMigrationTellsWhichVolumeToKeep(t *testing.T) {
 				return tree(dir)
 			}
 			claimed, err := migrateStore(context.Background(), f.migration)
-			message, status := migrationResult(claimed, err)
+			message, status := migrationResult(claimed, false, err)
 			marker, _ := os.ReadFile(filepath.Join(f.target, storeGenerationMarker))
 			if status != tc.status || string(marker) != tc.marker || (err == nil) != (tc.step == unmarked) || err != nil && err.Error() != tc.step {
 				t.Fatalf("%d, marker %q: %s", status, marker, message)
