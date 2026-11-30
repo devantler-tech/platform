@@ -366,8 +366,8 @@ Known unversioned local resources and earlier digest-qualified resources are
 accepted only as input to reconciliation to the active image's verified pin.
 
 Apply the private plan with the official Stalwart CLI pinned for the selected
-server profile. The deployed 0.16.27 profile uses CLI 1.0.13. The 1.2.1
-profile requires CLI 2.0.1. Authenticate through the environment from
+server profile. The deployed 1.2.1 profile requires CLI 2.0.1. The 0.16.27
+profile, the way back, uses CLI 1.0.13. Authenticate through the environment from
 mounted credentials. Capture both output streams privately, check every
 operation and read back the resulting policy.
 Do not enable debug output, print plans or put passwords in command arguments.
@@ -413,8 +413,9 @@ collects the owned child; a forced kill cannot produce success. A clean recovery
 shutdown is required before exit zero can allow a separate serving container to
 start. The command never starts that serving container itself.
 
-The deployed 0.16.27 bootstrap image contains the exact upstream server and CLI,
-the static Go initializer, and the pinned Web Interface v1.0.11 bundle. Both
+A bootstrap image contains the exact upstream server and CLI, the static Go
+initializer, and the pinned Web Interface bundle: 2.1.2 in the deployed 1.2.1 image, and
+v1.0.11 in that of 0.16.27. Both
 image build paths stage the bundle and its Community AGPL license after verifying
 their committed SHA-256 checksums. The image includes the upstream source URL.
 Bootstrap verifies the bundle again before starting recovery, refusing missing,
@@ -426,7 +427,8 @@ cached ZIP while preserving the Application identity; verifying an image file
 at a permanent URL alone would still permit a previously cached interface.
 
 The compiler accepts an explicit `runtimeVersion` of `0.16.27` or `1.2.1`.
-Omitting it selects the deployed 0.16.27 schema. Unknown, empty, null
+Omitting it selects the 0.16.27 schema, and the deployment's `--runtime-version=1.2.1`
+overrides it: the encrypted settings still name no version. Unknown, empty, null
 or duplicate selectors are refused. The 1.2.1 profile declares the same policy with
 its native property names, audited normal-user permissions, Web Interface 2.1.2
 and spam-filter v3.0.5. It also turns off what 0.16.27 does not have: learning
@@ -441,14 +443,15 @@ To stage the verified 1.2.1 asset, run this from the repository root with
 bash scripts/private-mail-config/stage-webui.sh "$build_dir" 1.2.1
 ```
 
-The default container build uses the deployed baseline. The publisher builds the 0.16.27 and 1.2.1 profiles
+The default container build uses the 0.16.27 baseline. The publisher builds the 0.16.27 and 1.2.1 profiles
 from their pinned server, CLI, Web Interface and spam rules inputs. Without network
 access, `scripts/tests/test-private-mail-candidate.sh` sets up an empty volume with
 the built 1.2.1 image, sets it up again, serves and checks it, and proves what the
 image refuses. Protected main publishes
 the candidate to a separate image repository, so the recovery reader knows the
 generation of the store it may open from the image that the deployment declares.
-Selecting the candidate for serving requires a separate deployment.
+That repository still has `candidate` in its name. Production has run its 1.2.1 image
+since 30 November 2026 ([how](../operations/email-server-upgrade.md)).
 
 Selecting a schema does not migrate a datastore. Stalwart 1.0 refuses stores
 created before 1.0. A 1.x server damages a 0.16 store by opening it, so the
@@ -468,9 +471,9 @@ target, copies and compares the whole store, and accepts exactly the reported lo
 in `migration-losses.txt`: settings that 1.x does not have. A line that is not
 accepted is printed only as a count and words of `migration-words.txt`. The marker of a 1.x store
 replaces the first one last. The tool's state, which its rollback needs and which
-holds secrets, stays beside the store in `.private-mail-migration`. Only the
-rehearsal of the recovery proof runs the command, on a restored backup
-(`scripts/verify-email-data-recovery/README.md`). Its exit says what to do with the new volume:
+holds secrets, stays beside the store in `.private-mail-migration`. The rehearsal of the
+recovery proof ran the command on a restored backup, and production ran it once on
+30 November 2026. Its exit says what to do with the new volume:
 
 - 0: the store is migrated and verified.
 - 2: nothing was written. Both volumes can be used again.
@@ -493,13 +496,11 @@ survive, and the tool does not report all of them:
 - A task that waits to merge two conversations refuses the migration. A server that
   runs in its recovery mode never runs such a task, so it must not receive mail.
 
-A coordinated upgrade requires the
+The upgrade followed the
 [upstream migration procedure](https://stalw.art/docs/migration/upgrade-0-16/):
-an empty target, a retained source and its external dependencies, stopped
-writers for final synchronization, full verification with no error or mismatch
-reports, and a tested rollback using the forward migration state. The migration,
-image change, storage activation and identity cutover have separate deployment
-and recovery gates.
+an empty target, a retained source, stopped writers for the copy, and a full
+verification without an error or a mismatch. Copying a 1.2.1 store back with the kept
+state was tried on a synthetic store only.
 
 Its default entrypoint is bootstrap; it cannot silently fall
 through to an unconfigured normal server. It expects private inputs under

@@ -4,7 +4,8 @@ The setup program (`scripts/private-mail-config`) declares the Email server's
 security settings, applies them at every start and reads each one back before the
 server serves. A setting changed in the web interface returns to its declared
 value at the next start. The audit behind these values is recorded on #5387; it
-was checked against the Stalwart v0.16.27 source.
+was checked against the Stalwart v0.16.27 source. Production runs 1.2.1 since
+30 November 2026, whose plan declares the same policy under its own names.
 
 ## Declared
 
@@ -24,7 +25,7 @@ was checked against the Stalwart v0.16.27 source.
 | Outbound | Redirects by a person's Sieve filter | none (`maxRedirects` 0) | A redirected message keeps its author's From, so Amazon SES refuses it, and the server tells nobody: a message whose filter kept no copy here was gone. The redirect now does nothing, so the message stays in the mailbox and the filter's other actions still run. The server tells mail apps the limit (`maxNumberRedirects`), from which the webmail knows that a forward does nothing. This includes redirects that SES would accept and those to an address here. The previous setup does not declare it, so it leaves the 0 in place. See [Other outgoing mail](#other-outgoing-mail). |
 | Spam | Pyzor lookups | off | Egress allows only DNS and the relay, so they only time out, and they would also send message digests to a third party. |
 | Spam | Classifier training samples | kept 30 days | Samples are private message data. |
-| Spam | Filter rules | spam-filter v3.0.2 from the image, without the shortened-link list | The upstream default downloads the latest release, which egress blocks, so every score was zero. See [Spam filter rules](#spam-filter-rules). |
+| Spam | Filter rules | spam-filter v3.0.5 from the image (v3.0.2 on 0.16.27), without the shortened-link list | The upstream default downloads the latest release, which egress blocks, so every score was zero. See [Spam filter rules](#spam-filter-rules). |
 | Reports | DMARC, DKIM and SPF failure reports | off | They carry message content to whoever a sender's domain names. Aggregate DMARC and TLS reports stay on. |
 | Retention | Trash and Junk expunge | 30 days | Pins the upstream default. |
 | Throttles | Sender IP, sender-to-recipient, and submission per account | 5 per second, 25 per hour, 100 per hour | The server seeds the first two only into an empty collection, so all three are declared. |
@@ -174,8 +175,8 @@ from AWS's documentation: nothing was sent through SES to find out.
   and names no exception for an empty one. If SES refuses it, the outside sender is
   not told. No message is lost here that its recipient meant to keep, so this is left
   as it is.
-- **1.x.** There a vacation reply has an empty envelope sender too, so test one through
-  SES before adopting that runtime.
+- **1.x.** There a vacation reply has an empty envelope sender too. No reply was tested
+  through SES, so test one before relying on it.
 
 ## Own address blocked
 
@@ -223,11 +224,14 @@ that ever imported the upstream rules keeps those keys until their
 `MemoryLookupKey` objects are destroyed. The production store never imported
 them, because egress blocks the upstream download, so it has none. After a
 restart, check that the lookup's key count is the derived 1,008 and that the
-`url-redirectors` namespace has none. The 1.2.1 candidate
+`url-redirectors` namespace has none. 1.2.1
 has another rule format, so its image and its plan name v3.0.5, derived the same
-way. A store migrated from 0.16 keeps the rules it holds. Adopting that runtime
-therefore also runs the update-rules task, with the same review of stored tags
-and of any `url-redirectors` keys.
+way. It has no schedule for rules either: it plans the update-rules task by itself only
+for a store without any rule, so the migrated store keeps the 66 rules of v3.0.2. The
+setup plans that task when the store holds another number of rules than the release, and
+the server runs it at its next normal start; a setup with that step is not deployed yet.
+Until then an administrator can run the task by hand. v3.0.5 drops no rule and changes no
+score of a tag that v3.0.2 has. The tags that only v3.0.2 has stay, and no rule sets them.
 
 ## Before public SMTP and IMAP
 

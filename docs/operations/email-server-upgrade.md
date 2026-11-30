@@ -1,5 +1,10 @@
 # Upgrade the mail server to Stalwart 1.2.1
 
+**Done.** 1.2.1 has served since 30 November 2026, 21:30:34 UTC (#6918). The migration,
+the setup and the retirement each ended at their first try. The old claim is kept, and
+[the way back](#the-way-back) stays. The rest of this page says how the switch works,
+because every start still runs its containers, and what to retire later.
+
 A 1.x server cannot use a 0.16 store, and damages one by opening it. So production
 moves to a new claim in one start (#5387), and the old claim is kept. The overlay
 `k8s/providers/hetzner/apps/private-mail-1x` is that start.
@@ -54,6 +59,8 @@ server may have received mail since. A copy that may have been served is never d
 
 ## Before the change
 
+This is what was checked before the switch, and before any later attempt.
+
 1. No vacation reply is on. The migration does not keep it, and 1.x sends it with an
    empty envelope sender, which is not proven through the relay.
 2. The outgoing queue is empty. The migration refuses a queued message, because both
@@ -107,6 +114,52 @@ it. Looking at the queue in `/admin` right before queueing is the simpler half.
   in `.private-mail-migration` holds what the old store held, settings and credentials
   included, and is in the backups too. It stays while a way back may need it.
 - The drift check and the recovery proof follow the server by themselves.
+- The spam rules are those of 0.16 until the [rules task](email-secure-defaults.md#spam-filter-rules) ran.
+- The rehearsal is over: it needs a 0.16 server and refuses now (`candidate-image`).
+
+### Check the first backup of both claims
+
+The daily backup starts at 02:17 UTC. Afterwards, read-only:
+
+```bash
+for claim in email-data-encrypted-1x email-data-encrypted-v2; do
+  uid=$(kubectl --context oidc@prod -n private-mail get pvc "$claim" -o jsonpath='{.metadata.uid}')
+  kubectl --context oidc@prod -n velero get podvolumebackups -l "velero.io/pvc-uid=$uid" \
+    --sort-by=.metadata.creationTimestamp \
+    -o custom-columns='VOLUME:.spec.volume,PHASE:.status.phase,DONE:.status.completionTimestamp,BYTES:.status.progress.bytesDone,TOTAL:.status.progress.totalBytes' | tail -n 2
+done
+```
+
+Each claim needs a receipt of that night that is `Completed`, with `BYTES` equal to
+`TOTAL` and not zero: volume `data-1x` for the new claim and `v2-data` for the old one.
+
+### Prove a restore on 1.2.1
+
+The restore proof reads the 1.2.1 store: it selects the claim, its size and the reader
+from the declared image. It has not run in production on 1.2.1 yet. It needs an app
+password, which the maintainer makes for it and deletes afterwards:
+
+1. Make an app password at `https://stalwart.platform.devantler.tech/account`.
+2. Save it as the `prod` environment's secret `EMAIL_RECOVERY_APP_PASSWORD`.
+3. Dispatch **Verify Email Mailbox Data Recovery** on `main` with
+   `verify-email-data-recovery-preflight`. It writes nothing.
+4. When it passed, dispatch it with `verify-email-data-recovery`, away from 02:17 UTC.
+5. Delete the app password in the account page, and the secret.
+
+### What to retire, and in which order
+
+Each is a change of its own, and each removal of a claim takes two.
+
+1. When the restore proof passed on 1.2.1 and 14 days went by: the way back, the mount of
+   the old claim and the containers `migrate` and `retire`. The setup keeps
+   `--migrated-store`, which then relies on the served mark. One restart.
+2. Then the migration's state, which holds settings and credentials, and the backups that
+   hold it expire by themselves. It may only go when no copy back to 0.16 is wanted.
+3. 30 days after the switch: `email-data-encrypted` and `private-mail-data`, which is not
+   encrypted, and after them `email-data-encrypted-v2`.
+4. Then the 0.16.27 profile, image, tests and `select-mail-store`. The 1.x pins move to the
+   Dockerfile, and Renovate's bounds change with them. The image can lose `-candidate` from
+   its name in a change that also moves its signature and admission rules.
 
 ## The way back
 
