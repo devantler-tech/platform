@@ -30,10 +30,16 @@
  	// Keys:   containerID string
  	// Values: container   Container
  	containers sync.Map
-@@ -151,15 +164,55 @@ func (cc *ContainerCollection) RemoveContainer(id string) {
+@@ -149,17 +162,61 @@ func (cc *ContainerCollection) RemoveContainer(id string) {
+ 		return
+ 	}
  
- 	container := v.(*Container)
- 
+-	container := v.(*Container)
++	cc.remove(v.(*Container))
++}
++
++// remove removes a registered container, unless that is done or has begun.
++func (cc *ContainerCollection) remove(container *Container) {
 +	// Only one removal may go on, and only once the subscribers have been told
 +	// of the add. A removal ends by releasing the mount namespace. A subscriber
 +	// that handled the add after that, or a second removal, would put a number
@@ -43,11 +49,12 @@
 +		!atomic.CompareAndSwapUint32(&container.state, stateAdded, stateRemoved) {
 +		return
 +	}
-+	cc.removeAdded(id, container)
++	cc.removeAdded(container)
 +}
-+
+ 
 +// removeAdded removes a container whose add and earlier removals are settled.
-+func (cc *ContainerCollection) removeAdded(id string, container *Container) {
++func (cc *ContainerCollection) removeAdded(container *Container) {
++	id := container.Runtime.ContainerID
  	if cc.pubsub != nil {
  		cc.pubsub.Publish(EventTypeRemoveContainer, container)
  	}
@@ -87,7 +94,7 @@
  	}
  
  	// Remove the container from the collection after publishing the event as
-@@ -168,14 +221,9 @@ func (cc *ContainerCollection) RemoveContainer(id string) {
+@@ -168,11 +225,6 @@ func (cc *ContainerCollection) RemoveContainer(id string) {
  	// present.
  	cc.containers.Delete(id)
  
@@ -98,21 +105,8 @@
 -
  	// Remove from MntNs lookup
  	mntNsContainer, ok := cc.containersByMntNs.Load(container.Mntns)
--	if !ok || mntNsContainer.(*Container).Runtime.ContainerID != container.Runtime.ContainerID {
-+	if !ok || mntNsContainer.(*Container) != container {
- 		log.Warn("container not found or mismatch in mntns lookup map")
- 		return
- 	} else {
-@@ -193,7 +241,7 @@ func (cc *ContainerCollection) RemoveContainer(id string) {
- 	netNsContainersArr := netNsContainers.([]*Container)
- 	newNetNsContainers := make([]*Container, 0, len(netNsContainersArr)-1)
- 	for _, netNsContainer := range netNsContainersArr {
--		if netNsContainer.Runtime.ContainerID == container.Runtime.ContainerID {
-+		if netNsContainer == container {
- 			found = true
- 			continue
- 		}
-@@ -213,10 +261,22 @@ func (cc *ContainerCollection) RemoveContainer(id string) {
+ 	if !ok || mntNsContainer.(*Container).Runtime.ContainerID != container.Runtime.ContainerID {
+@@ -213,10 +265,22 @@ func (cc *ContainerCollection) RemoveContainer(id string) {
  
  // AddContainer adds a container to the collection.
  func (cc *ContainerCollection) AddContainer(container *Container) {
@@ -135,7 +129,7 @@
  			container.close()
  			return
  		}
-@@ -224,23 +284,14 @@ func (cc *ContainerCollection) AddContainer(container *Container) {
+@@ -224,23 +288,14 @@ func (cc *ContainerCollection) AddContainer(container *Container) {
  
  	existing, loaded := cc.containers.LoadOrStore(container.Runtime.ContainerID, container)
  	if loaded {
@@ -166,7 +160,7 @@
  		return
  	}
  	cc.mu.Lock()
-@@ -253,10 +304,58 @@ func (cc *ContainerCollection) AddContainer(container *Container) {
+@@ -253,10 +308,58 @@ func (cc *ContainerCollection) AddContainer(container *Container) {
  	newContainerArr = append(newContainerArr, container)
  	cc.containersByNetNs.Store(container.Netns, newContainerArr)
  	cc.mu.Unlock()
@@ -179,7 +173,7 @@
 +	// A removal that came while the container was being added was left to here.
 +	if !atomic.CompareAndSwapUint32(&container.state, stateAdding, stateAdded) {
 +		atomic.StoreUint32(&container.state, stateRemoved)
-+		cc.removeAdded(container.Runtime.ContainerID, container)
++		cc.removeAdded(container)
 +		return
 +	}
 +	// One that came before the container could be found had nothing to remove,
@@ -225,7 +219,7 @@
  }
  
  // LookupMntnsByContainer returns the mount namespace inode of the container
-@@ -274,15 +373,16 @@ func (cc *ContainerCollection) LookupMntnsByContainer(namespace, pod, container
+@@ -274,15 +377,16 @@ func (cc *ContainerCollection) LookupMntnsByContainer(namespace, pod, container
  	return
  }
  
@@ -301,7 +295,7 @@
  		unix.Close(c.netNsFd)
 --- /dev/null
 +++ b/pkg/container-collection/namespace_descriptor_test.go
-@@ -0,0 +1,464 @@
+@@ -0,0 +1,539 @@
 +package containercollection
 +
 +import (
@@ -314,6 +308,7 @@
 +
 +	"github.com/inspektor-gadget/inspektor-gadget/pkg/types"
 +	"github.com/inspektor-gadget/inspektor-gadget/pkg/utils/host"
++	log "github.com/sirupsen/logrus"
 +	"golang.org/x/sys/unix"
 +)
 +
@@ -727,15 +722,7 @@
 +
 +	same := candidate("same-object")
 +	cc.AddContainer(same)
-+	// The removal is stopped before its bookkeeping, and the add comes then.
-+	cc.mu.Lock()
-+	removed := inBackground(func() { cc.RemoveContainer("same-object") })
-+	within(t, "the announcement of the removal", func() bool {
-+		events, _ := o.seen()
-+		return len(events) == 6
-+	})
-+	cc.mu.Unlock()
-+	within(t, "the removal", removed)
++	cc.RemoveContainer("same-object")
 +	cc.AddContainer(same)
 +	live := cc.GetContainer("same-object")
 +	if live == nil || live == same {
@@ -750,6 +737,88 @@
 +	cc.RemoveContainer("same-object")
 +	if cc.GetContainer("same-object") != nil || isOpen(live.mntNsFd) {
 +		t.Fatal("the same object that came back was not removed")
++	}
++	if events, _ := o.seen(); len(events) != 8 {
++		t.Fatalf("the subscribers were told %v about four adds and four removals", events)
++	}
++}
++
++// A removal can find the container and be delayed. When it goes on, that
++// container is long gone, and another registration has its ID and its object.
++func TestDelayedRemovalLeavesTheNextRegistrationAlone(t *testing.T) {
++	cc, o := newObserved(t)
++	same := candidate("same-object")
++	cc.AddContainer(same)
++	cc.RemoveContainer("same-object")
++	cc.AddContainer(same)
++	live := cc.GetContainer("same-object")
++	cc.remove(same)
++	if cc.GetContainer("same-object") != live || !isOpen(live.mntNsFd) || !isOpen(live.netNsFd) {
++		t.Fatal("a delayed removal of the old registration removed the new one")
++	}
++	if events, _ := o.seen(); len(events) != 3 {
++		t.Fatalf("the subscribers were told %v; want an add, a removal and an add", events)
++	}
++}
++
++// pausingHook stops the first goroutine that logs a warning, in the middle of
++// what it does, until it is told to go on.
++type pausingHook struct {
++	once   sync.Once
++	paused chan struct{}
++	goOn   chan struct{}
++}
++
++func (h *pausingHook) Levels() []log.Level { return []log.Level{log.WarnLevel} }
++
++func (h *pausingHook) Fire(*log.Entry) error {
++	h.once.Do(func() {
++		close(h.paused)
++		<-h.goOn
++	})
++	return nil
++}
++
++// A container can be added again while its removal is under way: its ID is free
++// already, but its mount namespace is not released yet. The new registration
++// must not take over a descriptor that the removal then closes. The removal is
++// stopped in there by the warning it logs when the lookup does not match.
++func TestAddDuringTheRemovalOwnsItsMountNamespace(t *testing.T) {
++	cc, _ := newObserved(t)
++	same := candidate("same-object")
++	cc.AddContainer(same)
++	old := same.mntNsFd
++	cc.containersByMntNs.Store(same.Mntns, candidate("another-container"))
++
++	hook := &pausingHook{paused: make(chan struct{}), goOn: make(chan struct{})}
++	logger := log.StandardLogger()
++	original := logger.ReplaceHooks(log.LevelHooks{})
++	t.Cleanup(func() { logger.ReplaceHooks(original) })
++	logger.AddHook(hook)
++
++	removed := inBackground(func() { cc.RemoveContainer("same-object") })
++	within(t, "the pause inside the removal", func() bool {
++		select {
++		case <-hook.paused:
++			return true
++		default:
++			return false
++		}
++	})
++	idIsFree, stillOpen := cc.GetContainer("same-object") == nil, isOpen(old)
++	added := inBackground(func() { cc.AddContainer(same) })
++	// Give an add that does not wait for the removal the time to get through.
++	time.Sleep(50 * time.Millisecond)
++	close(hook.goOn)
++	within(t, "the removal", removed)
++	within(t, "the add", added)
++
++	if !idIsFree || !stillOpen {
++		t.Fatalf("the removal was not stopped between the two: ID free=%t, namespace held=%t", idIsFree, stillOpen)
++	}
++	live := cc.GetContainer("same-object")
++	if live == nil || live == same || !isOpen(live.mntNsFd) || !isOpen(live.netNsFd) {
++		t.Fatalf("the new registration does not own its namespaces: %+v", live)
 +	}
 +}
 +

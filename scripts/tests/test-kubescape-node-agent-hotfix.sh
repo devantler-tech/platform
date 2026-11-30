@@ -137,6 +137,8 @@ for needle in \
   'func TestRemovalFromInsideTheAddFollowsIt' \
   'func TestContainerWhoseEndWasNoticedBeforeItsAddIsRemoved' \
   'func TestContainerAddedAgainIsItsOwn' \
+  'func TestDelayedRemovalLeavesTheNextRegistrationAlone' \
+  'func TestAddDuringTheRemovalOwnsItsMountNamespace' \
   'func TestLateEventsResolveToTheLastHolderOfTheNumber' \
   '!atomic.CompareAndSwapUint32(&container.state, stateAdded, stateRemoved) {' \
   'if cc.isWatched != nil && !cc.isWatched(container.Runtime.ContainerID) {' \
