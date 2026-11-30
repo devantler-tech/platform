@@ -33,7 +33,7 @@ spec:
           serviceAccountName: codex-engineer
           automountServiceAccountToken: false
           enableServiceLinks: false
-          # The network policy answers only the lane's own hosts, so a name is
+          # The lane resolves only whole host names, so a name is
           # never tried with the cluster's search suffixes first.
           dnsConfig:
             options:
