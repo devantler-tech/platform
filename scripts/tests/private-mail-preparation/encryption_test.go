@@ -195,6 +195,9 @@ func TestProductionServesTheMailStoreFromEncryptedStorage(t *testing.T) {
 // The 1.x store gets its own retained claim, with the serving claim's class and room
 // for the migration.
 func TestThe1xStoreHasItsOwnEncryptedClaim(t *testing.T) {
+	if object(t, render(t, "k8s/bases/apps/email-encrypted-storage"), "PersistentVolumeClaim", "email-data-encrypted-1x")["metadata"].(map[string]any)["annotations"].(map[string]any)["kustomize.toolkit.fluxcd.io/prune"] != "disabled" {
+		t.Fatal("the claim itself must be retained")
+	}
 	claim := object(t, render(t, "k8s/providers/hetzner/apps"), "PersistentVolumeClaim", "email-data-encrypted-1x")
 	metadata := mapping(t, claim["metadata"])
 	if metadata["namespace"] != "private-mail" || mapping(t, metadata["annotations"])["kustomize.toolkit.fluxcd.io/prune"] != "disabled" {
