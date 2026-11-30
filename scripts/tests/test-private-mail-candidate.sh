@@ -195,8 +195,8 @@ echo 'PASS: the candidate refuses an unmarked store and another server version'
 measured='^rehearsal seconds=[0-9]+ source_mib=[1-9][0-9]* target_mib=[1-9][0-9]* peak_mib=[1-9][0-9]* tmp_mib=[0-9]+ memory_mib=[0-9]+ held_mib=[0-9]+$'
 migrate() {
   docker run --rm --network none "${isolated[@]}" \
-    --mount "type=bind,source=$scratch/$1,target=/source,readonly" \
-    --mount "type=bind,source=$scratch/$2,target=/target" \
+    --mount "type=bind,source=$scratch/$1,target=/var/lib/stalwart-v2,readonly" \
+    --mount "type=bind,source=$scratch/$2,target=/var/lib/stalwart" \
     --mount "type=bind,source=$scratch/tmp,target=/tmp" \
     --entrypoint /bin/sh "$image" -euc "$(cat "$scratch/proof/migrate-command")" >"$scratch/migrate.log" 2>&1
 }

@@ -1,1 +1,1 @@
-ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:acc2c046e6888663720bc8f3bdbe00c745de2ab26dd900c91b4612dc54d62a03
+ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:e96d4b95cf14ec847780c257f92e5feea2dc9216b806c94c3d71e5a78cd529da

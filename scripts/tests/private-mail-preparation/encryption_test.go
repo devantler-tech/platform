@@ -9,8 +9,8 @@ import (
 // boundary rather than inferring encryption from a claim or class name.
 func TestEncryptedReplacementKeepsKeysOutsideTheWorkload(t *testing.T) {
 	objects := render(t, "k8s/bases/apps/email-encrypted-storage")
-	if len(objects) != 6 {
-		t.Fatal("storage preparation must contain its scoped store, key binding, two classes and their claims")
+	if len(objects) != 7 {
+		t.Fatal("storage preparation must contain its scoped store, key binding, two classes and their three claims")
 	}
 	for name, engine := range map[string]string{"email-encrypted": "v1", "email-encrypted-v2": "v2"} {
 		class := object(t, objects, "StorageClass", name)
@@ -88,7 +88,7 @@ func TestProductionServesTheMailStoreFromEncryptedStorage(t *testing.T) {
 	for _, path := range []string{"k8s/bases/apps", "k8s/providers/docker/apps"} {
 		for _, o := range render(t, path) {
 			metadata := mapping(t, o["metadata"])
-			for _, name := range []string{"email-storage", "email-storage-key", "email-encrypted", "email-encrypted-v2", "email-data-encrypted", "email-data-encrypted-v2"} {
+			for _, name := range []string{"email-storage", "email-storage-key", "email-encrypted", "email-encrypted-v2", "email-data-encrypted", "email-data-encrypted-v2", "email-data-encrypted-1x"} {
 				if metadata["name"] == name {
 					t.Fatalf("only production holds the storage key, so only production selects encrypted storage: %s", path)
 				}
@@ -127,7 +127,7 @@ func TestProductionServesTheMailStoreFromEncryptedStorage(t *testing.T) {
 		spec["volumeName"] != nil || spec["dataSource"] != nil || spec["dataSourceRef"] != nil {
 		t.Fatal("the V2 destination must be a distinct, retained 2 GiB filesystem claim that waits for binding")
 	}
-	pod := mapping(t, mapping(t, mapping(t, object(t, production, "StatefulSet", "private-mail")["spec"])["template"])["spec"])
+	pod := mailPod(t, render(t, servingOverlay))
 	volumes := map[string]map[string]any{}
 	for _, item := range sequence(t, pod["volumes"]) {
 		volume := mapping(t, item)
@@ -189,5 +189,23 @@ func TestProductionServesTheMailStoreFromEncryptedStorage(t *testing.T) {
 	}
 	if len(expected) != 0 {
 		t.Fatalf("missing storage consumers: %v", expected)
+	}
+}
+
+// The 1.x store gets its own retained claim, with the serving claim's class and room
+// for the migration.
+func TestThe1xStoreHasItsOwnEncryptedClaim(t *testing.T) {
+	if object(t, render(t, "k8s/bases/apps/email-encrypted-storage"), "PersistentVolumeClaim", "email-data-encrypted-1x")["metadata"].(map[string]any)["annotations"].(map[string]any)["kustomize.toolkit.fluxcd.io/prune"] != "disabled" {
+		t.Fatal("the claim itself must be retained")
+	}
+	claim := object(t, render(t, "k8s/providers/hetzner/apps"), "PersistentVolumeClaim", "email-data-encrypted-1x")
+	metadata := mapping(t, claim["metadata"])
+	if metadata["namespace"] != "private-mail" || mapping(t, metadata["annotations"])["kustomize.toolkit.fluxcd.io/prune"] != "disabled" {
+		t.Fatal("the claim must survive a failed deployment")
+	}
+	want := map[string]any{"storageClassName": "email-encrypted-v2", "volumeMode": "Filesystem", "accessModes": []any{"ReadWriteOnce"},
+		"resources": map[string]any{"requests": map[string]any{"storage": "4Gi"}}}
+	if !reflect.DeepEqual(mapping(t, claim["spec"]), want) {
+		t.Fatalf("the claim is %v, want %v", claim["spec"], want)
 	}
 }

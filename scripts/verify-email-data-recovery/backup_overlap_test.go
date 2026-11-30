@@ -14,7 +14,7 @@ func TestNoObjectOfARunCanEnterABackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pods := []object{recoveryReader(i, fixtureImage), rehearsalMigrate(i, fixtureV1Image), rehearsalSetup(i, fixtureV1Image), rehearsalServer(i, fixtureV1Image)}
+	pods := []object{recoveryReader(i, fixtureImage), rehearsalMigrate(i, fixtureV1Image), rehearsalSetup(i, fixtureV1Image), rehearsalRetire(i, fixtureV1Image), rehearsalServer(i, fixtureV1Image)}
 	all := append(recoveryResources(i, "k", "a"), migratedStorage(i), accounts, backupManifest(i), downloadManifest(i, "s"))
 	for _, o := range append(all, pods...) {
 		m := child(o, "metadata")
