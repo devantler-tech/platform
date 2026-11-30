@@ -163,9 +163,15 @@ func TestAuthProxyForwardsOnlyTheMailServersPages(t *testing.T) {
 	for path, want := range map[string]bool{
 		"/": true, "/login": true, "/device/": true, "/account": true, "/account/oauth/callback": true,
 		"/admin/": true, "/admin/assets/index.js": true, "/api/auth": true, "/api/discover/a@example.test": true,
+		"/ui-0123456789abcdef.css": true, "/ui-0123456789abcdef.js": true, "/ui-0.css": true, "/auth/logout": true,
 		"/accounts": false, "/administrator": false, "/apis": false, "/loginx": false, "//": false, "/x/login": false,
 		"/jmap/session": false, "/dav/cal": false, "/auth/token": false, "/auth/device": false, "/metrics/prometheus": false,
 		"/.well-known/jmap": false, "/healthz/ready": false, "/Login": false, "/index.html": false,
+		"/ui-ABCDEF.css": false, "/ui-ab.CSS": false, "/UI-ab.css": false, "/ui-ab.html": false, "/ui-ab.js.map": false, "/ui-ab.json": false,
+		"/ui-ab.php": false, "/ui-ab": false, "/ui-ab.": false, "/ui-abXcss": false, "/ui-.css": false, "/ui.css": false, "/uiab.css": false, "/ui-ag.css": false,
+		"/ui-ab.css/": false, "/ui-ab.css/x": false, "/ui-ab.cssx": false, "/ui-ab/x.css": false, "/ui-ab.css.css": false, "/x/ui-ab.css": false,
+		"/auth": false, "/auth/": false, "/auth/logoutx": false, "/auth/logout/": false, "/auth/logout/x": false, "/auth/Logout": false,
+		"/auth/register": false, "/x/auth/logout": false, "/logout": false,
 	} {
 		if pattern.MatchString(path) != want {
 			t.Errorf("the auth-proxy's answer for %s must be %v", path, want)
