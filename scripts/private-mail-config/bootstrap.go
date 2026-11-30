@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -134,62 +135,16 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 		}
 	}()
 	planPath := filepath.Join(work, "plan.ndjson")
-	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext, DisableKeepAlives: true}
-	defer transport.CloseIdleConnections()
-	m := management{client: &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, url: runtime.url, password: v.administratorPassword}
-	// Refuse an already active management service. Together with the exclusive
-	// volume lock, child liveness and RocksDB locking this fences accidental reuse.
-	probe, err := http.NewRequestWithContext(ctx, http.MethodGet, runtime.url+"/healthz/ready", nil)
+	m := recoveryManagement(runtime.url, v.administratorPassword)
+	stop, err := startRecovery(ctx, runtime, m, work)
 	if err != nil {
 		return errConfiguration
 	}
-	if response, probeErr := m.client.Do(probe); probeErr == nil {
-		_ = response.Body.Close()
-		return errConfiguration
-	}
-	child := exec.Command(runtime.server, runtime.serverArgs...)
-	child.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + work, "TMPDIR=" + work,
-		"STALWART_RECOVERY_MODE=1", "STALWART_RECOVERY_MODE_PORT=" + bootstrapRecoveryPort,
-		"STALWART_RECOVERY_ADMIN=bootstrap:" + v.administratorPassword}
-	// Native diagnostics may include credentials or private configuration.
-	child.Stdout, child.Stderr = io.Discard, io.Discard
-	if child.Start() != nil {
-		return errConfiguration
-	}
-	done := make(chan error, 1)
-	go func() { done <- child.Wait() }()
-	stopped := false
 	defer func() {
-		if !stopped {
-			if stopOwned(child, done, runtime.shutdown) != nil {
-				result = errConfiguration
-			}
+		if stop() != nil {
+			result = errConfiguration
 		}
 	}()
-	ready, cancel := context.WithTimeout(ctx, runtime.startup)
-	defer cancel()
-	ticker := time.NewTicker(200 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-done:
-			stopped = true
-			return errConfiguration
-		case <-ready.Done():
-			return errConfiguration
-		case <-ticker.C:
-			if _, err = m.request(ready, "/healthz/ready", nil); err == nil {
-				goto prepared
-			}
-		}
-	}
-prepared:
-	select {
-	case <-done:
-		stopped = true
-		return errConfiguration
-	default:
-	}
 	request, err := inventoryRequestFor(v.RuntimeVersion)
 	if err != nil {
 		return errConfiguration
@@ -227,12 +182,69 @@ prepared:
 	}
 	// A successful configuration cannot mask an early child exit or a forced
 	// kill. A clean, bounded shutdown is the final promotion barrier.
-	if stopOwned(child, done, runtime.shutdown) != nil {
-		stopped = true
-		return errConfiguration
+	return stop()
+}
+
+func recoveryManagement(url, password string) management {
+	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext, DisableKeepAlives: true}
+	return management{client: &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, url: url, password: password}
+}
+
+// startRecovery starts the server for its recovery administrator and waits until it is
+// ready. The caller owns the process and stops it with the result, which
+// says each time whether it ended cleanly.
+func startRecovery(ctx context.Context, runtime bootstrapRuntime, m management, work string) (_ func() error, err error) {
+	// Refuse an already active management service. Together with the exclusive
+	// volume lock, child liveness and RocksDB locking this fences accidental reuse.
+	probe, err := http.NewRequestWithContext(ctx, http.MethodGet, runtime.url+"/healthz/ready", nil)
+	if err != nil {
+		return nil, errConfiguration
 	}
-	stopped = true
-	return nil
+	if response, probeErr := m.client.Do(probe); probeErr == nil {
+		_ = response.Body.Close()
+		return nil, errConfiguration
+	}
+	child := exec.Command(runtime.server, runtime.serverArgs...)
+	child.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + work, "TMPDIR=" + work,
+		"STALWART_RECOVERY_MODE=1", "STALWART_RECOVERY_MODE_PORT=" + bootstrapRecoveryPort,
+		"STALWART_RECOVERY_ADMIN=bootstrap:" + m.password}
+	// Native diagnostics may include credentials or private configuration.
+	child.Stdout, child.Stderr = io.Discard, io.Discard
+	if child.Start() != nil {
+		return nil, errConfiguration
+	}
+	done := make(chan error, 1)
+	// Closed, so that a second look at an ended process does not wait.
+	go func() { done <- child.Wait(); close(done) }()
+	stop := sync.OnceValue(func() error { return stopOwned(child, done, runtime.shutdown) })
+	defer func() {
+		if err != nil {
+			_ = stop()
+		}
+	}()
+	ready, cancel := context.WithTimeout(ctx, runtime.startup)
+	defer cancel()
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-done:
+			return nil, errConfiguration
+		case <-ready.Done():
+			return nil, errConfiguration
+		case <-ticker.C:
+			if _, err = m.request(ready, "/healthz/ready", nil); err == nil {
+				goto prepared
+			}
+		}
+	}
+prepared:
+	select {
+	case <-done:
+		return nil, errConfiguration
+	default:
+	}
+	return stop, nil
 }
 
 // stopOwned terminates the bootstrap child within the cleanup grace period.

@@ -177,9 +177,11 @@ start_server() {
   local mode=$1 health_port=8080
   local data_dir=${2:-$scratch/data}
   local -a recovery=() application_assets=() executable_capability=(--cap-add NET_BIND_SERVICE)
+  local -a launch=(--entrypoint /usr/local/bin/stalwart "$name-bootstrap-image" --config /etc/stalwart/config.json)
   if [ "$mode" = recovery-reader ]; then
     jq -e '.allowPrivilegeEscalation == false and .readOnlyRootFilesystem == true and .runAsNonRoot == true and .capabilities.drop == ["ALL"] and ((.capabilities.add // []) | type == "array" and all(. == "NET_BIND_SERVICE"))' \
       "$scratch/reader-proof/reader-security.json" >/dev/null
+    launch=(--entrypoint /bin/sh "$name-bootstrap-image" -euc "$(cat "$scratch/reader-proof/reader-command")")
     executable_capability=()
     if jq -e '(.capabilities.add // []) | index("NET_BIND_SERVICE") != null' "$scratch/reader-proof/reader-security.json" >/dev/null; then
       executable_capability=(--cap-add NET_BIND_SERVICE)
@@ -201,7 +203,7 @@ start_server() {
     --mount "type=bind,source=$scratch/etc,target=/etc/stalwart,readonly" \
     --mount "type=bind,source=$data_dir,target=/var/lib/stalwart" \
     --mount "type=bind,source=$scratch/tmp,target=/tmp" \
-    "${recovery[@]}" "${application_assets[@]}" --entrypoint /usr/local/bin/stalwart "$name-bootstrap-image" --config /etc/stalwart/config.json >/dev/null
+    "${recovery[@]}" "${application_assets[@]}" "${launch[@]}" >/dev/null
   for ((attempt = 0; attempt < 60; attempt++)); do
     if docker exec "$name" curl --fail --silent --max-time 2 "http://127.0.0.1:$health_port/healthz/ready" >/dev/null 2>&1; then
       return 0

@@ -29,10 +29,18 @@ func TestNativeRecoveryReaderSecurity(t *testing.T) {
 	if err != nil {
 		t.Fatal("native fixture invocation refused")
 	}
-	reader := items(child(recoveryReader(i, fixtureImage), "spec"), "containers")[0]
+	image := fixtureImage
+	if os.Getenv("EMAIL_RECOVERY_NATIVE_V1") == "1" {
+		image = fixtureV1Image
+	}
+	reader := items(child(recoveryReader(i, image), "spec"), "containers")[0]
 	encoded, err := json.Marshal(child(reader, "securityContext"))
 	if err != nil || os.WriteFile("/proof/reader-security.json", encoded, 0600) != nil {
 		t.Fatal("native reader security fixture unavailable")
+	}
+	command, _ := reader["command"].([]any)
+	if len(command) != 3 || os.WriteFile("/proof/reader-command", []byte(command[2].(string)), 0600) != nil {
+		t.Fatal("native reader command fixture unavailable")
 	}
 }
 

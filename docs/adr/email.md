@@ -446,9 +446,9 @@ from their pinned server, CLI, Web Interface and spam rules inputs. Without netw
 access, `scripts/tests/test-private-mail-candidate.sh` sets up an empty volume with
 the built 1.2.1 image, sets it up again, serves and checks it, and proves what the
 image refuses. Protected main publishes
-the candidate to a separate image repository so the 0.16 recovery reader can
-continue to require the legacy image repository. Selecting the candidate for
-serving requires a separate deployment.
+the candidate to a separate image repository, so the recovery reader knows the
+generation of the store it may open from the image that the deployment declares.
+Selecting the candidate for serving requires a separate deployment.
 
 Selecting a schema does not migrate a datastore. Stalwart 1.0 refuses stores
 created before 1.0. A 1.x server damages a 0.16 store by opening it, so the
@@ -456,6 +456,38 @@ setup decides before it starts one: a store that 1.x made has the file
 `.private-mail-store-generation` beside it, and a 0.16 store has none. The
 0.16.27 profile refuses a volume with that file. The 1.2.1 profile refuses a store
 without it, and writes it on an empty volume before the first start.
+
+The 1.2.1 image carries stalwart-migrate 1.0.8, pinned by digest, and the command
+that runs it: `private-mail-bootstrap migrate --source <volume> --target <volume>`.
+It needs no credential and no network. Before it writes anything it requires the
+exact tool versions, a source volume that is read-only and holds an unmarked store
+that no server on the node has open, an empty target, an answer to every question
+of the tool, and, in a scratch copy without any mail, an empty outgoing queue, every
+account and no unknown loss. Then it puts a marker that both profiles refuse on the
+target, copies and compares the whole store, and accepts exactly the reported losses
+in `migration-losses.txt`: settings that 1.x does not have. The marker of a 1.x store
+replaces the first one last. The tool's state, which its rollback needs and which
+holds secrets, stays beside the store in `.private-mail-migration`. Nothing runs the
+command yet. Its exit says what to do with the new volume:
+
+- 0: the store is migrated and verified.
+- 2: nothing was written. Both volumes can be used again.
+- 3: no server and no later run accepts it. Discard it and use a new one.
+- 4: the store is migrated and verified, but the result was not reported or the marker
+  may not be on the disk. Keep it, run no migration again, mount it anew, and let the setup decide.
+
+A run that is killed leaves its scratch copy in `/tmp`, and it holds the settings and
+the queue. `/tmp` must therefore be memory that ends with the Pod.
+
+The store does not record which 0.16 release wrote it, and the tool accepts only
+what 0.16.27 wrote, so the deployed version must be 0.16.27. Some things do not
+survive, and the tool does not report all of them:
+
+- A vacation reply keeps answering as an ordinary filter script, but shows as off,
+  and turning it off there does not stop it. End it before the copy.
+- Sign-ins of web applications end, and calendar, contact and file apps fetch
+  everything once more. The search index is built again.
+- The spam rules stay those of 0.16 until the update-rules task has run.
 
 A coordinated upgrade requires the
 [upstream migration procedure](https://stalw.art/docs/migration/upgrade-0-16/):

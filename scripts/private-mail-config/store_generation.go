@@ -26,7 +26,8 @@ func verifyStoreGeneration(dataDir string, profile runtimeSchema) error {
 		if _, err = os.Lstat(filepath.Join(dataDir, "data")); !errors.Is(err, fs.ErrNotExist) {
 			return errConfiguration
 		}
-		return writeStoreGeneration(marker)
+		_, err = writeStoreGeneration(marker, storeGenerationV1)
+		return err
 	}
 	if err != nil || !profile.v1 || !info.Mode().IsRegular() {
 		return errConfiguration
@@ -38,15 +39,16 @@ func verifyStoreGeneration(dataDir string, profile runtimeSchema) error {
 	return nil
 }
 
-// writeStoreGeneration has the marker on the disk before a server can start.
-func writeStoreGeneration(marker string) error {
+// writeStoreGeneration has the marker on the disk before a server can start. It never
+// replaces one. A marker that it created can be there although it failed.
+func writeStoreGeneration(marker, generation string) (created bool, result error) {
 	file, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return errConfiguration
+		return false, errConfiguration
 	}
-	_, err = file.WriteString(storeGenerationV1)
+	_, err = file.WriteString(generation)
 	if errors.Join(err, file.Sync(), file.Close()) != nil {
-		return errConfiguration
+		return true, errConfiguration
 	}
-	return nil
+	return true, nil
 }

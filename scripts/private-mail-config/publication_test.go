@@ -116,6 +116,7 @@ func TestBothPublicationPathsStageTheAdministrationArtifacts(t *testing.T) {
 					Include []struct {
 						Runtime, Server, CLI, Image string
 						SpamRules                   string `yaml:"spam_rules"`
+						Migrate                     string
 					}
 				}
 			}
@@ -155,7 +156,7 @@ func TestBothPublicationPathsStageTheAdministrationArtifacts(t *testing.T) {
 					}
 					f := publicationFixture(t)
 					if output, err := f.run(script, "STALWART_RUNTIME="+profile.Runtime,
-						"STALWART_SERVER_PIN="+profile.Server, "STALWART_CLI_PIN="+profile.CLI, "SPAM_RULES_PIN="+profile.SpamRules); err != nil {
+						"STALWART_SERVER_PIN="+profile.Server, "STALWART_CLI_PIN="+profile.CLI, "SPAM_RULES_PIN="+profile.SpamRules, "STALWART_MIGRATE_PIN="+profile.Migrate); err != nil {
 						t.Fatalf("publication producer failed: %v: %s", err, output)
 					}
 					buildRecipe, err := os.ReadFile(filepath.Join(f.runner, "private-mail-build", "Dockerfile"))
@@ -170,6 +171,16 @@ func TestBothPublicationPathsStageTheAdministrationArtifacts(t *testing.T) {
 					stripsServerCapability := strings.Contains(string(buildRecipe), "\nUSER 0\nRUN setcap -r /usr/local/bin/stalwart")
 					if stripsServerCapability != (runtime.version == "1.2.1") {
 						t.Fatal("only the candidate recipe must remove Stalwart's privileged-port file capability as root")
+					}
+					migrator := strings.Contains(string(buildRecipe), "\nCOPY --from=ghcr.io/stalwartlabs/stalwart-migrate:"+profile.Migrate+" --chmod=0755 /usr/local/bin/stalwart-migrate /usr/local/bin/stalwart-migrate\n")
+					pinned := strings.HasPrefix("stalwart-migrate "+profile.Migrate, migrationToolVersion+"@sha256:")
+					if strings.Contains(string(buildRecipe), "stalwart-migrate") != (runtime.version == "1.2.1") || migrator != pinned || pinned != (runtime.version == "1.2.1") {
+						t.Fatal("only the candidate recipe must carry the migration tool that the migration requires")
+					}
+					if runtime.version == "1.2.1" {
+						if _, err := publicationFixture(t).run(script, "STALWART_RUNTIME="+profile.Runtime, "STALWART_SERVER_PIN="+profile.Server, "STALWART_CLI_PIN="+profile.CLI, "SPAM_RULES_PIN="+profile.SpamRules, "STALWART_MIGRATE_PIN="); err == nil {
+							t.Fatal("the candidate was staged without its migration tool")
+						}
 					}
 					for name, want := range map[string]string{"webui.zip": runtime.asset, "webui.LICENSE": "fixture license\n"} {
 						got, err := os.ReadFile(filepath.Join(f.runner, "private-mail-build", name))

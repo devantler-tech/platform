@@ -40,17 +40,23 @@ func verifyRuntimeTools(ctx context.Context, runtime bootstrapRuntime, profile r
 		{runtime.server, profile.version},
 		{runtime.cli, "stalwart-cli " + profile.cli},
 	} {
-		versionCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		command := exec.CommandContext(versionCtx, tool.path, "--version")
-		// An inherited CONFIG_PATH would start the server instead.
-		command.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin"}
-		var output boundedOutput
-		command.Stdout, command.Stderr, command.WaitDelay = &output, &output, time.Second
-		err := command.Run()
-		cancel()
-		if err != nil || string(bytes.TrimSpace(output.Bytes())) != tool.version {
+		if verifyToolVersion(ctx, tool.path, tool.version) != nil {
 			return errConfiguration
 		}
+	}
+	return nil
+}
+
+func verifyToolVersion(ctx context.Context, path, version string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, path, "--version")
+	// An inherited CONFIG_PATH would start the server instead.
+	command.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin"}
+	var output boundedOutput
+	command.Stdout, command.Stderr, command.WaitDelay = &output, &output, time.Second
+	if command.Run() != nil || string(bytes.TrimSpace(output.Bytes())) != version {
+		return errConfiguration
 	}
 	return nil
 }

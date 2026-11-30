@@ -28,6 +28,9 @@ func TestStoreGenerationIsDecidedBeforeTheServerStarts(t *testing.T) {
 		{name: "1.x on a marked store", version: "1.2.1", store: true, marker: "1\n", starts: true, markerAfter: "1\n"},
 		{name: "1.x with an unknown marker", version: "1.2.1", store: true, marker: "2\n", markerAfter: "2\n"},
 		{name: "1.x with an unfinished marker", version: "1.2.1", store: true, marker: "1", markerAfter: "1"},
+		{name: "0.16 on an unfinished migration", version: "0.16.27", store: true, marker: storeGenerationUnfinished, markerAfter: storeGenerationUnfinished},
+		{name: "1.x on an unfinished migration", version: "1.2.1", store: true, marker: storeGenerationUnfinished, markerAfter: storeGenerationUnfinished},
+		{name: "1.x on a migration that has not begun", version: "1.2.1", marker: storeGenerationUnfinished, markerAfter: storeGenerationUnfinished},
 		{name: "1.x with a linked marker", version: "1.2.1", store: true, markerLink: "elsewhere", markerAfter: "1\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -103,7 +106,7 @@ func TestStoreGenerationRefusesWhatItCannotReadOrWrite(t *testing.T) {
 			t.Fatalf("%s accepted a volume that cannot be read", version)
 		}
 	}
-	if writeStoreGeneration(file) == nil {
+	if created, err := writeStoreGeneration(file, storeGenerationV1); created || err == nil {
 		t.Fatal("a file in the marker's place was replaced")
 	}
 }

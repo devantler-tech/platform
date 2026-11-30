@@ -7,6 +7,7 @@ name: Publish Email Bootstrap
     paths:
       - .github/workflows/publish-private-mail-bootstrap.yaml
       - scripts/private-mail-config/**
+      - scripts/verify-email-data-recovery/**
       - scripts/tests/test-private-mail-candidate.sh
       - go.mod
       - go.sum
@@ -15,6 +16,7 @@ name: Publish Email Bootstrap
     paths:
       - .github/workflows/publish-private-mail-bootstrap.yaml
       - scripts/private-mail-config/**
+      - scripts/verify-email-data-recovery/**
       - scripts/tests/test-private-mail-candidate.sh
       - go.mod
       - go.sum
@@ -40,6 +42,7 @@ jobs:
           - runtime: "1.2.1"
             server: v1.2.1@sha256:ed3153af935f0125ed0424b2a6d7d5891915a9249189dda76860a27f906b64ea
             cli: 2.0.1@sha256:4380a49b2bcd46094b8e2aa022d9ed94dc36b9dee004d74e9fb94d0668d7360b
+            migrate: 1.0.8@sha256:fa4ed9864bd9c1ee2da858c3db556d713d2c964b92a743f952f7a71da54d80e7
             spam_rules: 3.0.5@sha256:206c77a5092ea887d27dee286d9c32029ef128594fe84e342e9b197644b03032
             image: ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate
     env: &build_inputs
@@ -47,6 +50,7 @@ jobs:
       STALWART_SERVER_PIN: ${{ matrix.server }}
       STALWART_CLI_PIN: ${{ matrix.cli }}
       SPAM_RULES_PIN: ${{ matrix.spam_rules }}
+      STALWART_MIGRATE_PIN: ${{ matrix.migrate }}
       IMAGE: ${{ matrix.image }}
       IMAGE_TAG: v${{ matrix.runtime }}-bootstrap-${{ github.sha }}
     permissions:
@@ -77,7 +81,7 @@ jobs:
             -o "${build_dir}/private-mail-bootstrap" ./scripts/private-mail-config
           # Platform listeners bind unprivileged ports. Linux refuses to exec
           # the candidate with its upstream effective file capability and no capabilities.
-          awk -v runtime="${STALWART_RUNTIME}" -v server="${STALWART_SERVER_PIN}" -v cli="${STALWART_CLI_PIN}" -v spam="${SPAM_RULES_PIN}" '
+          awk -v runtime="${STALWART_RUNTIME}" -v server="${STALWART_SERVER_PIN}" -v cli="${STALWART_CLI_PIN}" -v spam="${SPAM_RULES_PIN}" -v migrate="${STALWART_MIGRATE_PIN:-}" '
             BEGIN { split(spam, rules, "@") }
             /^FROM ghcr\.io\/stalwartlabs\/stalwart:[^ ]+$/ {
               print "FROM ghcr.io/stalwartlabs/stalwart:" server
@@ -92,6 +96,7 @@ jobs:
             /^USER 0$/ && runtime == "1.2.1" && server_count == 1 {
               print
               print "RUN setcap -r /usr/local/bin/stalwart && capability=\"$(getcap /usr/local/bin/stalwart)\" && test -z \"$capability\""
+              print "COPY --from=ghcr.io/stalwartlabs/stalwart-migrate:" migrate " --chmod=0755 /usr/local/bin/stalwart-migrate /usr/local/bin/stalwart-migrate"
               capability_count++
               next
             }
@@ -106,7 +111,7 @@ jobs:
             }
             { print }
             END {
-              if (server_count != 1 || cli_count != 1 || rules_count != 2 || (runtime == "1.2.1" && capability_count != 1)) exit 1
+              if (server_count != 1 || cli_count != 1 || rules_count != 2 || (runtime == "1.2.1" && (capability_count != 1 || migrate == ""))) exit 1
             }
           ' "${dockerfile}" > "${build_dir}/Dockerfile"
           if [[ "${STALWART_RUNTIME}" == '0.16.27' ]]; then
