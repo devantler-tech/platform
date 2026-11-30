@@ -120,6 +120,18 @@ spec:
       secretProjections: '[]SecretProjection | default=[] maxItems=1 listType=atomic'
   resources:
     - id: deployment
+      # The instance is Ready only once the rollout has finished with every
+      # replica available (#6634). Flux `wait` reads the instance's Ready
+      # condition, so a crash-looping WebApp fails its Kustomization and the
+      # deploy gate. All four checks mirror kstatus's Deployment rule: with
+      # maxUnavailable 0 a failed rollout keeps the old Pods available, and
+      # only the extra replica in status.replicas tells it from a finished one.
+      # Absent counters read as 0, so replicas 0 is Ready once scaled down.
+      readyWhen:
+        - ${deployment.status.?observedGeneration.orValue(0) >= deployment.metadata.generation}
+        - ${deployment.status.?replicas.orValue(0) == deployment.spec.replicas}
+        - ${deployment.status.?updatedReplicas.orValue(0) == deployment.spec.replicas}
+        - ${deployment.status.?availableReplicas.orValue(0) == deployment.spec.replicas}
       template:
         apiVersion: apps/v1
         kind: Deployment

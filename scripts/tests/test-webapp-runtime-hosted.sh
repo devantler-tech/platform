@@ -142,11 +142,35 @@ converged() {
   done
   fail 'controller did not converge to the expected template'
 }
+# Flux `wait` reads the instance's Ready condition, so it must follow the
+# Deployment's rollout, not the children's existence (#6634). The state must
+# hold for the current generation over several samples: before the graph's
+# readyWhen, a crash-looping instance turned Ready seconds after its apply.
+instance_ready() {
+  local want="$1" _attempt stable=0
+  for _attempt in {1..90}; do
+    if kubectl -n runtime-fixture get webapps.kro.run runtime-fixture -o json >"$work/instance.json" 2>/dev/null &&
+      jq -e --arg want "$want" '.metadata.generation as $generation |
+        any(.status.conditions[]?; .type == "Ready" and .status == $want and .observedGeneration == $generation)' \
+        "$work/instance.json" >/dev/null; then
+      stable=$((stable + 1))
+      if [[ "$stable" -ge 5 ]]; then return 0; fi
+    else
+      stable=0
+    fi
+    sleep 3
+  done
+  jq -c '[.status.conditions[]? | {type, status, reason, observedGeneration}]' "$work/instance.json" >&2 || true
+  fail "instance Ready did not settle at $want"
+}
 kubectl apply --validate=strict -f "$work/omitted.json" >/dev/null
 converged omitted
+# The image refuses to start without its disclosure: a crash-looping first rollout.
+instance_ready False
 kubectl apply --validate=strict -f "$work/enabled.json" >/dev/null
 converged enabled
 kubectl -n runtime-fixture rollout status deployment/runtime-fixture --timeout=180s
+instance_ready True
 for _attempt in {1..60}; do
   if kubectl -n runtime-fixture get service/runtime-fixture httproute/runtime-fixture >/dev/null 2>&1; then break; fi
   sleep 2
@@ -227,11 +251,14 @@ kubectl apply --validate=strict -f "$work/omitted.json" >/dev/null
 converged omitted
 # A zero-unavailable rollout may keep the healthy old Pod when new startup
 # lacks required disclosure. Template omission is not workload revocation.
+# That stalled rollout still has an available replica, and is not Ready.
+instance_ready False
 jq '.spec.replicas=0' "$work/omitted.json" >"$work/stopped.json"
 kubectl apply --validate=strict -f "$work/stopped.json" >/dev/null
 for _attempt in {1..60}; do
   if [[ "$(kubectl -n runtime-fixture get pods -l app.kubernetes.io/name=runtime-fixture -o json | jq '.items|length')" == 0 ]]; then
-    echo 'PASS: real KRO template transitions, restricted process, atomic 0440 projection, EN/DA public image, exact refusal and closed private routes; fixture scaled to zero (Kubernetes 1.36.4; no production ingress).'
+    instance_ready True
+    echo 'PASS: real KRO template transitions, Ready only after a complete rollout, restricted process, atomic 0440 projection, EN/DA public image, exact refusal and closed private routes; fixture scaled to zero (Kubernetes 1.36.4; no production ingress).'
     cleanup
     trap - EXIT
     exit 0
