@@ -59,6 +59,8 @@ server may have received mail since. A copy that may have been served is never d
 2. The outgoing queue is empty. The migration refuses a queued message, because both
    servers could send it. It also refuses a conversation merge that a stop left behind;
    the old server finishes it at its next start.
+   A daily DMARC report of the server's own waits there for up to three hours after it is
+   written, so look right before queueing, and wait until it has left.
 3. A backup of the serving claim completed today, also the one made by hand: none may be
    running or due. The daily one starts at 02:17 UTC, so do not start between 01:00 and
    04:00 UTC. A backup that runs through the cutover holds the two claims at different
