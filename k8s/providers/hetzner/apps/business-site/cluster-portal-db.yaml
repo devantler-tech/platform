@@ -19,18 +19,21 @@ metadata:
 spec:
   # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
   imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie
-  instances: 2
+  # One member while the database moves to Longhorn V2 (#5842): step 1 of 4. Back
+  # to two, with synchronous replication, in the last step. Until then no PDB may
+  # block a drain.
+  instances: 1
+  enablePDB: false
+  primaryUpdateMethod: switchover
   priorityClassName: hcloud-volume-workload
   env:
     - name: PLATFORM_DATABASE_PRIORITY_CLASS
       value: hcloud-volume-workload
-  # Hetzner Cloud volumes pinned to the baseline workers, like
-  # customer-identity-db: CNPG already keeps a second copy, and the shared
-  # Longhorn pool cannot spare three replicas per instance. Temporary: these
-  # two claims move to Longhorn V2 with the database migration (#5842).
+  # New members get a Longhorn V2 volume. The member that still runs on a
+  # Hetzner Cloud volume pins the database to the baseline workers.
   storage:
     size: 10Gi
-    storageClass: hcloud
+    storageClass: longhorn-v2
   affinity:
     nodeSelector:
       platform.devantler.tech/baseline-worker: "true"
@@ -52,10 +55,6 @@ spec:
       coroot.com/postgres-scrape-credentials-secret-password-key: password
       coroot.com/postgres-scrape-param-sslmode: require
   postgresql:
-    synchronous:
-      method: any
-      number: 1
-      dataDurability: preferred
     parameters:
       pg_stat_statements.max: "10000"
       pg_stat_statements.track: all

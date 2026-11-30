@@ -5,7 +5,7 @@
 # and none of its agents (kagent-dev/kagent#3388; the fix is proposed in
 # kagent-dev/kagent#3570). Until a kagent release carries the fix, this wrapper
 # adds the whole plugin, which the image bakes in at a pinned commit
-# (devantler-tech/monorepo#4868). Only a prompt run (-p) gets it; any other call,
+# (devantler-tech/monorepo#4868). Only a prompt run (-p or --print) gets it; any other call,
 # such as the harness's --version probe, passes through unchanged.
 #
 # Claude Code reads project settings, hooks, agents and skills only from the
@@ -24,6 +24,20 @@
 # pinned digests, and Claude Code does not load a plugin from that record. The
 # guard also requires GH_TELEMETRY=0 before any gh read.
 #
+# Starting in the checkout is not enough on its own: kagent runs Claude Code with
+# --setting-sources "", which loads no settings file at all, so the project's
+# hooks, agents and skills stay unloaded. A prompt run adds project to the
+# sources it was given, and only that: a user or local settings file in the
+# sandbox still does not load, and kagent's own --settings file is not a source,
+# so its hooks keep applying. Only a run that was moved into the checkout gets
+# project, so no other folder's settings load. The checkout is reused and the run
+# can write to it, so a project or local settings file there that is not one JSON
+# object, or that has any setting other than the five the project uses, or any
+# variable other than its two, stops the next prompt run before Claude Code
+# reads it: a variable or helper could choose another provider, key, address,
+# proxy or certificate, and where a turn connects and how it bills stays this
+# wrapper's choice. A setting the project adds later must be added here too. # A signed-in run, below, reads no folder's settings at all.
+#
 # A harness that sets LANE_SIGN_IN_URL, even to nothing, runs signed in with the
 # subscription and never bills per token (devantler-tech/monorepo#4940). kagent
 # has no setting for that sign-in and gives a run only literal variables, so the
@@ -34,6 +48,7 @@
 # the whole: a secret split over pieces would pass. Without LANE_SIGN_IN_URL
 # nothing changes.
 set -eu
+lane_provider_names='(ANTHROPIC|AWS|AZURE|CLAUDE_CODE_USE|CLAUDE_CODE_SKIP|CLOUD_ML|GOOGLE|GCLOUD|OPENAI|VERTEX)_[A-Za-z0-9_]*|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_API_[A-Za-z0-9_]*'
 lane_prepare_prompt_run() {
   plugin=/opt/agent-plugins/agentic-engineering
   plugin_id=agentic-engineering@devantler-plugins
@@ -51,6 +66,19 @@ lane_prepare_prompt_run() {
   [ -n "${top}" ] && [ "$(cd "${top}" && pwd -P)" = "$(cd "${checkout}" && pwd -P)" ] &&
     [ -f "${checkout}/.claude/settings.json" ] ||
     { echo "claude wrapper: ${checkout} is not a complete checkout" >&2; exit 1; }
+  for settings in "${checkout}/.claude/settings.json" "${checkout}/.claude/settings.local.json"; do
+    [ -e "${settings}" ] || continue
+    jq -es '
+      length == 1 and (.[0]
+      | type == "object"
+      and ([keys[] | select(IN("enabledPlugins", "env", "extraKnownMarketplaces", "hooks", "permissions") | not)] == [])
+      and ((.env // {}) | type == "object"
+        and ([keys[] | select(IN("GH_TELEMETRY", "GIT_NO_LAZY_FETCH") | not)] == [])))
+    ' "${settings}" >/dev/null 2>&1 || {
+      echo "claude wrapper: ${settings} has a setting or variable the project does not use; nothing was run" >&2
+      exit 1
+    }
+  done
   registry="${CLAUDE_CONFIG_DIR:-${HOME:?}/.claude}/plugins/installed_plugins.json"
   mkdir -p "$(dirname "${registry}")"
   [ -s "${registry}" ] || printf '{"version":2,"plugins":{}}\n' >"${registry}"
@@ -63,28 +91,51 @@ lane_prepare_prompt_run() {
   export GH_TELEMETRY=0
   cd "${checkout}"
 }
+# lane_with_project <sources>: the comma-separated sources with project in them once.
+lane_with_project() {
+  case ",$1," in
+    *,project,*) printf '%s' "$1" ;;
+    ,,) printf 'project' ;;
+    *) printf '%s,project' "$1" ;;
+  esac
+}
 
-if [ -z "${LANE_SIGN_IN_URL+set}" ]; then
-  for arg in "$@"; do
-    if [ "${arg}" = "-p" ]; then
-      lane_prepare_prompt_run
-      exec /usr/local/libexec/claude-code/claude "$@" --plugin-dir /opt/agent-plugins/agentic-engineering
-    fi
-  done
-  exec /usr/local/libexec/claude-code/claude "$@"
-fi
-
-# Captured first, so a failure to list them stops the call instead of removing none.
-lane_environment="$(env)" || exit 1
-lane_names="$(printf '%s\n' "${lane_environment}" | sed -nE 's/^((ANTHROPIC|AWS|AZURE|CLAUDE_CODE_USE|CLAUDE_CODE_SKIP|CLOUD_ML|GOOGLE|GCLOUD|OPENAI|VERTEX)_[A-Za-z0-9_]*|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_API_[A-Za-z0-9_]*)=.*/\1/p')" || exit 1
-for lane_name in ${lane_names}; do
-  unset "${lane_name}"
-done
 lane_prompt=0
 for lane_arg in "$@"; do
   case "${lane_arg}" in
     -p | --print) lane_prompt=1 ;;
   esac
+done
+if [ "${lane_prompt}" = 1 ]; then
+  lane_value=0
+  for lane_arg in "$@"; do
+    shift
+    if [ "${lane_value}" = 1 ]; then
+      lane_arg="$(lane_with_project "${lane_arg}")"
+      lane_value=0
+    else
+      case "${lane_arg}" in
+        --setting-sources) lane_value=1 ;;
+        --setting-sources=*) lane_arg="--setting-sources=$(lane_with_project "${lane_arg#--setting-sources=}")" ;;
+      esac
+    fi
+    set -- "$@" "${lane_arg}"
+  done
+fi
+
+if [ -z "${LANE_SIGN_IN_URL+set}" ]; then
+  if [ "${lane_prompt}" = 1 ]; then
+    lane_prepare_prompt_run
+    exec /usr/local/libexec/claude-code/claude "$@" --plugin-dir /opt/agent-plugins/agentic-engineering
+  fi
+  exec /usr/local/libexec/claude-code/claude "$@"
+fi
+
+# Captured first, so a failure to list them stops the call instead of removing none.
+lane_environment="$(env)" || exit 1
+lane_names="$(printf '%s\n' "${lane_environment}" | sed -nE "s/^(${lane_provider_names})=.*/\\1/p")" || exit 1
+for lane_name in ${lane_names}; do
+  unset "${lane_name}"
 done
 if [ "${lane_prompt}" = 0 ]; then
   exec /usr/local/libexec/claude-code/claude "$@"

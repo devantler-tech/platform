@@ -65,15 +65,17 @@ const (
 	databaseName    = "portal"
 	databaseOwner   = "portal_migrator"
 	ledgerTable     = "portal_schema_version"
-	// The live claims are hcloud volumes, which an admission policy refuses
-	// on any Pod not pinned to the baseline workers. The restore copies both.
-	storageClass  = "hcloud"
-	baselineLabel = "platform.devantler.tech/baseline-worker"
-	priorityClass = "hcloud-volume-workload"
-	ownerKey      = "platform.devantler.tech/restore-proof-run"
-	backupPrefix  = "business-site-portal-db-restore-proof-"
-	restorePrefix = "portal-db-restore-"
-	liveService   = "business-site-portal-db-rw.business-site.svc.cluster.local"
+	// The live claims are on Longhorn V2, whose volumes outlive their claim. The
+	// restore must leave nothing behind, so it uses an hcloud volume, which an
+	// admission policy refuses on any Pod not pinned to the baseline workers.
+	liveStorageClass = "longhorn-v2"
+	storageClass     = "hcloud"
+	baselineLabel    = "platform.devantler.tech/baseline-worker"
+	priorityClass    = "hcloud-volume-workload"
+	ownerKey         = "platform.devantler.tech/restore-proof-run"
+	backupPrefix     = "business-site-portal-db-restore-proof-"
+	restorePrefix    = "portal-db-restore-"
+	liveService      = "business-site-portal-db-rw.business-site.svc.cluster.local"
 )
 
 func value(o object, path ...string) any {
@@ -135,7 +137,7 @@ func validateSource(c, s object) (source, error) {
 		return source{}, errRefused
 	}
 	image, size := str(c, "spec", "imageName"), str(c, "spec", "storage", "size")
-	if !imagePattern.MatchString(image) || !sizePattern.MatchString(size) || str(c, "spec", "storage", "storageClass") != storageClass || str(c, "spec", "affinity", "nodeSelector", baselineLabel) != "true" {
+	if !imagePattern.MatchString(image) || !sizePattern.MatchString(size) || str(c, "spec", "storage", "storageClass") != liveStorageClass || str(c, "spec", "affinity", "nodeSelector", baselineLabel) != "true" {
 		return source{}, errRefused
 	}
 	return source{uid, str(s, "metadata", "uid"), image, size, host[1], number(c, "metadata", "generation"), number(s, "metadata", "generation")}, nil
