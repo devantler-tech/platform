@@ -118,6 +118,23 @@ func TestMigrationDiscardsOnlyOnRerun(t *testing.T) {
 	}
 }
 
+// The discard decides by itself, and a marker that is not a file of its own is none.
+func TestDiscardRefusesARetiredSourceAndLinkedMarkers(t *testing.T) {
+	f := migratable(t)
+	cutoverVolumes(t, f.source, f.target, storeGenerationUnfinished, "-", storeGenerationRetired)
+	if f.discard() == nil {
+		t.Fatal("a target was discarded beside a retired source")
+	}
+	f = migratable(t)
+	f.put(t, "elsewhere", storeGenerationUnfinished)
+	if err := os.Symlink(filepath.Join(f.dir, "elsewhere"), filepath.Join(f.target, storeGenerationMarker)); err != nil {
+		t.Fatal(err)
+	}
+	if f.discard() == nil {
+		t.Fatal("a target with a linked marker was discarded")
+	}
+}
+
 // A discard that ends early leaves a volume that only the next migration accepts.
 func TestDiscardNeverLeavesAFinishedMarker(t *testing.T) {
 	for stop := 1; stop <= 4; stop++ {
@@ -127,6 +144,9 @@ func TestDiscardNeverLeavesAFinishedMarker(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.put(t, "target/copied", "")
+		if err := os.Mkdir(filepath.Join(f.target, "lost+found"), 0700); err != nil {
+			t.Fatal(err)
+		}
 		f.rerun = true
 		calls := 0
 		f.disk.syncEntry = func(path string) error {
@@ -135,7 +155,14 @@ func TestDiscardNeverLeavesAFinishedMarker(t *testing.T) {
 			}
 			return syncDirectory(path)
 		}
-		_ = f.discard()
+		result := f.discard()
+		if _, err := os.Lstat(filepath.Join(f.target, "lost+found")); err != nil {
+			t.Fatal("the file system's own directory was discarded")
+		}
+		// The second is the one that has everything else gone before the marker is.
+		if marker, _ := markerIn(f.target, storeGenerationMarker); stop == 2 && (result == nil || marker != storeGenerationUnfinished) {
+			t.Fatalf("the marker is %q before the rest is gone on the disk", marker)
+		}
 		marker, err := markerIn(f.target, storeGenerationMarker)
 		if err != nil || marker == storeGenerationV1 || marker == "" && !emptyVolume(f.target) {
 			t.Fatalf("stopped at %d: the marker is %q beside what is left", stop, marker)
