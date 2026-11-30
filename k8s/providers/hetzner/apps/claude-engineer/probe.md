@@ -22,5 +22,5 @@ seen="$(for f in /proc/[0-9]*/cmdline; do tr "\0" " " <"${f}"; done 2>/dev/null)
 case "${seen}" in *"${own}"*) say "claude out of sight" FAILED ;; *) say "claude out of sight" ok ;; esac
 say "checkout read only" "$( (echo x >>/data/workspace/monorepo/file) 2>/dev/null && echo FAILED || echo ok)"
 say effort "$(test "${CLAUDE_CODE_EFFORT_LEVEL:-}" = xhigh && echo ok || echo FAILED)"
-say no-api-key "$(test -z "${ANTHROPIC_API_KEY:-}${ANTHROPIC_BASE_URL:-}" && echo ok || echo FAILED)"
+say "no key and no other address" "$(env | grep -Eq "^ANTHROPIC_(API|AUTH|BASE)" && echo FAILED || echo ok)"
 ```
