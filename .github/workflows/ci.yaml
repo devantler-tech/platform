@@ -1488,6 +1488,13 @@ jobs:
           bash scripts/tests/test-verify-wedding-backup-cutover.sh
           go test ./scripts/verify-wedding-dedicated-restore
 
+      - name: 📦 Validate that kustomizations name only published sources
+        # ksail workload push publishes only .yaml, .yml and .json files, so a
+        # generator or patch that reads any other file breaks only in production.
+        run: |
+          shellcheck scripts/guard-kustomize-published-sources.sh scripts/tests/test-guard-kustomize-published-sources.sh
+          bash scripts/tests/test-guard-kustomize-published-sources.sh
+
   # Run the independent guards and the native receiver proof in their own checkout.
   # They consume source, not outputs of the complete Go regression suite.
   # This job must succeed before required CI or production can proceed.
