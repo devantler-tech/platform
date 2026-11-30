@@ -11,11 +11,7 @@
     },
     {
       "apiVersion": "v1",
-      "data": [
-        "alive.sh",
-        "fresh.sh",
-        "refresh.sh"
-      ],
+      "data": ["alive.sh", "fresh.sh", "refresh.sh"],
       "kind": "ConfigMap",
       "metadata": {
         "annotations": {
@@ -134,9 +130,7 @@
                 "securityContext": {
                   "allowPrivilegeEscalation": false,
                   "capabilities": {
-                    "drop": [
-                      "ALL"
-                    ]
+                    "drop": ["ALL"]
                   },
                   "readOnlyRootFilesystem": true,
                   "runAsNonRoot": true
@@ -258,9 +252,7 @@
             ]
           },
           {
-            "toEntities": [
-              "kube-apiserver"
-            ],
+            "toEntities": ["kube-apiserver"],
             "toPorts": [
               {
                 "ports": [
@@ -333,18 +325,10 @@
       },
       "rules": [
         {
-          "apiGroups": [
-            ""
-          ],
-          "resourceNames": [
-            "brokered-github-token"
-          ],
-          "resources": [
-            "secrets"
-          ],
-          "verbs": [
-            "patch"
-          ]
+          "apiGroups": [""],
+          "resourceNames": ["brokered-github-token"],
+          "resources": ["secrets"],
+          "verbs": ["patch"]
         }
       ]
     },
