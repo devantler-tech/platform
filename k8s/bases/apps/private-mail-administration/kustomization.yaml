@@ -22,12 +22,8 @@ patches:
   - path: patches/isolate-administration.yaml
 images:
   - name: ghcr.io/devantler-tech/platform-private-mail-bootstrap
-    # The Stalwart 0.16.27 bootstrap published and signed from 95d45f3b (the
-    # merge of #6854) by Publish Email Bootstrap run 46331935240.
-    #
-    # That publication changes three things in e272b2ac before it: filters redirect
-    # nothing and the server keeps no signing keys (#6835), the drift check reports
-    # an undeclared account (#6844), and another server's version or store is refused
-    # before a server starts (#6854). A heal back to the earlier image starts: its
-    # domain makes two new keys that its settings do not use.
-    digest: sha256:d7e84ea1b8b4cb7c3e78c10d8b2657f24ccfd858edffcd9931c74100cd27e3d0
+    # Stalwart 1.2.1: the image that the rehearsal ran on a restored backup
+    # (scripts/verify-email-data-recovery/candidate-image.txt), published and signed
+    # from 546b7cfc (the merge of #6902) by Publish Email Bootstrap run 46456101310.
+    newName: ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate
+    digest: sha256:e96d4b95cf14ec847780c257f92e5feea2dc9216b806c94c3d71e5a78cd529da

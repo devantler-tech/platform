@@ -1,9 +1,8 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-# The mail server on Stalwart 1.2.1 (#5387). Production does not use this overlay yet.
-# The change that activates it replaces ../private-mail by it in the parent and selects
-# the 1.2.1 setup image in bases/apps/private-mail-administration. Each one without the
-# other starts no server. See docs/operations/email-server-upgrade.md.
+# The mail server on Stalwart 1.2.1 (#5387), which production runs: the parent selects
+# this overlay instead of ../private-mail, and bases/apps/private-mail-administration the
+# 1.2.1 setup image. Each one without the other starts no server. See docs/operations/email-server-upgrade.md.
 resources:
   - ../private-mail
 patches:
