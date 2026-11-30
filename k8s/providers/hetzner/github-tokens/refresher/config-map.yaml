@@ -63,7 +63,8 @@ data:
         say "the Secret was not written (curl $status, HTTP $code)" >&2
         return 1
       fi
-      if ! date +%s >"$WORK/refreshed"; then
+      # BusyBox reports a full volume only by the empty file.
+      if ! date +%s >"$WORK/refreshed" || [ ! -s "$WORK/refreshed" ]; then
         say 'the refresh was not recorded' >&2
         return 1
       fi

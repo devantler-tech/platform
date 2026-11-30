@@ -39,6 +39,18 @@ func verifyStoreGeneration(dataDir string, profile runtimeSchema) error {
 	return nil
 }
 
+// verifyMigrated refuses, where the deployment asks for a migrated store, every volume
+// without a finished one: without it the 1.x setup marks an empty volume as its own.
+func verifyMigrated(dataDir string, profile runtimeSchema, required bool) error {
+	if !required {
+		return nil
+	}
+	if !profile.v1 || !migrated(dataDir) {
+		return errConfiguration
+	}
+	return nil
+}
+
 // writeStoreGeneration has the marker on the disk before a server can start. It never
 // replaces one. A marker that it created can be there although it failed.
 func writeStoreGeneration(marker, generation string) (created bool, result error) {

@@ -1,7 +1,8 @@
 # Mints installation tokens for the Devantler Tech Engineering App
-# (devantler-tech-engineering[bot]), the lane's GitHub identity. A token lives
-# one hour; external-secret-github-token.yaml refreshes it every 30 minutes.
-# The IDs are public identifiers; the private key stays in OpenBao.
+# (devantler-tech-engineering[bot]), the lane's former GitHub identity. Nothing
+# uses them any more, and #6606 removes them last, so that going back is a revert.
+# A token lives one hour; external-secret-github-token.yaml refreshes it every 30
+# minutes. The IDs are public identifiers; the private key stays in OpenBao.
 ---
 apiVersion: generators.external-secrets.io/v1alpha1
 kind: GithubAccessToken

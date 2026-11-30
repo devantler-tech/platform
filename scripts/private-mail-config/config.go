@@ -41,6 +41,9 @@ type inputs struct {
 	// name it for JMAP and the DAV services. Without it they name the default
 	// hostname for every service, as upstream does.
 	webHostname string
+	// webmailHostname is the webmail's public host, given only by the deployment's
+	// --webmail-hostname flag. A 1.x server refuses a webmail that is not registered.
+	webmailHostname string
 	// implicitSubmission serves submission with implicit TLS on 465. Only the
 	// deployment's --hostname flag sets it; without it a stored listener is
 	// removed (implicitSubmissionRemoval).
@@ -109,6 +112,9 @@ func render(v inputs) ([]byte, error) {
 		return nil, errConfiguration
 	}
 	if v.webHostname != "" && !hostnameUnder(v.webHostname, v.Domain) {
+		return nil, errConfiguration
+	}
+	if v.webmailHostname != "" && !hostnameUnder(v.webmailHostname, v.Domain) {
 		return nil, errConfiguration
 	}
 	seen := map[string]bool{}
@@ -398,6 +404,7 @@ func render(v inputs) ([]byte, error) {
 			update("Encryption", map[string]any{"gatewayEnable": false, "harvestKeys": expression("false")}),
 			update("Calendar", map[string]any{"shareFreeBusy": false}),
 		)
+		operations = append(operations, webmailRegistration(v.webmailHostname)...)
 	}
 	operations = append(operations, update("SpamSettings", map[string]any{"spamFilterRulesUrl": "file://" + rulesPath}))
 	var output bytes.Buffer

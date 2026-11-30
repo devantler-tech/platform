@@ -32,6 +32,12 @@ spec:
         - name: configure
           image: ghcr.io/devantler-tech/platform-private-mail-bootstrap
           imagePullPolicy: IfNotPresent
+          # A setup that fails ends the Pod. The next one has the template deployed by then;
+          # a Pod that only restarts its setup would keep its own, also after a revert.
+          restartPolicy: Never
+          # Its last words, which are fixed and name no value, stay in the status of the
+          # failed Pod and in what watches it.
+          terminationMessagePolicy: FallbackToLogsOnError
           # Rollback overrides a retained encrypted activation setting.
           args: ["--proxy-client-ip=false"]
           resources:

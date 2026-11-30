@@ -295,3 +295,39 @@ cmp -s "$scratch/person-old" "$scratch/person-new" || fail 'the migrated account
 expect_check 0 'matches the declared configuration'
 stop
 echo 'PASS: the migration copies a store of 0.16.27, and the candidate sets it up and serves it'
+
+# The start that adopts a copy: the migration keeps it once its source is retired, and
+# makes it again before that. The retired source starts no server.
+adopt() {
+  local status=0
+  docker run --rm --network none "${isolated[@]}" \
+    --mount "type=bind,source=$scratch/old/data,target=/source$3" \
+    --mount "type=bind,source=$scratch/old/migrated,target=/target" \
+    --mount "type=bind,source=$scratch/tmp,target=/tmp" \
+    --entrypoint /usr/local/bin/private-mail-bootstrap "$image" "$1" --source=/source --target=/target "${@:4}" >"$scratch/adopt.log" 2>&1 || status=$?
+  [ "$status" = "$2" ] || fail "$1 ended with $status, want $2: $(cat "$scratch/adopt.log")"
+}
+store_files old/migrated >"$scratch/before-migrated"
+adopt migrate 2 ,readonly
+store_files old/migrated | cmp -s - "$scratch/before-migrated" || fail 'the migration discarded a copy without being asked'
+adopt migrate 0 ,readonly --rerun --attempt=claim-a
+grep -Fq 'migrated and verified' "$scratch/adopt.log" || fail 'a copy that no server served was kept'
+if store=old/migrated run "$image" --hostname=mail.example.test --runtime-version=0.16.27 --migrated-store >"$scratch/setup.log" 2>&1; then fail 'another version was set up'; fi
+store=old/migrated run "$image" --hostname=mail.example.test --runtime-version=1.2.1 --migrated-store --webmail-hostname=webmail.example.test >"$scratch/setup.log" 2>&1 ||
+  fail "the setup of the copy failed: $(cat "$scratch/setup.log")"
+adopt retire 0 '' --attempt=claim-a
+store_files old/migrated >"$scratch/before-migrated"
+adopt migrate 0 ,readonly --rerun --attempt=claim-a
+grep -Fq 'already migrated and adopted' "$scratch/adopt.log" || fail 'an adopted copy was made again'
+adopt retire 0 '' --attempt=claim-a
+store_files old/migrated | cmp -s - "$scratch/before-migrated" || fail 'a later start changed the adopted copy'
+store_files old/data | cmp -s - "$scratch/before-old" || fail 'the retirement changed the old store'
+printf '{%s' "$settings" >"$scratch/inputs/settings.json"
+if old --entrypoint /usr/local/bin/private-mail-bootstrap "$old_server" bootstrap --hostname=mail.example.test >"$scratch/setup.log" 2>&1; then fail 'the old server was set up on a retired store'; fi
+grep -Fq 'store generation:' "$scratch/setup.log" || fail 'the retired store was refused for another reason'
+store_files old/data | cmp -s - "$scratch/before-old" || fail 'the old server opened a retired store'
+mkdir "$scratch/empty"
+if store=empty run "$image" --hostname=mail.example.test --runtime-version=1.2.1 --migrated-store >"$scratch/setup.log" 2>&1; then fail 'an empty volume was set up in place of a migrated store'; fi
+grep -Fq 'store generation:' "$scratch/setup.log" || fail "the empty volume was refused for another reason: $(cat "$scratch/setup.log")"
+[ ! -e "$scratch/empty/.private-mail-store-generation" ] || fail 'an empty volume was marked'
+echo 'PASS: one start adopts the copy, retires its source, and no other server starts'

@@ -16,23 +16,20 @@ metadata:
   namespace: business-site
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
-    # Moves the writer to the V2 member once that member has joined (#5842).
-    kubectl.kubernetes.io/restartedAt: "2026-11-30T13:00:00Z"
 spec:
   # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
   imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie
-  # Only the Longhorn V2 member, so the next ones join on V2 too (#5842): step 3
-  # of 4. Back to two, with synchronous replication, in the last step. Until then
-  # no PDB may block a drain.
+  # One member until the second can be rebuilt: its first copy on Longhorn V2 went
+  # its own way on the writer's timeline, and synchronous writes waited for it.
+  # Back to two, with synchronous replication, after that (#5842).
   instances: 1
   enablePDB: false
-  primaryUpdateMethod: switchover
   priorityClassName: hcloud-volume-workload
   env:
     - name: PLATFORM_DATABASE_PRIORITY_CLASS
       value: hcloud-volume-workload
-  # New members get a Longhorn V2 volume. The member that still runs on a
-  # Hetzner Cloud volume pins the database to the baseline workers.
+  # Longhorn V2 volumes since 2026-11-30 (#5842). The database stays on the
+  # baseline workers, like customer-identity-db.
   storage:
     size: 10Gi
     storageClass: longhorn-v2

@@ -48,12 +48,12 @@ func bootstrapCommand(args []string, log io.Writer) int {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	ctx, timeout := context.WithTimeout(ctx, 3*time.Minute)
+	ctx, timeout := context.WithTimeout(ctx, 5*time.Minute)
 	defer timeout()
 	runtime := bootstrapRuntime{
 		server: "/usr/local/bin/stalwart", cli: "/usr/local/bin/stalwart-cli", url: "http://127.0.0.1:" + bootstrapRecoveryPort,
 		dataDir: "/var/lib/stalwart", serverArgs: []string{"--config", "/etc/stalwart/config.json"},
-		startup: time.Minute, shutdown: 30 * time.Second,
+		startup: 2 * time.Minute, shutdown: 30 * time.Second,
 		proxyClientIP: proxy.value, mailProxySource: mailProxy.value, names: names,
 	}
 	if err := bootstrap(ctx, *dir, runtime); err != nil {
@@ -122,7 +122,12 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 			result = errConfiguration
 		}
 	}()
-	if verifyStoreGeneration(runtime.dataDir, profile) != nil {
+	release, err := lockVolume(runtime.dataDir)
+	if err != nil {
+		return errConfiguration
+	}
+	defer release()
+	if verifyMigrated(runtime.dataDir, profile, runtime.names.migratedStore) != nil || verifyStoreGeneration(runtime.dataDir, profile) != nil {
 		return fmt.Errorf("store generation: %w", errConfiguration)
 	}
 	work, err := os.MkdirTemp("", "private-mail-bootstrap-")
