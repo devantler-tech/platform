@@ -88,6 +88,10 @@ done
 [[ -z "$(yq 'select(.kind == "Password" or .kind == "Secret").metadata.name' "${work}/rendered.yaml")" ]] || fail 'the lane makes a secret of its own'
 network="$(object CiliumNetworkPolicy allow-claude-sign-in)"
 holds 'the store reaches something, or takes requests from more than the gateway' '.spec.enableDefaultDeny == {"ingress": true, "egress": true} and (.spec | has("egress") | not) and .spec.ingress == [{"fromEndpoints": [{"matchLabels": {"app": "atenet-egress", "k8s:io.kubernetes.pod.namespace": "ate-system"}}], "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}]}] and .spec.endpointSelector == {"matchLabels": {"app.kubernetes.io/name": "claude-sign-in"}}' <<<"${network}"
+[[ "$(yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" or .kind == "NetworkPolicy")' "${work}/apps.yaml" | jq -r 'select(.metadata.namespace == "kagent-credentials") | select((.spec.endpointSelector // .spec.podSelector) as $selector | ($selector.matchLabels // {}) as $labels | ($labels | length) == 0 or $labels["app.kubernetes.io/name"] == "claude-sign-in") | .metadata.name')" == allow-claude-sign-in ]] ||
+  fail 'another network policy selects the store'
+[[ "$(yq 'select(.kind == "ExternalSecret" and .metadata.name == "github-app").metadata.namespace' "${work}/apps.yaml")" == agentic-engineer ]] ||
+  fail 'the key the GitHub token is minted from is gone: the External Secret would hold up every deploy'
 deployment="$(object Deployment claude-sign-in)"
 pod="$(jq -c '.spec.template.spec' <<<"${deployment}")"
 holds 'the store is not selected by its policy, or gets a Kubernetes token' '.spec.template.metadata.labels["app.kubernetes.io/name"] == "claude-sign-in" and .spec.template.spec.automountServiceAccountToken == false' <<<"${deployment}"

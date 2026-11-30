@@ -24,8 +24,8 @@ This stops the agent. It does not end a copy of the sign-in; for that, see *End 
   network, no other cluster service. Before every run the wrapper writes what it reaches and what is
   refused to `/tmp/lane-network-check`.
 - **GitHub:** the gateway replaces the `Authorization` header of every request that has one with a
-  token that can only read `devantler-tech/monorepo` and lives for an hour. The run never holds it, and
-  cannot use another account's token to send something out.
+  token that can only read `devantler-tech/monorepo` and lives for an hour, so a run never holds it and
+  cannot send a token it was handed.
 - **Commands:** everything the run executes is in Claude Code's own sandbox. It does not see Claude
   Code's process or the sign-in, has no network, and can write only to a scratch folder. Beside
   commands the run can only read files, and not `/proc`. It reads no folder's settings, so nothing in
@@ -35,9 +35,12 @@ This stops the agent. It does not end a copy of the sign-in; for that, see *End 
   the sandbox's proxy and Substrate's gateway both go by the name a request gives, so an allowed host
   needs a proxy between them that checks it.
 - **Sign-in:** a variable of Claude Code's own process, read from the store when the run starts. The
-  store is in `kagent-credentials`, whose Secrets kagent may not read; only the store's pod mounts it,
-  and only Substrate's gateway may connect to the store. Controllers with access to every Secret of the
-  cluster, such as Flux and External Secrets, can read it too. Output passes through a redactor.
+  store is in `kagent-credentials`, whose Secrets kagent has no right to read; only the store's pod
+  mounts it, and only Substrate's gateway may connect to the store, for an agent whose egress policy
+  names it. kagent's own controller may change those policies, so this holds as long as it does: a run
+  cannot reach the part of it that does (`allow-kagent`). Substrate's credential provider, Flux, External
+  Secrets and the other controllers with access to every Secret of the cluster can read it too. Output
+  passes through a redactor.
 - **Effort:** `xhigh`, set in `harness.yaml`. The harness's own default is `medium`.
 
 ## What cannot be prevented
