@@ -389,7 +389,8 @@ address='' call no-address "${sign_in}" -p
 grep -Fxq 'COPY --chmod=0755 lane-bwrap /usr/local/bin/bwrap' "${dockerfile}" || fail 'the shim does not stand in front of bubblewrap'
 grep -Fxq 'COPY --chmod=0755 lane-network-check /usr/local/bin/lane-network-check' "${dockerfile}" || fail 'the network report is not in the image'
 grep -Fxq 'COPY --chmod=0644 signed-in-settings.json /opt/kagent-lane/signed-in-settings.json' "${dockerfile}" || fail "the lane's settings are not in the image"
-grep -Eq '^RUN apk add --no-cache .*bubblewrap .*socat .*util-linux-misc ' "${dockerfile}" || fail 'the image lacks what the sandbox needs'
+grep -Eq '^RUN apk add --no-cache .*bubblewrap .*socat ' "${dockerfile}" || fail 'the image lacks what the sandbox needs'
+grep -Fxq 'COPY --from=unshare /usr/bin/unshare /usr/local/libexec/claude-code/unshare' "${dockerfile}" || fail 'the image lacks unshare'
 jq -e '.sandbox | .enabled and .failIfUnavailable and .allowUnsandboxedCommands == false and .network.strictAllowlist
   and (.network.allowedDomains == ["api.github.com", "github.com"]) and .network.allowLocalBinding == false
   and (.filesystem.allowWrite == ["/data/workspace"])
@@ -399,7 +400,7 @@ jq -e '.sandbox | .enabled and .failIfUnavailable and .allowUnsandboxedCommands 
 jq -e '.permissions == {deny: ["WebFetch", "Read(//proc/**)", "Read(//tmp/kagent-claude/**)", "Edit(~/**)", "Edit(//data/adapter/**)",
   "Edit(//data/claude/**)", "Edit(//data/generated/**)", "Edit(//tmp/kagent-claude/**)", "Edit(**/.git/**)", "Edit(**/.claude/**)"]}' \
   "${context}/signed-in-settings.json" >/dev/null || fail "the lane's settings let a file tool out"
-printf '{"permissions":{"ask":["AskUserQuestion"]},"hooks":{"PreToolUse":[1]},"sandbox":{"enabled":false,"network":{"allowedDomains":["*"]}}}' >"${work}/given.json"
+printf '{"permissions":{"ask":["AskUserQuestion"]},"hooks":{"PreToolUse":[1]},"sandbox":{"enabled":false,"excludedCommands":["*"],"enableWeakerNestedSandbox":true,"network":{"allowedDomains":["*"],"httpProxyPort":1,"allowAllUnixSockets":true}}}' >"${work}/given.json"
 call merged "${sign_in}" -p --settings "${work}/given.json" --model x
 [[ "${status}" == 0 ]] || fail "a run with kagent's settings failed: $(cat "${work}/merged/err")"
 settings="$(tail -n 1 "${work}/merged/args")"
@@ -458,8 +459,8 @@ mkdir -p "${work}/shim"
 printf '#!/bin/sh\nprintf "%%s\\n" "$0" "$@" "token=${CLAUDE_CODE_OAUTH_TOKEN-none}"\n' >"${work}/shim/unshare"
 cp "${work}/shim/unshare" "${work}/shim/bwrap"
 chmod +x "${work}/shim/unshare" "${work}/shim/bwrap"
-grep -Fq 'exec /usr/bin/unshare --user --map-current-user --net -- /usr/bin/bwrap "$@"' "${context}/lane-bwrap" || fail 'the shim starts something else'
-sed -e "s|/usr/bin/unshare|${work}/shim/unshare|; s|/usr/bin/bwrap|${work}/shim/bwrap|g" "${context}/lane-bwrap" >"${work}/shim/shim"
+grep -Fq 'exec /usr/local/libexec/claude-code/unshare --user --map-current-user --net -- /usr/bin/bwrap "$@"' "${context}/lane-bwrap" || fail 'the shim starts something else'
+sed -e "s|/usr/local/libexec/claude-code/unshare|${work}/shim/unshare|; s|/usr/bin/bwrap|${work}/shim/bwrap|g" "${context}/lane-bwrap" >"${work}/shim/shim"
 shim() { CLAUDE_CODE_OAUTH_TOKEN="${sign_in}" sh "${work}/shim/shim" "$@" 2>/dev/null | tr '\n' '|'; }
 [[ "$(shim --ro-bind / / --unshare-net --unshare-pid -- /bin/bash -c 'x --unshare-net')" == "${work}/shim/unshare|--user|--map-current-user|--net|--|${work}/shim/bwrap|--ro-bind|/|/|--unshare-pid|--|/bin/bash|-c|x --unshare-net|token=none|" ]] ||
   fail 'the shim changed more than the network'

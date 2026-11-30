@@ -34,4 +34,4 @@ if [ "${lane_networks}" != 1 ]; then
   echo "bwrap: a command without exactly one network of its own is not run" >&2
   exit 1
 fi
-exec /usr/bin/unshare --user --map-current-user --net -- /usr/bin/bwrap "$@"
+exec /usr/local/libexec/claude-code/unshare --user --map-current-user --net -- /usr/bin/bwrap "$@"

@@ -45,6 +45,13 @@ RUN git init -q /tmp/src && \
     test -d /tmp/src/plugins/agentic-engineering/agents && \
     test -d /tmp/src/plugins/agentic-engineering/skills
 
+# util-linux's unshare for lane-bwrap, alone: its package would also replace other BusyBox tools that
+# the engineer's scripts use. It needs nothing but the C library.
+FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2 AS unshare
+USER 0
+# hadolint ignore=DL3018
+RUN apk add --no-cache util-linux-misc && unshare --version
+
 FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2
 
 USER 0
@@ -52,7 +59,7 @@ USER 0
 # published image is pinned by digest wherever it runs, so versions are not
 # pinned here.
 # hadolint ignore=DL3018
-RUN apk add --no-cache bubblewrap coreutils curl github-cli jq nodejs npm perl socat util-linux-misc yq-go && \
+RUN apk add --no-cache bubblewrap coreutils curl github-cli jq nodejs npm perl socat yq-go && \
     gh --version && jq --version && yq --version && curl --version && \
     node --version && npm --version && perl -v && \
     case "$(timeout --version) $(date --version)" in \
@@ -94,6 +101,7 @@ COPY --chmod=0755 lane-redact /usr/local/bin/lane-redact
 # What the signed-in lane's wrapper needs: Claude Code's own command sandbox, with the shim that makes
 # it work in gVisor in front of Alpine's bubblewrap, and the network report (devantler-tech/monorepo#4940).
 COPY --chmod=0755 lane-bwrap /usr/local/bin/bwrap
+COPY --from=unshare /usr/bin/unshare /usr/local/libexec/claude-code/unshare
 COPY --chmod=0755 lane-network-check /usr/local/bin/lane-network-check
 COPY --chmod=0644 signed-in-settings.json /opt/kagent-lane/signed-in-settings.json
 # The wrapper clones the monorepo with git and edits the plugin registry with jq.

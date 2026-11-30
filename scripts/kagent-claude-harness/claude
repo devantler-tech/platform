@@ -109,7 +109,7 @@ lane_prepare_prompt_run
 # The commands of a run must not reach the sign-in, so they run in Claude Code's
 # own sandbox (lane-bwrap, signed-in-settings.json): without sight of Claude
 # Code's process, and with no network but the hosts listed there. kagent passes
-# settings of its own, so the two are merged; the lane's win.
+# settings of its own, so the two are merged; the lane's win, and its sandbox is all there is.
 lane_given=""
 lane_next=0
 lane_left=$#
@@ -143,7 +143,7 @@ if [ "${lane_next}" = 1 ]; then
   exit 1
 fi
 lane_settings="$(mktemp "${TMPDIR:-/tmp}/lane-settings.XXXXXX")"
-jq -es 'reduce .[] as $s ({}; . * $s)' \
+jq -es '. as $all | reduce $all[] as $s ({}; . * $s) | .sandbox = $all[-1].sandbox' \
   ${lane_given:+"${lane_given}"} /opt/kagent-lane/signed-in-settings.json >"${lane_settings}" 2>/dev/null || {
   echo "claude: the run's settings could not be put together; nothing was run" >&2
   exit 1
