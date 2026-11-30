@@ -67,6 +67,7 @@
                           cat /tmp/original.all >"$started"
                           sync
                           mv "$started" "$copied"
+                          sync
                           echo "copied $(grep -c '^[0-9a-f]\{64\} ' "$copied") files"
                       securityContext:
                         allowPrivilegeEscalation: false
