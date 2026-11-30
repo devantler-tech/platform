@@ -281,3 +281,19 @@ func mountIn(p, mount object) {
 	server := items(child(p, "spec"), "containers")[0]
 	server["volumeMounts"] = append(server["volumeMounts"].([]any), mount)
 }
+
+func TestTheCopyGetsTheRoomOfItsClaim(t *testing.T) {
+	claims := 0
+	for _, resource := range recoveryResources(rehearsalInvocation(t), "k", "a") {
+		sizeCopy(resource, "4Gi")
+		if resource["kind"] == "PersistentVolumeClaim" {
+			claims++
+			if child(child(child(resource, "spec"), "resources"), "requests")["storage"] != "4Gi" {
+				t.Fatal("the copy keeps another size")
+			}
+		}
+	}
+	if claims != 1 {
+		t.Fatal("the copy has no claim of its own")
+	}
+}
