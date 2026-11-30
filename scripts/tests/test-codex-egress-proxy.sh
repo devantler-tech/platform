@@ -39,22 +39,32 @@ object() { kind="$1" name="$2" yq -o=json -I=0 'select(.kind == strenv(kind) and
 # Fail unless a jq condition holds for the object on standard input.
 holds() { jq -e "$2" >/dev/null || fail "$1"; }
 hosts='["api.github.com","auth.openai.com","chatgpt.com","github.com","release-assets.githubusercontent.com"]'
-object CiliumNetworkPolicy codex-egress | holds 'the proxy takes connections from elsewhere, or connects elsewhere' ".spec | (keys == [\"egress\", \"endpointSelector\", \"ingress\"])
+object CiliumNetworkPolicy codex-egress | holds 'the proxy takes connections from elsewhere, or connects elsewhere' "(has(\"specs\") | not) and (.spec | (keys == [\"egress\", \"endpointSelector\", \"ingress\"])
   and .endpointSelector == {\"matchLabels\": {\"app.kubernetes.io/name\": \"codex-egress\"}}
   and .ingress == [{\"fromEndpoints\": [{\"matchLabels\": {\"k8s:io.kubernetes.pod.namespace\": \"codex-engineer\", \"app.kubernetes.io/name\": \"codex-engineer\"}}], \"toPorts\": [{\"ports\": [{\"port\": \"8443\", \"protocol\": \"TCP\"}]}]}]
   and (.egress | length == 2) and ([.egress[0].toFQDNs[].matchName] | sort) == ${hosts} and (.egress[0] | keys == [\"toFQDNs\", \"toPorts\"])
   and .egress[0].toPorts == [{\"ports\": [{\"port\": \"443\", \"protocol\": \"TCP\"}]}]
-  and .egress[1].toEndpoints == [{\"matchLabels\": {\"k8s:io.kubernetes.pod.namespace\": \"kube-system\", \"k8s-app\": \"kube-dns\"}}]
-  and ([.egress[1].toPorts[0].rules.dns[].matchName] | sort) == ${hosts}"
+  and .egress[1].toEndpoints == [{\"matchLabels\": {\"k8s:io.kubernetes.pod.namespace\": \"kube-system\", \"k8s-app\": \"kube-dns\"}}] and (.egress[1] | keys == [\"toEndpoints\", \"toPorts\"])
+  and (.egress[1].toPorts | length == 1) and .egress[1].toPorts[0].ports == [{\"port\": \"53\", \"protocol\": \"UDP\"}, {\"port\": \"53\", \"protocol\": \"TCP\"}]
+  and ([.egress[1].toPorts[0].rules.dns[].matchName] | sort) == ${hosts})"
 deployment="$(object Deployment codex-egress)"
 pod="$(jq -c '.spec.template.spec' <<<"${deployment}")"
 holds 'the proxy is not under its policy' '.spec.template.metadata.labels == {"app.kubernetes.io/name": "codex-egress"}' <<<"${deployment}"
+holds 'the proxy does not run its configuration, or not as the Service and the runs expect it' '.spec.replicas == 1 and .spec.selector.matchLabels == {"app.kubernetes.io/name": "codex-egress"} and (.spec.template.spec | (has("hostNetwork") | not) and (.containers | length == 1) and (has("initContainers") | not) and (.containers[0] | .args[:2] == ["--config-path", "/etc/codex-egress/envoy.yaml"] and .ports == [{"name": "tls", "containerPort": 8443, "protocol": "TCP"}] and .readinessProbe.tcpSocket == {"port": "tls"} and .volumeMounts == [{"name": "config", "mountPath": "/etc/codex-egress", "readOnly": true}]) and .volumes == [{"name": "config", "configMap": {"name": "codex-egress"}}])' <<<"${deployment}"
+object Service codex-egress | holds 'the proxy is offered outside the cluster' '.spec | .type == "ClusterIP" and ((has("externalIPs") or has("loadBalancerIP")) | not)'
 holds 'the proxy has a credential or a Kubernetes token' '.automountServiceAccountToken == false and ([.volumes[] | keys[]] | unique) == ["configMap", "name"] and all(.containers[]; (has("env") or has("envFrom")) | not)' <<<"${pod}"
 holds 'the proxy is not hardened' 'all(.containers[]; .securityContext.readOnlyRootFilesystem and .securityContext.capabilities.drop == ["ALL"] and .securityContext.allowPrivilegeEscalation == false)' <<<"${pod}"
 image="$(jq -r '.containers | map(.image) | join(" ")' <<<"${pod}")"
 [[ "${image}" =~ ^[^\ ]+@sha256:[0-9a-f]{64}$ ]] || fail "the proxy's image is not pinned by digest: ${image}"
 mkdir -p "${work}/proxy" "${work}/server"
 object ConfigMap codex-egress | jq -er '.data["envoy.yaml"]' >"${work}/proxy/envoy.yaml" || fail 'the proxy has no configuration'
+# shellcheck disable=SC2016 # a jq variable, not an expansion
+yq -o=json -I=0 'explode(.)' "${work}/proxy/envoy.yaml" | holds 'a run could stop the proxy with slow connections, or the proxy asks for names with suffixes' '.static_resources as $s
+  | $s.listeners[0].per_connection_buffer_limit_bytes == 32768 and $s.clusters[0].per_connection_buffer_limit_bytes == 32768 and ($s.clusters | length == 1)
+  and .overload_manager.resource_monitors[0].name == "envoy.resource_monitors.global_downstream_max_connections" and .overload_manager.resource_monitors[0].typed_config.max_active_downstream_connections == 24
+  and $s.listeners[0].filter_chains[0].filters[0].typed_config.dns_cache_config.typed_dns_resolver_config.typed_config.dns_resolver_options.no_default_search_domain == true
+  and $s.clusters[0].cluster_type.typed_config.dns_cache_config == $s.listeners[0].filter_chains[0].filters[0].typed_config.dns_cache_config
+  and $s.listeners[0].filter_chains[0].filters[1].typed_config.idle_timeout == "900s"'
 yq -o=json -I=0 "${work}/proxy/envoy.yaml" | holds 'the proxy lists other hosts, or has another listener, chain or an admin port' ".static_resources.listeners as \$l
   | (has(\"admin\") | not) and (\$l | length == 1) and (\$l[0].filter_chains | length == 1) and (\$l[0] | has(\"default_filter_chain\") | not)
   and (\$l[0].filter_chains[0].filter_chain_match | keys == [\"server_names\", \"transport_protocol\"] and .transport_protocol == \"tls\" and (.server_names | sort) == ${hosts})"
@@ -123,6 +133,7 @@ address="$(getent hosts codex-egress-proxy | awk '{print $1; exit}')"
 code=0; curl -q -s -k --max-time 10 "https://${address}:8443/" >/dev/null || code=$?; test "${code}" = 35 || die "a handshake without a name is not closed: ${code}"
 code=0; curl -q -s --max-time 15 "http://codex-egress-proxy:8443/" -H 'Host: chatgpt.com' >/dev/null || code=$?; test "${code}" != 0 || die 'plain text is answered'
 code=0; curl -q -s -k --max-time 15 -x http://codex-egress-proxy:8443 https://api.openai.com/ >/dev/null || code=$?; test "${code}" != 0 || die 'the proxy takes CONNECT'
+ask chatgpt.com; { test "${code}" = 0 && test "${body}" = main; } || die "the proxy does not answer any more: ${code}"
 echo done
 CLIENT
 docker create --name "${name}-client" --user 0 --network "${name}" --entrypoint sh "${client}" /client.sh >/dev/null

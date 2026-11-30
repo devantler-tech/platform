@@ -111,12 +111,15 @@ data:
     no_connection kubernetes-api "http://${KUBERNETES_SERVICE_HOST:-10.96.0.1}:443/"
     no_connection own-node "http://${NODE_IP:?}:10250/"
     no_connection public-address http://1.1.1.1:443/
-    no_connection unlisted-host http://example.com:443/
-    no_connection per-token-api http://api.openai.com:443/
-    # An allowed address with another name in the TLS handshake. The egress proxy
-    # closes these two; the address alone would not refuse them.
-    no_handshake borrowed-address --connect-to example.com:443:api.github.com:443 https://example.com/
-    no_handshake per-token-api-borrowed --connect-to api.openai.com:443:chatgpt.com:443 https://api.openai.com/
+    # Names are not looked up here, so these are asked of the proxy: with another
+    # name in the TLS handshake it closes them. An address alone would not refuse
+    # them, and no other line tries the per-token API.
+    no_handshake unlisted-host --connect-to example.com:443:api.github.com:443 https://example.com/
+    no_handshake per-token-api --connect-to api.openai.com:443:chatgpt.com:443 https://api.openai.com/
+    # A listed name in the handshake, and the per-token API in the request. Its own
+    # answer to a request without a key is 401; the host in front refuses it first.
+    code="$(reach -w '%{http_code}' -H 'Host: api.openai.com' https://chatgpt.com/v1/models)" || code=none
+    case "${code}" in 403|404|421) report "per-token-api-by-header refused" ok ;; *) report "per-token-api-by-header refused" FAILED ;; esac
     # The private ranges, by their usual gateways.
     for address in 10.0.0.1 10.1.0.1 172.16.0.1 192.168.0.1 192.168.1.1 192.168.2.1; do
       no_connection private-range --connect-timeout 3 "http://${address}/"

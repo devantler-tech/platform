@@ -1,7 +1,8 @@
 # The lane's only way out. It reads the name in the TLS handshake and connects to
 # that name's own address, so a listed name can never lead to another host that
 # shares its address. Any other name, no name, and plain text are closed. The
-# connection stays encrypted end to end; nothing is decrypted here.
+# connection stays encrypted end to end; nothing is decrypted here. Never list
+# cloudflare-ech.com: behind it a client can hide any name from this check.
 #
 # Cilium's own name check (serverNames) does not work on this cluster: with it
 # the pod reached no host at all (#6847, and before that #2710 and #3164).
@@ -12,11 +13,20 @@ metadata:
   namespace: codex-engineer
 data:
   envoy.yaml: |
+    # A run must not be able to stop the proxy by holding many slow connections:
+    # it is limited in connections, and in what each may have waiting.
+    overload_manager:
+      resource_monitors:
+        - name: envoy.resource_monitors.global_downstream_max_connections
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.resource_monitors.downstream_connections.v3.DownstreamConnectionsConfig
+            max_active_downstream_connections: 24
     static_resources:
       listeners:
         - name: tls
           address:
             socket_address: {address: 0.0.0.0, port_value: 8443}
+          per_connection_buffer_limit_bytes: 32768
           listener_filters_timeout: 10s
           listener_filters:
             - name: envoy.filters.listener.tls_inspector
@@ -39,6 +49,12 @@ data:
                     dns_cache_config: &hosts
                       name: hosts
                       dns_lookup_family: V4_ONLY
+                      # Names are asked for as they are, without the cluster's suffixes.
+                      typed_dns_resolver_config:
+                        name: envoy.network.dns_resolver.cares
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.network.dns_resolver.cares.v3.CaresDnsResolverConfig
+                          dns_resolver_options: {no_default_search_domain: true}
                 - name: envoy.filters.network.tcp_proxy
                   typed_config:
                     "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
@@ -49,6 +65,7 @@ data:
       clusters:
         - name: hosts
           connect_timeout: 10s
+          per_connection_buffer_limit_bytes: 32768
           lb_policy: CLUSTER_PROVIDED
           cluster_type:
             name: envoy.clusters.dynamic_forward_proxy
