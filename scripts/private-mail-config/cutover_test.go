@@ -41,14 +41,16 @@ func TestRerunKeepsDiscardsOrRefuses(t *testing.T) {
 		{name: "ended before the tool's state", generation: "migrating\n", served: "-", retired: "-", noState: true, want: "migrates"},
 		{name: "finished, and the setup failed", generation: "1\n", served: "-", retired: "-", want: "migrates"},
 		{name: "made on an empty volume", generation: "1\n", served: "-", retired: "-", noState: true, want: "refuses"},
-		{name: "retired, and not yet marked as served", generation: "1\n", served: "-", retired: "retired\n", want: "keeps"},
-		{name: "served", generation: "1\n", served: "1\n", retired: "retired\n", want: "keeps"},
+		{name: "retired, and not yet marked as served", generation: "1\n", served: "-", retired: "retired claim-a\n", want: "keeps"},
+		{name: "served", generation: "1\n", served: "1\n", retired: "retired claim-a\n", want: "keeps"},
+		{name: "retired by another attempt", generation: "1\n", served: "-", retired: "retired claim-b\n", want: "refuses"},
+		{name: "served, and retired by another attempt", generation: "1\n", served: "1\n", retired: "retired claim-b\n", want: "refuses"},
 		{name: "served, and gone back to the old one", generation: "1\n", served: "1\n", retired: "-", want: "refuses"},
-		{name: "unfinished beside a retired source", generation: "migrating\n", served: "-", retired: "retired\n", want: "refuses"},
-		{name: "nothing beside a retired source", generation: "-", served: "-", retired: "retired\n", want: "refuses"},
+		{name: "unfinished beside a retired source", generation: "migrating\n", served: "-", retired: "retired claim-a\n", want: "refuses"},
+		{name: "nothing beside a retired source", generation: "-", served: "-", retired: "retired claim-a\n", want: "refuses"},
 		{name: "unfinished and served", generation: "migrating\n", served: "1\n", retired: "-", want: "refuses"},
-		{name: "served without a generation", generation: "-", served: "1\n", retired: "retired\n", want: "refuses"},
-		{name: "another served mark", generation: "1\n", served: "2\n", retired: "retired\n", want: "refuses"},
+		{name: "served without a generation", generation: "-", served: "1\n", retired: "retired claim-a\n", want: "refuses"},
+		{name: "another served mark", generation: "1\n", served: "2\n", retired: "retired claim-a\n", want: "refuses"},
 		{name: "another generation", generation: "2\n", served: "-", retired: "-", want: "refuses"},
 		{name: "an empty generation", generation: "", served: "-", retired: "-", want: "refuses"},
 		{name: "an empty served mark", generation: "1\n", served: "", retired: "-", want: "refuses"},
@@ -82,7 +84,7 @@ func TestRerunKeepsDiscardsOrRefuses(t *testing.T) {
 			}
 			source, target := volumeFiles(t, f.source), volumeFiles(t, f.target)
 			v, err := readVolumes(f.source, f.target)
-			if err == nil && v.adopted() {
+			if err == nil && v.adopted("claim-a") {
 				if keepAdopted(f.target, io.Discard) != 0 || tc.want != "keeps" {
 					t.Fatalf("the copy was kept, want %s", tc.want)
 				}
@@ -122,13 +124,13 @@ func TestMigrationDiscardsOnlyOnRerun(t *testing.T) {
 // The discard decides by itself, and a marker that is not a file of its own is none.
 func TestDiscardRefusesARetiredSourceAndLinkedMarkers(t *testing.T) {
 	f := migratable(t)
-	cutoverVolumes(t, f.source, f.target, storeGenerationUnfinished, "-", storeGenerationRetired)
+	cutoverVolumes(t, f.source, f.target, storeGenerationUnfinished, "-", retiredMark("claim-a"))
 	if f.discard() == nil {
 		t.Fatal("a target was discarded beside a retired source")
 	}
 	f = migratable(t)
 	f.put(t, "elsewhere", storeGenerationUnfinished)
-	if err := os.Symlink(filepath.Join(f.dir, "elsewhere"), filepath.Join(f.target, storeGenerationMarker)); err != nil {
+	if err := os.Symlink("../elsewhere", filepath.Join(f.target, storeGenerationMarker)); err != nil {
 		t.Fatal(err)
 	}
 	if f.discard() == nil {
@@ -181,29 +183,36 @@ func TestRetirementMarksTheOldStoreFirst(t *testing.T) {
 		want                              bool
 	}{
 		{"finished copy", "1\n", "-", "-", true},
-		{"ended between the marks", "1\n", "-", "retired\n", true},
-		{"later start", "1\n", "1\n", "retired\n", true},
+		{"ended between the marks", "1\n", "-", "retired claim-a\n", true},
+		{"later start", "1\n", "1\n", "retired claim-a\n", true},
 		{"unfinished copy", "migrating\n", "-", "-", false},
 		{"no copy", "-", "-", "-", false},
 		{"gone back to the old store", "1\n", "1\n", "-", false},
+		{"retired by another attempt", "1\n", "-", "retired claim-b\n", false},
 		{"a source of 1.x", "1\n", "-", "1\n", false},
-		{"another served mark", "1\n", "2\n", "retired\n", false},
+		{"another served mark", "1\n", "2\n", "retired claim-a\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := migratable(t)
 			cutoverVolumes(t, f.source, f.target, tc.generation, tc.served, tc.retired)
 			before := volumeFiles(t, f.dir)
-			err := retire(realDisk, f.source, f.target)
+			err := retire(realDisk, f.source, f.target, "claim-a")
 			if (err == nil) != tc.want {
 				t.Fatalf("retired = %v, want %v", err == nil, tc.want)
 			}
 			if !tc.want && volumeFiles(t, f.dir) != before {
 				t.Fatal("a refused retirement changed a volume")
 			}
-			if v, err := readVolumes(f.source, f.target); tc.want && (err != nil || !v.adopted() || v.served != storeGenerationV1) {
+			if v, err := readVolumes(f.source, f.target); tc.want && (err != nil || !v.adopted("claim-a") || v.served != storeGenerationV1) {
 				t.Fatal("the copy is not adopted")
 			}
 		})
+	}
+	held := migratable(t)
+	cutoverVolumes(t, held.source, held.target, storeGenerationV1, "-", "-")
+	holdLock(t, filepath.Join(held.source, "data", "LOCK"))
+	if before := volumeFiles(t, held.dir); retire(realDisk, held.source, held.target, "claim-a") == nil || volumeFiles(t, held.dir) != before {
+		t.Fatal("a store that a server holds open was retired")
 	}
 	for stop := 1; stop <= 2; stop++ {
 		f := migratable(t)
@@ -216,14 +225,14 @@ func TestRetirementMarksTheOldStoreFirst(t *testing.T) {
 			}
 			return syncDirectory(path)
 		}
-		if retire(disk, f.source, f.target) == nil {
+		if retire(disk, f.source, f.target, "claim-a") == nil {
 			t.Fatal("a mark that may not be on the disk was accepted")
 		}
 		v, err := readVolumes(f.source, f.target)
-		if err != nil || v.served != "" && v.retired == "" || !v.adopted() {
+		if err != nil || v.served != "" && v.retired == "" || !v.adopted("claim-a") {
 			t.Fatal("the copy was marked as served before its source was retired")
 		}
-		if retire(realDisk, f.source, f.target) != nil {
+		if retire(realDisk, f.source, f.target, "claim-a") != nil {
 			t.Fatal("the next start could not finish the retirement")
 		}
 	}
@@ -232,7 +241,7 @@ func TestRetirementMarksTheOldStoreFirst(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(f.source, "data")); err != nil {
 		t.Fatal(err)
 	}
-	if retire(realDisk, f.source, f.target) == nil {
+	if retire(realDisk, f.source, f.target, "claim-a") == nil {
 		t.Fatal("a source without a store was retired")
 	}
 }
@@ -241,7 +250,7 @@ func TestRetirementMarksTheOldStoreFirst(t *testing.T) {
 func TestARetiredStoreStartsNoServer(t *testing.T) {
 	for _, version := range []string{"", "0.16.27", "1.2.1"} {
 		r, started := runtimeFixture(t, matchedTools(t, version))
-		if err := os.WriteFile(filepath.Join(r.dataDir, storeGenerationMarker), []byte(storeGenerationRetired), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(r.dataDir, storeGenerationMarker), []byte(retiredMark("claim-a")), 0600); err != nil {
 			t.Fatal(err)
 		}
 		if startsServer(t, inputsFor(t, version), r, started) {
@@ -297,7 +306,8 @@ func TestRuntimeVersionFlagOverridesTheSettings(t *testing.T) {
 }
 
 func TestCutoverCommandsRefuseOtherArguments(t *testing.T) {
-	for _, args := range [][]string{{"retire"}, {"retire", "--source=/a"}, {"retire", "--source=a", "--target=/b"}, {"retire", "--source=/a", "--target=/b", "c"}} {
+	for _, args := range [][]string{{"retire"}, {"retire", "--source=/a"}, {"retire", "--source=a", "--target=/b"}, {"retire", "--source=/a", "--target=/b"}, {"retire", "--source=/a", "--target=/b", "--attempt="}, {"retire", "--source=/a", "--target=/b", "--attempt=a b"}, {"retire", "--source=/a", "--target=/b", "--attempt=a", "c"},
+		{"migrate", "--source=/a", "--target=/b", "--rerun"}, {"migrate", "--source=/a", "--target=/b", "--attempt=a"}} {
 		var log bytes.Buffer
 		if command(args, &log) != 2 || !strings.Contains(log.String(), "invalid arguments") {
 			t.Errorf("%v: %s", args, log.String())
@@ -306,7 +316,12 @@ func TestCutoverCommandsRefuseOtherArguments(t *testing.T) {
 }
 
 func TestOnly1xRegistersTheWebmail(t *testing.T) {
-	want := `{"@type":"upsert","matchOn":["clientId"],"object":"OAuthClient","value":{"webmail":{"clientId":"bulwark","description":"Webmail","grantTypes":{"authorizationCode":true,"refreshToken":true},"redirectUris":{"https://webmail.DOMAIN/da/auth/callback":true,"https://webmail.DOMAIN/en/auth/callback":true},"scopes":{"calendars":true,"contacts":true,"files":true,"mail":true}}}}`
+	want := `{"@type":"upsert","matchOn":["clientId"],"object":"OAuthClient","value":{"webmail":{"clientId":"bulwark","description":"Webmail","expiresAt":null,"grantTypes":{"authorizationCode":true,"refreshToken":true},"postLogoutRedirectUris":{},"redirectUris":{REDIRECTS},"scopes":{"calendars":true,"contacts":true,"files":true,"mail":true},"secret":null}}}`
+	var redirects []string
+	for _, language := range strings.Fields("ar ca cs da de el en es et fa fr he hu it ja ko lv mn nb nl nn pl pt ro ru sk sv th tr uk vi zh-TW zh") {
+		redirects = append(redirects, `"https://webmail.DOMAIN/`+language+`/auth/callback":true`)
+	}
+	want = strings.Replace(want, "REDIRECTS", strings.Join(redirects, ","), 1)
 	for _, version := range []string{"", "0.16.27", "1.2.1"} {
 		for _, host := range []string{"", "webmail." + fixture().Domain} {
 			v := fixture()
@@ -332,7 +347,7 @@ func TestOnly1xRegistersTheWebmail(t *testing.T) {
 
 // A further redirect, scope or grant of the webmail is drift.
 func TestWebmailRegistrationReadbackIsExact(t *testing.T) {
-	for _, key := range []string{"redirectUris", "scopes", "grantTypes"} {
+	for _, key := range []string{"redirectUris", "postLogoutRedirectUris", "scopes", "grantTypes"} {
 		want := map[string]any{key: map[string]any{"a": true}}
 		if !policyMatches(want, map[string]any{key: map[string]any{"a": true}}, "") || policyMatches(want, map[string]any{key: map[string]any{"a": true, "b": true}}, "") {
 			t.Errorf("%s is not compared exactly", key)
@@ -365,5 +380,46 @@ func TestTheWebmailsHostReachesThePlan(t *testing.T) {
 	var v inputs
 	if names.apply(&v); v.webmailHostname != "webmail.example.test" {
 		t.Fatal("the flag is not applied")
+	}
+}
+
+// An earlier run ended between its rename and its sync. The next one has that mark on
+// the disk before the copy may be served, and writes nothing if it cannot.
+func TestALaterRetirementSyncsTheEarlierMarkFirst(t *testing.T) {
+	for _, served := range []string{"-", storeGenerationV1} {
+		for _, fails := range []bool{false, true} {
+			f := migratable(t)
+			cutoverVolumes(t, f.source, f.target, storeGenerationV1, served, retiredMark("claim-a"))
+			before := volumeFiles(t, f.target)
+			var synced []string
+			disk := realDisk
+			disk.syncEntry = func(path string) error {
+				if path == f.source && volumeFiles(t, f.target) != before {
+					t.Fatal("the copy was marked as served before its source's mark was on the disk")
+				}
+				synced = append(synced, path)
+				if fails {
+					return errors.New("disk")
+				}
+				return syncDirectory(path)
+			}
+			err := retire(disk, f.source, f.target, "claim-a")
+			if (err != nil) != fails || len(synced) == 0 || synced[0] != f.source || fails && volumeFiles(t, f.target) != before {
+				t.Fatalf("served %q, failing %v: %v after syncing %v", served, fails, err, synced)
+			}
+		}
+	}
+}
+
+// Another version of the webmail can send another callback.
+func TestTheRegisteredLanguagesAreTheDeployedWebmails(t *testing.T) {
+	manifest, err := os.ReadFile("../../k8s/providers/hetzner/apps/bulwark/deployment.yaml")
+	if err != nil || !strings.Contains(string(manifest), "image: ghcr.io/bulwarkmail/webmail:1.22.0@sha256:d02b77b4dea0607dafcd2592a6d89d481b8dd400e4b2b72f5a4466972dc4c5a8") {
+		t.Fatal("compare webmailLanguages with i18n/routing.ts of the deployed version")
+	}
+	for _, build := range []string{"NEXT_PUBLIC_BASE_PATH", "POST_LOGOUT"} {
+		if strings.Contains(string(manifest), build) {
+			t.Fatalf("%s changes what the webmail sends", build)
+		}
 	}
 }
