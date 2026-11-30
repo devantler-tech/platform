@@ -77,7 +77,7 @@ jq -s '
     and (.fromEndpoints // [] | length > 0)
     and all(.fromEndpoints[]; (.matchLabels["k8s:io.kubernetes.pod.namespace"] // "everywhere")
       | IN("everywhere", "ate-system", "agentic-engineer") | not);
-  map(select(.metadata.name != "allow-kagent" or .metadata.namespace != "kagent"))
+  map(select(.kind != "CiliumNetworkPolicy" or .metadata.name != "allow-kagent" or .metadata.namespace != "kagent"))
   | map(select(.metadata.namespace == "kagent"
       or (.kind == "CiliumClusterwideNetworkPolicy" and (specs | any(.[]; (has("nodeSelector") | not) and namespace == "kagent")))))
   | {
