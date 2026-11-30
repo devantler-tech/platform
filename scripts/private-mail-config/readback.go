@@ -334,6 +334,10 @@ func (m management) verifyOperation(ctx context.Context, op operation, ids map[s
 				}
 				if op.Object == "OAuthClient" {
 					identity = fields["clientId"] != nil && reflect.DeepEqual(fields["clientId"], actual["clientId"])
+					// The server leaves out a secret that is not there, and masks one that is.
+					if _, stated := actual["secret"]; !stated {
+						actual["secret"] = nil
+					}
 				}
 				if identity {
 					if match != nil {
