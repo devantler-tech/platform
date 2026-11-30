@@ -5,15 +5,10 @@ metadata:
   namespace: business-site-dev
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
-    # Moves the writer to the V2 member once that member has joined (#5842).
-    kubectl.kubernetes.io/restartedAt: "2026-11-30T06:00:00Z"
 spec:
   # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
   imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie
-  # Temporary second member on Longhorn V2 (#5842). Once it serves, going back
-  # to one member removes the first, whose V1 volume is retained.
-  instances: 2
-  primaryUpdateMethod: switchover
+  instances: 1
   priorityClassName: hcloud-volume-workload
   env:
     - name: PLATFORM_DATABASE_PRIORITY_CLASS

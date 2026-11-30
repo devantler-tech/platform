@@ -19,25 +19,6 @@ spec:
         - ports:
             - port: "5432"
               protocol: TCP
-    # The two members replicate during the move to Longhorn V2 (#5842).
-    - fromEndpoints:
-        - matchLabels:
-            cnpg.io/cluster: portal-preview-db
-      toPorts:
-        - ports:
-            - port: "5432"
-              protocol: TCP
-            - port: "8000"
-              protocol: TCP
   egress:
-    - toEndpoints:
-        - matchLabels:
-            cnpg.io/cluster: portal-preview-db
-      toPorts:
-        - ports:
-            - port: "5432"
-              protocol: TCP
-            - port: "8000"
-              protocol: TCP
     - toEntities:
         - kube-apiserver
