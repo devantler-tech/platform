@@ -297,7 +297,7 @@ expect_check 0 'matches the declared configuration'
 # which it leaves last. It removes nothing and changes no score, so the tags that only the
 # older release has stay.
 for ((attempt = 0; attempt < 90; attempt++)); do
-  waiting=$(jmap '[["x:Task/query",{"limit":256},"0"],["x:Task/get",{"#ids":{"resultOf":"0","name":"x:Task/query","path":"/ids"},"properties":["@type","maintenanceType"]},"1"]]' |
+  waiting=$(jmap '[["x:Task/query",{"limit":256},"0"],["x:Task/get",{"#ids":{"resultOf":"0","name":"x:Task/query","path":"/ids"}},"1"]]' |
     jq -e '[.methodResponses[1][1].list[]|select(."@type"=="SpamFilterMaintenance" and .maintenanceType=="updateRules")]|length') || fail 'the tasks cannot be read'
   [ "$waiting" != 0 ] || break
   sleep 1
