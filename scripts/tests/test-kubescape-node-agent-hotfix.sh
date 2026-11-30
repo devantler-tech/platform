@@ -107,18 +107,16 @@ yq -er '.jobs.verify.steps[] | select(.name == "Test the patched namespace-descr
   fail 'the verify job must run the namespace-descriptor tests under the race detector'
 # An ended container's mount namespace keeps its volumes mounted, so a volume
 # detached before it is released loses unflushed writes (#6912). The release has
-# to come after every subscriber has handled the removal: a filter entry deleted
+# to come after the subscribers have handled the removal: a filter entry deleted
 # once the number is free would be a new container's and leave it unmonitored.
+# Every test the patch adds has to be run by its exact name.
 descriptor_tests="$(yq -er '.jobs.verify.steps[] | select(.name == "Test the patched namespace-descriptor ownership") | .run' "${workflow}")"
-for needle in \
-  RemovalReleasesTheMountNamespaceAtOnce \
-  RemovalKeepsTheMountNamespaceUntilItIsForgotten \
-  RemovalReleasesTheMountNamespaceWhenItsNumberMovedOn \
-  ConcurrentRemovalsReleaseTheMountNamespaceOnce \
-  ContainerAddedAgainCanBeRemovedAgain \
-  TestEndedContainerIsNoticedWellWithinASecond; do
-  grep -qF -- "${needle}" <<<"${descriptor_tests}" || fail "the verify job does not run: ${needle}"
-done
+selected_tests="$(grep -oE "'Test[^']*'" <<<"${descriptor_tests}" | tr -d "'" | sed -E 's/^Test\(?//; s/\)?\$$//' | tr '|' '\n' | LC_ALL=C sort)"
+patched_tests="$(sed -nE 's/^\+func Test([A-Za-z]+)\(t \*testing\.T\).*/\1/p' "${gadget_patch}" | LC_ALL=C sort)"
+[[ -n "${patched_tests}" && "${selected_tests}" == "${patched_tests}" ]] ||
+  fail 'the verify job must run exactly the tests the gadget patch adds'
+[[ "$(grep -cF 'go test -race -count=1 ./pkg/' <<<"${descriptor_tests}")" == '3' ]] ||
+  fail 'the verify job must run the gadget tests under the race detector'
 grep -qF 'go test -race -count=1 ./pkg/container-hook/' <<<"${descriptor_tests}" ||
   fail 'the verify job must run the container-termination test under the race detector'
 [[ "$(sed -n 's/^+++ b\///p' "${gadget_patch}" | LC_ALL=C sort | paste -sd ' ' -)" == 'pkg/container-collection/container-collection.go pkg/container-collection/containers.go pkg/container-collection/namespace_descriptor_test.go pkg/container-collection/options.go pkg/container-hook/termination_test.go pkg/container-hook/tracer.go' ]] ||
@@ -128,13 +126,14 @@ for needle in \
   'if existing.(*Container) != container {' \
   'if container.mntNsFd == 0 {' \
   'if container.netNsFd == 0 {' \
-  'defer container.closeMntNsFd()' \
-  'const terminationCheckInterval = 250 * time.Millisecond' \
+  'mntNsFd := container.takeMntNsFd()' \
+  'const terminationCheckInterval = 100 * time.Millisecond' \
   'func TestRemovalReleasesTheMountNamespaceAtOnce' \
-  'func TestRemovalKeepsTheMountNamespaceUntilItIsForgotten' \
+  'func TestRemovalKeepsTheMountNamespaceUntilFiltersAndLookupLetGo' \
   'func TestRemovalReleasesTheMountNamespaceWhenItsNumberMovedOn' \
-  'func TestConcurrentRemovalsReleaseTheMountNamespaceOnce' \
+  'func TestOverlappingRemovalsAreOneRemoval' \
   'func TestContainerAddedAgainCanBeRemovedAgain' \
+  'func TestLateEventsResolveToTheLastHolderOfTheNumber' \
   'if !atomic.CompareAndSwapUint32(&container.removing, 0, 1) {' \
   'func TestEndedContainerIsNoticedWellWithinASecond' \
   'func TestSameObjectReAddKeepsItsDescriptors' \

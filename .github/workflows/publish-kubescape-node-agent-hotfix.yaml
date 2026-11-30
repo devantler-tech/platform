@@ -86,7 +86,7 @@ jobs:
           go test -race -count=1 ./pkg/container-collection/ \
             -run 'Test(DistinctDuplicateReleasesItsDescriptors|SameObjectReAddKeepsItsDescriptors|ConcurrentDistinctCandidatesLeaveOnlyTheWinnerOpen|ConcurrentSameObjectAddsLeaveOneValidPair)$' -v
           go test -race -count=1 ./pkg/container-collection/ \
-            -run 'Test(RemovalReleasesTheMountNamespaceAtOnce|RemovalKeepsTheMountNamespaceUntilItIsForgotten|RemovalReleasesTheMountNamespaceWhenItsNumberMovedOn|ConcurrentRemovalsReleaseTheMountNamespaceOnce|ContainerAddedAgainCanBeRemovedAgain)$' -v
+            -run 'Test(RemovalReleasesTheMountNamespaceAtOnce|RemovalKeepsTheMountNamespaceUntilFiltersAndLookupLetGo|RemovalReleasesTheMountNamespaceWhenItsNumberMovedOn|OverlappingRemovalsAreOneRemoval|ContainerAddedAgainCanBeRemovedAgain|LateEventsResolveToTheLastHolderOfTheNumber)$' -v
           go test -race -count=1 ./pkg/container-hook/ \
             -run 'TestEndedContainerIsNoticedWellWithinASecond$' -v
 
