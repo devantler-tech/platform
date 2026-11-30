@@ -45,11 +45,7 @@ func verifyMigrated(dataDir string, profile runtimeSchema, required bool) error 
 	if !required {
 		return nil
 	}
-	generation, err := markerIn(dataDir, storeGenerationMarker)
-	if err != nil || !profile.v1 || generation != storeGenerationV1 {
-		return errConfiguration
-	}
-	if info, err := os.Lstat(filepath.Join(dataDir, "data")); err != nil || !info.IsDir() {
+	if !profile.v1 || !migrated(dataDir) {
 		return errConfiguration
 	}
 	return nil
