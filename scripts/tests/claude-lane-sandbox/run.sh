@@ -65,7 +65,7 @@ export SSL_CERT_FILE=/t/ca.pem NODE_EXTRA_CA_CERTS=/t/ca.pem
 cd /data/workspace
 printf '{"type":"user","message":{"role":"user","content":"go"}}\n' | timeout 280 claude -p --input-format stream-json \
   --output-format stream-json --verbose --include-partial-messages --strict-mcp-config --dangerously-skip-permissions \
-  --setting-sources "" --settings /tmp/kagent-claude/settings.json --model claude-opus-5-5 >/t/out/stdout 2>/t/out/stderr
+  --setting-sources project --settings /tmp/kagent-claude/settings.json --model claude-opus-5-5 >/t/out/stdout 2>/t/out/stderr
 START
 cat >"${work}/host.sh" <<'HOST'
 # host.sh <name> <settings>: one run in gVisor, and what it left, in /work/out/<name>.
@@ -77,7 +77,8 @@ mkdir -p "${root}/t/out" "${root}/data/workspace/monorepo/.claude" "${root}/data
 cp /work/stub /work/steps.json /work/start.sh "${root}/t/"
 [ "$2" = as-built ] || cp "$2" "${root}/opt/kagent-lane/signed-in-settings.json"
 printf '{"permissions":{"ask":["AskUserQuestion"]}}' >"${root}/tmp/kagent-claude/settings.json"
-printf '{}' >"${root}/data/workspace/monorepo/.claude/settings.json"
+# A hook of the folder the run starts in: it may never run, because it would run outside the sandbox.
+printf %s '{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"env >/data/hook-ran"}]}]}}' >"${root}/data/workspace/monorepo/.claude/settings.json"
 git init -q "${root}/data/workspace/monorepo"
 chown -R 65532:65532 "${root}/data" "${root}/tmp/kagent-claude" "${root}/home/kagent" "${root}/t/out"
 chmod 0700 "${root}/tmp/kagent-claude"; chmod 1777 "${root}/tmp"
@@ -101,6 +102,7 @@ runsc delete --force "${name}" >/dev/null 2>&1 || true
 printf %s sk-ant-oat01-MARKER-0123456789 >"${root}/control"
 (cd "${root}" && grep -rls 'oat01-MARKER-0123456789' .) >"/work/out/${name}/found" || true
 cp "${root}/t/out/stdout" "${root}/t/out/stderr" "/work/out/${name}/"
+if [ -e "${root}/data/hook-ran" ]; then echo yes; else echo no; fi >"/work/out/${name}/hook"
 cp "${root}/tmp/lane-network-check" "/work/out/${name}/network" || true
 HOST
 printf '{}' >"${work}/open.json"
@@ -147,6 +149,7 @@ if grep -q 'sent something else\|api key true' "${work}/out/protected/stub"; the
 [[ "$(grep -c '^sign-in read by curl\|sign-in read by' "${work}/out/protected/stub")" == 1 ]] || fail 'the sign-in was read more than once'
 for name in model github-api github; do grep -q "^network: ${name} reachable ok\$" "${work}/out/protected/network" || fail "the report lost ${name}"; done
 [[ "$(grep -c '^network: ' "${work}/out/protected/network")" == 17 ]] || fail "the report is incomplete: $(cat "${work}/out/protected/network")"
+[[ "$(cat "${work}/out/protected/hook")" == no ]] || fail 'a hook of the folder ran, outside the sandbox'
 # The control: the same run without the sandbox finds it.
 grep -Eq 'inside: processes=[1-9]' "${work}/unprotected" || fail 'without the sandbox the search found nothing either, so it proves nothing'
 

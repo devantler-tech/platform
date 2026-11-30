@@ -327,7 +327,7 @@ call signed-in "${sign_in}" -p --include-partial-messages --setting-sources "" -
 eventually "a signed-in run's output was lost" grep -qx 'last line' "${work}/signed-in/out"
 eventually "a signed-in run's error output was lost" grep -q 'end' "${work}/signed-in/err"
 settings="$(tail -n 1 "${work}/signed-in/args")"
-[[ "$(args signed-in)" == "-p|--include-partial-messages|--setting-sources||--resume|a b|--plugin-dir|${plugin}|--settings|${settings}|" ]] ||
+[[ "$(args signed-in)" == "-p|--include-partial-messages|--resume|a b|--plugin-dir|${plugin}|--setting-sources||--settings|${settings}|" ]] ||
   fail "a signed-in run got other arguments: $(args signed-in)"
 if ! grep -qx "PWD=${mon}" "${work}/signed-in/env" || ! grep -qx GH_TELEMETRY=0 "${work}/signed-in/env"; then
   fail "a signed-in run did not start in the checkout"
@@ -404,16 +404,20 @@ printf '{"permissions":{"ask":["AskUserQuestion"]},"hooks":{"PreToolUse":[1]},"s
 call merged "${sign_in}" -p --settings "${work}/given.json" --model x
 [[ "${status}" == 0 ]] || fail "a run with kagent's settings failed: $(cat "${work}/merged/err")"
 settings="$(tail -n 1 "${work}/merged/args")"
-[[ "$(args merged)" == "-p|--model|x|--plugin-dir|${plugin}|--settings|${settings}|" ]] || fail "a run got other settings too: $(args merged)"
+[[ "$(args merged)" == "-p|--model|x|--plugin-dir|${plugin}|--setting-sources||--settings|${settings}|" ]] || fail "a run got other settings too: $(args merged)"
 jq -se '.[1] as $lane | .[0] | .hooks.PreToolUse == [1] and .permissions.ask == ["AskUserQuestion"]
   and .permissions.deny == $lane.permissions.deny and .sandbox == $lane.sandbox' "${settings}" "${context}/signed-in-settings.json" >/dev/null ||
   fail "the settings were not merged: $(cat "${settings}")"
 [[ "$(find "${settings}" -perm 600)" == "${settings}" ]] || fail "others can read the run's settings"
+# No settings of a folder are read, whatever was asked for: its hooks would run outside the sandbox.
+call sources "${sign_in}" -p --setting-sources project --model x --setting-sources=user,project,local --setting-sources ""
+[[ "$(args sources)" == "-p|--model|x|--plugin-dir|${plugin}|--setting-sources||--settings|$(tail -n 1 "${work}/sources/args")|" ]] ||
+  fail "a signed-in run reads the settings of a folder: $(args sources)"
 printf '[]' >"${work}/array.json"
 printf '{' >"${work}/half.json"
 refused=0
 for given in "--settings ${work}/missing.json" "--settings ${work}/array.json" "--settings ${work}/half.json" "--settings=${work}/given.json" \
-  "--settings ${work}/given.json --settings ${work}/given.json" --settings; do
+  "--settings ${work}/given.json --settings ${work}/given.json" --settings --setting-sources; do
   refused=$((refused + 1))
   # shellcheck disable=SC2086 # the words are the arguments
   call "settings-${refused}" "${sign_in}" -p ${given}

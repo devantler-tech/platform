@@ -111,6 +111,8 @@ lane_prepare_prompt_run
 # own sandbox (lane-bwrap, signed-in-settings.json): without sight of Claude
 # Code's process, and with no network but the hosts listed there. kagent passes
 # settings of its own, so the two are merged; the lane's win, and its sandbox is all there is.
+# No settings of a folder are read, whatever was asked for: a hook there runs outside
+# the sandbox, and the run can write to the folder it starts in.
 lane_given=""
 lane_next=0
 lane_left=$#
@@ -118,6 +120,10 @@ while [ "${lane_left}" -gt 0 ]; do
   lane_arg="$1"
   shift
   lane_left=$((lane_left - 1))
+  if [ "${lane_next}" = 2 ]; then
+    lane_next=0
+    continue
+  fi
   if [ "${lane_next}" = 1 ]; then
     lane_given="${lane_arg}"
     lane_next=0
@@ -132,6 +138,11 @@ while [ "${lane_left}" -gt 0 ]; do
       lane_next=1
       continue
       ;;
+    --setting-sources)
+      lane_next=2
+      continue
+      ;;
+    --setting-sources=*) continue ;;
     --settings=*)
       echo "claude: --settings takes its file as an argument of its own; nothing was run" >&2
       exit 1
@@ -139,8 +150,8 @@ while [ "${lane_left}" -gt 0 ]; do
   esac
   set -- "$@" "${lane_arg}"
 done
-if [ "${lane_next}" = 1 ]; then
-  echo "claude: --settings without a file; nothing was run" >&2
+if [ "${lane_next}" != 0 ]; then
+  echo "claude: an argument without its value; nothing was run" >&2
   exit 1
 fi
 lane_settings="$(mktemp "${TMPDIR:-/tmp}/lane-settings.XXXXXX")"
@@ -201,4 +212,4 @@ if [ "${lane_shape}" != subscription ]; then
   exit 1
 fi
 export CLAUDE_CODE_OAUTH_TOKEN
-exec /usr/local/libexec/claude-code/claude "$@" --plugin-dir /opt/agent-plugins/agentic-engineering --settings "${lane_settings}" >&3 2>&4 3>&- 4>&-
+exec /usr/local/libexec/claude-code/claude "$@" --plugin-dir /opt/agent-plugins/agentic-engineering --setting-sources "" --settings "${lane_settings}" >&3 2>&4 3>&- 4>&-
