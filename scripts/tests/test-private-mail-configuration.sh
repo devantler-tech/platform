@@ -229,7 +229,14 @@ administration_cli() (
     --env "STALWART_URL=http://$name:8080" --env STALWART_USER=operator@example.test --env STALWART_PASSWORD \
     --mount "type=bind,source=$scratch,target=/proof" "$cli" "$@"
 )
+# The server refuses the sixth connection from one address in a second (MtaInboundThrottle in
+# scripts/private-mail-config), and every client here can get the same address. A fast
+# runner sends more, so each SMTP client first waits long enough to stay below it (#6851).
 protocol_curl() {
+  local argument
+  for argument in "$@"; do
+    case "$argument" in smtp://* | smtps://*) sleep 0.25 ;; esac
+  done
   # Keep protocol clients in the isolated network. An internal bridge need not
   # expose host port bindings, and a separate client retains non-loopback checks.
   docker run --rm --network "$network" --user "$fixture_user" --cpus 1 --memory 128m \
@@ -1011,6 +1018,7 @@ threading_cases=(starts folded parts replies repeats odd-references no-identifie
 for threading_case in "${threading_cases[@]}"; do
   threading_submit "$threading_case" >"$threading/submit.out" 2>"$threading/submit.err" || {
     echo "FAIL: the $threading_case message was refused" >&2
+    cat "$threading/submit.err" >&2
     exit 1
   }
 done
@@ -1029,7 +1037,7 @@ if [ "$(grep -ci '^References:' "$scratch/submission-read.headers")" != 1 ] ||
 fi
 # Mail from another server is not a submission: the same message arrives without one.
 threading_message inbound 'Message-ID: <inbound@example.test>\r\n'
-threading_receive inbound operator@example.test >"$threading/receive.out" 2>"$threading/receive.err"
+threading_receive inbound operator@example.test >"$threading/receive.out"
 threading_read inbound
 tail -c "$(wc -c <"$threading/inbound.eml" | tr -d ' ')" "$threading/inbound.stored" >"$threading/inbound.tail"
 if ! cmp -s "$threading/inbound.eml" "$threading/inbound.tail" || grep -qi '^References:' "$threading/inbound.stored"; then
@@ -1070,7 +1078,7 @@ threading_expect webmail-continues ''
 reply() {
   # shellcheck disable=SC2059
   printf "From: operator@remote.example.test\r\nTo: maintainer@example.test\r\nSubject: Re: Threading $2\r\nMessage-ID: <$1@remote.example.test>\r\nIn-Reply-To: <$1-ses@eu-central-1.amazonses.com>\r\nReferences: $3<$1-ses@eu-central-1.amazonses.com>\r\n\r\nDisposable fixture.\r\n" >"$threading/$1.eml"
-  threading_receive "$1" maintainer@example.test >"$threading/receive.out" 2>"$threading/receive.err"
+  threading_receive "$1" maintainer@example.test >"$threading/receive.out"
 }
 # The references each reply repeats are read from the delivered copy, not assumed.
 repeated() { tr -d '\r' <"$threading/$1.stored" | sed -n 's/^References: \(.*\)$/\1 /p' | head -1; }
@@ -1134,7 +1142,7 @@ jq -cn --arg account "$maintainer_account" --slurpfile upload "$threading/redire
 threading_jmap filter
 filter_id=$(jq -er '.methodResponses[0][1].created.redirect.id' "$threading/filter.json")
 printf 'From: author@remote.example.test\r\nTo: maintainer@example.test\r\nSubject: Redirected\r\nMessage-ID: <redirected@remote.example.test>\r\n\r\nDisposable fixture.\r\n' >"$threading/redirected.eml"
-threading_receive redirected maintainer@example.test >"$threading/receive.out" 2>"$threading/receive.err"
+threading_receive redirected maintainer@example.test >"$threading/receive.out"
 jq -cn --arg account "$maintainer_account" '{using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], methodCalls: [
   ["Email/query", {accountId: $account, limit: 32}, "all"],
   ["Email/get", {accountId: $account, "#ids": {resultOf: "all", name: "Email/query", path: "/ids"}, properties: ["messageId"]}, "mailbox"]]}' >"$threading/kept-request.json"
