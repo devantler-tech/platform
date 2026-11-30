@@ -24,6 +24,13 @@
 # pinned digests, and Claude Code does not load a plugin from that record. The
 # guard also requires GH_TELEMETRY=0 before any gh read.
 #
+# Starting in the checkout is not enough on its own: kagent runs Claude Code with
+# --setting-sources "", which loads no settings file at all, so the project's
+# hooks, agents and skills stay unloaded. A prompt run adds project to the
+# sources it was given, and only that: a user or local settings file in the
+# sandbox still does not load, and kagent's own --settings file is not a source,
+# so its hooks keep applying.
+#
 # A harness that sets LANE_SIGN_IN_URL, even to nothing, runs signed in with the
 # subscription and never bills per token (devantler-tech/monorepo#4940). kagent
 # has no setting for that sign-in and gives a run only literal variables, so the
@@ -63,6 +70,37 @@ lane_prepare_prompt_run() {
   export GH_TELEMETRY=0
   cd "${checkout}"
 }
+# lane_with_project <sources>: the comma-separated sources with project in them once.
+lane_with_project() {
+  case ",$1," in
+    *,project,*) printf '%s' "$1" ;;
+    ,,) printf 'project' ;;
+    *) printf '%s,project' "$1" ;;
+  esac
+}
+
+lane_prompt=0
+for lane_arg in "$@"; do
+  case "${lane_arg}" in
+    -p | --print) lane_prompt=1 ;;
+  esac
+done
+if [ "${lane_prompt}" = 1 ]; then
+  lane_value=0
+  for lane_arg in "$@"; do
+    shift
+    if [ "${lane_value}" = 1 ]; then
+      lane_arg="$(lane_with_project "${lane_arg}")"
+      lane_value=0
+    else
+      case "${lane_arg}" in
+        --setting-sources) lane_value=1 ;;
+        --setting-sources=*) lane_arg="--setting-sources=$(lane_with_project "${lane_arg#--setting-sources=}")" ;;
+      esac
+    fi
+    set -- "$@" "${lane_arg}"
+  done
+fi
 
 if [ -z "${LANE_SIGN_IN_URL+set}" ]; then
   for arg in "$@"; do
@@ -79,12 +117,6 @@ lane_environment="$(env)" || exit 1
 lane_names="$(printf '%s\n' "${lane_environment}" | sed -nE 's/^((ANTHROPIC|AWS|AZURE|CLAUDE_CODE_USE|CLAUDE_CODE_SKIP|CLOUD_ML|GOOGLE|GCLOUD|OPENAI|VERTEX)_[A-Za-z0-9_]*|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_API_[A-Za-z0-9_]*)=.*/\1/p')" || exit 1
 for lane_name in ${lane_names}; do
   unset "${lane_name}"
-done
-lane_prompt=0
-for lane_arg in "$@"; do
-  case "${lane_arg}" in
-    -p | --print) lane_prompt=1 ;;
-  esac
 done
 if [ "${lane_prompt}" = 0 ]; then
   exec /usr/local/libexec/claude-code/claude "$@"

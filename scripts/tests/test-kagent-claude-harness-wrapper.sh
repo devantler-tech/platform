@@ -236,6 +236,27 @@ make_wrapper "${work}/claude-killed" "${work}/killed/monorepo" "file://${work}/s
   fail "a spaced argument was split: $(args spaced)"
 [[ "$(STUB_EXIT=3 run failing '' -p)" == 3 ]] || fail "Claude Code's exit status was lost"
 
+# kagent's --setting-sources "" loads no settings file, so a prompt run adds project to the sources
+# it was given, in either form, once; a call that is not a prompt run keeps them as they are.
+[[ "$(run nosources '' -p --setting-sources '' --model m)" == 0 ]] || fail 'a prompt run with no setting sources failed'
+[[ "$(args nosources)" == "-p|--setting-sources|project|--model|m|--plugin-dir|${plugin}|" ]] ||
+  fail "a prompt run did not load the project settings: $(args nosources)"
+[[ "$(run usersources '' --setting-sources user -p)" == 0 ]] || fail 'a prompt run with user settings failed'
+[[ "$(args usersources)" == "--setting-sources|user,project|-p|--plugin-dir|${plugin}|" ]] ||
+  fail "a prompt run did not add project to its sources: $(args usersources)"
+[[ "$(run hassources '' -p --setting-sources=local,project)" == 0 ]] || fail 'a prompt run with project settings failed'
+[[ "$(args hassources)" == "-p|--setting-sources=local,project|--plugin-dir|${plugin}|" ]] ||
+  fail "a prompt run changed sources that already had project: $(args hassources)"
+[[ "$(run eqsources '' -p --setting-sources=)" == 0 ]] || fail 'a prompt run with --setting-sources= failed'
+[[ "$(args eqsources)" == "-p|--setting-sources=project|--plugin-dir|${plugin}|" ]] ||
+  fail "a prompt run did not load the project settings: $(args eqsources)"
+[[ "$(run otherspaced '' -p --setting-sources '' --append-system-prompt-file '/data/a b.md')" == 0 ]] ||
+  fail 'a prompt run with sources and a spaced argument failed'
+[[ "$(args otherspaced)" == "-p|--setting-sources|project|--append-system-prompt-file|/data/a b.md|--plugin-dir|${plugin}|" ]] ||
+  fail "rewriting the sources split another argument: $(args otherspaced)"
+[[ "$(run notprompt '' --setting-sources '' --version)" == 0 && "$(args notprompt)" == '--setting-sources||--version|' ]] ||
+  fail "a call without -p had its sources changed: $(args notprompt)"
+
 # A harness that sets LANE_SIGN_IN_URL: the subscription sign-in, and no way to bill per token.
 grep -Fxq 'COPY --chmod=0755 lane-redact /usr/local/bin/lane-redact' "${dockerfile}" ||
   fail 'the Dockerfile does not put lane-redact on PATH'
@@ -312,7 +333,7 @@ call signed-in "${sign_in}" -p --include-partial-messages --setting-sources "" -
 [[ "${status}" == 0 ]] || fail "a signed-in run failed: $(cat "${work}/signed-in/err")"
 eventually "a signed-in run's output was lost" grep -qx 'last line' "${work}/signed-in/out"
 eventually "a signed-in run's error output was lost" grep -q 'end' "${work}/signed-in/err"
-[[ "$(args signed-in)" == "-p|--include-partial-messages|--setting-sources||--resume|a b|--plugin-dir|${plugin}|" ]] ||
+[[ "$(args signed-in)" == "-p|--include-partial-messages|--setting-sources|project|--resume|a b|--plugin-dir|${plugin}|" ]] ||
   fail "a signed-in run got other arguments: $(args signed-in)"
 if ! grep -qx "PWD=${mon}" "${work}/signed-in/env" || ! grep -qx GH_TELEMETRY=0 "${work}/signed-in/env"; then
   fail "a signed-in run did not start in the checkout"
