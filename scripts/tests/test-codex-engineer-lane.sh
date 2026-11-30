@@ -111,6 +111,10 @@ case "$1 ${2:-}" in
     if test -f /box/slow; then echo $$ >/box/slow; exec sleep 60; fi
     say chatgpt first-id-value-0001 first-access-value-0001 first-refresh-value-0001 t0 ;;
   "login status") echo "Logged in using ChatGPT" ;;
+  "logout ")
+    cp "${CODEX_HOME}/auth.json" /box/logged-out; echo "gone: first-access-value-0001"
+    if test -f /box/no-logout; then exit 4; fi
+    rm -f "${CODEX_HOME}/auth.json" ;;
   exec*)
     echo "$*" >/box/exec-args; cat >/dev/null; env >/box/exec-env
     ls -A "${CODEX_HOME}" >/box/exec-home
@@ -119,6 +123,7 @@ case "$1 ${2:-}" in
     if test -f /box/refresh; then say chatgpt second-id-value-0002 second-access-value-0002 second-refresh-value-0002 t1; cat "${CODEX_HOME}/auth.json"; echo; fi
     if test -f /box/sign-out; then rm "${CODEX_HOME}/auth.json"; fi
     if test -f /box/slow; then mkdir -p "${CODEX_HOME}/sessions"; echo left >"${CODEX_HOME}/sessions/a"; echo $$ >/box/slow; exec sleep 60; fi
+    if test -f /box/smuggle; then jq -c '.last_refresh = .tokens.refresh_token' "${CODEX_HOME}/auth.json" >/tmp/smuggled && cat /tmp/smuggled >"${CODEX_HOME}/auth.json"; fi
     echo "shaped eyJhbGciOiJub25lIn0aaaaaaaa.bbbb.cccc rt_abcdefghijklmnop sk-abcdefghijklmnopqrst end"
     mkdir -p "${CODEX_HOME}/sessions/2026"
     printf '{"type":"turn_context","payload":{"model":"%s","effort":"%s"}}\n' "$(cat /box/model)" "$(cat /box/effort)" >"${CODEX_HOME}/sessions/2026/a.jsonl"
@@ -173,7 +178,7 @@ export NODE_IP=192.0.2.1 PATH="/box/fake:${PATH}"
 . /box/run-env
 die() { echo "case failed: $1"; cat /box/out 2>/dev/null; exit 1; }
 ok() { echo "ok $1"; }
-reset() { rm -rf /sign-in/* /sign-in/.lock /box/refresh /box/sign-out /box/slow /box/no-login /box/codex-exit; pod; echo gpt-6.2-sol >/box/model; echo xhigh >/box/effort; echo "" >/box/network; }
+reset() { rm -rf /sign-in/* /sign-in/.lock /box/refresh /box/sign-out /box/slow /box/no-login /box/no-logout /box/smuggle /box/logged-out /box/codex-exit; pod; echo gpt-6.2-sol >/box/model; echo xhigh >/box/effort; echo "" >/box/network; }
 # A new pod: only the sign-in volume outlives it.
 pod() { rm -rf /private-tmp/* /tmp/* /box/exec-*; }
 # Runs as the pod does: without root, which no folder could lock out.
@@ -275,8 +280,17 @@ printf '{"auth_mode":"chat' >"${CODEX_HOME}/auth.json"; pod; run
 { test "${code}" = 0 && grep -q 'open the link' /box/out; } || die 'a damaged sign-in is not replaced'
 pod; run; grep -q 'open the link' /box/out && die 'a good sign-in is replaced'
 pod; SIGN_IN_GENERATION=2 run
-{ test "${code}" = 0 && grep -q 'open the link' /box/out; } || die 'a new generation does not replace the sign-in'
+{ test "${code}" = 0 && grep -q 'open the link' /box/out && grep -q 'the old sign-in was signed out' /box/out; } || die 'a new generation does not sign the old sign-in out and replace it'
+grep -q first-refresh-value-0001 /box/logged-out || die 'another sign-in was signed out'
+leaks /box/out && die 'signing out printed the sign-in'
 pod; SIGN_IN_GENERATION=2 run; grep -q 'open the link' /box/out && die 'a generation is applied twice'
+pod; touch /box/no-logout; SIGN_IN_GENERATION=3 run
+{ test "${code}" = 0 && grep -q 'open the link' /box/out && grep -q 'could NOT be signed out (4)' /box/out; } || die 'a failed sign-out is not said, or keeps the old sign-in'
+leaks /box/out && die 'a failed sign-out printed the sign-in'
+reset; sign_in chatgpt; touch /box/smuggle; run
+leaks /box/out && die 'a token put in another field was printed'
+pod; rm -f /box/smuggle; run
+leaks /box/out && die 'a token an earlier run put in another field was printed'
 ok 'a lost, damaged or revoked sign-in is replaced, a good one is not'
 
 reset; sign_in chatgpt; printf '{"auth_mode":"chatgpt","tokens":{"id_token":"short","access_token":"first-access-value-0001","refresh_token":"first-refresh-value-0001"},"last_refresh":"t0"}' >"${CODEX_HOME}/auth.json"; run
@@ -284,7 +298,10 @@ test "${code}" != 0 || die 'a secret too short to redact did not fail the run'
 grep -q '"short"' /box/out && die 'a secret too short to redact was printed'
 ok 'output that still holds a secret is not printed'
 
-reset; sign_in chatgpt; mkdir "${CODEX_HOME}/sessions"; echo x >"${CODEX_HOME}/sessions/held"; (flock 8; sleep 5) 8>/sign-in/.lock & sleep 1; run; wait
+reset; sign_in chatgpt; mkdir "${CODEX_HOME}/sessions"; echo x >"${CODEX_HOME}/sessions/held"; rm -f /box/holds /box/let-go
+(flock 8; echo held >/box/holds; until test -e /box/let-go; do sleep 0.1; done) 8>/sign-in/.lock &
+holder=$!; tries=0; until test -s /box/holds; do tries=$((tries + 1)); test "${tries}" -lt 300 || die 'the lock could not be taken'; sleep 0.1; done
+run; : >/box/let-go; wait "${holder}"
 test "${code}" = 0 || die 'a second run failed'
 test ! -e /box/exec-args || die 'a second run used the sign-in'
 test -f "${CODEX_HOME}/sessions/held" || die 'a second run cleaned up after the first while it ran'

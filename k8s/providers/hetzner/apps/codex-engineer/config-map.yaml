@@ -186,9 +186,17 @@ data:
     }
 
     # A higher number in SIGN_IN_GENERATION replaces the sign-in, for example
-    # after it was revoked. A file that is not a sign-in is replaced too.
+    # after a leak. Codex asks OpenAI to revoke the old one first; if that does
+    # not work it says so, and the sign-in is replaced all the same. A file that is
+    # not a sign-in is replaced too.
     if test -s "${auth}" && test "$(cat "${generation}" 2>/dev/null)" != "${SIGN_IN_GENERATION}"; then
       echo "run: a new sign-in was asked for"
+      if learn; then
+        left=0
+        codex logout >"${raw}" 2>&1 || left=$?
+        show <"${raw}" || true
+        if test "${left}" = 0; then echo "run: the old sign-in was signed out"; else echo "run: the old sign-in could NOT be signed out (${left})" >&2; fi
+      fi
       rm -f "${auth}"
     fi
     if test -s "${auth}" && ! jq -e 'has("auth_mode")' "${auth}" >/dev/null 2>&1; then
@@ -206,7 +214,7 @@ data:
     test "$(jq -r .auth_mode "${auth}")" = chatgpt || stop "the sign-in is not a ChatGPT sign-in; stopping"
     learn || stop "the sign-in holds no tokens; raise SIGN_IN_GENERATION to sign in again"
     codex login status 2>&1 | tail -n 1 | show
-    echo "run: sign-in last refreshed $(jq -r .last_refresh "${auth}")"
+    echo "run: sign-in last refreshed $(jq -r .last_refresh "${auth}")" | show
 
     status=0
     codex exec --ignore-user-config --ignore-rules --skip-git-repo-check --strict-config \
@@ -225,7 +233,7 @@ data:
         jq -rs '[.[] | select(.type == "turn_context").payload | "\(.model) \(.effort)"] | unique | join(", ")' 2>/dev/null)" || used=unknown
       echo "run: model and effort used: ${used:-none}" | show || status=1
       test "${used}" = "gpt-6.2-sol xhigh" || { echo "run: not the approved model and effort" >&2; status=1; }
-      echo "run: sign-in last refreshed $(jq -r .last_refresh "${auth}" 2>/dev/null)"
+      echo "run: sign-in last refreshed $(jq -r .last_refresh "${auth}" 2>/dev/null)" | show || status=1
     else
       # A token refreshed and then removed is not in the list, so nothing this
       # run wrote can be checked.

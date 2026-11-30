@@ -42,11 +42,15 @@ machine. Raise `SIGN_IN_GENERATION` in `cron-job.yaml` to replace a sign-in, for
 
 ## Revoke
 
-Do the first step first when a leak is suspected.
+1. Raise `SIGN_IN_GENERATION` in `cron-job.yaml`, merge, and start a run. The first thing it does is
+   `codex logout`, which asks OpenAI to revoke the refresh token (read in the source of the pinned
+   Codex, not tried), and its log says whether that worked. Then it asks for a new sign-in; leave the
+   code unused to keep the lane signed out.
+2. In ChatGPT, log out of all devices, change the password if there is one, and tell OpenAI Support.
+   OpenAI does not document that any of these ends a Codex sign-in: its help page on active sessions
+   leaves them out (read on 30 November 2026).
+3. Until one of them is confirmed, treat a copied sign-in as valid until its tokens expire. Suspending
+   the lane, or deleting the file or the claim, does not end a copy.
 
-1. In ChatGPT's security settings, log out of all devices. This is what stops a copied sign-in from
-   working. The maintainer's other sign-ins end too.
-2. Set `suspend: true` in `cron-job.yaml` and merge.
-3. Raise `SIGN_IN_GENERATION`, so the next run removes the old file and signs in again. To remove it
-   without a next run, delete the claim in two stages, as the repository's `AGENTS.md` says under
-   *Persistence retirement is always two-stage*.
+To remove the file without a next run, delete the claim in two stages, as the repository's `AGENTS.md`
+says under *Persistence retirement is always two-stage*.
