@@ -237,10 +237,10 @@ issuer_config() {
   # Talos merges extraArgs key by key, so the same flag in another patch would replace this list, and a
   # deletion ($patch) or a JSON patch (a list) could take it away. So every other file KSail could load,
   # whatever it is called, is parsed, and may set only what the reviewed patches set today: of the
-  # documents these kinds, of the cluster's settings these five, of the API server's these two, and of
-  # its flags these (a later Talos configures the API server in documents of its own). Every key is
-  # plain text, and a placeholder KSail expands before parsing is only a bare variable: a default would
-  # bring text of its own.
+  # documents these kinds, of the cluster's settings these five, of the API server's these three, of
+  # its environment only the soft memory limit in MiB, and of its flags these (a later Talos configures
+  # the API server in documents of its own). Every key is plain text, and a placeholder KSail expands
+  # before parsing is only a bare variable: a default would bring text of its own.
   while IFS= read -r -d '' file; do
     [[ "${file}" != "${patch}" ]] || continue
     if grep -oE '[$][{][^}]*[}]?' "${file}" | grep -vE '^[$][{][A-Z0-9_]+[}]$' >/dev/null; then
@@ -260,7 +260,10 @@ issuer_config() {
           ({(.kind // "machine and cluster" | tostring): 1} | beyond(["machine and cluster", "HostnameConfig", "ImageVerificationConfig",
             "NetworkDefaultActionConfig", "NetworkRuleConfig", "RawVolumeConfig", "VolumeConfig"]) | "another patch is a document of another kind: \(.)"),
           (.cluster // {} | beyond(["apiServer", "controllerManager", "scheduler", "network", "proxy"]) | "another patch sets more of the cluster: \(.)"),
-          (.cluster.apiServer // {} | beyond(["auditPolicy", "extraArgs"]) | "another patch sets more of the API server: \(.)"),
+          (.cluster.apiServer // {} | beyond(["auditPolicy", "env", "extraArgs"]) | "another patch sets more of the API server: \(.)"),
+          (.cluster.apiServer.env // {} | to_entries[] |
+            select(.key != "GOMEMLIMIT" or (.value | type != "string" or (test("\\A[1-9][0-9]{3}MiB\\z") | not))) |
+            "another patch sets the environment of the API server: \(.key)"),
           (.cluster.apiServer.extraArgs // {} | beyond(["oidc-client-id", "oidc-groups-claim", "oidc-groups-prefix",
             "oidc-issuer-url", "oidc-username-claim", "oidc-username-prefix", "feature-gates", "runtime-config",
             "audit-log-maxage", "audit-log-maxbackup", "audit-log-maxsize", "audit-log-path"]) |
@@ -328,7 +331,13 @@ control-planes/second.yaml	text of its own	cluster:\n  apiServer:\n    "${X:-$pa
 control-planes/second.yaml	text of its own	machine:\n  env:\n    A: "${X:-b}"\n
 control-planes/second.yaml	not plain	KEYS      service-account-is${NOPE}suer: https://issuer.example\n
 control-planes/second.yaml	not plain	KEYS      !!binary c2VydmljZS1hY2NvdW50LWlzc3Vlcg==: https://issuer.example\n
-control-planes/second.yaml	more of the API server	cluster:\n  apiServer:\n    env:\n      A: b\n
+control-planes/second.yaml	the environment	cluster:\n  apiServer:\n    env:\n      A: b\n
+control-planes/second.yaml	the environment	cluster:\n  apiServer:\n    env:\n      GOMEMLIMIT: 4000MiB\n      HTTPS_PROXY: http://proxy.example\n
+control-planes/second.yaml	the environment	cluster:\n  apiServer:\n    env:\n      GOMEMLIMIT: 4000\n
+control-planes/second.yaml	the environment	cluster:\n  apiServer:\n    env:\n      GOMEMLIMIT: 1MiB\n
+control-planes/second.yaml	the environment	cluster:\n  apiServer:\n    env:\n      GOMEMLIMIT: "4000MiB\\nA"\n
+control-planes/second.yaml	the environment	cluster:\n  apiServer:\n    env:\n      GOMEMLIMIT: "4000MiB\\n"\n
+control-planes/second.yaml	the environment	cluster:\n  apiServer:\n    env:\n      - GOMEMLIMIT\n
 control-planes/second.yaml	more of the API server	cluster:\n  apiServer:\n    extraVolumes:\n      - hostPath: /a\n        mountPath: /b\n
 control-planes/second.yaml	other flags	KEYS      audit-policy-file: /etc/kubernetes/audit/audit-policy.yaml\n
 control-planes/second.yaml	more of the cluster	cluster:\n  controlPlane:\n    endpoint: https://issuer.example:6443\n
