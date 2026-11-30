@@ -4,9 +4,11 @@
 # kagent's Claude harness cannot load the plugin whole yet (kagent-dev/kagent#3388), so the image
 # bakes the plugin in at a pinned agent-plugins commit and puts a `claude` wrapper where the harness
 # finds Claude Code. This runs the real wrapper against a stub Claude Code: a prompt run (-p) gets
-# the plugin once, every other call passes through unchanged, and arguments, input and exit status
-# reach Claude Code intact. It also checks that the Dockerfile puts the plugin and Claude Code where
-# the wrapper expects them, pins the plugin by commit, and that Renovate moves that commit.
+# the plugin once and starts in a complete checkout of the monorepo, cloned once, with a registry
+# record for the surveyor hook; every other call passes through unchanged, and arguments, input and
+# exit status reach Claude Code intact. It also checks that the Dockerfile puts the plugin and
+# Claude Code where the wrapper expects them, pins the plugin by commit, and that Renovate moves that
+# commit.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -29,7 +31,7 @@ fail() {
   printf 'FAIL: kagent Claude harness wrapper: %s\n' "$1" >&2
   exit 1
 }
-for tool in jq sh; do
+for tool in git jq sh; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
 
@@ -94,27 +96,63 @@ harness_image="$(yq '.spec.workload.image' "${root}/k8s/providers/hetzner/apps/a
 grep -Fq 'IMAGE: ghcr.io/devantler-tech/platform-kagent-claude-harness' "${root}/.github/workflows/publish-kagent-claude-harness.yaml" ||
   fail 'the Harness image is not the one the publish workflow builds'
 
-# The stub Claude Code records its arguments one per line, then its input, and exits with $STUB_EXIT.
+# The stub Claude Code records its arguments one per line, then its input, the folder it runs in and
+# GH_TELEMETRY, and exits with $STUB_EXIT.
 cat >"${work}/real-claude" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$@" >"${STUB_DIR:?}/args"
 cat >"${STUB_DIR}/stdin"
+pwd -P >"${STUB_DIR}/cwd"
+printf '%s' "${GH_TELEMETRY:-unset}" >"${STUB_DIR}/telemetry"
 exit "${STUB_EXIT:-0}"
 STUB
 chmod +x "${work}/real-claude"
-sed "s|${real}|${work}/real-claude|g" "${wrapper}" >"${work}/claude"
+# A local repository stands in for the monorepo, a work folder for the checkout's place, and a fake
+# plugin manifest for the baked-in plugin's.
+git init --quiet --initial-branch main "${work}/source"
+mkdir -p "${work}/source/.claude"
+printf '{}\n' >"${work}/source/.claude/settings.json"
+git -C "${work}/source" add .claude/settings.json
+git -C "${work}/source" -c user.name=test -c user.email=test@example.com commit --quiet -m first
+first="$(git -C "${work}/source" rev-parse HEAD)"
+mkdir -p "${work}/plugin/.claude-plugin"
+printf '{"version":"9.9.9"}\n' >"${work}/plugin/.claude-plugin/plugin.json"
+checkout=/data/workspace/monorepo
+repo_url=https://github.com/devantler-tech/monorepo.git
+grep -Fxq "  checkout=${checkout}" "${wrapper}" || fail "the wrapper does not use the fixed checkout ${checkout}"
+grep -Fxq "  repo_url=${repo_url}" "${wrapper}" || fail "the wrapper does not clone ${repo_url}"
+# shellcheck disable=SC2016 # a literal line of the wrapper, not an expansion
+grep -Fq '"${plugin}/.claude-plugin/plugin.json"' "${wrapper}" || fail "the wrapper does not read the plugin's version"
+# make_wrapper <file> <checkout> <url>: the real wrapper with the stub, test checkout, url and manifest.
+make_wrapper() {
+  sed -e "s|${real}|${work}/real-claude|g" -e "s|^  checkout=${checkout}\$|  checkout=$2|" \
+    -e "s|^  repo_url=${repo_url}\$|  repo_url=$3|" \
+    -e "s|\"\${plugin}/.claude-plugin/plugin.json\"|\"${work}/plugin/.claude-plugin/plugin.json\"|" \
+    "${wrapper}" >"$1"
+}
+make_wrapper "${work}/claude" "${work}/data/workspace/monorepo" "file://${work}/source"
 grep -q "${work}/real-claude" "${work}/claude" || fail 'the stub could not stand in for Claude Code'
+grep -Fq "checkout=${work}/data/workspace/monorepo" "${work}/claude" || fail 'the test checkout could not stand in'
+export CLAUDE_CONFIG_DIR="${work}/config"
+registry="${CLAUDE_CONFIG_DIR}/plugins/installed_plugins.json"
 
 # run <name> <input> <args...>: runs the wrapper and prints its exit status.
 run() {
   local name="$1" input="$2" status=0
   shift 2
   mkdir -p "${work}/${name}"
-  printf '%s' "${input}" | STUB_DIR="${work}/${name}" sh "${work}/claude" "$@" || status=$?
+  printf '%s' "${input}" | (cd "${work}" && STUB_DIR="${work}/${name}" sh "${WRAPPER:-${work}/claude}" "$@") || status=$?
   printf '%s' "${status}"
 }
 # args <name>: the arguments Claude Code received, joined by |.
 args() { tr '\n' '|' <"${work}/$1/args"; }
+
+# The harness's version probe, and any other call, passes through unchanged, in the caller's folder,
+# without a checkout or a registry.
+[[ "$(run version '' --version)" == 0 && "$(args version)" == '--version|' ]] ||
+  fail "the version probe was changed: $(args version)"
+[[ "$(cat "${work}/version/cwd")" == "$(cd "${work}" && pwd -P)" ]] || fail 'the version probe ran in another folder'
+[[ ! -e "${work}/data" && ! -e "${registry}" ]] || fail 'the version probe made a checkout or a registry'
 
 # A prompt run gets the plugin once, after the harness's own arguments, with its input intact.
 [[ "$(run prompt '{"type":"user"}' -p --input-format stream-json --plugin-dir /data/generated/plugin \
@@ -123,9 +161,69 @@ args() { tr '\n' '|' <"${work}/$1/args"; }
   fail "a prompt run did not get the plugin exactly once: $(args prompt)"
 [[ "$(cat "${work}/prompt/stdin")" == '{"type":"user"}' ]] || fail "a prompt run's input did not reach Claude Code"
 
-# The harness's version probe, and any other call, passes through unchanged.
-[[ "$(run version '' --version)" == 0 && "$(args version)" == '--version|' ]] ||
-  fail "the version probe was changed: $(args version)"
+# The first prompt run clones the monorepo at the fixed folder, starts Claude Code there with
+# GH_TELEMETRY=0, and gives the registry one user-scope record naming the baked-in plugin.
+mon="${work}/data/workspace/monorepo"
+[[ "$(git -C "${mon}" rev-parse HEAD)" == "${first}" ]] || fail 'the first prompt run did not clone the monorepo'
+[[ "$(cat "${work}/prompt/cwd")" == "$(cd "${mon}" && pwd -P)" ]] || fail 'a prompt run did not start in the checkout'
+[[ "$(cat "${work}/prompt/telemetry")" == 0 ]] || fail 'a prompt run did not get GH_TELEMETRY=0'
+[[ "$(jq -c '.plugins["agentic-engineering@devantler-plugins"]' "${registry}")" == "[{\"scope\":\"user\",\"installPath\":\"${plugin}\",\"version\":\"9.9.9\"}]" ]] ||
+  fail "the registry does not name the baked-in plugin once: $(cat "${registry}")"
+# A later turn reuses the checkout, never a newer main, and keeps a record already there.
+git -C "${work}/source" -c user.name=test -c user.email=test@example.com commit --quiet --allow-empty -m second
+jq '.plugins["agentic-engineering@devantler-plugins"][0].version = "kept" | .plugins.other = [1]' "${registry}" >"${work}/r"
+mv "${work}/r" "${registry}"
+[[ "$(run resumed '' -p --resume abc)" == 0 ]] || fail 'a resumed prompt run failed'
+[[ "$(git -C "${mon}" rev-parse HEAD)" == "${first}" ]] || fail 'a later turn replaced the checkout'
+[[ "$(cat "${work}/resumed/cwd")" == "$(cd "${mon}" && pwd -P)" ]] || fail 'a later turn started in another folder'
+[[ "$(jq -c '[.plugins["agentic-engineering@devantler-plugins"][0].version, .plugins.other]' "${registry}")" == '["kept",[1]]' ]] ||
+  fail "a later turn rewrote the registry: $(cat "${registry}")"
+# An empty registry, as Claude Code writes one, gets the record; one it cannot parse stops the run.
+printf '{"version":2,"plugins":{}}\n' >"${registry}"
+[[ "$(run empty '' -p)" == 0 ]] || fail 'a prompt run failed on an empty registry'
+[[ "$(jq '.plugins["agentic-engineering@devantler-plugins"] | length' "${registry}")" == 1 ]] ||
+  fail 'an empty registry did not get the record'
+printf 'not json' >"${registry}"
+[[ "$(run broken '' -p)" != 0 && ! -e "${work}/broken/args" ]] || fail 'a prompt run went on with a broken registry'
+rm -f "${registry}" "${registry}.tmp"
+# A clone that fails, or a folder that is not a checkout, stops the run before Claude Code.
+make_wrapper "${work}/claude-noclone" "${work}/fresh/monorepo" "file://${work}/missing"
+[[ "$(WRAPPER="${work}/claude-noclone" run noclone '' -p)" != 0 && ! -e "${work}/noclone/args" ]] ||
+  fail 'a prompt run went on without its checkout'
+[[ ! -e "${work}/fresh/monorepo" ]] || fail 'a failed clone left a checkout for the next turn to reuse'
+mkdir -p "${work}/plain/monorepo"
+make_wrapper "${work}/claude-plain" "${work}/plain/monorepo" "file://${work}/source"
+[[ "$(WRAPPER="${work}/claude-plain" run plainrun '' -p)" != 0 && ! -e "${work}/plainrun/args" ]] ||
+  fail 'a prompt run went on in a folder that is not a checkout'
+# A folder with only a .git, as a clone killed partway leaves, is a checkout to git but has none of
+# the project's settings, so it stops the run.
+git init --quiet "${work}/bare/monorepo"
+make_wrapper "${work}/claude-bare" "${work}/bare/monorepo" "file://${work}/source"
+[[ "$(WRAPPER="${work}/claude-bare" run barerun '' -p)" != 0 && ! -e "${work}/barerun/args" ]] ||
+  fail 'a prompt run went on in a checkout without the project settings'
+# A clone killed partway, here a git that leaves only a .git in its target and fails, leaves no
+# checkout for the next turn to reuse.
+mkdir -p "${work}/killgit"
+cat >"${work}/killgit/git" <<'KILL'
+#!/bin/sh
+for last; do :; done
+if [ "$1" != clone ] && [ "$3" != clone ]; then exec "${REAL_GIT:?}" "$@"; fi
+mkdir -p "${last}/.git"
+exit 137
+KILL
+chmod +x "${work}/killgit/git"
+make_wrapper "${work}/claude-kill" "${work}/kill/monorepo" "file://${work}/source"
+[[ "$(REAL_GIT="$(command -v git)" PATH="${work}/killgit:${PATH}" WRAPPER="${work}/claude-kill" run killrun '' -p)" != 0 &&
+! -e "${work}/killrun/args" ]] || fail 'a prompt run went on after its clone was killed'
+[[ ! -e "${work}/kill/monorepo" ]] || fail 'a killed clone left a checkout for the next turn to reuse'
+# The leftovers of a clone killed partway are cleared, and the next turn clones afresh.
+git init --quiet "${work}/killed/monorepo.partial"
+make_wrapper "${work}/claude-killed" "${work}/killed/monorepo" "file://${work}/source"
+[[ "$(WRAPPER="${work}/claude-killed" run killedrun '' -p)" == 0 ]] || fail 'a prompt run failed after a killed clone'
+[[ -f "${work}/killed/monorepo/.claude/settings.json" && ! -e "${work}/killed/monorepo.partial" ]] ||
+  fail 'a prompt run did not replace the leftovers of a killed clone'
+
+# Any other call passes through unchanged too.
 [[ "$(run other '' --print-config)" == 0 && "$(args other)" == '--print-config|' ]] ||
   fail "a call without -p was changed: $(args other)"
 # A value that merely contains -p is not a prompt run.
@@ -216,6 +314,9 @@ eventually "a signed-in run's output was lost" grep -qx 'last line' "${work}/sig
 eventually "a signed-in run's error output was lost" grep -q 'end' "${work}/signed-in/err"
 [[ "$(args signed-in)" == "-p|--include-partial-messages|--setting-sources||--resume|a b|--plugin-dir|${plugin}|" ]] ||
   fail "a signed-in run got other arguments: $(args signed-in)"
+if ! grep -qx "PWD=${mon}" "${work}/signed-in/env" || ! grep -qx GH_TELEMETRY=0 "${work}/signed-in/env"; then
+  fail "a signed-in run did not start in the checkout"
+fi
 clean_env signed-in
 grep -qx "CLAUDE_CODE_OAUTH_TOKEN=${sign_in}" "${work}/signed-in/env" || fail 'the sign-in did not reach Claude Code'
 grep -qx 'CLAUDE_CODE_EFFORT_LEVEL=xhigh' "${work}/signed-in/env" || fail 'a signed-in run lost its effort'
