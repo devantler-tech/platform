@@ -21,6 +21,8 @@ resources:
   # The GitHub token broker (octo-sts, devantler-tech/monorepo ADR 0020): a
   # third-party app, so production only (ADR 0016).
   - github-broker/
+  # The Secret that Crossplane's GitHub token refresher fills (#6606).
+  - github-config-token/
   # The public token issuer's documents (ADR 0020, #6606): dark, with no route yet.
   - oidc-issuer/
   # Prod-only tenant: the UniFi network managed declaratively through Crossplane

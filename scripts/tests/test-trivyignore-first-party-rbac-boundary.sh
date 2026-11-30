@@ -104,6 +104,7 @@ readonly reviewed_pairs=(
   "KSV-0113:k8s/bases/infrastructure/substrate/role.yaml"
   "KSV-0113:k8s/providers/hetzner/apps/customer-identity/role.yaml"
   "KSV-0113:k8s/providers/hetzner/apps/agentic-engineer/github-token/role.yaml"
+  "KSV-0113:k8s/providers/hetzner/apps/github-config-token/role.yaml"
   "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-csi-sidecars.yaml"
   "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-csi-plugin.yaml"
   "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-engine-image.yaml"
@@ -390,6 +391,8 @@ assert_single_rule_role KSV-0113 'k8s/providers/hetzner/apps/customer-identity/r
   'customer-dex-zitadel-client,business-portal-zitadel-token' 'get patch'
 assert_single_rule_role KSV-0113 'k8s/providers/hetzner/apps/agentic-engineer/github-token/role.yaml' agentic-engineer '/secrets' \
   'brokered-github-token' 'patch'
+assert_single_rule_role KSV-0113 'k8s/providers/hetzner/apps/github-config-token/role.yaml' github-config '/secrets' \
+  'brokered-github-credentials' 'patch'
 readonly war_role='k8s/providers/hetzner/apps/world-at-ruin/role-operator.yaml'
 assert_single_rule_role KSV-0053 "$war_role" world-at-ruin '/pods/portforward,pods/exec' '' 'create'
 

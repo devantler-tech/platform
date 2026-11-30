@@ -562,6 +562,16 @@ misconfigurations:
       brokered-github-token. So the identity cannot get, list, watch, create or delete any Secret,
       and cannot change another. It sees that one's contents, which it wrote itself, because the
       answer to a patch is the whole object.
+  - id: KSV-0113
+    paths:
+      - k8s/providers/hetzner/apps/github-config-token/role.yaml
+    statement: >-
+      This is a namespaced Role in the github-config namespace, bound to the
+      github-config/github-token-refresher ServiceAccount that keeps Crossplane's GitHub token
+      fresh. Its one rule grants patch alone, scoped by resourceNames to the one Secret it fills,
+      brokered-github-credentials. So the identity cannot get, list, watch, create or delete any
+      Secret, and cannot change another. It sees that one's contents, which it wrote itself,
+      because the answer to a patch is the whole object.
   # KSV-0020 "runs with UID <= 10000" on the vault-config Job — 2 findings, both LOW.
   #
   # UID 100 is the identity the openbao image itself DEFINES — measured against the pinned
