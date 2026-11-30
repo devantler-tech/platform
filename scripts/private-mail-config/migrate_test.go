@@ -716,11 +716,17 @@ func TestStoreGenerationTellsThatItCreatedTheMarker(t *testing.T) {
 		if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
 			t.Fatal(err)
 		}
-		limit.Cur = 0
-		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
+		small := limit
+		small.Cur = 0
+		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &small); err != nil {
 			t.Fatal(err)
 		}
-		if created, err := writeStoreGeneration(path, storeGenerationV1); !created || err == nil {
+		created, err := writeStoreGeneration(path, storeGenerationV1)
+		// A coverage build writes its own files when this process ends.
+		if restore := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limit); restore != nil {
+			t.Fatal(restore)
+		}
+		if !created || err == nil {
 			t.Fatalf("a marker without content counts as created = %v, error = %v", created, err)
 		}
 		if err := os.WriteFile(path+".refused", nil, 0600); err != nil {
@@ -741,7 +747,7 @@ func TestStoreGenerationTellsThatItCreatedTheMarker(t *testing.T) {
 	if output, err := child.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, output)
 	}
-	// An empty file can be made under the limit: it shows that the child did run this test.
+	// The child leaves this file: it did run this test.
 	if _, err := os.Stat(path + ".new.refused"); err != nil {
 		t.Fatal(err)
 	}
