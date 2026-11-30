@@ -86,10 +86,10 @@ spec:
   # and Postgres survives any single node going away. Three lands one instance on
   # each of the 3 static Longhorn storage workers via CNPG's default (preferred)
   # pod anti-affinity, keeping a primary+replica quorum even under maintenance.
-  # A second member on Longhorn V2 takes over as the writer (#5842): step 2 of 4. Back
-  # to three, with synchronous replication, in the last step. Until then no PDB
-  # may block a drain.
-  instances: 2
+  # Only the Longhorn V2 member, so the next ones join on V2 too (#5842): step 3
+  # of 4. Back to three, with synchronous replication, in the last step. Until
+  # then no PDB may block a drain.
+  instances: 1
   enablePDB: false
   primaryUpdateMethod: switchover
   storage:

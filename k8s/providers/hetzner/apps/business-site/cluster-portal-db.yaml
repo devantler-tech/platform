@@ -21,10 +21,10 @@ metadata:
 spec:
   # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
   imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie
-  # A second member on Longhorn V2 takes over as the writer (#5842): step 2 of 4. Back
-  # to two, with synchronous replication, in the last step. Until then no PDB may
-  # block a drain.
-  instances: 2
+  # Only the Longhorn V2 member, so the next ones join on V2 too (#5842): step 3
+  # of 4. Back to two, with synchronous replication, in the last step. Until then
+  # no PDB may block a drain.
+  instances: 1
   enablePDB: false
   primaryUpdateMethod: switchover
   priorityClassName: hcloud-volume-workload
