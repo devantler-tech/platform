@@ -328,5 +328,6 @@ grep -Fq 'store generation:' "$scratch/setup.log" || fail 'the retired store was
 store_files old/data | cmp -s - "$scratch/before-old" || fail 'the old server opened a retired store'
 mkdir "$scratch/empty"
 if store=empty run "$image" --hostname=mail.example.test --runtime-version=1.2.1 --migrated-store >"$scratch/setup.log" 2>&1; then fail 'an empty volume was set up in place of a migrated store'; fi
+grep -Fq 'store generation:' "$scratch/setup.log" || fail "the empty volume was refused for another reason: $(cat "$scratch/setup.log")"
 [ ! -e "$scratch/empty/.private-mail-store-generation" ] || fail 'an empty volume was marked'
 echo 'PASS: one start adopts the copy, retires its source, and no other server starts'

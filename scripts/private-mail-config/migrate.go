@@ -61,8 +61,10 @@ type migration struct {
 	runtime              bootstrapRuntime
 	tool, source, target string
 	rerun                bool
-	readOnly             func(string) bool
-	disk                 migrationDisk
+	// discarded is set once an earlier run's copy is no longer as it was found.
+	discarded *bool
+	readOnly  func(string) bool
+	disk      migrationDisk
 	// log gets the lines that are not accepted, in the words compiled in.
 	log io.Writer
 }
@@ -93,6 +95,14 @@ func migrateCommand(args []string, log io.Writer) int {
 	defer cancel()
 	ctx, timeout := context.WithTimeout(ctx, time.Hour)
 	defer timeout()
+	release, err := lockVolume(*target)
+	if err != nil {
+		message, status := migrationResult(false, false, errors.New("target volume"))
+		_, _ = fmt.Fprintln(log, message)
+		return status
+	}
+	defer release()
+	discarded := false
 	if *rerun {
 		if v, err := readVolumes(*source, *target); err == nil && v.adopted(attempt.value) {
 			return keepAdopted(*target, log)
@@ -102,11 +112,11 @@ func migrateCommand(args []string, log io.Writer) int {
 		runtime: bootstrapRuntime{server: "/usr/local/bin/stalwart", cli: "/usr/local/bin/stalwart-cli",
 			url: "http://127.0.0.1:" + bootstrapRecoveryPort, startup: 2 * time.Minute, shutdown: 30 * time.Second},
 		tool: "/usr/local/bin/stalwart-migrate", source: filepath.Clean(*source), target: filepath.Clean(*target),
-		rerun:    *rerun,
+		rerun: *rerun, discarded: &discarded,
 		readOnly: func(dir string) bool { return errors.Is(syscall.Access(dir, 2), syscall.EROFS) },
 		disk:     realDisk, log: log,
 	})
-	message, status := migrationResult(claimed, err)
+	message, status := migrationResult(claimed, discarded, err)
 	if _, err := fmt.Fprintln(log, message); err != nil {
 		return migrationUnreported(status)
 	}
@@ -132,10 +142,10 @@ func migrationUnreported(status int) int {
 	return status
 }
 
-// migrationResult ends with 2 when nothing was written, so that the same volumes can be
-// tried again, with 3 when the target must be discarded, and with 4 when the target is
+// migrationResult ends with 2 when nothing was written but the discard of an earlier
+// run's copy, so that the same volumes can be tried again, with 3 when the target must be discarded, and with 4 when the target is
 // migrated and verified but the disk may not keep its marker.
-func migrationResult(claimed bool, err error) (string, int) {
+func migrationResult(claimed, discarded bool, err error) (string, int) {
 	if err == nil {
 		return "Email store migrated and verified; the new volume is marked as made by 1.x.", 0
 	}
@@ -144,6 +154,9 @@ func migrationResult(claimed bool, err error) (string, int) {
 	}
 	if claimed {
 		return fmt.Sprintf("Email store migration failed at its %s; discard the new volume. The old one is unchanged.", err), 3
+	}
+	if discarded {
+		return fmt.Sprintf("Email store migration refused at its %s. The old volume is unchanged. The new one no longer has what an earlier run left, or has a part of it, and no server may have it; a rerun starts anew.", err), 2
 	}
 	return fmt.Sprintf("Email store migration refused at its %s. Both volumes are unchanged.", err), 2
 }
