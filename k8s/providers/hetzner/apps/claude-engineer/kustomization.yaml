@@ -17,3 +17,6 @@ resources:
   - egress-policy-github.yaml
   - agent-template.yaml
   - agent.yaml
+  - external-secret-sign-in.yaml
+  - config-map-proof.yaml
+  - cron-job-proof.yaml
