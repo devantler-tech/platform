@@ -218,12 +218,11 @@ that ever imported the upstream rules keeps those keys until their
 `MemoryLookupKey` objects are destroyed. The production store never imported
 them, because egress blocks the upstream download, so it has none. After a
 restart, check that the lookup's key count is the derived 1,008 and that the
-`url-redirectors` namespace has none. The 1.x candidate declares the upstream
-default URL, so an update-rules task on a store migrated from 0.16 cannot read
-the 0.16 copy again from the candidate image. It does not replace the rules such
-a store already holds: the server imports only into an empty store. Adopting
-that runtime therefore also pins spam-filter v3.0.4 and runs the update-rules
-task, with the same review of stored tags and of any `url-redirectors` keys.
+`url-redirectors` namespace has none. The 1.2.1 candidate
+has another rule format, so its image and its plan name v3.0.5, derived the same
+way. A store migrated from 0.16 keeps the rules it holds. Adopting that runtime
+therefore also runs the update-rules task, with the same review of stored tags
+and of any `url-redirectors` keys.
 
 ## Before public SMTP and IMAP
 

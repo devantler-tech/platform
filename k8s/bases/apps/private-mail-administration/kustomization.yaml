@@ -22,10 +22,12 @@ patches:
   - path: patches/isolate-administration.yaml
 images:
   - name: ghcr.io/devantler-tech/platform-private-mail-bootstrap
-    # The Stalwart 0.16.27 bootstrap published and signed from e272b2ac (the
-    # merge of #6824) by Publish Email Bootstrap run 46277632956.
+    # The Stalwart 0.16.27 bootstrap published and signed from 95d45f3b (the
+    # merge of #6854) by Publish Email Bootstrap run 46331935240.
     #
-    # That publication changes one thing in 93c6abbf before it: the mailbox's
-    # permissions no longer include editing an app password or API key (#6824).
-    # A heal back to the earlier image starts and restores its list.
-    digest: sha256:6b1c244531fc9fb5d09670d103d9ac23c513a2f21f89d0d2efdf9e62188e66a9
+    # That publication changes three things in e272b2ac before it: filters redirect
+    # nothing and the server keeps no signing keys (#6835), the drift check reports
+    # an undeclared account (#6844), and another server's version or store is refused
+    # before a server starts (#6854). A heal back to the earlier image starts: its
+    # domain makes two new keys that its settings do not use.
+    digest: sha256:d7e84ea1b8b4cb7c3e78c10d8b2657f24ccfd858edffcd9931c74100cd27e3d0

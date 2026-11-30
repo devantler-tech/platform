@@ -9,6 +9,8 @@
 # - Go, from an upstream release: the pre-flight scripts build Go guards whose
 #   go.mod needs a newer Go than Alpine packages, and a run cannot download a
 #   toolchain.
+# - ksail and the Flux CLI, copied from their own release images, for the
+#   products and checks that drive clusters and GitOps sources with them.
 # - kubectl and a kubeconfig for the lane's read-only cluster view (kubeconfig).
 # - The whole agentic-engineering plugin at a pinned agent-plugins commit,
 #   loaded by a `claude` wrapper until kagent loads it whole itself (claude).
@@ -23,6 +25,11 @@ FROM docker.io/alpine/k8s:1.37.2@sha256:7a82aeefea3d554a43a8676b137f2b88bae6c1fe
 # Go's own release, pinned by digest; Renovate moves it. It must be at least
 # the highest `go` line of devantler-tech/monorepo's Go guards (1.26.11 today).
 FROM docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS go
+
+# ksail and the Flux CLI from their own release images, pinned by digest;
+# Renovate moves them. Both binaries are static, so they run on Alpine.
+FROM ghcr.io/devantler-tech/ksail:v7.216.66@sha256:796df84b5d298402d60edafd815c15ade989c8b0e7e79d8298faa03633d146f9 AS ksail
+FROM ghcr.io/fluxcd/flux-cli:v2.10.1@sha256:0253c5c82a8d98858f33dfe722afdfde83aa17dce05571f5846c26ea40d71b50 AS flux
 
 # The plugin, fetched by its exact commit. Renovate moves the commit to the
 # head of agent-plugins' main (.github/renovate.json), which only reviewed pull
@@ -65,6 +72,10 @@ RUN ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/ && \
     test "$(command -v go)" = /usr/local/bin/go && \
     test "$(env -u GOTOOLCHAIN go env GOTOOLCHAIN)" = local && \
     go version
+
+COPY --from=ksail /ksail /usr/local/bin/ksail
+COPY --from=flux /usr/local/bin/flux /usr/local/bin/flux
+RUN ksail --version && flux --version
 
 COPY --from=kubectl /usr/bin/kubectl /usr/local/bin/kubectl
 # A COPY --chmod gives the folder it creates the file's mode too, so the folder comes first.

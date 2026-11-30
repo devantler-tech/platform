@@ -16,7 +16,7 @@ import (
 // in every schema. Automatic would make two, which only the signing settings then
 // keep from being used.
 func TestTheServerMakesNoSigningKeys(t *testing.T) {
-	for _, version := range []string{"", "1.0.2", "1.0.3"} {
+	for _, version := range []string{"", "1.2.1"} {
 		v := productionFixture()
 		v.RuntimeVersion = version
 		op := planObjectsFor(t, v)["Domain"]
@@ -76,7 +76,7 @@ func TestStoredSigningKeysOfTheMailDomainAreRemoved(t *testing.T) {
 	mail := map[string]any{"id": "b", "name": "example.test"}
 	other := map[string]any{"id": "c", "name": "other.test"}
 	want := []operation{{Type: "destroy", Object: "DkimSignature", Value: map[string]any{"domainId": "b"}}}
-	for _, version := range []string{"", "1.0.2", "1.0.3"} {
+	for _, version := range []string{"", "1.2.1"} {
 		for _, stored := range [][]map[string]any{{mail}, {mail, other}, {other, mail}} {
 			if got := signingKeyRemovals(t, version, stored...); !reflect.DeepEqual(got, want) {
 				t.Fatalf("runtime %q with %v removes %v, want %v", version, stored, got, want)

@@ -659,6 +659,7 @@ jobs:
               - 'scripts/tests/test-agentic-engineer-lane-store-gateway.sh'
               - 'scripts/tests/test-agentic-engineer-cluster-reader.sh'
               - 'scripts/tests/test-codex-engineer-lane.sh'
+              - 'scripts/tests/test-kagent-gateway-paths.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
               - 'scripts/kagent-claude-harness/**'
               - 'scripts/tests/test-anthropic-proxy-envoy-config.sh'
@@ -2763,6 +2764,13 @@ jobs:
         run: |
           shellcheck scripts/tests/test-agentic-engineer-cluster-reader.sh
           bash scripts/tests/test-agentic-engineer-cluster-reader.sh
+
+      - name: 🚪 Validate what a kagent run reaches of the controller
+        if: needs.changes.outputs.k8s == 'true'
+        # One rule admits the gateway, to the services a run calls and nothing else.
+        run: |
+          shellcheck scripts/tests/test-kagent-gateway-paths.sh
+          bash scripts/tests/test-kagent-gateway-paths.sh
 
       - name: 🧠 Validate the kagent harness plugin wrapper
         if: needs.changes.outputs.k8s == 'true'
