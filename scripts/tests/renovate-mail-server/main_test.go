@@ -214,10 +214,9 @@ func readsThePins(t *testing.T, manager map[string]any) string {
 		patterns, _ := manager[key].([]any)
 		for _, pattern := range patterns {
 			expression, slashed := strings.CutPrefix(fmt.Sprint(pattern), "/")
-			if slashed {
-				expression = strings.TrimSuffix(expression, "/")
-			} else if key == "managerFilePatterns" {
-				return "a manager selects files by a glob that is not judged here: " + expression
+			expression, closed := strings.CutSuffix(expression, "/")
+			if key == "managerFilePatterns" && (!slashed || !closed) {
+				return "a manager selects files by a glob or a flag that is not judged here: " + expression
 			}
 			files, err := regexp.Compile(expression)
 			if err != nil {
@@ -249,8 +248,10 @@ func TestEveryManagerOfThePublishersPinsIsRefused(t *testing.T) {
 		"every file":                {map[string]any{"managerFilePatterns": []any{"/.*/"}, "matchStrings": open}, true},
 		"the Dockerfile":            {map[string]any{"managerFilePatterns": []any{"/Dockerfile$/"}, "matchStrings": open}, true},
 		"by the older key":          {map[string]any{"fileMatch": []any{`workflows/.+`}, "matchStrings": open}, true},
+		"by a plain name":           {map[string]any{"managerFilePatterns": []any{"other/x.yaml"}, "matchStrings": open}, true},
+		"with a flag":               {map[string]any{"managerFilePatterns": []any{"/PUBLISH-PRIVATE.*/i"}, "matchStrings": open}, true},
 		"by a glob":                 {map[string]any{"managerFilePatterns": []any{"**/*.yaml"}, "matchStrings": open}, true},
-		"by the image's template":   {map[string]any{"managerFilePatterns": []any{"/^other$/"}, "matchStrings": open, "depNameTemplate": "ghcr.io/StalwartLabs/stalwart"}, true},
+		"by the image's template":   {map[string]any{"managerFilePatterns": []any{"/^other$/"}, "matchStrings": open, "depNameTemplate": "ghcr.io/StalwartLabs/Stalwart"}, true},
 		"one open match of two":     {map[string]any{"managerFilePatterns": []any{`/workflows/`}, "matchStrings": append(append([]any{}, marked...), open...)}, true},
 		"without a match":           {map[string]any{"managerFilePatterns": []any{`/workflows/`}}, true},
 		"files that cannot be read": {map[string]any{"managerFilePatterns": []any{`/(?=x)/`}, "matchStrings": open}, true},
