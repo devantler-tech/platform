@@ -31,12 +31,12 @@
 # sandbox still does not load, and kagent's own --settings file is not a source,
 # so its hooks keep applying. Only a run that was moved into the checkout gets
 # project, so no other folder's settings load. The checkout is reused and the run
-# can write to it, so a project or local settings file there with any setting
-# other than the five the project uses, or any variable other than its two,
-# stops the next prompt run before Claude Code reads it: a variable or helper
-# could choose another provider, key, address, proxy or certificate, and where a
-# turn connects and how it bills stays this wrapper's choice. A setting the
-# project adds later must be added here too.
+# can write to it, so a project or local settings file there that is not one JSON
+# object, or that has any setting other than the five the project uses, or any
+# variable other than its two, stops the next prompt run before Claude Code
+# reads it: a variable or helper could choose another provider, key, address,
+# proxy or certificate, and where a turn connects and how it bills stays this
+# wrapper's choice. A setting the project adds later must be added here too.
 #
 # A harness that sets LANE_SIGN_IN_URL, even to nothing, runs signed in with the
 # subscription and never bills per token (devantler-tech/monorepo#4940). kagent
@@ -68,11 +68,12 @@ lane_prepare_prompt_run() {
     { echo "claude wrapper: ${checkout} is not a complete checkout" >&2; exit 1; }
   for settings in "${checkout}/.claude/settings.json" "${checkout}/.claude/settings.local.json"; do
     [ -e "${settings}" ] || continue
-    jq -e '
-      type == "object"
+    jq -es '
+      length == 1 and (.[0]
+      | type == "object"
       and ([keys[] | select(IN("enabledPlugins", "env", "extraKnownMarketplaces", "hooks", "permissions") | not)] == [])
       and ((.env // {}) | type == "object"
-        and ([keys[] | select(IN("GH_TELEMETRY", "GIT_NO_LAZY_FETCH") | not)] == []))
+        and ([keys[] | select(IN("GH_TELEMETRY", "GIT_NO_LAZY_FETCH") | not)] == [])))
     ' "${settings}" >/dev/null 2>&1 || {
       echo "claude wrapper: ${settings} has a setting or variable the project does not use; nothing was run" >&2
       exit 1

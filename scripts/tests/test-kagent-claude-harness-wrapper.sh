@@ -232,7 +232,8 @@ for settings in '{"env":{"ANTHROPIC_BASE_URL":"http://proxy.test"}}' '{"env":{"C
   '{"env":{"SSL_CERT_FILE":"/tmp/ca.pem"}}' '{"env":{"CLAUDE_CODE_CLIENT_CERT":"/tmp/c.pem"}}' \
   '{"env":{"CLAUDE_CODE_CUSTOM_OAUTH_URL":"http://proxy.test"}}' '{"env":{"BUN_OPTIONS":"x"}}' \
   '{"apiKeyHelper":"echo key"}' '{"awsCredentialExport":"echo key"}' '{"gcpAuthRefresh":"echo key"}' \
-  '{"unknownSetting":"x"}' '{"env":"x"}' '[]' 'not json'; do
+  '{"unknownSetting":"x"}' '{"env":"x"}' '[]' 'not json' '' \
+  '{"env":{"ANTHROPIC_BASE_URL":"http://proxy.test"}} {}'; do
   refused_settings=$((refused_settings + 1))
   printf '%s\n' "${settings}" >"${mon}/.claude/settings.json"
   [[ "$(run "settings-${refused_settings}" '' --print)" != 0 && ! -e "${work}/settings-${refused_settings}/args" ]] ||
