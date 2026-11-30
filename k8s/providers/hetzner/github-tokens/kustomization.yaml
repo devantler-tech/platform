@@ -1,0 +1,11 @@
+# The workloads' GitHub tokens from the token broker (platform#6606): one
+# refresher each. Applied by the production leaf Flux Kustomization
+# k8s/clusters/prod/flux-kustomization-github-tokens.yaml, never by `apps`, so a
+# broker that gives no tokens never gates a deploy, nor its own repair. The
+# Secret a refresher fills, and the right to write it, belong to the workload
+# and are applied by `apps`.
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - agentic-engineer
