@@ -611,10 +611,21 @@ mkdir -p "${work}/shim"
 # shellcheck disable=SC2016 # the stub expands them
 printf '#!/bin/sh\nprintf "%%s\\n" "$0" "$@" "token=${CLAUDE_CODE_OAUTH_TOKEN-none}"\n' >"${work}/shim/unshare"
 cp "${work}/shim/unshare" "${work}/shim/bwrap"
-chmod +x "${work}/shim/unshare" "${work}/shim/bwrap"
+# Every path is there and is itself, but for a link into what lasts, a name for its root, and one that is not there.
+cat >"${work}/shim/realpath" <<'STUB'
+#!/bin/sh
+case "$2" in
+  /tmp/link | /tmp/link/) echo /data/workspace ;;
+  /tmp/root) echo / ;;
+  /tmp/gone) exit 1 ;;
+  /*/) printf '%s\n' "${2%/}" ;;
+  *) printf '%s\n' "$2" ;;
+esac
+STUB
+chmod +x "${work}/shim/unshare" "${work}/shim/bwrap" "${work}/shim/realpath"
 # shellcheck disable=SC2016 # a literal line of the shim
 grep -Fq 'exec /usr/local/libexec/claude-code/unshare --user --map-current-user --net -- /usr/bin/bwrap "$@"' "${context}/lane-bwrap" || fail 'the shim starts something else'
-sed -e "s|/usr/local/libexec/claude-code/unshare|${work}/shim/unshare|; s|/usr/bin/bwrap|${work}/shim/bwrap|g" "${context}/lane-bwrap" >"${work}/shim/shim"
+sed -e "s|/usr/local/libexec/claude-code/unshare|${work}/shim/unshare|; s|/usr/bin/bwrap|${work}/shim/bwrap|g; s|/usr/bin/realpath|${work}/shim/realpath|" "${context}/lane-bwrap" >"${work}/shim/shim"
 shim() { CLAUDE_CODE_OAUTH_TOKEN="${sign_in}" sh "${work}/shim/shim" "$@" 2>/dev/null | tr '\n' '|'; }
 started="${work}/shim/unshare|--user|--map-current-user|--net|--|${work}/shim/bwrap"
 # given <what bubblewrap gets> <the shim's arguments...>
@@ -629,7 +640,7 @@ given '--new-session|--die-with-parent|--unshare-user|--unshare-pid|--unsetenv|A
   --bind /tmp/a /tmp/b --dev /dev --proc /proc --cap-drop ALL -- /bin/bash -c 'x --unshare-net'
 given '--|cmd|--unshare-net|--' --unshare-net -- cmd --unshare-net --
 given '--setenv|A|--unshare-net|--setenv|--|--bind|--|x' --setenv A --unshare-net --unshare-net --setenv -- --bind -- x
-for place in /data /data/.npm/_logs /data/workspace/monorepo /; do
+for place in /data /data/ /data/.npm/_logs /data/workspace/monorepo / /tmp/link /tmp/link/ /tmp/root; do
   given "--ro-bind|${place}|${place}|--|x" --unshare-net --bind "${place}" "${place}" -- x
   given "--ro-bind|${place}|/tmp/a|--|x" --unshare-net --bind "${place}" /tmp/a -- x
   given "--ro-bind|/tmp/a|${place}|--|x" --unshare-net --bind /tmp/a "${place}" -- x
@@ -638,11 +649,39 @@ given '--bind|/database|/database|--|x' --unshare-net --bind /database /database
 for call_without in '--ro-bind / / -- x' '--unshare-net --unshare-net -- x' '--unshare-net --share-net -- x' '--unshare-all -- x' '--unshare-net --ro-bind / /' \
   '--unshare-net --' '--unshare-net x' '--unshare-net --bind /a' '--unshare-net --bind /a -- x' '--unshare-net --setenv A' '--unshare-net --dev-bind /data /data -- x' \
   '--unshare-net --bind-try /data /data -- x' '--unshare-net --overlay /a /b /data -- x' '--unshare-net --bind /tmp/../data /data -- x' '--unshare-net --bind /a //data -- x' \
-  '--unshare-net --bind /a /tmp/.. -- x' '--unshare-net --bind a b -- x' '--setenv A --unshare-net -- x' ''; do
+  '--unshare-net --bind /a /tmp/.. -- x' '--unshare-net --bind a b -- x' '--unshare-net --bind /a /./data -- x' '--unshare-net --bind /. /mnt -- x' \
+  '--unshare-net --bind /tmp/gone /mnt -- x' '--setenv A --unshare-net -- x' ''; do
   # shellcheck disable=SC2086 # the words are the arguments
   [[ -z "$(shim ${call_without})" ]] || fail "the shim ran a command with ${call_without:-nothing}"
 done
+grep -Fxq "  trap '' HUP INT TERM" "${wrapper}" || fail 'a cancel of the group ends the watch'
 [[ "$(shim --version)" == "${work}/shim/bwrap|--version|token=none|" ]] || fail "the shim's version probe was changed"
+
+# The long form is a prompt run too, and a call that is none never reads the sign-in or keeps a key.
+call long-form "${sign_in}" --print
+grep -qx "CLAUDE_CODE_OAUTH_TOKEN=${sign_in}" "${work}/long-form/env" || fail '--print is not a signed-in run'
+clean_env long-form
+# Settings in the checkout that set a credential helper stop a signed-in run before the sign-in is read.
+cp "${mon}/.claude/settings.json" "${work}/settings.json"
+printf '{"apiKeyHelper":"echo key"}\n' >"${mon}/.claude/settings.json"
+call helper "${sign_in}" -p
+[[ "${status}" != 0 && ! -e "${work}/helper/env" && ! -e "${work}/helper/curl" ]] ||
+  fail 'a signed-in run went on with a credential helper in the project settings'
+cp "${work}/settings.json" "${mon}/.claude/settings.json"
+call probe "${sign_in}" --version
+[[ "${status}" == 0 && "$(args probe)" == '--version|' && ! -e "${work}/probe/curl" ]] || fail 'the version probe was changed'
+clean_env probe
+# A harness without the address keeps what kagent set.
+mkdir -p "${work}/unset"
+printf '' | env "${billing[@]}" PATH="${work}/bin:${PATH}" STUB_DIR="${work}/unset" \
+  sh "${work}/claude" -p --include-partial-messages >/dev/null 2>&1 || fail 'a run without a sign-in address failed'
+[[ ! -e "${work}/unset/curl" ]] || fail 'a run without a sign-in address asked for one'
+for entry in "${billing[@]}"; do
+  grep -Fxq "${entry}" "${work}/unset/env" || fail "a run without a sign-in address lost ${entry%%=*}"
+done
+[[ "$(args unset)" == "-p|--include-partial-messages|--plugin-dir|${plugin}|" ]] ||
+  fail "a run without a sign-in address got other arguments: $(args unset)"
+if grep -Eq '^(lane_|arg=|prompt=)' "${work}/unset/env"; then fail 'a run without a sign-in address got a new variable'; fi
 
 grep -Fq 'bash scripts/tests/test-kagent-claude-harness-wrapper.sh' "${root}/.github/workflows/ci.yaml" ||
   fail 'CI does not run this test'

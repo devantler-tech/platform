@@ -279,6 +279,7 @@ lane_watch() {
     fi
   done
   rm -f "${lane_settings}"
+  trap - EXIT
 ) </dev/null >/dev/null 2>&1 &
 
 # What the run's network reaches, for the proof and for later runs to read.

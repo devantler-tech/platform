@@ -135,6 +135,34 @@ docker exec "${host}" sh /work/host.sh protected as-built
 docker exec "${host}" sh /work/host.sh open /work/open.json
 docker cp --quiet "${host}:/work/out" "${work}/out"
 
+# The watch that can no longer start a process ends the run, in the image's own shell; without its trap, or
+# without the limit, it does not.
+wrapper="${here}/../../kagent-claude-harness/claude"
+watch() {
+  # shellcheck disable=SC2016 # the script expands it
+  printf '%s\n' 'set -eu' 'LANE_SWITCH_URL=x' 'lane_switch() { echo open; }' 'lane_pid="$1"'
+  sed -n '/^lane_watch() {/,/^}/p' "${wrapper}" | sed 's/sleep 5/sleep 0.2/'
+  sed -n "/^  trap '.* EXIT\$/p" "${wrapper}"
+  echo lane_watch
+}
+watch >"${work}/watch.sh"
+sed '/ EXIT$/d' "${work}/watch.sh" >"${work}/watch-untrapped.sh"
+if cmp -s "${work}/watch.sh" "${work}/watch-untrapped.sh"; then fail 'the watch has no trap for a shell that cannot go on'; fi
+# shellcheck disable=SC2016 # the container expands them
+printf '%s\n' 'sleep 60 & run=$!' '(test "$2" = none || ulimit -u "$2"; exec sh "$1" "${run}") >/dev/null 2>&1 & watch=$!' 'sleep 2' \
+  'test "$(cut -d" " -f3 /proc/${run}/stat 2>/dev/null)" = S && echo goes on || echo ended' 'kill "${run}" "${watch}" 2>/dev/null' >"${work}/case.sh"
+# ends <script> <limit>
+ends() {
+  container="$(docker create --user 65532 --entrypoint sh "${image}" /watch/case.sh "/watch/$1" "$2")"
+  docker cp --quiet "${work}/watched" "${container}:/watch"
+  docker start --attach "${container}" | tail -n 1
+  docker rm "${container}" >/dev/null
+}
+mkdir "${work}/watched"
+cp "${work}/watch.sh" "${work}/watch-untrapped.sh" "${work}/case.sh" "${work}/watched/"
+[[ "$(ends watch.sh 1)" == ended ]] || fail 'a run went on that nobody could watch any more'
+[[ "$(ends watch-untrapped.sh 1)" == 'goes on' && "$(ends watch.sh none)" == 'goes on' ]] || fail 'the watch ends every run, so its end proves nothing'
+
 results() {
   jq -r 'select(.type == "user") | .message.content[]? | select(.type == "tool_result")
     | "\(.tool_use_id): \(.content | if type == "array" then map(.text // "") | join("\n") else . end)"' "${work}/out/$1/stdout"
