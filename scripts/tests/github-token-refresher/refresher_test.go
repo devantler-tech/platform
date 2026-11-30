@@ -45,19 +45,6 @@ const (
 	interval, staleAfter = 300, 1500
 )
 
-func read(t *testing.T, name string) map[string]any {
-	t.Helper()
-	raw, err := os.ReadFile(apps + name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc map[string]any
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(name, err)
-	}
-	return doc
-}
-
 func at(t *testing.T, v any, path ...any) any {
 	t.Helper()
 	for _, p := range path {
@@ -561,7 +548,7 @@ func TestLiveness(t *testing.T) {
 func TestTokensOutliveTheirUse(t *testing.T) {
 	const lifetime = 3600
 	use := map[string]int64{
-		"agentic-engineer": 0, // the gateway reads the Secret for every request
+		"agentic-engineer": 300, // the gateway keeps a credential for five minutes (agentgateway v1.7.0)
 	}
 	for _, w := range workloads {
 		if staleAfter+use[w.identity] >= lifetime || interval+300 > staleAfter {
@@ -604,6 +591,14 @@ func reviewed(t *testing.T) map[string]any {
 	for _, w := range workloads {
 		all["filled for "+w.identity] = plain(build(t, w.destination))
 	}
+	// Where the gateway puts the agents' token: which servers get it, and in which form.
+	var gateway []map[string]any
+	for _, doc := range build(t, strings.TrimSuffix(apps, "/")) {
+		if raw, err := json.Marshal(doc); err != nil || doc["kind"] == "EgressPolicy" && bytes.Contains(raw, []byte(`"brokered-github-token"`)) {
+			gateway = append(gateway, doc)
+		}
+	}
+	all["given to the agents"] = plain(gateway)
 	return all
 }
 
@@ -644,11 +639,6 @@ func TestManifests(t *testing.T) {
 			}
 		}
 	}
-	for _, d := range at(t, read(t, "agentic-engineer/egress-policy-github.yaml"), "spec", "destinations").([]any) {
-		if auth, ok := d.(map[string]any)["authentication"]; ok && at(t, auth, "secretKeyRef", "name") != "github-token" {
-			t.Error("the gateway must not inject the broker's token before it is seen to be refreshed in production")
-		}
-	}
 	// The refreshers wait for the broker, whose pods wait for apps. In a layer the platform waits for, they would
 	// keep a rebuild, and the repair of a broken broker, waiting forever.
 	identity := func(doc map[string]any) string {
@@ -685,7 +675,7 @@ func TestManifests(t *testing.T) {
 	if raw, err := os.ReadFile(apps + "agentic-engineer/kustomization.yaml"); err != nil || !bytes.Contains(raw, []byte("\n  - github-token\n")) {
 		t.Error("the app does not deploy github-token", err)
 	}
-	// Dark: until the token is seen to be refreshed in production, only the refresher's own files may name its Secret.
+	// Only the refresher's own files and the gateway's policy may name its Secret.
 	named := 0
 	err = filepath.WalkDir(k8s, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -696,12 +686,13 @@ func TestManifests(t *testing.T) {
 			return err
 		}
 		named++
-		if !strings.Contains(path, "/agentic-engineer/github-token/") && !strings.Contains(path, "/github-tokens/agentic-engineer/") {
+		if !strings.Contains(path, "/agentic-engineer/github-token/") && !strings.Contains(path, "/github-tokens/agentic-engineer/") &&
+			!strings.HasSuffix(path, "/agentic-engineer/egress-policy-github.yaml") {
 			t.Errorf("%s names the refresher's Secret", path)
 		}
 		return nil
 	})
-	if err != nil || named != 3 {
-		t.Errorf("%d files name the Secret, not the three of the refresher (%v)", named, err)
+	if err != nil || named != 4 {
+		t.Errorf("%d files name the Secret, not the refresher's three and the gateway's (%v)", named, err)
 	}
 }
