@@ -208,6 +208,8 @@ rbac.authorization.k8s.io/v1|RoleBinding|flux-system|agentic-engineer-cluster-re
 
 rbac.authorization.k8s.io/v1|RoleBinding|github-config|github-config-managed-resources b2fac3cb5373194d5297c4f2f30fd1747f46f0854555c4cb44dc0682fc8937e3
 
+rbac.authorization.k8s.io/v1|RoleBinding|github-config|github-token-writer ded541a31dce4e4b62b4e0032c80dc20c485c90a8a8fead9578994f5fe9dac20
+
 rbac.authorization.k8s.io/v1|RoleBinding|kube-system|ascoachingogvaner-external-dns 52c4972d4b6d0853666151dfb1d2d893392af5a0366b9b7ce3f132c6312eaaa9
 
 rbac.authorization.k8s.io/v1|RoleBinding|kubelet-serving-cert-approver|leader-election:kubelet-serving-cert-approver fd1544b5865ff4cd7e374db6c5173d0bda5a3a556234c400c1ff7b9303e96eaa
@@ -267,6 +269,8 @@ rbac.authorization.k8s.io/v1|Role|data-product-controller|khoist-documentation 0
 rbac.authorization.k8s.io/v1|Role|flux-system|agentic-engineer-cluster-reader 61b699fa66d3b045314055355bcc66d563bed04f48a0dcd4b48567b293b14b76
 
 rbac.authorization.k8s.io/v1|Role|github-config|github-config-managed-resources b97d5102756b520b0ca56504408d9c3e1e1e063474eef3e93eb64cddf0327664
+
+rbac.authorization.k8s.io/v1|Role|github-config|github-token-writer 9d4665b745e6e06769a660a1e0252cc0e9cd7f8b7e43e3f827adf3b35a2b5134
 
 rbac.authorization.k8s.io/v1|Role|kubelet-serving-cert-approver|leader-election:kubelet-serving-cert-approver 4f500e3ea4dde8c161b1d79af15e74314080ebfa9044c7487ccc6657763f7c28
 

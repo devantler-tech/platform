@@ -39,8 +39,8 @@ const (
 	apps     = k8s + "providers/hetzner/apps/"
 	leaf     = k8s + "providers/hetzner/github-tokens"
 	token    = "ghs_ExampleInstallationToken0123456789"
-	identity = "header.broker-identity.signature"
-	apiToken = "header.api-identity.signature"
+	identity = "header.broker-identity.ABCXYZ019_-z"
+	apiToken = "header.api-identity.ABCXYZ019_-z"
 	// Both are the same for every workload, in the base.
 	interval, staleAfter = 300, 1500
 )
@@ -74,6 +74,13 @@ var workloads = []workload{
 		// The gateway sends `Bearer <token>` and `Basic <base64 of user:token>`; a Secret adds its own base64.
 		func(t string) map[string]string {
 			return map[string]string{"token": b64(t), "basic": b64(b64("x-access-token:" + t))}
+		},
+	},
+	{
+		leaf + "/crossplane-github", apps + "github-config-token", "crossplane-github", "github-config", "github-config",
+		"brokered-github-credentials", `{credentials: ({token: .token, owner: "devantler-tech"} | tojson)}`,
+		func(t string) map[string]string {
+			return map[string]string{"credentials": b64(`{"token":"` + t + `","owner":"devantler-tech"}`)}
 		},
 	},
 }
@@ -114,15 +121,25 @@ func render(t *testing.T, w workload) map[string]map[string]any {
 	return docs
 }
 
-// A refresh that cannot be recorded is tried again at once, instead of being ready or unready by an old record.
+// A refresh that cannot be recorded is tried again after the short wait, instead of being ready or unready by an old record.
 func TestReportsAnUnrecordedRefresh(t *testing.T) {
-	w := run(t, &world{answer: give(`{"token":"` + token + `"}`), apiStatus: 200, before: func(w *world) {
-		if err := os.Mkdir(filepath.Join(w.work, "refreshed"), 0o700); err != nil {
-			t.Fatal(err)
+	for name, before := range map[string]func(*world){
+		"cannot be opened": func(w *world) {
+			if err := os.Mkdir(filepath.Join(w.work, "refreshed"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		},
+		// As on a full volume: BusyBox's date writes nothing there and reports success.
+		"stays empty": func(w *world) {
+			if err := os.WriteFile(filepath.Join(w.dir, "bin", "date"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		w := run(t, &world{answer: give(`{"token":"` + token + `"}`), apiStatus: 200, before: before})
+		if w.err == nil || len(w.api) != 1 || !strings.Contains(w.out, "the refresh was not recorded") || strings.Contains(w.out, "refreshed the GitHub token") {
+			t.Fatalf("%s: err=%v api=%d: %s", name, w.err, len(w.api), w.out)
 		}
-	}})
-	if w.err == nil || len(w.api) != 1 || !strings.Contains(w.out, "the refresh was not recorded") || strings.Contains(w.out, "refreshed the GitHub token") {
-		t.Fatalf("err=%v api=%d: %s", w.err, len(w.api), w.out)
 	}
 }
 
@@ -138,7 +155,7 @@ func TestRefusesAnythingButAToken(t *testing.T) {
 			if file != "identity" {
 				asked = 1
 			}
-			if w.err == nil || len(w.broker) != asked || len(w.api) != 0 || !strings.Contains(w.out, "no usable token in") {
+			if w.err == nil || len(w.broker) != asked || len(w.api) != 0 || !strings.Contains(w.out, "no usable token in") || (content != "" && strings.Contains(w.out, content)) {
 				t.Errorf("%s in %s: err=%v broker=%d api=%d: %s", name, file, w.err, len(w.broker), len(w.api), w.out)
 			}
 		}
@@ -549,11 +566,20 @@ func TestTokensOutliveTheirUse(t *testing.T) {
 	const lifetime = 3600
 	use := map[string]int64{
 		"agentic-engineer": 300, // the gateway keeps a credential for five minutes (agentgateway v1.7.0)
+		// provider-upjet-github v0.23.0 keeps a client for 30 minutes (tfSetupCacheTTL).
+		"crossplane-github": 1800,
 	}
 	for _, w := range workloads {
-		if staleAfter+use[w.identity] >= lifetime || interval+300 > staleAfter {
-			t.Errorf("%s: a token may be used after it expires, or one failed refresh makes it stale", w.identity)
+		if use, known := use[w.identity]; !known || staleAfter+use >= lifetime || interval+300 > staleAfter {
+			t.Errorf("%s: unknown use, a token may be used after it expires, or one failed refresh makes it stale", w.identity)
 		}
+	}
+	provider, err := os.ReadFile(k8s + "providers/hetzner/infrastructure/crossplane/provider.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(provider, []byte("provider-upjet-github:v0.23.0@sha256:")) {
+		t.Error("the provider moved: read its client cache (internal/clients/github.go, tfSetupCacheTTL) again before changing this")
 	}
 }
 
@@ -664,7 +690,8 @@ func TestManifests(t *testing.T) {
 			continue
 		}
 		for _, applied := range build(t, k8s+at(t, doc, "spec", "path").(string)) {
-			if own[identity(applied)] {
+			raw, err := json.Marshal(applied)
+			if err != nil || own[identity(applied)] || bytes.Contains(raw, []byte("/etc/github-token-refresher/refresh.sh")) {
 				t.Errorf("%s also applies %s", name, identity(applied))
 			}
 		}
@@ -672,27 +699,46 @@ func TestManifests(t *testing.T) {
 	if layers < 8 || len(own) != 4*len(workloads) {
 		t.Error("did not read the layers", layers)
 	}
-	if raw, err := os.ReadFile(apps + "agentic-engineer/kustomization.yaml"); err != nil || !bytes.Contains(raw, []byte("\n  - github-token\n")) {
-		t.Error("the app does not deploy github-token", err)
+	for file, entry := range map[string]string{"agentic-engineer/kustomization.yaml": "\n  - github-token\n", "kustomization.yaml": "\n  - github-config-token/\n"} {
+		if raw, err := os.ReadFile(apps + file); err != nil || !bytes.Contains(raw, []byte(entry)) {
+			t.Errorf("%s does not deploy %s (%v)", file, strings.TrimSpace(entry), err)
+		}
 	}
-	// Only the refresher's own files and the gateway's policy may name its Secret.
-	named := 0
-	err = filepath.WalkDir(k8s, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
+	// Crossplane's provider would work anonymously with a missing key or a document without a token.
+	for _, doc := range build(t, apps+"github-config-token") {
+		if doc["kind"] == "Secret" {
+			data, _ := doc["stringData"].(map[string]any)
+			first, ok := data["credentials"].(string)
+			if !ok || first == "" || json.Valid([]byte(first)) {
+				t.Errorf("the Secret starts with %q, which the provider does not refuse", first)
+			}
 		}
-		raw, err := os.ReadFile(path)
-		if err != nil || !bytes.Contains(raw, []byte("brokered-github-token")) {
-			return err
+	}
+	// Only the refresher's own files, and the gateway's policy for the agents, may name its Secret. Crossplane's is
+	// still dark: the ProviderConfig that will name it is devantler-tech/.github's.
+	for _, w := range workloads {
+		allowed := map[string]int{filepath.Clean(w.destination): 2, filepath.Clean(w.refresher): 1}
+		if w.identity == "agentic-engineer" {
+			allowed[apps+"agentic-engineer/egress-policy-github.yaml"] = 1
 		}
-		named++
-		if !strings.Contains(path, "/agentic-engineer/github-token/") && !strings.Contains(path, "/github-tokens/agentic-engineer/") &&
-			!strings.HasSuffix(path, "/agentic-engineer/egress-policy-github.yaml") {
-			t.Errorf("%s names the refresher's Secret", path)
+		named := map[string]int{}
+		err = filepath.WalkDir(k8s, func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil || !bytes.Contains(raw, []byte(w.secret)) {
+				return err
+			}
+			if allowed[path] > 0 {
+				named[path]++
+			} else {
+				named[filepath.Dir(path)]++
+			}
+			return nil
+		})
+		if err != nil || !reflect.DeepEqual(named, allowed) {
+			t.Errorf("the Secret %s is named in %v, not in %v (%v)", w.secret, named, allowed, err)
 		}
-		return nil
-	})
-	if err != nil || named != 4 {
-		t.Errorf("%d files name the Secret, not the refresher's three and the gateway's (%v)", named, err)
 	}
 }
