@@ -1,10 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"os"
+	"os/exec"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // servingFixture binds the only persistent volume in the V2 serving pod.
@@ -295,5 +300,49 @@ func TestTheCopyGetsTheRoomOfItsClaim(t *testing.T) {
 	}
 	if claims != 1 {
 		t.Fatal("the copy has no claim of its own")
+	}
+}
+
+// The Pod that each overlay renders, not a fixture of one, is the serving source.
+func TestTheRenderedPodsAreTheServingSource(t *testing.T) {
+	for overlay, image := range map[string]string{"private-mail": fixtureImage, "private-mail-1x": fixtureV1Image} {
+		output, err := exec.CommandContext(t.Context(), "kubectl", "kustomize", "../../k8s/providers/hetzner/apps/"+overlay).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec := object{}
+		for decoder := yaml.NewDecoder(bytes.NewReader(output)); ; {
+			var o object
+			if decoder.Decode(&o) != nil {
+				break
+			}
+			if o["kind"] == "StatefulSet" {
+				data, err := json.Marshal(child(child(child(o, "spec"), "template"), "spec"))
+				if err != nil || json.Unmarshal(data, &spec) != nil {
+					t.Fatal("the rendered Pod cannot be read")
+				}
+			}
+		}
+		pod, pvc, pv := proxyServingFixture()
+		if overlay == "private-mail-1x" {
+			_, pvc, pv = v1ServingFixture()
+		}
+		for _, container := range items(spec, "containers") {
+			container["image"] = image
+		}
+		pod["spec"] = spec
+		if _, err := proveServingSource(pod, pvc, pv, image); err != nil {
+			t.Errorf("%s: %v", overlay, err)
+		}
+		other := fixtureV1Image
+		if image == other {
+			other = fixtureImage
+		}
+		for _, container := range items(spec, "containers") {
+			container["image"] = other
+		}
+		if _, err := proveServingSource(pod, pvc, pv, other); err == nil {
+			t.Errorf("%s was accepted with the other server's image", overlay)
+		}
 	}
 }
