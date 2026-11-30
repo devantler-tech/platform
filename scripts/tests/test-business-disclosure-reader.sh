@@ -162,8 +162,8 @@ kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps" |
     (any(.[]; .kind=="Kustomization" or .kind=="HTTPRoute" or .kind=="Ingress" or .kind=="Deployment" or .kind=="Job" or .kind=="WebApp"
       or .metadata.name=="business-site-preview-deployer")|not) and
     (spec("Cluster";"portal-preview-db")|
-      .instances==1 and .enablePDB==false and .enableSuperuserAccess==false and
-      .storage.storageClass=="longhorn-wffc" and .bootstrap.initdb.database=="portal_preview" and
+      .instances==2 and .primaryUpdateMethod=="switchover" and .enablePDB==false and .enableSuperuserAccess==false and
+      .storage.storageClass=="longhorn-v2" and .bootstrap.initdb.database=="portal_preview" and
       .bootstrap.initdb.owner=="portal_preview_migrator" and
       .managed.roles==[
         {name:"portal_preview_migrator",ensure:"present",login:true,passwordSecret:{name:"portal-preview-db-migrator"}},
