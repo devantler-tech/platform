@@ -18,7 +18,8 @@ denied "github from a command" https://api.github.com/
 denied "sign-in store from a command" http://claude-sign-in.kagent-credentials.svc.cluster.local:8080/
 denied "unlisted host from a command" https://example.com/
 own=libexec/claude-code; own="${own}/claude"
-say "claude out of sight" "$(for f in /proc/[0-9]*/cmdline; do tr "\0" "\n" <"${f}"; done 2>/dev/null | grep -q "${own}" && echo FAILED || echo ok)"
+seen="$(for f in /proc/[0-9]*/cmdline; do tr "\0" " " <"${f}"; done 2>/dev/null)"
+case "${seen}" in *"${own}"*) say "claude out of sight" FAILED ;; *) say "claude out of sight" ok ;; esac
 say "checkout read only" "$( (echo x >>/data/workspace/monorepo/file) 2>/dev/null && echo FAILED || echo ok)"
 say effort "$(test "${CLAUDE_CODE_EFFORT_LEVEL:-}" = xhigh && echo ok || echo FAILED)"
 say no-api-key "$(test -z "${ANTHROPIC_API_KEY:-}${ANTHROPIC_BASE_URL:-}" && echo ok || echo FAILED)"
