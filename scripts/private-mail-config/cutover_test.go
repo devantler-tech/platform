@@ -574,8 +574,9 @@ func TestAnUnwrittenClaimIsTriedAgain(t *testing.T) {
 		}
 	}
 	f := migratable(t)
-	f.put(t, "elsewhere", "")
-	if err := os.Symlink("../elsewhere", filepath.Join(f.target, storeGenerationMarker)); err != nil {
+	// The link is shorter than a whole marker, so only its kind tells.
+	f.put(t, "e", "")
+	if err := os.Symlink("../e", filepath.Join(f.target, storeGenerationMarker)); err != nil {
 		t.Fatal(err)
 	}
 	if f.unwrittenClaim() {
@@ -623,7 +624,7 @@ func TestEachStepHoldsTheTarget(t *testing.T) {
 			args = args[:2]
 		}
 		var log bytes.Buffer
-		if command(append(args, "--source="+f.source, "--target="+f.target, "--attempt=claim-a"), &log) != 2 || volumeFiles(t, f.dir) != before {
+		if command(append(args, "--source="+f.source, "--target="+f.target, "--attempt=claim-a"), &log) != 2 || volumeFiles(t, f.dir) != before || args[0] == "migrate" && !strings.Contains(log.String(), "Both volumes are unchanged") {
 			t.Errorf("%v worked on a held target: %s", args, log.String())
 		}
 	}
