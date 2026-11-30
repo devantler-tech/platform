@@ -8,8 +8,9 @@ with read access to one repository and no client work or client data.
 ## Stop it
 
 **Close [devantler-tech/monorepo#5270](https://github.com/devantler-tech/monorepo/issues/5270).** A run
-starts only while that issue is open, and one under way ends within about a minute. Nothing has to be
-deployed, and reopening it lets the lane run again. A run can also be cancelled in kagent's UI.
+starts only while that issue is open, and one under way ends within about a minute. If GitHub cannot be
+read, no run starts, and one under way ends only after ten checks, some ten to fifteen minutes: cancel it
+in kagent's UI then. Nothing has to be deployed, and reopening it lets the lane run again.
 
 This stops the agent. It does not end a copy of the sign-in; for that, see *End the sign-in*.
 
