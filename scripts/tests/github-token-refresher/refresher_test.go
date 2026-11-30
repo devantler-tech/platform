@@ -45,19 +45,6 @@ const (
 	interval, staleAfter = 300, 1500
 )
 
-func read(t *testing.T, name string) map[string]any {
-	t.Helper()
-	raw, err := os.ReadFile(apps + name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc map[string]any
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(name, err)
-	}
-	return doc
-}
-
 func at(t *testing.T, v any, path ...any) any {
 	t.Helper()
 	for _, p := range path {
@@ -561,7 +548,7 @@ func TestLiveness(t *testing.T) {
 func TestTokensOutliveTheirUse(t *testing.T) {
 	const lifetime = 3600
 	use := map[string]int64{
-		"agentic-engineer": 0, // the gateway reads the Secret for every request
+		"agentic-engineer": 300, // the gateway keeps a credential for five minutes (agentgateway v1.7.0)
 	}
 	for _, w := range workloads {
 		if staleAfter+use[w.identity] >= lifetime || interval+300 > staleAfter {
@@ -604,6 +591,14 @@ func reviewed(t *testing.T) map[string]any {
 	for _, w := range workloads {
 		all["filled for "+w.identity] = plain(build(t, w.destination))
 	}
+	// Where the gateway puts the agents' token: which servers get it, and in which form.
+	var gateway []map[string]any
+	for _, doc := range build(t, strings.TrimSuffix(apps, "/")) {
+		if raw, err := json.Marshal(doc); err != nil || doc["kind"] == "EgressPolicy" && bytes.Contains(raw, []byte(`"brokered-github-token"`)) {
+			gateway = append(gateway, doc)
+		}
+	}
+	all["given to the agents"] = plain(gateway)
 	return all
 }
 
@@ -642,11 +637,6 @@ func TestManifests(t *testing.T) {
 			}) {
 				t.Errorf("%s is not the %d these tests prove", name, want)
 			}
-		}
-	}
-	for _, d := range at(t, read(t, "agentic-engineer/egress-policy-github.yaml"), "spec", "destinations").([]any) {
-		if auth, ok := d.(map[string]any)["authentication"]; ok && at(t, auth, "secretKeyRef", "name") != "brokered-github-token" {
-			t.Error("the gateway must inject the broker's token")
 		}
 	}
 	// The refreshers wait for the broker, whose pods wait for apps. In a layer the platform waits for, they would
