@@ -34,41 +34,41 @@
                       command: ["/bin/sh", "-c"]
                       args:
                         - |
-                          set -eu
+                          set -eu -o pipefail
                           started=/data/.copy-in-progress
                           copied=/data/.copied-from-original
                           refuse() { echo "REFUSED: $1" >&2; exit 1; }
-                          # The data at the top of $1, without these markers and lost+found.
-                          entries() { find "$1" -mindepth 1 -maxdepth 1 ! -name lost+found ! -name .copy-in-progress ! -name .copied-from-original; }
-                          # Write to $2.all the sorted checksums of the files in $1 and the type,
-                          # path and link target of everything in it.
+                          # Everything below $1 but these markers and lost+found, NUL-separated.
+                          # BusyBox find cannot split a long argument list, so xargs runs the commands.
+                          list() { (cd "$1" && find . -mindepth 1 \( -path ./lost+found -o -path ./.copy-in-progress -o -path ./.copied-from-original \) -prune -o "$2" "$3" -print0); }
+                          # Write to $2 the sorted checksums of the files in $1 and the type, path and
+                          # link target of everything in it. Every regular file must have a checksum.
                           describe() {
-                            (cd "$1" && entries . >"$2.top")
-                            (cd "$1" && while IFS= read -r top; do find "$top" -type f -exec sha256sum {} + || exit 1; done <"$2.top") >"$2.unsorted"
-                            LC_ALL=C sort -k2 "$2.unsorted" >"$2.all"
-                            (cd "$1" && while IFS= read -r top; do find "$top" -exec stat -c '%F %N' {} + || exit 1; done <"$2.top") >"$2.unsorted"
-                            LC_ALL=C sort "$2.unsorted" >>"$2.all"
+                            list "$1" -type f | (cd "$1" && xargs -0 -r -n 200 sha256sum) | LC_ALL=C sort -k2 >"$2"
+                            list "$1" -name '*' | (cd "$1" && xargs -0 -r -n 200 stat -c '%F %N') | LC_ALL=C sort >>"$2"
+                            [ "$(grep -c '^[0-9a-f]\{64\} ' "$2")" = "$(grep -c '^regular ' "$2")" ] || refuse "not every file in $1 was read"
                           }
                           describe /original /tmp/original
-                          grep -q '^[0-9a-f]\{64\} ' /tmp/original.all || refuse "the original holds no files"
+                          grep -q '^regular ' /tmp/original || refuse "the original holds no files"
                           if [ -e "$copied" ]; then
-                            cmp /tmp/original.all "$copied" || refuse "the original changed after it was copied"
+                            cmp /tmp/original "$copied" || refuse "the original changed after it was copied"
                             echo "already copied"
                             exit 0
                           fi
-                          entries /data >/tmp/stale.top
-                          [ ! -s /tmp/stale.top ] || [ -e "$started" ] || refuse "the V2 claim holds data this copy did not write"
+                          entries() { find "$1" -mindepth 1 -maxdepth 1 ! -name lost+found ! -name .copy-in-progress ! -name .copied-from-original -print0; }
+                          entries /data >/tmp/stale
+                          [ ! -s /tmp/stale ] || [ -e "$started" ] || refuse "the V2 claim holds data this copy did not write"
                           touch "$started"
-                          while IFS= read -r stale; do rm -rf -- "$stale"; done </tmp/stale.top
-                          while IFS= read -r top; do cp -a -- "/original/$top" /data/ || exit 1; done </tmp/original.top
+                          xargs -0 -r rm -rf -- </tmp/stale
+                          entries /original | xargs -0 -r -I {} cp -a -- {} /data/
                           sync
                           describe /data /tmp/data
-                          cmp /tmp/original.all /tmp/data.all || refuse "the copy differs from the original"
-                          cat /tmp/original.all >"$started"
+                          cmp /tmp/original /tmp/data || refuse "the copy differs from the original"
+                          cat /tmp/original >"$started"
                           sync
                           mv "$started" "$copied"
                           sync
-                          echo "copied $(grep -c '^[0-9a-f]\{64\} ' "$copied") files"
+                          echo "copied $(grep -c '^regular ' "$copied") files"
                       securityContext:
                         allowPrivilegeEscalation: false
                         readOnlyRootFilesystem: true
