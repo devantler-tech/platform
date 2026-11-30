@@ -7,6 +7,7 @@ kind: Kustomization
 resources:
   - password.yaml
   - external-secret-access.yaml
+  - external-secret-sign-in.yaml
   - deployment.yaml
   - service.yaml
   - cilium-network-policy.yaml

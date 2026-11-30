@@ -73,8 +73,10 @@ jq -se '[.[] | select(.metadata.name != "claude-sign-in") | .spec.destinations[]
 if grep -rl 'claude-sign-in' "${root}/k8s" --include='*.yaml' | grep -v -e "^${lane}/" -e '/cilium-network-policy' | grep -q .; then
   fail 'something outside the lane names the sign-in store'
 fi
-[[ -z "$(yq 'select(.kind == "Job" or .kind == "CronJob" or .kind == "ExternalSecret" and .spec.secretStoreRef).metadata.name' "${work}/rendered.yaml")" ]] ||
-  fail 'the lane runs something on its own, or waits for a value that may not exist yet'
+[[ -z "$(yq 'select(.kind == "Job" or .kind == "CronJob").metadata.name' "${work}/rendered.yaml")" ]] ||
+  fail 'the lane runs something on its own'
+object ExternalSecret claude-sign-in | holds 'the sign-in comes from elsewhere, or goes elsewhere' '.spec == {"refreshInterval": "10m", "secretStoreRef": {"kind": "ClusterSecretStore", "name": "openbao"}, "target": {"name": "claude-sign-in", "creationPolicy": "Owner"}, "data": [{"secretKey": "token", "remoteRef": {"key": "apps/kagent/claude-sign-in", "property": "token"}}]}'
+[[ "$(yq -o=json -I=0 'select(.kind == "ExternalSecret" and .spec.secretStoreRef) | .metadata.name' "${work}/rendered.yaml")" == '"claude-sign-in"' ]] || fail 'the lane reads another stored value'
 
 network="$(object CiliumNetworkPolicy allow-claude-sign-in)"
 holds 'the store reaches something, or takes requests from more than the gateway' '.spec.enableDefaultDeny == {"ingress": true, "egress": true} and (.spec | has("egress") | not) and .spec.ingress == [{"fromEndpoints": [{"matchLabels": {"app": "atenet-egress", "k8s:io.kubernetes.pod.namespace": "ate-system"}}], "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}]}] and .spec.endpointSelector == {"matchLabels": {"app.kubernetes.io/name": "claude-sign-in"}}' <<<"${network}"

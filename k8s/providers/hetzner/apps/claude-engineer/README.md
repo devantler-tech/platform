@@ -24,13 +24,16 @@ with no repository, no GitHub credential and no client work or client data.
 
 Only the maintainer does this. Before it, the store answers 404 and the wrapper runs nothing.
 
-1. Check that the limit on what a run reaches of kagent's controller is deployed (`allow-kagent` in
-   `k8s/bases/infrastructure/kagent`), and in the account that extra usage is off.
+1. Check that extra usage is off in the account, and that it lists the tokens it has given out with a way
+   to remove one (on claude.ai, *Settings*, *Claude Code*). If it does not, stop: do not create one.
 2. In a terminal of your own: `claude setup-token`, and approve it in the browser.
 3. In OpenBao, store the token at `secret/apps/kagent/claude-sign-in`, property `token`. Never paste it
    anywhere else.
 4. Say that it is there. The External Secret that brings it into the cluster merges then, not before:
    one without its value would hold up production deploys.
+5. Prove that it can be ended before it is trusted: after a first good run, remove the token in the
+   account, start a run, and see that it is refused. Reports differ on whether removing one works. Then
+   create the token the lane keeps, the same way. If the run is not refused, stop and say so.
 
 ## Check it
 
