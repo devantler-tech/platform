@@ -365,6 +365,65 @@
       "type": "Opaque"
     }
   ],
+  "given to the agents": [
+    {
+      "apiVersion": "api.kagent.dev/v1alpha3",
+      "kind": "EgressPolicy",
+      "metadata": {
+        "name": "github",
+        "namespace": "agentic-engineer"
+      },
+      "spec": {
+        "destinations": [
+          {
+            "authentication": {
+              "header": "Authorization",
+              "prefix": "Bearer ",
+              "secretKeyRef": {
+                "key": "token",
+                "name": "brokered-github-token"
+              }
+            },
+            "origin": "https://api.github.com"
+          },
+          {
+            "authentication": {
+              "header": "Authorization",
+              "prefix": "Bearer ",
+              "secretKeyRef": {
+                "key": "token",
+                "name": "brokered-github-token"
+              }
+            },
+            "origin": "https://uploads.github.com"
+          },
+          {
+            "authentication": {
+              "header": "Authorization",
+              "prefix": "Basic ",
+              "secretKeyRef": {
+                "key": "basic",
+                "name": "brokered-github-token"
+              }
+            },
+            "origin": "https://github.com"
+          },
+          {
+            "origin": "https://codeload.github.com"
+          },
+          {
+            "origin": "https://objects.githubusercontent.com"
+          },
+          {
+            "origin": "https://raw.githubusercontent.com"
+          },
+          {
+            "origin": "https://release-assets.githubusercontent.com"
+          }
+        ]
+      }
+    }
+  ],
   "layer": [
     {
       "apiVersion": "kustomize.toolkit.fluxcd.io/v1",
