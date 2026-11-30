@@ -518,12 +518,12 @@
       "automerge": false
     },
     {
-      "description": "Hold the mail server below 1.0.0. A 1.x server damages a 0.16 store by opening it, so the upgrade is a migration with its own reviewed changes (#5387). Remove this rule and the one below in the change that completes it. scripts/tests/renovate-mail-server checks both.",
+      "description": "Hold the Dockerfile's mail server in the 0.16 generation. Production runs 1.2.1, which the publisher pins by version and digest with its CLI, rules and migration tool, and Renovate manages none of those: each is bound to a reviewed schema, so a new one is a change of its own. The Dockerfile builds 0.16.27, the way back, and an update of it to 1.x would publish that under the old name. When the 0.16 profile is retired the 1.x pins move to the Dockerfile, and the bounds become <2.0.0 here and <3.0.0 below. scripts/tests/renovate-mail-server checks both.",
       "matchPackageNames": ["ghcr.io/stalwartlabs/stalwart"],
       "allowedVersions": "<1.0.0"
     },
     {
-      "description": "Hold the mail server's command line tool below 1.1.0, for the same reason and until the same change as the mail server above.",
+      "description": "Hold the command line tool in the same generation as the mail server above, for the same reason and until the same change.",
       "matchPackageNames": ["ghcr.io/stalwartlabs/cli"],
       "allowedVersions": "<1.1.0"
     }

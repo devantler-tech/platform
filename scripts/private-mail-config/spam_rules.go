@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -34,6 +35,32 @@ var (
 	}
 	spamRulesNamespaces = map[string]int{"url-redirectors": 1076, "trusted-domains": 828, "surbl-hashbl": 180}
 )
+
+// updateSpamRules plans the server's own rules task for its next normal start when the
+// store holds another release's rules, as a migrated one does: the server imports rules by
+// itself only into a store without any. The number of rules tells, so a store that has
+// them plans nothing.
+func (m management) updateSpamRules(ctx context.Context, profile runtimeSchema) error {
+	if !profile.v1 {
+		return nil
+	}
+	answer, err := m.call(ctx, "SpamRule", "query", map[string]any{"limit": 1, "calculateTotal": true})
+	rules, counted := answer["total"].(float64)
+	if err != nil || !counted {
+		return errConfiguration
+	}
+	if rules == 0 || int(rules) == spamRulesCounts[spamRulesV1SHA256]["SpamRule"] {
+		return nil
+	}
+	answer, err = m.call(ctx, "Task", "set", map[string]any{"create": map[string]any{"rules": map[string]any{
+		"@type": "SpamFilterMaintenance", "maintenanceType": "updateRules",
+	}}})
+	created, _ := answer["created"].(map[string]any)
+	if _, planned := created["rules"]; err != nil || !planned {
+		return errConfiguration
+	}
+	return nil
+}
 
 // The shortened-link check requests links found in received mail, and runs
 // only for a host in this lookup, so leaving its keys out turns the check off.
