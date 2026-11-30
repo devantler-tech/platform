@@ -178,7 +178,7 @@ func TestBothPublicationPathsStageTheAdministrationArtifacts(t *testing.T) {
 						t.Fatal("only the candidate recipe must carry the migration tool that the migration requires")
 					}
 					if runtime.version == "1.2.1" {
-						if _, err := publicationFixture(t).run(script, "STALWART_RUNTIME="+profile.Runtime, "STALWART_SERVER_PIN="+profile.Server, "STALWART_CLI_PIN="+profile.CLI, "SPAM_RULES_PIN="+profile.SpamRules); err == nil {
+						if _, err := publicationFixture(t).run(script, "STALWART_RUNTIME="+profile.Runtime, "STALWART_SERVER_PIN="+profile.Server, "STALWART_CLI_PIN="+profile.CLI, "SPAM_RULES_PIN="+profile.SpamRules, "STALWART_MIGRATE_PIN="); err == nil {
 							t.Fatal("the candidate was staged without its migration tool")
 						}
 					}

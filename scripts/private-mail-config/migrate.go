@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	_ "embed"
@@ -15,6 +16,9 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -30,20 +34,36 @@ const (
 //go:embed migration-answers.toml
 var migrationAnswers []byte
 
-// The only losses accepted: settings that 1.x does not have. Anything else that the
-// tool reports as lost or changed, above all a person's data, refuses the result.
-var migrationLosses = map[string]bool{
-	"Account dropped": true, "Role dropped": true, "SpamTag dropped": true, "OidcProvider dropped": true, "DmarcReportSettings dropped": true,
-	"TlsReportSettings dropped": true, "SieveSystemInterpreter dropped": true, "SystemSettings dropped": true,
-	// The bundled web interface, which the next setup replaces.
-	"Application changed": true,
-}
+// Every loss that is accepted, as the tool reports it without the object's number: the
+// settings that 1.x does not have, as a store of 0.16.27 with the declared policy holds
+// them. A whole object is lost only where the line says so, and no reference is.
+//
+//go:embed migration-losses.txt
+var migrationLosses string
+
+var (
+	migrationLoss = regexp.MustCompile(`^warning: x:([A-Za-z]+)(?:/[a-z0-9]+)?([ :].+)$`)
+	// What a 1.x server does itself: it plans these tasks, and drops a block that ended.
+	migrationReplanned = regexp.MustCompile(`^[0-9]+ (search indexing tasks were not copied; v1 indexes from its own queue|calendar alarm tasks were not copied; the target schedules alarms when it imports events|internal report tasks were not copied; the internal reports copy schedules their delivery)$`)
+	migrationExpired   = regexp.MustCompile(`^expired at [0-9TZ:.+-]+; Stalwart deletes expired (x:)?(BlockedIp|AllowedIp) objects when it starts$`)
+	// The marker is in place, but the disk may not keep it.
+	errMarkerUnsynced = errors.New("marker")
+)
 
 type migration struct {
 	runtime              bootstrapRuntime
 	tool, source, target string
 	readOnly             func(string) bool
+	disk                 migrationDisk
 }
+
+// migrationDisk is how the target is written: a marker, a tree and a directory.
+type migrationDisk struct {
+	mark                func(marker, generation string) (bool, error)
+	syncTree, syncEntry func(string) error
+}
+
+var realDisk = migrationDisk{writeStoreGeneration, syncTree, syncDirectory}
 
 // migrateCommand copies a 0.16.27 store on a read-only volume to a 1.2.1 store on an
 // empty one. It reads no credential, and its output names only the failed step.
@@ -65,19 +85,32 @@ func migrateCommand(args []string, log io.Writer) int {
 			url: "http://127.0.0.1:" + bootstrapRecoveryPort, startup: 2 * time.Minute, shutdown: 30 * time.Second},
 		tool: "/usr/local/bin/stalwart-migrate", source: filepath.Clean(*source), target: filepath.Clean(*target),
 		readOnly: func(dir string) bool { return errors.Is(syscall.Access(dir, 2), syscall.EROFS) },
+		disk:     realDisk,
 	})
 	message, status := migrationResult(claimed, err)
 	if _, err := fmt.Fprintln(log, message); err != nil {
-		return 3
+		return migrationUnreported(status)
+	}
+	return status
+}
+
+// migrationUnreported never asks to discard a store that is accepted.
+func migrationUnreported(status int) int {
+	if status == 0 {
+		return 4
 	}
 	return status
 }
 
 // migrationResult ends with 2 when nothing was written, so that the same volumes can be
-// tried again, and with 3 when the target must be discarded.
+// tried again, with 3 when the target must be discarded, and with 4 when the target is
+// migrated and verified but the disk may not keep its marker.
 func migrationResult(claimed bool, err error) (string, int) {
 	if err == nil {
 		return "Email store migrated and verified; the new volume is marked as made by 1.x.", 0
+	}
+	if errors.Is(err, errMarkerUnsynced) {
+		return "Email store migrated and verified, but its marker may not be on the disk. Keep the new volume, run no migration again, mount it anew, and let the setup decide: it accepts the volume or refuses it.", 4
 	}
 	if claimed {
 		return fmt.Sprintf("Email store migration failed at its %s; discard the new volume. The old one is unchanged.", err), 3
@@ -103,11 +136,9 @@ func migrateStore(ctx context.Context, m migration) (claimed bool, result error)
 	if err != nil {
 		return failed("workspace")
 	}
-	defer func() {
-		if os.RemoveAll(work) != nil && result == nil {
-			result = errors.New("workspace")
-		}
-	}()
+	// SIGKILL leaves it, and it holds what the store holds: /tmp must be memory that
+	// ends with the Pod.
+	defer func() { _ = os.RemoveAll(work) }()
 	source, err := storeConfiguration(work, "source", filepath.Join(m.source, "data"))
 	if err != nil {
 		return failed("workspace")
@@ -117,17 +148,27 @@ func migrateStore(ctx context.Context, m migration) (claimed bool, result error)
 	if answer(state, migrationAnswers) != nil || m.run(ctx, work, "prepare", "--non-interactive", "--source", source, "--state", state) != nil {
 		return failed("preparation")
 	}
+	// A copy of the settings, accounts and queue shows most refusals while nothing is written.
+	preview, err := m.preview(ctx, work, source)
+	if err != nil {
+		return failed("preview")
+	}
+	if preview.loss {
+		return failed("report")
+	}
+	if preview.accounts != preview.listed {
+		return failed("account census")
+	}
 	// Both servers could deliver a message that waits in both stores.
-	if queued, err := m.queuedMessages(ctx, work, source); err != nil || queued != 0 {
+	if preview.queued != 0 {
 		return failed("outbound queue")
 	}
 
 	marker := filepath.Join(m.target, storeGenerationMarker)
-	if writeStoreGeneration(marker, storeGenerationUnfinished) != nil {
+	if claimed, err = m.disk.mark(marker, storeGenerationUnfinished); !claimed {
 		return failed("target volume")
 	}
-	claimed = true
-	if syncDirectory(m.target) != nil {
+	if err != nil || m.disk.syncEntry(m.target) != nil {
 		return failed("claim")
 	}
 	state = filepath.Join(m.target, migrationState)
@@ -148,11 +189,17 @@ func migrateStore(ctx context.Context, m migration) (claimed bool, result error)
 	if !m.sourceAtRest() {
 		return failed("source volume")
 	}
-	// The store is on the disk before the marker that makes it usable.
-	syscall.Sync()
 	next := marker + ".new"
-	if writeStoreGeneration(next, storeGenerationV1) != nil || os.Rename(next, marker) != nil || syncDirectory(m.target) != nil {
+	if _, err = m.disk.mark(next, storeGenerationV1); err != nil || os.RemoveAll(work) != nil {
 		return failed("marker")
+	}
+	// The store is on the disk before the marker that makes it usable. From the rename
+	// on, the target is accepted.
+	if m.disk.syncTree(m.target) != nil || os.Rename(next, marker) != nil {
+		return failed("marker")
+	}
+	if m.disk.syncEntry(m.target) != nil {
+		return claimed, errMarkerUnsynced
 	}
 	return claimed, nil
 }
@@ -161,7 +208,7 @@ func migrateStore(ctx context.Context, m migration) (claimed bool, result error)
 // on this machine holds open. The tool itself watches for changes before it copies.
 func (m migration) sourceAtRest() bool {
 	data, err := os.Lstat(filepath.Join(m.source, "data"))
-	if err != nil || !data.IsDir() || !m.readOnly(m.source) {
+	if err != nil || !data.IsDir() || !m.readOnly(m.source) || !m.readOnly(filepath.Join(m.source, "data")) {
 		return false
 	}
 	if _, err = os.Lstat(filepath.Join(m.source, storeGenerationMarker)); !errors.Is(err, fs.ErrNotExist) {
@@ -176,8 +223,11 @@ func (m migration) sourceAtRest() bool {
 	return syscall.FcntlFlock(file.Fd(), syscall.F_GETLK, &lock) == nil && lock.Type == syscall.F_UNLCK
 }
 
-// emptyVolume accepts only what a new file system holds.
+// emptyVolume accepts only what a new file system holds, and no link to one.
 func emptyVolume(dir string) bool {
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return false
+	}
 	entries, err := os.ReadDir(dir)
 	for _, entry := range entries {
 		if entry.Name() != "lost+found" || !entry.IsDir() {
@@ -224,7 +274,7 @@ func (m migration) read(ctx context.Context, work string, result any, args ...st
 type migrationStatus struct {
 	Runs []struct {
 		Mode, Status string
-		Stats        map[string]int
+		Stats        map[string]*int
 	}
 }
 
@@ -235,7 +285,7 @@ func (m migration) status(ctx context.Context, work, state string) (migrationSta
 
 // stats are those of the only run of a mode, if it succeeded and counted every key.
 func (s migrationStatus) stats(mode string, keys ...string) (map[string]int, bool) {
-	var found map[string]int
+	var found map[string]*int
 	for _, run := range s.Runs {
 		if run.Mode != mode {
 			continue
@@ -245,12 +295,14 @@ func (s migrationStatus) stats(mode string, keys ...string) (map[string]int, boo
 		}
 		found = run.Stats
 	}
+	counts := map[string]int{}
 	for _, key := range keys {
-		if _, counted := found[key]; !counted {
+		if found[key] == nil {
 			return nil, false
 		}
+		counts[key] = *found[key]
 	}
-	return found, found != nil
+	return counts, found != nil
 }
 
 // copied says that the final run copied at least one account and lost nothing.
@@ -261,78 +313,119 @@ func (s migrationStatus) copied() bool {
 
 // verified says that the tool compared every copied account and found no difference.
 func (s migrationStatus) verified() bool {
-	final, _ := s.stats("final")
+	final, listed := s.stats("final", "accounts_full")
 	verify, ok := s.stats("verify", "accounts_checked", "mismatches", "unexplained")
-	return ok && verify["accounts_checked"] == final["accounts_full"] && verify["mismatches"] == 0 && verify["unexplained"] == 0
+	return ok && listed && verify["accounts_checked"] == final["accounts_full"] && verify["mismatches"] == 0 && verify["unexplained"] == 0
 }
 
-func (m migration) unexpectedLoss(ctx context.Context, work, state string) bool {
-	var rows []struct {
-		Severity, Category, Object string
-		Account                    json.RawMessage
-	}
-	if m.read(ctx, work, &rows, "report", "--state", state) != nil || rows == nil {
+type migrationRow struct {
+	Severity, Category, Object, Message string
+	Account                             json.RawMessage
+}
+
+// accepted says that a line of the report is a reviewed loss, or no loss.
+func (r migrationRow) accepted() bool {
+	switch {
+	case r.Severity == "info" && r.Category == "changed":
 		return true
-	}
-	for _, row := range rows {
-		global := len(row.Account) == 0 || string(row.Account) == "null"
-		if row.Severity != "info" && (row.Severity != "warning" || !global || !migrationLosses[row.Object+" "+row.Category]) {
-			return true
-		}
+	case len(r.Account) != 0 && string(r.Account) != "null":
+		return false
+	case r.Severity == "info" && r.Category == "dropped":
+		expired := migrationExpired.FindStringSubmatch(r.Message)
+		return r.Object == "" && migrationReplanned.MatchString(r.Message) || expired != nil && r.Object == expired[2]
+	case r.Severity == "warning":
+		line := migrationLoss.FindStringSubmatch(r.Message)
+		return line != nil && r.Object == line[1] && slices.Contains(strings.Split(migrationLosses, "\n"), line[1]+line[2])
 	}
 	return false
 }
 
-// queuedMessages copies only the queue, into a scratch store, and counts it there with
-// the 1.x server. The tool's own count also holds outgoing reports, which may wait.
-func (m migration) queuedMessages(ctx context.Context, work, source string) (int, error) {
-	state := filepath.Join(work, "queue-state")
-	target, err := storeConfiguration(work, "queue", filepath.Join(work, "queue"))
+func (m migration) unexpectedLoss(ctx context.Context, work, state string) bool {
+	var rows []migrationRow
+	if m.read(ctx, work, &rows, "report", "--state", state) != nil || rows == nil {
+		return true
+	}
+	return slices.ContainsFunc(rows, func(r migrationRow) bool { return !r.accepted() })
+}
+
+type migrationPreview struct {
+	queued, accounts, listed int
+	loss                     bool
+}
+
+// preview copies the settings, accounts and queue into a scratch store and lets the 1.x
+// server count there. The tool lists the source's accounts by their change counters,
+// not by the account objects that it converts, so an account that it lost shows. Its
+// own count of the queue also holds outgoing reports, which may wait.
+func (m migration) preview(ctx context.Context, work, source string) (preview migrationPreview, err error) {
+	state := filepath.Join(work, "preview-state")
+	target, err := storeConfiguration(work, "preview", filepath.Join(work, "preview"))
 	if err != nil {
-		return 0, err
+		return preview, err
 	}
-	if err = answer(state, queueAnswers()); err != nil {
-		return 0, err
+	if err = answer(state, previewAnswers()); err != nil {
+		return preview, err
 	}
-	// It ends with a failed verification, because everything else is left out.
-	_ = m.run(ctx, work, "run", "--final", "--yes", "--progress-interval", "0", "--source", source, "--target", target, "--state", state)
+	if err = m.run(ctx, work, "run", "--final", "--yes", "--progress-interval", "0", "--source", source, "--target", target, "--state", state); err != nil {
+		return preview, err
+	}
 	status, err := m.status(ctx, work, state)
 	if err != nil || !status.copied() {
-		return 0, errConfiguration
+		return preview, errConfiguration
 	}
+	final, _ := status.stats("final", "accounts_full")
+	preview.listed = final["accounts_full"]
+	preview.loss = m.unexpectedLoss(ctx, work, state)
 	runtime := m.runtime
 	runtime.serverArgs = []string{"--config", target}
 	management := recoveryManagement(runtime.url, rand.Text())
 	stop, err := startRecovery(ctx, runtime, management, work)
 	if err != nil {
-		return 0, err
+		return preview, err
 	}
-	answered, err := management.call(ctx, "QueuedMessage", "query", map[string]any{"limit": 1, "calculateTotal": true})
-	if err = errors.Join(err, stop()); err != nil {
-		return 0, err
+	var failures []error
+	for object, count := range map[string]*int{"QueuedMessage": &preview.queued, "Account": &preview.accounts} {
+		answered, err := management.call(ctx, object, "query", map[string]any{"limit": 1, "calculateTotal": true})
+		total, counted := answered["total"].(float64)
+		if err != nil || !counted {
+			failures = append(failures, errConfiguration)
+		}
+		*count = int(total)
 	}
-	total, counted := answered["total"].(float64)
-	if !counted {
-		return 0, errConfiguration
-	}
-	return int(total), nil
+	return preview, errors.Join(append(failures, stop())...)
 }
 
-// queueAnswers are the migration's answers, but only the queue is copied.
-func queueAnswers() []byte {
+// previewAnswers are the migration's answers, with nothing of a person's data.
+func previewAnswers() []byte {
 	lines := bytes.Split(migrationAnswers, []byte("\n"))
 	for i, line := range lines {
 		if bytes.HasPrefix(line, []byte("include = ")) {
-			lines[i] = []byte(`include = ["queue"]`)
+			lines[i] = []byte(`include = ["settings", "principals", "queue"]`)
 		}
 	}
 	return bytes.Join(lines, []byte("\n"))
 }
 
 func syncDirectory(path string) error {
-	directory, err := os.Open(path)
+	directory, err := os.Open(path) // #nosec G304 -- inside the target volume.
 	if err != nil {
 		return err
 	}
 	return errors.Join(directory.Sync(), directory.Close())
+}
+
+// syncTree has every file and directory of a tree on the disk.
+func syncTree(root string) error {
+	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || path != root && entry.Name() == "lost+found" && filepath.Dir(path) == root {
+			return cmp.Or(err, fs.SkipDir)
+		}
+		if path == root && !entry.IsDir() {
+			return fs.ErrInvalid
+		}
+		if !entry.IsDir() && !entry.Type().IsRegular() {
+			return nil
+		}
+		return syncDirectory(path)
+	})
 }
