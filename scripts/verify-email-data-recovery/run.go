@@ -255,6 +255,10 @@ func (d *recoveryDriver) restore(ctx context.Context, snapshot string) (reader o
 		return reader, admin, err
 	}
 	for _, resource := range recoveryResources(d.i, key, "restore:"+admin) {
+		if resource["kind"] == "PersistentVolumeClaim" {
+			// The copy needs the room of the claim it copies.
+			child(child(child(resource, "spec"), "resources"), "requests")["storage"] = d.source.claimSize
+		}
 		if _, err = d.create(ctx, resource); err != nil {
 			return reader, admin, err
 		}

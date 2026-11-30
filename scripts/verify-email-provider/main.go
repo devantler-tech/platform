@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -84,7 +85,7 @@ func sourceImage() (string, error) {
 		return "", fmt.Errorf("source")
 	}
 	var config struct {
-		Images []struct{ Name, Digest string }
+		Images []struct{ Name, NewName, Digest string }
 	}
 	if yaml.Unmarshal(data, &config) != nil {
 		return "", fmt.Errorf("source")
@@ -93,7 +94,11 @@ func sourceImage() (string, error) {
 	var images []string
 	for _, image := range config.Images {
 		if image.Name == name && regexp.MustCompile(`^sha256:[a-f0-9]{64}$`).MatchString(image.Digest) {
-			images = append(images, name+"@"+image.Digest)
+			// The 1.x server has its own image repository.
+			if image.NewName != "" && image.NewName != name+"-candidate" {
+				return "", fmt.Errorf("source")
+			}
+			images = append(images, cmp.Or(image.NewName, name)+"@"+image.Digest)
 		}
 	}
 	if len(images) != 1 {
