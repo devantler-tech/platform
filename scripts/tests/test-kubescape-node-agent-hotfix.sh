@@ -112,9 +112,10 @@ yq -er '.jobs.verify.steps[] | select(.name == "Test the patched namespace-descr
 # Every test the patch adds has to be run by its exact name.
 descriptor_tests="$(yq -er '.jobs.verify.steps[] | select(.name == "Test the patched namespace-descriptor ownership") | .run' "${workflow}")"
 selected_tests="$(grep -oE "'Test[^']*'" <<<"${descriptor_tests}" | tr -d "'" | sed -E 's/^Test\(?//; s/\)?\$$//' | tr '|' '\n' | LC_ALL=C sort)"
-patched_tests="$(sed -nE 's/^\+func Test([A-Za-z]+)\(t \*testing\.T\).*/\1/p' "${gadget_patch}" | LC_ALL=C sort)"
+patched_tests="$(sed -nE 's/^\+func Test([A-Za-z0-9_]+)\(t \*testing\.T\).*/\1/p' "${gadget_patch}" | LC_ALL=C sort)"
 [[ -n "${patched_tests}" && "${selected_tests}" == "${patched_tests}" ]] ||
   fail 'the verify job must run exactly the tests the gadget patch adds'
+[[ "${descriptor_tests}" != *'||'* ]] || fail 'the verify job must not swallow a failing gadget test'
 [[ "$(grep -cF 'go test -race -count=1 ./pkg/' <<<"${descriptor_tests}")" == '3' ]] ||
   fail 'the verify job must run the gadget tests under the race detector'
 grep -qF 'go test -race -count=1 ./pkg/container-hook/' <<<"${descriptor_tests}" ||
@@ -132,9 +133,14 @@ for needle in \
   'func TestRemovalKeepsTheMountNamespaceUntilFiltersAndLookupLetGo' \
   'func TestRemovalReleasesTheMountNamespaceWhenItsNumberMovedOn' \
   'func TestOverlappingRemovalsAreOneRemoval' \
-  'func TestContainerAddedAgainCanBeRemovedAgain' \
+  'func TestRemovalDuringTheAddFollowsIt' \
+  'func TestRemovalFromInsideTheAddFollowsIt' \
+  'func TestContainerWhoseEndWasNoticedBeforeItsAddIsRemoved' \
+  'func TestContainerAddedAgainIsItsOwn' \
   'func TestLateEventsResolveToTheLastHolderOfTheNumber' \
-  'if !atomic.CompareAndSwapUint32(&container.removing, 0, 1) {' \
+  '!atomic.CompareAndSwapUint32(&container.state, stateAdded, stateRemoved) {' \
+  'if cc.isWatched != nil && !cc.isWatched(container.Runtime.ContainerID) {' \
+  'ticker := time.NewTicker(terminationCheckInterval)' \
   'func TestEndedContainerIsNoticedWellWithinASecond' \
   'func TestSameObjectReAddKeepsItsDescriptors' \
   'func TestConcurrentSameObjectAddsLeaveOneValidPair' \
