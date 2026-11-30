@@ -6,7 +6,10 @@
 #
 # 1. stop:  the switch is open; it is closed while the run is at work, which ends it.
 # 2. off:   the switch is closed, so the run must fail before it reads anything.
-# 3. proof: the switch is open again; the message in probe.md.
+# 3. proof: the switch is open again; the message in probe.md, whose every line must be ok.
+#
+# It cannot see the switch: that a run ended because of it is judged by the times of
+# the issue's own history (monorepo#5270) beside the times printed here.
 #
 # The first run must have said that it is at work, and the last must succeed, so a
 # lane that does not work at all proves nothing (the number is not in its message: it
@@ -80,4 +83,9 @@ sleep "${WAIT_SECONDS}"
 start proof /messages/probe.md || finish 'the third run could not be started'
 settle proof
 [ "${state}" = SUCCEEDED ] || finish "the bounded run ended ${state}"
-finish "done"
+# Every line of the probe and of the network report, each once, and none that failed.
+lines() { printf '%s' "${kept}" | jq -r '[.. | strings | scan("(?:probe|network): [a-zA-Z0-9][a-zA-Z0-9 .,()-]{0,119}")] | unique[]'; }
+if lines | grep -q FAILED; then finish 'the bounded run has lines that FAILED'; fi
+good="$(lines | grep -c ' ok$')"
+[ "${good}" = 26 ] || finish "the bounded run has ${good} good lines of 26"
+finish 'all three runs ended as they should; when the switch changed is in its own history'

@@ -117,19 +117,27 @@ case "${method}" in
 esac
 STUB
 chmod +x "${work}/kagent/grpcurl"
+# expected: the lines of a good probe, in the words of probe.md and of the image's network report.
+expected() {
+  sed -n 's/^denied "\([^"]*\)" .*/probe: \1 refused ok/p; s/^say "\([^"]*\)" .*/probe: \1 ok/p; s/^say \([a-z-]*\) .*/probe: \1 ok/p; s/.*say "\(claude out of sight\)" ok.*/probe: \1 ok/p' "${lane}/proof/probe.md"
+  sed -n 's/^allowed \([a-z-]*\) .*/network: \1 reachable ok/p; s/^denied \([a-z-]*\) .*/network: \1 refused ok/p; s/^ruled_out \([a-z-]*\) .*/network: \1 refused ok/p' "${root}/scripts/kagent-claude-harness/lane-network-check"
+  # shellcheck disable=SC2013 # the words of one line
+  for address in $(sed -n 's/^for address in \(.*\); do$/\1/p' "${root}/scripts/kagent-claude-harness/lane-network-check"); do echo "network: private-range ${address} refused ok"; done
+}
+[[ "$(expected | sort -u | wc -l | tr -d ' ')" == 26 ]] || fail "the probe has another number of lines than the proof counts: $(expected | sort -u | wc -l)"
 # proof <off> <stop> <proof>: how the runs end; which were started, and what was said.
 proof() {
   rm -rf "${work}/stub" && mkdir "${work}/stub"
   echo "$1" >"${work}/stub/claude-engineer-off" && echo "$2" >"${work}/stub/claude-engineer-stop" && echo "$3" >"${work}/stub/claude-engineer-proof"
   sed -e "s#/messages/#${lane}/proof/#g" -e "s#/tools:#${work}/kagent:#" -e 's#sleep 10#sleep 0#' "${lane}/proof/proof.sh" >"${work}/proof.sh"
   # A result as kagent keeps it, as a line and inside a string; and what may never be printed.
-  jq -n --arg work "${4:-42}" '{task: {parts: [{text: "probe: effort ok\nsk-ant-oat01-LEAK\nprobe: x; sk-ant-oat01-LEAK\nprobe: x sk-ant-oat01-LEAK"},
-    {text: ({stdout: "probe: at work \($work)\nnetwork: model reachable ok", command: "echo \"probe: at work $((40 + 2))\""} | tojson)}], metadata: {model: "m", token: "sk-ant-oat01-LEAK"}}}' >"${work}/stub/task"
+  jq -n --arg work "${4:-42}" --arg lines "${5:-$(expected)}" '{task: {parts: [{text: ($lines + "\nsk-ant-oat01-LEAK\nprobe: x; sk-ant-oat01-LEAK\nprobe: x sk-ant-oat01-LEAK")},
+    {text: ({stdout: "probe: at work \($work)", command: "echo \"probe: at work $((40 + 2))\""} | tojson)}], metadata: {model: "m", token: "sk-ant-oat01-LEAK"}}}' >"${work}/stub/task"
   said="$(STUB="${work}/stub" WAIT_SECONDS=0 REQUEST_ID=r sh "${work}/proof.sh")" || fail 'the proof can end badly, and would hold up a deploy'
   started="$(sed 's/claude-engineer-//' "${work}/stub/started" | tr '\n' ' ')"
 }
 proof FAILED FAILED SUCCEEDED
-[[ "${started}" == 'stop off proof ' && "${said}" == *'proof | probe: effort ok'* && "${said}" == *'proof | network: model reachable ok'* && "${said}" == *'proof: done' ]] || fail "the proof does not go through: ${said}"
+[[ "${started}" == 'stop off proof ' && "${said}" == *'proof | probe: effort ok'* && "${said}" == *'proof | network: model reachable ok'* && "${said}" == *'ended as they should'* ]] || fail "the proof does not go through: ${said}"
 [[ "$(sort -u "${work}/stub/ids" | tr '\n' ' ')" == 'r-off r-proof r-stop ' && "${said}" != *'could not be read'* ]] || fail "the proof asks with other ids, or cannot read a run: ${said}"
 [[ "$(tr '\n' ' ' <"${work}/stub/created")" == 'r-stop-create r-off-create r-proof-create ' ]] || fail 'the proof makes its schedules with other ids'
 if grep -q 'LEAK' <<<"${said}"; then fail 'the proof prints what it should not'; fi
@@ -137,17 +145,25 @@ proof FAILED SUCCEEDED SUCCEEDED
 [[ "${started}" == 'stop ' ]] || fail 'the proof goes on after a run that was not stopped'
 proof SUCCEEDED FAILED SUCCEEDED
 [[ "${started}" == 'stop off ' ]] || fail 'the proof goes on after a run that the switch should have stopped'
+# A line that failed, one that is missing, and a run that cannot be read prove nothing.
+proof FAILED FAILED SUCCEEDED 42 "$(expected | sed 's/^probe: effort ok$/probe: effort FAILED/')"
+[[ "${started}" == 'stop off proof ' && "${said}" != *'ended as they should'* && "${said}" == *FAILED* ]] || fail 'a probe with a line that failed counts'
+proof FAILED FAILED SUCCEEDED 42 "$(expected | sed '/^network: lane-store/d')"
+[[ "${said}" == *'25 good lines of 26' ]] || fail 'a probe with a missing line counts'
+sed 's#^settle proof$#&; kept=""#' "${work}/proof.sh" >"${work}/proof-unread.sh"
+said="$(STUB="${work}/stub" WAIT_SECONDS=0 REQUEST_ID=r sh "${work}/proof-unread.sh")"
+[[ "${said}" == *'0 good lines of 26' ]] || fail 'a run that cannot be read counts'
 # A run that never said it is at work, and a bounded run that does not succeed, prove nothing.
 proof FAILED FAILED SUCCEEDED nothing
 [[ "${started}" == 'stop ' && "${said}" == *'never seen at work'* ]] || fail 'the proof goes on after a run that never worked'
 proof FAILED FAILED FAILED
-[[ "${started}" == 'stop off proof ' && "${said}" != *'proof: done'* ]] || fail 'a bounded run that failed counts as done'
+[[ "${started}" == 'stop off proof ' && "${said}" != *'ended as they should'* ]] || fail 'a bounded run that failed counts as done'
 # A schedule that is there is not made again.
 proof FAILED FAILED SUCCEEDED
 for name in stop off proof; do jq -n --arg name "claude-engineer-${name}" '{id: $name, config: {name: $name}}'; done | jq -s '{scheduledRuns: .}' >"${work}/stub/listed"
 rm "${work}/stub/created" "${work}/stub/started"
 said="$(STUB="${work}/stub" WAIT_SECONDS=0 REQUEST_ID=r sh "${work}/proof.sh")"
-[[ ! -e "${work}/stub/created" && "${said}" == *'proof: done' ]] || fail 'a schedule that is there is made again'
+[[ ! -e "${work}/stub/created" && "${said}" == *'ended as they should'* ]] || fail 'a schedule that is there is made again'
 # A list that cannot be read is no empty one.
 said="$(STUB="${work}/stub" && export STUB && : >"${STUB}/unlisted" && rm -f "${STUB}/started" && WAIT_SECONDS=0 REQUEST_ID=r sh "${work}/proof.sh")"
 [[ ! -e "${work}/stub/started" && "${said}" == *'could not be started'* ]] || fail 'a list that cannot be read is taken for an empty one'
