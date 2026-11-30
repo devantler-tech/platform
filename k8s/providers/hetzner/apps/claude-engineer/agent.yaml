@@ -1,0 +1,16 @@
+# The Claude lane's agent. It has no schedule: a run starts by hand in kagent's UI
+# until its proof holds (README.md). Client work and client data never go to it.
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: claude-engineer
+  namespace: agentic-engineer
+spec:
+  template:
+    ref:
+      name: claude-engineer
+  harnessRef:
+    name: claude-subscription
+  egressPolicyRefs:
+    - name: claude-sign-in
+    - name: claude-engineer-github

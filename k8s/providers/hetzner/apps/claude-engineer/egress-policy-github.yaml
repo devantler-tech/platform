@@ -1,0 +1,11 @@
+# GitHub without a credential, for the proof's check that it is reachable. The
+# lane gets the App's access when it starts to work.
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: claude-engineer-github
+  namespace: agentic-engineer
+spec:
+  destinations:
+    - origin: https://api.github.com
+    - origin: https://github.com

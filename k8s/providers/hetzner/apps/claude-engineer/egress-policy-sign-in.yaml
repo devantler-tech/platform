@@ -1,0 +1,17 @@
+# The Claude lane's way to its sign-in. The gateway replaces the placeholder the
+# wrapper sends with the store's credential, so nothing else in the sandbox has
+# to hold it, and no other agent names this store.
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: claude-sign-in
+  namespace: agentic-engineer
+spec:
+  destinations:
+    - origin: http://claude-sign-in.agentic-engineer.svc.cluster.local:8080
+      authentication:
+        header: Authorization
+        prefix: "Basic "
+        secretKeyRef:
+          name: claude-sign-in-access
+          key: basic

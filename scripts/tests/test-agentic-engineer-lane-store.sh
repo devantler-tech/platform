@@ -116,7 +116,7 @@ gateway_peer="$(q "${network}" '.spec.ingress[] | select(.fromEndpoints) | .from
   fail "the WebDAV port admits more than the egress gateway: ${gateway_peer}"
 [[ "$(q "${network}" '.spec.ingress[] | select(.fromEntities) | .fromEntities | sort | join(",")')" == host,kube-apiserver,remote-node ]] ||
   fail 'the reader port admits more than the API server'
-[[ "$(q "${workers}" '.spec.endpointSelector.matchExpressions[] | select(.key == "app.kubernetes.io/name" and .operator == "NotIn") | .values[]')" == lane-store ]] ||
+[[ "$(q "${workers}" '[.spec.endpointSelector.matchExpressions[] | select(.key == "app.kubernetes.io/name" and .operator == "NotIn") | .values[]] | sort | join(" ")')" == 'claude-sign-in lane-store' ]] ||
   fail "the namespace's worker policy also selects the store"
 [[ "$(q "${gateway}" ".spec.egress[] | select(.toEndpoints[0].matchLabels[\"app.kubernetes.io/name\"] == \"lane-store\") | .toPorts[0].ports[0].port")" == "${writer_port}" ]] ||
   fail 'the egress gateway may not reach the WebDAV port'

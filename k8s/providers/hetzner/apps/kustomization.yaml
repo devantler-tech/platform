@@ -38,6 +38,8 @@ resources:
   # Owner-only scripted zone trial; public packages need no registry credential fanout.
   - world-at-ruin/
   - agentic-engineer/
+  # The Claude engineer lane on the subscription, without a schedule (devantler-tech/monorepo#4940).
+  - claude-engineer/
   # The Codex engineer lane, suspended (devantler-tech/monorepo#4941, ADR 0015).
   - codex-engineer/
   # Default-off disposable proof for user namespaces + Longhorn idmapped mounts
