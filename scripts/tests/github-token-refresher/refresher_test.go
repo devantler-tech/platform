@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"math/big"
 	"net/http"
@@ -126,6 +127,18 @@ func render(t *testing.T, w workload) map[string]map[string]any {
 	return docs
 }
 
+// A refresh that cannot be recorded is tried again at once, instead of being ready or unready by an old record.
+func TestReportsAnUnrecordedRefresh(t *testing.T) {
+	w := run(t, &world{answer: give(`{"token":"` + token + `"}`), apiStatus: 200, before: func(w *world) {
+		if err := os.Mkdir(filepath.Join(w.work, "refreshed"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}})
+	if w.err == nil || len(w.api) != 1 || !strings.Contains(w.out, "the refresh was not recorded") || strings.Contains(w.out, "refreshed the GitHub token") {
+		t.Fatalf("err=%v api=%d: %s", w.err, len(w.api), w.out)
+	}
+}
+
 // A token file that holds anything but a token is used for nothing: each line of curl's file is an option.
 func TestRefusesAnythingButAToken(t *testing.T) {
 	for name, content := range map[string]string{
@@ -157,6 +170,7 @@ type world struct {
 	brokerCA    []byte
 	loop        func(*world, *exec.Cmd)
 	files       map[string]string
+	before      func(*world)
 	out         string
 	args        string
 	err         error
@@ -237,7 +251,17 @@ func run(t *testing.T, w *world) *world {
 			cmd.Env = append(cmd.Env, name+"="+at(t, env, "value").(string))
 		}
 	}
+	if w.before != nil {
+		w.before(w)
+	}
 	if w.loop != nil {
+		// A group of its own, so that nothing the script started outlives the test.
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		t.Cleanup(func() {
+			if cmd.Process != nil {
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			}
+		})
 		w.loop(w, cmd)
 		return w
 	}
@@ -627,6 +651,14 @@ func TestManifests(t *testing.T) {
 	}
 	// The refreshers wait for the broker, whose pods wait for apps. In a layer the platform waits for, they would
 	// keep a rebuild, and the repair of a broken broker, waiting forever.
+	identity := func(doc map[string]any) string {
+		meta := doc["metadata"].(map[string]any)
+		return fmt.Sprint(doc["apiVersion"], " ", doc["kind"], " ", meta["namespace"], "/", meta["name"])
+	}
+	own := map[string]bool{}
+	for _, doc := range build(t, leaf) {
+		own[identity(doc)] = true
+	}
 	layers := 0
 	for _, doc := range build(t, k8s+"clusters/prod") {
 		if doc["kind"] != "Kustomization" {
@@ -642,12 +674,12 @@ func TestManifests(t *testing.T) {
 			continue
 		}
 		for _, applied := range build(t, k8s+at(t, doc, "spec", "path").(string)) {
-			if at(t, applied, "metadata", "name") == "github-token-refresher" {
-				t.Errorf("%s also applies the refresher's %s", name, applied["kind"])
+			if own[identity(applied)] {
+				t.Errorf("%s also applies %s", name, identity(applied))
 			}
 		}
 	}
-	if layers < 8 {
+	if layers < 8 || len(own) != 4*len(workloads) {
 		t.Error("did not read the layers", layers)
 	}
 	if raw, err := os.ReadFile(apps + "agentic-engineer/kustomization.yaml"); err != nil || !bytes.Contains(raw, []byte("\n  - github-token\n")) {

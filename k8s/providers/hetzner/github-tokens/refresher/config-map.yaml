@@ -63,7 +63,10 @@ data:
         say "the Secret was not written (curl $status, HTTP $code)" >&2
         return 1
       fi
-      date +%s >"$WORK/refreshed"
+      if ! date +%s >"$WORK/refreshed"; then
+        say 'the refresh was not recorded' >&2
+        return 1
+      fi
       say 'refreshed the GitHub token'
     }
     while :; do
