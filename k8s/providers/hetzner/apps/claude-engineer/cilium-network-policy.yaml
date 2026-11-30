@@ -1,12 +1,11 @@
 # The sign-in store takes requests only from Substrate's egress gateway, which
 # carries them only for a sandbox whose egress policy names it. It connects to
-# nothing (lookups are allowed in every namespace). The namespace's own policy leaves it out
-# (agentic-engineer/cilium-network-policy-agents.yaml).
+# nothing (lookups are allowed in every namespace).
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
   name: allow-claude-sign-in
-  namespace: agentic-engineer
+  namespace: kagent-credentials
 spec:
   endpointSelector:
     matchLabels:

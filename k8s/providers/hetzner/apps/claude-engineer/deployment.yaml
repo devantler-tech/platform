@@ -3,13 +3,17 @@
 # the image's `claude` wrapper reads it here and sets it as a variable inside the
 # run. It is not in the path to Anthropic: the run talks to Anthropic itself.
 #
+# It is in this namespace, not the lane's, because kagent may read every Secret
+# there. Nothing here uses the Kubernetes API, and only Substrate's egress
+# gateway may connect, for the one agent whose egress policy names this address.
+#
 # The sign-in is optional, so the store is healthy before it exists. Until then
 # it answers 404 and the wrapper runs nothing.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: claude-sign-in
-  namespace: agentic-engineer
+  namespace: kagent-credentials
   labels:
     app.kubernetes.io/name: claude-sign-in
     platform.devantler.tech/replica-floor: exempt
@@ -44,7 +48,6 @@ spec:
             - --read-only
             - --copy-links
             - --dir-cache-time=0
-            - --htpasswd=/access/htpasswd
             - --config=/tmp/rclone.conf
             - --cache-dir=/tmp/cache
           ports:
@@ -76,9 +79,6 @@ spec:
             - name: sign-in
               mountPath: /sign-in
               readOnly: true
-            - name: access
-              mountPath: /access
-              readOnly: true
             - name: tmp
               mountPath: /tmp
       volumes:
@@ -90,13 +90,6 @@ spec:
             items:
               - key: token
                 path: token
-        - name: access
-          secret:
-            secretName: claude-sign-in-access
-            defaultMode: 0440
-            items:
-              - key: htpasswd
-                path: htpasswd
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi

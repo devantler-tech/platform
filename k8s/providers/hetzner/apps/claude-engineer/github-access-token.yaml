@@ -1,0 +1,21 @@
+# Mints the lane's installation token for the Devantler Tech Engineering App: one
+# repository, read only, one hour. external-secret-github.yaml refreshes it.
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: GithubAccessToken
+metadata:
+  name: claude-engineer-github
+  namespace: agentic-engineer
+spec:
+  appID: "5655281"
+  installID: "179549057"
+  repositories:
+    - monorepo
+  permissions:
+    contents: read
+    issues: read
+    metadata: read
+  auth:
+    privateKey:
+      secretRef:
+        name: github-app
+        key: private-key

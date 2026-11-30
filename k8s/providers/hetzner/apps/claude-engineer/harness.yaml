@@ -1,7 +1,8 @@
 # kagent's Claude Code harness, signed in with the subscription. LANE_SIGN_IN_URL
 # makes the image's `claude` wrapper read the sign-in from the store and remove
 # everything that could bill per token (scripts/kagent-claude-harness/claude).
-# The effort is set here, because the harness's default is medium.
+# LANE_SWITCH_URL is the lane's on/off switch (README.md). The effort is set here,
+# because the harness's default is medium.
 apiVersion: api.kagent.dev/v1alpha3
 kind: Harness
 metadata:
@@ -10,7 +11,7 @@ metadata:
 spec:
   claude: {}
   workload:
-    image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:938a4a7d0bf6a88972f554f8589c87b061ef71667b6b413ee1df309c12405f18
+    image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:2f2d9fa42dca425856b5062a45db694fada9d11e692b12089034fa329508ee13
   substrate:
     workerPoolRef:
       name: claude-engineer
@@ -18,7 +19,9 @@ spec:
       location: gs://ate-snapshots/claude-engineer/
   env:
     - name: LANE_SIGN_IN_URL
-      value: http://claude-sign-in.agentic-engineer.svc.cluster.local:8080/token
+      value: http://claude-sign-in.kagent-credentials.svc.cluster.local:8080/token
+    - name: LANE_SWITCH_URL
+      value: https://api.github.com/repos/devantler-tech/monorepo/issues/5270
     - name: CLAUDE_CODE_EFFORT_LEVEL
       value: xhigh
     - name: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
