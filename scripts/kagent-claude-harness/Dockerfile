@@ -51,6 +51,7 @@ FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae
 USER 0
 # hadolint ignore=DL3018
 RUN apk add --no-cache util-linux-misc && unshare --version
+USER 65532:65532
 
 FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2
 

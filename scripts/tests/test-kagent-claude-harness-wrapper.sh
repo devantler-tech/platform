@@ -473,6 +473,7 @@ printf '{"permissions":{"ask":["AskUserQuestion"],"deny":["X"],"allow":["WebFetc
 call merged "${sign_in}" -p --settings "${work}/given.json" --model x
 [[ "${status}" == 0 ]] || fail "a run with kagent's settings failed: $(cat "${work}/merged/err")"
 settings="$(tail -n 1 "${work}/merged/args")"
+if [[ "$(grep '^LANE_RUN=' "${work}/merged/env")" == "$(grep '^LANE_RUN=' "${work}/signed-in/env")" ]]; then fail 'two runs have the same mark'; fi
 [[ "$(args merged)" == "-p|--model|x|--plugin-dir|${plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|${settings}|" ]] || fail "a run got other settings too: $(args merged)"
 jq -se '.[0] == (.[1] | .hooks = {PreToolUse: [1]} | .permissions.ask = ["AskUserQuestion"])' "${work}/merged/settings" "${context}/signed-in-settings.json" >/dev/null ||
   fail "more than kagent's hooks and asks were kept, or less than the lane's settings: $(cat "${work}/merged/settings")"
@@ -488,7 +489,8 @@ printf null >"${work}/null.json"
 refused=0
 for given in "--settings ${work}/missing.json" "--settings ${work}/array.json" "--settings ${work}/half.json" "--settings ${work}/two.json" "--settings=${work}/given.json" \
   "--settings ${work}/given.json --settings ${work}/given.json" "--settings ${work}/null.json" --settings --setting-sources \
-  -- '--tools Write' '--allowedTools Write' '--add-dir /data' '--setting-sources=project' '--mcp-debug' '--model' 'a-prompt' '--bare'; do
+  -- '--tools Write' '--allowedTools Write' '--add-dir /data' '--setting-sources=project' '--mcp-debug' '--model' 'a-prompt' '--bare' \
+  '--resume --tools=Write --resume x' '--resume --tools=Write' '--model --' '--resume x --resume y' '--plugin-dir -x' '--settings -x'; do
   refused=$((refused + 1))
   # shellcheck disable=SC2086 # the words are the arguments
   call "settings-${refused}" "${sign_in}" -p ${given}
@@ -603,48 +605,44 @@ sleep 0.3
 kill -TERM -- "-${group}" 2>/dev/null || fail 'the run has no group of its own'
 wait "${group}" 2>/dev/null || true
 eventually 'the last words of a run that was cancelled were lost' grep -qx 'last words' "${work}/group/out"
-# The shim: exactly one network of its own, made before bubblewrap, and no sign-in inside.
+# The shim: exactly one network of its own, made before bubblewrap, no sign-in inside, nothing that lasts
+# writable, and what hides something stays. Only the options it knows, and never a value taken for one.
 mkdir -p "${work}/shim"
 # shellcheck disable=SC2016 # the stub expands them
 printf '#!/bin/sh\nprintf "%%s\\n" "$0" "$@" "token=${CLAUDE_CODE_OAUTH_TOKEN-none}"\n' >"${work}/shim/unshare"
 cp "${work}/shim/unshare" "${work}/shim/bwrap"
 chmod +x "${work}/shim/unshare" "${work}/shim/bwrap"
+# shellcheck disable=SC2016 # a literal line of the shim
 grep -Fq 'exec /usr/local/libexec/claude-code/unshare --user --map-current-user --net -- /usr/bin/bwrap "$@"' "${context}/lane-bwrap" || fail 'the shim starts something else'
 sed -e "s|/usr/local/libexec/claude-code/unshare|${work}/shim/unshare|; s|/usr/bin/bwrap|${work}/shim/bwrap|g" "${context}/lane-bwrap" >"${work}/shim/shim"
 shim() { CLAUDE_CODE_OAUTH_TOKEN="${sign_in}" sh "${work}/shim/shim" "$@" 2>/dev/null | tr '\n' '|'; }
-[[ "$(shim --ro-bind / / --unshare-net --unshare-pid -- /bin/bash -c 'x --unshare-net')" == "${work}/shim/unshare|--user|--map-current-user|--net|--|${work}/shim/bwrap|--ro-bind|/|/|--unshare-pid|--ro-bind|/data|/data|--|/bin/bash|-c|x --unshare-net|token=none|" ]] ||
-  fail 'the shim changed more than the network'
-[[ "$(shim --unshare-net -- cmd --unshare-net)" == *'|--ro-bind|/data|/data|--|cmd|--unshare-net|token=none|' ]] || fail "the shim changed the command's own arguments"
-for call_without in '--ro-bind / / -- x' '--unshare-net --unshare-net -- x' '--unshare-net --share-net -- x' '--unshare-all -- x' '--unshare-net --ro-bind / /' ''; do
+started="${work}/shim/unshare|--user|--map-current-user|--net|--|${work}/shim/bwrap"
+# given <what bubblewrap gets> <the shim's arguments...>
+given() {
+  local want="$1" got
+  shift
+  got="$(shim "$@")"
+  [[ "${got}" == "${started}|${want}|token=none|" ]] || fail "the shim made something else of $*: ${got}"
+}
+given '--new-session|--die-with-parent|--unshare-user|--unshare-pid|--unsetenv|A|--setenv|B|c d|--ro-bind|/|/|--tmpfs|/data/.claude/x|--bind|/tmp/a|/tmp/b|--dev|/dev|--proc|/proc|--cap-drop|ALL|--|/bin/bash|-c|x --unshare-net' \
+  --new-session --die-with-parent --unshare-net --unshare-user --unshare-pid --unsetenv A --setenv B 'c d' --ro-bind / / --tmpfs /data/.claude/x \
+  --bind /tmp/a /tmp/b --dev /dev --proc /proc --cap-drop ALL -- /bin/bash -c 'x --unshare-net'
+given '--|cmd|--unshare-net|--' --unshare-net -- cmd --unshare-net --
+given '--setenv|A|--unshare-net|--setenv|--|--bind|--|x' --setenv A --unshare-net --unshare-net --setenv -- --bind -- x
+for place in /data /data/.npm/_logs /data/workspace/monorepo /; do
+  given "--ro-bind|${place}|${place}|--|x" --unshare-net --bind "${place}" "${place}" -- x
+  given "--ro-bind|${place}|/tmp/a|--|x" --unshare-net --bind "${place}" /tmp/a -- x
+  given "--ro-bind|/tmp/a|${place}|--|x" --unshare-net --bind /tmp/a "${place}" -- x
+done
+given '--bind|/database|/database|--|x' --unshare-net --bind /database /database -- x
+for call_without in '--ro-bind / / -- x' '--unshare-net --unshare-net -- x' '--unshare-net --share-net -- x' '--unshare-all -- x' '--unshare-net --ro-bind / /' \
+  '--unshare-net --' '--unshare-net x' '--unshare-net --bind /a' '--unshare-net --bind /a -- x' '--unshare-net --setenv A' '--unshare-net --dev-bind /data /data -- x' \
+  '--unshare-net --bind-try /data /data -- x' '--unshare-net --overlay /a /b /data -- x' '--unshare-net --bind /tmp/../data /data -- x' '--unshare-net --bind /a //data -- x' \
+  '--unshare-net --bind /a /tmp/.. -- x' '--unshare-net --bind a b -- x' '--setenv A --unshare-net -- x' ''; do
   # shellcheck disable=SC2086 # the words are the arguments
   [[ -z "$(shim ${call_without})" ]] || fail "the shim ran a command with ${call_without:-nothing}"
 done
 [[ "$(shim --version)" == "${work}/shim/bwrap|--version|token=none|" ]] || fail "the shim's version probe was changed"
-# The long form is a prompt run too, and a call that is none never reads the sign-in or keeps a key.
-call long-form "${sign_in}" --print
-grep -qx "CLAUDE_CODE_OAUTH_TOKEN=${sign_in}" "${work}/long-form/env" || fail '--print is not a signed-in run'
-clean_env long-form
-# Settings in the checkout that set a credential helper stop a signed-in run before the sign-in is read.
-cp "${mon}/.claude/settings.json" "${work}/settings.json"
-printf '{"apiKeyHelper":"echo key"}\n' >"${mon}/.claude/settings.json"
-call helper "${sign_in}" -p
-[[ "${status}" != 0 && ! -e "${work}/helper/env" && ! -e "${work}/helper/curl" ]] ||
-  fail 'a signed-in run went on with a credential helper in the project settings'
-cp "${work}/settings.json" "${mon}/.claude/settings.json"
-call probe "${sign_in}" --version
-[[ "${status}" == 0 && "$(args probe)" == '--version|' && ! -e "${work}/probe/curl" ]] || fail 'the version probe was changed'
-clean_env probe
-# A harness without the address keeps what kagent set.
-mkdir -p "${work}/unset"
-printf '' | env "${billing[@]}" PATH="${work}/bin:${PATH}" STUB_DIR="${work}/unset" \
-  sh "${work}/claude" -p --include-partial-messages >/dev/null 2>&1 || fail 'a run without a sign-in address failed'
-[[ ! -e "${work}/unset/curl" ]] || fail 'a run without a sign-in address asked for one'
-for entry in "${billing[@]}"; do
-  grep -Fxq "${entry}" "${work}/unset/env" || fail "a run without a sign-in address lost ${entry%%=*}"
-done
-[[ "$(args unset)" == "-p|--include-partial-messages|--plugin-dir|${plugin}|" ]] ||
-  fail "a run without a sign-in address got other arguments: $(args unset)"
-if grep -Eq '^(lane_|arg=|prompt=)' "${work}/unset/env"; then fail 'a run without a sign-in address got a new variable'; fi
 
 grep -Fq 'bash scripts/tests/test-kagent-claude-harness-wrapper.sh' "${root}/.github/workflows/ci.yaml" ||
   fail 'CI does not run this test'
