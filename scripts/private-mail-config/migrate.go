@@ -60,8 +60,11 @@ var (
 type migration struct {
 	runtime              bootstrapRuntime
 	tool, source, target string
-	readOnly             func(string) bool
-	disk                 migrationDisk
+	rerun                bool
+	// discarded is set once an earlier run's copy is no longer as it was found.
+	discarded *bool
+	readOnly  func(string) bool
+	disk      migrationDisk
 	// log gets the lines that are not accepted, in the words compiled in.
 	log io.Writer
 }
@@ -81,7 +84,10 @@ func migrateCommand(args []string, log io.Writer) int {
 	f.SetOutput(io.Discard)
 	source := f.String("source", "", "read-only volume of the stopped 0.16.27 server")
 	target := f.String("target", "", "new, empty volume")
-	if f.Parse(args) != nil || f.NArg() != 0 || !filepath.IsAbs(*source) || !filepath.IsAbs(*target) {
+	var attempt attemptOption
+	f.Var(&attempt, "attempt", "the activation that a rerun belongs to")
+	rerun := f.Bool("rerun", false, "keep the adopted copy of an earlier run, and discard one that no server served")
+	if f.Parse(args) != nil || f.NArg() != 0 || !filepath.IsAbs(*source) || !filepath.IsAbs(*target) || *rerun != (attempt.value != "") {
 		_, _ = fmt.Fprintln(log, "Email store migration refused invalid arguments.")
 		return 2
 	}
@@ -89,18 +95,43 @@ func migrateCommand(args []string, log io.Writer) int {
 	defer cancel()
 	ctx, timeout := context.WithTimeout(ctx, time.Hour)
 	defer timeout()
+	release, err := lockVolume(*target)
+	if err != nil {
+		message, status := migrationResult(false, false, errors.New("target volume"))
+		_, _ = fmt.Fprintln(log, message)
+		return status
+	}
+	defer release()
+	discarded := false
+	if *rerun {
+		if v, err := readVolumes(*source, *target); err == nil && v.adopted(attempt.value) {
+			return keepAdopted(*target, log)
+		}
+	}
 	claimed, err := migrateStore(ctx, migration{
 		runtime: bootstrapRuntime{server: "/usr/local/bin/stalwart", cli: "/usr/local/bin/stalwart-cli",
 			url: "http://127.0.0.1:" + bootstrapRecoveryPort, startup: 2 * time.Minute, shutdown: 30 * time.Second},
 		tool: "/usr/local/bin/stalwart-migrate", source: filepath.Clean(*source), target: filepath.Clean(*target),
+		rerun: *rerun, discarded: &discarded,
 		readOnly: func(dir string) bool { return errors.Is(syscall.Access(dir, 2), syscall.EROFS) },
 		disk:     realDisk, log: log,
 	})
-	message, status := migrationResult(claimed, err)
+	message, status := migrationResult(claimed, discarded, err)
 	if _, err := fmt.Fprintln(log, message); err != nil {
 		return migrationUnreported(status)
 	}
 	return status
+}
+
+// keepAdopted ends a later start, which migrates nothing. After an exit 4 it is also the
+// look that decides, on a volume that is mounted anew.
+func keepAdopted(target string, log io.Writer) int {
+	if info, err := os.Lstat(filepath.Join(target, "data")); err != nil || !info.IsDir() || syncDirectory(target) != nil {
+		_, _ = fmt.Fprintln(log, "Email store migration refused at its served volume. Both volumes are unchanged.")
+		return 2
+	}
+	_, _ = fmt.Fprintln(log, "Email store already migrated and adopted; nothing was changed.")
+	return 0
 }
 
 // migrationUnreported never asks to discard a store that is accepted.
@@ -111,10 +142,10 @@ func migrationUnreported(status int) int {
 	return status
 }
 
-// migrationResult ends with 2 when nothing was written, so that the same volumes can be
-// tried again, with 3 when the target must be discarded, and with 4 when the target is
+// migrationResult ends with 2 when nothing was written but the discard of an earlier
+// run's copy, so that the same volumes can be tried again, with 3 when the target must be discarded, and with 4 when the target is
 // migrated and verified but the disk may not keep its marker.
-func migrationResult(claimed bool, err error) (string, int) {
+func migrationResult(claimed, discarded bool, err error) (string, int) {
 	if err == nil {
 		return "Email store migrated and verified; the new volume is marked as made by 1.x.", 0
 	}
@@ -123,6 +154,9 @@ func migrationResult(claimed bool, err error) (string, int) {
 	}
 	if claimed {
 		return fmt.Sprintf("Email store migration failed at its %s; discard the new volume. The old one is unchanged.", err), 3
+	}
+	if discarded {
+		return fmt.Sprintf("Email store migration refused at its %s. The old volume is unchanged. The new one no longer has what an earlier run left, or has a part of it, and no server may have it; a rerun starts anew.", err), 2
 	}
 	return fmt.Sprintf("Email store migration refused at its %s. Both volumes are unchanged.", err), 2
 }
@@ -138,7 +172,7 @@ func migrateStore(ctx context.Context, m migration) (claimed bool, result error)
 	if !m.sourceAtRest() {
 		return failed("source volume")
 	}
-	if !emptyVolume(m.target) {
+	if m.rerun && m.discard() != nil || !emptyVolume(m.target) {
 		return failed("target volume")
 	}
 	work, err := os.MkdirTemp("", "private-mail-migration-")
@@ -225,7 +259,12 @@ func (m migration) sourceAtRest() bool {
 	if _, err = os.Lstat(filepath.Join(m.source, storeGenerationMarker)); !errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
-	file, err := os.Open(filepath.Join(m.source, "data", "LOCK"))
+	return unlocked(m.source)
+}
+
+// unlocked says that no server on this machine holds the store open.
+func unlocked(volume string) bool {
+	file, err := os.Open(filepath.Join(volume, "data", "LOCK")) // #nosec G304 -- inside the volume.
 	if err != nil {
 		return false
 	}

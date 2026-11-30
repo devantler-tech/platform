@@ -35,12 +35,37 @@ func hostnameUnder(name, domain string) bool {
 }
 
 // deploymentNames are the server's public names as the deployment gives them.
-type deploymentNames struct{ hostname, webHostname hostnameOption }
+type deploymentNames struct {
+	hostname, webHostname, webmailHostname hostnameOption
+	runtimeVersion                         runtimeVersionOption
+	// migratedStore requires a store that the migration finished.
+	migratedStore bool
+}
 
-// register declares the two name flags on a command's flag set.
+// runtimeVersionOption selects the server's version in the reviewed deployment, in place
+// of the encrypted settings. Removing the flag is the way back.
+type runtimeVersionOption struct{ value string }
+
+// String implements flag.Value.
+func (o *runtimeVersionOption) String() string { return o.value }
+
+// Set accepts only a version that has an audited schema.
+func (o *runtimeVersionOption) Set(value string) error {
+	if _, err := schemaFor(value); err != nil || value == "" {
+		return errConfiguration
+	}
+	o.value = value
+	return nil
+}
+
+// register declares the flags on a command's flag set. The drift check is given the
+// setup's own arguments, so it knows them all.
 func (n *deploymentNames) register(f *flag.FlagSet) {
 	f.Var(&n.hostname, "hostname", "public mail server name; overrides the settings hostname")
 	f.Var(&n.webHostname, "web-hostname", "public web host of the mail server")
+	f.Var(&n.webmailHostname, "webmail-hostname", "public host of the webmail, registered with a 1.x server")
+	f.Var(&n.runtimeVersion, "runtime-version", "server version; overrides the settings runtimeVersion")
+	f.BoolVar(&n.migratedStore, "migrated-store", false, "require a store that the migration finished")
 }
 
 // apply sets the deployment's names on loaded inputs. --hostname takes
@@ -63,6 +88,10 @@ func (n deploymentNames) apply(v *inputs) {
 		v.implicitSubmission = true
 	}
 	v.webHostname = n.webHostname.value
+	v.webmailHostname = n.webmailHostname.value
+	if n.runtimeVersion.value != "" {
+		v.RuntimeVersion = n.runtimeVersion.value
+	}
 }
 
 // implicitSubmissionListener is the listener that serves submission with
