@@ -112,8 +112,8 @@ func TestThe1xOverlayAdoptsTheStoreInOneStart(t *testing.T) {
 	if limits := mapping(t, mapping(t, mailContainer(t, objects, "initContainers", "migrate")["resources"])["limits"]); limits["memory"] != "2Gi" {
 		t.Errorf("the migration's limit is %v", limits["memory"])
 	}
-	if requests := mapping(t, mapping(t, mailContainer(t, objects, "initContainers", "migrate")["resources"])["requests"]); requests["memory"] != "1100Mi" {
-		t.Errorf("the migration requests %v, less than it holds", requests["memory"])
+	if requests := mapping(t, mapping(t, mailContainer(t, objects, "initContainers", "migrate")["resources"])["requests"]); requests["memory"] != "256Mi" {
+		t.Errorf("the migration requests %v, and a Pod that fits on no node is never replaced", requests["memory"])
 	}
 	server := mailContainer(t, objects, "containers", "private-mail")["image"]
 	for _, name := range order {

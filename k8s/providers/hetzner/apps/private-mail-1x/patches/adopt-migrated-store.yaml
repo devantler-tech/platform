@@ -59,10 +59,10 @@
     resources:
       requests:
         cpu: 50m
-        # It held 1,028 MiB that the kernel cannot take back. A request below that would
-        # make it one of the first to go when the node is short of memory. The Pod keeps
-        # this request while it runs.
-        memory: 1100Mi
+        # Below the 1,028 MiB that it held, on purpose. A Pod that is evicted has failed, so
+        # the next one copies again, or the heal replaces it. A Pod that does not fit on a
+        # node stays Pending, and nothing replaces that one. The Pod keeps this request.
+        memory: 256Mi
       limits:
         cpu: "1"
         memory: 2Gi
