@@ -101,3 +101,34 @@ jobs:
           message="$(jq -r '.message // empty' "${body}")"
           [[ "${message}" == 'unable to find trust policy for '* ]] || { echo "::error::unexpected refusal: ${message}"; exit 1; }
           echo 'GITHUB_BROKER_SMOKE=PASS refusal=unmatched'
+
+      - name: Require the gate to refuse a request with more than the token it verified
+        shell: bash
+        run: |
+          set -euo pipefail
+          # octo-sts reads the credential itself, so the gate lets a request through only when its one
+          # credential is the token the gate verified (#6840). These requests carry a token the gate
+          # verifies and an identity octo-sts would serve, so only the gate's own rule can refuse them.
+          # Its refusal is an empty 404; octo-sts answers in JSON.
+          oidc="$(curl -fsS --retry 3 -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.platform.devantler.tech" | jq -r '.value // empty')"
+          [[ -n "${oidc}" ]] || { echo '::error::GitHub issued no OIDC token'; exit 1; }
+          echo "::add-mask::${oidc}"
+          body="${RUNNER_TEMP}/github-broker-shape.json"
+          # refused <what> [curl args...]
+          refused() {
+            local what="$1" code token
+            shift
+            code="$(curl -sS -o "${body}" -w '%{http_code}' "$@" \
+              'https://sts.platform.devantler.tech/sts/exchange?scope=devantler-tech/platform&identity=github-broker-smoke')"
+            token="$(jq -r '.token // empty' "${body}" 2>/dev/null || true)"
+            if [[ -n "${token}" ]]; then
+              echo "::add-mask::${token}"
+              curl -sS -o /dev/null -X DELETE -H "Authorization: Bearer ${token}" https://api.github.com/installation/token || true
+            fi
+            [[ "${code}" == 404 && ! -s "${body}" ]] || { echo "::error::the gate did not refuse ${what} (HTTP ${code})"; exit 1; }
+          }
+          refused 'a token behind other text' -H "Authorization: x Bearer ${oidc}"
+          refused 'a token after two spaces' -H "Authorization: Bearer  ${oidc}"
+          refused 'a token beside another credential header' -H "Authorization: Bearer ${oidc}" -H 'Grpc-Metadata-Authorization: Bearer x.y.z'
+          echo 'GITHUB_BROKER_SMOKE=PASS refusal=shape'

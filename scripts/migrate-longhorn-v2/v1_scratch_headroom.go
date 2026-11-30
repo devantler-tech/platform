@@ -109,7 +109,7 @@ func authorizeV1ScratchHeadroom(getenv func(string) string, target string) error
 // observeV1ScratchHeadroom binds the planner to the live scheduling policy and
 // the complete V1 storage graph.
 func (c client) observeV1ScratchHeadroom(ctx context.Context) (v1ScratchHeadroom, error) {
-	if err := verifyV1ReservationSettings(ctx, c); err != nil {
+	if err := verifyV1ReservationWriteSettings(ctx, c); err != nil {
 		return v1ScratchHeadroom{}, err
 	}
 	v2, err := c.get(ctx, "settings.longhorn.io", "longhorn-system", "v2-data-engine", false)

@@ -514,6 +514,16 @@
       "matchPackageNames": ["ghcr.io/fluxcd/helm-controller"],
       "allowedVersions": "/^v?1\\.7\\.1$/",
       "automerge": false
+    },
+    {
+      "description": "Hold the mail server below 1.0.0. A 1.x server damages a 0.16 store by opening it, so the upgrade is a migration with its own reviewed changes (#5387). Remove this rule and the one below in the change that completes it. scripts/tests/renovate-mail-server checks both.",
+      "matchPackageNames": ["ghcr.io/stalwartlabs/stalwart"],
+      "allowedVersions": "<1.0.0"
+    },
+    {
+      "description": "Hold the mail server's command line tool below 1.1.0, for the same reason and until the same change as the mail server above.",
+      "matchPackageNames": ["ghcr.io/stalwartlabs/cli"],
+      "allowedVersions": "<1.1.0"
     }
   ],
   "ignorePaths": [

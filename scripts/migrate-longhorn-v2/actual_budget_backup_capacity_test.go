@@ -36,6 +36,7 @@ func TestActualBudgetStagingChecksEveryPossibleReplicaPlacement(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f, p := newPreparationAPI(t, "draining")
+			f.overProvisioning = "100"
 			f.s = v1ReservationFixture(true)
 			for i, node := range f.s.nodes {
 				valueObject(node, "metadata")["uid"] = fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1)
@@ -249,6 +250,49 @@ func TestActualBudgetReservationWritesItsOwnerAndReserveTogether(t *testing.T) {
 				object{"op": "add", "path": actualBudgetScratchPath, "value": reservation}, reservation)
 			if (err == nil) != (outcome == "acknowledged") || writes != 1 || (outcome == "lost reply" && reads != 0) {
 				t.Fatalf("reservation result err=%v writes=%d reads=%d", err, writes, reads)
+			}
+		})
+	}
+}
+
+// Under the larger limit Longhorn can place the clone on a disk the 100% plan
+// skips, so every entry point that writes or reasons about placement refuses,
+// and none of them may change a reservation.
+func TestActualBudgetStagingRefusesTheLargerPercentage(t *testing.T) {
+	for _, percent := range []string{"300", "100"} {
+		t.Run(percent, func(t *testing.T) {
+			f, p := newPreparationAPI(t, "draining")
+			f.overProvisioning = percent
+			writes := 0
+			p.c.run = func(ctx context.Context, input []byte, program string, args ...string) ([]byte, error) {
+				if program == "kubectl" && len(args) > 4 && args[2] == "patch" {
+					writes++
+				}
+				if program == "kubectl" && len(args) > 3 && args[2] == "get" && (args[3] == "datauploads.velero.io" || args[3] == "backups.velero.io") {
+					return f.encode(object{"items": []object{}})
+				}
+				return f.run(ctx, input, program, args...)
+			}
+			for name, entry := range map[string]func() error{
+				"staging capacity": func() error { return verifyActualBudgetStagingCapacity(t.Context(), p.c) },
+				"prepare": func() error {
+					return prepareActualBudgetReservation(t.Context(), p.c, p.source, "111", strings.Repeat("b", 64))
+				},
+				"repair":          func() error { return repairV1Reservation(t.Context(), p.c, p.source) },
+				"backup headroom": func() error { _, err := p.c.observeV1BackupHeadroom(t.Context()); return err },
+				"scratch headroom": func() error {
+					_, err := p.c.observeV1ScratchHeadroom(t.Context())
+					return err
+				},
+			} {
+				err := entry()
+				differs := err != nil && strings.Contains(err.Error(), "differ from the reviewed V1 budget")
+				if differs != (percent == "300") {
+					t.Errorf("%s at %s%%: %v", name, percent, err)
+				}
+			}
+			if percent == "300" && writes != 0 {
+				t.Fatalf("a refused step wrote %d times", writes)
 			}
 		})
 	}

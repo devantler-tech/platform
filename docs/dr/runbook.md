@@ -589,6 +589,13 @@ or removing a pool means updating `DECLARED_POOLS` in
 `k8s/providers/hetzner/infrastructure/coroot/cron-job-stranded-autoscaler-node-alerter.yaml` in the
 same change.
 
+The same CronJob raises `LonghornDiskSpaceLow` when a Longhorn block disk has less than 40% physical
+free space. Volumes are thin and may reserve three times a disk, and a block disk has no file system
+that another alert could watch. Longhorn places no replica below 25% free, and a disk that fills up
+stops every volume with a replica on it, so free space, move replicas to another disk or add capacity
+before it gets there. Read the disks with
+`kubectl -n longhorn-system get nodes.longhorn.io -o yaml` (`status.diskStatus`).
+
 #### Pre-flight — check these before draining anything
 
 `hcloud server delete` neither cordons nor drains the node, and it does not wait

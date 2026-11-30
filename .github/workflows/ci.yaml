@@ -2770,7 +2770,7 @@ jobs:
         # prompt run gets the whole agentic-engineering plugin once, every other
         # call passes through, and the plugin is pinned by commit.
         run: |
-          shellcheck scripts/tests/test-kagent-claude-harness-wrapper.sh scripts/kagent-claude-harness/claude
+          shellcheck scripts/tests/test-kagent-claude-harness-wrapper.sh scripts/kagent-claude-harness/claude scripts/kagent-claude-harness/lane-redact
           bash scripts/tests/test-kagent-claude-harness-wrapper.sh
 
       - name: 🤖 Validate the Codex engineer lane
