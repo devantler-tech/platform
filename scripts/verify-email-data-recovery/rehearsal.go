@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -42,10 +43,11 @@ var candidatePin string
 var (
 	rehearsalPods  = []string{"migrate", "setup", "server"}
 	candidateImage = regexp.MustCompile(`^` + regexp.QuoteMeta(recoveryV1Repository) + `@sha256:[0-9a-f]{64}$`)
-	migrateMeasure = regexp.MustCompile(`(?m)^rehearsal seconds=([0-9]{1,5}) source_mib=([0-9]{1,6}) target_mib=([0-9]{1,6}) peak_mib=([0-9]{1,6}) memory_mib=([0-9]{1,6})$`)
+	migrateMeasure = regexp.MustCompile(`(?m)^rehearsal seconds=([0-9]{1,5}) source_mib=([0-9]{1,6}) target_mib=([0-9]{1,6}) peak_mib=([0-9]{1,6}) tmp_mib=([0-9]{1,6}) memory_mib=([0-9]{1,6})$`)
+	migrateRow     = regexp.MustCompile(`(?m)^Not accepted: ([0-9]{1,6}) ([A-Za-z0-9 ]{1,200})$`)
 	migrateRefusal = regexp.MustCompile(`(?m)^Email store migration (?:refused|failed) at its ([a-z]+(?: [a-z]+)?)[.;]`)
 	// The steps that private-mail-bootstrap migrate names. Nothing else is printed.
-	migrateSteps = []string{"tool versions", "source volume", "target volume", "workspace", "preparation", "outbound queue", "claim", "copy", "verification", "report", "marker"}
+	migrateSteps = []string{"tool versions", "source volume", "target volume", "workspace", "preparation", "preview", "account census", "outbound queue", "claim", "copy", "verification", "report", "marker"}
 )
 
 func rehearsalPod(name string) bool { return slices.Contains(rehearsalPods, name) }
@@ -153,7 +155,7 @@ func (d *recoveryDriver) rehearse(ctx context.Context, report *rehearsalReport, 
 // publishedCandidate requires that the publisher builds the candidate from the server
 // whose store is proved here.
 func publishedCandidate() error {
-	publisher, err := openPublisher()
+	publisher, err := os.Open(".github/workflows/publish-private-mail-bootstrap.yaml")
 	if err != nil {
 		return err
 	}
@@ -492,14 +494,21 @@ func (d *recoveryDriver) observeMigratedStorage(ctx context.Context) error {
 const migrateScript = `used() { set -- $(df -Pm "$1" | tail -n 1); echo "$3"; }
 started=$(date +%s)
 peak=$(used /target)
-echo "$peak" >/tmp/peak
-(while :; do now=$(used /target); if [ "$now" -gt "$peak" ]; then peak=$now; echo "$peak" >/tmp/peak; fi; sleep 1; done) &
+scratch=0
+echo "$peak $scratch" >/tmp/peak
+(while :; do
+  now=$(used /target); [ "$now" -le "$peak" ] || peak=$now
+  now=$(used /tmp); [ "$now" -le "$scratch" ] || scratch=$now
+  echo "$peak $scratch" >/tmp/peak
+  sleep 1
+done) &
 sampler=$!
 status=0
 /usr/local/bin/private-mail-bootstrap migrate --source /source --target /target || status=$?
 kill "$sampler"
+peaks=$(cat /tmp/peak)
 memory=$(cat /sys/fs/cgroup/memory.peak 2>/dev/null) || memory=0
-echo "rehearsal seconds=$(($(date +%s) - started)) source_mib=$(used /source) target_mib=$(used /target) peak_mib=$(cat /tmp/peak) memory_mib=$((memory / 1048576))"
+echo "rehearsal seconds=$(($(date +%s) - started)) source_mib=$(used /source) target_mib=$(used /target) peak_mib=${peaks% *} tmp_mib=${peaks#* } memory_mib=$((memory / 1048576))"
 exit "$status"
 `
 
@@ -527,9 +536,14 @@ var (
 )
 
 func rehearsalMigrate(i invocation, image string) object {
-	return rehearsalPodManifest(i, image, "migrate", "1Gi", []any{"/bin/sh", "-euc", migrateScript}, nil,
+	pod := rehearsalPodManifest(i, image, "migrate", "1280Mi", []any{"/bin/sh", "-euc", migrateScript}, nil,
 		[]any{object{"name": "data", "mountPath": "/source", "readOnly": true}, object{"name": migratedClaim, "mountPath": "/target"}, object{"name": "tmp", "mountPath": "/tmp"}},
 		object{"name": "data", "persistentVolumeClaim": object{"claimName": "data"}}, migratedVolume)
+	// The scratch copy of the settings, accounts and queue is in this memory, which counts
+	// towards the limit and ends with the Pod.
+	volumes, _ := child(pod, "spec")["volumes"].([]any)
+	volumes[len(volumes)-1] = object{"name": "tmp", "emptyDir": object{"medium": "Memory", "sizeLimit": "256Mi"}}
+	return pod
 }
 
 // setupScript refuses a volume that the migration did not finish: the setup would mark
@@ -592,7 +606,7 @@ func (d *recoveryDriver) runPod(ctx context.Context, manifest object, limit time
 	if err != nil {
 		return result, err
 	}
-	if data, err := d.k.call(ctx, nil, "logs", pod.name, "--namespace="+d.i.namespace, "--tail=20"); err == nil {
+	if data, err := d.k.call(ctx, nil, "logs", pod.name, "--namespace="+d.i.namespace, "--tail=100"); err == nil {
 		result.log = string(data)
 	}
 	return result, d.remove(ctx, pod)
@@ -604,24 +618,49 @@ func (d *recoveryDriver) migrate(ctx context.Context, report *rehearsalReport) e
 		return err
 	}
 	if measured := migrateMeasure.FindStringSubmatch(result.log); measured != nil {
-		for n, name := range []string{"copy_seconds", "source_mib", "target_mib", "target_peak_mib", "copy_memory_mib"} {
+		for n, name := range []string{"copy_seconds", "source_mib", "target_mib", "target_peak_mib", "copy_tmp_mib", "copy_memory_mib"} {
 			value, _ := strconv.Atoi(measured[n+1])
 			report.add(name, value)
 		}
-	} else if result.exit == 0 {
+	} else if result.exit == 0 || result.exit == 4 {
 		return errors.New("migration-measure")
 	}
 	if step := migrateRefusal.FindStringSubmatch(result.log); step != nil && slices.Contains(migrateSteps, step[1]) {
 		d.stage = "migration-" + strings.ReplaceAll(step[1], " ", "-")
 	}
+	if rows := refusedRows(result.log); rows != "" {
+		report.measures = append(report.measures, "refused_rows="+rows)
+	}
 	switch result.exit {
 	case 0:
+		return nil
+	case 4:
+		// Migrated and verified, but its marker may not be on the disk. The setup mounts
+		// the volume anew and decides.
+		report.add("marker_unsynced", 1)
 		return nil
 	case 2:
 		report.result = "REFUSED"
 		return errors.New("migration-refused")
 	}
 	return errors.New("migration-failed")
+}
+
+// refusedRows repeats the rows that the migration did not accept, and only in the words
+// of its reviewed list.
+func refusedRows(log string) string {
+	known, err := os.ReadFile("scripts/private-mail-config/migration-words.txt")
+	if err != nil {
+		return ""
+	}
+	var rows []string
+	for _, row := range migrateRow.FindAllStringSubmatch(log, -1) {
+		words := strings.Fields(row[2])
+		if len(words) == 5 && !slices.ContainsFunc(words, func(word string) bool { return !slices.Contains(strings.Fields(string(known)), word) }) {
+			rows = append(rows, strings.Join(words, ".")+":"+row[1])
+		}
+	}
+	return strings.Join(rows, ",")
 }
 
 // proveMigrated reads the migrated store back: the same account, this rehearsal's
@@ -632,18 +671,7 @@ func (d *recoveryDriver) proveMigrated(ctx context.Context, admin string, copied
 	if err != nil {
 		return err
 	}
-	err = waitRecovery(ctx, 4*time.Minute, func() (bool, error) {
-		live, err := d.owned(ctx, server)
-		if err != nil {
-			return false, err
-		}
-		phase := text(child(live, "status"), "phase")
-		if phase == "Failed" || phase == "Succeeded" {
-			return false, errors.New("server-stopped")
-		}
-		return phase == "Running", nil
-	})
-	if err != nil {
+	if err = d.waitRunning(ctx, server, 4*time.Minute); err != nil {
 		return err
 	}
 	endpoint, stop, err := d.openReader(ctx, "server", server.uid)

@@ -293,8 +293,12 @@ func (d *recoveryDriver) restore(ctx context.Context, snapshot string) (reader o
 	if err = d.observeRestoredStorage(ctx); err != nil {
 		return reader, admin, err
 	}
-	err = waitRecovery(ctx, 2*time.Minute, func() (bool, error) {
-		live, err := d.owned(ctx, reader)
+	return reader, admin, d.waitRunning(ctx, reader, 2*time.Minute)
+}
+
+func (d *recoveryDriver) waitRunning(ctx context.Context, pod ownedReference, limit time.Duration) error {
+	return waitRecovery(ctx, limit, func() (bool, error) {
+		live, err := d.owned(ctx, pod)
 		if err != nil {
 			return false, err
 		}
@@ -304,10 +308,6 @@ func (d *recoveryDriver) restore(ctx context.Context, snapshot string) (reader o
 		}
 		return phase == "Running", nil
 	})
-	if err != nil {
-		return reader, admin, err
-	}
-	return reader, admin, nil
 }
 
 // openReader forwards to one owned server and waits until it is ready.

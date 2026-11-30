@@ -465,7 +465,8 @@ that no server on the node has open, an empty target, an answer to every questio
 of the tool, and, in a scratch copy without any mail, an empty outgoing queue, every
 account and no unknown loss. Then it puts a marker that both profiles refuse on the
 target, copies and compares the whole store, and accepts exactly the reported losses
-in `migration-losses.txt`: settings that 1.x does not have. The marker of a 1.x store
+in `migration-losses.txt`: settings that 1.x does not have. A line that is not
+accepted is printed only as a count and words of `migration-words.txt`. The marker of a 1.x store
 replaces the first one last. The tool's state, which its rollback needs and which
 holds secrets, stays beside the store in `.private-mail-migration`. Only the
 rehearsal of the recovery proof runs the command, on a restored backup

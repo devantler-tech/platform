@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -41,10 +42,16 @@ var migrationAnswers []byte
 //go:embed migration-losses.txt
 var migrationLosses string
 
+// Every word that may describe a line of the report that is not accepted.
+//
+//go:embed migration-words.txt
+var migrationWords string
+
 var (
 	migrationLoss = regexp.MustCompile(`^warning: x:([A-Za-z]+)(?:/[a-z0-9]+)?([ :].+)$`)
 	// What a 1.x server does itself: it plans these tasks, and drops a block that ended.
 	migrationReplanned = regexp.MustCompile(`^[0-9]+ (search indexing tasks were not copied; v1 indexes from its own queue|calendar alarm tasks were not copied; the target schedules alarms when it imports events|internal report tasks were not copied; the internal reports copy schedules their delivery)$`)
+	migrationMerge     = regexp.MustCompile(`^[0-9]+ thread merge tasks were not copied`)
 	migrationExpired   = regexp.MustCompile(`^expired at [0-9TZ:.+-]+; Stalwart deletes expired (x:)?(BlockedIp|AllowedIp) objects when it starts$`)
 	// The marker is in place, but the disk may not keep it.
 	errMarkerUnsynced = errors.New("marker")
@@ -55,6 +62,8 @@ type migration struct {
 	tool, source, target string
 	readOnly             func(string) bool
 	disk                 migrationDisk
+	// log gets the lines that are not accepted, in the words compiled in.
+	log io.Writer
 }
 
 // migrationDisk is how the target is written: a marker, a tree and a directory.
@@ -85,7 +94,7 @@ func migrateCommand(args []string, log io.Writer) int {
 			url: "http://127.0.0.1:" + bootstrapRecoveryPort, startup: 2 * time.Minute, shutdown: 30 * time.Second},
 		tool: "/usr/local/bin/stalwart-migrate", source: filepath.Clean(*source), target: filepath.Clean(*target),
 		readOnly: func(dir string) bool { return errors.Is(syscall.Access(dir, 2), syscall.EROFS) },
-		disk:     realDisk,
+		disk:     realDisk, log: log,
 	})
 	message, status := migrationResult(claimed, err)
 	if _, err := fmt.Fprintln(log, message); err != nil {
@@ -177,10 +186,12 @@ func migrateStore(ctx context.Context, m migration) (claimed bool, result error)
 		return failed("claim")
 	}
 	if m.run(ctx, work, "run", "--final", "--yes", "--verify-full", "--progress-interval", "0", "--source", source, "--target", target, "--state", state) != nil {
+		m.unexpectedLoss(ctx, work, state)
 		return failed("copy")
 	}
 	status, err := m.status(ctx, work, state)
 	if err != nil || !status.copied() || !status.verified() {
+		m.unexpectedLoss(ctx, work, state)
 		return failed("verification")
 	}
 	if m.unexpectedLoss(ctx, work, state) {
@@ -345,7 +356,39 @@ func (m migration) unexpectedLoss(ctx context.Context, work, state string) bool 
 	if m.read(ctx, work, &rows, "report", "--state", state) != nil || rows == nil {
 		return true
 	}
-	return slices.ContainsFunc(rows, func(r migrationRow) bool { return !r.accepted() })
+	refused := map[string]int{}
+	for _, row := range rows {
+		if !row.accepted() {
+			refused[row.described()]++
+		}
+	}
+	for _, words := range slices.Sorted(maps.Keys(refused)) {
+		_, _ = fmt.Fprintln(m.log, "Not accepted:", refused[words], words)
+	}
+	return len(refused) != 0
+}
+
+// described gives the severity, category, object, scope and reason of a line, each a
+// word of the list. The tool's own words, which can be a person's, are never repeated.
+func (r migrationRow) described() string {
+	scope, reason := "account", "unlisted"
+	if len(r.Account) == 0 || string(r.Account) == "null" {
+		scope = "global"
+	}
+	line := migrationLoss.FindStringSubmatch(r.Message)
+	switch {
+	case migrationMerge.MatchString(r.Message):
+		reason = "merge"
+	case line != nil && strings.Contains("\n"+migrationLosses, "\n"+line[1]+strings.SplitAfter(line[2], "version)")[0]):
+		reason = "value"
+	}
+	known, words := strings.Fields(migrationWords), []string{r.Severity, r.Category, r.Object, scope, reason}
+	for i, word := range words {
+		if !slices.Contains(known, word) {
+			words[i] = "other"
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 type migrationPreview struct {
@@ -367,10 +410,12 @@ func (m migration) preview(ctx context.Context, work, source string) (preview mi
 		return preview, err
 	}
 	if err = m.run(ctx, work, "run", "--final", "--yes", "--progress-interval", "0", "--source", source, "--target", target, "--state", state); err != nil {
+		m.unexpectedLoss(ctx, work, state)
 		return preview, err
 	}
 	status, err := m.status(ctx, work, state)
 	if err != nil || !status.copied() {
+		m.unexpectedLoss(ctx, work, state)
 		return preview, errConfiguration
 	}
 	final, _ := status.stats("final", "accounts_full")

@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	rehearsalMeasured = "Email store migrated and verified; the new volume is marked as made by 1.x.\nrehearsal seconds=65 source_mib=190 target_mib=210 peak_mib=340 memory_mib=512\n"
+	rehearsalMeasured = "Email store migrated and verified; the new volume is marked as made by 1.x.\nrehearsal seconds=65 source_mib=190 target_mib=210 peak_mib=340 tmp_mib=40 memory_mib=512\n"
 	rehearsalReadback = "Email configuration verified; recovery process stopped.\n"
 )
 
@@ -347,7 +347,7 @@ func TestRehearsalProvesTheMigratedCopyAndRemovesIt(t *testing.T) {
 		}
 	})
 	receipt, rc := f.run(t.Context())
-	want := regexp.MustCompile(`^EMAIL_STORE_REHEARSAL=PASS stage=complete backup_age_minutes=(299|300) restore_seconds=[0-9]+ copy_seconds=65 source_mib=190 target_mib=210 target_peak_mib=340 copy_memory_mib=512 setup_seconds=[0-9]+ ready_seconds=[0-9]+ spam_rules_before=66 spam_rules_after=68 total_seconds=[0-9]+ cleanup=VERIFIED\n$`)
+	want := regexp.MustCompile(`^EMAIL_STORE_REHEARSAL=PASS stage=complete backup_age_minutes=(299|300) restore_seconds=[0-9]+ copy_seconds=65 source_mib=190 target_mib=210 target_peak_mib=340 copy_tmp_mib=40 copy_memory_mib=512 setup_seconds=[0-9]+ ready_seconds=[0-9]+ spam_rules_before=66 spam_rules_after=68 total_seconds=[0-9]+ cleanup=VERIFIED\n$`)
 	if rc != 0 || !want.MatchString(receipt) {
 		t.Fatalf("exit %d, receipt %q", rc, receipt)
 	}
@@ -366,9 +366,28 @@ func TestRehearsalProvesTheMigratedCopyAndRemovesIt(t *testing.T) {
 	}
 }
 
-// A refusal and a failure are answers: they name their step and nothing is left.
+func TestRehearsalLetsTheSetupDecideAfterAnUnsyncedMarker(t *testing.T) {
+	for setup, want := range map[int]string{0: "PASS stage=complete", 3: "FAILED stage=setup"} {
+		t.Run(want, func(t *testing.T) {
+			f := newRehearsal(t)
+			f.exits["migrate"], f.exits["setup"] = 4, setup
+			receipt, _ := f.run(t.Context())
+			if !strings.HasPrefix(receipt, "EMAIL_STORE_REHEARSAL="+want+" ") || !strings.Contains(receipt, " marker_unsynced=1 ") || !strings.HasSuffix(receipt, " cleanup=VERIFIED\n") || len(f.left()) != 0 {
+				t.Fatal(receipt)
+			}
+		})
+	}
+	t.Run("unmeasured", func(t *testing.T) {
+		f := newRehearsal(t)
+		f.exits["migrate"], f.logs["migrate"] = 4, ""
+		if receipt, _ := f.run(t.Context()); !strings.HasPrefix(receipt, "EMAIL_STORE_REHEARSAL=FAILED stage=migration ") {
+			t.Fatal(receipt)
+		}
+	})
+}
+
 func TestRehearsalReportsAFailureAndRemovesTheCopies(t *testing.T) {
-	const measured = "\nrehearsal seconds=3 source_mib=9 target_mib=1 peak_mib=1 memory_mib=40\n"
+	const measured = "\nrehearsal seconds=3 source_mib=9 target_mib=1 peak_mib=1 tmp_mib=1 memory_mib=40\n"
 	for name, test := range map[string]struct {
 		change      func(*rehearsalFixture)
 		want, stage string
@@ -377,6 +396,9 @@ func TestRehearsalReportsAFailureAndRemovesTheCopies(t *testing.T) {
 		"waiting message": {func(f *rehearsalFixture) {
 			f.exits["migrate"], f.logs["migrate"] = 2, "Email store migration refused at its outbound queue. Both volumes are unchanged."+measured
 		}, "REFUSED", "migration-outbound-queue", 3},
+		"unknown loss": {func(f *rehearsalFixture) {
+			f.exits["migrate"], f.logs["migrate"] = 2, "Not accepted: 2 warning dropped Email account unlisted\nEmail store migration refused at its report. Both volumes are unchanged."+measured
+		}, "REFUSED", "migration-report", 3},
 		"copy failed": {func(f *rehearsalFixture) {
 			f.exits["migrate"], f.logs["migrate"] = 3, "Email store migration failed at its copy; discard the new volume. The old one is unchanged."+measured
 		}, "FAILED", "migration-copy", 2},
@@ -412,7 +434,8 @@ func TestRehearsalReportsAFailureAndRemovesTheCopies(t *testing.T) {
 			if rc != test.rc || !strings.HasPrefix(receipt, "EMAIL_STORE_REHEARSAL="+test.want+" stage="+test.stage+" ") || !strings.HasSuffix(receipt, " cleanup=VERIFIED\n") {
 				t.Fatalf("exit %d, receipt %q", rc, receipt)
 			}
-			if left := f.left(); len(left) != 0 || strings.Count(receipt, "\n") != 1 || strings.Contains(receipt, "@") || strings.Contains(receipt, "secret") || strings.Contains(receipt, "spam_rules_after") {
+			if left := f.left(); len(left) != 0 || strings.Count(receipt, "\n") != 1 || strings.Contains(receipt, "@") || strings.Contains(receipt, "secret") || strings.Contains(receipt, "spam_rules_after") ||
+				strings.Contains(receipt, "refused_rows=warning.dropped.Email.account.unlisted:2 ") != (name == "unknown loss") {
 				t.Fatalf("left %v, receipt %q", left, receipt)
 			}
 		})
@@ -682,15 +705,50 @@ func TestRehearsalStepsAreIsolatedAndReadTheCopyOnly(t *testing.T) {
 			t.Fatalf("%s is not admitted as it was made", name)
 		}
 	}
-	migrate := items(child(rehearsalMigrate(i, fixtureV1Image), "spec"), "containers")[0]
+	spec := child(rehearsalMigrate(i, fixtureV1Image), "spec")
+	migrate, volumes := items(spec, "containers")[0], items(spec, "volumes")
 	if mount := items(migrate, "volumeMounts")[0]; text(mount, "mountPath") != "/source" || mount["readOnly"] != true {
 		t.Fatal("the migration can write to the restored copy")
 	}
-	if text(child(child(migrate, "resources"), "limits"), "memory") != "1Gi" || text(child(child(child(migratedStorage(i), "spec"), "resources"), "requests"), "storage") != "4Gi" {
+	if text(child(child(migrate, "resources"), "limits"), "memory") != "1280Mi" || fmt.Sprint(child(volumes[len(volumes)-1], "emptyDir")) != "map[medium:Memory sizeLimit:256Mi]" || text(child(child(child(migratedStorage(i), "spec"), "resources"), "requests"), "storage") != "4Gi" {
 		t.Fatal("the migration lacks its memory or its volume")
 	}
 	if fmt.Sprint(items(child(rehearsalServer(i, fixtureV1Image), "spec"), "containers")[0]["command"]) != fmt.Sprint(readerCommand(fixtureV1Image)) {
 		t.Fatal("the server does not check the store's generation")
+	}
+}
+
+// A step that the migration names and this list does not would be reported without it.
+func TestRehearsalKnowsEveryStepOfTheMigration(t *testing.T) {
+	source, err := os.ReadFile("../private-mail-config/migrate.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := []string{}
+	for _, step := range regexp.MustCompile(`failed\("([^"]*)"\)`).FindAllStringSubmatch(string(source), -1) {
+		steps = append(steps, step[1])
+		if migrateRefusal.FindStringSubmatch("Email store migration refused at its "+step[1]+". x") == nil {
+			t.Errorf("the step %q is not recognized", step[1])
+		}
+	}
+	slices.Sort(steps)
+	known := slices.Sorted(slices.Values(migrateSteps))
+	if steps = slices.Compact(steps); !slices.Equal(steps, known) || strings.Count(string(source), "failed(") != strings.Count(string(source), `failed("`) {
+		t.Errorf("the migration names %v, this list %v", steps, known)
+	}
+	for status, meaning := range map[string]string{"2": "refused", "3": "failed", "4": "migrated and verified, but its marker"} {
+		if !regexp.MustCompile(`(?s)Email store migration `+meaning+`[^\n]*, `+status+`\n`).Match(source) && !regexp.MustCompile(`Email store `+meaning+`[^\n]*, `+status+`\n`).Match(source) {
+			t.Errorf("the migration does not end with %s when it %s", status, meaning)
+		}
+	}
+}
+
+func TestRehearsalReportsRefusedRowsInReviewedWordsOnly(t *testing.T) {
+	t.Chdir("../..")
+	log := "Not accepted: 2 warning dropped Email account unlisted\nNot accepted: 1 warning dropped ned account unlisted\nNot accepted: 1 warning dropped Email account\n" +
+		"Not accepted: 3 warning dropped a@example.test account value\nx Not accepted: 4 warning dropped Email account value\nNot accepted: 1 error failed other global merge\nEmail store migration refused at its report. x"
+	if got := refusedRows(log); got != "warning.dropped.Email.account.unlisted:2,error.failed.other.global.merge:1" {
+		t.Fatal(got)
 	}
 }
 

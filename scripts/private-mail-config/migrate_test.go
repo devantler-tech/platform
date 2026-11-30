@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -142,7 +144,7 @@ func migratable(t *testing.T) migrationFixture {
 	t.Helper()
 	dir := t.TempDir()
 	f := migrationFixture{dir: dir, migration: migration{source: filepath.Join(dir, "source"), target: filepath.Join(dir, "target"), tool: filepath.Join(dir, "migrate"),
-		readOnly: func(path string) bool { _, err := os.Lstat(filepath.Join(path, "writable")); return os.IsNotExist(err) }, disk: realDisk}}
+		readOnly: func(path string) bool { _, err := os.Lstat(filepath.Join(path, "writable")); return os.IsNotExist(err) }, disk: realDisk, log: io.Discard}}
 	for _, path := range []string{f.source, filepath.Join(f.source, "data"), f.target} {
 		if err := os.Mkdir(path, 0700); err != nil {
 			t.Fatal(err)
@@ -545,6 +547,54 @@ func TestMigrationAcceptsOnlyReviewedLosses(t *testing.T) {
 
 // What the disk refuses: before the marker of the target is in place the target is to be
 // discarded, and from then on it never is.
+// Whatever the tool prints, only words of the list and counts come out.
+func TestMigrationDescribesARefusedLineInItsOwnWords(t *testing.T) {
+	lost := func(object, rest string) migrationRow {
+		return migrationRow{Severity: "warning", Category: "dropped", Object: object, Message: "warning: x:" + object + rest}
+	}
+	const gone = ": dropped (no equivalent in the target version)"
+	for want, row := range map[string]migrationRow{
+		"warning dropped SieveSystemInterpreter global value": lost("SieveSystemInterpreter", " duplicateExpiry"+gone+", was 1"),
+		"warning dropped SystemSettings global unlisted":      lost("SystemSettings", " defaultDomainId"+gone),
+		"warning changed other global unlisted":               {Severity: "warning", Category: "changed", Object: "Settings", Message: "warning: x:Settings threadPoolSize" + gone},
+		"warning dropped Account global unlisted":             lost("Account", "/b"+gone),
+		"warning dropped other account merge":                 {Severity: "warning", Category: "dropped", Account: []byte("3"), Message: "2 thread merge tasks were not copied: v1 cannot"},
+		"warning dropped other global unlisted":               {Severity: "warning", Category: "dropped", Account: []byte("null"), Message: "x 2 thread merge tasks were not copied"},
+		"other other other account unlisted":                  {Severity: "private", Category: "a@example.test", Object: "/secret/path", Account: []byte(`"private"`), Message: "private"},
+	} {
+		if got := row.described(); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+	words := strings.Fields(migrationWords)
+	if !slices.IsSorted(words) || slices.ContainsFunc(words, func(word string) bool { return !regexp.MustCompile(`^[A-Za-z0-9]{1,40}$`).MatchString(word) }) {
+		t.Error("the list is not one of sorted, plain words")
+	}
+	for _, line := range strings.Split(strings.TrimSpace(migrationLosses), "\n") {
+		if object, _, _ := strings.Cut(line, " "); !slices.Contains(words, strings.TrimSuffix(object, ":")) {
+			t.Errorf("no word for %s", object)
+		}
+	}
+	const private = `[{"severity":"warning","category":"dropped","object":"Email","account":7,"message":"ned@example.test lost /private/path"},{"severity":"warning","category":"dropped","object":"Email","account":7,"message":"another secret"},{"severity":"error","category":"failed","object":"ned@example.test","account":null,"message":"x"}]`
+	const printed = "Not accepted: 1 error failed other global unlisted\nNot accepted: 2 warning dropped Email account unlisted\n"
+	for file, content := range map[string]string{"": "", "fail-preview": "", "status-preview": `{}`, "during": "exit 1", "status-full": `{}`, "report-full": private} {
+		f := migratable(t)
+		var log strings.Builder
+		f.migration.log = &log
+		kind := "preview"
+		if file == "during" || strings.HasSuffix(file, "full") {
+			kind = "full"
+		}
+		f.put(t, "report-"+kind, private)
+		if file != "" {
+			f.put(t, file, cmp.Or(content, " "))
+		}
+		if _, err := migrateStore(context.Background(), f.migration); err == nil || log.String() != printed {
+			t.Errorf("%q: %v printed %q", file, err, log.String())
+		}
+	}
+}
+
 func TestMigrationTellsWhichVolumeToKeep(t *testing.T) {
 	const unmarked = "none"
 	for _, tc := range []struct {

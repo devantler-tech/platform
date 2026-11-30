@@ -149,7 +149,9 @@ credentials.
 2. Start the 0.16 reader on the copy, put one diagnostic folder on it, and count it
    and digest its messages. Then remove the reader.
 3. `migrate`: the candidate's `private-mail-bootstrap migrate`, with the copy mounted
-   read-only and a memory limit of 1 GiB.
+   read-only, a memory limit of 1280 MiB and, for its scratch copy, 256 MiB of it as
+   `/tmp`. Its exit 4 is followed by the setup, which mounts the volume anew and decides;
+   the verdict then says `marker_unsynced=1`.
 4. `setup`: the candidate's setup with its readback. It starts only on a volume that
    holds a finished migration, because it would mark an empty one as made by 1.x.
 5. `server`: the candidate, started as it would serve. The folder, the counts, every
@@ -163,7 +165,11 @@ signature of it before the cluster credential exists, and the cluster verifies i
 The one line it prints holds counts, sizes and durations:
 `EMAIL_STORE_REHEARSAL=<PASS|REFUSED|FAILED|UNVERIFIED> stage=<step> ... cleanup=<...>`.
 `REFUSED` (exit 3) is the migration's own refusal before it wrote anything, such as
-`migration-outbound-queue`; `FAILED` names a later step. After either the copies are
+`migration-outbound-queue`; `FAILED` names a later step.
+`refused_rows` counts the lines of the tool's report that were not accepted, as severity,
+category, object, scope and reason. Each is a word of `migration-words.txt` or `other`.
+The reason `value` is a reviewed loss with another value, and `merge` a conversation
+merge that was pending. After either the copies are
 removed like after a pass. `UNVERIFIED` comes before there is a migration to judge, or
 when the copies of a migration that passed could not all be removed. Cleanup stays subject to the rules above: what
 cannot be identified is retained. `target_peak_mib` is what the file system reported at
