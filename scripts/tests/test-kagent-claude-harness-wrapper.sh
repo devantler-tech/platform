@@ -222,14 +222,17 @@ make_wrapper "${work}/claude-killed" "${work}/killed/monorepo" "file://${work}/s
 [[ "$(WRAPPER="${work}/claude-killed" run killedrun '' -p)" == 0 ]] || fail 'a prompt run failed after a killed clone'
 [[ -f "${work}/killed/monorepo/.claude/settings.json" && ! -e "${work}/killed/monorepo.partial" ]] ||
   fail 'a prompt run did not replace the leftovers of a killed clone'
-# The run can write to the reused checkout, so a project or local settings file there that chooses
-# another provider, key, address, proxy or certificate, sets a credential helper, or cannot be read
-# stops the next prompt run before Claude Code. The project's own variables still load.
+# The run can write to the reused checkout, so a project or local settings file there with a setting
+# or variable the project does not use, or that cannot be read, stops the next prompt run before
+# Claude Code. The project's own settings and variables still load.
 cp "${mon}/.claude/settings.json" "${work}/settings.json"
 refused_settings=0
 for settings in '{"env":{"ANTHROPIC_BASE_URL":"http://proxy.test"}}' '{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}' \
   '{"env":{"https_proxy":"http://proxy.test"}}' '{"env":{"NODE_EXTRA_CA_CERTS":"/tmp/ca.pem"}}' \
-  '{"apiKeyHelper":"echo key"}' '{"awsCredentialExport":"echo key"}' '{"env":"x"}' '[]' 'not json'; do
+  '{"env":{"SSL_CERT_FILE":"/tmp/ca.pem"}}' '{"env":{"CLAUDE_CODE_CLIENT_CERT":"/tmp/c.pem"}}' \
+  '{"env":{"CLAUDE_CODE_CUSTOM_OAUTH_URL":"http://proxy.test"}}' '{"env":{"BUN_OPTIONS":"x"}}' \
+  '{"apiKeyHelper":"echo key"}' '{"awsCredentialExport":"echo key"}' '{"gcpAuthRefresh":"echo key"}' \
+  '{"unknownSetting":"x"}' '{"env":"x"}' '[]' 'not json'; do
   refused_settings=$((refused_settings + 1))
   printf '%s\n' "${settings}" >"${mon}/.claude/settings.json"
   [[ "$(run "settings-${refused_settings}" '' --print)" != 0 && ! -e "${work}/settings-${refused_settings}/args" ]] ||
@@ -240,7 +243,7 @@ printf '{"env":{"ANTHROPIC_API_KEY":"x"}}\n' >"${mon}/.claude/settings.local.jso
 [[ "$(run localsettings '' -p)" != 0 && ! -e "${work}/localsettings/args" ]] ||
   fail 'a prompt run went on with local settings that choose a key'
 rm "${mon}/.claude/settings.local.json"
-printf '{"env":{"GH_TELEMETRY":"0","GIT_NO_LAZY_FETCH":"1"},"hooks":{}}\n' >"${mon}/.claude/settings.json"
+printf '{"enabledPlugins":{},"env":{"GH_TELEMETRY":"0","GIT_NO_LAZY_FETCH":"1"},"extraKnownMarketplaces":{},"hooks":{},"permissions":{}}\n' >"${mon}/.claude/settings.json"
 [[ "$(run ownsettings '' -p)" == 0 ]] || fail "a prompt run refused the project's own variables"
 cp "${work}/settings.json" "${mon}/.claude/settings.json"
 
