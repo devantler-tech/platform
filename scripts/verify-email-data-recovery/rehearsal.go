@@ -211,7 +211,6 @@ type copiedStore struct {
 	marker   object
 	census   storeCensus
 	contents string
-	vacation bool
 	inputs   object
 }
 
@@ -255,11 +254,6 @@ func (d *recoveryDriver) readCopy(ctx context.Context, reader ownedReference, ad
 	if copied.census, err = d.takeCensus(ctx, "reader", person); err != nil {
 		return copied, err
 	}
-	d.stage = "reader-vacation"
-	if copied.vacation, err = person.vacationOn(ctx); err != nil {
-		return copied, err
-	}
-	report.add("vacation_replies", count(copied.vacation))
 	d.stage = "reader-accounts"
 	accounts, err := manager.copiedAccounts(ctx)
 	if err != nil {
@@ -271,13 +265,6 @@ func (d *recoveryDriver) readCopy(ctx context.Context, reader ownedReference, ad
 	stop()
 	d.stage = "reader-stop"
 	return copied, d.remove(ctx, reader)
-}
-
-func count(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 // copyClients sign in to a restored copy with its own recovery administrator, also as
@@ -364,22 +351,6 @@ func (c *mailboxClient) contents(ctx context.Context) (string, error) {
 		return "", refused
 	}
 	return hex.EncodeToString(digest.Sum(nil)), nil
-}
-
-func (c *mailboxClient) vacationOn(ctx context.Context) (bool, error) {
-	result, err := c.call(ctx, "VacationResponse/get", object{"ids": []any{"singleton"}, "properties": []any{"id", "isEnabled"}})
-	if err != nil {
-		return false, err
-	}
-	list := items(result, "list")
-	if len(list) != 1 {
-		return false, errors.New("vacation")
-	}
-	on, stated := list[0]["isEnabled"].(bool)
-	if !stated {
-		return false, errors.New("vacation")
-	}
-	return on, nil
 }
 
 // manage calls the server's own API as the copy's recovery administrator.

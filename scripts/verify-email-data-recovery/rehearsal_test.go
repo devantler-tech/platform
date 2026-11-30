@@ -154,7 +154,6 @@ func (c *rehearsalCluster) call(_ context.Context, input []byte, args ...string)
 type rehearsalMail struct {
 	*sourceMailbox
 	users    map[string]bool
-	vacation bool
 	queued   int
 	rules    int
 	accounts []any
@@ -167,9 +166,6 @@ func (m *rehearsalMail) serve(t *testing.T) string {
 	person := m.sourceMailbox.serve(t)
 	inner := m.answer
 	m.answer = func(method string, args object) object {
-		if method == "VacationResponse/get" && slices.Contains(args["properties"].([]any), any("isEnabled")) {
-			return object{"list": []any{object{"id": "singleton", "isEnabled": m.vacation}}}
-		}
 		if method == "Email/query" && args["sort"] != nil {
 			ids := []any{}
 			for _, mail := range m.mails[int(args["position"].(float64)):] {
@@ -281,7 +277,7 @@ type rehearsalFixture struct {
 func newRehearsal(t *testing.T) *rehearsalFixture {
 	t.Helper()
 	source, _ := sourceMailboxFixture(t)
-	mail := &rehearsalMail{sourceMailbox: source, users: map[string]bool{}, rules: 66, accounts: copiedAccountsFixture(), vacation: true, contents: map[string]string{}}
+	mail := &rehearsalMail{sourceMailbox: source, users: map[string]bool{}, rules: 66, accounts: copiedAccountsFixture(), contents: map[string]string{}}
 	for n, received := range []string{"2026-11-28T10:00:00Z", "2026-11-28T09:00:00Z", "2026-11-28T09:00:00Z"} {
 		blob := fmt.Sprintf("blob%d", n)
 		mail.mails = append(mail.mails, object{"id": fmt.Sprintf("mail%d", n), "blobId": blob, "threadId": "t", "mailboxIds": object{"a": true}, "keywords": object{}, "receivedAt": received, "size": float64(10 + n), "messageId": []any{blob}})
@@ -351,7 +347,7 @@ func TestRehearsalProvesTheMigratedCopyAndRemovesIt(t *testing.T) {
 		}
 	})
 	receipt, rc := f.run(t.Context())
-	want := regexp.MustCompile(`^EMAIL_STORE_REHEARSAL=PASS stage=complete backup_age_minutes=(299|300) restore_seconds=[0-9]+ vacation_replies=1 copy_seconds=65 source_mib=190 target_mib=210 target_peak_mib=340 copy_memory_mib=512 setup_seconds=[0-9]+ ready_seconds=[0-9]+ spam_rules_before=66 spam_rules_after=68 total_seconds=[0-9]+ cleanup=VERIFIED\n$`)
+	want := regexp.MustCompile(`^EMAIL_STORE_REHEARSAL=PASS stage=complete backup_age_minutes=(299|300) restore_seconds=[0-9]+ copy_seconds=65 source_mib=190 target_mib=210 target_peak_mib=340 copy_memory_mib=512 setup_seconds=[0-9]+ ready_seconds=[0-9]+ spam_rules_before=66 spam_rules_after=68 total_seconds=[0-9]+ cleanup=VERIFIED\n$`)
 	if rc != 0 || !want.MatchString(receipt) {
 		t.Fatalf("exit %d, receipt %q", rc, receipt)
 	}
