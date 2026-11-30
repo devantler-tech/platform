@@ -448,7 +448,9 @@ func TestTheReadbackNoticesWhatWidensTheWebmailsRegistration(t *testing.T) {
 		"no expiry stated":    {func(c map[string]any) { delete(c, "expiresAt") }, false},
 		"a sign-out redirect": {func(c map[string]any) { c["postLogoutRedirectUris"] = map[string]any{"https://a/": true} }, false},
 		"another client":      {func(c map[string]any) { c["clientId"] = "other" }, false},
-		"a lost language":     {func(c map[string]any) { delete(c["redirectUris"].(map[string]any), "https://webmail.example.test/zh-TW/auth/callback") }, false},
+		"a lost language": {func(c map[string]any) {
+			delete(c["redirectUris"].(map[string]any), "https://webmail.example.test/zh-TW/auth/callback")
+		}, false},
 	} {
 		var stored map[string]any
 		if err := json.Unmarshal(data, &stored); err != nil {
