@@ -44,11 +44,3 @@ spec:
         - ports:
             - port: "8001"
               protocol: TCP
-    - toEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: agentic-engineer
-            app.kubernetes.io/name: claude-sign-in
-      toPorts:
-        - ports:
-            - port: "8080"
-              protocol: TCP

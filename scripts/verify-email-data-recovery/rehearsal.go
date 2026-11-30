@@ -2,10 +2,8 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,7 +41,7 @@ var candidatePin string
 var (
 	rehearsalPods  = []string{"migrate", "setup", "server"}
 	candidateImage = regexp.MustCompile(`^` + regexp.QuoteMeta(recoveryV1Repository) + `@sha256:[0-9a-f]{64}$`)
-	migrateMeasure = regexp.MustCompile(`(?m)^rehearsal seconds=([0-9]{1,5}) source_mib=([0-9]{1,6}) target_mib=([0-9]{1,6}) peak_mib=([0-9]{1,6}) tmp_mib=([0-9]{1,6}) memory_mib=([0-9]{1,6})$`)
+	migrateMeasure = regexp.MustCompile(`(?m)^rehearsal seconds=([0-9]{1,5}) source_mib=([0-9]{1,6}) target_mib=([0-9]{1,6}) peak_mib=([0-9]{1,6}) tmp_mib=([0-9]{1,6}) memory_mib=([0-9]{1,6}) held_mib=([0-9]{1,6})$`)
 	migrateRow     = regexp.MustCompile(`(?m)^Not accepted: ([0-9]{1,6}) ([A-Za-z0-9 ]{1,200})$`)
 	migrateRefusal = regexp.MustCompile(`(?m)^Email store migration (refused|failed) at its ([a-z]+(?: [a-z]+)?)[.;]`)
 	// The steps that private-mail-bootstrap migrate names. Nothing else is printed.
@@ -235,7 +233,7 @@ type copiedStore struct {
 	account  string
 	marker   object
 	census   storeCensus
-	contents string
+	contents storeContents
 	inputs   object
 }
 
@@ -272,8 +270,7 @@ func (d *recoveryDriver) readCopy(ctx context.Context, reader ownedReference, ad
 	if err = person.verifyFolder(ctx, copied.marker); err != nil {
 		return copied, err
 	}
-	d.stage = "reader-contents"
-	if copied.contents, err = person.contents(ctx); err != nil {
+	if copied.contents, err = d.takeContents(ctx, "reader", person); err != nil {
 		return copied, err
 	}
 	if copied.census, err = d.takeCensus(ctx, "reader", person); err != nil {
@@ -318,64 +315,6 @@ func (c *mailboxClient) verifyFolder(ctx context.Context, marker object) error {
 		return errors.New("marker-folder")
 	}
 	return nil
-}
-
-// contents is one digest of every message's identity, folders, flags and size, and of
-// the bytes of the newest. stalwart-migrate itself compares the bytes of all of them.
-func (c *mailboxClient) contents(ctx context.Context) (string, error) {
-	refused := errors.New("contents")
-	var messages []object
-	for total := 1; len(messages) < total; {
-		page, err := c.call(ctx, "Email/query", object{"sort": []any{object{"property": "receivedAt", "isAscending": false}}, "calculateTotal": true, "position": len(messages), "limit": calendarPage})
-		if err != nil {
-			return "", err
-		}
-		if total, err = queryTotal(page); err != nil {
-			return "", refused
-		}
-		result, err := c.call(ctx, "Email/get", object{"ids": page["ids"], "properties": []any{"id", "blobId", "threadId", "mailboxIds", "keywords", "receivedAt", "size", "messageId"}})
-		if err != nil {
-			return "", err
-		}
-		list := items(result, "list")
-		if ids, _ := page["ids"].([]any); len(list) == 0 || len(list) != len(ids) || !noneMissing(result) {
-			return "", refused
-		}
-		messages = append(messages, list...)
-	}
-	slices.SortFunc(messages, func(a, b object) int {
-		return strings.Compare(text(b, "receivedAt")+text(b, "id"), text(a, "receivedAt")+text(a, "id"))
-	})
-	digest, read := sha256.New(), 0
-	for _, message := range messages {
-		// 1.2 adds one of these to every message.
-		keywords := child(message, "keywords")
-		delete(keywords, "$hasattachment")
-		delete(keywords, "$hasnoattachment")
-		encoded, err := json.Marshal(message)
-		if err != nil {
-			return "", refused
-		}
-		_, _ = digest.Write(encoded)
-		// The client accepts an answer of at most 4 MiB.
-		if size, stated := message["size"].(float64); read == contentMessages || !stated || size > 4<<20 {
-			continue
-		}
-		blob := text(message, "blobId")
-		if !mailboxIDPattern.MatchString(blob) {
-			return "", refused
-		}
-		content, err := c.request(ctx, "GET", "/jmap/download/"+c.account+"/"+blob+"/message?accept=application%2Foctet-stream", "", nil)
-		if err != nil || len(content) == 0 {
-			return "", refused
-		}
-		_, _ = fmt.Fprintf(digest, "%x", sha256.Sum256(content))
-		read++
-	}
-	if read == 0 {
-		return "", refused
-	}
-	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
 // manage calls the server's own API as the copy's recovery administrator.
@@ -514,19 +453,24 @@ func (d *recoveryDriver) observeMigratedStorage(ctx context.Context) error {
 
 // migrateScript measures the volumes as the file system counts them, because that is
 // what a claim's size bounds. A sample a second can miss a shorter peak. No part of
-// measuring can end the script or change the migration's exit.
+// measuring can end the script or change the migration's exit. memory_mib counts the
+// page cache, which the kernel takes back; held_mib is the part that it cannot.
 const migrateScript = `used() { set -- $(df -Pm "$1" 2>/dev/null | tail -n 1); case "${3:-}" in '' | *[!0-9]*) echo 0 ;; *) echo "$3" ;; esac; }
 started=$(date +%s)
 (
   set +e
   peak=0
   scratch=0
+  held=0
   while :; do
     now=$(used /target)
     [ "$now" -le "$peak" ] || peak=$now
     now=$(used /tmp)
     [ "$now" -le "$scratch" ] || scratch=$now
-    echo "$peak $scratch" >/tmp/peak.new && mv /tmp/peak.new /tmp/peak
+    now=0
+    while read -r kind bytes; do case $kind in anon | shmem | slab_unreclaimable) now=$((now + bytes)) ;; esac; done </sys/fs/cgroup/memory.stat
+    [ "$now" -le "$held" ] || held=$now
+    echo "$peak $scratch $((held / 1048576))" >/tmp/peak.new && mv /tmp/peak.new /tmp/peak
     sleep 1
   done
 ) 2>/dev/null &
@@ -535,9 +479,10 @@ status=0
 /usr/local/bin/private-mail-bootstrap migrate --source /source --target /target || status=$?
 kill "$sampler" 2>/dev/null || :
 peaks=$(cat /tmp/peak 2>/dev/null) || :
-peaks=${peaks:-0 0}
+peaks=${peaks:-0 0 0}
+set -- $peaks
 memory=$(cat /sys/fs/cgroup/memory.peak 2>/dev/null) || memory=0
-echo "rehearsal seconds=$(($(date +%s) - started)) source_mib=$(used /source) target_mib=$(used /target) peak_mib=${peaks% *} tmp_mib=${peaks#* } memory_mib=$((memory / 1048576))"
+echo "rehearsal seconds=$(($(date +%s) - started)) source_mib=$(used /source) target_mib=$(used /target) peak_mib=$1 tmp_mib=$2 memory_mib=$((memory / 1048576)) held_mib=$3"
 exit "$status"
 `
 
@@ -648,7 +593,7 @@ func (d *recoveryDriver) migrate(ctx context.Context, report *rehearsalReport) e
 	}
 	measured := migrateMeasure.FindStringSubmatch(result.log)
 	if measured != nil {
-		for n, name := range []string{"copy_seconds", "source_mib", "target_mib", "target_peak_mib", "copy_tmp_mib", "copy_memory_mib"} {
+		for n, name := range []string{"copy_seconds", "source_mib", "target_mib", "target_peak_mib", "copy_tmp_mib", "copy_memory_mib", "copy_held_mib"} {
 			value, _ := strconv.Atoi(measured[n+1])
 			report.add(name, value)
 		}
@@ -732,8 +677,13 @@ func (d *recoveryDriver) proveMigrated(ctx context.Context, admin string, copied
 	if err = person.verifyFolder(ctx, copied.marker); err != nil {
 		return err
 	}
-	d.stage = "server-contents"
-	if contents, err := person.contents(ctx); err != nil || contents != copied.contents {
+	contents, err := d.takeContents(ctx, "server", person)
+	if err != nil {
+		return err
+	}
+	if counts, equal := copied.contents.compare(contents); !equal {
+		d.stage = "server-contents-differ"
+		report.reportDifferences(counts)
 		return errors.New("server-contents")
 	}
 	census, err := d.takeCensus(ctx, "server", person)

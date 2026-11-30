@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	rehearsalMeasured = "Email store migrated and verified; the new volume is marked as made by 1.x.\nrehearsal seconds=65 source_mib=190 target_mib=210 peak_mib=340 tmp_mib=40 memory_mib=512\n"
+	rehearsalMeasured = "Email store migrated and verified; the new volume is marked as made by 1.x.\nrehearsal seconds=65 source_mib=190 target_mib=210 peak_mib=340 tmp_mib=40 memory_mib=512 held_mib=300\n"
 	rehearsalReadback = "Email configuration verified; recovery process stopped.\n"
 )
 
@@ -163,6 +163,7 @@ type rehearsalMail struct {
 	accounts []any
 	mails    []object
 	contents map[string]string
+	url      string
 }
 
 func (m *rehearsalMail) serve(t *testing.T) string {
@@ -247,6 +248,7 @@ func (m *rehearsalMail) serve(t *testing.T) string {
 		_, _ = answered.ReadFrom(response.Body)
 		_, _ = w.Write(answered.Bytes())
 	}))
+	m.url = server.URL
 	t.Cleanup(server.Close)
 	return server.URL
 }
@@ -284,7 +286,7 @@ func newRehearsal(t *testing.T) *rehearsalFixture {
 	mail := &rehearsalMail{sourceMailbox: source, users: map[string]bool{}, rules: 66, accounts: copiedAccountsFixture(), contents: map[string]string{}}
 	for n, received := range []string{"2026-11-28T10:00:00Z", "2026-11-28T09:00:00Z", "2026-11-28T09:00:00Z"} {
 		blob := fmt.Sprintf("blob%d", n)
-		mail.mails = append(mail.mails, object{"id": fmt.Sprintf("mail%d", n), "blobId": blob, "threadId": "t", "mailboxIds": object{"a": true}, "keywords": object{}, "receivedAt": received, "size": float64(10 + n), "messageId": []any{blob}})
+		mail.mails = append(mail.mails, object{"id": fmt.Sprintf("mail%d", n), "blobId": blob, "threadId": "t", "mailboxIds": object{"a": true}, "keywords": object{"NotJunk": true}, "receivedAt": received, "size": float64(10 + n), "messageId": []any{blob}})
 		mail.contents[blob] = "Subject: " + blob
 	}
 	client, err := newMailboxClient(mail.serve(t), "forward-only")
@@ -348,10 +350,12 @@ func TestRehearsalProvesTheMigratedCopyAndRemovesIt(t *testing.T) {
 	f.onServer(func() {
 		for n, keyword := range []string{"$hasnoattachment", "$hasattachment", "$hasnoattachment"} {
 			child(f.mail.mails[n], "keywords")[keyword] = true
+			delete(child(f.mail.mails[n], "keywords"), "NotJunk")
+			child(f.mail.mails[n], "keywords")["notjunk"] = true
 		}
 	})
 	receipt, rc := f.run(t.Context())
-	want := regexp.MustCompile(`^EMAIL_STORE_REHEARSAL=PASS stage=complete backup_age_minutes=(299|300) restore_seconds=[0-9]+ copy_seconds=65 source_mib=190 target_mib=210 target_peak_mib=340 copy_tmp_mib=40 copy_memory_mib=512 setup_seconds=[0-9]+ ready_seconds=[0-9]+ spam_rules_before=66 spam_rules_after=68 total_seconds=[0-9]+ cleanup=VERIFIED\n$`)
+	want := regexp.MustCompile(`^EMAIL_STORE_REHEARSAL=PASS stage=complete backup_age_minutes=(299|300) restore_seconds=[0-9]+ copy_seconds=65 source_mib=190 target_mib=210 target_peak_mib=340 copy_tmp_mib=40 copy_memory_mib=512 copy_held_mib=300 setup_seconds=[0-9]+ ready_seconds=[0-9]+ spam_rules_before=66 spam_rules_after=68 total_seconds=[0-9]+ cleanup=VERIFIED\n$`)
 	if rc != 0 || !want.MatchString(receipt) {
 		t.Fatalf("exit %d, receipt %q", rc, receipt)
 	}
@@ -391,7 +395,7 @@ func TestRehearsalLetsTheSetupDecideAfterAnUnsyncedMarker(t *testing.T) {
 }
 
 func TestRehearsalReportsAFailureAndRemovesTheCopies(t *testing.T) {
-	const measured = "\nrehearsal seconds=3 source_mib=9 target_mib=1 peak_mib=1 tmp_mib=1 memory_mib=40\n"
+	const measured = "\nrehearsal seconds=3 source_mib=9 target_mib=1 peak_mib=1 tmp_mib=1 memory_mib=40 held_mib=9\n"
 	for name, test := range map[string]struct {
 		change      func(*rehearsalFixture)
 		want, stage string
@@ -449,12 +453,12 @@ func TestRehearsalReportsAFailureAndRemovesTheCopies(t *testing.T) {
 		"marker refused": {func(f *rehearsalFixture) { f.mail.refuse = "Mailbox/set create" }, "FAILED", "reader-marker", 2},
 		"lost a message": {func(f *rehearsalFixture) { f.onServer(func() { f.mail.messages-- }) }, "FAILED", "server-census-comparison", 2},
 		"another store":  {func(f *rehearsalFixture) { f.onServer(func() { f.mail.box["name"] = "other" }) }, "FAILED", "server-marker", 2},
-		"other flags":    {func(f *rehearsalFixture) { f.onServer(func() { f.mail.mails[2]["keywords"] = object{"$seen": true} }) }, "FAILED", "server-contents", 2},
-		"other thread":   {func(f *rehearsalFixture) { f.onServer(func() { f.mail.mails[1]["threadId"] = "u" }) }, "FAILED", "server-contents", 2},
-		"other bytes":    {func(f *rehearsalFixture) { f.onServer(func() { f.mail.contents["blob2"] = "x" }) }, "FAILED", "server-contents", 2},
-		"no bytes":       {func(f *rehearsalFixture) { f.mail.contents = nil }, "FAILED", "reader-contents", 2},
-		"no message":     {func(f *rehearsalFixture) { f.mail.mails = nil }, "FAILED", "reader-contents", 2},
-		"message gone":   {func(f *rehearsalFixture) { f.onServer(func() { f.mail.mails = f.mail.mails[:2] }) }, "FAILED", "server-contents", 2},
+		"other flags":    {func(f *rehearsalFixture) { f.onServer(func() { f.mail.mails[2]["keywords"] = object{"$seen": true} }) }, "FAILED", "server-contents-differ", 2},
+		"other thread":   {func(f *rehearsalFixture) { f.onServer(func() { f.mail.mails[1]["threadId"] = "u" }) }, "FAILED", "server-contents-differ", 2},
+		"other bytes":    {func(f *rehearsalFixture) { f.onServer(func() { f.mail.contents["blob2"] = "x" }) }, "FAILED", "server-contents-differ", 2},
+		"no bytes":       {func(f *rehearsalFixture) { f.mail.contents = nil }, "FAILED", "reader-contents-read-download-shape", 2},
+		"no message":     {func(f *rehearsalFixture) { f.mail.mails = nil }, "FAILED", "reader-contents-read-get-shape", 2},
+		"message gone":   {func(f *rehearsalFixture) { f.onServer(func() { f.mail.mails = f.mail.mails[:2] }) }, "FAILED", "server-contents-differ", 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newRehearsal(t)
@@ -522,7 +526,7 @@ func TestRehearsalMeasuringNeverChangesTheMigrationsExit(t *testing.T) {
 		df, migrate, kill string
 		sizes             string
 	}{
-		"measured":         {df: "echo head; echo dev 9 7 1 1% /x", migrate: "sleep 2", sizes: "source_mib=7 target_mib=7 peak_mib=7 tmp_mib=7"},
+		"measured":         {df: "echo head; case $2 in /tmp) echo dev 9 5 ;; *) echo dev 9 7 ;; esac", migrate: "sleep 2", sizes: "source_mib=7 target_mib=7 peak_mib=7 tmp_mib=5 "},
 		"df fails":         {df: "exit 1", migrate: "sleep 1", sizes: "source_mib=0 target_mib=0 peak_mib=0 tmp_mib=0"},
 		"df prints words":  {df: "echo head; echo dev 9 many 1", migrate: "sleep 1", sizes: "source_mib=0 target_mib=0 peak_mib=0 tmp_mib=0"},
 		"sampler dies":     {df: "echo head; echo dev 9 7 1 1% /x", migrate: "sleep 1; kill -9 $(cat DIR/sampler); sleep 1", kill: "echo $sampler >DIR/sampler\n", sizes: "source_mib=7 target_mib=7 peak_mib=7 tmp_mib=7"},
@@ -534,6 +538,7 @@ func TestRehearsalMeasuringNeverChangesTheMigrationsExit(t *testing.T) {
 				t.Parallel()
 				dir := t.TempDir()
 				err := os.Mkdir(filepath.Join(dir, "tmp"), 0o700)
+				err = errors.Join(err, os.WriteFile(filepath.Join(dir, "stat"), []byte("anon 1048576\nfile 1073741824\nshmem 2097152\nslab_reclaimable 1073741824\nslab_unreclaimable 4194304\nsock 1073741824\n"), 0o600))
 				for file, body := range map[string]string{"df": test.df, "migrate": test.migrate + "\necho ran\nexit " + fmt.Sprint(exit)} {
 					err = errors.Join(err, os.WriteFile(filepath.Join(dir, file), []byte("#!/bin/sh\n"+strings.ReplaceAll(body, "DIR", dir)+"\n"), 0o700)) // #nosec G306 -- an executable stand-in.
 				}
@@ -541,13 +546,14 @@ func TestRehearsalMeasuringNeverChangesTheMigrationsExit(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, "tmp"), 0o700) }) // #nosec G302 -- a directory.
-				script := strings.NewReplacer("/usr/local/bin/private-mail-bootstrap", filepath.Join(dir, "migrate"), "/tmp/peak", filepath.Join(dir, "tmp/peak"), "sampler=$!\n", "sampler=$!\n"+strings.ReplaceAll(test.kill, "DIR", dir)).Replace(migrateScript)
+				script := strings.NewReplacer("/usr/local/bin/private-mail-bootstrap", filepath.Join(dir, "migrate"), "/tmp/peak", filepath.Join(dir, "tmp/peak"), "/sys/fs/cgroup/memory.stat", filepath.Join(dir, "stat"), "sampler=$!\n", "sampler=$!\n"+strings.ReplaceAll(test.kill, "DIR", dir)).Replace(migrateScript)
 				command := exec.CommandContext(t.Context(), "/bin/sh", "-euc", script) // #nosec G204 -- the script under test.
 				command.Env = []string{"PATH=" + dir + ":/usr/bin:/bin"}
 				var output bytes.Buffer
 				command.Stdout = &output
 				_ = command.Run()
-				if got := command.ProcessState.ExitCode(); got != exit || !strings.Contains(output.String(), "ran\n") || !strings.Contains(output.String(), test.sizes) || migrateMeasure.FindString(output.String()) == "" {
+				if got := command.ProcessState.ExitCode(); got != exit || !strings.Contains(output.String(), "ran\n") || !strings.Contains(output.String(), test.sizes) || migrateMeasure.FindString(output.String()) == "" ||
+					name == "measured" && !strings.HasSuffix(output.String(), " held_mib=7\n") {
 					t.Fatalf("ended with %d: %s", got, output.String())
 				}
 			})

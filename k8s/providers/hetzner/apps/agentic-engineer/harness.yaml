@@ -21,7 +21,7 @@ spec:
   # plugin (scripts/kagent-claude-harness, devantler-tech/monorepo#4867, #4868).
   # Main publishes and signs it; move this pin after each publish.
   workload:
-    image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:938a4a7d0bf6a88972f554f8589c87b061ef71667b6b413ee1df309c12405f18
+    image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:450a9a7fe4bb00c4fb8f3bb88e4ec345edb529add17128439efe04df379a53d5
   substrate:
     workerPoolRef:
       name: agentic-engineer

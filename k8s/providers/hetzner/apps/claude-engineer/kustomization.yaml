@@ -5,9 +5,8 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - password.yaml
-  - external-secret-access.yaml
-  - external-secret-sign-in.yaml
+  - github-access-token.yaml
+  - external-secret-github.yaml
   - deployment.yaml
   - service.yaml
   - cilium-network-policy.yaml
@@ -18,3 +17,18 @@ resources:
   - egress-policy-github.yaml
   - agent-template.yaml
   - agent.yaml
+  - external-secret-sign-in.yaml
+  - job-proof.yaml
+configMapGenerator:
+  - name: claude-engineer-proof
+    namespace: agentic-engineer
+    files:
+      - proof/proof.sh
+      - proof/off.md
+      - proof/stop.md
+      - proof/probe.md
+generatorOptions:
+  disableNameSuffixHash: true
+  annotations:
+    # The script's own variables are not Flux's.
+    kustomize.toolkit.fluxcd.io/substitute: disabled

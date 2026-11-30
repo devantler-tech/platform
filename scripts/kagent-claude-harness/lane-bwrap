@@ -1,0 +1,79 @@
+#!/bin/sh
+# Stands in for bubblewrap, which Claude Code's sandbox starts for every command.
+#
+# In gVisor, where the lane runs, bubblewrap fails at one step: setting up the
+# loopback device of a new network namespace, which gVisor already has up. So
+# this makes that namespace first and hands bubblewrap the rest.
+#
+# It takes only the options it knows, and refuses a call that does not ask for a
+# network of its own exactly once and then names a command, rather than run one
+# in the run's own network. Nothing that lasts is writable, whatever was asked
+# for: a mount of /data, or over it, by whatever name, becomes read only, and what hides something
+# there stays as it is. The sign-in is dropped, which the first process inside
+# would otherwise still carry.
+set -eu
+unset CLAUDE_CODE_OAUTH_TOKEN
+if [ "$*" = --version ]; then
+  exec /usr/bin/bwrap --version
+fi
+lane_refuse() {
+  echo "bwrap: $1; nothing was run" >&2
+  exit 1
+}
+lane_networks=0
+lane_command=0
+lane_left=$#
+while [ "${lane_left}" -gt 0 ]; do
+  lane_arg="$1"
+  shift
+  lane_left=$((lane_left - 1))
+  case "${lane_arg}" in
+    --)
+      lane_command=1
+      break
+      ;;
+    --unshare-net)
+      lane_networks=$((lane_networks + 1))
+      continue
+      ;;
+    --new-session | --die-with-parent | --unshare-user | --unshare-pid) lane_values=0 ;;
+    --unsetenv | --tmpfs | --proc | --dev | --cap-drop) lane_values=1 ;;
+    --setenv | --ro-bind | --bind) lane_values=2 ;;
+    *) lane_refuse "an option this lane does not know" ;;
+  esac
+  if [ "${lane_left}" -lt "${lane_values}" ]; then
+    lane_refuse "an option without its value"
+  fi
+  if [ "${lane_arg}" = --bind ]; then
+    for lane_path in "$1" "$2"; do
+      case "${lane_path}" in
+        */../* | */.. | */./* | */. | *//*) lane_refuse "a mount that is no plain path" ;;
+        /*)
+          lane_path="$(/usr/bin/realpath -- "${lane_path}" 2>/dev/null)" || lane_refuse "a mount of nothing that is there"
+          case "${lane_path}" in
+            / | /data | /data/*) lane_arg=--ro-bind ;;
+          esac
+          ;;
+        *) lane_refuse "a mount that is no full path" ;;
+      esac
+    done
+  fi
+  set -- "$@" "${lane_arg}"
+  while [ "${lane_values}" -gt 0 ]; do
+    set -- "$@" "$1"
+    shift
+    lane_left=$((lane_left - 1))
+    lane_values=$((lane_values - 1))
+  done
+done
+if [ "${lane_command}" = 0 ] || [ "${lane_left}" = 0 ] || [ "${lane_networks}" != 1 ]; then
+  lane_refuse "not one command with exactly one network of its own"
+fi
+# The command is in front now, and the options taken from before it behind it.
+set -- "$@" --
+while [ "${lane_left}" -gt 0 ]; do
+  set -- "$@" "$1"
+  shift
+  lane_left=$((lane_left - 1))
+done
+exec /usr/local/libexec/claude-code/unshare --user --map-current-user --net -- /usr/bin/bwrap "$@"

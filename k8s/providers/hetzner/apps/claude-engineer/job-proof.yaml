@@ -1,0 +1,90 @@
+# Tests the lane's switch and then makes its one bounded run
+# (devantler-tech/monorepo#4940), started through kagent's API like the
+# API-credit lane's schedule. It starts nothing again by itself, and it is
+# removed once the proof is recorded. proof/proof.sh says what it does.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: claude-engineer-proof
+  namespace: agentic-engineer
+  annotations:
+    kustomize.toolkit.fluxcd.io/force: enabled
+spec:
+  # A pod that is moved goes on where it was: every start has a fixed request id.
+  backoffLimit: 2147483647
+  template:
+    metadata:
+      labels:
+        # The same way out as the API-credit lane's schedule: kagent's API and nothing else.
+        app: agentic-engineer-schedule
+    spec:
+      restartPolicy: Never
+      serviceAccountName: schedule
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: grpcurl
+          image: docker.io/fullstorydev/grpcurl:v1.9.3-alpine@sha256:4614424ed58e9b9837c48b6b8eadb9ef40491d5af3499bcc8b378e9c64a9e4a9
+          imagePullPolicy: IfNotPresent
+          command: ["cp", "/bin/grpcurl", "/tools/grpcurl"]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tools
+              mountPath: /tools
+      containers:
+        - name: proof
+          image: docker.io/badouralix/curl-jq:latest@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "/messages/proof.sh"]
+          env:
+            - name: WAIT_SECONDS
+              value: "420"
+            - name: REQUEST_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['batch.kubernetes.io/controller-uid']
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tools
+              mountPath: /tools
+              readOnly: true
+            - name: messages
+              mountPath: /messages
+              readOnly: true
+      volumes:
+        - name: tools
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: messages
+          configMap:
+            name: claude-engineer-proof

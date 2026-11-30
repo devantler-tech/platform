@@ -3,7 +3,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: claude-sign-in
-  namespace: agentic-engineer
+  namespace: kagent-credentials
 spec:
   selector:
     app.kubernetes.io/name: claude-sign-in

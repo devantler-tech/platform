@@ -33,11 +33,11 @@ unpinned_placement() {
   ' "$1" >/dev/null
 }
 
-# One writer on its existing claim, the restricted security settings, and both health probes.
+# One writer on its Longhorn V2 claim alone, the restricted security settings, and both health probes.
 store_contract() {
   jq -e '
     .spec.replicas == 1 and .spec.strategy.type == "Recreate" and
-    any(.spec.template.spec.volumes[]; .persistentVolumeClaim.claimName == "kubescape-storage") and
+    [.spec.template.spec.volumes[] | .persistentVolumeClaim.claimName // empty] == ["kubescape-storage-v2"] and
     .spec.template.spec.securityContext.seccompProfile.type == "RuntimeDefault" and
     (.spec.template.spec.containers | length) == 1 and
     (.spec.template.spec.containers[0] |
