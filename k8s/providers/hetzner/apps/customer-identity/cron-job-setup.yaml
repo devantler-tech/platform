@@ -198,6 +198,10 @@ spec:
                   value: "on"
                 - name: ADMIN_EMAIL
                   value: ned@devantler.tech
+                # One authorized test mail (platform#5030). Remove it once the
+                # run has sent it; see "One-shot test of the no-reply sender".
+                - name: NO_REPLY_TEST_NONCE
+                  value: no-reply-2026-12-01
               volumeMounts:
                 - name: setup-token
                   mountPath: /run/setup-token
