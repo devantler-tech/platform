@@ -70,12 +70,11 @@ spec:
             - name: AGENT_NAME
               value: agentic-engineer
             # The pace uses each month's credit up (maintainer direction,
-            # 2026-11-29; the monorepo's cadence guide, The kagent lane). This
-            # one starts a run every half hour until the end of November 2026, so
-            # that November's rest is used. It starts nothing in December: #6834
-            # sets the pace from then on, from what these runs cost.
+            # 2026-11-29; the monorepo's cadence guide, The kagent lane). Two
+            # runs a day cost about $180 a month: the runs of November's last two
+            # days averaged $2.86 (#6834).
             - name: SCHEDULE
-              value: "15,45 * 29,30 11 *"
+              value: "15 5,17 * * *"
             - name: TIME_ZONE
               value: Europe/Copenhagen
             # Running since 2026-11-15: after seven manual runs, the last two
