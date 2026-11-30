@@ -271,16 +271,16 @@ func TestMigrationRefusesBeforeItWritesToEitherVolume(t *testing.T) {
 		{"a writable source", "source volume", write("source/writable", "")},
 		{"a marked source", "source volume", write("source/"+storeGenerationMarker, storeGenerationV1)},
 		{"a source with a linked marker", "source volume", link("missing", "source/"+storeGenerationMarker)},
-		{"no source store", "source volume", func(t *testing.T, f *migrationFixture) { _ = os.RemoveAll(filepath.Join(f.source, "data")) }},
+		{"no source store", "source volume", func(_ *testing.T, f *migrationFixture) { _ = os.RemoveAll(filepath.Join(f.source, "data")) }},
 		{"a linked source store", "source volume", func(t *testing.T, f *migrationFixture) {
 			if err := os.Rename(filepath.Join(f.source, "data"), filepath.Join(f.source, "moved")); err != nil {
 				t.Fatal(err)
 			}
 			link("moved", "source/data")(t, f)
 		}},
-		{"no source lock", "source volume", func(t *testing.T, f *migrationFixture) { _ = os.Remove(filepath.Join(f.source, "data", "LOCK")) }},
+		{"no source lock", "source volume", func(_ *testing.T, f *migrationFixture) { _ = os.Remove(filepath.Join(f.source, "data", "LOCK")) }},
 		{"a server on the source", "source volume", func(t *testing.T, f *migrationFixture) { holdLock(t, filepath.Join(f.source, "data", "LOCK")) }},
-		{"no target", "target volume", func(t *testing.T, f *migrationFixture) { _ = os.Remove(f.target); f.target += "-missing" }},
+		{"no target", "target volume", func(_ *testing.T, f *migrationFixture) { _ = os.Remove(f.target); f.target += "-missing" }},
 		{"a target with a file", "target volume", write("target/file", "")},
 		{"a target with a hidden file", "target volume", write("target/.file", "")},
 		{"a target with a file named lost+found", "target volume", write("target/lost+found", "")},
