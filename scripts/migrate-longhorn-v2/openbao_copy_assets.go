@@ -71,7 +71,8 @@ done
 `
 	pod, mounts := p.volumePod("lh-openbao-copy-" + p.Run)
 	spec := valueObject(pod, "spec")
-	spec["activeDeadlineSeconds"] = float64(1200)
+	// An audit log of tens of gigabytes is read three times and written once.
+	spec["activeDeadlineSeconds"] = float64(3600)
 	volumes := value(spec, "volumes").([]any)
 	for _, kind := range [2]string{"data", "audit"} {
 		name := "source-" + kind
@@ -143,7 +144,7 @@ func openBaoVolumeContainer(name string, command, mounts []any) object {
 		},
 		"resources": object{
 			"requests": object{"cpu": "100m", "memory": "64Mi"},
-			"limits":   object{"cpu": "1", "memory": "256Mi"},
+			"limits":   object{"cpu": "2", "memory": "256Mi"},
 		},
 	}
 	if len(mounts) > 0 {
