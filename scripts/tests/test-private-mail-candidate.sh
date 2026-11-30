@@ -1,0 +1,295 @@
+#!/usr/bin/env bash
+# Native proof of the 1.x candidate image: its own server sets up an empty volume, sets
+# it up again, serves it, and refuses what it must. The recovery proof reads a copy of
+# its store. A store that 0.16.27 made is copied, set up and served. Usage: <candidate image>
+set -Eeuo pipefail
+trap 'printf "FAIL: candidate proof stopped at line %s\n" "$LINENO" >&2' ERR
+umask 077
+image=$1
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+scratch="$(mktemp -d)"
+name="mail-candidate-$(basename "$scratch" | tr '[:upper:]' '[:lower:]')"
+cleanup() {
+  docker rm -f "$name" >/dev/null 2>&1 || true
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
+fail() {
+  echo "FAIL: $1" >&2
+  exit 1
+}
+mkdir -p "$scratch/inputs" "$scratch/proof/inputs" "$scratch/data" "$scratch/tmp" "$scratch/etc/tls"
+printf '%s' '{"@type":"RocksDb","path":"/var/lib/stalwart/data","bufferSize":33554432,"cacheSize":33554432}' >"$scratch/etc/config.json"
+settings='"domain":"example.test","hostname":"mail.example.test","maintainer":"maintainer","agent":"agents","administrator":"operator"}'
+printf '{"runtimeVersion":"1.2.1",%s' "$settings" >"$scratch/inputs/settings.json"
+printf 'former-a@example.test former-b@example.test' >"$scratch/inputs/maintainer-aliases"
+for account in administrator maintainer agent; do
+  openssl rand -hex 32 | tr -d '\n' >"$scratch/inputs/$account-password"
+done
+printf 'AKIA%s' "$(openssl rand -hex 8 | tr 'a-f' 'A-F')" >"$scratch/inputs/relay-username"
+{
+  printf '\004'
+  openssl rand 32
+} | openssl base64 -A | tr -d '\n' >"$scratch/inputs/relay-password"
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=mail.example.test' \
+  -keyout "$scratch/etc/tls/tls.key" -out "$scratch/etc/tls/tls.crt" 2>/dev/null
+
+isolated=(--read-only --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges:true)
+run() {
+  docker run --rm --network none "${isolated[@]}" \
+    --mount "type=bind,source=$scratch/etc,target=/etc/stalwart,readonly" \
+    --mount "type=bind,source=$scratch/inputs,target=/etc/private-mail,readonly" \
+    --mount "type=bind,source=$scratch/${store:-data},target=/var/lib/stalwart" \
+    --mount "type=bind,source=$scratch/tmp,target=/tmp" "$@"
+}
+setup() { run "$image" --hostname=mail.example.test >"$scratch/setup.log" 2>&1; }
+serve() {
+  run --detach --name "$name" --entrypoint /usr/local/bin/stalwart "$image" --config /etc/stalwart/config.json >/dev/null
+  ready
+}
+ready() {
+  local attempt
+  for ((attempt = 0; attempt < 60; attempt++)); do
+    if docker exec "$name" curl --fail --silent --max-time 2 http://127.0.0.1:8080/healthz/ready >/dev/null 2>&1; then return 0; fi
+    sleep 1
+  done
+  fail 'the candidate server did not become ready'
+}
+stop() {
+  docker stop "$name" >/dev/null
+  # --rm removes the container only after it stopped.
+  while docker inspect "$name" >/dev/null 2>&1; do sleep 1; done
+}
+# One call as a declared account, whose password stays in a file.
+jmap_as() {
+  printf '{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail","urn:stalwart:jmap"],"methodCalls":%s}' "$3" |
+    docker exec -i "$name" /bin/sh -ec 'printf "user = \"%s@example.test:%s\"\n" "$1" "$(cat "/etc/private-mail/$2-password")" >/tmp/curl
+      curl --fail --silent --max-time 10 --config /tmp/curl --header "Content-Type: application/json" --data-binary @- http://127.0.0.1:8080/jmap' jmap "$1" "$2"
+}
+jmap() { jmap_as operator administrator "$1"; }
+change() { jmap "[[\"x:$1/set\",$2,\"0\"]]" | jq -e '.methodResponses[0][1] | (.updated // .created // {}) | length == 1' >/dev/null; }
+# The recovery proof's own client and reader, built from this revision.
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C "$root" test -c -o "$scratch/proof/native.test" ./scripts/verify-email-data-recovery
+cp "$scratch/inputs/maintainer-password" "$scratch/proof/inputs/"
+native() {
+  local proof=$1 network=$2
+  shift 2
+  if ! docker run --rm --network "$network" "${isolated[@]}" --env EMAIL_RECOVERY_NATIVE_TEST=1 --env EMAIL_RECOVERY_NATIVE_V1=1 "$@" \
+    --mount "type=bind,source=$scratch/proof,target=/proof" --entrypoint /proof/native.test "$image" \
+    -test.run "^$proof\$" -test.timeout 120s -test.v >"$scratch/native.log" 2>&1 ||
+    ! grep -Fq -- "--- PASS: $proof" "$scratch/native.log"; then
+    fail "$(cat "$scratch/native.log")"
+  fi
+}
+# The reader of the proof's Pod, on a copy of the store.
+reader() {
+  docker run --detach --name "$name" --network none "${isolated[@]}" \
+    --mount "type=bind,source=$scratch/etc,target=/etc/stalwart,readonly" \
+    --mount "type=bind,source=$scratch/copy,target=/var/lib/stalwart" \
+    --mount "type=bind,source=$scratch/tmp,target=/tmp" \
+    --env STALWART_RECOVERY_MODE=1 --env STALWART_RECOVERY_MODE_PORT=8080 --env STALWART_RECOVERY_ADMIN=reader:synthetic-reader-only \
+    --entrypoint /bin/sh "$image" -euc "$(cat "$scratch/proof/reader-command")" >/dev/null
+}
+# The check runs beside the server, with nothing but the inputs.
+expect_check() {
+  local status=0
+  docker run --rm --network "container:$name" "${isolated[@]}" \
+    --mount "type=bind,source=$scratch/inputs,target=/etc/private-mail,readonly" \
+    --entrypoint /usr/local/bin/private-mail-bootstrap "$image" check --url http://127.0.0.1:8080 --hostname=mail.example.test >"$scratch/check.log" 2>&1 || status=$?
+  if [ "$status" != "$1" ] || ! grep -Fq "$2" "$scratch/check.log"; then
+    fail "the drift check ended with $status, want $1 and: $2"
+  fi
+}
+expect_refusal() {
+  if setup; then fail "the setup accepted what its $1 check refuses"; fi
+  grep -Fq "$1:" "$scratch/setup.log" || fail "the setup did not refuse at its $1 check"
+}
+version() { docker run --rm --network none "${isolated[@]}" --entrypoint "/usr/local/bin/$1" "$image" --version; }
+
+[ "$(version stalwart)" = 1.2.1 ] || fail 'the image carries another server'
+[ "$(version stalwart-cli)" = 'stalwart-cli 2.0.1' ] || fail 'the image carries another CLI'
+webui=$(jq -er .sha256 "$root/scripts/private-mail-config/webui-v1-pins.json")
+[ "$(run --entrypoint /bin/cat "$image" "/usr/local/share/stalwart/webui-$webui.zip" | shasum -a 256 | cut -d ' ' -f 1)" = "$webui" ] || fail 'the image carries another Web Interface'
+
+setup || fail "the setup of an empty volume failed: $(cat "$scratch/setup.log")"
+[ "$(cat "$scratch/data/.private-mail-store-generation")" = 1 ] || fail 'the store is not marked as made by 1.x'
+setup || fail 'the setup of its own store failed'
+serve
+expect_check 0 'matches the declared configuration'
+echo 'PASS: the candidate sets up an empty volume, sets it up again and reads it back'
+
+imported='[]'
+for ((attempt = 0; attempt < 30; attempt++)); do
+  imported=$(jmap '[["x:SpamRule/query",{"limit":1,"calculateTotal":true},"0"],["x:SpamTag/query",{"limit":1,"calculateTotal":true},"1"],["x:SpamDnsblServer/query",{"limit":1,"calculateTotal":true},"2"],["x:MemoryLookupKey/query",{"limit":1,"calculateTotal":true},"3"]]' |
+    jq -c '[.methodResponses[][1].total]')
+  [ "$imported" != '[68,433,18,1008]' ] || break
+  sleep 1
+done
+[ "$imported" = '[68,433,18,1008]' ] || fail "the server imported other spam rules: $imported"
+echo 'PASS: the candidate imports the pinned spam rules without the shortened-link list'
+
+# The proof signs in with an app password, and counts an account that a person uses.
+jmap_as maintainer maintainer '[["x:AppPassword/set",{"create":{"app":{"description":"Recovery proof"}}},"0"]]' |
+  jq -er '.methodResponses[0][1].created.app.secret' >"$scratch/proof/client-password"
+# The administrator knows the account by the ID that mail clients use.
+mailbox=$(jmap '[["x:Account/query",{},"0"],["x:Account/get",{"#ids":{"resultOf":"0","name":"x:Account/query","path":"/ids"},"properties":["name"]},"1"]]' |
+  jq -er '.methodResponses[1][1].list[]|select(.name=="maintainer").id')
+inbox=$(jmap_as maintainer maintainer "[[\"Mailbox/query\",{\"accountId\":\"$mailbox\",\"filter\":{\"role\":\"inbox\"}},\"0\"]]" | jq -er '.methodResponses[0][1].ids[0]')
+jmap_as maintainer maintainer "[[\"Email/set\",{\"accountId\":\"$mailbox\",\"create\":{\"new\":{\"mailboxIds\":{\"$inbox\":true},\"subject\":\"Synthetic\"}}},\"0\"]]" |
+  jq -e '.methodResponses[0][1].created.new.id' >/dev/null
+native TestNativeRecoveryReaderSecurity none
+native TestNativeRecoveryMarkerLifecycle "container:$name"
+native TestNativeRecoveryPopulate "container:$name"
+stop
+serve
+native TestNativeRecoveryPopulatedCensus "container:$name"
+echo 'PASS: the recovery proof marks, reads and counts the serving store'
+
+for drift in 'SieveUserInterpreter|{"maxRedirects":1}|{"maxRedirects":0}' \
+  'Encryption|{"harvestKeys":{"match":{},"else":"true"}}|{"harvestKeys":{"match":{},"else":"false"}}' \
+  'Calendar|{"shareFreeBusy":true}|{"shareFreeBusy":false}'; do
+  IFS='|' read -r object wider declared <<<"$drift"
+  change "$object" "{\"update\":{\"singleton\":$wider}}"
+  expect_check 1 "drift in $object:"
+  change "$object" "{\"update\":{\"singleton\":$declared}}"
+done
+domain=$(jmap '[["x:Domain/query",{},"0"]]' | jq -er '.methodResponses[0][1].ids[0]')
+expect_check 0 'matches the declared configuration'
+change Account "{\"create\":{\"new\":{\"@type\":\"User\",\"name\":\"other\",\"domainId\":\"$domain\",\"roles\":{\"@type\":\"User\"}}}}"
+expect_check 1 'an account that is not declared'
+stop
+echo 'PASS: the drift check reports settings changed by hand and an undeclared account'
+
+# The restored copy, read and counted in the recovery mode of the proof's reader.
+run --mount "type=bind,source=$scratch,target=/scratch" --entrypoint /bin/cp "$image" -a /scratch/data /scratch/copy
+reader
+ready
+native TestNativeRecoveryPopulatedCensus "container:$name" --env EMAIL_RECOVERY_NATIVE_COPY=1
+docker stop "$name" >/dev/null
+docker rm "$name" >/dev/null
+
+# A refusal comes before a server opens the store, so every file stays as it was.
+store_files() (
+  cd "$scratch/${1:-data}/data"
+  find . -type f -print0 | sort -z | xargs -0 shasum -a 256
+)
+store_files >"$scratch/before"
+test -s "$scratch/before"
+store_files copy >"$scratch/before-copy"
+run --mount "type=bind,source=$scratch,target=/scratch" --entrypoint /bin/rm "$image" /scratch/copy/.private-mail-store-generation
+reader
+[ "$(docker wait "$name")" = 3 ] || fail 'the reader opened a copy that is not marked as made by 1.x'
+docker rm "$name" >/dev/null
+store_files copy | cmp -s - "$scratch/before-copy" || fail 'the reader changed a copy that it refused'
+echo 'PASS: the recovery proof reads a restored copy, and refuses one without the marker'
+run --entrypoint /bin/mv "$image" /var/lib/stalwart/.private-mail-store-generation /var/lib/stalwart/marker
+expect_refusal 'store generation'
+run --entrypoint /bin/mv "$image" /var/lib/stalwart/marker /var/lib/stalwart/.private-mail-store-generation
+printf '{%s' "$settings" >"$scratch/inputs/settings.json"
+expect_refusal 'tool versions'
+store_files | cmp -s - "$scratch/before" || fail 'a server opened a store that the setup refused'
+echo 'PASS: the candidate refuses an unmarked store and another server version'
+
+# The migration is for a store of 0.16.27. It opens neither volume of any other one.
+migrate() {
+  docker run --rm --network none "${isolated[@]}" \
+    --mount "type=bind,source=$scratch/$1,target=/source,readonly" \
+    --mount "type=bind,source=$scratch/$2,target=/target" \
+    --mount "type=bind,source=$scratch/tmp,target=/tmp" \
+    --entrypoint /usr/local/bin/private-mail-bootstrap "$image" migrate --source /source --target /target >"$scratch/migrate.log" 2>&1
+}
+expect_migration_refusal() {
+  local status=0
+  migrate "$1" "$2" || status=$?
+  if [ "$status" != 2 ] || ! grep -Fq "refused at its $3." "$scratch/migrate.log"; then
+    fail "the migration ended with $status, want a refusal at its $3: $(cat "$scratch/migrate.log")"
+  fi
+}
+# The tool itself, on a store and a state directory below the scratch directory.
+tool() {
+  docker run --rm --network none "${isolated[@]}" --mount "type=bind,source=$scratch,target=/scratch" \
+    --mount "type=bind,source=$scratch/tmp,target=/tmp" --entrypoint /usr/local/bin/stalwart-migrate "$image" "$@"
+}
+mkdir "$scratch/new"
+store_files copy >"$scratch/before-copy"
+expect_migration_refusal data new 'source volume'
+expect_migration_refusal copy data 'target volume'
+expect_migration_refusal copy new preparation
+store_files copy | cmp -s - "$scratch/before-copy" || fail 'a refused migration changed its source'
+[ -z "$(ls -A "$scratch/new")" ] || fail 'a refused migration wrote to its target'
+# The preparation can fail for other reasons. This is the tool's own.
+mkdir "$scratch/state"
+printf '%s' '{"@type":"RocksDb","path":"/scratch/copy/data"}' >"$scratch/copy.json"
+cp "$root/scripts/private-mail-config/migration-answers.toml" "$scratch/state/answers.toml"
+if tool prepare --non-interactive --source /scratch/copy.json --state /scratch/state >"$scratch/tool.log" 2>&1; then fail 'the tool prepared a store of 1.x'; fi
+grep -Fq 'the source is a v1 store' "$scratch/tool.log" || fail "the tool refused a store of 1.x for another reason: $(cat "$scratch/tool.log")"
+store_files copy | cmp -s - "$scratch/before-copy" || fail 'the tool changed a store of 1.x'
+echo 'PASS: the migration refuses a marked store, a used volume and a store of 1.x'
+
+# A store of the deployed version: its pinned server, CLI, interface and rules, and this
+# revision's setup.
+dockerfile="$root/scripts/private-mail-config/Dockerfile"
+old_server="$(sed -nE 's/^FROM (ghcr\.io\/stalwartlabs\/stalwart:[^ ]+)$/\1/p' "$dockerfile")"
+old_cli="$(sed -nE 's/^FROM (ghcr\.io\/stalwartlabs\/cli:[^ ]+) AS cli$/\1/p' "$dockerfile")"
+old_rules="$(sed -nE 's/^ADD --checksum=sha256:[0-9a-f]{64} (https:.*spam-filter-rules\.json\.gz) .*/\1/p' "$dockerfile")"
+old_rules_file="$(sed -nE 's/.*--output (.*)$/\1/p' "$dockerfile")"
+mkdir -p "$scratch/old/data" "$scratch/old/share" "$scratch/old/webui" "$scratch/old/migrated"
+docker run --rm --network none "${isolated[@]}" --entrypoint /bin/cat "$image" /usr/local/bin/private-mail-bootstrap >"$scratch/old/bootstrap"
+extract="$(docker create "$old_cli")"
+docker cp "$extract:/usr/local/bin/stalwart-cli" "$scratch/old/stalwart-cli" >/dev/null
+docker rm "$extract" >/dev/null
+chmod 755 "$scratch/old/bootstrap" "$scratch/old/stalwart-cli"
+bash "$root/scripts/private-mail-config/stage-webui.sh" "$scratch/old/webui" 0.16.27 >/dev/null
+cp "$scratch/old/webui/webui.zip" "$scratch/old/share/webui-$(jq -er .sha256 "$root/scripts/private-mail-config/webui-pins.json").zip"
+# The command derives them from the reviewed release only.
+curl --disable --fail --silent --show-error --location --max-time 60 --proto '=https' --proto-redir '=https' --output "$scratch/old/rules.json.gz" "$old_rules"
+docker run --rm --network none "${isolated[@]}" --mount "type=bind,source=$scratch/old,target=/old" \
+  --entrypoint /old/bootstrap "$old_server" spam-rules --input /old/rules.json.gz --output "/old/share/$(basename "$old_rules_file")" >/dev/null
+old() {
+  store=old/data run --cap-add NET_BIND_SERVICE \
+    --mount "type=bind,source=$scratch/old/bootstrap,target=/usr/local/bin/private-mail-bootstrap,readonly" \
+    --mount "type=bind,source=$scratch/old/stalwart-cli,target=/usr/local/bin/stalwart-cli,readonly" \
+    --mount "type=bind,source=$scratch/old/share,target=/usr/local/share/stalwart,readonly" "$@"
+}
+for _ in first second; do
+  old --entrypoint /usr/local/bin/private-mail-bootstrap "$old_server" bootstrap --hostname=mail.example.test >"$scratch/setup.log" 2>&1 ||
+    fail "the 0.16.27 setup failed: $(cat "$scratch/setup.log")"
+done
+old --detach --name "$name" --entrypoint /usr/local/bin/stalwart "$old_server" --config /etc/stalwart/config.json >/dev/null
+ready
+for ((attempt = 0; attempt < 30; attempt++)); do
+  [ "$(jmap '[["x:SpamTag/query",{"limit":1,"calculateTotal":true},"0"]]' | jq .methodResponses[0][1].total)" != 403 ] || break
+  sleep 1
+done
+mailbox=$(jmap '[["x:Account/query",{},"0"],["x:Account/get",{"#ids":{"resultOf":"0","name":"x:Account/query","path":"/ids"},"properties":["name"]},"1"]]' |
+  jq -er '.methodResponses[1][1].list[]|select(.name=="maintainer").id')
+inbox=$(jmap_as maintainer maintainer "[[\"Mailbox/query\",{\"accountId\":\"$mailbox\",\"filter\":{\"role\":\"inbox\"}},\"0\"]]" | jq -er '.methodResponses[0][1].ids[0]')
+jmap_as maintainer maintainer "[[\"Email/set\",{\"accountId\":\"$mailbox\",\"create\":{\"new\":{\"mailboxIds\":{\"$inbox\":true},\"subject\":\"Synthetic\",\"textBody\":[{\"partId\":\"t\",\"type\":\"text/plain\"}],\"bodyValues\":{\"t\":{\"value\":\"Synthetic body.\"}}}}},\"0\"]]" |
+  jq -e '.methodResponses[0][1].created.new.id' >/dev/null
+jmap_as maintainer maintainer '[["x:AppPassword/set",{"create":{"app":{"description":"Kept"}}},"0"]]' |
+  jq -er '.methodResponses[0][1].created.app.secret' >"$scratch/app-password"
+# What a person would miss, with every identifier.
+person() {
+  printf 'user = "maintainer@example.test:%s"\n' "$(cat "$scratch/app-password")" >"$scratch/tmp/person"
+  printf '%s' '{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"methodCalls":[["Mailbox/get",{"accountId":"'"$mailbox"'","ids":null,"properties":["id","name","role"]},"0"],["Email/query",{"accountId":"'"$mailbox"'"},"1"],["Email/get",{"accountId":"'"$mailbox"'","#ids":{"resultOf":"1","name":"Email/query","path":"/ids"},"properties":["id","blobId","threadId","mailboxIds","subject","textBody","bodyValues"],"fetchTextBodyValues":true},"2"]]}' |
+    docker exec -i "$name" curl --fail --silent --max-time 10 --config /tmp/person --header 'Content-Type: application/json' --data-binary @- http://127.0.0.1:8080/jmap |
+    jq -Se '[.methodResponses[0][1].list,.methodResponses[2][1].list]|if (.[1]|length)==1 then map(sort_by(.id)) else error("the message is missing") end'
+}
+person >"$scratch/person-old"
+stop
+store_files old/data >"$scratch/before-old"
+migrate old/data old/migrated || fail "the migration of a store of 0.16.27 failed: $(cat "$scratch/migrate.log")"
+[ "$(cat "$scratch/old/migrated/.private-mail-store-generation")" = 1 ] || fail 'the migrated store is not marked as made by 1.x'
+store_files old/data | cmp -s - "$scratch/before-old" || fail 'the migration changed its source'
+# The reviewed losses are the ones this tool reports for this store, with none left over.
+tool report --state /scratch/old/migrated/.private-mail-migration --severity warning --format json |
+  jq -r '.[].message' | sed -E 's/^warning: x:([A-Za-z]+)(\/[a-z0-9]+)?/\1/' | LC_ALL=C sort -u >"$scratch/losses"
+diff "$root/scripts/private-mail-config/migration-losses.txt" "$scratch/losses" || fail 'the tool reports other losses than the reviewed ones'
+printf '{"runtimeVersion":"1.2.1",%s' "$settings" >"$scratch/inputs/settings.json"
+store=old/migrated setup || fail "the setup of the migrated store failed: $(cat "$scratch/setup.log")"
+store=old/migrated serve
+person >"$scratch/person-new"
+cmp -s "$scratch/person-old" "$scratch/person-new" || fail 'the migrated account differs'
+expect_check 0 'matches the declared configuration'
+stop
+echo 'PASS: the migration copies a store of 0.16.27, and the candidate sets it up and serves it'

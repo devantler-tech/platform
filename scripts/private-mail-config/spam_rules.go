@@ -15,21 +15,23 @@ import (
 	"syscall"
 )
 
-// The spam filter imports its rules from this file at a normal start that
+// The spam filter imports its rules from a file of the image at a normal start that
 // finds no stored rule. The image derives it at build time from the pinned
-// stalwartlabs/spam-filter v3.0.2 release, the last in the 0.16 rule format,
-// so the server never fetches the unpinned upstream URL that egress blocks.
+// stalwartlabs/spam-filter release for its server's rule format, so the server never
+// fetches the unpinned upstream URL that egress blocks.
 const (
-	// upstreamSpamRulesURL is the server's own default rules source, in both
-	// v0.16.27 and v1.0.3 (registry/src/schema/structs_impl.rs).
-	upstreamSpamRulesURL = "https://github.com/stalwartlabs/spam-filter/releases/latest/download/spam-filter-rules.json.gz"
-	spamRulesPath        = "/usr/local/share/stalwart/spam-filter-rules-v3.0.2.json"
-	spamRulesSHA256      = "1d3a66f6fa9a32f711c5b3a73853663eff27c994a46e8f6a0db64a9b2a580f52"
+	spamRulesPath     = "/usr/local/share/stalwart/spam-filter-rules-v3.0.2.json"
+	spamRulesSHA256   = "1d3a66f6fa9a32f711c5b3a73853663eff27c994a46e8f6a0db64a9b2a580f52"
+	spamRulesV1Path   = "/usr/local/share/stalwart/spam-filter-rules-v3.0.5.json"
+	spamRulesV1SHA256 = "206c77a5092ea887d27dee286d9c32029ef128594fe84e342e9b197644b03032"
 )
 
-// The reviewed object counts of the pinned release, per type and per lookup.
+// The reviewed object counts of each pinned release, and the keys per lookup of both.
 var (
-	spamRulesCounts     = map[string]int{"SpamRule": 66, "SpamTag": 403, "SpamFileExtension": 132, "SpamDnsblServer": 18, "HttpLookup": 4, "MemoryLookupKey": 2084}
+	spamRulesCounts = map[string]map[string]int{
+		spamRulesSHA256:   {"SpamRule": 66, "SpamTag": 403, "SpamFileExtension": 132, "SpamDnsblServer": 18, "HttpLookup": 4, "MemoryLookupKey": 2084},
+		spamRulesV1SHA256: {"SpamRule": 68, "SpamTag": 433, "SpamFileExtension": 132, "SpamDnsblServer": 18, "HttpLookup": 4, "MemoryLookupKey": 2084},
+	}
 	spamRulesNamespaces = map[string]int{"url-redirectors": 1076, "trusted-domains": 828, "surbl-hashbl": 180}
 )
 
@@ -37,10 +39,11 @@ var (
 // only for a host in this lookup, so leaving its keys out turns the check off.
 const shortenedLinkNamespace = "url-redirectors"
 
-// deriveSpamRules accepts only the pinned release bytes.
+// deriveSpamRules accepts only the bytes of a pinned release.
 func deriveSpamRules(release []byte) ([]byte, error) {
 	digest := sha256.Sum256(release)
-	if hex.EncodeToString(digest[:]) != spamRulesSHA256 {
+	counts, pinned := spamRulesCounts[hex.EncodeToString(digest[:])]
+	if !pinned {
 		return nil, errConfiguration
 	}
 	reader, err := gzip.NewReader(bytes.NewReader(release))
@@ -51,12 +54,12 @@ func deriveSpamRules(release []byte) ([]byte, error) {
 	if err != nil || len(content) > 4<<20 || reader.Close() != nil {
 		return nil, errConfiguration
 	}
-	return filterSpamRules(content)
+	return filterSpamRules(content, counts)
 }
 
 // filterSpamRules refuses content other than the reviewed release and leaves
 // out only the shortened-link lookup keys.
-func filterSpamRules(content []byte) ([]byte, error) {
+func filterSpamRules(content []byte, reviewed map[string]int) ([]byte, error) {
 	var objects map[string][]json.RawMessage
 	decoder := json.NewDecoder(bytes.NewReader(content))
 	if decoder.Decode(&objects) != nil || decoder.Decode(new(any)) != io.EOF {
@@ -66,7 +69,7 @@ func filterSpamRules(content []byte) ([]byte, error) {
 	for kind, values := range objects {
 		counts[kind] = len(values)
 	}
-	if !reflect.DeepEqual(counts, spamRulesCounts) {
+	if !reflect.DeepEqual(counts, reviewed) {
 		return nil, errConfiguration
 	}
 	namespaces := map[string]int{}

@@ -366,8 +366,8 @@ Known unversioned local resources and earlier digest-qualified resources are
 accepted only as input to reconciliation to the active image's verified pin.
 
 Apply the private plan with the official Stalwart CLI pinned for the selected
-server profile. The deployed 0.16.27 profile uses CLI 1.0.13. The 1.0.2 and
-1.0.3 profiles require CLI 1.0.14. Authenticate through the environment from
+server profile. The deployed 0.16.27 profile uses CLI 1.0.13. The 1.2.1
+profile requires CLI 2.0.1. Authenticate through the environment from
 mounted credentials. Capture both output streams privately, check every
 operation and read back the resulting policy.
 Do not enable debug output, print plans or put passwords in command arguments.
@@ -425,35 +425,69 @@ the pin therefore changes the native resource URL and invalidates Stalwart's
 cached ZIP while preserving the Application identity; verifying an image file
 at a permanent URL alone would still permit a previously cached interface.
 
-The compiler accepts an explicit `runtimeVersion` of `0.16.27`, `1.0.2`, or
-`1.0.3`. Omitting it selects the deployed 0.16.27 schema. Unknown, empty, null
-or duplicate selectors are refused. Both 1.0 profiles use native property
-names, audited normal-user permissions, and Web Interface 2.0.4. Their inventory
-and alias checks reject foreign or mixed schema fields. Before a server opens
+The compiler accepts an explicit `runtimeVersion` of `0.16.27` or `1.2.1`.
+Omitting it selects the deployed 0.16.27 schema. Unknown, empty, null
+or duplicate selectors are refused. The 1.2.1 profile declares the same policy with
+its native property names, audited normal-user permissions, Web Interface 2.1.2
+and spam-filter v3.0.5. It also turns off what 0.16.27 does not have: learning
+the keys of outside senders, and showing every account when the others are busy.
+Its inventory and alias checks reject foreign or mixed schema fields. Before a server opens
 the datastore, every profile requires its exact server version and CLI: 1.0.13
-for 0.16.27, and 1.0.14 for the 1.0 profiles.
-To stage the verified 1.0.3 asset, run this from the repository root with
+for 0.16.27, and 2.0.1 for 1.2.1.
+To stage the verified 1.2.1 asset, run this from the repository root with
 `build_dir` set to an existing absolute build directory.
 
 ```bash
-bash scripts/private-mail-config/stage-webui.sh "$build_dir" 1.0.3
+bash scripts/private-mail-config/stage-webui.sh "$build_dir" 1.2.1
 ```
 
-The 1.0.3 profile supports the full OAuth scope needed for recovery administrator
-sign-in through a registered Web Interface client. The default container build
-uses the deployed baseline. The publisher builds the 0.16.27 and 1.0.3 profiles
-from their pinned server, CLI and Web Interface inputs. It checks the versions
-inside the built 1.0.3 image without network access. Protected main publishes
-the candidate to a separate image repository so the 0.16 recovery reader can
-continue to require the legacy image repository. Selecting the candidate for
-serving requires a separate deployment.
+The default container build uses the deployed baseline. The publisher builds the 0.16.27 and 1.2.1 profiles
+from their pinned server, CLI, Web Interface and spam rules inputs. Without network
+access, `scripts/tests/test-private-mail-candidate.sh` sets up an empty volume with
+the built 1.2.1 image, sets it up again, serves and checks it, and proves what the
+image refuses. Protected main publishes
+the candidate to a separate image repository, so the recovery reader knows the
+generation of the store it may open from the image that the deployment declares.
+Selecting the candidate for serving requires a separate deployment.
 
 Selecting a schema does not migrate a datastore. Stalwart 1.0 refuses stores
 created before 1.0. A 1.x server damages a 0.16 store by opening it, so the
 setup decides before it starts one: a store that 1.x made has the file
 `.private-mail-store-generation` beside it, and a 0.16 store has none. The
-0.16.27 profile refuses a volume with that file. The 1.0 profiles refuse a store
-without it, and write it on an empty volume before the first start.
+0.16.27 profile refuses a volume with that file. The 1.2.1 profile refuses a store
+without it, and writes it on an empty volume before the first start.
+
+The 1.2.1 image carries stalwart-migrate 1.0.8, pinned by digest, and the command
+that runs it: `private-mail-bootstrap migrate --source <volume> --target <volume>`.
+It needs no credential and no network. Before it writes anything it requires the
+exact tool versions, a source volume that is read-only and holds an unmarked store
+that no server on the node has open, an empty target, an answer to every question
+of the tool, and, in a scratch copy without any mail, an empty outgoing queue, every
+account and no unknown loss. Then it puts a marker that both profiles refuse on the
+target, copies and compares the whole store, and accepts exactly the reported losses
+in `migration-losses.txt`: settings that 1.x does not have. The marker of a 1.x store
+replaces the first one last. The tool's state, which its rollback needs and which
+holds secrets, stays beside the store in `.private-mail-migration`. Nothing runs the
+command yet. Its exit says what to do with the new volume:
+
+- 0: the store is migrated and verified.
+- 2: nothing was written. Both volumes can be used again.
+- 3: no server and no later run accepts it. Discard it and use a new one.
+- 4: the store is migrated and verified, but the result was not reported or the marker
+  may not be on the disk. Keep it, run no migration again, mount it anew, and let the setup decide.
+
+A run that is killed leaves its scratch copy in `/tmp`, and it holds the settings and
+the queue. `/tmp` must therefore be memory that ends with the Pod.
+
+The store does not record which 0.16 release wrote it, and the tool accepts only
+what 0.16.27 wrote, so the deployed version must be 0.16.27. Some things do not
+survive, and the tool does not report all of them:
+
+- A vacation reply keeps answering as an ordinary filter script, but shows as off,
+  and turning it off there does not stop it. End it before the copy.
+- Sign-ins of web applications end, and calendar, contact and file apps fetch
+  everything once more. The search index is built again.
+- The spam rules stay those of 0.16 until the update-rules task has run.
 
 A coordinated upgrade requires the
 [upstream migration procedure](https://stalw.art/docs/migration/upgrade-0-16/):

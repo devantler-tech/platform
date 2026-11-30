@@ -59,3 +59,16 @@ reconciliation work again.
 Do not delete or recreate the PVC, reinstall the chart, change file ownership
 recursively, or remove the namespace label on its own. None of those reverses
 this setting.
+
+## Data on Longhorn V2
+
+[`patches/serve-data-from-longhorn-v2.yaml`](patches/serve-data-from-longhorn-v2.yaml)
+moves the data volume to the `actual-budget-data-v2` claim
+([#5809](https://github.com/devantler-tech/platform/issues/5809)). Its init
+container copies the chart's claim once, compares every file, and refuses to
+start the app when a check fails. The chart's claim stays as the rollback copy:
+do not delete it.
+
+The init container also refuses to start when the original changed after the
+copy. Only a rollback to the original can cause that, and then each claim holds
+data the other does not. Compare them before choosing one.

@@ -96,20 +96,20 @@ func TestEveryRuntimeChecksMatchedToolsBeforeOpeningTheDatastore(t *testing.T) {
 		starts                bool
 	}{
 		{"", "0.16.27", "stalwart-cli 1.0.13", true},
-		{"", "1.0.3", "stalwart-cli 1.0.14", false},
+		{"", "1.2.1", "stalwart-cli 2.0.1", false},
 		{"", "1.2.1", "stalwart-cli 1.0.13", false},
 		{"", "0.16.28", "stalwart-cli 1.0.13", false},
-		{"", "0.16.27", "stalwart-cli 1.0.14", false},
+		{"", "0.16.27", "stalwart-cli 2.0.1", false},
 		{"0.16.27", "0.16.27", "stalwart-cli 1.0.13", true},
-		{"0.16.27", "1.0.3", "stalwart-cli 1.0.13", false},
+		{"0.16.27", "1.2.1", "stalwart-cli 1.0.13", false},
 		{"0.16.27", "", "stalwart-cli 1.0.13", false},
 		{"0.16.27", "0.16.27", "", false},
-		{"1.0.2", "1.0.2", "stalwart-cli 1.0.14", true},
-		{"1.0.2", "0.16.27", "stalwart-cli 1.0.14", false},
-		{"1.0.2", "1.0.2", "stalwart-cli 1.0.13", false},
-		{"1.0.2", "1.0.2 extra", "stalwart-cli 1.0.14", false},
-		{"1.0.3", "1.0.3", "stalwart-cli 1.0.14", true},
-		{"1.0.3", "1.0.2", "stalwart-cli 1.0.14", false},
+		{"1.2.1", "1.2.1", "stalwart-cli 2.0.1", true},
+		{"1.2.1", "0.16.27", "stalwart-cli 2.0.1", false},
+		{"1.2.1", "1.2.0", "stalwart-cli 2.0.1", false},
+		{"1.2.1", "1.2.1 extra", "stalwart-cli 2.0.1", false},
+		{"1.2.1", "1.2.1", "stalwart-cli 1.0.13", false},
+		{"1.2.1", "1.2.1", "stalwart-cli 2.0.0", false},
 	} {
 		t.Run(tc.selected+"/"+tc.server+"/"+tc.cli, func(t *testing.T) {
 			r, started := runtimeFixture(t, toolVersions{tc.server, tc.cli})

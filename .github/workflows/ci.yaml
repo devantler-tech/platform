@@ -659,6 +659,8 @@ jobs:
               - 'scripts/tests/test-agentic-engineer-lane-store-gateway.sh'
               - 'scripts/tests/test-agentic-engineer-cluster-reader.sh'
               - 'scripts/tests/test-claude-engineer-lane.sh'
+              - 'scripts/tests/test-codex-engineer-lane.sh'
+              - 'scripts/tests/test-kagent-gateway-paths.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
               - 'scripts/kagent-claude-harness/**'
               - 'scripts/tests/test-anthropic-proxy-envoy-config.sh'
@@ -2764,6 +2766,13 @@ jobs:
           shellcheck scripts/tests/test-agentic-engineer-cluster-reader.sh
           bash scripts/tests/test-agentic-engineer-cluster-reader.sh
 
+      - name: 🚪 Validate what a kagent run reaches of the controller
+        if: needs.changes.outputs.k8s == 'true'
+        # One rule admits the gateway, to the services a run calls and nothing else.
+        run: |
+          shellcheck scripts/tests/test-kagent-gateway-paths.sh
+          bash scripts/tests/test-kagent-gateway-paths.sh
+
       - name: 🧠 Validate the kagent harness plugin wrapper
         if: needs.changes.outputs.k8s == 'true'
         # Runs the image's real `claude` wrapper against a stub Claude Code: a
@@ -2780,6 +2789,15 @@ jobs:
         run: |
           shellcheck scripts/tests/test-claude-engineer-lane.sh
           bash scripts/tests/test-claude-engineer-lane.sh
+
+      - name: 🤖 Validate the Codex engineer lane
+        if: needs.changes.outputs.k8s == 'true'
+        # Runs the lane's real scripts in its own image against a stub Codex, and
+        # checks its rendered limits: suspended, one run at a time, the sign-in out
+        # of logs and transcripts, the named hosts only, and no per-token route.
+        run: |
+          shellcheck scripts/tests/test-codex-engineer-lane.sh
+          bash scripts/tests/test-codex-engineer-lane.sh
 
       - name: 🔑 Validate the Anthropic proxy's Envoy bootstrap
         if: needs.changes.outputs.k8s == 'true'

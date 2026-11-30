@@ -66,7 +66,10 @@ on separate nodes and disks.
 A single reviewed administration declaration supplies the exact runtime digest
 for both source validation and the recovery reader. The declared binary base must
 remain compatible with the native datastore proof; missing or changed facts stop
-preflight before the diagnostic message is created.
+preflight before the diagnostic message is created. The declaration may select the
+1.2.1 image by its repository; the publisher must then build that image from the
+server proved here. The reader opens only a store of its image's generation: a 1.x
+store carries the file `.private-mail-store-generation`, a 0.16 store has none.
 Source validation accepts the administration profile and its optional named
 client proxy only when every component uses that reviewed bundle. Each component
 must be ready with a runtime image identity and a valid restart count. Both are

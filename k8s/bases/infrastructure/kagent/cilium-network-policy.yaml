@@ -1,6 +1,6 @@
-# kagent's controller, UI and database. The controller serves its APIs on 8083
-# to agents (through Substrate's egress gateway) and to the Agentic Engineer's
-# schedule Job, and calls the Substrate API, router and IdP.
+# kagent's controller, UI and database. The controller serves its APIs on 8083: to
+# runs, through Substrate's egress gateway, only what they need of it, and to the
+# Agentic Engineer's schedule Job. It calls the Substrate API, router and IdP.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -16,6 +16,18 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: ate-system
             app: atenet-egress
+      toPorts:
+        - ports:
+            - port: "8083"
+              protocol: TCP
+          rules:
+            http:
+              # What a run needs of the controller: its start-up bundle and its
+              # task's state. Everything else it serves is for kagent's UI and
+              # the schedule Job.
+              - method: "^POST$"
+                path: '^/kagent[.]runtime[.]v1[.](BootstrapService|TaskStoreService)/[A-Za-z]+$'
+    - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: agentic-engineer
             app: agentic-engineer-schedule

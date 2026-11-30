@@ -104,7 +104,7 @@ func TestSpamRulesRefuseAnotherRelease(t *testing.T) {
 	if bytes.Equal(recompressed.Bytes(), upstream) {
 		t.Fatal("recompression reproduced the pinned bytes; the control proves nothing")
 	}
-	if _, err := filterSpamRules(gunzipFixture(t, recompressed.Bytes())); err != nil {
+	if _, err := filterSpamRules(gunzipFixture(t, recompressed.Bytes()), spamRulesCounts[spamRulesSHA256]); err != nil {
 		t.Fatal("recompressed content no longer passes the count checks; the control proves nothing")
 	}
 	for name, data := range map[string][]byte{
@@ -137,7 +137,7 @@ func TestSpamRulesRefuseCountDrift(t *testing.T) {
 	key := func(namespace string) json.RawMessage {
 		return json.RawMessage(`{"key":"drift.example","namespace":"` + namespace + `","isGlobPattern":false}`)
 	}
-	if _, err := filterSpamRules(mutate(func(map[string][]json.RawMessage) {})); err != nil {
+	if _, err := filterSpamRules(mutate(func(map[string][]json.RawMessage) {}), spamRulesCounts[spamRulesSHA256]); err != nil {
 		t.Fatal("reviewed content refused")
 	}
 	for name, change := range map[string]func(map[string][]json.RawMessage){
@@ -157,12 +157,12 @@ func TestSpamRulesRefuseCountDrift(t *testing.T) {
 			}
 		},
 	} {
-		if _, err := filterSpamRules(mutate(change)); err == nil {
+		if _, err := filterSpamRules(mutate(change), spamRulesCounts[spamRulesSHA256]); err == nil {
 			t.Fatalf("%s: drifted content accepted", name)
 		}
 	}
 	for name, data := range map[string][]byte{"not JSON": []byte("{"), "trailing value": append(append([]byte{}, content...), []byte(" {}")...)} {
-		if _, err := filterSpamRules(data); err == nil {
+		if _, err := filterSpamRules(data, spamRulesCounts[spamRulesSHA256]); err == nil {
 			t.Fatalf("%s accepted", name)
 		}
 	}
@@ -239,12 +239,11 @@ func TestSpamRulesLoadFromTheImageCopy(t *testing.T) {
 	if ops := planObjects(t); !reflect.DeepEqual(ops["SpamSettings"].Value, map[string]any{"spamFilterRulesUrl": "file://" + spamRulesPath}) {
 		t.Fatal("the audited schema does not load the image copy")
 	}
-	// A store migrated from 0.16 holds the file URL, and the candidate image
-	// carries the 0.16 file, so the 1.x plan must reset it to its own default.
+	// 1.x has another rule format, so its image and its plan name another release.
 	v := fixture()
-	v.RuntimeVersion = "1.0.3"
-	if ops := planObjectsFor(t, v); !reflect.DeepEqual(ops["SpamSettings"].Value, map[string]any{"spamFilterRulesUrl": upstreamSpamRulesURL}) {
-		t.Fatalf("the 1.x candidate does not reset its rules source: %v", ops["SpamSettings"].Value)
+	v.RuntimeVersion = "1.2.1"
+	if ops := planObjectsFor(t, v); !reflect.DeepEqual(ops["SpamSettings"].Value, map[string]any{"spamFilterRulesUrl": "file://" + spamRulesV1Path}) {
+		t.Fatalf("the 1.x candidate does not load its image copy: %v", ops["SpamSettings"].Value)
 	}
 }
 

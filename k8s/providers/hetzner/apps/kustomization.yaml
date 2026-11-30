@@ -16,6 +16,8 @@ resources:
   - business-site-preview/
   # Customer sign-in for the business-site portal (ZITADEL, business-site#302).
   - customer-identity/
+  # Actual Budget on Longhorn V2 (#5809).
+  - actual-budget/persistent-volume-claim-data-v2.yaml
   # The GitHub token broker (octo-sts, devantler-tech/monorepo ADR 0020): a
   # third-party app, so production only (ADR 0016).
   - github-broker/
@@ -38,6 +40,8 @@ resources:
   - agentic-engineer/
   # The Claude engineer lane on the subscription, without a schedule (devantler-tech/monorepo#4940).
   - claude-engineer/
+  # The Codex engineer lane, suspended (devantler-tech/monorepo#4941, ADR 0015).
+  - codex-engineer/
   # Default-off disposable proof for user namespaces + Longhorn idmapped mounts
   # (platform#2599). Activate in a short-lived PR by uncommenting this resource,
   # capture the completed Job's logs, then remove it again so its generic
@@ -113,6 +117,15 @@ patches:
   - path: whoami/patches/enable-user-namespaces.yaml
   - path: homepage/patches/enable-user-namespaces.yaml
   - path: actual-budget/patches/keep-original-data-claim.yaml
+  # Serve the budget from Longhorn V2 (#5809). The hostUsers post-renderer below
+  # stays last.
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: actual-budget
+      namespace: actual-budget
+    path: actual-budget/patches/serve-data-from-longhorn-v2.yaml
   # Actual Budget is the one stateful workload in its own user namespace. Its
   # pilot passed (#3604) and is permanent since #3605: the namespace label pairs
   # with the authored hostUsers: false on its pod. Rolling back removes both

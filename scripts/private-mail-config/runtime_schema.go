@@ -18,8 +18,8 @@ func schemaFor(version string) (runtimeSchema, error) {
 	switch version {
 	case "", "0.16.27":
 		return runtimeSchema{"0.16.27", "1.0.13", "isEnabled", "tlsImplicit", "enabled", "autoUpdateFrequency", "enabled", "address", false}, nil
-	case "1.0.2", "1.0.3":
-		return runtimeSchema{version, "1.0.14", "enable", "implicitTls", "enable", "autoUpdateInterval", "enable", "host", true}, nil
+	case "1.2.1":
+		return runtimeSchema{version, "2.0.1", "enable", "implicitTls", "enable", "autoUpdateInterval", "enable", "host", true}, nil
 	default:
 		return runtimeSchema{}, errConfiguration
 	}
@@ -40,17 +40,23 @@ func verifyRuntimeTools(ctx context.Context, runtime bootstrapRuntime, profile r
 		{runtime.server, profile.version},
 		{runtime.cli, "stalwart-cli " + profile.cli},
 	} {
-		versionCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		command := exec.CommandContext(versionCtx, tool.path, "--version")
-		// An inherited CONFIG_PATH would start the server instead.
-		command.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin"}
-		var output boundedOutput
-		command.Stdout, command.Stderr, command.WaitDelay = &output, &output, time.Second
-		err := command.Run()
-		cancel()
-		if err != nil || string(bytes.TrimSpace(output.Bytes())) != tool.version {
+		if verifyToolVersion(ctx, tool.path, tool.version) != nil {
 			return errConfiguration
 		}
+	}
+	return nil
+}
+
+func verifyToolVersion(ctx context.Context, path, version string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, path, "--version")
+	// An inherited CONFIG_PATH would start the server instead.
+	command.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin"}
+	var output boundedOutput
+	command.Stdout, command.Stderr, command.WaitDelay = &output, &output, time.Second
+	if command.Run() != nil || string(bytes.TrimSpace(output.Bytes())) != version {
+		return errConfiguration
 	}
 	return nil
 }
@@ -88,6 +94,7 @@ func inventoryRequestFor(version string) ([]byte, error) {
 }
 
 // mailboxPermissionsFor applies the audited normal-user permission delta only.
+// The mail rules and sender lists of 1.2 stay out: filters are Sieve scripts here.
 func mailboxPermissionsFor(profile runtimeSchema) map[string]bool {
 	permissions := normalMailboxPermissions()
 	if profile.v1 {
