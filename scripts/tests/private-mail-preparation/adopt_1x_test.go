@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -68,10 +69,10 @@ func TestThe1xOverlayAdoptsTheStoreInOneStart(t *testing.T) {
 		"private-mail": {"/etc/stalwart/config.json": "datastore ro config.json<nil>", "/var/lib/stalwart": "data-1x", "/etc/stalwart/tls": "tls ro", "/tmp": "temporary"},
 	}
 	wantArgs := map[string][]any{
-		"migrate": {"--source=/var/lib/stalwart-v2", "--target=/var/lib/stalwart", "--rerun"},
+		"migrate": {"--source=/var/lib/stalwart-v2", "--target=/var/lib/stalwart", "--rerun", "--attempt=email-data-encrypted-1x"},
 		"configure": {"--proxy-client-ip=true", "--mail-proxy-source=10.0.1.250", "--hostname=mail.devantler.tech", "--web-hostname=stalwart.${domain}",
 			"--runtime-version=1.2.1", "--migrated-store", "--webmail-hostname=mail.${domain}"},
-		"retire": {"--source=/var/lib/stalwart-v2", "--target=/var/lib/stalwart"},
+		"retire": {"--source=/var/lib/stalwart-v2", "--target=/var/lib/stalwart", "--attempt=email-data-encrypted-1x"},
 	}
 	wantCommand := map[string][]any{
 		"migrate": {"/usr/local/bin/private-mail-bootstrap", "migrate"},
@@ -82,7 +83,7 @@ func TestThe1xOverlayAdoptsTheStoreInOneStart(t *testing.T) {
 		container := mapping(t, item)
 		name := stringField(t, container, "name")
 		order = append(order, name)
-		if container["restartPolicy"] != "Never" {
+		if container["restartPolicy"] != "Never" || container["terminationMessagePolicy"] != "FallbackToLogsOnError" {
 			t.Errorf("%s restarts in place", name)
 		}
 		if command, _ := container["command"].([]any); !reflect.DeepEqual(command, wantCommand[name]) || !reflect.DeepEqual(container["args"], wantArgs[name]) {
@@ -110,6 +111,9 @@ func TestThe1xOverlayAdoptsTheStoreInOneStart(t *testing.T) {
 	}
 	if limits := mapping(t, mapping(t, mailContainer(t, objects, "initContainers", "migrate")["resources"])["limits"]); limits["memory"] != "2Gi" {
 		t.Errorf("the migration's limit is %v", limits["memory"])
+	}
+	if requests := mapping(t, mapping(t, mailContainer(t, objects, "initContainers", "migrate")["resources"])["requests"]); requests["memory"] != "1100Mi" {
+		t.Errorf("the migration requests %v, less than it holds", requests["memory"])
 	}
 	server := mailContainer(t, objects, "containers", "private-mail")["image"]
 	for _, name := range order {
@@ -191,5 +195,51 @@ func TestThe1xOverlayRegistersTheWebmailsHost(t *testing.T) {
 	arguments := sequence(t, mailContainer(t, render(t, overlay1x), "initContainers", "configure")["args"])
 	if len(hosts) != 1 || !slices.Contains(arguments, any("--webmail-hostname="+hosts[0].(string))) {
 		t.Fatalf("the webmail's host is %v, and the setup has %v", hosts, arguments)
+	}
+}
+
+// An activation is named after the claim it fills. So a second one, which needs a new
+// claim, has another name, and what removes the mark of the first does not remove its.
+func TestAnActivationIsNamedAfterItsClaim(t *testing.T) {
+	objects := render(t, overlay1x)
+	for _, name := range []string{"migrate", "retire"} {
+		container := mailContainer(t, objects, "initContainers", name)
+		claim := ""
+		for _, item := range sequence(t, mailPod(t, objects)["volumes"]) {
+			volume := mapping(t, item)
+			if reference, ok := volume["persistentVolumeClaim"].(map[string]any); ok && strings.HasPrefix(mounts(t, container)["/var/lib/stalwart"], stringField(t, volume, "name")) {
+				claim = stringField(t, reference, "claimName")
+			}
+		}
+		if claim == "" || !slices.Contains(sequence(t, container["args"]), any("--attempt="+claim)) {
+			t.Errorf("%s fills %q with %v", name, claim, container["args"])
+		}
+	}
+}
+
+// removesTheMarkOf names the activation whose mark the 0.16.27 Pod removes, if any. It
+// may name exactly one, in the one form that is compared whole.
+func removesTheMarkOf(t *testing.T) string {
+	t.Helper()
+	script := sequence(t, mailContainer(t, render(t, servingOverlay), "initContainers", "select-mail-store")["args"])[0].(string)
+	// Its own temporary file is the only one it removes otherwise.
+	if !strings.Contains(script, "store-generation") && strings.Count(script, "rm ") == 1 {
+		return ""
+	}
+	found := regexp.MustCompile(`= "retired ([a-z0-9-]+)" \]`).FindAllStringSubmatch(script, -1)
+	if len(found) != 1 || strings.Count(script, "store-generation") != 1 || strings.Count(script, "retired ") != 1 {
+		t.Fatal("the removal of a mark must name one activation")
+	}
+	return found[0][1]
+}
+
+// A heal after a failed activation starts the 0.16.27 Pod, which must not remove the
+// mark that this activation just set.
+func TestNoActivationWhoseMarkTheOldPodRemoves(t *testing.T) {
+	removed := removesTheMarkOf(t)
+	for _, item := range sequence(t, mailPod(t, render(t, "k8s/providers/hetzner/apps"))["initContainers"]) {
+		if args, _ := mapping(t, item)["args"].([]any); removed != "" && slices.Contains(args, any("--attempt="+removed)) {
+			t.Fatalf("production activates %s, and the way back removes its mark at every start", removed)
+		}
 	}
 }
