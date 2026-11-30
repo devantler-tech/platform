@@ -17,3 +17,18 @@ resources:
   - egress-policy-github.yaml
   - agent-template.yaml
   - agent.yaml
+  - external-secret-sign-in.yaml
+  - cron-job-proof.yaml
+configMapGenerator:
+  - name: claude-engineer-proof
+    namespace: agentic-engineer
+    files:
+      - proof/proof.sh
+      - proof/off.md
+      - proof/stop.md
+      - proof/probe.md
+generatorOptions:
+  disableNameSuffixHash: true
+  annotations:
+    # The script's own variables are not Flux's.
+    kustomize.toolkit.fluxcd.io/substitute: disabled

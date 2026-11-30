@@ -70,7 +70,11 @@ Only the maintainer does this. Before it, the store answers 404 and the wrapper 
 
 ## Check it
 
-Open the agent `claude-engineer` in kagent's UI, start a session, and send the message in `probe.md`.
+The CronJob `claude-engineer-proof` (`proof/proof.sh`) does it once: a run that is switched off must end, a
+run with the switch closed must fail, and then one run gets the message in `probe.md`. It starts each once,
+whoever starts it again, and it is removed once the result is recorded. By hand: open the agent
+`claude-engineer` in kagent's UI, start a session, and send that message.
+
 The run holds when every line ends in `ok`, the account's usage page shows it on the subscription, and
 the API workspace shows nothing.
 
