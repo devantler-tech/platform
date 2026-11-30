@@ -1,4 +1,4 @@
-# The proof's agent: it changes nothing and has no credential but its own sign-in.
+# The proof's agent: it changes nothing, and holds no credential but its own sign-in.
 apiVersion: api.kagent.dev/v1alpha3
 kind: AgentTemplate
 metadata:
