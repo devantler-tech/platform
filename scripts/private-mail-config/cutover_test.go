@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -421,5 +424,52 @@ func TestTheRegisteredLanguagesAreTheDeployedWebmails(t *testing.T) {
 		if strings.Contains(string(manifest), build) {
 			t.Fatalf("%s changes what the webmail sends", build)
 		}
+	}
+}
+
+// As a 1.2.1 server answers: without a secret, and with one that it masks.
+func TestTheReadbackNoticesWhatWidensTheWebmailsRegistration(t *testing.T) {
+	plan := webmailRegistration("webmail.example.test")[0]
+	data, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var op operation
+	if err := json.Unmarshal(data, &op); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		change func(map[string]any)
+		want   bool
+	}{
+		"as declared":         {func(map[string]any) {}, true},
+		"a secret":            {func(c map[string]any) { c["secret"] = "****" }, false},
+		"an expiry":           {func(c map[string]any) { c["expiresAt"] = "2027-01-01T00:00:00Z" }, false},
+		"no expiry stated":    {func(c map[string]any) { delete(c, "expiresAt") }, false},
+		"a sign-out redirect": {func(c map[string]any) { c["postLogoutRedirectUris"] = map[string]any{"https://a/": true} }, false},
+		"another client":      {func(c map[string]any) { c["clientId"] = "other" }, false},
+		"a lost language":     {func(c map[string]any) { delete(c["redirectUris"].(map[string]any), "https://webmail.example.test/zh-TW/auth/callback") }, false},
+	} {
+		var stored map[string]any
+		if err := json.Unmarshal(data, &stored); err != nil {
+			t.Fatal(err)
+		}
+		client := stored["value"].(map[string]any)["webmail"].(map[string]any)
+		delete(client, "secret")
+		client["id"] = "b"
+		tc.change(client)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			answer := []any{"x:OAuthClient/query", map[string]any{"ids": []string{"b"}, "total": 1, "position": 0}, "verify"}
+			if strings.Contains(string(body), "x:OAuthClient/get") {
+				answer = []any{"x:OAuthClient/get", map[string]any{"list": []any{client}, "notFound": []any{}}, "verify"}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"methodResponses": []any{answer}})
+		}))
+		m := management{client: server.Client(), url: server.URL, password: "x"}
+		if err := m.verifyOperation(t.Context(), op, map[string]string{}); (err == nil) != tc.want {
+			t.Errorf("%s: matches = %v, want %v", name, err == nil, tc.want)
+		}
+		server.Close()
 	}
 }
