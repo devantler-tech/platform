@@ -181,16 +181,84 @@ func TestRenovateDoesNotManageThePublishersPins(t *testing.T) {
 		t.Error("a comment hands a pin of the publisher to Renovate")
 	}
 	var config struct {
-		CustomManagers []struct{ MatchStrings []string }
+		CustomManagers []map[string]any
 	}
 	if err := json.Unmarshal(readFile(t, ".github/renovate.json"), &config); err != nil || len(config.CustomManagers) == 0 {
 		t.Fatal("the managers cannot be read")
 	}
 	for _, manager := range config.CustomManagers {
-		for _, pattern := range manager.MatchStrings {
-			if strings.Contains(pattern, "stalwart") || strings.Contains(pattern, "spam_rules") || strings.Contains(pattern, "migrate:") {
-				t.Errorf("a manager reads the mail server's pins: %s", pattern)
+		if problem := readsThePins(t, manager); problem != "" {
+			t.Error(problem)
+		}
+	}
+}
+
+// readsThePins says how a custom manager reads the publisher's pins. The managers of
+// marked comments read every workflow, and the publisher has no such comment.
+func readsThePins(t *testing.T, manager map[string]any) string {
+	t.Helper()
+	text, err := json.Marshal(manager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, word := range []string{"stalwart", "spam_rules", "spam-filter", "migrate:", "publish-private-mail-bootstrap", "private-mail-config"} {
+		if strings.Contains(strings.ToLower(string(text)), word) {
+			return "a manager reads the mail server's pins: " + word
+		}
+	}
+	matches, _ := manager["matchStrings"].([]any)
+	if len(matches) == 0 {
+		return "a manager has no match that can be judged"
+	}
+	for _, key := range []string{"managerFilePatterns", "fileMatch"} {
+		patterns, _ := manager[key].([]any)
+		for _, pattern := range patterns {
+			expression, slashed := strings.CutPrefix(fmt.Sprint(pattern), "/")
+			if slashed {
+				expression = strings.TrimSuffix(expression, "/")
+			} else if key == "managerFilePatterns" {
+				return "a manager selects files by a glob that is not judged here: " + expression
 			}
+			files, err := regexp.Compile(expression)
+			if err != nil {
+				return "a manager's files cannot be judged: " + expression
+			}
+			if !files.MatchString(".github/workflows/publish-private-mail-bootstrap.yaml") && !files.MatchString("scripts/private-mail-config/Dockerfile") {
+				continue
+			}
+			for _, match := range matches {
+				if !strings.HasPrefix(fmt.Sprint(match), "# renovate: datasource=") {
+					return "a manager reads the publisher without a marked comment"
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// A manager can name the files, the image or neither of them.
+func TestEveryManagerOfThePublishersPinsIsRefused(t *testing.T) {
+	marked := []any{`# renovate: datasource=(?<datasource>\S+)`}
+	open := []any{`server: v(?<currentValue>[0-9.]+)@(?<currentDigest>sha256:[0-9a-f]{64})`}
+	for name, tc := range map[string]struct {
+		manager map[string]any
+		refused bool
+	}{
+		"the file by name":          {map[string]any{"managerFilePatterns": []any{`/^\.github/workflows/publish-private-mail-bootstrap\.yaml$/`}, "matchStrings": open, "depNameTemplate": "x"}, true},
+		"every workflow":            {map[string]any{"managerFilePatterns": []any{`/^\.github/workflows/.+\.ya?ml$/`}, "matchStrings": open, "depNameTemplate": "x"}, true},
+		"every file":                {map[string]any{"managerFilePatterns": []any{"/.*/"}, "matchStrings": open}, true},
+		"the Dockerfile":            {map[string]any{"managerFilePatterns": []any{"/Dockerfile$/"}, "matchStrings": open}, true},
+		"by the older key":          {map[string]any{"fileMatch": []any{`workflows/.+`}, "matchStrings": open}, true},
+		"by a glob":                 {map[string]any{"managerFilePatterns": []any{"**/*.yaml"}, "matchStrings": open}, true},
+		"by the image's template":   {map[string]any{"managerFilePatterns": []any{"/^other$/"}, "matchStrings": open, "depNameTemplate": "ghcr.io/StalwartLabs/stalwart"}, true},
+		"one open match of two":     {map[string]any{"managerFilePatterns": []any{`/workflows/`}, "matchStrings": append(append([]any{}, marked...), open...)}, true},
+		"without a match":           {map[string]any{"managerFilePatterns": []any{`/workflows/`}}, true},
+		"files that cannot be read": {map[string]any{"managerFilePatterns": []any{`/(?=x)/`}, "matchStrings": open}, true},
+		"marked comments":           {map[string]any{"managerFilePatterns": []any{`/^\.github/workflows/.+\.ya?ml$/`}, "matchStrings": marked}, false},
+		"another file":              {map[string]any{"managerFilePatterns": []any{`/^ksail\.prod\.ya?ml$/`}, "matchStrings": open}, false},
+	} {
+		if problem := readsThePins(t, tc.manager); (problem != "") != tc.refused {
+			t.Errorf("%s: refused = %v: %s", name, problem != "", problem)
 		}
 	}
 }
