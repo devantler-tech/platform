@@ -16,13 +16,15 @@ metadata:
   namespace: business-site
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
+    # Moves the writer to the V2 member once that member has joined (#5842).
+    kubectl.kubernetes.io/restartedAt: "2026-11-30T13:00:00Z"
 spec:
   # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
   imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie
-  # One member while the database moves to Longhorn V2 (#5842): step 1 of 4. Back
+  # A second member on Longhorn V2 takes over as the writer (#5842): step 2 of 4. Back
   # to two, with synchronous replication, in the last step. Until then no PDB may
   # block a drain.
-  instances: 1
+  instances: 2
   enablePDB: false
   primaryUpdateMethod: switchover
   priorityClassName: hcloud-volume-workload
