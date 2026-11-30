@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"io"
 	"os"
 	"path/filepath"
@@ -336,5 +337,33 @@ func TestWebmailRegistrationReadbackIsExact(t *testing.T) {
 		if !policyMatches(want, map[string]any{key: map[string]any{"a": true}}, "") || policyMatches(want, map[string]any{key: map[string]any{"a": true, "b": true}}, "") {
 			t.Errorf("%s is not compared exactly", key)
 		}
+	}
+}
+
+// The 0.16 setup never takes a migrated store, by this check alone too.
+func TestMigratedStoreIsOnlyFor1x(t *testing.T) {
+	dir := t.TempDir()
+	cutoverVolumes(t, t.TempDir(), dir, storeGenerationV1, "-", "-")
+	if err := os.Mkdir(filepath.Join(dir, "data"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for version, want := range map[string]bool{"0.16.27": false, "1.2.1": true} {
+		profile, err := schemaFor(version)
+		if err != nil || (verifyMigrated(dir, profile, true) == nil) != want {
+			t.Errorf("%s: accepted = %v", version, !want)
+		}
+	}
+}
+
+func TestTheWebmailsHostReachesThePlan(t *testing.T) {
+	var names deploymentNames
+	f := flag.NewFlagSet("test", flag.ContinueOnError)
+	names.register(f)
+	if err := f.Parse([]string{"--webmail-hostname=webmail.example.test"}); err != nil {
+		t.Fatal(err)
+	}
+	var v inputs
+	if names.apply(&v); v.webmailHostname != "webmail.example.test" {
+		t.Fatal("the flag is not applied")
 	}
 }
