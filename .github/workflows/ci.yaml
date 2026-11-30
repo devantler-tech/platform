@@ -659,6 +659,7 @@ jobs:
               - 'scripts/tests/test-agentic-engineer-lane-store-gateway.sh'
               - 'scripts/tests/test-agentic-engineer-cluster-reader.sh'
               - 'scripts/tests/test-codex-engineer-lane.sh'
+              - 'scripts/tests/test-codex-egress-proxy.sh'
               - 'scripts/tests/test-kagent-gateway-paths.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
               - 'scripts/kagent-claude-harness/**'
@@ -2789,6 +2790,8 @@ jobs:
         run: |
           shellcheck scripts/tests/test-codex-engineer-lane.sh
           bash scripts/tests/test-codex-engineer-lane.sh
+          shellcheck scripts/tests/test-codex-egress-proxy.sh
+          bash scripts/tests/test-codex-egress-proxy.sh
 
       - name: 🔑 Validate the Anthropic proxy's Envoy bootstrap
         if: needs.changes.outputs.k8s == 'true'

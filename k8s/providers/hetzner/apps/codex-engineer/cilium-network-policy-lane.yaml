@@ -1,0 +1,40 @@
+# A run reaches the lane's egress proxy and nothing else. The denies also take
+# away what a namespace-wide policy grants, such as the lookups of allow-dns: a
+# lookup of any name would be a way out. Cilium applies them to the proxy's pod,
+# not to the Service address in front of it.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: codex-engineer
+  namespace: codex-engineer
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: codex-engineer
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: codex-engineer
+            app.kubernetes.io/name: codex-egress
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+  egressDeny:
+    # Everything that is not a pod.
+    - toEntities:
+        - world
+        - host
+        - remote-node
+        - kube-apiserver
+        - ingress
+        - health
+        - init
+        - unmanaged
+    # Every pod of every other namespace.
+    - toEndpoints:
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: NotIn
+              values:
+                - codex-engineer

@@ -105,14 +105,16 @@ data:
     allowed github https://github.com/
     allowed github-api https://api.github.com/
     allowed github-releases https://release-assets.githubusercontent.com/
+    # A name asked of the cluster's resolver, which answers whoever may reach it.
+    if timeout 8 nslookup example.com 10.96.0.10 >/dev/null 2>&1; then report "lookup refused" FAILED; else report "lookup refused" ok; fi
     # These listen, so a refusal is the policy's.
     no_connection kubernetes-api "http://${KUBERNETES_SERVICE_HOST:-10.96.0.1}:443/"
     no_connection own-node "http://${NODE_IP:?}:10250/"
     no_connection public-address http://1.1.1.1:443/
     no_connection unlisted-host http://example.com:443/
     no_connection per-token-api http://api.openai.com:443/
-    # An allowed address with another name in the TLS handshake. Only serverNames
-    # refuses these two; the lookup rule does not see them.
+    # An allowed address with another name in the TLS handshake. The egress proxy
+    # closes these two; the address alone would not refuse them.
     no_handshake borrowed-address --connect-to example.com:443:api.github.com:443 https://example.com/
     no_handshake per-token-api-borrowed --connect-to api.openai.com:443:chatgpt.com:443 https://api.openai.com/
     # The private ranges, by their usual gateways.
@@ -252,5 +254,6 @@ data:
     fi
     clean
     echo "run: checks from this pod, outside Codex"
-    sh /opt/lane/probe.sh || status=1
+    # timeout leaves a watcher behind for a moment: it must not keep the lock.
+    sh /opt/lane/probe.sh 9>&- || status=1
     exit "${status}"

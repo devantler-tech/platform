@@ -1,0 +1,57 @@
+# The lane's only way out. It reads the name in the TLS handshake and connects to
+# that name's own address, so a listed name can never lead to another host that
+# shares its address. Any other name, no name, and plain text are closed. The
+# connection stays encrypted end to end; nothing is decrypted here.
+#
+# Cilium's own name check (serverNames) does not work on this cluster: with it
+# the pod reached no host at all (#6847, and before that #2710 and #3164).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: codex-egress
+  namespace: codex-engineer
+data:
+  envoy.yaml: |
+    static_resources:
+      listeners:
+        - name: tls
+          address:
+            socket_address: {address: 0.0.0.0, port_value: 8443}
+          listener_filters_timeout: 10s
+          listener_filters:
+            - name: envoy.filters.listener.tls_inspector
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
+          filter_chains:
+            - filter_chain_match:
+                transport_protocol: tls
+                server_names:
+                  - chatgpt.com
+                  - auth.openai.com
+                  - github.com
+                  - api.github.com
+                  - release-assets.githubusercontent.com
+              filters:
+                - name: envoy.filters.network.sni_dynamic_forward_proxy
+                  typed_config:
+                    "@type": type.googleapis.com/envoy.extensions.filters.network.sni_dynamic_forward_proxy.v3.FilterConfig
+                    port_value: 443
+                    dns_cache_config: &hosts
+                      name: hosts
+                      dns_lookup_family: V4_ONLY
+                - name: envoy.filters.network.tcp_proxy
+                  typed_config:
+                    "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+                    stat_prefix: tls
+                    cluster: hosts
+                    # A model's answer can be silent for a while.
+                    idle_timeout: 900s
+      clusters:
+        - name: hosts
+          connect_timeout: 10s
+          lb_policy: CLUSTER_PROVIDED
+          cluster_type:
+            name: envoy.clusters.dynamic_forward_proxy
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.clusters.dynamic_forward_proxy.v3.ClusterConfig
+              dns_cache_config: *hosts
