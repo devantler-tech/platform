@@ -172,7 +172,11 @@ The reason `value` is a reviewed loss with another value, and `merge` a conversa
 merge that was pending. After either the copies are
 removed like after a pass. `UNVERIFIED` comes before there is a migration to judge, or
 when the copies of a migration that passed could not all be removed. Cleanup stays subject to the rules above: what
-cannot be identified is retained. `target_peak_mib` is what the file system reported at
+cannot be identified is retained. `server-contents-differ` adds counts of the messages that are
+missing, added or differ in each field; `-contents-read-<step>-<kind>` says that the
+messages could not be read: `timeout`, `transport`, `limit`, `status`, `method` or `shape`.
+Keywords are compared in ASCII lower case, as 1.x stores them. `copy_held_mib` is the
+memory that the kernel cannot take back. `target_peak_mib` is what the file system reported at
 most, sampled each second, and sizes the new serving claim.
 
 Every object of a proof or a rehearsal is excluded from backups by label, and each
