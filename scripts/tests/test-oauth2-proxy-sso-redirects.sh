@@ -57,6 +57,20 @@ hosts_of() {
   yq eval -N "${fronted_routes} | .spec.hostnames[]" "$1" | sort -u
 }
 
+# Every fronted route that sets X-Auth-Request-Redirect, as namespace/name. A
+# filter runs on its whole rule or, under a backendRef, on the requests sent to
+# that backend, so both levels are read.
+# shellcheck disable=SC2016
+readonly fixed_redirect_routes="${fronted_routes}"'
+  | select(
+      [ .spec.rules[]?
+        | (.filters[]?, .backendRefs[]?.filters[]?)
+        | select(.type == "RequestHeaderModifier")
+        | ((.requestHeaderModifier.set // []) + (.requestHeaderModifier.add // []))[]
+        | select(.name | downcase == "x-auth-request-redirect")
+      ] | length > 0)
+  | .metadata.namespace + "/" + .metadata.name'
+
 # --- Self-test the route selector ------------------------------------------
 # A selector that matches nothing would make every check below pass over an
 # empty set, so prove it picks exactly the routes it should on a fixture first.
@@ -96,6 +110,47 @@ EOF
 fixture_hosts="$(hosts_of "${workdir}/fixture.yaml" | tr '\n' ' ')"
 [[ "${fixture_hosts}" == 'fronted.example same-namespace.example ' ]] ||
   fail "the oauth2-proxy route selector picked '${fixture_hosts}' from its fixture instead of 'fronted.example same-namespace.example'; fix the selector before trusting this test"
+
+cat >"${workdir}/fixed-fixture.yaml" <<'EOF'
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: rule-level, namespace: app}
+spec:
+  rules:
+    - filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier: {set: [{name: X-Auth-Request-Redirect, value: /}]}
+      backendRefs: [{name: oauth2-proxy, namespace: oauth2-proxy, port: 80}]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: backend-level, namespace: app}
+spec:
+  rules:
+    - backendRefs:
+        - name: oauth2-proxy
+          namespace: oauth2-proxy
+          port: 80
+          filters:
+            - type: RequestHeaderModifier
+              requestHeaderModifier: {add: [{name: x-auth-request-redirect, value: /}]}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: other-header, namespace: app}
+spec:
+  rules:
+    - backendRefs:
+        - name: oauth2-proxy
+          namespace: oauth2-proxy
+          port: 80
+          filters:
+            - type: RequestHeaderModifier
+              requestHeaderModifier: {set: [{name: X-Forwarded-Prefix, value: /}]}
+EOF
+fixture_fixed="$(yq eval -N "${fixed_redirect_routes}" "${workdir}/fixed-fixture.yaml" | tr '\n' ' ')"
+[[ "${fixture_fixed}" == 'app/rule-level app/backend-level ' ]] ||
+  fail "the X-Auth-Request-Redirect selector picked '${fixture_fixed}' from its fixture instead of 'app/rule-level app/backend-level'; fix the selector before trusting this test"
 
 # --- Render every layer Flux reconciles --------------------------------------
 all_hosts="${workdir}/all-hosts.txt"
@@ -147,7 +202,7 @@ for provider in "${providers[@]}"; do
 
   # oauth2-proxy prefers an X-Auth-Request-Redirect header over the page the
   # user asked for, so a route that sets one sends every login to that one URL.
-  fixed="$(yq eval -N "${fronted_routes} | select([.spec.rules[]?.filters[]? | select(.type == \"RequestHeaderModifier\") | ((.requestHeaderModifier.set // []) + (.requestHeaderModifier.add // []))[] | select(.name | downcase == \"x-auth-request-redirect\")] | length > 0) | .metadata.namespace + \"/\" + .metadata.name" "${rendered}")"
+  fixed="$(yq eval -N "${fixed_redirect_routes}" "${rendered}")"
   [[ -z "${fixed}" ]] ||
     fail "${provider}: these HTTPRoutes send every login through oauth2-proxy to one fixed URL, dropping the page the user asked for. Remove their X-Auth-Request-Redirect header: ${fixed//$'\n'/, }"
 
@@ -171,7 +226,8 @@ for provider in "${providers[@]}"; do
   [[ -n "${o2p_config}" ]] ||
     fail "${provider}: the oauth2-proxy HelmRelease has no config.configFile; its login settings moved, so this test is checking nothing"
   if grep -Eq '^[[:space:]]*redirect_url[[:space:]]*=' <<<"${o2p_config}" ||
-    grep -Eq 'redirect[-_]url' <<<"$(yq eval -N '.extraArgs // ""' - <<<"${o2p}")"; then
+    grep -Eq 'redirect[-_]url' <<<"$(yq eval -N '.extraArgs // ""' - <<<"${o2p}")" ||
+    grep -qx 'OAUTH2_PROXY_REDIRECT_URL' <<<"$(yq eval -N '.extraEnv[]?.name // ""' - <<<"${o2p}")"; then
     fail "${provider}: oauth2-proxy sets a fixed redirect_url, so every login finishes on one host and returns the user to a path on a host that serves no app. Remove it from k8s/bases/infrastructure/controllers/oauth2-proxy/helm-release.yaml; oauth2-proxy then finishes each login on the host it started from"
   fi
   value_end='[[:space:]]*(#.*)?$'

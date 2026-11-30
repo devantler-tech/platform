@@ -138,6 +138,7 @@ func TestRenderAuthorizationLayersIncludesEveryProductionLayer(t *testing.T) {
 		"k8s/providers/hetzner/apps",
 		"k8s/providers/hetzner/infrastructure",
 		"k8s/providers/hetzner/infrastructure/controllers",
+		"k8s/providers/hetzner/github-tokens",
 		"k8s/clusters/prod/bootstrap",
 		"k8s/clusters/prod",
 	}
