@@ -86,7 +86,12 @@ spec:
   # and Postgres survives any single node going away. Three lands one instance on
   # each of the 3 static Longhorn storage workers via CNPG's default (preferred)
   # pod anti-affinity, keeping a primary+replica quorum even under maintenance.
-  instances: 3
+  # One member while the database moves to Longhorn V2 (#5842): step 1 of 4. Back
+  # to three, with synchronous replication, in the last step. Until then no PDB
+  # may block a drain.
+  instances: 1
+  enablePDB: false
+  primaryUpdateMethod: switchover
   storage:
     # Bumped 2Gi -> 10Gi (2026-06-19). The 2Gi volumes filled with WAL during a
     # Talos node roll: the primary retained WAL for the rolled replicas'
@@ -95,10 +100,10 @@ spec:
     # all three instances ("Not enough disk space"), so the coroot-db Cluster
     # never went Ready and the `infrastructure` Kustomization's health check
     # timed out — wedging infrastructure -> apps platform-wide. 10Gi gives WAL
-    # ample headroom; the longhorn-wffc StorageClass has allowVolumeExpansion=true, so
+    # ample headroom; the StorageClass has allowVolumeExpansion=true, so
     # CNPG (1.29) resizes the existing PVCs in place — no recreation needed.
     size: 10Gi
-    storageClass: longhorn-wffc
+    storageClass: longhorn-v2
   postgresql:
     parameters:
       # Bound replication-slot WAL retention so a replica that is down during a
@@ -115,17 +120,6 @@ spec:
       # fully declarative, no Job or superuser step.
       pg_stat_statements.max: "10000"
       pg_stat_statements.track: all
-    # Quorum-based SYNCHRONOUS replication — the SAME rationale as umami-db: it
-    # guarantees the promoted standby holds every committed transaction, so an
-    # unclean primary loss during a longhorn instance-manager restart / node roll
-    # can no longer fork the timeline and strand the old primary on a pg_rewind
-    # "could not find common ancestor" loop (observed cluster-wide 2026-06-19).
-    # `dataDurability: preferred` relaxes to async if BOTH standbys are down, so
-    # the HA Coroot server's metadata DB stays writable rather than blocking.
-    synchronous:
-      method: any
-      number: 1
-      dataDurability: preferred
   bootstrap:
     initdb:
       database: coroot
