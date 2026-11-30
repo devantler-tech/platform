@@ -8,6 +8,22 @@
 # (devantler-tech/monorepo#4868). Only a prompt run (-p) gets it; any other call,
 # such as the harness's --version probe, passes through unchanged.
 #
+# Claude Code reads project settings, hooks, agents and skills only from the
+# folder it starts in, so a prompt run starts inside a checkout of the monorepo,
+# as a host lane does (devantler-tech/monorepo#5012). Every turn of a session
+# starts in the same folder, or --resume cannot find the session: the checkout is
+# cloned once at a fixed path and reused. The clone goes to a folder beside it
+# and is moved into place only once complete, so a clone killed partway leaves no
+# checkout behind, and a checkout without the project's settings stops the run
+# rather than start Claude Code without its hooks. Claude Code in a prompt run
+# does not install the project's enabledPlugins, so no second, unpinned copy of
+# the plugin appears. The project's surveyor hook finds the plugin through the
+# runtime's plugin registry, which --plugin-dir does not write, and refuses every
+# surveyor command without a record; so the registry gets a user-scope record
+# naming the baked-in copy. The hook still checks every file it runs against the
+# pinned digests, and Claude Code does not load a plugin from that record. The
+# guard also requires GH_TELEMETRY=0 before any gh read.
+#
 # A harness that sets LANE_SIGN_IN_URL, even to nothing, runs signed in with the
 # subscription and never bills per token (devantler-tech/monorepo#4940). kagent
 # has no setting for that sign-in and gives a run only literal variables, so the
@@ -18,9 +34,40 @@
 # the whole: a secret split over pieces would pass. Without LANE_SIGN_IN_URL
 # nothing changes.
 set -eu
+lane_prepare_prompt_run() {
+  plugin=/opt/agent-plugins/agentic-engineering
+  plugin_id=agentic-engineering@devantler-plugins
+  checkout=/data/workspace/monorepo
+  repo_url=https://github.com/devantler-tech/monorepo.git
+  if [ ! -d "${checkout}" ]; then
+    partial="${checkout}.partial"
+    mkdir -p "$(dirname "${checkout}")"
+    rm -rf "${partial}"
+    git -c http.extraHeader='Authorization: Basic kagent-credential-injected' \
+      clone --quiet --depth 1 --branch main "${repo_url}" "${partial}" >&2
+    mv "${partial}" "${checkout}"
+  fi
+  top="$(git -C "${checkout}" rev-parse --show-toplevel 2>/dev/null || true)"
+  [ -n "${top}" ] && [ "$(cd "${top}" && pwd -P)" = "$(cd "${checkout}" && pwd -P)" ] &&
+    [ -f "${checkout}/.claude/settings.json" ] ||
+    { echo "claude wrapper: ${checkout} is not a complete checkout" >&2; exit 1; }
+  registry="${CLAUDE_CONFIG_DIR:-${HOME:?}/.claude}/plugins/installed_plugins.json"
+  mkdir -p "$(dirname "${registry}")"
+  [ -s "${registry}" ] || printf '{"version":2,"plugins":{}}\n' >"${registry}"
+  jq -e --arg id "${plugin_id}" '(.plugins[$id] // []) | length > 0' "${registry}" >/dev/null 2>&1 ||
+    jq --arg id "${plugin_id}" --arg path "${plugin}" \
+      --arg version "$(jq -r .version "${plugin}/.claude-plugin/plugin.json")" \
+      '.plugins[$id] = [{scope: "user", installPath: $path, version: $version}]' \
+      "${registry}" >"${registry}.tmp"
+  [ ! -f "${registry}.tmp" ] || mv "${registry}.tmp" "${registry}"
+  export GH_TELEMETRY=0
+  cd "${checkout}"
+}
+
 if [ -z "${LANE_SIGN_IN_URL+set}" ]; then
   for arg in "$@"; do
     if [ "${arg}" = "-p" ]; then
+      lane_prepare_prompt_run
       exec /usr/local/libexec/claude-code/claude "$@" --plugin-dir /opt/agent-plugins/agentic-engineering
     fi
   done
@@ -46,6 +93,7 @@ if [ -z "${LANE_SIGN_IN_URL}" ]; then
   echo "claude: no address for the sign-in is set; nothing was run" >&2
   exit 1
 fi
+lane_prepare_prompt_run
 
 # Claude Code replaces this shell, so a cancel still reaches it. The redactors
 # start first, without the sign-in, and end when Claude Code closes its output;
