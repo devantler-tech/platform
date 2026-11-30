@@ -29,7 +29,7 @@ func runOpenBaoPairCutover(ctx context.Context, c client, input openBaoPairInput
 		return fmt.Errorf("OpenBao eviction source: %w", err)
 	}
 	if err := verifyLonghornV2RetainClass(ctx, c); err != nil {
-		return fmt.Errorf("Longhorn V2 storage class: %w", err)
+		return fmt.Errorf("the Longhorn V2 storage class: %w", err)
 	}
 	activation := temporaryV2Activation{c: c, source: source, owner: run, pools: c.inventoryPools}
 	var previous openBaoPairRecord
@@ -51,7 +51,7 @@ func runOpenBaoPairCutover(ctx context.Context, c client, input openBaoPairInput
 	}
 	capacity, err := activation.observeRecoveryStorage(ctx, requestedSize)
 	if err != nil {
-		return fmt.Errorf("Longhorn V2 capacity: %w", err)
+		return fmt.Errorf("the Longhorn V2 capacity: %w", err)
 	}
 	if err := archiveRestoredOpenBaoAttempt(ctx, c, plan, token, expectedArchive); err != nil {
 		return fmt.Errorf("OpenBao earlier attempt: %w", err)
