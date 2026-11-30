@@ -192,7 +192,7 @@ echo 'PASS: the candidate refuses an unmarked store and another server version'
 
 # The migration is for a store of 0.16.27. It opens neither volume of any other one.
 # The rehearsal's own script, which measures the migration.
-measured='^rehearsal seconds=[0-9]+ source_mib=[1-9][0-9]* target_mib=[1-9][0-9]* peak_mib=[1-9][0-9]* tmp_mib=[0-9]+ memory_mib=[0-9]+$'
+measured='^rehearsal seconds=[0-9]+ source_mib=[1-9][0-9]* target_mib=[1-9][0-9]* peak_mib=[1-9][0-9]* tmp_mib=[0-9]+ memory_mib=[0-9]+ held_mib=[0-9]+$'
 migrate() {
   docker run --rm --network none "${isolated[@]}" \
     --mount "type=bind,source=$scratch/$1,target=/source,readonly" \

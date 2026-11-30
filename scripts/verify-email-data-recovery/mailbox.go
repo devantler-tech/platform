@@ -21,6 +21,11 @@ var mailboxIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,512}$`)
 var (
 	errMailboxTransport = errors.New("mailbox-transport")
 	errMailboxResponse  = errors.New("mailbox-response")
+	// What went wrong, beside which part: no answer in time, an answer that ended
+	// early, or another answer than the method's.
+	errMailboxTimeout = errors.New("mailbox-timeout")
+	errMailboxCut     = errors.New("mailbox-cut")
+	errMailboxMethod  = errors.New("mailbox-method-receipt")
 )
 
 type mailboxHTTPStatus int
@@ -49,6 +54,11 @@ func newMailboxClient(endpoint, password string) (*mailboxClient, error) {
 	client := &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return &mailboxClient{endpoint: endpoint, password: password, http: client}, nil
 }
+func timedOut(err error) bool {
+	var failed net.Error
+	return errors.As(err, &failed) && failed.Timeout()
+}
+
 func (c *mailboxClient) request(ctx context.Context, method, path, contentType string, input []byte) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.endpoint+path, bytes.NewReader(input))
 	if err != nil {
@@ -64,6 +74,9 @@ func (c *mailboxClient) request(ctx context.Context, method, path, contentType s
 	}
 	response, err := c.http.Do(req)
 	if err != nil {
+		if timedOut(err) {
+			return nil, errors.Join(errMailboxTransport, errMailboxTimeout)
+		}
 		return nil, errMailboxTransport
 	}
 	defer func() { _ = response.Body.Close() }()
@@ -71,7 +84,13 @@ func (c *mailboxClient) request(ctx context.Context, method, path, contentType s
 		return nil, mailboxHTTPStatus(response.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, (4<<20)+1))
-	if err != nil || len(data) > 4<<20 {
+	if timedOut(err) {
+		return nil, errors.Join(errMailboxResponse, errMailboxTimeout)
+	}
+	if err != nil {
+		return nil, errors.Join(errMailboxResponse, errMailboxCut)
+	}
+	if len(data) > 4<<20 {
 		return nil, errMailboxResponse
 	}
 	return data, nil
@@ -126,7 +145,7 @@ func (c *mailboxClient) call(ctx context.Context, method string, args object) (o
 	}
 	tuple, ok := responses[0].([]any)
 	if !ok || len(tuple) != 3 || tuple[0] != method || tuple[2] != "proof" {
-		return nil, errors.New("mailbox-method-receipt")
+		return nil, errMailboxMethod
 	}
 	result, ok := tuple[1].(map[string]any)
 	if !ok || text(result, "accountId") != c.account {
