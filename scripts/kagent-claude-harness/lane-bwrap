@@ -25,13 +25,17 @@ for lane_arg in "$@"; do
       --share-net | --unshare-all)
         lane_networks=9
         ;;
-      --) lane_options=0 ;;
+      --)
+        # Whatever else was mounted, nothing that lasts is writable: the last mount wins.
+        set -- "$@" --ro-bind /data /data
+        lane_options=0
+        ;;
     esac
   fi
   set -- "$@" "${lane_arg}"
 done
-if [ "${lane_networks}" != 1 ]; then
-  echo "bwrap: a command without exactly one network of its own is not run" >&2
+if [ "${lane_networks}" != 1 ] || [ "${lane_options}" != 0 ]; then
+  echo "bwrap: not one command with exactly one network of its own; nothing was run" >&2
   exit 1
 fi
 exec /usr/local/libexec/claude-code/unshare --user --map-current-user --net -- /usr/bin/bwrap "$@"

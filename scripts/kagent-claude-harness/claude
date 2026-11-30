@@ -146,18 +146,21 @@ if [ -z "${LANE_SIGN_IN_URL}" ]; then
   exit 1
 fi
 # The lane's switch is an issue: a run starts only while it is open, and one that
-# is under way ends within about a minute of it being closed, or after ten
-# minutes in which nobody could say. The gateway replaces the placeholder.
+# is under way ends within about a minute of it being closed, or after ten checks
+# a minute apart in which nobody could say. The gateway replaces the placeholder.
 lane_placeholder=kagent-credential-injected
 lane_switch() {
-  curl -q -fsS --max-time 20 -H "Authorization: Bearer ${lane_placeholder}" "${LANE_SWITCH_URL}" 2>/dev/null |
+  lane_answer="$(curl -q -fsS --max-time 20 -H "Authorization: Bearer ${lane_placeholder}" "${LANE_SWITCH_URL}" 2>/dev/null)" || lane_answer=""
+  printf '%s' "${lane_answer}" |
     jq -r 'if .pull_request == null and (.state == "open" or .state == "closed") then .state else "unknown" end' 2>/dev/null || echo unknown
 }
-if [ -z "${LANE_SWITCH_URL:-}" ] || [ "$(lane_switch)" != open ]; then
-  echo "claude: the lane is switched off, or its switch could not be read; nothing was run" >&2
-  exit 1
-fi
-lane_prepare_prompt_run
+lane_must_be_on() {
+  if [ -z "${LANE_SWITCH_URL:-}" ] || [ "$(lane_switch)" != open ]; then
+    echo "claude: the lane is switched off, or its switch could not be read; nothing was run" >&2
+    exit 1
+  fi
+}
+lane_must_be_on
 
 # The commands of a run must not reach the sign-in, so they run in Claude Code's
 # own sandbox (lane-bwrap, signed-in-settings.json): without sight of Claude
@@ -168,83 +171,100 @@ lane_prepare_prompt_run
 # the sign-in's store. Of the settings kagent passes, its hooks and what to ask
 # about are kept, and nothing else.
 # No settings of a folder are read, whatever was asked for: a hook there runs outside
-# the sandbox.
+# the sandbox. Only the arguments kagent is known to pass are taken, so none can
+# bring other tools, other servers, or an end of the arguments set below.
 lane_given=""
-lane_next=0
 lane_left=$#
 while [ "${lane_left}" -gt 0 ]; do
   lane_arg="$1"
   shift
   lane_left=$((lane_left - 1))
-  if [ "${lane_next}" = 2 ]; then
-    lane_next=0
-    continue
-  fi
-  if [ "${lane_next}" = 1 ]; then
-    lane_given="${lane_arg}"
-    lane_next=0
-    continue
-  fi
+  lane_value=none
   case "${lane_arg}" in
-    --settings)
-      if [ -n "${lane_given}" ]; then
-        echo "claude: more than one --settings; nothing was run" >&2
-        exit 1
-      fi
-      lane_next=1
-      continue
+    -p | --print | --verbose | --include-partial-messages | --dangerously-skip-permissions) ;;
+    --strict-mcp-config) continue ;;
+    --settings | --setting-sources | --input-format | --output-format | --permission-prompt-tool | --model | \
+      --append-system-prompt-file | --agents | --mcp-config | --plugin-dir | --resume)
+      lane_value=given
       ;;
-    --setting-sources)
-      lane_next=2
-      continue
-      ;;
-    --setting-sources=*) continue ;;
-    --settings=*)
-      echo "claude: --settings takes its file as an argument of its own; nothing was run" >&2
+    *)
+      echo "claude: an argument this lane does not know; nothing was run" >&2
       exit 1
       ;;
   esac
-  set -- "$@" "${lane_arg}"
+  if [ "${lane_value}" = none ]; then
+    set -- "$@" "${lane_arg}"
+    continue
+  fi
+  if [ "${lane_left}" = 0 ]; then
+    echo "claude: an argument without its value; nothing was run" >&2
+    exit 1
+  fi
+  lane_value="$1"
+  shift
+  lane_left=$((lane_left - 1))
+  case "${lane_arg}" in
+    --setting-sources) ;;
+    --settings)
+      if [ -n "${lane_given}" ] || [ -z "${lane_value}" ]; then
+        echo "claude: not exactly one file of settings; nothing was run" >&2
+        exit 1
+      fi
+      lane_given="${lane_value}"
+      ;;
+    *) set -- "$@" "${lane_arg}" "${lane_value}" ;;
+  esac
 done
-if [ "${lane_next}" != 0 ]; then
-  echo "claude: an argument without its value; nothing was run" >&2
-  exit 1
-fi
+lane_prepare_prompt_run
 lane_settings="$(mktemp "${TMPDIR:-/tmp}/lane-settings.XXXXXX")"
-jq -es --argjson files "$((${lane_given:+1} + 1))" 'if length != $files then error("not one object each") else . as $all | $all[-1]
+jq -es --argjson files "$((${lane_given:+1} + 1))" '
+  if length != $files or any(.[]; type != "object") then error("not one object each") else . as $all | $all[-1]
   | if $files == 2 then .hooks = ($all[0].hooks // {}) | .permissions.ask = ($all[0].permissions.ask // []) else . end end' \
   ${lane_given:+"${lane_given}"} /opt/kagent-lane/signed-in-settings.json >"${lane_settings}" 2>/dev/null || {
   echo "claude: the run's settings could not be put together; nothing was run" >&2
   exit 1
 }
 
+# Ends the run when it is switched off, and when it cannot keep watch. Whatever is
+# left of a run that has ended, such as a helper of Claude Code that was killed with
+# it and still holds the sign-in, is ended too: a snapshot would keep it. A later
+# turn has another mark.
+lane_mark="$$-$(date -u +%s)"
 lane_pid=$$
-(
+lane_watch() {
   lane_unknown=0
   lane_ticks=0
-  while sleep 5 && kill -0 "${lane_pid}" 2>/dev/null; do
+  while kill -0 "${lane_pid}" 2>/dev/null; do
+    sleep 5 || return 0
     lane_ticks=$((lane_ticks + 1))
     if [ "$((lane_ticks % 12))" != 0 ]; then continue; fi
     case "$(lane_switch)" in
-      open)
-        lane_unknown=0
-        continue
-        ;;
-      closed) ;;
+      open) lane_unknown=0 ;;
+      closed) return 0 ;;
       *)
         lane_unknown=$((lane_unknown + 1))
-        if [ "${lane_unknown}" -lt 10 ]; then continue; fi
+        if [ "${lane_unknown}" -ge 10 ]; then return 0; fi
         ;;
     esac
-    kill -TERM "${lane_pid}"
-    sleep 10
-    kill -KILL "${lane_pid}"
-    exit
   done
+}
+(
+  lane_watch
+  if kill -TERM "${lane_pid}" 2>/dev/null; then
+    sleep 10 || true
+    kill -KILL "${lane_pid}" 2>/dev/null || true
+  fi
+  for lane_process in /proc/[0-9]*; do
+    if tr '\0' '\n' <"${lane_process}/environ" 2>/dev/null | grep -Fqx "LANE_RUN=${lane_mark}"; then
+      kill -KILL "${lane_process##*/}" 2>/dev/null || true
+    fi
+  done
+  rm -f "${lane_settings}"
 ) </dev/null >/dev/null 2>&1 &
 
 # What the run's network reaches, for the proof and for later runs to read.
 lane-network-check >"${TMPDIR:-/tmp}/lane-network-check" 2>/dev/null || true
+lane_must_be_on
 
 # Claude Code replaces this shell, so a cancel still reaches it. The redactors
 # start first, without the sign-in, and end when Claude Code closes its output;
@@ -268,6 +288,9 @@ if [ "${lane_shape}" != subscription ]; then
   echo "claude: what is stored is not a subscription sign-in; nothing was run" >&2
   exit 1
 fi
+# Claude Code starts npm, outside the sandbox, which would write logs to a folder that lasts.
+export npm_config_logs_max=0
+export LANE_RUN="${lane_mark}"
 export CLAUDE_CODE_OAUTH_TOKEN
 exec /usr/local/libexec/claude-code/claude "$@" --plugin-dir /opt/agent-plugins/agentic-engineering \
-  --tools Bash,Read --setting-sources "" --settings "${lane_settings}" >&3 2>&4 3>&- 4>&-
+  --strict-mcp-config --tools Bash,Read --setting-sources "" --settings "${lane_settings}" >&3 2>&4 3>&- 4>&-

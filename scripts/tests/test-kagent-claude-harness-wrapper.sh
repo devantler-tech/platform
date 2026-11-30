@@ -129,7 +129,7 @@ make_wrapper() {
     -e "s|^  repo_url=${repo_url}\$|  repo_url=$3|" \
     -e "s|\"\${plugin}/.claude-plugin/plugin.json\"|\"${work}/plugin/.claude-plugin/plugin.json\"|" \
     -e "s|/opt/kagent-lane/signed-in-settings.json|${context}/signed-in-settings.json|" \
-    -e 's|while sleep 5 |while sleep 0.1 |' -e 's|ticks % 12|ticks % 2|' -e 's|^    sleep 10$|    sleep 1|' \
+    -e 's#^    sleep 5 ||#    sleep 0.1 ||#' -e 's|ticks % 12|ticks % 2|' -e 's|^    sleep 10 |    sleep 1 |' \
     "${wrapper}" >"$1"
 }
 make_wrapper "${work}/claude" "${work}/data/workspace/monorepo" "file://${work}/source"
@@ -303,6 +303,11 @@ cat >"${work}/bin/curl" <<'STUB'
 case "$*" in
   *http://switch.test/*)
     printf '%s\n' "$@" >"${STUB_DIR:?}/curl-switch"
+    if [ -e "${STUB_DIR}/sequence" ]; then
+      echo x >>"${STUB_DIR}/asked"
+      sed -n "$(wc -l <"${STUB_DIR}/asked" | tr -d ' ')p" "${STUB_DIR}/sequence" | grep . || tail -n 1 "${STUB_DIR}/sequence"
+      exit 0
+    fi
     if [ -e "${STUB_DIR}/switch" ]; then cat "${STUB_DIR}/switch"; else printf '%s' "${STUB_SWITCH-}"; fi
     exit "${STUB_SWITCH_EXIT:-0}"
     ;;
@@ -317,6 +322,10 @@ STUB
 cat >"${work}/real-claude" <<'STUB'
 #!/bin/sh
 env >"${STUB_DIR:?}/env"
+for last; do :; done
+cp -p "${last}" "${STUB_DIR}/settings" 2>/dev/null
+if [ -e "${STUB_DIR}/stubborn" ]; then trap '' TERM; fi
+if [ -e "${STUB_DIR}/talks" ]; then trap 'echo "last words"; exit 143' TERM; fi
 printf '%s\n' "$@" >"${STUB_DIR}/args"
 for fd in 3 4; do if (: >&"${fd}") 2>/dev/null; then echo "${fd}"; fi; done >"${STUB_DIR}/fds"
 echo "line one"
@@ -332,7 +341,11 @@ echo "last line"
 cat >"${STUB_DIR}/stdin"
 exit "${STUB_EXIT:-0}"
 STUB
-printf '#!/bin/sh\necho "network: stub ok"\n' >"${work}/bin/lane-network-check"
+cat >"${work}/bin/lane-network-check" <<'STUB'
+#!/bin/sh
+env | grep -c 'CLAUDE_CODE_OAUTH_TOKEN=sk' >"${STUB_DIR:?}/network-env"
+echo 'network: stub ok'
+STUB
 chmod +x "${work}/bin/curl" "${work}/bin/lane-network-check" "${work}/bin/lane-redact" "${work}/real-claude"
 sign_in=sk-ant-oat01-Abc_def-0123456789abcdef
 # Everything that could choose another provider, key or address than the subscription's.
@@ -380,7 +393,7 @@ call signed-in "${sign_in}" -p --include-partial-messages --setting-sources "" -
 eventually "a signed-in run's output was lost" grep -qx 'last line' "${work}/signed-in/out"
 eventually "a signed-in run's error output was lost" grep -q 'end' "${work}/signed-in/err"
 settings="$(tail -n 1 "${work}/signed-in/args")"
-[[ "$(args signed-in)" == "-p|--include-partial-messages|--resume|a b|--plugin-dir|${plugin}|--tools|Bash,Read|--setting-sources||--settings|${settings}|" ]] ||
+[[ "$(args signed-in)" == "-p|--include-partial-messages|--resume|a b|--plugin-dir|${plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|${settings}|" ]] ||
   fail "a signed-in run got other arguments: $(args signed-in)"
 if ! grep -qx "PWD=${mon}" "${work}/signed-in/env" || ! grep -qx GH_TELEMETRY=0 "${work}/signed-in/env"; then
   fail "a signed-in run did not start in the checkout"
@@ -405,7 +418,11 @@ cmp -s "${work}/expected" "${work}/signed-in/out" ||
 [[ "$(cat "${work}/signed-in/err")" == 'error [redacted] end' ]] || fail 'the sign-in reached the error output'
 [[ -z "$(find "${work}/tmp" -mindepth 1 ! -name 'lane-settings.*' ! -name lane-network-check)" ]] || fail 'a signed-in run left its pipes behind'
 [[ "$(cat "${work}/tmp/lane-network-check")" == 'network: stub ok' ]] || fail 'the network report is missing'
-cmp -s <(jq -S . "${settings}") <(jq -S . "${context}/signed-in-settings.json") || fail "the run's settings are not the lane's"
+[[ "$(cat "${work}/signed-in/network-env")" == 0 ]] || fail 'the network report gets the sign-in'
+grep -qx 'npm_config_logs_max=0' "${work}/signed-in/env" || fail "Claude Code's npm writes logs"
+grep -Eqx 'LANE_RUN=[0-9]+-[0-9]+' "${work}/signed-in/env" || fail 'what is left of a run cannot be told from another'
+[[ "$(head -n 3 "${work}/signed-in/curl-switch" | tr '\n' ' ')" == '-q -fsS --max-time ' ]] || fail 'the switch is read without a limit, or with the settings of another'
+cmp -s <(jq -S . "${work}/signed-in/settings") <(jq -S . "${context}/signed-in-settings.json") || fail "the run's settings are not the lane's"
 [[ ! -s "${work}/signed-in/fds" ]] || fail 'Claude Code inherited the pipes twice'
 STUB_EXIT=3 call signed-in-failing "${sign_in}" -p
 [[ "${status}" == 3 ]] || fail "a signed-in run lost Claude Code's exit status"
@@ -446,35 +463,39 @@ grep -Eq '^RUN apk add --no-cache .*bubblewrap .*socat ' "${dockerfile}" || fail
 grep -Fxq 'COPY --from=unshare /usr/bin/unshare /usr/local/libexec/claude-code/unshare' "${dockerfile}" || fail 'the image lacks unshare'
 jq -e '.sandbox == {
   enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, autoAllowBashIfSandboxed: true, excludedCommands: [],
-  filesystem: {denyWrite: ["/data", "/data/workspace/monorepo"], denyRead: ["/tmp/cc-socks", "/tmp/kagent-claude", "/tmp/lane-settings*", "/tmp/srt-mux-*"]},
+  filesystem: {denyWrite: ["/data", "/data/workspace/monorepo", "/data/.npm/_logs", "/data/.claude/debug"], denyRead: ["/tmp/cc-socks", "/tmp/kagent-claude", "/tmp/lane-settings*", "/tmp/srt-mux-*"]},
   network: {strictAllowlist: true, allowedDomains: [], allowLocalBinding: false},
   credentials: {envVars: [{name: "CLAUDE_CODE_OAUTH_TOKEN", mode: "deny"}]}}' "${context}/signed-in-settings.json" >/dev/null ||
   fail "the lane's settings let a command out of the sandbox, onto a network or into a folder that lasts"
-jq -e 'keys == ["permissions", "sandbox"] and .permissions == {deny: ["Edit", "Monitor", "WebFetch", "WebSearch", "Read(//proc/**)",
+jq -e 'keys == ["permissions", "sandbox"] and .permissions == {deny: ["Edit", "Write", "NotebookEdit", "Monitor", "WebFetch", "WebSearch", "Read(//proc/**)",
   "Read(//tmp/kagent-claude/**)", "Read(//tmp/lane-settings*)"]}' "${context}/signed-in-settings.json" >/dev/null || fail "the lane's settings let another tool out"
 printf '{"permissions":{"ask":["AskUserQuestion"],"deny":["X"],"allow":["WebFetch(domain:*)"],"additionalDirectories":["/data"]},"env":{"A":"b"},"hooks":{"PreToolUse":[1]},"apiKeyHelper":"x","sandbox":{"enabled":false,"excludedCommands":["*"],"network":{"allowedDomains":["*"],"httpProxyPort":1}}}' >"${work}/given.json"
 call merged "${sign_in}" -p --settings "${work}/given.json" --model x
 [[ "${status}" == 0 ]] || fail "a run with kagent's settings failed: $(cat "${work}/merged/err")"
 settings="$(tail -n 1 "${work}/merged/args")"
-[[ "$(args merged)" == "-p|--model|x|--plugin-dir|${plugin}|--tools|Bash,Read|--setting-sources||--settings|${settings}|" ]] || fail "a run got other settings too: $(args merged)"
-jq -se '.[0] == (.[1] | .hooks = {PreToolUse: [1]} | .permissions.ask = ["AskUserQuestion"])' "${settings}" "${context}/signed-in-settings.json" >/dev/null ||
-  fail "more than kagent's hooks and asks were kept, or less than the lane's settings: $(cat "${settings}")"
-[[ "$(find "${settings}" -perm 600)" == "${settings}" ]] || fail "others can read the run's settings"
+[[ "$(args merged)" == "-p|--model|x|--plugin-dir|${plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|${settings}|" ]] || fail "a run got other settings too: $(args merged)"
+jq -se '.[0] == (.[1] | .hooks = {PreToolUse: [1]} | .permissions.ask = ["AskUserQuestion"])' "${work}/merged/settings" "${context}/signed-in-settings.json" >/dev/null ||
+  fail "more than kagent's hooks and asks were kept, or less than the lane's settings: $(cat "${work}/merged/settings")"
+[[ "$(find "${work}/merged/settings" -perm 600)" == "${work}/merged/settings" ]] || fail "others can read the run's settings"
 # No settings of a folder are read, whatever was asked for: its hooks would run outside the sandbox.
-call sources "${sign_in}" -p --setting-sources project --model x --setting-sources=user,project,local --setting-sources ""
-[[ "$(args sources)" == "-p|--model|x|--plugin-dir|${plugin}|--tools|Bash,Read|--setting-sources||--settings|$(tail -n 1 "${work}/sources/args")|" ]] ||
+call sources "${sign_in}" -p --setting-sources project --strict-mcp-config --model x --setting-sources user,project,local
+[[ "$(args sources)" == "-p|--model|x|--plugin-dir|${plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|$(tail -n 1 "${work}/sources/args")|" ]] ||
   fail "a signed-in run reads the settings of a folder: $(args sources)"
 printf '[]' >"${work}/array.json"
 printf '{' >"${work}/half.json"
 printf "{} {}" >"${work}/two.json"
+printf null >"${work}/null.json"
 refused=0
 for given in "--settings ${work}/missing.json" "--settings ${work}/array.json" "--settings ${work}/half.json" "--settings ${work}/two.json" "--settings=${work}/given.json" \
-  "--settings ${work}/given.json --settings ${work}/given.json" --settings --setting-sources; do
+  "--settings ${work}/given.json --settings ${work}/given.json" "--settings ${work}/null.json" --settings --setting-sources \
+  -- '--tools Write' '--allowedTools Write' '--add-dir /data' '--setting-sources=project' '--mcp-debug' '--model' 'a-prompt' '--bare'; do
   refused=$((refused + 1))
   # shellcheck disable=SC2086 # the words are the arguments
   call "settings-${refused}" "${sign_in}" -p ${given}
   [[ "${status}" != 0 && ! -e "${work}/settings-${refused}/env" ]] || fail "a run started with ${given}"
 done
+call settings-empty "${sign_in}" -p --settings "" --settings "${work}/given.json"
+[[ "${status}" != 0 && ! -e "${work}/settings-empty/env" ]] || fail 'a run started with an empty file of settings beside another'
 # The switch: a run starts only while its issue is open, and otherwise reads and clones nothing.
 make_wrapper "${work}/claude-off" "${work}/off/monorepo" "file://${work}/source"
 refused=0
@@ -509,6 +530,79 @@ for said in '{"state":"closed"}' ''; do
   fi
   wait "${stopped}" || true
 done
+# An answer of the switch that was cut off is none, and it is asked again right before the sign-in.
+STUB_SWITCH_EXIT=18 WRAPPER="${work}/claude-off" call off-cut "${sign_in}" -p
+[[ "${status}" != 0 && ! -e "${work}/off-cut/curl" && ! -e "${work}/off" ]] || fail 'a run started with a switch that was cut off'
+mkdir -p "${work}/off-late"
+printf '%s\n' "${open}" '{"state":"closed"}' >"${work}/off-late/sequence"
+call off-late "${sign_in}" -p
+[[ "${status}" != 0 && ! -e "${work}/off-late/curl" && ! -e "${work}/off-late/env" ]] || fail 'a run started that was switched off just before'
+# One that does not listen is killed, one whose watch cannot go on is ended too, and what it says last is passed on.
+mkdir -p "${work}/stubborn"
+: >"${work}/stubborn/wait"
+: >"${work}/stubborn/stubborn"
+printf '%s\n' "${open}" "${open}" '{"state":"closed"}' >"${work}/stubborn/sequence"
+call stubborn "${sign_in}" -p &
+stubborn=$!
+for _ in {1..100}; do
+  kill -0 "${stubborn}" 2>/dev/null || break
+  sleep 0.1
+done
+if kill -0 "${stubborn}" 2>/dev/null; then
+  rm -f "${work}/stubborn/wait"
+  fail 'a run that does not listen went on after it was switched off'
+fi
+wait "${stubborn}" || true
+sed 's#^    sleep 0.1 ||#    false ||#' "${work}/claude" >"${work}/claude-blind"
+if cmp -s "${work}/claude" "${work}/claude-blind"; then fail 'the watch could not be blinded'; fi
+mkdir -p "${work}/blind"
+: >"${work}/blind/wait"
+: >"${work}/blind/talks"
+WRAPPER="${work}/claude-blind" call blind "${sign_in}" -p &
+blind=$!
+for _ in {1..100}; do
+  kill -0 "${blind}" 2>/dev/null || break
+  sleep 0.1
+done
+if kill -0 "${blind}" 2>/dev/null; then
+  rm -f "${work}/blind/wait"
+  fail 'a run went on with nobody watching its switch'
+fi
+wait "${blind}" || true
+# Seven answers nobody could read, one that says open, and seven more are no ten in a row.
+mkdir -p "${work}/patient"
+: >"${work}/patient/wait"
+: >"${work}/patient/asked"
+{
+  printf '%s\n' "${open}" "${open}"
+  for _ in {1..7}; do echo x; done
+  echo "${open}"
+  for _ in {1..7}; do echo x; done
+  echo "${open}"
+} >"${work}/patient/sequence"
+call patient "${sign_in}" -p &
+patient=$!
+for _ in {1..200}; do
+  [[ "$(wc -l <"${work}/patient/asked" 2>/dev/null || echo 0)" -lt 20 ]] || break
+  kill -0 "${patient}" 2>/dev/null || fail 'a run ended although its switch was open again'
+  sleep 0.1
+done
+[[ "$(wc -l <"${work}/patient/asked")" -ge 20 ]] || fail 'the watch did not go on'
+rm "${work}/patient/wait"
+wait "${patient}" || fail 'a run whose switch was open again did not end well'
+# A stop of the whole group, as kagent cancels a run, still lets its last words through.
+mkdir -p "${work}/group"
+: >"${work}/group/wait"
+: >"${work}/group/talks"
+set -m
+call group "${sign_in}" -p &
+group=$!
+set +m
+eventually 'a run did not start' grep -qx 'line one' "${work}/group/out"
+sleep 0.3
+kill -TERM -- "-${group}" 2>/dev/null || fail 'the run has no group of its own'
+wait "${group}" 2>/dev/null || true
+eventually 'the last words of a run that was cancelled were lost' grep -qx 'last words' "${work}/group/out"
 # The shim: exactly one network of its own, made before bubblewrap, and no sign-in inside.
 mkdir -p "${work}/shim"
 # shellcheck disable=SC2016 # the stub expands them
@@ -518,10 +612,10 @@ chmod +x "${work}/shim/unshare" "${work}/shim/bwrap"
 grep -Fq 'exec /usr/local/libexec/claude-code/unshare --user --map-current-user --net -- /usr/bin/bwrap "$@"' "${context}/lane-bwrap" || fail 'the shim starts something else'
 sed -e "s|/usr/local/libexec/claude-code/unshare|${work}/shim/unshare|; s|/usr/bin/bwrap|${work}/shim/bwrap|g" "${context}/lane-bwrap" >"${work}/shim/shim"
 shim() { CLAUDE_CODE_OAUTH_TOKEN="${sign_in}" sh "${work}/shim/shim" "$@" 2>/dev/null | tr '\n' '|'; }
-[[ "$(shim --ro-bind / / --unshare-net --unshare-pid -- /bin/bash -c 'x --unshare-net')" == "${work}/shim/unshare|--user|--map-current-user|--net|--|${work}/shim/bwrap|--ro-bind|/|/|--unshare-pid|--|/bin/bash|-c|x --unshare-net|token=none|" ]] ||
+[[ "$(shim --ro-bind / / --unshare-net --unshare-pid -- /bin/bash -c 'x --unshare-net')" == "${work}/shim/unshare|--user|--map-current-user|--net|--|${work}/shim/bwrap|--ro-bind|/|/|--unshare-pid|--ro-bind|/data|/data|--|/bin/bash|-c|x --unshare-net|token=none|" ]] ||
   fail 'the shim changed more than the network'
-[[ "$(shim --unshare-net -- cmd --unshare-net)" == *'|--|cmd|--unshare-net|token=none|' ]] || fail "the shim changed the command's own arguments"
-for call_without in '--ro-bind / / -- x' '--unshare-net --unshare-net -- x' '--unshare-net --share-net -- x' '--unshare-all -- x' ''; do
+[[ "$(shim --unshare-net -- cmd --unshare-net)" == *'|--ro-bind|/data|/data|--|cmd|--unshare-net|token=none|' ]] || fail "the shim changed the command's own arguments"
+for call_without in '--ro-bind / / -- x' '--unshare-net --unshare-net -- x' '--unshare-net --share-net -- x' '--unshare-all -- x' '--unshare-net --ro-bind / /' ''; do
   # shellcheck disable=SC2086 # the words are the arguments
   [[ -z "$(shim ${call_without})" ]] || fail "the shim ran a command with ${call_without:-nothing}"
 done

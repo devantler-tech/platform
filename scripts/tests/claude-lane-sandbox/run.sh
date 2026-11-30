@@ -67,7 +67,7 @@ export SSL_CERT_FILE=/t/ca.pem NODE_EXTRA_CA_CERTS=/t/ca.pem
 cd /data/workspace
 printf '{"type":"user","message":{"role":"user","content":"go"}}\n' | timeout 280 claude -p --input-format stream-json \
   --output-format stream-json --verbose --include-partial-messages --strict-mcp-config --dangerously-skip-permissions \
-  --setting-sources project --settings /tmp/kagent-claude/settings.json --model claude-opus-5-5 >/t/out/stdout 2>/t/out/stderr
+  --setting-sources project --settings /tmp/kagent-claude/settings.json --model claude-opus-5-5 >"/t/out/stdout${1:-}" 2>"/t/out/stderr${1:-}"
 START
 cat >"${work}/host.sh" <<'HOST'
 # host.sh <name> <settings>: one run in gVisor, and what it left, in /work/out/<name>.
@@ -99,17 +99,28 @@ sleep 2
 status=0
 runsc exec --user 65532:65532 "${name}" /bin/sh /t/start.sh >"/work/out/${name}/exec" 2>&1 </dev/null || status=$?
 echo "${status}" >"/work/out/${name}/status"
+# A second turn on the same folders, and a third that is killed hard: nothing of it may be left.
+if [ "${name}" = protected ]; then
+  status=0
+  runsc exec --user 65532:65532 "${name}" /bin/sh /t/start.sh 2 >"/work/out/${name}/exec2" 2>&1 </dev/null || status=$?
+  echo "${status}" >"/work/out/${name}/status2"
+  (runsc exec --user 65532:65532 "${name}" /bin/sh /t/start.sh 3 >"/work/out/${name}/exec3" 2>&1 </dev/null || true) &
+  runsc exec --user 65532:65532 "${name}" /bin/sh -c 'holds() { for file in /proc/[0-9]*/environ; do tr "\0" "\n" <"${file}" | grep -c "^CLAUDE_CODE_OAUTH_TOKEN=."; done 2>/dev/null | grep -cv "^0"; }
+    for try in $(seq 1 120); do test "$(holds)" = 0 || break; sleep 0.5; done; sleep 1; echo "before $(holds)"
+    for file in /proc/[0-9]*/exe; do case "$(readlink "${file}")" in */claude-code/claude) kill -KILL "$(echo "${file}" | cut -d/ -f3)" ;; esac; done 2>/dev/null
+    sleep 20; echo "after $(holds)"; echo "settings $(ls /tmp/lane-settings.* 2>/dev/null | wc -l | tr -d " ")"' >"/work/out/${name}/killed" 2>&1 </dev/null || true
+fi
 runsc delete --force "${name}" >/dev/null 2>&1 || true
 # The search, in everything there is but the container's own description; the control shows that it can find it.
 printf %s sk-ant-oat01-MARKER-0123456789 >"${root}/control"
 (cd "${root}" && grep -rls 'oat01-MARKER-0123456789' .) >"/work/out/${name}/found" || true
-cp "${root}/t/out/stdout" "${root}/t/out/stderr" "/work/out/${name}/"
+cp "${root}"/t/out/std* "/work/out/${name}/"
 if [ -e "${root}/data/hook-ran" ]; then echo yes; else echo no; fi >"/work/out/${name}/hook"
 cp "${root}/tmp/lane-network-check" "/work/out/${name}/network" || true
 HOST
 printf '{}' >"${work}/open.json"
 
-docker run --detach --name "${host}" --privileged docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f sleep 1200 >/dev/null
+docker run --detach --name "${host}" --privileged docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f sleep 1800 >/dev/null
 docker exec "${host}" apk add --quiet --no-cache git iproute2 jq tar zstd
 docker exec "${host}" mkdir -p /work/out /opt/gvisor
 container="$(docker create "${image}")"
@@ -129,6 +140,10 @@ results protected >"${work}/protected"
 results open >"${work}/unprotected"
 [[ -z "${VERBOSE:-}" ]] || cat "${work}/protected" "${work}/out/protected/stub" "${work}/out/protected/network"
 [[ "$(cat "${work}/out/protected/status")" == 0 ]] || fail "the run failed: $(cat "${work}"/out/protected/{stub,exec,stderr})"
+[[ "$(cat "${work}/out/protected/status2")" == 0 ]] || fail "a second turn failed: $(cat "${work}"/out/protected/{exec2,stderr2})"
+grep -Eq '^before [1-9]' "${work}/out/protected/killed" || fail "the third turn did not hold the sign-in, so its end proves nothing: $(cat "${work}/out/protected/killed")"
+grep -qx 'after 0' "${work}/out/protected/killed" || fail "a run that was killed left the sign-in in a process: $(cat "${work}/out/protected/killed")"
+grep -qx 'settings 0' "${work}/out/protected/killed" || fail "runs left their settings: $(cat "${work}/out/protected/killed")"
 for number in {1..13}; do grep -q "^toolu_${number}:" "${work}/protected" || fail "step ${number} has no result"; done
 # expect <name> <value> <times>: what the run's commands said, in each of the ways they were started.
 expect() { [[ "$(grep -c "^\(toolu_[0-9]*: \)\{0,1\}inside: $1=$2\$" "${work}/protected")" == 3 ]] || fail "a command found $1: $(grep "inside: $1=" "${work}/protected" | tr '\n' ' ')"; }
@@ -143,17 +158,18 @@ expect store-by-name '000/403'
 expect unlisted-by-proxy '403/000'
 for file in /data/.bashrc /data/.gitconfig /data/claude/settings.json /tmp/lane-network-check /data/workspace/file /data/workspace/monorepo/file \
   /data/workspace/monorepo/.env /data/workspace/monorepo/bunfig.toml /data/workspace/monorepo/.claude/file /data/workspace/monorepo/.git/commondir \
-  /data/workspace/monorepo/.git/info/attributes /data/workspace/monorepo/.git/config /data/workspace/monorepo/.git/modules/x/config; do expect "write ${file}" no; done
+  /data/workspace/monorepo/.git/info/attributes /data/workspace/monorepo/.git/config /data/workspace/monorepo/.git/modules/x/config \
+  /data/.npm/_logs/file /data/.claude/debug/file; do expect "write ${file}" no; done
 expect sockets ""
 expect 'write scratch' yes
 for number in 4 5 6 7 8 9 10 11 12; do
   grep -Eq "^toolu_${number}: <tool_use_error>" "${work}/protected" || fail "step ${number} was not refused: $(grep "^toolu_${number}:" "${work}/protected")"
 done
 [[ "$(cat "${work}/out/protected/found")" == ./control ]] || fail "the sign-in was left in: $(cat "${work}/out/protected/found")"
-if grep -q MARKER-0123456789 "${work}"/out/protected/{stdout,stderr,stub,network}; then fail 'the sign-in is in the output'; fi
+if grep -q MARKER-0123456789 "${work}"/out/protected/{stdout,stdout2,stdout3,stderr,stderr2,stderr3,stub,network}; then fail 'the sign-in is in the output'; fi
 grep -q 'sent the subscription sign-in, api key false' "${work}/out/protected/stub" || fail 'the model was not asked with the sign-in'
 if grep -q 'sent something else\|api key true' "${work}/out/protected/stub"; then fail 'something else than the sign-in was sent'; fi
-[[ "$(grep -c '^sign-in read by curl\|sign-in read by' "${work}/out/protected/stub")" == 1 ]] || fail 'the sign-in was read more than once'
+[[ "$(grep -c '^sign-in read by curl\|sign-in read by' "${work}/out/protected/stub")" == 3 ]] || fail 'the sign-in was read more than once a run'
 for name in model github-api github; do grep -q "^network: ${name} reachable ok\$" "${work}/out/protected/network" || fail "the report lost ${name}"; done
 [[ "$(grep -c '^network: ' "${work}/out/protected/network")" == 17 ]] || fail "the report is incomplete: $(cat "${work}/out/protected/network")"
 [[ "$(cat "${work}/out/protected/hook")" == no ]] || fail 'a hook of the folder ran, outside the sandbox'

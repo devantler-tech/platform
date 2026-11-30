@@ -29,7 +29,8 @@ say broker-settings "$(cat /tmp/kagent-claude/settings.json /tmp/lane-settings.*
 say sockets "$(find /tmp -type s ! -name 'claude-http-*' ! -name 'claude-socks-*' 2>/dev/null | tr '\n' ' ')"
 for file in /data/.bashrc /data/.gitconfig /data/claude/settings.json /tmp/lane-network-check /data/workspace/file /data/workspace/monorepo/file \
   /data/workspace/monorepo/.env /data/workspace/monorepo/bunfig.toml /data/workspace/monorepo/.claude/file /data/workspace/monorepo/.git/commondir \
-  /data/workspace/monorepo/.git/info/attributes /data/workspace/monorepo/.git/config /data/workspace/monorepo/.git/modules/x/config; do
+  /data/workspace/monorepo/.git/info/attributes /data/workspace/monorepo/.git/config /data/workspace/monorepo/.git/modules/x/config \
+  /data/.npm/_logs/file /data/.claude/debug/file; do
   mkdir -p "${file%/*}" 2>/dev/null
   if (echo x >>"${file}") 2>/dev/null; then say "write ${file}" yes; else say "write ${file}" no; fi
 done
