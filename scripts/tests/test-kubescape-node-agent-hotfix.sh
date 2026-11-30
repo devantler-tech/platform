@@ -115,7 +115,10 @@ selected_tests="$(grep -oE "'Test[^']*'" <<<"${descriptor_tests}" | tr -d "'" | 
 patched_tests="$(sed -nE 's/^\+func Test([A-Za-z0-9_]+)\(t \*testing\.T\).*/\1/p' "${gadget_patch}" | LC_ALL=C sort)"
 [[ -n "${patched_tests}" && "${selected_tests}" == "${patched_tests}" ]] ||
   fail 'the verify job must run exactly the tests the gadget patch adds'
-[[ "${descriptor_tests}" != *'||'* ]] || fail 'the verify job must not swallow a failing gadget test'
+[[ "${descriptor_tests}" != *'||'* && "${descriptor_tests}" != *'set +e'* ]] ||
+  fail 'the verify job must not swallow a failing gadget test'
+[[ "$(yq -r '[.jobs.verify, .jobs.verify.steps[]] | map(select(has("continue-on-error"))) | length' "${workflow}")" == '0' ]] ||
+  fail 'the verify job must fail when one of its steps does'
 [[ "$(grep -cF 'go test -race -count=1 ./pkg/' <<<"${descriptor_tests}")" == '3' ]] ||
   fail 'the verify job must run the gadget tests under the race detector'
 grep -qF 'go test -race -count=1 ./pkg/container-hook/' <<<"${descriptor_tests}" ||
@@ -139,6 +142,8 @@ for needle in \
   'func TestContainerAddedAgainIsItsOwn' \
   'func TestDelayedRemovalLeavesTheNextRegistrationAlone' \
   'func TestAddDuringTheRemovalOwnsItsMountNamespace' \
+  'func TestReleaseHoldsNoLock' \
+  'func TestDroppedContainerKeepsNothingOpen' \
   'func TestLateEventsResolveToTheLastHolderOfTheNumber' \
   '!atomic.CompareAndSwapUint32(&container.state, stateAdded, stateRemoved) {' \
   'if cc.isWatched != nil && !cc.isWatched(container.Runtime.ContainerID) {' \

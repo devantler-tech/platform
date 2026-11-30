@@ -86,7 +86,7 @@ jobs:
           go test -race -count=1 ./pkg/container-collection/ \
             -run 'Test(DistinctDuplicateReleasesItsDescriptors|SameObjectReAddKeepsItsDescriptors|ConcurrentDistinctCandidatesLeaveOnlyTheWinnerOpen|ConcurrentSameObjectAddsLeaveOneValidPair)$' -v
           go test -race -count=1 ./pkg/container-collection/ \
-            -run 'Test(RemovalReleasesTheMountNamespaceAtOnce|RemovalKeepsTheMountNamespaceUntilFiltersAndLookupLetGo|RemovalReleasesTheMountNamespaceWhenItsNumberMovedOn|OverlappingRemovalsAreOneRemoval|RemovalDuringTheAddFollowsIt|RemovalFromInsideTheAddFollowsIt|ContainerWhoseEndWasNoticedBeforeItsAddIsRemoved|ContainerAddedAgainIsItsOwn|DelayedRemovalLeavesTheNextRegistrationAlone|AddDuringTheRemovalOwnsItsMountNamespace|LateEventsResolveToTheLastHolderOfTheNumber)$' -v
+            -run 'Test(RemovalReleasesTheMountNamespaceAtOnce|RemovalKeepsTheMountNamespaceUntilFiltersAndLookupLetGo|RemovalReleasesTheMountNamespaceWhenItsNumberMovedOn|OverlappingRemovalsAreOneRemoval|RemovalDuringTheAddFollowsIt|RemovalFromInsideTheAddFollowsIt|ContainerWhoseEndWasNoticedBeforeItsAddIsRemoved|ContainerAddedAgainIsItsOwn|DelayedRemovalLeavesTheNextRegistrationAlone|AddDuringTheRemovalOwnsItsMountNamespace|ReleaseHoldsNoLock|DroppedContainerKeepsNothingOpen|LateEventsResolveToTheLastHolderOfTheNumber)$' -v
           go test -race -count=1 ./pkg/container-hook/ \
             -run 'TestEndedContainerIsNoticedWellWithinASecond$' -v
 
