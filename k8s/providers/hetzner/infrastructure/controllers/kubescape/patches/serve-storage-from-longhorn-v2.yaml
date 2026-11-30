@@ -1,0 +1,105 @@
+# Serve Kubescape's scan store from its Longhorn V2 claim (#5582). The init
+# container copies the original claim, mounted read-only, into the empty V2
+# claim once and compares every file before the store starts. Nothing writes to
+# the original meanwhile: the Deployment is Recreate, so the old pod is gone.
+#
+# The marker holds the original's checksums and tree. Later starts skip the copy
+# when they still match, and refuse when the original changed afterwards, which
+# only a rollback to it can cause: then neither copy has all the data.
+#
+# Rolling back means removing this entry. The chart's claim is untouched, but
+# scans saved after the cutover stay on the V2 claim.
+- op: add
+  path: /spec/postRenderers/-
+  value:
+    kustomize:
+      patches:
+        - target:
+            group: apps
+            version: v1
+            kind: Deployment
+            name: ^storage$
+          patch: |-
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: storage
+            spec:
+              template:
+                spec:
+                  initContainers:
+                    - name: copy-original-data
+                      image: docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+                      imagePullPolicy: IfNotPresent
+                      command: ["/bin/sh", "-c"]
+                      args:
+                        - |
+                          set -eu -o pipefail
+                          started=/data/.copy-in-progress
+                          copied=/data/.copied-from-original
+                          refuse() { echo "REFUSED: $1" >&2; exit 1; }
+                          # Everything below $1 but these markers and lost+found, NUL-separated.
+                          # BusyBox find cannot split a long argument list, so xargs runs the commands.
+                          list() { (cd "$1" && find . -mindepth 1 \( -path ./lost+found -o -path ./.copy-in-progress -o -path ./.copied-from-original \) -prune -o "$2" "$3" -print0); }
+                          # Write to $2 the sorted checksums of the files in $1 and the type, path and
+                          # link target of everything in it. Every regular file must have a checksum.
+                          describe() {
+                            list "$1" -type f | (cd "$1" && xargs -0 -r -n 200 sha256sum) | LC_ALL=C sort -k2 >"$2"
+                            list "$1" -name '*' | (cd "$1" && xargs -0 -r -n 200 stat -c '%F %N') | LC_ALL=C sort >>"$2"
+                            [ "$(grep -c '^[0-9a-f]\{64\} ' "$2")" = "$(grep -c '^regular ' "$2")" ] || refuse "not every file in $1 was read"
+                          }
+                          describe /original /tmp/original
+                          grep -q '^regular ' /tmp/original || refuse "the original holds no files"
+                          if [ -e "$copied" ]; then
+                            cmp /tmp/original "$copied" || refuse "the original changed after it was copied"
+                            rm -f /tmp/original
+                            echo "already copied"
+                            exit 0
+                          fi
+                          entries() { find "$1" -mindepth 1 -maxdepth 1 ! -name lost+found ! -name .copy-in-progress ! -name .copied-from-original -print0; }
+                          entries /data >/tmp/stale
+                          [ ! -s /tmp/stale ] || [ -e "$started" ] || refuse "the V2 claim holds data this copy did not write"
+                          touch "$started"
+                          # A copied directory can be read-only, which would keep its files from going.
+                          xargs -0 -r chmod -R u+rwx -- </tmp/stale || true
+                          xargs -0 -r rm -rf -- </tmp/stale
+                          entries /original | xargs -0 -r -I {} cp -a -- {} /data/
+                          sync
+                          describe /data /tmp/data
+                          cmp /tmp/original /tmp/data || refuse "the copy differs from the original"
+                          cat /tmp/original >"$started"
+                          sync
+                          mv "$started" "$copied"
+                          sync
+                          rm -f /tmp/original /tmp/data /tmp/stale
+                          echo "copied $(grep -c '^regular ' "$copied") files"
+                      securityContext:
+                        allowPrivilegeEscalation: false
+                        readOnlyRootFilesystem: true
+                        runAsNonRoot: true
+                        capabilities:
+                          drop: ["ALL"]
+                        seccompProfile:
+                          type: RuntimeDefault
+                      resources:
+                        requests:
+                          cpu: 100m
+                          memory: 64Mi
+                        limits:
+                          memory: 256Mi
+                      volumeMounts:
+                        - name: data-original
+                          mountPath: /original
+                          readOnly: true
+                        - name: data
+                          mountPath: /data
+                        - name: tmp-dir
+                          mountPath: /tmp
+                  volumes:
+                    - name: data
+                      persistentVolumeClaim:
+                        claimName: kubescape-storage-v2
+                    - name: data-original
+                      persistentVolumeClaim:
+                        claimName: kubescape-storage
+                        readOnly: true

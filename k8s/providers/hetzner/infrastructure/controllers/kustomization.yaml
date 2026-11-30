@@ -18,6 +18,8 @@ resources:
   # reintroduces one, fed by the node-agent (kubescape/patches/ below) and
   # routing to Slack. See its helm-release.yaml header. Prod-only (runtimeDetection is off on docker/local).
   - alertmanager/
+  # Kubescape's scan store on Longhorn V2 (#5582).
+  - kubescape/persistent-volume-claim-storage-v2.yaml
   # Cilium is supplied by the base controller aggregate. Authentication must
   # be scoped inside each workload's narrow allow rule: an empty
   # fromEndpoints selector is itself a broad allow, even when paired with
@@ -207,6 +209,13 @@ patches:
   # bind only the profile-independent port-forward rule by its stable ID.
   - path: kubescape/patches/install-default-runtime-rules.yaml
   - path: kubescape/patches/retain-port-forward-baseline.yaml
+    target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: kubescape
+  # Serve the scan store from Longhorn V2 (#5582).
+  - path: kubescape/patches/serve-storage-from-longhorn-v2.yaml
     target:
       group: helm.toolkit.fluxcd.io
       version: v2
