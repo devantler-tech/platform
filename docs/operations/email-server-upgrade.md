@@ -48,9 +48,9 @@ server may have received mail since. A copy that may have been served is never d
   mail is down rather than split between two stores. Queue the change again: the new
   server starts on its own store with everything it received. Other servers keep their
   mail for days.
-- **A Pod that is neither ready nor failed** (its image cannot be pulled, its volume
-  cannot be attached, its server does not become ready) is not replaced by a revert.
-  It must be deleted by hand.
+- **A Pod that is neither ready nor failed** (it fits on no node, its image cannot be
+  pulled, its volume cannot be attached, its server does not become ready) is not replaced
+  by a revert, and mail stays down. It must be deleted by hand.
 
 ## Before the change
 
@@ -67,7 +67,31 @@ server may have received mail since. A copy that may have been served is never d
    server is ready, is a whole one.
 4. The main branch deploys cleanly.
 5. The rehearsal of the same image passed on a backup of the same day. It refuses what the
-   cutover would refuse, except what arrives afterwards.
+   cutover would refuse, except what arrives afterwards. Its Pod had the same request and
+   limit that day.
+6. Right before queueing, a node that can attach the volumes has room. Those are the nodes
+   that run a Longhorn V2 instance manager:
+
+   ```bash
+   for node in $(kubectl --context oidc@prod -n longhorn-system get pods \
+     -l longhorn.io/component=instance-manager,longhorn.io/data-engine=v2 \
+     --field-selector status.phase=Running -o jsonpath='{.items[*].spec.nodeName}'); do
+     echo "$node"
+     kubectl --context oidc@prod describe node "$node" |
+       grep -E '^Taints:|^Unschedulable:|MemoryPressure|^  (cpu|memory) '
+   done
+   ```
+
+   At least one node must be schedulable, without `MemoryPressure`, and have more than
+   256 MiB of memory and 60m of CPU that are not requested (the two lines with
+   percentages, against `Allocatable`). Its memory in use matters too
+   (`kubectl --context oidc@prod top node`): the migration grows to about 1.1 GiB, and up
+   to 2 GiB.
+
+The request is low on purpose. The migration grows past it, so the node may evict it when
+it is short of memory. That Pod has then failed: the next one copies again, and the old
+store is as it was. A higher request would make that less likely, and a Pod that fits
+nowhere more likely, which nothing repairs by itself.
 
 Nothing checks the live queue by itself. A check that a change could wait for would need
 its own way to run in the cluster at that moment, and the queue can still change after
@@ -91,9 +115,8 @@ cutover, and everything since stays on the new claim. The reviewed revert of the
 activation must also remove the retired mark from the old claim. `select-mail-store` then
 removes the mark of that one activation, which is named after its claim, and no other. A
 later attempt needs a new claim, because 1.2.1 refuses the one it served, so it has
-another name and its mark stays.
- Copy what arrived since to another mail account first, with a
-mail app or over IMAP. Upstream's tool can also copy a 1.x store back into a new 0.16
+another name and its mark stays. Copy what arrived since to another mail account first,
+with a mail app or over IMAP. Upstream's tool can also copy a 1.x store back into a new 0.16
 store; no reviewed change does that here.
 
 **The revert takes effect before it is merged.** Its deploy in the merge queue starts
@@ -108,10 +131,17 @@ Both stores may have received mail that the other does not have. Decide which on
 and copy what only the other has with a mail app or over IMAP:
 
 - **0.16.27:** queue the revert (again).
-- **1.2.1, only when 0.16.27 received nothing since:** a reviewed change adds, for one
-  deploy, an init container before `migrate` that writes the line
-  `retired email-data-encrypted-1x` to `.private-mail-store-generation` on the old claim
-  and syncs it. The next start then keeps the served copy. Remove it in the next change.
+- **1.2.1, only when 0.16.27 received nothing since.** In this order:
+  1. If the revert was ever merged, a change of its own deletes the lines of
+     `select-mail-store` that remove the mark. It must be merged **and deployed** before
+     the next step. A single change that does both is wrong although its tests pass: they
+     read that change alone, and a heal publishes the `main` before it, which would
+     remove the mark that was just written and serve the old store.
+  2. A reviewed change activates 1.2.1 again and adds, for one deploy, an init container
+     before `migrate` that writes the line `retired email-data-encrypted-1x` to
+     `.private-mail-store-generation` on the old claim and syncs it. The start then keeps
+     the served copy.
+  3. The next change removes that init container.
 - **Both matter:** go on with one, keep both claims, and copy the rest. Never empty a
   claim to make a start pass.
 
