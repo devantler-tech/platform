@@ -52,11 +52,20 @@ object Agent claude-engineer | holds 'the agent names other egress policies or a
 origins="$(yq -o=json -I=0 '[select(.kind == "EgressPolicy").spec.destinations[].origin]' "${work}/rendered.yaml" | jq -sc 'add | sort')"
 [[ "${origins}" == "[\"${store}\",\"https://api.github.com\",\"https://github.com\"]" ]] || fail "the sandbox may reach something else: ${origins}"
 object EgressPolicy claude-engineer-github | holds 'GitHub is reached with a credential the run holds, or another than the one that only reads' \
-  '.spec.destinations == [{"origin": "https://api.github.com", "authentication": {"header": "Authorization", "prefix": "Bearer ", "secretKeyRef": {"name": "claude-engineer-github", "key": "token"}}}, {"origin": "https://github.com", "authentication": {"header": "Authorization", "prefix": "Basic ", "secretKeyRef": {"name": "claude-engineer-github", "key": "basic"}}}]'
-object GithubAccessToken claude-engineer-github | holds 'the GitHub token may change something, or reaches another repository' \
-  '.spec.repositories == ["monorepo"] and .spec.permissions == {"contents": "read", "issues": "read", "metadata": "read"}'
-object ExternalSecret claude-engineer-github | holds 'the GitHub token is another, or is kept longer than it is valid' \
-  '.spec.dataFrom == [{"sourceRef": {"generatorRef": {"apiVersion": "generators.external-secrets.io/v1alpha1", "kind": "GithubAccessToken", "name": "claude-engineer-github"}}}] and (.spec | has("data") | not) and .spec.target.name == "claude-engineer-github" and .spec.refreshInterval == "30m"'
+  '.spec.destinations == [{"origin": "https://api.github.com", "authentication": {"header": "Authorization", "prefix": "Bearer ", "secretKeyRef": {"name": "brokered-claude-github-token", "key": "token"}}}, {"origin": "https://github.com", "authentication": {"header": "Authorization", "prefix": "Basic ", "secretKeyRef": {"name": "brokered-claude-github-token", "key": "basic"}}}]'
+# The token comes from the token broker, under the policy claude-engineer (devantler-tech/.github), which can only
+# read the monorepo. Its refresher is not the agents', and may write this one Secret, which comes empty.
+object Secret brokered-claude-github-token | holds 'the Secret comes with a value' '(has("data") or has("stringData") | not) and .metadata.annotations == {"kustomize.toolkit.fluxcd.io/ssa": "IfNotPresent"}'
+object Role claude-github-token-writer | holds "the refresher may do more than fill the lane's Secret" \
+  '.rules == [{"apiGroups": [""], "resources": ["secrets"], "resourceNames": ["brokered-claude-github-token"], "verbs": ["patch"]}]'
+object RoleBinding claude-github-token-writer | holds "something else than the lane's refresher may fill its Secret" \
+  '.roleRef.name == "claude-github-token-writer" and .subjects == [{"kind": "ServiceAccount", "name": "github-token-refresher", "namespace": "claude-credentials"}]'
+kubectl kustomize "${root}/k8s/providers/hetzner/github-tokens/claude-engineer" |
+  yq -o=json -I=0 'select(.kind == "Deployment")' |
+  holds 'the Secret is filled with another token' '.spec.template.spec | [.serviceAccountName, (.containers[].env[] | select(.name == "IDENTITY" or .name == "TARGET").value)] == ["github-token-refresher", "claude-engineer", "brokered-claude-github-token"]'
+object Namespace claude-credentials | holds "the lane's refresher has no namespace, or one that does not enforce the restricted level" '.metadata.labels["pod-security.kubernetes.io/enforce"] == "restricted"'
+[[ -z "$(yq 'select(.kind == "GithubAccessToken" or .kind == "ExternalSecret" and (.spec | has("dataFrom"))).metadata.name' "${work}/rendered.yaml")" ]] ||
+  fail 'the lane mints a GitHub token of its own again'
 object EgressPolicy claude-sign-in | holds 'the store is reached another way' ".spec == {\"destinations\": [{\"origin\": \"${store}\"}]}"
 object Agent claude-engineer | holds 'the agent uses another template' \
   '(.spec | keys == ["egressPolicyRefs", "harnessRef", "template"]) and .spec.template == {"ref": {"name": "claude-engineer"}}'
@@ -185,13 +194,12 @@ said="$(STUB="${work}/stub" && export STUB && : >"${STUB}/unlisted" && rm -f "${
 for kind in Deployment Service CiliumNetworkPolicy; do
   yq -o=json -I=0 "select(.kind == \"${kind}\")" "${work}/rendered.yaml" | holds "a ${kind} of the store is in a namespace kagent may read" '.metadata.namespace == "kagent-credentials"'
 done
-[[ -z "$(yq 'select(.kind == "Password" or .kind == "Secret").metadata.name' "${work}/rendered.yaml")" ]] || fail 'the lane makes a secret of its own'
+[[ "$(yq 'select(.kind == "Password" or .kind == "Secret").metadata.name' "${work}/rendered.yaml")" == brokered-claude-github-token ]] ||
+  fail 'the lane makes another secret of its own than its empty token'
 network="$(object CiliumNetworkPolicy allow-claude-sign-in)"
 holds 'the store reaches something, or takes requests from more than the gateway' '.spec.enableDefaultDeny == {"ingress": true, "egress": true} and (.spec | has("egress") | not) and .spec.ingress == [{"fromEndpoints": [{"matchLabels": {"app": "atenet-egress", "k8s:io.kubernetes.pod.namespace": "ate-system"}}], "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}]}] and .spec.endpointSelector == {"matchLabels": {"app.kubernetes.io/name": "claude-sign-in"}}' <<<"${network}"
 [[ "$(yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" or .kind == "NetworkPolicy" or .kind == "CiliumClusterwideNetworkPolicy")' "${work}/apps.yaml" | jq -r 'select(.metadata.namespace == "kagent-credentials" or .kind == "CiliumClusterwideNetworkPolicy") | select((.spec.endpointSelector // .spec.podSelector) as $selector | (($selector.matchLabels // {}) | with_entries(.key |= sub("^(k8s|any):"; ""))) as $labels | ($labels | length) == 0 or $labels["app.kubernetes.io/name"] == "claude-sign-in") | .metadata.name')" == allow-claude-sign-in ]] ||
   fail 'another network policy selects the store'
-[[ "$(yq 'select(.kind == "ExternalSecret" and .metadata.name == "github-app").metadata.namespace' "${work}/apps.yaml")" == agentic-engineer ]] ||
-  fail 'the key the GitHub token is minted from is gone: the External Secret would hold up every deploy'
 deployment="$(object Deployment claude-sign-in)"
 pod="$(jq -c '.spec.template.spec' <<<"${deployment}")"
 holds 'the store is not selected by its policy, or gets a Kubernetes token' '.spec.template.metadata.labels["app.kubernetes.io/name"] == "claude-sign-in" and .spec.template.spec.automountServiceAccountToken == false' <<<"${deployment}"
