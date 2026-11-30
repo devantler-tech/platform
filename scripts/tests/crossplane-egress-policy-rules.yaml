@@ -376,7 +376,7 @@ rules:
              'name': 'generate-allow-dns',
              'match': {'any': [{'resources': {'kinds': ['Namespace']}}]},
              'exclude': {'any': [{'resources': {'names': [
-               'kube-system', 'kube-public', 'kube-node-lease', 'codex-engineer'
+               'kube-system', 'kube-public', 'kube-node-lease'
              ]}}]},
              'generate': {
                'generateExisting': true,

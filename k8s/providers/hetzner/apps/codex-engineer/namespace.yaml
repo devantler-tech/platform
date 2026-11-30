@@ -1,9 +1,5 @@
 # The Codex lane's own namespace (devantler-tech/monorepo#4941). It holds no
 # credential but the lane's own sign-in.
-#
-# Kyverno generates no allow-dns policy here (add-default-deny): that policy
-# allows every name, and a lookup of any name is a way out. The lane resolves
-# only the hosts in cilium-network-policy.yaml.
 apiVersion: v1
 kind: Namespace
 metadata:

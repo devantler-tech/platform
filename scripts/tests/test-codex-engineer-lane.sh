@@ -86,12 +86,6 @@ holds 'the policy does not select every pod of the namespace' '.spec.endpointSel
 holds 'the policy has another way out than the named hosts and their lookups' '.spec.egress | length == 2 and (.[0] | keys == ["toFQDNs", "toPorts"]) and (.[1].toEndpoints == [{"matchLabels": {"k8s-app": "kube-dns", "k8s:io.kubernetes.pod.namespace": "kube-system"}}])' <<<"${policy}"
 hosts='["api.github.com","auth.openai.com","chatgpt.com","github.com","release-assets.githubusercontent.com"]'
 holds 'the hosts, the TLS names and the lookups are not one list' ".spec.egress as [\$out, \$dns] | ([\$out.toFQDNs[].matchName] | sort) == ${hosts} and (\$out.toPorts | length == 1) and (\$out.toPorts[0].serverNames | sort) == ${hosts} and (\$out.toPorts[0].ports == [{\"port\": \"443\", \"protocol\": \"TCP\"}]) and (\$dns.toPorts | length == 1) and ([\$dns.toPorts[0].rules.dns[].matchName] | sort) == ${hosts}" <<<"${policy}"
-# The generated policy that allows every lookup must not select this namespace; the default deny must.
-default_deny="${root}/k8s/bases/infrastructure/cluster-policies/best-practices/add-default-deny.yaml"
-[[ "$(yq '[.spec.rules[] | select(.name == "generate-allow-dns").exclude.any[].resources.names[] | select(. == "codex-engineer")] | length' "${default_deny}")" == 1 ]] ||
-  fail 'allow-dns is generated in the lane namespace'
-[[ "$(yq '[.spec.rules[] | select(.name == "generate-default-deny").exclude.any[].resources.names[] | select(. == "codex-engineer")] | length' "${default_deny}")" == 0 ]] ||
-  fail 'the default deny is not generated in the lane namespace'
 
 mkdir -p "${work}/box/lane" "${work}/box/bin" "${work}/box/etc"
 for key in install.sh redact.sh probe.sh run.sh config.toml; do
@@ -238,7 +232,8 @@ for during in exec login; do
   reset; if test "${during}" = exec; then sign_in chatgpt; fi; touch /box/slow; chown -R 65532:65532 /sign-in /private-tmp /box
   su -p -s /bin/sh lane -c 'echo $$ >/box/run-pid; exec sh /opt/lane/run.sh' >/box/out 2>&1 &
   waited=$!; tries=0; until test -s /box/slow; do tries=$((tries + 1)); test "${tries}" -lt 100 || die "Codex did not start (${during})"; sleep 0.1; done
-  kill -TERM "$(cat /box/run-pid)"; code=0; wait "${waited}" || code=$?
+  began="$(date +%s)"; kill -TERM "$(cat /box/run-pid)"; code=0; wait "${waited}" || code=$?
+  test "$(($(date +%s) - began))" -lt 20 || die "a stopped run waits for Codex (${during})"
   test "${code}" != 0 || die "a stopped run is a success (${during})"
   kill -0 "$(cat /box/slow)" 2>/dev/null && die "Codex outlives a stopped run (${during})"
   case "$(ls -A "${CODEX_HOME}" | tr '\n' ' ')" in 'auth.json sign-in-generation ' | '') ;; *) die "a stopped run left something behind (${during})" ;; esac

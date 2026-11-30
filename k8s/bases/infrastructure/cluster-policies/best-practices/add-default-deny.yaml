@@ -94,9 +94,6 @@ spec:
                 - kube-system
                 - kube-public
                 - kube-node-lease
-                # Lets its pods look up only the lane's own hosts
-                # (providers/hetzner/apps/codex-engineer, devantler-tech/monorepo#4941).
-                - codex-engineer
       generate:
         generateExisting: true
         apiVersion: cilium.io/v2

@@ -9,6 +9,10 @@
 # (#2710, #3164); whether they were the cause was never isolated. If the probe
 # finds an allowed host unreachable here, keep the lane suspended. Do not drop
 # serverNames without another block on api.openai.com.
+#
+# The lookup rule lets Cilium learn the addresses. It does not limit what may be
+# looked up: the allow-dns policy Kyverno generates in every namespace allows
+# every name, and Cilium adds the two together.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:

@@ -8,9 +8,10 @@ repository and no GitHub credential, and nothing of it is kept but the sign-in a
 ## What keeps it in
 
 - **Network:** only the hosts in `cilium-network-policy.yaml`, by name, also inside the TLS handshake.
-  No address, no local network, no cluster, and no lookup of any other name. The name is checked, not
-  what is asked for inside the connection: a listed host that serves other sites under the same
-  certificate can serve those too.
+  No address, no local network and no cluster. The name is checked, not what is asked for inside the
+  connection: a listed host that serves other sites under the same certificate can serve those too.
+  Looking up a name is not limited: the platform allows that in every namespace, and a run that sets
+  out to leak can put text in the names it looks up.
 - **Billing:** `api.openai.com` is not reachable, also not on another host's address, no API key is in
   the pod, and Codex signs out and stops if it finds one. The network cannot see plan credits: buying
   or reloading them stays off in the account.
