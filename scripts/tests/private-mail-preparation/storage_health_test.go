@@ -143,7 +143,9 @@ func TestEncryptedMailStorageHealthAcrossServing(t *testing.T) {
 		{name: "production mounts the V2 claim and waits for binding", phase: "Pending", path: "k8s/providers/hetzner/apps", claim: "email-data-encrypted-v2"},
 		{name: "production V2 claim is bound", phase: "Bound", path: "k8s/providers/hetzner/apps", claim: "email-data-encrypted-v2", want: true},
 		{name: "prepared 1.x claim", phase: "Pending", claim: "email-data-encrypted-1x", want: true},
-		{name: "production has the 1.x claim before a server uses it", phase: "Pending", path: "k8s/providers/hetzner/apps", claim: "email-data-encrypted-1x", want: true},
+		{name: "production has the 1.x claim before a server uses it", phase: "Pending", path: servingOverlay, claim: "email-data-encrypted-1x", want: true},
+		{name: "the 1.x server waits for its claim", phase: "Pending", path: overlay1x, claim: "email-data-encrypted-1x"},
+		{name: "the 1.x server has its claim", phase: "Bound", path: overlay1x, claim: "email-data-encrypted-1x", want: true},
 		{name: "1.x claim with the older class", phase: "Pending", claim: "email-data-encrypted-1x",
 			mutate: func(_, s map[string]any) { s["storageClassName"] = "email-encrypted" }},
 		{name: "1.x provisioning has started", phase: "Pending", claim: "email-data-encrypted-1x", mutate: func(m, _ map[string]any) {

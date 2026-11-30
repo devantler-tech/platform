@@ -11,7 +11,7 @@ import (
 
 func TestMailServesOnlyTheVerifiedV2Store(t *testing.T) {
 	stamp := "private-mail-longhorn-v2 " + strings.Repeat("a", 64) + "\n"
-	production := render(t, "k8s/providers/hetzner/apps")
+	production := render(t, servingOverlay)
 	sts := object(t, production, "StatefulSet", "private-mail")
 	pod := mapping(t, mapping(t, mapping(t, sts["spec"])["template"])["spec"])
 	selector := mapping(t, sequence(t, pod["initContainers"])[0])
@@ -88,7 +88,7 @@ func TestMailServesOnlyTheVerifiedV2Store(t *testing.T) {
 // open the store in /var/lib/stalwart-v2 (scripts/private-mail-config/store_generation.go).
 // So it must see the whole of one claim at both paths.
 func TestSetupSeesTheServedStoreAtBothPaths(t *testing.T) {
-	production := render(t, "k8s/providers/hetzner/apps")
+	production := render(t, servingOverlay)
 	pod := mapping(t, mapping(t, mapping(t, object(t, production, "StatefulSet", "private-mail")["spec"])["template"])["spec"])
 	claims := map[string]string{}
 	for _, item := range sequence(t, pod["volumes"]) {

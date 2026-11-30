@@ -3,6 +3,8 @@ package preparation_test
 import (
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -170,6 +172,11 @@ func TestProductionSelectsOneServerGeneration(t *testing.T) {
 	}
 	overlay := servingOverlay
 	if adopts {
+		// Only the image that the rehearsal ran on a restored backup may take over.
+		rehearsed, err := os.ReadFile(filepath.Join(root(), "scripts/verify-email-data-recovery/candidate-image.txt"))
+		if err != nil || strings.TrimSuffix(string(rehearsed), "\n") != image {
+			t.Fatalf("production selects %s, which was not rehearsed", image)
+		}
 		overlay = overlay1x
 	}
 	if !reflect.DeepEqual(mailPod(t, objects)["initContainers"], mailPod(t, render(t, overlay))["initContainers"]) {

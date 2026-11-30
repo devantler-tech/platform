@@ -166,10 +166,6 @@ func TestRecoveryForwarderChild(_ *testing.T) {
 func forwardSource(t *testing.T, client *mailboxClient) (*recoveryDriver, sourceAPI) {
 	t.Helper()
 	t.Chdir("../..")
-	image, err := loadRecoveryImage()
-	if err != nil {
-		t.Fatal(err)
-	}
 	testbin, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -182,9 +178,9 @@ func forwardSource(t *testing.T, client *mailboxClient) (*recoveryDriver, source
 	t.Setenv("PATH", bin)
 	t.Setenv("EMAIL_RECOVERY_FORWARD_TARGET", client.endpoint)
 	pod, pvc, pv := servingFixture()
-	items(child(pod, "spec"), "containers")[0]["image"] = image
+	items(child(pod, "spec"), "containers")[0]["image"] = fixtureImage
 	api := sourceAPI{objects: map[string]object{"Pod": pod, "PersistentVolumeClaim": pvc, "PersistentVolume": pv}}
-	d := &recoveryDriver{k: api, refs: map[string]ownedReference{}, stage: "preflight"}
+	d := &recoveryDriver{k: api, image: fixtureImage, refs: map[string]ownedReference{}, stage: "preflight"}
 	d.source, err = d.readSource(t.Context())
 	if err != nil {
 		t.Fatal(err)

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -144,7 +145,7 @@ func TestReaderOpensOnlyAStoreOfItsOwnGeneration(t *testing.T) {
 func TestCurrentProductionDeclarationProvidesOneCompatibleRecoveryImage(t *testing.T) {
 	t.Chdir("../..")
 	image, err := loadRecoveryImage()
-	if err != nil || !strings.HasPrefix(image, "ghcr.io/devantler-tech/platform-private-mail-bootstrap@sha256:") {
+	if err != nil || !regexp.MustCompile(`^ghcr\.io/devantler-tech/platform-private-mail-bootstrap(-candidate)?@sha256:[0-9a-f]{64}$`).MatchString(image) {
 		t.Fatal("current production declarations do not provide a compatible fixed reader")
 	}
 }

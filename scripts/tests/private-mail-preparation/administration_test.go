@@ -101,7 +101,7 @@ func TestAdministrationSeparatesInitializationAuthority(t *testing.T) {
 	if !initMounts["initialization-temporary"] || !serverMounts["temporary"] {
 		t.Fatal("initialization and serving temporary files must not share a volume")
 	}
-	if !ok || !regexp.MustCompile(`^ghcr\.io/devantler-tech/platform-private-mail-bootstrap@sha256:[a-f0-9]{64}$`).MatchString(image) || server["image"] != image {
+	if !ok || !regexp.MustCompile(`^ghcr\.io/devantler-tech/platform-private-mail-bootstrap(-candidate)?@sha256:[a-f0-9]{64}$`).MatchString(image) || server["image"] != image {
 		t.Fatal("both processes must use the same immutable published bootstrap image")
 	}
 }

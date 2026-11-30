@@ -127,7 +127,7 @@ func TestProductionServesTheMailStoreFromEncryptedStorage(t *testing.T) {
 		spec["volumeName"] != nil || spec["dataSource"] != nil || spec["dataSourceRef"] != nil {
 		t.Fatal("the V2 destination must be a distinct, retained 2 GiB filesystem claim that waits for binding")
 	}
-	pod := mapping(t, mapping(t, mapping(t, object(t, production, "StatefulSet", "private-mail")["spec"])["template"])["spec"])
+	pod := mailPod(t, render(t, servingOverlay))
 	volumes := map[string]map[string]any{}
 	for _, item := range sequence(t, pod["volumes"]) {
 		volume := mapping(t, item)
