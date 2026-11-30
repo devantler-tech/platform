@@ -1491,9 +1491,10 @@ jobs:
       - name: 📦 Validate that kustomizations name only published sources
         # ksail workload push publishes only .yaml, .yml and .json files, so a
         # generator or patch that reads any other file breaks only in production.
+        # Its cases are in scripts/tests/kustomize-published-sources, which go test runs.
         run: |
-          shellcheck scripts/guard-kustomize-published-sources.sh scripts/tests/test-guard-kustomize-published-sources.sh
-          bash scripts/tests/test-guard-kustomize-published-sources.sh
+          shellcheck scripts/guard-kustomize-published-sources.sh
+          bash scripts/guard-kustomize-published-sources.sh
 
   # Run the independent guards and the native receiver proof in their own checkout.
   # They consume source, not outputs of the complete Go regression suite.
