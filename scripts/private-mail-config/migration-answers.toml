@@ -17,7 +17,9 @@ hops = 1
 [global.encryption_at_rest]
 header_protection = "none"
 
-# The agent account's reviewed permissions do not widen.
+# No permission of 1.x is added to a list. The tool still gives every list that can
+# sign in the three for a person's own app grants, and completes the default roles.
+# The setup declares the accounts' lists again.
 [global.new_permissions]
 action = "none"
 

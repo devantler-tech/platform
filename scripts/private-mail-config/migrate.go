@@ -110,7 +110,7 @@ func migrationResult(claimed bool, err error) (string, int) {
 		return "Email store migrated and verified; the new volume is marked as made by 1.x.", 0
 	}
 	if errors.Is(err, errMarkerUnsynced) {
-		return "Email store migrated and verified, but its marker may not be on the disk. Keep the new volume, run no migration again, and let the setup decide: it accepts the volume or refuses it.", 4
+		return "Email store migrated and verified, but its marker may not be on the disk. Keep the new volume, run no migration again, mount it anew, and let the setup decide: it accepts the volume or refuses it.", 4
 	}
 	if claimed {
 		return fmt.Sprintf("Email store migration failed at its %s; discard the new volume. The old one is unchanged.", err), 3
@@ -223,8 +223,11 @@ func (m migration) sourceAtRest() bool {
 	return syscall.FcntlFlock(file.Fd(), syscall.F_GETLK, &lock) == nil && lock.Type == syscall.F_UNLCK
 }
 
-// emptyVolume accepts only what a new file system holds.
+// emptyVolume accepts only what a new file system holds, and no link to one.
 func emptyVolume(dir string) bool {
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return false
+	}
 	entries, err := os.ReadDir(dir)
 	for _, entry := range entries {
 		if entry.Name() != "lost+found" || !entry.IsDir() {
@@ -416,6 +419,9 @@ func syncTree(root string) error {
 	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || path != root && entry.Name() == "lost+found" && filepath.Dir(path) == root {
 			return cmp.Or(err, fs.SkipDir)
+		}
+		if path == root && !entry.IsDir() {
+			return fs.ErrInvalid
 		}
 		if !entry.IsDir() && !entry.Type().IsRegular() {
 			return nil

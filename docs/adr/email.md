@@ -474,7 +474,7 @@ command yet. Its exit says what to do with the new volume:
 - 2: nothing was written. Both volumes can be used again.
 - 3: no server and no later run accepts it. Discard it and use a new one.
 - 4: the store is migrated and verified, but the result was not reported or the marker
-  may not be on the disk. Keep it, run no migration again, and let the setup decide.
+  may not be on the disk. Keep it, run no migration again, mount it anew, and let the setup decide.
 
 A run that is killed leaves its scratch copy in `/tmp`, and it holds the settings and
 the queue. `/tmp` must therefore be memory that ends with the Pod.

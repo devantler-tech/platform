@@ -306,6 +306,12 @@ func TestMigrationRefusesBeforeItWritesToEitherVolume(t *testing.T) {
 		{"no target", "target volume", func(_ *testing.T, f *migrationFixture) { _ = os.Remove(f.target); f.target += "-missing" }},
 		{"a target with a file", "target volume", write("target/file", "")},
 		{"a target with a hidden file", "target volume", write("target/.file", "")},
+		{"a target that is a link", "target volume", func(t *testing.T, f *migrationFixture) {
+			if err := os.Symlink(f.target, f.target+"-link"); err != nil {
+				t.Fatal(err)
+			}
+			f.target += "-link"
+		}},
 		{"a target with a file named lost+found", "target volume", write("target/lost+found", "")},
 		{"a target with a linked lost+found", "target volume", link("..", "target/lost+found")},
 		{"a marked target", "target volume", write("target/"+storeGenerationMarker, storeGenerationV1)},
@@ -446,7 +452,7 @@ func TestMigrationTellsARefusalFromAFailure(t *testing.T) {
 		0: {true, nil, "migrated and verified"},
 		2: {false, errors.New("step"), "refused at its step. Both volumes are unchanged."},
 		3: {true, errors.New("step"), "failed at its step; discard the new volume."},
-		4: {true, errMarkerUnsynced, "Keep the new volume, run no migration again, and let the setup decide"},
+		4: {true, errMarkerUnsynced, "Keep the new volume, run no migration again, mount it anew, and let the setup decide"},
 	} {
 		if message, status := migrationResult(result.claimed, result.err); status != want || !strings.Contains(message, result.message) {
 			t.Fatalf("ended with %d: %s", status, message)
@@ -631,6 +637,9 @@ func TestMigrationSyncsTheWholeTree(t *testing.T) {
 	}
 	if err := syncTree(root); err != nil {
 		t.Fatalf("a tree could not be put on the disk: %v", err)
+	}
+	if err := os.Symlink(root, root+"-link"); err != nil || syncTree(root+"-link") == nil {
+		t.Fatal("a link to a tree counts as on the disk")
 	}
 	if os.Geteuid() == 0 {
 		t.Skip("root reads every file")
