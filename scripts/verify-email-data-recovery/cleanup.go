@@ -25,47 +25,39 @@ func (d *recoveryDriver) cleanupRestoreAfterVerification(ctx context.Context, ve
 	if err := d.cleanupPreflight(ctx); err != nil {
 		return err
 	}
-	reader, err := d.ref("Pod", "reader", d.i.namespace)
-	if err != nil {
-		return err
-	}
-	if verify != nil {
-		if err = verify(ctx); err != nil {
+	var pods []ownedReference
+	for _, name := range append([]string{"reader"}, rehearsalPods...) {
+		if pod, err := d.ref("Pod", name, d.i.namespace); err == nil {
+			pods = append(pods, pod)
+		} else if name == "reader" && !d.i.rehearsal {
 			return err
 		}
 	}
-	if err = d.remove(ctx, reader); err != nil {
-		return err
-	}
-	if err = d.observeRestoredStorage(ctx); err != nil {
-		return err
-	}
-	if err = d.sourceRetained(ctx); err != nil {
-		return err
-	}
-	claim, err := d.ref("PersistentVolumeClaim", "data", d.i.namespace)
-	if err != nil {
-		return err
-	}
-	if err = d.remove(ctx, claim); err != nil {
-		return err
-	}
-	err = waitRecovery(ctx, 5*time.Minute, func() (bool, error) {
-		pv, presentPV, e := d.lookup(ctx, "PersistentVolume", d.volumeName, "")
-		if e != nil {
-			return false, e
+	if verify != nil {
+		if err := verify(ctx); err != nil {
+			return err
 		}
-		volume, presentVolume, e := d.lookup(ctx, "volumes.longhorn.io", d.volumeName, "longhorn-system")
-		if e != nil {
-			return false, e
+	}
+	for _, pod := range pods {
+		if err := d.remove(ctx, pod); err != nil {
+			return err
 		}
-		if (presentPV && text(child(pv, "metadata"), "uid") != d.pvUID) || (presentVolume && text(child(volume, "metadata"), "uid") != d.volumeUID) {
-			d.uncertain = true
-			return false, errors.New("cleanup-backend-replaced")
+	}
+	if err := d.observeRestoredStorage(ctx); err != nil {
+		return err
+	}
+	if err := d.sourceRetained(ctx); err != nil {
+		return err
+	}
+	if _, err := d.ref("PersistentVolumeClaim", migratedClaim, d.i.namespace); err == nil {
+		if err = d.observeMigratedStorage(ctx); err != nil {
+			return err
 		}
-		return !presentPV && !presentVolume, nil
-	})
-	if err != nil {
+		if err = d.removeStorage(ctx, migratedClaim, d.migratedVolume, d.migratedVolumeUID, d.migratedPVUID); err != nil {
+			return err
+		}
+	}
+	if err := d.removeStorage(ctx, "data", d.volumeName, d.volumeUID, d.pvUID); err != nil {
 		return err
 	}
 	transfer, err := d.ref("DataDownload", d.i.namespace+"-download", "velero")
@@ -98,6 +90,11 @@ func (d *recoveryDriver) cleanupRestoreAfterVerification(ctx context.Context, ve
 	if err = d.namespaceInventory(ctx); err != nil {
 		return err
 	}
+	if inputs, err := d.ref("Secret", setupInputs, d.i.namespace); err == nil {
+		if err = d.remove(ctx, inputs); err != nil {
+			return err
+		}
+	}
 	for _, ref := range []ownedReference{{kind: "Secret", name: "test-authentication", namespace: d.i.namespace}, {kind: "Secret", name: "storage-key", namespace: d.i.namespace}, {kind: "ConfigMap", name: "datastore", namespace: d.i.namespace}, {kind: "CiliumNetworkPolicy", name: "isolation", namespace: d.i.namespace}, {kind: "StorageClass", name: d.i.namespace}, {kind: "Namespace", name: d.i.namespace}} {
 		if ref.kind == "Namespace" {
 			if err = d.namespaceInventory(ctx); err != nil {
@@ -105,7 +102,11 @@ func (d *recoveryDriver) cleanupRestoreAfterVerification(ctx context.Context, ve
 			}
 		}
 		if ref.kind == "Secret" && ref.name == "storage-key" {
-			for _, backend := range []ownedReference{{kind: "PersistentVolume", name: d.volumeName}, {kind: "volumes.longhorn.io", name: d.volumeName, namespace: "longhorn-system"}} {
+			backends := []ownedReference{{kind: "PersistentVolume", name: d.volumeName}, {kind: "volumes.longhorn.io", name: d.volumeName, namespace: "longhorn-system"}}
+			if d.migratedVolume != "" {
+				backends = append(backends, ownedReference{kind: "PersistentVolume", name: d.migratedVolume}, ownedReference{kind: "volumes.longhorn.io", name: d.migratedVolume, namespace: "longhorn-system"})
+			}
+			for _, backend := range backends {
 				if _, found, err := d.lookup(ctx, backend.kind, backend.name, backend.namespace); err != nil || found {
 					return errors.New("cleanup-backend-reappeared")
 				}
@@ -118,6 +119,10 @@ func (d *recoveryDriver) cleanupRestoreAfterVerification(ctx context.Context, ve
 		if e = d.remove(ctx, actual); e != nil {
 			return e
 		}
+	}
+	// A rehearsal reads a backup that it did not make.
+	if d.i.rehearsal {
+		return d.sourceRetained(ctx)
 	}
 	// This fresh recovery point deliberately remains under Velero's 24-hour TTL.
 	// Only the disposable restored storage is removed by this invocation.
@@ -142,6 +147,32 @@ func (d *recoveryDriver) cleanupRestoreAfterVerification(ctx context.Context, ve
 	return d.sourceRetained(ctx)
 }
 
+// removeStorage removes one claim and waits until nothing of its volume is left.
+func (d *recoveryDriver) removeStorage(ctx context.Context, name, volumeName, volumeUID, pvUID string) error {
+	claim, err := d.ref("PersistentVolumeClaim", name, d.i.namespace)
+	if err != nil {
+		return err
+	}
+	if err = d.remove(ctx, claim); err != nil {
+		return err
+	}
+	return waitRecovery(ctx, 5*time.Minute, func() (bool, error) {
+		pv, presentPV, e := d.lookup(ctx, "PersistentVolume", volumeName, "")
+		if e != nil {
+			return false, e
+		}
+		volume, presentVolume, e := d.lookup(ctx, "volumes.longhorn.io", volumeName, "longhorn-system")
+		if e != nil {
+			return false, e
+		}
+		if (presentPV && text(child(pv, "metadata"), "uid") != pvUID) || (presentVolume && text(child(volume, "metadata"), "uid") != volumeUID) {
+			d.uncertain = true
+			return false, errors.New("cleanup-backend-replaced")
+		}
+		return !presentPV && !presentVolume, nil
+	})
+}
+
 // Check the entire disposal graph before deleting even the reader. Recheck the
 // inventory and backup later as well; neither first-read evidence nor labels
 // permit adopting a replacement after disposal has begun.
@@ -158,6 +189,9 @@ func (d *recoveryDriver) cleanupPreflight(ctx context.Context) error {
 		{kind: "DataDownload", name: d.i.namespace + "-download", namespace: "velero"},
 		{kind: "Backup", name: d.i.namespace + "-backup", namespace: "velero"},
 	} {
+		if d.i.rehearsal && descriptor.kind == "Backup" {
+			continue
+		}
 		ref, err := d.ref(descriptor.kind, descriptor.name, descriptor.namespace)
 		if err != nil {
 			return err

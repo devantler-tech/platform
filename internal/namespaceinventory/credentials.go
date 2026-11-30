@@ -85,7 +85,7 @@ func LoadEmailRecoveryClient(getenv func(string) string) (*http.Client, *url.URL
 		}
 	}
 	confirm := getenv("EMAIL_DATA_RECOVERY_CONFIRM")
-	if confirm != "verify-email-data-recovery" && confirm != "verify-email-data-recovery-preflight" {
+	if confirm != "verify-email-data-recovery" && confirm != "verify-email-data-recovery-preflight" && confirm != "rehearse-email-store-migration" {
 		return nil, nil, errors.New("protected Email recovery dispatch is unverified")
 	}
 	if !sourcePattern.MatchString(getenv("GITHUB_SHA")) || !runPattern.MatchString(getenv("GITHUB_RUN_ID")) {

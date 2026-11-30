@@ -44,6 +44,9 @@ func runRecovery(ctx context.Context, env func(string) string, k kubernetes, out
 		}
 		return 0
 	}
+	if i.rehearsal {
+		return d.runRehearsal(ctx, output, d.preflight)
+	}
 	runCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
 	if err = d.execute(runCtx); err != nil {

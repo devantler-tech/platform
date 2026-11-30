@@ -87,6 +87,8 @@ type recoveryDriver struct {
 	created map[string]bool
 	// verdicts are the closed census results of a verified restore.
 	verdicts map[string]string
+	// What only a rehearsal uses: the image that migrates, and the storage it migrates to.
+	candidate, migratedVolume, migratedVolumeUID, migratedPVUID string
 }
 
 func (d *recoveryDriver) lookup(ctx context.Context, kind, name, ns string) (object, bool, error) {

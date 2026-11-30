@@ -5,7 +5,7 @@ name: Verify Email Mailbox Data Recovery
   workflow_dispatch:
     inputs:
       confirm:
-        description: "Type verify-email-data-recovery or verify-email-data-recovery-preflight"
+        description: "Type verify-email-data-recovery, verify-email-data-recovery-preflight or rehearse-email-store-migration"
         required: true
         type: string
 
@@ -29,7 +29,7 @@ jobs:
         env:
           CONFIRM: ${{ inputs.confirm }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main || "$GITHUB_REPOSITORY" != devantler-tech/platform || "$GITHUB_WORKFLOW_REF" != devantler-tech/platform/.github/workflows/verify-email-data-recovery.yaml@refs/heads/main || "$GITHUB_ACTOR" != devantler || "$GITHUB_RUN_ATTEMPT" != 1 || "$RUNNER_ENVIRONMENT" != github-hosted || ( "$CONFIRM" != verify-email-data-recovery && "$CONFIRM" != verify-email-data-recovery-preflight ) ]]; then
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main || "$GITHUB_REPOSITORY" != devantler-tech/platform || "$GITHUB_WORKFLOW_REF" != devantler-tech/platform/.github/workflows/verify-email-data-recovery.yaml@refs/heads/main || "$GITHUB_ACTOR" != devantler || "$GITHUB_RUN_ATTEMPT" != 1 || "$RUNNER_ENVIRONMENT" != github-hosted || ( "$CONFIRM" != verify-email-data-recovery && "$CONFIRM" != verify-email-data-recovery-preflight && "$CONFIRM" != rehearse-email-store-migration ) ]]; then
             printf '%s\n' 'EMAIL_DATA_RECOVERY=UNVERIFIED stage=dispatch cleanup=NOT_STARTED' >&2
             exit 2
           fi
@@ -49,6 +49,24 @@ jobs:
       - name: Build the reviewed recovery driver before restoring credentials
         shell: bash
         run: go build -o "$RUNNER_TEMP/verify-email-data-recovery" ./scripts/verify-email-data-recovery
+
+      - name: Install checksum-verified signature tools
+        if: inputs.confirm == 'rehearse-email-store-migration'
+        run: bash .github/scripts/setup-supply-chain-tools.sh
+
+      - name: Verify the publisher's signature of the pinned candidate
+        if: inputs.confirm == 'rehearse-email-store-migration'
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="$(<scripts/verify-email-data-recovery/candidate-image.txt)"
+          if ! [[ "$image" =~ ^ghcr\.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:[0-9a-f]{64}$ ]] || ! cosign verify \
+            --certificate-identity "https://github.com/devantler-tech/platform/.github/workflows/publish-private-mail-bootstrap.yaml@refs/heads/main" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$image" >/dev/null 2>&1; then
+            printf '%s\n' 'EMAIL_STORE_REHEARSAL=UNVERIFIED stage=candidate-signature cleanup=NOT_STARTED' >&2
+            exit 2
+          fi
 
       - name: Install the repository-approved Kubernetes client
         shell: bash
@@ -71,7 +89,8 @@ jobs:
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
           # An app password the maintainer makes for this proof and deletes after it.
-          EMAIL_RECOVERY_APP_PASSWORD: ${{ secrets.EMAIL_RECOVERY_APP_PASSWORD }}
+          # A rehearsal never signs in to the serving server, so it does not get it.
+          EMAIL_RECOVERY_APP_PASSWORD: ${{ inputs.confirm != 'rehearse-email-store-migration' && secrets.EMAIL_RECOVERY_APP_PASSWORD || '' }}
           EMAIL_DATA_RECOVERY_CONFIRM: ${{ inputs.confirm }}
         run: |
           set +x
@@ -86,10 +105,12 @@ jobs:
           export KUBECONFIG="$private_dir/kubeconfig"
           printf '%s' "$KUBE_CONFIG" > "$KUBECONFIG"
           unset KUBE_CONFIG
-          stage=mailbox-credential
-          [[ -n "$EMAIL_RECOVERY_APP_PASSWORD" && ${#EMAIL_RECOVERY_APP_PASSWORD} -le 512 ]] || fail
-          export EMAIL_RECOVERY_APP_PASSWORD_FILE="$private_dir/app-password"
-          printf '%s' "$EMAIL_RECOVERY_APP_PASSWORD" > "$EMAIL_RECOVERY_APP_PASSWORD_FILE"
+          if [[ "$EMAIL_DATA_RECOVERY_CONFIRM" != rehearse-email-store-migration ]]; then
+            stage=mailbox-credential
+            [[ -n "$EMAIL_RECOVERY_APP_PASSWORD" && ${#EMAIL_RECOVERY_APP_PASSWORD} -le 512 ]] || fail
+            export EMAIL_RECOVERY_APP_PASSWORD_FILE="$private_dir/app-password"
+            printf '%s' "$EMAIL_RECOVERY_APP_PASSWORD" > "$EMAIL_RECOVERY_APP_PASSWORD_FILE"
+          fi
           unset EMAIL_RECOVERY_APP_PASSWORD
           stage=stable-api
           if ! ./scripts/use-prod-stable-api-endpoint.sh >/dev/null; then

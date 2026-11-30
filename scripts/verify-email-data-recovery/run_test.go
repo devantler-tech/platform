@@ -361,6 +361,7 @@ func TestRecoveryReceiptsReportTheCensusAndWhatIsLeft(t *testing.T) {
 		{name: "refused before the marker", confirm: full, refuse: "Identity/changes", want: "EMAIL_DATA_RECOVERY=UNVERIFIED stage=source-census-identities cleanup=NOT_STARTED", rc: 2},
 		{name: "refused after the marker", confirm: full, refuse: "Calendar/get", afterMarker: true, writes: true, want: "EMAIL_DATA_RECOVERY=UNVERIFIED stage=source-census-calendars cleanup=NOT_STARTED", rc: 2},
 		{name: "marker reply lost", confirm: full, refuse: "Email/set create", lost: true, writes: true, left: true, want: "EMAIL_DATA_RECOVERY=UNVERIFIED stage=source-marker cleanup=RETAINED", rc: 2},
+		{name: "rehearsal without a candidate", confirm: rehearsalConfirm, want: "EMAIL_STORE_REHEARSAL=UNVERIFIED stage=candidate-image cleanup=NOT_STARTED", rc: 2},
 		{name: "backup requested", confirm: full, writes: true, left: true, want: "EMAIL_DATA_RECOVERY=UNVERIFIED stage=backup cleanup=RETAINED", rc: 2},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -373,6 +374,12 @@ func TestRecoveryReceiptsReportTheCensusAndWhatIsLeft(t *testing.T) {
 			env := confirmedInvocation()
 			env["GITHUB_ACTIONS"], env["EMAIL_DATA_RECOVERY_CONFIRM"] = "true", test.confirm
 			env["KUBECONFIG"], env[mailboxPasswordFile] = privateCredentials(t)
+			if test.confirm == rehearsalConfirm {
+				pinned := candidatePin
+				t.Cleanup(func() { candidatePin = pinned })
+				candidatePin = ""
+				delete(env, mailboxPasswordFile)
+			}
 			var output bytes.Buffer
 			rc := runRecovery(t.Context(), func(k string) string { return env[k] }, api, &output)
 			if rc != test.rc || output.String() != test.want+"\n" {

@@ -127,6 +127,14 @@ func publishedV1Server(publisher io.Reader) error {
 	return nil
 }
 
+func openPublisher() (*os.File, error) {
+	publisher, err := os.Open(".github/workflows/publish-private-mail-bootstrap.yaml")
+	if err != nil {
+		return nil, errors.New("binary-base")
+	}
+	return publisher, nil
+}
+
 func loadRecoveryImage() (string, error) {
 	declaration, err := os.Open("k8s/bases/apps/private-mail-administration/kustomization.yaml")
 	if err != nil {
@@ -138,9 +146,9 @@ func loadRecoveryImage() (string, error) {
 		return "", errors.New("binary-base")
 	}
 	defer func() { _ = dockerfile.Close() }()
-	publisher, err := os.Open(".github/workflows/publish-private-mail-bootstrap.yaml")
+	publisher, err := openPublisher()
 	if err != nil {
-		return "", errors.New("binary-base")
+		return "", err
 	}
 	defer func() { _ = publisher.Close() }()
 	return declaredRecoveryImage(declaration, dockerfile, publisher)

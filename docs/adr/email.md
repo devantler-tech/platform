@@ -468,7 +468,8 @@ losses it knows: settings that 1.x does not have. The marker of a 1.x store repl
 the first one last. A run that ends early leaves a target that no server and no
 later run accepts: discard it and use a new volume. The tool's state, which its
 rollback needs and which holds secrets, stays beside the store in
-`.private-mail-migration`. Nothing runs the command yet.
+`.private-mail-migration`. Only the rehearsal of the recovery proof runs the command,
+on a restored backup (`scripts/verify-email-data-recovery/README.md`).
 
 The store does not record which 0.16 release wrote it, and the tool accepts only
 what 0.16.27 wrote, so the deployed version must be 0.16.27. Some things do not
@@ -479,6 +480,8 @@ survive, and the tool does not report all of them:
 - Sign-ins of web applications end, and calendar, contact and file apps fetch
   everything once more. The search index is built again.
 - The spam rules stay those of 0.16 until the update-rules task has run.
+- A task that waits to merge two conversations refuses the migration. A server that
+  runs in its recovery mode never runs such a task, so it must not receive mail.
 
 A coordinated upgrade requires the
 [upstream migration procedure](https://stalw.art/docs/migration/upgrade-0-16/):

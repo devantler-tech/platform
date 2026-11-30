@@ -94,6 +94,9 @@ func (d *recoveryDriver) preflight(ctx context.Context) (string, error) {
 			return "", errors.New("invocation-collision")
 		}
 	}
+	if d.i.rehearsal {
+		return "", nil
+	}
 	d.stage = "mailbox-credential"
 	return mailboxPassword(d.env)
 }
@@ -227,28 +230,38 @@ func (d *recoveryDriver) execute(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	reader, _, err := d.restore(ctx, snapshot)
+	if err != nil {
+		return err
+	}
+	return d.proveRestored(ctx, reader, original, marker, sourceBefore, sourceAfter)
+}
+
+// restore reads one backup of the source's volume into new, isolated storage and
+// starts the reader on it. It returns the reader and its recovery administrator's secret.
+func (d *recoveryDriver) restore(ctx context.Context, snapshot string) (reader ownedReference, admin string, err error) {
 	d.stage = "isolated-storage"
 	key, err := randomRecoveryValue()
 	if err != nil {
-		return err
+		return reader, admin, err
 	}
-	admin, err := randomRecoveryValue()
+	admin, err = randomRecoveryValue()
 	if err != nil {
-		return err
+		return reader, admin, err
 	}
 	for _, resource := range recoveryResources(d.i, key, "restore:"+admin) {
 		if _, err = d.create(ctx, resource); err != nil {
-			return err
+			return reader, admin, err
 		}
 	}
-	reader, err := d.create(ctx, recoveryReader(d.i, d.image))
+	reader, err = d.create(ctx, recoveryReader(d.i, d.image))
 	if err != nil {
-		return err
+		return reader, admin, err
 	}
 	d.stage = "restore"
 	transfer, err := d.create(ctx, downloadManifest(d.i, snapshot))
 	if err != nil {
-		return err
+		return reader, admin, err
 	}
 	err = waitRecovery(ctx, 12*time.Minute, func() (bool, error) {
 		live, err := d.owned(ctx, transfer)
@@ -274,11 +287,11 @@ func (d *recoveryDriver) execute(ctx context.Context) error {
 		return false, nil
 	})
 	if err != nil {
-		return err
+		return reader, admin, err
 	}
 	d.stage = "storage-proof"
 	if err = d.observeRestoredStorage(ctx); err != nil {
-		return err
+		return reader, admin, err
 	}
 	err = waitRecovery(ctx, 2*time.Minute, func() (bool, error) {
 		live, err := d.owned(ctx, reader)
@@ -292,18 +305,27 @@ func (d *recoveryDriver) execute(ctx context.Context) error {
 		return phase == "Running", nil
 	})
 	if err != nil {
-		return err
+		return reader, admin, err
 	}
-	d.stage = "reader-forward"
+	return reader, admin, nil
+}
+
+// openReader forwards to one owned server and waits until it is ready.
+func (d *recoveryDriver) openReader(ctx context.Context, pod, uid string) (string, func(), error) {
+	d.stage = pod + "-forward"
 	openReader := func(ctx context.Context) (string, func(), error) {
-		return d.forward(ctx, d.i.namespace, "reader", reader.uid)
+		return d.forward(ctx, d.i.namespace, pod, uid)
 	}
 	endpoint, stopReader, err := openReader(ctx)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
-	d.stage = "reader-readiness"
-	endpoint, stopReader, err = waitReaderReady(ctx, endpoint, stopReader, openReader)
+	d.stage = pod + "-readiness"
+	return waitReaderReady(ctx, endpoint, stopReader, openReader)
+}
+
+func (d *recoveryDriver) proveRestored(ctx context.Context, reader ownedReference, original *mailboxClient, marker *mailboxMarker, sourceBefore, sourceAfter storeCensus) error {
+	endpoint, stopReader, err := d.openReader(ctx, "reader", reader.uid)
 	if err != nil {
 		return err
 	}
@@ -366,7 +388,12 @@ func (d *recoveryDriver) verifyRestoredReplicaHealth(ctx context.Context) error 
 	})
 }
 func (d *recoveryDriver) observeRestoredStorage(ctx context.Context) error {
-	claim, err := d.ref("PersistentVolumeClaim", "data", d.i.namespace)
+	return d.observeStorage(ctx, "data", &d.volumeName, &d.volumeUID, &d.pvUID)
+}
+
+// observeStorage proves one claim's storage, and that it never changes.
+func (d *recoveryDriver) observeStorage(ctx context.Context, name string, volumeName, volumeUID, pvUID *string) error {
+	claim, err := d.ref("PersistentVolumeClaim", name, d.i.namespace)
 	if err != nil {
 		return err
 	}
@@ -374,28 +401,26 @@ func (d *recoveryDriver) observeRestoredStorage(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	name := text(child(pvc, "spec"), "volumeName")
-	if !kubernetesName.MatchString(name) || name == d.source.pv || claim.uid == d.source.claimUID {
+	bound := text(child(pvc, "spec"), "volumeName")
+	if !kubernetesName.MatchString(bound) || bound == d.source.pv || claim.uid == d.source.claimUID {
 		return errors.New("restored-volume-name")
 	}
-	pv, found, err := d.lookup(ctx, "PersistentVolume", name, "")
+	pv, found, err := d.lookup(ctx, "PersistentVolume", bound, "")
 	if err != nil || !found {
 		return errors.New("restored-pv")
 	}
-	volume, found, err := d.lookup(ctx, "volumes.longhorn.io", name, "longhorn-system")
+	volume, found, err := d.lookup(ctx, "volumes.longhorn.io", bound, "longhorn-system")
 	if err != nil || !found {
 		return errors.New("restored-volume")
 	}
-	if err = proveRestoredStorage(pvc, pv, volume, d.i, claim.uid, d.source.pv); err != nil {
+	if err = proveClaimStorage(pvc, pv, volume, d.i, name, claim.uid, d.source.pv); err != nil {
 		return err
 	}
-	pvUID, volumeUID := text(child(pv, "metadata"), "uid"), text(child(volume, "metadata"), "uid")
-	if d.volumeName != "" && (d.volumeName != name || d.pvUID != pvUID || d.volumeUID != volumeUID) {
+	boundPV, boundVolume := text(child(pv, "metadata"), "uid"), text(child(volume, "metadata"), "uid")
+	if *volumeName != "" && (*volumeName != bound || *pvUID != boundPV || *volumeUID != boundVolume) {
 		d.uncertain = true
 		return errors.New("restored-backend-replaced")
 	}
-	d.volumeName = name
-	d.pvUID = pvUID
-	d.volumeUID = volumeUID
+	*volumeName, *pvUID, *volumeUID = bound, boundPV, boundVolume
 	return nil
 }
