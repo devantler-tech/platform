@@ -272,7 +272,7 @@ rbac.authorization.k8s.io/v1|Role|data-product-controller|khoist-documentation 0
 
 rbac.authorization.k8s.io/v1|Role|flux-system|agentic-engineer-cluster-reader 61b699fa66d3b045314055355bcc66d563bed04f48a0dcd4b48567b293b14b76
 
-rbac.authorization.k8s.io/v1|Role|github-config|github-config-managed-resources b97d5102756b520b0ca56504408d9c3e1e1e063474eef3e93eb64cddf0327664
+rbac.authorization.k8s.io/v1|Role|github-config|github-config-managed-resources 6c86782bee6ef70bfd7aae5b9d59cd950831f46e0eb1ad7305d0fba37d29c514
 
 rbac.authorization.k8s.io/v1|Role|github-config|github-token-writer 9d4665b745e6e06769a660a1e0252cc0e9cd7f8b7e43e3f827adf3b35a2b5134
 
