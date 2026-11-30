@@ -4,7 +4,7 @@ kind: Kustomization
 resources:
   - ../../../bases/apps/
   # Platform-owned administration; public mail remains separately gated.
-  - private-mail/
+  - private-mail-1x/
   # Bulwark, the company mailbox's webmail (#6662): a third-party app, so
   # production only (ADR 0016), at mail.${domain} behind GitHub SSO.
   - bulwark/
