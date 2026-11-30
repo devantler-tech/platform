@@ -77,8 +77,48 @@ jq -se '[.[] | select(.metadata.name != "claude-sign-in") | .spec.destinations[]
 if grep -rl 'claude-sign-in' "${root}/k8s" --include='*.yaml' | grep -v "^${lane}/" | grep -q .; then
   fail 'something outside the lane names the sign-in store'
 fi
-[[ -z "$(yq 'select(.kind == "Job" or .kind == "CronJob" or .kind == "ExternalSecret" and .spec.secretStoreRef).metadata.name' "${work}/rendered.yaml")" ]] ||
-  fail 'the lane runs something on its own, or waits for a value that may not exist yet'
+# The one thing that runs on its own is the proof: the switch first, then one bounded run. The sign-in comes
+# from the one place it was stored in, to the namespace kagent may not read.
+[[ "$(yq 'select(.kind == "Job" or .kind == "CronJob").metadata.name' "${work}/rendered.yaml")" == claude-engineer-proof ]] || fail 'the lane runs something else on its own'
+object ExternalSecret claude-sign-in | holds 'the sign-in comes from elsewhere, or goes elsewhere' '.metadata.namespace == "kagent-credentials" and .spec == {"refreshInterval": "10m", "secretStoreRef": {"kind": "ClusterSecretStore", "name": "openbao"}, "target": {"name": "claude-sign-in", "creationPolicy": "Owner"}, "data": [{"secretKey": "token", "remoteRef": {"key": "apps/kagent/claude-sign-in", "property": "token"}}]}'
+[[ "$(yq -o=json -I=0 'select(.kind == "ExternalSecret" and .spec.secretStoreRef) | .metadata.name' "${work}/rendered.yaml")" == '"claude-sign-in"' ]] || fail 'the lane reads another stored value'
+job="$(object Job claude-engineer-proof)"
+holds 'the proof reaches more than kagent, holds a Kubernetes token, or can hold up a deploy' '.spec.template.metadata.labels == {"app": "agentic-engineer-schedule"} and .spec.template.spec.automountServiceAccountToken == false and .spec.template.spec.serviceAccountName == "schedule" and .spec.backoffLimit == 2147483647 and (.spec | has("activeDeadlineSeconds") | not) and .metadata.annotations["kustomize.toolkit.fluxcd.io/force"] == "enabled"' <<<"${job}"
+holds 'the proof runs something else' '.spec.template.spec.containers | map([.name, .command]) == [["proof", ["/bin/sh", "/messages/proof.sh"]]]' <<<"${job}"
+object ConfigMap claude-engineer-proof | holds 'Flux would fill in the script, or it is not all there' '.metadata.annotations["kustomize.toolkit.fluxcd.io/substitute"] == "disabled" and (.data | keys == ["off.md", "probe.md", "proof.sh", "stop.md"])'
+cmp -s <(awk 'p { print } /^---$/ { p = 1 }' "${lane}/probe.md" | sed '1{/^$/d;}') "${lane}/proof/probe.md" || fail 'the proof sends another message than probe.md'
+# The script against a kagent that answers as told: no step starts after one that did not end as it should.
+mkdir "${work}/kagent"
+cat >"${work}/kagent/grpcurl" <<'STUB'
+#!/bin/sh
+for method; do :; done
+body="$(cat)"
+value() { printf '%s' "${body}" | jq -r "$1"; }
+case "${method}" in
+  */ListScheduledRuns) echo '{}' ;;
+  */CreateScheduledRun) test "$(value '.config.paused')" = true && echo "{\"scheduledRun\":{\"id\":\"$(value .config.name)\"}}" ;;
+  */TriggerScheduledRun) value .scheduledRunId >>"${STUB}/started"; echo "{\"execution\":{\"id\":\"$(value .scheduledRunId)\"}}" ;;
+  */GetScheduledRunExecution) echo "{\"execution\":{\"state\":\"SCHEDULED_RUN_EXECUTION_STATE_$(cat "${STUB}/$(value .executionId)")\",\"taskId\":\"t\"}}" ;;
+  */GetTask) jq -n '{task: {parts: [{text: "probe: effort ok\nsk-ant-oat01-LEAK\nprobe: x; sk-ant-oat01-LEAK"}], metadata: {model: "m", token: "sk-ant-oat01-LEAK"}}}' ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "${work}/kagent/grpcurl"
+# proof <off> <stop> <proof>: how the runs end; which were started, and what was said.
+proof() {
+  rm -rf "${work}/stub" && mkdir "${work}/stub"
+  echo "$1" >"${work}/stub/claude-engineer-off" && echo "$2" >"${work}/stub/claude-engineer-stop" && echo "$3" >"${work}/stub/claude-engineer-proof"
+  sed -e "s#/messages/#${lane}/proof/#g" -e "s#/tools:#${work}/kagent:#" -e 's#sleep 10#sleep 0#' "${lane}/proof/proof.sh" >"${work}/proof.sh"
+  said="$(STUB="${work}/stub" WAIT_SECONDS=0 REQUEST_ID=r sh "${work}/proof.sh")" || fail 'the proof can end badly, and would hold up a deploy'
+  started="$(sed 's/claude-engineer-//' "${work}/stub/started" | tr '\n' ' ')"
+}
+proof FAILED FAILED SUCCEEDED
+[[ "${started}" == 'off stop proof ' && "${said}" == *'proof | probe: effort ok'* && "${said}" == *'proof: done' ]] || fail "the proof does not go through: ${said}"
+if grep -q 'LEAK' <<<"${said}"; then fail 'the proof prints what it should not'; fi
+proof SUCCEEDED FAILED SUCCEEDED
+[[ "${started}" == 'off ' ]] || fail 'the proof goes on after a run that the switch should have stopped'
+proof FAILED SUCCEEDED SUCCEEDED
+[[ "${started}" == 'off stop ' ]] || fail 'the proof goes on after a run that was not stopped'
 
 # kagent may read every Secret of the lane's namespace, so the sign-in and its store are in another, whose
 # Secrets it has no right to; and nothing that belongs to the store is left behind.
