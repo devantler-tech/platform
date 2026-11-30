@@ -122,7 +122,7 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 			result = errConfiguration
 		}
 	}()
-	if verifyStoreGeneration(runtime.dataDir, profile) != nil {
+	if verifyMigrated(runtime.dataDir, profile, runtime.names.migratedStore) != nil || verifyStoreGeneration(runtime.dataDir, profile) != nil {
 		return fmt.Errorf("store generation: %w", errConfiguration)
 	}
 	work, err := os.MkdirTemp("", "private-mail-bootstrap-")

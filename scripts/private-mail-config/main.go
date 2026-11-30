@@ -211,6 +211,9 @@ func command(args []string, log io.Writer) int {
 	if len(args) > 0 && args[0] == "migrate" {
 		return migrateCommand(args[1:], log)
 	}
+	if len(args) > 0 && args[0] == "retire" {
+		return retireCommand(args[1:], log)
+	}
 	f := flag.NewFlagSet("private-mail-config", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	dir := f.String("input-dir", "", "private mounted configuration")
