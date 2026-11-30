@@ -93,7 +93,89 @@ if [ -z "${LANE_SIGN_IN_URL}" ]; then
   echo "claude: no address for the sign-in is set; nothing was run" >&2
   exit 1
 fi
+# The lane's switch is an issue: a run starts only while it is open, and one that
+# is under way ends within about a minute of it being closed, or after ten
+# minutes in which nobody could say. The gateway replaces the placeholder.
+lane_switch() {
+  curl -q -fsS --max-time 20 -H 'Authorization: Bearer kagent-credential-injected' "${LANE_SWITCH_URL}" 2>/dev/null |
+    jq -r 'if .pull_request == null and (.state == "open" or .state == "closed") then .state else "unknown" end' 2>/dev/null || echo unknown
+}
+if [ -z "${LANE_SWITCH_URL:-}" ] || [ "$(lane_switch)" != open ]; then
+  echo "claude: the lane is switched off, or its switch could not be read; nothing was run" >&2
+  exit 1
+fi
 lane_prepare_prompt_run
+
+# The commands of a run must not reach the sign-in, so they run in Claude Code's
+# own sandbox (lane-bwrap, signed-in-settings.json): without sight of Claude
+# Code's process, and with no network but the hosts listed there. kagent passes
+# settings of its own, so the two are merged; the lane's win.
+lane_given=""
+lane_next=0
+lane_left=$#
+while [ "${lane_left}" -gt 0 ]; do
+  lane_arg="$1"
+  shift
+  lane_left=$((lane_left - 1))
+  if [ "${lane_next}" = 1 ]; then
+    lane_given="${lane_arg}"
+    lane_next=0
+    continue
+  fi
+  case "${lane_arg}" in
+    --settings)
+      if [ -n "${lane_given}" ]; then
+        echo "claude: more than one --settings; nothing was run" >&2
+        exit 1
+      fi
+      lane_next=1
+      continue
+      ;;
+    --settings=*)
+      echo "claude: --settings takes its file as an argument of its own; nothing was run" >&2
+      exit 1
+      ;;
+  esac
+  set -- "$@" "${lane_arg}"
+done
+if [ "${lane_next}" = 1 ]; then
+  echo "claude: --settings without a file; nothing was run" >&2
+  exit 1
+fi
+lane_settings="$(mktemp "${TMPDIR:-/tmp}/lane-settings.XXXXXX")"
+jq -es 'reduce .[] as $s ({}; . * $s)' \
+  ${lane_given:+"${lane_given}"} /opt/kagent-lane/signed-in-settings.json >"${lane_settings}" 2>/dev/null || {
+  echo "claude: the run's settings could not be put together; nothing was run" >&2
+  exit 1
+}
+
+lane_pid=$$
+(
+  lane_unknown=0
+  lane_ticks=0
+  while sleep 5 && kill -0 "${lane_pid}" 2>/dev/null; do
+    lane_ticks=$((lane_ticks + 1))
+    if [ "$((lane_ticks % 12))" != 0 ]; then continue; fi
+    case "$(lane_switch)" in
+      open)
+        lane_unknown=0
+        continue
+        ;;
+      closed) ;;
+      *)
+        lane_unknown=$((lane_unknown + 1))
+        if [ "${lane_unknown}" -lt 10 ]; then continue; fi
+        ;;
+    esac
+    kill -TERM "${lane_pid}"
+    sleep 10
+    kill -KILL "${lane_pid}"
+    exit
+  done
+) </dev/null >/dev/null 2>&1 &
+
+# What the run's network reaches, for the proof and for later runs to read.
+lane-network-check >"${TMPDIR:-/tmp}/lane-network-check" 2>/dev/null || true
 
 # Claude Code replaces this shell, so a cancel still reaches it. The redactors
 # start first, without the sign-in, and end when Claude Code closes its output;
@@ -104,9 +186,7 @@ mkfifo "${lane_pipes}/out" "${lane_pipes}/err"
 (trap '' INT TERM; lane-redact <"${lane_pipes}/err" >&2 &)
 exec 3>"${lane_pipes}/out" 4>"${lane_pipes}/err"
 rm -r "${lane_pipes}"
-# The gateway replaces the placeholder with this sandbox's own access to the address.
-CLAUDE_CODE_OAUTH_TOKEN="$(curl -q -fsS --max-time 30 --retry 3 -H 'Authorization: Basic kagent-credential-injected' \
-  "${LANE_SIGN_IN_URL}" 2>/dev/null)" || {
+CLAUDE_CODE_OAUTH_TOKEN="$(curl -q -fsS --max-time 30 --retry 3 "${LANE_SIGN_IN_URL}" 2>/dev/null)" || {
   echo "claude: the sign-in could not be read; nothing was run" >&2
   exit 1
 }
@@ -120,4 +200,4 @@ if [ "${lane_shape}" != subscription ]; then
   exit 1
 fi
 export CLAUDE_CODE_OAUTH_TOKEN
-exec /usr/local/libexec/claude-code/claude "$@" --plugin-dir /opt/agent-plugins/agentic-engineering >&3 2>&4 3>&- 4>&-
+exec /usr/local/libexec/claude-code/claude "$@" --plugin-dir /opt/agent-plugins/agentic-engineering --settings "${lane_settings}" >&3 2>&4 3>&- 4>&-

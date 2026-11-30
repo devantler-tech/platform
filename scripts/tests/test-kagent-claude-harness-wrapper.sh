@@ -128,6 +128,8 @@ make_wrapper() {
   sed -e "s|${real}|${work}/real-claude|g" -e "s|^  checkout=${checkout}\$|  checkout=$2|" \
     -e "s|^  repo_url=${repo_url}\$|  repo_url=$3|" \
     -e "s|\"\${plugin}/.claude-plugin/plugin.json\"|\"${work}/plugin/.claude-plugin/plugin.json\"|" \
+    -e "s|/opt/kagent-lane/signed-in-settings.json|${context}/signed-in-settings.json|" \
+    -e 's|while sleep 5 |while sleep 0.1 |' -e 's|ticks % 12|ticks % 2|' -e 's|^    sleep 10$|    sleep 1|' \
     "${wrapper}" >"$1"
 }
 make_wrapper "${work}/claude" "${work}/data/workspace/monorepo" "file://${work}/source"
@@ -241,9 +243,17 @@ grep -Fxq 'COPY --chmod=0755 lane-redact /usr/local/bin/lane-redact' "${dockerfi
   fail 'the Dockerfile does not put lane-redact on PATH'
 mkdir -p "${work}/bin" "${work}/tmp"
 cp "${context}/lane-redact" "${work}/bin/lane-redact"
-# The stub curl answers with $STUB_SIGN_IN and records what it was asked; without one it fails.
+# The stub curl answers with $STUB_SIGN_IN and records what it was asked; without one it fails. At the
+# switch's address it answers with $STUB_SWITCH, or what ${STUB_DIR}/switch says by then.
 cat >"${work}/bin/curl" <<'STUB'
 #!/bin/sh
+case "$*" in
+  *http://switch.test/*)
+    printf '%s\n' "$@" >"${STUB_DIR:?}/curl-switch"
+    if [ -e "${STUB_DIR}/switch" ]; then cat "${STUB_DIR}/switch"; else printf '%s' "${STUB_SWITCH-}"; fi
+    exit "${STUB_SWITCH_EXIT:-0}"
+    ;;
+esac
 printf '%s\n' "$@" >"${STUB_DIR:?}/curl"
 [ -n "${STUB_SIGN_IN:-}" ] || exit 22
 printf "%s" "${STUB_SIGN_IN}"
@@ -269,7 +279,8 @@ echo "last line"
 cat >"${STUB_DIR}/stdin"
 exit "${STUB_EXIT:-0}"
 STUB
-chmod +x "${work}/bin/curl" "${work}/bin/lane-redact" "${work}/real-claude"
+printf '#!/bin/sh\necho "network: stub ok"\n' >"${work}/bin/lane-network-check"
+chmod +x "${work}/bin/curl" "${work}/bin/lane-network-check" "${work}/bin/lane-redact" "${work}/real-claude"
 sign_in=sk-ant-oat01-Abc_def-0123456789abcdef
 # Everything that could choose another provider, key or address than the subscription's.
 billing=(ANTHROPIC_API_KEY=kagent-credential-injected ANTHROPIC_AUTH_TOKEN=leftover ANTHROPIC_BASE_URL=http://proxy.test
@@ -280,14 +291,17 @@ billing=(ANTHROPIC_API_KEY=kagent-credential-injected ANTHROPIC_AUTH_TOKEN=lefto
   CLAUDE_CODE_OAUTH_TOKEN=leftover CLAUDE_CODE_API_KEY_HELPER_TTL_MS=1)
 # call <name> <sign-in> <args...>: one call with all of that set; its status is in ${status}.
 address=http://sign-in.test/token
+switch=http://switch.test/issues/1
+open='{"state":"open"}'
 call() {
   local name="$1" stored="$2"
   shift 2
   mkdir -p "${work}/${name}"
   status=0
   printf 'input' | env "${billing[@]}" CLAUDE_CODE_EFFORT_LEVEL=xhigh PATH="${work}/bin:${PATH}" TMPDIR="${work}/tmp" \
-    STUB_DIR="${work}/${name}" STUB_SIGN_IN="${stored}" LANE_SIGN_IN_URL="${address}" \
-    sh "${work}/claude" "$@" >"${work}/${name}/out" 2>"${work}/${name}/err" || status=$?
+    STUB_DIR="${work}/${name}" STUB_SIGN_IN="${stored}" LANE_SIGN_IN_URL="${address}" LANE_SWITCH_URL="${switch}" \
+    STUB_SWITCH="${STUB_SWITCH-${open}}" \
+    sh "${WRAPPER:-${work}/claude}" "$@" >"${work}/${name}/out" 2>"${work}/${name}/err" || status=$?
 }
 # clean_env <name>: nothing of it reached Claude Code but, in a prompt run, the stored sign-in.
 clean_env() {
@@ -312,7 +326,8 @@ call signed-in "${sign_in}" -p --include-partial-messages --setting-sources "" -
 [[ "${status}" == 0 ]] || fail "a signed-in run failed: $(cat "${work}/signed-in/err")"
 eventually "a signed-in run's output was lost" grep -qx 'last line' "${work}/signed-in/out"
 eventually "a signed-in run's error output was lost" grep -q 'end' "${work}/signed-in/err"
-[[ "$(args signed-in)" == "-p|--include-partial-messages|--setting-sources||--resume|a b|--plugin-dir|${plugin}|" ]] ||
+settings="$(tail -n 1 "${work}/signed-in/args")"
+[[ "$(args signed-in)" == "-p|--include-partial-messages|--setting-sources||--resume|a b|--plugin-dir|${plugin}|--settings|${settings}|" ]] ||
   fail "a signed-in run got other arguments: $(args signed-in)"
 if ! grep -qx "PWD=${mon}" "${work}/signed-in/env" || ! grep -qx GH_TELEMETRY=0 "${work}/signed-in/env"; then
   fail "a signed-in run did not start in the checkout"
@@ -321,8 +336,9 @@ clean_env signed-in
 grep -qx "CLAUDE_CODE_OAUTH_TOKEN=${sign_in}" "${work}/signed-in/env" || fail 'the sign-in did not reach Claude Code'
 grep -qx 'CLAUDE_CODE_EFFORT_LEVEL=xhigh' "${work}/signed-in/env" || fail 'a signed-in run lost its effort'
 [[ "$(head -n 3 "${work}/signed-in/curl" | tr '\n' ' ')" == '-q -fsS --max-time ' ]] || fail 'the sign-in is asked for without a limit, or with the settings of another'
-grep -Fxq 'Authorization: Basic kagent-credential-injected' "${work}/signed-in/curl" ||
-  fail 'the sign-in is not asked for with the placeholder the gateway replaces'
+if grep -q Authorization "${work}/signed-in/curl"; then fail 'the sign-in is asked for with a credential'; fi
+grep -Fxq 'Authorization: Bearer kagent-credential-injected' "${work}/signed-in/curl-switch" ||
+  fail 'the switch is not asked for with the placeholder the gateway replaces'
 [[ "$(cat "${work}/signed-in/stdin")" == input ]] || fail "a signed-in run's input did not reach Claude Code"
 cat >"${work}/expected" <<'EXPECTED'
 line one
@@ -334,7 +350,9 @@ EXPECTED
 cmp -s "${work}/expected" "${work}/signed-in/out" ||
   fail "a signed-in run printed something else: $(cat "${work}/signed-in/out")"
 [[ "$(cat "${work}/signed-in/err")" == 'error [redacted] end' ]] || fail 'the sign-in reached the error output'
-[[ -z "$(ls -A "${work}/tmp")" ]] || fail 'a signed-in run left its pipes behind'
+[[ -z "$(find "${work}/tmp" -mindepth 1 ! -name 'lane-settings.*' ! -name lane-network-check)" ]] || fail 'a signed-in run left its pipes behind'
+[[ "$(cat "${work}/tmp/lane-network-check")" == 'network: stub ok' ]] || fail 'the network report is missing'
+cmp -s <(jq -S . "${settings}") <(jq -S . "${context}/signed-in-settings.json") || fail "the run's settings are not the lane's"
 [[ ! -s "${work}/signed-in/fds" ]] || fail 'Claude Code inherited the pipes twice'
 STUB_EXIT=3 call signed-in-failing "${sign_in}" -p
 [[ "${status}" == 3 ]] || fail "a signed-in run lost Claude Code's exit status"
@@ -357,15 +375,100 @@ STUB_CURL_EXIT=18 call cut-off "${sign_in}" -p
 [[ "${status}" != 0 && ! -e "${work}/cut-off/env" ]] || fail 'a run started with an answer that was cut off'
 # If the variables cannot be listed, none could be removed.
 mkdir -p "${work}/broken" "${work}/no-env"
-cp "${work}/bin/curl" "${work}/bin/lane-redact" "${work}/broken/"
+cp "${work}/bin/curl" "${work}/bin/lane-network-check" "${work}/bin/lane-redact" "${work}/broken/"
 printf '#!/bin/sh\nexit 1\n' >"${work}/broken/env"
 chmod +x "${work}/broken/env"
 status=0
 printf '' | PATH="${work}/broken:${PATH}" STUB_DIR="${work}/no-env" STUB_SIGN_IN="${sign_in}" ANTHROPIC_API_KEY=x \
-  LANE_SIGN_IN_URL=http://sign-in.test/token sh "${work}/claude" -p >/dev/null 2>&1 || status=$?
+  LANE_SIGN_IN_URL=http://sign-in.test/token LANE_SWITCH_URL="${switch}" STUB_SWITCH="${open}" sh "${work}/claude" -p >/dev/null 2>&1 || status=$?
 [[ "${status}" != 0 && ! -e "${work}/no-env/args" ]] || fail 'a run started without removing what bills per token'
 address='' call no-address "${sign_in}" -p
 [[ "${status}" != 0 && ! -e "${work}/no-address/env" ]] || fail 'a run started with an empty sign-in address'
+# The commands of a run get Claude Code's own sandbox, whatever settings kagent passes: the two are
+# merged, the lane's win, and Claude Code gets one file. Settings it cannot read stop the run.
+grep -Fxq 'COPY --chmod=0755 lane-bwrap /usr/local/bin/bwrap' "${dockerfile}" || fail 'the shim does not stand in front of bubblewrap'
+grep -Fxq 'COPY --chmod=0755 lane-network-check /usr/local/bin/lane-network-check' "${dockerfile}" || fail 'the network report is not in the image'
+grep -Fxq 'COPY --chmod=0644 signed-in-settings.json /opt/kagent-lane/signed-in-settings.json' "${dockerfile}" || fail "the lane's settings are not in the image"
+grep -Eq '^RUN apk add --no-cache .*bubblewrap .*socat .*util-linux-misc ' "${dockerfile}" || fail 'the image lacks what the sandbox needs'
+jq -e '.sandbox | .enabled and .failIfUnavailable and .allowUnsandboxedCommands == false and .network.strictAllowlist
+  and (.network.allowedDomains == ["api.github.com", "github.com"]) and .network.allowLocalBinding == false
+  and (.filesystem.allowWrite == ["/data/workspace"])
+  and (.filesystem.denyRead == ["/tmp/cc-socks", "/tmp/kagent-claude", "/tmp/srt-mux-*"])
+  and (.credentials.envVars == [{name: "CLAUDE_CODE_OAUTH_TOKEN", mode: "deny"}])
+  and (has("excludedCommands") | not)' "${context}/signed-in-settings.json" >/dev/null || fail "the lane's settings let a command out of the sandbox"
+jq -e '.permissions == {deny: ["WebFetch", "Read(//proc/**)", "Read(//tmp/kagent-claude/**)", "Edit(~/**)", "Edit(//data/adapter/**)",
+  "Edit(//data/claude/**)", "Edit(//data/generated/**)", "Edit(//tmp/kagent-claude/**)", "Edit(**/.git/**)", "Edit(**/.claude/**)"]}' \
+  "${context}/signed-in-settings.json" >/dev/null || fail "the lane's settings let a file tool out"
+printf '{"permissions":{"ask":["AskUserQuestion"]},"hooks":{"PreToolUse":[1]},"sandbox":{"enabled":false,"network":{"allowedDomains":["*"]}}}' >"${work}/given.json"
+call merged "${sign_in}" -p --settings "${work}/given.json" --model x
+[[ "${status}" == 0 ]] || fail "a run with kagent's settings failed: $(cat "${work}/merged/err")"
+settings="$(tail -n 1 "${work}/merged/args")"
+[[ "$(args merged)" == "-p|--model|x|--plugin-dir|${plugin}|--settings|${settings}|" ]] || fail "a run got other settings too: $(args merged)"
+jq -se '.[1] as $lane | .[0] | .hooks.PreToolUse == [1] and .permissions.ask == ["AskUserQuestion"]
+  and .permissions.deny == $lane.permissions.deny and .sandbox == $lane.sandbox' "${settings}" "${context}/signed-in-settings.json" >/dev/null ||
+  fail "the settings were not merged: $(cat "${settings}")"
+[[ "$(find "${settings}" -perm 600)" == "${settings}" ]] || fail "others can read the run's settings"
+printf '[]' >"${work}/array.json"
+printf '{' >"${work}/half.json"
+refused=0
+for given in "--settings ${work}/missing.json" "--settings ${work}/array.json" "--settings ${work}/half.json" "--settings=${work}/given.json" \
+  "--settings ${work}/given.json --settings ${work}/given.json" --settings; do
+  refused=$((refused + 1))
+  # shellcheck disable=SC2086 # the words are the arguments
+  call "settings-${refused}" "${sign_in}" -p ${given}
+  [[ "${status}" != 0 && ! -e "${work}/settings-${refused}/env" ]] || fail "a run started with ${given}"
+done
+# The switch: a run starts only while its issue is open, and otherwise reads and clones nothing.
+make_wrapper "${work}/claude-off" "${work}/off/monorepo" "file://${work}/source"
+refused=0
+for state in '{"state":"closed"}' '{"state":"open","pull_request":{}}' '{"state":"OPEN"}' '{}' '[]' '<html>' ''; do
+  refused=$((refused + 1))
+  STUB_SWITCH="${state}" WRAPPER="${work}/claude-off" call "off-${refused}" "${sign_in}" -p
+  [[ "${status}" != 0 && ! -e "${work}/off-${refused}/env" && ! -e "${work}/off-${refused}/curl" && ! -e "${work}/off" ]] ||
+    fail "a run started with a switch that says ${state:-nothing}"
+done
+switch='' WRAPPER="${work}/claude-off" call off-no-address "${sign_in}" -p
+[[ "${status}" != 0 && ! -e "${work}/off-no-address/curl" && ! -e "${work}/off" ]] || fail 'a run started without a switch'
+STUB_SWITCH_EXIT=22 STUB_SWITCH='' WRAPPER="${work}/claude-off" call off-error "${sign_in}" -p
+[[ "${status}" != 0 && ! -e "${work}/off-error/curl" && ! -e "${work}/off" ]] || fail 'a run started with a switch that could not be read'
+# A run under way ends when it is switched off, or when nobody could say for ten checks, and not before.
+for said in '{"state":"closed"}' ''; do
+  mkdir -p "${work}/stopped"
+  rm -f "${work}/stopped/"*
+  : >"${work}/stopped/wait"
+  call stopped "${sign_in}" -p &
+  stopped=$!
+  eventually 'a run did not start' grep -qx 'line one' "${work}/stopped/out"
+  sleep 4
+  kill -0 "${stopped}" 2>/dev/null || fail 'a run ended while its switch was on'
+  printf '%s' "${said}" >"${work}/stopped/switch"
+  for _ in {1..300}; do
+    kill -0 "${stopped}" 2>/dev/null || break
+    sleep 0.1
+  done
+  if kill -0 "${stopped}" 2>/dev/null; then
+    rm -f "${work}/stopped/wait"
+    fail "a run went on after its switch said ${said:-nothing}"
+  fi
+  wait "${stopped}" || true
+done
+# The shim: exactly one network of its own, made before bubblewrap, and no sign-in inside.
+mkdir -p "${work}/shim"
+# shellcheck disable=SC2016 # the stub expands them
+printf '#!/bin/sh\nprintf "%%s\\n" "$0" "$@" "token=${CLAUDE_CODE_OAUTH_TOKEN-none}"\n' >"${work}/shim/unshare"
+cp "${work}/shim/unshare" "${work}/shim/bwrap"
+chmod +x "${work}/shim/unshare" "${work}/shim/bwrap"
+grep -Fq 'exec /usr/bin/unshare --user --map-current-user --net -- /usr/bin/bwrap "$@"' "${context}/lane-bwrap" || fail 'the shim starts something else'
+sed -e "s|/usr/bin/unshare|${work}/shim/unshare|; s|/usr/bin/bwrap|${work}/shim/bwrap|g" "${context}/lane-bwrap" >"${work}/shim/shim"
+shim() { CLAUDE_CODE_OAUTH_TOKEN="${sign_in}" sh "${work}/shim/shim" "$@" 2>/dev/null | tr '\n' '|'; }
+[[ "$(shim --ro-bind / / --unshare-net --unshare-pid -- /bin/bash -c 'x --unshare-net')" == "${work}/shim/unshare|--user|--map-current-user|--net|--|${work}/shim/bwrap|--ro-bind|/|/|--unshare-pid|--|/bin/bash|-c|x --unshare-net|token=none|" ]] ||
+  fail 'the shim changed more than the network'
+[[ "$(shim --unshare-net -- cmd --unshare-net)" == *'|--|cmd|--unshare-net|token=none|' ]] || fail "the shim changed the command's own arguments"
+for call_without in '--ro-bind / / -- x' '--unshare-net --unshare-net -- x' '--unshare-net --share-net -- x' '--unshare-all -- x' ''; do
+  # shellcheck disable=SC2086 # the words are the arguments
+  [[ -z "$(shim ${call_without})" ]] || fail "the shim ran a command with ${call_without:-nothing}"
+done
+[[ "$(shim --version)" == "${work}/shim/bwrap|--version|token=none|" ]] || fail "the shim's version probe was changed"
 # The long form is a prompt run too, and a call that is none never reads the sign-in or keeps a key.
 call long-form "${sign_in}" --print
 grep -qx "CLAUDE_CODE_OAUTH_TOKEN=${sign_in}" "${work}/long-form/env" || fail '--print is not a signed-in run'

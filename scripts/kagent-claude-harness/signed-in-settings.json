@@ -1,0 +1,48 @@
+{
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "autoAllowBashIfSandboxed": true,
+    "filesystem": {
+      "allowWrite": [
+        "/data/workspace"
+      ],
+      "denyRead": [
+        "/tmp/cc-socks",
+        "/tmp/kagent-claude",
+        "/tmp/srt-mux-*"
+      ]
+    },
+    "network": {
+      "strictAllowlist": true,
+      "allowedDomains": [
+        "api.github.com",
+        "github.com"
+      ],
+      "allowLocalBinding": false
+    },
+    "credentials": {
+      "envVars": [
+        {
+          "name": "CLAUDE_CODE_OAUTH_TOKEN",
+          "mode": "deny"
+        }
+      ]
+    }
+  },
+  "permissions": {
+    "deny": [
+      "WebFetch",
+      "Read(//proc/**)",
+      "Read(//tmp/kagent-claude/**)",
+      "Edit(~/**)",
+      "Edit(//data/adapter/**)",
+      "Edit(//data/claude/**)",
+      "Edit(//data/generated/**)",
+      "Edit(//tmp/kagent-claude/**)",
+      "Edit(**/.git/**)",
+      "Edit(**/.claude/**)"
+    ]
+  }
+}

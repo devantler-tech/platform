@@ -1,0 +1,37 @@
+#!/bin/sh
+# Stands in for bubblewrap, which Claude Code's sandbox starts for every command.
+#
+# In gVisor, where the lane runs, bubblewrap fails at one step: setting up the
+# loopback device of a new network namespace, which gVisor already has up. So
+# this makes that namespace first and hands bubblewrap the rest unchanged. It
+# refuses a call that does not ask for a network namespace exactly once, rather
+# than run a command in the run's own network, and drops the sign-in, which the
+# first process inside would otherwise still carry.
+set -eu
+unset CLAUDE_CODE_OAUTH_TOKEN
+if [ "$*" = --version ]; then
+  exec /usr/bin/bwrap --version
+fi
+lane_networks=0
+lane_options=1
+for lane_arg in "$@"; do
+  shift
+  if [ "${lane_options}" = 1 ]; then
+    case "${lane_arg}" in
+      --unshare-net)
+        lane_networks=$((lane_networks + 1))
+        continue
+        ;;
+      --share-net | --unshare-all)
+        lane_networks=9
+        ;;
+      --) lane_options=0 ;;
+    esac
+  fi
+  set -- "$@" "${lane_arg}"
+done
+if [ "${lane_networks}" != 1 ]; then
+  echo "bwrap: a command without exactly one network of its own is not run" >&2
+  exit 1
+fi
+exec /usr/bin/unshare --user --map-current-user --net -- /usr/bin/bwrap "$@"
