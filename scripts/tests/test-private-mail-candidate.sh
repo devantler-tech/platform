@@ -304,22 +304,22 @@ adopt() {
     --mount "type=bind,source=$scratch/old/data,target=/source$3" \
     --mount "type=bind,source=$scratch/old/migrated,target=/target" \
     --mount "type=bind,source=$scratch/tmp,target=/tmp" \
-    --entrypoint /usr/local/bin/private-mail-bootstrap "$image" "$1" --source=/source --target=/target ${4:+"$4"} >"$scratch/adopt.log" 2>&1 || status=$?
+    --entrypoint /usr/local/bin/private-mail-bootstrap "$image" "$1" --source=/source --target=/target "${@:4}" >"$scratch/adopt.log" 2>&1 || status=$?
   [ "$status" = "$2" ] || fail "$1 ended with $status, want $2: $(cat "$scratch/adopt.log")"
 }
 store_files old/migrated >"$scratch/before-migrated"
 adopt migrate 2 ,readonly
 store_files old/migrated | cmp -s - "$scratch/before-migrated" || fail 'the migration discarded a copy without being asked'
-adopt migrate 0 ,readonly --rerun
+adopt migrate 0 ,readonly --rerun --attempt=claim-a
 grep -Fq 'migrated and verified' "$scratch/adopt.log" || fail 'a copy that no server served was kept'
 if store=old/migrated run "$image" --hostname=mail.example.test --runtime-version=0.16.27 --migrated-store >"$scratch/setup.log" 2>&1; then fail 'another version was set up'; fi
 store=old/migrated run "$image" --hostname=mail.example.test --runtime-version=1.2.1 --migrated-store --webmail-hostname=webmail.example.test >"$scratch/setup.log" 2>&1 ||
   fail "the setup of the copy failed: $(cat "$scratch/setup.log")"
-adopt retire 0 ''
+adopt retire 0 '' --attempt=claim-a
 store_files old/migrated >"$scratch/before-migrated"
-adopt migrate 0 ,readonly --rerun
+adopt migrate 0 ,readonly --rerun --attempt=claim-a
 grep -Fq 'already migrated and adopted' "$scratch/adopt.log" || fail 'an adopted copy was made again'
-adopt retire 0 ''
+adopt retire 0 '' --attempt=claim-a
 store_files old/migrated | cmp -s - "$scratch/before-migrated" || fail 'a later start changed the adopted copy'
 store_files old/data | cmp -s - "$scratch/before-old" || fail 'the retirement changed the old store'
 printf '{%s' "$settings" >"$scratch/inputs/settings.json"

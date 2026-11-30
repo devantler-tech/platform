@@ -8,11 +8,31 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 )
 
-// The old store's marker once a 1.x server may serve its copy. Every setup and migration
-// refuses a volume that has it, so the old server cannot start on what is behind.
-const storeGenerationRetired = "retired\n"
+// attemptOption names one activation. A second one needs a new claim, whose name it is,
+// so that what undoes the first never undoes the second.
+type attemptOption struct{ value string }
+
+var attemptPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
+// String implements flag.Value.
+func (o *attemptOption) String() string { return o.value }
+
+// Set accepts the name of a claim.
+func (o *attemptOption) Set(value string) error {
+	if !attemptPattern.MatchString(value) {
+		return errConfiguration
+	}
+	o.value = value
+	return nil
+}
+
+// retiredMark is the old store's marker once a 1.x server may serve its copy. Every setup
+// and migration refuses a volume that has it, so the old server cannot start on what is
+// behind.
+func retiredMark(attempt string) string { return "retired " + attempt + "\n" }
 
 // servedMarker is beside a 1.x store that a server may have accepted mail into. A
 // volume that has it is never discarded.
@@ -27,7 +47,7 @@ func markerIn(dir, name string) (string, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	}
-	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 64 {
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 128 {
 		return "", errConfiguration
 	}
 	content, err := os.ReadFile(path) // #nosec G304 -- a fixed name on a mounted volume.
@@ -57,9 +77,10 @@ func readVolumes(source, target string) (v volumes, err error) {
 	return v, errors.Join(errs[:]...)
 }
 
-// adopted says that the target holds the finished copy that replaced the retired source.
-func (v volumes) adopted() bool {
-	return v.generation == storeGenerationV1 && v.retired == storeGenerationRetired &&
+// adopted says that the target holds the finished copy that replaced the source which
+// this attempt retired.
+func (v volumes) adopted(attempt string) bool {
+	return v.generation == storeGenerationV1 && v.retired == retiredMark(attempt) &&
 		(v.served == "" || v.served == storeGenerationV1)
 }
 
@@ -111,11 +132,13 @@ func retireCommand(args []string, log io.Writer) int {
 	f.SetOutput(io.Discard)
 	source := f.String("source", "", "volume of the stopped 0.16.27 server")
 	target := f.String("target", "", "migrated volume")
-	if f.Parse(args) != nil || f.NArg() != 0 || !filepath.IsAbs(*source) || !filepath.IsAbs(*target) {
+	var attempt attemptOption
+	f.Var(&attempt, "attempt", "the activation that retires it")
+	if f.Parse(args) != nil || f.NArg() != 0 || !filepath.IsAbs(*source) || !filepath.IsAbs(*target) || attempt.value == "" {
 		_, _ = fmt.Fprintln(log, "Email store retirement refused invalid arguments.")
 		return 2
 	}
-	if retire(realDisk, *source, *target) != nil {
+	if retire(realDisk, *source, *target, attempt.value) != nil {
 		_, _ = fmt.Fprintln(log, "Email store retirement refused; serving must remain stopped.")
 		return 2
 	}
@@ -124,18 +147,22 @@ func retireCommand(args []string, log io.Writer) int {
 }
 
 // retire marks the old store first. Until the new one is marked too, no server started.
-func retire(disk migrationDisk, source, target string) error {
+func retire(disk migrationDisk, source, target, attempt string) error {
 	v, err := readVolumes(source, target)
 	if err != nil || v.generation != storeGenerationV1 {
 		return errConfiguration
 	}
-	if info, err := os.Lstat(filepath.Join(source, "data")); err != nil || !info.IsDir() {
+	if info, err := os.Lstat(filepath.Join(source, "data")); err != nil || !info.IsDir() || !unlocked(source) {
 		return errConfiguration
 	}
 	switch {
-	case v.adopted():
+	case v.adopted(attempt):
+		// An earlier run can have ended before its mark was on the disk.
+		if err := disk.syncEntry(source); err != nil {
+			return err
+		}
 	case v.retired == "" && v.served == "":
-		if err := disk.replaceMarker(source, storeGenerationMarker, storeGenerationRetired); err != nil {
+		if err := disk.replaceMarker(source, storeGenerationMarker, retiredMark(attempt)); err != nil {
 			return err
 		}
 	default:
