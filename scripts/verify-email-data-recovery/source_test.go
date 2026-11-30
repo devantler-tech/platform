@@ -1,10 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"os"
+	"os/exec"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // servingFixture binds the only persistent volume in the V2 serving pod.
@@ -209,5 +214,135 @@ func TestLiveSourceMustMatchTheReviewedRuntimeImage(t *testing.T) {
 	}
 	if _, err := proveServingSource(pod, pvc, pv, "ghcr.io/devantler-tech/platform-private-mail-bootstrap@sha256:2222222222222222222222222222222222222222222222222222222222222222"); err == nil {
 		t.Fatal("a live image different from the reviewed declaration was accepted")
+	}
+}
+
+// v1ServingFixture is the Pod that serves the migrated store, and still holds the claim
+// it came from for the containers that run before the server.
+func v1ServingFixture() (object, object, object) {
+	pod, pvc, pv := servingFixture()
+	spec := child(pod, "spec")
+	spec["containers"] = []any{object{"name": "private-mail", "image": fixtureV1Image, "volumeMounts": []any{
+		object{"name": "datastore", "mountPath": "/etc/stalwart/config.json"}, object{"name": "data-1x", "mountPath": "/var/lib/stalwart"}}}}
+	spec["volumes"] = []any{object{"name": "data-1x", "persistentVolumeClaim": object{"claimName": "email-data-encrypted-1x"}},
+		object{"name": "v2-data", "persistentVolumeClaim": object{"claimName": "email-data-encrypted-v2"}}, object{"name": "tmp", "emptyDir": object{}}}
+	child(pvc, "metadata")["name"] = "email-data-encrypted-1x"
+	child(child(child(pvc, "spec"), "resources"), "requests")["storage"] = "4Gi"
+	child(child(pv, "spec"), "claimRef")["name"] = "email-data-encrypted-1x"
+	return pod, pvc, pv
+}
+
+func TestTheMigratedClaimIsTheServingSourceOfA1xImage(t *testing.T) {
+	pod, pvc, pv := v1ServingFixture()
+	source, err := proveServingSource(pod, pvc, pv, fixtureV1Image)
+	if err != nil || source.volume != "data-1x" || source.claimSize != "4Gi" {
+		t.Fatal("the migrated serving store was refused:", err)
+	}
+	spec := child(pod, "spec")
+	spec["volumes"] = append(spec["volumes"].([]any)[:1:1], spec["volumes"].([]any)[2])
+	if _, err := proveServingSource(pod, pvc, pv, fixtureV1Image); err != nil {
+		t.Fatal("the store was refused without the claim it came from:", err)
+	}
+	volume := func(p object, n int) object { return items(child(p, "spec"), "volumes")[n] }
+	for name, mutate := range map[string]func(object, object, object){
+		"an unencrypted claim":      func(_, c, _ object) { child(c, "spec")["storageClassName"] = "longhorn-wffc" },
+		"the size of the old claim": func(_, c, _ object) { child(child(child(c, "spec"), "resources"), "requests")["storage"] = "2Gi" },
+		"a third claim": func(p, _, _ object) {
+			volume(p, 2)["persistentVolumeClaim"] = object{"claimName": "email-data-encrypted"}
+		},
+		"another claim beside it": func(p, _, _ object) {
+			child(volume(p, 1), "persistentVolumeClaim")["claimName"] = "email-data-encrypted"
+		},
+		"the old claim twice": func(p, _, _ object) { child(p, "spec")["volumes"].([]any)[2] = volume(p, 1) },
+		"the old claim as the store": func(p, _, _ object) {
+			child(volume(p, 0), "persistentVolumeClaim")["claimName"] = "email-data-encrypted-v2"
+		},
+		"only the old claim":            func(p, _, _ object) { child(p, "spec")["volumes"] = []any{volume(p, 1)} },
+		"the old claim in the server":   func(p, _, _ object) { mountIn(p, object{"name": "v2-data", "mountPath": "/old"}) },
+		"a volume over the store":       func(p, _, _ object) { mountIn(p, object{"name": "tmp", "mountPath": "/var/lib/stalwart/data"}) },
+		"a volume above the store":      func(p, _, _ object) { mountIn(p, object{"name": "tmp", "mountPath": "/var/lib"}) },
+		"the volume of the old claim":   func(_, _, v object) { child(child(v, "spec"), "claimRef")["name"] = "email-data-encrypted-v2" },
+		"an image of the other version": func(p, _, _ object) { items(child(p, "spec"), "containers")[0]["image"] = fixtureImage },
+	} {
+		p, c, v := v1ServingFixture()
+		mutate(p, c, v)
+		if _, err := proveServingSource(p, c, v, fixtureV1Image); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	p, c, v := v1ServingFixture()
+	items(child(p, "spec"), "containers")[0]["image"] = fixtureImage
+	if _, err := proveServingSource(p, c, v, fixtureImage); err == nil {
+		t.Error("the 0.16 image was accepted on the migrated store")
+	}
+	p, c, v = servingFixture()
+	items(child(p, "spec"), "containers")[0]["image"] = fixtureV1Image
+	if _, err := proveServingSource(p, c, v, fixtureV1Image); err == nil {
+		t.Error("the 1.x image was accepted on the old store")
+	}
+}
+
+func mountIn(p, mount object) {
+	server := items(child(p, "spec"), "containers")[0]
+	server["volumeMounts"] = append(server["volumeMounts"].([]any), mount)
+}
+
+func TestTheCopyGetsTheRoomOfItsClaim(t *testing.T) {
+	claims := 0
+	for _, resource := range recoveryResources(rehearsalInvocation(t), "k", "a") {
+		sizeCopy(resource, "4Gi")
+		if resource["kind"] == "PersistentVolumeClaim" {
+			claims++
+			if child(child(child(resource, "spec"), "resources"), "requests")["storage"] != "4Gi" {
+				t.Fatal("the copy keeps another size")
+			}
+		}
+	}
+	if claims != 1 {
+		t.Fatal("the copy has no claim of its own")
+	}
+}
+
+// The Pod that each overlay renders, not a fixture of one, is the serving source.
+func TestTheRenderedPodsAreTheServingSource(t *testing.T) {
+	for overlay, image := range map[string]string{"private-mail": fixtureImage, "private-mail-1x": fixtureV1Image} {
+		output, err := exec.CommandContext(t.Context(), "kubectl", "kustomize", "../../k8s/providers/hetzner/apps/"+overlay).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec := object{}
+		for decoder := yaml.NewDecoder(bytes.NewReader(output)); ; {
+			var o object
+			if decoder.Decode(&o) != nil {
+				break
+			}
+			if o["kind"] == "StatefulSet" {
+				data, err := json.Marshal(child(child(child(o, "spec"), "template"), "spec"))
+				if err != nil || json.Unmarshal(data, &spec) != nil {
+					t.Fatal("the rendered Pod cannot be read")
+				}
+			}
+		}
+		pod, pvc, pv := proxyServingFixture()
+		if overlay == "private-mail-1x" {
+			_, pvc, pv = v1ServingFixture()
+		}
+		for _, container := range items(spec, "containers") {
+			container["image"] = image
+		}
+		pod["spec"] = spec
+		if _, err := proveServingSource(pod, pvc, pv, image); err != nil {
+			t.Errorf("%s: %v", overlay, err)
+		}
+		other := fixtureV1Image
+		if image == other {
+			other = fixtureImage
+		}
+		for _, container := range items(spec, "containers") {
+			container["image"] = other
+		}
+		if _, err := proveServingSource(pod, pvc, pv, other); err == nil {
+			t.Errorf("%s was accepted with the other server's image", overlay)
+		}
 	}
 }

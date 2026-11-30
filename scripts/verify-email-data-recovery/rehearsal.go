@@ -39,7 +39,7 @@ const (
 var candidatePin string
 
 var (
-	rehearsalPods  = []string{"migrate", "setup", "server"}
+	rehearsalPods  = []string{"migrate", "setup", "retire", "server"}
 	candidateImage = regexp.MustCompile(`^` + regexp.QuoteMeta(recoveryV1Repository) + `@sha256:[0-9a-f]{64}$`)
 	migrateMeasure = regexp.MustCompile(`(?m)^rehearsal seconds=([0-9]{1,5}) source_mib=([0-9]{1,6}) target_mib=([0-9]{1,6}) peak_mib=([0-9]{1,6}) tmp_mib=([0-9]{1,6}) memory_mib=([0-9]{1,6}) held_mib=([0-9]{1,6})$`)
 	migrateRow     = regexp.MustCompile(`(?m)^Not accepted: ([0-9]{1,6}) ([A-Za-z0-9 ]{1,200})$`)
@@ -145,6 +145,14 @@ func (d *recoveryDriver) rehearse(ctx context.Context, report *rehearsalReport, 
 		return errors.New("setup")
 	}
 	report.seconds("setup", step)
+	d.stage = "retire"
+	if err = d.isolated(ctx); err != nil {
+		return err
+	}
+	retired, err := d.runPod(ctx, rehearsalRetire(d.i, d.candidate), 4*time.Minute)
+	if err != nil || retired.exit != 0 || !strings.Contains(retired.log, "The old Email store is retired; the migrated one may be served.") {
+		return errors.New("retire")
+	}
 	step = time.Now()
 	if err = d.proveMigrated(ctx, admin, copied, report, step); err != nil {
 		return err
@@ -413,7 +421,7 @@ func declaredAccounts(accounts, domains []object) (mailAccounts, error) {
 // the accepted form that open nothing outside the copy.
 func setupSecret(i invocation, accounts mailAccounts) (object, error) {
 	data := object{}
-	settings, err := json.Marshal(object{"runtimeVersion": "1.2.1", "domain": accounts.domain, "hostname": "mail." + accounts.domain,
+	settings, err := json.Marshal(object{"domain": accounts.domain, "hostname": "mail." + accounts.domain,
 		"maintainer": accounts.maintainer, "agent": accounts.agent, "administrator": accounts.administrator})
 	if err != nil {
 		return nil, errors.New("setup-inputs")
@@ -463,7 +471,7 @@ started=$(date +%s)
   scratch=0
   held=0
   while :; do
-    now=$(used /target)
+    now=$(used /var/lib/stalwart)
     [ "$now" -le "$peak" ] || peak=$now
     now=$(used /tmp)
     [ "$now" -le "$scratch" ] || scratch=$now
@@ -476,18 +484,26 @@ started=$(date +%s)
 ) 2>/dev/null &
 sampler=$!
 status=0
-/usr/local/bin/private-mail-bootstrap migrate --source /source --target /target || status=$?
+/usr/local/bin/private-mail-bootstrap migrate --source=/var/lib/stalwart-v2 --target=/var/lib/stalwart --rerun --attempt=email-data-encrypted-1x || status=$?
 kill "$sampler" 2>/dev/null || :
 peaks=$(cat /tmp/peak 2>/dev/null) || :
 peaks=${peaks:-0 0 0}
 set -- $peaks
 memory=$(cat /sys/fs/cgroup/memory.peak 2>/dev/null) || memory=0
-echo "rehearsal seconds=$(($(date +%s) - started)) source_mib=$(used /source) target_mib=$(used /target) peak_mib=$1 tmp_mib=$2 memory_mib=$((memory / 1048576)) held_mib=$3"
+echo "rehearsal seconds=$(($(date +%s) - started)) source_mib=$(used /var/lib/stalwart-v2) target_mib=$(used /var/lib/stalwart) peak_mib=$1 tmp_mib=$2 memory_mib=$((memory / 1048576)) held_mib=$3"
 exit "$status"
 `
 
+// What production's containers may use. A test compares it with the overlay.
+var rehearsalResources = map[string]object{
+	"migrate": {"requests": object{"cpu": "50m", "memory": "256Mi"}, "limits": object{"cpu": "1", "memory": "2Gi"}},
+	"setup":   {"requests": object{"cpu": "50m", "memory": "128Mi"}, "limits": object{"cpu": "1", "memory": "512Mi"}},
+	"retire":  {"requests": object{"cpu": "10m", "memory": "32Mi"}, "limits": object{"cpu": "100m", "memory": "64Mi"}},
+	"server":  {"requests": object{"cpu": "50m", "memory": "128Mi"}, "limits": object{"cpu": "1", "memory": "512Mi"}},
+}
+
 // rehearsalPodManifest is the reader's Pod with another step of the candidate image.
-func rehearsalPodManifest(i invocation, image, name, memory string, command, env, mounts []any, volumes ...any) object {
+func rehearsalPodManifest(i invocation, image, name string, command, env, mounts []any, volumes ...any) object {
 	pod := recoveryReader(i, image)
 	child(pod, "metadata")["name"] = name
 	container := items(child(pod, "spec"), "containers")[0]
@@ -496,7 +512,7 @@ func rehearsalPodManifest(i invocation, image, name, memory string, command, env
 	if env != nil {
 		container["env"] = env
 	}
-	container["resources"] = object{"requests": object{"cpu": "25m", "memory": "128Mi"}, "limits": object{"cpu": "1", "memory": memory}}
+	container["resources"] = rehearsalResources[name]
 	spec := child(pod, "spec")
 	declared, _ := spec["volumes"].([]any)
 	spec["volumes"] = append(volumes, declared[len(declared)-1])
@@ -510,8 +526,8 @@ var (
 )
 
 func rehearsalMigrate(i invocation, image string) object {
-	pod := rehearsalPodManifest(i, image, "migrate", "1280Mi", []any{"/bin/sh", "-euc", migrateScript}, nil,
-		[]any{object{"name": "data", "mountPath": "/source", "readOnly": true}, object{"name": migratedClaim, "mountPath": "/target"}, object{"name": "tmp", "mountPath": "/tmp"}},
+	pod := rehearsalPodManifest(i, image, "migrate", []any{"/bin/sh", "-euc", migrateScript}, nil,
+		[]any{object{"name": "data", "mountPath": "/var/lib/stalwart-v2", "readOnly": true}, object{"name": migratedClaim, "mountPath": "/var/lib/stalwart"}, object{"name": "tmp", "mountPath": "/tmp"}},
 		object{"name": "data", "persistentVolumeClaim": object{"claimName": "data"}}, migratedVolume)
 	// The scratch copy of the settings, accounts and queue is in this memory, which counts
 	// towards the limit and ends with the Pod.
@@ -520,18 +536,27 @@ func rehearsalMigrate(i invocation, image string) object {
 	return pod
 }
 
-// setupScript refuses a volume that the migration did not finish: the setup would mark
-// an empty one as made by 1.x and pass on a store that holds nothing.
-const setupScript = `store=/var/lib/stalwart
-marker=$store/.private-mail-store-generation
-[ ! -L "$marker" ] && [ -f "$marker" ] && [ "$(cat "$marker")" = 1 ] && [ -d "$store/data" ] && [ -s "$store/.private-mail-migration/state.sqlite" ] || exit 3
-exec /usr/local/bin/private-mail-bootstrap bootstrap --proxy-client-ip=false --hostname=mail.devantler.tech --web-hostname=stalwart.devantler.tech
-`
+// The arguments of production's activation. A test compares them with the overlay, so
+// that what the rehearsal ran is what takes over. The setup refuses a volume that the
+// migration did not finish.
+var (
+	migrateArguments = []any{"--source=/var/lib/stalwart-v2", "--target=/var/lib/stalwart", "--rerun", "--attempt=email-data-encrypted-1x"}
+	setupArguments   = []any{"--proxy-client-ip=true", "--mail-proxy-source=10.0.1.250", "--hostname=mail.devantler.tech", "--web-hostname=stalwart.platform.devantler.tech",
+		"--runtime-version=1.2.1", "--migrated-store", "--webmail-hostname=mail.platform.devantler.tech"}
+	retireArguments = []any{"--source=/var/lib/stalwart-v2", "--target=/var/lib/stalwart", "--attempt=email-data-encrypted-1x"}
+)
 
 func rehearsalSetup(i invocation, image string) object {
-	return rehearsalPodManifest(i, image, "setup", "512Mi", []any{"/bin/sh", "-euc", setupScript}, nil,
+	return rehearsalPodManifest(i, image, "setup", append([]any{"/usr/local/bin/private-mail-bootstrap", "bootstrap"}, setupArguments...), nil,
 		append(slices.Clone(migratedMounts), object{"name": "inputs", "mountPath": "/etc/private-mail", "readOnly": true}),
 		migratedVolume, configVolume, object{"name": "inputs", "secret": object{"secretName": setupInputs, "defaultMode": float64(288)}})
+}
+
+// rehearsalRetire marks both copies, as the last step before production's server.
+func rehearsalRetire(i invocation, image string) object {
+	return rehearsalPodManifest(i, image, "retire", append([]any{"/usr/local/bin/private-mail-bootstrap", "retire"}, retireArguments...), nil,
+		[]any{object{"name": "data", "mountPath": "/var/lib/stalwart-v2"}, object{"name": migratedClaim, "mountPath": "/var/lib/stalwart"}},
+		object{"name": "data", "persistentVolumeClaim": object{"claimName": "data"}}, migratedVolume)
 }
 
 // rehearsalServer starts the migrated store as it would serve, because only a normal
@@ -539,7 +564,7 @@ func rehearsalSetup(i invocation, image string) object {
 func rehearsalServer(i invocation, image string) object {
 	reader := items(child(recoveryReader(i, image), "spec"), "containers")[0]
 	env, _ := reader["env"].([]any)
-	return rehearsalPodManifest(i, image, "server", "512Mi", readerCommand(image), env[len(env)-1:], migratedMounts, migratedVolume, configVolume)
+	return rehearsalPodManifest(i, image, "server", readerCommand(image), env[len(env)-1:], migratedMounts, migratedVolume, configVolume)
 }
 
 type podResult struct {

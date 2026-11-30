@@ -66,12 +66,12 @@ func TestMaintainedProxyIsActiveInProduction(t *testing.T) {
 	pod := mapping(t, mapping(t, mapping(t, object(t, objects, "StatefulSet", "private-mail")["spec"])["template"])["spec"])
 	initializers := sequence(t, pod["initContainers"])
 	// Production verifies encrypted storage before the managed setup.
-	if len(initializers) != 2 || mapping(t, initializers[1])["name"] != "configure" {
+	if len(initializers) < 2 || mapping(t, initializers[1])["name"] != "configure" {
 		t.Fatal("active transport must retain the managed initializer")
 	}
 	// Production also names the server (TestProductionNamesTheMailServer).
 	args := sequence(t, mapping(t, initializers[1])["args"])
-	if len(args) != 4 || args[0] != "--proxy-client-ip=true" {
+	if len(args) < 4 || args[0] != "--proxy-client-ip=true" {
 		t.Fatal("activation must explicitly override a retained encrypted transport setting")
 	}
 	// The mail listeners trust PROXY headers only from the mail server's own

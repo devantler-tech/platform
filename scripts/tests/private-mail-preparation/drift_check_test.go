@@ -143,7 +143,7 @@ func TestDriftCheckRunsTheServersImage(t *testing.T) {
 	objects := render(t, "k8s/providers/hetzner/apps")
 	_, check := driftCheckPod(t, objects)
 	image := stringField(t, check, "image")
-	if !regexp.MustCompile(`^ghcr\.io/devantler-tech/platform-private-mail-bootstrap@sha256:[a-f0-9]{64}$`).MatchString(image) {
+	if !regexp.MustCompile(`^ghcr\.io/devantler-tech/platform-private-mail-bootstrap(-candidate)?@sha256:[a-f0-9]{64}$`).MatchString(image) {
 		t.Fatalf("the check's image is not pinned by digest: %s", image)
 	}
 	for group, name := range map[string]string{"initContainers": "configure", "containers": "private-mail"} {

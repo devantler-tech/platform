@@ -71,3 +71,10 @@ func recoveryReader(i invocation, image string) object {
 	}
 	return excludePodVolumes(pod)
 }
+
+// sizeCopy gives the restored copy the room of the claim it copies.
+func sizeCopy(resource object, size string) {
+	if resource["kind"] == "PersistentVolumeClaim" {
+		child(child(child(resource, "spec"), "resources"), "requests")["storage"] = size
+	}
+}

@@ -148,13 +148,15 @@ credentials.
 1. Select the newest complete receipt of the serving claim, at most 36 hours old.
 2. Start the 0.16 reader on the copy, put one diagnostic folder on it, and count it
    and digest its messages. Then remove the reader.
-3. `migrate`: the candidate's `private-mail-bootstrap migrate`, with the copy mounted
-   read-only, a memory limit of 1280 MiB and, for its scratch copy, 256 MiB of it as
+3. `migrate`: with the arguments, paths and 2 GiB of production's activation, the copy
+   mounted read-only and, for its scratch copy, 256 MiB of it as
    `/tmp`. Its exit 4 is followed by the setup, which mounts the volume anew and decides;
    the verdict then says `marker_unsynced=1`.
-4. `setup`: the candidate's setup with its readback. It starts only on a volume that
-   holds a finished migration, because it would mark an empty one as made by 1.x.
-5. `server`: the candidate, started as it would serve. The folder, the counts, every
+4. `setup`: the candidate's setup with production's arguments and its readback. Only they
+   select the version, and they refuse a volume without a finished migration.
+5. `retire`: marks both copies as production does. A test compares the arguments, paths
+   and limits of these three steps with the overlay (`private-mail-1x`).
+6. `server`: the candidate, started as it would serve. The folder, the counts, every
    message's identity and flags and the bytes of the newest 50 of at most 4 MiB each must be unchanged, the
    outgoing queue must be empty, and the update-rules task must import the pinned rules.
 

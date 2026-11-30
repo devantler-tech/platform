@@ -166,10 +166,6 @@ func TestRecoveryForwarderChild(_ *testing.T) {
 func forwardSource(t *testing.T, client *mailboxClient) (*recoveryDriver, sourceAPI) {
 	t.Helper()
 	t.Chdir("../..")
-	image, err := loadRecoveryImage()
-	if err != nil {
-		t.Fatal(err)
-	}
 	testbin, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -182,9 +178,9 @@ func forwardSource(t *testing.T, client *mailboxClient) (*recoveryDriver, source
 	t.Setenv("PATH", bin)
 	t.Setenv("EMAIL_RECOVERY_FORWARD_TARGET", client.endpoint)
 	pod, pvc, pv := servingFixture()
-	items(child(pod, "spec"), "containers")[0]["image"] = image
+	items(child(pod, "spec"), "containers")[0]["image"] = fixtureImage
 	api := sourceAPI{objects: map[string]object{"Pod": pod, "PersistentVolumeClaim": pvc, "PersistentVolume": pv}}
-	d := &recoveryDriver{k: api, refs: map[string]ownedReference{}, stage: "preflight"}
+	d := &recoveryDriver{k: api, image: fixtureImage, refs: map[string]ownedReference{}, stage: "preflight"}
 	d.source, err = d.readSource(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -374,6 +370,8 @@ func TestRecoveryReceiptsReportTheCensusAndWhatIsLeft(t *testing.T) {
 			m, client := sourceMailboxFixture(t)
 			m.refuse, m.afterMarker, m.lostReply = test.refuse, test.afterMarker, test.lost
 			_, api := forwardSource(t, client)
+			// The whole command reads the declared image itself, so the Pod must run it.
+			api.objects["Pod"], api.objects["PersistentVolumeClaim"], api.objects["PersistentVolume"] = declaredServing(t)
 			api.objects["Deployment"] = object{"metadata": object{"name": "velero"}, "spec": object{"template": object{"spec": object{"containers": []any{object{"name": "velero", "image": "velero/velero:v1.18.4"}}}}}}
 			api.objects["list backups.velero.io"], api.objects["list schedules.velero.io"] = object{"items": []any{}}, object{"items": []any{object{"spec": object{"paused": !test.scheduled, "schedule": "* * * * *"}, "metadata": object{"creationTimestamp": "2026-01-01T00:00:00Z"}}}}
 			api.objects["backupstoragelocations.velero.io"] = object{"metadata": object{"name": "default"}, "status": object{"phase": "Available"}}
@@ -397,6 +395,21 @@ func TestRecoveryReceiptsReportTheCensusAndWhatIsLeft(t *testing.T) {
 			}
 		})
 	}
+}
+
+// declaredServing is the Pod of the declared image, with that generation's claim and volume.
+func declaredServing(t *testing.T) (object, object, object) {
+	t.Helper()
+	image, err := loadRecoveryImage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod, pvc, pv := servingFixture()
+	if storeV1(image) {
+		pod, pvc, pv = v1ServingFixture()
+	}
+	items(child(pod, "spec"), "containers")[0]["image"] = image
+	return pod, pvc, pv
 }
 
 // privateCredentials writes the two private files the workflow hands over.

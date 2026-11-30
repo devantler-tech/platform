@@ -313,19 +313,14 @@ func TestCompleteInventoryKeepsRemovedOwnedObjectsAttributable(t *testing.T) {
 // the refusal comes before any controller or credential read.
 func TestRecoveryRefusesToStartWithoutTheCompleteInventory(t *testing.T) {
 	t.Chdir("../..")
-	image, err := loadRecoveryImage()
-	if err != nil {
-		t.Fatal(err)
-	}
 	pod, pvc, pv := servingFixture()
-	items(child(pod, "spec"), "containers")[0]["image"] = image
 	reads := &sourceOnlyAPI{objects: map[string]object{"Pod": pod, "PersistentVolumeClaim": pvc, "PersistentVolume": pv}}
 	env := confirmedInvocation()
 	i, err := authorizeDataRecovery(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &recoveryDriver{i: i, k: reads, env: func(k string) string { return env[k] }, refs: map[string]ownedReference{}, stage: "preflight"}
+	d := &recoveryDriver{i: i, k: reads, image: fixtureImage, env: func(k string) string { return env[k] }, refs: map[string]ownedReference{}, stage: "preflight"}
 	if _, err := d.preflight(context.Background()); err == nil || err.Error() != "inventory-credential" {
 		t.Fatalf("recovery started without the complete inventory credential: %v", err)
 	}
