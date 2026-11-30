@@ -1,6 +1,7 @@
 // Package renovatemailserver checks that Renovate offers no update of the mail
-// server, or of its command line tool, to the next generation. A 1.x server
-// damages a 0.16 store by opening it, so that upgrade is a migration.
+// server, or of its command line tool, to the next generation. The Dockerfile builds
+// 0.16.27, which is the way back from the 1.2.1 that production runs. The publisher
+// pins 1.2.1, and no rule of Renovate reads that pin.
 package renovatemailserver
 
 import (
@@ -145,6 +146,51 @@ func TestCheckRejectsUnsafeRules(t *testing.T) {
 		}
 		if got := problems(later(rule{"matchPackageNames": []any{"ghcr.io/other/image"}, "allowedVersions": "<9.0.0"}), image); len(got) != 0 {
 			t.Errorf("%s: a bound of another package was refused: %v", image, got)
+		}
+	}
+}
+
+// The bounds are those of what the Dockerfile builds. When it builds another generation,
+// they and this list are to be decided again.
+func TestTheBoundsAreOfTheGenerationThatIsBuilt(t *testing.T) {
+	built := map[string]string{}
+	for _, match := range regexp.MustCompile(`(?m)^FROM (ghcr\.io/stalwartlabs/[^:@ ]+):v?([0-9.]+)@sha256:`).FindAllSubmatch(readFile(t, "scripts/private-mail-config/Dockerfile"), -1) {
+		built[string(match[1])] = string(match[2])
+	}
+	if want := map[string]string{"ghcr.io/stalwartlabs/cli": "1.0.", "ghcr.io/stalwartlabs/stalwart": "0.16."}; len(built) != len(want) {
+		t.Fatalf("the setup image is built from %v", built)
+	} else {
+		for image, generation := range want {
+			if !strings.HasPrefix(built[image], generation) {
+				t.Errorf("%s is built from %s, and its bound %s is for %s", image, built[image], bounds[image], generation)
+			}
+		}
+	}
+}
+
+// The publisher's pins of 1.x are read by no manager: each belongs to a reviewed schema.
+// A comment or a manager that reads them would offer a server that no setup accepts.
+func TestRenovateDoesNotManageThePublishersPins(t *testing.T) {
+	publisher := string(readFile(t, ".github/workflows/publish-private-mail-bootstrap.yaml"))
+	for _, pin := range []string{"server: v1.2.1@sha256:", "cli: 2.0.1@sha256:", "migrate: 1.0.8@sha256:", "spam_rules: 3.0.5@sha256:"} {
+		if strings.Count(publisher, pin) != 1 {
+			t.Errorf("the publisher pins %q %d times", pin, strings.Count(publisher, pin))
+		}
+	}
+	if strings.Contains(publisher, "renovate:") {
+		t.Error("a comment hands a pin of the publisher to Renovate")
+	}
+	var config struct {
+		CustomManagers []struct{ MatchStrings []string }
+	}
+	if err := json.Unmarshal(readFile(t, ".github/renovate.json"), &config); err != nil || len(config.CustomManagers) == 0 {
+		t.Fatal("the managers cannot be read")
+	}
+	for _, manager := range config.CustomManagers {
+		for _, pattern := range manager.MatchStrings {
+			if strings.Contains(pattern, "stalwart") || strings.Contains(pattern, "spam_rules") || strings.Contains(pattern, "migrate:") {
+				t.Errorf("a manager reads the mail server's pins: %s", pattern)
+			}
 		}
 	}
 }
