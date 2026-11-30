@@ -20,9 +20,9 @@ devantler-tech/unifi (Crossplane Managed Resources)
    │  (namespace: unifi, runs as the unifi SA)
    ▼
 provider-upjet-unifi (Crossplane, crossplane-system)
-   │  reconciles Client / TrafficRoute / Record against the controller API
+   │  reconciles Client / TrafficRoute / Record through the UniFi Cloud Connector
    ▼
-UniFi Controller API   (reached from Hetzner)
+https://api.ui.com  ──▶  UniFi console   (no route from Hetzner to the controller needed)
 ```
 
 Broadening coverage (VLANs/WLANs/firewall) and a cross-resource reference for
@@ -71,7 +71,7 @@ live UniFi object.
 
 ## Credentials flow + the one gate
 
-The controller API key and the gateway WireGuard keys live in **OpenBao** and are
+The UniFi Site Manager API key and the gateway WireGuard keys live in **OpenBao** and are
 pulled into the `unifi` namespace by `ExternalSecret`s through the tenant's own
 **namespaced** `openbao` `SecretStore` (not the shared cluster store — the
 `restrict-tenant-secret-stores` Kyverno policy blocks tenants from it), authorised
@@ -79,7 +79,7 @@ by the dedicated `unifi` OpenBao auth role (only `infra-unifi-readonly`).
 
 ```
 vault-config Job  ── seeds PLACEHOLDERS (only if absent) ──▶
-OpenBao  secret/infrastructure/unifi/controller   {api_url, api_key}
+OpenBao  secret/infrastructure/unifi/controller   {api_key, api_url (unused placeholder)}
          secret/infrastructure/unifi/wireguard    {private_key, peer_public_key}
    │  ExternalSecrets via the namespaced `openbao` SecretStore (unifi role)
    ▼
@@ -87,21 +87,24 @@ unifi-controller-credentials Secret (a JSON blob)  ◄─ ProviderConfig.spec.cr
 cluster-wireguard Secret {private-key, peer-public-key}  ◄─ VPN Client's *SecretRef
    │
    ▼
-provider-upjet-unifi (crossplane-system)  ──▶  controller API
+provider-upjet-unifi (crossplane-system)  ──▶  https://api.ui.com  ──▶  console
 ```
 
 The `ProviderConfig` credentials Secret holds one JSON document the provider
-forwards to the underlying SDK: `{"api_url":"…","api_key":"…","site":"default",
-"allow_insecure":"false"}` (the `ExternalSecret` template builds it from the two
-OpenBao keys). Seeding follows the same pattern as the `provider-upjet-github` App
-credentials: the Job writes placeholders **only when the path is absent**, so a
-later Job re-run never clobbers the real value. No SOPS, no PushSecret.
+forwards to the underlying SDK: `{"api_key":"…","cloud_connector":"true","site":"default"}`
+(the `ExternalSecret` template builds it from the OpenBao `api_key`; every value is a
+string). `cloud_connector` routes every request through `https://api.ui.com`, which
+proxies to the console, so the provider ignores `api_url` and `allow_insecure`, and
+with no `hardware_id` it manages the first console the account owns.
+Seeding follows the same pattern as the `provider-upjet-github` App credentials: the
+Job writes placeholders **only when the path is absent**, so a later Job re-run never clobbers the real value. No SOPS, no PushSecret.
 
 **Gate:** overwrite the placeholders in place via the **OpenBao UI** (or CLI):
 
-- `secret/infrastructure/unifi/controller` — `api_url` (controller base URL,
-  **without** the `/api` path) and `api_key` (Limited Admin, Local Access Only;
-  UniFi OS ≥ 9.0.108).
+- `secret/infrastructure/unifi/controller` — `api_key`: a **UniFi Site Manager API
+  key with write scope** (unifi.ui.com → API, Site + Application scope), **not** a
+  local Limited-Admin controller key, which `api.ui.com` refuses. `api_url` stays an
+  unused placeholder.
 - `secret/infrastructure/unifi/wireguard` — the gateway's `private_key` and the
   Talos server's `peer_public_key` (needed only once the WireGuard tunnel is set
   up — see [`wireguard-vpn-access.md`](wireguard-vpn-access.md)).
@@ -159,6 +162,7 @@ for the full procedure and how to find a live object's `_id`.
 - **No tenant pods.** The provider runs in `crossplane-system`; the `unifi` namespace
   holds only Managed Resources, the `ProviderConfig`, and credential Secrets — hence
   the `default-deny` NetworkPolicy with no per-workload allow needed.
-- **Egress to the controller.** The provider pod (crossplane-system) reaches the
-  UniFi controller API over the Hetzner network; confirm reachability if a `Client`/
-  `Record` stays `Synced=False` with a dial error.
+- **Egress to the UniFi Cloud.** The provider pod (crossplane-system) reaches the
+  console only through `https://api.ui.com`; if a `Client`/`Record` stays
+  `Synced=False` with a dial or 401 error, confirm that egress, that the key is a
+  write-scoped Site Manager key, and that the console is online in unifi.ui.com.
