@@ -67,7 +67,7 @@ yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "al
   holds 'the gateway may not reach the store' '[.spec.egress[] | select(.toEndpoints[0].matchLabels["app.kubernetes.io/name"] == "claude-sign-in")] == [{"toEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "agentic-engineer", "app.kubernetes.io/name": "claude-sign-in"}}], "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}]}]'
 yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/apps.yaml" >"${work}/egress.json"
 jq -se '(map(select(.metadata.name == "claude-sign-in")) | length == 1) and (length >= 4)' "${work}/egress.json" >/dev/null || fail 'the egress policies were not all examined'
-jq -se '[.[] | select(.metadata.name != "claude-sign-in") | .spec.destinations[].origin | select(test("//(claude-sign-in|[*])[.].*svc[.]cluster[.]local"))] == []' "${work}/egress.json" >/dev/null ||
+jq -se '[.[] | select(.metadata.name != "claude-sign-in") | .spec.destinations[].origin | select(test("//(claude-sign-in|[*])[.]agentic-engineer[.]svc"))] == []' "${work}/egress.json" >/dev/null ||
   fail 'another egress policy covers the store'
 # No other agent may name the store, and nothing here runs on its own.
 if grep -rl 'claude-sign-in' "${root}/k8s" --include='*.yaml' | grep -v -e "^${lane}/" -e '/cilium-network-policy' | grep -q .; then

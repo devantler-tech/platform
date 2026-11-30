@@ -12,7 +12,8 @@ with no repository, no GitHub credential and no client work or client data.
   key kagent requires is random, and the API-credit lane's proxy is not among the addresses this
   sandbox reaches. Extra usage stays off in the account, so a limit stops a run.
 - **Network:** Substrate's gateway carries only what `agent.yaml` names: Anthropic, GitHub without a
-  credential, and the sign-in store. No address, no local network, no cluster service but that store.
+  credential, the sign-in store, and the two services of kagent's
+  controller a run needs (`allow-kagent`). No address, no local network, no other cluster service.
 - **Sign-in:** a variable inside the run, read from the store when the run starts. Output passes
   through a redactor. The agent can read its own sign-in, so a run that sets out to leak it could
   still send it to a listed host that takes text; no other credential is there to leak. Claude Code's
