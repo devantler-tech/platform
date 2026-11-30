@@ -60,7 +60,9 @@ jobs:
             set -eu
             test "$(command -v claude)" = /usr/local/bin/claude
             claude --version
-            for tool in gh jq yq curl git go kubectl node npm perl; do command -v "${tool}"; done
+            for tool in gh jq yq curl git go kubectl node npm perl ksail flux; do command -v "${tool}"; done
+            ksail --version
+            flux --version
             go version
             # A Go guard as the monorepo writes them builds offline: no toolchain or
             # module download, as in the sandbox. It runs with the PATH of the base
