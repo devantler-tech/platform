@@ -1,42 +1,47 @@
 #!/bin/sh
 # The proof of the Claude lane (devantler-tech/monorepo#4940): three runs of one
-# agent, one after the other, started through kagent's API. It reads only the
-# lines below from them, and always ends well, so it never holds up a deploy.
+# agent, one after the other, started through kagent's API. Each is started once:
+# the ids of the requests are fixed, and kagent answers the same id with the same
+# run. Of what they leave it prints only the lines chosen below.
 #
-# 1. off:   the switch is closed, so the run must fail before it reads anything.
-# 2. stop:  the switch is open; it is closed while the run waits, which ends it.
-# 3. proof: the message in probe.md.
+# 1. stop:  the switch is open; it is closed while the run is at work, which ends it.
+# 2. off:   the switch is closed, so the run must fail before it reads anything.
+# 3. proof: the switch is open again; the message in probe.md.
 #
-# Between them it waits, so the switch can be changed. A step that does not end
-# as it should ends the proof: a run never starts after a check that failed.
+# Only the switch differs between the second run and the third, so the third shows
+# what made the second fail. A step that does not end as it should ends the proof:
+# no run is started after one.
 set -u
 PATH="/tools:${PATH}"
 api=kagent-controller.kagent.svc.cluster.local:8083
 runs=kagent.api.v1.ScheduledRunService
-call() { grpcurl -plaintext -emit-defaults -max-time 30 -d @ "${api}" "$@"; }
+call() { grpcurl -plaintext -emit-defaults -max-time 30 -d @ "${api}" "${runs}/$1"; }
+task() { grpcurl -plaintext -emit-defaults -max-time 30 -H 'a2a-version: 1.0' -d @ "${api}" lf.a2a.v1.A2AService/GetTask; }
+redact() { sed -E 's/sk-ant[A-Za-z0-9_-]*/[redacted]/g'; }
 finish() {
   echo "proof: $1"
   exit 0
 }
 # start <name> <message-file>: one run of the agent; its execution is in ${execution}.
 start() {
-  found="$(jq -n '{page: {limit: 100}}' | call "${runs}/ListScheduledRuns" |
-    jq -r --arg name "claude-engineer-$1" 'first(.scheduledRuns[]? | select(.config.name == $name)).id // empty')" || return 1
+  listed="$(jq -n '{page: {limit: 100}}' | call ListScheduledRuns)" || return 1
+  found="$(printf '%s' "${listed}" | jq -er --arg name "claude-engineer-$1" 'first(.scheduledRuns[]? | select(.config.name == $name)).id // ""')" || found=""
   if [ -z "${found}" ]; then
-    found="$(jq -n --arg name "claude-engineer-$1" --arg request "${REQUEST_ID}-$1-create" --rawfile prompt "$2" '{
+    made="$(jq -n --arg name "claude-engineer-$1" --arg request "${REQUEST_ID}-$1-create" --rawfile prompt "$2" '{
       agent: {namespace: "agentic-engineer", name: "claude-engineer"}, requestId: $request,
       config: {name: $name, schedule: "0 0 1 1 *", timeZone: "UTC", prompt: $prompt, paused: true, executionTimeout: "1800s"}}' |
-      call "${runs}/CreateScheduledRun" | jq -er .scheduledRun.id)" || return 1
+      call CreateScheduledRun)" || return 1
+    found="$(printf '%s' "${made}" | jq -er '.scheduledRun.id | select(. != "")')" || return 1
   fi
-  execution="$(jq -n --arg id "${found}" --arg request "${REQUEST_ID}-$1" '{scheduledRunId: $id, requestId: $request}' |
-    call "${runs}/TriggerScheduledRun" | jq -er .execution.id)" || return 1
+  triggered="$(jq -n --arg id "${found}" --arg request "${REQUEST_ID}-$1" '{scheduledRunId: $id, requestId: $request}' | call TriggerScheduledRun)" || return 1
+  execution="$(printf '%s' "${triggered}" | jq -er '.execution.id | select(. != "")')" || return 1
   echo "proof: $1 started at $(date -u +%H:%M:%SZ)"
 }
 # settle <name>: waits for that run and leaves how it ended in ${state}.
 settle() {
   state=UNKNOWN shown=''
   for _ in $(seq 1 240); do
-    answer="$(jq -n --arg id "${execution}" '{executionId: $id}' | call "${runs}/GetScheduledRunExecution")" || answer='{}'
+    answer="$(jq -n --arg id "${execution}" '{executionId: $id}' | call GetScheduledRunExecution)" || answer='{}'
     state="$(printf '%s' "${answer}" | jq -r '.execution.state // "" | sub("SCHEDULED_RUN_EXECUTION_STATE_"; "")')"
     if [ "${state}" != "${shown}" ]; then
       echo "proof: $1 is ${state:-unknown} at $(date -u +%H:%M:%SZ)"
@@ -45,38 +50,25 @@ settle() {
     case "${state}" in SUCCEEDED | FAILED | TIMED_OUT) break ;; esac
     sleep 10
   done
-  task="$(printf '%s' "${answer}" | jq -r '.execution.taskId // ""')"
-  echo "proof: $1 ended ${state}: $(printf '%s' "${answer}" | jq -r '.execution.failureReason // ""' | tr '\n' ' ' | cut -c1-300)"
-}
-# report <name>: only the lines of the probe, and the models and numbers the run was recorded with.
-report() {
-  kept="$(jq -n --arg id "${task}" '{tenant: "agentic-engineer/claude-engineer", id: $id}' |
-    call -H 'a2a-version: 1.0' lf.a2a.v1.A2AService/GetTask)" || {
+  taken="$(printf '%s' "${answer}" | jq -r '.execution.taskId // ""')"
+  echo "proof: $1 ended ${state}: $(printf '%s' "${answer}" | jq -r '.execution | "\(.createdAt) to \(.completedAt // "?"): \(.failureReason // "")"' | tr '\n' ' ' | redact | cut -c1-300)"
+  kept="$(jq -n --arg id "${taken}" '{tenant: "agentic-engineer/claude-engineer", id: $id}' | task)" || {
     echo "proof: $1 could not be read"
-    return
+    return 0
   }
-  printf '%s' "${kept}" | jq -r '[.. | strings] | map(split("\n")[]) | map(select(test("^(probe|network): [a-zA-Z0-9 .,()-]*$"))) | unique[] | "'"$1"' | " + .'
-  printf '%s' "${kept}" | jq -r '[.. | strings | scan("claude: [a-zA-Z ,;-]+")] | unique[] | "'"$1"' | " + .'
+  printf '%s' "${kept}" | jq -r '[.. | strings] | map(split("\n")[]) | map(select(test("^(probe|network): [a-zA-Z0-9 .,()-]{1,120}$"))) | unique[]' | redact | sed "s/^/$1 | /"
   printf '%s' "${kept}" | jq -c '[.. | objects | with_entries(select(.key | test("model|usage|token|cost|duration"; "i"))) | select(length > 0)] | unique | .[:8]' |
-    sed -E 's/sk-ant-[A-Za-z0-9_-]+/[redacted]/g' | cut -c1-900 | sed "s/^/$1 | recorded: /"
-}
-pause() {
-  echo "proof: waiting ${WAIT_SECONDS}s for the switch to be $1"
-  sleep "${WAIT_SECONDS}"
+    redact | cut -c1-900 | sed "s/^/$1 | recorded: /"
 }
 
-pause closed
-start off /messages/off.md || finish 'the first run could not be started'
-settle off
-report off
-[ "${state}" = FAILED ] || finish "a run with the switch closed ended ${state}"
-pause open
-start stop /messages/stop.md || finish 'the second run could not be started'
+start stop /messages/stop.md || finish 'the first run could not be started'
 settle stop
-report stop
 [ "${state}" = FAILED ] || finish "a run that was switched off ended ${state}"
-pause open
+start off /messages/off.md || finish 'the second run could not be started'
+settle off
+[ "${state}" = FAILED ] || finish "a run with the switch closed ended ${state}"
+echo "proof: waiting ${WAIT_SECONDS}s for the switch to be open"
+sleep "${WAIT_SECONDS}"
 start proof /messages/probe.md || finish 'the third run could not be started'
 settle proof
-report proof
 finish "done"

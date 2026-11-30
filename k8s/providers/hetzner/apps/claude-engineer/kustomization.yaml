@@ -18,7 +18,7 @@ resources:
   - agent-template.yaml
   - agent.yaml
   - external-secret-sign-in.yaml
-  - job-proof.yaml
+  - cron-job-proof.yaml
 configMapGenerator:
   - name: claude-engineer-proof
     namespace: agentic-engineer

@@ -1,7 +1,7 @@
 # GitHub, to read the monorepo. The gateway replaces the Authorization header of
 # every request that has one with a token that can only read, so a run holds no
-# GitHub credential and cannot use one it was handed, for example by a text it
-# read: what it knows cannot be posted to somebody else's account.
+# GitHub credential and cannot send one it was handed, for example by a text it
+# read.
 apiVersion: api.kagent.dev/v1alpha3
 kind: EgressPolicy
 metadata:
