@@ -95,7 +95,6 @@ mkdir "${work}/kagent"
 cat >"${work}/kagent/grpcurl" <<'STUB'
 #!/bin/sh
 # Like grpcurl, whose flags end at the first word that is none.
-echo "$*" >>"${STUB}/calls"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -plaintext | -emit-defaults) shift ;;
@@ -111,11 +110,10 @@ body="$(cat)"
 value() { printf '%s' "${body}" | jq -r "$1"; }
 case "${method}" in
   */ListScheduledRuns) test ! -e "${STUB}/unlisted" && echo "$(cat "${STUB}/listed" 2>/dev/null || echo '{}')" ;;
-  */CreateScheduledRun) test "$(value '.config.paused')" = true && echo "{\"scheduledRun\":{\"id\":\"$(value .config.name)\"}}" ;;
+  */CreateScheduledRun) value .requestId >>"${STUB}/created" && test "$(value '.config.paused')" = true && echo "{\"scheduledRun\":{\"id\":\"$(value .config.name)\"}}" ;;
   */TriggerScheduledRun) value .scheduledRunId >>"${STUB}/started"; value .requestId >>"${STUB}/ids"; echo "{\"execution\":{\"id\":\"$(value .scheduledRunId)\"}}" ;;
   */GetScheduledRunExecution) echo "{\"execution\":{\"state\":\"SCHEDULED_RUN_EXECUTION_STATE_$(cat "${STUB}/$(value .executionId)")\",\"taskId\":\"t\"}}" ;;
-  */GetTask) test "${header:-}" = 'a2a-version: 1.0' && test "$(value .tenant)" = agentic-engineer/claude-engineer && jq -n '{task: {parts: [{text: "probe: effort ok\nsk-ant-oat01-LEAK\nprobe: x; sk-ant-oat01-LEAK\nprobe: x sk-ant-oat01-LEAK"}], metadata: {model: "m", token: "sk-ant-oat01-LEAK"}}}' ;;
-  *) exit 1 ;;
+  */GetTask) test "${header:-}" = 'a2a-version: 1.0' && test "$(value .tenant)" = agentic-engineer/claude-engineer && cat "${STUB}/task" ;;
 esac
 STUB
 chmod +x "${work}/kagent/grpcurl"
@@ -124,18 +122,33 @@ proof() {
   rm -rf "${work}/stub" && mkdir "${work}/stub"
   echo "$1" >"${work}/stub/claude-engineer-off" && echo "$2" >"${work}/stub/claude-engineer-stop" && echo "$3" >"${work}/stub/claude-engineer-proof"
   sed -e "s#/messages/#${lane}/proof/#g" -e "s#/tools:#${work}/kagent:#" -e 's#sleep 10#sleep 0#' "${lane}/proof/proof.sh" >"${work}/proof.sh"
+  # A result as kagent keeps it, as a line and inside a string; and what may never be printed.
+  jq -n --arg work "${4:-42}" '{task: {parts: [{text: "probe: effort ok\nsk-ant-oat01-LEAK\nprobe: x; sk-ant-oat01-LEAK\nprobe: x sk-ant-oat01-LEAK"},
+    {text: ({stdout: "probe: at work \($work)\nnetwork: model reachable ok", command: "echo \"probe: at work $((40 + 2))\""} | tojson)}], metadata: {model: "m", token: "sk-ant-oat01-LEAK"}}}' >"${work}/stub/task"
   said="$(STUB="${work}/stub" WAIT_SECONDS=0 REQUEST_ID=r sh "${work}/proof.sh")" || fail 'the proof can end badly, and would hold up a deploy'
   started="$(sed 's/claude-engineer-//' "${work}/stub/started" | tr '\n' ' ')"
 }
 proof FAILED FAILED SUCCEEDED
-[[ "${started}" == 'stop off proof ' && "${said}" == *'proof | probe: effort ok'* && "${said}" == *'proof: done' ]] || fail "the proof does not go through: ${said}"
+[[ "${started}" == 'stop off proof ' && "${said}" == *'proof | probe: effort ok'* && "${said}" == *'proof | network: model reachable ok'* && "${said}" == *'proof: done' ]] || fail "the proof does not go through: ${said}"
 [[ "$(sort -u "${work}/stub/ids" | tr '\n' ' ')" == 'r-off r-proof r-stop ' && "${said}" != *'could not be read'* ]] || fail "the proof asks with other ids, or cannot read a run: ${said}"
+[[ "$(tr '\n' ' ' <"${work}/stub/created")" == 'r-stop-create r-off-create r-proof-create ' ]] || fail 'the proof makes its schedules with other ids'
 if grep -q 'LEAK' <<<"${said}"; then fail 'the proof prints what it should not'; fi
 proof FAILED SUCCEEDED SUCCEEDED
 [[ "${started}" == 'stop ' ]] || fail 'the proof goes on after a run that was not stopped'
 proof SUCCEEDED FAILED SUCCEEDED
 [[ "${started}" == 'stop off ' ]] || fail 'the proof goes on after a run that the switch should have stopped'
-# A list that cannot be read is no empty one, and a schedule that is there is not made again.
+# A run that never said it is at work, and a bounded run that does not succeed, prove nothing.
+proof FAILED FAILED SUCCEEDED nothing
+[[ "${started}" == 'stop ' && "${said}" == *'never seen at work'* ]] || fail 'the proof goes on after a run that never worked'
+proof FAILED FAILED FAILED
+[[ "${started}" == 'stop off proof ' && "${said}" != *'proof: done'* ]] || fail 'a bounded run that failed counts as done'
+# A schedule that is there is not made again.
+proof FAILED FAILED SUCCEEDED
+for name in stop off proof; do jq -n --arg name "claude-engineer-${name}" '{id: $name, config: {name: $name}}'; done | jq -s '{scheduledRuns: .}' >"${work}/stub/listed"
+rm "${work}/stub/created" "${work}/stub/started"
+said="$(STUB="${work}/stub" WAIT_SECONDS=0 REQUEST_ID=r sh "${work}/proof.sh")"
+[[ ! -e "${work}/stub/created" && "${said}" == *'proof: done' ]] || fail 'a schedule that is there is made again'
+# A list that cannot be read is no empty one.
 said="$(STUB="${work}/stub" && export STUB && : >"${STUB}/unlisted" && rm -f "${STUB}/started" && WAIT_SECONDS=0 REQUEST_ID=r sh "${work}/proof.sh")"
 [[ ! -e "${work}/stub/started" && "${said}" == *'could not be started'* ]] || fail 'a list that cannot be read is taken for an empty one'
 
@@ -147,7 +160,7 @@ done
 [[ -z "$(yq 'select(.kind == "Password" or .kind == "Secret").metadata.name' "${work}/rendered.yaml")" ]] || fail 'the lane makes a secret of its own'
 network="$(object CiliumNetworkPolicy allow-claude-sign-in)"
 holds 'the store reaches something, or takes requests from more than the gateway' '.spec.enableDefaultDeny == {"ingress": true, "egress": true} and (.spec | has("egress") | not) and .spec.ingress == [{"fromEndpoints": [{"matchLabels": {"app": "atenet-egress", "k8s:io.kubernetes.pod.namespace": "ate-system"}}], "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}]}] and .spec.endpointSelector == {"matchLabels": {"app.kubernetes.io/name": "claude-sign-in"}}' <<<"${network}"
-[[ "$(yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" or .kind == "NetworkPolicy")' "${work}/apps.yaml" | jq -r 'select(.metadata.namespace == "kagent-credentials") | select((.spec.endpointSelector // .spec.podSelector) as $selector | ($selector.matchLabels // {}) as $labels | ($labels | length) == 0 or $labels["app.kubernetes.io/name"] == "claude-sign-in") | .metadata.name')" == allow-claude-sign-in ]] ||
+[[ "$(yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" or .kind == "NetworkPolicy" or .kind == "CiliumClusterwideNetworkPolicy")' "${work}/apps.yaml" | jq -r 'select(.metadata.namespace == "kagent-credentials" or .kind == "CiliumClusterwideNetworkPolicy") | select((.spec.endpointSelector // .spec.podSelector) as $selector | (($selector.matchLabels // {}) | with_entries(.key |= sub("^(k8s|any):"; ""))) as $labels | ($labels | length) == 0 or $labels["app.kubernetes.io/name"] == "claude-sign-in") | .metadata.name')" == allow-claude-sign-in ]] ||
   fail 'another network policy selects the store'
 [[ "$(yq 'select(.kind == "ExternalSecret" and .metadata.name == "github-app").metadata.namespace' "${work}/apps.yaml")" == agentic-engineer ]] ||
   fail 'the key the GitHub token is minted from is gone: the External Secret would hold up every deploy'
