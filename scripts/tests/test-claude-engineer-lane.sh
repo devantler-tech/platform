@@ -90,7 +90,7 @@ object ExternalSecret claude-sign-in | holds 'the sign-in comes from elsewhere, 
 [[ -z "$(yq 'select(.kind == "Job").metadata.name' "${work}/rendered.yaml")" ]] || fail 'a Job would hold every deploy until it has finished'
 job="$(object CronJob claude-engineer-proof)"
 holds 'the proof reaches more than kagent, or holds a Kubernetes token' '.spec.jobTemplate.spec.template | .metadata.labels == {"app": "agentic-engineer-schedule"} and .spec.automountServiceAccountToken == false and .spec.serviceAccountName == "schedule"' <<<"${job}"
-holds 'the proof can start a run twice, or wait for longer than it should' '.spec.concurrencyPolicy == "Forbid" and .spec.jobTemplate.spec.backoffLimit == 0 and .spec.jobTemplate.spec.template.spec.containers[0].env == [{"name": "WAIT_SECONDS", "value": "420"}, {"name": "REQUEST_ID", "value": "claude-engineer-proof-1"}]' <<<"${job}"
+holds 'the proof can start a run twice, or wait for longer than it should' '.spec.concurrencyPolicy == "Forbid" and .spec.jobTemplate.spec.backoffLimit == 0 and .spec.jobTemplate.spec.template.spec.containers[0].env == [{"name": "WAIT_SECONDS", "value": "420"}, {"name": "REQUEST_ID", "value": "claude-engineer-proof-2"}]' <<<"${job}"
 holds 'the proof runs something else' '.spec.jobTemplate.spec.template.spec.containers | map([.name, .command]) == [["proof", ["/bin/sh", "/messages/proof.sh"]]]' <<<"${job}"
 object ConfigMap claude-engineer-proof | holds 'Flux would fill in the script, or it is not all there' '.metadata.annotations["kustomize.toolkit.fluxcd.io/substitute"] == "disabled" and (.data | keys == ["off.md", "probe.md", "proof.sh", "stop.md"])'
 # Its parts as they are deployed; the image's own shell check and the script's lint see them too.
