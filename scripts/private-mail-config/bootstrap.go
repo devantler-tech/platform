@@ -179,6 +179,9 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 	if m.verify(ctx, plan) != nil {
 		return fmt.Errorf("policy readback: %w", errConfiguration)
 	}
+	// Older spam rules are no reason to keep mail stopped, so a refusal is not one either.
+	// The next start asks again.
+	_ = m.updateSpamRules(ctx, profile)
 	// Recovery intentionally authenticates only the recovery administrator.
 	// Normal account authentication is proved after this process has stopped.
 	inventory, err = m.request(ctx, "/jmap", request)

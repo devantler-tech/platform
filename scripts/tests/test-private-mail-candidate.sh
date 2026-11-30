@@ -293,6 +293,15 @@ store=old/migrated serve
 person >"$scratch/person-new"
 cmp -s "$scratch/person-old" "$scratch/person-new" || fail 'the migrated account differs'
 expect_check 0 'matches the declared configuration'
+# The setup planned the rules task, and this start ran it. It removes nothing and changes
+# no score, so the tags that only the older release has stay.
+for ((attempt = 0; attempt < 60; attempt++)); do
+  rules=$(jmap '[["x:SpamRule/query",{"limit":1,"calculateTotal":true},"0"]]' | jq '.methodResponses[0][1].total')
+  [ "$rules" != 68 ] || break
+  sleep 1
+done
+[ "$rules" = 68 ] || fail "the migrated store keeps the rules of the older release: $rules"
+[ "$(jmap '[["x:MemoryLookupKey/query",{"limit":1,"calculateTotal":true},"0"]]' | jq '.methodResponses[0][1].total')" = 1008 ] || fail 'the rules task brought the shortened-link list'
 stop
 echo 'PASS: the migration copies a store of 0.16.27, and the candidate sets it up and serves it'
 

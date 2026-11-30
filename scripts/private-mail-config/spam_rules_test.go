@@ -6,6 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -266,5 +270,46 @@ func TestSpamRulesReadbackRefusesTheUpstreamDownload(t *testing.T) {
 				t.Fatal("spam rules readback accepted another source or rejected the image copy")
 			}
 		})
+	}
+}
+
+// Only a 1.x store that holds another release's rules plans the task, and once: after it
+// ran the store holds the release's number.
+func TestSpamRulesOfAnotherReleaseAreUpdated(t *testing.T) {
+	release := spamRulesCounts[spamRulesV1SHA256]["SpamRule"]
+	for _, tc := range []struct {
+		name, version, query, set string
+		asks, plans, fails        bool
+	}{
+		{name: "the migrated store", version: "1.2.1", query: `{"total":66}`, set: `{"created":{"rules":{"id":"b"}}}`, asks: true, plans: true},
+		{name: "the release's own", version: "1.2.1", query: fmt.Sprintf(`{"total":%d}`, release), asks: true},
+		{name: "none, which the server imports", version: "1.2.1", query: `{"total":0}`, asks: true},
+		{name: "0.16.27", version: "0.16.27", query: `{"total":66}`},
+		{name: "a count that is not stated", version: "1.2.1", query: `{}`, asks: true, fails: true},
+		{name: "a task that is refused", version: "1.2.1", query: `{"total":66}`, set: `{"notCreated":{"rules":{}}}`, asks: true, plans: true, fails: true},
+		{name: "another task", version: "1.2.1", query: `{"total":66}`, set: `{"created":{"other":{"id":"b"}}}`, asks: true, plans: true, fails: true},
+	} {
+		var asked, planned bool
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			name, answer := "x:SpamRule/query", tc.query
+			if strings.Contains(string(body), `"x:Task/set"`) {
+				name, answer, planned = "x:Task/set", tc.set, true
+				if !strings.Contains(string(body), `{"create":{"rules":{"@type":"SpamFilterMaintenance","maintenanceType":"updateRules"}}}`) {
+					t.Errorf("%s: planned %s", tc.name, body)
+				}
+			}
+			asked = true
+			_, _ = fmt.Fprintf(w, `{"methodResponses":[["%s",%s,"verify"]]}`, name, answer)
+		}))
+		profile, err := schemaFor(tc.version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = management{client: server.Client(), url: server.URL, password: "x"}.updateSpamRules(t.Context(), profile)
+		if asked != tc.asks || planned != tc.plans || (err != nil) != tc.fails {
+			t.Errorf("%s: asked = %v, planned = %v, %v", tc.name, asked, planned, err)
+		}
+		server.Close()
 	}
 }
