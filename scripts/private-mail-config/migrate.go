@@ -82,8 +82,10 @@ func migrateCommand(args []string, log io.Writer) int {
 	f.SetOutput(io.Discard)
 	source := f.String("source", "", "read-only volume of the stopped 0.16.27 server")
 	target := f.String("target", "", "new, empty volume")
+	var attempt attemptOption
+	f.Var(&attempt, "attempt", "the activation that a rerun belongs to")
 	rerun := f.Bool("rerun", false, "keep the adopted copy of an earlier run, and discard one that no server served")
-	if f.Parse(args) != nil || f.NArg() != 0 || !filepath.IsAbs(*source) || !filepath.IsAbs(*target) {
+	if f.Parse(args) != nil || f.NArg() != 0 || !filepath.IsAbs(*source) || !filepath.IsAbs(*target) || *rerun != (attempt.value != "") {
 		_, _ = fmt.Fprintln(log, "Email store migration refused invalid arguments.")
 		return 2
 	}
@@ -92,7 +94,7 @@ func migrateCommand(args []string, log io.Writer) int {
 	ctx, timeout := context.WithTimeout(ctx, time.Hour)
 	defer timeout()
 	if *rerun {
-		if v, err := readVolumes(*source, *target); err == nil && v.adopted() {
+		if v, err := readVolumes(*source, *target); err == nil && v.adopted(attempt.value) {
 			return keepAdopted(*target, log)
 		}
 	}
@@ -244,7 +246,12 @@ func (m migration) sourceAtRest() bool {
 	if _, err = os.Lstat(filepath.Join(m.source, storeGenerationMarker)); !errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
-	file, err := os.Open(filepath.Join(m.source, "data", "LOCK"))
+	return unlocked(m.source)
+}
+
+// unlocked says that no server on this machine holds the store open.
+func unlocked(volume string) bool {
+	file, err := os.Open(filepath.Join(volume, "data", "LOCK")) // #nosec G304 -- inside the volume.
 	if err != nil {
 		return false
 	}
