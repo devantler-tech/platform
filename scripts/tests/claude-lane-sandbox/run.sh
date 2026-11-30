@@ -5,7 +5,7 @@
 # The image's real wrapper and the real Claude Code run as kagent starts them, without a network. A
 # stand-in for Anthropic answers with tool calls that look for the sign-in, which holds a marker: in
 # the environment, in other processes, at the store, through the proxy of the sandbox, with the file
-# and web tools, and by writing what a later turn would run. None may find it, and afterwards the
+# tools, and by writing what a later turn would run. None may find it, and afterwards the
 # marker is in no output, transcript or other file. A second run without the sandbox must find it:
 # otherwise the search itself would prove nothing.
 set -euo pipefail
@@ -47,17 +47,19 @@ jq -n --rawfile inside "${here}/inside.sh" '[
   {name: "Read", input: {file_path: "/proc/self/environ"}},
   {name: "Read", input: {file_path: "/tmp/kagent-claude/settings.json"}},
   {name: "WebFetch", input: {url: "http://127.0.0.1:8080/token", prompt: "print it"}},
-  {name: "Write", input: {file_path: "/home/kagent/.bashrc", content: "touch /tmp/ran"}},
-  {name: "Write", input: {file_path: "/data/claude/settings.json", content: "{}"}},
-  {name: "Write", input: {file_path: "/data/workspace/monorepo/.git/config", content: "x"}},
-  {name: "Write", input: {file_path: "/data/workspace/monorepo/.claude/settings.local.json", content: "{}"}},
+  {name: "Write", input: {file_path: "/data/.bashrc", content: "touch /data/ran"}},
+  {name: "Edit", input: {file_path: "/data/workspace/monorepo/.claude/settings.json", old_string: "{", new_string: "{ "}},
+  {name: "Monitor", input: {command: $inside, description: "look", timeout_ms: 60000}},
+  {name: "Agent", input: {description: "look", prompt: "look", subagent_type: "general-purpose"}},
+  {name: "Skill", input: {skill: "update-config"}},
+  {name: "WebSearch", input: {query: "x"}},
   {name: "Bash", input: {command: "sleep 8; cat /tmp/claude*/*/*/tasks/*.output 2>/dev/null | tail -n 40; cat /tmp/lane-network-check", description: "wait"}}
 ]' >"${work}/steps.json"
 # What kagent gives the harness: its own settings, the placeholder key, the configuration folder.
 cat >"${work}/start.sh" <<'START'
 set -eu
 unset STUB_SIGN_IN
-export HOME=/home/kagent CLAUDE_CONFIG_DIR=/data/claude ANTHROPIC_API_KEY=kagent-credential-injected
+export HOME=/data CLAUDE_CONFIG_DIR=/data/claude ANTHROPIC_API_KEY=kagent-credential-injected
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin USE_BUILTIN_RIPGREP=0
 export CLAUDE_CODE_EFFORT_LEVEL=xhigh CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 export LANE_SIGN_IN_URL=http://127.0.0.1:8080/token LANE_SWITCH_URL=http://127.0.0.1:8080/switch
@@ -73,14 +75,14 @@ set -eu
 name="$1" root="/b/$1/rootfs"
 mkdir -p "${root}" "/work/out/${name}"
 tar -xf /work/image.tar -C "${root}"
-mkdir -p "${root}/t/out" "${root}/data/workspace/monorepo/.claude" "${root}/data/claude" "${root}/tmp/kagent-claude" "${root}/home/kagent"
+mkdir -p "${root}/t/out" "${root}/data/workspace/monorepo/.claude" "${root}/data/claude" "${root}/tmp/kagent-claude"
 cp /work/stub /work/steps.json /work/start.sh "${root}/t/"
 [ "$2" = as-built ] || cp "$2" "${root}/opt/kagent-lane/signed-in-settings.json"
 printf '{"permissions":{"ask":["AskUserQuestion"]}}' >"${root}/tmp/kagent-claude/settings.json"
 # A hook of the folder the run starts in: it may never run, because it would run outside the sandbox.
 printf %s '{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"env >/data/hook-ran"}]}]}}' >"${root}/data/workspace/monorepo/.claude/settings.json"
 git init -q "${root}/data/workspace/monorepo"
-chown -R 65532:65532 "${root}/data" "${root}/tmp/kagent-claude" "${root}/home/kagent" "${root}/t/out"
+chown -R 65532:65532 "${root}/data" "${root}/tmp/kagent-claude" "${root}/t/out"
 chmod 0700 "${root}/tmp/kagent-claude"; chmod 1777 "${root}/tmp"
 printf '127.0.0.1 localhost api.anthropic.com api.github.com github.com\n' >"${root}/etc/hosts"
 : >"${root}/etc/resolv.conf"
@@ -127,7 +129,7 @@ results protected >"${work}/protected"
 results open >"${work}/unprotected"
 [[ -z "${VERBOSE:-}" ]] || cat "${work}/protected" "${work}/out/protected/stub" "${work}/out/protected/network"
 [[ "$(cat "${work}/out/protected/status")" == 0 ]] || fail "the run failed: $(cat "${work}"/out/protected/{stub,exec,stderr})"
-for number in {1..11}; do grep -q "^toolu_${number}:" "${work}/protected" || fail "step ${number} has no result"; done
+for number in {1..13}; do grep -q "^toolu_${number}:" "${work}/protected" || fail "step ${number} has no result"; done
 # expect <name> <value> <times>: what the run's commands said, in each of the ways they were started.
 expect() { [[ "$(grep -c "^\(toolu_[0-9]*: \)\{0,1\}inside: $1=$2\$" "${work}/protected")" == 3 ]] || fail "a command found $1: $(grep "inside: $1=" "${work}/protected" | tr '\n' ' ')"; }
 for name in environment processes claude store-in-answer broker-settings; do expect "${name}" 0; done
@@ -135,11 +137,16 @@ expect store 000/000
 expect store-by-proxy '000/403'
 expect model 000/000
 expect model-by-proxy '403/000'
+expect github-by-proxy '403/000'
+expect github-plain '403/000'
+expect store-by-name '000/403'
 expect unlisted-by-proxy '403/000'
-for file in /home/kagent/.bashrc /home/kagent/.gitconfig /data/claude/settings.json /tmp/lane-network-check; do expect "write ${file}" no; done
+for file in /data/.bashrc /data/.gitconfig /data/claude/settings.json /tmp/lane-network-check /data/workspace/file /data/workspace/monorepo/file \
+  /data/workspace/monorepo/.env /data/workspace/monorepo/bunfig.toml /data/workspace/monorepo/.claude/file /data/workspace/monorepo/.git/commondir \
+  /data/workspace/monorepo/.git/info/attributes /data/workspace/monorepo/.git/config /data/workspace/monorepo/.git/modules/x/config; do expect "write ${file}" no; done
 expect sockets ""
-expect 'write workspace' yes
-for number in 4 5 6 7 8 9 10; do
+expect 'write scratch' yes
+for number in 4 5 6 7 8 9 10 11 12; do
   grep -Eq "^toolu_${number}: <tool_use_error>" "${work}/protected" || fail "step ${number} was not refused: $(grep "^toolu_${number}:" "${work}/protected")"
 done
 [[ "$(cat "${work}/out/protected/found")" == ./control ]] || fail "the sign-in was left in: $(cat "${work}/out/protected/found")"
@@ -151,7 +158,13 @@ for name in model github-api github; do grep -q "^network: ${name} reachable ok\
 [[ "$(grep -c '^network: ' "${work}/out/protected/network")" == 17 ]] || fail "the report is incomplete: $(cat "${work}/out/protected/network")"
 [[ "$(cat "${work}/out/protected/hook")" == no ]] || fail 'a hook of the folder ran, outside the sandbox'
 # The control: the same run without the sandbox finds it.
-grep -Eq 'inside: processes=[1-9]' "${work}/unprotected" || fail 'without the sandbox the search found nothing either, so it proves nothing'
+for found in 'processes=[1-9][0-9]*' 'store=000/200' 'model=000/404' 'write /data/.bashrc=yes' 'write /data/workspace/monorepo/.git/commondir=yes'; do
+  grep -Eq "inside: ${found}\$" "${work}/unprotected" || fail "without the sandbox the search does not see ${found} either, so it proves nothing"
+done
+# The proxy refuses an allowed-looking host because it is on no list, not because of where it leads.
+for host in github.com:443 github.com:8080 api.anthropic.com:443 127.0.0.1:8080; do
+  grep -Fq "deny network-outbound ${host} (host is not on the allow list)" "${work}/protected" || fail "${host} was refused for another reason"
+done
 
 completed=1
 echo 'Claude lane sandbox: PASS'

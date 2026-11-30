@@ -4,45 +4,29 @@
     "failIfUnavailable": true,
     "allowUnsandboxedCommands": false,
     "autoAllowBashIfSandboxed": true,
+    "excludedCommands": [],
     "filesystem": {
-      "allowWrite": [
-        "/data/workspace"
-      ],
-      "denyRead": [
-        "/tmp/cc-socks",
-        "/tmp/kagent-claude",
-        "/tmp/srt-mux-*"
-      ]
+      "denyWrite": ["/data", "/data/workspace/monorepo"],
+      "denyRead": ["/tmp/cc-socks", "/tmp/kagent-claude", "/tmp/lane-settings*", "/tmp/srt-mux-*"]
     },
     "network": {
       "strictAllowlist": true,
-      "allowedDomains": [
-        "api.github.com",
-        "github.com"
-      ],
+      "allowedDomains": [],
       "allowLocalBinding": false
     },
     "credentials": {
-      "envVars": [
-        {
-          "name": "CLAUDE_CODE_OAUTH_TOKEN",
-          "mode": "deny"
-        }
-      ]
+      "envVars": [{ "name": "CLAUDE_CODE_OAUTH_TOKEN", "mode": "deny" }]
     }
   },
   "permissions": {
     "deny": [
+      "Edit",
+      "Monitor",
       "WebFetch",
+      "WebSearch",
       "Read(//proc/**)",
       "Read(//tmp/kagent-claude/**)",
-      "Edit(~/**)",
-      "Edit(//data/adapter/**)",
-      "Edit(//data/claude/**)",
-      "Edit(//data/generated/**)",
-      "Edit(//tmp/kagent-claude/**)",
-      "Edit(**/.git/**)",
-      "Edit(**/.claude/**)"
+      "Read(//tmp/lane-settings*)"
     ]
   }
 }

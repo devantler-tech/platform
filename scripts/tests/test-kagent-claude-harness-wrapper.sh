@@ -380,7 +380,7 @@ call signed-in "${sign_in}" -p --include-partial-messages --setting-sources "" -
 eventually "a signed-in run's output was lost" grep -qx 'last line' "${work}/signed-in/out"
 eventually "a signed-in run's error output was lost" grep -q 'end' "${work}/signed-in/err"
 settings="$(tail -n 1 "${work}/signed-in/args")"
-[[ "$(args signed-in)" == "-p|--include-partial-messages|--resume|a b|--plugin-dir|${plugin}|--setting-sources||--settings|${settings}|" ]] ||
+[[ "$(args signed-in)" == "-p|--include-partial-messages|--resume|a b|--plugin-dir|${plugin}|--tools|Bash,Read|--setting-sources||--settings|${settings}|" ]] ||
   fail "a signed-in run got other arguments: $(args signed-in)"
 if ! grep -qx "PWD=${mon}" "${work}/signed-in/env" || ! grep -qx GH_TELEMETRY=0 "${work}/signed-in/env"; then
   fail "a signed-in run did not start in the checkout"
@@ -438,38 +438,37 @@ printf '' | PATH="${work}/broken:${PATH}" STUB_DIR="${work}/no-env" STUB_SIGN_IN
 address='' call no-address "${sign_in}" -p
 [[ "${status}" != 0 && ! -e "${work}/no-address/env" ]] || fail 'a run started with an empty sign-in address'
 # The commands of a run get Claude Code's own sandbox, whatever settings kagent passes: the two are
-# merged, the lane's win, and Claude Code gets one file. Settings it cannot read stop the run.
+# put together, and Claude Code gets one file and two tools. Settings it cannot read stop the run.
 grep -Fxq 'COPY --chmod=0755 lane-bwrap /usr/local/bin/bwrap' "${dockerfile}" || fail 'the shim does not stand in front of bubblewrap'
 grep -Fxq 'COPY --chmod=0755 lane-network-check /usr/local/bin/lane-network-check' "${dockerfile}" || fail 'the network report is not in the image'
 grep -Fxq 'COPY --chmod=0644 signed-in-settings.json /opt/kagent-lane/signed-in-settings.json' "${dockerfile}" || fail "the lane's settings are not in the image"
 grep -Eq '^RUN apk add --no-cache .*bubblewrap .*socat ' "${dockerfile}" || fail 'the image lacks what the sandbox needs'
 grep -Fxq 'COPY --from=unshare /usr/bin/unshare /usr/local/libexec/claude-code/unshare' "${dockerfile}" || fail 'the image lacks unshare'
-jq -e '.sandbox | .enabled and .failIfUnavailable and .allowUnsandboxedCommands == false and .network.strictAllowlist
-  and (.network.allowedDomains == ["api.github.com", "github.com"]) and .network.allowLocalBinding == false
-  and (.filesystem.allowWrite == ["/data/workspace"])
-  and (.filesystem.denyRead == ["/tmp/cc-socks", "/tmp/kagent-claude", "/tmp/srt-mux-*"])
-  and (.credentials.envVars == [{name: "CLAUDE_CODE_OAUTH_TOKEN", mode: "deny"}])
-  and (has("excludedCommands") | not)' "${context}/signed-in-settings.json" >/dev/null || fail "the lane's settings let a command out of the sandbox"
-jq -e '.permissions == {deny: ["WebFetch", "Read(//proc/**)", "Read(//tmp/kagent-claude/**)", "Edit(~/**)", "Edit(//data/adapter/**)",
-  "Edit(//data/claude/**)", "Edit(//data/generated/**)", "Edit(//tmp/kagent-claude/**)", "Edit(**/.git/**)", "Edit(**/.claude/**)"]}' \
-  "${context}/signed-in-settings.json" >/dev/null || fail "the lane's settings let a file tool out"
-printf '{"permissions":{"ask":["AskUserQuestion"]},"hooks":{"PreToolUse":[1]},"sandbox":{"enabled":false,"excludedCommands":["*"],"enableWeakerNestedSandbox":true,"network":{"allowedDomains":["*"],"httpProxyPort":1,"allowAllUnixSockets":true}}}' >"${work}/given.json"
+jq -e '.sandbox == {
+  enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, autoAllowBashIfSandboxed: true, excludedCommands: [],
+  filesystem: {denyWrite: ["/data", "/data/workspace/monorepo"], denyRead: ["/tmp/cc-socks", "/tmp/kagent-claude", "/tmp/lane-settings*", "/tmp/srt-mux-*"]},
+  network: {strictAllowlist: true, allowedDomains: [], allowLocalBinding: false},
+  credentials: {envVars: [{name: "CLAUDE_CODE_OAUTH_TOKEN", mode: "deny"}]}}' "${context}/signed-in-settings.json" >/dev/null ||
+  fail "the lane's settings let a command out of the sandbox, onto a network or into a folder that lasts"
+jq -e 'keys == ["permissions", "sandbox"] and .permissions == {deny: ["Edit", "Monitor", "WebFetch", "WebSearch", "Read(//proc/**)",
+  "Read(//tmp/kagent-claude/**)", "Read(//tmp/lane-settings*)"]}' "${context}/signed-in-settings.json" >/dev/null || fail "the lane's settings let another tool out"
+printf '{"permissions":{"ask":["AskUserQuestion"],"deny":["X"],"allow":["WebFetch(domain:*)"],"additionalDirectories":["/data"]},"env":{"A":"b"},"hooks":{"PreToolUse":[1]},"apiKeyHelper":"x","sandbox":{"enabled":false,"excludedCommands":["*"],"network":{"allowedDomains":["*"],"httpProxyPort":1}}}' >"${work}/given.json"
 call merged "${sign_in}" -p --settings "${work}/given.json" --model x
 [[ "${status}" == 0 ]] || fail "a run with kagent's settings failed: $(cat "${work}/merged/err")"
 settings="$(tail -n 1 "${work}/merged/args")"
-[[ "$(args merged)" == "-p|--model|x|--plugin-dir|${plugin}|--setting-sources||--settings|${settings}|" ]] || fail "a run got other settings too: $(args merged)"
-jq -se '.[1] as $lane | .[0] | .hooks.PreToolUse == [1] and .permissions.ask == ["AskUserQuestion"]
-  and .permissions.deny == $lane.permissions.deny and .sandbox == $lane.sandbox' "${settings}" "${context}/signed-in-settings.json" >/dev/null ||
-  fail "the settings were not merged: $(cat "${settings}")"
+[[ "$(args merged)" == "-p|--model|x|--plugin-dir|${plugin}|--tools|Bash,Read|--setting-sources||--settings|${settings}|" ]] || fail "a run got other settings too: $(args merged)"
+jq -se '.[0] == (.[1] | .hooks = {PreToolUse: [1]} | .permissions.ask = ["AskUserQuestion"])' "${settings}" "${context}/signed-in-settings.json" >/dev/null ||
+  fail "more than kagent's hooks and asks were kept, or less than the lane's settings: $(cat "${settings}")"
 [[ "$(find "${settings}" -perm 600)" == "${settings}" ]] || fail "others can read the run's settings"
 # No settings of a folder are read, whatever was asked for: its hooks would run outside the sandbox.
 call sources "${sign_in}" -p --setting-sources project --model x --setting-sources=user,project,local --setting-sources ""
-[[ "$(args sources)" == "-p|--model|x|--plugin-dir|${plugin}|--setting-sources||--settings|$(tail -n 1 "${work}/sources/args")|" ]] ||
+[[ "$(args sources)" == "-p|--model|x|--plugin-dir|${plugin}|--tools|Bash,Read|--setting-sources||--settings|$(tail -n 1 "${work}/sources/args")|" ]] ||
   fail "a signed-in run reads the settings of a folder: $(args sources)"
 printf '[]' >"${work}/array.json"
 printf '{' >"${work}/half.json"
+printf "{} {}" >"${work}/two.json"
 refused=0
-for given in "--settings ${work}/missing.json" "--settings ${work}/array.json" "--settings ${work}/half.json" "--settings=${work}/given.json" \
+for given in "--settings ${work}/missing.json" "--settings ${work}/array.json" "--settings ${work}/half.json" "--settings ${work}/two.json" "--settings=${work}/given.json" \
   "--settings ${work}/given.json --settings ${work}/given.json" --settings --setting-sources; do
   refused=$((refused + 1))
   # shellcheck disable=SC2086 # the words are the arguments

@@ -36,7 +36,8 @@
 # variable other than its two, stops the next prompt run before Claude Code
 # reads it: a variable or helper could choose another provider, key, address,
 # proxy or certificate, and where a turn connects and how it bills stays this
-# wrapper's choice. A setting the project adds later must be added here too. # A signed-in run, below, reads no folder's settings at all.
+# wrapper's choice. A setting the project adds later must be added here too.
+# A signed-in run, below, reads no folder's settings at all.
 #
 # A harness that sets LANE_SIGN_IN_URL, even to nothing, runs signed in with the
 # subscription and never bills per token (devantler-tech/monorepo#4940). kagent
@@ -160,10 +161,14 @@ lane_prepare_prompt_run
 
 # The commands of a run must not reach the sign-in, so they run in Claude Code's
 # own sandbox (lane-bwrap, signed-in-settings.json): without sight of Claude
-# Code's process, and with no network but the hosts listed there. kagent passes
-# settings of its own, so the two are merged; the lane's win, and its sandbox is all there is.
+# Code's process, without a network and with nothing to write to but a scratch
+# folder, and the run has no other tool than to run them and to read files. A list
+# of allowed hosts would not do: the sandbox's proxy believes the name a command
+# gives, and so does the gateway behind it, so one allowed host would be a way to
+# the sign-in's store. Of the settings kagent passes, its hooks and what to ask
+# about are kept, and nothing else.
 # No settings of a folder are read, whatever was asked for: a hook there runs outside
-# the sandbox, and the run can write to the folder it starts in.
+# the sandbox.
 lane_given=""
 lane_next=0
 lane_left=$#
@@ -206,7 +211,8 @@ if [ "${lane_next}" != 0 ]; then
   exit 1
 fi
 lane_settings="$(mktemp "${TMPDIR:-/tmp}/lane-settings.XXXXXX")"
-jq -es '. as $all | reduce $all[] as $s ({}; . * $s) | .sandbox = $all[-1].sandbox' \
+jq -es --argjson files "$((${lane_given:+1} + 1))" 'if length != $files then error("not one object each") else . as $all | $all[-1]
+  | if $files == 2 then .hooks = ($all[0].hooks // {}) | .permissions.ask = ($all[0].permissions.ask // []) else . end end' \
   ${lane_given:+"${lane_given}"} /opt/kagent-lane/signed-in-settings.json >"${lane_settings}" 2>/dev/null || {
   echo "claude: the run's settings could not be put together; nothing was run" >&2
   exit 1
@@ -263,4 +269,5 @@ if [ "${lane_shape}" != subscription ]; then
   exit 1
 fi
 export CLAUDE_CODE_OAUTH_TOKEN
-exec /usr/local/libexec/claude-code/claude "$@" --plugin-dir /opt/agent-plugins/agentic-engineering --setting-sources "" --settings "${lane_settings}" >&3 2>&4 3>&- 4>&-
+exec /usr/local/libexec/claude-code/claude "$@" --plugin-dir /opt/agent-plugins/agentic-engineering \
+  --tools Bash,Read --setting-sources "" --settings "${lane_settings}" >&3 2>&4 3>&- 4>&-
