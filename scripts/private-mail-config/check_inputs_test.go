@@ -51,12 +51,27 @@ type checkServer struct {
 	mu       sync.Mutex
 	users    map[string]bool
 	requests []string
+	// live is set when the server answers only then, as one that a setup starts.
+	live func() bool
+	// tasks says whether it accepts a task.
+	tasks bool
 }
 
 // others are the accounts it holds beside the three the setup declares.
 func newCheckServer(t *testing.T, change func(storedObjects), others ...map[string]any) *checkServer {
 	t.Helper()
+	return newStoredServer(t, "", change, others...)
+}
+
+// newStoredServer is newCheckServer for the server of a runtime version.
+func newStoredServer(t *testing.T, version string, change func(storedObjects), others ...map[string]any) *checkServer {
+	t.Helper()
 	v := fixture()
+	v.RuntimeVersion = version
+	request, err := inventoryRequestFor(version)
+	if err != nil {
+		t.Fatal(err)
+	}
 	v.MaintainerAliases = []string{"former-a"}
 	v.accountIDs = map[string]string{"operator": "administrator-id", "maintainer": "maintainer-id", "agents": "agent-id"}
 	plan, err := render(v)
@@ -100,8 +115,22 @@ func newCheckServer(t *testing.T, change func(storedObjects), others ...map[stri
 		receivingOwner("maintainer-id", "maintainer", map[string]any{"0": nativeAlias("former-a")}),
 		receivingOwner("agent-id", "agents", map[string]any{}),
 	}, others...), nil)
+	census, err := json.Marshal(inventory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version == "1.2.1" {
+		census = bytes.ReplaceAll(census, []byte(`"tlsImplicit"`), []byte(`"implicitTls"`))
+		census = bytes.ReplaceAll(census, []byte(`"enabled"`), []byte(`"enable"`))
+	}
 	s := &checkServer{users: map[string]bool{}}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.live != nil && !s.live() {
+			panic(http.ErrAbortHandler)
+		}
+		if r.URL.Path == "/healthz/ready" {
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		user, password, _ := r.BasicAuth()
 		s.mu.Lock()
@@ -112,8 +141,8 @@ func newCheckServer(t *testing.T, change func(storedObjects), others ...map[stri
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		if bytes.Equal(body, inventoryRequest) {
-			_ = json.NewEncoder(w).Encode(inventory)
+		if bytes.Equal(body, request) {
+			_, _ = w.Write(census)
 			return
 		}
 		var call struct {
@@ -150,6 +179,11 @@ func newCheckServer(t *testing.T, change func(storedObjects), others ...map[stri
 				list = append(list, item)
 			}
 			result = map[string]any{"list": list, "notFound": []string{}}
+		case "set":
+			result = map[string]any{"notCreated": map[string]any{"rules": map[string]any{}}}
+			if s.tasks && object == "Task" {
+				result = map[string]any{"created": map[string]any{"rules": map[string]any{"id": "b"}}}
+			}
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return

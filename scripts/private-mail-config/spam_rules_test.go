@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The pinned stalwartlabs/spam-filter v3.0.2 release asset and the licence
@@ -300,6 +301,9 @@ func TestSpamRulesOfAnotherReleaseAreUpdated(t *testing.T) {
 				}
 			}
 			asked = true
+			if !planned && !strings.Contains(string(body), `["x:SpamRule/query",{"calculateTotal":true,"limit":1},"verify"]`) {
+				t.Errorf("%s: asked %s", tc.name, body)
+			}
 			_, _ = fmt.Fprintf(w, `{"methodResponses":[["%s",%s,"verify"]]}`, name, answer)
 		}))
 		profile, err := schemaFor(tc.version)
@@ -311,5 +315,98 @@ func TestSpamRulesOfAnotherReleaseAreUpdated(t *testing.T) {
 			t.Errorf("%s: asked = %v, planned = %v, %v", tc.name, asked, planned, err)
 		}
 		server.Close()
+	}
+}
+
+// TestSetupCLI is the CLI of a setup that succeeds: it answers for each operation.
+func TestSetupCLI(t *testing.T) {
+	if len(os.Args) < 3 || os.Args[len(os.Args)-2] != "setup-cli" {
+		t.Skip("runs as a setup's CLI")
+	}
+	plan, err := os.ReadFile(os.Args[len(os.Args)-1])
+	if err != nil {
+		os.Exit(3)
+	}
+	operations, err := planOperations(plan)
+	if err != nil {
+		os.Exit(3)
+	}
+	for i, operation := range operations {
+		fmt.Printf("{\"index\":%d,\"op\":%q,\"object\":%q,\"status\":\"ok\"}\n", i, operation.Type, operation.Object)
+	}
+	fmt.Println(`{"op":"summary","done":{"failed":0}}`)
+	os.Exit(0)
+}
+
+// The whole setup plans the task when the store holds another release's rules. A server
+// that refuses it, or that cannot say what it holds, keeps no mail stopped.
+func TestTheSetupPlansTheRulesAndSucceedsWithoutThem(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name         string
+		rules        int
+		accepts      bool
+		unreadable   bool
+		wantsPlanned bool
+	}{
+		{name: "planned", rules: 66, accepts: true, wantsPlanned: true},
+		{name: "refused", rules: 66, wantsPlanned: true},
+		{name: "not needed", rules: spamRulesCounts[spamRulesV1SHA256]["SpamRule"], accepts: true},
+		{name: "rules unreadable", rules: 66, unreadable: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := checkInputs(t)
+			for name, value := range map[string]string{"maintainer-password": strings.Repeat("B", 40), "agent-password": strings.Repeat("C", 40), "relay-password": testRelayPassword} {
+				writeCheckInput(t, dir, name, value)
+			}
+			server := newStoredServer(t, "1.2.1", func(stored storedObjects) {
+				stored["SpamRule"] = map[string]map[string]any{}
+				for i := range tc.rules {
+					id := fmt.Sprintf("rule-%d", i)
+					stored["SpamRule"][id] = map[string]any{"id": id}
+				}
+			})
+			started := filepath.Join(t.TempDir(), "started")
+			server.tasks = tc.accepts
+			server.live = func() bool {
+				_, err := os.Stat(started)
+				return err == nil
+			}
+			inner := server.Config.Handler
+			server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				if tc.unreadable && strings.Contains(string(body), `"x:SpamRule/query"`) {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				inner.ServeHTTP(w, r)
+			})
+			v := matchedTools(t, "1.2.1")
+			binary, cli := v.write(t, "exec '"+executable+"' \"$@\"")
+			if err := os.WriteFile(cli, []byte("#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' '"+v.cli+"'; exit; fi\nexec '"+executable+"' '-test.run=^TestSetupCLI$' setup-cli \"$3\"\n"), 0700); err != nil { // #nosec G306 -- an executable fixture.
+				t.Fatal(err)
+			}
+			r := bootstrapRuntime{server: binary, serverArgs: []string{"-test.run=^TestOwnedBootstrapChild$", "--", started}, cli: cli, dataDir: t.TempDir(), url: server.URL, startup: 20 * time.Second, shutdown: 10 * time.Second}
+			r.names.runtimeVersion.value = "1.2.1"
+			r.applicationFile, r.applicationDigest = applicationAssetFixture(t)
+			if err := bootstrap(t.Context(), dir, r); err != nil {
+				t.Fatalf("the setup failed: %v", err)
+			}
+			server.mu.Lock()
+			defer server.mu.Unlock()
+			planned := 0
+			for _, request := range server.requests {
+				if strings.Contains(request, `"x:Task/set"`) {
+					planned++
+				}
+			}
+			if want := map[bool]int{true: 1}[tc.wantsPlanned]; planned != want {
+				t.Fatalf("the task was planned %d times, want %d", planned, want)
+			}
+		})
 	}
 }

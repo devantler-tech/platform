@@ -213,9 +213,10 @@ maintainer chose this set (#5387):
   so they stay empty and the rules that use them never match.
 
 The server imports the rules only at a normal start that finds none stored. A
-later release therefore needs a new derived copy and a manual spam filter
-maintenance task of type update rules; a new file alone changes nothing on a
-store that already holds rules. That task only adds objects and replaces changed
+later release therefore needs a new derived copy and a spam filter maintenance task of
+type update rules; a new file alone changes nothing on a store that already holds
+rules. On 0.16.27 an administrator starts that task. For 1.x the setup plans it, as said
+below. That task only adds objects and replaces changed
 ones. It never changes a stored tag, so a release's new tag scores need a manual
 review and update; it keeps each HTTP list's enable flag, and it removes nothing
 the new release dropped. For the same reason this copy turns the shortened-link
@@ -230,6 +231,10 @@ way. It has no schedule for rules either: it plans the update-rules task by itse
 for a store without any rule, so the migrated store keeps the 66 rules of v3.0.2. The
 setup plans that task when the store holds another number of rules than the release, and
 the server runs it at its next normal start; a setup with that step is not deployed yet.
+The number is only a hint: one rule added by hand makes every start plan the task, which
+overwrites local edits of upstream's objects except a list's enable flag, while a later
+release with the same number of rules, or a task that failed for good after it stored the
+rules, is not tried again and needs an administrator.
 Until then an administrator can run the task by hand. v3.0.5 drops no rule and changes no
 score of a tag that v3.0.2 has. The tags that only v3.0.2 has stay, and no rule sets them.
 
