@@ -36,6 +36,9 @@
 #   ADMIN_RECOVERY_NONCE holds a value no run has recorded yet: it unlocks him
 #   and removes his second factors, recovery codes and passkeys. Remove the
 #   value once it has run;
+# - a one-shot test of the no-reply sender, run only when NO_REPLY_TEST_NONCE
+#   holds a value no run has recorded yet: one test mail to the administrator,
+#   then proof that SES refuses another sender. Remove the value once it has run;
 # - ZITADEL's branding (its label policy), all of it, so an edit in the console
 #   is undone: the declared colours and settings, the Devantler Tech logos and
 #   icon from config-map-branding.yaml, no custom font, and no organization
@@ -1720,6 +1723,50 @@ spec:
                     new_record=$(assets_record <<<"$label_active")
                     patch_secret "$(jq -nc --arg a "$branding_annotation" --arg f "$new_record" '{metadata: {annotations: {($a): $f}}}')"
                   fi
+
+                  # --- One-shot test of the no-reply sender --------------------------------------
+                  # A reviewed change sets NO_REPLY_TEST_NONCE to a new value. The value is
+                  # recorded before the mail is sent, so one value sends at most one mail even
+                  # when the run fails or times out later; a failed test needs a new value. The
+                  # write carries the resourceVersion read with the record, so of two overlapping
+                  # runs only one can send. Remove the value once it has run: a rebuilt client
+                  # Secret carries no record. ZITADEL's stored credential sends both messages. No
+                  # answer is printed, because SES names the account and recipient in it.
+                  smtp_test() {
+                    curl -sS -m 60 -o "$work/response" -w '%{http_code}' -X POST -H "@$work/auth" -H "Host: $ZITADEL_HOST" \
+                      -H 'Content-Type: application/json' --data-binary "$2" "$ZITADEL_URL/admin/v1/smtp/$1" 2>/dev/null || true
+                  }
+                  test_no_reply_sender() {
+                    local nonce=${NO_REPLY_TEST_NONCE:-} annotation=platform.devantler.tech/no-reply-test-nonce record patch status
+                    [[ -n $nonce ]] || return 0
+                    [[ $nonce =~ ^[a-z0-9-]{8,64}$ ]] || fail "NO_REPLY_TEST_NONCE must be 8 to 64 characters of a-z, 0-9 and -"
+                    record=$(secret_json) || fail "cannot read the no-reply test record"
+                    if [[ $(jq -r --arg a "$annotation" '.metadata.annotations[$a] // ""' <<<"$record") == "$nonce" ]]; then
+                      log "no-reply test $nonce: done earlier, nothing to do"
+                      return 0
+                    fi
+                    patch=$(jq -ce --arg a "$annotation" --arg n "$nonce" '.metadata.resourceVersion | select(. != null and . != "")
+                      | {metadata: {resourceVersion: ., annotations: {($a): $n}}}' <<<"$record") || fail "cannot bind the no-reply test record"
+                    patch_secret "$patch"
+                    record=$(secret_json) || fail "cannot verify the no-reply test record"
+                    [[ $(jq -r --arg a "$annotation" '.metadata.annotations[$a] // ""' <<<"$record") == "$nonce" ]] ||
+                      fail "the no-reply test record was not kept; nothing was sent"
+                    status=$(smtp_test "$smtp_id/_test" "$(jq -nc --arg r "$ADMIN_EMAIL" '{receiverAddress: $r}')")
+                    [[ $status == 2?? ]] || fail "no-reply test $nonce: the mail was not confirmed (HTTP $status); it is not retried"
+                    log "no-reply test $nonce: SES accepted one mail from $smtp_sender"
+                    # The same credential with another sender of the same domain. It goes to SES's
+                    # mailbox simulator, so even a broken policy would reach no one. Only SES's own
+                    # access refusal counts; any other failure proves nothing about the sender.
+                    status=$(smtp_test _test "$(jq -nc --arg s "refused-sender@${smtp_sender#*@}" --arg h "$smtp_host" \
+                      --arg u "$smtp_user" --arg i "$smtp_id" '{senderAddress: $s, senderName: "Refusal test", tls: true, host: $h,
+                        user: $u, id: $i, receiverAddress: "success@simulator.amazonses.com"}')")
+                    [[ $status != 2?? ]] || fail "no-reply test $nonce: SES accepted another sender"
+                    jq -e '(.message // "") | startswith("554 Access denied")' "$work/response" >/dev/null 2>&1 ||
+                      fail "no-reply test $nonce: the other sender's refusal is unproved (HTTP $status)"
+                    log "no-reply test $nonce: SES refused another sender"
+                    changes+=("tested the no-reply sender")
+                  }
+                  test_no_reply_sender
 
                   summary="project=$project_id client=$client_id application=$app_id smtp=$smtp_id administrator=$admin_state idp=$admin_idp_id customers=$customers_org_id customer_github=$customer_github"
                   if ((${#changes[@]})); then
