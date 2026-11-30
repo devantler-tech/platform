@@ -198,6 +198,7 @@ func TestRetirementMarksTheOldStoreFirst(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := migratable(t)
 			cutoverVolumes(t, f.source, f.target, tc.generation, tc.served, tc.retired)
+			finishedCopy(t, f.target)
 			before := volumeFiles(t, f.dir)
 			err := retire(realDisk, f.source, f.target, "claim-a")
 			if (err == nil) != tc.want {
@@ -213,6 +214,7 @@ func TestRetirementMarksTheOldStoreFirst(t *testing.T) {
 	}
 	held := migratable(t)
 	cutoverVolumes(t, held.source, held.target, storeGenerationV1, "-", "-")
+	finishedCopy(t, held.target)
 	holdLock(t, filepath.Join(held.source, "data", "LOCK"))
 	if before := volumeFiles(t, held.dir); retire(realDisk, held.source, held.target, "claim-a") == nil || volumeFiles(t, held.dir) != before {
 		t.Fatal("a store that a server holds open was retired")
@@ -220,6 +222,7 @@ func TestRetirementMarksTheOldStoreFirst(t *testing.T) {
 	for stop := 1; stop <= 2; stop++ {
 		f := migratable(t)
 		cutoverVolumes(t, f.source, f.target, storeGenerationV1, "-", "-")
+		finishedCopy(t, f.target)
 		calls := 0
 		disk := realDisk
 		disk.syncEntry = func(path string) error {
@@ -241,6 +244,7 @@ func TestRetirementMarksTheOldStoreFirst(t *testing.T) {
 	}
 	f := migratable(t)
 	cutoverVolumes(t, f.source, f.target, storeGenerationV1, "-", "-")
+	finishedCopy(t, f.target)
 	if err := os.RemoveAll(filepath.Join(f.source, "data")); err != nil {
 		t.Fatal(err)
 	}
@@ -282,6 +286,9 @@ func TestMigratedStoreIsRequired(t *testing.T) {
 			}
 		}
 		if tc.store {
+			if err := os.Mkdir(filepath.Join(r.dataDir, migrationState), 0700); err != nil {
+				t.Fatal(err)
+			}
 			if err := os.Mkdir(filepath.Join(r.dataDir, "data"), 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -365,6 +372,9 @@ func TestMigratedStoreIsOnlyFor1x(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, "data"), 0700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Mkdir(filepath.Join(dir, migrationState), 0700); err != nil {
+		t.Fatal(err)
+	}
 	for version, want := range map[string]bool{"0.16.27": false, "1.2.1": true} {
 		profile, err := schemaFor(version)
 		if err != nil || (verifyMigrated(dir, profile, true) == nil) != want {
@@ -393,6 +403,7 @@ func TestALaterRetirementSyncsTheEarlierMarkFirst(t *testing.T) {
 		for _, fails := range []bool{false, true} {
 			f := migratable(t)
 			cutoverVolumes(t, f.source, f.target, storeGenerationV1, served, retiredMark("claim-a"))
+			finishedCopy(t, f.target)
 			before := volumeFiles(t, f.target)
 			var synced []string
 			disk := realDisk
@@ -407,7 +418,7 @@ func TestALaterRetirementSyncsTheEarlierMarkFirst(t *testing.T) {
 				return syncDirectory(path)
 			}
 			err := retire(disk, f.source, f.target, "claim-a")
-			if (err != nil) != fails || len(synced) == 0 || synced[0] != f.source || fails && volumeFiles(t, f.target) != before {
+			if (err != nil) != fails || len(synced) == 0 || synced[0] != f.source || !fails && synced[len(synced)-1] != f.target || fails && volumeFiles(t, f.target) != before {
 				t.Fatalf("served %q, failing %v: %v after syncing %v", served, fails, err, synced)
 			}
 		}
@@ -473,5 +484,192 @@ func TestTheReadbackNoticesWhatWidensTheWebmailsRegistration(t *testing.T) {
 			t.Errorf("%s: matches = %v, want %v", name, err == nil, tc.want)
 		}
 		server.Close()
+	}
+}
+
+// finishedCopy is what a finished migration leaves beside its marker.
+func finishedCopy(t *testing.T, dir string) {
+	t.Helper()
+	for _, name := range []string{"data", migrationState} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A marker alone is not a copy: nothing is retired for it, and no setup serves it.
+func TestOnlyAFinishedCopyIsMigrated(t *testing.T) {
+	for _, tc := range []struct {
+		name, generation, served string
+		data, record, want       bool
+	}{
+		{"finished", "1\n", "-", true, true, true},
+		{"served, and the record removed later", "1\n", "1\n", true, false, true},
+		{"set up on an empty volume", "1\n", "-", true, false, false},
+		{"set up, and ended before its store", "1\n", "-", false, false, false},
+		{"without a store", "1\n", "-", false, true, false},
+		{"unfinished", "migrating\n", "-", true, true, false},
+		{"another served mark", "1\n", "2\n", true, false, false},
+	} {
+		f := migratable(t)
+		cutoverVolumes(t, f.source, f.target, tc.generation, tc.served, "-")
+		for name, there := range map[string]bool{"data": tc.data, migrationState: tc.record} {
+			if there {
+				if err := os.Mkdir(filepath.Join(f.target, name), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if migrated(f.target) != tc.want {
+			t.Errorf("%s: migrated = %v", tc.name, !tc.want)
+		}
+		if tc.served != "-" {
+			continue
+		}
+		before := volumeFiles(t, f.dir)
+		if err := retire(realDisk, f.source, f.target, "claim-a"); (err == nil) != tc.want || !tc.want && volumeFiles(t, f.dir) != before {
+			t.Errorf("%s: retired = %v", tc.name, err == nil)
+		}
+	}
+}
+
+// A run that ended between making its first marker and writing it copied nothing.
+func TestAnUnwrittenClaimIsTriedAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name, marker string
+		beside       string
+		retired      string
+		want         bool
+	}{
+		{"nothing written", "", "", "-", true},
+		{"a part written", "migra", "", "-", true},
+		{"another word", "x", "", "-", false},
+		{"a finished marker cut short", "1", "", "-", false},
+		{"beside a store", "", "data", "-", false},
+		{"beside a file", "", "copied", "-", false},
+		{"beside a retired source", "", "", retiredMark("claim-a"), false},
+	} {
+		f := migratable(t)
+		f.rerun = true
+		cutoverVolumes(t, f.source, f.target, tc.marker, "-", tc.retired)
+		if err := os.Mkdir(filepath.Join(f.target, "lost+found"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if tc.beside != "" {
+			f.put(t, "target/"+tc.beside, "")
+		}
+		before := volumeFiles(t, f.target)
+		claimed, err := migrateStore(context.Background(), f.migration)
+		if (claimed && err == nil) != tc.want || !tc.want && volumeFiles(t, f.target) != before {
+			t.Errorf("%s: migrated = %v (%v)", tc.name, claimed, err)
+		}
+		f = migratable(t)
+		cutoverVolumes(t, f.source, f.target, tc.marker, "-", tc.retired)
+		if claimed, err := migrateStore(context.Background(), f.migration); claimed || err == nil {
+			t.Errorf("%s: migrated without being asked to rerun", tc.name)
+		}
+		// The discard's own check, without the one of the migration around it.
+		if tc.retired != "-" && f.discard() == nil {
+			t.Errorf("%s: discarded", tc.name)
+		}
+	}
+	f := migratable(t)
+	f.put(t, "elsewhere", "")
+	if err := os.Symlink("../elsewhere", filepath.Join(f.target, storeGenerationMarker)); err != nil {
+		t.Fatal(err)
+	}
+	if f.unwrittenClaim() {
+		t.Error("a link was taken for a marker")
+	}
+}
+
+// Only a refusal that wrote nothing says that both volumes are unchanged.
+func TestARefusalAfterADiscardSaysSo(t *testing.T) {
+	for _, generation := range []string{"", storeGenerationUnfinished, storeGenerationV1, "-"} {
+		f := migratable(t)
+		f.rerun, f.discarded = true, new(bool)
+		cutoverVolumes(t, f.source, f.target, generation, "-", "-")
+		if len(generation) > 2 || generation == storeGenerationV1 {
+			finishedCopy(t, f.target)
+		}
+		before := volumeFiles(t, f.target)
+		f.disk.syncEntry = func(string) error { return errors.New("disk") }
+		f.put(t, "fail-preview", "")
+		claimed, err := migrateStore(context.Background(), f.migration)
+		if err == nil || *f.discarded != (volumeFiles(t, f.target) != before) || *f.discarded != (generation != "-") {
+			t.Fatalf("%q: discarded = %v, %v", generation, *f.discarded, err)
+		}
+		message, status := migrationResult(claimed, *f.discarded, err)
+		if status != 2 || strings.Contains(message, "Both volumes are unchanged") == *f.discarded {
+			t.Errorf("%q: %d %s", generation, status, message)
+		}
+	}
+}
+
+// Two Pods never work on one target at once, whichever step each of them is in.
+func TestEachStepHoldsTheTarget(t *testing.T) {
+	f := migratable(t)
+	cutoverVolumes(t, f.source, f.target, storeGenerationV1, "-", "-")
+	finishedCopy(t, f.target)
+	release, err := lockVolume(f.target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := volumeFiles(t, f.dir)
+	for _, args := range [][]string{{"retire"}, {"migrate", "--rerun"}, {"migrate", "--rerun", "adopted"}} {
+		if len(args) == 3 {
+			cutoverVolumes(t, f.source, f.target, "-", "-", retiredMark("claim-a"))
+			before = volumeFiles(t, f.dir)
+			args = args[:2]
+		}
+		var log bytes.Buffer
+		if command(append(args, "--source="+f.source, "--target="+f.target, "--attempt=claim-a"), &log) != 2 || volumeFiles(t, f.dir) != before {
+			t.Errorf("%v worked on a held target: %s", args, log.String())
+		}
+	}
+	if err := os.Remove(filepath.Join(f.source, storeGenerationMarker)); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	var log bytes.Buffer
+	if command([]string{"retire", "--source=" + f.source, "--target=" + f.target, "--attempt=claim-a"}, &log) != 0 {
+		t.Errorf("the released target was refused: %s", log.String())
+	}
+	if again, err := lockVolume(f.target); err != nil {
+		t.Error("a step keeps the target after it ended")
+	} else {
+		again()
+	}
+	r, started := runtimeFixture(t, matchedTools(t, "1.2.1"))
+	if release, err = lockVolume(r.dataDir); err != nil {
+		t.Fatal(err)
+	}
+	if startsServer(t, inputsFor(t, "1.2.1"), r, started) {
+		t.Error("the setup started on a held volume")
+	}
+	release()
+	if !startsServer(t, inputsFor(t, "1.2.1"), r, started) {
+		t.Error("the setup refused a released volume")
+	}
+}
+
+// Nothing is discarded behind a link in the target's place.
+func TestDiscardDoesNotFollowALinkedTarget(t *testing.T) {
+	for _, generation := range []string{"", storeGenerationUnfinished, storeGenerationV1} {
+		f := migratable(t)
+		f.rerun = true
+		cutoverVolumes(t, f.source, f.target, generation, "-", "-")
+		if generation != "" {
+			finishedCopy(t, f.target)
+		}
+		before := volumeFiles(t, f.target)
+		real := f.target
+		f.target += "-link"
+		if err := os.Symlink(real, f.target); err != nil {
+			t.Fatal(err)
+		}
+		if claimed, err := migrateStore(context.Background(), f.migration); claimed || err == nil || volumeFiles(t, real) != before {
+			t.Errorf("%q: a linked target was discarded", generation)
+		}
 	}
 }
