@@ -155,7 +155,7 @@ credentials.
 4. `setup`: the candidate's setup with its readback. It starts only on a volume that
    holds a finished migration, because it would mark an empty one as made by 1.x.
 5. `server`: the candidate, started as it would serve. The folder, the counts, every
-   message's identity and flags and the bytes of the newest 50 must be unchanged, the
+   message's identity and flags and the bytes of the newest 50 of at most 4 MiB each must be unchanged, the
    outgoing queue must be empty, and the update-rules task must import the pinned rules.
 
 Every step has no egress. The candidate is the digest in `candidate-image.txt`; while
@@ -174,6 +174,12 @@ removed like after a pass. `UNVERIFIED` comes before there is a migration to jud
 when the copies of a migration that passed could not all be removed. Cleanup stays subject to the rules above: what
 cannot be identified is retained. `target_peak_mib` is what the file system reported at
 most, sampled each second, and sizes the new serving claim.
+
+Every object of a proof or a rehearsal is excluded from backups by label, and each
+Pod's volumes also by annotation, because the daily backup covers almost every
+namespace. A run does not start while a backup that could hold its namespace is not
+over (`backup-in-progress`), or when one of the live schedules is due before the
+longest run would be over, or cannot be read (`backup-scheduled`).
 
 Local validation is `go test -race ./scripts/verify-email-data-recovery`, `go vet`
 and the package's normal lint check. The native Email configuration fixture also

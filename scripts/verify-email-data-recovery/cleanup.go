@@ -122,6 +122,9 @@ func (d *recoveryDriver) cleanupRestoreAfterVerification(ctx context.Context, ve
 	}
 	// A rehearsal reads a backup that it did not make.
 	if d.i.rehearsal {
+		if len(d.refs) != 0 {
+			return errors.New("cleanup-residue")
+		}
 		return d.sourceRetained(ctx)
 	}
 	// This fresh recovery point deliberately remains under Velero's 24-hour TTL.

@@ -1,7 +1,7 @@
 package main
 
 func recoveryManifest(i invocation, kind, name, ns, api string) object {
-	meta := object{"name": name, "labels": object{recoveryLabel: i.run, "app.kubernetes.io/part-of": "email-data-recovery"}}
+	meta := object{"name": name, "labels": object{recoveryLabel: i.run, excludedFromBackup: "true", "app.kubernetes.io/part-of": "email-data-recovery"}}
 	if ns != "" {
 		meta["namespace"] = ns
 	}
@@ -69,5 +69,5 @@ func recoveryReader(i invocation, image string) object {
 		}},
 		"volumes": []any{object{"name": "data", "persistentVolumeClaim": object{"claimName": "data"}}, object{"name": "config", "configMap": object{"name": "datastore", "defaultMode": float64(292)}}, object{"name": "tmp", "emptyDir": object{"medium": "Memory", "sizeLimit": "64Mi"}}},
 	}
-	return pod
+	return excludePodVolumes(pod)
 }

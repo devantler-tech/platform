@@ -88,6 +88,11 @@ func (d *recoveryDriver) preflight(ctx context.Context) (string, error) {
 	if err != nil || !found || text(child(repo, "spec"), "volumeNamespace") != "private-mail" || text(child(repo, "spec"), "backupStorageLocation") != "default" || text(child(repo, "spec"), "repositoryType") != "kopia" || text(child(repo, "status"), "phase") != "Ready" {
 		return "", errors.New("backup-repository")
 	}
+	if !d.i.readOnly {
+		if err = d.noBackupOverlap(ctx, time.Now()); err != nil {
+			return "", err
+		}
+	}
 	d.stage = "invocation-collision"
 	for _, ref := range []ownedReference{{kind: "Namespace", name: d.i.namespace}, {kind: "StorageClass", name: d.i.namespace}, {kind: "Backup", name: d.i.namespace + "-backup", namespace: "velero"}, {kind: "DataDownload", name: d.i.namespace + "-download", namespace: "velero"}} {
 		if _, exists, err := d.lookup(ctx, ref.kind, ref.name, ref.namespace); err != nil || exists {

@@ -45,7 +45,7 @@ var (
 	candidateImage = regexp.MustCompile(`^` + regexp.QuoteMeta(recoveryV1Repository) + `@sha256:[0-9a-f]{64}$`)
 	migrateMeasure = regexp.MustCompile(`(?m)^rehearsal seconds=([0-9]{1,5}) source_mib=([0-9]{1,6}) target_mib=([0-9]{1,6}) peak_mib=([0-9]{1,6}) tmp_mib=([0-9]{1,6}) memory_mib=([0-9]{1,6})$`)
 	migrateRow     = regexp.MustCompile(`(?m)^Not accepted: ([0-9]{1,6}) ([A-Za-z0-9 ]{1,200})$`)
-	migrateRefusal = regexp.MustCompile(`(?m)^Email store migration (?:refused|failed) at its ([a-z]+(?: [a-z]+)?)[.;]`)
+	migrateRefusal = regexp.MustCompile(`(?m)^Email store migration (refused|failed) at its ([a-z]+(?: [a-z]+)?)[.;]`)
 	// The steps that private-mail-bootstrap migrate names. Nothing else is printed.
 	migrateSteps = []string{"tool versions", "source volume", "target volume", "workspace", "preparation", "preview", "account census", "outbound queue", "claim", "copy", "verification", "report", "marker"}
 )
@@ -68,7 +68,7 @@ func (r *rehearsalReport) seconds(name string, since time.Time) {
 
 func (d *recoveryDriver) runRehearsal(ctx context.Context, output io.Writer, preflight func(context.Context) (string, error)) int {
 	report := rehearsalReport{result: "UNVERIFIED"}
-	runCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	runCtx, cancel := context.WithTimeout(ctx, recoveryRunLimit)
 	defer cancel()
 	err := d.rehearse(runCtx, &report, preflight)
 	stage, cleanup := d.stage, "NOT_STARTED"
@@ -76,7 +76,7 @@ func (d *recoveryDriver) runRehearsal(ctx context.Context, output io.Writer, pre
 		cleanup = "RETAINED"
 		// A refused or failed migration is an answer, so its copies are removed too. Cleanup
 		// itself refuses before the transfer completed and its storage was proved.
-		cleanupCtx, finish := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
+		cleanupCtx, finish := context.WithTimeout(context.WithoutCancel(ctx), recoveryCleanupLimit)
 		defer finish()
 		if d.cleanupRestore(cleanupCtx) == nil {
 			cleanup = "VERIFIED"
@@ -123,7 +123,7 @@ func (d *recoveryDriver) rehearse(ctx context.Context, report *rehearsalReport, 
 	}
 	report.seconds("restore", started)
 	report.result = "FAILED"
-	copied, err := d.readCopy(ctx, reader, admin, report)
+	copied, err := d.readCopy(ctx, reader, admin)
 	if err != nil {
 		return err
 	}
@@ -139,6 +139,9 @@ func (d *recoveryDriver) rehearse(ctx context.Context, report *rehearsalReport, 
 	if _, err = d.create(ctx, copied.inputs); err != nil {
 		return err
 	}
+	if err = d.isolated(ctx); err != nil {
+		return err
+	}
 	setup, err := d.runPod(ctx, rehearsalSetup(d.i, d.candidate), 6*time.Minute)
 	if err != nil || setup.exit != 0 || !strings.Contains(setup.log, "Email configuration verified; recovery process stopped.") {
 		return errors.New("setup")
@@ -148,7 +151,27 @@ func (d *recoveryDriver) rehearse(ctx context.Context, report *rehearsalReport, 
 	if err = d.proveMigrated(ctx, admin, copied, report, step); err != nil {
 		return err
 	}
+	if err = d.isolated(ctx); err != nil {
+		return err
+	}
 	report.seconds("total", started)
+	return nil
+}
+
+// isolated requires that the policy still denies every connection, exactly as it was
+// created. Nothing else keeps a server on the copy from sending.
+func (d *recoveryDriver) isolated(ctx context.Context) error {
+	stage := d.stage
+	d.stage += "-isolation"
+	policy, err := d.ref("CiliumNetworkPolicy", "isolation", d.i.namespace)
+	if err != nil {
+		return err
+	}
+	live, err := d.owned(ctx, policy)
+	if err != nil || child(live, "metadata")["deletionTimestamp"] != nil || !admittedRecoveryObject(recoveryResources(d.i, "", "")[1], live) {
+		return errors.New("isolation")
+	}
+	d.stage = stage
 	return nil
 }
 
@@ -220,7 +243,7 @@ type copiedStore struct {
 // message: the task that a new message makes stays pending in the recovery mode, and the
 // migration refuses a store that has one. The reader ends before the migration, which
 // also refuses a store that a server has open.
-func (d *recoveryDriver) readCopy(ctx context.Context, reader ownedReference, admin string, report *rehearsalReport) (copiedStore, error) {
+func (d *recoveryDriver) readCopy(ctx context.Context, reader ownedReference, admin string) (copiedStore, error) {
 	var copied copiedStore
 	endpoint, stop, err := d.openReader(ctx, "reader", reader.uid)
 	if err != nil {
@@ -490,23 +513,29 @@ func (d *recoveryDriver) observeMigratedStorage(ctx context.Context) error {
 }
 
 // migrateScript measures the volumes as the file system counts them, because that is
-// what a claim's size bounds. A sample a second can miss a shorter peak.
-const migrateScript = `used() { set -- $(df -Pm "$1" | tail -n 1); echo "$3"; }
+// what a claim's size bounds. A sample a second can miss a shorter peak. No part of
+// measuring can end the script or change the migration's exit.
+const migrateScript = `used() { set -- $(df -Pm "$1" 2>/dev/null | tail -n 1); case "${3:-}" in '' | *[!0-9]*) echo 0 ;; *) echo "$3" ;; esac; }
 started=$(date +%s)
-peak=$(used /target)
-scratch=0
-echo "$peak $scratch" >/tmp/peak
-(while :; do
-  now=$(used /target); [ "$now" -le "$peak" ] || peak=$now
-  now=$(used /tmp); [ "$now" -le "$scratch" ] || scratch=$now
-  echo "$peak $scratch" >/tmp/peak
-  sleep 1
-done) &
+(
+  set +e
+  peak=0
+  scratch=0
+  while :; do
+    now=$(used /target)
+    [ "$now" -le "$peak" ] || peak=$now
+    now=$(used /tmp)
+    [ "$now" -le "$scratch" ] || scratch=$now
+    echo "$peak $scratch" >/tmp/peak.new && mv /tmp/peak.new /tmp/peak
+    sleep 1
+  done
+) 2>/dev/null &
 sampler=$!
 status=0
 /usr/local/bin/private-mail-bootstrap migrate --source /source --target /target || status=$?
-kill "$sampler"
-peaks=$(cat /tmp/peak)
+kill "$sampler" 2>/dev/null || :
+peaks=$(cat /tmp/peak 2>/dev/null) || :
+peaks=${peaks:-0 0}
 memory=$(cat /sys/fs/cgroup/memory.peak 2>/dev/null) || memory=0
 echo "rehearsal seconds=$(($(date +%s) - started)) source_mib=$(used /source) target_mib=$(used /target) peak_mib=${peaks% *} tmp_mib=${peaks#* } memory_mib=$((memory / 1048576))"
 exit "$status"
@@ -526,7 +555,7 @@ func rehearsalPodManifest(i invocation, image, name, memory string, command, env
 	spec := child(pod, "spec")
 	declared, _ := spec["volumes"].([]any)
 	spec["volumes"] = append(volumes, declared[len(declared)-1])
-	return pod
+	return excludePodVolumes(pod)
 }
 
 var (
@@ -617,16 +646,21 @@ func (d *recoveryDriver) migrate(ctx context.Context, report *rehearsalReport) e
 	if err != nil {
 		return err
 	}
-	if measured := migrateMeasure.FindStringSubmatch(result.log); measured != nil {
+	measured := migrateMeasure.FindStringSubmatch(result.log)
+	if measured != nil {
 		for n, name := range []string{"copy_seconds", "source_mib", "target_mib", "target_peak_mib", "copy_tmp_mib", "copy_memory_mib"} {
 			value, _ := strconv.Atoi(measured[n+1])
 			report.add(name, value)
 		}
-	} else if result.exit == 0 || result.exit == 4 {
+	}
+	// A size of 0 was not read. A peak of 0 only says that the sampler ended early.
+	if (result.exit == 0 || result.exit == 4) && (measured == nil || slices.Contains(measured[2:4], "0")) {
 		return errors.New("migration-measure")
 	}
-	if step := migrateRefusal.FindStringSubmatch(result.log); step != nil && slices.Contains(migrateSteps, step[1]) {
-		d.stage = "migration-" + strings.ReplaceAll(step[1], " ", "-")
+	refused := false
+	if step := migrateRefusal.FindStringSubmatch(result.log); step != nil && slices.Contains(migrateSteps, step[2]) {
+		d.stage = "migration-" + strings.ReplaceAll(step[2], " ", "-")
+		refused = step[1] == "refused"
 	}
 	if rows := refusedRows(result.log); rows != "" {
 		report.measures = append(report.measures, "refused_rows="+rows)
@@ -640,8 +674,10 @@ func (d *recoveryDriver) migrate(ctx context.Context, report *rehearsalReport) e
 		report.add("marker_unsynced", 1)
 		return nil
 	case 2:
-		report.result = "REFUSED"
-		return errors.New("migration-refused")
+		// A shell also ends with 2 when the migration never ran.
+		if refused {
+			report.result = "REFUSED"
+		}
 	}
 	return errors.New("migration-failed")
 }
@@ -667,6 +703,9 @@ func refusedRows(log string) string {
 // folder, every message, every count, and the rules task.
 func (d *recoveryDriver) proveMigrated(ctx context.Context, admin string, copied copiedStore, report *rehearsalReport, started time.Time) error {
 	d.stage = "server"
+	if err := d.isolated(ctx); err != nil {
+		return err
+	}
 	server, err := d.create(ctx, rehearsalServer(d.i, d.candidate))
 	if err != nil {
 		return err
@@ -731,6 +770,10 @@ func (d *recoveryDriver) updateRules(ctx context.Context, manager *mailboxClient
 		return err
 	}
 	report.add("spam_rules_before", rules)
+	// Rules that are already the release's would prove nothing about the task.
+	if rules == rehearsalSpamRules {
+		return errors.New("rules-before")
+	}
 	task, err := manager.manage(ctx, []any{"x:Task/set", object{"create": object{"rules": object{"@type": "SpamFilterMaintenance", "maintenanceType": "updateRules"}}}, "task"})
 	if err != nil || text(child(child(task[0], "created"), "rules"), "id") == "" {
 		return errors.New("rules-task")

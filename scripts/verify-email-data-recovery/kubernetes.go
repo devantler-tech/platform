@@ -59,6 +59,8 @@ func veleroReadResource(kind string) string {
 		return "podvolumebackups.velero.io"
 	case "DataDownload":
 		return "datadownloads.velero.io"
+	case "Schedule":
+		return "schedules.velero.io"
 	case "BackupStorageLocation":
 		return "backupstoragelocations.velero.io"
 	case "BackupRepository":
@@ -156,7 +158,7 @@ func (d *recoveryDriver) create(ctx context.Context, o object) (ownedReference, 
 		d.created = map[string]bool{}
 	}
 	d.created[ref.uid] = true
-	if !admittedRecoveryObject(o, actual) {
+	if !admittedRecoveryObject(o, actual) || unexcluded(o, actual) {
 		d.uncertain = true
 		return ref, errors.New("admission")
 	}

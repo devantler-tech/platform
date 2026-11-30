@@ -42,6 +42,9 @@ func TestNativeRecoveryReaderSecurity(t *testing.T) {
 	if len(command) != 3 || os.WriteFile("/proof/reader-command", []byte(command[2].(string)), 0600) != nil {
 		t.Fatal("native reader command fixture unavailable")
 	}
+	if os.WriteFile("/proof/migrate-command", []byte(migrateScript), 0600) != nil {
+		t.Fatal("native migration command fixture unavailable")
+	}
 }
 
 func (f fixtureIdentityTransport) RoundTrip(request *http.Request) (*http.Response, error) {

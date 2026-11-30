@@ -53,6 +53,7 @@ type rehearsalCluster struct {
 	// unscheduled leaves the migration's volume unbound.
 	unscheduled bool
 	onDelete    func(object)
+	onCreate    func(string)
 }
 
 func (c *rehearsalCluster) bind(namespace, claim string) {
@@ -101,6 +102,9 @@ func (c *rehearsalCluster) call(_ context.Context, input []byte, args ...string)
 		m := child(o, "metadata")
 		kind, name := text(o, "kind"), text(m, "name")
 		c.created = append(c.created, kind+"/"+name)
+		if c.onCreate != nil {
+			defer c.onCreate(kind + "/" + name)
+		}
 		if kind == c.lost {
 			return nil, errors.New("lost")
 		}
@@ -399,6 +403,31 @@ func TestRehearsalReportsAFailureAndRemovesTheCopies(t *testing.T) {
 		"unknown loss": {func(f *rehearsalFixture) {
 			f.exits["migrate"], f.logs["migrate"] = 2, "Not accepted: 2 warning dropped Email account unlisted\nEmail store migration refused at its report. Both volumes are unchanged."+measured
 		}, "REFUSED", "migration-report", 3},
+		"shell ended with 2": {func(f *rehearsalFixture) { f.exits["migrate"], f.logs["migrate"] = 2, "" }, "FAILED", "migration", 2},
+		"failure with exit 2": {func(f *rehearsalFixture) {
+			f.exits["migrate"], f.logs["migrate"] = 2, "Email store migration failed at its copy; x"
+		}, "FAILED", "migration-copy", 2},
+		"unread size": {func(f *rehearsalFixture) {
+			f.logs["migrate"] = strings.Replace(rehearsalMeasured, "target_mib=210", "target_mib=0", 1)
+		}, "FAILED", "migration", 2},
+		"sampler ended": {func(f *rehearsalFixture) {
+			f.logs["migrate"] = strings.Replace(rehearsalMeasured, "peak_mib=340", "peak_mib=0", 1)
+			f.exits["setup"] = 3
+		}, "FAILED", "setup", 2},
+		"rules were new":     {func(f *rehearsalFixture) { f.mail.rules = rehearsalSpamRules }, "FAILED", "server-spam-rules", 2},
+		"open before setup":  {func(f *rehearsalFixture) { f.openAt("Secret/setup-inputs") }, "FAILED", "setup-isolation", 2},
+		"open before server": {func(f *rehearsalFixture) { f.openAt("Pod/setup") }, "FAILED", "server-isolation", 2},
+		"open while served":  {func(f *rehearsalFixture) { f.openAt("Pod/server") }, "FAILED", "server-storage-isolation", 2},
+		"policy being deleted": {func(f *rehearsalFixture) {
+			f.onServer(func() {
+				child(f.cluster.objects[cleanupKey("CiliumNetworkPolicy", f.driver.i.namespace, "isolation")], "metadata")["deletionTimestamp"] = "x"
+			})
+		}, "FAILED", "server-storage-isolation", 2},
+		"ingress while served": {func(f *rehearsalFixture) {
+			f.onServer(func() {
+				child(f.cluster.objects[cleanupKey("CiliumNetworkPolicy", f.driver.i.namespace, "isolation")], "spec")["ingress"] = []any{object{}}
+			})
+		}, "FAILED", "server-storage-isolation", 2},
 		"copy failed": {func(f *rehearsalFixture) {
 			f.exits["migrate"], f.logs["migrate"] = 3, "Email store migration failed at its copy; discard the new volume. The old one is unchanged."+measured
 		}, "FAILED", "migration-copy", 2},
@@ -406,7 +435,7 @@ func TestRehearsalReportsAFailureAndRemovesTheCopies(t *testing.T) {
 		"unmeasured": {func(f *rehearsalFixture) { f.logs["migrate"] = "ned@devantler.tech\n" }, "FAILED", "migration", 2},
 		"unknown step": {func(f *rehearsalFixture) {
 			f.exits["migrate"], f.logs["migrate"] = 2, "Email store migration refused at its secret thing. x"
-		}, "REFUSED", "migration", 3},
+		}, "FAILED", "migration", 2},
 		"setup on another store": {func(f *rehearsalFixture) { f.exits["setup"], f.logs["setup"] = 3, "" }, "FAILED", "setup", 2},
 		"setup without readback": {func(f *rehearsalFixture) { f.logs["setup"] = "" }, "FAILED", "setup", 2},
 		"setup failed": {func(f *rehearsalFixture) {
@@ -434,7 +463,7 @@ func TestRehearsalReportsAFailureAndRemovesTheCopies(t *testing.T) {
 			if rc != test.rc || !strings.HasPrefix(receipt, "EMAIL_STORE_REHEARSAL="+test.want+" stage="+test.stage+" ") || !strings.HasSuffix(receipt, " cleanup=VERIFIED\n") {
 				t.Fatalf("exit %d, receipt %q", rc, receipt)
 			}
-			if left := f.left(); len(left) != 0 || strings.Count(receipt, "\n") != 1 || strings.Contains(receipt, "@") || strings.Contains(receipt, "secret") || strings.Contains(receipt, "spam_rules_after") ||
+			if left := f.left(); len(left) != 0 || strings.Count(receipt, "\n") != 1 || strings.Contains(receipt, "@") || strings.Contains(receipt, "secret") || strings.Contains(receipt, "spam_rules_after") != strings.HasPrefix(test.stage, "server-storage") ||
 				strings.Contains(receipt, "refused_rows=warning.dropped.Email.account.unlisted:2 ") != (name == "unknown loss") {
 				t.Fatalf("left %v, receipt %q", left, receipt)
 			}
@@ -454,6 +483,15 @@ func (f *rehearsalFixture) onServer(change func()) {
 	}
 }
 
+// openAt removes the egress deny after an object was created.
+func (f *rehearsalFixture) openAt(created string) {
+	f.cluster.onCreate = func(name string) {
+		if name == created {
+			delete(child(f.cluster.objects[cleanupKey("CiliumNetworkPolicy", f.driver.i.namespace, "isolation")], "spec"), "egressDeny")
+		}
+	}
+}
+
 // cancelAt ends the run while a step is waited for.
 func (f *rehearsalFixture) cancelAt(pod string, cancel context.CancelFunc) {
 	status := f.cluster.status
@@ -462,6 +500,58 @@ func (f *rehearsalFixture) cancelAt(pod string, cancel context.CancelFunc) {
 			cancel()
 		}
 		return status(o)
+	}
+}
+
+// A reference that cleanup does not know must not pass as removed.
+func TestRehearsalCleanupLeavesNoReference(t *testing.T) {
+	f := newRehearsal(t)
+	f.cluster.onDelete = func(o object) {
+		if text(o, "kind") == "Namespace" {
+			f.driver.refs["later"] = ownedReference{kind: "Pod", name: "later"}
+		}
+	}
+	if receipt, _ := f.run(t.Context()); !strings.HasPrefix(receipt, "EMAIL_STORE_REHEARSAL=UNVERIFIED stage=cleanup ") || !strings.HasSuffix(receipt, " cleanup=RETAINED\n") {
+		t.Fatal(receipt)
+	}
+}
+
+// The script runs as it is, with stand-ins for the migration and for df.
+func TestRehearsalMeasuringNeverChangesTheMigrationsExit(t *testing.T) {
+	for name, test := range map[string]struct {
+		df, migrate, kill string
+		sizes             string
+	}{
+		"measured":         {df: "echo head; echo dev 9 7 1 1% /x", migrate: "sleep 2", sizes: "source_mib=7 target_mib=7 peak_mib=7 tmp_mib=7"},
+		"df fails":         {df: "exit 1", migrate: "sleep 1", sizes: "source_mib=0 target_mib=0 peak_mib=0 tmp_mib=0"},
+		"df prints words":  {df: "echo head; echo dev 9 many 1", migrate: "sleep 1", sizes: "source_mib=0 target_mib=0 peak_mib=0 tmp_mib=0"},
+		"sampler dies":     {df: "echo head; echo dev 9 7 1 1% /x", migrate: "sleep 1; kill -9 $(cat DIR/sampler); sleep 1", kill: "echo $sampler >DIR/sampler\n", sizes: "source_mib=7 target_mib=7 peak_mib=7 tmp_mib=7"},
+		"nothing to write": {df: "echo head; echo dev 9 7 1 1% /x", migrate: "chmod 500 DIR/tmp; sleep 1", sizes: "source_mib=7 target_mib=7 peak_mib="},
+		"no sample":        {df: "echo head; echo dev 9 7 1 1% /x", migrate: "kill -9 $(cat DIR/sampler); rm -f DIR/tmp/peak", kill: "echo $sampler >DIR/sampler\n", sizes: "source_mib=7 target_mib=7 peak_mib=0 tmp_mib=0"},
+	} {
+		for _, exit := range []int{0, 2, 3, 4} {
+			t.Run(fmt.Sprintf("%s/%d", name, exit), func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				err := os.Mkdir(filepath.Join(dir, "tmp"), 0o700)
+				for file, body := range map[string]string{"df": test.df, "migrate": test.migrate + "\necho ran\nexit " + fmt.Sprint(exit)} {
+					err = errors.Join(err, os.WriteFile(filepath.Join(dir, file), []byte("#!/bin/sh\n"+strings.ReplaceAll(body, "DIR", dir)+"\n"), 0o700)) // #nosec G306 -- an executable stand-in.
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, "tmp"), 0o700) }) // #nosec G302 -- a directory.
+				script := strings.NewReplacer("/usr/local/bin/private-mail-bootstrap", filepath.Join(dir, "migrate"), "/tmp/peak", filepath.Join(dir, "tmp/peak"), "sampler=$!\n", "sampler=$!\n"+strings.ReplaceAll(test.kill, "DIR", dir)).Replace(migrateScript)
+				command := exec.CommandContext(t.Context(), "/bin/sh", "-euc", script) // #nosec G204 -- the script under test.
+				command.Env = []string{"PATH=" + dir + ":/usr/bin:/bin"}
+				var output bytes.Buffer
+				command.Stdout = &output
+				_ = command.Run()
+				if got := command.ProcessState.ExitCode(); got != exit || !strings.Contains(output.String(), "ran\n") || !strings.Contains(output.String(), test.sizes) || migrateMeasure.FindString(output.String()) == "" {
+					t.Fatalf("ended with %d: %s", got, output.String())
+				}
+			})
+		}
 	}
 }
 
@@ -548,7 +638,7 @@ func TestRehearsalKeepsWhatItCannotIdentify(t *testing.T) {
 	}
 	t.Run("a refusal with a foreign object", func(t *testing.T) {
 		f := newRehearsal(t)
-		f.exits["migrate"] = 2
+		f.exits["migrate"], f.logs["migrate"] = 2, "Email store migration refused at its outbound queue. x"
 		f.cluster.onDelete = func(object) {
 			f.cluster.objects["foreign"] = object{"kind": "Secret", "metadata": object{"name": "foreign", "namespace": f.driver.i.namespace, "uid": "foreign"}}
 		}

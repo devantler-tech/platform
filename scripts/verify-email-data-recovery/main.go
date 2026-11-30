@@ -47,7 +47,7 @@ func runRecovery(ctx context.Context, env func(string) string, k kubernetes, out
 	if i.rehearsal {
 		return d.runRehearsal(ctx, output, d.preflight)
 	}
-	runCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	runCtx, cancel := context.WithTimeout(ctx, recoveryRunLimit)
 	defer cancel()
 	if err = d.execute(runCtx); err != nil {
 		cleanup := "NOT_STARTED"
@@ -60,7 +60,7 @@ func runRecovery(ctx context.Context, env func(string) string, k kubernetes, out
 	d.stage = "cleanup"
 	// Cleanup keeps dispatch context values but has an independent deadline:
 	// cancellation after verification must not interrupt resource disposal.
-	cleanupCtx, finish := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
+	cleanupCtx, finish := context.WithTimeout(context.WithoutCancel(ctx), recoveryCleanupLimit)
 	defer finish()
 	if err = d.cleanupRestore(cleanupCtx); err != nil {
 		_, _ = fmt.Fprintln(output, "EMAIL_DATA_RECOVERY=UNVERIFIED stage=cleanup cleanup=RETAINED")
