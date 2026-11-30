@@ -28,7 +28,16 @@ data:
     trap 'exit 0' TERM INT
     say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1"; }
     # sign_in <token file> <curl file>: what makes curl send the token, as a curl config file.
-    sign_in() { printf 'oauth2-bearer = "%s"\n' "$(cat "$1")" >"$2"; }
+    # Every line there is an option, so nothing but a token may get in.
+    sign_in() {
+      value=$(cat "$1") || return 1
+      case $value in '' | *[!A-Za-z0-9._-]*)
+        say "no usable token in $1" >&2
+        return 1
+        ;;
+      esac
+      printf 'oauth2-bearer = "%s"\n' "$value" >"$2"
+    }
     refresh() {
       sign_in "$IDENTITY_TOKEN" "$WORK/broker.curl" || return 1
       status=0
@@ -49,7 +58,7 @@ data:
       sign_in "$API_ACCESS/token" "$WORK/api.curl" || return 1
       code=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' --cacert "$API_ACCESS/ca.crt" \
         -X PATCH -H 'Content-Type: application/merge-patch+json' -K "$WORK/api.curl" --data-binary "@$WORK/patch" \
-        "$API/api/v1/namespaces/$NAMESPACE/secrets/$SECRET?fieldManager=github-token-refresher") || status=$?
+        "$API/api/v1/namespaces/$NAMESPACE/secrets/$TARGET?fieldManager=github-token-refresher") || status=$?
       if [ "$status" -ne 0 ] || [ "$code" != 200 ]; then
         say "the Secret was not written (curl $status, HTTP $code)" >&2
         return 1

@@ -126,6 +126,25 @@ func render(t *testing.T, w workload) map[string]map[string]any {
 	return docs
 }
 
+// A token file that holds anything but a token is used for nothing: each line of curl's file is an option.
+func TestRefusesAnythingButAToken(t *testing.T) {
+	for name, content := range map[string]string{
+		"nothing": "", "a space": "a.b c", "a quote": `a.b"c`, "a backslash": `a.b\c`, "a line break": "a.b\nc",
+		"another option": "a.b.c\"\nproxy = \"http://127.0.0.1:1", "a carriage return": "a.b\rc", "a letter beyond ASCII": "a.b.\u00e9",
+	} {
+		for _, file := range []string{"identity", "access/token"} {
+			w := run(t, &world{answer: give(`{"token":"` + token + `"}`), apiStatus: 200, files: map[string]string{file: content}})
+			asked := 0
+			if file != "identity" {
+				asked = 1
+			}
+			if w.err == nil || len(w.broker) != asked || len(w.api) != 0 || !strings.Contains(w.out, "no usable token in") {
+				t.Errorf("%s in %s: err=%v broker=%d api=%d: %s", name, file, w.err, len(w.broker), len(w.api), w.out)
+			}
+		}
+	}
+}
+
 type request struct{ method, uri, auth, contentType, body string }
 
 type world struct {
@@ -137,6 +156,7 @@ type world struct {
 	apiCA       []byte
 	brokerCA    []byte
 	loop        func(*world, *exec.Cmd)
+	files       map[string]string
 	out         string
 	args        string
 	err         error
@@ -192,6 +212,9 @@ func run(t *testing.T, w *world) *world {
 		"bin/jq":        "#!/bin/sh\nprintf '%s\\n' \"$@\" >>'" + w.dir + "/args'\nexec '" + realJQ + "' \"$@\"\n",
 		"work/keep":     "",
 	} {
+		if other, ok := w.files[name]; ok {
+			content = other
+		}
 		path := filepath.Join(w.dir, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)

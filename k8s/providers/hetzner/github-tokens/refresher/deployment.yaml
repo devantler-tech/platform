@@ -48,7 +48,7 @@ spec:
               value: "300"
             - name: STALE_AFTER
               value: "1500"
-            # IDENTITY, NAMESPACE, SECRET and DATA are each workload's own.
+            # IDENTITY, NAMESPACE, TARGET (the Secret) and DATA are each workload's own.
           readinessProbe:
             exec:
               command: ["/bin/sh", "/etc/github-token-refresher/fresh.sh"]

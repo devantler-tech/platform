@@ -17,7 +17,7 @@ patches:
         value: {name: NAMESPACE, value: agentic-engineer}
       - op: add
         path: /spec/template/spec/containers/0/env/-
-        value: {name: SECRET, value: brokered-github-token}
+        value: {name: TARGET, value: brokered-github-token}
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value: {name: DATA, value: '{token: .token, basic: ("x-access-token:" + .token | @base64)}'}

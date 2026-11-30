@@ -85,7 +85,7 @@
                     "value": "agentic-engineer"
                   },
                   {
-                    "name": "SECRET",
+                    "name": "TARGET",
                     "value": "brokered-github-token"
                   },
                   {
