@@ -42,10 +42,12 @@ machine. Raise `SIGN_IN_GENERATION` in `cron-job.yaml` to replace a sign-in, for
 
 ## Revoke
 
-1. Raise `SIGN_IN_GENERATION` in `cron-job.yaml`, merge, and start a run. The first thing it does is
-   `codex logout`, which asks OpenAI to revoke the refresh token (read in the source of the pinned
-   Codex, not tried), and its log says whether that worked. Then it asks for a new sign-in; leave the
-   code unused to keep the lane signed out.
+1. In `cron-job.yaml`, set `suspend: true` and raise `SIGN_IN_GENERATION`, merge, and start one run by
+   hand. The first thing it does is `codex logout`, which asks OpenAI to revoke the refresh token and
+   deletes the file (read in the source of the pinned Codex, not tried). Its log says that this was
+   asked, never that it worked: Codex reports success also when OpenAI refused or did not answer. A
+   log that says nothing was asked of OpenAI, or that another run holds the sign-in, means exactly
+   that. Then the run asks for a new sign-in; leave its code unused to keep the lane signed out.
 2. In ChatGPT, log out of all devices, change the password if there is one, and tell OpenAI Support.
    OpenAI does not document that any of these ends a Codex sign-in: its help page on active sessions
    leaves them out (read on 30 November 2026).

@@ -280,13 +280,23 @@ printf '{"auth_mode":"chat' >"${CODEX_HOME}/auth.json"; pod; run
 { test "${code}" = 0 && grep -q 'open the link' /box/out; } || die 'a damaged sign-in is not replaced'
 pod; run; grep -q 'open the link' /box/out && die 'a good sign-in is replaced'
 pod; SIGN_IN_GENERATION=2 run
-{ test "${code}" = 0 && grep -q 'open the link' /box/out && grep -q 'the old sign-in was signed out' /box/out; } || die 'a new generation does not sign the old sign-in out and replace it'
+{ test "${code}" = 0 && grep -q 'open the link' /box/out && grep -q 'codex logout ended with 0; Codex does not say' /box/out; } || die 'a new generation does not sign the old sign-in out and replace it'
+grep -q 'gone: \[redacted\]' /box/out || die 'what codex logout said is not printed'
 grep -q first-refresh-value-0001 /box/logged-out || die 'another sign-in was signed out'
 leaks /box/out && die 'signing out printed the sign-in'
 pod; SIGN_IN_GENERATION=2 run; grep -q 'open the link' /box/out && die 'a generation is applied twice'
 pod; touch /box/no-logout; SIGN_IN_GENERATION=3 run
-{ test "${code}" = 0 && grep -q 'open the link' /box/out && grep -q 'could NOT be signed out (4)' /box/out; } || die 'a failed sign-out is not said, or keeps the old sign-in'
+{ test "${code}" = 0 && grep -q 'open the link' /box/out && grep -q 'codex logout ended with 4' /box/out; } || die 'a failed sign-out is not said, or keeps the old sign-in'
 leaks /box/out && die 'a failed sign-out printed the sign-in'
+pod; rm -f /box/no-logout; printf '{"auth_mode":"chat' >"${CODEX_HOME}/auth.json"; SIGN_IN_GENERATION=4 run
+{ test "${code}" = 0 && grep -q 'cannot be read, so nothing was asked of OpenAI' /box/out; } || die 'an old sign-in that cannot be read is replaced without a word'
+pod; rm -f "${CODEX_HOME}/auth.json"; SIGN_IN_GENERATION=5 run
+{ test "${code}" = 0 && grep -q 'no old sign-in, so nothing was asked of OpenAI' /box/out; } || die 'an old sign-in that is gone is replaced without a word'
+pod; printf '{"auth_mode":"chatgpt","tokens":{"id_token":"","access_token":"first-access-value-0001","refresh_token":"first-refresh-value-0001"}}' >"${CODEX_HOME}/auth.json"; SIGN_IN_GENERATION=6 run
+test "${code}" = 0 || die 'an old sign-in with an empty value spoils the new one'
+pod; touch /box/no-login; SIGN_IN_GENERATION=7 run
+{ test "${code}" != 0 && test "$(cat "${CODEX_HOME}/sign-in-generation")" = 6; } || die 'a declined sign-in counts as a new generation'
+reset; run; grep -q 'nothing was asked' /box/out && die 'a first run talks of an old sign-in'
 reset; sign_in chatgpt; touch /box/smuggle; run
 leaks /box/out && die 'a token put in another field was printed'
 pod; rm -f /box/smuggle; run

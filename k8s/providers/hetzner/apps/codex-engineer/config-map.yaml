@@ -174,7 +174,7 @@ data:
     trap 'trap "" TERM INT; echo "run: asked to stop" >&2; end_codex; exit 143' TERM INT
     clean
     # Every secret the sign-in has held, also before a refresh during the run.
-    learn() { jq -er '.tokens | .id_token, .access_token, .refresh_token | strings' "${auth}" >>"${secrets}" 2>/dev/null; }
+    learn() { jq -er '.tokens | .id_token, .access_token, .refresh_token | strings | select(length > 0)' "${auth}" >>"${secrets}" 2>/dev/null; }
     # Print standard input redacted. A last look holds it back if a secret is left.
     show() {
       sh /opt/lane/redact.sh "${secrets}" >"${clean_output}" || return 1
@@ -186,18 +186,28 @@ data:
     }
 
     # A higher number in SIGN_IN_GENERATION replaces the sign-in, for example
-    # after a leak. Codex asks OpenAI to revoke the old one first; if that does
-    # not work it says so, and the sign-in is replaced all the same. A file that is
-    # not a sign-in is replaced too.
-    if test -s "${auth}" && test "$(cat "${generation}" 2>/dev/null)" != "${SIGN_IN_GENERATION}"; then
-      echo "run: a new sign-in was asked for"
-      if learn; then
-        left=0
-        codex logout >"${raw}" 2>&1 || left=$?
-        show <"${raw}" || true
-        if test "${left}" = 0; then echo "run: the old sign-in was signed out"; else echo "run: the old sign-in could NOT be signed out (${left})" >&2; fi
+    # after a leak. `codex logout` asks OpenAI to revoke the old one and deletes it;
+    # it reports success also when OpenAI refused or did not answer, so this says
+    # that it was asked, never that it worked. A file that is not a sign-in is
+    # replaced too.
+    if test "$(cat "${generation}" 2>/dev/null)" != "${SIGN_IN_GENERATION}"; then
+      if test -s "${auth}"; then
+        echo "run: a new sign-in was asked for"
+        if learn; then
+          codex logout >"${raw}" 2>&1 &
+          codex_pid=$!
+          left=0
+          wait "${codex_pid}" || left=$?
+          codex_pid=""
+          show <"${raw}" || true
+          echo "run: codex logout ended with ${left}; Codex does not say whether OpenAI revoked the old sign-in"
+        else
+          echo "run: the old sign-in cannot be read, so nothing was asked of OpenAI" >&2
+        fi
+        rm -f "${auth}" "${secrets}"
+      elif test -e "${generation}"; then
+        echo "run: there is no old sign-in, so nothing was asked of OpenAI" >&2
       fi
-      rm -f "${auth}"
     fi
     if test -s "${auth}" && ! jq -e 'has("auth_mode")' "${auth}" >/dev/null 2>&1; then
       echo "run: the stored sign-in cannot be read"
