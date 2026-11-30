@@ -8,9 +8,11 @@
 # 2. off:   the switch is closed, so the run must fail before it reads anything.
 # 3. proof: the switch is open again; the message in probe.md.
 #
-# Only the switch differs between the second run and the third, so the third shows
-# what made the second fail. A step that does not end as it should ends the proof:
-# no run is started after one.
+# The first run must have said that it is at work, and the last must succeed, so a
+# lane that does not work at all proves nothing (the number is not in its message: it
+# must have been worked out). A step that does not end as it
+# should ends the proof. One that could not be started is tried again by the next
+# Job; the ids keep that from starting anything twice.
 set -u
 PATH="/tools:${PATH}"
 api=kagent-controller.kagent.svc.cluster.local:8083
@@ -52,18 +54,24 @@ settle() {
   done
   taken="$(printf '%s' "${answer}" | jq -r '.execution.taskId // ""')"
   echo "proof: $1 ended ${state}: $(printf '%s' "${answer}" | jq -r '.execution | "\(.createdAt) to \(.completedAt // "?"): \(.failureReason // "")"' | tr '\n' ' ' | redact | cut -c1-300)"
+  kept=''
   kept="$(jq -n --arg id "${taken}" '{tenant: "agentic-engineer/claude-engineer", id: $id}' | task)" || {
     echo "proof: $1 could not be read"
+    kept=''
     return 0
   }
-  printf '%s' "${kept}" | jq -r '[.. | strings] | map(split("\n")[]) | map(select(test("^(probe|network): [a-zA-Z0-9 .,()-]{1,120}$"))) | unique[]' | redact | sed "s/^/$1 | /"
+  printf '%s' "${kept}" | jq -r '[.. | strings | scan("(?:probe|network): [a-zA-Z0-9][a-zA-Z0-9 .,()-]{0,119}")] | unique[]' | redact | sed "s/^/$1 | /"
   printf '%s' "${kept}" | jq -c '[.. | objects | with_entries(select(.key | test("model|usage|token|cost|duration"; "i"))) | select(length > 0)] | unique | .[:8]' |
     redact | cut -c1-900 | sed "s/^/$1 | recorded: /"
 }
 
+echo "proof: waiting ${WAIT_SECONDS}s for the sign-in to arrive"
+sleep "${WAIT_SECONDS}"
 start stop /messages/stop.md || finish 'the first run could not be started'
 settle stop
 [ "${state}" = FAILED ] || finish "a run that was switched off ended ${state}"
+printf '%s' "${kept}" | jq -e '[.. | strings] | any(contains("probe: at work 42"))' >/dev/null ||
+  finish 'the first run was never seen at work, so its end proves nothing'
 start off /messages/off.md || finish 'the second run could not be started'
 settle off
 [ "${state}" = FAILED ] || finish "a run with the switch closed ended ${state}"
@@ -71,4 +79,5 @@ echo "proof: waiting ${WAIT_SECONDS}s for the switch to be open"
 sleep "${WAIT_SECONDS}"
 start proof /messages/probe.md || finish 'the third run could not be started'
 settle proof
+[ "${state}" = SUCCEEDED ] || finish "the bounded run ended ${state}"
 finish "done"
