@@ -195,6 +195,16 @@ data:
                                           - key: sub
                                         value:
                                           string_match:
+                                            exact: system:serviceaccount:claude-credentials:github-token-refresher
+                                  - sourced_metadata:
+                                      metadata_source: DYNAMIC
+                                      metadata_matcher:
+                                        filter: envoy.filters.http.jwt_authn
+                                        path:
+                                          - key: platform
+                                          - key: sub
+                                        value:
+                                          string_match:
                                             exact: system:serviceaccount:github-config:github-token-refresher
                       # 3. Admitted callers share a per-pod budget, so even an
                       #    allowed caller in a loop cannot drain the Apps' quota.
