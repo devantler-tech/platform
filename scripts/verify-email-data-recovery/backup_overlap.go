@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// Velero 1.18.4 excludes an object with this label from every backup. It does not apply
-// a namespace's label to the namespace's objects, so each one has it. Its restore path
+// Velero 1.18.4 excludes an object with this label from every backup, and everything in
+// a namespace that has it. Each object has it too. Its restore path
 // for one volume, a DataDownload, reads neither label nor annotation.
 const (
 	excludedFromBackup    = "velero.io/exclude-from-backup"
