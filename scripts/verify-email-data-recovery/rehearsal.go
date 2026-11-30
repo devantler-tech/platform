@@ -719,9 +719,8 @@ func (d *recoveryDriver) proveMigrated(ctx context.Context, admin string, copied
 	if census != copied.census {
 		return errors.New("server-census")
 	}
-	d.stage = "server-queue"
-	if queued, err := manager.total(ctx, "QueuedMessage"); err != nil || queued != 0 {
-		return errors.New("server-queue")
+	if err = d.proveQueue(ctx, manager, server, report); err != nil {
+		return err
 	}
 	d.stage = "server-spam-rules"
 	if err = d.updateRules(ctx, manager, report); err != nil {

@@ -152,6 +152,11 @@ from AWS's documentation: nothing was sent through SES to find out.
 | A filter's redirect | the account | the message's author | refuses it, unless the author is in the mail domain |
 | Delivery notice to an outside sender | empty | `MAILER-DAEMON@` the mail domain | not documented |
 
+- **Reports that are due.** Both 0.16.27 and 1.2.1 write one DMARC aggregate report for
+  each sender domain that asks for them, once a day, and send it up to three hours later.
+  0.16.27 plans it 24 hours after the domain's first message. The migration keeps the ones
+  that are planned and their times, so 1.2.1 sends each once; an overdue one is written at
+  its first start. Through the relay neither version makes a TLS report.
 - **What SES checks.** It sends only from a verified identity, and checks the From,
   Source, Sender and Return-Path addresses (`554 Message rejected: Email address is
   not verified`, [SMTP responses](https://docs.aws.amazon.com/ses/latest/dg/troubleshoot-smtp.html)).
