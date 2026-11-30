@@ -294,7 +294,7 @@ func newRehearsal(t *testing.T) *rehearsalFixture {
 		t.Fatal(err)
 	}
 	d, serving := forwardSource(t, client)
-	f := &rehearsalFixture{mail: mail, exits: map[string]int{"migrate": 0, "setup": 0}, logs: map[string]string{"migrate": rehearsalMeasured, "setup": rehearsalReadback}}
+	f := &rehearsalFixture{mail: mail, exits: map[string]int{"migrate": 0, "setup": 0, "retire": 0}, logs: map[string]string{"migrate": rehearsalMeasured, "setup": rehearsalReadback, "retire": "The old Email store is retired; the migrated one may be served.\n"}}
 	f.cluster = &rehearsalCluster{t: t, objects: map[string]object{}, paths: map[string]string{}, log: func(pod string) string { return f.logs[pod] }}
 	f.cluster.status = func(pod object) object {
 		exit, ended := f.exits[text(child(pod, "metadata"), "name")]
@@ -368,7 +368,7 @@ func TestRehearsalProvesTheMigratedCopyAndRemovesIt(t *testing.T) {
 	if f.mail.box == nil || f.mail.message != nil {
 		t.Fatal("the copy did not get exactly the diagnostic folder")
 	}
-	want2 := []string{"Pod/reader", "DataDownload/" + f.driver.i.namespace + "-download", "PersistentVolumeClaim/migrated", "Pod/migrate", "Secret/setup-inputs", "Pod/setup", "Pod/server"}
+	want2 := []string{"Pod/reader", "DataDownload/" + f.driver.i.namespace + "-download", "PersistentVolumeClaim/migrated", "Pod/migrate", "Secret/setup-inputs", "Pod/setup", "Pod/retire", "Pod/server"}
 	if got := f.cluster.created[len(f.cluster.created)-len(want2):]; !slices.Equal(got, want2) {
 		t.Fatalf("the steps ran as %v", got)
 	}
@@ -420,7 +420,10 @@ func TestRehearsalReportsAFailureAndRemovesTheCopies(t *testing.T) {
 		}, "FAILED", "setup", 2},
 		"rules were new":     {func(f *rehearsalFixture) { f.mail.rules = rehearsalSpamRules }, "FAILED", "server-spam-rules", 2},
 		"open before setup":  {func(f *rehearsalFixture) { f.openAt("Secret/setup-inputs") }, "FAILED", "setup-isolation", 2},
-		"open before server": {func(f *rehearsalFixture) { f.openAt("Pod/setup") }, "FAILED", "server-isolation", 2},
+		"open before retire": {func(f *rehearsalFixture) { f.openAt("Pod/setup") }, "FAILED", "retire-isolation", 2},
+		"open before server": {func(f *rehearsalFixture) { f.openAt("Pod/retire") }, "FAILED", "server-isolation", 2},
+		"retirement refused": {func(f *rehearsalFixture) { f.exits["retire"] = 2 }, "FAILED", "retire", 2},
+		"retirement silent":  {func(f *rehearsalFixture) { f.logs["retire"] = "" }, "FAILED", "retire", 2},
 		"open while served":  {func(f *rehearsalFixture) { f.openAt("Pod/server") }, "FAILED", "server-storage-isolation", 2},
 		"policy being deleted": {func(f *rehearsalFixture) {
 			f.onServer(func() {
@@ -775,7 +778,7 @@ func TestRehearsalScope(t *testing.T) {
 func TestRehearsalStepsAreIsolatedAndReadTheCopyOnly(t *testing.T) {
 	i := rehearsalInvocation(t)
 	reader := child(recoveryReader(i, fixtureV1Image), "spec")
-	for name, pod := range map[string]object{"migrate": rehearsalMigrate(i, fixtureV1Image), "setup": rehearsalSetup(i, fixtureV1Image), "server": rehearsalServer(i, fixtureV1Image)} {
+	for name, pod := range map[string]object{"migrate": rehearsalMigrate(i, fixtureV1Image), "setup": rehearsalSetup(i, fixtureV1Image), "retire": rehearsalRetire(i, fixtureV1Image), "server": rehearsalServer(i, fixtureV1Image)} {
 		spec := child(pod, "spec")
 		containers := items(spec, "containers")
 		if text(child(pod, "metadata"), "name") != name || len(containers) != 1 || text(containers[0], "image") != fixtureV1Image || spec["automountServiceAccountToken"] != false || spec["restartPolicy"] != "Never" ||
@@ -784,7 +787,7 @@ func TestRehearsalStepsAreIsolatedAndReadTheCopyOnly(t *testing.T) {
 		}
 		for _, volume := range items(spec, "volumes") {
 			claim := text(child(volume, "persistentVolumeClaim"), "claimName")
-			if claim == "data" && name != "migrate" || claim != "" && claim != "data" && claim != migratedClaim {
+			if claim == "data" && name != "migrate" && name != "retire" || claim != "" && claim != "data" && claim != migratedClaim {
 				t.Fatalf("%s mounts %s", name, claim)
 			}
 			if secret := text(child(volume, "secret"), "secretName"); secret != "" && (name != "setup" || secret != setupInputs) {
@@ -803,10 +806,10 @@ func TestRehearsalStepsAreIsolatedAndReadTheCopyOnly(t *testing.T) {
 	}
 	spec := child(rehearsalMigrate(i, fixtureV1Image), "spec")
 	migrate, volumes := items(spec, "containers")[0], items(spec, "volumes")
-	if mount := items(migrate, "volumeMounts")[0]; text(mount, "mountPath") != "/source" || mount["readOnly"] != true {
+	if mount := items(migrate, "volumeMounts")[0]; text(mount, "mountPath") != "/var/lib/stalwart-v2" || mount["readOnly"] != true {
 		t.Fatal("the migration can write to the restored copy")
 	}
-	if text(child(child(migrate, "resources"), "limits"), "memory") != "1280Mi" || fmt.Sprint(child(volumes[len(volumes)-1], "emptyDir")) != "map[medium:Memory sizeLimit:256Mi]" || text(child(child(child(migratedStorage(i), "spec"), "resources"), "requests"), "storage") != "4Gi" {
+	if text(child(child(migrate, "resources"), "limits"), "memory") != "2Gi" || fmt.Sprint(child(volumes[len(volumes)-1], "emptyDir")) != "map[medium:Memory sizeLimit:256Mi]" || text(child(child(child(migratedStorage(i), "spec"), "resources"), "requests"), "storage") != "4Gi" {
 		t.Fatal("the migration lacks its memory or its volume")
 	}
 	if fmt.Sprint(items(child(rehearsalServer(i, fixtureV1Image), "spec"), "containers")[0]["command"]) != fmt.Sprint(readerCommand(fixtureV1Image)) {
@@ -848,44 +851,74 @@ func TestRehearsalReportsRefusedRowsInReviewedWordsOnly(t *testing.T) {
 	}
 }
 
-// The setup would mark an empty volume as made by 1.x, so it must not start on one.
-func TestRehearsalSetupStartsOnlyOnAMigratedStore(t *testing.T) {
-	for name, change := range map[string]func(string) error{
-		"migrated":       nil,
-		"empty":          func(s string) error { return errors.Join(os.RemoveAll(s), os.Mkdir(s, 0o700)) },
-		"without a copy": func(s string) error { return os.RemoveAll(filepath.Join(s, "data")) },
-		"set up empty":   func(s string) error { return os.RemoveAll(filepath.Join(s, ".private-mail-migration")) },
-		"empty state":    func(s string) error { return os.Truncate(filepath.Join(s, ".private-mail-migration/state.sqlite"), 0) },
-		"unmarked":       func(s string) error { return os.Remove(filepath.Join(s, ".private-mail-store-generation")) },
-		"unfinished": func(s string) error {
-			return os.WriteFile(filepath.Join(s, ".private-mail-store-generation"), []byte("migrating\n"), 0o600)
-		},
-		"linked marker": func(s string) error {
-			marker := filepath.Join(s, ".private-mail-store-generation")
-			return errors.Join(os.Rename(marker, marker+".real"), os.Symlink(marker+".real", marker))
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			store := filepath.Join(t.TempDir(), "store")
-			err := errors.Join(os.MkdirAll(filepath.Join(store, "data"), 0o700), os.Mkdir(filepath.Join(store, ".private-mail-migration"), 0o700),
-				os.WriteFile(filepath.Join(store, ".private-mail-migration/state.sqlite"), []byte("state"), 0o600),
-				os.WriteFile(filepath.Join(store, ".private-mail-store-generation"), []byte("1\n"), 0o600))
-			if change != nil {
-				err = errors.Join(err, change(store))
+// What the rehearsal runs is what production's activation runs: the arguments, in order,
+// where each step sees the two volumes, and the migration's memory.
+func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
+	i := rehearsalInvocation(t)
+	output, err := exec.CommandContext(t.Context(), "kubectl", "kustomize", "../../k8s/providers/hetzner/apps/private-mail-1x").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var overlay []object
+	for decoder := yaml.NewDecoder(bytes.NewReader([]byte(strings.ReplaceAll(string(output), "${domain}", "platform.devantler.tech")))); ; {
+		var o object
+		if decoder.Decode(&o) != nil {
+			break
+		}
+		if o["kind"] == "StatefulSet" {
+			data, _ := json.Marshal(child(child(child(o, "spec"), "template"), "spec")["initContainers"])
+			if json.Unmarshal(data, &overlay) != nil {
+				t.Fatal("the overlay cannot be read")
 			}
-			if err != nil {
-				t.Fatal(err)
+		}
+	}
+	names := map[string]string{"data": "v2-data", migratedClaim: "data-1x"}
+	steps := []object{rehearsalMigrate(i, fixtureV1Image), rehearsalSetup(i, fixtureV1Image), rehearsalRetire(i, fixtureV1Image)}
+	if len(overlay) != len(steps) {
+		t.Fatalf("the overlay has %d steps before its server", len(overlay))
+	}
+	volumes := func(container object) map[string]string {
+		found := map[string]string{}
+		for _, mount := range items(container, "volumeMounts") {
+			name := text(mount, "name")
+			if renamed := names[name]; renamed != "" {
+				name = renamed
 			}
-			script := strings.NewReplacer("/var/lib/stalwart", store, "/usr/local/bin/private-mail-bootstrap", "echo").Replace(setupScript)
-			output, err := exec.CommandContext(t.Context(), "/bin/sh", "-euc", script).CombinedOutput() // #nosec G204 -- the script under test.
-			var exit *exec.ExitError
-			if change == nil && (err != nil || !strings.HasPrefix(string(output), "bootstrap ")) {
-				t.Fatalf("a migrated store was refused: %v %s", err, output)
+			if name == "v2-data" || name == "data-1x" {
+				found[text(mount, "mountPath")] = fmt.Sprint(name, mount["readOnly"] == true, mount["subPath"])
 			}
-			if change != nil && (!errors.As(err, &exit) || exit.ExitCode() != 3 || len(output) != 0) {
-				t.Fatalf("the setup started: %v %s", err, output)
+		}
+		return found
+	}
+	for n, pod := range steps {
+		step := items(child(pod, "spec"), "containers")[0]
+		command, _ := step["command"].([]any)
+		want := []any{"/usr/local/bin/private-mail-bootstrap", "bootstrap"}
+		if declared, ok := overlay[n]["command"].([]any); ok {
+			want = declared
+		}
+		arguments, _ := overlay[n]["args"].([]any)
+		line := fmt.Sprint(append(slices.Clone(want), arguments...)...)
+		ran := fmt.Sprint(command...)
+		if n == 0 {
+			ran, line = fmt.Sprint(command[2]), strings.Join(strings.Fields(fmt.Sprintln(append(slices.Clone(want), arguments...)...)), " ")
+			if !strings.Contains(ran, line+" ||") || fmt.Sprint(arguments) != fmt.Sprint(migrateArguments) {
+				t.Errorf("the rehearsal does not run %s", line)
 			}
-		})
+		} else if ran != line {
+			t.Errorf("the rehearsal runs %s, and production %s", ran, line)
+		}
+		if got, want := volumes(step), volumes(overlay[n]); !reflect.DeepEqual(got, want) {
+			t.Errorf("step %d sees %v, and production %v", n, got, want)
+		}
+		if got, want := child(child(step, "resources"), "limits")["memory"], child(child(overlay[n], "resources"), "limits")["memory"]; got != want {
+			t.Errorf("step %d has %v, and production %v", n, got, want)
+		}
+	}
+	// Nothing but the arguments selects the version, as in production.
+	secret, err := setupSecret(i, mailAccounts{})
+	if err != nil || strings.Contains(text(child(secret, "stringData"), "settings.json"), "runtimeVersion") {
+		t.Error("the rehearsal's settings select the version")
 	}
 }
 
