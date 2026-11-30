@@ -83,6 +83,13 @@ var workloads = []workload{
 			return map[string]string{"credentials": b64(`{"token":"` + t + `","owner":"devantler-tech"}`)}
 		},
 	},
+	{
+		leaf + "/claude-engineer", apps + "claude-engineer/github-token", "claude-engineer", "agentic-engineer", "claude-credentials",
+		"brokered-claude-github-token", `{token: .token, basic: ("x-access-token:" + .token | @base64)}`,
+		func(t string) map[string]string {
+			return map[string]string{"token": b64(t), "basic": b64(b64("x-access-token:" + t))}
+		},
+	},
 }
 
 // build renders one directory as Flux does.
@@ -566,6 +573,7 @@ func TestTokensOutliveTheirUse(t *testing.T) {
 	const lifetime = 3600
 	use := map[string]int64{
 		"agentic-engineer": 300, // the gateway keeps a credential for five minutes (agentgateway v1.7.0)
+		"claude-engineer":  300, // through the same gateway
 		// provider-upjet-github v0.23.0 keeps a client for 30 minutes (tfSetupCacheTTL).
 		"crossplane-github": 1800,
 	}
@@ -617,14 +625,14 @@ func reviewed(t *testing.T) map[string]any {
 	for _, w := range workloads {
 		all["filled for "+w.identity] = plain(build(t, w.destination))
 	}
-	// Where the gateway puts the agents' token: which servers get it, and in which form.
+	// Where the gateway puts the tokens of the agents and of the Claude lane: which servers get one, and in which form.
 	var gateway []map[string]any
 	for _, doc := range build(t, strings.TrimSuffix(apps, "/")) {
-		if raw, err := json.Marshal(doc); err != nil || doc["kind"] == "EgressPolicy" && bytes.Contains(raw, []byte(`"brokered-github-token"`)) {
+		if raw, err := json.Marshal(doc); err != nil || doc["kind"] == "EgressPolicy" && bytes.Contains(raw, []byte(`"brokered-`)) {
 			gateway = append(gateway, doc)
 		}
 	}
-	all["given to the agents"] = plain(gateway)
+	all["given by the gateway"] = plain(gateway)
 	return all
 }
 
@@ -665,6 +673,29 @@ func TestManifests(t *testing.T) {
 			}
 		}
 	}
+	// What is applied is every workload's refresher exactly as it is built alone, and nothing else: built together,
+	// kustomize can change one for the other's sake.
+	applied := map[string]any{}
+	for _, doc := range build(t, leaf) {
+		applied[fmt.Sprint(doc["apiVersion"], " ", doc["kind"], " ", at(t, doc, "metadata", "namespace"), "/", at(t, doc, "metadata", "name"))] = doc
+	}
+	alone := map[string]any{}
+	for _, w := range workloads {
+		for _, doc := range build(t, w.refresher) {
+			alone[fmt.Sprint(doc["apiVersion"], " ", doc["kind"], " ", at(t, doc, "metadata", "namespace"), "/", at(t, doc, "metadata", "name"))] = doc
+			if at(t, doc, "metadata", "namespace") != w.accountNamespace {
+				t.Errorf("%s has a %s in another namespace than %s", w.identity, doc["kind"], w.accountNamespace)
+			}
+		}
+	}
+	if len(alone) != 4*len(workloads) || !reflect.DeepEqual(applied, alone) {
+		for name := range alone {
+			if !reflect.DeepEqual(applied[name], alone[name]) {
+				t.Error("is applied otherwise than it is built alone:", name)
+			}
+		}
+		t.Errorf("%d objects are applied, %d built alone", len(applied), len(alone))
+	}
 	// The refreshers wait for the broker, whose pods wait for apps. In a layer the platform waits for, they would
 	// keep a rebuild, and the repair of a broken broker, waiting forever.
 	identity := func(doc map[string]any) string {
@@ -699,7 +730,7 @@ func TestManifests(t *testing.T) {
 	if layers < 8 || len(own) != 4*len(workloads) {
 		t.Error("did not read the layers", layers)
 	}
-	for file, entry := range map[string]string{"agentic-engineer/kustomization.yaml": "\n  - github-token\n", "kustomization.yaml": "\n  - github-config-token/\n"} {
+	for file, entry := range map[string]string{"agentic-engineer/kustomization.yaml": "\n  - github-token\n", "claude-engineer/kustomization.yaml": "\n  - github-token\n", "kustomization.yaml": "\n  - github-config-token/\n"} {
 		if raw, err := os.ReadFile(apps + file); err != nil || !bytes.Contains(raw, []byte(entry)) {
 			t.Errorf("%s does not deploy %s (%v)", file, strings.TrimSpace(entry), err)
 		}
@@ -714,12 +745,12 @@ func TestManifests(t *testing.T) {
 			}
 		}
 	}
-	// Only the refresher's own files, and the gateway's policy for the agents, may name its Secret. Crossplane's is
-	// still dark: the ProviderConfig that will name it is devantler-tech/.github's.
+	// Only the refresher's own files, and the gateway's policy for its lane, may name its Secret. What names Crossplane's
+	// is a ProviderConfig of devantler-tech/.github.
 	for _, w := range workloads {
 		allowed := map[string]int{filepath.Clean(w.destination): 2, filepath.Clean(w.refresher): 1}
-		if w.identity == "agentic-engineer" {
-			allowed[apps+"agentic-engineer/egress-policy-github.yaml"] = 1
+		if w.identity != "crossplane-github" {
+			allowed[apps+w.identity+"/egress-policy-github.yaml"] = 1
 		}
 		named := map[string]int{}
 		err = filepath.WalkDir(k8s, func(path string, d os.DirEntry, err error) error {

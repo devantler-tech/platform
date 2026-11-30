@@ -1,0 +1,26 @@
+# The Claude lane's GitHub token (providers/hetzner/apps/claude-engineer/github-token).
+# In a namespace of its own, because a name of its own in the agents' would not do:
+# kustomize would take the prefix for the agents' refresher as well.
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: claude-credentials
+resources:
+  - ../refresher
+patches:
+  - target:
+      kind: Deployment
+      name: github-token-refresher
+    patch: |
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: IDENTITY, value: claude-engineer}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: NAMESPACE, value: agentic-engineer}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: TARGET, value: brokered-claude-github-token}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: DATA, value: '{token: .token, basic: ("x-access-token:" + .token | @base64)}'}
