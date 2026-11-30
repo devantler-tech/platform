@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Native proof of the 1.x candidate image: its own server sets up an empty volume, sets
-# it up again, serves it, and refuses what it must. Usage: <candidate image>
+# it up again, serves it, and refuses what it must. The recovery proof reads a copy of
+# its store. Usage: <candidate image>
 set -Eeuo pipefail
 trap 'printf "FAIL: candidate proof stopped at line %s\n" "$LINENO" >&2' ERR
 umask 077
@@ -17,11 +18,11 @@ fail() {
   echo "FAIL: $1" >&2
   exit 1
 }
-mkdir -p "$scratch/inputs" "$scratch/data" "$scratch/tmp" "$scratch/etc/tls"
+mkdir -p "$scratch/inputs" "$scratch/proof/inputs" "$scratch/data" "$scratch/tmp" "$scratch/etc/tls"
 printf '%s' '{"@type":"RocksDb","path":"/var/lib/stalwart/data","bufferSize":33554432,"cacheSize":33554432}' >"$scratch/etc/config.json"
 settings='"domain":"example.test","hostname":"mail.example.test","maintainer":"maintainer","agent":"agents","administrator":"operator"}'
 printf '{"runtimeVersion":"1.2.1",%s' "$settings" >"$scratch/inputs/settings.json"
-printf 'former-a@example.test' >"$scratch/inputs/maintainer-aliases"
+printf 'former-a@example.test former-b@example.test' >"$scratch/inputs/maintainer-aliases"
 for account in administrator maintainer agent; do
   openssl rand -hex 32 | tr -d '\n' >"$scratch/inputs/$account-password"
 done
@@ -43,8 +44,11 @@ run() {
 }
 setup() { run "$image" --hostname=mail.example.test >"$scratch/setup.log" 2>&1; }
 serve() {
-  local attempt
   run --detach --name "$name" --entrypoint /usr/local/bin/stalwart "$image" --config /etc/stalwart/config.json >/dev/null
+  ready
+}
+ready() {
+  local attempt
   for ((attempt = 0; attempt < 60; attempt++)); do
     if docker exec "$name" curl --fail --silent --max-time 2 http://127.0.0.1:8080/healthz/ready >/dev/null 2>&1; then return 0; fi
     sleep 1
@@ -56,13 +60,36 @@ stop() {
   # --rm removes the container only after it stopped.
   while docker inspect "$name" >/dev/null 2>&1; do sleep 1; done
 }
-# One management call as the declared administrator, whose password stays in a file.
-jmap() {
-  printf '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":%s}' "$1" |
-    docker exec -i "$name" /bin/sh -ec 'printf "user = \"operator@example.test:%s\"\n" "$(cat /etc/private-mail/administrator-password)" >/tmp/curl
-      curl --fail --silent --max-time 10 --config /tmp/curl --header "Content-Type: application/json" --data-binary @- http://127.0.0.1:8080/jmap'
+# One call as a declared account, whose password stays in a file.
+jmap_as() {
+  printf '{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail","urn:stalwart:jmap"],"methodCalls":%s}' "$3" |
+    docker exec -i "$name" /bin/sh -ec 'printf "user = \"%s@example.test:%s\"\n" "$1" "$(cat "/etc/private-mail/$2-password")" >/tmp/curl
+      curl --fail --silent --max-time 10 --config /tmp/curl --header "Content-Type: application/json" --data-binary @- http://127.0.0.1:8080/jmap' jmap "$1" "$2"
 }
+jmap() { jmap_as operator administrator "$1"; }
 change() { jmap "[[\"x:$1/set\",$2,\"0\"]]" | jq -e '.methodResponses[0][1] | (.updated // .created // {}) | length == 1' >/dev/null; }
+# The recovery proof's own client and reader, built from this revision.
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C "$root" test -c -o "$scratch/proof/native.test" ./scripts/verify-email-data-recovery
+cp "$scratch/inputs/maintainer-password" "$scratch/proof/inputs/"
+native() {
+  local proof=$1 network=$2
+  shift 2
+  if ! docker run --rm --network "$network" "${isolated[@]}" --env EMAIL_RECOVERY_NATIVE_TEST=1 --env EMAIL_RECOVERY_NATIVE_V1=1 "$@" \
+    --mount "type=bind,source=$scratch/proof,target=/proof" --entrypoint /proof/native.test "$image" \
+    -test.run "^$proof\$" -test.timeout 120s -test.v >"$scratch/native.log" 2>&1 ||
+    ! grep -Fq -- "--- PASS: $proof" "$scratch/native.log"; then
+    fail "$(cat "$scratch/native.log")"
+  fi
+}
+# The reader of the proof's Pod, on a copy of the store.
+reader() {
+  docker run --detach --name "$name" --network none "${isolated[@]}" \
+    --mount "type=bind,source=$scratch/etc,target=/etc/stalwart,readonly" \
+    --mount "type=bind,source=$scratch/copy,target=/var/lib/stalwart" \
+    --mount "type=bind,source=$scratch/tmp,target=/tmp" \
+    --env STALWART_RECOVERY_MODE=1 --env STALWART_RECOVERY_MODE_PORT=8080 --env STALWART_RECOVERY_ADMIN=reader:synthetic-reader-only \
+    --entrypoint /bin/sh "$image" -euc "$(cat "$scratch/proof/reader-command")" >/dev/null
+}
 # The check runs beside the server, with nothing but the inputs.
 expect_check() {
   local status=0
@@ -101,6 +128,23 @@ done
 [ "$imported" = '[68,433,18,1008]' ] || fail "the server imported other spam rules: $imported"
 echo 'PASS: the candidate imports the pinned spam rules without the shortened-link list'
 
+# The proof signs in with an app password, and counts an account that a person uses.
+jmap_as maintainer maintainer '[["x:AppPassword/set",{"create":{"app":{"description":"Recovery proof"}}},"0"]]' |
+  jq -er '.methodResponses[0][1].created.app.secret' >"$scratch/proof/client-password"
+# The administrator knows the account by the ID that mail clients use.
+mailbox=$(jmap '[["x:Account/query",{},"0"],["x:Account/get",{"#ids":{"resultOf":"0","name":"x:Account/query","path":"/ids"},"properties":["name"]},"1"]]' |
+  jq -er '.methodResponses[1][1].list[]|select(.name=="maintainer").id')
+inbox=$(jmap_as maintainer maintainer "[[\"Mailbox/query\",{\"accountId\":\"$mailbox\",\"filter\":{\"role\":\"inbox\"}},\"0\"]]" | jq -er '.methodResponses[0][1].ids[0]')
+jmap_as maintainer maintainer "[[\"Email/set\",{\"accountId\":\"$mailbox\",\"create\":{\"new\":{\"mailboxIds\":{\"$inbox\":true},\"subject\":\"Synthetic\"}}},\"0\"]]" |
+  jq -e '.methodResponses[0][1].created.new.id' >/dev/null
+native TestNativeRecoveryReaderSecurity none
+native TestNativeRecoveryMarkerLifecycle "container:$name"
+native TestNativeRecoveryPopulate "container:$name"
+stop
+serve
+native TestNativeRecoveryPopulatedCensus "container:$name"
+echo 'PASS: the recovery proof marks, reads and counts the serving store'
+
 for drift in 'SieveUserInterpreter|{"maxRedirects":1}|{"maxRedirects":0}' \
   'Encryption|{"harvestKeys":{"match":{},"else":"true"}}|{"harvestKeys":{"match":{},"else":"false"}}' \
   'Calendar|{"shareFreeBusy":true}|{"shareFreeBusy":false}'; do
@@ -116,13 +160,28 @@ expect_check 1 'an account that is not declared'
 stop
 echo 'PASS: the drift check reports settings changed by hand and an undeclared account'
 
+# The restored copy, read and counted in the recovery mode of the proof's reader.
+run --mount "type=bind,source=$scratch,target=/scratch" --entrypoint /bin/cp "$image" -a /scratch/data /scratch/copy
+reader
+ready
+native TestNativeRecoveryPopulatedCensus "container:$name" --env EMAIL_RECOVERY_NATIVE_COPY=1
+docker stop "$name" >/dev/null
+docker rm "$name" >/dev/null
+
 # A refusal comes before a server opens the store, so every file stays as it was.
 store_files() (
-  cd "$scratch/data/data"
+  cd "$scratch/${1:-data}/data"
   find . -type f -print0 | sort -z | xargs -0 shasum -a 256
 )
 store_files >"$scratch/before"
 test -s "$scratch/before"
+store_files copy >"$scratch/before-copy"
+run --mount "type=bind,source=$scratch,target=/scratch" --entrypoint /bin/rm "$image" /scratch/copy/.private-mail-store-generation
+reader
+[ "$(docker wait "$name")" = 3 ] || fail 'the reader opened a copy that is not marked as made by 1.x'
+docker rm "$name" >/dev/null
+store_files copy | cmp -s - "$scratch/before-copy" || fail 'the reader changed a copy that it refused'
+echo 'PASS: the recovery proof reads a restored copy, and refuses one without the marker'
 run --entrypoint /bin/mv "$image" /var/lib/stalwart/.private-mail-store-generation /var/lib/stalwart/marker
 expect_refusal 'store generation'
 run --entrypoint /bin/mv "$image" /var/lib/stalwart/marker /var/lib/stalwart/.private-mail-store-generation

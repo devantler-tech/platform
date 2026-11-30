@@ -42,16 +42,27 @@ func recoveryResources(i invocation, key, auth string) []object {
 	return []object{ns, policy, sc, secret, admin, config, pvc}
 }
 
+// readerCommand starts the server only on a store of its own generation. The setup
+// marks a store of 1.x with a file beside it. A server damages the other's store by
+// opening it, and a copy of 1.x without the file could not be served again.
+func readerCommand(image string) []any {
+	check := "[ ! -e \"$marker\" ]"
+	if storeV1(image) {
+		check = "[ -f \"$marker\" ] && [ \"$(cat \"$marker\")\" = 1 ]"
+	}
+	return []any{"/bin/sh", "-euc", "marker=/var/lib/stalwart/.private-mail-store-generation\n[ ! -L \"$marker\" ] && " + check + " || exit 3\nexec /usr/local/bin/stalwart --config /etc/stalwart/config.json\n"}
+}
+
 func recoveryReader(i invocation, image string) object {
 	pod := recoveryManifest(i, "Pod", "reader", i.namespace, "v1")
 	pod["spec"] = object{
 		"restartPolicy": "Never", "automountServiceAccountToken": false, "terminationGracePeriodSeconds": float64(30),
 		"securityContext": object{"runAsNonRoot": true, "runAsUser": float64(2000), "runAsGroup": float64(2000), "fsGroup": float64(2000), "fsGroupChangePolicy": "OnRootMismatch", "seccompProfile": object{"type": "RuntimeDefault"}},
 		"containers": []any{object{
-			"name": "reader", "image": image, "command": []any{"/usr/local/bin/stalwart"}, "args": []any{"--config", "/etc/stalwart/config.json"},
+			"name": "reader", "image": image, "command": readerCommand(image),
 			"env": []any{object{"name": "STALWART_RECOVERY_MODE", "value": "1"}, object{"name": "STALWART_RECOVERY_MODE_PORT", "value": "8080"}, object{"name": "STALWART_RECOVERY_ADMIN", "valueFrom": object{"secretKeyRef": object{"name": "test-authentication", "key": "credential"}}}},
-			// The pinned executable retains an effective NET_BIND_SERVICE file
-			// capability, including when recovery binds the unprivileged port.
+			// The pinned 0.16.27 executable retains an effective NET_BIND_SERVICE
+			// file capability, including when recovery binds the unprivileged port.
 			"securityContext": object{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "runAsNonRoot": true, "seLinuxOptions": object{}, "seccompProfile": object{"type": "RuntimeDefault"}, "capabilities": object{"drop": []any{"ALL"}, "add": []any{"NET_BIND_SERVICE"}}},
 			"resources":       object{"requests": object{"cpu": "25m", "memory": "128Mi"}, "limits": object{"cpu": "1", "memory": "512Mi"}},
 			"volumeMounts":    []any{object{"name": "data", "mountPath": "/var/lib/stalwart"}, object{"name": "config", "mountPath": "/etc/stalwart", "readOnly": true}, object{"name": "tmp", "mountPath": "/tmp"}},

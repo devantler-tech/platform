@@ -7,6 +7,7 @@ name: Publish Email Bootstrap
     paths:
       - .github/workflows/publish-private-mail-bootstrap.yaml
       - scripts/private-mail-config/**
+      - scripts/verify-email-data-recovery/**
       - scripts/tests/test-private-mail-candidate.sh
       - go.mod
       - go.sum
@@ -15,6 +16,7 @@ name: Publish Email Bootstrap
     paths:
       - .github/workflows/publish-private-mail-bootstrap.yaml
       - scripts/private-mail-config/**
+      - scripts/verify-email-data-recovery/**
       - scripts/tests/test-private-mail-candidate.sh
       - go.mod
       - go.sum

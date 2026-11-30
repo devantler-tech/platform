@@ -446,9 +446,9 @@ from their pinned server, CLI, Web Interface and spam rules inputs. Without netw
 access, `scripts/tests/test-private-mail-candidate.sh` sets up an empty volume with
 the built 1.2.1 image, sets it up again, serves and checks it, and proves what the
 image refuses. Protected main publishes
-the candidate to a separate image repository so the 0.16 recovery reader can
-continue to require the legacy image repository. Selecting the candidate for
-serving requires a separate deployment.
+the candidate to a separate image repository, so the recovery reader knows the
+generation of the store it may open from the image that the deployment declares.
+Selecting the candidate for serving requires a separate deployment.
 
 Selecting a schema does not migrate a datastore. Stalwart 1.0 refuses stores
 created before 1.0. A 1.x server damages a 0.16 store by opening it, so the
