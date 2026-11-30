@@ -189,3 +189,24 @@ printf '{%s' "$settings" >"$scratch/inputs/settings.json"
 expect_refusal 'tool versions'
 store_files | cmp -s - "$scratch/before" || fail 'a server opened a store that the setup refused'
 echo 'PASS: the candidate refuses an unmarked store and another server version'
+
+# The migration is for a store of 0.16.27. It opens neither volume of any other one.
+mkdir "$scratch/new"
+store_files copy >"$scratch/before-copy"
+migrate() {
+  local status=0
+  docker run --rm --network none "${isolated[@]}" \
+    --mount "type=bind,source=$scratch/$1,target=/source,readonly" \
+    --mount "type=bind,source=$scratch/$2,target=/target" \
+    --mount "type=bind,source=$scratch/tmp,target=/tmp" \
+    --entrypoint /usr/local/bin/private-mail-bootstrap "$image" migrate --source /source --target /target >"$scratch/migrate.log" 2>&1 || status=$?
+  if [ "$status" != 2 ] || ! grep -Fq "refused at its $3." "$scratch/migrate.log"; then
+    fail "the migration ended with $status, want a refusal at its $3: $(cat "$scratch/migrate.log")"
+  fi
+}
+migrate data new 'source volume'
+migrate copy data 'target volume'
+migrate copy new preparation
+store_files copy | cmp -s - "$scratch/before-copy" || fail 'a refused migration changed its source'
+[ -z "$(ls -A "$scratch/new")" ] || fail 'a refused migration wrote to its target'
+echo 'PASS: the migration refuses a marked store, a used volume and a store of 1.x'

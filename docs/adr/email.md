@@ -457,6 +457,29 @@ setup decides before it starts one: a store that 1.x made has the file
 0.16.27 profile refuses a volume with that file. The 1.2.1 profile refuses a store
 without it, and writes it on an empty volume before the first start.
 
+The 1.2.1 image carries stalwart-migrate 1.0.8, pinned by digest, and the command
+that runs it: `private-mail-bootstrap migrate --source <volume> --target <volume>`.
+It needs no credential and no network. Before it writes anything it requires the
+exact tool versions, a source volume that is read-only and holds an unmarked store
+that no server on the node has open, an empty target, an answer to every question
+of the tool, and an empty outgoing queue. Then it puts a marker that both profiles
+refuse on the target, copies and compares the whole store, and accepts only the
+losses it knows: settings that 1.x does not have. The marker of a 1.x store replaces
+the first one last. A run that ends early leaves a target that no server and no
+later run accepts: discard it and use a new volume. The tool's state, which its
+rollback needs and which holds secrets, stays beside the store in
+`.private-mail-migration`. Nothing runs the command yet.
+
+The store does not record which 0.16 release wrote it, and the tool accepts only
+what 0.16.27 wrote, so the deployed version must be 0.16.27. Some things do not
+survive, and the tool does not report all of them:
+
+- A vacation reply keeps answering as an ordinary filter script, but shows as off,
+  and turning it off there does not stop it. End it before the copy.
+- Sign-ins of web applications end, and calendar, contact and file apps fetch
+  everything once more. The search index is built again.
+- The spam rules stay those of 0.16 until the update-rules task has run.
+
 A coordinated upgrade requires the
 [upstream migration procedure](https://stalw.art/docs/migration/upgrade-0-16/):
 an empty target, a retained source and its external dependencies, stopped
