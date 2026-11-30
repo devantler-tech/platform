@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Prove that a kagent run reaches only what it needs of kagent's controller.
 #
-# Runs reach the controller through Substrate's egress gateway. This checks the one rule of kagent's
-# network policy that admits the gateway: the controller's port, POST, and the services a run calls.
-# It runs the rule's own pattern against what must and what must not match, and checks that no other
-# rule of the namespace admits the gateway or more than it should.
+# Runs reach the controller through Substrate's egress gateway. This renders what production applies
+# and compares the namespace's main network policy with the reviewed one, so any change to who may
+# reach the controller, and with what, is a change to this file too. Cilium adds policies together, so
+# no other policy may admit anything from Substrate's namespace, or from everywhere, into this one.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -18,41 +18,74 @@ for tool in jq kubectl yq; do
 done
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
-kubectl kustomize "${root}/k8s/bases/infrastructure/kagent" >"${work}/rendered.yaml"
+for layer in infrastructure apps; do
+  kubectl kustomize "${root}/k8s/providers/hetzner/${layer}" >"${work}/${layer}.yaml"
+  yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" or .kind == "CiliumClusterwideNetworkPolicy" or .kind == "NetworkPolicy")' \
+    "${work}/${layer}.yaml" >>"${work}/policies.json"
+done
 
-# Every network policy of the namespace as JSON lines, with what its ingress admits.
-policies="$(yq -o=json -I=0 'select((.kind == "CiliumNetworkPolicy" or .kind == "NetworkPolicy") and .metadata.namespace == "kagent")' "${work}/rendered.yaml")"
-[[ -n "${policies}" ]] || fail 'the namespace has no network policy'
-if jq -e 'select(.kind == "NetworkPolicy")' <<<"${policies}" >/dev/null; then
-  fail 'a NetworkPolicy would be added to these rules'
-fi
-# The rules that could admit a pod of Substrate's namespace: they name it, or no namespace at all.
-admitting="$(jq -c '.spec | ((.ingress // []) + [(.specs // [])[].ingress // [] | .[]])[] | select(
-  ((.fromEndpoints // []) | any((.matchLabels["k8s:io.kubernetes.pod.namespace"] // "any") as $n | $n == "any" or $n == "ate-system"))
-  or has("fromEntities") or has("fromCIDR") or has("fromCIDRSet")
-  or ((has("fromEndpoints") or has("fromEntities") or has("fromCIDR") or has("fromCIDRSet")) | not))' <<<"${policies}")"
-[[ "$(jq -s 'length' <<<"${admitting}")" == 1 ]] || fail "not exactly one rule admits the gateway: ${admitting}"
-jq -e '(keys == ["fromEndpoints", "toPorts"])
-  and .fromEndpoints == [{"matchLabels": {"app": "atenet-egress", "k8s:io.kubernetes.pod.namespace": "ate-system"}}]
-  and (.toPorts | length == 1) and .toPorts[0].ports == [{"port": "8083", "protocol": "TCP"}]
-  and (.toPorts[0].rules | keys == ["http"]) and (.toPorts[0].rules.http | length == 1)
-  and (.toPorts[0].rules.http[0] | keys == ["method", "path"])' <<<"${admitting}" >/dev/null ||
-  fail "the gateway's rule admits another peer, port or request: ${admitting}"
-method="$(jq -r '.toPorts[0].rules.http[0].method' <<<"${admitting}")"
-path="$(jq -r '.toPorts[0].rules.http[0].path' <<<"${admitting}")"
-[[ "${method}" == '^POST$' ]] || fail "another method is admitted: ${method}"
-[[ "${path}" == ^* && "${path}" == *'$' ]] || fail "the path is not anchored: ${path}"
-for needed in BootstrapService/GetBootstrapConfig TaskStoreService/CreateTask TaskStoreService/UpdateTask TaskStoreService/GetTask TaskStoreService/ListTasks TaskStoreService/SettleTask; do
-  grep -Eqx -- "${path}" <<<"/kagent.runtime.v1.${needed}" || fail "a run may not call ${needed}"
-done
-for refused in /kagent.api.v1.AgentService/UpdateAgent /kagent.api.v1.EgressPolicyService/UpdateEgressPolicy \
-  /kagent.api.v1.ScheduledRunService/TriggerScheduledRun /kagent.runtime.v1.MemoryService/Delete \
-  /grpc.reflection.v1.ServerReflection/ServerReflectionInfo /api/a2a/agentic-engineer/agentic-engineer / \
-  /kagent.runtime.v1.TaskStoreService/../kagent.api.v1.AgentService/UpdateAgent \
-  /kagent.runtime.v1.TaskStoreService/UpdateTask/kagent.api.v1.AgentService/UpdateAgent \
-  '/kagent.runtime.v1.TaskStoreService/UpdateTask?x=/kagent.api.v1.AgentService/UpdateAgent' \
-  /kagent.runtime.v1.TaskStoreService/ /kagentXruntime.v1.TaskStoreService/UpdateTask \
-  /kagent.runtime.v1.TaskStoreService%2F..%2Fx //kagent.runtime.v1.TaskStoreService/UpdateTask; do
-  if grep -Eqx -- "${path}" <<<"${refused}"; then fail "a run may call ${refused}"; fi
-done
+# The reviewed policy, whole. A run needs its start-up bundle and its task's state, and nothing else.
+cat >"${work}/expected.json" <<'EXPECTED'
+{
+  "endpointSelector": {},
+  "ingress": [
+    {"fromEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "kagent"}}]},
+    {
+      "fromEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "ate-system", "app": "atenet-egress"}}],
+      "toPorts": [{
+        "ports": [{"port": "8083", "protocol": "TCP"}],
+        "rules": {"http": [{
+          "method": "^POST$",
+          "path": "^/kagent[.]runtime[.]v1[.](BootstrapService|TaskStoreService)/[A-Za-z]+$"
+        }]}
+      }]
+    },
+    {
+      "fromEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "agentic-engineer", "app": "agentic-engineer-schedule"}}],
+      "toPorts": [{"ports": [{"port": "8083", "protocol": "TCP"}]}]
+    },
+    {
+      "fromEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "cnpg-system"}}],
+      "toPorts": [{"ports": [{"port": "8000", "protocol": "TCP"}, {"port": "5432", "protocol": "TCP"}]}]
+    }
+  ],
+  "egress": [
+    {"toEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "kagent"}}]},
+    {"toEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "ate-system"}}]},
+    {"toEntities": ["kube-apiserver"]},
+    {
+      "toEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "kube-system", "k8s-app": "kube-dns"}}],
+      "toPorts": [{"ports": [{"port": "53", "protocol": "UDP"}, {"port": "53", "protocol": "TCP"}]}]
+    }
+  ]
+}
+EXPECTED
+jq -s '[.[] | select(.kind == "CiliumNetworkPolicy" and .metadata.namespace == "kagent" and .metadata.name == "allow-kagent")] | map(del(.spec.description))' \
+  "${work}/policies.json" >"${work}/actual.json"
+jq -e --slurpfile expected "${work}/expected.json" 'length == 1 and (.[0] | has("specs") | not) and .[0].spec == $expected[0]' "${work}/actual.json" >/dev/null ||
+  fail "the policy is not the reviewed one: $(jq -c . "${work}/actual.json")"
+
+# The others that can reach this namespace's pods: its own, and the clusterwide ones that do not select
+# another namespace. Each rule must name where it admits from, and that must not be Substrate's
+# namespace, the runs' namespace, nodes' workloads, or everywhere. One evaluation over all of them, so
+# an error in it fails the test instead of skipping a policy.
+jq -s '
+  def specs: [.spec] + (.specs // []) | map(select(. != null));
+  def namespace: .endpointSelector.matchLabels["k8s:io.kubernetes.pod.namespace"] // "kagent";
+  def names_source:
+    (keys - ["fromEndpoints", "toPorts", "icmps", "authentication"] | length == 0)
+    and (.fromEndpoints // [] | length > 0)
+    and all(.fromEndpoints[]; (.matchLabels["k8s:io.kubernetes.pod.namespace"] // "everywhere")
+      | IN("everywhere", "ate-system", "agentic-engineer") | not);
+  map(select(.metadata.name != "allow-kagent" or .metadata.namespace != "kagent"))
+  | map(select(.metadata.namespace == "kagent"
+      or (.kind == "CiliumClusterwideNetworkPolicy" and (specs | any(.[]; (has("nodeSelector") | not) and namespace == "kagent")))))
+  | {
+      own: (map(select(.metadata.namespace == "kagent")) | length),
+      clusterwide: (map(select(.kind == "CiliumClusterwideNetworkPolicy")) | length),
+      wrong: (map(select(.kind == "NetworkPolicy" or (specs | any(.[];
+        (.ingress // []) | any(.[]; names_source | not))))) | map(.metadata.name))
+    }' "${work}/policies.json" >"${work}/others.json"
+jq -e '.own >= 1 and .clusterwide >= 1' "${work}/others.json" >/dev/null || fail "no other policy was examined: $(jq -c . "${work}/others.json")"
+jq -e '.wrong == []' "${work}/others.json" >/dev/null || fail "another policy admits more into the namespace: $(jq -c .wrong "${work}/others.json")"
 printf 'PASS: kagent gateway paths\n'
