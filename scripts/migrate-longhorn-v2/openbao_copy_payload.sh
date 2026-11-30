@@ -3,8 +3,11 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 
+# Command errors can name files, so they are discarded. Only these fixed reasons
+# and numbers reach the log.
+exec 3>&2
 fail() {
-  printf '%s\n' 'OPENBAO_OFFLINE_COPY=UNVERIFIED' >&2
+  printf 'OPENBAO_OFFLINE_COPY=UNVERIFIED %s\n' "$*" >&3
   exit 1
 }
 
@@ -21,15 +24,30 @@ owns_mount() {
   ' /proc/self/mountinfo
 }
 
-check_source() {
+# Print why the source cannot be preserved, or nothing when it can: the type,
+# numeric owner, link count, mode and depth of one entry, never its name.
+source_refusal() {
   local path=$1 invalid present
   # A freshly formatted ext4 root can contain an inaccessible recovery directory.
   # The source and destination each keep their own filesystem recovery directory.
   invalid=$(find "$path" -xdev -mindepth 1 \
     \( -path "$path/lost+found" -prune \) -o \
-    \( \( ! -type f ! -type d \) -o ! -uid 100 -o ! -gid 1000 -o \( -type f -links +1 \) \) -printf x -quit) || return 1
-  present=$(find "$path" -xdev -mindepth 1 -maxdepth 1 ! -name lost+found -printf x -quit) || return 1
-  [[ -z "$invalid" && "$present" == x ]]
+    \( \( ! -type f ! -type d \) -o ! -uid 100 -o ! -gid 1000 -o \( -type f -links +1 \) \) \
+    -printf 'type=%y,user=%U,group=%G,links=%n,mode=%m,depth=%d' -quit 2>/dev/null) ||
+    {
+      printf unreadable
+      return
+    }
+  present=$(find "$path" -xdev -mindepth 1 -maxdepth 1 ! -name lost+found -printf x -quit 2>/dev/null) ||
+    {
+      printf unreadable
+      return
+    }
+  if [[ -n "$invalid" ]]; then
+    printf '%s' "$invalid"
+  elif [[ "$present" != x ]]; then
+    printf empty
+  fi
 }
 
 check_destination() {
@@ -50,29 +68,32 @@ archive() (
 )
 
 copy_checked() {
-  local source=$1 target=$2 before after
+  local name=$1 source=/source-$1 target=/destination-$1 before after
   # Hash logical contents and metadata. Sparse transfer archives can include
   # process-specific names and filesystem-specific hole maps.
-  before=$(archive "$source" | sha256sum) || return 1
+  before=$(archive "$source" | sha256sum) || fail "$name=read"
   archive "$source" --sparse | tar --extract --file=- --directory="$target" \
-    --acls --xattrs --same-permissions --no-same-owner || return 1
-  sync -f "$target" || return 1
-  after=$(archive "$target" | sha256sum) || return 1
-  [[ "$before" == "$after" ]]
+    --acls --xattrs --same-permissions --no-same-owner || fail "$name=write"
+  sync -f "$target" || fail "$name=flush"
+  after=$(archive "$target" | sha256sum) || fail "$name=reread"
+  [[ "$before" == "$after" ]] || fail "$name=differs"
 }
 
-[[ "$(id -u)" == 100 && "$(id -g)" == 1000 ]] || fail
-for path in /source-data /source-audit; do
-  owns_mount "$path" ro || fail
-  check_source "$path" 2>/dev/null || fail
+[[ "$(id -u)" == 100 && "$(id -g)" == 1000 ]] || fail identity
+refusals=()
+for name in data audit; do
+  owns_mount "/source-$name" ro || fail "source-$name=mount"
+  refusal=$(source_refusal "/source-$name") || fail "source-$name=unreadable"
+  [[ -z "$refusal" ]] || refusals+=("source-$name=$refusal")
 done
-for path in /destination-data /destination-audit; do
-  owns_mount "$path" rw || fail
-  check_destination "$path" 2>/dev/null || fail
+[[ ${#refusals[@]} -eq 0 ]] || fail "${refusals[@]}"
+for name in data audit; do
+  owns_mount "/destination-$name" rw || fail "destination-$name=mount"
+  check_destination "/destination-$name" 2>/dev/null || fail "destination-$name=not-empty"
 done
-roots=$(stat -c '%d:%i' /source-data /source-audit /destination-data /destination-audit | sort -u | wc -l) || fail
-[[ "$roots" -eq 4 ]] || fail
+roots=$(stat -c '%d:%i' /source-data /source-audit /destination-data /destination-audit | sort -u | wc -l) || fail roots
+[[ "$roots" -eq 4 ]] || fail roots
 
-copy_checked /source-data /destination-data >/dev/null 2>&1 || fail
-copy_checked /source-audit /destination-audit >/dev/null 2>&1 || fail
+copy_checked data >/dev/null 2>&1
+copy_checked audit >/dev/null 2>&1
 printf '%s\n' 'OPENBAO_OFFLINE_COPY=VERIFIED data=1 audit=1'

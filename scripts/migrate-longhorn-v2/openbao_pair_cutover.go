@@ -12,21 +12,24 @@ func runOpenBaoPairCutover(ctx context.Context, c client, input openBaoPairInput
 		return errOpenBaoProviderStorage
 	}
 	plan, err := observeOpenBaoPairPlan(ctx, c, input.Member, run, source)
-	if err != nil || plan.Input != input {
-		return errOpenBaoProviderStorage
+	if err != nil {
+		return fmt.Errorf("OpenBao plan for %s: %w", input.Member, err)
+	}
+	if plan.Input != input {
+		return fmt.Errorf("OpenBao confirmed storage digest: %w", errOpenBaoProviderStorage)
 	}
 	proveFollower := func(ctx context.Context, member benchmarkResource) error {
 		return verifyOpenBaoRaftMember(ctx, c, member, release, true)
 	}
 	if err := proveFollower(ctx, plan.Original.Member); err != nil {
-		return err
+		return fmt.Errorf("OpenBao follower proof: %w", err)
 	}
 	preflight := openBaoPairJournal{client: c, record: openBaoPairRecord{Plan: plan}}
 	if _, err := preflight.readEvictionSource(ctx, token); err != nil {
-		return err
+		return fmt.Errorf("OpenBao eviction source: %w", err)
 	}
 	if err := verifyLonghornV2RetainClass(ctx, c); err != nil {
-		return err
+		return fmt.Errorf("the Longhorn V2 storage class: %w", err)
 	}
 	activation := temporaryV2Activation{c: c, source: source, owner: run, pools: c.inventoryPools}
 	var previous openBaoPairRecord
@@ -48,10 +51,10 @@ func runOpenBaoPairCutover(ctx context.Context, c client, input openBaoPairInput
 	}
 	capacity, err := activation.observeRecoveryStorage(ctx, requestedSize)
 	if err != nil {
-		return err
+		return fmt.Errorf("the Longhorn V2 capacity: %w", err)
 	}
 	if err := archiveRestoredOpenBaoAttempt(ctx, c, plan, token, expectedArchive); err != nil {
-		return err
+		return fmt.Errorf("OpenBao earlier attempt: %w", err)
 	}
 	if prior != "" {
 		if err := writeRestoredOpenBaoArchive(ctx, c, source, previous, expectedArchive); err != nil {

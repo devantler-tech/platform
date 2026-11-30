@@ -105,7 +105,7 @@ func (j *openBaoPairJournal) recordVerifiedCopy(ctx context.Context, copyPod, po
 	plan := r.Plan
 	desired := plan.copyPod()
 	name := text(desired, "metadata", "name")
-	if err := waitReadyWithin(ctx, 12*time.Minute, func(ctx context.Context) error {
+	if err := waitReadyWithin(ctx, 50*time.Minute, func(ctx context.Context) error {
 		pod, err := j.client.get(ctx, "pod", openBaoNamespace, name, false)
 		if err != nil {
 			return err
