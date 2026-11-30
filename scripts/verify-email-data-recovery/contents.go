@@ -174,13 +174,14 @@ func (before storeContents) compare(after storeContents) (counts []int, equal bo
 	return counts, !slices.ContainsFunc(counts[1:], func(n int) bool { return n != 0 })
 }
 
-// reportDifferences adds the counts that a verdict may carry.
+// reportDifferences adds the counts that a verdict may carry. The log is public, so the
+// number of messages is not one of them, and 1000 means that many or more.
 func (r *rehearsalReport) reportDifferences(counts []int) {
-	names := []string{"contents_total", "contents_missing", "contents_added", "differ_blob"}
+	names := []string{"contents_missing", "contents_added", "differ_blob"}
 	for _, field := range contentFields {
 		names = append(names, "differ_"+field)
 	}
 	for n, name := range names {
-		r.add(name, counts[n])
+		r.add(name, min(counts[n+1], 1000))
 	}
 }

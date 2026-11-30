@@ -99,7 +99,7 @@ func TestRehearsalReportsWhichFieldsDiffer(t *testing.T) {
 	})
 	receipt, rc := f.run(t.Context())
 	if rc != 2 || !strings.HasPrefix(receipt, "EMAIL_STORE_REHEARSAL=FAILED stage=server-contents-differ ") ||
-		!strings.HasSuffix(receipt, " contents_total=3 contents_missing=0 contents_added=0 differ_blob=0 differ_thread=1 differ_mailboxes=0 differ_keywords=1 differ_received=0 differ_size=0 differ_message_id=0 differ_bytes=0 cleanup=VERIFIED\n") || strings.Contains(receipt, "private") {
+		!strings.HasSuffix(receipt, " contents_missing=0 contents_added=0 differ_blob=0 differ_thread=1 differ_mailboxes=0 differ_keywords=1 differ_received=0 differ_size=0 differ_message_id=0 differ_bytes=0 cleanup=VERIFIED\n") || strings.Contains(receipt, "private") {
 		t.Fatal(receipt)
 	}
 }
@@ -220,5 +220,13 @@ func TestContentsReadOnlyTheNewestBytesAndEveryMessage(t *testing.T) {
 	}
 	if _, err := person.contents(t.Context()); err == nil || err.Error() != "contents-read-download-shape" {
 		t.Errorf("nothing to read: %v", err)
+	}
+}
+
+func TestDifferencesDoNotTellTheNumberOfMessages(t *testing.T) {
+	var report rehearsalReport
+	report.reportDifferences(append([]int{4321, 4321, 1000, 999}, make([]int, len(contentFields))...))
+	if got := strings.Join(report.measures[:3], " "); got != "contents_missing=1000 contents_added=1000 differ_blob=999" || len(report.measures) != 3+len(contentFields) {
+		t.Fatalf("a verdict would print %q", report.measures)
 	}
 }
