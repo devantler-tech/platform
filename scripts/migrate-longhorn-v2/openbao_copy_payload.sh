@@ -34,9 +34,15 @@ source_refusal() {
     \( -path "$path/lost+found" -prune \) -o \
     \( \( ! -type f ! -type d \) -o ! -uid 100 -o ! -gid 1000 -o \( -type f -links +1 \) \) \
     -printf 'type=%y,user=%U,group=%G,links=%n,mode=%m,depth=%d' -quit 2>/dev/null) ||
-    { printf unreadable; return; }
+    {
+      printf unreadable
+      return
+    }
   present=$(find "$path" -xdev -mindepth 1 -maxdepth 1 ! -name lost+found -printf x -quit 2>/dev/null) ||
-    { printf unreadable; return; }
+    {
+      printf unreadable
+      return
+    }
   if [[ -n "$invalid" ]]; then
     printf '%s' "$invalid"
   elif [[ "$present" != x ]]; then
