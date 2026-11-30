@@ -52,6 +52,7 @@
                           grep -q '^regular ' /tmp/original || refuse "the original holds no files"
                           if [ -e "$copied" ]; then
                             cmp /tmp/original "$copied" || refuse "the original changed after it was copied"
+                            rm -f /tmp/original
                             echo "already copied"
                             exit 0
                           fi
@@ -59,6 +60,8 @@
                           entries /data >/tmp/stale
                           [ ! -s /tmp/stale ] || [ -e "$started" ] || refuse "the V2 claim holds data this copy did not write"
                           touch "$started"
+                          # A copied directory can be read-only, which would keep its files from going.
+                          xargs -0 -r chmod -R u+rwx -- </tmp/stale || true
                           xargs -0 -r rm -rf -- </tmp/stale
                           entries /original | xargs -0 -r -I {} cp -a -- {} /data/
                           sync
@@ -68,6 +71,7 @@
                           sync
                           mv "$started" "$copied"
                           sync
+                          rm -f /tmp/original /tmp/data /tmp/stale
                           echo "copied $(grep -c '^regular ' "$copied") files"
                       securityContext:
                         allowPrivilegeEscalation: false
