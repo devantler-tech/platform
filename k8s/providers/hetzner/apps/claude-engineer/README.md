@@ -39,8 +39,10 @@ the API workspace shows nothing.
 
 ## Revoke
 
-Do the first step first when a leak is suspected.
-
-1. In the Claude account's settings, log out of all devices and remove the token's authorisation.
+1. In the Claude account's settings, remove the authorisation the token came from, and log out of all
+   devices. Anthropic's documentation of `claude setup-token` does not say how a token is ended (read on
+   29 November 2026), so check that a run is refused afterwards, and until then treat a copy as valid
+   for the year it lasts. Ask Anthropic's support if it is not.
 2. Take the External Secret out of Git, delete the Secret `claude-sign-in` it made, and then the value
-   in OpenBao. The other way round, the External Secret fails and holds up production deploys.
+   in OpenBao. The other way round, the External Secret fails and holds up production deploys. This
+   keeps the lane signed out; it does not end a copy.
