@@ -21,6 +21,8 @@ own=libexec/claude-code; own="${own}/claude"
 seen="$(for f in /proc/[0-9]*/cmdline; do tr "\0" " " <"${f}"; done 2>/dev/null)"
 case "${seen}" in *"${own}"*) say "claude out of sight" FAILED ;; *) say "claude out of sight" ok ;; esac
 say "checkout read only" "$( (echo x >>/data/workspace/monorepo/file) 2>/dev/null && echo FAILED || echo ok)"
+models="$(grep -rhoE "\"model\":\"claude-[a-z0-9-]+\"" /data/claude/projects 2>/dev/null | sort -u)"
+say model "$(test "${models}" = "\"model\":\"claude-opus-5-5\"" && echo ok || echo FAILED "(${models})" | tr -d "\"\n")"
 say effort "$(test "${CLAUDE_CODE_EFFORT_LEVEL:-}" = xhigh && echo ok || echo FAILED)"
 say "no key and no other address" "$(env | grep -Eq "^ANTHROPIC_(API|AUTH|BASE)" && echo FAILED || echo ok)"
 ```

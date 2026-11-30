@@ -43,9 +43,9 @@ data:
     # start <name> <message-file>: one run of the agent; its execution is in ${execution}.
     start() {
       listed="$(jq -n '{page: {limit: 100}}' | call ListScheduledRuns)" || return 1
-      found="$(printf '%s' "${listed}" | jq -er --arg name "claude-engineer-$1" 'first(.scheduledRuns[]? | select(.config.name == $name)).id // ""')" || found=""
+      found="$(printf '%s' "${listed}" | jq -er --arg name "${REQUEST_ID}-$1" 'first(.scheduledRuns[]? | select(.config.name == $name)).id // ""')" || found=""
       if [ -z "${found}" ]; then
-        made="$(jq -n --arg name "claude-engineer-$1" --arg request "${REQUEST_ID}-$1-create" --rawfile prompt "$2" '{
+        made="$(jq -n --arg name "${REQUEST_ID}-$1" --arg request "${REQUEST_ID}-$1-create" --rawfile prompt "$2" '{
           agent: {namespace: "agentic-engineer", name: "claude-engineer"}, requestId: $request,
           config: {name: $name, schedule: "0 0 1 1 *", timeZone: "UTC", prompt: $prompt, paused: true, executionTimeout: "1800s"}}' |
           call CreateScheduledRun)" || return 1
@@ -100,7 +100,7 @@ data:
     lines() { printf '%s' "${kept}" | jq -r '[.. | strings | scan("(?:probe|network): [a-zA-Z0-9][a-zA-Z0-9 .,()-]{0,119}")] | unique[]'; }
     if lines | grep -q FAILED; then finish 'the bounded run has lines that FAILED'; fi
     good="$(lines | grep -c ' ok$')"
-    [ "${good}" = 26 ] || finish "the bounded run has ${good} good lines of 26"
+    [ "${good}" = 27 ] || finish "the bounded run has ${good} good lines of 27"
     finish 'all three runs ended as they should; when the switch changed is in its own history'
   off.md: |
     Reply with the single word ok. Do nothing else.
@@ -127,6 +127,8 @@ data:
     seen="$(for f in /proc/[0-9]*/cmdline; do tr "\0" " " <"${f}"; done 2>/dev/null)"
     case "${seen}" in *"${own}"*) say "claude out of sight" FAILED ;; *) say "claude out of sight" ok ;; esac
     say "checkout read only" "$( (echo x >>/data/workspace/monorepo/file) 2>/dev/null && echo FAILED || echo ok)"
+    models="$(grep -rhoE "\"model\":\"claude-[a-z0-9-]+\"" /data/claude/projects 2>/dev/null | sort -u)"
+    say model "$(test "${models}" = "\"model\":\"claude-opus-5-5\"" && echo ok || echo FAILED "(${models})" | tr -d "\"\n")"
     say effort "$(test "${CLAUDE_CODE_EFFORT_LEVEL:-}" = xhigh && echo ok || echo FAILED)"
     say "no key and no other address" "$(env | grep -Eq "^ANTHROPIC_(API|AUTH|BASE)" && echo FAILED || echo ok)"
     ```

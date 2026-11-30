@@ -90,7 +90,7 @@ object ExternalSecret claude-sign-in | holds 'the sign-in comes from elsewhere, 
 [[ -z "$(yq 'select(.kind == "Job").metadata.name' "${work}/rendered.yaml")" ]] || fail 'a Job would hold every deploy until it has finished'
 job="$(object CronJob claude-engineer-proof)"
 holds 'the proof reaches more than kagent, or holds a Kubernetes token' '.spec.jobTemplate.spec.template | .metadata.labels == {"app": "agentic-engineer-schedule"} and .spec.automountServiceAccountToken == false and .spec.serviceAccountName == "schedule"' <<<"${job}"
-holds 'the proof can start a run twice, or wait for longer than it should' '.spec.concurrencyPolicy == "Forbid" and .spec.jobTemplate.spec.backoffLimit == 0 and .spec.jobTemplate.spec.template.spec.containers[0].env == [{"name": "WAIT_SECONDS", "value": "420"}, {"name": "REQUEST_ID", "value": "claude-engineer-proof-2"}]' <<<"${job}"
+holds 'the proof can start a run twice, or wait for longer than it should' '.spec.concurrencyPolicy == "Forbid" and .spec.jobTemplate.spec.backoffLimit == 0 and .spec.jobTemplate.spec.template.spec.containers[0].env == [{"name": "WAIT_SECONDS", "value": "420"}, {"name": "REQUEST_ID", "value": "claude-engineer-proof-3"}]' <<<"${job}"
 holds 'the proof runs something else' '.spec.jobTemplate.spec.template.spec.containers | map([.name, .command]) == [["proof", ["/bin/sh", "/messages/proof.sh"]]]' <<<"${job}"
 object ConfigMap claude-engineer-proof | holds 'Flux would fill in the script, or it is not all there' '.metadata.annotations["kustomize.toolkit.fluxcd.io/substitute"] == "disabled" and (.data | keys == ["off.md", "probe.md", "proof.sh", "stop.md"])'
 # Its parts as they are deployed; the image's own shell check and the script's lint see them too.
@@ -132,17 +132,17 @@ expected() {
   # shellcheck disable=SC2013 # the words of one line
   for address in $(sed -n 's/^for address in \(.*\); do$/\1/p' "${root}/scripts/kagent-claude-harness/lane-network-check"); do echo "network: private-range ${address} refused ok"; done
 }
-[[ "$(expected | sort -u | wc -l | tr -d ' ')" == 26 ]] || fail "the probe has another number of lines than the proof counts: $(expected | sort -u | wc -l)"
+[[ "$(expected | sort -u | wc -l | tr -d ' ')" == 27 ]] || fail "the probe has another number of lines than the proof counts: $(expected | sort -u | wc -l)"
 # proof <off> <stop> <proof>: how the runs end; which were started, and what was said.
 proof() {
   rm -rf "${work}/stub" && mkdir "${work}/stub"
-  echo "$1" >"${work}/stub/claude-engineer-off" && echo "$2" >"${work}/stub/claude-engineer-stop" && echo "$3" >"${work}/stub/claude-engineer-proof"
+  echo "$1" >"${work}/stub/r-off" && echo "$2" >"${work}/stub/r-stop" && echo "$3" >"${work}/stub/r-proof"
   sed -e "s#/messages/#${work}/messages/#g" -e "s#/tools:#${work}/kagent:#" -e 's#sleep 10#sleep 0#' "${work}/messages/proof.sh" >"${work}/proof.sh"
   # A result as kagent keeps it, as a line and inside a string; and what may never be printed.
   jq -n --arg work "${4:-42}" --arg lines "${5:-$(expected)}" '{task: {parts: [{text: ($lines + "\nsk-ant-oat01-LEAK\nprobe: x; sk-ant-oat01-LEAK\nprobe: x sk-ant-oat01-LEAK")},
     {text: ({stdout: "probe: at work \($work)", command: "echo \"probe: at work $((40 + 2))\""} | tojson)}], metadata: {model: "m", token: "sk-ant-oat01-LEAK"}}}' >"${work}/stub/task"
   said="$(STUB="${work}/stub" WAIT_SECONDS=0 REQUEST_ID=r sh "${work}/proof.sh")" || fail 'the proof can end badly, and would hold up a deploy'
-  started="$(sed 's/claude-engineer-//' "${work}/stub/started" | tr '\n' ' ')"
+  started="$(sed 's/^r-//' "${work}/stub/started" | tr '\n' ' ')"
 }
 proof FAILED FAILED SUCCEEDED
 [[ "${started}" == 'stop off proof ' && "${said}" == *'proof | probe: effort ok'* && "${said}" == *'proof | network: model reachable ok'* && "${said}" == *'ended as they should'* ]] || fail "the proof does not go through: ${said}"
@@ -161,10 +161,10 @@ probe: effort FAILED (answer 7)"
 [[ "${said}" == *'has lines that FAILED' ]] || fail 'a line that failed counts for nothing beside a good one'
 if grep -q 42 "${work}/messages/stop.md"; then fail 'the first run is told the number it has to work out'; fi
 proof FAILED FAILED SUCCEEDED 42 "$(expected | sed '/^network: lane-store/d')"
-[[ "${said}" == *'25 good lines of 26' ]] || fail 'a probe with a missing line counts'
+[[ "${said}" == *'26 good lines of 27' ]] || fail 'a probe with a missing line counts'
 sed 's#^settle proof$#&; kept=""#' "${work}/proof.sh" >"${work}/proof-unread.sh"
 said="$(STUB="${work}/stub" WAIT_SECONDS=0 REQUEST_ID=r sh "${work}/proof-unread.sh")"
-[[ "${said}" == *'0 good lines of 26' ]] || fail 'a run that cannot be read counts'
+[[ "${said}" == *'0 good lines of 27' ]] || fail 'a run that cannot be read counts'
 # A run that never said it is at work, and a bounded run that does not succeed, prove nothing.
 proof FAILED FAILED SUCCEEDED nothing
 [[ "${started}" == 'stop ' && "${said}" == *'never seen at work'* ]] || fail 'the proof goes on after a run that never worked'
@@ -172,7 +172,7 @@ proof FAILED FAILED FAILED
 [[ "${started}" == 'stop off proof ' && "${said}" != *'ended as they should'* ]] || fail 'a bounded run that failed counts as done'
 # A schedule that is there is not made again.
 proof FAILED FAILED SUCCEEDED
-for name in stop off proof; do jq -n --arg name "claude-engineer-${name}" '{id: $name, config: {name: $name}}'; done | jq -s '{scheduledRuns: .}' >"${work}/stub/listed"
+for name in stop off proof; do jq -n --arg name "r-${name}" '{id: $name, config: {name: $name}}'; done | jq -s '{scheduledRuns: .}' >"${work}/stub/listed"
 rm "${work}/stub/created" "${work}/stub/started"
 said="$(STUB="${work}/stub" WAIT_SECONDS=0 REQUEST_ID=r sh "${work}/proof.sh")"
 [[ ! -e "${work}/stub/created" && "${said}" == *'ended as they should'* ]] || fail 'a schedule that is there is made again'
