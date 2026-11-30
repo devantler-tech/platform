@@ -664,12 +664,12 @@ func TestDiscardDoesNotFollowALinkedTarget(t *testing.T) {
 			finishedCopy(t, f.target)
 		}
 		before := volumeFiles(t, f.target)
-		real := f.target
+		volume := f.target
 		f.target += "-link"
-		if err := os.Symlink(real, f.target); err != nil {
+		if err := os.Symlink(volume, f.target); err != nil {
 			t.Fatal(err)
 		}
-		if claimed, err := migrateStore(context.Background(), f.migration); claimed || err == nil || volumeFiles(t, real) != before {
+		if claimed, err := migrateStore(context.Background(), f.migration); claimed || err == nil || volumeFiles(t, volume) != before {
 			t.Errorf("%q: a linked target was discarded", generation)
 		}
 	}
