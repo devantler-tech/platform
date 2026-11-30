@@ -161,7 +161,11 @@ spec:
                    ~/lane-memory/ stays empty on a first run. A listing or download you
                    cannot complete stops the run: release the lease with the UNLOCK of
                    step 4, upload nothing and report it.
-                3. Shallow-clone devantler-tech/monorepo, read its AGENTS.md, load the
+                3. Work in a shallow clone of devantler-tech/monorepo at
+                   /data/workspace/monorepo. The image's claude wrapper makes it and
+                   starts the session there, so the clone's .claude/ settings, hooks,
+                   agents and skills are loaded; only if that folder is missing,
+                   clone it there. Read its AGENTS.md, load the
                    agentic-engineering plugin, then read its agentic-engineer role,
                    /opt/agent-plugins/agentic-engineering/agents/agentic-engineer.agent.md,
                    and follow it as this scheduled run. That file is the entrypoint;
@@ -171,8 +175,9 @@ spec:
                    Follow the consumer contract and fail closed on missing deployment
                    facts. Do not duplicate the role here.
                    The plugin is loaded with --plugin-dir from
-                   /opt/agent-plugins/agentic-engineering, so there is no plugin
-                   registry, and the clone's libraries/agent-plugins stays empty: pass
+                   /opt/agent-plugins/agentic-engineering; the plugin registry, if
+                   any, names that copy only for the surveyor's hook, and the
+                   clone's libraries/agent-plugins stays empty: pass
                    `--installed /opt/agent-plugins/agentic-engineering` to
                    plugin-definition-currency.sh, and run the plugin's bundled scripts,
                    such as count-unresolved-review-threads.sh, from its scripts/ folder

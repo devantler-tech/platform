@@ -91,7 +91,8 @@ RUN mkdir -p /usr/local/libexec/claude-code && \
     mv /usr/local/bin/claude /usr/local/libexec/claude-code/claude
 COPY --chmod=0755 claude /usr/local/bin/claude
 COPY --chmod=0755 lane-redact /usr/local/bin/lane-redact
-RUN claude --version && \
+# The wrapper clones the monorepo with git and edits the plugin registry with jq.
+RUN claude --version && git --version && jq --version && \
     test -f /opt/agent-plugins/agentic-engineering/.claude-plugin/plugin.json
 
 # The base image's kagent user, home and entrypoint.
