@@ -34,7 +34,9 @@ def full:
   .metadata.labels["velero.io/schedule-name"] == "velero-daily-full" and
   .spec.includedNamespaces == ["*"] and
   (["kube-system", "velero"] - $excluded) == [] and
-  ($excluded - ["kube-system", "velero", "longhorn-benchmark"]) == [] and
+  # Backups from before flux-system was left out stay eligible: a rebuild never
+  # restores that namespace from either kind.
+  ($excluded - ["kube-system", "velero", "longhorn-benchmark", "flux-system"]) == [] and
   .spec.includeClusterResources != false and
   (.spec.includedResources | includes_all) and
   (.spec.includedNamespaceScopedResources | includes_all) and

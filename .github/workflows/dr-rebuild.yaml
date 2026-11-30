@@ -385,6 +385,7 @@ jobs:
             excludedNamespaces:
               - kube-system
               - velero
+              - flux-system
           EOF
           phase=""
           for i in $(seq 1 180); do
