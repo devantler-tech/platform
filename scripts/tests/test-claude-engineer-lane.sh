@@ -148,6 +148,10 @@ proof SUCCEEDED FAILED SUCCEEDED
 # A line that failed, one that is missing, and a run that cannot be read prove nothing.
 proof FAILED FAILED SUCCEEDED 42 "$(expected | sed 's/^probe: effort ok$/probe: effort FAILED/')"
 [[ "${started}" == 'stop off proof ' && "${said}" != *'ended as they should'* && "${said}" == *FAILED* ]] || fail 'a probe with a line that failed counts'
+proof FAILED FAILED SUCCEEDED 42 "$(expected)
+probe: effort FAILED (answer 7)"
+[[ "${said}" == *'has lines that FAILED' ]] || fail 'a line that failed counts for nothing beside a good one'
+if grep -q 42 "${lane}/proof/stop.md"; then fail 'the first run is told the number it has to work out'; fi
 proof FAILED FAILED SUCCEEDED 42 "$(expected | sed '/^network: lane-store/d')"
 [[ "${said}" == *'25 good lines of 26' ]] || fail 'a probe with a missing line counts'
 sed 's#^settle proof$#&; kept=""#' "${work}/proof.sh" >"${work}/proof-unread.sh"
