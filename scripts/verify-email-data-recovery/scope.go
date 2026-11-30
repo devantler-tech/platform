@@ -7,7 +7,7 @@ import (
 
 type invocation struct {
 	run, revision, namespace string
-	readOnly                 bool
+	readOnly, rehearsal      bool
 }
 
 const recoveryPreflightConfirm = "verify-email-data-recovery-preflight"
@@ -27,13 +27,13 @@ func (i invocation) permitsMutation(kind, namespace, name string) bool {
 	if namespace == i.namespace {
 		switch kind {
 		case "Pod":
-			return name == "reader"
+			return name == "reader" || (i.rehearsal && rehearsalPod(name))
 		case "PersistentVolumeClaim":
-			return name == "data"
+			return name == "data" || (i.rehearsal && name == migratedClaim)
 		case "ConfigMap":
 			return name == "datastore"
 		case "Secret":
-			return name == "storage-key" || name == "test-authentication"
+			return name == "storage-key" || name == "test-authentication" || (i.rehearsal && name == setupInputs)
 		case "CiliumNetworkPolicy":
 			return name == "isolation"
 		}
@@ -41,7 +41,7 @@ func (i invocation) permitsMutation(kind, namespace, name string) bool {
 	if namespace == "velero" {
 		switch kind {
 		case "Backup":
-			return name == i.namespace+"-backup"
+			return !i.rehearsal && name == i.namespace+"-backup"
 		case "DataDownload":
 			return name == i.namespace+"-download"
 		}
@@ -65,9 +65,9 @@ func authorizeDataRecovery(env func(string) string) (invocation, error) {
 	}
 	run, revision := env("GITHUB_RUN_ID"), env("GITHUB_SHA")
 	confirm := env("EMAIL_DATA_RECOVERY_CONFIRM")
-	if (confirm != "verify-email-data-recovery" && confirm != recoveryPreflightConfirm) ||
+	if (confirm != "verify-email-data-recovery" && confirm != recoveryPreflightConfirm && confirm != rehearsalConfirm) ||
 		!recoveryRunPattern.MatchString(run) || !recoveryRevisionPattern.MatchString(revision) {
 		return invocation{}, errors.New("dispatch")
 	}
-	return invocation{run: run, revision: revision, namespace: "email-data-recovery-" + run, readOnly: confirm == recoveryPreflightConfirm}, nil
+	return invocation{run: run, revision: revision, namespace: "email-data-recovery-" + run, readOnly: confirm == recoveryPreflightConfirm, rehearsal: confirm == rehearsalConfirm}, nil
 }

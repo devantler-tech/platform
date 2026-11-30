@@ -12,11 +12,12 @@ type boundaryAPI struct {
 	objects           map[string]object
 	writes            int
 	lostAck, replaced bool
+	admit             func(object)
 }
 
 // The fixture stores objects by manifest kind, while kubectl reads use GVRs.
 func fixtureReadKind(resource string) string {
-	for kind, name := range map[string]string{"Backup": "backups.velero.io", "PodVolumeBackup": "podvolumebackups.velero.io", "DataDownload": "datadownloads.velero.io", "BackupStorageLocation": "backupstoragelocations.velero.io", "BackupRepository": "backuprepositories.velero.io"} {
+	for kind, name := range map[string]string{"Schedule": "schedules.velero.io", "Backup": "backups.velero.io", "PodVolumeBackup": "podvolumebackups.velero.io", "DataDownload": "datadownloads.velero.io", "BackupStorageLocation": "backupstoragelocations.velero.io", "BackupRepository": "backuprepositories.velero.io"} {
 		if resource == name {
 			return kind
 		}
@@ -36,6 +37,9 @@ func (a *boundaryAPI) call(_ context.Context, input []byte, args ...string) ([]b
 			return nil, errors.New("manifest")
 		}
 		child(o, "metadata")["uid"] = "created-resource-uid"
+		if a.admit != nil {
+			a.admit(o)
+		}
 		a.objects[text(o, "kind")] = o
 		if a.lostAck {
 			return nil, errors.New("connection-lost")

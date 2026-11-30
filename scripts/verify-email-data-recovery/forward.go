@@ -151,11 +151,17 @@ func (d *recoveryDriver) forward(ctx context.Context, ns, pod, uid string) (stri
 			return nil
 		}
 		ref := ownedReference{kind: "Pod", name: pod, namespace: ns, uid: uid}
-		if ns != d.i.namespace || pod != "reader" {
+		want := recoveryReader(d.i, d.image)
+		if d.i.rehearsal && pod == "server" {
+			want = rehearsalServer(d.i, d.candidate)
+		} else if pod != "reader" {
+			return errors.New("forward-scope")
+		}
+		if ns != d.i.namespace {
 			return errors.New("forward-scope")
 		}
 		o, err := d.owned(ctx, ref)
-		if err != nil || !admittedRecoveryObject(recoveryReader(d.i, d.image), o) {
+		if err != nil || !admittedRecoveryObject(want, o) {
 			return errors.New("forward-reader")
 		}
 		return nil

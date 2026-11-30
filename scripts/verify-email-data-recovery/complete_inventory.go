@@ -122,7 +122,7 @@ func (d *recoveryDriver) platformObject(ctx context.Context, b namespaceinventor
 // readerEndpoint accepts Cilium's endpoint for this invocation's reader Pod
 // only, bound by its owner's created UID, which outlives the Pod's removal.
 func (d *recoveryDriver) readerEndpoint(ctx context.Context, b namespaceinventory.Binding) (bool, error) {
-	if b.Name != "reader" {
+	if b.Name != "reader" && (!d.i.rehearsal || !rehearsalPod(b.Name)) {
 		return false, nil
 	}
 	endpoint, found, err := d.lookup(ctx, "ciliumendpoints.cilium.io", b.Name, b.Namespace)
@@ -139,5 +139,5 @@ func (d *recoveryDriver) readerEndpoint(ctx context.Context, b namespaceinventor
 		return false, nil
 	}
 	owner := owners[0]
-	return text(owner, "apiVersion") == "v1" && text(owner, "kind") == "Pod" && text(owner, "name") == "reader" && d.created[text(owner, "uid")], nil
+	return text(owner, "apiVersion") == "v1" && text(owner, "kind") == "Pod" && text(owner, "name") == b.Name && d.created[text(owner, "uid")], nil
 }

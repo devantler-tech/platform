@@ -465,10 +465,12 @@ that no server on the node has open, an empty target, an answer to every questio
 of the tool, and, in a scratch copy without any mail, an empty outgoing queue, every
 account and no unknown loss. Then it puts a marker that both profiles refuse on the
 target, copies and compares the whole store, and accepts exactly the reported losses
-in `migration-losses.txt`: settings that 1.x does not have. The marker of a 1.x store
+in `migration-losses.txt`: settings that 1.x does not have. A line that is not
+accepted is printed only as a count and words of `migration-words.txt`. The marker of a 1.x store
 replaces the first one last. The tool's state, which its rollback needs and which
-holds secrets, stays beside the store in `.private-mail-migration`. Nothing runs the
-command yet. Its exit says what to do with the new volume:
+holds secrets, stays beside the store in `.private-mail-migration`. Only the
+rehearsal of the recovery proof runs the command, on a restored backup
+(`scripts/verify-email-data-recovery/README.md`). Its exit says what to do with the new volume:
 
 - 0: the store is migrated and verified.
 - 2: nothing was written. Both volumes can be used again.
@@ -488,6 +490,8 @@ survive, and the tool does not report all of them:
 - Sign-ins of web applications end, and calendar, contact and file apps fetch
   everything once more. The search index is built again.
 - The spam rules stay those of 0.16 until the update-rules task has run.
+- A task that waits to merge two conversations refuses the migration. A server that
+  runs in its recovery mode never runs such a task, so it must not receive mail.
 
 A coordinated upgrade requires the
 [upstream migration procedure](https://stalw.art/docs/migration/upgrade-0-16/):

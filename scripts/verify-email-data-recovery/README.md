@@ -136,6 +136,51 @@ written to a new volume encrypted with a new diagnostic key. The in-cluster
 restore uses the running cluster's repository credential, so this workflow does
 not show that an independently held copy of that password opens the backup.
 
+## Rehearse the migration to 1.2.1
+
+`rehearse-email-store-migration` restores the newest production backup into the same
+isolation and migrates that copy to a second temporary volume. It only reads the
+serving objects. It makes no backup, signs in to no serving account, and is not given
+the app password: it reads the copy as the copy's own recovery administrator, and
+takes the names that the setup declares from the copy. The setup gets generated
+credentials.
+
+1. Select the newest complete receipt of the serving claim, at most 36 hours old.
+2. Start the 0.16 reader on the copy, put one diagnostic folder on it, and count it
+   and digest its messages. Then remove the reader.
+3. `migrate`: the candidate's `private-mail-bootstrap migrate`, with the copy mounted
+   read-only, a memory limit of 1280 MiB and, for its scratch copy, 256 MiB of it as
+   `/tmp`. Its exit 4 is followed by the setup, which mounts the volume anew and decides;
+   the verdict then says `marker_unsynced=1`.
+4. `setup`: the candidate's setup with its readback. It starts only on a volume that
+   holds a finished migration, because it would mark an empty one as made by 1.x.
+5. `server`: the candidate, started as it would serve. The folder, the counts, every
+   message's identity and flags and the bytes of the newest 50 of at most 4 MiB each must be unchanged, the
+   outgoing queue must be empty, and the update-rules task must import the pinned rules.
+
+Every step has no egress. The candidate is the digest in `candidate-image.txt`; while
+that file is empty the rehearsal refuses. The workflow verifies the publisher's
+signature of it before the cluster credential exists, and the cluster verifies it again.
+
+The one line it prints holds counts, sizes and durations:
+`EMAIL_STORE_REHEARSAL=<PASS|REFUSED|FAILED|UNVERIFIED> stage=<step> ... cleanup=<...>`.
+`REFUSED` (exit 3) is the migration's own refusal before it wrote anything, such as
+`migration-outbound-queue`; `FAILED` names a later step.
+`refused_rows` counts the lines of the tool's report that were not accepted, as severity,
+category, object, scope and reason. Each is a word of `migration-words.txt` or `other`.
+The reason `value` is a reviewed loss with another value, and `merge` a conversation
+merge that was pending. After either the copies are
+removed like after a pass. `UNVERIFIED` comes before there is a migration to judge, or
+when the copies of a migration that passed could not all be removed. Cleanup stays subject to the rules above: what
+cannot be identified is retained. `target_peak_mib` is what the file system reported at
+most, sampled each second, and sizes the new serving claim.
+
+Every object of a proof or a rehearsal is excluded from backups by label, and each
+Pod's volumes also by annotation, because the daily backup covers almost every
+namespace. A run does not start while a backup that could hold its namespace is not
+over (`backup-in-progress`), or when one of the live schedules is due before the
+longest run would be over, or cannot be read (`backup-scheduled`).
+
 Local validation is `go test -race ./scripts/verify-email-data-recovery`, `go vet`
 and the package's normal lint check. The native Email configuration fixture also
 runs the real driver client against the pinned server to exercise message

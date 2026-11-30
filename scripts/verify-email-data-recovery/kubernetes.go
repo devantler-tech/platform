@@ -59,6 +59,8 @@ func veleroReadResource(kind string) string {
 		return "podvolumebackups.velero.io"
 	case "DataDownload":
 		return "datadownloads.velero.io"
+	case "Schedule":
+		return "schedules.velero.io"
 	case "BackupStorageLocation":
 		return "backupstoragelocations.velero.io"
 	case "BackupRepository":
@@ -87,6 +89,8 @@ type recoveryDriver struct {
 	created map[string]bool
 	// verdicts are the closed census results of a verified restore.
 	verdicts map[string]string
+	// What only a rehearsal uses: the image that migrates, and the storage it migrates to.
+	candidate, migratedVolume, migratedVolumeUID, migratedPVUID string
 }
 
 func (d *recoveryDriver) lookup(ctx context.Context, kind, name, ns string) (object, bool, error) {
@@ -154,7 +158,7 @@ func (d *recoveryDriver) create(ctx context.Context, o object) (ownedReference, 
 		d.created = map[string]bool{}
 	}
 	d.created[ref.uid] = true
-	if !admittedRecoveryObject(o, actual) {
+	if !admittedRecoveryObject(o, actual) || unexcluded(o, actual) {
 		d.uncertain = true
 		return ref, errors.New("admission")
 	}

@@ -29,7 +29,9 @@ func (mailboxHTTPStatus) Error() string { return "mailbox-http" }
 
 type mailboxClient struct {
 	account, endpoint, password string
-	http                        *http.Client
+	// user replaces the mailbox's own sign-in on a restored copy.
+	user string
+	http *http.Client
 	// disposable marks the restored copy, where a server-side write is harmless.
 	disposable bool
 }
@@ -52,7 +54,11 @@ func (c *mailboxClient) request(ctx context.Context, method, path, contentType s
 	if err != nil {
 		return nil, errors.New("mailbox-request")
 	}
-	req.SetBasicAuth(companyMailbox, c.password)
+	user := companyMailbox
+	if c.user != "" {
+		user = c.user
+	}
+	req.SetBasicAuth(user, c.password)
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}

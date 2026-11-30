@@ -92,7 +92,7 @@ func TestTheWorkflowHandsOverTheAppPasswordAsAPrivateFile(t *testing.T) {
 				continue
 			}
 			holders++
-			if job.Environment != "prod" || step.Env["EMAIL_RECOVERY_APP_PASSWORD"] != "${{ secrets.EMAIL_RECOVERY_APP_PASSWORD }}" {
+			if job.Environment != "prod" || step.Env["EMAIL_RECOVERY_APP_PASSWORD"] != "${{ inputs.confirm != '"+rehearsalConfirm+"' && secrets.EMAIL_RECOVERY_APP_PASSWORD || '' }}" {
 				t.Fatal("the app password must come from the protected environment")
 			}
 			written := strings.Index(step.Run, `printf '%s' "$EMAIL_RECOVERY_APP_PASSWORD" > "$EMAIL_RECOVERY_APP_PASSWORD_FILE"`)
