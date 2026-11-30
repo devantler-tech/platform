@@ -160,6 +160,19 @@
     },
     {
       "customType": "regex",
+      "description": "Track the Codex release the Codex engineer lane installs, together with the checksum of its archive (devantler-tech/monorepo#4941). Stable releases only: their tags are rust-vX.Y.Z, and the pre-releases carry a suffix the versioning does not match.",
+      "managerFilePatterns": [
+        "/^k8s/providers/hetzner/apps/codex-engineer/cron-job\\.yaml$/"
+      ],
+      "matchStrings": [
+        "- name: CODEX_RELEASE\\n\\s+value: (?<currentValue>rust-v[0-9.]+)\\n\\s+- name: CODEX_SHA256\\n\\s+value: (?<currentDigest>[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "openai/codex",
+      "versioningTemplate": "regex:^rust-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+    },
+    {
+      "customType": "regex",
       "description": "Track the Kubernetes version pinned for the prod cluster in ksail.prod.yaml (kubernetesVersion), resolved from the authoritative kubernetes/kubernetes GitHub releases. This pin is the version's ONLY home in the repo, so Renovate edits ksail.prod.yaml to bump it. KSail/Talos own this pin and the docker system-test runs off ksail.yaml (which has no kubernetesVersion), so the built-in kubernetes/flux managers — scoped to k8s/** — never see it; a custom manager is the only way to track it. The v regex literal sits outside the capture group and extractVersionTemplate strips the leading v from the vX.Y.Z release tags, so the resolved version matches the captured X.Y.Z while the file keeps its v prefix. Renovate opens the PR automatically — the same flow as every other dependency, with no Dependency Dashboard approval gate. It is NOT automerged (see the matching packageRule): CI never validates this prod pin, and a Kubernetes minor/major can exceed the pinned Talos version's supported Kubernetes ceiling, so each bump is reviewed and promoted in lockstep with Talos.",
       "managerFilePatterns": ["/^ksail\\.prod\\.ya?ml$/"],
       "matchStrings": ["kubernetesVersion:\\s*v(?<currentValue>[0-9.]+)"],

@@ -1,0 +1,9 @@
+# The Codex lane's own namespace (devantler-tech/monorepo#4941). It holds no
+# credential but the lane's own sign-in.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: codex-engineer
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

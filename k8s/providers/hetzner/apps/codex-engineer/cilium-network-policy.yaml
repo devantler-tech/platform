@@ -1,0 +1,56 @@
+# The only hosts the Codex lane reaches: ChatGPT for the model, OpenAI's sign-in
+# host, and GitHub, also for the Codex release itself. api.openai.com is left out
+# on purpose: it is where usage is billed per token. There is no rule for the
+# local network, the cluster or its API.
+#
+# serverNames checks the name inside the TLS handshake, because these hosts
+# share addresses with others: without it api.openai.com answers on chatgpt.com's
+# address. Crossplane's policy had serverNames for a day and lost its network
+# (#2710, #3164); whether they were the cause was never isolated. If the probe
+# finds an allowed host unreachable here, keep the lane suspended. Do not drop
+# serverNames without another block on api.openai.com.
+#
+# The lookup rule lets Cilium learn the addresses. It does not limit what may be
+# looked up: the allow-dns policy Kyverno generates in every namespace allows
+# every name, and Cilium adds the two together.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: codex-engineer
+  namespace: codex-engineer
+spec:
+  endpointSelector: {}
+  egress:
+    - toFQDNs:
+        - matchName: chatgpt.com
+        - matchName: auth.openai.com
+        - matchName: github.com
+        - matchName: api.github.com
+        - matchName: release-assets.githubusercontent.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+          serverNames:
+            - chatgpt.com
+            - auth.openai.com
+            - github.com
+            - api.github.com
+            - release-assets.githubusercontent.com
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchName: chatgpt.com
+              - matchName: auth.openai.com
+              - matchName: github.com
+              - matchName: api.github.com
+              - matchName: release-assets.githubusercontent.com
