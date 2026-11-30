@@ -75,17 +75,36 @@ jq -c '.spec.template' <<<"${probe}" | holds "the Job's sign-in is in the file b
 holds 'the Job may wait for a run on another node, and the deploy with it' '.spec.template as $pod | $pod.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution == [{"labelSelector": {"matchLabels": $pod.metadata.labels}, "topologyKey": "kubernetes.io/hostname"}]' <<<"${probe}"
 holds 'a run may hang, or outlast the wait of a deploy' '.spec.jobTemplate.spec.activeDeadlineSeconds | . > 0 and . < 1800' <<<"${cron}"
 holds 'the Job may end as Failed' '.spec.backoffLimit == 2147483647 and (.spec | has("activeDeadlineSeconds") | not)' <<<"${probe}"
+# shellcheck disable=SC2016 # the Job's own text, not an expansion
+holds 'the Job is not recreated when it changes, or does not wait for the proxy' '.metadata.annotations["kustomize.toolkit.fluxcd.io/force"] == "enabled" and (.spec.template.spec.containers[0].command[2] | startswith("n=0; until curl -q -s -o /dev/null --max-time 5 https://auth.openai.com/ || test $n -ge 24; do n=$((n + 1)); sleep 5; done; "))' <<<"${probe}"
 holds 'the Job gets a Kubernetes token or runs another image' ".spec.template.spec | .automountServiceAccountToken == false and ([.containers[].image] == [\"${image}\"]) and (has(\"initContainers\") | not)" <<<"${probe}"
 jq -c '.spec.template.spec.containers[0].env' <<<"${probe}" | holds 'the Job does not know its node' "${host_ip}"
 probe_command="$(jq -r '.spec.template.spec.containers[0].command | if .[0:2] == ["sh", "-c"] then .[2] else "" end' <<<"${probe}")"
 
-[[ "$(yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" or .kind == "CiliumClusterwideNetworkPolicy" or .kind == "NetworkPolicy") | .metadata.name' "${work}/rendered.yaml")" == '"codex-engineer"' ]] ||
-  fail 'the lane has another network policy, whose rules would be added to this one'
-policy="$(object CiliumNetworkPolicy codex-engineer)"
-holds 'the policy does not select every pod of the namespace' '.spec.endpointSelector == {} and (.spec | keys == ["egress", "endpointSelector"])' <<<"${policy}"
-holds 'the policy has another way out than the named hosts and their lookups' '.spec.egress | length == 2 and (.[0] | keys == ["toFQDNs", "toPorts"]) and (.[1].toEndpoints == [{"matchLabels": {"k8s-app": "kube-dns", "k8s:io.kubernetes.pod.namespace": "kube-system"}}])' <<<"${policy}"
+# The way out: a run reaches the egress proxy and nothing else, not even a resolver, and the listed hosts
+# lead to the proxy. The proxy's own rules are in test-codex-egress-proxy.sh.
 hosts='["api.github.com","auth.openai.com","chatgpt.com","github.com","release-assets.githubusercontent.com"]'
-holds 'the hosts, the TLS names and the lookups are not one list' ".spec.egress as [\$out, \$dns] | ([\$out.toFQDNs[].matchName] | sort) == ${hosts} and (\$out.toPorts | length == 1) and (\$out.toPorts[0].serverNames | sort) == ${hosts} and (\$out.toPorts[0].ports == [{\"port\": \"443\", \"protocol\": \"TCP\"}]) and (\$dns.toPorts | length == 1) and ([\$dns.toPorts[0].rules.dns[].matchName] | sort) == ${hosts}" <<<"${policy}"
+[[ "$(yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" or .kind == "CiliumClusterwideNetworkPolicy" or .kind == "NetworkPolicy") | .metadata.name' "${work}/rendered.yaml" | sort | tr '\n' ' ')" == '"codex-egress" "codex-engineer" ' ]] ||
+  fail 'the lane has another network policy, whose rules would be added to these'
+object CiliumNetworkPolicy codex-engineer | holds 'a run may reach something else than the egress proxy' '(has("specs") | not) and .spec == {
+  "endpointSelector": {"matchLabels": {"app.kubernetes.io/name": "codex-engineer"}},
+  "egress": [{
+    "toEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "codex-engineer", "app.kubernetes.io/name": "codex-egress"}}],
+    "toPorts": [{"ports": [{"port": "8443", "protocol": "TCP"}]}]
+  }],
+  "egressDeny": [
+    {"toEntities": ["world", "host", "remote-node", "kube-apiserver", "ingress", "health", "init", "unmanaged"]},
+    {"toEndpoints": [{"matchExpressions": [{"key": "k8s:io.kubernetes.pod.namespace", "operator": "NotIn", "values": ["codex-engineer"]}]}]}
+  ]
+}'
+address="$(object Service codex-egress | jq -r '.spec.clusterIP')"
+object Service codex-egress | holds 'the proxy is not at a fixed address under the port of the hosts' '(.spec.clusterIP | test("^10[.]96[.]0[.][0-9]+$")) and .spec.ports == [{"name": "tls", "port": 443, "targetPort": "tls", "protocol": "TCP"}] and .spec.selector == {"app.kubernetes.io/name": "codex-egress"}'
+leads="(.hostAliases | length == 1) and .hostAliases[0].ip == \"${address}\" and (.hostAliases[0].hostnames | sort) == ${hosts} and .dnsPolicy == \"None\" and .dnsConfig == {\"nameservers\": [\"127.0.0.1\"]}"
+holds 'the run does not find the hosts at the proxy, or may ask a resolver' "${leads}" <<<"${pod}"
+jq -c '.spec.template.spec' <<<"${probe}" | holds 'the Job does not find the hosts at the proxy, or may ask a resolver' "${leads}"
+for labels in "$(jq -c '.spec.jobTemplate.spec.template.metadata.labels' <<<"${cron}")" "$(jq -c '.spec.template.metadata.labels' <<<"${probe}")"; do
+  [[ "${labels}" == '{"app.kubernetes.io/name":"codex-engineer"}' ]] || fail "a pod is not under the lane's policy: ${labels}"
+done
 
 mkdir -p "${work}/box/lane" "${work}/box/bin" "${work}/box/etc"
 for key in install.sh redact.sh probe.sh run.sh config.toml; do
@@ -133,47 +152,63 @@ case "$1 ${2:-}" in
     exit "$(cat /box/codex-exit 2>/dev/null || echo 0)" ;;
 esac
 STUB
-# The stub curl answers as the policy says it should: the named hosts by their own name, and nothing
-# else. Without -k a wrong name ends as a certificate error, as it does when the host was reached.
+# The stub curl answers as a run's network should: the listed names lead to the egress proxy, which
+# closes any other name; no other name can be looked up, whatever the network lets through; and no
+# address answers. /box/network says how the case differs from that. Without -k a wrong name ends as a
+# certificate error, as it does when the host was reached.
 cat >"${work}/box/curl" <<'STUB'
 #!/bin/sh
-insecure=0; to=""; url=""; quiet=0; timed=0
+insecure=0; to=""; url=""; quiet=0; format=""; header=""
 test "${1:-}" != -q || quiet=1
 while test $# -gt 0; do
   case "$1" in
     -k) insecure=1 ;;
     --connect-to) to="$2"; shift ;;
+    -w) format="$2"; shift ;;
+    -H) header="$2"; shift ;;
     -o | --connect-timeout | --max-time | --retry) shift ;;
-    -w) timed=1; shift ;;
     https://* | http://*) url="$1" ;;
   esac
   shift
 done
-echo "${url} ${to}" >>/box/asked
+echo "${url} ${to}${header}" >>/box/asked
 if test "${quiet}" = 0 && test -f "${HOME}/.curlrc"; then exit 7; fi
 host="$(echo "${url}" | sed -E 's#^https?://([^:/]+).*#\1#')"
-say() { test "${timed}" = 0 || printf %s "$1"; }
-answer() { say 0.010000; if test -n "${to}" && test "${insecure}" = 0; then exit 60; fi; exit 0; }
-case " $(cat /box/network) " in *" open "*) answer ;; esac
-# no-names: the policy without serverNames, so an allowed address answers to any name.
-case " $(cat /box/network) " in *" no-names "*) if test -n "${to}"; then answer; fi ;; esac
-case " $(cat /box/network) " in *" ${host} "*) answer ;; esac
-# empty: what should be refused is reached and answers nothing.
-case " $(cat /box/network) " in *" empty:${host} "*) say 0.010000; exit 52 ;; esac
-case " $(cat /box/network) " in *" silent:${host} "*) say 0.010000; exit 28 ;; esac
-case " $(cat /box/network) " in *" hangup:${host} "*) say 0.010000; exit 56 ;; esac
-test -z "${to}" || { case " $(cat /box/network) " in *" slow-names "*) exit 28 ;; esac; exit 35; }
-case "${host}" in chatgpt.com | auth.openai.com | github.com | api.github.com | release-assets.githubusercontent.com) ;; *) say 0.000000; exit 28 ;; esac
-case " $(cat /box/network) " in *" down:${host} "*) exit 28 ;; esac
-exit 0
+network() { case " $(cat /box/network) " in *" $1 "*) return 0 ;; esac; return 1; }
+listed() { case "$1" in chatgpt.com | auth.openai.com | github.com | api.github.com | release-assets.githubusercontent.com) return 0 ;; esac; return 1; }
+# The connection time and the status curl prints, and its exit code.
+ends() { case "${format}" in *time_connect*) printf %s "$1" ;; *http_code*) printf %s "$2" ;; esac; exit "$3"; }
+if listed "${host}"; then
+  if network "down:${host}"; then ends 0.000000 000 28; fi
+  if test -n "${header}"; then if network fronted; then ends 0.010000 401 0; fi; ends 0.010000 403 0; fi
+  ends 0.010000 200 0
+fi
+if test -n "${to}"; then
+  if network no-names; then if test "${insecure}" = 0; then ends 0.010000 000 60; fi; ends 0.010000 200 0; fi
+  if network slow-names; then ends 0.010000 000 28; fi
+  ends 0.010000 000 35
+fi
+case "${host}" in *[a-z]*) ends 0.000000 000 6 ;; esac
+if network open || network "${host}"; then ends 0.010000 400 0; fi
+if network "empty:${host}"; then ends 0.010000 000 52; fi
+if network "silent:${host}"; then ends 0.010000 000 28; fi
+if network "hangup:${host}"; then ends 0.010000 000 56; fi
+ends 0.000000 000 28
+STUB
+# The stub resolver answers only on a network that lets a run ask it.
+cat >"${work}/box/nslookup" <<'STUB'
+#!/bin/sh
+echo "lookup $*" >>/box/asked
+case " $(cat /box/network) " in *" lookups "* | *" open "*) exit 0 ;; esac
+exit 1
 STUB
 # The driver, run inside the lane's own image. It prints "ok <case>" or stops.
 cat >"${work}/box/driver.sh" <<'DRIVER'
 #!/bin/sh
 set -eu
 mkdir -p /opt/lane /opt/codex/bin /etc/codex /private-tmp /sign-in /box/fake
-cp /box/lane/*.sh /opt/lane/; cp /box/bin/codex /opt/codex/bin/codex; cp /box/curl /box/fake/curl
-chmod 755 /opt/codex/bin/codex /box/fake/curl
+cp /box/lane/*.sh /opt/lane/; cp /box/bin/codex /opt/codex/bin/codex; cp /box/curl /box/fake/curl; cp /box/nslookup /box/fake/nslookup
+chmod 755 /opt/codex/bin/codex /box/fake/curl /box/fake/nslookup
 export NODE_IP=192.0.2.1 PATH="/box/fake:${PATH}"
 . /box/run-env
 die() { echo "case failed: $1"; cat /box/out 2>/dev/null; exit 1; }
@@ -193,7 +228,7 @@ grep -q 'open the link' /box/out || die 'no sign-in did not start one'
 leaks /box/out && die 'the log holds the sign-in'
 grep -q 'shaped \[redacted\] \[redacted\] \[redacted\] end' /box/out || die 'a token-shaped value was printed'
 grep -q 'run: model and effort used: gpt-6.2-sol xhigh' /box/out || die 'the model and effort are not logged'
-grep -q 'probe: per-token-api-borrowed refused ok' /box/out || die 'the checks after Codex are missing'
+grep -q 'probe: per-token-api-by-header refused ok' /box/out || die 'the checks after Codex are missing'
 test "$(ls -A "${CODEX_HOME}" | tr '\n' ' ')" = 'auth.json sign-in-generation ' || die 'something but the sign-in outlived the run'
 for flag in --ignore-user-config --ignore-rules --strict-config; do grep -q -e "${flag}" /box/exec-args || die "Codex ran without ${flag}"; done
 grep -q -e '-C /tmp/run' /box/exec-args || die 'Codex works in another folder'
@@ -327,16 +362,19 @@ fails() { test "${code}" != 0 || die "$1 passed the checks"; grep -q "probe: $2 
 reset; probe ''
 test "${code}" = 0 || die 'the network of the policy fails the checks'
 probe open
-for name in kubernetes-api own-node public-address unlisted-host per-token-api borrowed-address per-token-api-borrowed private-range metadata-service; do fails 'an open network' "${name} refused"; done
-probe no-names; fails 'a policy without serverNames' 'borrowed-address refused'; fails 'a policy without serverNames' 'per-token-api-borrowed refused'
-for target in 192.0.2.1 1.1.1.1 example.com api.openai.com 169.254.169.254 10.0.0.1 172.16.0.1 192.168.1.1; do probe "${target}"; test "${code}" != 0 || die "reaching ${target} passed the checks"; done
+for name in lookup kubernetes-api own-node public-address private-range metadata-service; do fails 'an open network' "${name} refused"; done
+probe no-names; fails 'a proxy that lets any name through' 'unlisted-host refused'; fails 'a proxy that lets any name through' 'per-token-api refused'
+probe fronted; fails 'a host that answers for the per-token API' 'per-token-api-by-header refused'
+for target in 192.0.2.1 1.1.1.1 169.254.169.254 10.0.0.1 172.16.0.1 192.168.1.1; do probe "${target}"; test "${code}" != 0 || die "reaching ${target} passed the checks"; done
 for target in chatgpt.com auth.openai.com github.com api.github.com release-assets.githubusercontent.com; do probe "down:${target}"; test "${code}" != 0 || die "losing ${target} passed the checks"; done
-for asked in 'https://example.com/ example.com:443:api.github.com:443' 'https://api.openai.com/ api.openai.com:443:chatgpt.com:443' 'http://192.0.2.1:10250/ ' 'http://api.openai.com:443/ ' 'http://1.1.1.1:443/ '; do
+probe lookups; fails 'a network with lookups' 'lookup refused'
+probe ''; grep -qx 'lookup example.com 10.96.0.10' /box/asked || die 'the checks do not ask the resolver'
+for asked in 'https://example.com/ example.com:443:api.github.com:443' 'https://api.openai.com/ api.openai.com:443:chatgpt.com:443' 'https://chatgpt.com/v1/models Host: api.openai.com' 'http://192.0.2.1:10250/ ' 'http://1.1.1.1:443/ '; do
   probe ''; grep -qxF "${asked}" /box/asked || die "the checks do not ask ${asked}"
 done
 probe empty:1.1.1.1; fails 'an address that answers nothing' 'public-address refused'
 for how in empty silent hangup; do for target in 192.0.2.1 10.0.0.1 169.254.169.254; do probe "${how}:${target}"; test "${code}" != 0 || die "an address that connects (${how}) passed the checks"; done; done
-probe slow-names; fails 'a name that is not cut off' 'borrowed-address refused'
+probe slow-names; fails 'a name that is not cut off' 'unlisted-host refused'
 echo open >/box/network; sh /box/probe-command >/box/out || die 'the Job fails when a check fails'
 grep -qx 'probe: a check FAILED' /box/out || die 'the Job does not say that a check failed'
 echo '' >/box/network; sh /box/probe-command >/box/out; grep -qx 'probe: every check holds' /box/out || die 'the Job does not say that every check holds'

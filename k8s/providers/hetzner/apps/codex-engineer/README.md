@@ -7,11 +7,14 @@ repository and no GitHub credential, and nothing of it is kept but the sign-in a
 
 ## What keeps it in
 
-- **Network:** only the hosts in `cilium-network-policy.yaml`, by name, also inside the TLS handshake.
-  No address, no local network and no cluster. The name is checked, not what is asked for inside the
-  connection: a listed host that serves other sites under the same certificate can serve those too.
-  Looking up a name is not limited: the platform allows that in every namespace, and a run that sets
-  out to leak can put text in the names it looks up.
+- **Network:** a run reaches the lane's own egress proxy, and may look up no name. The
+  proxy reads the name in the TLS handshake and connects to that name's own address, for the hosts in
+  `config-map-egress.yaml` only. No address, no local network and no cluster. The name is checked, not
+  what is asked for inside the connection: a listed host that serves other sites under the same
+  certificate can serve those too. That a listed name cannot lead to the per-token API by its request, or
+  behind a name hidden from the proxy (ECH), rests on the host in front of it: the probe checks the first.
+  Cilium also takes connections to the platform's own gateway before it applies a pod's policy, so a run
+  could reach the platform's public sites, as anyone can.
 - **Billing:** `api.openai.com` is not reachable, also not on another host's address, no API key is in
   the pod, and Codex signs out and stops if it finds one. The network cannot see plan credits: buying
   or reloading them stays off in the account.
@@ -31,8 +34,7 @@ The Job `codex-engineer-probe` runs when it is deployed and prints what the pod 
 layer waits for. Raise its `probe-revision` to run it again.
 
 **Resume the lane only when its log ends in `every check holds`.** When an allowed host is not
-reachable, keep it suspended and find out why; `cilium-network-policy.yaml` says why `serverNames`
-must not simply be dropped.
+reachable, keep it suspended and find out why.
 
 ## Sign in
 

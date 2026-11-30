@@ -8,7 +8,11 @@ resources:
   - namespace.yaml
   - service-account.yaml
   - persistent-volume-claim.yaml
-  - config-map.yaml
-  - cilium-network-policy.yaml
+  - config-map-lane.yaml
+  - cilium-network-policy-lane.yaml
+  - cilium-network-policy-egress.yaml
+  - config-map-egress.yaml
+  - deployment.yaml
+  - service.yaml
   - cron-job.yaml
   - job.yaml

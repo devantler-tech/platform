@@ -823,6 +823,16 @@ misconfigurations:
       The pods disable token automounting and project a short-lived token only into the container
       that authenticates with it; the check cannot see the pod-level setting.
 
+  # The Codex lane's pods find their few hosts at the lane's egress proxy through their own hosts file,
+  # because they may look up no name (cilium-network-policy-lane.yaml). The entries are fixed in Git and
+  # replace no real lookup: no resolver is reachable. The lane's test compares them with the proxy's list.
+  - id: KSV-0007
+    paths:
+      - k8s/providers/hetzner/apps/codex-engineer/cron-job.yaml
+      - k8s/providers/hetzner/apps/codex-engineer/job.yaml
+    statement: >-
+      The hosts file is the lane's only name resolution, by design, and leads to its egress proxy.
+
   # The three Longhorn retrofit roles have the same shape as the umami Kyverno role above: a
   # namespaced Role in longhorn-system, bound to the Kyverno background controller, whose one rule is
   # pinned by resourceNames to the workloads its mutate-existing policy names, with verbs get, patch

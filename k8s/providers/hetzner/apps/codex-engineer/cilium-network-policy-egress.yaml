@@ -1,0 +1,49 @@
+# The egress proxy takes connections only from the lane's runs and connects only
+# to the listed hosts, the same list as in its configuration. api.openai.com is
+# left out on purpose: it is where usage is billed per token.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: codex-egress
+  namespace: codex-engineer
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: codex-egress
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: codex-engineer
+            app.kubernetes.io/name: codex-engineer
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+  egress:
+    - toFQDNs:
+        - matchName: chatgpt.com
+        - matchName: auth.openai.com
+        - matchName: github.com
+        - matchName: api.github.com
+        - matchName: release-assets.githubusercontent.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchName: chatgpt.com
+              - matchName: auth.openai.com
+              - matchName: github.com
+              - matchName: api.github.com
+              - matchName: release-assets.githubusercontent.com

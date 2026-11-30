@@ -33,12 +33,19 @@ spec:
           serviceAccountName: codex-engineer
           automountServiceAccountToken: false
           enableServiceLinks: false
-          # The lane resolves only whole host names, so a name is
-          # never tried with the cluster's search suffixes first.
+          # The listed hosts lead to the egress proxy, and no name is looked up: the
+          # network policy allows no lookup, and no resolver is named.
+          dnsPolicy: None
           dnsConfig:
-            options:
-              - name: ndots
-                value: "1"
+            nameservers: [127.0.0.1]
+          hostAliases:
+            - ip: 10.96.0.40
+              hostnames:
+                - chatgpt.com
+                - auth.openai.com
+                - github.com
+                - api.github.com
+                - release-assets.githubusercontent.com
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532
