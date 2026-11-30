@@ -119,7 +119,7 @@ patched_tests="$(sed -nE 's/^\+func Test([A-Za-z0-9_]+)\(t \*testing\.T\).*/\1/p
   fail 'the verify job must not swallow a failing gadget test'
 [[ "$(yq -r '[.jobs.verify, .jobs.verify.steps[]] | map(select(has("continue-on-error"))) | length' "${workflow}")" == '0' ]] ||
   fail 'the verify job must fail when one of its steps does'
-[[ "$(grep -cF 'go test -race -count=1 ./pkg/' <<<"${descriptor_tests}")" == '3' ]] ||
+[[ "$(grep -cF 'go test -race -count=1 ./pkg/' <<<"${descriptor_tests}")" == '4' ]] ||
   fail 'the verify job must run the gadget tests under the race detector'
 grep -qF 'go test -race -count=1 ./pkg/container-hook/' <<<"${descriptor_tests}" ||
   fail 'the verify job must run the container-termination test under the race detector'
