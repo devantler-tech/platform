@@ -67,7 +67,7 @@ spec:
                 - name: WAIT_SECONDS
                   value: "420"
                 - name: REQUEST_ID
-                  value: claude-engineer-proof-1
+                  value: claude-engineer-proof-2
               resources:
                 requests:
                   cpu: 5m
