@@ -707,28 +707,42 @@ func TestMigrationSyncsTheWholeTree(t *testing.T) {
 	}
 }
 
-// A marker that cannot be written is there all the same.
+// A marker that cannot be written is there all the same. The file size limit covers the whole
+// process, and the test runner writes its own log file at any time, so a process of its own sets it.
 func TestStoreGenerationTellsThatItCreatedTheMarker(t *testing.T) {
+	if path := os.Getenv("STORE_GENERATION_MARKER"); path != "" {
+		signal.Ignore(syscall.SIGXFSZ)
+		var limit syscall.Rlimit
+		if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
+			t.Fatal(err)
+		}
+		limit.Cur = 0
+		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
+			t.Fatal(err)
+		}
+		if created, err := writeStoreGeneration(path, storeGenerationV1); !created || err == nil {
+			t.Fatalf("a marker without content counts as created = %v, error = %v", created, err)
+		}
+		if err := os.WriteFile(path+".refused", nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	path := filepath.Join(t.TempDir(), "marker")
 	if created, err := writeStoreGeneration(path, storeGenerationV1); !created || err != nil {
 		t.Fatal("a marker could not be created")
 	}
-	var limit syscall.Rlimit
-	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
+	executable, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
-	signal.Ignore(syscall.SIGXFSZ)
-	t.Cleanup(func() { signal.Reset(syscall.SIGXFSZ) })
-	small := limit
-	small.Cur = 0
-	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &small); err != nil {
+	child := exec.Command(executable, "-test.run=^TestStoreGenerationTellsThatItCreatedTheMarker$") // #nosec G204 -- this test binary.
+	child.Env = append(os.Environ(), "STORE_GENERATION_MARKER="+path+".new")
+	if output, err := child.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	// An empty file can be made under the limit: it shows that the child did run this test.
+	if _, err := os.Stat(path + ".new.refused"); err != nil {
 		t.Fatal(err)
-	}
-	created, err := writeStoreGeneration(path+".new", storeGenerationV1)
-	if restore := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limit); restore != nil {
-		t.Fatal(restore)
-	}
-	if !created || err == nil {
-		t.Fatalf("a marker without content counts as created = %v, error = %v", created, err)
 	}
 }
