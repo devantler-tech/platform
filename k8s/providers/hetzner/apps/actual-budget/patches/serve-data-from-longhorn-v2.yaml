@@ -1,0 +1,105 @@
+# Serve the budget from its Longhorn V2 claim (#5809). The init container copies
+# the original claim, mounted read-only, into the empty V2 claim once and
+# compares every file before the app starts. Nothing writes to the original
+# meanwhile: the base strategy is Recreate, so the old pod is gone first.
+#
+# The marker holds the original's checksums and tree. Later starts skip the copy when
+# they still match. They refuse when the original changed afterwards, which
+# only a rollback to it can cause: then neither copy has all the data.
+#
+# Rolling back means removing this entry. The chart's claim is untouched, but
+# anything saved after the cutover stays on the V2 claim.
+- op: add
+  path: /spec/postRenderers/-
+  value:
+    kustomize:
+      patches:
+        - target:
+            group: apps
+            version: v1
+            kind: Deployment
+            name: actual-budget-actualbudget
+          patch: |-
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: actual-budget-actualbudget
+            spec:
+              template:
+                spec:
+                  initContainers:
+                    - name: copy-original-data
+                      image: docker.io/actualbudget/actual-server:26.11.0
+                      imagePullPolicy: IfNotPresent
+                      command: ["/bin/sh", "-c"]
+                      args:
+                        - |
+                          set -eu
+                          started=/data/.copy-in-progress
+                          copied=/data/.copied-from-original
+                          refuse() { echo "REFUSED: $1" >&2; exit 1; }
+                          # The data at the top of $1, without these markers and lost+found.
+                          entries() { find "$1" -mindepth 1 -maxdepth 1 ! -name lost+found ! -name .copy-in-progress ! -name .copied-from-original; }
+                          # Write the sorted checksums of the files in $1 to $2.sums, the
+                          # type, path and link target of everything in it to $2.tree, and
+                          # both to $2.all.
+                          describe() {
+                            (cd "$1" && entries . >"$2.top")
+                            (cd "$1" && while IFS= read -r top; do find "$top" -type f -exec sha256sum {} + || exit 1; done <"$2.top") >"$2.unsorted"
+                            LC_ALL=C sort -k2 "$2.unsorted" >"$2.sums"
+                            (cd "$1" && while IFS= read -r top; do find "$top" -printf '%y %p %l\n' || exit 1; done <"$2.top") >"$2.unsorted"
+                            LC_ALL=C sort "$2.unsorted" >"$2.tree"
+                            cat "$2.sums" "$2.tree" >"$2.all"
+                          }
+                          describe /original /tmp/original
+                          [ -s /tmp/original.sums ] || refuse "the original holds no files"
+                          if [ -e "$copied" ]; then
+                            cmp /tmp/original.all "$copied" || refuse "the original changed after it was copied"
+                            echo "already copied"
+                            exit 0
+                          fi
+                          entries /data >/tmp/stale.top
+                          [ ! -s /tmp/stale.top ] || [ -e "$started" ] || refuse "the V2 claim holds data this copy did not write"
+                          touch "$started"
+                          while IFS= read -r stale; do rm -rf -- "$stale"; done </tmp/stale.top
+                          while IFS= read -r top; do cp -R --no-dereference --preserve=mode,timestamps,links -- "/original/$top" /data/ || exit 1; done </tmp/original.top
+                          sync
+                          describe /data /tmp/data
+                          cmp /tmp/original.sums /tmp/data.sums || refuse "the copied files differ from the original"
+                          cmp /tmp/original.tree /tmp/data.tree || refuse "the copied tree differs from the original"
+                          cat /tmp/original.all >"$started"
+                          sync
+                          mv "$started" "$copied"
+                          echo "copied $(wc -l </tmp/data.sums) files"
+                      securityContext:
+                        allowPrivilegeEscalation: false
+                        readOnlyRootFilesystem: true
+                        runAsNonRoot: true
+                        runAsUser: 1001
+                        runAsGroup: 1001
+                        capabilities:
+                          drop: ["ALL"]
+                        seccompProfile:
+                          type: RuntimeDefault
+                      resources:
+                        requests:
+                          cpu: 50m
+                          memory: 64Mi
+                        limits:
+                          memory: 128Mi
+                      volumeMounts:
+                        - name: data-original
+                          mountPath: /original
+                          readOnly: true
+                        - name: data
+                          mountPath: /data
+                        - name: tmp
+                          mountPath: /tmp
+                  volumes:
+                    - name: data
+                      persistentVolumeClaim:
+                        claimName: actual-budget-data-v2
+                    - name: data-original
+                      persistentVolumeClaim:
+                        claimName: actual-budget-actualbudget-data
+                        readOnly: true
