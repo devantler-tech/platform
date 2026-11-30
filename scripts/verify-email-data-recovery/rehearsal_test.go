@@ -859,7 +859,7 @@ func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var overlay []object
+	var overlay, servers []object
 	for decoder := yaml.NewDecoder(bytes.NewReader([]byte(strings.ReplaceAll(string(output), "${domain}", "platform.devantler.tech")))); ; {
 		var o object
 		if decoder.Decode(&o) != nil {
@@ -868,6 +868,9 @@ func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 		if o["kind"] == "StatefulSet" {
 			data, _ := json.Marshal(child(child(child(o, "spec"), "template"), "spec")["initContainers"])
 			if json.Unmarshal(data, &overlay) != nil {
+				t.Fatal("the overlay cannot be read")
+			}
+			if data, _ = json.Marshal(child(child(child(o, "spec"), "template"), "spec")["containers"]); json.Unmarshal(data, &servers) != nil {
 				t.Fatal("the overlay cannot be read")
 			}
 		}
@@ -911,12 +914,12 @@ func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 		if got, want := volumes(step), volumes(overlay[n]); !reflect.DeepEqual(got, want) {
 			t.Errorf("step %d sees %v, and production %v", n, got, want)
 		}
-		if got, want := child(child(step, "resources"), "limits")["memory"], child(child(overlay[n], "resources"), "limits")["memory"]; got != want {
+		if got, want := child(step, "resources"), child(overlay[n], "resources"); !reflect.DeepEqual(got, want) {
 			t.Errorf("step %d has %v, and production %v", n, got, want)
 		}
-		if got, want := child(child(step, "resources"), "requests")["memory"], child(child(overlay[n], "resources"), "requests")["memory"]; n == 0 && got != want {
-			t.Errorf("the migration requests %v, and production %v", got, want)
-		}
+	}
+	if got, want := child(items(child(rehearsalServer(i, fixtureV1Image), "spec"), "containers")[0], "resources"), child(servers[0], "resources"); text(servers[0], "name") != "private-mail" || !reflect.DeepEqual(got, want) {
+		t.Errorf("the server has %v, and production %v", got, want)
 	}
 	// Nothing but the arguments selects the version, as in production.
 	secret, err := setupSecret(i, mailAccounts{})

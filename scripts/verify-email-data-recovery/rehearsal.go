@@ -494,8 +494,16 @@ echo "rehearsal seconds=$(($(date +%s) - started)) source_mib=$(used /var/lib/st
 exit "$status"
 `
 
+// What production's containers may use. A test compares it with the overlay.
+var rehearsalResources = map[string]object{
+	"migrate": {"requests": object{"cpu": "50m", "memory": "256Mi"}, "limits": object{"cpu": "1", "memory": "2Gi"}},
+	"setup":   {"requests": object{"cpu": "50m", "memory": "128Mi"}, "limits": object{"cpu": "1", "memory": "512Mi"}},
+	"retire":  {"requests": object{"cpu": "10m", "memory": "32Mi"}, "limits": object{"cpu": "100m", "memory": "64Mi"}},
+	"server":  {"requests": object{"cpu": "50m", "memory": "128Mi"}, "limits": object{"cpu": "1", "memory": "512Mi"}},
+}
+
 // rehearsalPodManifest is the reader's Pod with another step of the candidate image.
-func rehearsalPodManifest(i invocation, image, name, memory string, command, env, mounts []any, volumes ...any) object {
+func rehearsalPodManifest(i invocation, image, name string, command, env, mounts []any, volumes ...any) object {
 	pod := recoveryReader(i, image)
 	child(pod, "metadata")["name"] = name
 	container := items(child(pod, "spec"), "containers")[0]
@@ -504,7 +512,7 @@ func rehearsalPodManifest(i invocation, image, name, memory string, command, env
 	if env != nil {
 		container["env"] = env
 	}
-	container["resources"] = object{"requests": object{"cpu": "25m", "memory": "64Mi"}, "limits": object{"cpu": "1", "memory": memory}}
+	container["resources"] = rehearsalResources[name]
 	spec := child(pod, "spec")
 	declared, _ := spec["volumes"].([]any)
 	spec["volumes"] = append(volumes, declared[len(declared)-1])
@@ -518,12 +526,11 @@ var (
 )
 
 func rehearsalMigrate(i invocation, image string) object {
-	pod := rehearsalPodManifest(i, image, "migrate", "2Gi", []any{"/bin/sh", "-euc", migrateScript}, nil,
+	pod := rehearsalPodManifest(i, image, "migrate", []any{"/bin/sh", "-euc", migrateScript}, nil,
 		[]any{object{"name": "data", "mountPath": "/var/lib/stalwart-v2", "readOnly": true}, object{"name": migratedClaim, "mountPath": "/var/lib/stalwart"}, object{"name": "tmp", "mountPath": "/tmp"}},
 		object{"name": "data", "persistentVolumeClaim": object{"claimName": "data"}}, migratedVolume)
 	// The scratch copy of the settings, accounts and queue is in this memory, which counts
 	// towards the limit and ends with the Pod.
-	child(child(items(child(pod, "spec"), "containers")[0], "resources"), "requests")["memory"] = "256Mi"
 	volumes, _ := child(pod, "spec")["volumes"].([]any)
 	volumes[len(volumes)-1] = object{"name": "tmp", "emptyDir": object{"medium": "Memory", "sizeLimit": "256Mi"}}
 	return pod
@@ -540,14 +547,14 @@ var (
 )
 
 func rehearsalSetup(i invocation, image string) object {
-	return rehearsalPodManifest(i, image, "setup", "512Mi", append([]any{"/usr/local/bin/private-mail-bootstrap", "bootstrap"}, setupArguments...), nil,
+	return rehearsalPodManifest(i, image, "setup", append([]any{"/usr/local/bin/private-mail-bootstrap", "bootstrap"}, setupArguments...), nil,
 		append(slices.Clone(migratedMounts), object{"name": "inputs", "mountPath": "/etc/private-mail", "readOnly": true}),
 		migratedVolume, configVolume, object{"name": "inputs", "secret": object{"secretName": setupInputs, "defaultMode": float64(288)}})
 }
 
 // rehearsalRetire marks both copies, as the last step before production's server.
 func rehearsalRetire(i invocation, image string) object {
-	return rehearsalPodManifest(i, image, "retire", "64Mi", append([]any{"/usr/local/bin/private-mail-bootstrap", "retire"}, retireArguments...), nil,
+	return rehearsalPodManifest(i, image, "retire", append([]any{"/usr/local/bin/private-mail-bootstrap", "retire"}, retireArguments...), nil,
 		[]any{object{"name": "data", "mountPath": "/var/lib/stalwart-v2"}, object{"name": migratedClaim, "mountPath": "/var/lib/stalwart"}},
 		object{"name": "data", "persistentVolumeClaim": object{"claimName": "data"}}, migratedVolume)
 }
@@ -557,7 +564,7 @@ func rehearsalRetire(i invocation, image string) object {
 func rehearsalServer(i invocation, image string) object {
 	reader := items(child(recoveryReader(i, image), "spec"), "containers")[0]
 	env, _ := reader["env"].([]any)
-	return rehearsalPodManifest(i, image, "server", "512Mi", readerCommand(image), env[len(env)-1:], migratedMounts, migratedVolume, configVolume)
+	return rehearsalPodManifest(i, image, "server", readerCommand(image), env[len(env)-1:], migratedMounts, migratedVolume, configVolume)
 }
 
 type podResult struct {

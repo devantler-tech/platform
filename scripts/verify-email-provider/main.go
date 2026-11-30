@@ -85,7 +85,10 @@ func sourceImage() (string, error) {
 		return "", fmt.Errorf("source")
 	}
 	var config struct {
-		Images []struct{ Name, NewName, Digest string }
+		Images []struct {
+			Name, Digest string
+			NewName      string `yaml:"newName"`
+		}
 	}
 	if yaml.Unmarshal(data, &config) != nil {
 		return "", fmt.Errorf("source")
