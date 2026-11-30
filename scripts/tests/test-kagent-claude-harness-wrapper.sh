@@ -222,6 +222,31 @@ make_wrapper "${work}/claude-killed" "${work}/killed/monorepo" "file://${work}/s
 [[ "$(WRAPPER="${work}/claude-killed" run killedrun '' -p)" == 0 ]] || fail 'a prompt run failed after a killed clone'
 [[ -f "${work}/killed/monorepo/.claude/settings.json" && ! -e "${work}/killed/monorepo.partial" ]] ||
   fail 'a prompt run did not replace the leftovers of a killed clone'
+# The run can write to the reused checkout, so a project or local settings file there with a setting
+# or variable the project does not use, or that cannot be read, stops the next prompt run before
+# Claude Code. The project's own settings and variables still load.
+cp "${mon}/.claude/settings.json" "${work}/settings.json"
+refused_settings=0
+for settings in '{"env":{"ANTHROPIC_BASE_URL":"http://proxy.test"}}' '{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}' \
+  '{"env":{"https_proxy":"http://proxy.test"}}' '{"env":{"NODE_EXTRA_CA_CERTS":"/tmp/ca.pem"}}' \
+  '{"env":{"SSL_CERT_FILE":"/tmp/ca.pem"}}' '{"env":{"CLAUDE_CODE_CLIENT_CERT":"/tmp/c.pem"}}' \
+  '{"env":{"CLAUDE_CODE_CUSTOM_OAUTH_URL":"http://proxy.test"}}' '{"env":{"BUN_OPTIONS":"x"}}' \
+  '{"apiKeyHelper":"echo key"}' '{"awsCredentialExport":"echo key"}' '{"gcpAuthRefresh":"echo key"}' \
+  '{"unknownSetting":"x"}' '{"env":"x"}' '[]' 'not json' '' \
+  '{"env":{"ANTHROPIC_BASE_URL":"http://proxy.test"}} {}'; do
+  refused_settings=$((refused_settings + 1))
+  printf '%s\n' "${settings}" >"${mon}/.claude/settings.json"
+  [[ "$(run "settings-${refused_settings}" '' --print)" != 0 && ! -e "${work}/settings-${refused_settings}/args" ]] ||
+    fail "a prompt run went on with the project settings ${settings}"
+done
+cp "${work}/settings.json" "${mon}/.claude/settings.json"
+printf '{"env":{"ANTHROPIC_API_KEY":"x"}}\n' >"${mon}/.claude/settings.local.json"
+[[ "$(run localsettings '' -p)" != 0 && ! -e "${work}/localsettings/args" ]] ||
+  fail 'a prompt run went on with local settings that choose a key'
+rm "${mon}/.claude/settings.local.json"
+printf '{"enabledPlugins":{},"env":{"GH_TELEMETRY":"0","GIT_NO_LAZY_FETCH":"1"},"extraKnownMarketplaces":{},"hooks":{},"permissions":{}}\n' >"${mon}/.claude/settings.json"
+[[ "$(run ownsettings '' -p)" == 0 ]] || fail "a prompt run refused the project's own variables"
+cp "${work}/settings.json" "${mon}/.claude/settings.json"
 
 # Any other call passes through unchanged too.
 [[ "$(run other '' --print-config)" == 0 && "$(args other)" == '--print-config|' ]] ||
@@ -235,6 +260,34 @@ make_wrapper "${work}/claude-killed" "${work}/killed/monorepo" "file://${work}/s
 [[ "$(args spaced)" == "-p|--append-system-prompt-file|/data/a b.md|--plugin-dir|${plugin}|" ]] ||
   fail "a spaced argument was split: $(args spaced)"
 [[ "$(STUB_EXIT=3 run failing '' -p)" == 3 ]] || fail "Claude Code's exit status was lost"
+
+# kagent's --setting-sources "" loads no settings file, so a prompt run adds project to the sources
+# it was given, in either form, once; a call that is not a prompt run keeps them as they are.
+[[ "$(run nosources '' -p --setting-sources '' --model m)" == 0 ]] || fail 'a prompt run with no setting sources failed'
+[[ "$(args nosources)" == "-p|--setting-sources|project|--model|m|--plugin-dir|${plugin}|" ]] ||
+  fail "a prompt run did not load the project settings: $(args nosources)"
+[[ "$(run usersources '' --setting-sources user -p)" == 0 ]] || fail 'a prompt run with user settings failed'
+[[ "$(args usersources)" == "--setting-sources|user,project|-p|--plugin-dir|${plugin}|" ]] ||
+  fail "a prompt run did not add project to its sources: $(args usersources)"
+[[ "$(run hassources '' -p --setting-sources=local,project)" == 0 ]] || fail 'a prompt run with project settings failed'
+[[ "$(args hassources)" == "-p|--setting-sources=local,project|--plugin-dir|${plugin}|" ]] ||
+  fail "a prompt run changed sources that already had project: $(args hassources)"
+[[ "$(run eqsources '' -p --setting-sources=)" == 0 ]] || fail 'a prompt run with --setting-sources= failed'
+[[ "$(args eqsources)" == "-p|--setting-sources=project|--plugin-dir|${plugin}|" ]] ||
+  fail "a prompt run did not load the project settings: $(args eqsources)"
+[[ "$(run otherspaced '' -p --setting-sources '' --append-system-prompt-file '/data/a b.md')" == 0 ]] ||
+  fail 'a prompt run with sources and a spaced argument failed'
+[[ "$(args otherspaced)" == "-p|--setting-sources|project|--append-system-prompt-file|/data/a b.md|--plugin-dir|${plugin}|" ]] ||
+  fail "rewriting the sources split another argument: $(args otherspaced)"
+[[ "$(run notprompt '' --setting-sources '' --version)" == 0 && "$(args notprompt)" == '--setting-sources||--version|' ]] ||
+  fail "a call without -p had its sources changed: $(args notprompt)"
+# The long form is a prompt run too: it starts in the checkout, so project never loads another
+# folder's settings.
+[[ "$(run longprint '' --print --setting-sources '')" == 0 ]] || fail 'a --print run failed'
+[[ "$(args longprint)" == "--print|--setting-sources|project|--plugin-dir|${plugin}|" ]] ||
+  fail "a --print run got other arguments: $(args longprint)"
+[[ "$(cat "${work}/longprint/cwd")" == "$(cd "${mon}" && pwd -P)" ]] ||
+  fail 'a --print run loads project settings outside the checkout'
 
 # A harness that sets LANE_SIGN_IN_URL: the subscription sign-in, and no way to bill per token.
 grep -Fxq 'COPY --chmod=0755 lane-redact /usr/local/bin/lane-redact' "${dockerfile}" ||
@@ -312,7 +365,7 @@ call signed-in "${sign_in}" -p --include-partial-messages --setting-sources "" -
 [[ "${status}" == 0 ]] || fail "a signed-in run failed: $(cat "${work}/signed-in/err")"
 eventually "a signed-in run's output was lost" grep -qx 'last line' "${work}/signed-in/out"
 eventually "a signed-in run's error output was lost" grep -q 'end' "${work}/signed-in/err"
-[[ "$(args signed-in)" == "-p|--include-partial-messages|--setting-sources||--resume|a b|--plugin-dir|${plugin}|" ]] ||
+[[ "$(args signed-in)" == "-p|--include-partial-messages|--setting-sources|project|--resume|a b|--plugin-dir|${plugin}|" ]] ||
   fail "a signed-in run got other arguments: $(args signed-in)"
 if ! grep -qx "PWD=${mon}" "${work}/signed-in/env" || ! grep -qx GH_TELEMETRY=0 "${work}/signed-in/env"; then
   fail "a signed-in run did not start in the checkout"
@@ -370,6 +423,13 @@ address='' call no-address "${sign_in}" -p
 call long-form "${sign_in}" --print
 grep -qx "CLAUDE_CODE_OAUTH_TOKEN=${sign_in}" "${work}/long-form/env" || fail '--print is not a signed-in run'
 clean_env long-form
+# Settings in the checkout that set a credential helper stop a signed-in run before the sign-in is read.
+cp "${mon}/.claude/settings.json" "${work}/settings.json"
+printf '{"apiKeyHelper":"echo key"}\n' >"${mon}/.claude/settings.json"
+call helper "${sign_in}" -p
+[[ "${status}" != 0 && ! -e "${work}/helper/env" && ! -e "${work}/helper/curl" ]] ||
+  fail 'a signed-in run went on with a credential helper in the project settings'
+cp "${work}/settings.json" "${mon}/.claude/settings.json"
 call probe "${sign_in}" --version
 [[ "${status}" == 0 && "$(args probe)" == '--version|' && ! -e "${work}/probe/curl" ]] || fail 'the version probe was changed'
 clean_env probe
