@@ -110,6 +110,7 @@ func (c *rehearsalCluster) call(_ context.Context, input []byte, args ...string)
 		}
 		c.serial++
 		m["uid"] = fmt.Sprintf("uid-%d", c.serial)
+		m["creationTimestamp"] = time.Now().UTC().Format(time.RFC3339)
 		c.objects[cleanupKey(kind, text(m, "namespace"), name)] = o
 		plural := map[string]string{"Namespace": "api/v1/namespaces", "StorageClass": "apis/storage.k8s.io/v1/storageclasses"}[kind]
 		if text(m, "namespace") != "" {
@@ -157,13 +158,15 @@ func (c *rehearsalCluster) call(_ context.Context, input []byte, args ...string)
 // rehearsalMail is the restored copy's server: the mailbox, and its recovery administrator.
 type rehearsalMail struct {
 	*sourceMailbox
-	users    map[string]bool
-	queued   int
-	rules    int
-	accounts []any
-	mails    []object
-	contents map[string]string
-	url      string
+	users  map[string]bool
+	queued []any
+	// queueTotal replaces the number of waiting messages.
+	queueTotal int
+	rules      int
+	accounts   []any
+	mails      []object
+	contents   map[string]string
+	url        string
 }
 
 func (m *rehearsalMail) serve(t *testing.T) string {
@@ -220,7 +223,16 @@ func (m *rehearsalMail) serve(t *testing.T) string {
 				case "x:Domain/get":
 					result = object{"list": []any{object{"id": "b", "name": "devantler.tech"}}}
 				case "x:QueuedMessage/query":
-					result = total(m.queued)
+					ids := []any{}
+					for n := range m.queued {
+						ids = append(ids, fmt.Sprint(n))
+					}
+					result = object{"queryState": "n", "ids": ids, "total": float64(len(ids) + m.queueTotal)}
+				case "x:QueuedMessage/get":
+					result = object{"list": m.queued, "notFound": []any{}}
+					if m.refuse == "x:QueuedMessage/get" {
+						result["notFound"] = []any{"0"}
+					}
 				case "x:SpamRule/query":
 					result = total(m.rules)
 				case "x:Task/set":
@@ -355,7 +367,7 @@ func TestRehearsalProvesTheMigratedCopyAndRemovesIt(t *testing.T) {
 		}
 	})
 	receipt, rc := f.run(t.Context())
-	want := regexp.MustCompile(`^EMAIL_STORE_REHEARSAL=PASS stage=complete backup_age_minutes=(299|300) restore_seconds=[0-9]+ copy_seconds=65 source_mib=190 target_mib=210 target_peak_mib=340 copy_tmp_mib=40 copy_memory_mib=512 copy_held_mib=300 setup_seconds=[0-9]+ ready_seconds=[0-9]+ spam_rules_before=66 spam_rules_after=68 total_seconds=[0-9]+ cleanup=VERIFIED\n$`)
+	want := regexp.MustCompile(`^EMAIL_STORE_REHEARSAL=PASS stage=complete backup_age_minutes=(299|300) restore_seconds=[0-9]+ copy_seconds=65 source_mib=190 target_mib=210 target_peak_mib=340 copy_tmp_mib=40 copy_memory_mib=512 copy_held_mib=300 setup_seconds=[0-9]+ ready_seconds=[0-9]+ queued_reports=0 spam_rules_before=66 spam_rules_after=68 total_seconds=[0-9]+ cleanup=VERIFIED\n$`)
 	if rc != 0 || !want.MatchString(receipt) {
 		t.Fatalf("exit %d, receipt %q", rc, receipt)
 	}
@@ -449,7 +461,7 @@ func TestRehearsalReportsAFailureAndRemovesTheCopies(t *testing.T) {
 			f.exits["setup"], f.logs["setup"] = 2, rehearsalReadback
 		}, "FAILED", "setup", 2},
 		"server stopped": {func(f *rehearsalFixture) { f.exits["server"] = 1 }, "FAILED", "server", 2},
-		"waiting on 1.2": {func(f *rehearsalFixture) { f.mail.queued = 1 }, "FAILED", "server-queue", 2},
+		"waiting on 1.2": {func(f *rehearsalFixture) { f.mail.queued = []any{queuedMessage("authenticated", 0)} }, "FAILED", "server-queue", 2},
 		"rules refused":  {func(f *rehearsalFixture) { f.mail.refuse = "x:Task/set" }, "FAILED", "server-spam-rules", 2},
 		"reader stopped": {func(f *rehearsalFixture) { f.exits["reader"] = 1 }, "UNVERIFIED", "storage-proof", 2},
 		"other accounts": {func(f *rehearsalFixture) { f.mail.accounts = f.mail.accounts[:2] }, "FAILED", "reader-accounts", 2},
