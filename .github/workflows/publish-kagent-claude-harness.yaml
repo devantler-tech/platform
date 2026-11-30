@@ -12,6 +12,7 @@ name: Publish kagent Claude Harness
     paths:
       - .github/workflows/publish-kagent-claude-harness.yaml
       - scripts/kagent-claude-harness/**
+      - scripts/tests/claude-lane-sandbox/**
   push:
     branches: [main]
     paths:
@@ -87,6 +88,17 @@ jobs:
             test "${agents}" -ge 4
             test "${skills}" -ge 80
             test "$(id -u)" = 65532'
+
+      - name: Set up the repository Go toolchain
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # The signed-in lane: the real Claude Code, in the gVisor the platform runs, cannot
+      # reach its own sign-in (devantler-tech/monorepo#4940).
+      - name: Prove that a run cannot reach its sign-in
+        run: ./scripts/tests/claude-lane-sandbox/run.sh kagent-claude-harness:pr
 
   publish:
     name: Publish and sign immutable image

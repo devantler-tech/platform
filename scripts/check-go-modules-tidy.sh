@@ -42,6 +42,36 @@ if ! installed="$(GOENV=off GOTOOLCHAIN=local go env GOVERSION)" || [[ ! "$insta
 fi
 installed="${installed#go}"
 
+# A dropped download fails `go mod tidy` before it compares anything. Retry only
+# that: the checked Go output must name a transient network error and carry no
+# proposed diff and no checksum failure. Drift, a 4xx other than 429 and a
+# failed verification are reported at once, and the last attempt always stands.
+readonly tidy_attempts=4
+# An HTTP status ends a message or is followed by its reason; DNS and
+# connection errors are the ones Go's resolver and transport print.
+readonly transient='stream error: |connection reset by peer|connection refused|i/o timeout|TLS handshake timeout|unexpected EOF|no such host|[Tt]emporary failure in name resolution|: (429|5[0-9][0-9]) [A-Z]'
+tidy_diff() {
+  local module_root="$1" toolchain="$2" attempt=1 status
+  while :; do
+    status=0
+    GOENV=off GOFLAGS='' GOWORK=off GOTOOLCHAIN="$toolchain" \
+      go -C "$module_root" mod tidy -diff >"$work/tidy-out" 2>"$work/tidy-err" || status=$?
+    cat "$work/tidy-out"
+    cat "$work/tidy-err" >&2
+    if [ "$status" -eq 0 ]; then
+      return 0
+    fi
+    if [ "$attempt" -ge "$tidy_attempts" ] || [ -s "$work/tidy-out" ] ||
+      grep -Eq 'SECURITY ERROR|checksum mismatch' "$work/tidy-err" ||
+      ! grep -Eq -- "$transient" "$work/tidy-err"; then
+      return "$status"
+    fi
+    printf 'RETRY: a module download failed (attempt %s of %s)\n' "$attempt" "$tidy_attempts" >&2
+    sleep "$((attempt * 10))"
+    attempt=$((attempt + 1))
+  done
+}
+
 checked=0
 while IFS= read -r -d '' directory && IFS= read -r -d '' module_root; do
   printf 'Checking Go module %s\n' "$directory"
@@ -67,8 +97,7 @@ while IFS= read -r -d '' directory && IFS= read -r -d '' module_root; do
   fi
   # -diff produces the proposed changes and fails on drift, without writing
   # either file. Ignore ambient workspace/modfile settings.
-  if ! GOENV=off GOFLAGS='' GOWORK=off GOTOOLCHAIN="$toolchain" \
-    go -C "$module_root" mod tidy -diff; then
+  if ! tidy_diff "$module_root" "$toolchain"; then
     printf 'FAIL: cannot verify tidy files for module %s.\n' "$directory" >&2
     printf 'Run (cd %q && go mod tidy), review the changes, and retry.\n' "$directory" >&2
     exit 1

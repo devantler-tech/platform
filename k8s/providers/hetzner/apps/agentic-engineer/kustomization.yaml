@@ -16,6 +16,7 @@ resources:
   - external-secret-github-app.yaml
   - github-access-token.yaml
   - external-secret-github-token.yaml
+  - github-token
   - password-model-placeholder.yaml
   - external-secret-model-placeholder.yaml
   - password-lane-store.yaml

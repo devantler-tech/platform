@@ -1,0 +1,10 @@
+# The refresher alone. Each workload deploys it with its own identity and
+# settings, and brings the one Secret it may write and the Role for it.
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - service-account.yaml
+  - config-map.yaml
+  - deployment.yaml
+  - cilium-network-policy.yaml

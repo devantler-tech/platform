@@ -46,6 +46,7 @@ const (
 	appsOverlayPath           = "k8s/providers/hetzner/apps"
 	infrastructureOverlayPath = "k8s/providers/hetzner/infrastructure"
 	controllerOverlayPath     = "k8s/providers/hetzner/infrastructure/controllers"
+	githubTokensOverlayPath   = "k8s/providers/hetzner/github-tokens"
 	bootstrapOverlayPath      = "k8s/clusters/prod/bootstrap"
 	rootProductionOverlayPath = "k8s/clusters/prod"
 	rendererCommandTimeout    = 2 * time.Minute
@@ -78,6 +79,7 @@ var authorizationOverlayPaths = []string{
 	appsOverlayPath,
 	infrastructureOverlayPath,
 	controllerOverlayPath,
+	githubTokensOverlayPath,
 	bootstrapOverlayPath,
 	rootProductionOverlayPath,
 }
