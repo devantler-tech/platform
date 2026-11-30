@@ -20,9 +20,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -36,6 +40,8 @@ const (
 	token    = "ghs_ExampleInstallationToken0123456789"
 	identity = "header.broker-identity.signature"
 	apiToken = "header.api-identity.signature"
+	// Both are the same for every workload, in the base.
+	interval, staleAfter = 300, 900
 )
 
 func read(t *testing.T, name string) map[string]any {
@@ -68,7 +74,6 @@ func at(t *testing.T, v any, path ...any) any {
 type workload struct {
 	// refresher is applied by the leaf that nothing waits for, and destination, which it fills, by apps.
 	refresher, destination, identity, namespace, accountNamespace, secret, data string
-	interval, staleAfter                                                        int64
 	fields                                                                      func(string) map[string]string
 }
 
@@ -77,7 +82,7 @@ func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) 
 var workloads = []workload{
 	{
 		leaf + "/agentic-engineer", apps + "agentic-engineer/github-token", "agentic-engineer", "agentic-engineer", "kagent-credentials",
-		"brokered-github-token", `{token: .token, basic: ("x-access-token:" + .token | @base64)}`, 1200, 2700,
+		"brokered-github-token", `{token: .token, basic: ("x-access-token:" + .token | @base64)}`,
 		// The gateway sends `Bearer <token>` and `Basic <base64 of user:token>`; a Secret adds its own base64.
 		func(t string) map[string]string {
 			return map[string]string{"token": b64(t), "basic": b64(b64("x-access-token:" + t))}
@@ -130,6 +135,8 @@ type world struct {
 	answer      func(http.ResponseWriter, *http.Request)
 	apiStatus   int
 	apiCA       []byte
+	brokerCA    []byte
+	loop        func(*world, *exec.Cmd)
 	out         string
 	args        string
 	err         error
@@ -162,6 +169,9 @@ func run(t *testing.T, w *world) *world {
 		rw.WriteHeader(w.apiStatus)
 	}))
 	defer api.Close()
+	if w.brokerCA == nil {
+		w.brokerCA = pemOf(broker.Certificate().Raw)
+	}
 	if w.apiCA == nil {
 		w.apiCA = pemOf(api.Certificate().Raw)
 	}
@@ -173,7 +183,7 @@ func run(t *testing.T, w *world) *world {
 	for name, content := range map[string]string{
 		"refresh.sh": data["refresh.sh"].(string), "fresh.sh": data["fresh.sh"].(string), "alive.sh": data["alive.sh"].(string),
 		"identity": identity, "access/token": apiToken, "access/ca.crt": string(w.apiCA),
-		"broker-ca.crt": string(pemOf(broker.Certificate().Raw)),
+		"broker-ca.crt": string(w.brokerCA),
 		"bin/curl":      "#!/bin/sh\nprintf '%s\\n' \"$@\" >>'" + w.dir + "/args'\nexec '" + realCurl + "' \"$@\"\n",
 		"work/keep":     "",
 	} {
@@ -198,6 +208,10 @@ func run(t *testing.T, w *world) *world {
 		if name := at(t, env, "name").(string); name != "BROKER" {
 			cmd.Env = append(cmd.Env, name+"="+at(t, env, "value").(string))
 		}
+	}
+	if w.loop != nil {
+		w.loop(w, cmd)
+		return w
 	}
 	out, err := cmd.CombinedOutput()
 	w.out, w.err = string(out), err
@@ -261,6 +275,68 @@ func TestWritesTheToken(t *testing.T) {
 	}
 }
 
+// Today's installation tokens carry the App's ID and a signed document.
+func TestWritesTheTokensGitHubIssues(t *testing.T) {
+	for _, each := range []string{token, "ghs_1025824_" + strings.Repeat("eyJ", 60) + "." + strings.Repeat("aZ09-_", 60) + "." + strings.Repeat("b", 340)} {
+		w := run(t, &world{answer: give(`{"token":"` + each + `","expires_at":"2026-11-30T00:00:00Z"}`), apiStatus: 200})
+		if w.err != nil || len(w.api) != 1 || !strings.Contains(w.api[0].body, b64(each)) {
+			t.Errorf("%v: %s: %+v", w.err, w.out, w.api)
+		}
+	}
+}
+
+// The loop tries again after a refusal, waits between attempts, shows that it lives on each of them, and ends at once
+// when the pod is stopped.
+func TestLoop(t *testing.T) {
+	var mu sync.Mutex
+	asked := 0
+	count := func() int { mu.Lock(); defer mu.Unlock(); return asked }
+	run(t, &world{apiStatus: 200, answer: func(rw http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		asked++
+		if asked%2 == 1 {
+			rw.WriteHeader(500)
+			return
+		}
+		_, _ = io.WriteString(rw, `{"token":"`+token+`"}`)
+	}, loop: func(w *world, cmd *exec.Cmd) {
+		cmd.Args = cmd.Args[:2] // without "once"
+		cmd.Env = append(cmd.Env, "INTERVAL=1", "RETRY=1")
+		began := time.Now()
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		waitFor := func(what string, done func() bool) {
+			t.Helper()
+			for end := time.Now().Add(30 * time.Second); !done(); time.Sleep(10 * time.Millisecond) {
+				if time.Now().After(end) {
+					_ = cmd.Process.Kill()
+					t.Fatal("waited in vain for", what)
+				}
+			}
+		}
+		exists := func() bool { _, err := os.Stat(filepath.Join(w.work, "alive")); return err == nil }
+		waitFor("two attempts", func() bool { return count() >= 2 && exists() })
+		if err := os.Remove(filepath.Join(w.work, "alive")); err != nil {
+			t.Fatal(err)
+		}
+		waitFor("the next sign of life", exists)
+		waitFor("four attempts", func() bool { return count() >= 4 })
+		// Four attempts have three waits of a second between them.
+		if took := time.Since(began); took < 3*time.Second {
+			t.Errorf("four attempts in %s: the loop does not wait", took)
+		}
+		stopped := time.Now()
+		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Wait(); err != nil || time.Since(stopped) > 900*time.Millisecond {
+			t.Errorf("stopped after %s: %v", time.Since(stopped), err)
+		}
+	}})
+}
+
 func TestWritesNothingElse(t *testing.T) {
 	elsewhere := 0
 	other := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { elsewhere++ }))
@@ -269,25 +345,29 @@ func TestWritesNothingElse(t *testing.T) {
 		return func(rw http.ResponseWriter, _ *http.Request) { rw.WriteHeader(code); _, _ = io.WriteString(rw, body) }
 	}
 	for name, answer := range map[string]func(http.ResponseWriter, *http.Request){
-		"the gate's refusal":               status(403, "RBAC: access denied"),
-		"an unauthenticated answer":        status(401, "Jwt is missing"),
-		"a rate limit":                     status(429, ""),
-		"a broker error":                   status(500, `{"token":"`+token+`"}`),
-		"a created answer":                 status(201, `{"token":"`+token+`"}`),
-		"a page instead of JSON":           give("<html>ghs_"),
-		"no token":                         give(`{}`),
-		"an empty answer":                  give(``),
-		"an empty token":                   give(`{"token":""}`),
-		"a token that is not a string":     give(`{"token":["` + token + `"]}`),
-		"a personal token":                 give(`{"token":"ghp_0123456789012345678901234567890123456789"}`),
-		"a token with a line break":        give(`{"token":"` + token + `\nX-Injected: 1"}`),
-		"a token with a trailing newline":  give(`{"token":"` + token + `\n"}`),
-		"a short token":                    give(`{"token":"ghs_short"}`),
-		"a good answer after a bad one":    give(`{"token":"bad"}{"token":"` + token + `"}`),
-		"a bad answer after a good one":    give(`{"token":"` + token + `"}{"token":"bad"}`),
-		"two good answers":                 give(`{"token":"` + token + `"}{"token":"` + token + `"}`),
-		"a redirect":                       func(rw http.ResponseWriter, r *http.Request) { http.Redirect(rw, r, other.URL, http.StatusFound) },
-		"a redirect that keeps the method": func(rw http.ResponseWriter, r *http.Request) { http.Redirect(rw, r, other.URL, 307) },
+		"the gate's refusal":              status(403, "RBAC: access denied"),
+		"an unauthenticated answer":       status(401, "Jwt is missing"),
+		"a rate limit":                    status(429, ""),
+		"a broker error":                  status(500, `{"token":"`+token+`"}`),
+		"a created answer":                status(201, `{"token":"`+token+`"}`),
+		"a page instead of JSON":          give("<html>ghs_"),
+		"no token":                        give(`{}`),
+		"an empty answer":                 give(``),
+		"an empty token":                  give(`{"token":""}`),
+		"a token that is not a string":    give(`{"token":["` + token + `"]}`),
+		"a personal token":                give(`{"token":"` + strings.Replace(token, "s", "p", 1) + `"}`),
+		"a token with a line break":       give(`{"token":"` + token + `\nX-Injected: 1"}`),
+		"a token with a trailing newline": give(`{"token":"` + token + `\n"}`),
+		"a short token":                   give(`{"token":"ghs_short"}`),
+		"something before the token":      give(`{"token":"x` + token + `"}`),
+		"something after the token":       give(`{"token":"` + token + ` x"}`),
+		"a good answer after a bad one":   give(`{"token":"bad"}{"token":"` + token + `"}`),
+		"a bad answer after a good one":   give(`{"token":"` + token + `"}{"token":"bad"}`),
+		"two good answers":                give(`{"token":"` + token + `"}{"token":"` + token + `"}`),
+		"a redirect":                      func(rw http.ResponseWriter, r *http.Request) { http.Redirect(rw, r, other.URL, http.StatusFound) },
+		"a redirect that keeps the method": func(rw http.ResponseWriter, r *http.Request) {
+			http.Redirect(rw, r, other.URL, http.StatusTemporaryRedirect)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := run(t, &world{answer: answer, apiStatus: 200})
@@ -313,7 +393,7 @@ func TestReportsAnUnwrittenSecret(t *testing.T) {
 	}
 }
 
-func TestSendsNothingToAnUntrustedAPI(t *testing.T) {
+func TestSendsNothingToAnUntrustedServer(t *testing.T) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -325,7 +405,11 @@ func TestSendsNothingToAnUntrustedAPI(t *testing.T) {
 	}
 	w := run(t, &world{answer: give(`{"token":"` + token + `"}`), apiStatus: 200, apiCA: pemOf(raw)})
 	if w.err == nil || len(w.api) != 0 {
-		t.Fatalf("err=%v api=%+v", w.err, w.api)
+		t.Fatalf("API server: err=%v api=%+v", w.err, w.api)
+	}
+	w = run(t, &world{answer: give(`{"token":"` + token + `"}`), apiStatus: 200, brokerCA: pemOf(raw)})
+	if w.err == nil || len(w.broker) != 0 || len(w.api) != 0 {
+		t.Fatalf("broker: err=%v broker=%+v api=%+v", w.err, w.broker, w.api)
 	}
 }
 
@@ -335,13 +419,13 @@ func TestReadiness(t *testing.T) {
 			w := run(t, &world{workload: each, answer: give(`{"token":"` + token + `"}`), apiStatus: 200})
 			fresh := func() error {
 				cmd := exec.Command("/bin/sh", filepath.Join(w.dir, "fresh.sh"))
-				cmd.Env = []string{"WORK=" + w.work, "PATH=" + os.Getenv("PATH"), "STALE_AFTER=" + strconv.FormatInt(each.staleAfter, 10)}
+				cmd.Env = []string{"WORK=" + w.work, "PATH=" + os.Getenv("PATH"), "STALE_AFTER=" + strconv.FormatInt(staleAfter, 10)}
 				return cmd.Run()
 			}
 			if err := fresh(); err != nil {
 				t.Fatal("not ready right after a refresh:", err)
 			}
-			for age, ready := range map[int64]bool{each.interval: true, each.staleAfter - 60: true, each.staleAfter + 60: false, 7200: false} {
+			for age, ready := range map[int64]bool{interval: true, staleAfter - 60: true, staleAfter + 60: false, 7200: false} {
 				stamp := strconv.FormatInt(time.Now().Unix()-age, 10)
 				if err := os.WriteFile(filepath.Join(w.work, "refreshed"), []byte(stamp), 0o600); err != nil {
 					t.Fatal(err)
@@ -367,14 +451,14 @@ func TestLiveness(t *testing.T) {
 			w := run(t, &world{workload: each, answer: func(rw http.ResponseWriter, _ *http.Request) { rw.WriteHeader(500) }, apiStatus: 200})
 			alive := func() bool {
 				cmd := exec.Command("/bin/sh", filepath.Join(w.dir, "alive.sh"))
-				cmd.Env = []string{"WORK=" + w.work, "PATH=" + os.Getenv("PATH"), "INTERVAL=" + strconv.FormatInt(each.interval, 10)}
+				cmd.Env = []string{"WORK=" + w.work, "PATH=" + os.Getenv("PATH"), "INTERVAL=" + strconv.FormatInt(interval, 10)}
 				return cmd.Run() == nil
 			}
 			if !alive() {
 				t.Fatal("not alive right after a refused attempt")
 			}
 			// An attempt takes at most a minute: two requests of 30 seconds each.
-			for age, want := range map[int64]bool{each.interval + 60: true, each.interval + 240: true, each.interval + 360: false} {
+			for age, want := range map[int64]bool{interval + 60: true, interval + 240: true, interval + 360: false} {
 				stamp := strconv.FormatInt(time.Now().Unix()-age, 10)
 				if err := os.WriteFile(filepath.Join(w.work, "alive"), []byte(stamp), 0o600); err != nil {
 					t.Fatal(err)
@@ -395,90 +479,85 @@ func TestTokensOutliveTheirUse(t *testing.T) {
 		"agentic-engineer": 0, // the gateway reads the Secret for every request
 	}
 	for _, w := range workloads {
-		if w.staleAfter+use[w.identity] >= lifetime || w.interval+300 > w.staleAfter {
+		if staleAfter+use[w.identity] >= lifetime || interval+300 > staleAfter {
 			t.Errorf("%s: a token may be used after it expires, or one failed refresh makes it stale", w.identity)
 		}
 	}
 }
 
+// reviewed is everything a refresher is made of, as it is rendered: the Flux layer that applies it, its pod, identity
+// and way out, and the Secret it fills with the right to fill it. The scripts are run by the tests above, so only
+// their names are kept. Of an image its repository is kept, and whether it has a digest: its version moves on its own.
+func reviewed(t *testing.T) map[string]any {
+	t.Helper()
+	plain := func(docs []map[string]any) []any {
+		out := []any{}
+		for _, doc := range docs {
+			switch doc["kind"] {
+			case "ConfigMap":
+				names := []string{}
+				for name := range at(t, doc, "data").(map[string]any) {
+					names = append(names, name)
+				}
+				sort.Strings(names)
+				doc["data"] = names
+			case "Deployment":
+				c := at(t, doc, "spec", "template", "spec", "containers", 0).(map[string]any)
+				c["image"] = regexp.MustCompile(`:[\w.-]+@sha256:[0-9a-f]{64}$`).ReplaceAllString(c["image"].(string), " by digest")
+			}
+			out = append(out, doc)
+		}
+		return out
+	}
+	var layer []map[string]any
+	for _, doc := range build(t, k8s+"clusters/prod") {
+		if doc["kind"] == "Kustomization" && at(t, doc, "metadata", "name") == "github-tokens" {
+			layer = append(layer, doc)
+		}
+	}
+	all := map[string]any{"layer": plain(layer), "applied by the layer": plain(build(t, leaf))}
+	for _, w := range workloads {
+		all["filled for "+w.identity] = plain(build(t, w.destination))
+	}
+	return all
+}
+
 func TestManifests(t *testing.T) {
-	eq := func(what string, got any, want string) {
-		t.Helper()
-		var w any
-		if err := yaml.Unmarshal([]byte(want), &w); err != nil {
-			t.Fatal(err)
-		}
-		if !reflect.DeepEqual(got, w) {
-			raw, _ := json.Marshal(got)
-			t.Errorf("%s: %s", what, raw)
-		}
+	raw, err := json.MarshalIndent(reviewed(t), "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden, err := os.ReadFile("reviewed.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var now, want any
+	if json.Unmarshal(raw, &now) != nil || json.Unmarshal(golden, &want) != nil {
+		t.Fatal("the reviewed document cannot be read")
+	}
+	if !reflect.DeepEqual(now, want) {
+		t.Errorf("what is rendered is not what was reviewed. Review each change, then write this to reviewed.json:\n%s", raw)
 	}
 	for _, w := range workloads {
 		docs := render(t, w)
-		for kind, ns := range map[string]string{"ServiceAccount": w.accountNamespace, "ConfigMap": w.accountNamespace, "Deployment": w.accountNamespace,
-			"CiliumNetworkPolicy": w.accountNamespace, "Secret": w.namespace, "Role": w.namespace, "RoleBinding": w.namespace} {
-			eq(w.identity+" "+kind+" namespace", at(t, docs[kind], "metadata", "namespace"), ns)
-		}
-		eq("the refresher may only write its one Secret", at(t, docs["Role"], "rules"),
-			`[{apiGroups: [""], resources: [secrets], resourceNames: [`+w.secret+`], verbs: [patch]}]`)
-		eq("only the refresher is bound", docs["RoleBinding"]["subjects"], `[{kind: ServiceAccount, name: github-token-refresher, namespace: `+w.accountNamespace+`}]`)
-		eq("to that role", docs["RoleBinding"]["roleRef"], `{apiGroup: rbac.authorization.k8s.io, kind: Role, name: github-token-writer}`)
-		eq("the admitted identity", at(t, docs["ServiceAccount"], "metadata", "name"), `github-token-refresher`)
-		eq("no token on every pod", docs["ServiceAccount"]["automountServiceAccountToken"], `false`)
-		secret := docs["Secret"]
-		eq("its name", at(t, secret, "metadata", "name"), w.secret)
-		if secret["data"] != nil || secret["stringData"] != nil || at(t, secret, "metadata", "annotations", "kustomize.toolkit.fluxcd.io/ssa") != "IfNotPresent" {
-			t.Error("Flux must create the Secret empty, once, and never reset it")
-		}
-		if at(t, docs["ConfigMap"], "metadata", "annotations", "kustomize.toolkit.fluxcd.io/substitute") != "disabled" {
-			t.Error("Flux would fill in the scripts' shell expansions")
-		}
-		pod := at(t, docs["Deployment"], "spec", "template", "spec").(map[string]any)
-		eq("its account", pod["serviceAccountName"], `github-token-refresher`)
-		eq("no automatic token", pod["automountServiceAccountToken"], `false`)
-		eq("its volumes", pod["volumes"], `
-- {name: script, configMap: {name: github-token-refresher}}
-- {name: work, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
-- {name: broker-identity, projected: {sources: [{serviceAccountToken: {path: token, audience: "sts.${domain}", expirationSeconds: 600}}]}}
-- {name: api-access, projected: {sources: [{serviceAccountToken: {path: token, expirationSeconds: 3600}}, {configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}}]}}`)
-		eq("where they are mounted", container(t, docs)["volumeMounts"], `
-- {name: script, mountPath: /etc/github-token-refresher, readOnly: true}
-- {name: broker-identity, mountPath: /var/run/secrets/broker, readOnly: true}
-- {name: api-access, mountPath: /var/run/secrets/kube-api, readOnly: true}
-- {name: work, mountPath: /work}`)
+		script := at(t, docs["ConfigMap"], "data", "refresh.sh").(string)
 		for _, path := range []string{"/var/run/secrets/broker/token", "/var/run/secrets/kube-api", "/work"} {
-			if !strings.Contains(at(t, docs["ConfigMap"], "data", "refresh.sh").(string), ":="+path+"}") {
+			if !strings.Contains(script, ":="+path+"}") {
 				t.Error("the script does not look for", path)
 			}
 		}
-		if pod["initContainers"] != nil || len(pod["containers"].([]any)) != 1 {
-			t.Error("only the refresher may hold its tokens")
+		// A broker or API server that does not answer must not hold the loop, and neither must be asked in a tight one.
+		if strings.Count(script, "--max-time 30 ") != 2 || !strings.Contains(script, `"${RETRY:=60}"`) || !strings.Contains(script, "\numask 077\n") {
+			t.Error("the script's limits changed")
 		}
-		c := container(t, docs)
-		eq("locked down", c["securityContext"], `{allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, capabilities: {drop: [ALL]}}`)
-		env, err := json.Marshal([]map[string]string{
-			{"name": "BROKER", "value": "https://sts.${domain}"}, {"name": "SCOPE", "value": "devantler-tech"}, {"name": "IDENTITY", "value": w.identity},
-			{"name": "NAMESPACE", "value": w.namespace}, {"name": "SECRET", "value": w.secret}, {"name": "DATA", "value": w.data},
-			{"name": "INTERVAL", "value": strconv.FormatInt(w.interval, 10)}, {"name": "STALE_AFTER", "value": strconv.FormatInt(w.staleAfter, 10)},
-		})
-		if err != nil {
-			t.Fatal(err)
+		env := container(t, docs)["env"].([]any)
+		for name, want := range map[string]int64{"INTERVAL": interval, "STALE_AFTER": staleAfter} {
+			if !slices.ContainsFunc(env, func(e any) bool {
+				return at(t, e, "name") == name && at(t, e, "value") == strconv.FormatInt(want, 10)
+			}) {
+				t.Errorf("%s is not the %d these tests prove", name, want)
+			}
 		}
-		eq("its settings", c["env"], string(env))
-		eq("ready while its token is fresh", at(t, c, "readinessProbe", "exec", "command"), `[/bin/sh, /etc/github-token-refresher/fresh.sh]`)
-		eq("alive while its loop comes round", at(t, c, "livenessProbe", "exec", "command"), `[/bin/sh, /etc/github-token-refresher/alive.sh]`)
-		if c["envFrom"] != nil || !strings.Contains(c["image"].(string), "@sha256:") {
-			t.Error("the image must be digest-pinned, with no environment from elsewhere")
-		}
-		policy := at(t, docs["CiliumNetworkPolicy"], "spec").(map[string]any)
-		eq("closed both ways", policy["enableDefaultDeny"], `{ingress: true, egress: true}`)
-		eq("for this pod", at(t, policy, "endpointSelector", "matchLabels"), `{app.kubernetes.io/name: github-token-refresher}`)
-		if policy["ingress"] != nil || len(policy["egress"].([]any)) != 3 {
-			t.Error("nothing may reach the refresher, and it has exactly three ways out")
-		}
-		eq("the broker", at(t, policy, "egress", 0, "toFQDNs"), `[{matchName: "sts.${domain}"}]`)
-		eq("the API server", at(t, policy, "egress", 1, "toEntities"), `[kube-apiserver]`)
-		eq("DNS for those", at(t, policy, "egress", 2, "toPorts", 0, "rules", "dns"), `[{matchName: "sts.${domain}"}, {matchPattern: "*.cluster.local"}]`)
 	}
 	for _, d := range at(t, read(t, "agentic-engineer/egress-policy-github.yaml"), "spec", "destinations").([]any) {
 		if auth, ok := d.(map[string]any)["authentication"]; ok && at(t, auth, "secretKeyRef", "name") != "github-token" {
@@ -487,41 +566,35 @@ func TestManifests(t *testing.T) {
 	}
 	// The refreshers wait for the broker, whose pods wait for apps. In a layer the platform waits for, they would
 	// keep a rebuild, and the repair of a broken broker, waiting forever.
-	for _, doc := range append(build(t, strings.TrimSuffix(apps, "/")), build(t, k8s+"providers/hetzner/infrastructure")...) {
-		if at(t, doc, "metadata", "name") == "github-token-refresher" {
-			t.Errorf("a layer the platform waits for applies the refresher's %s", doc["kind"])
-		}
-	}
-	layers := map[string]map[string]any{}
+	layers := 0
 	for _, doc := range build(t, k8s+"clusters/prod") {
-		if doc["kind"] == "Kustomization" {
-			layers[at(t, doc, "metadata", "name").(string)] = doc
+		if doc["kind"] != "Kustomization" {
+			continue
 		}
-	}
-	own := layers["github-tokens"]
-	if own == nil || len(layers) < 8 {
-		t.Fatal("did not read the layers", len(layers))
-	}
-	eq("the leaf's path", at(t, own, "spec", "path"), "providers/hetzner/github-tokens")
-	eq("it waits for apps", at(t, own, "spec", "dependsOn"), "[{name: apps}]")
-	eq("it reports a refresher without a token", at(t, own, "spec", "wait"), "true")
-	eq("no deploy waits for it", at(t, own, "metadata", "annotations", "ksail.devantler.tech/reconcile-exclude"), "'true'")
-	for name, layer := range layers {
-		raw, err := json.Marshal(layer["spec"].(map[string]any)["dependsOn"])
-		if err != nil || bytes.Contains(raw, []byte("github-tokens")) {
+		layers++
+		name := at(t, doc, "metadata", "name").(string)
+		depends, err := json.Marshal(doc["spec"].(map[string]any)["dependsOn"])
+		if err != nil || bytes.Contains(depends, []byte("github-tokens")) {
 			t.Errorf("%s waits for the refreshers (%v)", name, err)
 		}
+		if name == "github-tokens" {
+			continue
+		}
+		for _, applied := range build(t, k8s+at(t, doc, "spec", "path").(string)) {
+			if at(t, applied, "metadata", "name") == "github-token-refresher" {
+				t.Errorf("%s also applies the refresher's %s", name, applied["kind"])
+			}
+		}
 	}
-	// What the leaf applies is exactly one refresher per workload.
-	if got := len(build(t, leaf)); got != 4*len(workloads) {
-		t.Errorf("the leaf applies %d objects for %d workloads", got, len(workloads))
+	if layers < 8 {
+		t.Error("did not read the layers", layers)
 	}
 	if raw, err := os.ReadFile(apps + "agentic-engineer/kustomization.yaml"); err != nil || !bytes.Contains(raw, []byte("\n  - github-token\n")) {
 		t.Error("the app does not deploy github-token", err)
 	}
 	// Dark: until the token is seen to be refreshed in production, only the refresher's own files may name its Secret.
 	named := 0
-	err := filepath.WalkDir(k8s, func(path string, d os.DirEntry, err error) error {
+	err = filepath.WalkDir(k8s, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}

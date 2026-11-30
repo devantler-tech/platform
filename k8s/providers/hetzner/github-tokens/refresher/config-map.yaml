@@ -24,6 +24,8 @@ data:
     umask 077
     : "${WORK:=/work}" "${IDENTITY_TOKEN:=/var/run/secrets/broker/token}" "${API:=https://kubernetes.default.svc}"
     : "${API_ACCESS:=/var/run/secrets/kube-api}" "${RETRY:=60}"
+    # Without a trap, the shell as PID 1 ignores the signal that stops the pod.
+    trap 'exit 0' TERM INT
     say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1"; }
     # bearer <token file> <header file>: the Authorization header, as a curl config file.
     bearer() { printf 'Authorization: Bearer %s' "$(cat "$1")" >"$2"; }
@@ -60,7 +62,8 @@ data:
       if refresh; then wait=$INTERVAL; else wait=$RETRY; fi
       rm -f "$WORK/broker.header" "$WORK/api.header" "$WORK/response" "$WORK/patch"
       if [ "${1:-}" = once ]; then [ "$wait" = "$INTERVAL" ]; exit; fi
-      sleep "$wait"
+      sleep "$wait" &
+      wait "$!"
     done
   fresh.sh: |
     #!/bin/sh

@@ -42,8 +42,13 @@ spec:
               value: https://sts.${domain}
             - name: SCOPE
               value: devantler-tech
-              # IDENTITY, NAMESPACE, SECRET, DATA, INTERVAL and STALE_AFTER are each
-              # workload's own.
+            # A token lives an hour. A new one every five minutes keeps the Secret's
+            # nearly new, and fills a Secret that was lost and created again.
+            - name: INTERVAL
+              value: "300"
+            - name: STALE_AFTER
+              value: "900"
+            # IDENTITY, NAMESPACE, SECRET and DATA are each workload's own.
           readinessProbe:
             exec:
               command: ["/bin/sh", "/etc/github-token-refresher/fresh.sh"]

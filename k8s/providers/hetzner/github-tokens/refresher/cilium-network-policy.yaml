@@ -40,4 +40,5 @@ spec:
           rules:
             dns:
               - matchName: sts.${domain}
-              - matchPattern: "*.cluster.local"
+              # Two stars: one star does not cross a dot.
+              - matchPattern: "**.cluster.local"

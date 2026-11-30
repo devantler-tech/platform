@@ -1,5 +1,6 @@
-# Write-only: the refresher replaces the contents of one Secret and can read
-# none, not even that one.
+# The least that can fill the Secret: the refresher may change this one and no
+# other, and may neither get nor list any. It does see this one's contents, since
+# the answer to a patch is the whole object.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

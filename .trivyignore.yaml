@@ -559,8 +559,9 @@ misconfigurations:
       This is a namespaced Role in the agentic-engineer namespace, bound to the
       kagent-credentials/github-token-refresher ServiceAccount that keeps the agents' GitHub token
       fresh. Its one rule grants patch alone, scoped by resourceNames to the one Secret it fills,
-      brokered-github-token. So the identity can read no Secret, not even that one, and cannot
-      list, watch, create or delete any.
+      brokered-github-token. So the identity cannot get, list, watch, create or delete any Secret,
+      and cannot change another. It sees that one's contents, which it wrote itself, because the
+      answer to a patch is the whole object.
   # KSV-0020 "runs with UID <= 10000" on the vault-config Job — 2 findings, both LOW.
   #
   # UID 100 is the identity the openbao image itself DEFINES — measured against the pinned

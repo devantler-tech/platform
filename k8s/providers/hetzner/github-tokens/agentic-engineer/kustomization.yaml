@@ -21,11 +21,3 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value: {name: DATA, value: '{token: .token, basic: ("x-access-token:" + .token | @base64)}'}
-      # The gateway reads the Secret for every request, so a token is used only
-      # while it is the newest one.
-      - op: add
-        path: /spec/template/spec/containers/0/env/-
-        value: {name: INTERVAL, value: "1200"}
-      - op: add
-        path: /spec/template/spec/containers/0/env/-
-        value: {name: STALE_AFTER, value: "2700"}

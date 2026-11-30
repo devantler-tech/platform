@@ -1,0 +1,427 @@
+{
+  "applied by the layer": [
+    {
+      "apiVersion": "v1",
+      "automountServiceAccountToken": false,
+      "kind": "ServiceAccount",
+      "metadata": {
+        "name": "github-token-refresher",
+        "namespace": "kagent-credentials"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "data": [
+        "alive.sh",
+        "fresh.sh",
+        "refresh.sh"
+      ],
+      "kind": "ConfigMap",
+      "metadata": {
+        "annotations": {
+          "kustomize.toolkit.fluxcd.io/substitute": "disabled"
+        },
+        "name": "github-token-refresher",
+        "namespace": "kagent-credentials"
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "annotations": {
+          "reloader.stakater.com/auto": "true"
+        },
+        "labels": {
+          "app.kubernetes.io/name": "github-token-refresher",
+          "platform.devantler.tech/replica-floor": "exempt"
+        },
+        "name": "github-token-refresher",
+        "namespace": "kagent-credentials"
+      },
+      "spec": {
+        "replicas": 1,
+        "selector": {
+          "matchLabels": {
+            "app.kubernetes.io/name": "github-token-refresher"
+          }
+        },
+        "strategy": {
+          "type": "Recreate"
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app.kubernetes.io/name": "github-token-refresher"
+            }
+          },
+          "spec": {
+            "automountServiceAccountToken": false,
+            "containers": [
+              {
+                "command": [
+                  "/bin/sh",
+                  "/etc/github-token-refresher/refresh.sh"
+                ],
+                "env": [
+                  {
+                    "name": "BROKER",
+                    "value": "https://sts.${domain}"
+                  },
+                  {
+                    "name": "SCOPE",
+                    "value": "devantler-tech"
+                  },
+                  {
+                    "name": "INTERVAL",
+                    "value": "300"
+                  },
+                  {
+                    "name": "STALE_AFTER",
+                    "value": "900"
+                  },
+                  {
+                    "name": "IDENTITY",
+                    "value": "agentic-engineer"
+                  },
+                  {
+                    "name": "NAMESPACE",
+                    "value": "agentic-engineer"
+                  },
+                  {
+                    "name": "SECRET",
+                    "value": "brokered-github-token"
+                  },
+                  {
+                    "name": "DATA",
+                    "value": "{token: .token, basic: (\"x-access-token:\" + .token | @base64)}"
+                  }
+                ],
+                "image": "docker.io/badouralix/curl-jq by digest",
+                "imagePullPolicy": "IfNotPresent",
+                "livenessProbe": {
+                  "exec": {
+                    "command": [
+                      "/bin/sh",
+                      "/etc/github-token-refresher/alive.sh"
+                    ]
+                  },
+                  "initialDelaySeconds": 30,
+                  "periodSeconds": 60,
+                  "timeoutSeconds": 5
+                },
+                "name": "refresher",
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "/bin/sh",
+                      "/etc/github-token-refresher/fresh.sh"
+                    ]
+                  },
+                  "periodSeconds": 30,
+                  "timeoutSeconds": 5
+                },
+                "resources": {
+                  "limits": {
+                    "cpu": "100m",
+                    "memory": "64Mi"
+                  },
+                  "requests": {
+                    "cpu": "5m",
+                    "memory": "16Mi"
+                  }
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "capabilities": {
+                    "drop": [
+                      "ALL"
+                    ]
+                  },
+                  "readOnlyRootFilesystem": true,
+                  "runAsNonRoot": true
+                },
+                "volumeMounts": [
+                  {
+                    "mountPath": "/etc/github-token-refresher",
+                    "name": "script",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/var/run/secrets/broker",
+                    "name": "broker-identity",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/var/run/secrets/kube-api",
+                    "name": "api-access",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/work",
+                    "name": "work"
+                  }
+                ]
+              }
+            ],
+            "securityContext": {
+              "fsGroup": 65532,
+              "runAsGroup": 65532,
+              "runAsNonRoot": true,
+              "runAsUser": 65532,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            },
+            "serviceAccountName": "github-token-refresher",
+            "volumes": [
+              {
+                "configMap": {
+                  "name": "github-token-refresher"
+                },
+                "name": "script"
+              },
+              {
+                "emptyDir": {
+                  "medium": "Memory",
+                  "sizeLimit": "1Mi"
+                },
+                "name": "work"
+              },
+              {
+                "name": "broker-identity",
+                "projected": {
+                  "sources": [
+                    {
+                      "serviceAccountToken": {
+                        "audience": "sts.${domain}",
+                        "expirationSeconds": 600,
+                        "path": "token"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "api-access",
+                "projected": {
+                  "sources": [
+                    {
+                      "serviceAccountToken": {
+                        "expirationSeconds": 3600,
+                        "path": "token"
+                      }
+                    },
+                    {
+                      "configMap": {
+                        "items": [
+                          {
+                            "key": "ca.crt",
+                            "path": "ca.crt"
+                          }
+                        ],
+                        "name": "kube-root-ca.crt"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "cilium.io/v2",
+      "kind": "CiliumNetworkPolicy",
+      "metadata": {
+        "name": "allow-github-token-refresher",
+        "namespace": "kagent-credentials"
+      },
+      "spec": {
+        "egress": [
+          {
+            "toFQDNs": [
+              {
+                "matchName": "sts.${domain}"
+              }
+            ],
+            "toPorts": [
+              {
+                "ports": [
+                  {
+                    "port": "443",
+                    "protocol": "TCP"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "toEntities": [
+              "kube-apiserver"
+            ],
+            "toPorts": [
+              {
+                "ports": [
+                  {
+                    "port": "443",
+                    "protocol": "TCP"
+                  },
+                  {
+                    "port": "6443",
+                    "protocol": "TCP"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "toEndpoints": [
+              {
+                "matchLabels": {
+                  "k8s-app": "kube-dns",
+                  "k8s:io.kubernetes.pod.namespace": "kube-system"
+                }
+              }
+            ],
+            "toPorts": [
+              {
+                "ports": [
+                  {
+                    "port": "53",
+                    "protocol": "UDP"
+                  },
+                  {
+                    "port": "53",
+                    "protocol": "TCP"
+                  }
+                ],
+                "rules": {
+                  "dns": [
+                    {
+                      "matchName": "sts.${domain}"
+                    },
+                    {
+                      "matchPattern": "**.cluster.local"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "enableDefaultDeny": {
+          "egress": true,
+          "ingress": true
+        },
+        "endpointSelector": {
+          "matchLabels": {
+            "app.kubernetes.io/name": "github-token-refresher"
+          }
+        }
+      }
+    }
+  ],
+  "filled for agentic-engineer": [
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "Role",
+      "metadata": {
+        "name": "github-token-writer",
+        "namespace": "agentic-engineer"
+      },
+      "rules": [
+        {
+          "apiGroups": [
+            ""
+          ],
+          "resourceNames": [
+            "brokered-github-token"
+          ],
+          "resources": [
+            "secrets"
+          ],
+          "verbs": [
+            "patch"
+          ]
+        }
+      ]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "RoleBinding",
+      "metadata": {
+        "name": "github-token-writer",
+        "namespace": "agentic-engineer"
+      },
+      "roleRef": {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "Role",
+        "name": "github-token-writer"
+      },
+      "subjects": [
+        {
+          "kind": "ServiceAccount",
+          "name": "github-token-refresher",
+          "namespace": "kagent-credentials"
+        }
+      ]
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Secret",
+      "metadata": {
+        "annotations": {
+          "kustomize.toolkit.fluxcd.io/ssa": "IfNotPresent"
+        },
+        "name": "brokered-github-token",
+        "namespace": "agentic-engineer"
+      },
+      "type": "Opaque"
+    }
+  ],
+  "layer": [
+    {
+      "apiVersion": "kustomize.toolkit.fluxcd.io/v1",
+      "kind": "Kustomization",
+      "metadata": {
+        "annotations": {
+          "ksail.devantler.tech/reconcile-exclude": "true"
+        },
+        "name": "github-tokens",
+        "namespace": "flux-system"
+      },
+      "spec": {
+        "dependsOn": [
+          {
+            "name": "apps"
+          }
+        ],
+        "force": false,
+        "interval": "10m",
+        "path": "providers/hetzner/github-tokens",
+        "postBuild": {
+          "substituteFrom": [
+            {
+              "kind": "ConfigMap",
+              "name": "variables-base"
+            },
+            {
+              "kind": "ConfigMap",
+              "name": "variables-cluster"
+            }
+          ]
+        },
+        "prune": true,
+        "retryInterval": "2m",
+        "sourceRef": {
+          "kind": "OCIRepository",
+          "name": "flux-system"
+        },
+        "timeout": "5m",
+        "wait": true
+      }
+    }
+  ]
+}
