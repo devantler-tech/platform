@@ -18,7 +18,10 @@ arch="$(docker image inspect "${image}" --format '{{.Architecture}}')"
 case "${arch}" in
   amd64) machine=x86_64 digest=708afc62f2ee82d19930c703e85f9dab4f27a78c0aec40c0f55eb1040107f1a7 ;;
   arm64) machine=aarch64 digest=6257e49955f13e6caceb2c4181c5dc5406c460e805940c944e67ad65553f5b02 ;;
-  *) echo "no gVisor for ${arch}" >&2; exit 1 ;;
+  *)
+    echo "no gVisor for ${arch}" >&2
+    exit 1
+    ;;
 esac
 work="$(mktemp -d)"
 host="claude-lane-sandbox-$$"
