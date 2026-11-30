@@ -1,6 +1,6 @@
 # Tests the lane's switch and then makes its one bounded run
 # (devantler-tech/monorepo#4940), started through kagent's API like the
-# API-credit lane's schedule. proof/proof.sh says what it does.
+# API-credit lane's schedule. config-map-proof.yaml says what it does.
 #
 # A CronJob, because Flux waits for a Job until it has finished and would hold
 # every deploy that long. It starts each of the three runs once: the ids of its

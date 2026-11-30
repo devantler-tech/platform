@@ -62,6 +62,10 @@ object Agent claude-engineer | holds 'the agent uses another template' \
   '(.spec | keys == ["egressPolicyRefs", "harnessRef", "template"]) and .spec.template == {"ref": {"name": "claude-engineer"}}'
 # What production applies: the lane is in its layer, the gateway may reach the store, and no other egress
 # policy covers it. An origin is a whole host, or starts with one wildcard label.
+# Production is built from an artifact that holds no other files than these, so the layer must not need any.
+cp -R "${root}/k8s" "${work}/artifact"
+find "${work}/artifact" -type f ! -name '*.yaml' ! -name '*.yml' ! -name '*.json' -delete
+kubectl kustomize "${work}/artifact/providers/hetzner/apps" >/dev/null || fail 'the layer needs a file that production does not get'
 for layer in apps infrastructure; do
   kubectl kustomize "${root}/k8s/providers/hetzner/${layer}" >"${work}/${layer}.yaml"
 done
@@ -89,7 +93,11 @@ holds 'the proof reaches more than kagent, or holds a Kubernetes token' '.spec.j
 holds 'the proof can start a run twice, or wait for longer than it should' '.spec.concurrencyPolicy == "Forbid" and .spec.jobTemplate.spec.backoffLimit == 0 and .spec.jobTemplate.spec.template.spec.containers[0].env == [{"name": "WAIT_SECONDS", "value": "420"}, {"name": "REQUEST_ID", "value": "claude-engineer-proof-1"}]' <<<"${job}"
 holds 'the proof runs something else' '.spec.jobTemplate.spec.template.spec.containers | map([.name, .command]) == [["proof", ["/bin/sh", "/messages/proof.sh"]]]' <<<"${job}"
 object ConfigMap claude-engineer-proof | holds 'Flux would fill in the script, or it is not all there' '.metadata.annotations["kustomize.toolkit.fluxcd.io/substitute"] == "disabled" and (.data | keys == ["off.md", "probe.md", "proof.sh", "stop.md"])'
-cmp -s <(awk 'p { print } /^---$/ { p = 1 }' "${lane}/probe.md" | sed '1{/^$/d;}') "${lane}/proof/probe.md" || fail 'the proof sends another message than probe.md'
+# Its parts as they are deployed; the image's own shell check and the script's lint see them too.
+mkdir "${work}/messages"
+for part in proof.sh off.md stop.md probe.md; do object ConfigMap claude-engineer-proof | jq -j --arg part "${part}" '.data[$part]' >"${work}/messages/${part}"; done
+if command -v shellcheck >/dev/null; then shellcheck "${work}/messages/proof.sh" || fail 'the script of the proof has a fault'; fi
+cmp -s <(awk 'p { print } /^---$/ { p = 1 }' "${lane}/probe.md" | sed '1{/^$/d;}') "${work}/messages/probe.md" || fail 'the proof sends another message than probe.md'
 # The script against a kagent that answers as told: no step starts after one that did not end as it should.
 mkdir "${work}/kagent"
 cat >"${work}/kagent/grpcurl" <<'STUB'
@@ -119,7 +127,7 @@ STUB
 chmod +x "${work}/kagent/grpcurl"
 # expected: the lines of a good probe, in the words of probe.md and of the image's network report.
 expected() {
-  sed -n 's/^denied "\([^"]*\)" .*/probe: \1 refused ok/p; s/^say "\([^"]*\)" .*/probe: \1 ok/p; s/^say \([a-z-]*\) .*/probe: \1 ok/p; s/.*say "\(claude out of sight\)" ok.*/probe: \1 ok/p' "${lane}/proof/probe.md"
+  sed -n 's/^denied "\([^"]*\)" .*/probe: \1 refused ok/p; s/^say "\([^"]*\)" .*/probe: \1 ok/p; s/^say \([a-z-]*\) .*/probe: \1 ok/p; s/.*say "\(claude out of sight\)" ok.*/probe: \1 ok/p' "${work}/messages/probe.md"
   sed -n 's/^allowed \([a-z-]*\) .*/network: \1 reachable ok/p; s/^denied \([a-z-]*\) .*/network: \1 refused ok/p; s/^ruled_out \([a-z-]*\) .*/network: \1 refused ok/p' "${root}/scripts/kagent-claude-harness/lane-network-check"
   # shellcheck disable=SC2013 # the words of one line
   for address in $(sed -n 's/^for address in \(.*\); do$/\1/p' "${root}/scripts/kagent-claude-harness/lane-network-check"); do echo "network: private-range ${address} refused ok"; done
@@ -129,7 +137,7 @@ expected() {
 proof() {
   rm -rf "${work}/stub" && mkdir "${work}/stub"
   echo "$1" >"${work}/stub/claude-engineer-off" && echo "$2" >"${work}/stub/claude-engineer-stop" && echo "$3" >"${work}/stub/claude-engineer-proof"
-  sed -e "s#/messages/#${lane}/proof/#g" -e "s#/tools:#${work}/kagent:#" -e 's#sleep 10#sleep 0#' "${lane}/proof/proof.sh" >"${work}/proof.sh"
+  sed -e "s#/messages/#${work}/messages/#g" -e "s#/tools:#${work}/kagent:#" -e 's#sleep 10#sleep 0#' "${work}/messages/proof.sh" >"${work}/proof.sh"
   # A result as kagent keeps it, as a line and inside a string; and what may never be printed.
   jq -n --arg work "${4:-42}" --arg lines "${5:-$(expected)}" '{task: {parts: [{text: ($lines + "\nsk-ant-oat01-LEAK\nprobe: x; sk-ant-oat01-LEAK\nprobe: x sk-ant-oat01-LEAK")},
     {text: ({stdout: "probe: at work \($work)", command: "echo \"probe: at work $((40 + 2))\""} | tojson)}], metadata: {model: "m", token: "sk-ant-oat01-LEAK"}}}' >"${work}/stub/task"
@@ -151,7 +159,7 @@ proof FAILED FAILED SUCCEEDED 42 "$(expected | sed 's/^probe: effort ok$/probe: 
 proof FAILED FAILED SUCCEEDED 42 "$(expected)
 probe: effort FAILED (answer 7)"
 [[ "${said}" == *'has lines that FAILED' ]] || fail 'a line that failed counts for nothing beside a good one'
-if grep -q 42 "${lane}/proof/stop.md"; then fail 'the first run is told the number it has to work out'; fi
+if grep -q 42 "${work}/messages/stop.md"; then fail 'the first run is told the number it has to work out'; fi
 proof FAILED FAILED SUCCEEDED 42 "$(expected | sed '/^network: lane-store/d')"
 [[ "${said}" == *'25 good lines of 26' ]] || fail 'a probe with a missing line counts'
 sed 's#^settle proof$#&; kept=""#' "${work}/proof.sh" >"${work}/proof-unread.sh"
