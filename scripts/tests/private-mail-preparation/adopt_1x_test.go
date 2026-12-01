@@ -3,8 +3,6 @@ package preparation_test
 import (
 	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -176,10 +174,11 @@ func TestProductionSelectsOneServerGeneration(t *testing.T) {
 	}
 	overlay := servingOverlay
 	if adopts {
-		// Only the image that the rehearsal ran on a restored backup may take over.
-		rehearsed, err := os.ReadFile(filepath.Join(root(), "scripts/verify-email-data-recovery/candidate-image.txt"))
-		if err != nil || strings.TrimSuffix(string(rehearsed), "\n") != image {
-			t.Fatalf("production selects %s, which was not rehearsed", image)
+		// The store has moved, so this image migrates nothing: its migrate keeps a copy that
+		// was served, and refuses when a mark is gone (TestAServedStoreIsNeverMigratedAgain).
+		// The rehearsed image therefore no longer bounds which one may serve.
+		if !regexp.MustCompile(`^`+regexp.QuoteMeta(image1x)+`[0-9a-f]{64}$`).MatchString(image) || strings.HasSuffix(image, strings.Repeat("0", 64)) {
+			t.Fatalf("production selects %s, which is no published image", image)
 		}
 		overlay = overlay1x
 	}
