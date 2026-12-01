@@ -4,8 +4,8 @@
 the setup and the retirement each ended at their first try. The old claim is kept, and
 [the way back](#the-way-back) stays. Since then the Pod holds only the new claim: `migrate` and
 `retire` are gone from it, and the old claim is kept without a Pod. What this page says
-about them is how the switch was made. It says too what a rebuild needs, and what to retire
-later.
+about them is how the switch was made. It says too what a plan for a rebuild must
+respect, and what to retire later.
 
 A 1.x server cannot use a 0.16 store, and damages one by opening it. So production
 moves to a new claim in one start (#5387), and the old claim is kept. The overlay
@@ -33,8 +33,8 @@ the template that is deployed by then, so a heal takes effect by itself. This st
 
 Files beside the stores decide, before a server opens one. Today:
 
-- **1.2.1** sees the new claim alone. It starts on a finished copy that was served, or that
-  has the record of its migration. It refuses an empty claim, an unfinished copy, and one
+- **1.2.1** sees the new claim alone. It starts on a finished copy that
+  has the served mark or the record of its migration. It refuses an empty claim, an unfinished copy, and one
   that someone [went back](#the-way-back) from. It no longer looks at the old claim.
 - **0.16.27** refuses the old claim, because it is marked as retired.
 
@@ -165,53 +165,22 @@ earlier stores. If a live claim or its volume is lost, so is that copy.
 
 ### After a rebuild
 
-**A rebuild does not bring mail back by itself.** The rebuild waits for `apps` before it
-restores anything. The new claim is then empty, and 1.2.1 refuses it: that is meant, or an
-empty server would take mail. A restore changes nothing about a claim or a Pod that exists.
-And the key of the volume is in OpenBao, which is restored after that.
+**A rebuild does not bring mail back by itself. It needs a reviewed plan first.** Until then
+1.2.1 refuses the new, empty claim, so that no empty server takes mail. No restore of the
+production store has been tried this way. Such a plan must respect these facts:
 
-**These steps have not been tried.** They are written from the manifests and the sources of
-Velero and Kubernetes.
-
-1. While the rebuild waits for `apps`, stop the server, and suspend `apps` as soon as it is
-   Ready, or Flux starts it again. If `apps` does not become Ready, the rebuild ends there,
-   and the restores of Velero and OpenBao are done by hand first.
-
-   ```bash
-   kubectl -n private-mail scale statefulset private-mail --replicas=0
-   flux suspend kustomization apps
-   ```
-
-2. Wait until OpenBao is restored and the Secret with the volume's key exists
-   ([the key](email-storage-encryption.md#the-operational-key)). A key that was made anew is
-   not a problem for the data: the backup holds files, and writes them to a new volume.
-3. Delete the StatefulSet. At zero replicas it would adopt the restored Pod and delete it
-   in the middle of the restore. Then delete the empty claim, after checking that it holds
-   no store: it must be the one this rebuild made, and no server ever ran on it.
-
-   ```bash
-   kubectl -n private-mail delete statefulset private-mail
-   kubectl -n private-mail delete pvc email-data-encrypted-1x
-   ```
-
-4. Create a Velero `Restore` of the newest complete backup from before the loss, with
-   `includedNamespaces: [private-mail]` and `includedResources: [pods, persistentvolumeclaims,
-   persistentvolumes]`. Choose a backup whose receipt for `data-1x` is
-   [whole](#check-the-first-backup). It writes the claim through the restored Pod, so the
-   claim and the Pod are restored together. Wait until it is `Completed`, and its
-   `PodVolumeRestore` of `data-1x` too.
-5. Resume `apps`. Flux makes the StatefulSet again, and the setup checks the store.
-
-   ```bash
-   flux resume kustomization apps
-   ```
-
-**A backup from before `migrate` and `retire` left the Pod** also holds a Pod that mounts
-`v2-data`, and the object of that claim's volume. That volume does not exist on the rebuilt
-cluster, and with `Retain` Velero restores the object as it was. So add a resource modifier
-to that Restore which removes the volume `v2-data` and the init containers from the Pod, and
-afterwards delete the restored volume object, after checking that it names no volume that
-exists. Prefer a later backup.
+- The rebuild waits for `apps` before it restores anything, and its own full restore runs
+  after that wait.
+- Velero skips a claim or a Pod that already exists.
+- The restored Pod must keep all its init containers. Velero's own (`restore-wait`) holds
+  the server back until the files are there, and `configure` refuses an empty store.
+- A StatefulSet at zero replicas adopts a restored Pod and deletes it.
+- The volume's key comes from OpenBao, which is restored after Velero's restore.
+- The backup must be from after the switch, and hold a [whole receipt](#check-the-first-backup)
+  of `data-1x`, with the served mark or the migration's state in it.
+- A restored Pod serves as soon as `configure` accepts the store.
+- A backup from before `migrate` and `retire` left the Pod also holds a Pod that needs
+  `v2-data`, and the object of that claim's volume, which no rebuilt cluster has.
 
 ### Prove a restore on 1.2.1
 
@@ -233,7 +202,8 @@ Each is a change of its own, and each removal of a claim takes two.
 1. Done: the old claim's mount and the containers `migrate` and `retire`. The old claim,
    its mark and its manifest stay. This was safe before a restore proof and before the
    backups of the old store expired, because it deletes no data: reverting it brings the
-   containers back, and they keep the copy that served and copy nothing.
+   containers back. With both marks in place they copy nothing. With one lost they keep the
+   served copy or refuse, and never discard it.
 2. Later the migration's state, which holds settings and credentials, and the backups that
    hold it expire by themselves. It may only go when no copy back to 0.16 is wanted, and
    only after someone saw the served mark (`.private-mail-served`) on the claim: without
@@ -246,8 +216,8 @@ Each is a change of its own, and each removal of a claim takes two.
 
 ## The way back
 
-There is no automatic one, and after a rebuild none at all: the old claim is then gone. Nothing copies a store any more, and nothing compares the two
-claims. The old claim still holds the store of 0.16.27 as it was at the switch, with a
+There is no automatic one, and after a rebuild none at all: the old claim is then gone.
+Nothing copies a store any more, and nothing compares the two claims. The old claim still holds the store of 0.16.27 as it was at the switch, with a
 mark that every 0.16 setup refuses, so a revert of the selection alone starts no server.
 Going back is a decision, and loses sight of everything since: that stays on the new claim.
 
