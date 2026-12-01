@@ -289,12 +289,7 @@ func TestMigratedStoreIsRequired(t *testing.T) {
 			}
 		}
 		if tc.store {
-			if err := os.Mkdir(filepath.Join(r.dataDir, migrationState), 0700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Mkdir(filepath.Join(r.dataDir, "data"), 0700); err != nil {
-				t.Fatal(err)
-			}
+			finishedCopy(t, r.dataDir)
 		}
 		if startsServer(t, inputsFor(t, tc.version), r, started) != tc.want {
 			t.Fatalf("%s with %q and a store %v: started = %v", tc.version, tc.marker, tc.store, !tc.want)
@@ -372,12 +367,7 @@ func TestWebmailRegistrationReadbackIsExact(t *testing.T) {
 func TestMigratedStoreIsOnlyFor1x(t *testing.T) {
 	dir := t.TempDir()
 	cutoverVolumes(t, t.TempDir(), dir, storeGenerationV1, "-", "-")
-	if err := os.Mkdir(filepath.Join(dir, "data"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(dir, migrationState), 0700); err != nil {
-		t.Fatal(err)
-	}
+	finishedCopy(t, dir)
 	for version, want := range map[string]bool{"0.16.27": false, "1.2.1": true} {
 		profile, err := schemaFor(version)
 		if err != nil || (verifyMigrated(dir, profile, true) == nil) != want {
@@ -498,6 +488,26 @@ func finishedCopy(t *testing.T, dir string) {
 			t.Fatal(err)
 		}
 	}
+	putStore(t, dir)
+}
+
+// putStore is a file in the store directory, as RocksDB always leaves some.
+func putStore(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "data", "CURRENT"), []byte("MANIFEST-000001\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A link to a store is not one, whatever it leads to.
+func TestALinkedStoreIsNotAStore(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	if err := errors.Join(os.WriteFile(filepath.Join(other, "CURRENT"), []byte("x"), 0600), os.Symlink(other, filepath.Join(dir, "data"))); err != nil {
+		t.Fatal(err)
+	}
+	if hasStore(dir) {
+		t.Error("a linked store was taken")
+	}
 }
 
 // A marker alone is not a copy: nothing is retired for it, and no setup serves it.
@@ -505,14 +515,17 @@ func TestOnlyAFinishedCopyIsMigrated(t *testing.T) {
 	for _, tc := range []struct {
 		name, generation, served string
 		data, record, want       bool
+		empty                    bool
 	}{
-		{"finished", "1\n", "-", true, true, true},
-		{"served, and the record removed later", "1\n", "1\n", true, false, true},
-		{"set up on an empty volume", "1\n", "-", true, false, false},
-		{"set up, and ended before its store", "1\n", "-", false, false, false},
-		{"without a store", "1\n", "-", false, true, false},
-		{"unfinished", "migrating\n", "-", true, true, false},
-		{"another served mark", "1\n", "2\n", true, false, false},
+		{"finished", "1\n", "-", true, true, true, false},
+		{"served, and the record removed later", "1\n", "1\n", true, false, true, false},
+		{"set up on an empty volume", "1\n", "-", true, false, false, false},
+		{"set up, and ended before its store", "1\n", "-", false, false, false, false},
+		{"without a store", "1\n", "-", false, true, false, false},
+		{"with an empty store directory", "1\n", "-", true, true, false, true},
+		{"served, with an empty store directory", "1\n", "1\n", true, true, false, true},
+		{"unfinished", "migrating\n", "-", true, true, false, false},
+		{"another served mark", "1\n", "2\n", true, false, false, false},
 	} {
 		f := migratable(t)
 		cutoverVolumes(t, f.source, f.target, tc.generation, tc.served, "-")
@@ -522,6 +535,9 @@ func TestOnlyAFinishedCopyIsMigrated(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+		}
+		if tc.data && !tc.empty {
+			putStore(t, f.target)
 		}
 		if migrated(f.target) != tc.want {
 			t.Errorf("%s: migrated = %v", tc.name, !tc.want)
@@ -697,6 +713,7 @@ func TestTheSetupStartsOnlyOnARestored1xStore(t *testing.T) {
 		{name: "without the record and the served mark", version: "1.2.1", without: []string{servedMarker, migrationState + "/answers.toml"}},
 		{name: "without its generation", version: "1.2.1", without: []string{storeGenerationMarker}},
 		{name: "without its store", version: "1.2.1", without: []string{"data/mail"}},
+		{name: "with an empty store directory", version: "1.2.1", without: []string{"data/mail"}, with: map[string]string{"data/": ""}},
 		{name: "an empty claim", version: "1.2.1", without: slices.Collect(maps.Keys(restored))},
 		{name: "an unfinished copy", version: "1.2.1", with: map[string]string{storeGenerationMarker: storeGenerationUnfinished}},
 		{name: "the old store", version: "1.2.1", without: []string{servedMarker, migrationState + "/answers.toml", storeGenerationMarker}},
@@ -732,7 +749,11 @@ func TestTheSetupStartsOnlyOnARestored1xStore(t *testing.T) {
 				delete(files, name)
 			}
 			for name, content := range tc.with {
-				if name != "" {
+				if name == "data/" {
+					if err := os.Mkdir(filepath.Join(r.dataDir, "data"), 0700); err != nil {
+						t.Fatal(err)
+					}
+				} else if name != "" {
 					files[name] = content
 				}
 			}
@@ -815,6 +836,21 @@ func TestAServedStoreIsNeverMigratedAgain(t *testing.T) {
 			if volumeFiles(t, f.target) != before {
 				t.Errorf("%s as %q: the served store changed", mark, content)
 			}
+		}
+	}
+	// An empty store directory is not a served copy: the whole command refuses it.
+	f = served(t)
+	if err := os.RemoveAll(filepath.Join(f.target, "data")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(f.target, "data"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	before = volumeFiles(t, f.dir)
+	for _, step := range [][]string{{"migrate", "--rerun"}, {"retire"}} {
+		var log bytes.Buffer
+		if status := command(append(step, "--source="+f.source, "--target="+f.target, "--attempt=claim-a"), &log); status != 2 || volumeFiles(t, f.dir) != before {
+			t.Errorf("an empty store directory: %v ended with %d: %s", step, status, log.String())
 		}
 	}
 	// Another activation's name adopts nothing.

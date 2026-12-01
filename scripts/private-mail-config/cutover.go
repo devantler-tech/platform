@@ -64,7 +64,7 @@ func migrated(dir string) bool {
 	if err != nil || generation != storeGenerationV1 {
 		return false
 	}
-	if info, err := os.Lstat(filepath.Join(dir, "data")); err != nil || !info.IsDir() {
+	if !hasStore(dir) {
 		return false
 	}
 	if info, err := os.Lstat(filepath.Join(dir, migrationState)); err == nil && info.IsDir() {
@@ -72,6 +72,17 @@ func migrated(dir string) bool {
 	}
 	served, err := markerIn(dir, servedMarker)
 	return err == nil && served == storeGenerationV1
+}
+
+// hasStore says that a volume has a store directory with something in it. A server makes
+// a new, empty store in an empty one, as a restore that ended early may leave it.
+func hasStore(dir string) bool {
+	path := filepath.Join(dir, "data")
+	if info, err := os.Lstat(path); err != nil || !info.IsDir() {
+		return false
+	}
+	entries, err := os.ReadDir(path)
+	return err == nil && len(entries) > 0
 }
 
 var errServedVolume = errors.New("served volume")

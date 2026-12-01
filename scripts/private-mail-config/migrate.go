@@ -126,7 +126,7 @@ func migrateCommand(args []string, log io.Writer) int {
 // keepAdopted ends a later start, which migrates nothing. After an exit 4 it is also the
 // look that decides, on a volume that is mounted anew.
 func keepAdopted(target string, log io.Writer) int {
-	if info, err := os.Lstat(filepath.Join(target, "data")); err != nil || !info.IsDir() || syncDirectory(target) != nil {
+	if !hasStore(target) || syncDirectory(target) != nil {
 		_, _ = fmt.Fprintln(log, "Email store migration refused at its served volume. Both volumes are unchanged.")
 		return 2
 	}
