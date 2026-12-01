@@ -93,6 +93,23 @@ readonly node_agent_probe_patch
   "$(grep -c 'value: 5' <<<"${node_agent_probe_patch}")" == '2' ]] ||
   fail 'node-agent must have startup headroom, five-second probes, and a ten-second graceful pre-stop'
 
+# One node agent is replaced at a time and takes about 2.5 minutes, so a rollout
+# over the six workers needs more than 15 minutes. The release must wait longer
+# than that, and give up before the Kustomization that waits on it does.
+release_timeout="$(yq -er '.spec.timeout' "${kubescape_release}")" ||
+  fail 'the Kubescape release timeout is missing'
+controllers_timeout="$(yq -er '
+  .patches[].patch | from_yaml |
+  select(tag == "!!map" and .kind == "Kustomization" and .metadata.name == "infrastructure-controllers") |
+  .spec.timeout' "${root_dir}/k8s/clusters/prod/kustomization.yaml")" ||
+  fail 'the production infrastructure-controllers timeout is missing'
+[[ "${release_timeout}" =~ ^[0-9]+m$ && "${controllers_timeout}" =~ ^[0-9]+m$ ]] ||
+  fail 'the Kubescape rollout timeouts must be whole minutes'
+((10#${release_timeout%m} >= 20)) ||
+  fail 'the Kubescape release must wait for a full six-node agent rollout'
+((10#${release_timeout%m} < 10#${controllers_timeout%m})) ||
+  fail 'the Kubescape release must time out before the Kustomization that waits on it'
+
 alertmanager_probe="$(yq -o=json -I=0 '.spec.values.readinessProbe' "${alertmanager_release}")" ||
   fail 'the Alertmanager readiness probe values are missing from its owning HelmRelease'
 readonly alertmanager_probe
