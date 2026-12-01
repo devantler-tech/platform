@@ -2,6 +2,8 @@
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
 script_dir="${root_dir}/scripts"
 die() {
   printf 'UNKNOWN: %s\n' "$1" >&2
@@ -85,7 +87,7 @@ for profile in prod local prod-enabled prod-disabled; do
   version="$(jq -r '.spec.ref.tag' "$work/source.json")"
   chart="${scratch}/flux-operator-${version}.tgz"
   if [[ ! -f "$chart" ]]; then
-    helm pull oci://ghcr.io/controlplaneio-fluxcd/charts/flux-operator --version "$version" --destination "$scratch" >/dev/null
+    helm_pull oci://ghcr.io/controlplaneio-fluxcd/charts/flux-operator --version "$version" --destination "$scratch" >/dev/null
   fi
   jq '.spec.values // {}' "$work/release.json" >"$work/values.json"
   jq '{release:.}' "$work/release.json" >"$work/record.json"
