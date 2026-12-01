@@ -351,6 +351,7 @@ jobs:
               - 'scripts/tests/test-data-product-rollout.sh'
               - 'scripts/tests/test-fixture-workers.sh'
               - 'scripts/tests/lib/fixture-workers.lib.sh'
+              - 'scripts/tests/lib/helm-pull.lib.sh'
               - 'scripts/tests/test-data-product-runtime-digests.sh'
               - 'scripts/verify-data-product-rollout.sh'
               - 'scripts/tests/test-oauth2-proxy-sso-redirects.sh'
@@ -993,6 +994,13 @@ jobs:
         run: |
           shellcheck scripts/generate-release-recovery-fixture.sh scripts/tests/test-release-recovery.sh
           bash scripts/tests/test-release-recovery.sh
+
+      # Scans every chart test, so it runs whichever paths a pull request touches.
+      - name: 📦 Validate chart download retries
+        timeout-minutes: 1
+        run: |
+          shellcheck scripts/tests/lib/helm-pull.lib.sh scripts/tests/test-helm-pull-lib.sh
+          bash scripts/tests/test-helm-pull-lib.sh
 
       - name: 💾 Validate storage audit regressions
         run: |
