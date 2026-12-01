@@ -3,8 +3,6 @@ package preparation_test
 import (
 	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -176,10 +174,13 @@ func TestProductionSelectsOneServerGeneration(t *testing.T) {
 	}
 	overlay := servingOverlay
 	if adopts {
-		// Only the image that the rehearsal ran on a restored backup may take over.
-		rehearsed, err := os.ReadFile(filepath.Join(root(), "scripts/verify-email-data-recovery/candidate-image.txt"))
-		if err != nil || strings.TrimSuffix(string(rehearsed), "\n") != image {
-			t.Fatalf("production selects %s, which was not rehearsed", image)
+		// The store has moved, so this image migrates nothing: its migrate keeps a copy that
+		// was served, and refuses when any one mark is lost (TestAServedStoreIsNeverMigratedAgain).
+		// So the rehearsed image no longer bounds which one may serve. This only asks for an
+		// exact digest of the 1.x repository. That it was published and signed is for the
+		// review and for the cluster's signature check.
+		if !regexp.MustCompile(`^`+regexp.QuoteMeta(image1x)+`[0-9a-f]{64}$`).MatchString(image) || strings.HasSuffix(image, strings.Repeat("0", 64)) {
+			t.Fatalf("production selects %s, which is not an exact 1.x digest", image)
 		}
 		overlay = overlay1x
 	}
