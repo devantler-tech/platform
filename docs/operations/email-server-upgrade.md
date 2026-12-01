@@ -110,28 +110,38 @@ it. Looking at the queue in `/admin` right before queueing is the simpler half.
 
 - Mail apps keep their passwords. The webmail asks for its sign-in once.
 - Calendar and contact apps fetch everything once.
-- The daily backup covers both claims while the Pod mounts both. The migration's state
+- The daily backup covers the new claim only. Velero 1.18.4 skips a volume that no
+  ordinary container mounts (`pkg/podvolume/backupper.go`, lines 302-370), and only
+  containers that run before the server mount the old one. The last nightly copy of the
+  old store is that of 30 November, 02:17 UTC, kept for 14 days. It is older than the
+  switch. The old claim itself stays the only complete copy. The migration's state
   in `.private-mail-migration` holds what the old store held, settings and credentials
   included, and is in the backups too. It stays while a way back may need it.
 - The drift check and the recovery proof follow the server by themselves.
 - The spam rules are those of 0.16 until the [rules task](email-secure-defaults.md#spam-filter-rules) ran.
 - The rehearsal is over: it needs a 0.16 server and refuses now (`candidate-image`).
 
-### Check the first backup of both claims
+### Check the first backup
 
 The daily backup starts at 02:17 UTC. Afterwards, read-only:
 
 ```bash
-for claim in email-data-encrypted-1x email-data-encrypted-v2; do
-  uid=$(kubectl --context oidc@prod -n private-mail get pvc "$claim" -o jsonpath='{.metadata.uid}')
-  kubectl --context oidc@prod -n velero get podvolumebackups -l "velero.io/pvc-uid=$uid" \
-    --sort-by=.metadata.creationTimestamp \
-    -o custom-columns='VOLUME:.spec.volume,PHASE:.status.phase,DONE:.status.completionTimestamp,BYTES:.status.progress.bytesDone,TOTAL:.status.progress.totalBytes' | tail -n 2
-done
+uid=$(kubectl --context oidc@prod -n private-mail get pvc email-data-encrypted-1x -o jsonpath='{.metadata.uid}')
+kubectl --context oidc@prod -n velero get podvolumebackups -l "velero.io/pvc-uid=$uid" \
+  --sort-by=.metadata.creationTimestamp \
+  -o custom-columns='VOLUME:.spec.volume,PHASE:.status.phase,DONE:.status.completionTimestamp,BYTES:.status.progress.bytesDone,TOTAL:.status.progress.totalBytes' | tail -n 2
 ```
 
-Each claim needs a receipt of that night that is `Completed`, with `BYTES` equal to
-`TOTAL` and not zero: volume `data-1x` for the new claim and `v2-data` for the old one.
+The night needs one receipt, of volume `data-1x`, that is `Completed`, with `BYTES` equal
+to `TOTAL` and not zero. There is none of `v2-data`, and the recovery proof needs none.
+
+### After a loss of the old claim
+
+A rebuilt cluster, or any loss of the old claim, has no old store to restore, and then no
+server starts: `migrate` refuses, because the old store's mark is gone beside a served
+copy. Nothing is lost. Restore the new claim, and make step 1 of the retirement below in
+the same change: without `migrate`, `retire` and the old mount, the setup accepts the
+restored store by its served mark. Never make up an empty old claim to make a start pass.
 
 ### Prove a restore on 1.2.1
 
@@ -150,8 +160,9 @@ password, which the maintainer makes for it and deletes afterwards:
 
 Each is a change of its own, and each removal of a claim takes two.
 
-1. When the restore proof passed on 1.2.1 and 14 days went by: the way back, the mount of
-   the old claim and the containers `migrate` and `retire`. The setup keeps
+1. When the restore proof passed on 1.2.1, and at the latest when 14 days went by: the way
+   back, the mount of the old claim and the containers `migrate` and `retire`. Until then
+   a rebuild needs this change first (above). The setup keeps
    `--migrated-store`, which then relies on the served mark. One restart.
 2. Then the migration's state, which holds settings and credentials, and the backups that
    hold it expire by themselves. It may only go when no copy back to 0.16 is wanted.
