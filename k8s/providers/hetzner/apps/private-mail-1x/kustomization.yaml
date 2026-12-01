@@ -22,8 +22,9 @@ patches:
     patch: |-
       - op: remove
         path: /metadata/labels/platform.devantler.tech~1storage-stage
-  # No Pod mounts the earlier claims, so on a rebuilt cluster they stay unbound, and
-  # deployment must not wait for them.
+  # No Pod mounts the earlier claims. On a rebuilt cluster they stay unbound, so deployment
+  # must not wait for them. Velero would copy a claim without a Pod by a snapshot each
+  # night, and fail on an unbound one.
   - target:
       version: v1
       kind: PersistentVolumeClaim
@@ -36,6 +37,7 @@ patches:
         name: earlier-claim
         labels:
           platform.devantler.tech/storage-stage: prepared
+          velero.io/exclude-from-backup: "true"
 replacements:
   # The drift check must declare what this setup declares.
   - source:

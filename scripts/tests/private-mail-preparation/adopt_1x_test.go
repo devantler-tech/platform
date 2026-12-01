@@ -91,7 +91,7 @@ func TestThe1xOverlayServesTheMigratedStoreAlone(t *testing.T) {
 }
 
 // The claim that the server uses must bind. The earlier ones are retained, whole and
-// unmounted, so on a rebuilt cluster the deployment does not wait for them.
+// unmounted: neither the deployment nor the daily backup takes them.
 func TestTheEarlierClaimsAreRetainedWithoutAPod(t *testing.T) {
 	objects := render(t, overlay1x)
 	for name, waits := range map[string]bool{"email-data-encrypted-1x": true, "email-data-encrypted-v2": false, "email-data-encrypted": false, "private-mail-data": false} {
@@ -100,6 +100,13 @@ func TestTheEarlierClaimsAreRetainedWithoutAPod(t *testing.T) {
 		labels, _ := metadata["labels"].(map[string]any)
 		if (labels["platform.devantler.tech/storage-stage"] == nil) != waits {
 			t.Errorf("the deployment waits for %s: %v", name, !waits)
+		}
+		want := any("true")
+		if waits {
+			want = nil
+		}
+		if labels["velero.io/exclude-from-backup"] != want {
+			t.Errorf("the backup leaves out %s: %v", name, labels["velero.io/exclude-from-backup"])
 		}
 		if mapping(t, metadata["annotations"])["kustomize.toolkit.fluxcd.io/prune"] != "disabled" {
 			t.Errorf("%s is not retained", name)
@@ -110,7 +117,7 @@ func TestTheEarlierClaimsAreRetainedWithoutAPod(t *testing.T) {
 	}
 }
 
-// The overlay changes the server's Pod, the claims' health markers and the check's
+// The overlay changes the server's Pod, the earlier claims' health and backup markers and the check's
 // arguments. Everything else, the claims included, stays what it is today.
 func TestThe1xOverlayChangesNothingElse(t *testing.T) {
 	today, overlay := render(t, servingOverlay), render(t, overlay1x)

@@ -4,13 +4,16 @@
 the setup and the retirement each ended at their first try. The old claim is kept, and
 [the way back](#the-way-back) stays. Since then the Pod holds only the new claim: `migrate` and
 `retire` are gone from it, and the old claim is kept without a Pod. What this page says
-about them is how the switch was made. It says too what to retire later.
+about them is how the switch was made. It says too what a rebuild needs, and what to retire
+later.
 
 A 1.x server cannot use a 0.16 store, and damages one by opening it. So production
 moves to a new claim in one start (#5387), and the old claim is kept. The overlay
 `k8s/providers/hetzner/apps/private-mail-1x` is that start.
 
-## What one start does
+## What the one start did
+
+This is history. Today the Pod has `configure` and the server alone, on the new claim.
 
 | Container | What it does | What it may touch |
 | --- | --- | --- |
@@ -24,11 +27,20 @@ start, with 1,028 MiB that the kernel could not take back. Mail is down meanwhil
 other servers try again later. The deployment waits 30 minutes for the server.
 
 An init container that fails ends its Pod. The StatefulSet then makes the next Pod from
-the template that is deployed by then, so a revert or a heal takes effect by itself.
+the template that is deployed by then, so a heal takes effect by itself. This still holds.
 
 ## Which store may start
 
-Files beside the stores decide, before a server opens one.
+Files beside the stores decide, before a server opens one. Today:
+
+- **1.2.1** sees the new claim alone. It starts on a finished copy that was served, or that
+  has the record of its migration. It refuses an empty claim, an unfinished copy, and one
+  that someone [went back](#the-way-back) from. It no longer looks at the old claim.
+- **0.16.27** refuses the old claim, because it is marked as retired.
+
+### During the switch
+
+This is history, and needs `migrate` and `retire` in the Pod.
 
 | Old claim | New claim | 0.16.27 | 1.2.1 |
 | --- | --- | --- | --- |
@@ -60,7 +72,7 @@ server may have received mail since. A copy that may have been served is never d
 
 ## Before the change
 
-This is what was checked before the switch, and before any later attempt.
+This is what was checked before the switch. It is history too.
 
 1. No vacation reply is on. The migration does not keep it, and 1.x sends it with an
    empty envelope sender, which is not proven through the relay.
@@ -111,13 +123,10 @@ it. Looking at the queue in `/admin` right before queueing is the simpler half.
 
 - Mail apps keep their passwords. The webmail asks for its sign-in once.
 - Calendar and contact apps fetch everything once.
-- The daily backup covers the new claim only. Velero 1.18.4 skips a volume that no
-  ordinary container mounts (`pkg/podvolume/backupper.go`, lines 302-370), and none
-  mounted the old one. The last nightly copy of the
-  old store is that of 30 November, 02:17 UTC, kept for 14 days. It is older than the
-  switch. The old claim itself stays the only complete copy. The migration's state
-  in `.private-mail-migration` holds what the old store held, settings and credentials
-  included, and is in the backups too. It stays while a way back may need it.
+- The daily backup covers the new claim, and no other claim of the server. Its volume is
+  copied from the running Pod. See [what the backups hold](#what-the-backups-hold). The
+  migration's state in `.private-mail-migration` holds what the old store held, settings
+  and credentials included, and is in the backups too.
 - The drift check and the recovery proof follow the server by themselves.
 - The spam rules are those of 0.16 until the [rules task](email-secure-defaults.md#spam-filter-rules) ran.
 - The rehearsal is over: it needs a 0.16 server and refuses now (`candidate-image`).
@@ -136,14 +145,73 @@ kubectl --context oidc@prod -n velero get podvolumebackups -l "velero.io/pvc-uid
 The night needs one receipt, of volume `data-1x`, that is `Completed`, with `BYTES` equal
 to `TOTAL` and not zero. There is none of `v2-data`, and the recovery proof needs none.
 
+### What the backups hold
+
+The three earlier claims carry `velero.io/exclude-from-backup: "true"`. Without it, Velero
+1.18.4 copies a claim that no Pod uses by a CSI snapshot each night, and reports an error
+for one that is not bound. With it, neither happens (`pkg/backup/item_backupper.go`, the
+label is checked before any action runs). The volume objects are left out too: the daily
+backup excludes some namespaces, so it takes a volume object only through its claim.
+
+Every backup expires 14 days after it was made:
+
+- `email-data-encrypted-v2`: no backup after the switch holds its data. The last that does
+  is that of 30 November, made before the switch, until 14 December 2026, 02:17 UTC.
+- `email-data-encrypted` and `private-mail-data`: in every night's backup up to the last one
+  before this label was deployed, for 14 days from that one.
+
+After that the live claims, retained and protected from pruning, are the only copies of the
+earlier stores. If a live claim or its volume is lost, so is that copy.
+
 ### After a rebuild
 
-The backup restores the new claim, with its marks and the migration's record, and that is
-all the server needs. The setup (`--migrated-store`) accepts it by the served mark or by
-that record. It refuses an empty claim, an unfinished copy, the old store and a store that
-a setup once made on an empty volume, so nothing starts as a new, empty server by
-accident. The deployment does not wait for the three earlier claims, which no Pod mounts
-and a rebuilt cluster does not have.
+**A rebuild does not bring mail back by itself.** The rebuild waits for `apps` before it
+restores anything. The new claim is then empty, and 1.2.1 refuses it: that is meant, or an
+empty server would take mail. A restore changes nothing about a claim or a Pod that exists.
+And the key of the volume is in OpenBao, which is restored after that.
+
+**These steps have not been tried.** They are written from the manifests and the sources of
+Velero and Kubernetes.
+
+1. While the rebuild waits for `apps`, stop the server, and suspend `apps` as soon as it is
+   Ready, or Flux starts it again. If `apps` does not become Ready, the rebuild ends there,
+   and the restores of Velero and OpenBao are done by hand first.
+
+   ```bash
+   kubectl -n private-mail scale statefulset private-mail --replicas=0
+   flux suspend kustomization apps
+   ```
+
+2. Wait until OpenBao is restored and the Secret with the volume's key exists
+   ([the key](email-storage-encryption.md#the-operational-key)). A key that was made anew is
+   not a problem for the data: the backup holds files, and writes them to a new volume.
+3. Delete the StatefulSet. At zero replicas it would adopt the restored Pod and delete it
+   in the middle of the restore. Then delete the empty claim, after checking that it holds
+   no store: it must be the one this rebuild made, and no server ever ran on it.
+
+   ```bash
+   kubectl -n private-mail delete statefulset private-mail
+   kubectl -n private-mail delete pvc email-data-encrypted-1x
+   ```
+
+4. Create a Velero `Restore` of the newest complete backup from before the loss, with
+   `includedNamespaces: [private-mail]` and `includedResources: [pods, persistentvolumeclaims,
+   persistentvolumes]`. Choose a backup whose receipt for `data-1x` is
+   [whole](#check-the-first-backup). It writes the claim through the restored Pod, so the
+   claim and the Pod are restored together. Wait until it is `Completed`, and its
+   `PodVolumeRestore` of `data-1x` too.
+5. Resume `apps`. Flux makes the StatefulSet again, and the setup checks the store.
+
+   ```bash
+   flux resume kustomization apps
+   ```
+
+**A backup from before `migrate` and `retire` left the Pod** also holds a Pod that mounts
+`v2-data`, and the object of that claim's volume. That volume does not exist on the rebuilt
+cluster, and with `Retain` Velero restores the object as it was. So add a resource modifier
+to that Restore which removes the volume `v2-data` and the init containers from the Pod, and
+afterwards delete the restored volume object, after checking that it names no volume that
+exists. Prefer a later backup.
 
 ### Prove a restore on 1.2.1
 
@@ -163,9 +231,13 @@ password, which the maintainer makes for it and deletes afterwards:
 Each is a change of its own, and each removal of a claim takes two.
 
 1. Done: the old claim's mount and the containers `migrate` and `retire`. The old claim,
-   its mark and its manifest stay.
+   its mark and its manifest stay. This was safe before a restore proof and before the
+   backups of the old store expired, because it deletes no data: reverting it brings the
+   containers back, and they keep the copy that served and copy nothing.
 2. Later the migration's state, which holds settings and credentials, and the backups that
-   hold it expire by themselves. It may only go when no copy back to 0.16 is wanted.
+   hold it expire by themselves. It may only go when no copy back to 0.16 is wanted, and
+   only after someone saw the served mark (`.private-mail-served`) on the claim: without
+   it, this state is all by which the setup accepts the store.
 3. 30 days after the switch: `email-data-encrypted` and `private-mail-data`, which is not
    encrypted, and after them `email-data-encrypted-v2`.
 4. Then the 0.16.27 profile, image, tests and `select-mail-store`. The 1.x pins move to the
@@ -174,13 +246,14 @@ Each is a change of its own, and each removal of a claim takes two.
 
 ## The way back
 
-There is no automatic one. Nothing copies a store any more, and nothing compares the two
+There is no automatic one, and after a rebuild none at all: the old claim is then gone. Nothing copies a store any more, and nothing compares the two
 claims. The old claim still holds the store of 0.16.27 as it was at the switch, with a
 mark that every 0.16 setup refuses, so a revert of the selection alone starts no server.
 Going back is a decision, and loses sight of everything since: that stays on the new claim.
 
-A reviewed change would do it by hand, in this order in its first container, once, with
-both claims mounted and each step synced before the next:
+A reviewed change would do it by hand, in this order, once, with each step synced before
+the next. Its first container does it, before `select-mail-store`, and mounts both claims
+writable, the old one included:
 
 1. Replace `.private-mail-store-generation` on the new claim by the line `gone back`. From
    here on 1.2.1 refuses its own store, so a heal cannot serve both.
