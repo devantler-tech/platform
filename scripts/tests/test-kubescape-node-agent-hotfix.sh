@@ -38,7 +38,7 @@ command -v yq >/dev/null 2>&1 || fail 'yq v4 is required'
   fail 'the workflow image destination drifted'
 # The literal GitHub expression is the contract.
 # shellcheck disable=SC2016
-[[ "$(yq -er '.env.IMAGE_TAG' "${workflow}")" == 'v0.3.219-alerts.1-nsfd.1-${{ github.sha }}' ]] ||
+[[ "$(yq -er '.env.IMAGE_TAG' "${workflow}")" == 'v0.3.219-alerts.1-nsfd.2-${{ github.sha }}' ]] ||
   fail 'the workflow image tag must identify the reviewed alert-classification and namespace-descriptor revision'
 
 grep -qF 'repository: kubescape/node-agent' "${workflow}" ||
@@ -105,13 +105,50 @@ publish_patch="$(yq -er '.jobs.publish.steps | to_entries | map(select(.value.na
 ((publish_patch < build_step)) || fail 'the published image must be built after the fork is patched'
 yq -er '.jobs.verify.steps[] | select(.name == "Test the patched namespace-descriptor ownership") | .run' "${workflow}" | grep -qF 'go test -race -count=1 ./pkg/container-collection/' ||
   fail 'the verify job must run the namespace-descriptor tests under the race detector'
-[[ "$(grep -c '^+++ b/' "${gadget_patch}")" == '3' ]] ||
-  fail 'the gadget patch must touch only the collection, its enricher and their regression test'
+# An ended container's mount namespace keeps its volumes mounted, so a volume
+# detached before it is released loses unflushed writes (#6912). The release has
+# to come after the subscribers have handled the removal: a filter entry deleted
+# once the number is free would be a new container's and leave it unmonitored.
+# Every test the patch adds has to be run by its exact name.
+descriptor_tests="$(yq -er '.jobs.verify.steps[] | select(.name == "Test the patched namespace-descriptor ownership") | .run' "${workflow}")"
+selected_tests="$(grep -oE "'Test[^']*'" <<<"${descriptor_tests}" | tr -d "'" | sed -E 's/^Test\(?//; s/\)?\$$//' | tr '|' '\n' | LC_ALL=C sort)"
+patched_tests="$(sed -nE 's/^\+func Test([A-Za-z0-9_]+)\(t \*testing\.T\).*/\1/p' "${gadget_patch}" | LC_ALL=C sort)"
+[[ -n "${patched_tests}" && "${selected_tests}" == "${patched_tests}" ]] ||
+  fail 'the verify job must run exactly the tests the gadget patch adds'
+[[ "${descriptor_tests}" != *'||'* && "${descriptor_tests}" != *'set +e'* ]] ||
+  fail 'the verify job must not swallow a failing gadget test'
+[[ "$(yq -r '[.jobs.verify, .jobs.verify.steps[]] | map(select(has("continue-on-error"))) | length' "${workflow}")" == '0' ]] ||
+  fail 'the verify job must fail when one of its steps does'
+[[ "$(grep -cF 'go test -race -count=1 ./pkg/' <<<"${descriptor_tests}")" == '4' ]] ||
+  fail 'the verify job must run the gadget tests under the race detector'
+grep -qF 'go test -race -count=1 ./pkg/container-hook/' <<<"${descriptor_tests}" ||
+  fail 'the verify job must run the container-termination test under the race detector'
+[[ "$(sed -n 's/^+++ b\///p' "${gadget_patch}" | LC_ALL=C sort | paste -sd ' ' -)" == 'pkg/container-collection/container-collection.go pkg/container-collection/containers.go pkg/container-collection/namespace_descriptor_test.go pkg/container-collection/options.go pkg/container-hook/termination_test.go pkg/container-hook/tracer.go' ]] ||
+  fail 'the gadget patch must touch only the collection, its enricher, the termination check and their regression tests'
 for needle in \
   'addMu sync.Mutex' \
   'if existing.(*Container) != container {' \
   'if container.mntNsFd == 0 {' \
   'if container.netNsFd == 0 {' \
+  'mntNsFd := container.takeMntNsFd()' \
+  'const terminationCheckInterval = 100 * time.Millisecond' \
+  'func TestRemovalReleasesTheMountNamespaceAtOnce' \
+  'func TestRemovalKeepsTheMountNamespaceUntilFiltersAndLookupLetGo' \
+  'func TestRemovalReleasesTheMountNamespaceWhenItsNumberMovedOn' \
+  'func TestOverlappingRemovalsAreOneRemoval' \
+  'func TestRemovalDuringTheAddFollowsIt' \
+  'func TestRemovalFromInsideTheAddFollowsIt' \
+  'func TestContainerWhoseEndWasNoticedBeforeItsAddIsRemoved' \
+  'func TestContainerAddedAgainIsItsOwn' \
+  'func TestDelayedRemovalLeavesTheNextRegistrationAlone' \
+  'func TestAddDuringTheRemovalOwnsItsMountNamespace' \
+  'func TestReleaseHoldsNoLock' \
+  'func TestDroppedContainerKeepsNothingOpen' \
+  'func TestLateEventsResolveToTheLastHolderOfTheNumber' \
+  '!atomic.CompareAndSwapUint32(&container.state, stateAdded, stateRemoved) {' \
+  'if cc.isWatched != nil && !cc.isWatched(container.Runtime.ContainerID) {' \
+  'ticker := time.NewTicker(terminationCheckInterval)' \
+  'func TestEndedContainerIsNoticedWellWithinASecond' \
   'func TestSameObjectReAddKeepsItsDescriptors' \
   'func TestConcurrentSameObjectAddsLeaveOneValidPair' \
   'func TestConcurrentDistinctCandidatesLeaveOnlyTheWinnerOpen' \
