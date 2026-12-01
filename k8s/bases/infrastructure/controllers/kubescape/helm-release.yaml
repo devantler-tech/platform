@@ -8,7 +8,12 @@ metadata:
     helm.toolkit.fluxcd.io/remediation: enabled
 spec:
   interval: 10m
-  timeout: 15m
+  # The node-agent DaemonSet is replaced one pod at a time, and each pod takes
+  # about 2.5 minutes to become Ready (the two-minute probe grace below plus
+  # startup and drain). Six workers, the most the cluster's node ceiling allows,
+  # take just over 15 minutes, so 15m timed the upgrade out.
+  # Stay below the 25m that prod's infrastructure-controllers Kustomization waits.
+  timeout: 22m
   chart:
     spec:
       chart: kubescape-operator
