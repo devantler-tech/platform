@@ -229,7 +229,8 @@ restart, check that the lookup's key count is the derived 1,008 and that the
 has another rule format, so its image and its plan name v3.0.5, derived the same
 way. It has no schedule for rules either: it plans the update-rules task by itself only
 for a store without any rule, so a migrated store comes with the 66 rules of v3.0.2. From
-the setup of #6925 on (image digest `acbac312`), the setup plans that task when the store
+the setup of #6925 on (image digest `acbac312`, live since 1 December 2026, 05:18 UTC),
+the setup plans that task when the store
 holds another number of rules than the release, and the server runs it at its next normal
 start. An earlier setup plans nothing. With any setup an administrator can run the task by
 hand, also when the planned one was refused or failed. The number is only a hint: one rule

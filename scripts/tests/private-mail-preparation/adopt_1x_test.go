@@ -161,8 +161,9 @@ func TestProductionSelectsOneServerGeneration(t *testing.T) {
 	}
 	overlay := servingOverlay
 	if adopts {
-		// The store has moved, so this image migrates nothing: its migrate keeps a copy that
-		// was served, and refuses when any one mark is lost (TestAServedStoreIsNeverMigratedAgain).
+		// The store has moved, and the Pod migrates nothing. If a revert brings migrate back,
+		// it keeps the served copy; with any one mark lost it keeps or refuses, and never
+		// discards (TestAServedStoreIsNeverMigratedAgain).
 		// So the rehearsed image no longer bounds which one may serve. This only asks for an
 		// exact digest of the 1.x repository. That it was published and signed is for the
 		// review and for the cluster's signature check.

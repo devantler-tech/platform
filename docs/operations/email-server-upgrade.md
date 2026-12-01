@@ -1,9 +1,10 @@
 # Upgrade the mail server to Stalwart 1.2.1
 
 **Done.** 1.2.1 has served since 30 November 2026, 21:30:34 UTC (#6918). The migration,
-the setup and the retirement each ended at their first try. The old claim is kept, and
-[the way back](#the-way-back) stays. Since then the Pod holds only the new claim: `migrate` and
-`retire` are gone from it, and the old claim is kept without a Pod. What this page says
+the setup and the retirement each ended at their first try. Image `acbac312` has served
+since 1 December 2026, 05:18 UTC (#6941). The old claim is kept, and
+[the way back](#the-way-back) stays. In a later change the Pod lost `migrate` and `retire`
+and holds only the new claim, and the old claim is kept without a Pod. What this page says
 about them is how the switch was made. It says too what a plan for a rebuild must
 respect, and what to retire later.
 
@@ -130,7 +131,8 @@ it. Looking at the queue in `/admin` right before queueing is the simpler half.
   migration's state in `.private-mail-migration` holds what the old store held, settings
   and credentials included, and is in the backups too.
 - The drift check and the recovery proof follow the server by themselves.
-- The spam rules are those of 0.16 until the [rules task](email-secure-defaults.md#spam-filter-rules) ran.
+- The spam rules are those of 0.16 until the [rules task](email-secure-defaults.md#spam-filter-rules)
+  ran. The setup of the image that serves since 1 December plans it.
 - The rehearsal is over: it needs a 0.16 server and refuses now (`candidate-image`).
 
 ### Check the first backup
