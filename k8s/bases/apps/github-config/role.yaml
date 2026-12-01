@@ -23,10 +23,9 @@
 # Kustomization.
 #
 # The .github artifact the SA applies also contains the namespaced ProviderConfig
-# (github.m.upbound.io) and the GitHub App credential ExternalSecret
-# (external-secrets.io), so the SA needs verbs on those two groups too — still
-# confined to this namespace. Neither is a managed resource, so neither
-# participates in the activation-policy parity check above.
+# (github.m.upbound.io), so the SA needs verbs on that group too — still confined
+# to this namespace. It is no managed resource, so it does not participate in the
+# activation-policy parity check above.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -99,24 +98,12 @@ rules:
       - patch
       - delete
   # The tenant applies the namespaced ProviderConfig that binds its managed
-  # resources to the GitHub App credential. ProviderConfigUsage is written by
+  # resources to the GitHub token. ProviderConfigUsage is written by
   # the provider controller, never by this ServiceAccount, so it stays out.
   - apiGroups:
       - github.m.upbound.io
     resources:
       - providerconfigs
-    verbs:
-      - get
-      - list
-      - watch
-      - create
-      - update
-      - patch
-      - delete
-  - apiGroups:
-      - external-secrets.io
-    resources:
-      - externalsecrets
     verbs:
       - get
       - list

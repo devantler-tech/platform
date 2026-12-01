@@ -262,7 +262,7 @@ func TestAppLookupHasDedicatedReadOnlyAuthentication(t *testing.T) {
 		t.Fatal("shared ESO policy bundle must remain explicitly configured")
 	}
 	for _, name := range strings.Split(sharedParameters["policies"], ",") {
-		if name == policy || name == "infra-github-readonly" {
+		if name == policy || name == "infra-github-broker" {
 			t.Fatal("shared ESO identity must not acquire GitHub App access")
 		}
 	}

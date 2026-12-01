@@ -13,9 +13,6 @@ resources:
   - config-map-anthropic-proxy.yaml
   - deployment-anthropic-proxy.yaml
   - service-anthropic-proxy.yaml
-  - external-secret-github-app.yaml
-  - github-access-token.yaml
-  - external-secret-github-token.yaml
   - github-token
   - password-model-placeholder.yaml
   - external-secret-model-placeholder.yaml
@@ -47,5 +44,4 @@ resources:
   - cilium-network-policy-credentials.yaml
   - cilium-network-policy-schedule.yaml
   - cilium-network-policy-lane-store.yaml
-  - cilium-network-policy-external-secrets.yaml
   - cilium-network-policy-cluster-reader.yaml
