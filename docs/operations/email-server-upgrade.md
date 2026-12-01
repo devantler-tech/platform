@@ -86,7 +86,9 @@ This is what was checked before the switch. It is history too.
    04:00 UTC. A backup that runs through the cutover holds the two claims at different
    moments: an old store without its mark beside a served copy, or a copy that is not
    finished. Such a backup restores neither server safely. The next one, made after the
-   server is ready, is a whole one.
+   server is ready, is a whole one. Never restore both volumes from a backup taken before
+   the switch finished: with the old store's mark and the served mark both lost while the
+   migration's state is still there, a start makes a new copy and discards the new store.
 4. The main branch deploys cleanly.
 5. The rehearsal of the same image passed on a backup of the same day. It refuses what the
    cutover would refuse, except what arrives afterwards. Its Pod had the same request and

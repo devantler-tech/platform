@@ -228,10 +228,12 @@ restart, check that the lookup's key count is the derived 1,008 and that the
 `url-redirectors` namespace has none. 1.2.1
 has another rule format, so its image and its plan name v3.0.5, derived the same
 way. It has no schedule for rules either: it plans the update-rules task by itself only
-for a store without any rule, so the migrated store keeps the 66 rules of v3.0.2. The
-setup plans that task when the store holds another number of rules than the release, and
-the server runs it at its next normal start; a setup with that step is not deployed yet.
-Until then an administrator can run the task by hand. The number is only a hint: one rule added by hand makes every start plan the task, which
+for a store without any rule, so a migrated store comes with the 66 rules of v3.0.2. From
+the setup of #6925 on (image digest `acbac312`), the setup plans that task when the store
+holds another number of rules than the release, and the server runs it at its next normal
+start. An earlier setup plans nothing. With any setup an administrator can run the task by
+hand, also when the planned one was refused or failed. The number is only a hint: one rule
+added by hand makes every start plan the task, which
 overwrites local edits of upstream's objects except a list's enable flag, while a later
 release with the same number of rules, or a task that failed for good after it stored the
 rules, is not tried again and needs an administrator.

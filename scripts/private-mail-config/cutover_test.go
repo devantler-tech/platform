@@ -758,3 +758,69 @@ func TestTheSetupStartsOnlyOnARestored1xStore(t *testing.T) {
 		})
 	}
 }
+
+// Production's state after the switch. Whatever image starts there, its migration keeps
+// the copy, through the whole command and without asking for a tool, and the retirement
+// changes nothing. With any one mark gone or foreign, a start migrates and discards
+// nothing either.
+func TestAServedStoreIsNeverMigratedAgain(t *testing.T) {
+	served := func(t *testing.T) migrationFixture {
+		f := migratable(t)
+		f.rerun = true
+		cutoverVolumes(t, f.source, f.target, storeGenerationV1, storeGenerationV1, retiredMark("claim-a"))
+		finishedCopy(t, f.target)
+		f.put(t, "target/data/mail", "received on 1.x")
+		return f
+	}
+	f := served(t)
+	before := volumeFiles(t, f.dir)
+	for _, start := range []string{"first", "second"} {
+		for _, step := range [][]string{{"migrate", "--rerun"}, {"retire"}} {
+			var log bytes.Buffer
+			if status := command(append(step, "--source="+f.source, "--target="+f.target, "--attempt=claim-a"), &log); status != 0 || volumeFiles(t, f.dir) != before {
+				t.Fatalf("%s start: %v ended with %d: %s", start, step, status, log.String())
+			}
+			if step[0] == "migrate" && log.String() != "Email store already migrated and adopted; nothing was changed.\n" {
+				t.Fatalf("%s start: %s", start, log.String())
+			}
+		}
+	}
+	profile, err := schemaFor("1.2.1")
+	if err != nil || verifyMigrated(f.target, profile, true) != nil {
+		t.Fatal("the setup refuses the served store")
+	}
+	old, err := schemaFor("0.16.27")
+	if err != nil || verifyMigrated(f.target, old, true) == nil || verifyStoreGeneration(f.source, old) == nil || verifyStoreGeneration(f.target, old) == nil || verifyStoreGeneration(f.source, profile) == nil {
+		t.Fatal("a 0.16 setup takes one of the stores, or a 1.x setup the old one")
+	}
+	for _, mark := range []string{"source/" + storeGenerationMarker, "target/" + storeGenerationMarker, "target/" + servedMarker} {
+		for _, content := range []string{"", "-", "other\n", "retired claim-b\n"} {
+			f := served(t)
+			f.put(t, mark, content)
+			if content == "-" {
+				if err := os.Remove(filepath.Join(f.dir, mark)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := volumeFiles(t, f.target)
+			v, err := readVolumes(f.source, f.target)
+			if err == nil && v.adopted("claim-a") {
+				// Only the served mark can be gone, and then the old store's mark decides.
+				if mark != "target/"+servedMarker || content != "-" || keepAdopted(f.target, io.Discard) != 0 {
+					t.Errorf("%s as %q: the copy was adopted", mark, content)
+				}
+			} else if claimed, err := migrateStore(context.Background(), f.migration); claimed || err == nil || f.log() != "" {
+				t.Errorf("%s as %q: migrated = %v, %v, and the tool was asked: %s", mark, content, claimed, err, f.log())
+			}
+			if volumeFiles(t, f.target) != before {
+				t.Errorf("%s as %q: the served store changed", mark, content)
+			}
+		}
+	}
+	// Another activation's name adopts nothing.
+	f = served(t)
+	before = volumeFiles(t, f.dir)
+	if claimed, err := migrateStore(context.Background(), f.migration); claimed || err == nil || volumeFiles(t, f.dir) != before {
+		t.Error("a served store was migrated under another name")
+	}
+}

@@ -56,7 +56,7 @@ readonly ssa_count
 node_agent_tag="$(yq -er '.spec.values.nodeAgent.image.tag' "${kubescape_release}")" ||
   fail 'the Kubescape node-agent image tag is missing'
 readonly node_agent_tag
-[[ "${node_agent_tag}" == 'v0.3.219-alerts.1-nsfd.1-2b5f60ee291c6292649a4f3dba31bcacba5aa6b6@sha256:b296541856c36514a3faeb58e43f4a26460b869c12953e6ddb95d2086db6bd59' ]] ||
+[[ "${node_agent_tag}" == 'v0.3.219-alerts.1-nsfd.2-c7f1aacf1df4e20fd568426b2503915a08bfa342@sha256:3c48c3568adc0e14600757aa2e199281d09b6874000716f4445c0d94bf5ff329' ]] ||
   fail 'Kubescape node-agent must use the exact signed alert-remediation and namespace-descriptor build'
 
 node_agent_repository="$(yq -er '.spec.values.nodeAgent.image.repository' "${kubescape_release}")" ||
