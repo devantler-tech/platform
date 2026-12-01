@@ -70,8 +70,7 @@ privately (#5540; runs 40868827752 and 41732028996).
 
 ## The earlier copies, and going back
 
-Three earlier copies are kept with `Retain`. The Pod still holds the first for the
-containers that run before the server; no pod mounts the other two.
+Three earlier copies are kept with `Retain`. No pod mounts them.
 
 - `email-data-encrypted-v2`: the store of 0.16.27 until the switch, on the V2 engine, with
   the same key. A mark beside it keeps every server from starting on it.

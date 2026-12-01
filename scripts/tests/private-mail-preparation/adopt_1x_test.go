@@ -41,66 +41,40 @@ func mounts(t *testing.T, container map[string]any) map[string]string {
 	return found
 }
 
-// The overlay runs, in this order: the copy, which only reads the old claim; the setup
-// and the server, which see the new claim alone; and between them the retirement.
-func TestThe1xOverlayAdoptsTheStoreInOneStart(t *testing.T) {
-	pod := mailPod(t, render(t, overlay1x))
+// The Pod runs the setup and the server, and both see the new claim alone. Nothing copies,
+// retires or mounts the old store any more.
+func TestThe1xOverlayServesTheMigratedStoreAlone(t *testing.T) {
+	objects := render(t, overlay1x)
+	pod := mailPod(t, objects)
 	claims := map[string]string{}
 	for _, item := range sequence(t, pod["volumes"]) {
 		volume := mapping(t, item)
 		if claim, ok := volume["persistentVolumeClaim"].(map[string]any); ok {
 			claims[stringField(t, volume, "name")] = stringField(t, claim, "claimName")
 			if claim["readOnly"] == true {
-				t.Error("the claim's volume must be writable for the retirement")
+				t.Error("the server must write to its claim")
 			}
 		}
-		if volume["name"] == "migration-temporary" && !reflect.DeepEqual(volume["emptyDir"], map[string]any{"medium": "Memory", "sizeLimit": "256Mi"}) {
-			t.Error("the scratch copy must be in memory that ends with the Pod")
-		}
 	}
-	if !maps.Equal(claims, map[string]string{"data-1x": "email-data-encrypted-1x", "v2-data": "email-data-encrypted-v2"}) {
+	if !maps.Equal(claims, map[string]string{"data-1x": "email-data-encrypted-1x"}) {
 		t.Errorf("the Pod mounts %v", claims)
 	}
-	wantMounts := map[string]map[string]string{
-		"migrate": {"/var/lib/stalwart-v2": "v2-data ro", "/var/lib/stalwart": "data-1x", "/tmp": "migration-temporary"},
+	arguments := []any{"--proxy-client-ip=true", "--mail-proxy-source=10.0.1.250", "--hostname=mail.devantler.tech", "--web-hostname=stalwart.${domain}",
+		"--runtime-version=1.2.1", "--migrated-store", "--webmail-hostname=mail.${domain}"}
+	initializers := sequence(t, pod["initContainers"])
+	if len(initializers) != 1 {
+		t.Fatalf("%d containers run before the server", len(initializers))
+	}
+	setup := mapping(t, initializers[0])
+	if setup["name"] != "configure" || setup["restartPolicy"] != "Never" || setup["terminationMessagePolicy"] != "FallbackToLogsOnError" ||
+		setup["command"] != nil || !reflect.DeepEqual(setup["args"], arguments) {
+		t.Errorf("the setup runs %v %v", setup["command"], setup["args"])
+	}
+	for name, want := range map[string]map[string]string{
 		"configure": {"/etc/stalwart/config.json": "datastore ro config.json<nil>", "/var/lib/stalwart": "data-1x", "/etc/private-mail": "private-inputs ro",
 			"/etc/stalwart/tls": "tls ro", "/tmp": "initialization-temporary"},
-		"retire":       {"/var/lib/stalwart-v2": "v2-data", "/var/lib/stalwart": "data-1x"},
 		"private-mail": {"/etc/stalwart/config.json": "datastore ro config.json<nil>", "/var/lib/stalwart": "data-1x", "/etc/stalwart/tls": "tls ro", "/tmp": "temporary"},
-	}
-	wantArgs := map[string][]any{
-		"migrate": {"--source=/var/lib/stalwart-v2", "--target=/var/lib/stalwart", "--rerun", "--attempt=email-data-encrypted-1x"},
-		"configure": {"--proxy-client-ip=true", "--mail-proxy-source=10.0.1.250", "--hostname=mail.devantler.tech", "--web-hostname=stalwart.${domain}",
-			"--runtime-version=1.2.1", "--migrated-store", "--webmail-hostname=mail.${domain}"},
-		"retire": {"--source=/var/lib/stalwart-v2", "--target=/var/lib/stalwart", "--attempt=email-data-encrypted-1x"},
-	}
-	wantCommand := map[string][]any{
-		"migrate": {"/usr/local/bin/private-mail-bootstrap", "migrate"},
-		"retire":  {"/usr/local/bin/private-mail-bootstrap", "retire"},
-	}
-	var order []string
-	for _, item := range sequence(t, pod["initContainers"]) {
-		container := mapping(t, item)
-		name := stringField(t, container, "name")
-		order = append(order, name)
-		if container["restartPolicy"] != "Never" || container["terminationMessagePolicy"] != "FallbackToLogsOnError" {
-			t.Errorf("%s restarts in place", name)
-		}
-		if command, _ := container["command"].([]any); !reflect.DeepEqual(command, wantCommand[name]) || !reflect.DeepEqual(container["args"], wantArgs[name]) {
-			t.Errorf("%s runs %v %v", name, container["command"], container["args"])
-		}
-		if name != "configure" {
-			security := mapping(t, container["securityContext"])
-			if !reflect.DeepEqual(security["capabilities"], map[string]any{"drop": []any{"ALL"}}) || security["readOnlyRootFilesystem"] != true || security["allowPrivilegeEscalation"] != false || container["env"] != nil {
-				t.Errorf("%s is not restricted", name)
-			}
-		}
-	}
-	if !slices.Equal(order, []string{"migrate", "configure", "retire"}) {
-		t.Errorf("the containers before the server are %v", order)
-	}
-	objects := render(t, overlay1x)
-	for name, want := range wantMounts {
+	} {
 		group := "initContainers"
 		if name == "private-mail" {
 			group = "containers"
@@ -109,29 +83,34 @@ func TestThe1xOverlayAdoptsTheStoreInOneStart(t *testing.T) {
 			t.Errorf("%s mounts %v, want %v", name, found, want)
 		}
 	}
-	if limits := mapping(t, mapping(t, mailContainer(t, objects, "initContainers", "migrate")["resources"])["limits"]); limits["memory"] != "2Gi" {
-		t.Errorf("the migration's limit is %v", limits["memory"])
-	}
-	if requests := mapping(t, mapping(t, mailContainer(t, objects, "initContainers", "migrate")["resources"])["requests"]); requests["memory"] != "256Mi" {
-		t.Errorf("the migration requests %v, and a Pod that fits on no node is never replaced", requests["memory"])
-	}
 	server := mailContainer(t, objects, "containers", "private-mail")["image"]
-	for _, name := range order {
-		if image := mailContainer(t, objects, "initContainers", name)["image"]; image != server {
-			t.Errorf("%s runs %v, and the server %v", name, image, server)
-		}
-	}
 	_, check := driftCheckPod(t, objects)
-	if !reflect.DeepEqual(check["args"], wantArgs["configure"]) || check["image"] != server {
-		t.Error("the drift check declares something else than the setup")
-	}
-	labels, _ := mapping(t, object(t, objects, "PersistentVolumeClaim", "email-data-encrypted-1x")["metadata"])["labels"].(map[string]any)
-	if labels["platform.devantler.tech/storage-stage"] != nil {
-		t.Error("the deployment must wait for the claim that the server uses")
+	if setup["image"] != server || check["image"] != server || !reflect.DeepEqual(check["args"], arguments) {
+		t.Error("the setup, the server and the drift check are not of one image and one declaration")
 	}
 }
 
-// The overlay changes the server's Pod, its claim's health marker and the check's
+// The claim that the server uses must bind. The earlier ones are retained, whole and
+// unmounted, so on a rebuilt cluster the deployment does not wait for them.
+func TestTheEarlierClaimsAreRetainedWithoutAPod(t *testing.T) {
+	objects := render(t, overlay1x)
+	for name, waits := range map[string]bool{"email-data-encrypted-1x": true, "email-data-encrypted-v2": false, "email-data-encrypted": false, "private-mail-data": false} {
+		claim := object(t, objects, "PersistentVolumeClaim", name)
+		metadata := mapping(t, claim["metadata"])
+		labels, _ := metadata["labels"].(map[string]any)
+		if (labels["platform.devantler.tech/storage-stage"] == nil) != waits {
+			t.Errorf("the deployment waits for %s: %v", name, !waits)
+		}
+		if mapping(t, metadata["annotations"])["kustomize.toolkit.fluxcd.io/prune"] != "disabled" {
+			t.Errorf("%s is not retained", name)
+		}
+		if before := object(t, render(t, servingOverlay), "PersistentVolumeClaim", name); !reflect.DeepEqual(claim["spec"], before["spec"]) {
+			t.Errorf("%s changed", name)
+		}
+	}
+}
+
+// The overlay changes the server's Pod, the claims' health markers and the check's
 // arguments. Everything else, the claims included, stays what it is today.
 func TestThe1xOverlayChangesNothingElse(t *testing.T) {
 	today, overlay := render(t, servingOverlay), render(t, overlay1x)
@@ -153,7 +132,7 @@ func TestThe1xOverlayChangesNothingElse(t *testing.T) {
 				_, check := driftCheckPod(t, objects)
 				delete(check, "args")
 			}
-		case "PersistentVolumeClaim/email-data-encrypted-1x":
+		case "PersistentVolumeClaim/email-data-encrypted-1x", "PersistentVolumeClaim/email-data-encrypted-v2", "PersistentVolumeClaim/email-data-encrypted", "PersistentVolumeClaim/private-mail-data":
 			delete(mapping(t, want["metadata"]), "labels")
 			delete(mapping(t, got["metadata"]), "labels")
 		}
@@ -166,9 +145,10 @@ func TestThe1xOverlayChangesNothingElse(t *testing.T) {
 // The server's version, its Pod and its image change together, in one revision.
 func TestProductionSelectsOneServerGeneration(t *testing.T) {
 	objects := render(t, "k8s/providers/hetzner/apps")
-	adopts := false
-	for _, item := range sequence(t, mailPod(t, objects)["initContainers"]) {
-		adopts = adopts || mapping(t, item)["name"] == "migrate"
+	arguments, _ := mailContainer(t, objects, "initContainers", "configure")["args"].([]any)
+	adopts := slices.Contains(arguments, any("--runtime-version=1.2.1"))
+	if adopts != slices.Contains(arguments, any("--migrated-store")) {
+		t.Fatal("a 1.x setup must refuse a volume without a migrated store")
 	}
 	image := stringField(t, mailContainer(t, objects, "containers", "private-mail"), "image")
 	if adopts != strings.HasPrefix(image, image1x) {
@@ -198,25 +178,6 @@ func TestThe1xOverlayRegistersTheWebmailsHost(t *testing.T) {
 	}
 }
 
-// An activation is named after the claim it fills. So a second one, which needs a new
-// claim, has another name, and what removes the mark of the first does not remove its.
-func TestAnActivationIsNamedAfterItsClaim(t *testing.T) {
-	objects := render(t, overlay1x)
-	for _, name := range []string{"migrate", "retire"} {
-		container := mailContainer(t, objects, "initContainers", name)
-		claim := ""
-		for _, item := range sequence(t, mailPod(t, objects)["volumes"]) {
-			volume := mapping(t, item)
-			if reference, ok := volume["persistentVolumeClaim"].(map[string]any); ok && strings.HasPrefix(mounts(t, container)["/var/lib/stalwart"], stringField(t, volume, "name")) {
-				claim = stringField(t, reference, "claimName")
-			}
-		}
-		if claim == "" || !slices.Contains(sequence(t, container["args"]), any("--attempt="+claim)) {
-			t.Errorf("%s fills %q with %v", name, claim, container["args"])
-		}
-	}
-}
-
 // removesTheMarkOf names the activation whose mark the 0.16.27 Pod removes, if any. It
 // may name exactly one, in the one form that is compared whole.
 func removesTheMarkOf(t *testing.T) string {
@@ -233,13 +194,11 @@ func removesTheMarkOf(t *testing.T) string {
 	return found[0][1]
 }
 
-// A heal after a failed activation starts the 0.16.27 Pod, which must not remove the
-// mark that this activation just set.
-func TestNoActivationWhoseMarkTheOldPodRemoves(t *testing.T) {
-	removed := removesTheMarkOf(t)
-	for _, item := range sequence(t, mailPod(t, render(t, "k8s/providers/hetzner/apps"))["initContainers"]) {
-		if args, _ := mapping(t, item)["args"].([]any); removed != "" && slices.Contains(args, any("--attempt="+removed)) {
-			t.Fatalf("production activates %s, and the way back removes its mark at every start", removed)
-		}
+// While 1.2.1 serves, the 0.16.27 Pod that a revert would start must refuse the old store.
+// The way back unmarks it in the change that stops 1.2.1, and nowhere else.
+func TestThe016PodRefusesTheOldStoreWhile1xServes(t *testing.T) {
+	arguments, _ := mailContainer(t, render(t, "k8s/providers/hetzner/apps"), "initContainers", "configure")["args"].([]any)
+	if removed := removesTheMarkOf(t); removed != "" && slices.Contains(arguments, any("--runtime-version=1.2.1")) {
+		t.Fatalf("a revert would start 0.16.27 on the store that %s retired", removed)
 	}
 }

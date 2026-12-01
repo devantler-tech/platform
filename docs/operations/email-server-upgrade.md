@@ -2,8 +2,9 @@
 
 **Done.** 1.2.1 has served since 30 November 2026, 21:30:34 UTC (#6918). The migration,
 the setup and the retirement each ended at their first try. The old claim is kept, and
-[the way back](#the-way-back) stays. The rest of this page says how the switch works,
-because every start still runs its containers, and what to retire later.
+[the way back](#the-way-back) stays. Since then the Pod holds only the new claim: `migrate` and
+`retire` are gone from it, and the old claim is kept without a Pod. What this page says
+about them is how the switch was made. It says too what to retire later.
 
 A 1.x server cannot use a 0.16 store, and damages one by opening it. So production
 moves to a new claim in one start (#5387), and the old claim is kept. The overlay
@@ -33,7 +34,7 @@ Files beside the stores decide, before a server opens one.
 | --- | --- | --- | --- |
 | no mark | empty, unfinished or finished | starts | copies again, then starts |
 | retired | finished, or finished and served | refuses | starts, and copies nothing |
-| no mark | served | starts | refuses: two histories ([a person decides](#no-mark-and-served)) |
+| no mark | served | starts | refuses: two histories ([a person decides](#the-way-back)) |
 | retired by another attempt | any | refuses | refuses |
 | anything else | | refuses a marked store | refuses |
 
@@ -111,8 +112,8 @@ it. Looking at the queue in `/admin` right before queueing is the simpler half.
 - Mail apps keep their passwords. The webmail asks for its sign-in once.
 - Calendar and contact apps fetch everything once.
 - The daily backup covers the new claim only. Velero 1.18.4 skips a volume that no
-  ordinary container mounts (`pkg/podvolume/backupper.go`, lines 302-370), and only
-  containers that run before the server mount the old one. The last nightly copy of the
+  ordinary container mounts (`pkg/podvolume/backupper.go`, lines 302-370), and none
+  mounted the old one. The last nightly copy of the
   old store is that of 30 November, 02:17 UTC, kept for 14 days. It is older than the
   switch. The old claim itself stays the only complete copy. The migration's state
   in `.private-mail-migration` holds what the old store held, settings and credentials
@@ -135,13 +136,14 @@ kubectl --context oidc@prod -n velero get podvolumebackups -l "velero.io/pvc-uid
 The night needs one receipt, of volume `data-1x`, that is `Completed`, with `BYTES` equal
 to `TOTAL` and not zero. There is none of `v2-data`, and the recovery proof needs none.
 
-### After a loss of the old claim
+### After a rebuild
 
-A rebuilt cluster, or any loss of the old claim, has no old store to restore, and then no
-server starts: `migrate` refuses, because the old store's mark is gone beside a served
-copy. Nothing is lost. Restore the new claim, and make step 1 of the retirement below in
-the same change: without `migrate`, `retire` and the old mount, the setup accepts the
-restored store by its served mark. Never make up an empty old claim to make a start pass.
+The backup restores the new claim, with its marks and the migration's record, and that is
+all the server needs. The setup (`--migrated-store`) accepts it by the served mark or by
+that record. It refuses an empty claim, an unfinished copy, the old store and a store that
+a setup once made on an empty volume, so nothing starts as a new, empty server by
+accident. The deployment does not wait for the three earlier claims, which no Pod mounts
+and a rebuilt cluster does not have.
 
 ### Prove a restore on 1.2.1
 
@@ -160,11 +162,9 @@ password, which the maintainer makes for it and deletes afterwards:
 
 Each is a change of its own, and each removal of a claim takes two.
 
-1. When the restore proof passed on 1.2.1, and at the latest when 14 days went by: the way
-   back, the mount of the old claim and the containers `migrate` and `retire`. Until then
-   a rebuild needs this change first (above). The setup keeps
-   `--migrated-store`, which then relies on the served mark. One restart.
-2. Then the migration's state, which holds settings and credentials, and the backups that
+1. Done: the old claim's mount and the containers `migrate` and `retire`. The old claim,
+   its mark and its manifest stay.
+2. Later the migration's state, which holds settings and credentials, and the backups that
    hold it expire by themselves. It may only go when no copy back to 0.16 is wanted.
 3. 30 days after the switch: `email-data-encrypted` and `private-mail-data`, which is not
    encrypted, and after them `email-data-encrypted-v2`.
@@ -174,42 +174,25 @@ Each is a change of its own, and each removal of a claim takes two.
 
 ## The way back
 
-Until `retire` ran, a revert is enough.
+There is no automatic one. Nothing copies a store any more, and nothing compares the two
+claims. The old claim still holds the store of 0.16.27 as it was at the switch, with a
+mark that every 0.16 setup refuses, so a revert of the selection alone starts no server.
+Going back is a decision, and loses sight of everything since: that stays on the new claim.
 
-After it, going back is a decision: 0.16.27 then shows its store as it was at the
-cutover, and everything since stays on the new claim. The reviewed revert of the
-activation must also remove the retired mark from the old claim. `select-mail-store` then
-removes the mark of that one activation, which is named after its claim, and no other. A
-later attempt needs a new claim, because 1.2.1 refuses the one it served, so it has
-another name and its mark stays. Copy what arrived since to another mail account first,
-with a mail app or over IMAP. Upstream's tool can also copy a 1.x store back into a new 0.16
-store; no reviewed change does that here.
+A reviewed change would do it by hand, in this order in its first container, once, with
+both claims mounted and each step synced before the next:
 
-**The revert takes effect before it is merged.** Its deploy in the merge queue starts
-0.16.27, which removes the mark and may receive mail. When that deploy then fails, the
-heal publishes the activation again, and 1.2.1 refuses (`no mark` and `served`): mail is
-down, and nothing is lost or mixed. Queue the revert again. Do not return to 1.2.1 then,
-unless 0.16.27 received nothing.
+1. Replace `.private-mail-store-generation` on the new claim by the line `gone back`. From
+   here on 1.2.1 refuses its own store, so a heal cannot serve both.
+2. Remove `.private-mail-store-generation` from the old claim, if it holds
+   `retired email-data-encrypted-1x` and nothing else.
 
-### No mark and served
+The change also selects `../private-mail` and the 0.16.27 image again. Its deploy takes
+effect before it is merged; when it then fails, the heal's 1.2.1 refuses, mail is down and
+nothing is mixed: queue it again. Copy what arrived since to another mail account first,
+with a mail app or over IMAP, while 1.2.1 runs. Going forward again later means a new
+claim, and `migrate` and `retire` back in the Pod. Upstream's tool can also copy a 1.x
+store back into a new 0.16 store; that was tried on a synthetic store only.
 
-Both stores may have received mail that the other does not have. Decide which one goes on,
-and copy what only the other has with a mail app or over IMAP:
-
-- **0.16.27:** queue the revert (again).
-- **1.2.1, only when 0.16.27 received nothing since.** In this order:
-  1. If the revert was ever merged, a change of its own deletes the lines of
-     `select-mail-store` that remove the mark. It must be merged **and deployed** before
-     the next step. A single change that does both is wrong although its tests pass: they
-     read that change alone, and a heal publishes the `main` before it, which would
-     remove the mark that was just written and serve the old store.
-  2. A reviewed change activates 1.2.1 again and adds, for one deploy, an init container
-     before `migrate` that writes the line `retired email-data-encrypted-1x` to
-     `.private-mail-store-generation` on the old claim and syncs it. The start then keeps
-     the served copy.
-  3. The next change removes that init container.
-- **Both matter:** go on with one, keep both claims, and copy the rest. Never empty a
-  claim to make a start pass.
-
-The old claim is retained. Removing it, its mount and the migration's state is a later
-change in two stages.
+The old claim is retained. Removing it and the migration's state is a later change in two
+stages.

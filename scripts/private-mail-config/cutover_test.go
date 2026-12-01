@@ -7,12 +7,15 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // cutoverVolumes writes what earlier runs left. "-" means no file.
@@ -672,5 +675,86 @@ func TestDiscardDoesNotFollowALinkedTarget(t *testing.T) {
 		if claimed, err := migrateStore(context.Background(), f.migration); claimed || err == nil || volumeFiles(t, volume) != before {
 			t.Errorf("%q: a linked target was discarded", generation)
 		}
+	}
+}
+
+// Production's Pod holds the 1.x volume alone. The whole setup runs on one that was
+// restored by itself, as the switch marked it or after the migration's record was removed,
+// and starts no server on any other: above all not on an empty one, which the 1.x setup
+// would otherwise make its own.
+func TestTheSetupStartsOnlyOnARestored1xStore(t *testing.T) {
+	restored := map[string]string{storeGenerationMarker: storeGenerationV1, servedMarker: storeGenerationV1, "data/mail": "received on 1.x",
+		migrationState + "/answers.toml": "x", ".private-mail-bootstrap.lock": "", ".velero/b7e1": "", "lost+found/x": ""}
+	for _, tc := range []struct {
+		name, version string
+		without       []string
+		with          map[string]string
+		starts        bool
+	}{
+		{name: "as the backup holds it", version: "1.2.1", starts: true},
+		{name: "without the migration's record", version: "1.2.1", without: []string{migrationState + "/answers.toml"}, starts: true},
+		{name: "without the served mark", version: "1.2.1", without: []string{servedMarker}, starts: true},
+		{name: "without the record and the served mark", version: "1.2.1", without: []string{servedMarker, migrationState + "/answers.toml"}},
+		{name: "without its generation", version: "1.2.1", without: []string{storeGenerationMarker}},
+		{name: "without its store", version: "1.2.1", without: []string{"data/mail"}},
+		{name: "an empty claim", version: "1.2.1", without: slices.Collect(maps.Keys(restored))},
+		{name: "an unfinished copy", version: "1.2.1", with: map[string]string{storeGenerationMarker: storeGenerationUnfinished}},
+		{name: "the old store", version: "1.2.1", without: []string{servedMarker, migrationState + "/answers.toml", storeGenerationMarker}},
+		{name: "the retired old store", version: "1.2.1", with: map[string]string{storeGenerationMarker: retiredMark("claim-a")}},
+		{name: "a 0.16 setup on it", version: "0.16.27"},
+		{name: "a 0.16 setup without the flag on it", version: "0.16.27", with: map[string]string{"": "no flag"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := checkInputs(t)
+			for name, value := range map[string]string{"maintainer-password": strings.Repeat("B", 40), "agent-password": strings.Repeat("C", 40), "relay-password": testRelayPassword} {
+				writeCheckInput(t, dir, name, value)
+			}
+			server := newStoredServer(t, tc.version, nil)
+			started := filepath.Join(t.TempDir(), "started")
+			server.live = func() bool {
+				_, err := os.Stat(started)
+				return err == nil
+			}
+			executable, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			v := matchedTools(t, tc.version)
+			binary, cli := v.write(t, "exec '"+executable+"' \"$@\"")
+			if err := os.WriteFile(cli, []byte("#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' '"+v.cli+"'; exit; fi\nexec '"+executable+"' '-test.run=^TestSetupCLI$' setup-cli \"$3\"\n"), 0700); err != nil { // #nosec G306 -- an executable fixture.
+				t.Fatal(err)
+			}
+			r := bootstrapRuntime{server: binary, serverArgs: []string{"-test.run=^TestOwnedBootstrapChild$", "--", started}, cli: cli, dataDir: t.TempDir(), url: server.URL, startup: 20 * time.Second, shutdown: 10 * time.Second}
+			r.names.runtimeVersion.value, r.names.migratedStore = tc.version, tc.with[""] == ""
+			r.applicationFile, r.applicationDigest = applicationAssetFixture(t)
+			files := maps.Clone(restored)
+			for _, name := range tc.without {
+				delete(files, name)
+			}
+			for name, content := range tc.with {
+				if name != "" {
+					files[name] = content
+				}
+			}
+			for name, content := range files {
+				path := filepath.Join(r.dataDir, name)
+				if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0700), os.WriteFile(path, []byte(content), 0600)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = bootstrap(t.Context(), dir, r)
+			_, statErr := os.Stat(started)
+			if (err == nil) != tc.starts || (statErr == nil) != tc.starts {
+				t.Fatalf("succeeded = %v (%v), a server started = %v, want %v", err == nil, err, statErr == nil, tc.starts)
+			}
+			for name, content := range files {
+				if found, err := os.ReadFile(filepath.Join(r.dataDir, name)); err != nil || string(found) != content {
+					t.Errorf("%s changed", name)
+				}
+			}
+			if _, err := os.Lstat(filepath.Join(r.dataDir, storeGenerationMarker)); files[storeGenerationMarker] == "" && !os.IsNotExist(err) {
+				t.Error("the setup marked a volume that it refused")
+			}
+		})
 	}
 }
