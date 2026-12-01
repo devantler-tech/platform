@@ -2,8 +2,9 @@
 
 One Codex run at a time in its own namespace, signed in with the ChatGPT plan and never billed per
 token ([devantler-tech/monorepo#4941](https://github.com/devantler-tech/monorepo/issues/4941), ADR
-0015). It is delivered suspended. For now a run does one bounded task that changes nothing: it has no
-repository and no GitHub credential, and nothing of it is kept but the sign-in and the log.
+0015). One run is planned, on the date in `cron-job.yaml`, and no schedule follows from it. It does one
+bounded task that changes nothing: it has no repository and no GitHub credential, and nothing of it is
+kept but the sign-in and the log.
 
 ## What keeps it in
 
@@ -38,18 +39,22 @@ reachable, keep it suspended and find out why.
 
 ## Sign in
 
-Start a run. When it needs a sign-in it prints a link and a one-time code in its log and waits 15
-minutes. Open the link, check that it is OpenAI's, and enter the code. Nothing is copied from another
-machine. Raise `SIGN_IN_GENERATION` in `cron-job.yaml` to replace a sign-in, for example a revoked one.
+A run that needs a sign-in prints a link and a one-time code in its log and waits 15 minutes. Find its
+pod with `kubectl -n codex-engineer get pods` and read `kubectl -n codex-engineer logs -f <pod> -c run`.
+Open the link, check that it is OpenAI's, and enter the code. Nothing is copied from another machine.
+
+To replace a sign-in, for example a revoked one, set `SIGN_IN_GENERATION` in `cron-job.yaml` to a new
+random text (`openssl rand -hex 16`). A run that knew the next text could write it beside the sign-in,
+and the sign-in would be kept.
 
 ## Revoke
 
-1. In `cron-job.yaml`, set `suspend: true` and raise `SIGN_IN_GENERATION`, merge, and start one run by
+1. In `cron-job.yaml`, set `suspend: true` and a new `SIGN_IN_GENERATION`, merge, and start one run by
    hand. The first thing it does is `codex logout`, which asks OpenAI to revoke the refresh token and
    deletes the file (read in the source of the pinned Codex, not tried). Its log says that this was
    asked, never that it worked: Codex reports success also when OpenAI refused or did not answer. A
-   log that says nothing was asked of OpenAI, or that another run holds the sign-in, means exactly
-   that. Then the run asks for a new sign-in; leave its code unused to keep the lane signed out.
+   log without the line `codex logout ended` means that nothing was asked, whatever else it says. Then
+   the run asks for a new sign-in; leave its code unused to keep the lane signed out.
 2. In ChatGPT, log out of all devices, change the password if there is one, and tell OpenAI Support.
    OpenAI does not document that any of these ends a Codex sign-in: its help page on active sessions
    leaves them out (read on 30 November 2026).
