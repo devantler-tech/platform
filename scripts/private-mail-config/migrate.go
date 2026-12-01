@@ -224,7 +224,7 @@ func migrateStore(ctx context.Context, m migration) (claimed bool, result error)
 		return failed("copy")
 	}
 	status, err := m.status(ctx, work, state)
-	if err != nil || !status.copied() || !status.verified() {
+	if err != nil || !status.copied() || !status.verified() || !hasStore(m.target) {
 		m.unexpectedLoss(ctx, work, state)
 		return failed("verification")
 	}

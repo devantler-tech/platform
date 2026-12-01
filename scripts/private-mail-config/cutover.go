@@ -74,15 +74,16 @@ func migrated(dir string) bool {
 	return err == nil && served == storeGenerationV1
 }
 
-// hasStore says that a volume has a store directory with something in it. A server makes
-// a new, empty store in an empty one, as a restore that ended early may leave it.
+// hasStore says that a volume has a store that a server would open. RocksDB 11.8.1 makes a
+// new, empty one wherever CURRENT is missing, whatever else a restore that ended early left
+// there (DBImpl::Recover, create_if_missing).
 func hasStore(dir string) bool {
 	path := filepath.Join(dir, "data")
 	if info, err := os.Lstat(path); err != nil || !info.IsDir() {
 		return false
 	}
-	entries, err := os.ReadDir(path)
-	return err == nil && len(entries) > 0
+	info, err := os.Lstat(filepath.Join(path, "CURRENT"))
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0
 }
 
 var errServedVolume = errors.New("served volume")

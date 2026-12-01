@@ -178,9 +178,9 @@ production store has been tried this way. Such a plan must respect these facts:
 - Velero skips a claim or a Pod that already exists.
 - The restored Pod must keep all its init containers. Velero's own (`restore-wait`) holds
   the server back until the files are there, and `configure` refuses an empty claim.
-  A store directory that is there but empty, as a restore that ended early may leave it, is
-  refused only by a setup image later than `acbac312`. `acbac312`
-  itself starts an empty server on it.
+  A store directory that is there but empty, or without its `CURRENT`, as a restore that
+  ended early may leave it, is refused only by an image published from this change or
+  later. `acbac312` itself starts an empty server on it.
 - A StatefulSet at zero replicas adopts a restored Pod and deletes it.
 - The volume's key comes from OpenBao, which is restored after Velero's restore.
 - The backup must be from after the switch, and hold a [whole receipt](#check-the-first-backup)

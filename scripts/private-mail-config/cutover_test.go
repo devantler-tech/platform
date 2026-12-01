@@ -77,6 +77,7 @@ func TestRerunKeepsDiscardsOrRefuses(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+				putStore(t, f.target)
 				f.put(t, "target/data/left", "stale")
 			}
 			if err := os.Mkdir(filepath.Join(f.target, "lost+found"), 0700); err != nil {
@@ -491,7 +492,7 @@ func finishedCopy(t *testing.T, dir string) {
 	putStore(t, dir)
 }
 
-// putStore is a file in the store directory, as RocksDB always leaves some.
+// putStore is the file by which RocksDB knows a store.
 func putStore(t *testing.T, dir string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, "data", "CURRENT"), []byte("MANIFEST-000001\n"), 0600); err != nil {
@@ -499,14 +500,79 @@ func putStore(t *testing.T, dir string) {
 	}
 }
 
-// A link to a store is not one, whatever it leads to.
-func TestALinkedStoreIsNotAStore(t *testing.T) {
-	dir, other := t.TempDir(), t.TempDir()
-	if err := errors.Join(os.WriteFile(filepath.Join(other, "CURRENT"), []byte("x"), 0600), os.Symlink(other, filepath.Join(dir, "data"))); err != nil {
-		t.Fatal(err)
+// incomplete is what a restore that ended early, or a hand, may leave of a store.
+var incomplete = map[string]func(data string) error{
+	"an empty directory": func(data string) error { return errors.Join(os.RemoveAll(data), os.Mkdir(data, 0700)) },
+	"some files, no CURRENT": func(data string) error {
+		return errors.Join(os.Remove(filepath.Join(data, "CURRENT")), os.WriteFile(filepath.Join(data, "MANIFEST-000001"), []byte("x"), 0600))
+	},
+	"an empty CURRENT": func(data string) error { return os.Truncate(filepath.Join(data, "CURRENT"), 0) },
+	"a linked CURRENT": func(data string) error {
+		return errors.Join(os.Rename(filepath.Join(data, "CURRENT"), filepath.Join(data, "other")), os.Symlink("other", filepath.Join(data, "CURRENT")))
+	},
+	"a directory CURRENT": func(data string) error {
+		return errors.Join(os.Remove(filepath.Join(data, "CURRENT")), os.MkdirAll(filepath.Join(data, "CURRENT", "x"), 0700))
+	},
+	"a linked directory": func(data string) error {
+		return errors.Join(os.Rename(data, data+"-elsewhere"), os.Symlink("data-elsewhere", data))
+	},
+}
+
+// Every step refuses a store that a server would replace by an empty one, and changes
+// nothing: before and after the retirement, with the migration's record and without.
+func TestAnIncompleteStoreIsNotServed(t *testing.T) {
+	for name, damage := range incomplete {
+		for _, served := range []string{"-", storeGenerationV1} {
+			f := migratable(t)
+			f.rerun = true
+			retired := "-"
+			if served != "-" {
+				retired = retiredMark("claim-a")
+			}
+			cutoverVolumes(t, f.source, f.target, storeGenerationV1, served, retired)
+			finishedCopy(t, f.target)
+			if !migrated(f.target) {
+				t.Fatal("the whole store is not one")
+			}
+			if err := damage(filepath.Join(f.target, "data")); err != nil {
+				t.Fatal(err)
+			}
+			before := volumeFiles(t, f.dir)
+			if migrated(f.target) || keepAdopted(f.target, io.Discard) != 2 || retire(realDisk, f.source, f.target, "claim-a") == nil {
+				t.Errorf("%s was taken, with the served mark %q", name, served)
+			}
+			steps := [][]string{{"retire"}}
+			if served != "-" {
+				steps = append(steps, []string{"migrate", "--rerun"})
+			}
+			for _, step := range steps {
+				var log bytes.Buffer
+				if status := command(append(step, "--source="+f.source, "--target="+f.target, "--attempt=claim-a"), &log); status != 2 {
+					t.Errorf("%s, served %q: %v ended with %d: %s", name, served, step, status, log.String())
+				}
+			}
+			if volumeFiles(t, f.dir) != before {
+				t.Errorf("%s, served %q: a volume changed", name, served)
+			}
+			if err := os.RemoveAll(filepath.Join(f.target, migrationState)); err != nil {
+				t.Fatal(err)
+			}
+			if migrated(f.target) {
+				t.Errorf("%s was taken without the record", name)
+			}
+		}
 	}
-	if hasStore(dir) {
-		t.Error("a linked store was taken")
+}
+
+// The migration marks no copy as finished that has no store.
+func TestMigrationMarksNoIncompleteCopy(t *testing.T) {
+	f := migratable(t)
+	f.during(t, "rm \"$path/CURRENT\"")
+	if claimed, err := migrateStore(context.Background(), f.migration); !claimed || err == nil {
+		t.Fatal("a copy without a store was accepted")
+	}
+	if marker, _ := markerIn(f.target, storeGenerationMarker); marker != storeGenerationUnfinished {
+		t.Fatalf("the copy is marked %q", marker)
 	}
 }
 
@@ -515,17 +581,14 @@ func TestOnlyAFinishedCopyIsMigrated(t *testing.T) {
 	for _, tc := range []struct {
 		name, generation, served string
 		data, record, want       bool
-		empty                    bool
 	}{
-		{"finished", "1\n", "-", true, true, true, false},
-		{"served, and the record removed later", "1\n", "1\n", true, false, true, false},
-		{"set up on an empty volume", "1\n", "-", true, false, false, false},
-		{"set up, and ended before its store", "1\n", "-", false, false, false, false},
-		{"without a store", "1\n", "-", false, true, false, false},
-		{"with an empty store directory", "1\n", "-", true, true, false, true},
-		{"served, with an empty store directory", "1\n", "1\n", true, true, false, true},
-		{"unfinished", "migrating\n", "-", true, true, false, false},
-		{"another served mark", "1\n", "2\n", true, false, false, false},
+		{"finished", "1\n", "-", true, true, true},
+		{"served, and the record removed later", "1\n", "1\n", true, false, true},
+		{"set up on an empty volume", "1\n", "-", true, false, false},
+		{"set up, and ended before its store", "1\n", "-", false, false, false},
+		{"without a store", "1\n", "-", false, true, false},
+		{"unfinished", "migrating\n", "-", true, true, false},
+		{"another served mark", "1\n", "2\n", true, false, false},
 	} {
 		f := migratable(t)
 		cutoverVolumes(t, f.source, f.target, tc.generation, tc.served, "-")
@@ -536,7 +599,7 @@ func TestOnlyAFinishedCopyIsMigrated(t *testing.T) {
 				}
 			}
 		}
-		if tc.data && !tc.empty {
+		if tc.data {
 			putStore(t, f.target)
 		}
 		if migrated(f.target) != tc.want {
@@ -699,28 +762,33 @@ func TestDiscardDoesNotFollowALinkedTarget(t *testing.T) {
 // and starts no server on any other: above all not on an empty one, which the 1.x setup
 // would otherwise make its own.
 func TestTheSetupStartsOnlyOnARestored1xStore(t *testing.T) {
-	restored := map[string]string{storeGenerationMarker: storeGenerationV1, servedMarker: storeGenerationV1, "data/mail": "received on 1.x",
+	restored := map[string]string{storeGenerationMarker: storeGenerationV1, servedMarker: storeGenerationV1, "data/CURRENT": "MANIFEST-000001\n", "data/mail": "received on 1.x",
 		migrationState + "/answers.toml": "x", ".private-mail-bootstrap.lock": "", ".velero/b7e1": "", "lost+found/x": ""}
-	for _, tc := range []struct {
+	type restoredCase struct {
 		name, version string
 		without       []string
 		with          map[string]string
 		starts        bool
-	}{
+		damage        func(string) error
+	}
+	cases := []restoredCase{
 		{name: "as the backup holds it", version: "1.2.1", starts: true},
 		{name: "without the migration's record", version: "1.2.1", without: []string{migrationState + "/answers.toml"}, starts: true},
 		{name: "without the served mark", version: "1.2.1", without: []string{servedMarker}, starts: true},
 		{name: "without the record and the served mark", version: "1.2.1", without: []string{servedMarker, migrationState + "/answers.toml"}},
 		{name: "without its generation", version: "1.2.1", without: []string{storeGenerationMarker}},
-		{name: "without its store", version: "1.2.1", without: []string{"data/mail"}},
-		{name: "with an empty store directory", version: "1.2.1", without: []string{"data/mail"}, with: map[string]string{"data/": ""}},
+		{name: "without its store", version: "1.2.1", without: []string{"data/CURRENT", "data/mail"}},
 		{name: "an empty claim", version: "1.2.1", without: slices.Collect(maps.Keys(restored))},
 		{name: "an unfinished copy", version: "1.2.1", with: map[string]string{storeGenerationMarker: storeGenerationUnfinished}},
 		{name: "the old store", version: "1.2.1", without: []string{servedMarker, migrationState + "/answers.toml", storeGenerationMarker}},
 		{name: "the retired old store", version: "1.2.1", with: map[string]string{storeGenerationMarker: retiredMark("claim-a")}},
 		{name: "a 0.16 setup on it", version: "0.16.27"},
 		{name: "a 0.16 setup without the flag on it", version: "0.16.27", with: map[string]string{"": "no flag"}},
-	} {
+	}
+	for name, damage := range incomplete {
+		cases = append(cases, restoredCase{name: name, version: "1.2.1", damage: damage})
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := checkInputs(t)
 			for name, value := range map[string]string{"maintainer-password": strings.Repeat("B", 40), "agent-password": strings.Repeat("C", 40), "relay-password": testRelayPassword} {
@@ -749,11 +817,7 @@ func TestTheSetupStartsOnlyOnARestored1xStore(t *testing.T) {
 				delete(files, name)
 			}
 			for name, content := range tc.with {
-				if name == "data/" {
-					if err := os.Mkdir(filepath.Join(r.dataDir, "data"), 0700); err != nil {
-						t.Fatal(err)
-					}
-				} else if name != "" {
+				if name != "" {
 					files[name] = content
 				}
 			}
@@ -763,10 +827,22 @@ func TestTheSetupStartsOnlyOnARestored1xStore(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if tc.damage != nil {
+				if err := tc.damage(filepath.Join(r.dataDir, "data")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := volumeFiles(t, r.dataDir)
 			err = bootstrap(t.Context(), dir, r)
+			if tc.damage != nil && volumeFiles(t, r.dataDir) != before {
+				t.Error("the setup changed an incomplete store")
+			}
 			_, statErr := os.Stat(started)
 			if (err == nil) != tc.starts || (statErr == nil) != tc.starts {
 				t.Fatalf("succeeded = %v (%v), a server started = %v, want %v", err == nil, err, statErr == nil, tc.starts)
+			}
+			if tc.damage != nil {
+				return
 			}
 			for name, content := range files {
 				if found, err := os.ReadFile(filepath.Join(r.dataDir, name)); err != nil || string(found) != content {
@@ -836,21 +912,6 @@ func TestAServedStoreIsNeverMigratedAgain(t *testing.T) {
 			if volumeFiles(t, f.target) != before {
 				t.Errorf("%s as %q: the served store changed", mark, content)
 			}
-		}
-	}
-	// An empty store directory is not a served copy: the whole command refuses it.
-	f = served(t)
-	if err := os.RemoveAll(filepath.Join(f.target, "data")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(f.target, "data"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	before = volumeFiles(t, f.dir)
-	for _, step := range [][]string{{"migrate", "--rerun"}, {"retire"}} {
-		var log bytes.Buffer
-		if status := command(append(step, "--source="+f.source, "--target="+f.target, "--attempt=claim-a"), &log); status != 2 || volumeFiles(t, f.dir) != before {
-			t.Errorf("an empty store directory: %v ended with %d: %s", step, status, log.String())
 		}
 	}
 	// Another activation's name adopts nothing.
