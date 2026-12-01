@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prove the Codex lane's limits (k8s/providers/hetzner/apps/codex-engineer, devantler-tech/monorepo#4941).
 #
-# 1. Its rendered manifests: one run on one date, one at a time, no API key or other Secret, and a network
+# 1. Its rendered manifests: suspended, one run at a time, no API key or other Secret, and a network
 #    policy that names the same hosts for addresses, TLS names and lookups, without the per-token API.
 # 2. Its real scripts, in the image it runs, with the variables its manifest gives them, against a stub
 #    Codex: no sign-in value reaches the log, also after a refresh during the run; nothing a run leaves
@@ -41,7 +41,7 @@ holds() { jq -e "$2" >/dev/null || fail "$1"; }
 
 cron="$(object CronJob codex-engineer)"
 [[ -n "${cron}" ]] || fail 'the CronJob is missing'
-holds 'the lane runs at another time than its one date' '.spec.schedule == "40 10 3 12 *" and .spec.timeZone == "Europe/Copenhagen" and .spec.startingDeadlineSeconds == 300' <<<"${cron}"
+holds 'the lane is not delivered suspended' '.spec.suspend == true' <<<"${cron}"
 holds 'more than one run may hold the sign-in' '.spec.concurrencyPolicy == "Forbid" and .spec.jobTemplate.spec.backoffLimit == 0' <<<"${cron}"
 pod="$(jq -c '.spec.jobTemplate.spec.template.spec' <<<"${cron}")"
 holds 'the pod gets a Kubernetes token' '.automountServiceAccountToken == false' <<<"${pod}"

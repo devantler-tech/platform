@@ -1,14 +1,14 @@
-# One Codex run at a time, and one run only: the proof's (devantler-tech/monorepo#4941).
-# The date comes once a year, and the run is suspended again when its result is
-# recorded. A run that finds no sign-in prints a one-time link and code and waits
-# for the maintainer to approve it.
+# One Codex run at a time. Suspended: the maintainer starts its first run by hand
+# (README.md, devantler-tech/monorepo#4941). A run that finds no sign-in prints a
+# one-time link and code and waits for the maintainer to approve it.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: codex-engineer
   namespace: codex-engineer
 spec:
-  schedule: "40 10 3 12 *"
+  suspend: true
+  schedule: "40 * * * *"
   timeZone: Europe/Copenhagen
   # A sign-in serves one stream of runs at a time.
   concurrencyPolicy: Forbid

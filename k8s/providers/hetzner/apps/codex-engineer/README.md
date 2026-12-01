@@ -2,9 +2,9 @@
 
 One Codex run at a time in its own namespace, signed in with the ChatGPT plan and never billed per
 token ([devantler-tech/monorepo#4941](https://github.com/devantler-tech/monorepo/issues/4941), ADR
-0015). One run is planned, on the date in `cron-job.yaml`, and no schedule follows from it. It does one
-bounded task that changes nothing: it has no repository and no GitHub credential, and nothing of it is
-kept but the sign-in and the log.
+0015). It is suspended, and the maintainer starts its first run by hand. For now a run does one bounded
+task that changes nothing: it has no repository and no GitHub credential, and nothing of it is kept but
+the sign-in and the log.
 
 ## What keeps it in
 
@@ -39,9 +39,16 @@ reachable, keep it suspended and find out why.
 
 ## Sign in
 
-A run that needs a sign-in prints a link and a one-time code in its log and waits 15 minutes. Find its
-pod with `kubectl -n codex-engineer get pods` and read `kubectl -n codex-engineer logs -f <pod> -c run`.
-Open the link, check that it is OpenAI's, and enter the code. Nothing is copied from another machine.
+Start one run and follow its log:
+
+```bash
+kubectl -n codex-engineer create job --from=cronjob/codex-engineer codex-first-run
+kubectl -n codex-engineer wait --for=condition=Ready pod -l job-name=codex-first-run --timeout=10m
+kubectl -n codex-engineer logs -f job/codex-first-run -c run
+```
+
+A run that needs a sign-in prints a link and a one-time code and waits 15 minutes. Open the link, check
+that it is OpenAI's, and enter the code. Nothing is copied from another machine.
 
 To replace a sign-in, for example a revoked one, set `SIGN_IN_GENERATION` in `cron-job.yaml` to a new
 random text (`openssl rand -hex 16`). A run that knew the next text could write it beside the sign-in,
