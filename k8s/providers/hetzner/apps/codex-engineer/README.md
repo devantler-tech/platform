@@ -42,26 +42,30 @@ reachable, keep it suspended and find out why.
 Start one run and follow its log:
 
 ```bash
-kubectl -n codex-engineer create job --from=cronjob/codex-engineer codex-first-run
-kubectl -n codex-engineer wait --for=condition=Ready pod -l job-name=codex-first-run --timeout=10m
-kubectl -n codex-engineer logs -f job/codex-first-run -c run
+run="codex-$(date +%s)"
+kubectl -n codex-engineer create job --from=cronjob/codex-engineer "$run"
+until kubectl -n codex-engineer logs -f "job/$run" -c run; do sleep 5; done
 ```
 
-A run that needs a sign-in prints a link and a one-time code and waits 15 minutes. Open the link, check
-that it is OpenAI's, and enter the code. Nothing is copied from another machine.
+The last line asks for the log until the run has started. A run that needs a sign-in prints a link and
+a one-time code and waits 15 minutes. Open the link, check that it is OpenAI's, and enter the code.
+Nothing is copied from another machine.
 
 To replace a sign-in, for example a revoked one, set `SIGN_IN_GENERATION` in `cron-job.yaml` to a new
-random text (`openssl rand -hex 16`). A run that knew the next text could write it beside the sign-in,
-and the sign-in would be kept.
+random text (`openssl rand -hex 16`), and publish it only when no run is at work. A run that knew the
+text could write it beside the sign-in, and the sign-in would be kept.
 
 ## Revoke
 
-1. In `cron-job.yaml`, set `suspend: true` and a new `SIGN_IN_GENERATION`, merge, and start one run by
-   hand. The first thing it does is `codex logout`, which asks OpenAI to revoke the refresh token and
-   deletes the file (read in the source of the pinned Codex, not tried). Its log says that this was
-   asked, never that it worked: Codex reports success also when OpenAI refused or did not answer. A
-   log without the line `codex logout ended` means that nothing was asked, whatever else it says. Then
-   the run asks for a new sign-in; leave its code unused to keep the lane signed out.
+1. In `cron-job.yaml`, set `suspend: true`, merge, and wait until no run is at work (25 minutes at most).
+   Then merge a new `SIGN_IN_GENERATION` and start one run by hand. The first thing it does is
+   `codex logout`, which asks OpenAI to revoke the refresh token and deletes the file (read in the source
+   of the pinned Codex, not tried). Its log says that this was asked, never that it worked: Codex reports
+   success also when OpenAI refused or did not answer. A complete log without the line `codex logout
+   ended` means that nothing was asked, whatever else it says. When the run was stopped during it, whether
+   it was asked is unknown, and the next run asks again. A run that changed the file before has made the
+   logout ask about something else. Then the run asks for a new sign-in; leave its code unused to keep
+   the lane signed out.
 2. In ChatGPT, log out of all devices, change the password if there is one, and tell OpenAI Support.
    OpenAI does not document that any of these ends a Codex sign-in: its help page on active sessions
    leaves them out (read on 30 November 2026).

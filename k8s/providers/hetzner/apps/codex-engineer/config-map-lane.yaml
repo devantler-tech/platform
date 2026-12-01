@@ -165,8 +165,6 @@ data:
       remove /sign-in -mindepth 1 -maxdepth 1 ! -name codex ! -name .lock ! -name lost+found
       plain "${auth}"
       plain "${generation}"
-      # A refreshed sign-in is the only copy that works, so it is on the disk before the pod ends.
-      sync -f /sign-in || true
     }
     # From here this run holds the sign-in, and cleans up however it ends: at the
     # deadline too, when Kubernetes asks it to stop. Codex runs beside the script,
@@ -177,7 +175,8 @@ data:
       kill "${codex_pid}" 2>/dev/null || true
       wait "${codex_pid}" 2>/dev/null || true
     }
-    trap 'ended=$?; clean || true; exit "${ended}"' EXIT
+    # A refreshed sign-in is the only copy that works, so it is on the disk before the pod ends.
+    trap 'ended=$?; clean || true; if ! sync -f /sign-in; then echo "run: the sign-in may not be on the disk" >&2; test "${ended}" != 0 || ended=1; fi; exit "${ended}"' EXIT
     trap 'trap "" TERM INT; echo "run: asked to stop" >&2; end_codex; exit 143' TERM INT
     clean
     # Every secret the sign-in has held, also before a refresh during the run.

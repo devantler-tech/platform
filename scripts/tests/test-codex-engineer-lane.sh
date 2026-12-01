@@ -123,6 +123,8 @@ cat >"${work}/box/bin/codex" <<'STUB'
 #!/bin/sh
 set -eu
 say() { printf '{"auth_mode":"%s","tokens":{"id_token":"%s","access_token":"%s","refresh_token":"%s"},"last_refresh":"%s"}' "$@" >"${CODEX_HOME}/auth.json"; }
+# What counts is written after Codex has ended.
+rm -f /box/synced
 case "$1 ${2:-}" in
   "login --device-auth")
     echo "open the link"; echo log >"${CODEX_HOME}/codex-login.log"
@@ -204,7 +206,7 @@ case " $(cat /box/network) " in *" lookups "* | *" open "*) exit 0 ;; esac
 exit 1
 STUB
 # The stub sync says what was written to the disk.
-printf '#!/bin/sh\necho "$*" >>/box/synced\n' >"${work}/box/sync"
+printf '#!/bin/sh\necho "$*" >>/box/synced\ntest ! -f /box/no-sync\n' >"${work}/box/sync"
 # The driver, run inside the lane's own image. It prints "ok <case>" or stops.
 cat >"${work}/box/driver.sh" <<'DRIVER'
 #!/bin/sh
@@ -216,7 +218,7 @@ export NODE_IP=192.0.2.1 PATH="/box/fake:${PATH}"
 . /box/run-env
 die() { echo "case failed: $1"; cat /box/out 2>/dev/null; exit 1; }
 ok() { echo "ok $1"; }
-reset() { rm -rf /sign-in/* /sign-in/.lock /box/refresh /box/sign-out /box/slow /box/no-login /box/no-logout /box/smuggle /box/logged-out /box/codex-exit; pod; echo gpt-6.2-sol >/box/model; echo xhigh >/box/effort; echo "" >/box/network; }
+reset() { rm -rf /sign-in/* /sign-in/.lock /box/refresh /box/sign-out /box/slow /box/no-login /box/no-logout /box/no-sync /box/smuggle /box/logged-out /box/codex-exit; pod; echo gpt-6.2-sol >/box/model; echo xhigh >/box/effort; echo "" >/box/network; }
 # A new pod: only the sign-in volume outlives it.
 pod() { rm -rf /private-tmp/* /tmp/* /box/exec-* /box/synced; }
 # Runs as the pod does: without root, which no folder could lock out.
@@ -305,7 +307,11 @@ ok 'another model or effort fails the run'
 reset; sign_in chatgpt; echo 5 >/box/codex-exit; run
 test "${code}" = 5 || die 'a failing Codex does not fail the run'
 leaks /box/out && die 'a failing run printed the sign-in'
-ok 'a failing Codex fails the run'
+touch /box/no-sync; pod; run
+test "${code}" = 5 || die 'a sign-in that is not on the disk hides how Codex ended'
+rm -f /box/codex-exit; pod; run
+{ test "${code}" = 1 && grep -q 'the sign-in may not be on the disk' /box/out; } || die 'a sign-in that is not on the disk is a success'
+ok 'a failing Codex fails the run, and so does a sign-in that is not on the disk'
 
 reset; sign_in chatgpt; printf 'down:chatgpt.com' >/box/network; run
 test "${code}" = 1 || die 'a failing check after Codex does not fail the run'
