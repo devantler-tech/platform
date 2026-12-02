@@ -80,6 +80,8 @@ func main() {
 		_, _, authorization = authorizeOpenBaoPair(os.Getenv)
 	case openBaoPairResumeOperation:
 		_, _, authorization = authorizeOpenBaoPairResume(os.Getenv)
+	case openBaoStageRetirementOperation:
+		_, authorization = authorizeOpenBaoStageRetirement(os.Getenv)
 	case cnpgArchiveProofOperation:
 		authorization = authorizeCNPGArchiveProof(os.Getenv)
 	case umamiArchiveIsolationResumeOperation:

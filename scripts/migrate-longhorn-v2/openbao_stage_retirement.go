@@ -140,6 +140,9 @@ func readOpenBaoStageCustody(ctx context.Context, c client, member, earlierRun, 
 	if err != nil {
 		return zero, noStorage, err
 	}
+	if benchmarkIdentity(uniqueOpenBaoObject(storage.pods, member)) != replacement {
+		return zero, noStorage, errOpenBaoProviderStorage
+	}
 	return selection, storage, nil
 }
 

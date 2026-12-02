@@ -33,6 +33,14 @@ func TestOpenBaoStageRetirementRequiresSupersededCopy(t *testing.T) {
 			}
 			*history = append(*history, reused)
 		}},
+		{name: "planned reuse prevents retiring the reservation", change: func(old, _ *openBaoPairRecord, history *[]openBaoPairRecord) {
+			plan := old.Plan
+			plan.Run, plan.StagingRun, plan.StagingSource = "303", old.Plan.Run, old.Plan.Source
+			*history = append(*history, openBaoPairRecord{
+				Plan: plan, Phase: openBaoPairPlanned,
+				StageAssets: [3]benchmarkResource{old.StageAssets[0], old.StageAssets[1]},
+			})
+		}},
 		{name: "history is missing the archived attempt", omitArchived: true},
 	}
 	for _, tt := range tests {

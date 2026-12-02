@@ -1,6 +1,34 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+func TestOpenBaoStageRetirementEntersTheProtectedHandler(t *testing.T) {
+	const child = "OPENBAO_STAGE_RETIREMENT_MAIN_TEST"
+	if os.Getenv(child) == "1" {
+		os.Args = os.Args[:1]
+		main()
+		return
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestOpenBaoStageRetirementEntersTheProtectedHandler$")
+	cmd.Dir = "../.."
+	cmd.Env = []string{child + "=1"}
+	env := dispatchFixture()
+	env["LONGHORN_V2_NODE"] = ""
+	env["LONGHORN_V2_OPERATION"] = openBaoStageRetirementOperation
+	env["LONGHORN_V2_CONFIRM"] = "retire-openbao-stage:openbao-0:101:audit"
+	for name, value := range env {
+		cmd.Env = append(cmd.Env, name+"="+value)
+	}
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "OpenBao stage retirement held:") {
+		t.Fatalf("the no-credential fixture must reach the protected handler and hold: %v (%s)", err, out)
+	}
+}
 
 func TestOpenBaoStageRetirementRequiresOneConfirmedArchiveAndDisk(t *testing.T) {
 	const confirm = "retire-openbao-stage:openbao-0:101:audit"
