@@ -98,23 +98,22 @@ kubectl --context admin@prod -n private-mail port-forward pod/private-mail-0 808
 
 ## Drift check
 
-`private-mail-bootstrap check --url http://<host>:8080` reads the serving
-configuration back as the managed administrator and compares it with the
+`private-mail-bootstrap check --api-key --url http://<host>:8080` reads the serving
+configuration back with a scoped API key and compares it with the
 declared plan, without writing. It exits 0 when they match, 1 on drift (a
 setting changed by hand, an unexpected listener or account, or a setting it
-could not read) and 2 when it could not run. Give it the same flags as the setup:
-without `--mail-proxy-source`, `--hostname` and `--web-hostname` it declares the
-settings' hostname and reports drift.
+could not read) and 2 when it could not run. Use the same production proxy source,
+mail hostname, web hostname and webmail hostname flags as the setup.
 
 An account that is not declared, such as a person's second mailbox, does not stop the
 setup, and a start does not remove it. The check reports it, without its name, when
 nothing else differs.
 
-It reads four inputs: `settings.json`, `administrator-password`, `relay-username`
-and `maintainer-aliases`. It cannot run without each of them. The readback
-compares no password and no relay secret, so the check never opens the setup's
-other inputs, even when they are mounted. It waits up to 30 seconds for the
-server to accept a connection, then asks once and reports what it got.
+It requires `settings.json`, `drift-api-key`, `relay-username` and
+`maintainer-aliases`. A dedicated namespaced store projects the key from OpenBao.
+Create and verify a replacement key before retiring the old one. The check waits
+up to 30 seconds for the server to accept a connection, then asks once and
+reports what it got.
 
 In production the CronJob `private-mail/private-mail-drift-check` runs it at 37
 minutes past every hour. It notices a change made in the web interface that is

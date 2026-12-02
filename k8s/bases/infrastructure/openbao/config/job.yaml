@@ -1165,6 +1165,19 @@ spec:
               }
               POLICY
 
+              # Only the mail check's namespaced SecretStore reads this key.
+              bao policy write infra-email-drift-readonly - <<'POLICY'
+              path "secret/data/infrastructure/email/drift-check" {
+                capabilities = ["read"]
+              }
+              path "auth/token/lookup-self" {
+                capabilities = ["read"]
+              }
+              path "auth/token/revoke-self" {
+                capabilities = ["update"]
+              }
+              POLICY
+
               # The one-time mailbox history copy was removed from the platform
               # (#5481); drop its role and the read policy only that role held.
               # Deleting an absent one succeeds, so re-runs are no-ops, and a
@@ -1530,6 +1543,17 @@ spec:
                 "token_max_ttl": 3600
               }
               EMAIL_STORAGE_ROLE
+
+              bao write auth/kubernetes/role/email-drift-check - <<'EMAIL_DRIFT_ROLE'
+              {
+                "bound_service_account_names": ["private-mail-drift-check"],
+                "bound_service_account_namespaces": ["private-mail"],
+                "token_policies": ["infra-email-drift-readonly"],
+                "token_no_default_policy": true,
+                "token_ttl": 3600,
+                "token_max_ttl": 3600
+              }
+              EMAIL_DRIFT_ROLE
 
               # The source-owned SecretStore uses only this namespaced identity.
               # Explicit JSON preserves array/boolean types; no default policy is
