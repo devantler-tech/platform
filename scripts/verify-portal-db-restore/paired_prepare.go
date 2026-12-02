@@ -1,6 +1,12 @@
 package main
 
-import "reflect"
+import (
+	"crypto/rand"
+	"encoding/base64"
+	"reflect"
+)
+
+const pairedFixtureRuntimeSecret = "paired-fixture-portal-runtime"
 
 // Commit the namespace UID to the protected workflow before installing
 // anything inside it. Cleanup uses the same UID if any later phase fails.
@@ -48,10 +54,43 @@ func (k client) installPairedHold(run, uid string) (pairedFixtureHold, error) {
 			return pairedFixtureHold{}, errRefused
 		}
 	}
-	if !k.pairedReadersInstalled(run, readers) || !k.pairedFixtureHoldActive(run, namespace, hold) || k.ctx.Err() != nil {
+	if !k.pairedReadersInstalled(run, readers) || !k.pairedFixtureHoldActive(run, namespace, hold) {
+		return pairedFixtureHold{}, errRefused
+	}
+	if err := k.installPairedFixtureRuntimeSecret(run, namespace, hold); err != nil {
 		return pairedFixtureHold{}, errRefused
 	}
 	return hold, nil
+}
+
+// CNPG and the fictional portal use the same newly generated login. The
+// protected caller receives only the hold receipt, never the secret data.
+func (k client) installPairedFixtureRuntimeSecret(run, namespace string, hold pairedFixtureHold) error {
+	meta := metadata(pairedFixtureRuntimeSecret, namespace, run)
+	meta["labels"].(object)["cnpg.io/reload"] = "true"
+	meta["ownerReferences"] = []any{object{
+		"apiVersion": "v1", "kind": "Namespace", "name": namespace, "uid": hold.NamespaceUID,
+	}}
+	data := object{
+		"username": base64.StdEncoding.EncodeToString([]byte("portal_runtime")),
+		"password": base64.StdEncoding.EncodeToString([]byte(rand.Text())),
+	}
+	const secretType = "kubernetes.io/basic-auth"
+	expected := object{"apiVersion": "v1", "kind": "Secret", "metadata": meta, "type": secretType, "immutable": true, "data": data}
+	created, err := k.create(expected)
+	uid := str(created, "metadata", "uid")
+	if err != nil || !distinctPairedResourceUIDs(hold.NamespaceUID, hold.Policy.UID, uid) {
+		return errRefused
+	}
+	live, err := k.get(namespace, "secrets", pairedFixtureRuntimeSecret)
+	if err != nil || !matchesPairedResource(live, "v1", "Secret", run, namespace, pairedFixtureRuntimeSecret) ||
+		str(live, "metadata", "uid") != uid || value(live, "immutable") != true || str(live, "type") != secretType ||
+		str(live, "metadata", "labels", "cnpg.io/reload") != "true" ||
+		!reflect.DeepEqual(value(live, "metadata", "ownerReferences"), meta["ownerReferences"]) ||
+		!reflect.DeepEqual(live["data"], data) || !k.pairedFixtureHoldActive(run, namespace, hold) {
+		return errRefused
+	}
+	return k.ctx.Err()
 }
 
 func (k client) pairedNamespace(run, namespace, uid string) (object, error) {

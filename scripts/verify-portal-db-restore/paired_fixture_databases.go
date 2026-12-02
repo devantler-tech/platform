@@ -54,7 +54,7 @@ func pairedFixtureDatabase(run, namespace, image, name, database, owner string) 
 	if database == databaseName {
 		spec["managed"] = object{"roles": []any{object{
 			"name": "portal_runtime", "ensure": "present", "login": true, "inherit": false,
-			"passwordSecret": object{"name": "paired-fixture-portal-runtime"},
+			"passwordSecret": object{"name": pairedFixtureRuntimeSecret},
 		}}}
 	}
 	return object{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "metadata": metadata(name, namespace, run), "spec": spec}
