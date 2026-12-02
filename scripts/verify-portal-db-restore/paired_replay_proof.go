@@ -87,13 +87,15 @@ func (k client) matchesPairedRestoreBinding(binding pairedRestoreBinding) bool {
 
 func (k client) pairedReplayJobCompleted(run, namespace string, proof pairedReplayProof) bool {
 	job, err := k.get(namespace, "jobs.batch", pairedReplayJobName)
+	return err == nil && pairedReplayJobMatches(job, run, namespace, proof) && ready(job, "Complete") && !ready(job, "Failed") &&
+		number(job, "status", "succeeded") == 1 && number(job, "status", "active") == 0 && number(job, "status", "failed") == 0
+}
+
+func pairedReplayJobMatches(job object, run, namespace string, proof pairedReplayProof) bool {
 	spec, _ := value(job, "spec", "template", "spec").(object)
-	return err == nil && matchesPairedResource(job, "batch/v1", "Job", run, namespace, pairedReplayJobName) &&
-		proof.Job.matches(job) && ready(job, "Complete") && !ready(job, "Failed") &&
+	return matchesPairedResource(job, "batch/v1", "Job", run, namespace, pairedReplayJobName) && proof.Job.matches(job) &&
 		number(job, "spec", "parallelism") == 1 && number(job, "spec", "completions") == 1 &&
-		value(job, "spec", "backoffLimit") == float64(0) && number(job, "status", "succeeded") == 1 &&
-		number(job, "status", "active") == 0 && number(job, "status", "failed") == 0 &&
-		pairedReplayInstructions(spec, proof.Image)
+		value(job, "spec", "backoffLimit") == float64(0) && pairedReplayInstructions(spec, proof.Image)
 }
 
 func (k client) completedPairedReplayPod(run, namespace string, proof pairedReplayProof) (object, error) {

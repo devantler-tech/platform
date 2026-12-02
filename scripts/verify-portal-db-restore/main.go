@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -177,6 +178,9 @@ func resources(run string, s source, backupID string) []object {
 	meta := metadata(ns, "", run)
 	delete(meta, "namespace")
 	meta["labels"].(map[string]any)["pod-security.kubernetes.io/enforce"] = "restricted"
+	spec := restoreClusterSpec(s.Image, s.Size)
+	spec["bootstrap"] = object{"recovery": object{"source": "portal", "recoveryTarget": object{"backupID": backupID}}}
+	spec["externalClusters"] = []any{object{"name": "portal", "plugin": object{"name": plugin, "parameters": object{"barmanObjectName": "portal-db-restore", "serverName": clusterName}}}}
 	return []object{
 		{"apiVersion": "v1", "kind": "Namespace", "metadata": meta},
 		{"apiVersion": "cilium.io/v2", "kind": "CiliumNetworkPolicy", "metadata": metadata(isolationPolicy, ns, run), "spec": object{
@@ -194,15 +198,17 @@ func resources(run string, s source, backupID string) []object {
 		// Read-only use of the live archive: no retention policy, and the
 		// restored Cluster names no WAL archiver, so nothing writes to it.
 		{"apiVersion": "barmancloud.cnpg.io/v1", "kind": "ObjectStore", "metadata": metadata("portal-db-restore", ns, run), "spec": object{"configuration": object{"destinationPath": destination, "endpointURL": "https://" + s.Host, "s3Credentials": credentialRefs(credential), "wal": object{"compression": "gzip"}, "data": object{"compression": "gzip"}}}},
-		{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "metadata": metadata("restore", ns, run), "spec": object{
-			"instances": 1, "imageName": s.Image, "enableSuperuserAccess": false, "enablePDB": false,
-			"priorityClassName": priorityClass,
-			"affinity":          object{"nodeSelector": object{baselineLabel: "true"}},
-			"storage":           object{"size": s.Size, "storageClass": storageClass},
-			"resources":         object{"requests": object{"cpu": "50m", "memory": "256Mi"}, "limits": object{"cpu": "1", "memory": "1Gi"}},
-			"bootstrap":         object{"recovery": object{"source": "portal", "recoveryTarget": object{"backupID": backupID}}},
-			"externalClusters":  []any{object{"name": "portal", "plugin": object{"name": plugin, "parameters": object{"barmanObjectName": "portal-db-restore", "serverName": clusterName}}}},
-		}},
+		{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "metadata": metadata("restore", ns, run), "spec": spec},
+	}
+}
+
+func restoreClusterSpec(image, size string) object {
+	return object{
+		"instances": 1, "imageName": image, "enableSuperuserAccess": false, "enablePDB": false,
+		"priorityClassName": priorityClass,
+		"affinity":          object{"nodeSelector": object{baselineLabel: "true"}},
+		"storage":           object{"size": size, "storageClass": storageClass},
+		"resources":         object{"requests": object{"cpu": "50m", "memory": "256Mi"}, "limits": object{"cpu": "1", "memory": "1Gi"}},
 	}
 }
 
@@ -691,10 +697,18 @@ func main() {
 		}
 		mode := "prove"
 		switch {
+		case len(os.Args) == 2 && os.Args[1] == "--import-paired-fixture":
+			mode = "import-paired-fixture"
+		case len(os.Args) == 2 && os.Args[1] == "--run-paired-replay":
+			mode = "run-paired-replay"
+		case len(os.Args) == 2 && (os.Args[1] == "--create-paired-namespace" || os.Args[1] == "--install-paired-hold"):
+			mode = os.Args[1][2:]
+		case len(os.Args) == 2 && (os.Args[1] == "--plan-paired-fixture-databases" || os.Args[1] == "--create-paired-fixture-databases"):
+			mode = os.Args[1][2:]
 		case len(os.Args) == 1:
 		case len(os.Args) == 2:
 			switch os.Args[1] {
-			case "--cleanup", "--plan-paired-hold", "--plan-paired-reader", "--bind-paired-restore", "--plan-paired-replay-job", "--plan-paired-replay-network", "--verify-paired-replay":
+			case "--cleanup", "--plan-paired-hold", "--plan-paired-reader", "--bind-paired-restore", "--plan-paired-replay-job", "--plan-paired-replay-network", "--verify-paired-replay", "--verify-paired-publication":
 				mode = os.Args[1][2:]
 			case "--cleanup-paired":
 				mode = "cleanup-paired"
@@ -721,6 +735,71 @@ func main() {
 		}}
 		stage = mode
 		switch mode {
+		case "verify-paired-publication":
+			verifyContext, stop := context.WithTimeout(ctx, 3*time.Minute)
+			defer stop()
+			result, err := verifyPairedPublication(os.Getenv("PORTAL_PAIRED_RELEASE_VERSION"), os.Getenv("PORTAL_PAIRED_RELEASE_SOURCE"),
+				func(endpoint string) ([]byte, error) {
+					return readPairedPublicGitHub(verifyContext, endpoint)
+				},
+				func(args ...string) ([]byte, error) {
+					return exec.CommandContext(verifyContext, "cosign", args...).Output()
+				})
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(result)
+		case "import-paired-fixture":
+			var input pairedFixtureImport
+			if !readPairedRestoreInput(os.Stdin, &input) {
+				return errRefused
+			}
+			directory := filepath.Join(os.Getenv("RUNNER_TEMP"), "paired-fixture-archives")
+			if err := k.importPairedFixture(run, directory, input); err != nil {
+				return err
+			}
+			fmt.Println(`{"pairedFixtureImported":true}`)
+			return nil
+		case "run-paired-replay":
+			var launch pairedReplayLaunch
+			if !readPairedRestoreInput(os.Stdin, &launch) {
+				return errRefused
+			}
+			result, err := k.runPairedReplay(run, launch)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(result)
+		case "create-paired-namespace":
+			uid, err := k.createPairedNamespace(run, os.Getenv("PORTAL_PAIRED_NAMESPACE_MARKER"))
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(object{"namespaceUid": uid})
+		case "install-paired-hold":
+			hold, err := k.installPairedHold(run, os.Getenv("PORTAL_PAIRED_NAMESPACE_UID"))
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(hold)
+		case "plan-paired-fixture-databases", "create-paired-fixture-databases":
+			var hold pairedFixtureHold
+			if !readPairedRestoreInput(os.Stdin, &hold) {
+				return errRefused
+			}
+			image := os.Getenv("PORTAL_PAIRED_POSTGRES_IMAGE")
+			if mode == "create-paired-fixture-databases" {
+				authority, err := k.createPairedFixtureDatabases(run, image, hold)
+				if err != nil {
+					return err
+				}
+				return json.NewEncoder(os.Stdout).Encode(authority)
+			}
+			plan, err := k.planPairedFixtureDatabases(run, image, hold)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(plan)
 		case "verify-paired-replay":
 			proof, err := readPairedReplayProof(os.Stdin)
 			if err != nil {
@@ -770,7 +849,13 @@ func main() {
 			}
 			return json.NewEncoder(os.Stdout).Encode(plan)
 		case "cleanup-paired":
-			if err = k.cleanupPaired(run, os.Getenv("PORTAL_PAIRED_NAMESPACE_UID")); err != nil {
+			uid, mark := os.Getenv("PORTAL_PAIRED_NAMESPACE_UID"), os.Getenv("PORTAL_PAIRED_NAMESPACE_MARKER")
+			if mark != "" {
+				err = k.cleanupPairedCreation(run, uid, mark)
+			} else {
+				err = k.cleanupPaired(run, uid)
+			}
+			if err != nil {
 				return err
 			}
 			fmt.Println(`{"pairedCleanupVerified":true}`)
