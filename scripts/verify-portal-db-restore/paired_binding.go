@@ -96,10 +96,8 @@ func (k client) bindPairedRestore(run string, authority pairedRestoreAuthority) 
 	if !distinctPairedResourceUIDs(authority.NamespaceUID, authority.Policy.UID, authority.Portal.UID, authority.Identity.UID, portalRef.UID, identityRef.UID) {
 		return pairedRestoreBinding{}, errRefused
 	}
-	policy, err := k.get(ns, "ciliumnetworkpolicies.cilium.io", isolationPolicy)
-	spec := value(policy, "spec")
-	if err != nil || !matchesPairedResource(policy, "cilium.io/v2", "CiliumNetworkPolicy", run, ns, isolationPolicy) ||
-		!authority.Policy.matches(policy) || !reflect.DeepEqual(spec, pairedRestoreIsolation()) {
+	spec, err := k.pairedRestorePolicy(run, ns, authority.Policy)
+	if err != nil {
 		return pairedRestoreBinding{}, errRefused
 	}
 	canonical, err := json.Marshal(spec)
@@ -111,6 +109,16 @@ func (k client) bindPairedRestore(run string, authority pairedRestoreAuthority) 
 		Policy: authority.Policy, Portal: authority.Portal, Identity: authority.Identity,
 		PortalService: portalRef, IdentityService: identityRef,
 	}, nil
+}
+
+func (k client) pairedRestorePolicy(run, namespace string, revision pairedRestoreRevision) (object, error) {
+	policy, err := k.get(namespace, "ciliumnetworkpolicies.cilium.io", isolationPolicy)
+	spec, _ := value(policy, "spec").(object)
+	if err != nil || !matchesPairedResource(policy, "cilium.io/v2", "CiliumNetworkPolicy", run, namespace, isolationPolicy) ||
+		!revision.matches(policy) || !reflect.DeepEqual(spec, pairedRestoreIsolation()) {
+		return nil, errRefused
+	}
+	return spec, nil
 }
 
 func distinctPairedResourceUIDs(ids ...string) bool {
