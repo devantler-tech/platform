@@ -55,7 +55,8 @@ object EgressPolicy claude-engineer-github | holds 'GitHub is reached with a cre
   '.spec.destinations == [{"origin": "https://api.github.com", "authentication": {"header": "Authorization", "prefix": "Bearer ", "secretKeyRef": {"name": "brokered-claude-github-token", "key": "token"}}}, {"origin": "https://github.com", "authentication": {"header": "Authorization", "prefix": "Basic ", "secretKeyRef": {"name": "brokered-claude-github-token", "key": "basic"}}}]'
 # The token comes from the token broker, under the policy claude-engineer (devantler-tech/.github), which can only
 # read the monorepo. Its refresher is not the agents', and may write this one Secret, which comes empty.
-object Secret brokered-claude-github-token | holds 'the Secret comes with a value' '(has("data") or has("stringData") | not) and .metadata.annotations == {"kustomize.toolkit.fluxcd.io/ssa": "IfNotPresent"}'
+object Secret brokered-claude-github-token | holds 'the Secret comes with a value or misses handoff protection' \
+  '(has("data") or has("stringData") | not) and .metadata.annotations == {"kustomize.toolkit.fluxcd.io/ssa": "IfNotPresent", "kustomize.toolkit.fluxcd.io/prune": "disabled"}'
 object Role claude-github-token-writer | holds "the refresher may do more than fill the lane's Secret" \
   '.rules == [{"apiGroups": [""], "resources": ["secrets"], "resourceNames": ["brokered-claude-github-token"], "verbs": ["patch"]}]'
 object RoleBinding claude-github-token-writer | holds "something else than the lane's refresher may fill its Secret" \
