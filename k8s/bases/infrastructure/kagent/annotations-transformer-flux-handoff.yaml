@@ -1,0 +1,20 @@
+---
+apiVersion: builtin
+kind: AnnotationsTransformer
+metadata:
+  name: protect-kagent-controllers-during-flux-handoff
+annotations:
+  kustomize.toolkit.fluxcd.io/prune: disabled
+fieldSpecs:
+  - kind: HelmRelease
+    path: metadata/annotations
+    create: true
+  - kind: HelmRepository
+    path: metadata/annotations
+    create: true
+  - kind: OCIRepository
+    path: metadata/annotations
+    create: true
+  - kind: HTTPRoute
+    path: metadata/annotations
+    create: true
