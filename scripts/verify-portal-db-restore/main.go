@@ -696,6 +696,8 @@ func main() {
 		}
 		mode := "prove"
 		switch {
+		case len(os.Args) == 2 && os.Args[1] == "--run-paired-replay":
+			mode = "run-paired-replay"
 		case len(os.Args) == 2 && (os.Args[1] == "--create-paired-namespace" || os.Args[1] == "--install-paired-hold"):
 			mode = os.Args[1][2:]
 		case len(os.Args) == 2 && os.Args[1] == "--plan-paired-fixture-databases":
@@ -730,6 +732,16 @@ func main() {
 		}}
 		stage = mode
 		switch mode {
+		case "run-paired-replay":
+			var launch pairedReplayLaunch
+			if !readPairedRestoreInput(os.Stdin, &launch) {
+				return errRefused
+			}
+			result, err := k.runPairedReplay(run, launch)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(result)
 		case "create-paired-namespace":
 			uid, err := k.createPairedNamespace(run)
 			if err != nil {
