@@ -17,8 +17,9 @@ const preparePolicyUID = "10000000-0000-4000-8000-000000000002"
 func TestPreparePairedHoldInstallsIsolationBeforeReader(t *testing.T) {
 	f := &pairedPrepareFixture{}
 	k := f.client(t)
-	uid, err := k.createPairedNamespace(prepareRun)
-	if err != nil || uid != prepareNamespaceUID || !reflect.DeepEqual(f.created, []string{"Namespace"}) {
+	uid, err := k.createPairedNamespace(prepareRun, cleanupFixtureMark)
+	if err != nil || uid != prepareNamespaceUID || !reflect.DeepEqual(f.created, []string{"Namespace"}) ||
+		str(f.resources["Namespace"], "metadata", "annotations", pairedCreationMarkAnnotation) != cleanupFixtureMark {
 		t.Fatalf("namespace receipt invalid: %q, %v, %v", uid, err, f.created)
 	}
 	hold, err := k.installPairedHold(prepareRun, uid)
@@ -61,7 +62,7 @@ func TestPreparePairedHoldRefusesReplacementsAndIncompleteRBAC(t *testing.T) {
 		t.Run(test.fault, func(t *testing.T) {
 			f := &pairedPrepareFixture{fault: test.fault}
 			k := f.client(t)
-			if _, err := k.createPairedNamespace(prepareRun); err != nil {
+			if _, err := k.createPairedNamespace(prepareRun, cleanupFixtureMark); err != nil {
 				t.Fatal(err)
 			}
 			hold, err := k.installPairedHold(prepareRun, prepareNamespaceUID)

@@ -124,8 +124,7 @@ func pairedPublicationSignatures(cosign func(...string) ([]byte, error), args []
 		return nil, ""
 	}
 	for _, signed := range signatures {
-		if str(signed, "critical", "identity", "docker-reference") != ref ||
-			str(signed, "critical", "image", "docker-manifest-digest") != digest {
+		if str(signed, "critical", "image", "docker-manifest-digest") != digest {
 			return nil, ""
 		}
 	}

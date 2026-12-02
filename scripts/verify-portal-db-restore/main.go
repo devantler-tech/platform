@@ -771,7 +771,7 @@ func main() {
 			}
 			return json.NewEncoder(os.Stdout).Encode(result)
 		case "create-paired-namespace":
-			uid, err := k.createPairedNamespace(run)
+			uid, err := k.createPairedNamespace(run, os.Getenv("PORTAL_PAIRED_NAMESPACE_MARKER"))
 			if err != nil {
 				return err
 			}
@@ -849,7 +849,13 @@ func main() {
 			}
 			return json.NewEncoder(os.Stdout).Encode(plan)
 		case "cleanup-paired":
-			if err = k.cleanupPaired(run, os.Getenv("PORTAL_PAIRED_NAMESPACE_UID")); err != nil {
+			uid, mark := os.Getenv("PORTAL_PAIRED_NAMESPACE_UID"), os.Getenv("PORTAL_PAIRED_NAMESPACE_MARKER")
+			if mark != "" {
+				err = k.cleanupPairedCreation(run, uid, mark)
+			} else {
+				err = k.cleanupPaired(run, uid)
+			}
+			if err != nil {
 				return err
 			}
 			fmt.Println(`{"pairedCleanupVerified":true}`)

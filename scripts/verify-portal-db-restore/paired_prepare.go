@@ -7,16 +7,20 @@ import (
 )
 
 const pairedFixtureRuntimeSecret = "paired-fixture-portal-runtime"
+const pairedCreationMarkAnnotation = "platform.devantler.tech/restore-proof-creation-mark"
 
 // Commit the namespace UID to the protected workflow before installing
 // anything inside it. Cleanup uses the same UID if any later phase fails.
-func (k client) createPairedNamespace(run string) (string, error) {
+func (k client) createPairedNamespace(run, mark string) (string, error) {
 	plan, err := pairedRestoreHoldPlan(run)
-	if err != nil {
-		return "", err
+	if err != nil || !pairedReplaySHA256.MatchString(mark) {
+		return "", errRefused
 	}
-	created, err := k.create(plan["items"].([]object)[0])
-	if err != nil || !validPairedRestoreNamespace(run, created) || k.ctx.Err() != nil {
+	namespace := plan["items"].([]object)[0]
+	namespace["metadata"].(object)["annotations"] = object{pairedCreationMarkAnnotation: mark}
+	created, err := k.create(namespace)
+	if err != nil || !validPairedRestoreNamespace(run, created) ||
+		str(created, "metadata", "annotations", pairedCreationMarkAnnotation) != mark {
 		return "", errRefused
 	}
 	return str(created, "metadata", "uid"), nil

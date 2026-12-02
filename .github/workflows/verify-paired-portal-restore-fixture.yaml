@@ -91,9 +91,20 @@ jobs:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
         run: ./scripts/use-prod-stable-api-endpoint.sh
 
+      - name: Record a cleanup marker before requesting the namespace
+        id: cleanup
+        shell: bash
+        run: |
+          set -euo pipefail
+          marker=$(openssl rand -hex 32)
+          [[ ${marker} =~ ^[a-f0-9]{64}$ ]]
+          printf 'marker=%s\n' "${marker}" >>"${GITHUB_OUTPUT}"
+
       - name: Create the disposable namespace and record its UID
         id: namespace
         shell: bash
+        env:
+          PORTAL_PAIRED_NAMESPACE_MARKER: ${{ steps.cleanup.outputs.marker }}
         run: |
           set -euo pipefail
           umask 077
@@ -112,10 +123,11 @@ jobs:
           "${RUNNER_TEMP}/verify-paired-fixture" --create-paired-fixture-databases <"${RUNNER_TEMP}/paired-hold.json" >"${RUNNER_TEMP}/paired-authority.json"
 
       - name: Verify temporary namespace, reader and volume cleanup
-        if: ${{ always() && steps.namespace.outputs.uid != '' }}
+        if: ${{ always() && steps.cleanup.outputs.marker != '' && steps.namespace.outcome != 'skipped' }}
         shell: bash
         env:
           PORTAL_PAIRED_NAMESPACE_UID: ${{ steps.namespace.outputs.uid }}
+          PORTAL_PAIRED_NAMESPACE_MARKER: ${{ steps.cleanup.outputs.marker }}
         run: |
           set -euo pipefail
           "${RUNNER_TEMP}/verify-paired-fixture" --cleanup-paired

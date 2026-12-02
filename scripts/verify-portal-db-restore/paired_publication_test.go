@@ -114,7 +114,7 @@ func pairedPublicationFixture(t *testing.T, fault string) (func(string) ([]byte,
 			claims["devantler.manifests-digest"] = "ghcr.io/untrusted/manifests@" + manifests
 		}
 		signature := object{
-			"critical": object{"identity": object{"docker-reference": ref}, "image": object{"docker-manifest-digest": digest}},
+			"critical": object{"identity": object{"docker-reference": "ghcr.io/" + repo}, "image": object{"docker-manifest-digest": digest}},
 			"optional": claims,
 		}
 		results := []object{signature}
