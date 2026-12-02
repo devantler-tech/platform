@@ -48,6 +48,7 @@ holds 'the pod gets a Kubernetes token' '.automountServiceAccountToken == false'
 holds 'a container takes a value from a Secret or a ConfigMap' '[(.initContainers + .containers)[] | (.envFrom // []), ((.env // [])[] | select(.valueFrom.secretKeyRef or .valueFrom.configMapKeyRef))] | flatten | length == 0' <<<"${pod}"
 holds 'a volume holds a Secret or a token' '[.volumes[] | select(.secret or .projected)] | length == 0' <<<"${pod}"
 holds 'an API key is set' '[(.initContainers + .containers)[] | (.env // [])[].name | select(test("API_KEY|ACCESS_TOKEN"))] | length == 0' <<<"${pod}"
+holds 'the scheduled Job can ask for device sign-in' '[.containers[] | select(.name == "run") | .env[] | select(.name == "ALLOW_DEVICE_SIGN_IN") | .value] == ["false"]' <<<"${pod}"
 holds 'a container is not hardened' 'all((.initContainers + .containers)[]; .securityContext.readOnlyRootFilesystem and .securityContext.capabilities.drop == ["ALL"] and .securityContext.allowPrivilegeEscalation == false)' <<<"${pod}"
 holds 'the run can write to the program, the scripts or the settings' '[.containers[].volumeMounts[] | select(.mountPath == "/opt/codex" or .mountPath == "/opt/lane" or .mountPath == "/etc/codex") | .readOnly] == [true, true, true]' <<<"${pod}"
 holds 'the install step can read the sign-in' 'all(.initContainers[].volumeMounts[]; .name != "sign-in")' <<<"${pod}"
@@ -223,11 +224,29 @@ reset() { rm -rf /sign-in/* /sign-in/.lock /box/refresh /box/sign-out /box/slow 
 pod() { rm -rf /private-tmp/* /tmp/* /box/exec-* /box/synced; }
 # Runs as the pod does: without root, which no folder could lock out.
 run() { chown -R 65532:65532 /sign-in /private-tmp /box; code=0; su -p -s /bin/sh lane -c 'exec sh /opt/lane/run.sh' >/box/out 2>&1 || code=$?; }
+operator_run() { ALLOW_DEVICE_SIGN_IN=true run; }
 echo 'lane:x:65532:65532::/tmp:/bin/sh' >>/etc/passwd; chmod 1777 /tmp
 sign_in() { mkdir -p "${CODEX_HOME}"; echo "${SIGN_IN_GENERATION}" >"${CODEX_HOME}/sign-in-generation"; printf '{"auth_mode":"%s","tokens":{"id_token":"first-id-value-0001","access_token":"first-access-value-0001","refresh_token":"first-refresh-value-0001"},"last_refresh":"t0"}' "$1" >"${CODEX_HOME}/auth.json"; }
 leaks() { grep -rqE '(first|second)-(id|access|refresh)-value|eyJhbGciOiJub25l|rt_abcdefgh|sk-abcdefgh' "$@"; }
 
 reset; run
+test "${code}" != 0 || die 'an unattended run with no saved sign-in succeeded'
+grep -q 'start a sign-in Job' /box/out || die 'the unattended failure does not say how to restore sign-in'
+grep -q 'open the link' /box/out && die 'an unattended run started device sign-in'
+test ! -e "${CODEX_HOME}/auth.json" && test ! -e /box/exec-args || die 'an unattended run signed in or ran inference'
+reset; sign_in chatgpt; rm "${CODEX_HOME}/auth.json"; run
+test "${code}" != 0 && test ! -e "${CODEX_HOME}/auth.json" || die 'an unattended run replaced a missing sign-in'
+grep -q 'open the link' /box/out && die 'an unattended run started device sign-in with a saved generation'
+reset; sign_in chatgpt; SIGN_IN_GENERATION=another run
+test "${code}" != 0 && test ! -e /box/logged-out || die 'an unattended run tried to replace the saved sign-in'
+test "$(cat "${CODEX_HOME}/sign-in-generation")" = "${SIGN_IN_GENERATION}" || die 'an unattended run changed the generation'
+grep -q first-refresh-value-0001 "${CODEX_HOME}/auth.json" || die 'an unattended run lost the previous sign-in'
+reset; sign_in chatgpt; printf '%s' broken >"${CODEX_HOME}/auth.json"; run
+test "${code}" != 0 && test "$(cat "${CODEX_HOME}/auth.json")" = broken || die 'an unattended run replaced a damaged sign-in'
+grep -q 'open the link' /box/out && die 'an unattended run tried to repair sign-in interactively'
+ok 'unattended runs fail without starting device sign-in or replacing saved credentials'
+
+reset; operator_run
 test "${code}" = 0 || die 'a good first run does not succeed'
 grep -q 'open the link' /box/out || die 'no sign-in did not start one'
 leaks /box/out && die 'the log holds the sign-in'
@@ -258,10 +277,10 @@ for where in "${CODEX_HOME}" /sign-in; do for target in /nowhere /etc/passwd /et
   reset; sign_in chatgpt; ln -s "${target}" "${where}/link"; run
   { test "${code}" = 0 && test ! -L "${where}/link" && test -f /etc/passwd; } || die "a link to ${target} stops a run or outlives it"
 done; done
-reset; mkdir -p "${CODEX_HOME}"; ln -s /nowhere "${CODEX_HOME}/auth.json"; run
+reset; mkdir -p "${CODEX_HOME}"; ln -s /nowhere "${CODEX_HOME}/auth.json"; operator_run
 { test "${code}" = 0 && test ! -L "${CODEX_HOME}/auth.json"; } || die 'a link in place of the sign-in is not replaced'
-reset; ln -s /nowhere "${CODEX_HOME}"; run; test "${code}" = 0 || die 'a link in place of the folder stops a run'
-reset; echo x >"${CODEX_HOME}"; run; test "${code}" = 0 || die 'a file in place of the folder stops a run'
+reset; ln -s /nowhere "${CODEX_HOME}"; operator_run; test "${code}" = 0 || die 'a link in place of the folder stops a run'
+reset; echo x >"${CODEX_HOME}"; operator_run; test "${code}" = 0 || die 'a file in place of the folder stops a run'
 reset; sign_in chatgpt; chmod 500 "${CODEX_HOME}"; run; test "${code}" = 0 || die 'a folder without write rights stops a run'
 reset; sign_in chatgpt; touch /sign-in/.lock; chmod 000 /sign-in/.lock "${CODEX_HOME}/sign-in-generation"; run; test "${code}" = 0 || die 'files without rights stop a run'
 reset; sign_in chatgpt; mkdir /sign-in/.lock; run; test "${code}" = 0 || die 'a folder in place of the lock stops a run'
@@ -269,15 +288,16 @@ reset; sign_in chatgpt; mkdir /sign-in/.lock; run; test "${code}" = 0 || die 'a 
 reset; sign_in chatgpt; mkdir -m 700 /sign-in/lost+found; chown -R 65532:65532 /sign-in /private-tmp /box; chown 0:0 /sign-in/lost+found; chmod 1777 /sign-in
 code=0; su -p -s /bin/sh lane -c 'exec sh /opt/lane/run.sh' >/box/out 2>&1 || code=$?; chmod 755 /sign-in
 { test "${code}" = 0 && test -d /sign-in/lost+found; } || die 'the lost+found of the volume stops a run'
-reset; mkdir -p "${CODEX_HOME}/auth.json/in" "${CODEX_HOME}/sign-in-generation"; run
+reset; mkdir -p "${CODEX_HOME}/auth.json/in" "${CODEX_HOME}/sign-in-generation"; operator_run
 { test "${code}" = 0 && grep -q 'open the link' /box/out; } || die 'a folder in place of the sign-in is not replaced'
-reset; touch /box/no-login; run
+reset; touch /box/no-login; operator_run
 { test "${code}" != 0 && test -z "$(ls -A "${CODEX_HOME}")"; } || die 'a failed sign-in left something behind'
 # The deadline: Kubernetes asks the script to stop, and Codex with it.
 for during in exec login logout; do
   reset; if test "${during}" != login; then sign_in chatgpt; fi; touch /box/slow; chown -R 65532:65532 /sign-in /private-tmp /box
   as="${SIGN_IN_GENERATION}"; if test "${during}" = logout; then as=another; fi
-  SIGN_IN_GENERATION="${as}" su -p -s /bin/sh lane -c 'echo $$ >/box/run-pid; exec sh /opt/lane/run.sh' >/box/out 2>&1 &
+  allow=false; if test "${during}" != exec; then allow=true; fi
+  SIGN_IN_GENERATION="${as}" ALLOW_DEVICE_SIGN_IN="${allow}" su -p -s /bin/sh lane -c 'echo $$ >/box/run-pid; exec sh /opt/lane/run.sh' >/box/out 2>&1 &
   waited=$!; tries=0; until test -s /box/slow; do tries=$((tries + 1)); test "${tries}" -lt 100 || die "Codex did not start (${during})"; sleep 0.1; done
   began="$(date +%s)"; kill -TERM "$(cat /box/run-pid)"; code=0; wait "${waited}" || code=$?
   test "$(($(date +%s) - began))" -lt 20 || die "a stopped run waits for Codex (${during})"
@@ -287,7 +307,7 @@ for during in exec login logout; do
   if test "${during}" != login; then grep -q first-refresh-value-0001 "${CODEX_HOME}/auth.json" || die "a stopped run lost the sign-in (${during})"; fi
   test "$(tail -n 1 /box/synced)" = '-f /sign-in' || die "a stopped run leaves the sign-in unwritten (${during})"
   if test "${during}" = logout; then
-    rm -f /box/slow; pod; SIGN_IN_GENERATION=another run
+    rm -f /box/slow; pod; SIGN_IN_GENERATION=another operator_run
     { test "${code}" = 0 && grep -q 'codex logout ended with 0' /box/out; } || die 'a run after a stopped sign-out does not ask again'
   fi
 done
@@ -325,29 +345,29 @@ reset; sign_in chatgpt; touch /box/refresh /box/sign-out; run
 { test "${code}" != 0 && ! leaks /box/out; } || die 'a token refreshed before a sign-out was printed'
 grep -q shaped /box/out && die 'output that could not be checked was printed'
 rm /box/refresh
-pod; rm /box/sign-out; run
+pod; rm /box/sign-out; operator_run
 { test "${code}" = 0 && grep -q 'open the link' /box/out; } || die 'a run after a sign-out does not sign in'
-printf '{"auth_mode":"chat' >"${CODEX_HOME}/auth.json"; pod; run
+printf '{"auth_mode":"chat' >"${CODEX_HOME}/auth.json"; pod; operator_run
 { test "${code}" = 0 && grep -q 'open the link' /box/out; } || die 'a damaged sign-in is not replaced'
 pod; run; grep -q 'open the link' /box/out && die 'a good sign-in is replaced'
-pod; SIGN_IN_GENERATION=2 run
+pod; SIGN_IN_GENERATION=2 operator_run
 { test "${code}" = 0 && grep -q 'open the link' /box/out && grep -q 'codex logout ended with 0; Codex does not say' /box/out; } || die 'a new generation does not sign the old sign-in out and replace it'
 grep -q 'gone: \[redacted\]' /box/out || die 'what codex logout said is not printed'
 grep -q first-refresh-value-0001 /box/logged-out || die 'another sign-in was signed out'
 leaks /box/out && die 'signing out printed the sign-in'
 pod; SIGN_IN_GENERATION=2 run; grep -q 'open the link' /box/out && die 'a generation is applied twice'
-pod; touch /box/no-logout; SIGN_IN_GENERATION=3 run
+pod; touch /box/no-logout; SIGN_IN_GENERATION=3 operator_run
 { test "${code}" = 0 && grep -q 'open the link' /box/out && grep -q 'codex logout ended with 4' /box/out; } || die 'a failed sign-out is not said, or keeps the old sign-in'
 leaks /box/out && die 'a failed sign-out printed the sign-in'
-pod; rm -f /box/no-logout; printf '{"auth_mode":"chat' >"${CODEX_HOME}/auth.json"; SIGN_IN_GENERATION=4 run
+pod; rm -f /box/no-logout; printf '{"auth_mode":"chat' >"${CODEX_HOME}/auth.json"; SIGN_IN_GENERATION=4 operator_run
 { test "${code}" = 0 && grep -q 'cannot be read, so nothing was asked of OpenAI' /box/out; } || die 'an old sign-in that cannot be read is replaced without a word'
-pod; rm -f "${CODEX_HOME}/auth.json"; SIGN_IN_GENERATION=5 run
+pod; rm -f "${CODEX_HOME}/auth.json"; SIGN_IN_GENERATION=5 operator_run
 { test "${code}" = 0 && grep -q 'no old sign-in, so nothing was asked of OpenAI' /box/out; } || die 'an old sign-in that is gone is replaced without a word'
-pod; printf '{"auth_mode":"chatgpt","tokens":{"id_token":"","access_token":"first-access-value-0001","refresh_token":"first-refresh-value-0001"}}' >"${CODEX_HOME}/auth.json"; SIGN_IN_GENERATION=6 run
+pod; printf '{"auth_mode":"chatgpt","tokens":{"id_token":"","access_token":"first-access-value-0001","refresh_token":"first-refresh-value-0001"}}' >"${CODEX_HOME}/auth.json"; SIGN_IN_GENERATION=6 operator_run
 test "${code}" = 0 || die 'an old sign-in with an empty value spoils the new one'
-pod; touch /box/no-login; SIGN_IN_GENERATION=7 run
+pod; touch /box/no-login; SIGN_IN_GENERATION=7 operator_run
 { test "${code}" != 0 && test "$(cat "${CODEX_HOME}/sign-in-generation")" = 6; } || die 'a declined sign-in counts as a new generation'
-reset; run; grep -q 'nothing was asked' /box/out && die 'a first run talks of an old sign-in'
+reset; operator_run; grep -q 'nothing was asked' /box/out && die 'a first run talks of an old sign-in'
 reset; sign_in chatgpt; touch /box/smuggle; run
 leaks /box/out && die 'a token put in another field was printed'
 pod; rm -f /box/smuggle; run
@@ -424,7 +444,7 @@ docker start -a "${container}" >"${work}/out" 2>&1 || {
   cat "${work}/out" >&2
   fail 'the cases did not all run'
 }
-[[ "$(grep -c '^ok ' "${work}/out")" -eq 13 ]] || {
+[[ "$(grep -c '^ok ' "${work}/out")" -eq 14 ]] || {
   cat "${work}/out" >&2
   fail 'not every case ran'
 }

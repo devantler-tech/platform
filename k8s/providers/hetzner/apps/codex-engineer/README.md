@@ -39,7 +39,7 @@ reachable, keep it suspended and find out why.
 
 ## Sign in
 
-Start one run and follow its log:
+For a normal canary, clone the suspended CronJob and follow its log:
 
 ```bash
 run="codex-$(date +%s)"
@@ -47,9 +47,19 @@ kubectl -n codex-engineer create job --from=cronjob/codex-engineer "$run"
 until kubectl -n codex-engineer logs -f "job/$run" -c run; do sleep 5; done
 ```
 
-The last line asks for the log until the run has started. A run that needs a sign-in prints a link and
-a one-time code and waits 15 minutes. Open the link, check that it is OpenAI's, and enter the code.
-Nothing is copied from another machine.
+For the first sign-in or to replace the saved one, create a Job with device sign-in enabled:
+
+```bash
+set -o pipefail
+run="codex-sign-in-$(date +%s)"
+kubectl -n codex-engineer create job --from=cronjob/codex-engineer "$run" --dry-run=client -o yaml |
+  kubectl set env --local -f - --containers=run ALLOW_DEVICE_SIGN_IN=true -o yaml |
+  kubectl -n codex-engineer create -f - &&
+  until kubectl -n codex-engineer logs -f "job/$run" -c run; do sleep 5; done
+```
+
+The sign-in Job prints an OpenAI link and a one-time code when sign-in is needed. Enter the code
+within 15 minutes. Normal runs require a valid saved sign-in and report a failure if it is unavailable.
 
 To replace a sign-in, for example a revoked one, set `SIGN_IN_GENERATION` in `cron-job.yaml` to a new
 random text (`openssl rand -hex 16`), and publish it only when no run is at work. A run that knew the
@@ -58,7 +68,7 @@ text could write it beside the sign-in, and the sign-in would be kept.
 ## Revoke
 
 1. In `cron-job.yaml`, set `suspend: true`, merge, and wait until no run is at work (25 minutes at most).
-   Then merge a new `SIGN_IN_GENERATION` and start one run by hand. The first thing it does is
+   Then merge a new `SIGN_IN_GENERATION` and start the sign-in Job above. The first thing it does is
    `codex logout`, which asks OpenAI to revoke the refresh token and deletes the file (read in the source
    of the pinned Codex, not tried). Its log says that this was asked, never that it worked: Codex reports
    success also when OpenAI refused or did not answer. A complete log without the line `codex logout

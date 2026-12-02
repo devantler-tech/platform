@@ -142,6 +142,9 @@ data:
     raw=/private-tmp/output
     clean_output=/private-tmp/clean
     stop() { echo "run: $1" >&2; exit 1; }
+    require_device_sign_in() {
+      test "${ALLOW_DEVICE_SIGN_IN:-false}" = true || stop "saved ChatGPT sign-in is unavailable; start a sign-in Job"
+    }
 
     # Remove what find selects. A locked folder is opened first, and a link is
     # never followed: it may point nowhere, or at something that is not ours.
@@ -198,6 +201,7 @@ data:
     # that it was asked, never that it worked. A file that is not a sign-in is
     # replaced too.
     if test "$(cat "${generation}" 2>/dev/null)" != "${SIGN_IN_GENERATION}"; then
+      require_device_sign_in
       if test -s "${auth}"; then
         echo "run: a new sign-in was asked for"
         if learn; then
@@ -217,10 +221,12 @@ data:
       fi
     fi
     if test -s "${auth}" && ! jq -e 'has("auth_mode")' "${auth}" >/dev/null 2>&1; then
+      require_device_sign_in
       echo "run: the stored sign-in cannot be read"
       rm -f "${auth}"
     fi
     if ! test -s "${auth}"; then
+      require_device_sign_in
       echo "run: open the link below and enter the code"
       codex login --device-auth &
       codex_pid=$!
