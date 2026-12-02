@@ -54,7 +54,7 @@ for tool in curl docker yq; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
 
-chart="$(yq '.spec.ref.tag' "${root}/k8s/bases/infrastructure/substrate/oci-repository-control-plane.yaml")"
+chart="$(yq '.spec.ref.tag' "${root}/k8s/bases/infrastructure/controllers/substrate/oci-repository-control-plane.yaml")"
 [[ "${chart}" == "${gateway_chart}" ]] ||
   fail "Substrate's chart is ${chart}, not ${gateway_chart}: pin the gateway image that chart deploys as atenet-egress here"
 

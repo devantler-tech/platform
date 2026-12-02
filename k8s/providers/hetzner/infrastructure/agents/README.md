@@ -14,7 +14,9 @@ the kagent schedule records and is shared by the API and subscription Jobs.
 | [Claude subscription](claude-subscription/) | Engineer and Improver share one subscription harness configuration. Their kagent schedules are paused pending production proof. |
 | [Codex subscription](codex-subscription/) | Suspended ChatGPT sign-in and execution canary. The shared roles still need a production Codex binding. |
 
-The [kagent controller manifests](../../../../bases/infrastructure/controllers/kagent/)
-reconcile with their database and Substrate. The production apps inventory retains
-the agent objects while [the Flux ownership transfer](https://github.com/devantler-tech/platform/issues/7010)
-is in progress.
+The [kagent](../../../../bases/infrastructure/controllers/kagent/) and
+[Substrate](../../../../bases/infrastructure/controllers/substrate/) controllers
+reconcile with their supporting infrastructure. The production apps inventory
+applies the agents after that infrastructure is ready.
+[Issue #7010](https://github.com/devantler-tech/platform/issues/7010) tracks the
+Flux ownership transfer.
