@@ -674,9 +674,16 @@ func main() {
 			return err
 		}
 		mode := "prove"
-		if len(os.Args) == 2 && os.Args[1] == "--cleanup" {
-			mode = "cleanup"
-		} else if len(os.Args) != 1 {
+		switch {
+		case len(os.Args) == 1:
+		case len(os.Args) == 2:
+			switch os.Args[1] {
+			case "--cleanup", "--plan-paired-hold", "--plan-paired-reader":
+				mode = os.Args[1][2:]
+			default:
+				return errRefused
+			}
+		default:
 			return errRefused
 		}
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -695,7 +702,24 @@ func main() {
 			return out, nil
 		}}
 		stage = mode
-		if mode == "cleanup" {
+		switch mode {
+		case "plan-paired-hold":
+			plan, err := pairedRestoreHoldPlan(run)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(plan)
+		case "plan-paired-reader":
+			namespace, err := k.get("", "namespaces", pairedRestoreNamespace+run)
+			if err != nil {
+				return err
+			}
+			plan, err := pairedRestoreNamespaceReader(run, namespace)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(plan)
+		case "cleanup":
 			if err = cleanup(k, run, ""); err != nil {
 				return err
 			}
