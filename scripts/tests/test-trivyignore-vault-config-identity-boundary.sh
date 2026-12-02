@@ -70,9 +70,9 @@ readonly VAULT_BACKUP_CRON='k8s/bases/infrastructure/openbao/backup/cron-job.yam
 
 # The private-mail StatefulSet and its two overlay fragments carry their own reviewed disposition
 # on Stalwart's image-baked identity, guarded by test-trivyignore-private-mail-identity-boundary.sh.
-readonly PRIVATE_MAIL_SET='k8s/bases/apps/mail/server/stateful-set.yaml'
-readonly PRIVATE_MAIL_SERVE='k8s/bases/apps/mail/administration/patches/serve-after-initialization.yaml'
-readonly PRIVATE_MAIL_PROXY='k8s/bases/apps/mail/client-identity/proxy/patches/add-client-proxy.yaml'
+readonly PRIVATE_MAIL_SET='k8s/bases/infrastructure/stalwart/server/stateful-set.yaml'
+readonly PRIVATE_MAIL_SERVE='k8s/bases/infrastructure/stalwart/administration/patches/serve-after-initialization.yaml'
+readonly PRIVATE_MAIL_PROXY='k8s/bases/infrastructure/stalwart/client-identity/proxy/patches/add-client-proxy.yaml'
 
 status=0
 fail() {

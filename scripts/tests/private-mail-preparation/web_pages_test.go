@@ -94,8 +94,8 @@ func webPagesFault(rules []any) string {
 // the listed paths, whichever bundle renders the route.
 func TestWebPagesAreBehindTheSignOn(t *testing.T) {
 	for _, path := range []string{
-		"k8s/bases/apps/mail/administration", "k8s/bases/apps/mail/client-identity/direct",
-		"k8s/bases/apps/mail/client-identity/proxy", "k8s/providers/hetzner/apps",
+		"k8s/bases/infrastructure/stalwart/administration", "k8s/bases/infrastructure/stalwart/client-identity/direct",
+		"k8s/bases/infrastructure/stalwart/client-identity/proxy", productionInfrastructure,
 	} {
 		spec := mapping(t, object(t, render(t, path), "HTTPRoute", "private-mail")["spec"])
 		if fault := webPagesFault(sequence(t, spec["rules"])); fault != "" {
@@ -148,8 +148,8 @@ func TestWebPagesFaultRefusesEveryOpening(t *testing.T) {
 // the same port as the Gateway's. Nothing else in the pod is opened to it.
 func TestOnlyTheGatewayAndTheAuthProxyReachTheWebPages(t *testing.T) {
 	for path, port := range map[string]string{
-		"k8s/bases/apps/mail/administration":        "8080",
-		"k8s/bases/apps/mail/client-identity/proxy": "8081",
+		"k8s/bases/infrastructure/stalwart/administration":        "8080",
+		"k8s/bases/infrastructure/stalwart/client-identity/proxy": "8081",
 	} {
 		policy := mapping(t, object(t, render(t, path), "CiliumNetworkPolicy", "private-mail")["spec"])
 		if want := webIngress(port); !reflect.DeepEqual(policy["ingress"], want) {

@@ -6,7 +6,7 @@ import (
 )
 
 func TestClientIdentityBundleReplacesUntrustedForwardingHeaders(t *testing.T) {
-	objects := render(t, "k8s/bases/apps/mail/client-identity/direct")
+	objects := render(t, "k8s/bases/infrastructure/stalwart/client-identity/direct")
 	route := object(t, objects, "HTTPRoute", "private-mail")
 	annotations := mapping(t, mapping(t, route["metadata"])["annotations"])
 	if annotations["external-dns.kubernetes.io/cloudflare-proxied"] != "false" {
@@ -63,7 +63,7 @@ func checkDirectClientIdentity(t *testing.T, rule map[string]any) {
 }
 
 func TestProductionRouteCarriesGatewayClientIdentity(t *testing.T) {
-	objects := render(t, "k8s/providers/hetzner/apps")
+	objects := render(t, productionInfrastructure)
 	route := object(t, objects, "HTTPRoute", "private-mail")
 	annotations := mapping(t, mapping(t, route["metadata"])["annotations"])
 	if annotations["external-dns.kubernetes.io/cloudflare-proxied"] != "false" {

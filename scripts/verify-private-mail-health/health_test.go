@@ -30,7 +30,7 @@ func renderedChecks(t *testing.T) map[string]healthProbe {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	b, err := exec.CommandContext(ctx, "kubectl", "kustomize", "../../k8s/bases/apps/mail/administration").Output()
+	b, err := exec.CommandContext(ctx, "kubectl", "kustomize", "../../k8s/bases/infrastructure/stalwart/administration").Output()
 	if err != nil {
 		t.Fatalf("render administration: %v", err)
 	}

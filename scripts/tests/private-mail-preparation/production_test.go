@@ -5,9 +5,20 @@ import (
 	"testing"
 )
 
+const productionInfrastructure = "k8s/providers/hetzner/infrastructure"
+
+func TestProductionInfrastructureOwnsStalwart(t *testing.T) {
+	object(t, render(t, productionInfrastructure), "StatefulSet", "private-mail")
+	for _, item := range render(t, "k8s/providers/hetzner/apps") {
+		if item["kind"] == "StatefulSet" && mapping(t, item["metadata"])["name"] == "private-mail" {
+			t.Fatal("production apps must omit the Stalwart StatefulSet")
+		}
+	}
+}
+
 // TestProductionAdministrationUsesEncryptedSettings checks the production configuration boundary.
 func TestProductionAdministrationUsesEncryptedSettings(t *testing.T) {
-	objects := render(t, "k8s/providers/hetzner/apps")
+	objects := render(t, productionInfrastructure)
 	sts := object(t, objects, "StatefulSet", "private-mail")
 	pod := mapping(t, mapping(t, mapping(t, sts["spec"])["template"])["spec"])
 	initializers := sequence(t, pod["initContainers"])

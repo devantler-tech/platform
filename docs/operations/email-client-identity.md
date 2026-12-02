@@ -12,7 +12,7 @@ Omitting it or setting it to false reapplies the disabled state, including after
 an earlier activation. Native configuration tests exercise persisted readback
 in both directions.
 
-The separate `k8s/bases/apps/mail/client-identity/direct` bundle inherits normal
+The separate `k8s/bases/infrastructure/stalwart/client-identity/direct` bundle inherits normal
 administration and appends a request-header policy. It preserves the existing
 backend, route and response security policy. The gateway replaces `Forwarded`
 with its connection-derived address and removes alternate forwarded-address
