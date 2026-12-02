@@ -183,15 +183,44 @@ uses the production deployment lock and requires a first-attempt run.
 
 The runner verifies the published portal image and manifests before starting
 an isolated source with two fictional customers. It seeds their workspace
-memberships with the signed portal release and retires the temporary provider
-credential before creating the two logical archives.
+memberships with the signed portal release. It verifies the provider's
+guard registration with that same release, using a temporary read-only
+credential. A separate writer can act only in the fictional organization.
+The source retires its bootstrap credential before creating the two logical archives.
 
 The workflow imports the archives into the exact CloudNativePG primaries
-bound to the run's restricted namespace and isolation policy. The identity
-Service is reserved before import. Its provider starts in a later recovery
-phase. The fixture checks the restored workspace memberships using the portal
-runtime role. Require successful cleanup of the namespace, backing volumes,
-and runner files before accepting the fixture result.
+bound to the run's restricted namespace and isolation policy. Before import,
+it checks the archived broker credential and guard authorities against the
+source receipt, the run's private callbacks and the fictional customer roster.
+It reserves the guard's private Service and checks its exact address and
+revision before import and before the identity provider starts. It checks
+the restored workspace memberships using the portal runtime role.
+The identity provider starts on its separate private Service with its
+verified TLS certificate and master key. The hold stays active through its
+readiness check. The provider trusts the callback's per-run CA and can
+reach only its database and the exact callback service. The callback
+listener mounts its own serving key and forwards to the signed guard on
+loopback. The guard verifies the provider's registration using its reader
+credential. The replay writer stays out of these workloads.
+
+The private sign-in broker starts with a per-run certificate, connects only
+to the restored provider, and verifies readiness under the same hold. It
+provides the restored portal with a separate trust root and client secret.
+The fixture creates no external sign-in route.
+
+The signed portal starts with the restored database runtime role, the
+database certificate authority and the broker's separate trust root. The
+backend reaches only the restored database, the broker and scoped DNS.
+The fixture verifies backend readiness before starting a private HTTPS
+gateway. The gateway holds only its own server certificate and connects
+only to the restored backend. It verifies the portal health endpoint
+and checks the complete namespace policy inventory before the later
+replay and sign-in probes.
+An isolated probe can send traffic only to the three private listeners.
+Each probe requires a matching Cilium ingress-denial event before the
+rehearsal accepts the hold. The probe carries no customer credentials.
+Require successful cleanup of the namespace, backing volumes, and runner files
+before accepting the fixture result.
 
 Account removal activation requires the protected replay, registered deletion
 journal and verified sign-in after the hold is lifted.
