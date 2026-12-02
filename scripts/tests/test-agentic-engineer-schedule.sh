@@ -29,7 +29,7 @@ fail() {
   printf 'FAIL: agentic-engineer schedule: %s\n' "$1" >&2
   exit 1
 }
-for tool in jq kubectl sh yq; do
+for tool in jq kubectl sh shellcheck yq; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
 
@@ -51,10 +51,12 @@ NAME="${config_map}" yq -r \
   'select(.kind == "ConfigMap" and .metadata.name == strenv(NAME) and .metadata.namespace == "agentic-engineer") |
   .data."reconcile-schedule.sh"' "${work}/manifests.yaml" >"${work}/schedule.sh"
 [[ -s "${work}/schedule.sh" ]] || fail 'the Job references a missing schedule script'
+shellcheck -s sh "${work}/schedule.sh"
 
 # Flux recreates the Job when its mounted script changes.
 cp -R "${lane}" "${work}/changed-lane"
-printf '\n# Check the ConfigMap hash changes with the script.\n' >>"${work}/changed-lane/reconcile-schedule.sh"
+yq -i '(.configMapGenerator[] | select(.name == "kagent-schedule-reconciler").literals[0]) += "\n# Check the ConfigMap hash changes with the script.\n"' \
+  "${work}/changed-lane/kustomization.yaml"
 changed_job="$(kubectl kustomize "${work}/changed-lane" | NAME="${job_name}" yq -o=json -I=0 \
   'select(.kind == "Job" and .metadata.name == strenv(NAME))')"
 changed_config_map="$(jq -er '.spec.template.spec.volumes[] | select(.name == "schedule") | .configMap.name' <<<"${changed_job}")"

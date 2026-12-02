@@ -2748,7 +2748,7 @@ jobs:
         # Checks create, update and no-op behavior, and keeps each role's schedule
         # separate while preserving the Engineer's reviewed runtime limit.
         run: |
-          shellcheck k8s/providers/hetzner/apps/agentic-engineer/reconcile-schedule.sh scripts/tests/test-agentic-engineer-schedule.sh
+          shellcheck scripts/tests/test-agentic-engineer-schedule.sh
           bash scripts/tests/test-agentic-engineer-schedule.sh
 
       - name: 🗄️ Validate the Agentic Engineer lane store
