@@ -5,7 +5,7 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
-readonly component_dir="${root_dir}/k8s/bases/apps/data-product-controller"
+readonly component_dir="${root_dir}/k8s/bases/infrastructure/controllers/data-product-controller"
 scratch="$(mktemp -d)"
 readonly scratch
 trap 'rm -rf "${scratch}"' EXIT

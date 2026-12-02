@@ -629,8 +629,8 @@ runs:
               (.[0].op == "add" or .[0].op == "replace") and (.[0].value | type) == "object"
             then .[0].value else error("ambiguous root verification policy") end' >"${apps_verify_file}"
         domain="$(yq -er '.data.domain' k8s/clusters/prod/bootstrap/config-map.yaml)"
-        image_digest="$(yq -er '.spec.values.image.digest' k8s/bases/apps/data-product-controller/helm-release.yaml)"
-        chart_digest="$(yq -er '.spec.ref.digest' k8s/bases/apps/data-product-controller/oci-repository.yaml)"
+        image_digest="$(yq -er '.spec.values.image.digest' k8s/bases/infrastructure/controllers/data-product-controller/helm-release.yaml)"
+        chart_digest="$(yq -er '.spec.ref.digest' k8s/bases/infrastructure/controllers/data-product-controller/oci-repository.yaml)"
         # CRI image IDs can report the index or its selected platform manifest.
         # Admit the immutable index only after validating its supported platform
         # children. Resolve only this release; attestations are not runtimes.
@@ -653,7 +653,7 @@ runs:
         }
         runtime_digests="$(resolve_runtime_digests "ghcr.io/devantler-tech/khoist@${image_digest}")"
         probe_image="$(yq -o=json '.spec.template.spec.containers' \
-          k8s/bases/apps/data-product-controller/deployment-contract-probe.yaml |
+          k8s/bases/infrastructure/controllers/data-product-controller/deployment-contract-probe.yaml |
           jq -ers 'if length==1 and (.[0]|type=="array" and length==1) and .[0][0].name=="contract-probe" and
             (.[0][0].image|type=="string" and test("^ghcr.io/devantler-tech/(data-product-controller|khoist)(:[0-9]+\\.[0-9]+\\.[0-9]+)?@sha256:[0-9a-f]{64}$"))
             then .[0][0].image else error("invalid probe declaration") end')"

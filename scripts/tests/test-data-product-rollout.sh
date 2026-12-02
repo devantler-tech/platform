@@ -470,10 +470,10 @@ run_case() {
   if [[ -f "$fixture/expected-probe-runtime" ]]; then probe_runtime=$(cat "$fixture/expected-probe-runtime"); fi
   PATH="${scratch}/bin:$PATH" REAL_JQ="$real_jq" FIXTURE="$fixture" MODE="$mode" KUBECONFIG="${scratch}/kubeconfig" \
     BASH_ENV="$shell_init" ROLLOUT_FIXTURE_SCRIPT="$script" \
-    EXPECTED_HELM_FILE="${root_dir}/k8s/bases/apps/data-product-controller/helm-release.yaml" \
-    EXPECTED_CHART_FILE="${root_dir}/k8s/bases/apps/data-product-controller/oci-repository.yaml" \
-    EXPECTED_PUBLISHER_FILE="${root_dir}/k8s/bases/apps/data-product-controller/deployment-publisher-review.yaml" \
-    EXPECTED_PROBE_FILE="${root_dir}/k8s/bases/apps/data-product-controller/deployment-contract-probe.yaml" \
+    EXPECTED_HELM_FILE="${root_dir}/k8s/bases/infrastructure/controllers/data-product-controller/helm-release.yaml" \
+    EXPECTED_CHART_FILE="${root_dir}/k8s/bases/infrastructure/controllers/data-product-controller/oci-repository.yaml" \
+    EXPECTED_PUBLISHER_FILE="${root_dir}/k8s/bases/infrastructure/controllers/data-product-controller/deployment-publisher-review.yaml" \
+    EXPECTED_PROBE_FILE="${root_dir}/k8s/bases/infrastructure/controllers/data-product-controller/deployment-contract-probe.yaml" \
     bash "$script" --context synthetic-ci --domain example.com --image-digest "$index" \
     --runtime-digest "$child" --probe-runtime-digest "$probe_runtime" --chart-digest "$chart" --apps-digest "$apps" --apps-verify-file "${scratch}/apps-verify.json" --timeout "$timeout_seconds" \
     >"$fixture/stdout" 2>"$fixture/stderr" || result=$?

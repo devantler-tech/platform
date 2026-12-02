@@ -16,7 +16,7 @@ probe_runtime_digests=()
 phase='' public_started_after=''
 readonly repository='ghcr.io/devantler-tech/khoist'
 readonly namespace='data-product-controller'
-expected_helm_file="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/k8s/bases/apps/data-product-controller/helm-release.yaml"
+expected_helm_file="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/k8s/bases/infrastructure/controllers/data-product-controller/helm-release.yaml"
 readonly expected_helm_file
 expected_publisher_file="$(dirname "$expected_helm_file")/deployment-publisher-review.yaml"
 readonly expected_publisher_file

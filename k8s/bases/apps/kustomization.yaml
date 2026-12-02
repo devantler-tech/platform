@@ -4,7 +4,8 @@ kind: Kustomization
 resources:
   - actual-budget/
   - ascoachingogvaner/
-  - data-product-controller/
+  # This controller serves routes through the Gateway in the preceding infrastructure stage.
+  - ../infrastructure/controllers/data-product-controller/
   # fleetdm disabled 2026-06-03 — not in use. The manifests under
   # bases/apps/fleetdm/ are retained; re-enable by uncommenting the line below.
   # The prod-only HelmRelease patch (providers/hetzner/apps/fleetdm/) was

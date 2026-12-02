@@ -22,7 +22,7 @@ yq ea -o=json '[.]' "${scratch}/controllers.yaml" >"${scratch}/controllers.json"
 # The publisher host follows the Helm runtime. The independently released probe must
 # render the exact checked-out immutable declaration, without overlay drift.
 probe_image="$(yq -o=json '.spec.template.spec.containers' \
-  "${root_dir}/k8s/bases/apps/data-product-controller/deployment-contract-probe.yaml" |
+  "${root_dir}/k8s/bases/infrastructure/controllers/data-product-controller/deployment-contract-probe.yaml" |
   jq -ers 'if length==1 and (.[0]|type=="array" and length==1) and .[0][0].name=="contract-probe" and
     (.[0][0].image|type=="string" and test("^ghcr.io/devantler-tech/(data-product-controller|khoist)(:[0-9]+\\.[0-9]+\\.[0-9]+)?@sha256:[0-9a-f]{64}$"))
     then .[0][0].image else error("invalid probe declaration") end')"
@@ -204,13 +204,16 @@ if ! (cd "${legacy}" && bash -euo pipefail "${scratch}/recovery-step.sh") \
   cat "${scratch}/legacy-recovery.log" >&2
   fail 'main without the trial must recover without a candidate-only test file'
 fi
-yq -i '.resources += ["data-product-controller/"]' "${legacy}/k8s/bases/apps/kustomization.yaml"
-if (cd "${legacy}" && bash -euo pipefail "${scratch}/recovery-step.sh") \
-  >"${scratch}/active-recovery.log" 2>&1; then
-  fail 'active trial must not recover without its required validation file'
-fi
-grep -qF 'test-data-product-controller-trial.sh' "${scratch}/active-recovery.log" ||
-  fail 'active recovery must fail for the missing trial validation file'
+for component_path in data-product-controller/ ../infrastructure/controllers/data-product-controller/; do
+  COMPONENT_PATH="${component_path}" yq -i '.resources = ["wedding-app/", strenv(COMPONENT_PATH)]' \
+    "${legacy}/k8s/bases/apps/kustomization.yaml"
+  if (cd "${legacy}" && bash -euo pipefail "${scratch}/recovery-step.sh") \
+    >"${scratch}/active-recovery.log" 2>&1; then
+    fail "active trial at ${component_path} must not recover without its required validation file"
+  fi
+  grep -qF 'test-data-product-controller-trial.sh' "${scratch}/active-recovery.log" ||
+    fail "active recovery at ${component_path} must fail for the missing trial validation file"
+done
 printf 'resources: [unterminated\n' >"${legacy}/k8s/bases/apps/kustomization.yaml"
 if (cd "${legacy}" && bash -euo pipefail "${scratch}/recovery-step.sh") \
   >"${scratch}/invalid-recovery.log" 2>&1; then

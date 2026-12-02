@@ -11,7 +11,7 @@ source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
 readonly root_dir
 readonly rules_path="${root_dir}/scripts/tests/isolated-chart-namespace-rules.yaml"
 readonly prod_rules_path="${root_dir}/scripts/tests/production-authorization-rules.yaml"
-readonly component_path="${root_dir}/k8s/bases/apps/data-product-controller"
+readonly component_path="${root_dir}/k8s/bases/infrastructure/controllers/data-product-controller"
 
 for tool in helm jq kubectl ksail yq; do
   command -v "${tool}" >/dev/null || {
