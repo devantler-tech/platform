@@ -678,7 +678,7 @@ func main() {
 		case len(os.Args) == 1:
 		case len(os.Args) == 2:
 			switch os.Args[1] {
-			case "--cleanup", "--plan-paired-hold", "--plan-paired-reader":
+			case "--cleanup", "--plan-paired-hold", "--plan-paired-reader", "--bind-paired-restore":
 				mode = os.Args[1][2:]
 			default:
 				return errRefused
@@ -703,6 +703,16 @@ func main() {
 		}}
 		stage = mode
 		switch mode {
+		case "bind-paired-restore":
+			authority, err := readPairedRestoreAuthority(os.Stdin)
+			if err != nil {
+				return err
+			}
+			binding, err := k.bindPairedRestore(run, authority)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(binding)
 		case "plan-paired-hold":
 			plan, err := pairedRestoreHoldPlan(run)
 			if err != nil {
