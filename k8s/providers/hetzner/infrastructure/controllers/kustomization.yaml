@@ -75,6 +75,8 @@ resources:
   # - ../../../../bases/infrastructure/controllers/chaos-mesh/
 components:
   - ../../../../bases/components/annotations-transformers
+  # Stage one preserves both engines while installing the signed runtime.
+  - ../../../../bases/components/longhorn-platform-runtime
   # Cross-controller alert (#3437): Coroot delivers the alert and Velero owns
   # the namespace-scoped pod status read. Both controllers are present in this
   # full production composition.
