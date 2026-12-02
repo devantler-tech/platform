@@ -20,7 +20,10 @@ func (j *openBaoStageRetirementJournal) bindFences(ctx context.Context, policies
 		if err != nil {
 			return err
 		}
-		if policy == nil && prior.PolicyUID == "" {
+		if prior.PolicyUID == "" {
+			if policy != nil {
+				return errOpenBaoProviderStorage
+			}
 			policy, err = j.client.create(ctx, j.source, desired)
 		}
 		policyUID := text(policy, "metadata", "uid")
@@ -28,11 +31,22 @@ func (j *openBaoStageRetirementJournal) bindFences(ctx context.Context, policies
 			!matchesOwnedBenchmarkPolicy(policy, desired, policyUID) || text(policy, "metadata", "annotations", openBaoCopyFenceOwner) != owner {
 			return errOpenBaoProviderStorage
 		}
+		if prior.PolicyUID == "" {
+			prior.PolicyUID = policyUID
+			next := j.receipt
+			next.Admission[index] = prior
+			if err := j.advance(ctx, next); err != nil {
+				return err
+			}
+		}
 		binding, err := j.client.get(ctx, keeperBindingKind, "", name, true)
 		if err != nil {
 			return err
 		}
-		if binding == nil && prior.BindingUID == "" {
+		if prior.BindingUID == "" {
+			if binding != nil {
+				return errOpenBaoProviderStorage
+			}
 			intended := benchmarkDenyBinding(name, policyUID)
 			valueObject(intended, "metadata")["annotations"] = object{openBaoCopyFenceOwner: owner}
 			binding, err = j.client.create(ctx, j.source, intended)
