@@ -466,30 +466,16 @@ func cleanup(k client, run, expectedUID string) error {
 		if !owns(o, run) || (expectedUID != "" && str(o, "metadata", "uid") != expectedUID) {
 			return errRefused
 		}
-		// Raw DELETE carries a UID precondition; a same-name replacement is safe.
-		body, _ := json.Marshal(object{"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": object{"uid": str(o, "metadata", "uid")}, "propagationPolicy": "Foreground"})
-		if _, err = k.call("", body, "delete", "--raw=/api/v1/namespaces/"+ns, "-f", "-"); err != nil {
-			return errRefused
-		}
-		if _, err = k.call("", nil, "wait", "--for=delete", "namespace/"+ns, "--timeout=10m"); err != nil {
-			return errRefused
+		if err = k.deleteRestoreNamespace(ns, str(o, "metadata", "uid")); err != nil {
+			return err
 		}
 	}
 	// Namespace deletion includes the policy, Secret copy, ObjectStore,
 	// Cluster and claim. Wait for every backing volume to be reclaimed too.
 	for attempt := 0; attempt < 120; attempt++ {
-		volumes, err := k.list("", "persistentvolumes")
+		remaining, err := k.restoreVolumesRemaining(ns)
 		if err != nil {
 			return err
-		}
-		remaining := false
-		for _, pv := range volumes {
-			if str(pv, "spec", "claimRef", "namespace") == ns {
-				remaining = true
-				if str(pv, "spec", "persistentVolumeReclaimPolicy") != "Delete" {
-					return errRefused
-				}
-			}
 		}
 		if !remaining {
 			remainingNS, err := k.get("", "namespaces", ns)
@@ -503,6 +489,36 @@ func cleanup(k client, run, expectedUID string) error {
 		}
 	}
 	return errRefused
+}
+
+func (k client) deleteRestoreNamespace(namespace, uid string) error {
+	// Raw DELETE carries the recorded UID precondition, even if the name was reused.
+	body, _ := json.Marshal(object{"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": object{"uid": uid}, "propagationPolicy": "Foreground"})
+	if _, err := k.call("", body, "delete", "--raw=/api/v1/namespaces/"+namespace, "-f", "-"); err != nil {
+		return errRefused
+	}
+	if _, err := k.call("", nil, "wait", "--for=delete", "namespace/"+namespace, "--timeout=10m"); err != nil {
+		return errRefused
+	}
+	return nil
+}
+
+func (k client) restoreVolumesRemaining(namespace string) (bool, error) {
+	volumes, err := k.list("", "persistentvolumes")
+	if err != nil {
+		return false, err
+	}
+	found := false
+	for _, volume := range volumes {
+		if str(volume, "spec", "claimRef", "namespace") != namespace {
+			continue
+		}
+		if str(volume, "spec", "persistentVolumeReclaimPolicy") != "Delete" {
+			return false, errRefused
+		}
+		found = true
+	}
+	return found, nil
 }
 
 // refusal names the phase a proof stopped in. It never carries a value read
@@ -680,6 +696,8 @@ func main() {
 			switch os.Args[1] {
 			case "--cleanup", "--plan-paired-hold", "--plan-paired-reader", "--bind-paired-restore", "--plan-paired-replay-job", "--plan-paired-replay-network":
 				mode = os.Args[1][2:]
+			case "--cleanup-paired":
+				mode = "cleanup-paired"
 			default:
 				return errRefused
 			}
@@ -741,6 +759,12 @@ func main() {
 				return err
 			}
 			return json.NewEncoder(os.Stdout).Encode(plan)
+		case "cleanup-paired":
+			if err = k.cleanupPaired(run, os.Getenv("PORTAL_PAIRED_NAMESPACE_UID")); err != nil {
+				return err
+			}
+			fmt.Println(`{"pairedCleanupVerified":true}`)
+			return nil
 		case "cleanup":
 			if err = cleanup(k, run, ""); err != nil {
 				return err
