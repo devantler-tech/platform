@@ -36,11 +36,10 @@ func (k client) planPairedFixtureDatabases(run, image string, hold pairedFixture
 }
 
 func (k client) pairedFixtureHoldActive(run, namespace string, hold pairedFixtureHold) bool {
-	live, err := k.get("", "namespaces", namespace)
-	if err != nil || !validPairedRestoreNamespace(run, live) || str(live, "metadata", "uid") != hold.NamespaceUID {
+	if _, err := k.pairedNamespace(run, namespace, hold.NamespaceUID); err != nil {
 		return false
 	}
-	_, err = k.pairedRestorePolicy(run, namespace, hold.Policy)
+	_, err := k.pairedRestorePolicy(run, namespace, hold.Policy)
 	return err == nil
 }
 

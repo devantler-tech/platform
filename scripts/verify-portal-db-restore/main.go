@@ -696,6 +696,8 @@ func main() {
 		}
 		mode := "prove"
 		switch {
+		case len(os.Args) == 2 && (os.Args[1] == "--create-paired-namespace" || os.Args[1] == "--install-paired-hold"):
+			mode = os.Args[1][2:]
 		case len(os.Args) == 2 && os.Args[1] == "--plan-paired-fixture-databases":
 			mode = "plan-paired-fixture-databases"
 		case len(os.Args) == 1:
@@ -728,6 +730,18 @@ func main() {
 		}}
 		stage = mode
 		switch mode {
+		case "create-paired-namespace":
+			uid, err := k.createPairedNamespace(run)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(object{"namespaceUid": uid})
+		case "install-paired-hold":
+			hold, err := k.installPairedHold(run, os.Getenv("PORTAL_PAIRED_NAMESPACE_UID"))
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(hold)
 		case "plan-paired-fixture-databases":
 			var hold pairedFixtureHold
 			if !readPairedRestoreInput(os.Stdin, &hold) {
