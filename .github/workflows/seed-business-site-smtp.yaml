@@ -56,13 +56,14 @@ jobs:
           KUBECTL_SHA256: 1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82
         run: |
           set -euo pipefail
+          kubectl_path="$RUNNER_TEMP/website-smtp-kubectl"
+          curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-redirs 3 --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 \
+            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" -o "$kubectl_path"
+          printf '%s  %s\n' "$KUBECTL_SHA256" "$kubectl_path" | sha256sum --check
           tools_dir="$RUNNER_TEMP/website-smtp-tools"
           mkdir -m 0700 "$tools_dir"
-          curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-            --max-redirs 3 --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors \
-            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" -o "$tools_dir/kubectl"
-          printf '%s  %s\n' "$KUBECTL_SHA256" "$tools_dir/kubectl" | sha256sum --check
-          chmod 0700 "$tools_dir/kubectl"
+          install -m 0700 "$kubectl_path" "$tools_dir/kubectl"
           printf '%s\n' "$tools_dir" >>"$GITHUB_PATH"
 
       - name: Preserve the recovered record or seed it once

@@ -41,11 +41,16 @@ func TestWebsiteSMTPSeedKeepsRecoveredCredentials(t *testing.T) {
 				t.Fatal(err)
 			}
 			kubectl := filepath.Join(dir, "kubectl")
-			source := `{"data":{"username":"c291cmNlLXVzZXJuYW1l","attribute.ses_smtp_password_v4":"c291cmNlLXBhc3N3b3Jk"}}`
-			if test.incomplete {
-				source = `{"data":{"username":"c291cmNlLXVzZXJuYW1l"}}`
+			sourceUsername, sourcePassword, _ := strings.Cut(sourcePair, "|")
+			sourceFields := map[string][]byte{"username": []byte(sourceUsername)}
+			if !test.incomplete {
+				sourceFields["attribute.ses_smtp_password_v4"] = []byte(sourcePassword)
 			}
-			stub := "#!/bin/sh\n[ \"$*\" = '--context=admin@prod -n aws get secret business-site-smtp-credentials -o json' ] || exit 2\nprintf x > \"$SMTP_TEST_SOURCE_ACCESSED\"\nprintf '%s\\n' '" + source + "'\n"
+			source, err := json.Marshal(map[string]map[string][]byte{"data": sourceFields})
+			if err != nil {
+				t.Fatal(err)
+			}
+			stub := "#!/bin/sh\n[ \"$*\" = '--context=admin@prod -n aws get secret business-site-smtp-credentials -o json' ] || exit 2\nprintf x > \"$SMTP_TEST_SOURCE_ACCESSED\"\nprintf '%s\\n' '" + string(source) + "'\n"
 			if err := os.WriteFile(kubectl, []byte(stub), 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -100,7 +105,7 @@ func TestWebsiteSMTPSeedKeepsRecoveredCredentials(t *testing.T) {
 						Options map[string]int
 					}
 					if json.NewDecoder(r.Body).Decode(&payload) != nil || !reflect.DeepEqual(payload.Options, map[string]int{"cas": 0}) ||
-						!reflect.DeepEqual(payload.Data, map[string]string{"username": "source-username", "password": "source-password"}) {
+						!reflect.DeepEqual(payload.Data, map[string]string{"username": sourceUsername, "password": sourcePassword}) {
 						t.Error("seed must write both fields with CAS zero")
 						w.WriteHeader(http.StatusBadRequest)
 						return
