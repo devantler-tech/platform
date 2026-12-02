@@ -4,7 +4,7 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
-readonly vault_config_dir="${root_dir}/k8s/bases/infrastructure/vault-config"
+readonly vault_config_dir="${root_dir}/k8s/bases/infrastructure/openbao/config"
 readonly dex_release="${root_dir}/k8s/bases/infrastructure/controllers/dex/helm-release.yaml"
 readonly ci_workflow="${root_dir}/.github/workflows/ci.yaml"
 

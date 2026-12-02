@@ -43,18 +43,22 @@ type pairedRestoreBinding struct {
 }
 
 func readPairedRestoreAuthority(input io.Reader) (pairedRestoreAuthority, error) {
-	const limit = 16 << 10
 	var authority pairedRestoreAuthority
-	data, err := io.ReadAll(io.LimitReader(input, limit+1))
-	if err != nil || len(data) > limit {
-		return authority, errRefused
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&authority) != nil || decoder.Decode(new(json.RawMessage)) != io.EOF || !authority.valid() {
+	if !readPairedRestoreInput(input, &authority) || !authority.valid() {
 		return pairedRestoreAuthority{}, errRefused
 	}
 	return authority, nil
+}
+
+func readPairedRestoreInput(input io.Reader, dst any) bool {
+	const limit = 16 << 10
+	data, err := io.ReadAll(io.LimitReader(input, limit+1))
+	if err != nil || len(data) > limit {
+		return false
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(dst) == nil && decoder.Decode(new(json.RawMessage)) == io.EOF
 }
 
 func (a pairedRestoreAuthority) valid() bool {

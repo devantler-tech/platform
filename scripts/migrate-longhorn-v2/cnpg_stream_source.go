@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+	"strings"
+	"time"
 )
 
 var errCNPGStreamSource = errors.New("the PostgreSQL stream source, role, certificate names or WAL sender capacity could not be verified")
@@ -62,6 +64,9 @@ func resolveCNPGStreamSource(ctx context.Context, c client, target, source strin
 	if err != nil || json.Unmarshal(raw, &limits) != nil || limits.Version != 180007 || limits.Senders < 2 || limits.Slots < 1 {
 		return unverified, errCNPGStreamSource
 	}
+	if err := c.verifyCNPGStreamTLS(ctx, observation.Cluster, member, initial); err != nil {
+		return unverified, err
+	}
 	fresh, err := c.readCNPGPhysicalSnapshot(ctx, cnpgSource{Namespace: initial.Cluster.Namespace, Name: initial.Cluster.Name}, "")
 	if err != nil {
 		return unverified, err
@@ -80,6 +85,50 @@ func resolveCNPGStreamSource(ctx context.Context, c client, target, source strin
 		return unverified, err
 	}
 	return current, nil
+}
+
+// Use the member's existing CNPG client certificate without copying its key.
+// The IP pins the selected Pod while the DNS name verifies its certificate.
+func (c client) verifyCNPGStreamTLS(ctx context.Context, cluster, member object, source cnpgStreamSource) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	current, err := c.get(ctx, "pod", source.Member.Namespace, source.Member.Name, false)
+	if err != nil || verifyPostgresPod(current, member, cluster) != nil || text(current, "status", "podIP") != source.Endpoint {
+		return errCNPGStreamSource
+	}
+	raw, err := c.kubectl(ctx, nil, "exec", source.Member.Name, "--namespace="+source.Member.Namespace,
+		"--container=postgres", "--pod-running-timeout=10s", "--", "/usr/bin/env", "-i",
+		"PATH=/usr/lib/postgresql/18/bin:/usr/local/bin:/usr/bin:/bin",
+		"PGHOST="+source.CertificateHost, "PGHOSTADDR="+source.Endpoint, "PGPORT=5432",
+		"PGUSER=streaming_replica", "PGCONNECT_TIMEOUT=8", "PGGSSENCMODE=disable", "PGPASSFILE=/dev/null",
+		"PGSSLMODE=verify-full", "PGSSLCERTMODE=require",
+		"PGSSLROOTCERT=/controller/certificates/server-ca.crt",
+		"PGSSLCERT=/controller/certificates/streaming_replica.crt",
+		"PGSSLKEY=/controller/certificates/streaming_replica.key",
+		"psql", "--no-psqlrc", "--no-password", "--dbname=dbname=postgres replication=true",
+		"--set=ON_ERROR_STOP=1", "--tuples-only", "--no-align", "--field-separator=|", "--quiet",
+		"--command=IDENTIFY_SYSTEM")
+	if err != nil || !matchesCNPGStreamIdentity(raw, source.State) {
+		return errors.New("certificate-verified PostgreSQL replication could not be established for the selected member")
+	}
+	return nil
+}
+
+func matchesCNPGStreamIdentity(raw []byte, expected postgresState) bool {
+	if len(raw) > 256 || validPostgresState(expected) != nil {
+		return false
+	}
+	fields := strings.Split(strings.TrimSuffix(string(raw), "\n"), "|")
+	if len(fields) != 4 || fields[0] != expected.SystemID || fields[1] != expected.Timeline || fields[3] != "" {
+		return false
+	}
+	before := expected.FlushLSN
+	if expected.InRecovery {
+		before = expected.ReplayLSN
+	}
+	minimum, _ := walPosition(before)
+	position, err := walPosition(fields[2])
+	return err == nil && position >= minimum
 }
 
 func (c client) bindCNPGStreamStorage(ctx context.Context, member object, binding *cnpgStreamSource) error {

@@ -215,7 +215,7 @@ func TestAppLookupHasDedicatedReadOnlyAuthentication(t *testing.T) {
 			t.Fatalf("credential authentication resource %s is not deployed with the pool", needed)
 		}
 	}
-	job := readYAML(t, "k8s/bases/infrastructure/vault-config/job.yaml")
+	job := readYAML(t, "k8s/bases/infrastructure/openbao/config/job.yaml")
 	containers := field(t, job, "spec", "template", "spec", "containers").([]any)
 	command := field(t, containers[0], "command").([]any)
 	script := command[len(command)-1].(string)

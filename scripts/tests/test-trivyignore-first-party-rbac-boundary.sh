@@ -45,7 +45,7 @@ readonly kro_tenant='k8s/bases/infrastructure/resource-graph-definitions/tenant/
 readonly kro_webapp='k8s/bases/infrastructure/resource-graph-definitions/webapp/cluster-role.yaml'
 readonly kro_release='k8s/bases/infrastructure/controllers/kro/helm-release.yaml'
 readonly kyverno_role='k8s/bases/infrastructure/controllers/kyverno/role.yaml'
-readonly vault_config_role='k8s/bases/infrastructure/vault-config/role.yaml'
+readonly vault_config_role='k8s/bases/infrastructure/openbao/config/role.yaml'
 
 status=0
 

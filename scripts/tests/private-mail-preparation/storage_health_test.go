@@ -88,8 +88,8 @@ func TestMailStorageHealthAcrossActivation(t *testing.T) {
 		{name: "retained bound storage", phase: "Bound", want: true},
 		{name: "lost staged storage", phase: "Lost", wantFailed: true},
 		{name: "status not observed"},
-		{name: "serving must bind", phase: "Pending", path: "k8s/bases/apps/private-mail"},
-		{name: "serving bound", phase: "Bound", path: "k8s/bases/apps/private-mail", want: true},
+		{name: "serving must bind", phase: "Pending", path: "k8s/bases/apps/mail/server"},
+		{name: "serving bound", phase: "Bound", path: "k8s/bases/apps/mail/server", want: true},
 		{name: "without the 1.x server the claim must bind", phase: "Pending", path: servingOverlay},
 		{name: "production serving bound", phase: "Bound", path: "k8s/providers/hetzner/apps", want: true},
 		{name: "another name", phase: "Pending", mutate: func(m, _ map[string]any) { m["name"] = "other-data" }},
@@ -112,7 +112,7 @@ func TestMailStorageHealthAcrossActivation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			path := tt.path
 			if path == "" {
-				path = "k8s/bases/apps/private-mail-storage"
+				path = "k8s/bases/apps/mail/storage"
 			}
 			claim := object(t, render(t, path), "PersistentVolumeClaim", "private-mail-data")
 			metadata, claimSpec := mapping(t, claim["metadata"]), mapping(t, claim["spec"])
@@ -188,7 +188,7 @@ func TestEncryptedMailStorageHealthAcrossServing(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			path := tt.path
 			if path == "" {
-				path = "k8s/bases/apps/email-encrypted-storage"
+				path = "k8s/bases/apps/mail/encrypted-storage"
 			}
 			name := tt.claim
 			if name == "" {

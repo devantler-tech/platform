@@ -11,23 +11,25 @@ import (
 	"testing"
 )
 
+const (
+	fixturePairedRun                = "1234"
+	fixturePairedNamespace          = "portal-recovery-1234"
+	fixturePairedNamespaceUID       = "10000000-0000-4000-8000-000000000001"
+	fixturePairedPortalServiceUID   = "10000000-0000-4000-8000-000000000005"
+	fixturePairedIdentityServiceUID = "10000000-0000-4000-8000-000000000006"
+	policyKey                       = "ciliumnetworkpolicies.cilium.io/restore-isolation"
+	portalKey                       = "clusters.postgresql.cnpg.io/portal-restore"
+	identityKey                     = "clusters.postgresql.cnpg.io/identity-restore"
+	portalServiceKey                = "services/portal-restore-rw"
+	identityServiceKey              = "services/accounts-restore"
+)
+
 func TestPairedRestoreBindsTheExactLiveResources(t *testing.T) {
-	const run = "1234"
-	const ns = "portal-recovery-1234"
-	const namespaceUID = "10000000-0000-4000-8000-000000000001"
-	authority := pairedRestoreAuthority{
-		NamespaceUID: namespaceUID,
-		Policy:       pairedRestoreRevision{UID: "10000000-0000-4000-8000-000000000002", Generation: 1},
-		Portal:       pairedRestoreRevision{UID: "10000000-0000-4000-8000-000000000003", Generation: 2},
-		Identity:     pairedRestoreRevision{UID: "10000000-0000-4000-8000-000000000004", Generation: 2},
-	}
-	const portalServiceUID = "10000000-0000-4000-8000-000000000005"
-	const identityServiceUID = "10000000-0000-4000-8000-000000000006"
-	const policyKey = "ciliumnetworkpolicies.cilium.io/restore-isolation"
-	const portalKey = "clusters.postgresql.cnpg.io/portal-restore"
-	const identityKey = "clusters.postgresql.cnpg.io/identity-restore"
-	const portalServiceKey = "services/portal-restore-rw"
-	const identityServiceKey = "services/accounts-restore"
+	const run = fixturePairedRun
+	const ns = fixturePairedNamespace
+	const namespaceUID = fixturePairedNamespaceUID
+	const portalServiceUID = fixturePairedPortalServiceUID
+	const identityServiceUID = fixturePairedIdentityServiceUID
 
 	for _, trial := range []struct {
 		name string
@@ -67,32 +69,10 @@ func TestPairedRestoreBindsTheExactLiveResources(t *testing.T) {
 		{"exact held pair", nil},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
-			planned, err := pairedRestoreHoldPlan(run)
+			authority, resources := pairedHoldEvidenceFixture(t)
+			validPolicy, err := json.Marshal(resources[policyKey]["spec"])
 			if err != nil {
 				t.Fatal(err)
-			}
-			items := planned["items"].([]object)
-			items[0]["metadata"].(object)["uid"] = namespaceUID
-			items[0]["status"] = object{"phase": "Active"}
-			items[1]["metadata"].(object)["uid"] = authority.Policy.UID
-			items[1]["metadata"].(object)["generation"] = authority.Policy.Generation
-			validPolicy, err := json.Marshal(items[1]["spec"])
-			if err != nil {
-				t.Fatal(err)
-			}
-			portalService := pairedServiceFixture(ns, "portal-restore-rw", run, portalServiceUID, "15", 5432, 5432,
-				object{"cnpg.io/cluster": "portal-restore", "cnpg.io/instanceRole": "primary"})
-			portalService["metadata"].(object)["ownerReferences"] = []any{object{
-				"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "name": "portal-restore", "uid": authority.Portal.UID, "controller": true,
-			}}
-			resources := map[string]object{
-				"namespaces/" + ns: items[0],
-				policyKey:          items[1],
-				portalKey:          pairedClusterFixture(ns, "portal-restore", run, authority.Portal),
-				identityKey:        pairedClusterFixture(ns, "identity-restore", run, authority.Identity),
-				portalServiceKey:   portalService,
-				identityServiceKey: pairedServiceFixture(ns, "accounts-restore", run, identityServiceUID, "16", 443, 8443,
-					object{"app.kubernetes.io/component": "customer-identity", ownerKey: run}),
 			}
 			if trial.edit != nil {
 				trial.edit(resources)
@@ -129,6 +109,41 @@ func TestPairedRestoreBindsTheExactLiveResources(t *testing.T) {
 				t.Fatalf("expected six reads with the policy checked last, got %v", keys)
 			}
 		})
+	}
+}
+
+func pairedHoldEvidenceFixture(t *testing.T) (pairedRestoreAuthority, map[string]object) {
+	t.Helper()
+	const run = fixturePairedRun
+	const ns = fixturePairedNamespace
+	authority := pairedRestoreAuthority{
+		NamespaceUID: fixturePairedNamespaceUID,
+		Policy:       pairedRestoreRevision{UID: "10000000-0000-4000-8000-000000000002", Generation: 1},
+		Portal:       pairedRestoreRevision{UID: "10000000-0000-4000-8000-000000000003", Generation: 2},
+		Identity:     pairedRestoreRevision{UID: "10000000-0000-4000-8000-000000000004", Generation: 2},
+	}
+	planned, err := pairedRestoreHoldPlan(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := planned["items"].([]object)
+	items[0]["metadata"].(object)["uid"] = authority.NamespaceUID
+	items[0]["status"] = object{"phase": "Active"}
+	items[1]["metadata"].(object)["uid"] = authority.Policy.UID
+	items[1]["metadata"].(object)["generation"] = authority.Policy.Generation
+	portalService := pairedServiceFixture(ns, "portal-restore-rw", run, fixturePairedPortalServiceUID, "15", 5432, 5432,
+		object{"cnpg.io/cluster": "portal-restore", "cnpg.io/instanceRole": "primary"})
+	portalService["metadata"].(object)["ownerReferences"] = []any{object{
+		"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "name": "portal-restore", "uid": authority.Portal.UID, "controller": true,
+	}}
+	return authority, map[string]object{
+		"namespaces/" + ns: items[0],
+		policyKey:          items[1],
+		portalKey:          pairedClusterFixture(ns, "portal-restore", run, authority.Portal),
+		identityKey:        pairedClusterFixture(ns, "identity-restore", run, authority.Identity),
+		portalServiceKey:   portalService,
+		identityServiceKey: pairedServiceFixture(ns, "accounts-restore", run, fixturePairedIdentityServiceUID, "16", 443, 8443,
+			object{"app.kubernetes.io/component": "customer-identity", ownerKey: run}),
 	}
 }
 

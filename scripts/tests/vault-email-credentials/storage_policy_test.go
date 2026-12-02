@@ -15,7 +15,7 @@ import (
 
 func emailStoragePolicy(t *testing.T) (string, map[string]any) {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(repositoryRoot(), "k8s/bases/infrastructure/vault-config/job.yaml"))
+	data, err := os.ReadFile(filepath.Join(repositoryRoot(), "k8s/bases/infrastructure/openbao/config/job.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

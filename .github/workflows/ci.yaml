@@ -995,6 +995,11 @@ jobs:
           shellcheck scripts/generate-release-recovery-fixture.sh scripts/tests/test-release-recovery.sh
           bash scripts/tests/test-release-recovery.sh
 
+      - name: 🔎 Validate the rendered GitOps preview
+        run: |
+          shellcheck -x scripts/preview-gitops.sh scripts/tests/test-preview-gitops.sh
+          bash scripts/tests/test-preview-gitops.sh
+
       # Scans every chart test, so it runs whichever paths a pull request touches.
       - name: 📦 Validate chart download retries
         timeout-minutes: 1
