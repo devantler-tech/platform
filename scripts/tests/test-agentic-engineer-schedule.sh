@@ -55,6 +55,7 @@ shellcheck -s sh "${work}/schedule.sh"
 
 # Flux recreates the Job when its mounted script changes.
 cp -R "${lane}" "${work}/changed-lane"
+cp -R "${lane}/../kagent-handoff-protection" "${work}/kagent-handoff-protection"
 yq -i '(.configMapGenerator[] | select(.name == "kagent-schedule-reconciler").literals[0]) += "\n# Check the ConfigMap hash changes with the script.\n"' \
   "${work}/changed-lane/kustomization.yaml"
 changed_job="$(kubectl kustomize "${work}/changed-lane" | NAME="${job_name}" yq -o=json -I=0 \
