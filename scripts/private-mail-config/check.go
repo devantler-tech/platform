@@ -74,6 +74,10 @@ func checkCommand(args []string, log io.Writer) int {
 	}
 	inventory, err := m.request(ctx, "/jmap", request)
 	if err != nil {
+		var failure managementRequestError
+		if errors.As(err, &failure) {
+			return unknown(fmt.Sprintf("inventory read (%s)", failure))
+		}
 		return unknown("inventory read")
 	}
 	// An unexpected listener, application or recipient is itself drift.

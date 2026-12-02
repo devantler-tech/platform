@@ -350,13 +350,40 @@ func TestCheckWaitsUntilTheServerAcceptsAConnection(t *testing.T) {
 	})
 	t.Cleanup(func() { late.Stop(); _ = server.Close() })
 	status, log := runCheck(checkInputs(t), "http://"+address)
-	if status != checkUnknown || log != "Email configuration check could not run: inventory read\n" || answers.Load() != 1 {
+	if status != checkUnknown || log != "Email configuration check could not run: inventory read (HTTP 401)\n" || answers.Load() != 1 {
 		t.Fatalf("status %d after %d answers: %s", status, answers.Load(), log)
 	}
 	shortConnectWait(t, 50*time.Millisecond)
 	status, log = runCheck(checkInputs(t), "http://127.0.0.1:9")
 	if status != checkUnknown || log != "Email configuration check could not run: server unreachable\n" {
 		t.Fatalf("status %d: %s", status, log)
+	}
+}
+
+func TestCheckReportsSanitizedInventoryReadFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason string
+		handler      http.HandlerFunc
+	}{
+		{"HTTP failure", "HTTP 503", func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "private response details", http.StatusServiceUnavailable)
+		}},
+		{"request failure", "request failed", func(http.ResponseWriter, *http.Request) {
+			panic(http.ErrAbortHandler)
+		}},
+		{"invalid response", "invalid response body", func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, strings.Repeat("x", 262145))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(tc.handler)
+			defer server.Close()
+			status, log := runCheck(checkInputs(t), server.URL)
+			want := "Email configuration check could not run: inventory read (" + tc.reason + ")\n"
+			if status != checkUnknown || log != want {
+				t.Fatalf("status %d: %s", status, log)
+			}
+		})
 	}
 }
 
