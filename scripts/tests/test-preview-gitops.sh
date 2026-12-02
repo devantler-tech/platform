@@ -36,16 +36,18 @@ sed 's@providers/hetzner/apps@bases/shared@; s/production/local/' \
 cat >k8s/bases/shared/kustomization.yaml <<'YAML'
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-resources: [config-map.yaml]
+resources: [config-map.yaml, config-map-east.yaml]
 YAML
 cat >k8s/bases/shared/config-map.yaml <<'YAML'
 apiVersion: v1
 kind: ConfigMap
-metadata: {name: settings}
+metadata: {name: settings, namespace: west}
 data:
   common: first
   environment: ${environment}
 YAML
+sed -e 's/namespace: west/namespace: east/' -e 's/common: first/common: east-first/' \
+  k8s/bases/shared/config-map.yaml >k8s/bases/shared/config-map-east.yaml
 cat >k8s/providers/hetzner/apps/kustomization.yaml <<'YAML'
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -54,7 +56,7 @@ patches:
   - patch: |
       apiVersion: v1
       kind: ConfigMap
-      metadata: {name: settings}
+      metadata: {name: settings, namespace: west}
       data:
         override: production-value
 YAML
@@ -79,7 +81,7 @@ git -c user.name=Fixture -c user.email=fixture@example.test -c commit.gpgSign=fa
   commit -qm baseline
 
 bash "$script_dir/preview-gitops.sh" prod >prod.yaml
-yq -o=json prod.yaml | jq -e '.stages["flux-system/apps"][0].data ==
+yq -o=json prod.yaml | jq -e '.stages["flux-system/apps"][] | select(.metadata.namespace == "west") | .data ==
   {common: "first", environment: "production", override: "production-value"}' >/dev/null
 yq -o=json prod.yaml | jq -e '.stages["flux-system/health"][0].metadata.name == "probe"' >/dev/null
 ! grep -qE 'secret-before|annotation-secret' prod.yaml || exit 1
@@ -90,23 +92,45 @@ yq -o=json local.yaml | jq -e '(.stages | keys) == ["flux-system/apps"] and
 
 sed 's/common: first/common: second/' k8s/bases/shared/config-map.yaml >updated.yaml
 mv updated.yaml k8s/bases/shared/config-map.yaml
+sed 's/common: east-first/common: east-second/' k8s/bases/shared/config-map-east.yaml >updated.yaml
+mv updated.yaml k8s/bases/shared/config-map-east.yaml
 sed 's/secret-before/secret-after/' k8s/providers/hetzner/health/secret.yaml >updated.yaml
 mv updated.yaml k8s/providers/hetzner/health/secret.yaml
 status=0
 bash "$script_dir/preview-gitops.sh" prod HEAD >changes.diff || status=$?
 test "$status" -eq 1
-grep -q '^+.*common: second' changes.diff
-grep -q '^Secret content changed: flux-system/health/system/probe$' changes.diff
+awk '/^## / { resource = $0 }
+  /^\+.*common: second$/ { west = resource == "## ConfigMap west/settings [flux-system/apps]" }
+  /^\+.*common: east-second$/ { east = resource == "## ConfigMap east/settings [flux-system/apps]" }
+  /^Secret content changed$/ { secret = resource == "## Secret system/probe [flux-system/health]" }
+  END { exit !(west && east && secret) }' changes.diff
 ! grep -qE 'secret-before|secret-after|annotation-secret' changes.diff || exit 1
 
 git show HEAD:k8s/bases/shared/config-map.yaml >k8s/bases/shared/config-map.yaml
+git show HEAD:k8s/bases/shared/config-map-east.yaml >k8s/bases/shared/config-map-east.yaml
 status=0
 bash "$script_dir/preview-gitops.sh" prod HEAD >secret-only.diff || status=$?
 test "$status" -eq 1
-test "$(cat secret-only.diff)" = 'Secret content changed: flux-system/health/system/probe'
+test "$(cat secret-only.diff)" = "$(printf '%s\n' '## Secret system/probe [flux-system/health]' 'Secret content changed')"
 
 bash "$script_dir/preview-gitops.sh" prod HEAD HEAD >unchanged.diff
 test ! -s unchanged.diff
+
+cat >k8s/bases/shared/namespace.yaml <<'YAML'
+apiVersion: v1
+kind: Namespace
+metadata: {name: preview-namespace}
+YAML
+sed 's/config-map-east.yaml/namespace.yaml/' k8s/bases/shared/kustomization.yaml >updated.yaml
+mv updated.yaml k8s/bases/shared/kustomization.yaml
+git show HEAD:k8s/providers/hetzner/health/secret.yaml >k8s/providers/hetzner/health/secret.yaml
+status=0
+bash "$script_dir/preview-gitops.sh" prod HEAD >add-remove.diff || status=$?
+test "$status" -eq 1
+awk '/^## / { resource = $0 }
+  /^-.*common: east-first$/ { removed = resource == "## ConfigMap east/settings [flux-system/apps]" }
+  /^\+.*name: preview-namespace$/ { added = resource == "## Namespace <unset>/preview-namespace [flux-system/apps]" }
+  END { exit !(removed && added) }' add-remove.diff
 
 rm k8s/providers/hetzner/health/secret.yaml
 status=0

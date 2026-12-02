@@ -63,7 +63,7 @@ archive_ref() {
 redacted_yaml() {
   jq 'walk(if type == "object" and .kind == "Secret" then
     del(.data, .stringData, .sops, .metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"])
-    else . end)' "$1" |
+    else . end)' "$@" |
     yq -p=json -o=yaml -P
 }
 
@@ -77,7 +77,6 @@ fi
 if [[ $# -ge 2 ]]; then
   archive_ref "$2" "$scratch/base"
   snapshot "$scratch/base/k8s" "$scratch/base.json" "$scratch/base-render"
-  redacted_yaml "$scratch/base.json" >"$scratch/base.yaml"
 fi
 snapshot "$head_tree" "$scratch/head.json" "$scratch/head-render"
 if [[ $# == 1 ]]; then
@@ -85,25 +84,51 @@ if [[ $# == 1 ]]; then
   exit 0
 fi
 
-redacted_yaml "$scratch/head.json" >"$scratch/head.yaml"
-diff_status=0
-diff -u -L "$2/$cluster" -L "$head_label/$cluster" "$scratch/base.yaml" "$scratch/head.yaml" || diff_status=$?
-[[ $diff_status -le 1 ]] || die 'cannot compare the rendered manifests'
-
-# Report a changed payload even when its redacted resource is identical.
-jq -nr --slurpfile before "$scratch/base.json" --slurpfile after "$scratch/head.json" '
-  def secrets:
+# Match a resource across API versions within its group and reconciliation stage.
+jq -nc --slurpfile before "$scratch/base.json" --slurpfile after "$scratch/head.json" '
+  def resource_index:
     [{key: "wiring", value: .wiring}] + (.stages | to_entries)
-    | map(.key as $stage | .value[] | select(.kind == "Secret") |
-      {key: ([$stage, (.metadata.namespace // "default"), .metadata.name] | join("/")),
-       value: {data, stringData, sops,
-         lastApplied: .metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"]}})
+    | map(.key as $stage | .value[] |
+      (.apiVersion | split("/") | .[0:-1] | join("/")) as $group |
+      {key: ([$stage, $group, .kind, .metadata.namespace,
+              (.metadata.name // .metadata.generateName // "<unnamed>")] | @json), value: .})
+    | group_by(.key) | map({key: .[0].key, value: map(.value)})
     | from_entries;
-  ($before[0] | secrets) as $base | ($after[0] | secrets) as $head
-  | ($base | keys[]) as $name
-  | select(($head | has($name)) and $base[$name] != $head[$name])
-  | "Secret content changed: \($name)"' >"$scratch/secret-changes.txt"
-cat "$scratch/secret-changes.txt"
-if [[ $diff_status == 1 || -s "$scratch/secret-changes.txt" ]]; then
-  exit 1
-fi
+  def secret_content:
+    map({data, stringData, sops,
+         lastApplied: .metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"]});
+  ($before[0] | resource_index) as $base | ($after[0] | resource_index) as $head
+  | (($base | keys) + ($head | keys) | unique[]) as $key
+  | ($base[$key] // []) as $old | ($head[$key] // []) as $new
+  | select($old != $new)
+  | ($key | fromjson) as [$stage, $_group, $kind, $namespace, $name]
+  | {
+      heading: "## \($kind) \($namespace // "<unset>")/\($name) [\($stage)]",
+      before: $old, after: $new,
+      secretChanged: ($kind == "Secret" and ($old | length) > 0 and ($new | length) > 0
+                      and ($old | secret_content) != ($new | secret_content))
+    }' >"$scratch/changes.jsonl"
+
+result=0
+while IFS= read -r resource_change; do
+  jq -c '.before[]' <<<"$resource_change" | redacted_yaml >"$scratch/base.yaml"
+  jq -c '.after[]' <<<"$resource_change" | redacted_yaml >"$scratch/head.yaml"
+  diff_status=0
+  diff -u -L "$2/$cluster" -L "$head_label/$cluster" "$scratch/base.yaml" "$scratch/head.yaml" \
+    >"$scratch/resource.diff" || diff_status=$?
+  [[ $diff_status -le 1 ]] || die 'cannot compare the rendered resource'
+  secret_changed="$(jq -r '.secretChanged' <<<"$resource_change")"
+  if [[ $diff_status == 0 && $secret_changed != true ]]; then
+    continue
+  fi
+  if [[ $result == 1 ]]; then
+    printf '\n'
+  fi
+  jq -r '.heading' <<<"$resource_change"
+  cat "$scratch/resource.diff"
+  if [[ $secret_changed == true ]]; then
+    printf 'Secret content changed\n'
+  fi
+  result=1
+done <"$scratch/changes.jsonl"
+exit "$result"

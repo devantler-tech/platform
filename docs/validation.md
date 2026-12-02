@@ -41,8 +41,12 @@ Use `local` in place of `prod` for the Docker environment. The preview groups
 resources by the Flux Kustomization that applies them, including the
 production-only stages. It substitutes values found in the Git configuration
 and uses placeholders for unresolved values, including those held only in
-Secrets. The diff reports which Secret payloads changed by name and omits their
-contents.
+Secrets.
+
+The diff gives each changed resource a heading with its kind, namespace, name,
+and Flux stage, such as `StatefulSet private-mail/private-mail [flux-system/apps]`.
+Resources without an explicit namespace show `<unset>`. Secret payload changes
+appear under their resource heading with the contents omitted.
 
 When comparing revisions, exit code `0` means the renders match, `1` means they
 differ, and `2` means the preview failed.
