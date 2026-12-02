@@ -206,6 +206,8 @@ rbac.authorization.k8s.io/v1|RoleBinding|data-product-controller|khoist-document
 
 rbac.authorization.k8s.io/v1|RoleBinding|default|events:kubelet-serving-cert-approver 6dad8252a9f52aba51dbb5838f1ffedbaf776e44d262a348fe6cf64f737a0cfb
 
+rbac.authorization.k8s.io/v1|RoleBinding|fleetdm|fleetdm-port-forward 7dbcd1e3ffca27ec6617a5c34556df6d0b3ed4804ad1ce58eefffa199e88cc0f
+
 rbac.authorization.k8s.io/v1|RoleBinding|flux-system|agentic-engineer-cluster-reader db37ee003ac3c2e037ec7e50b8cad549c0286cd447041287a3f9f2f90a1008fe
 
 rbac.authorization.k8s.io/v1|RoleBinding|github-config|github-config-managed-resources b2fac3cb5373194d5297c4f2f30fd1747f46f0854555c4cb44dc0682fc8937e3
@@ -270,6 +272,8 @@ rbac.authorization.k8s.io/v1|Role|data-product-controller|data-product-readiness
 
 rbac.authorization.k8s.io/v1|Role|data-product-controller|khoist-documentation 00a8bdd2ab074dc2dde22e7b2419417ec357c47a38e1d40fd26dd580272a852d
 
+rbac.authorization.k8s.io/v1|Role|fleetdm|fleetdm-port-forward 25b0e94a18969f683196ad264c117cf9eb2ea1542d3fb49363e257dffa46c7c5
+
 rbac.authorization.k8s.io/v1|Role|flux-system|agentic-engineer-cluster-reader 61b699fa66d3b045314055355bcc66d563bed04f48a0dcd4b48567b293b14b76
 
 rbac.authorization.k8s.io/v1|Role|github-config|github-config-managed-resources 6c86782bee6ef70bfd7aae5b9d59cd950831f46e0eb1ad7305d0fba37d29c514
@@ -314,7 +318,7 @@ rbac.authorization.k8s.io/v1|Role|world-at-ruin|world-at-ruin-zone-trial-operato
 
 v1|ConfigMap|flux-system|variables-base 3ad340acc55739177ebb22a26bf2c20116c66a818a77793646c4fd54b4c3c8b1
 
-v1|ConfigMap|flux-system|variables-cluster 5b3066af14bb077ea4d764ef0a18031fcf0dbcd965eb9d8281e79f7ddd39bb14
+v1|ConfigMap|flux-system|variables-cluster 703ac52f9817815d285ff7a69b61719e0751a64bcb630090d43dd2a43c9a1e85
 
 v1|Secret|flux-system|variables-cluster 03c1c8eb598a7d2fe2a7c0670282d90139b91fb86e5bff534cd5d748976d19f5
 
