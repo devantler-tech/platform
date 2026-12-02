@@ -708,7 +708,7 @@ func main() {
 		case len(os.Args) == 1:
 		case len(os.Args) == 2:
 			switch os.Args[1] {
-			case "--cleanup", "--plan-paired-hold", "--plan-paired-reader", "--bind-paired-restore", "--plan-paired-replay-job", "--plan-paired-replay-network", "--verify-paired-replay":
+			case "--cleanup", "--plan-paired-hold", "--plan-paired-reader", "--bind-paired-restore", "--plan-paired-replay-job", "--plan-paired-replay-network", "--verify-paired-replay", "--verify-paired-publication":
 				mode = os.Args[1][2:]
 			case "--cleanup-paired":
 				mode = "cleanup-paired"
@@ -735,6 +735,20 @@ func main() {
 		}}
 		stage = mode
 		switch mode {
+		case "verify-paired-publication":
+			verifyContext, stop := context.WithTimeout(ctx, 3*time.Minute)
+			defer stop()
+			result, err := verifyPairedPublication(os.Getenv("PORTAL_PAIRED_RELEASE_VERSION"), os.Getenv("PORTAL_PAIRED_RELEASE_SOURCE"),
+				func(endpoint string) ([]byte, error) {
+					return readPairedPublicGitHub(verifyContext, endpoint)
+				},
+				func(args ...string) ([]byte, error) {
+					return exec.CommandContext(verifyContext, "cosign", args...).Output()
+				})
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(result)
 		case "import-paired-fixture":
 			var input pairedFixtureImport
 			if !readPairedRestoreInput(os.Stdin, &input) {
