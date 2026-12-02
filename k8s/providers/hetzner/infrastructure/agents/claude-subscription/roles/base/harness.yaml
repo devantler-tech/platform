@@ -2,7 +2,7 @@
 apiVersion: api.kagent.dev/v1alpha3
 kind: Harness
 metadata:
-  name: agentic-engineer-claude
+  name: claude
   namespace: agentic-engineer
 spec:
   claude: {}
@@ -12,7 +12,7 @@ spec:
     workerPoolRef:
       name: claude-engineer
     snapshotPolicy:
-      location: gs://ate-snapshots/agentic-engineer-claude/
+      location: gs://ate-snapshots/binding/
   env:
     - name: LANE_SIGN_IN_URL
       value: http://claude-sign-in.kagent-credentials.svc.cluster.local:8080/token
@@ -23,4 +23,4 @@ spec:
     - name: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
       value: "1"
     - name: LANE_AGENT_ROLE
-      value: agentic-engineer
+      value: binding

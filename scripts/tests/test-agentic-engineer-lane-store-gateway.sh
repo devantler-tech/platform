@@ -18,7 +18,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-dir="${root}/k8s/providers/hetzner/apps/agentic-engineer"
+dir="${root}/k8s/providers/hetzner/infrastructure/agents/claude-api"
 # The gateway image Substrate's control-plane chart runs as atenet-egress. The chart, not this
 # repository, chooses it, so the pin below is the one chart 1.0.0 deploys; moving the chart fails
 # this test until the pin follows it.
@@ -60,7 +60,7 @@ chart="$(yq '.spec.ref.tag' "${root}/k8s/bases/infrastructure/substrate/oci-repo
 
 # The run message's store address, header and helper, exactly as a run defines them.
 prompt="$(yq '.spec.template.spec.containers[] | select(.name == "schedule") | .env[] |
-  select(.name == "PROMPT") | .value' "${dir}/job-schedule.yaml")"
+  select(.name == "PROMPT") | .value' "${dir}/../schedules/job-schedule.yaml")"
 helper="$(grep -E '^ *(S=|A=|dav\(\) )' <<<"${prompt}" || true)"
 [[ "$(grep -c . <<<"${helper}")" == 3 ]] || fail "the run message does not define S, A and dav exactly once: ${helper}"
 [[ "${helper}" == *'S=http://lane-store.agentic-engineer.svc.cluster.local:8080'* ]] ||

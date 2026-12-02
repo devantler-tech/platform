@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prove the Claude lane's limits (k8s/providers/hetzner/apps/claude-engineer, devantler-tech/monorepo#4940).
+# Prove the Claude subscription binding's limits (devantler-tech/monorepo#4940).
 #
 # 1. Its rendered manifests: the subscription wrapper is switched on, the effort is set, nothing the
 #    sandbox may reach bills per token or serves another lane, and it has no schedule.
@@ -8,7 +8,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-lane="${root}/k8s/providers/hetzner/apps/claude-engineer"
+lane="${root}/k8s/providers/hetzner/infrastructure/agents/claude-subscription"
 work="$(mktemp -d)"
 container=""
 completed=0
@@ -44,7 +44,7 @@ object Harness claude-subscription | holds 'the harness does not run the wrapper
   "(.spec.env | map({(.name): .value}) | add) == {\"LANE_SIGN_IN_URL\": \"${store}/token\", \"LANE_SWITCH_URL\": \"${switch}\", \"CLAUDE_CODE_EFFORT_LEVEL\": \"xhigh\", \"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC\": \"1\"} and .spec.substrate.workerPoolRef.name == \"claude-engineer\" and (.spec.workload.image | test(\"^ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}\$\")) and (.spec.workload | keys == [\"image\"])"
 object ModelConfig claude-subscription | holds 'the model is not the approved one on its own address, with a key that is none' \
   '.spec == {"provider": "Anthropic", "model": "claude-opus-5-5", "apiKeySecret": "model-placeholder", "apiKeySecretKey": "api-key"}'
-placeholder="$(yq -o=json -I=0 '.spec' "${root}/k8s/providers/hetzner/apps/agentic-engineer/external-secret-model-placeholder.yaml")"
+placeholder="$(yq -o=json -I=0 '.spec' "${root}/k8s/providers/hetzner/infrastructure/agents/claude-api/external-secret-model-placeholder.yaml")"
 holds 'the key kagent requires is not a random one' '.dataFrom[0].sourceRef.generatorRef.kind == "Password" and (has("data") | not) and (has("secretStoreRef") | not)' <<<"${placeholder}"
 object AgentTemplate claude-engineer | holds 'the agent asks another model or has tools' '(.spec | keys == ["modelConfig", "systemPrompt"]) and .spec.modelConfig.name == "claude-subscription"'
 object Agent claude-engineer | holds 'the agent names other egress policies or another harness' \
@@ -69,6 +69,20 @@ object Namespace claude-credentials | holds "the lane's refresher has no namespa
 object EgressPolicy claude-sign-in | holds 'the store is reached another way' ".spec == {\"destinations\": [{\"origin\": \"${store}\"}]}"
 object Agent claude-engineer | holds 'the agent uses another template' \
   '(.spec | keys == ["egressPolicyRefs", "harnessRef", "template"]) and .spec.template == {"ref": {"name": "claude-engineer"}}'
+# The shared binding must wire both roles to their own template, harness and snapshot.
+for role in agentic-engineer agent-improver; do
+  binding="${role}-claude"
+  object Agent "${binding}" |
+    holds "${role} does not resolve its own template and harness" \
+      ".spec.template.ref.name == \"${binding}\" and .spec.harnessRef.name == \"${binding}\" and
+       .spec.egressPolicyRefs == [{\"name\": \"claude-sign-in\"}, {\"name\": \"claude-engineer-github\"}]"
+  object AgentTemplate "${binding}" |
+    holds "${role} uses another model binding" '.spec.modelConfig.name == "claude-subscription"'
+  object Harness "${binding}" |
+    holds "${role} does not select the reviewed role or own snapshot" \
+      ".spec.substrate.snapshotPolicy.location == \"gs://ate-snapshots/${binding}/\" and
+       [.spec.env[] | select(.name == \"LANE_AGENT_ROLE\") | .value] == [\"${role}\"]"
+done
 # What production applies: the lane is in its layer, the gateway may reach the store, and no other egress
 # policy covers it. An origin is a whole host, or starts with one wildcard label.
 # Production is built from an artifact that holds no other files than these, so the layer must not need any.
