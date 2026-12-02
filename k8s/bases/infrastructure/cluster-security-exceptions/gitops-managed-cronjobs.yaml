@@ -47,10 +47,6 @@
 #   * private-mail/private-mail-drift-check       — compares the mail server's serving configuration with
 #                                                   the declared one (platform)
 #   * umami/umami-provision-tenants               — provisions Umami tenant websites (platform)
-# The fleetdm namespace is pre-listed too: the app is disabled on prod today (its
-# namespace does not exist), but its Helm chart ships a `fleet-vulnprocessing`
-# CronJob, so listing it now means re-enabling fleetdm won't silently re-trip
-# C-0026 — same convention the sibling service-account-tokens.yaml uses for it.
 #
 # SCOPE — deliberately namespace-scoped, NOT cluster-wide. C-0026 is a "watch for
 # unexpected CronJobs" control, so it is exempted ONLY in the platform-infrastructure
@@ -95,6 +91,3 @@ spec:
             - openbao
             - private-mail
             - umami
-            # Disabled on prod today, but its chart ships a fleet-vulnprocessing
-            # CronJob — pre-listed so re-enabling fleetdm won't re-trip C-0026.
-            - fleetdm
