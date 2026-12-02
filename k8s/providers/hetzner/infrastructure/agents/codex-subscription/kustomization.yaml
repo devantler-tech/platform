@@ -8,6 +8,7 @@ resources:
   - namespace.yaml
   - service-account.yaml
   - persistent-volume-claim.yaml
+  - persistent-volume-claim-v2.yaml
   - config-map-lane.yaml
   - cilium-network-policy-lane.yaml
   - cilium-network-policy-egress.yaml

@@ -17,10 +17,10 @@ spec:
   template:
     metadata:
       annotations:
-        # Keeps the files out of backups (persistent-volume-claim.yaml).
+        # Keeps the files out of backups (persistent-volume-claim-v2.yaml).
         backup.velero.io/backup-volumes-excludes: sign-in
         # Raise it to run the checks again after a change to them or to the policy.
-        platform.devantler.tech/probe-revision: "2"
+        platform.devantler.tech/probe-revision: "3"
       labels:
         app.kubernetes.io/name: codex-engineer
     spec:
@@ -90,7 +90,7 @@ spec:
       volumes:
         - name: sign-in
           persistentVolumeClaim:
-            claimName: sign-in
+            claimName: sign-in-v2
         - name: scripts
           configMap:
             name: codex-engineer
