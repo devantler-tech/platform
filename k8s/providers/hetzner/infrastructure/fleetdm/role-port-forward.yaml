@@ -5,6 +5,15 @@ metadata:
   name: fleetdm-port-forward
   namespace: fleetdm
 rules:
+  # kubectl resolves the named Service and selects a backing pod before
+  # connecting to pods/portforward.
+  - apiGroups: [""]
+    resources: ["services"]
+    resourceNames: ["fleetdm-service"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
   - apiGroups: [""]
     resources: ["pods/portforward"]
     verbs: ["create", "get"]

@@ -272,7 +272,7 @@ rbac.authorization.k8s.io/v1|Role|data-product-controller|data-product-readiness
 
 rbac.authorization.k8s.io/v1|Role|data-product-controller|khoist-documentation 00a8bdd2ab074dc2dde22e7b2419417ec357c47a38e1d40fd26dd580272a852d
 
-rbac.authorization.k8s.io/v1|Role|fleetdm|fleetdm-port-forward 25b0e94a18969f683196ad264c117cf9eb2ea1542d3fb49363e257dffa46c7c5
+rbac.authorization.k8s.io/v1|Role|fleetdm|fleetdm-port-forward 06633205f6115c109bb4f30414ccf2a0d999300de4e46135197525298aa2a981
 
 rbac.authorization.k8s.io/v1|Role|flux-system|agentic-engineer-cluster-reader 61b699fa66d3b045314055355bcc66d563bed04f48a0dcd4b48567b293b14b76
 

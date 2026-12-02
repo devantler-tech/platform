@@ -221,6 +221,11 @@ func TestPreparationUsesServerImage(t *testing.T) {
 				if doc["kind"] == "StatefulSet" && metadata["name"] == "fleetdm-mysql" {
 					var statefulSet struct {
 						Spec struct {
+							Template struct {
+								Spec struct {
+									NodeSelector map[string]string `yaml:"nodeSelector"`
+								}
+							}
 							VolumeClaimTemplates []struct {
 								Spec struct {
 									StorageClassName string `yaml:"storageClassName"`
@@ -236,7 +241,10 @@ func TestPreparationUsesServerImage(t *testing.T) {
 						t.Fatal(err)
 					}
 					claims := statefulSet.Spec.VolumeClaimTemplates
-					persistentMySQL = len(claims) == 1 && claims[0].Spec.StorageClassName == "hcloud"
+					nodeSelector := statefulSet.Spec.Template.Spec.NodeSelector
+					persistentMySQL = len(claims) == 1 &&
+						claims[0].Spec.StorageClassName == "hcloud" &&
+						nodeSelector["platform.devantler.tech/baseline-worker"] == "true"
 				}
 				if doc["kind"] == "Service" && metadata["name"] == "fleetdm-valkey" {
 					spec, _ := doc["spec"].(map[string]any)
@@ -253,7 +261,7 @@ func TestPreparationUsesServerImage(t *testing.T) {
 				}
 			}
 			if !persistentMySQL || !internalCache {
-				t.Fatal("Fleet needs its Hetzner-backed MySQL volume and internal Valkey service")
+				t.Fatal("Fleet needs its Hetzner-backed MySQL volume on baseline workers and an internal Valkey service")
 			}
 			if deployment == nil {
 				t.Fatal("chart rendered no Fleet Deployment")

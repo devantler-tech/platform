@@ -16,3 +16,20 @@ patches:
       - op: add
         path: /spec/values/mysql/primary/persistence/storageClass
         value: hcloud
+      # hcloud volumes must stay on the static workers that retain attachments.
+      - op: add
+        path: /spec/postRenderers/0/kustomize/patches/-
+        value:
+          target:
+            kind: StatefulSet
+            name: fleetdm-mysql
+          patch: |
+            apiVersion: apps/v1
+            kind: StatefulSet
+            metadata:
+              name: fleetdm-mysql
+            spec:
+              template:
+                spec:
+                  nodeSelector:
+                    platform.devantler.tech/baseline-worker: "true"
