@@ -703,8 +703,8 @@ func main() {
 			mode = "run-paired-replay"
 		case len(os.Args) == 2 && (os.Args[1] == "--create-paired-namespace" || os.Args[1] == "--install-paired-hold"):
 			mode = os.Args[1][2:]
-		case len(os.Args) == 2 && os.Args[1] == "--plan-paired-fixture-databases":
-			mode = "plan-paired-fixture-databases"
+		case len(os.Args) == 2 && (os.Args[1] == "--plan-paired-fixture-databases" || os.Args[1] == "--create-paired-fixture-databases"):
+			mode = os.Args[1][2:]
 		case len(os.Args) == 1:
 		case len(os.Args) == 2:
 			switch os.Args[1] {
@@ -768,12 +768,20 @@ func main() {
 				return err
 			}
 			return json.NewEncoder(os.Stdout).Encode(hold)
-		case "plan-paired-fixture-databases":
+		case "plan-paired-fixture-databases", "create-paired-fixture-databases":
 			var hold pairedFixtureHold
 			if !readPairedRestoreInput(os.Stdin, &hold) {
 				return errRefused
 			}
-			plan, err := k.planPairedFixtureDatabases(run, os.Getenv("PORTAL_PAIRED_POSTGRES_IMAGE"), hold)
+			image := os.Getenv("PORTAL_PAIRED_POSTGRES_IMAGE")
+			if mode == "create-paired-fixture-databases" {
+				authority, err := k.createPairedFixtureDatabases(run, image, hold)
+				if err != nil {
+					return err
+				}
+				return json.NewEncoder(os.Stdout).Encode(authority)
+			}
+			plan, err := k.planPairedFixtureDatabases(run, image, hold)
 			if err != nil {
 				return err
 			}
