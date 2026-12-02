@@ -42,11 +42,11 @@ func TestOpenBaoStagePreparesOnlyTheTwoDestinations(t *testing.T) {
 func TestOpenBaoStageFitsBeforeOpenBaoFreesItsCPU(t *testing.T) {
 	plan := openBaoPairPlanFixture(t)
 	stage := value(plan.stagePod(), "spec", "containers").([]any)[0].(object)
-	copy := value(plan.copyPod(), "spec", "initContainers").([]any)[0].(object)
+	copyContainer := value(plan.copyPod(), "spec", "initContainers").([]any)[0].(object)
 	if got := text(stage, "resources", "requests", "cpu"); got != "25m" {
 		t.Errorf("staging requests %q CPU, want 25m for filesystem checks while OpenBao still serves", got)
 	}
-	if got := text(copy, "resources", "requests", "cpu"); got != "100m" {
+	if got := text(copyContainer, "resources", "requests", "cpu"); got != "100m" {
 		t.Errorf("the data copy requests %q CPU after OpenBao has stopped, want 100m", got)
 	}
 }
