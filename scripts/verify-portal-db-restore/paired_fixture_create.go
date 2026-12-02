@@ -98,6 +98,17 @@ func matchesFixtureDatabasePlan(live, expected object, run, namespace string) bo
 		return false
 	}
 	runtime, _ := role[0].(object)
+	for _, field := range []string{"superuser", "createdb", "createrole", "replication", "bypassrls", "disablePassword"} {
+		if setting := runtime[field]; setting != nil && setting != false {
+			return false
+		}
+	}
+	if memberships := runtime["inRoles"]; memberships != nil {
+		names, ok := memberships.([]any)
+		if !ok || len(names) != 0 {
+			return false
+		}
+	}
 	return str(runtime, "name") == "portal_runtime" && str(runtime, "ensure") == "present" &&
 		value(runtime, "login") == true && value(runtime, "inherit") == false &&
 		str(runtime, "passwordSecret", "name") == pairedFixtureRuntimeSecret

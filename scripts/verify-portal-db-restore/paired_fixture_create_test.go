@@ -31,6 +31,8 @@ func TestCreatePairedFixtureDatabasesRefusesForeignResourcesAndDrift(t *testing.
 		{"existing destination", 0},
 		{"changed connectivity", 1},
 		{"changed bootstrap", 2},
+		{"elevated portal role", 2},
+		{"portal role granted membership", 2},
 		{"hold drift after first database", 2},
 		{"different database revision", 3},
 		{"portal changed while identity initialized", 3},
@@ -73,6 +75,17 @@ func fixtureDatabaseCreate(t *testing.T, fault string) (client, pairedFixtureHol
 			meta["uid"], meta["generation"] = ids[name], 1
 			if name == "portal-restore" && fault == "changed bootstrap" {
 				o["spec"].(object)["externalClusters"] = []any{object{"name": "outside"}}
+			}
+			if name == "portal-restore" {
+				role := value(o, "spec", "managed", "roles").([]any)[0].(object)
+				switch fault {
+				case "":
+					role["superuser"], role["inRoles"] = false, []any{}
+				case "elevated portal role":
+					role["superuser"] = true
+				case "portal role granted membership":
+					role["inRoles"] = []any{"pg_read_all_data"}
+				}
 			}
 			stored[name] = o
 			return json.Marshal(o)
