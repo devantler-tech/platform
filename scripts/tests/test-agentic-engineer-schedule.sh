@@ -29,7 +29,7 @@ fail() {
   printf 'FAIL: agentic-engineer schedule: %s\n' "$1" >&2
   exit 1
 }
-for tool in yq jq sh; do
+for tool in jq kubectl sh yq; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
 
@@ -37,8 +37,30 @@ container='.spec.template.spec.containers[] | select(.name == "schedule")'
 # env <name>: the literal value the manifest gives one environment variable.
 env_value() { yq "${container} | .env[] | select(.name == \"$1\") | .value" "${job}"; }
 
-yq "${container} | .args[0]" "${job}" >"${work}/schedule.sh"
-[[ -s "${work}/schedule.sh" ]] || fail 'the Job has no schedule script'
+kubectl kustomize "${lane}" >"${work}/manifests.yaml"
+job_name=agentic-engineer-schedule
+rendered_job="$(NAME="${job_name}" yq -o=json -I=0 \
+  'select(.kind == "Job" and .metadata.name == strenv(NAME))' "${work}/manifests.yaml")"
+[[ "$(jq -cer '[.spec.template.spec.containers[] | select(.name == "schedule") | .command, .args]' <<<"${rendered_job}")" \
+  == '[["/bin/sh"],["/schedule/reconcile-schedule.sh"]]' ]] ||
+  fail 'the Job must run the shared schedule script'
+jq -e '.spec.template.spec.containers[] | select(.name == "schedule") |
+  any(.volumeMounts[]; .name == "schedule" and .mountPath == "/schedule" and .readOnly == true)' \
+  <<<"${rendered_job}" >/dev/null || fail 'the shared schedule script is not mounted read-only'
+config_map="$(jq -er '.spec.template.spec.volumes[] | select(.name == "schedule") | .configMap.name' <<<"${rendered_job}")"
+NAME="${config_map}" yq -r \
+  'select(.kind == "ConfigMap" and .metadata.name == strenv(NAME) and .metadata.namespace == "agentic-engineer") |
+  .data."reconcile-schedule.sh"' "${work}/manifests.yaml" >"${work}/schedule.sh"
+[[ -s "${work}/schedule.sh" ]] || fail 'the Job references a missing schedule script'
+
+# Flux recreates the Job when its mounted script changes.
+cp -R "${lane}" "${work}/changed-lane"
+printf '\n# Check the ConfigMap hash changes with the script.\n' >>"${work}/changed-lane/reconcile-schedule.sh"
+changed_job="$(kubectl kustomize "${work}/changed-lane" | NAME="${job_name}" yq -o=json -I=0 \
+  'select(.kind == "Job" and .metadata.name == strenv(NAME))')"
+changed_config_map="$(jq -er '.spec.template.spec.volumes[] | select(.name == "schedule") | .configMap.name' <<<"${changed_job}")"
+[[ "${changed_config_map}" != "${config_map}" ]] ||
+  fail 'a script change did not change the Job template'
 
 # The manifest's decisions.
 [[ -z "$(find "${lane}" -name '*.yaml' -exec grep -l '^kind: CronJob$' {} +)" ]] ||
@@ -97,10 +119,11 @@ cat "${reply}"
 STUB
 chmod +x "${work}/bin/grpcurl"
 
-# run <scenario>: runs the script with the manifest's environment and prints its exit code. The
-# scenario's reply files must be in place first.
+# run <scenario> [KEY=value ...]: runs the script with the manifest's environment and optional
+# overrides for another scheduled role. The scenario's reply files must be in place first.
 run() {
   local dir="${work}/$1" status=0 name
+  shift
   mkdir -p "${dir}"
   : >"${dir}/calls"
   : >"${dir}/requests"
@@ -109,7 +132,7 @@ run() {
   for name in NAME AGENT_NAMESPACE AGENT_NAME SCHEDULE TIME_ZONE PAUSED EXECUTION_TIMEOUT PROMPT; do
     environment+=("${name}=$(env_value "${name}")")
   done
-  env -i "${environment[@]}" sh "${work}/schedule.sh" >"${dir}/out" 2>&1 || status=$?
+  env -i "${environment[@]}" "$@" sh "${work}/schedule.sh" >"${dir}/out" 2>&1 || status=$?
   printf '%s' "${status}"
 }
 # calls <scenario> <method>: how many times a scenario called one method.
@@ -170,6 +193,22 @@ reply "$(schedule "${want}")" >"${dir}/update.json"
   '{scheduledRunId: "run-1", etag: "etag-1", config: $config}')" ]] ||
   fail "the update did not send the manifest's config with the schedule's etag: $(request drifted UpdateScheduledRun)"
 grep -q '^updated scheduled run run-1: ' "${dir}/out" || fail "an update was not reported: $(cat "${dir}/out")"
+
+# An Improver deployment can reconcile its own paused schedule beside the existing Engineer.
+dir="$(scenario improver)"
+improver_want="$(jq -c '.name = "improver-pilot" | .schedule = "0 0,6,12,18 * * *" | .paused = true' <<<"${want}")"
+improver="$(jq -c '.agent.name = "claude-improver" | .etag = "improver-1"' \
+  <<<"$(schedule "${improver_want}" improver-1)")"
+jq -cn --argjson engineer "$(schedule "${want}")" --argjson improver "${improver}" \
+  '{scheduledRuns: [$engineer, ($improver | .config.paused = false)], page: {nextPageToken: ""}}' >"${dir}/list-1.json"
+reply "${improver}" >"${dir}/update.json"
+[[ "$(run improver NAME=improver-pilot AGENT_NAME=claude-improver 'SCHEDULE=0 0,6,12,18 * * *' PAUSED=true)" == 0 ]] ||
+  fail "a separate Improver schedule failed: $(cat "${dir}/out")"
+[[ "$(calls improver UpdateScheduledRun)" == 1 && "$(calls improver CreateScheduledRun)" == 0 ]] ||
+  fail 'the Improver did not update only its existing schedule'
+[[ "$(request improver UpdateScheduledRun)" == "$(jq -cn --argjson config "${improver_want}" \
+  '{scheduledRunId: "improver-1", etag: "improver-1", config: $config}')" ]] ||
+  fail 'the Improver updated a different schedule or failed to keep its pilot paused'
 
 # The schedule is found on a later page, and the next page is asked for with the token given.
 dir="$(scenario paged)"

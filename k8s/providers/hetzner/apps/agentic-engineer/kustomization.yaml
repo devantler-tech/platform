@@ -4,6 +4,11 @@
 ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+configMapGenerator:
+  - name: kagent-schedule-reconciler
+    namespace: agentic-engineer
+    files:
+      - reconcile-schedule.sh
 resources:
   - namespace-credentials.yaml
   - service-account-anthropic-federation.yaml
