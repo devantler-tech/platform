@@ -9,10 +9,11 @@ resources:
   - resources.yaml
 variables: ../restrict-explicit-dns-records-create/values.yaml
 results:
-  # The mail domain's exact MTA-STS marker, in its own namespace and name.
+  # The reviewed MTA-STS and TLS reporting records, each with its own name.
   - policy: restrict-explicit-dns-records
     resources:
       - private-mail/mail-discovery
+      - private-mail/mail-tls-reports
     kind: DNSEndpoint
     result: pass
   # The same record elsewhere, or under another name, does not inherit it.
