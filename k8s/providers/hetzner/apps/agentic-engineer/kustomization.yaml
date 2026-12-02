@@ -113,6 +113,7 @@ resources:
   - agent-template.yaml
   - agent.yaml
   - job-schedule.yaml
+  - job-schedule-claude.yaml
   - cilium-network-policy-agents.yaml
   - cilium-network-policy-credentials.yaml
   - cilium-network-policy-schedule.yaml

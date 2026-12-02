@@ -1,0 +1,15 @@
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: agentic-engineer-claude
+  namespace: agentic-engineer
+spec:
+  template:
+    ref:
+      name: agentic-engineer-claude
+  harnessRef:
+    name: agentic-engineer-claude
+  egressPolicyRefs:
+    - name: claude-sign-in
+    - name: claude-engineer-github

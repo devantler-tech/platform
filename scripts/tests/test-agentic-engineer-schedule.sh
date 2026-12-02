@@ -263,5 +263,38 @@ done
 grep -Fq 'bash scripts/tests/test-agentic-engineer-schedule.sh' "${root}/.github/workflows/ci.yaml" ||
   fail 'CI does not run this test'
 
+# A paused subscription rollout gives each Claude task its own schedule and create request.
+claude_job="$(yq -o=json -I=0 'select(.kind == "Job" and .metadata.name == "claude-subscription-schedules")' "${work}/manifests.yaml")"
+claude_container="$(jq -cer '.spec.template.spec.containers[] | select(.name == "schedule")' <<<"${claude_job}")"
+jq -e --arg config "${config_map}" 'any(.spec.template.spec.volumes[]; .name == "schedule" and .configMap.name == $config)' \
+  <<<"${claude_job}" >/dev/null || fail 'the Claude Job does not use the shared schedule script'
+cat >"${work}/record-claude-entry.sh" <<'STUB'
+set -eu
+jq -cn --arg name "$NAME" --arg agent "$AGENT_NAME" --arg namespace "$AGENT_NAMESPACE" \
+  --arg schedule "$SCHEDULE" --argjson paused "$PAUSED" --arg zone "$TIME_ZONE" \
+  --arg request "$REQUEST_ID" --arg prompt "$PROMPT" \
+  '{name:$name,agent:$agent,namespace:$namespace,schedule:$schedule,paused:$paused,zone:$zone,request:$request,prompt:$prompt}'
+STUB
+claude_entrypoint="$(jq -er '.args[0]' <<<"${claude_container}")"
+shellcheck -s sh - <<<"${claude_entrypoint}"
+reconcile_path=/schedule/reconcile-schedule.sh
+test_reconcile_path="\"\$TEST_RECONCILER\""
+claude_entrypoint="${claude_entrypoint//"${reconcile_path}"/"${test_reconcile_path}"}"
+claude_environment=(JOB_UID=claude-job-1 TEST_RECONCILER="${work}/record-claude-entry.sh")
+for name in AGENT_NAMESPACE TIME_ZONE SCHEDULE_ENTRIES; do
+  value="$(jq -er --arg name "${name}" '.env[] | select(.name == $name).value' <<<"${claude_container}")"
+  claude_environment+=("${name}=${value}")
+done
+claude_entries="$(env "${claude_environment[@]}" sh -ec "${claude_entrypoint}")"
+jq -es '
+  map([.name,.agent,.schedule]) == [
+    ["claude-daily-ai-assistant","agentic-engineer-claude","50 * * * *"],
+    ["claude-agentic-engineer-2","agentic-engineer-claude","20 * * * *"],
+    ["claude-agent-improver","agent-improver-claude","0 0,6,12,18 * * *"]
+  ] and all(.[]; (.name | sub("^claude-"; "")) as $entry |
+    .paused and .zone == "Europe/Copenhagen" and .namespace == "agentic-engineer" and
+    (.request == ("claude-job-1-" + $entry)) and (.prompt | contains($entry)))
+' <<<"${claude_entries}" >/dev/null || fail 'the Claude Job changed a schedule, enabled a dispatch, or lost its task identity'
+
 completed=1
 printf 'agentic-engineer schedule: PASS\n'
