@@ -1,0 +1,128 @@
+---
+name: Verify Paired Portal Restore Fixture
+
+"on":
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly: verify-paired-portal-restore-fixture"
+        required: true
+        type: string
+      release_version:
+        description: "Published business-site version, without v"
+        required: true
+        type: string
+      release_source:
+        description: "Full signed source commit of that release"
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: prod-deploy
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  fixture:
+    name: Verify the isolated paired database fixture
+    if: ${{ github.repository == 'devantler-tech/platform' && github.ref == 'refs/heads/main' && inputs.confirm == 'verify-paired-portal-restore-fixture' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    environment: prod
+    permissions:
+      contents: read
+    env:
+      PORTAL_RESTORE_CONFIRM: verify-portal-db-restore
+      PORTAL_PAIRED_POSTGRES_IMAGE: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie
+    steps:
+      - name: Require first attempt and exact release inputs
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          RELEASE_SOURCE: ${{ inputs.release_source }}
+        run: |
+          set -euo pipefail
+          [[ ${GITHUB_RUN_ATTEMPT} == 1 && ${RELEASE_VERSION} =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ && ${RELEASE_SOURCE} =~ ^[0-9a-f]{40}$ ]]
+
+      - name: Checkout the protected source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Set up Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Verify the published portal image and manifests
+        shell: bash
+        env:
+          PORTAL_PAIRED_RELEASE_VERSION: ${{ inputs.release_version }}
+          PORTAL_PAIRED_RELEASE_SOURCE: ${{ inputs.release_source }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "${RUNNER_TEMP}/paired-registry"
+          export DOCKER_CONFIG="${RUNNER_TEMP}/paired-registry"
+          go build -o "${RUNNER_TEMP}/verify-paired-fixture" ./scripts/verify-portal-db-restore
+          "${RUNNER_TEMP}/verify-paired-fixture" --verify-paired-publication >"${RUNNER_TEMP}/paired-publication.json"
+
+      - name: Restore production kubeconfig
+        shell: bash
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          set -euo pipefail
+          test -n "${KUBE_CONFIG}"
+          umask 077
+          mkdir -p ~/.kube
+          printf '%s' "${KUBE_CONFIG}" >~/.kube/config
+          chmod 600 ~/.kube/config
+
+      - name: Select stable production API endpoint
+        shell: bash
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: ./scripts/use-prod-stable-api-endpoint.sh
+
+      - name: Create the disposable namespace and record its UID
+        id: namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          "${RUNNER_TEMP}/verify-paired-fixture" --create-paired-namespace >"${RUNNER_TEMP}/paired-namespace.json"
+          namespace_uid=$(jq -er '.namespaceUid | select(test("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"))' "${RUNNER_TEMP}/paired-namespace.json")
+          printf 'uid=%s\n' "${namespace_uid}" >>"${GITHUB_OUTPUT}"
+
+      - name: Hold both private databases and verify their exact Ready revisions
+        shell: bash
+        env:
+          PORTAL_PAIRED_NAMESPACE_UID: ${{ steps.namespace.outputs.uid }}
+        run: |
+          set -euo pipefail
+          umask 077
+          "${RUNNER_TEMP}/verify-paired-fixture" --install-paired-hold >"${RUNNER_TEMP}/paired-hold.json"
+          "${RUNNER_TEMP}/verify-paired-fixture" --create-paired-fixture-databases <"${RUNNER_TEMP}/paired-hold.json" >"${RUNNER_TEMP}/paired-authority.json"
+
+      - name: Verify temporary namespace, reader and volume cleanup
+        if: ${{ always() && steps.namespace.outputs.uid != '' }}
+        shell: bash
+        env:
+          PORTAL_PAIRED_NAMESPACE_UID: ${{ steps.namespace.outputs.uid }}
+        run: |
+          set -euo pipefail
+          "${RUNNER_TEMP}/verify-paired-fixture" --cleanup-paired
+
+      - name: Record the isolated fixture result
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -r '"Verified portal image: " + .image' "${RUNNER_TEMP}/paired-publication.json" >>"${GITHUB_STEP_SUMMARY}"
+          printf '\nBoth fictional databases reached Ready behind the hold. Temporary resources were removed.\n' >>"${GITHUB_STEP_SUMMARY}"
