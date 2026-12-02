@@ -61,6 +61,9 @@ func TestPairedRestoreBindsTheExactLiveResources(t *testing.T) {
 		{"identity service has wrong port", func(resources map[string]object) {
 			resources[identityServiceKey]["spec"].(object)["ports"] = []any{object{"protocol": "TCP", "port": 80}}
 		}},
+		{"identity service has wrong target port", func(resources map[string]object) {
+			resources[identityServiceKey]["spec"].(object)["ports"] = []any{object{"protocol": "TCP", "port": 443, "targetPort": 8080}}
+		}},
 		{"exact held pair", nil},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
@@ -77,7 +80,7 @@ func TestPairedRestoreBindsTheExactLiveResources(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			portalService := pairedServiceFixture(ns, "portal-restore-rw", run, portalServiceUID, "15", 5432,
+			portalService := pairedServiceFixture(ns, "portal-restore-rw", run, portalServiceUID, "15", 5432, 5432,
 				object{"cnpg.io/cluster": "portal-restore", "cnpg.io/instanceRole": "primary"})
 			portalService["metadata"].(object)["ownerReferences"] = []any{object{
 				"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "name": "portal-restore", "uid": authority.Portal.UID, "controller": true,
@@ -88,7 +91,7 @@ func TestPairedRestoreBindsTheExactLiveResources(t *testing.T) {
 				portalKey:          pairedClusterFixture(ns, "portal-restore", run, authority.Portal),
 				identityKey:        pairedClusterFixture(ns, "identity-restore", run, authority.Identity),
 				portalServiceKey:   portalService,
-				identityServiceKey: pairedServiceFixture(ns, "accounts-restore", run, identityServiceUID, "16", 443,
+				identityServiceKey: pairedServiceFixture(ns, "accounts-restore", run, identityServiceUID, "16", 443, 8443,
 					object{"app.kubernetes.io/component": "customer-identity", ownerKey: run}),
 			}
 			if trial.edit != nil {
@@ -156,12 +159,12 @@ func pairedClusterFixture(ns, name, run string, ref pairedRestoreRevision) objec
 		"status": object{"conditions": []any{object{"type": "Ready", "status": "True"}}}}
 }
 
-func pairedServiceFixture(ns, name, run, uid, version string, port int, selector object) object {
+func pairedServiceFixture(ns, name, run, uid, version string, port, targetPort int, selector object) object {
 	meta := metadata(name, ns, run)
 	meta["uid"], meta["resourceVersion"] = uid, version
 	return object{"apiVersion": "v1", "kind": "Service", "metadata": meta,
 		"spec": object{"type": "ClusterIP", "clusterIP": "10.0.0.10", "selector": selector,
-			"ports": []any{object{"port": port, "protocol": "TCP"}}}}
+			"ports": []any{object{"port": port, "targetPort": targetPort, "protocol": "TCP"}}}}
 }
 
 func TestPairedRestoreAuthorityRefusesUnknownAndIncompleteInput(t *testing.T) {

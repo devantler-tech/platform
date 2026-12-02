@@ -80,14 +80,12 @@ func (k client) bindPairedRestore(run string, authority pairedRestoreAuthority) 
 		return pairedRestoreBinding{}, errRefused
 	}
 	portal, err := k.get(ns, "services", "portal-restore-rw")
-	if err != nil || !pairedServiceRoutesTo(portal, run, ns, "portal-restore-rw", 5432,
-		object{"cnpg.io/cluster": "portal-restore", "cnpg.io/instanceRole": "primary"}) ||
+	if err != nil || !pairedServiceRoutesTo(portal, run, ns, "portal-restore-rw", pairedPortalPort, pairedPortalPort, pairedPortalSelector()) ||
 		!pairedPortalOwnsService(portal, authority.Portal.UID) {
 		return pairedRestoreBinding{}, errRefused
 	}
 	identity, err := k.get(ns, "services", "accounts-restore")
-	if err != nil || !pairedServiceRoutesTo(identity, run, ns, "accounts-restore", 443,
-		object{"app.kubernetes.io/component": "customer-identity", ownerKey: run}) {
+	if err != nil || !pairedServiceRoutesTo(identity, run, ns, "accounts-restore", pairedProviderServicePort, pairedProviderPort, pairedIdentitySelector(run)) {
 		return pairedRestoreBinding{}, errRefused
 	}
 	portalRef, identityRef := pairedServiceRef(portal), pairedServiceRef(identity)
@@ -138,7 +136,7 @@ func (k client) pairedRestoreClusterReady(run, namespace, name string, revision 
 		revision.matches(cluster) && ready(cluster, "Ready")
 }
 
-func pairedServiceRoutesTo(service object, run, namespace, name string, port int, selector object) bool {
+func pairedServiceRoutesTo(service object, run, namespace, name string, port, targetPort int, selector object) bool {
 	externalIPs, _ := value(service, "spec", "externalIPs").([]any)
 	ports, _ := value(service, "spec", "ports").([]any)
 	ref := pairedServiceRef(service)
@@ -150,7 +148,7 @@ func pairedServiceRoutesTo(service object, run, namespace, name string, port int
 		return false
 	}
 	route, _ := ports[0].(object)
-	return value(route, "port") == float64(port) && str(route, "protocol") == "TCP"
+	return value(route, "port") == float64(port) && value(route, "targetPort") == float64(targetPort) && str(route, "protocol") == "TCP"
 }
 
 func pairedPortalOwnsService(service object, clusterUID string) bool {

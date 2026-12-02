@@ -678,7 +678,7 @@ func main() {
 		case len(os.Args) == 1:
 		case len(os.Args) == 2:
 			switch os.Args[1] {
-			case "--cleanup", "--plan-paired-hold", "--plan-paired-reader", "--bind-paired-restore":
+			case "--cleanup", "--plan-paired-hold", "--plan-paired-reader", "--bind-paired-restore", "--plan-paired-replay-job", "--plan-paired-replay-network":
 				mode = os.Args[1][2:]
 			default:
 				return errRefused
@@ -703,6 +703,18 @@ func main() {
 		}}
 		stage = mode
 		switch mode {
+		case "plan-paired-replay-network":
+			network, err := pairedReplayNetworkPlan(run, os.Getenv("PORTAL_PAIRED_JOURNAL_ACCOUNT"))
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(network)
+		case "plan-paired-replay-job":
+			job, err := pairedReplayJobPlan(run, os.Getenv("PORTAL_PAIRED_REPLAY_IMAGE"))
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(job)
 		case "bind-paired-restore":
 			authority, err := readPairedRestoreAuthority(os.Stdin)
 			if err != nil {
