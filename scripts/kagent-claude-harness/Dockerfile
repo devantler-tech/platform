@@ -28,7 +28,7 @@ FROM docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6
 
 # ksail and the Flux CLI from their own release images, pinned by digest;
 # Renovate moves them. Both binaries are static, so they run on Alpine.
-FROM ghcr.io/devantler-tech/ksail:v7.216.71@sha256:e9dd4dba3f5489855f3d960a371f34b7ea3eb4915974a7f6b6a3275ba4bb0653 AS ksail
+FROM ghcr.io/devantler-tech/ksail:v7.216.91@sha256:c87b976dc60ed91511fd34c9ce483fe76d33e5739f7191fd4af938d0dfc20f29 AS ksail
 FROM ghcr.io/fluxcd/flux-cli:v2.10.1@sha256:0253c5c82a8d98858f33dfe722afdfde83aa17dce05571f5846c26ea40d71b50 AS flux
 
 # The plugin, fetched by its exact commit. Renovate moves the commit to the
