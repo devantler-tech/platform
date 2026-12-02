@@ -1,0 +1,136 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: openbao
+  namespace: openbao
+spec:
+  values:
+    server:
+      dataStorage:
+        storageClass: longhorn-v2
+      auditStorage:
+        storageClass: longhorn-v2
+        size: 40Gi
+    # Helm adopts the preserved Pods after the pre-upgrade hook orphans the
+    # controller whose volumeClaimTemplates Kubernetes cannot update in place.
+    # Retire the hook after the replacement controller and raft are verified.
+    extraObjects:
+      - |
+        apiVersion: v1
+        kind: ServiceAccount
+        metadata:
+          name: openbao-v2-template-adoption
+          namespace: openbao
+          annotations:
+            helm.sh/hook: pre-upgrade
+            helm.sh/hook-weight: "-30"
+            helm.sh/hook-delete-policy: before-hook-creation
+        automountServiceAccountToken: false
+      - |
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: Role
+        metadata:
+          name: openbao-v2-template-adoption
+          namespace: openbao
+          annotations:
+            helm.sh/hook: pre-upgrade
+            helm.sh/hook-weight: "-20"
+            helm.sh/hook-delete-policy: before-hook-creation
+        rules:
+          - apiGroups: ["apps"]
+            resources: ["statefulsets"]
+            resourceNames: ["openbao"]
+            verbs: ["get", "delete"]
+          - apiGroups: [""]
+            resources: ["pods"]
+            resourceNames: ["openbao-0", "openbao-1", "openbao-2"]
+            verbs: ["get"]
+          - apiGroups: [""]
+            resources: ["persistentvolumeclaims"]
+            resourceNames:
+              - data-openbao-0
+              - data-openbao-1
+              - data-openbao-2
+              - audit-openbao-0
+              - audit-openbao-1
+              - audit-openbao-2
+            verbs: ["get"]
+          - apiGroups: [""]
+            resources: ["configmaps"]
+            resourceNames: ["openbao-v2-template-adoption-receipt"]
+            verbs: ["get", "patch"]
+      - |
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: RoleBinding
+        metadata:
+          name: openbao-v2-template-adoption
+          namespace: openbao
+          annotations:
+            helm.sh/hook: pre-upgrade
+            helm.sh/hook-weight: "-10"
+            helm.sh/hook-delete-policy: before-hook-creation
+        roleRef:
+          apiGroup: rbac.authorization.k8s.io
+          kind: Role
+          name: openbao-v2-template-adoption
+        subjects:
+          - kind: ServiceAccount
+            name: openbao-v2-template-adoption
+            namespace: openbao
+      - |
+        apiVersion: batch/v1
+        kind: Job
+        metadata:
+          name: openbao-v2-template-adoption
+          namespace: openbao
+          annotations:
+            helm.sh/hook: pre-upgrade
+            helm.sh/hook-weight: "0"
+            helm.sh/hook-delete-policy: before-hook-creation
+        spec:
+          activeDeadlineSeconds: 180
+          backoffLimit: 0
+          ttlSecondsAfterFinished: 1200
+          template:
+            spec:
+              serviceAccountName: openbao-v2-template-adoption
+              automountServiceAccountToken: true
+              enableServiceLinks: false
+              restartPolicy: Never
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 65532
+                runAsGroup: 65532
+                fsGroup: 65532
+                fsGroupChangePolicy: OnRootMismatch
+                seccompProfile:
+                  type: RuntimeDefault
+              containers:
+                - name: adopt
+                  image: docker.io/alpine/k8s:1.37.2@sha256:7a82aeefea3d554a43a8676b137f2b88bae6c1fe11c13862b191b3a086cc28c0
+                  command: ["/bin/sh", "/adoption/adopt-v2-claim-templates.sh"]
+                  securityContext:
+                    allowPrivilegeEscalation: false
+                    readOnlyRootFilesystem: true
+                    capabilities:
+                      drop: ["ALL"]
+                  resources:
+                    requests:
+                      cpu: 20m
+                      memory: 32Mi
+                    limits:
+                      cpu: 100m
+                      memory: 96Mi
+                  volumeMounts:
+                    - name: adoption
+                      mountPath: /adoption
+                      readOnly: true
+                    - name: tmp
+                      mountPath: /tmp
+              volumes:
+                - name: adoption
+                  configMap:
+                    name: openbao-v2-template-adoption
+                - name: tmp
+                  emptyDir:
+                    sizeLimit: 16Mi

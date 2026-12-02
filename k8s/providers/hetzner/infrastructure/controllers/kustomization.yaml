@@ -130,6 +130,22 @@ components:
   # CI then also needs scripts/tests/test-cilium-ebpf-host-routing-activation.sh
   # reverted. The HelmRelease has no authorization ledger entry (#6270).
   - cilium/components/ebpf-host-routing/
+configMapGenerator:
+  - name: openbao-v2-template-adoption-receipt
+    namespace: openbao
+    literals:
+      - purpose=openbao-v2-template-adoption
+    options:
+      disableNameSuffixHash: true
+  - name: openbao-v2-template-adoption
+    namespace: openbao
+    files:
+      - openbao/adopt-v2-claim-templates.sh
+    options:
+      disableNameSuffixHash: true
+      immutable: true
+      annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled
 patches:
   - path: cilium/patches/keep-hubble-ready-during-drains.yaml
   # Keep the two stateless canary-test endpoints on qualified workers during
@@ -154,7 +170,7 @@ patches:
                   - key: storage.platform.devantler.tech/migration-pool
                     operator: In
                     values: [v2]
-  - path: openbao/patches/store-data-on-hcloud.yaml
+  - path: openbao/patches/store-data-on-longhorn-v2.yaml
   # Prod-only: HARD-pin OpenBao to the static baseline workers so its hcloud
   # block volumes never ride a node the autoscaler can reclaim (#2363) — see file.
   - path: openbao/patches/keep-off-autoscale-nodes.yaml
