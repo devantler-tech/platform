@@ -2744,9 +2744,9 @@ jobs:
 
       - name: ⏱️ Validate the Agentic Engineer schedule
         if: needs.changes.outputs.k8s == 'true'
-        # Replays kagent's ScheduledRunService against the Job's real script: a
-        # missing schedule is created, a drifted one updated and an equal one left
-        # alone, and a run keeps no time limit.
+        # Replays kagent's ScheduledRunService against the rendered Job script.
+        # Checks create, update and no-op behavior, and keeps each role's schedule
+        # separate while preserving the Engineer's reviewed runtime limit.
         run: |
           shellcheck scripts/tests/test-agentic-engineer-schedule.sh
           bash scripts/tests/test-agentic-engineer-schedule.sh
