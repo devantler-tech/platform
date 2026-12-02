@@ -138,10 +138,12 @@ func archiveRestoredOpenBaoAttempt(ctx context.Context, c client, next openBaoPa
 	if err := verifyInterruptedOpenBaoAttempt(ctx, c, previous.Plan.Run, previous.Plan.Source); err != nil {
 		return err
 	}
-	// A member that was evicted and restored must still have the peers its attempt
-	// recorded. An attempt that never evicted it disturbed nothing, so the serving
-	// member and peers are those of the new plan.
+	// This attempt finished rolling back. Its journal remains the record of
+	// those earlier peers, while the new plan identifies the peers that must
+	// be healthy now. An eviction still binds the restored member to its
+	// earlier node and original provider disks.
 	serving := j
+	serving.record.Plan.Survivors = next.Survivors
 	if !previous.Evicting {
 		serving.record = openBaoPairRecord{Plan: next}
 	}
