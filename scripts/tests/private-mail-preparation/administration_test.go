@@ -10,7 +10,7 @@ import (
 // Removing the separate initialization process, or mounting its private inputs
 // into the serving process, would expose initialization authority to the service.
 func TestAdministrationSeparatesInitializationAuthority(t *testing.T) {
-	objects := render(t, "k8s/bases/apps/private-mail-administration")
+	objects := render(t, "k8s/bases/apps/mail/administration")
 	sts := object(t, objects, "StatefulSet", "private-mail")
 	pod := mapping(t, mapping(t, mapping(t, sts["spec"])["template"])["spec"])
 	if pod["automountServiceAccountToken"] != false || pod["hostNetwork"] == true || pod["hostPID"] == true {
@@ -110,7 +110,7 @@ func TestAdministrationSeparatesInitializationAuthority(t *testing.T) {
 // another volume beneath it. Check the relationship between rendered mounts,
 // rather than relying on a particular configuration or certificate filename.
 func TestAdministrationConfigMapDoesNotCoverAnotherVolume(t *testing.T) {
-	objects := render(t, "k8s/bases/apps/private-mail-administration")
+	objects := render(t, "k8s/bases/apps/mail/administration")
 	sts := object(t, objects, "StatefulSet", "private-mail")
 	pod := mapping(t, mapping(t, mapping(t, sts["spec"])["template"])["spec"])
 	volumes := map[string]map[string]any{}
@@ -141,7 +141,7 @@ func TestAdministrationConfigMapDoesNotCoverAnotherVolume(t *testing.T) {
 // Accidentally adding a recovery/mail Service port or an additive ingress grant
 // must not expose bootstrap authority or activate public mail during administration.
 func TestAdministrationExposesOnlyNormalManagement(t *testing.T) {
-	objects := render(t, "k8s/bases/apps/private-mail-administration")
+	objects := render(t, "k8s/bases/apps/mail/administration")
 	service := mapping(t, object(t, objects, "Service", "private-mail")["spec"])
 	if service["type"] != "ClusterIP" {
 		t.Fatal("administration must use the existing HTTPS gateway")
@@ -244,7 +244,7 @@ func TestAdministrationRouteAllowsOnlyBulwarkOrigin(t *testing.T) {
 			"remove": []any{"Access-Control-Allow-Credentials", "Access-Control-Expose-Headers"},
 		},
 	}
-	for _, path := range []string{"k8s/bases/apps/private-mail-administration", "k8s/providers/hetzner/apps"} {
+	for _, path := range []string{"k8s/bases/apps/mail/administration", "k8s/providers/hetzner/apps"} {
 		route := object(t, render(t, path), "HTTPRoute", "private-mail")
 		spec := mapping(t, route["spec"])
 		if !reflect.DeepEqual(spec["hostnames"], []any{"stalwart.${domain}"}) {

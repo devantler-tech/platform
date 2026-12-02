@@ -21,7 +21,7 @@ A folder that it does not list is not included by this base.
 
 The production overlay
 ([`providers/hetzner/apps`](../../providers/hetzner/apps)) includes this whole
-base and adds production-only apps. The local overlay
+base and selects additional packages such as [Mail](mail). The local overlay
 ([`providers/docker/apps`](../../providers/docker/apps)) deploys no apps by
 default; its `kustomization.yaml` carries the lines to copy for the three apps
 that can run locally.

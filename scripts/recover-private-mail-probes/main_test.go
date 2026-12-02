@@ -16,7 +16,7 @@ import (
 
 func fixture(t *testing.T) (*fakeClient, checks) {
 	t.Helper()
-	definition, err := os.ReadFile("../../k8s/bases/apps/private-mail-administration/patches/serve-after-initialization.yaml")
+	definition, err := os.ReadFile("../../k8s/bases/apps/mail/administration/patches/serve-after-initialization.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

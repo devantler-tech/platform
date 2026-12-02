@@ -6,7 +6,7 @@ import (
 )
 
 func TestProxyIdentityKeepsNativeBackendFencedAndProxyCredentialless(t *testing.T) {
-	objects := render(t, "k8s/bases/apps/private-mail-proxy-identity")
+	objects := render(t, "k8s/bases/apps/mail/client-identity/proxy")
 	service := mapping(t, object(t, objects, "Service", "private-mail")["spec"])
 	ports := sequence(t, service["ports"])
 	if len(ports) != 1 || mapping(t, ports[0])["port"] != 8080 || mapping(t, ports[0])["targetPort"] != "client-proxy" {

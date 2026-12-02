@@ -21,6 +21,39 @@ Start with [contributor guidance](../CONTRIBUTING.md#validation). The complete
 [validation contract](../AGENTS.md#validation) covers affected Go/Bash tests and
 CI path filters.
 
+## Preview the effective GitOps configuration
+
+From the Platform checkout, use `kubectl`, `yq` v4, and `jq` to see production
+after combining cluster wiring, provider overrides, and shared manifests.
+
+```bash
+# See the effective production configuration in the working tree.
+bash scripts/preview-gitops.sh prod | less
+
+# See what your working tree would change in production relative to local origin/main.
+bash scripts/preview-gitops.sh prod origin/main
+
+# Compare two commits, for example when reviewing a branch.
+bash scripts/preview-gitops.sh prod origin/main HEAD
+```
+
+Use `local` in place of `prod` for the Docker environment. The preview groups
+resources by the Flux Kustomization that applies them, including the
+production-only stages. It substitutes values found in the Git configuration
+and uses placeholders for unresolved values, including those held only in
+Secrets. The diff reports which Secret payloads changed by name and omits their
+contents.
+
+When comparing revisions, exit code `0` means the renders match, `1` means they
+differ, and `2` means the preview failed.
+
+The preview shows repository-owned desired state, including HelmRelease and
+tenant source declarations. Helm chart expansion, tenant artifacts, and live
+cluster state are outside this view. For an authorized comparison against a
+live Flux-managed cluster, [`flux diff kustomization`](https://fluxcd.io/flux/cmd/flux_diff_kustomization/)
+uses Kubernetes server-side dry run. Continue to use the KSail validation
+commands above for schema checks.
+
 ## Go module files
 
 The required Go regression job checks every tracked `go.mod`, including nested

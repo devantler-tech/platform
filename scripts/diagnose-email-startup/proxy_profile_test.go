@@ -31,7 +31,7 @@ func proxyFixture(t *testing.T) ([]byte, []byte) {
 			"state": map[string]any{"running": map[string]any{"startedAt": "2026-10-27T00:00:00Z"}},
 		})
 	})
-	source, err := os.ReadFile("../../k8s/bases/apps/private-mail-proxy-identity/kustomization.yaml")
+	source, err := os.ReadFile("../../k8s/bases/apps/mail/client-identity/proxy/kustomization.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

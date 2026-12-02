@@ -3,7 +3,7 @@ kind: Kustomization
 # Deliberately absent from bases/apps/kustomization.yaml (#5288).
 # This preparation bundle serves only the internal recovery API, never mail.
 resources:
-  - ../private-mail-storage/
+  - ../storage/
   - password-admin.yaml
   - external-secret-generated-admin.yaml
   - push-secret-admin.yaml
