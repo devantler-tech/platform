@@ -30,6 +30,7 @@ SELECT database AS Database, table AS Name, engine AS Engine,
        toString(parts_to_check) AS PartsToCheck, toString(absolute_delay) AS DelaySeconds,
        active_replicas AS ActiveReplicas, total_replicas AS TotalReplicas,
        empty(last_queue_update_exception) AS QueueErrorAbsent,
+       toUInt32OrZero(extract(last_queue_update_exception, '^Code: ([0-9]+)[. ]')) AS QueueErrorCode,
        empty(zookeeper_exception) AS KeeperErrorAbsent
 FROM system.replicas
 WHERE database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema')

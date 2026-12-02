@@ -29,6 +29,7 @@ type corootClickHouseReplica struct {
 	ReadOnly, SessionExpired, PartsToCheck, DelaySeconds string
 	ActiveReplicas, TotalReplicas                        int
 	QueueErrorAbsent, KeeperErrorAbsent                  int
+	QueueErrorCode                                       uint32
 }
 
 type corootClickHouseStorageSummary struct {
@@ -114,6 +115,10 @@ func classifyCorootClickHouseStorage(members [2]string, tables [2][]corootClickH
 				return none, fmt.Errorf("replica identity did not match the table catalog for member %d: %w", member, errCorootClickHouseStorage)
 			}
 			var signals []string
+			queueSignal := "replication queue exception"
+			if row.QueueErrorCode != 0 {
+				queueSignal = fmt.Sprintf("%s (ClickHouse code %d)", queueSignal, row.QueueErrorCode)
+			}
 			for _, check := range []struct {
 				signal string
 				ok     bool
@@ -124,7 +129,7 @@ func classifyCorootClickHouseStorage(members [2]string, tables [2][]corootClickH
 				{"Keeper session", row.SessionExpired == "0"},
 				{"parts pending verification", row.PartsToCheck == "0"},
 				{"replica delay observation", err == nil},
-				{"replication queue exception", row.QueueErrorAbsent == 1},
+				{queueSignal, row.QueueErrorAbsent == 1 && row.QueueErrorCode == 0},
 				{"Keeper exception", row.KeeperErrorAbsent == 1},
 			} {
 				if !check.ok {
