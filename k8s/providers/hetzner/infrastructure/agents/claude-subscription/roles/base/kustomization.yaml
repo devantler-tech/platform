@@ -4,5 +4,3 @@ kind: Kustomization
 resources:
   - agent.yaml
   - harness.yaml
-configurations:
-  - name-references.yaml

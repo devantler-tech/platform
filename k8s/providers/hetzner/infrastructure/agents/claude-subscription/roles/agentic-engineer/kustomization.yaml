@@ -7,6 +7,16 @@ resources:
   - agent-template.yaml
 patches:
   - target:
+      kind: Agent
+      name: claude
+    patch: |-
+      - op: replace
+        path: /spec/template/ref/name
+        value: agentic-engineer-claude
+      - op: replace
+        path: /spec/harnessRef/name
+        value: agentic-engineer-claude
+  - target:
       kind: Harness
       name: claude
     patch: |-
