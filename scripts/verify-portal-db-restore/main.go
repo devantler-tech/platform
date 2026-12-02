@@ -75,6 +75,7 @@ const (
 	ownerKey         = "platform.devantler.tech/restore-proof-run"
 	backupPrefix     = "business-site-portal-db-restore-proof-"
 	restorePrefix    = "portal-db-restore-"
+	isolationPolicy  = "restore-isolation"
 	liveService      = "business-site-portal-db-rw.business-site.svc.cluster.local"
 )
 
@@ -178,9 +179,11 @@ func resources(run string, s source, backupID string) []object {
 	meta["labels"].(map[string]any)["pod-security.kubernetes.io/enforce"] = "restricted"
 	return []object{
 		{"apiVersion": "v1", "kind": "Namespace", "metadata": meta},
-		{"apiVersion": "cilium.io/v2", "kind": "CiliumNetworkPolicy", "metadata": metadata("restore-isolation", ns, run), "spec": object{
+		{"apiVersion": "cilium.io/v2", "kind": "CiliumNetworkPolicy", "metadata": metadata(isolationPolicy, ns, run), "spec": object{
 			"endpointSelector": object{}, "ingress": []any{},
-			"egressDeny": []any{object{"toEndpoints": []any{object{"matchLabels": object{"k8s:io.kubernetes.pod.namespace": sourceNamespace}}}}},
+			// A later allow policy must not expose a restored workload to the gateway.
+			"ingressDeny": []any{object{"fromEntities": []any{"ingress", "world"}}},
+			"egressDeny":  []any{object{"toEndpoints": []any{object{"matchLabels": object{"k8s:io.kubernetes.pod.namespace": sourceNamespace}}}}},
 			"egress": []any{
 				object{"toEntities": []any{"kube-apiserver"}},
 				// Intercept DNS on cold nodes so Cilium can learn the R2 IPs.
@@ -278,6 +281,20 @@ func (k client) get(ns, kind, name string) (object, error) {
 		return nil, errRefused
 	}
 	return o, nil
+}
+
+// verifyIsolation binds both reads to the policy created by this run. A spec
+// changed and reverted in between still has a different generation.
+func (k client) verifyIsolation(ns, run, uid string, expected object) error {
+	policy, err := k.get(ns, "ciliumnetworkpolicies.cilium.io", isolationPolicy)
+	if err != nil || !uuid.MatchString(uid) || str(policy, "metadata", "uid") != uid ||
+		str(policy, "metadata", "name") != isolationPolicy || str(policy, "metadata", "namespace") != ns ||
+		str(policy, "metadata", "labels", ownerKey) != run || number(policy, "metadata", "generation") != 1 ||
+		value(policy, "metadata", "deletionTimestamp") != nil ||
+		!reflect.DeepEqual(value(policy, "spec"), value(expected, "spec")) {
+		return errRefused
+	}
+	return nil
 }
 
 // create never applies: a rerun cannot adopt or mutate an existing object.
@@ -551,7 +568,13 @@ func prove(k client, run, sha string) (result object, err error) {
 			result, err = nil, errRefused
 		}
 	}()
-	if _, err = k.create(items[1]); err != nil {
+	phase = "isolation-policy"
+	policy, err := k.create(items[1])
+	if err != nil {
+		return nil, errRefused
+	}
+	policyUID := str(policy, "metadata", "uid")
+	if err = k.verifyIsolation(ns, run, policyUID, items[1]); err != nil {
 		return nil, errRefused
 	}
 	phase = "credential"
@@ -625,7 +648,11 @@ func prove(k client, run, sha string) (result object, err error) {
 	if err != nil {
 		return nil, err
 	}
-	result = object{"sourceSHA": sha, "backupTaken": true, "restoreCompleted": true, "isolationProven": true, "aggregatesMatched": true, "cleanupVerified": true, "productionClusterStable": true, "backupName": backup.Name, "backupID": backup.BackupID, "endWal": backup.EndWAL, "ledgerEmpty": empty, "recovered": recovered}
+	phase = "isolation-policy"
+	if err = k.verifyIsolation(ns, run, policyUID, items[1]); err != nil {
+		return nil, errRefused
+	}
+	result = object{"sourceSHA": sha, "backupTaken": true, "restoreCompleted": true, "isolationProven": true, "isolationPolicyVerified": true, "aggregatesMatched": true, "cleanupVerified": true, "productionClusterStable": true, "backupName": backup.Name, "backupID": backup.BackupID, "endWal": backup.EndWAL, "ledgerEmpty": empty, "recovered": recovered}
 	if empty {
 		result["note"] = "The migration ledger is empty: the portal migration Job has not run yet, so no migrated schema was compared. The proof compared the database owner and an empty table set."
 	}
