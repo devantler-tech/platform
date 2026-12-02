@@ -4,6 +4,8 @@
 ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+components:
+  - ../kagent-handoff-protection/
 resources:
   - namespace-credentials.yaml
   - github-token
@@ -18,3 +20,9 @@ resources:
   - agent-template.yaml
   - agent.yaml
   - external-secret-sign-in.yaml
+  - agent-agentic-engineer-claude.yaml
+  - agent-template-agentic-engineer-claude.yaml
+  - harness-agentic-engineer-claude.yaml
+  - agent-agent-improver-claude.yaml
+  - agent-template-agent-improver-claude.yaml
+  - harness-agent-improver-claude.yaml

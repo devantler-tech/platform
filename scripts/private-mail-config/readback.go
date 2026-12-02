@@ -118,7 +118,7 @@ func policyMatches(want, actual any, key string) bool {
 type management struct {
 	client *http.Client
 	// user defaults to the recovery administrator the bootstrap starts.
-	url, user, password string
+	url, user, password, apiKey string
 }
 
 // managementRequestError carries only a fixed diagnostic or an HTTP status.
@@ -137,11 +137,15 @@ func (m management) request(ctx context.Context, path string, body []byte) ([]by
 	if err != nil {
 		return nil, errConfiguration
 	}
-	user := m.user
-	if user == "" {
-		user = "bootstrap"
+	if m.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+m.apiKey)
+	} else {
+		user := m.user
+		if user == "" {
+			user = "bootstrap"
+		}
+		req.SetBasicAuth(user, m.password)
 	}
-	req.SetBasicAuth(user, m.password)
 	req.Header.Set("Content-Type", "application/json")
 	response, err := m.client.Do(req)
 	if err != nil {

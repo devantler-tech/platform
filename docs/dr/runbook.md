@@ -213,11 +213,9 @@ Flux reconciliation.
 > #     in R2 — the vault came up fresh): re-feed the user-fed secrets that
 > #     SOPS deliberately does not seed (see the push-secret-seed-* files in
 > #     k8s/bases/infrastructure/openbao/seed/). Until then,
-> #     cert-manager DNS01, external-dns, and fleetdm stay pending:
+> #     cert-manager DNS01 and external-dns stay pending:
 > kubectl -n openbao exec openbao-0 -- \
 >   bao kv put secret/infrastructure/dns/cloudflare api_token=<cloudflare-token>
-> kubectl -n openbao exec openbao-0 -- \
->   bao kv put secret/apps/fleetdm/license license-key=<fleet-license-jwt>
 >
 > # 5. DNS — normally NO manual step: external-dns (hetzner overlay,
 > #    policy: sync, gateway-httproute source) repoints the Cloudflare
@@ -243,6 +241,7 @@ Flux reconciliation.
 >   excludedNamespaces:
 >     - kube-system
 >     - velero
+>     - flux-system
 > EOF
 >
 > # 7. (If any CNPG Cluster exists) restore from R2

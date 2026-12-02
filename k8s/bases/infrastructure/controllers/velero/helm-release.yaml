@@ -306,6 +306,10 @@ spec:
           excludedNamespaces:
             - kube-system
             - velero
+            # A rebuild creates Flux and its configuration from Git and the
+            # cluster bootstrap before it restores anything, so an archived
+            # copy of this namespace is never needed.
+            - flux-system
             # Disposable storage trials use their own explicitly owned backup.
             - longhorn-benchmark
           # If Velero takes a CSI snapshot, upload its data to R2. Filesystem
