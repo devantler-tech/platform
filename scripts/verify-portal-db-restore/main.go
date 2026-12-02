@@ -678,7 +678,7 @@ func main() {
 		case len(os.Args) == 1:
 		case len(os.Args) == 2:
 			switch os.Args[1] {
-			case "--cleanup", "--plan-paired-hold", "--plan-paired-reader", "--bind-paired-restore", "--plan-paired-replay-job", "--plan-paired-replay-network":
+			case "--cleanup", "--plan-paired-hold", "--plan-paired-reader", "--bind-paired-restore", "--plan-paired-replay-job", "--plan-paired-replay-network", "--verify-paired-replay":
 				mode = os.Args[1][2:]
 			default:
 				return errRefused
@@ -703,6 +703,16 @@ func main() {
 		}}
 		stage = mode
 		switch mode {
+		case "verify-paired-replay":
+			proof, err := readPairedReplayProof(os.Stdin)
+			if err != nil {
+				return err
+			}
+			receipt, err := k.verifyPairedReplay(run, proof)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(object{"receipt": receipt, "verified": true})
 		case "plan-paired-replay-network":
 			network, err := pairedReplayNetworkPlan(run, os.Getenv("PORTAL_PAIRED_JOURNAL_ACCOUNT"))
 			if err != nil {
