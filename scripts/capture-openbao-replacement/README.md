@@ -36,7 +36,7 @@ a non-200 Raft read is recorded as it was observed, and the judges turn it into 
   logs in to the Kubernetes-auth role of the same name, reads once and revokes the OpenBao token.
   A token it cannot revoke fails the capture. The role carries no default policy, its token lives
   five minutes at most, and its only policy reads `sys/storage/raft/configuration` and revokes
-  itself (`k8s/bases/infrastructure/vault-config/job.yaml`).
+  itself (`k8s/bases/infrastructure/openbao/config/job.yaml`).
 
 It prints its one status line and never a token, address or response body.
 

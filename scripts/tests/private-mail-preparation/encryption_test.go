@@ -8,7 +8,7 @@ import (
 // TestEncryptedReplacementKeepsKeysOutsideTheWorkload checks the rendered CSI
 // boundary rather than inferring encryption from a claim or class name.
 func TestEncryptedReplacementKeepsKeysOutsideTheWorkload(t *testing.T) {
-	objects := render(t, "k8s/bases/apps/email-encrypted-storage")
+	objects := render(t, "k8s/bases/apps/mail/encrypted-storage")
 	if len(objects) != 7 {
 		t.Fatal("storage preparation must contain its scoped store, key binding, two classes and their three claims")
 	}
@@ -195,7 +195,7 @@ func TestProductionServesTheMailStoreFromEncryptedStorage(t *testing.T) {
 // The 1.x store gets its own retained claim, with the serving claim's class and room
 // for the migration.
 func TestThe1xStoreHasItsOwnEncryptedClaim(t *testing.T) {
-	if object(t, render(t, "k8s/bases/apps/email-encrypted-storage"), "PersistentVolumeClaim", "email-data-encrypted-1x")["metadata"].(map[string]any)["annotations"].(map[string]any)["kustomize.toolkit.fluxcd.io/prune"] != "disabled" {
+	if object(t, render(t, "k8s/bases/apps/mail/encrypted-storage"), "PersistentVolumeClaim", "email-data-encrypted-1x")["metadata"].(map[string]any)["annotations"].(map[string]any)["kustomize.toolkit.fluxcd.io/prune"] != "disabled" {
 		t.Fatal("the claim itself must be retained")
 	}
 	claim := object(t, render(t, "k8s/providers/hetzner/apps"), "PersistentVolumeClaim", "email-data-encrypted-1x")

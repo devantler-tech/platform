@@ -244,7 +244,7 @@ func TestActiveSnapshotStorageRequiresBinding(t *testing.T) {
 			if name == "" {
 				name = "vault-snapshots-recovery"
 			}
-			claim := object(t, render(t, "k8s/providers/hetzner/infrastructure/vault-backup-recovery"), "PersistentVolumeClaim", name)
+			claim := object(t, render(t, "k8s/providers/hetzner/infrastructure/openbao/backup-recovery"), "PersistentVolumeClaim", name)
 			metadata, spec := claim["metadata"].(map[string]any), claim["spec"].(map[string]any)
 			if tt.mutate != nil {
 				tt.mutate(metadata, spec)

@@ -872,7 +872,7 @@ func TestRehearsalReportsRefusedRowsInReviewedWordsOnly(t *testing.T) {
 // where each step sees the two volumes, and the migration's memory.
 func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 	i := rehearsalInvocation(t)
-	output, err := exec.CommandContext(t.Context(), "kubectl", "kustomize", "../../k8s/providers/hetzner/apps/private-mail-1x").Output()
+	output, err := exec.CommandContext(t.Context(), "kubectl", "kustomize", "../../k8s/providers/hetzner/apps/mail").Output()
 	if err != nil {
 		t.Fatal(err)
 	}

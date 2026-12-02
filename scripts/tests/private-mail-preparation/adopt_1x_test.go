@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	servingOverlay = "k8s/providers/hetzner/apps/private-mail"
-	overlay1x      = "k8s/providers/hetzner/apps/private-mail-1x"
+	servingOverlay = "k8s/providers/hetzner/apps/mail/server"
+	overlay1x      = "k8s/providers/hetzner/apps/mail"
 	image1x        = "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:"
 )
 

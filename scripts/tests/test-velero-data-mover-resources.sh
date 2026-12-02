@@ -241,7 +241,7 @@ if ! jq 'del(.items[0]) | .items[0].status.completionTimestamp = "2026-11-22T07:
   fail 'rebuild must reject backups that completed after the cutoff'
 fi
 
-vault_config="${root_dir}/k8s/bases/infrastructure/vault-config/job.yaml"
+vault_config="${root_dir}/k8s/bases/infrastructure/openbao/config/job.yaml"
 yq -o=json -I=0 '.spec.template.spec.initContainers' "${vault_config}" |
   jq -e 'map(select(.name == "fetch-snapshot" or .name == "vault-init")) |
     length == 2 and all(.[];

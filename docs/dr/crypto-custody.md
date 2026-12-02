@@ -356,7 +356,7 @@ strongest reason to keep the OpenBao entry backed up.
 ZITADEL (customer sign-in for the business-site portal) encrypts its signing keys and stored
 secrets with a 32-character master key. The key is generated once in-cluster and written to
 OpenBao `apps/customer-identity/zitadel` (property `masterkey`) by a create-only PushSecret
-(`k8s/bases/infrastructure/vault-seed/push-secret-push-customer-identity-zitadel-masterkey.yaml`).
+(`k8s/bases/infrastructure/openbao/seed/push-secret-push-customer-identity-zitadel-masterkey.yaml`).
 OpenBao is its custody of record: an existing value is never replaced, and
 `customer-identity/zitadel-masterkey` is read back from it.
 

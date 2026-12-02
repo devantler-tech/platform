@@ -212,7 +212,7 @@ Flux reconciliation.
 > # 6. ONLY if the OpenBao raft-snapshot recovery was impossible (no snapshot
 > #     in R2 — the vault came up fresh): re-feed the user-fed secrets that
 > #     SOPS deliberately does not seed (see the push-secret-seed-* files in
-> #     k8s/bases/infrastructure/vault-seed/). Until then,
+> #     k8s/bases/infrastructure/openbao/seed/). Until then,
 > #     cert-manager DNS01, external-dns, and fleetdm stay pending:
 > kubectl -n openbao exec openbao-0 -- \
 >   bao kv put secret/infrastructure/dns/cloudflare api_token=<cloudflare-token>

@@ -160,7 +160,7 @@ placeholders() {
 named_elsewhere() {
   grep -rl 'github-broker' "$1/k8s" | sed "s#^$1/##" | grep -v '^k8s/providers/hetzner/apps/github-broker/' |
     grep -vFx -e k8s/providers/hetzner/apps/kustomization.yaml -e k8s/clusters/prod/kustomization.yaml \
-      -e k8s/clusters/prod/flux-kustomization-github-broker.yaml -e k8s/bases/infrastructure/vault-config/job.yaml \
+      -e k8s/clusters/prod/flux-kustomization-github-broker.yaml -e k8s/bases/infrastructure/openbao/config/job.yaml \
       -e k8s/bases/infrastructure/cluster-security-exceptions/github-broker-gate.yaml \
       -e k8s/bases/infrastructure/cluster-security-exceptions/kustomization.yaml || true
 }

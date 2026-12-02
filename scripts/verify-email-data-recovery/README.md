@@ -161,7 +161,7 @@ credentials.
 4. `setup`: the candidate's setup with production's arguments and its readback. Only they
    select the version, and they refuse a volume without a finished migration.
 5. `retire`: marks both copies as production does. A test compares the arguments, paths
-   and limits of these three steps with the overlay (`private-mail-1x`).
+   and limits of these three steps with the [production mail overlay](../../k8s/providers/hetzner/apps/mail).
 6. `server`: the candidate, started as it would serve. The folder, the counts, every
    message's identity and flags and the bytes of the newest 50 of at most 4 MiB each must be unchanged, the
    outgoing queue may hold only reports that this server wrote itself, and the update-rules task must import the pinned rules.
