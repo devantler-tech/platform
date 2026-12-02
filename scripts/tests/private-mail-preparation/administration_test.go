@@ -225,11 +225,8 @@ func TestAdministrationExposesOnlyNormalManagement(t *testing.T) {
 
 // Bulwark calls Stalwart's JMAP and OAuth endpoints from its own origin
 // (#6662). The route answers those calls with CORS headers that name that one
-// origin and allow no credentials; Stalwart's own permissive CORS stays off.
-// A wildcard origin, an allowed credential or a dropped header would widen or
-// break that, so the whole response policy is pinned in the base and in the
-// production render, where the route must also stay DNS-only on both names. The
-// pages behind the sign-on are called from no other origin, so they get HSTS alone.
+// origin and allow no credentials. Requests from other origins and native mail
+// clients still reach the same paths, with any upstream CORS headers removed.
 func TestAdministrationRouteAllowsOnlyBulwarkOrigin(t *testing.T) {
 	want := map[string]any{
 		"type": "ResponseHeaderModifier",
@@ -244,6 +241,7 @@ func TestAdministrationRouteAllowsOnlyBulwarkOrigin(t *testing.T) {
 			"add": []any{
 				map[string]any{"name": "Vary", "value": "Origin"},
 			},
+			"remove": []any{"Access-Control-Allow-Credentials", "Access-Control-Expose-Headers"},
 		},
 	}
 	for _, path := range []string{"k8s/bases/apps/private-mail-administration", "k8s/providers/hetzner/apps"} {
@@ -252,8 +250,24 @@ func TestAdministrationRouteAllowsOnlyBulwarkOrigin(t *testing.T) {
 		if !reflect.DeepEqual(spec["hostnames"], []any{"stalwart.${domain}"}) {
 			t.Fatalf("%s: the route must serve Stalwart on its own hostname only, so Bulwark's is never shared", path)
 		}
+		rules := sequence(t, spec["rules"])
+		if len(rules) != 3 {
+			t.Fatalf("%s: want matching-origin, direct and sign-in rules, got %d rules", path, len(rules))
+		}
+		bulwark, direct := mapping(t, rules[0]), mapping(t, rules[1])
+		bulwarkMatches := sequence(t, bulwark["matches"])
+		directMatches := sequence(t, direct["matches"])
+		if len(bulwarkMatches) != len(directMatches) || !reflect.DeepEqual(bulwark["backendRefs"], direct["backendRefs"]) {
+			t.Fatalf("%s: both public rules must serve the same paths and backend", path)
+		}
+		for i, match := range directMatches {
+			bulwarkMatch := map[string]any{"path": mapping(t, match)["path"], "headers": bulwarkOriginHeaders}
+			if !reflect.DeepEqual(match, map[string]any{"path": bulwarkMatch["path"]}) || !reflect.DeepEqual(bulwarkMatches[i], bulwarkMatch) {
+				t.Fatalf("%s: public path %d must differ only by the exact Bulwark origin match", path, i)
+			}
+		}
 		var responses []any
-		for _, rule := range sequence(t, spec["rules"]) {
+		for _, rule := range rules {
 			for _, filter := range sequence(t, mapping(t, rule)["filters"]) {
 				if mapping(t, filter)["type"] == "ResponseHeaderModifier" {
 					responses = append(responses, filter)
@@ -266,8 +280,19 @@ func TestAdministrationRouteAllowsOnlyBulwarkOrigin(t *testing.T) {
 				map[string]any{"name": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload"},
 			}},
 		}
-		if !reflect.DeepEqual(responses, []any{want, signOn}) {
-			t.Fatalf("%s: the response policy must be exactly HSTS and CORS for Bulwark's origin on the open paths and HSTS on the rest, got %v", path, responses)
+		directResponse := map[string]any{
+			"type": "ResponseHeaderModifier",
+			"responseHeaderModifier": map[string]any{
+				"set": []any{map[string]any{"name": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload"}},
+				"add": []any{map[string]any{"name": "Vary", "value": "Origin"}},
+				"remove": []any{
+					"Access-Control-Allow-Origin", "Access-Control-Allow-Methods", "Access-Control-Allow-Headers",
+					"Access-Control-Max-Age", "Access-Control-Allow-Credentials", "Access-Control-Expose-Headers",
+				},
+			},
+		}
+		if !reflect.DeepEqual(responses, []any{want, directResponse, signOn}) {
+			t.Fatalf("%s: want CORS only for Bulwark's origin and HSTS on all paths, got %v", path, responses)
 		}
 		if path == "k8s/providers/hetzner/apps" {
 			annotations := mapping(t, mapping(t, route["metadata"])["annotations"])
