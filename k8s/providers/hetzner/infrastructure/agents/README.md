@@ -5,7 +5,7 @@ owns the definitions of Agentic Engineer and Agent Improver. The harness selects
 a reviewed role from its pinned plugin. The manifests here bind those roles to
 provider-specific sign-in, model configuration, permissions, workers, and state.
 An app can use an existing agent by referencing its namespace and name.
-The [schedule reconciler](schedules/) applies provider and role bindings to
+The [schedule reconciler](../../apps/agent-schedules/) applies provider and role bindings to
 the kagent schedule records and is shared by the API and subscription Jobs.
 
 | Provider | Current production configuration |
@@ -14,8 +14,9 @@ the kagent schedule records and is shared by the API and subscription Jobs.
 | [Claude subscription](claude-subscription/) | Engineer and Improver share one subscription harness configuration. Their kagent schedules are paused pending production proof. |
 | [Codex subscription](codex-subscription/) | Suspended ChatGPT sign-in and execution canary. The shared roles still need a production Codex binding. |
 
-In production, Flux reconciles infrastructure prerequisites, the
-[kagent](../../../../bases/infrastructure/controllers/kagent/) and
-[Substrate](../../../../bases/infrastructure/controllers/substrate/) controllers,
-then this catalog and the apps. Each stage has its own source path and declares
-its ordering in Flux. Apps can reference the existing agent instances.
+The [kagent](../../../../bases/infrastructure/controllers/kagent/) and
+[Substrate](../../../../bases/infrastructure/controllers/substrate/) CRD
+installers run in `infrastructure-controllers`. Their runtime releases,
+databases, credentials, and this catalog reconcile in `infrastructure`.
+The `apps` stage uses the existing agent names when it reconciles the
+portfolio schedules.

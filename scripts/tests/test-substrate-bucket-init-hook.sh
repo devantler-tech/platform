@@ -11,7 +11,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-base="${root}/k8s/bases/infrastructure/controllers/substrate"
+base="${root}/k8s/bases/infrastructure/substrate"
 work="$(mktemp -d)"
 completed=0
 # Remove the work directory on exit, and fail any exit that did not reach the final PASS, so an

@@ -1,9 +1,8 @@
-# kagent's database and policies, applied before the agent-runtime stage.
+# kagent's runtime depends on its database and Substrate in this stage.
 ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - namespace.yaml
   - namespace-agentic-engineer.yaml
   - password-db-owner.yaml
   - password-db-readwrite.yaml
@@ -14,5 +13,8 @@ resources:
   - external-secret-db-coroot-monitor.yaml
   - cilium-network-policy-coroot.yaml
   - cluster.yaml
+  - helm-repository.yaml
+  - helm-release-control-plane.yaml
   - cilium-network-policy.yaml
   - cilium-network-policy-ui.yaml
+  - http-route.yaml

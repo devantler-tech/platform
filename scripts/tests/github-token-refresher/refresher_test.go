@@ -38,6 +38,7 @@ const (
 	k8s      = "../../../k8s/"
 	apps     = k8s + "providers/hetzner/apps/"
 	agents   = k8s + "providers/hetzner/infrastructure/agents/"
+	infra    = k8s + "providers/hetzner/infrastructure/"
 	leaf     = k8s + "providers/hetzner/github-tokens"
 	token    = "ghs_ExampleInstallationToken0123456789"
 	identity = "header.broker-identity.ABCXYZ019_-z"
@@ -628,7 +629,7 @@ func reviewed(t *testing.T) map[string]any {
 	}
 	// Where the gateway puts the tokens of the agents and of the Claude lane: which servers get one, and in which form.
 	var gateway []map[string]any
-	for _, layer := range []string{apps, agents} {
+	for _, layer := range []string{apps, infra} {
 		for _, doc := range build(t, layer) {
 			if raw, err := json.Marshal(doc); err != nil || doc["kind"] == "EgressPolicy" && bytes.Contains(raw, []byte(`"brokered-`)) {
 				gateway = append(gateway, doc)

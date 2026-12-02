@@ -54,13 +54,13 @@ for tool in curl docker yq; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
 
-chart="$(yq '.spec.ref.tag' "${root}/k8s/bases/infrastructure/controllers/substrate/oci-repository-control-plane.yaml")"
+chart="$(yq '.spec.ref.tag' "${root}/k8s/bases/infrastructure/substrate/oci-repository-control-plane.yaml")"
 [[ "${chart}" == "${gateway_chart}" ]] ||
   fail "Substrate's chart is ${chart}, not ${gateway_chart}: pin the gateway image that chart deploys as atenet-egress here"
 
 # The run message's store address, header and helper, exactly as a run defines them.
 prompt="$(yq '.spec.template.spec.containers[] | select(.name == "schedule") | .env[] |
-  select(.name == "PROMPT") | .value' "${dir}/../schedules/job-schedule.yaml")"
+  select(.name == "PROMPT") | .value' "${root}/k8s/providers/hetzner/apps/agent-schedules/job-schedule.yaml")"
 helper="$(grep -E '^ *(S=|A=|dav\(\) )' <<<"${prompt}" || true)"
 [[ "$(grep -c . <<<"${helper}")" == 3 ]] || fail "the run message does not define S, A and dav exactly once: ${helper}"
 [[ "${helper}" == *'S=http://lane-store.agentic-engineer.svc.cluster.local:8080'* ]] ||

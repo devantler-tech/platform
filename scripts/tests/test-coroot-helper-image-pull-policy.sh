@@ -53,12 +53,12 @@ done < <(find "${root_dir}/k8s" -type f -name '*.yaml' -exec grep -lF -- "${imag
   fail 'expected every existing Coroot curl+jq CronJob consumer to remain covered'
 
 for manifest in "${manifests[@]}"; do
-  # Consumers in the apps, agents and token layers are not Coroot helpers and are not rendered by the
-  # infrastructure overlays below, so they cannot join the render comparison.
-  # They still pull the same digest, so every container using it must be
-  # pinned and cached.
-  case "${manifest#"${root_dir}"/}" in
-    k8s/bases/apps/* | k8s/providers/*/apps/* | k8s/providers/*/infrastructure/agents/* | k8s/providers/*/github-tokens/*)
+  # The render comparison covers CronJobs in the infrastructure stages.
+  # Other consumers must still use the same pinned and cached image.
+  kind="$(yq eval -r '.kind' "${manifest}")"
+  case "${kind}:${manifest#"${root_dir}"/}" in
+    *:k8s/bases/apps/* | *:k8s/providers/*/apps/* | *:k8s/providers/*/github-tokens/* | \
+      Job:k8s/providers/*/infrastructure/agents/* | Deployment:k8s/providers/*/infrastructure/agents/*)
       entries="$(yq eval -r '.. | select(has("image")) | select(.image | test(strenv(COROOT_HELPER_IMAGE_SELECTOR))) | .image + "|" + (.imagePullPolicy // "")' "${manifest}")"
       [ -n "${entries}" ] || fail "could not read the curl+jq containers of ${manifest}"
       while IFS='|' read -r image policy; do
@@ -70,7 +70,7 @@ for manifest in "${manifests[@]}"; do
       continue
       ;;
   esac
-  [ "$(yq eval -r '.kind' "${manifest}")" = CronJob ] ||
+  [ "${kind}" = CronJob ] ||
     fail "curl+jq consumer is not a CronJob: ${manifest}"
   image="$(yq eval -r '.spec.jobTemplate.spec.template.spec.containers[] | select(.image | test(strenv(COROOT_HELPER_IMAGE_SELECTOR))) | .image' "${manifest}")"
   policy="$(yq eval -r '.spec.jobTemplate.spec.template.spec.containers[] | select(.image | test(strenv(COROOT_HELPER_IMAGE_SELECTOR))) | .imagePullPolicy' "${manifest}")"

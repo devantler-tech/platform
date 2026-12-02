@@ -101,7 +101,7 @@ func TestNodeAgentsReceiveHostUnmounts(t *testing.T) {
 		paths                      []string
 	}{
 		{"k8s/bases/infrastructure/controllers/kubescape/helm-release.yaml", "^node-agent$", "node-agent", []string{"/host", "/var", "/var/lib/kubelet"}},
-		{"k8s/bases/infrastructure/controllers/substrate/helm-release-atelet.yaml", "atelet", "atelet", []string{"/var/lib/kubelet/plugins"}},
+		{"k8s/bases/infrastructure/substrate/helm-release-atelet.yaml", "atelet", "atelet", []string{"/var/lib/kubelet/plugins"}},
 	} {
 		t.Run(tt.container, func(t *testing.T) {
 			set := propagation(t, tt.release, tt.target, tt.container)

@@ -10,9 +10,9 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-lane="${root}/k8s/providers/hetzner/infrastructure/agents/schedules"
+lane="${root}/k8s/providers/hetzner/apps/agent-schedules"
 job="${lane}/job-schedule.yaml"
-release="${root}/k8s/bases/infrastructure/controllers/kagent/helm-release-control-plane.yaml"
+release="${root}/k8s/bases/infrastructure/kagent/helm-release-control-plane.yaml"
 work="$(mktemp -d)"
 completed=0
 # Remove the work directory on exit, and fail any exit that did not reach the final PASS.

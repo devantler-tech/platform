@@ -55,7 +55,7 @@ done
 # its memory is whole, before it uploads its transcript: a run cut off there must not hold it.
 # The body this test locks with is the one the run message gives.
 prompt="$(yq '.spec.template.spec.containers[] | select(.name == "schedule") | .env[] |
-  select(.name == "PROMPT") | .value' "${dir}/../schedules/job-schedule.yaml")"
+  select(.name == "PROMPT") | .value' "${root}/k8s/providers/hetzner/apps/agent-schedules/job-schedule.yaml")"
 # at <text>: how many characters of the run message come before text, or -1 when it is missing.
 at() {
   local before="${prompt%%"$1"*}"

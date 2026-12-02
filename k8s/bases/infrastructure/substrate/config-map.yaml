@@ -4,7 +4,7 @@
 # tokens carry its external issuer, so no service account token matches it:
 # the only Substrate API client, the kagent controller, authenticates with its
 # Pod Certificate (ateApi.authorization.bootstrapOwners in
-# ../controllers/substrate/helm-release-control-plane.yaml), and nothing logs in with a token.
+# helm-release-control-plane.yaml), and nothing logs in with a token.
 apiVersion: v1
 kind: ConfigMap
 metadata:

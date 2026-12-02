@@ -3,13 +3,11 @@
 # opts in, because Substrate needs the beta Pod Certificate and
 # ClusterTrustBundle APIs its Talos patch enables, and gVisor workers.
 #
-# Prepare the certificates, secrets, database and policies before the controller
-# releases are reconciled by the production agent-runtime stage.
+# Reconcile the runtime releases alongside their certificates, secrets and database.
 ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - namespace.yaml
   - issuer.yaml
   - certificate-actor-id-ca.yaml
   - certificate-actor-id-jwt.yaml
@@ -38,6 +36,12 @@ resources:
   - password-rustfs.yaml
   - config-map.yaml
   - cluster.yaml
+  - oci-repository-atelet.yaml
+  - oci-repository-control-plane.yaml
+  - oci-repository-podcert.yaml
+  - helm-release-atelet.yaml
+  - helm-release-control-plane.yaml
+  - helm-release-podcert.yaml
   - cilium-network-policy-atelet.yaml
   - cilium-network-policy-coroot.yaml
   - cilium-network-policy-database.yaml

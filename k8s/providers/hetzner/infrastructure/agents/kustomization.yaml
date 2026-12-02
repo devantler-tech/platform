@@ -5,9 +5,6 @@ resources:
   - claude-api/
   - claude-subscription/
   - codex-subscription/
-  - schedules/
-components:
-  - ../../../../bases/components/annotations-transformers/
 transformers:
   - annotations-transformer-flux-handoff.yaml
 patches:
