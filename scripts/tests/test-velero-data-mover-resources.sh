@@ -165,6 +165,27 @@ if ! yq -N -o=json -I0 '
   fail 'the production OpenBao key backup must use the independent Secrets-only schedule'
 fi
 
+# A rebuild creates Flux and its configuration from Git and the bootstrap, so
+# the nightly backup leaves that namespace out and no restore brings it back.
+if ! yq -N -o=json -I0 '
+  select(.kind == "HelmRelease" and .metadata.namespace == "velero" and .metadata.name == "velero") |
+  .spec.values.schedules."daily-full".template
+' "${rendered_controllers}" | jq -e -s '
+  map([.includedNamespaces, .excludedNamespaces]) ==
+    [[["*"], ["kube-system", "velero", "flux-system", "longhorn-benchmark"]]]
+' >/dev/null; then
+  fail 'the nightly backup must cover every namespace except the reviewed ones'
+fi
+rebuild_restore="$(yq -er '
+  .jobs.rebuild.steps[] | select(.name == "💾 Restore the newest completed full Velero backup") | .run
+' "${root_dir}/.github/workflows/dr-rebuild.yaml")" || fail 'the rebuild restore step could not be read'
+readonly rebuild_restore
+if ! sed -n '/^apiVersion: velero.io\/v1$/,/^EOF$/p' <<<"${rebuild_restore}" | sed '$d' |
+  yq -o=json '[.kind, .spec.includedNamespaces, .spec.excludedNamespaces]' |
+  jq -e '. == ["Restore", ["*"], ["kube-system", "velero", "flux-system"]]' >/dev/null; then
+  fail 'the rebuild must not restore an archived copy of the namespaces it creates itself'
+fi
+
 rebuild_selector="${root_dir}/scripts/select-velero-rebuild-backups.jq"
 rebuild_cutoff='2026-11-22T07:30:00Z'
 rebuild_backups="$(
@@ -214,7 +235,12 @@ if ! jq 'del(.items[0]) | .items[0].spec.excludedNamespaces += ["longhorn-benchm
   jq -e '. == {full: "full-1"}' >/dev/null; then
   fail 'rebuild must admit a full archive that only left out disposable proof namespaces'
 fi
-for lookalike in actual-budget email-data openbao longhorn-benchmark-v3-1 longhorn-benchmark-v1 \
+if ! jq 'del(.items[0]) | .items[0].spec.excludedNamespaces += ["flux-system", "longhorn-benchmark"]' <<<"${rebuild_backups}" |
+  jq -e --arg cutoff "${rebuild_cutoff}" -f "${rebuild_selector}" |
+  jq -e '. == {full: "full-1"}' >/dev/null; then
+  fail 'rebuild must admit a full archive that left out the namespace a rebuild creates itself'
+fi
+for lookalike in actual-budget flux flux-system-1 email-data openbao longhorn-benchmark-v3-1 longhorn-benchmark-v1 \
   actual-budget-recovery actual-budget-recovery- actual-budget-recovery-0 actual-budget-recovery-1x \
   actual-budget-recovery-1-data x-actual-budget-recovery-1 actual-budget-recovery-12345678901234567890 \
   email-data-recovery-01 email-data-recovery-1 email-data-recovery-123456 \
