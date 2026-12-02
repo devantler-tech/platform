@@ -95,7 +95,7 @@ func TestProductionServesTheMailStoreFromEncryptedStorage(t *testing.T) {
 			}
 		}
 	}
-	production := render(t, "k8s/providers/hetzner/apps")
+	production := render(t, servingOverlay)
 	assertRetainedMailStorage(t, production)
 	original := object(t, production, "PersistentVolumeClaim", "private-mail-data")
 	if mapping(t, original["spec"])["storageClassName"] == "email-encrypted" {
