@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -109,7 +110,8 @@ func fixtureConfigurationFor(t *testing.T, policyPath string, listenerPort, back
 	if err := decoder.Decode(&patches); err != nil {
 		t.Fatal(err)
 	}
-	if len(patches) != 1 || patches[0].Op != "add" || patches[0].Path != "/spec/rules/0/filters/-" || patches[0].Value.Type != "RequestHeaderModifier" {
+	if len(patches) != 2 || patches[0].Op != "add" || patches[0].Path != "/spec/rules/0/filters/-" || patches[0].Value.Type != "RequestHeaderModifier" ||
+		patches[1].Op != "add" || patches[1].Path != "/spec/rules/1/filters/-" || !reflect.DeepEqual(patches[0].Value, patches[1].Value) {
 		t.Fatal("unsupported client identity patch")
 	}
 	policy := patches[0].Value.RequestHeaderModifier
