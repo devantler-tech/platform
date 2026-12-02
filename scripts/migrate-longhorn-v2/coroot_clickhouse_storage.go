@@ -62,6 +62,7 @@ func (r corootClickHouseReplica) queueHealthVerified() bool {
 type corootClickHouseStorageSummary struct {
 	Tables, Replicated, Local, Views int
 	MaxReplicaDelaySeconds           uint64
+	CopyConfirmation                 [2]string
 }
 
 func readClickHouseStorageRows[T any](raw []byte) ([]T, error) {

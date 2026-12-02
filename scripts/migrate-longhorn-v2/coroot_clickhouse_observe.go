@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"path"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -135,7 +137,18 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 	if sourceCurrent(ctx, c.run, source) != nil || !commandContextActive(ctx) {
 		return none, fmt.Errorf("could not verify current main after the read: %w", errCorootClickHouseStorage)
 	}
-	return classifyCorootClickHouseStorage(names, tables, replicas)
+	summary, err := classifyCorootClickHouseStorage(names, tables, replicas)
+	if err != nil {
+		return none, err
+	}
+	for ordinal := range summary.CopyConfirmation {
+		confirmation, err := corootClickHouseCopyConfirmation(before, ordinal)
+		if err != nil {
+			return none, err
+		}
+		summary.CopyConfirmation[ordinal] = confirmation
+	}
+	return summary, nil
 }
 
 func (c client) readCorootClickHouseCatalog(ctx context.Context, member corootClickHouseSource, query string) ([]byte, error) {
@@ -297,12 +310,21 @@ func corootClickHousePodUsesSource(pod object, controller benchmarkResource, rev
 		return false
 	}
 	mounts, _ := value(container, "volumeMounts").([]any)
+	const root = "/var/lib/clickhouse"
+	found := false
 	for _, raw := range mounts {
 		mount, _ := raw.(object)
-		if text(mount, "name") == "data" && text(mount, "mountPath") == "/var/lib/clickhouse" &&
-			text(mount, "subPath") == "" && text(mount, "subPathExpr") == "" && value(mount, "readOnly") != true {
-			return true
+		mountPath := path.Clean(text(mount, "mountPath"))
+		switch {
+		case mountPath == root:
+			if found || text(mount, "name") != "data" || text(mount, "mountPath") != root ||
+				text(mount, "subPath") != "" || text(mount, "subPathExpr") != "" || !falseOrAbsent(value(mount, "readOnly")) {
+				return false
+			}
+			found = true
+		case !path.IsAbs(mountPath), mountPath == "/", strings.HasPrefix(mountPath, root+"/"), strings.HasPrefix(root, mountPath+"/"):
+			return false
 		}
 	}
-	return false
+	return found
 }

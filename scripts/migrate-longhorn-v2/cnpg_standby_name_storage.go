@@ -84,7 +84,7 @@ func readUmamiNameReleaseState(ctx context.Context, j *umamiStandbyReplacementJo
 		if cnpgOwned(pod, observation.Cluster) && j.record.OtherPods[text(pod, "metadata", "name")] != benchmarkIdentity(pod) {
 			return nil, nil, errors.New("the Umami serving roster changed while retaining its previous claim")
 		}
-		if !podUsesUmamiClaim(pod, original.Claim.Name) {
+		if !podReferencesClaim(pod, original.Claim.Name) {
 			continue
 		}
 		if !requireJob || !completedUmamiJoinPod(pod, join) {
@@ -128,7 +128,7 @@ func completedUmamiReusedJoin(job, cluster object, original cnpgStandbyCutover, 
 		}
 	}
 	template := valueObject(job, "spec", "template")
-	return cnpgCondition(job, "Complete") && podUsesUmamiClaim(template, original.Claim.Name)
+	return cnpgCondition(job, "Complete") && podReferencesClaim(template, original.Claim.Name)
 }
 
 func completedUmamiJoinPod(pod object, join benchmarkResource) bool {
@@ -145,7 +145,7 @@ func completedUmamiJoinPod(pod object, join benchmarkResource) bool {
 		text(owner, "name") == join.Name && text(owner, "uid") == join.UID && value(owner, "controller") == true
 }
 
-func podUsesUmamiClaim(pod object, claim string) bool {
+func podReferencesClaim(pod object, claim string) bool {
 	mounts, _ := value(pod, "spec", "volumes").([]any)
 	for _, raw := range mounts {
 		mount, _ := raw.(object)
