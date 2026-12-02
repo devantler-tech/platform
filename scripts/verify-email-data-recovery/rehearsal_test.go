@@ -868,8 +868,8 @@ func TestRehearsalReportsRefusedRowsInReviewedWordsOnly(t *testing.T) {
 	}
 }
 
-// What the rehearsal runs is what production's activation runs: the arguments, in order,
-// where each step sees the two volumes, and the migration's memory.
+// The rehearsal's setup and server are still production's: the arguments, where the setup
+// sees its volume, and the resources.
 func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 	i := rehearsalInvocation(t)
 	output, err := exec.CommandContext(t.Context(), "kubectl", "kustomize", "../../k8s/providers/hetzner/apps/private-mail-1x").Output()
@@ -893,7 +893,8 @@ func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 		}
 	}
 	names := map[string]string{"data": "v2-data", migratedClaim: "data-1x"}
-	steps := []object{rehearsalMigrate(i, fixtureV1Image), rehearsalSetup(i, fixtureV1Image), rehearsalRetire(i, fixtureV1Image)}
+	// The migration and the retirement are done and gone from production.
+	steps := []object{rehearsalSetup(i, fixtureV1Image)}
 	if len(overlay) != len(steps) {
 		t.Fatalf("the overlay has %d steps before its server", len(overlay))
 	}
@@ -920,12 +921,7 @@ func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 		arguments, _ := overlay[n]["args"].([]any)
 		line := fmt.Sprint(append(slices.Clone(want), arguments...)...)
 		ran := fmt.Sprint(command...)
-		if n == 0 {
-			ran, line = fmt.Sprint(command[2]), strings.Join(strings.Fields(fmt.Sprintln(append(slices.Clone(want), arguments...)...)), " ")
-			if !strings.Contains(ran, line+" ||") || fmt.Sprint(arguments) != fmt.Sprint(migrateArguments) {
-				t.Errorf("the rehearsal does not run %s", line)
-			}
-		} else if ran != line {
+		if ran != line {
 			t.Errorf("the rehearsal runs %s, and production %s", ran, line)
 		}
 		if got, want := volumes(step), volumes(overlay[n]); !reflect.DeepEqual(got, want) {
@@ -937,6 +933,9 @@ func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 	}
 	if got, want := child(items(child(rehearsalServer(i, fixtureV1Image), "spec"), "containers")[0], "resources"), child(servers[0], "resources"); text(servers[0], "name") != "private-mail" || !reflect.DeepEqual(got, want) {
 		t.Errorf("the server has %v, and production %v", got, want)
+	}
+	if line := strings.TrimSpace(fmt.Sprintln(append([]any{"/usr/local/bin/private-mail-bootstrap", "migrate"}, migrateArguments...)...)); !strings.Contains(migrateScript, line+" ||") {
+		t.Errorf("the migration does not run %s", line)
 	}
 	// Nothing but the arguments selects the version, as in production.
 	secret, err := setupSecret(i, mailAccounts{})

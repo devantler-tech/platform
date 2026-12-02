@@ -12,7 +12,7 @@ patches:
       kind: StatefulSet
       name: private-mail
       namespace: private-mail
-    path: patches/adopt-migrated-store.yaml
+    path: patches/serve-migrated-store.yaml
   # The server consumes the claim now, so deployment must wait for it to bind.
   - target:
       version: v1
@@ -22,21 +22,23 @@ patches:
     patch: |-
       - op: remove
         path: /metadata/labels/platform.devantler.tech~1storage-stage
-replacements:
-  # The added containers run the server's own signed image.
-  - source:
-      kind: StatefulSet
-      name: private-mail
+  # No Pod mounts the earlier claims. On a rebuilt cluster they stay unbound, so deployment
+  # must not wait for them. Velero would copy a claim without a Pod by a snapshot each
+  # night, and fail on an unbound one.
+  - target:
+      version: v1
+      kind: PersistentVolumeClaim
+      name: private-mail-data|email-data-encrypted|email-data-encrypted-v2
       namespace: private-mail
-      fieldPath: spec.template.spec.containers.[name=private-mail].image
-    targets:
-      - select:
-          kind: StatefulSet
-          name: private-mail
-          namespace: private-mail
-        fieldPaths:
-          - spec.template.spec.initContainers.[name=migrate].image
-          - spec.template.spec.initContainers.[name=retire].image
+    patch: |-
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: earlier-claim
+        labels:
+          platform.devantler.tech/storage-stage: prepared
+          velero.io/exclude-from-backup: "true"
+replacements:
   # The drift check must declare what this setup declares.
   - source:
       kind: StatefulSet

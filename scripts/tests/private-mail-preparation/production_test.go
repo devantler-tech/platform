@@ -11,10 +11,10 @@ func TestProductionAdministrationUsesEncryptedSettings(t *testing.T) {
 	sts := object(t, objects, "StatefulSet", "private-mail")
 	pod := mapping(t, mapping(t, mapping(t, sts["spec"])["template"])["spec"])
 	initializers := sequence(t, pod["initContainers"])
-	first := mapping(t, initializers[0])["name"]
-	adopts := first == "migrate" && len(initializers) == 3 && mapping(t, initializers[2])["name"] == "retire"
-	if !adopts && (first != "select-mail-store" || len(initializers) != 2) || mapping(t, initializers[1])["name"] != "configure" || len(sequence(t, pod["containers"])) != 2 {
-		t.Fatal("production must select its store, then initialize, before serving administration through the client proxy")
+	// 1.x has one claim, and its setup refuses any other store. 0.16 first selects its store.
+	selects := len(initializers) == 2 && mapping(t, initializers[0])["name"] == "select-mail-store"
+	if !selects && len(initializers) != 1 || mapping(t, initializers[len(initializers)-1])["name"] != "configure" || len(sequence(t, pod["containers"])) != 2 {
+		t.Fatal("production must initialize its own store before serving administration through the client proxy")
 	}
 	secret := object(t, objects, "Secret", "private-mail-settings")
 	if mapping(t, secret["metadata"])["namespace"] != "private-mail" || secret["data"] != nil {
