@@ -136,7 +136,7 @@ func TestEntryHoldRefusesARouteFromAnotherRestoreBeforeAnyCommand(t *testing.T) 
 		Identity: pairedFixtureIdentityStart{Binding: binding}, Broker: pairedFixtureBrokerStart{Binding: foreign},
 		Gateway: pairedFixtureGatewayStart{pairedFixturePortalStart: pairedFixturePortalStart{Binding: binding}},
 	}
-	k := client{ctx: t.Context(), command: func(_ context.Context, args []string, input []byte) ([]byte, error) {
+	k := client{ctx: t.Context(), command: func(_ context.Context, _ []string, _ []byte) ([]byte, error) {
 		t.Fatal("foreign fixture entered the cluster command path")
 		return nil, nil
 	}}
