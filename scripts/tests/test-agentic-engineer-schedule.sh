@@ -270,26 +270,28 @@ jq -e --arg config "${config_map}" 'any(.spec.template.spec.volumes[]; .name == 
   <<<"${claude_job}" >/dev/null || fail 'the Claude Job does not use the shared schedule script'
 cat >"${work}/record-claude-entry.sh" <<'STUB'
 set -eu
-jq -cn --arg name "$NAME" --arg agent "$AGENT_NAME" --arg schedule "$SCHEDULE" --argjson paused "$PAUSED" \
-  --arg zone "$TIME_ZONE" --arg request "$REQUEST_ID" --arg prompt "$PROMPT" \
-  '{name:$name,agent:$agent,schedule:$schedule,paused:$paused,zone:$zone,request:$request,prompt:$prompt}'
+jq -cn --arg name "$NAME" --arg agent "$AGENT_NAME" --arg namespace "$AGENT_NAMESPACE" \
+  --arg schedule "$SCHEDULE" --argjson paused "$PAUSED" --arg zone "$TIME_ZONE" \
+  --arg request "$REQUEST_ID" --arg prompt "$PROMPT" \
+  '{name:$name,agent:$agent,namespace:$namespace,schedule:$schedule,paused:$paused,zone:$zone,request:$request,prompt:$prompt}'
 STUB
 claude_entrypoint="$(jq -er '.args[0]' <<<"${claude_container}")"
 shellcheck -s sh - <<<"${claude_entrypoint}"
-claude_entrypoint="$(sed 's|/schedule/reconcile-schedule.sh|"$TEST_RECONCILER"|' <<<"${claude_entrypoint}")"
-claude_entries="$(
-  export AGENT_NAMESPACE=agentic-engineer
-  export TIME_ZONE="$(jq -er '.env[] | select(.name == "TIME_ZONE").value' <<<"${claude_container}")"
-  export SCHEDULE_ENTRIES="$(jq -er '.env[] | select(.name == "SCHEDULE_ENTRIES").value' <<<"${claude_container}")"
-  export JOB_UID=claude-job-1 TEST_RECONCILER="${work}/record-claude-entry.sh"
-  sh -ec "${claude_entrypoint}"
-)"
+reconcile_path=/schedule/reconcile-schedule.sh
+test_reconcile_path="\"\$TEST_RECONCILER\""
+claude_entrypoint="${claude_entrypoint//"${reconcile_path}"/"${test_reconcile_path}"}"
+claude_environment=(JOB_UID=claude-job-1 TEST_RECONCILER="${work}/record-claude-entry.sh")
+for name in AGENT_NAMESPACE TIME_ZONE SCHEDULE_ENTRIES; do
+  value="$(jq -er --arg name "${name}" '.env[] | select(.name == $name).value' <<<"${claude_container}")"
+  claude_environment+=("${name}=${value}")
+done
+claude_entries="$(env "${claude_environment[@]}" sh -ec "${claude_entrypoint}")"
 jq -es '
   map([.name,.agent,.schedule]) == [
     ["claude-daily-ai-assistant","agentic-engineer-claude","50 * * * *"],
     ["claude-agentic-engineer-2","agentic-engineer-claude","20 * * * *"],
     ["claude-agent-improver","agent-improver-claude","0 0,6,12,18 * * *"]
-  ] and all(.[]; .paused and .zone == "Europe/Copenhagen" and
+  ] and all(.[]; .paused and .zone == "Europe/Copenhagen" and .namespace == "agentic-engineer" and
     (.name | sub("^claude-"; "")) as $entry |
     .request == ("claude-job-1-" + $entry) and (.prompt | contains($entry)))
 ' <<<"${claude_entries}" >/dev/null || fail 'the Claude Job changed a schedule, enabled a dispatch, or lost its task identity'
