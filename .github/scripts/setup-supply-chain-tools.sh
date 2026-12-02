@@ -6,7 +6,7 @@ set -euo pipefail
 # using the named release's published checksums. A version-only Renovate bump
 # fails closed; a downloaded checksum never replaces a reviewed local pin.
 # renovate: datasource=github-releases depName=sigstore/cosign extractVersion=^v(?<version>.+)$
-COSIGN_VERSION="3.1.4"
+COSIGN_VERSION="3.1.6"
 # cosign_checksums.txt: cosign-linux-amd64
 COSIGN_SHA256="424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa"
 # renovate: datasource=github-releases depName=anchore/syft extractVersion=^v(?<version>.+)$
