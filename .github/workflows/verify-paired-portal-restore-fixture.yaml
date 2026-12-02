@@ -70,8 +70,19 @@ jobs:
           umask 077
           mkdir "${RUNNER_TEMP}/paired-registry"
           export DOCKER_CONFIG="${RUNNER_TEMP}/paired-registry"
-          go build -o "${RUNNER_TEMP}/verify-paired-fixture" ./scripts/verify-portal-db-restore
+          CGO_ENABLED=0 go build -o "${RUNNER_TEMP}/verify-paired-fixture" ./scripts/verify-portal-db-restore
           "${RUNNER_TEMP}/verify-paired-fixture" --verify-paired-publication >"${RUNNER_TEMP}/paired-publication.json"
+
+      - name: Prepare both fictional backups inside the runner
+        id: source
+        shell: bash
+        env:
+          PORTAL_PAIRED_RELEASE_VERSION: ${{ inputs.release_version }}
+          PORTAL_PAIRED_RELEASE_SOURCE: ${{ inputs.release_source }}
+        run: |
+          set -euo pipefail
+          ./scripts/prepare-paired-portal-restore-source.sh
+          printf 'prepared=true\n' >>"${GITHUB_OUTPUT}"
 
       - name: Restore production kubeconfig
         shell: bash
@@ -122,6 +133,19 @@ jobs:
           "${RUNNER_TEMP}/verify-paired-fixture" --install-paired-hold >"${RUNNER_TEMP}/paired-hold.json"
           "${RUNNER_TEMP}/verify-paired-fixture" --create-paired-fixture-databases <"${RUNNER_TEMP}/paired-hold.json" >"${RUNNER_TEMP}/paired-authority.json"
 
+      - name: Import both archives under the hold and verify workspace membership
+        shell: bash
+        env:
+          PORTAL_PAIRED_NAMESPACE_UID: ${{ steps.namespace.outputs.uid }}
+          PORTAL_PAIRED_RELEASE_VERSION: ${{ inputs.release_version }}
+          PORTAL_PAIRED_RELEASE_SOURCE: ${{ inputs.release_source }}
+        run: |
+          set -euo pipefail
+          umask 077
+          "${RUNNER_TEMP}/verify-paired-fixture" --stage-paired-fixture-import \
+            <"${RUNNER_TEMP}/paired-authority.json" >"${RUNNER_TEMP}/paired-fixture-import.json"
+          jq -e '.pairedFixtureImported == true' "${RUNNER_TEMP}/paired-fixture-import.json" >/dev/null
+
       - name: Verify temporary namespace, reader and volume cleanup
         if: ${{ always() && steps.cleanup.outputs.marker != '' && steps.namespace.outcome != 'skipped' }}
         shell: bash
@@ -132,9 +156,16 @@ jobs:
           set -euo pipefail
           "${RUNNER_TEMP}/verify-paired-fixture" --cleanup-paired
 
+      - name: Erase the runner backups and fixture credentials
+        if: ${{ always() && steps.source.outputs.prepared == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf -- "${RUNNER_TEMP}/paired-fixture-archives"
+
       - name: Record the isolated fixture result
         shell: bash
         run: |
           set -euo pipefail
           jq -r '"Verified portal image: " + .image' "${RUNNER_TEMP}/paired-publication.json" >>"${GITHUB_STEP_SUMMARY}"
-          printf '\nBoth fictional databases reached Ready behind the hold. Temporary resources were removed.\n' >>"${GITHUB_STEP_SUMMARY}"
+          printf '\nBoth fictional backups were restored behind the hold. The restored portal database held the expected memberships, and temporary resources were removed.\n' >>"${GITHUB_STEP_SUMMARY}"

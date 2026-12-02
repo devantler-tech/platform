@@ -32,19 +32,7 @@ func pairedReplayNetworkPlan(run, journalAccount string) (object, error) {
 		object{"toEndpoints": []any{object{"matchLabels": portal}}, "toPorts": pairedTCPPorts(pairedPortalPort)},
 		object{"toEndpoints": []any{object{"matchLabels": identity}}, "toPorts": pairedTCPPorts(pairedProviderPort)},
 		object{"toFQDNs": []any{object{"matchName": journalHost}}, "toPorts": pairedTCPPorts(443)},
-		object{
-			"toEndpoints": []any{object{"matchLabels": object{
-				"k8s:io.kubernetes.pod.namespace": "kube-system", "k8s-app": "kube-dns",
-			}}},
-			"toPorts": []any{object{
-				"ports": []any{object{"port": "53", "protocol": "UDP"}, object{"port": "53", "protocol": "TCP"}},
-				"rules": object{"dns": []any{
-					object{"matchName": "portal-restore-rw" + zone},
-					object{"matchName": "accounts-restore" + zone},
-					object{"matchName": journalHost},
-				}},
-			}},
-		},
+		pairedDNSRule("portal-restore-rw"+zone, "accounts-restore"+zone, journalHost),
 	}
 	items := []object{
 		pairedNetworkPolicy("removal-replay-egress", ns, run, replay, "egress", egress),
@@ -80,4 +68,20 @@ func pairedNetworkPolicy(name, ns, run string, selector object, direction string
 
 func pairedTCPPorts(port int) []any {
 	return []any{object{"ports": []any{object{"port": strconv.Itoa(port), "protocol": "TCP"}}}}
+}
+
+func pairedDNSRule(names ...string) object {
+	rules := make([]any, 0, len(names))
+	for _, name := range names {
+		rules = append(rules, object{"matchName": name})
+	}
+	return object{
+		"toEndpoints": []any{object{"matchLabels": object{
+			"k8s:io.kubernetes.pod.namespace": "kube-system", "k8s-app": "kube-dns",
+		}}},
+		"toPorts": []any{object{
+			"ports": []any{object{"port": "53", "protocol": "UDP"}, object{"port": "53", "protocol": "TCP"}},
+			"rules": object{"dns": rules},
+		}},
+	}
 }
