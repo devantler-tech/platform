@@ -41,8 +41,7 @@ kubectl kustomize "${lane}" >"${work}/manifests.yaml"
 job_name=agentic-engineer-schedule
 rendered_job="$(NAME="${job_name}" yq -o=json -I=0 \
   'select(.kind == "Job" and .metadata.name == strenv(NAME))' "${work}/manifests.yaml")"
-[[ "$(jq -cer '[.spec.template.spec.containers[] | select(.name == "schedule") | .command, .args]' <<<"${rendered_job}")" \
-  == '[["/bin/sh"],["/schedule/reconcile-schedule.sh"]]' ]] ||
+[[ "$(jq -cer '[.spec.template.spec.containers[] | select(.name == "schedule") | .command, .args]' <<<"${rendered_job}")" == '[["/bin/sh"],["/schedule/reconcile-schedule.sh"]]' ]] ||
   fail 'the Job must run the shared schedule script'
 jq -e '.spec.template.spec.containers[] | select(.name == "schedule") |
   any(.volumeMounts[]; .name == "schedule" and .mountPath == "/schedule" and .readOnly == true)' \
