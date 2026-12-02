@@ -88,6 +88,13 @@ func (d *recoveryDriver) preflight(ctx context.Context) (string, error) {
 	if err != nil || !found || text(child(repo, "spec"), "volumeNamespace") != "private-mail" || text(child(repo, "spec"), "backupStorageLocation") != "default" || text(child(repo, "spec"), "repositoryType") != "kopia" || text(child(repo, "status"), "phase") != "Ready" {
 		return "", errors.New("backup-repository")
 	}
+	if !d.i.rehearsal {
+		d.stage = "backup-volume-policy"
+		policy, present, policyErr := d.lookup(ctx, "ConfigMap", recoveryBackupVolumePolicy, "velero")
+		if policyErr != nil || !present || text(child(policy, "data"), "policy.yaml") == "" {
+			return "", errors.New("backup-volume-policy")
+		}
+	}
 	if !d.i.readOnly {
 		if err = d.noBackupOverlap(ctx, time.Now()); err != nil {
 			return "", err
