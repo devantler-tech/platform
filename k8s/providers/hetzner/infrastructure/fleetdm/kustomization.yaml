@@ -1,0 +1,18 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../../bases/infrastructure/fleetdm/
+  - role-port-forward.yaml
+  - role-binding-port-forward.yaml
+patches:
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: fleetdm
+      namespace: fleetdm
+    patch: |
+      - op: add
+        path: /spec/values/mysql/primary/persistence/storageClass
+        value: hcloud

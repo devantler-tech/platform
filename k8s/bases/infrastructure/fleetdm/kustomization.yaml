@@ -5,14 +5,10 @@ resources:
   - namespace.yaml
   - helm-release.yaml
   - helm-repository.yaml
-  - http-route.yaml
+  # Enable the public device endpoint with the enrollment rollout.
+  # - http-route.yaml
   - external-secret-mysql.yaml
   - external-secret-redis.yaml
-  - external-secret-fleet-license.yaml
-  - external-secret-mysql-fleet-rotated.yaml
-  - service-account.yaml
-  - vault-dynamic-secret.yaml
   - external-secret-server-key.yaml
   - cilium-network-policy.yaml
   - pod-disruption-budget.yaml
-  - service.yaml

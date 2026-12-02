@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -36,7 +35,7 @@ func fleetImages(value any) []string {
 
 // TestPreparationUsesServerImage catches independently updated database and server
 // releases in the actual chart output, including the authored post-renderers.
-// It renders the retained opt-in app even while no production overlay enables it.
+// It uses the release rendered from the production infrastructure overlay.
 func TestPreparationUsesServerImage(t *testing.T) {
 	helmbin := os.Getenv("FLEETDM_HELM_BIN")
 	if helmbin == "" {
@@ -52,14 +51,51 @@ func TestPreparationUsesServerImage(t *testing.T) {
 		}
 		t.Skip("native Helm or kubectl is unavailable")
 	}
-	root := filepath.Join("..", "..", "..", "k8s", "bases", "apps", "fleetdm")
-	b, err := os.ReadFile(filepath.Join(root, "helm-release.yaml"))
+	tree := filepath.Join("..", "..", "..", "k8s")
+	root := filepath.Join(tree, "bases", "infrastructure", "fleetdm")
+	production := filepath.Join(tree, "providers", "hetzner", "infrastructure")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	manifest, err := exec.CommandContext(ctx, kubectlbin, "kustomize", production).Output()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("production infrastructure render failed: %v", err)
 	}
-	// Resolve the committed opt-in defaults without production configuration.
-	b = regexp.MustCompile(`\$\{[^:}]+:=([^}]+)\}`).ReplaceAll(b, []byte("$1"))
-	b = bytes.ReplaceAll(b, []byte("${domain}"), []byte("example.invalid"))
+	decoder := yaml.NewDecoder(bytes.NewReader(manifest))
+	var fleetRelease []byte
+	for {
+		var resource struct {
+			Kind     string
+			Metadata struct{ Namespace, Name string }
+		}
+		var document yaml.Node
+		if err := decoder.Decode(&document); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if err := document.Decode(&resource); err != nil {
+			t.Fatal(err)
+		}
+		if resource.Metadata.Namespace != "fleetdm" {
+			continue
+		}
+		switch resource.Kind {
+		case "HTTPRoute":
+			t.Fatal("Fleet must stay off the public Gateway during setup")
+		case "HelmRelease":
+			if resource.Metadata.Name != "fleetdm" || fleetRelease != nil {
+				t.Fatal("expected one Fleet HelmRelease under production infrastructure")
+			}
+			fleetRelease, err = yaml.Marshal(&document)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if fleetRelease == nil {
+		t.Fatal("production infrastructure does not reconcile Fleet")
+	}
+	fleetRelease = bytes.ReplaceAll(fleetRelease, []byte("${domain}"), []byte("example.invalid"))
 	var release struct {
 		Spec struct {
 			Chart struct {
@@ -76,13 +112,13 @@ func TestPreparationUsesServerImage(t *testing.T) {
 			} `yaml:"postRenderers"`
 		}
 	}
-	if err := yaml.Unmarshal(b, &release); err != nil {
+	if err := yaml.Unmarshal(fleetRelease, &release); err != nil {
 		t.Fatal(err)
 	}
 	if len(release.Spec.PostRenderers) != 1 {
 		t.Fatal("multiple post-renderer stages need a separate ordered evaluation")
 	}
-	b, err = os.ReadFile(filepath.Join(root, "helm-repository.yaml"))
+	b, err := os.ReadFile(filepath.Join(root, "helm-repository.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,6 +209,7 @@ func TestPreparationUsesServerImage(t *testing.T) {
 			}
 			decoder = yaml.NewDecoder(bytes.NewReader(out))
 			var deployment []byte
+			var persistentMySQL, internalCache bool
 			for {
 				var doc map[string]any
 				if err := decoder.Decode(&doc); err == io.EOF {
@@ -181,6 +218,30 @@ func TestPreparationUsesServerImage(t *testing.T) {
 					t.Fatal(err)
 				}
 				metadata, _ := doc["metadata"].(map[string]any)
+				if doc["kind"] == "StatefulSet" && metadata["name"] == "fleetdm-mysql" {
+					var statefulSet struct {
+						Spec struct {
+							VolumeClaimTemplates []struct {
+								Spec struct {
+									StorageClassName string `yaml:"storageClassName"`
+								}
+							} `yaml:"volumeClaimTemplates"`
+						}
+					}
+					data, err := yaml.Marshal(doc)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := yaml.Unmarshal(data, &statefulSet); err != nil {
+						t.Fatal(err)
+					}
+					claims := statefulSet.Spec.VolumeClaimTemplates
+					persistentMySQL = len(claims) == 1 && claims[0].Spec.StorageClassName == "hcloud"
+				}
+				if doc["kind"] == "Service" && metadata["name"] == "fleetdm-valkey" {
+					spec, _ := doc["spec"].(map[string]any)
+					internalCache = spec["type"] == "ClusterIP"
+				}
 				if doc["kind"] == "Deployment" && metadata["name"] == "fleet" {
 					if deployment != nil {
 						t.Fatal("multiple Fleet Deployments rendered")
@@ -190,6 +251,9 @@ func TestPreparationUsesServerImage(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+			}
+			if !persistentMySQL || !internalCache {
+				t.Fatal("Fleet needs its Hetzner-backed MySQL volume and internal Valkey service")
 			}
 			if deployment == nil {
 				t.Fatal("chart rendered no Fleet Deployment")
