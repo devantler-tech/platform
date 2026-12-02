@@ -56,6 +56,9 @@ check_destination() {
   [[ -z "$present" ]]
 }
 
+# A legacy source can carry a SELinux label that the destination does not use.
+# Keep every other readable attribute in the comparison. If extraction cannot
+# preserve one, the archive digests differ and the cutover stops.
 archive() (
   local root=$1
   shift
@@ -64,7 +67,35 @@ archive() (
     sort -z |
     tar --create --file=- --one-file-system --sort=name --null --files-from=- \
       --format=posix --pax-option='exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime' \
-      --numeric-owner --acls --xattrs "$@"
+      --numeric-owner --acls --xattrs --xattrs-exclude='security.selinux' "$@"
+)
+
+# Name what differs between two copies, never a file: types and names, modes,
+# owners, sizes, times or contents. Nothing named leaves ACLs and attributes.
+differences() {
+  local source=$1 target=$2 facet format found=()
+  for facet in names modes owners sizes times contents; do
+    case "$facet" in
+      names) format='%y %P\n' ;;
+      modes) format='%m %P\n' ;;
+      owners) format='%U:%G %P\n' ;;
+      sizes) format='%s %P\n' ;;
+      times) format='%T@ %P\n' ;;
+      contents) format='' ;;
+    esac
+    [[ "$(facet_digest "$source" "$facet" "$format")" == "$(facet_digest "$target" "$facet" "$format")" ]] ||
+      found+=("$facet")
+  done
+  (IFS=, && printf '%s' "${found[*]:-attributes}")
+}
+
+facet_digest() (
+  cd "$1" || return 1
+  case "$2" in
+    sizes) find . -xdev -path ./lost+found -prune -o -type f -printf "$3" ;;
+    contents) find . -xdev -path ./lost+found -prune -o -type f -print0 | xargs -0 -r sha256sum ;;
+    *) find . -xdev -mindepth 1 -path ./lost+found -prune -o -printf "$3" ;;
+  esac | sort | sha256sum
 )
 
 copy_checked() {
@@ -76,7 +107,7 @@ copy_checked() {
     --acls --xattrs --same-permissions --no-same-owner || fail "$name=write"
   sync -f "$target" || fail "$name=flush"
   after=$(archive "$target" | sha256sum) || fail "$name=reread"
-  [[ "$before" == "$after" ]] || fail "$name=differs"
+  [[ "$before" == "$after" ]] || fail "$name=differs:$(differences "$source" "$target")"
 }
 
 [[ "$(id -u)" == 100 && "$(id -g)" == 1000 ]] || fail identity
