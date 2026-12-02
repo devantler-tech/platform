@@ -23,7 +23,8 @@ func restrictedFixturePod(user int) object {
 		"dnsConfig": object{"options": []any{object{"name": "ndots", "value": "1"}}},
 		"securityContext": object{
 			"runAsNonRoot": true, "runAsUser": user, "runAsGroup": user, "fsGroup": user,
-			"seccompProfile": object{"type": "RuntimeDefault"},
+			"fsGroupChangePolicy": "OnRootMismatch",
+			"seccompProfile":      object{"type": "RuntimeDefault"},
 		},
 	}
 }
@@ -31,7 +32,10 @@ func restrictedFixturePod(user int) object {
 func restrictedFixtureContainer() object {
 	return object{
 		"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true,
-		"capabilities": object{"drop": []any{"ALL"}},
+		"runAsNonRoot":   true,
+		"capabilities":   object{"drop": []any{"ALL"}},
+		"seccompProfile": object{"type": "RuntimeDefault"},
+		"seLinuxOptions": object{},
 	}
 }
 

@@ -3,13 +3,17 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"slices"
 	"testing"
+
+	"sigs.k8s.io/yaml"
 )
 
 func TestPairedFixtureNetworkInventoryRefusesUnplannedIngress(t *testing.T) {
 	for _, fault := range []string{"", "extra Cilium policy", "extra standard policy", "changed policy",
-		"missing policy", "duplicated policy", "secondary specification", "replaced hold", "partial inventory"} {
+		"missing policy", "duplicated policy", "secondary specification", "replaced hold", "partial inventory",
+		"changed default deny", "foreign baseline", "missing baseline"} {
 		t.Run(fault, func(t *testing.T) {
 			f := newPairedReplayEvidenceFixture(t)
 			binding := f.proof.Binding
@@ -25,7 +29,9 @@ func TestPairedFixtureNetworkInventoryRefusesUnplannedIngress(t *testing.T) {
 				}
 				admitted = append(admitted, resource)
 			}
-			kubePolicies := []object{}
+			baseline := generatedFixtureTestPolicies(t, binding)
+			admitted = append(admitted, baseline[:3]...)
+			kubePolicies := []object{baseline[3]}
 			switch fault {
 			case "extra Cilium policy":
 				admitted = append(admitted, object{"metadata": object{"name": "unplanned"}})
@@ -41,6 +47,12 @@ func TestPairedFixtureNetworkInventoryRefusesUnplannedIngress(t *testing.T) {
 				admitted[len(admitted)-1]["specs"] = []any{object{"ingress": []any{object{}}}}
 			case "replaced hold":
 				admitted[0]["metadata"].(object)["uid"] = brokerTestUID(90)
+			case "changed default deny":
+				kubePolicies[0]["spec"].(object)["ingress"] = []any{object{}}
+			case "foreign baseline":
+				baseline[1]["metadata"].(object)["labels"].(object)["generate.kyverno.io/trigger-uid"] = brokerTestUID(90)
+			case "missing baseline":
+				admitted = admitted[:len(admitted)-1]
 			}
 			slices.Reverse(admitted)
 			observe := f.client.command
@@ -61,4 +73,50 @@ func TestPairedFixtureNetworkInventoryRefusesUnplannedIngress(t *testing.T) {
 			}
 		})
 	}
+}
+
+func generatedFixtureTestPolicies(t *testing.T, binding pairedRestoreBinding) []object {
+	t.Helper()
+	const path = "../../k8s/bases/infrastructure/cluster-policies/best-practices/add-default-deny.yaml"
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policy struct {
+		Spec struct {
+			Rules []struct {
+				Name     string
+				Generate struct {
+					APIVersion string
+					Kind       string
+					Name       string
+					Data       object
+				}
+			}
+		}
+	}
+	if err := yaml.Unmarshal(raw, &policy); err != nil {
+		t.Fatal(err)
+	}
+	if len(policy.Spec.Rules) != 4 {
+		t.Fatal("expected the four generated platform network policies")
+	}
+	resources := make([]object, 0, len(policy.Spec.Rules))
+	for index, rule := range policy.Spec.Rules {
+		generate := rule.Generate
+		resources = append(resources, object{
+			"apiVersion": generate.APIVersion, "kind": generate.Kind, "spec": generate.Data["spec"],
+			"metadata": object{
+				"name": generate.Name, "namespace": fixturePairedNamespace, "uid": brokerTestUID(80 + index), "generation": 1,
+				"labels": object{
+					"app.kubernetes.io/managed-by":     "kyverno",
+					"generate.kyverno.io/policy-name":  "add-default-deny",
+					"generate.kyverno.io/rule-name":    rule.Name,
+					"generate.kyverno.io/trigger-kind": "Namespace",
+					"generate.kyverno.io/trigger-uid":  binding.NamespaceUID,
+				},
+			},
+		})
+	}
+	return resources
 }
