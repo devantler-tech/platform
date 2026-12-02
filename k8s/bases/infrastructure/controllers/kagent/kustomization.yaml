@@ -6,3 +6,4 @@ resources:
   - oci-repository-crds.yaml
   - helm-release-crds.yaml
   - helm-release-control-plane.yaml
+  - http-route.yaml

@@ -38,9 +38,6 @@ resources:
   - aws/
   # Owner-only scripted zone trial; public packages need no registry credential fanout.
   - world-at-ruin/
-  # Apply shared agents after kagent, Substrate, and their data stores are ready.
-  # Retain this Flux inventory while the sources move (#7010).
-  - ../infrastructure/agents/
   # Default-off disposable proof for user namespaces + Longhorn idmapped mounts
   # (platform#2599). Activate in a short-lived PR by uncommenting this resource,
   # capture the completed Job's logs, then remove it again so its generic

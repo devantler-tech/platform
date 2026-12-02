@@ -3,8 +3,8 @@
 # opts in, because Substrate needs the beta Pod Certificate and
 # ClusterTrustBundle APIs its Talos patch enables, and gVisor workers.
 #
-# Reconcile the controller bundle alongside its certificates, External Secrets
-# and CNPG database. Its releases order themselves through dependsOn.
+# Prepare the certificates, secrets, database and policies before the controller
+# releases are reconciled by the production agent-runtime stage.
 ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -38,7 +38,6 @@ resources:
   - password-rustfs.yaml
   - config-map.yaml
   - cluster.yaml
-  - ../controllers/substrate/
   - cilium-network-policy-atelet.yaml
   - cilium-network-policy-coroot.yaml
   - cilium-network-policy-database.yaml

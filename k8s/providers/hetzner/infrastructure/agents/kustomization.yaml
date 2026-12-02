@@ -6,3 +6,21 @@ resources:
   - claude-subscription/
   - codex-subscription/
   - schedules/
+components:
+  - ../../../../bases/components/annotations-transformers/
+transformers:
+  - annotations-transformer-flux-handoff.yaml
+patches:
+  # Keep the protection metadata on the live placeholders while the token
+  # refresher remains the only writer of their data.
+  - target:
+      kind: Secret
+      namespace: agentic-engineer
+      name: brokered-(claude-)?github-token
+    patch: |-
+      - op: test
+        path: /metadata/annotations/kustomize.toolkit.fluxcd.io~1ssa
+        value: IfNotPresent
+      - op: replace
+        path: /metadata/annotations/kustomize.toolkit.fluxcd.io~1ssa
+        value: Merge

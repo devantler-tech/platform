@@ -1,0 +1,10 @@
+---
+apiVersion: builtin
+kind: AnnotationsTransformer
+metadata:
+  name: protect-agents-during-flux-handoff
+annotations:
+  kustomize.toolkit.fluxcd.io/prune: disabled
+fieldSpecs:
+  - path: metadata/annotations
+    create: true

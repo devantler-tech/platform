@@ -88,15 +88,35 @@ done
 # Production is built from an artifact that holds no other files than these, so the layer must not need any.
 cp -R "${root}/k8s" "${work}/artifact"
 find "${work}/artifact" -type f ! -name '*.yaml' ! -name '*.yml' ! -name '*.json' -delete
-kubectl kustomize "${work}/artifact/providers/hetzner/apps" >/dev/null || fail 'the layer needs a file that production does not get'
-for layer in apps infrastructure; do
-  kubectl kustomize "${root}/k8s/providers/hetzner/${layer}" >"${work}/${layer}.yaml"
+for layer in apps infrastructure infrastructure/agents infrastructure/controllers/agent-runtime; do
+  kubectl kustomize "${work}/artifact/providers/hetzner/${layer}" >"${work}/${layer##*/}.yaml" ||
+    fail "${layer} needs a file that production does not get"
 done
-[[ "$(yq 'select(.kind == "Agent" and .metadata.name == "claude-engineer").metadata.name' "${work}/apps.yaml")" == claude-engineer ]] ||
-  fail 'the layer does not have the lane'
+kubectl kustomize "${work}/artifact/clusters/prod" >"${work}/prod.yaml"
+yq -o=json -I=0 'select(.kind == "Kustomization")' "${work}/prod.yaml" |
+  jq -ser 'map({key: .metadata.name, value: .spec}) | from_entries |
+    .["agent-runtime"].path == "providers/hetzner/infrastructure/controllers/agent-runtime" and
+    .["agent-runtime"].dependsOn == [{"name": "infrastructure"}] and
+    .agents.path == "providers/hetzner/infrastructure/agents" and
+    .agents.dependsOn == [{"name": "agent-runtime"}] and
+    any(.apps.dependsOn[]; .name == "agents")' >/dev/null ||
+  fail 'the production Flux stage dependencies are incorrect'
+[[ -z "$(yq 'select(.kind == "HelmRelease" and (.metadata.namespace == "kagent" or .metadata.namespace == "ate-system")).metadata.name' "${work}/infrastructure.yaml")" ]] ||
+  fail 'the prerequisite stage still imports the agent runtimes'
+[[ "$(yq 'select(.kind == "HelmRelease" and .metadata.name == "kagent").metadata.name' "${work}/agent-runtime.yaml")" == kagent ]] ||
+  fail 'the agent-runtime stage does not have the kagent controller'
+[[ -z "$(yq 'select(.kind == "Agent").metadata.name' "${work}/apps.yaml")" ]] ||
+  fail 'the apps stage still applies a shared agent'
+[[ "$(yq 'select(.kind == "Agent" and .metadata.name == "claude-engineer").metadata.name' "${work}/agents.yaml")" == claude-engineer ]] ||
+  fail 'the agents stage does not have the lane'
+{
+  cat "${work}/apps.yaml"
+  printf '\n---\n'
+  cat "${work}/agents.yaml"
+} >"${work}/consumers.yaml"
 yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "allow-egress-gateway")' "${work}/infrastructure.yaml" |
   holds 'the gateway may not reach the store' '[.spec.egress[] | select(has("toPorts") | not) | .toEndpoints[]?.matchLabels] | any(. == {"k8s:io.kubernetes.pod.namespace": "kagent-credentials"})'
-yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/apps.yaml" >"${work}/egress.json"
+yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/consumers.yaml" >"${work}/egress.json"
 jq -se '(map(select(.metadata.name == "claude-sign-in")) | length == 1) and (length >= 4)' "${work}/egress.json" >/dev/null || fail 'the egress policies were not all examined'
 jq -se '[.[] | select(.metadata.name != "claude-sign-in") | .spec.destinations[].origin | select(test("//(claude-sign-in|[*])[.]kagent-credentials[.]svc"))] == []' "${work}/egress.json" >/dev/null ||
   fail 'another egress policy covers the store'
@@ -118,7 +138,7 @@ done
   fail 'the lane makes another secret of its own than its empty token'
 network="$(object CiliumNetworkPolicy allow-claude-sign-in)"
 holds 'the store reaches something, or takes requests from more than the gateway' '.spec.enableDefaultDeny == {"ingress": true, "egress": true} and (.spec | has("egress") | not) and .spec.ingress == [{"fromEndpoints": [{"matchLabels": {"app": "atenet-egress", "k8s:io.kubernetes.pod.namespace": "ate-system"}}], "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}]}] and .spec.endpointSelector == {"matchLabels": {"app.kubernetes.io/name": "claude-sign-in"}}' <<<"${network}"
-[[ "$(yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" or .kind == "NetworkPolicy" or .kind == "CiliumClusterwideNetworkPolicy")' "${work}/apps.yaml" | jq -r 'select(.metadata.namespace == "kagent-credentials" or .kind == "CiliumClusterwideNetworkPolicy") | select((.spec.endpointSelector // .spec.podSelector) as $selector | (($selector.matchLabels // {}) | with_entries(.key |= sub("^(k8s|any):"; ""))) as $labels | ($labels | length) == 0 or $labels["app.kubernetes.io/name"] == "claude-sign-in") | .metadata.name')" == allow-claude-sign-in ]] ||
+[[ "$(yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" or .kind == "NetworkPolicy" or .kind == "CiliumClusterwideNetworkPolicy")' "${work}/consumers.yaml" | jq -r 'select(.metadata.namespace == "kagent-credentials" or .kind == "CiliumClusterwideNetworkPolicy") | select((.spec.endpointSelector // .spec.podSelector) as $selector | (($selector.matchLabels // {}) | with_entries(.key |= sub("^(k8s|any):"; ""))) as $labels | ($labels | length) == 0 or $labels["app.kubernetes.io/name"] == "claude-sign-in") | .metadata.name')" == allow-claude-sign-in ]] ||
   fail 'another network policy selects the store'
 deployment="$(object Deployment claude-sign-in)"
 pod="$(jq -c '.spec.template.spec' <<<"${deployment}")"

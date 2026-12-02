@@ -3,6 +3,8 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../base
+  - flux-kustomization-agent-runtime.yaml
+  - flux-kustomization-agents.yaml
   # Production-only leaf health signal; nothing depends on it (platform#6269).
   - flux-kustomization-platform-health.yaml
   # Production-only leaf that applies the GitHub token broker's pods, so a
@@ -15,6 +17,16 @@ resources:
 # Template inputs for this cluster. cluster-meta drives the replacements
 # below; it is annotated local-config and never applied to the cluster.
 patches:
+  - target:
+      group: kustomize.toolkit.fluxcd.io
+      kind: Kustomization
+      name: apps
+      namespace: flux-system
+    patch: |
+      - op: add
+        path: /spec/dependsOn/-
+        value:
+          name: agents
   - patch: |
       apiVersion: v1
       kind: ConfigMap
@@ -27,7 +39,7 @@ patches:
   # Prod has heavier components (Longhorn, Coroot's operator + ClickHouse +
   # Prometheus, etc.) that need more time to reconcile than the 3m base
   # timeout allows; adding margin gives the full chain
-  # (infrastructure-controllers → infrastructure → apps) room to complete
+  # (infrastructure-controllers → infrastructure → agent-runtime → agents → apps) room to complete
   # within the ksail connection.timeout (35m). `apps` itself inherits the base
   # 30m recovery window required by the retained Umami bootstrap Job.
   - patch: |
