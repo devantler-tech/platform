@@ -51,5 +51,11 @@ func pairedFixtureDatabase(run, namespace, image, name, database, owner string) 
 	spec := restoreClusterSpec(image, "10Gi")
 	spec["inheritedMetadata"] = object{"labels": pairedFixtureDatabaseLabels(run)}
 	spec["bootstrap"] = object{"initdb": object{"database": database, "owner": owner}}
+	if database == databaseName {
+		spec["managed"] = object{"roles": []any{object{
+			"name": "portal_runtime", "ensure": "present", "login": true, "inherit": false,
+			"passwordSecret": object{"name": "paired-fixture-portal-runtime"},
+		}}}
+	}
 	return object{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "metadata": metadata(name, namespace, run), "spec": spec}
 }

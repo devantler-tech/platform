@@ -46,6 +46,13 @@ func TestPairedFixtureDatabasePlan(t *testing.T) {
 			t.Fatalf("unsafe restore destination %s", expected.name)
 		}
 	}
+	roles, _ := value(items[1], "spec", "managed", "roles").([]any)
+	if len(roles) != 1 || !reflect.DeepEqual(roles[0], object{
+		"name": "portal_runtime", "ensure": "present", "login": true, "inherit": false,
+		"passwordSecret": object{"name": "paired-fixture-portal-runtime"},
+	}) || value(items[2], "spec", "managed") != nil {
+		t.Fatal("paired destinations do not preserve the scoped portal runtime login")
+	}
 }
 
 func TestPairedFixtureDatabasePlanRequiresOriginalIsolationAndReclaimedStorage(t *testing.T) {

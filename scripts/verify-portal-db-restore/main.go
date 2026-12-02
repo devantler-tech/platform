@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -696,6 +697,8 @@ func main() {
 		}
 		mode := "prove"
 		switch {
+		case len(os.Args) == 2 && os.Args[1] == "--import-paired-fixture":
+			mode = "import-paired-fixture"
 		case len(os.Args) == 2 && os.Args[1] == "--run-paired-replay":
 			mode = "run-paired-replay"
 		case len(os.Args) == 2 && (os.Args[1] == "--create-paired-namespace" || os.Args[1] == "--install-paired-hold"):
@@ -732,6 +735,17 @@ func main() {
 		}}
 		stage = mode
 		switch mode {
+		case "import-paired-fixture":
+			var input pairedFixtureImport
+			if !readPairedRestoreInput(os.Stdin, &input) {
+				return errRefused
+			}
+			directory := filepath.Join(os.Getenv("RUNNER_TEMP"), "paired-fixture-archives")
+			if err := k.importPairedFixture(run, directory, input); err != nil {
+				return err
+			}
+			fmt.Println(`{"pairedFixtureImported":true}`)
+			return nil
 		case "run-paired-replay":
 			var launch pairedReplayLaunch
 			if !readPairedRestoreInput(os.Stdin, &launch) {

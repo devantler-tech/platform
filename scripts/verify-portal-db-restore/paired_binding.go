@@ -79,13 +79,15 @@ func (k client) bindPairedRestore(run string, authority pairedRestoreAuthority) 
 	if err != nil || !validPairedRestoreNamespace(run, namespace) || str(namespace, "metadata", "uid") != authority.NamespaceUID {
 		return pairedRestoreBinding{}, errRefused
 	}
-	if !k.pairedRestoreClusterReady(run, ns, "portal-restore", authority.Portal) ||
-		!k.pairedRestoreClusterReady(run, ns, "identity-restore", authority.Identity) {
+	if _, err := k.pairedRestoreCluster(run, ns, "portal-restore", authority.Portal); err != nil {
+		return pairedRestoreBinding{}, errRefused
+	}
+	if _, err := k.pairedRestoreCluster(run, ns, "identity-restore", authority.Identity); err != nil {
 		return pairedRestoreBinding{}, errRefused
 	}
 	portal, err := k.get(ns, "services", "portal-restore-rw")
 	if err != nil || !pairedServiceRoutesTo(portal, run, ns, "portal-restore-rw", pairedPortalPort, pairedPortalPort, pairedPortalSelector()) ||
-		!pairedPortalOwnsService(portal, authority.Portal.UID) {
+		!pairedClusterOwns(portal, "portal-restore", authority.Portal.UID) {
 		return pairedRestoreBinding{}, errRefused
 	}
 	identity, err := k.get(ns, "services", "accounts-restore")
@@ -142,10 +144,13 @@ func (r pairedRestoreRevision) matches(o object) bool {
 	return str(o, "metadata", "uid") == r.UID && value(o, "metadata", "generation") == float64(r.Generation)
 }
 
-func (k client) pairedRestoreClusterReady(run, namespace, name string, revision pairedRestoreRevision) bool {
+func (k client) pairedRestoreCluster(run, namespace, name string, revision pairedRestoreRevision) (object, error) {
 	cluster, err := k.get(namespace, "clusters.postgresql.cnpg.io", name)
-	return err == nil && matchesPairedResource(cluster, "postgresql.cnpg.io/v1", "Cluster", run, namespace, name) &&
-		revision.matches(cluster) && ready(cluster, "Ready")
+	if err != nil || !matchesPairedResource(cluster, "postgresql.cnpg.io/v1", "Cluster", run, namespace, name) ||
+		!revision.matches(cluster) || !ready(cluster, "Ready") {
+		return nil, errRefused
+	}
+	return cluster, nil
 }
 
 func pairedServiceRoutesTo(service object, run, namespace, name string, port, targetPort int, selector object) bool {
@@ -163,13 +168,13 @@ func pairedServiceRoutesTo(service object, run, namespace, name string, port, ta
 	return value(route, "port") == float64(port) && value(route, "targetPort") == float64(targetPort) && str(route, "protocol") == "TCP"
 }
 
-func pairedPortalOwnsService(service object, clusterUID string) bool {
-	owners, _ := value(service, "metadata", "ownerReferences").([]any)
+func pairedClusterOwns(resource object, cluster, clusterUID string) bool {
+	owners, _ := value(resource, "metadata", "ownerReferences").([]any)
 	for _, item := range owners {
 		owner, _ := item.(object)
 		if owner["controller"] == true {
 			return str(owner, "apiVersion") == "postgresql.cnpg.io/v1" && str(owner, "kind") == "Cluster" &&
-				str(owner, "name") == "portal-restore" && str(owner, "uid") == clusterUID
+				str(owner, "name") == cluster && str(owner, "uid") == clusterUID
 		}
 	}
 	return false
