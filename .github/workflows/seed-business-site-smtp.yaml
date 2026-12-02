@@ -93,7 +93,9 @@ jobs:
           unset KUBE_CONFIG
 
           stage=stable-api
-          bash scripts/use-prod-stable-api-endpoint.sh >/dev/null || fail
+          if ! ./scripts/use-prod-stable-api-endpoint.sh >/dev/null; then
+            fail
+          fi
           unset HCLOUD_TOKEN
           stage=openbao-connection
           kubectl --context=admin@prod -n openbao port-forward --address=127.0.0.1 service/openbao-active 38200:8200 \
