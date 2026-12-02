@@ -117,7 +117,7 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 			// raised during that snapshot must still hold the observation.
 			rawErrors, err := c.readCorootClickHouseCatalog(ctx, member, corootClickHouseKeeperErrorQuery)
 			if err != nil {
-				return none, fmt.Errorf("Keeper error time query failed for member %d: %w", i, errCorootClickHouseStorage)
+				return none, fmt.Errorf("could not read the Keeper error time for member %d: %w", i, errCorootClickHouseStorage)
 			}
 			times, err := readClickHouseStorageRows[corootClickHouseKeeperError](rawErrors)
 			if err != nil || len(times) != 1 {
