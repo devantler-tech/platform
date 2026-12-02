@@ -179,6 +179,21 @@ func TestOpenBaoStageRetirementRequiresNativeExclusivity(t *testing.T) {
 			pv := f.objects["persistentvolumes/"+f.previous.Destinations[1].DestinationPV.Name]
 			valueObject(pv, "spec")["persistentVolumeReclaimPolicy"] = "Delete"
 		}},
+		{name: "another PV aliases the same backend", change: func(f *openBaoRestartFixture, storage *openBaoCopyStorage) {
+			backend := f.previous.Destinations[1].DestinationVolume.Name
+			storage.pvs = append(storage.pvs, object{"metadata": object{"name": "different-pv"},
+				"spec": object{"csi": object{"driver": "driver.longhorn.io", "volumeHandle": backend}}})
+		}},
+		{name: "another PV reserves the staging claim", change: func(f *openBaoRestartFixture, storage *openBaoCopyStorage) {
+			claim := f.previous.Destinations[1].StagingClaim
+			storage.pvs = append(storage.pvs, object{"metadata": object{"name": "different-pv"},
+				"spec": object{"claimRef": object{"name": claim.Name, "namespace": claim.Namespace}}})
+		}},
+		{name: "another namespace requests the same PV", change: func(f *openBaoRestartFixture, _ *openBaoCopyStorage) {
+			pv := f.previous.Destinations[1].DestinationPV.Name
+			f.add("persistentvolumeclaims", object{"metadata": object{"name": "claim-from-another-namespace", "namespace": "other"},
+				"spec": object{"volumeName": pv}})
+		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newOpenBaoRestartFixture(t)

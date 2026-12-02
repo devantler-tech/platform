@@ -159,8 +159,15 @@ func readBoundOpenBaoRetirementAssets(ctx context.Context, c client, selection o
 	if err := verifyOpenBaoDestinationsDetached(ctx, c, selection.destinations); err != nil {
 		return assets, err
 	}
+	claims, err := c.list(ctx, "persistentvolumeclaims", "*")
+	if err != nil {
+		return assets, err
+	}
 	desired := openBaoStagingClaims(selection.archived.Plan.stagingOwner())
 	for index, target := range selection.destinations {
+		if !onlyOpenBaoRetirementBinding(target, storage.pvs, claims) {
+			return [2]nativeRestoreDetachedObservation{}, errOpenBaoProviderStorage
+		}
 		claim, err := storage.claimForRelease(target.StagingClaim, target.DestinationPV, "longhorn-v2", "driver.longhorn.io",
 			target.DestinationVolume.Name, target.Source.Bytes)
 		if err != nil || !matchOpenBaoStagedClaim(claim, desired[index]) {
@@ -171,4 +178,26 @@ func readBoundOpenBaoRetirementAssets(ctx context.Context, c client, selection o
 		}
 	}
 	return assets, nil
+}
+
+func onlyOpenBaoRetirementBinding(target openBaoStorageRebind, pvs, claims []object) bool {
+	for _, pv := range pvs {
+		ref := valueObject(valueObject(pv, "spec"), "claimRef")
+		aliasesBackend := text(pv, "spec", "csi", "volumeHandle") == target.DestinationVolume.Name
+		referencesClaim := text(ref, "namespace") == target.StagingClaim.Namespace && text(ref, "name") == target.StagingClaim.Name
+		if (aliasesBackend || referencesClaim) && benchmarkIdentity(pv) != target.DestinationPV {
+			return false
+		}
+	}
+	found := false
+	for _, claim := range claims {
+		if text(claim, "spec", "volumeName") != target.DestinationPV.Name {
+			continue
+		}
+		if found || benchmarkIdentity(claim) != target.StagingClaim {
+			return false
+		}
+		found = true
+	}
+	return found
 }
