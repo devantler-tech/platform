@@ -74,17 +74,6 @@ patches:
           kind: Secret
           name: variables-gateway-receiver
           optional: false
-  # Umami's provisioner removes prune annotations from its Lease. Pause
-  # garbage collection for the old owner until Flux has transferred Umami
-  # to infrastructure and cleared it from the apps inventory (#7000).
-  - patch: |
-      apiVersion: kustomize.toolkit.fluxcd.io/v1
-      kind: Kustomization
-      metadata:
-        name: apps
-        namespace: flux-system
-      spec:
-        prune: false
 
 replacements:
   # Point apps / infrastructure / infrastructure-controllers Flux Kustomizations
