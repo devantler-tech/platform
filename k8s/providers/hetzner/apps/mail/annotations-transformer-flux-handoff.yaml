@@ -1,0 +1,11 @@
+---
+apiVersion: builtin
+kind: AnnotationsTransformer
+metadata:
+  name: stalwart-flux-handoff
+annotations:
+  # Remove the temporary protection after verifying infrastructure ownership (#6997).
+  kustomize.toolkit.fluxcd.io/prune: disabled
+fieldSpecs:
+  - path: metadata/annotations
+    create: true
