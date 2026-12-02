@@ -86,7 +86,7 @@ probe_command="$(jq -r '.spec.template.spec.containers[0].command | if .[0:2] ==
 hosts='["api.github.com","auth.openai.com","chatgpt.com","github.com","release-assets.githubusercontent.com"]'
 [[ "$(yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" or .kind == "CiliumClusterwideNetworkPolicy" or .kind == "NetworkPolicy") | .metadata.name' "${work}/rendered.yaml" | sort | tr '\n' ' ')" == '"codex-egress" "codex-engineer" ' ]] ||
   fail 'the lane has another network policy, whose rules would be added to these'
-object CiliumNetworkPolicy codex-engineer | holds 'a run may reach something else than the egress proxy' '(has("specs") | not) and .spec == {
+object CiliumNetworkPolicy codex-engineer | holds 'a run may reach something else than the egress proxy' '(has("specs") | not) and .metadata.namespace == "codex-engineer" and .spec == {
   "endpointSelector": {"matchLabels": {"app.kubernetes.io/name": "codex-engineer"}},
   "egress": [{
     "toEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "codex-engineer", "app.kubernetes.io/name": "codex-egress"}}],
@@ -123,6 +123,8 @@ cat >"${work}/box/bin/codex" <<'STUB'
 #!/bin/sh
 set -eu
 say() { printf '{"auth_mode":"%s","tokens":{"id_token":"%s","access_token":"%s","refresh_token":"%s"},"last_refresh":"%s"}' "$@" >"${CODEX_HOME}/auth.json"; }
+# What counts is written after Codex has ended.
+rm -f /box/synced
 case "$1 ${2:-}" in
   "login --device-auth")
     echo "open the link"; echo log >"${CODEX_HOME}/codex-login.log"
@@ -133,6 +135,7 @@ case "$1 ${2:-}" in
   "logout ")
     cp "${CODEX_HOME}/auth.json" /box/logged-out; echo "gone: first-access-value-0001"
     if test -f /box/no-logout; then exit 4; fi
+    if test -f /box/slow; then echo $$ >/box/slow; exec sleep 60; fi
     rm -f "${CODEX_HOME}/auth.json" ;;
   exec*)
     echo "$*" >/box/exec-args; cat >/dev/null; env >/box/exec-env
@@ -202,24 +205,26 @@ echo "lookup $*" >>/box/asked
 case " $(cat /box/network) " in *" lookups "* | *" open "*) exit 0 ;; esac
 exit 1
 STUB
+# The stub sync says what was written to the disk.
+printf '#!/bin/sh\necho "$*" >>/box/synced\ntest ! -f /box/no-sync\n' >"${work}/box/sync"
 # The driver, run inside the lane's own image. It prints "ok <case>" or stops.
 cat >"${work}/box/driver.sh" <<'DRIVER'
 #!/bin/sh
 set -eu
 mkdir -p /opt/lane /opt/codex/bin /etc/codex /private-tmp /sign-in /box/fake
-cp /box/lane/*.sh /opt/lane/; cp /box/bin/codex /opt/codex/bin/codex; cp /box/curl /box/fake/curl; cp /box/nslookup /box/fake/nslookup
-chmod 755 /opt/codex/bin/codex /box/fake/curl /box/fake/nslookup
+cp /box/lane/*.sh /opt/lane/; cp /box/bin/codex /opt/codex/bin/codex; cp /box/curl /box/fake/curl; cp /box/nslookup /box/fake/nslookup; cp /box/sync /box/fake/sync
+chmod 755 /opt/codex/bin/codex /box/fake/curl /box/fake/nslookup /box/fake/sync
 export NODE_IP=192.0.2.1 PATH="/box/fake:${PATH}"
 . /box/run-env
 die() { echo "case failed: $1"; cat /box/out 2>/dev/null; exit 1; }
 ok() { echo "ok $1"; }
-reset() { rm -rf /sign-in/* /sign-in/.lock /box/refresh /box/sign-out /box/slow /box/no-login /box/no-logout /box/smuggle /box/logged-out /box/codex-exit; pod; echo gpt-6.2-sol >/box/model; echo xhigh >/box/effort; echo "" >/box/network; }
+reset() { rm -rf /sign-in/* /sign-in/.lock /box/refresh /box/sign-out /box/slow /box/no-login /box/no-logout /box/no-sync /box/smuggle /box/logged-out /box/codex-exit; pod; echo gpt-6.2-sol >/box/model; echo xhigh >/box/effort; echo "" >/box/network; }
 # A new pod: only the sign-in volume outlives it.
-pod() { rm -rf /private-tmp/* /tmp/* /box/exec-*; }
+pod() { rm -rf /private-tmp/* /tmp/* /box/exec-* /box/synced; }
 # Runs as the pod does: without root, which no folder could lock out.
 run() { chown -R 65532:65532 /sign-in /private-tmp /box; code=0; su -p -s /bin/sh lane -c 'exec sh /opt/lane/run.sh' >/box/out 2>&1 || code=$?; }
 echo 'lane:x:65532:65532::/tmp:/bin/sh' >>/etc/passwd; chmod 1777 /tmp
-sign_in() { mkdir -p "${CODEX_HOME}"; echo 1 >"${CODEX_HOME}/sign-in-generation"; printf '{"auth_mode":"%s","tokens":{"id_token":"first-id-value-0001","access_token":"first-access-value-0001","refresh_token":"first-refresh-value-0001"},"last_refresh":"t0"}' "$1" >"${CODEX_HOME}/auth.json"; }
+sign_in() { mkdir -p "${CODEX_HOME}"; echo "${SIGN_IN_GENERATION}" >"${CODEX_HOME}/sign-in-generation"; printf '{"auth_mode":"%s","tokens":{"id_token":"first-id-value-0001","access_token":"first-access-value-0001","refresh_token":"first-refresh-value-0001"},"last_refresh":"t0"}' "$1" >"${CODEX_HOME}/auth.json"; }
 leaks() { grep -rqE '(first|second)-(id|access|refresh)-value|eyJhbGciOiJub25l|rt_abcdefgh|sk-abcdefgh' "$@"; }
 
 reset; run
@@ -233,6 +238,7 @@ test "$(ls -A "${CODEX_HOME}" | tr '\n' ' ')" = 'auth.json sign-in-generation ' 
 for flag in --ignore-user-config --ignore-rules --strict-config; do grep -q -e "${flag}" /box/exec-args || die "Codex ran without ${flag}"; done
 grep -q -e '-C /tmp/run' /box/exec-args || die 'Codex works in another folder'
 test "$(grep -c . /box/exec-folders)" = 2 || die 'the home or working folder was not empty'
+test "$(tail -n 1 /box/synced)" = '-f /sign-in' || die 'the sign-in is not on the disk before the pod ends'
 ok 'a first run signs in, logs the model and effort, keeps only the sign-in, and succeeds'
 
 reset; sign_in chatgpt; echo planted >"${CODEX_HOME}/config.toml"; mkdir "${CODEX_HOME}/skills"; touch /box/refresh
@@ -268,16 +274,22 @@ reset; mkdir -p "${CODEX_HOME}/auth.json/in" "${CODEX_HOME}/sign-in-generation";
 reset; touch /box/no-login; run
 { test "${code}" != 0 && test -z "$(ls -A "${CODEX_HOME}")"; } || die 'a failed sign-in left something behind'
 # The deadline: Kubernetes asks the script to stop, and Codex with it.
-for during in exec login; do
-  reset; if test "${during}" = exec; then sign_in chatgpt; fi; touch /box/slow; chown -R 65532:65532 /sign-in /private-tmp /box
-  su -p -s /bin/sh lane -c 'echo $$ >/box/run-pid; exec sh /opt/lane/run.sh' >/box/out 2>&1 &
+for during in exec login logout; do
+  reset; if test "${during}" != login; then sign_in chatgpt; fi; touch /box/slow; chown -R 65532:65532 /sign-in /private-tmp /box
+  as="${SIGN_IN_GENERATION}"; if test "${during}" = logout; then as=another; fi
+  SIGN_IN_GENERATION="${as}" su -p -s /bin/sh lane -c 'echo $$ >/box/run-pid; exec sh /opt/lane/run.sh' >/box/out 2>&1 &
   waited=$!; tries=0; until test -s /box/slow; do tries=$((tries + 1)); test "${tries}" -lt 100 || die "Codex did not start (${during})"; sleep 0.1; done
   began="$(date +%s)"; kill -TERM "$(cat /box/run-pid)"; code=0; wait "${waited}" || code=$?
   test "$(($(date +%s) - began))" -lt 20 || die "a stopped run waits for Codex (${during})"
   test "${code}" != 0 || die "a stopped run is a success (${during})"
   kill -0 "$(cat /box/slow)" 2>/dev/null && die "Codex outlives a stopped run (${during})"
   case "$(ls -A "${CODEX_HOME}" | tr '\n' ' ')" in 'auth.json sign-in-generation ' | '') ;; *) die "a stopped run left something behind (${during})" ;; esac
-  if test "${during}" = exec; then grep -q first-refresh-value-0001 "${CODEX_HOME}/auth.json" || die 'a stopped run lost the sign-in'; fi
+  if test "${during}" != login; then grep -q first-refresh-value-0001 "${CODEX_HOME}/auth.json" || die "a stopped run lost the sign-in (${during})"; fi
+  test "$(tail -n 1 /box/synced)" = '-f /sign-in' || die "a stopped run leaves the sign-in unwritten (${during})"
+  if test "${during}" = logout; then
+    rm -f /box/slow; pod; SIGN_IN_GENERATION=another run
+    { test "${code}" = 0 && grep -q 'codex logout ended with 0' /box/out; } || die 'a run after a stopped sign-out does not ask again'
+  fi
 done
 ok 'nothing a run leaves behind stops or outlives the next'
 
@@ -295,7 +307,11 @@ ok 'another model or effort fails the run'
 reset; sign_in chatgpt; echo 5 >/box/codex-exit; run
 test "${code}" = 5 || die 'a failing Codex does not fail the run'
 leaks /box/out && die 'a failing run printed the sign-in'
-ok 'a failing Codex fails the run'
+touch /box/no-sync; pod; run
+test "${code}" = 5 || die 'a sign-in that is not on the disk hides how Codex ended'
+rm -f /box/codex-exit; pod; run
+{ test "${code}" = 1 && grep -q 'the sign-in may not be on the disk' /box/out; } || die 'a sign-in that is not on the disk is a success'
+ok 'a failing Codex fails the run, and so does a sign-in that is not on the disk'
 
 reset; sign_in chatgpt; printf 'down:chatgpt.com' >/box/network; run
 test "${code}" = 1 || die 'a failing check after Codex does not fail the run'

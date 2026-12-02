@@ -113,7 +113,7 @@ data:
     no_connection public-address http://1.1.1.1:443/
     # Names are not looked up here, so these are asked of the proxy: with another
     # name in the TLS handshake it closes them. An address alone would not refuse
-    # them, and no other line tries the per-token API.
+    # them.
     no_handshake unlisted-host --connect-to example.com:443:api.github.com:443 https://example.com/
     no_handshake per-token-api --connect-to api.openai.com:443:chatgpt.com:443 https://api.openai.com/
     # A listed name in the handshake, and the per-token API in the request. Its own
@@ -175,7 +175,8 @@ data:
       kill "${codex_pid}" 2>/dev/null || true
       wait "${codex_pid}" 2>/dev/null || true
     }
-    trap 'ended=$?; clean || true; exit "${ended}"' EXIT
+    # A refreshed sign-in is the only copy that works, so it is on the disk before the pod ends.
+    trap 'ended=$?; clean || true; if ! sync -f /sign-in; then echo "run: the sign-in may not be on the disk" >&2; test "${ended}" != 0 || ended=1; fi; exit "${ended}"' EXIT
     trap 'trap "" TERM INT; echo "run: asked to stop" >&2; end_codex; exit 143' TERM INT
     clean
     # Every secret the sign-in has held, also before a refresh during the run.
@@ -190,8 +191,9 @@ data:
       cat "${clean_output}"
     }
 
-    # A higher number in SIGN_IN_GENERATION replaces the sign-in, for example
-    # after a leak. `codex logout` asks OpenAI to revoke the old one and deletes it;
+    # Another text in SIGN_IN_GENERATION replaces the sign-in, for example after a
+    # leak. A run can write the file beside it, so the text is one it cannot know.
+    # `codex logout` asks OpenAI to revoke the old sign-in and deletes it;
     # it reports success also when OpenAI refused or did not answer, so this says
     # that it was asked, never that it worked. A file that is not a sign-in is
     # replaced too.
@@ -227,7 +229,7 @@ data:
       echo "${SIGN_IN_GENERATION}" >"${generation}"
     fi
     test "$(jq -r .auth_mode "${auth}")" = chatgpt || stop "the sign-in is not a ChatGPT sign-in; stopping"
-    learn || stop "the sign-in holds no tokens; raise SIGN_IN_GENERATION to sign in again"
+    learn || stop "the sign-in holds no tokens; change SIGN_IN_GENERATION to sign in again"
     codex login status 2>&1 | tail -n 1 | show
     echo "run: sign-in last refreshed $(jq -r .last_refresh "${auth}")" | show
 
@@ -252,7 +254,7 @@ data:
     else
       # A token refreshed and then removed is not in the list, so nothing this
       # run wrote can be checked.
-      echo "run: Codex signed out during the run, so its output is not printed; raise SIGN_IN_GENERATION to sign in again" >&2
+      echo "run: Codex signed out during the run, so its output is not printed; change SIGN_IN_GENERATION to sign in again" >&2
       status=1
     fi
     clean
