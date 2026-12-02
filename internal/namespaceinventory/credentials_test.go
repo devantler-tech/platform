@@ -456,6 +456,7 @@ func TestAdmissionLoaderBuildsConfirmedClientsFromPrivateMemoryCredentials(t *te
 			strings.Repeat("2", 40) + ":b286e4f7-51db-4bc1-aa4d-000000000002", originalRun: "99", database: "business-site-portal-db", createScope: directPortalCreate},
 		{operation: "migrate-openbao-v2-pair", confirmation: "migrate-openbao-v2-pair:openbao-1:" + strings.Repeat("1", 64), createScope: directOpenBaoCreate},
 		{operation: "resume-openbao-v2-pair", confirmation: "resume-openbao-v2-pair:openbao-1:" + strings.Repeat("1", 64) + ":99", originalRun: "99", createScope: directOpenBaoCreate},
+		{operation: "retire-openbao-stage", confirmation: "retire-openbao-stage:openbao-1:99:audit", originalRun: "99", createScope: directOpenBaoStageRetirement},
 	} {
 		valid := nativeSeedAdmissionDispatch()
 		valid["LONGHORN_V2_OPERATION"], valid["LONGHORN_V2_CONFIRM"] = dispatch.operation, dispatch.confirmation
@@ -508,6 +509,13 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 		{http.MethodPost, pods, dry, "application/json", directOpenBaoCreate, false},
 		{http.MethodPost, "/api/v1/persistentvolumes", dry, "application/json", directOpenBaoCreate, false},
 		{http.MethodPatch, "/api/v1/namespaces/openbao/pods/openbao-1", dry, "application/json-patch+json", directOpenBaoCreate, false},
+		{http.MethodPost, "/api/v1/namespaces/openbao/pods", dry, "application/json", directOpenBaoStageRetirement, true},
+		{http.MethodPost, "/api/v1/namespaces/openbao/persistentvolumeclaims", dry, "application/json", directOpenBaoStageRetirement, true},
+		{http.MethodPost, "/api/v1/persistentvolumes", dry, "application/json", directOpenBaoStageRetirement, true},
+		{http.MethodPatch, "/api/v1/persistentvolumes/pvc-9816993b-de0e-4e29-9853-efdd1aef7971", dry, "application/json-patch+json", directOpenBaoStageRetirement, true},
+		{http.MethodPatch, "/api/v1/persistentvolumes/pvc-9816993b-de0e-4e29-9853-efdd1aef7971", "", "application/json-patch+json", directOpenBaoStageRetirement, false},
+		{http.MethodPatch, "/api/v1/persistentvolumes/other-volume", dry, "application/json-patch+json", directOpenBaoStageRetirement, false},
+		{http.MethodPatch, "/api/v1/namespaces/openbao/pods/openbao-1", dry, "application/json-patch+json", directOpenBaoStageRetirement, false},
 		{http.MethodPost, "/api/v1/namespaces/observability/pods", dry, "application/json", directKeeperCreate, true},
 		{http.MethodPost, "/api/v1/namespaces/observability/persistentvolumeclaims", dry, "application/json", directKeeperCreate, true},
 		{http.MethodPost, "/api/v1/namespaces/observability/pods", "", "application/json", directKeeperCreate, false},

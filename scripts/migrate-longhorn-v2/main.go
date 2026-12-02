@@ -80,6 +80,8 @@ func main() {
 		_, _, authorization = authorizeOpenBaoPair(os.Getenv)
 	case openBaoPairResumeOperation:
 		_, _, authorization = authorizeOpenBaoPairResume(os.Getenv)
+	case openBaoStageRetirementOperation:
+		_, authorization = authorizeOpenBaoStageRetirement(os.Getenv)
 	case cnpgArchiveProofOperation:
 		authorization = authorizeCNPGArchiveProof(os.Getenv)
 	case umamiArchiveIsolationResumeOperation:
@@ -428,6 +430,19 @@ func main() {
 		} else {
 			fmt.Println("OPENBAO_ORIGINAL_PAIR=RESTORED volumes=2 raft=VERIFIED")
 		}
+		return
+	}
+	if operation == openBaoStageRetirementOperation {
+		input, err := authorizeOpenBaoStageRetirement(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = runOpenBaoStageRetirement(ctx, c, input, os.Getenv("HCLOUD_TOKEN"), os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "OpenBao stage retirement held:", err)
+			os.Exit(1)
+		}
+		fmt.Println("OPENBAO_STAGING_VOLUME=RETIRED volumeCount=1 servingPair=VERIFIED providerOriginals=RETAINED")
 		return
 	}
 	if operation == temporaryReserveObservation {
