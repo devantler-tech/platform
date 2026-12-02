@@ -291,9 +291,9 @@ jq -es '
     ["claude-daily-ai-assistant","agentic-engineer-claude","50 * * * *"],
     ["claude-agentic-engineer-2","agentic-engineer-claude","20 * * * *"],
     ["claude-agent-improver","agent-improver-claude","0 0,6,12,18 * * *"]
-  ] and all(.[]; .paused and .zone == "Europe/Copenhagen" and .namespace == "agentic-engineer" and
-    (.name | sub("^claude-"; "")) as $entry |
-    .request == ("claude-job-1-" + $entry) and (.prompt | contains($entry)))
+  ] and all(.[]; (.name | sub("^claude-"; "")) as $entry |
+    .paused and .zone == "Europe/Copenhagen" and .namespace == "agentic-engineer" and
+    (.request == ("claude-job-1-" + $entry)) and (.prompt | contains($entry)))
 ' <<<"${claude_entries}" >/dev/null || fail 'the Claude Job changed a schedule, enabled a dispatch, or lost its task identity'
 
 completed=1
