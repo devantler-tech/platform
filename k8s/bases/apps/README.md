@@ -15,7 +15,6 @@ A folder that it does not list is not included by this base.
 | [`fleetdm/`](fleetdm)                                 | Retained, not deployed since 3 June 2026. See its [README](fleetdm/README.md).              |
 | [`github-config/`](github-config)                     | Active in production only. See [GitHub management](../../../docs/github-management.md).     |
 | [`homepage/`](homepage)                               | Active. Can also be switched on locally.                                                    |
-| [`umami/`](umami)                                     | Active in production only; its database needs production storage.                           |
 | [`wedding-app/`](wedding-app)                         | Active in production only. Tenant.                                                          |
 | [`whoami/`](whoami)                                   | Active. Can also be switched on locally.                                                    |
 

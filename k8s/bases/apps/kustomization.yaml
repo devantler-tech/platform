@@ -18,6 +18,5 @@ resources:
   # provider deploys no apps, so it is naturally excluded from local clusters.
   - github-config/
   - homepage/
-  - umami/
   - wedding-app/
   - whoami/

@@ -43,7 +43,7 @@ Promotion vs rollback is gated on:
 | --- | --- | --- |
 | `flagger` controller + `flagger-loadtester` | infra-controllers | [`controllers/flagger/`](../k8s/bases/infrastructure/controllers/flagger) |
 | `coroot-request-success-rate` / `coroot-request-duration` `MetricTemplate`s | infrastructure | [`infrastructure/metric-templates/`](../k8s/bases/infrastructure/metric-templates) |
-| **umami** Canary (weighted) | apps | [`apps/umami/canary.yaml`](../k8s/bases/apps/umami/canary.yaml) |
+| **umami** Canary (weighted) | infrastructure | [`infrastructure/umami/canary.yaml`](../k8s/bases/infrastructure/umami/canary.yaml) |
 | **homepage** Canary (blue/green) | apps | [`apps/homepage/canary.yaml`](../k8s/bases/apps/homepage/canary.yaml) |
 
 > **CRD-vs-CR layering.** The flagger HelmRelease ships the `Canary` /

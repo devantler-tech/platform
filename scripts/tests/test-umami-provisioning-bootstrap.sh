@@ -3,10 +3,10 @@
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-umami_dir="${root_dir}/k8s/bases/apps/umami"
+umami_dir="${root_dir}/k8s/bases/infrastructure/umami"
 exception_dir="${root_dir}/k8s/bases/infrastructure/cluster-security-exceptions"
 token_exception="${exception_dir}/umami-provisioning-service-account-token.yaml"
-apps_flux_kustomization="${root_dir}/k8s/clusters/base/flux-kustomization-apps.yaml"
+infrastructure_flux_kustomization="${root_dir}/k8s/clusters/base/flux-kustomization-infrastructure.yaml"
 dr_rebuild_workflow="${root_dir}/.github/workflows/dr-rebuild.yaml"
 
 fail() {
@@ -98,15 +98,20 @@ jq -e '
   (.spec | has("activeDeadlineSeconds") | not)
 ' <<<"${job_json}" >/dev/null ||
   fail 'bootstrap Job must keep controller-level startup failures retryable instead of retaining Failed'
-yq eval -e '.spec.timeout == "30m"' "${apps_flux_kustomization}" >/dev/null ||
-  fail 'apps reconciliation must keep a full recovery window for the bootstrap Job'
-for cluster in local prod; do
-  kubectl kustomize "${root_dir}/k8s/clusters/${cluster}" |
-    yq eval-all -e 'select(.apiVersion == "kustomize.toolkit.fluxcd.io/v1" and .kind == "Kustomization" and .metadata.name == "apps") | .spec.timeout == "30m"' - >/dev/null ||
-    fail "${cluster} cluster overlay must preserve the 30-minute apps recovery window"
+kubectl kustomize "${root_dir}/k8s/clusters/prod" |
+  yq eval-all -e 'select(.apiVersion == "kustomize.toolkit.fluxcd.io/v1" and .kind == "Kustomization" and .metadata.name == "infrastructure") | .spec.timeout == "30m"' - >/dev/null ||
+  fail 'production infrastructure must reserve a 30-minute recovery window for the bootstrap Job'
+
+bootstrap_jobs='[. | select(.kind == "Job" and .metadata.namespace == "umami" and .metadata.name == "umami-provision-tenants-bootstrap")] | length'
+for stage in infrastructure apps; do
+  expected=0
+  [[ "${stage}" != infrastructure ]] || expected=1
+  actual="$(kubectl kustomize "${root_dir}/k8s/providers/hetzner/${stage}" | yq eval-all -N "${bootstrap_jobs}" -)"
+  [[ "${actual}" == "${expected}" ]] ||
+    fail "production ${stage} must render ${expected} Umami bootstrap Jobs, got ${actual}"
 done
 grep -Fq -- '--for=condition=Ready --timeout=35m' "${dr_rebuild_workflow}" ||
-  fail 'DR must wait longer than the rendered apps Flux recovery window'
+  fail 'DR must wait longer than the infrastructure Flux recovery window'
 
 jq -e '.spec | has("ttlSecondsAfterFinished") | not' <<<"${job_json}" >/dev/null ||
   fail 'bootstrap Job must remain completed so Flux cannot recreate it after TTL cleanup'
@@ -290,7 +295,7 @@ grep -Fq 'provisioning Lease release failed:' <<<"${provisioner_script}" ||
 grep -Fq 'try { await releaseProvisioningLease(); }' <<<"${provisioner_script}" ||
   fail 'best-effort Lease release must preserve the original provisioning error'
 
-job_health_count="$(yq eval '[.spec.healthCheckExprs[] | select(.apiVersion == "batch/v1" and .kind == "Job")] | length' "${apps_flux_kustomization}")"
+job_health_count="$(yq eval '[.spec.healthCheckExprs[] | select(.apiVersion == "batch/v1" and .kind == "Job")] | length' "${infrastructure_flux_kustomization}")"
 [[ "${job_health_count}" == 0 ]] ||
   fail 'Flux native Job health takes precedence over CEL overrides; do not install a dead bypass rule'
 
