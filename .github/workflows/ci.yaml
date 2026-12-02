@@ -4725,10 +4725,12 @@ jobs:
 
       - name: 🧪 Validate the data product trial before recovery deploy
         # This job checks out main, which may predate the candidate's new test.
-        # Require it whenever that checkout activates the trial, including before the folder move.
+        # Require it whenever that checkout activates the trial, including before the ownership move.
         run: |
-          trial_active="$(yq -r '[.resources[] | select(. == "data-product-controller/" or
-            . == "../infrastructure/controllers/data-product-controller/")] | length' k8s/bases/apps/kustomization.yaml)"
+          apps_trial="$(yq -er '[.resources[] | select(. == "data-product-controller/")] | length' k8s/bases/apps/kustomization.yaml)"
+          infrastructure_trial="$(yq -er '[.resources[] | select(
+            . == "../../../bases/infrastructure/controllers/data-product-controller/")] | length' k8s/providers/hetzner/infrastructure/kustomization.yaml)"
+          trial_active="$((apps_trial + infrastructure_trial))"
           case "$trial_active" in
             1)
               shellcheck scripts/tests/test-data-product-controller-trial.sh

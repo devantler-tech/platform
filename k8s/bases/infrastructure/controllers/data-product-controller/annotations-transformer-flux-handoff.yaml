@@ -1,0 +1,11 @@
+---
+apiVersion: builtin
+kind: AnnotationsTransformer
+metadata:
+  name: data-product-controller-flux-handoff
+annotations:
+  # Remove in the final infrastructure ownership verification change (#6994).
+  kustomize.toolkit.fluxcd.io/prune: disabled
+fieldSpecs:
+  - path: metadata/annotations
+    create: true

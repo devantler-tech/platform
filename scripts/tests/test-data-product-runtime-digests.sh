@@ -57,7 +57,7 @@ while (($#)); do
     --runtime-digest) actual+=("$2"); shift 2 ;;
     --probe-runtime-digest) actual_probe+=("$2"); shift 2 ;;
     --image-digest) [[ "$2" == "$index" ]] || exit 93; shift 2 ;;
-    --context|--domain|--chart-digest|--apps-digest|--apps-verify-file) shift 2 ;;
+    --context|--domain|--chart-digest|--root-digest|--root-verify-file) shift 2 ;;
     *) exit 94 ;;
   esac
 done

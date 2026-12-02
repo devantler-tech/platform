@@ -613,8 +613,8 @@ runs:
       run: |
         export KUBECONFIG="${HOME}/.kube/config"
         umask 077
-        apps_verify_file="$(mktemp "${RUNNER_TEMP}/dpc-apps-verify.XXXXXX")"
-        trap 'rm -f "${apps_verify_file}"' EXIT
+        root_verify_file="$(mktemp "${RUNNER_TEMP}/dpc-root-verify.XXXXXX")"
+        trap 'rm -f "${root_verify_file}"' EXIT
         # Read the exact declared root-source policy, including its immutable
         # approved signers, rather than maintaining a second signer list.
         yq -o=json '[.spec.kustomize.patches[] |
@@ -627,7 +627,7 @@ runs:
               ($p | startswith("/spec/verify/")) or ("/spec/verify" | startswith($p + "/")))] |
             if length == 1 and .[0].path == "/spec/verify" and
               (.[0].op == "add" or .[0].op == "replace") and (.[0].value | type) == "object"
-            then .[0].value else error("ambiguous root verification policy") end' >"${apps_verify_file}"
+            then .[0].value else error("ambiguous root verification policy") end' >"${root_verify_file}"
         domain="$(yq -er '.data.domain' k8s/clusters/prod/bootstrap/config-map.yaml)"
         image_digest="$(yq -er '.spec.values.image.digest' k8s/bases/infrastructure/controllers/data-product-controller/helm-release.yaml)"
         chart_digest="$(yq -er '.spec.ref.digest' k8s/bases/infrastructure/controllers/data-product-controller/oci-repository.yaml)"
@@ -668,5 +668,5 @@ runs:
         ./scripts/verify-data-product-rollout.sh \
           --context admin@prod --domain "${domain}" \
           --image-digest "${image_digest}" "${runtime_args[@]}" \
-          --chart-digest "${chart_digest}" --apps-digest "${PLATFORM_MANIFEST_DIGEST}" \
-          --apps-verify-file "${apps_verify_file}"
+          --chart-digest "${chart_digest}" --root-digest "${PLATFORM_MANIFEST_DIGEST}" \
+          --root-verify-file "${root_verify_file}"
