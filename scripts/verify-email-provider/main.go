@@ -80,7 +80,7 @@ func (k kubectl) call(ctx context.Context, input []byte, args ...string) ([]byte
 }
 
 func sourceImage() (string, error) {
-	data, err := os.ReadFile("k8s/bases/apps/private-mail-administration/kustomization.yaml")
+	data, err := os.ReadFile("k8s/bases/apps/mail/administration/kustomization.yaml")
 	if err != nil {
 		return "", fmt.Errorf("source")
 	}

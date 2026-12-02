@@ -88,9 +88,9 @@ func TestMailStorageHealthAcrossActivation(t *testing.T) {
 		{name: "retained bound storage", phase: "Bound", want: true},
 		{name: "lost staged storage", phase: "Lost", wantFailed: true},
 		{name: "status not observed"},
-		{name: "serving must bind", phase: "Pending", path: "k8s/bases/apps/private-mail"},
-		{name: "serving bound", phase: "Bound", path: "k8s/bases/apps/private-mail", want: true},
-		{name: "production serving must bind", phase: "Pending", path: "k8s/providers/hetzner/apps"},
+		{name: "serving must bind", phase: "Pending", path: "k8s/bases/apps/mail/server"},
+		{name: "serving bound", phase: "Bound", path: "k8s/bases/apps/mail/server", want: true},
+		{name: "without the 1.x server the claim must bind", phase: "Pending", path: servingOverlay},
 		{name: "production serving bound", phase: "Bound", path: "k8s/providers/hetzner/apps", want: true},
 		{name: "another name", phase: "Pending", mutate: func(m, _ map[string]any) { m["name"] = "other-data" }},
 		{name: "another namespace", phase: "Pending", mutate: func(m, _ map[string]any) { m["namespace"] = "other" }},
@@ -112,7 +112,7 @@ func TestMailStorageHealthAcrossActivation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			path := tt.path
 			if path == "" {
-				path = "k8s/bases/apps/private-mail-storage"
+				path = "k8s/bases/apps/mail/storage"
 			}
 			claim := object(t, render(t, path), "PersistentVolumeClaim", "private-mail-data")
 			metadata, claimSpec := mapping(t, claim["metadata"]), mapping(t, claim["spec"])
@@ -140,11 +140,14 @@ func TestEncryptedMailStorageHealthAcrossServing(t *testing.T) {
 	}{
 		{name: "prepared encrypted storage", phase: "Pending", want: true},
 		{name: "prepared encrypted V2 claim", phase: "Pending", claim: "email-data-encrypted-v2", want: true},
-		{name: "production mounts the V2 claim and waits for binding", phase: "Pending", path: "k8s/providers/hetzner/apps", claim: "email-data-encrypted-v2"},
+		{name: "the 0.16 server mounts the V2 claim and waits for binding", phase: "Pending", path: servingOverlay, claim: "email-data-encrypted-v2"},
 		{name: "production V2 claim is bound", phase: "Bound", path: "k8s/providers/hetzner/apps", claim: "email-data-encrypted-v2", want: true},
 		{name: "prepared 1.x claim", phase: "Pending", claim: "email-data-encrypted-1x", want: true},
 		{name: "production has the 1.x claim before a server uses it", phase: "Pending", path: servingOverlay, claim: "email-data-encrypted-1x", want: true},
 		{name: "the 1.x server waits for its claim", phase: "Pending", path: overlay1x, claim: "email-data-encrypted-1x"},
+		{name: "a rebuilt cluster has no V2 store", phase: "Pending", path: overlay1x, claim: "email-data-encrypted-v2", want: true},
+		{name: "a rebuilt cluster has no V1 store", phase: "Pending", path: overlay1x, want: true},
+		{name: "the V2 store is lost", phase: "Lost", path: overlay1x, claim: "email-data-encrypted-v2", wantFailed: true},
 		{name: "the 1.x server has its claim", phase: "Bound", path: overlay1x, claim: "email-data-encrypted-1x", want: true},
 		{name: "1.x claim with the older class", phase: "Pending", claim: "email-data-encrypted-1x",
 			mutate: func(_, s map[string]any) { s["storageClassName"] = "email-encrypted" }},
@@ -160,7 +163,7 @@ func TestEncryptedMailStorageHealthAcrossServing(t *testing.T) {
 		}},
 		{name: "V2 binding has started", phase: "Pending", claim: "email-data-encrypted-v2",
 			mutate: func(_, s map[string]any) { s["volumeName"] = "mail-v2-volume" }},
-		{name: "production serving must bind", phase: "Pending", path: "k8s/providers/hetzner/apps"},
+		{name: "without the 1.x server the claim must bind", phase: "Pending", path: servingOverlay},
 		{name: "production serving bound", phase: "Bound", path: "k8s/providers/hetzner/apps", want: true},
 		{name: "retained bound storage", phase: "Bound", want: true},
 		{name: "lost storage", phase: "Lost", wantFailed: true},
@@ -185,7 +188,7 @@ func TestEncryptedMailStorageHealthAcrossServing(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			path := tt.path
 			if path == "" {
-				path = "k8s/bases/apps/email-encrypted-storage"
+				path = "k8s/bases/apps/mail/encrypted-storage"
 			}
 			name := tt.claim
 			if name == "" {

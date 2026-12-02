@@ -228,8 +228,9 @@ fi
 # Velero writes a namespace labelled velero.io/exclude-from-backup into the
 # backup's own exclusions, so a proof that ran overnight leaves its name there.
 if ! jq 'del(.items[0]) | .items[0].spec.excludedNamespaces += ["longhorn-benchmark",
-    "actual-budget-recovery-45970629375", "email-data-recovery-41561215415",
-    "longhorn-benchmark-v1-45970629375", "longhorn-benchmark-v2-1"]' <<<"${rebuild_backups}" |
+    "actual-budget-recovery-1234567890123456789", "email-data-recovery-1234567",
+    "email-data-recovery-12345678901234567890", "longhorn-benchmark-v1-1234567890123456789",
+    "longhorn-benchmark-v2-1"]' <<<"${rebuild_backups}" |
   jq -e --arg cutoff "${rebuild_cutoff}" -f "${rebuild_selector}" |
   jq -e '. == {full: "full-1"}' >/dev/null; then
   fail 'rebuild must admit a full archive that only left out disposable proof namespaces'
@@ -239,9 +240,11 @@ if ! jq 'del(.items[0]) | .items[0].spec.excludedNamespaces += ["flux-system", "
   jq -e '. == {full: "full-1"}' >/dev/null; then
   fail 'rebuild must admit a full archive that left out the namespace a rebuild creates itself'
 fi
-for lookalike in actual-budget flux flux-system-1email-data openbao longhorn-benchmark-v3-1 longhorn-benchmark-v1 \
+for lookalike in actual-budget flux flux-system-1 email-data openbao longhorn-benchmark-v3-1 longhorn-benchmark-v1 \
   actual-budget-recovery actual-budget-recovery- actual-budget-recovery-0 actual-budget-recovery-1x \
-  actual-budget-recovery-1-data x-actual-budget-recovery-1 email-data-recovery-01 \
+  actual-budget-recovery-1-data x-actual-budget-recovery-1 actual-budget-recovery-12345678901234567890 \
+  email-data-recovery-01 email-data-recovery-1 email-data-recovery-123456 \
+  email-data-recovery-123456789012345678901 longhorn-benchmark-v2-12345678901234567890 \
   $'actual-budget-recovery-1\n' $'actual-budget-recovery-1\nopenbao' $'openbao\nactual-budget-recovery-1'; do
   if ! jq --arg name "${lookalike}" 'del(.items[0]) | .items[0].spec.excludedNamespaces += [$name]' <<<"${rebuild_backups}" |
     jq -e --arg cutoff "${rebuild_cutoff}" -f "${rebuild_selector}" |
@@ -296,7 +299,7 @@ if ! jq 'del(.items[0]) | .items[0].status.completionTimestamp = "2026-11-22T07:
   fail 'rebuild must reject backups that completed after the cutoff'
 fi
 
-vault_config="${root_dir}/k8s/bases/infrastructure/vault-config/job.yaml"
+vault_config="${root_dir}/k8s/bases/infrastructure/openbao/config/job.yaml"
 yq -o=json -I=0 '.spec.template.spec.initContainers' "${vault_config}" |
   jq -e 'map(select(.name == "fetch-snapshot" or .name == "vault-init")) |
     length == 2 and all(.[];

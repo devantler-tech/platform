@@ -6,6 +6,8 @@
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
 readonly root_dir
 readonly rules_path="${root_dir}/scripts/tests/isolated-chart-namespace-rules.yaml"
 readonly prod_rules_path="${root_dir}/scripts/tests/production-authorization-rules.yaml"
@@ -647,7 +649,7 @@ render_dir="${test_root}/render"
 mkdir -p "${render_dir}"
 # This chart is public. Keep the check independent of host credential helpers.
 printf '{"auths":{}}\n' >"${test_root}/registry.json"
-helm pull "${url}@${digest}" --registry-config "${test_root}/registry.json" \
+helm_pull "${url}@${digest}" --registry-config "${test_root}/registry.json" \
   --destination "${render_dir}"
 charts=("${render_dir}"/*.tgz)
 [[ "${#charts[@]}" == 1 && -f "${charts[0]}" ]] || {

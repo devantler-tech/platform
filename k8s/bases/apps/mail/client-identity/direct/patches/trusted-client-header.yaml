@@ -1,0 +1,14 @@
+- op: add
+  path: /spec/rules/0/filters/-
+  value: &trusted-client-header
+    type: RequestHeaderModifier
+    requestHeaderModifier:
+      set:
+        - name: Forwarded
+          value: 'for="%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"'
+      remove:
+        - X-Forwarded-For
+        - X-Real-IP
+- op: add
+  path: /spec/rules/1/filters/-
+  value: *trusted-client-header

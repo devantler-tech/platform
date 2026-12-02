@@ -12,8 +12,9 @@ provider.
 | [`apps/`](apps)                    | Applications and tenant deployments.                                                             |
 | [`components/`](components)        | Kustomize components that overlays opt in to, such as Flux defaults for every HelmRelease.       |
 
-Flux applies the layers in order: `bootstrap`, `infrastructure/controllers`,
-`infrastructure`, then `apps`.
+See the [architecture guide](../../docs/architecture.md#how-the-layers-fit-together)
+for Flux stages and the [service index](../../docs/architecture.md#find-a-service)
+for shared and production configuration paths.
 
 Change a base when every consumer of the resource should get the change. For a
 difference that belongs to one provider, add a patch in that provider's overlay

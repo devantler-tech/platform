@@ -52,6 +52,7 @@ readonly org_id=178524219
 readonly platform_host='oidc.${domain}'
 readonly workload=system:serviceaccount:kagent-credentials:github-token-refresher
 readonly crossplane=system:serviceaccount:github-config:github-token-refresher
+readonly claude=system:serviceaccount:claude-credentials:github-token-refresher
 
 # --- 1. Static wiring -------------------------------------------------------
 
@@ -124,7 +125,7 @@ rbac="${filters}[] | select(.name == \"envoy.filters.http.rbac\") | .typed_confi
 [[ "$(yq "${rbac} | .action" "${work}/shipped.yaml")" == ALLOW ]] || fail 'the caller check must be an allow list'
 # The full set of allowed callers. Adding one changes this line on purpose.
 allowed="$(yq -o=json -I=0 "[${rbac} | .policies | to_entries[] | {\"policy\": .key, \"principals\": .value.principals}]" "${work}/shipped.yaml")"
-[[ "${allowed}" == "[{\"policy\":\"devantler-tech-workflows\",\"principals\":[{\"sourced_metadata\":{\"metadata_source\":\"DYNAMIC\",\"metadata_matcher\":{\"filter\":\"envoy.filters.http.jwt_authn\",\"path\":[{\"key\":\"github_actions\"},{\"key\":\"repository_owner_id\"}],\"value\":{\"string_match\":{\"exact\":\"${org_id}\"}}}}}]},{\"policy\":\"platform-workloads\",\"principals\":[{\"sourced_metadata\":{\"metadata_source\":\"DYNAMIC\",\"metadata_matcher\":{\"filter\":\"envoy.filters.http.jwt_authn\",\"path\":[{\"key\":\"platform\"},{\"key\":\"sub\"}],\"value\":{\"string_match\":{\"exact\":\"${workload}\"}}}}},{\"sourced_metadata\":{\"metadata_source\":\"DYNAMIC\",\"metadata_matcher\":{\"filter\":\"envoy.filters.http.jwt_authn\",\"path\":[{\"key\":\"platform\"},{\"key\":\"sub\"}],\"value\":{\"string_match\":{\"exact\":\"${crossplane}\"}}}}}]}]" ]] ||
+[[ "${allowed}" == "[{\"policy\":\"devantler-tech-workflows\",\"principals\":[{\"sourced_metadata\":{\"metadata_source\":\"DYNAMIC\",\"metadata_matcher\":{\"filter\":\"envoy.filters.http.jwt_authn\",\"path\":[{\"key\":\"github_actions\"},{\"key\":\"repository_owner_id\"}],\"value\":{\"string_match\":{\"exact\":\"${org_id}\"}}}}}]},{\"policy\":\"platform-workloads\",\"principals\":[{\"sourced_metadata\":{\"metadata_source\":\"DYNAMIC\",\"metadata_matcher\":{\"filter\":\"envoy.filters.http.jwt_authn\",\"path\":[{\"key\":\"platform\"},{\"key\":\"sub\"}],\"value\":{\"string_match\":{\"exact\":\"${workload}\"}}}}},{\"sourced_metadata\":{\"metadata_source\":\"DYNAMIC\",\"metadata_matcher\":{\"filter\":\"envoy.filters.http.jwt_authn\",\"path\":[{\"key\":\"platform\"},{\"key\":\"sub\"}],\"value\":{\"string_match\":{\"exact\":\"${claude}\"}}}}},{\"sourced_metadata\":{\"metadata_source\":\"DYNAMIC\",\"metadata_matcher\":{\"filter\":\"envoy.filters.http.jwt_authn\",\"path\":[{\"key\":\"platform\"},{\"key\":\"sub\"}],\"value\":{\"string_match\":{\"exact\":\"${crossplane}\"}}}}}]}]" ]] ||
   fail "the allowed callers changed: ${allowed}"
 
 # reviewed <repository>: everything that decides who reaches octo-sts, as it is rendered for production, as
@@ -159,7 +160,7 @@ placeholders() {
 named_elsewhere() {
   grep -rl 'github-broker' "$1/k8s" | sed "s#^$1/##" | grep -v '^k8s/providers/hetzner/apps/github-broker/' |
     grep -vFx -e k8s/providers/hetzner/apps/kustomization.yaml -e k8s/clusters/prod/kustomization.yaml \
-      -e k8s/clusters/prod/flux-kustomization-github-broker.yaml -e k8s/bases/infrastructure/vault-config/job.yaml \
+      -e k8s/clusters/prod/flux-kustomization-github-broker.yaml -e k8s/bases/infrastructure/openbao/config/job.yaml \
       -e k8s/bases/infrastructure/cluster-security-exceptions/github-broker-gate.yaml \
       -e k8s/bases/infrastructure/cluster-security-exceptions/kustomization.yaml || true
 }
@@ -391,6 +392,9 @@ expect 400 '' 'an escaped slash' '/sts%2Fexchange' -H "$(bearer .)"
 # Platform workloads: only the named subject, only with the cluster's own key.
 expect 200 admitted 'the named platform workload' "${exchange}" -H "$(workload_bearer .)"
 expect 200 admitted "Crossplane's named workload" "${exchange}" -H "$(workload_bearer ".sub = \"${crossplane}\"")"
+expect 200 admitted "the Claude lane's named workload" "${exchange}" -H "$(workload_bearer ".sub = \"${claude}\"")"
+expect 403 'RBAC: access denied' "the Claude lane's workload with a suffix" "${exchange}" -H "$(workload_bearer ".sub = \"${claude}-x\"")"
+expect 403 'RBAC: access denied' "the Claude lane's name in another namespace" "${exchange}" -H "$(workload_bearer '.sub = "system:serviceaccount:x-claude-credentials:github-token-refresher"')"
 expect 403 'RBAC: access denied' "another service account in Crossplane's namespace" "${exchange}" -H "$(workload_bearer '.sub = "system:serviceaccount:github-config:github-config"')"
 expect 403 'RBAC: access denied' "Crossplane's workload with a suffix" "${exchange}" -H "$(workload_bearer ".sub = \"${crossplane}-x\"")"
 expect 403 'RBAC: access denied' 'another service account in the same namespace' "${exchange}" -H "$(workload_bearer '.sub = "system:serviceaccount:kagent-credentials:default"')"

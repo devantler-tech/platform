@@ -52,6 +52,7 @@ name: Prepare Longhorn V2 Migration
             transfer-coroot-keeper-leadership-to-v2,
             migrate-openbao-v2-pair,
             resume-openbao-v2-pair,
+            retire-openbao-stage,
             prove-database-v2-archive,
             resume-umami-archive-isolation,
             resume-umami-archive-data,
@@ -231,6 +232,10 @@ jobs:
             resume-openbao-v2-pair)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^resume-openbao-v2-pair:openbao-[0-2]:[a-f0-9]{64}:[1-9][0-9]{0,18}$ ]]
+              ;;
+            retire-openbao-stage)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^retire-openbao-stage:openbao-[0-2]:[1-9][0-9]{0,18}:(data|audit)$ ]]
               ;;
             prove-database-v2-archive)
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(coroot-db|umami-db|wedding-db|customer-identity-db|business-site-portal-db)$ &&
@@ -467,7 +472,8 @@ jobs:
               inputs.operation != 'recover-wedding-standby-name' && inputs.operation != 'migrate-coroot-keeper-v2' &&
               inputs.operation != 'replace-provider-cnpg-v2-standby' && inputs.operation != 'resume-retained-provider-cnpg-v2-standby' &&
               inputs.operation != 'recover-provider-cnpg-standby-name' && inputs.operation != 'switch-provider-cnpg-primary-to-v2' &&
-              inputs.operation != 'migrate-openbao-v2-pair' && inputs.operation != 'resume-openbao-v2-pair' }}
+              inputs.operation != 'migrate-openbao-v2-pair' && inputs.operation != 'resume-openbao-v2-pair' &&
+              inputs.operation != 'retire-openbao-stage' }}
         env:
           GH_TOKEN: ${{ github.token }}
           LONGHORN_RUNTIME_INVENTORY_SOURCE: ${{ steps.recovery-source.outputs.sha }}
@@ -493,6 +499,12 @@ jobs:
           printf 'OPENBAO_VERSION=%s\nOPENBAO_BIN=%s/bin\n' "${BASH_REMATCH[1]}" "${RUNNER_TEMP}" >> "${GITHUB_ENV}"
       - name: Migrate the confirmed OpenBao follower storage pair
         if: ${{ inputs.operation == 'migrate-openbao-v2-pair' || inputs.operation == 'resume-openbao-v2-pair' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Retire the confirmed superseded OpenBao stage
+        if: ${{ inputs.operation == 'retire-openbao-stage' }}
         env:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}

@@ -47,7 +47,7 @@ func TestReconciledSecretRolesCannotCrossEnvironments(t *testing.T) {
 
 func collectorSecretFunction(t *testing.T) []byte {
 	t.Helper()
-	objects := render(t, "k8s/bases/infrastructure/vault-config")
+	objects := render(t, "k8s/bases/infrastructure/openbao/config")
 	job := object(t, objects, "Job", "openbao", "vault-config")
 	containers := field(t, job, "spec", "template", "spec", "containers").([]any)
 	var script string

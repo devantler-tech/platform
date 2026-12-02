@@ -57,6 +57,23 @@ func TestCorootClickHouseStorageEvidenceJoinsBothReplicas(t *testing.T) {
 		}
 	}
 	reports[1] = []corootClickHouseReplica{other}
+	encoded, err := json.Marshal(struct {
+		corootClickHouseReplica
+		QueueErrorAbsent int
+		QueueErrorCode   uint32
+	}{corootClickHouseReplica: other, QueueErrorCode: 999})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reports[1], err = readClickHouseStorageRows[corootClickHouseReplica](encoded)
+	if err != nil {
+		t.Fatalf("numeric queue exception could not be decoded: %v", err)
+	}
+	if _, err := classifyCorootClickHouseStorage(members, before, reports); !errors.Is(err, errCorootClickHouseStorage) ||
+		!strings.Contains(err.Error(), "replication queue exception (ClickHouse code 999)") || strings.Contains(err.Error(), replica.KeeperPath) {
+		t.Fatalf("expected a failed gate with only the numeric queue exception: %v", err)
+	}
+	reports[1] = []corootClickHouseReplica{other}
 	before[1] = tableRows[:2]
 	if _, err := classifyCorootClickHouseStorage(members, before, reports); !errors.Is(err, errCorootClickHouseStorage) ||
 		!strings.Contains(err.Error(), "table catalogs differ") || strings.Contains(err.Error(), "local_history") {
@@ -80,6 +97,52 @@ func TestCorootClickHouseStorageRejectsUnreadableRows(t *testing.T) {
 	}
 }
 
+func TestCorootClickHouseRequiresCurrentProgressAfterRetainedKeeperError(t *testing.T) {
+	first := corootClickHouseReplica{
+		Database: "app", Name: "events", Engine: "ReplicatedMergeTree", Replica: "member-0",
+		KeeperPath: "/app/events", ReadOnly: "0", SessionExpired: "0", PartsToCheck: "0",
+		ActiveReplicas: 2, TotalReplicas: 2, DelaySeconds: "0", KeeperErrorAbsent: 1,
+		QueueErrorCode: 999, QueueDepth: "0", FutureParts: "0", LostParts: "0",
+		LastQueueUpdateUnix: 200, LogMaximum: 51, LogPointer: 52,
+		keeperError: corootClickHouseKeeperError{LastErrorUnix: 199, ReadAtUnix: 201},
+	}
+	second := first
+	second.Replica, second.QueueErrorAbsent, second.QueueErrorCode = "member-1", 1, 0
+	members := [2]string{first.Replica, second.Replica}
+	table := corootClickHouseTable{Database: first.Database, Name: first.Name, Engine: first.Engine}
+	catalogs := [2][]corootClickHouseTable{{table}, {table}}
+	for _, tt := range []struct {
+		name   string
+		change func(*corootClickHouseReplica)
+		pass   bool
+	}{
+		{name: "queue caught up after recorded error", change: func(*corootClickHouseReplica) {}, pass: true},
+		{name: "no server error observation", change: func(r *corootClickHouseReplica) { r.keeperError.LastErrorUnix = 0 }},
+		{name: "same-second error", change: func(r *corootClickHouseReplica) { r.keeperError.LastErrorUnix = 200 }},
+		{name: "newer error", change: func(r *corootClickHouseReplica) { r.keeperError.LastErrorUnix = 201 }},
+		{name: "update after observation", change: func(r *corootClickHouseReplica) { r.LastQueueUpdateUnix = 202 }},
+		{name: "unread log entry", change: func(r *corootClickHouseReplica) { r.LogMaximum++ }},
+		{name: "absent log progress", change: func(r *corootClickHouseReplica) { r.LogMaximum, r.LogPointer = 0, 0 }},
+		{name: "queued work", change: func(r *corootClickHouseReplica) { r.QueueDepth = "1" }},
+		{name: "future parts", change: func(r *corootClickHouseReplica) { r.FutureParts = "1" }},
+		{name: "missing parts signal", change: func(r *corootClickHouseReplica) { r.LostParts = "" }},
+		{name: "data loss", change: func(r *corootClickHouseReplica) { r.LostParts = "1" }},
+		{name: "replica lag", change: func(r *corootClickHouseReplica) { r.DelaySeconds = "1" }},
+		{name: "other error", change: func(r *corootClickHouseReplica) { r.QueueErrorCode = 123 }},
+		{name: "contradictory status", change: func(r *corootClickHouseReplica) { r.QueueErrorAbsent = 1 }},
+		{name: "unhealthy current Keeper", change: func(r *corootClickHouseReplica) { r.KeeperErrorAbsent = 0 }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			observed := first
+			tt.change(&observed)
+			_, err := classifyCorootClickHouseStorage(members, catalogs, [2][]corootClickHouseReplica{{observed}, {second}})
+			if (err == nil) != tt.pass {
+				t.Fatalf("unexpected replication proof result: %v", err)
+			}
+		})
+	}
+}
+
 func TestCorootClickHouseCatalogUsesOnlyFixedReadOnlyQueries(t *testing.T) {
 	pod := benchmarkResource{
 		Name: corootClickHouseController + "-0", Namespace: corootClickHouseNamespace,
@@ -98,7 +161,7 @@ func TestCorootClickHouseCatalogUsesOnlyFixedReadOnlyQueries(t *testing.T) {
 		}
 		return []byte("fixture"), nil
 	}}
-	for _, query := range []string{corootClickHouseTablesQuery, corootClickHouseReplicasQuery} {
+	for _, query := range []string{corootClickHouseTablesQuery, corootClickHouseReplicasQuery, corootClickHouseKeeperErrorQuery} {
 		if raw, err := c.readCorootClickHouseCatalog(t.Context(), member, query); err != nil || string(raw) != "fixture" {
 			t.Fatalf("fixed catalog query refused: %v", err)
 		}
@@ -110,8 +173,8 @@ func TestCorootClickHouseCatalogUsesOnlyFixedReadOnlyQueries(t *testing.T) {
 	if _, err := c.readCorootClickHouseCatalog(t.Context(), member, corootClickHouseTablesQuery); err == nil {
 		t.Fatal("an unrelated pod was accepted")
 	}
-	if calls != 2 {
-		t.Fatalf("the command runner observed %d calls, want two fixed queries", calls)
+	if calls != 3 {
+		t.Fatalf("the command runner observed %d calls, want three fixed queries", calls)
 	}
 }
 

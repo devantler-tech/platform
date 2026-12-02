@@ -321,8 +321,9 @@ func TestOpenBaoRefusesAValidEvictedAttempt(t *testing.T) {
 
 func TestOpenBaoArchivesOnlyARolledBackAttemptOnTheSameServingStorage(t *testing.T) {
 	for state, permitted := range map[string]bool{
-		"restarted": true, "evicted member recreated": true, "evicted and a peer restarted": false,
-		"evicted and the member moved": false, "foreign journal storage": false,
+		"restarted": true, "evicted member recreated": true, "evicted and a peer restarted": true,
+		"a peer changed after the current observation": false,
+		"evicted and the member moved":                 false, "foreign journal storage": false,
 		"disk attached to another server": false, "a fence remains": false,
 	} {
 		t.Run(state, func(t *testing.T) {
@@ -340,6 +341,10 @@ func TestOpenBaoArchivesOnlyARolledBackAttemptOnTheSameServingStorage(t *testing
 				}
 			case "foreign journal storage":
 				record.Plan.Original.Disks[0].PV.UID = "ea7ae5dd-dc8b-4207-a89b-a2e6ba5d3412"
+			case "a peer changed after the current observation":
+				*record = f.evicted()
+				record.Plan.Original.Node, record.Plan.Survivors = f.next.Original.Node, f.next.Survivors
+				valueObject(f.objects["pods/openbao-2"], "metadata")["uid"] = "ea7ae5dd-dc8b-4207-a89b-a2e6ba5d3412"
 			case "disk attached to another server":
 				f.assignee = 1
 			case "a fence remains":

@@ -34,7 +34,7 @@ Broadening coverage (VLANs/WLANs/firewall) and a cross-resource reference for
 | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | Provider install (prod): `Provider` + `DeploymentRuntimeConfig` + `ManagedResourceActivationPolicy`                                                       | `k8s/providers/hetzner/infrastructure/crossplane/` |
 | Tenant (ns, SA/RBAC, netpol, namespaced `SecretStore`, `ProviderConfig`, credential + WireGuard `ExternalSecret`s, `OCIRepository`, Flux `Kustomization`) | `k8s/providers/hetzner/apps/unifi/`                |
-| OpenBao read policy (`infra-unifi-readonly`) + dedicated `unifi` auth role + placeholder seeding (Job)                                                    | `k8s/bases/infrastructure/vault-config/job.yaml`   |
+| OpenBao read policy (`infra-unifi-readonly`) + dedicated `unifi` auth role + placeholder seeding (Job)                                                    | `k8s/bases/infrastructure/openbao/config/job.yaml`   |
 | Registered in the apps overlay                                                                                                                            | `k8s/providers/hetzner/apps/kustomization.yaml`    |
 
 It is a **regular tenant in the apps layer**, reconciled by the shared `apps`
@@ -96,8 +96,8 @@ forwards to the underlying SDK: `{"api_key":"…","cloud_connector":"true","site
 string). `cloud_connector` routes every request through `https://api.ui.com`, which
 proxies to the console, so the provider ignores `api_url` and `allow_insecure`, and
 with no `hardware_id` it manages the first console the account owns.
-Seeding follows the same pattern as the `provider-upjet-github` App credentials: the
-Job writes placeholders **only when the path is absent**, so a later Job re-run never clobbers the real value. No SOPS, no PushSecret.
+The vault-config Job writes placeholders **only when the path is absent**, so a later
+Job re-run never clobbers the real value. No SOPS, no PushSecret.
 
 **Gate:** overwrite the placeholders in place via the **OpenBao UI** (or CLI):
 

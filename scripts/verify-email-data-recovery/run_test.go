@@ -351,13 +351,14 @@ func TestRecoveryReceiptsReportTheCensusAndWhatIsLeft(t *testing.T) {
 	const preflight = recoveryPreflightConfirm
 	const full = "verify-email-data-recovery"
 	for _, test := range []struct {
-		name, confirm, refuse, want                string
-		afterMarker, lost, writes, left, scheduled bool
-		rc                                         int
+		name, confirm, refuse, want                               string
+		afterMarker, lost, writes, left, scheduled, missingPolicy bool
+		rc                                                        int
 	}{
 		{name: "preflight", confirm: preflight, want: "EMAIL_DATA_RECOVERY_PREFLIGHT=PASS source-session=VERIFIED source-census=VERIFIED writes=0"},
 		{name: "preflight refused", confirm: preflight, refuse: "Calendar/get", want: "EMAIL_DATA_RECOVERY_PREFLIGHT=UNVERIFIED stage=source-census-calendars writes=0", rc: 2},
 		{name: "refused before the marker", confirm: full, refuse: "Identity/changes", want: "EMAIL_DATA_RECOVERY=UNVERIFIED stage=source-census-identities cleanup=NOT_STARTED", rc: 2},
+		{name: "volume policy unavailable", confirm: full, missingPolicy: true, want: "EMAIL_DATA_RECOVERY=UNVERIFIED stage=backup-volume-policy cleanup=NOT_STARTED", rc: 2},
 		{name: "refused after the marker", confirm: full, refuse: "Calendar/get", afterMarker: true, writes: true, want: "EMAIL_DATA_RECOVERY=UNVERIFIED stage=source-census-calendars cleanup=NOT_STARTED", rc: 2},
 		{name: "marker reply lost", confirm: full, refuse: "Email/set create", lost: true, writes: true, left: true, want: "EMAIL_DATA_RECOVERY=UNVERIFIED stage=source-marker cleanup=RETAINED", rc: 2},
 		{name: "rehearsal without a candidate", confirm: rehearsalConfirm, want: "EMAIL_STORE_REHEARSAL=UNVERIFIED stage=candidate-image cleanup=NOT_STARTED", rc: 2},
@@ -376,6 +377,12 @@ func TestRecoveryReceiptsReportTheCensusAndWhatIsLeft(t *testing.T) {
 			api.objects["list backups.velero.io"], api.objects["list schedules.velero.io"] = object{"items": []any{}}, object{"items": []any{object{"spec": object{"paused": !test.scheduled, "schedule": "* * * * *"}, "metadata": object{"creationTimestamp": "2026-01-01T00:00:00Z"}}}}
 			api.objects["backupstoragelocations.velero.io"] = object{"metadata": object{"name": "default"}, "status": object{"phase": "Available"}}
 			api.objects["backuprepositories.velero.io"] = object{"metadata": object{"name": "private-mail-default-kopia"}, "spec": object{"volumeNamespace": "private-mail", "backupStorageLocation": "default", "repositoryType": "kopia"}, "status": object{"phase": "Ready"}}
+			if !test.missingPolicy {
+				api.objects["ConfigMap"] = object{
+					"metadata": object{"name": "velero-daily-volume-policies", "namespace": "velero"},
+					"data":     object{"policy.yaml": "version: v1\nvolumePolicies:\n  - conditions:\n      volumeTypes: [emptyDir]\n    action:\n      type: skip\n"},
+				}
+			}
 			env := confirmedInvocation()
 			env["GITHUB_ACTIONS"], env["EMAIL_DATA_RECOVERY_CONFIRM"] = "true", test.confirm
 			env["KUBECONFIG"], env[mailboxPasswordFile] = privateCredentials(t)

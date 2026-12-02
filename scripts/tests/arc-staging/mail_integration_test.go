@@ -66,9 +66,9 @@ func TestPrivateMailCredentialsHaveExactSeedAndReadAuthorization(t *testing.T) {
 		t.Fatal("the synchronizer must no longer write retained legacy credentials")
 	}
 	for _, account := range []string{"admin", "maintainer", "agent"} {
-		directory := "k8s/bases/apps/private-mail-administration/"
+		directory := "k8s/bases/apps/mail/administration/"
 		if account == "admin" {
-			directory = "k8s/bases/apps/private-mail/"
+			directory = "k8s/bases/apps/mail/server/"
 		}
 		read := readYAML(t, directory+"external-secret-"+account+".yaml")
 		seed := readYAML(t, directory+"push-secret-"+account+".yaml")

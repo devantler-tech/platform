@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	corootClickHouseMaxRows  = 2048
-	corootClickHouseMaxBytes = 1024 * 1024
+	corootClickHouseMaxRows       = 2048
+	corootClickHouseMaxBytes      = 1024 * 1024
+	clickHouseKeeperExceptionCode = 999
 )
 
 var errCorootClickHouseStorage = errors.New("the Coroot ClickHouse storage or replication evidence is unverified")
@@ -27,8 +28,35 @@ type corootClickHouseTable struct {
 type corootClickHouseReplica struct {
 	Database, Name, Engine, Replica, KeeperPath          string
 	ReadOnly, SessionExpired, PartsToCheck, DelaySeconds string
+	QueueDepth, FutureParts, LostParts                   string
 	ActiveReplicas, TotalReplicas                        int
 	QueueErrorAbsent, KeeperErrorAbsent                  int
+	QueueErrorCode                                       uint32
+	LastQueueUpdateUnix                                  uint64
+	LogMaximum                                           uint64 `json:",string"`
+	LogPointer                                           uint64 `json:",string"`
+	keeperError                                          corootClickHouseKeeperError
+}
+
+type corootClickHouseKeeperError struct {
+	LastErrorUnix, ReadAtUnix uint64
+}
+
+func (r corootClickHouseReplica) hasKeeperQueueError() bool {
+	return r.QueueErrorAbsent == 0 && r.QueueErrorCode == clickHouseKeeperExceptionCode
+}
+
+func (r corootClickHouseReplica) queueHealthVerified() bool {
+	if r.QueueErrorAbsent == 1 && r.QueueErrorCode == 0 {
+		return true
+	}
+	// ClickHouse 26.10.3.7 keeps a queue exception after successfully pulling
+	// newer log entries. Require later progress than every local 999 error and
+	// prove the log and execution queue are caught up.
+	return r.hasKeeperQueueError() && r.keeperError.LastErrorUnix > 0 &&
+		r.keeperError.LastErrorUnix < r.LastQueueUpdateUnix && r.LastQueueUpdateUnix <= r.keeperError.ReadAtUnix &&
+		r.LogMaximum > 0 && r.LogPointer > 0 && r.LogPointer-1 == r.LogMaximum &&
+		r.QueueDepth == "0" && r.FutureParts == "0" && r.LostParts == "0" && r.DelaySeconds == "0"
 }
 
 type corootClickHouseStorageSummary struct {
@@ -114,6 +142,10 @@ func classifyCorootClickHouseStorage(members [2]string, tables [2][]corootClickH
 				return none, fmt.Errorf("replica identity did not match the table catalog for member %d: %w", member, errCorootClickHouseStorage)
 			}
 			var signals []string
+			queueSignal := "replication queue exception"
+			if row.QueueErrorCode != 0 {
+				queueSignal = fmt.Sprintf("%s (ClickHouse code %d)", queueSignal, row.QueueErrorCode)
+			}
 			for _, check := range []struct {
 				signal string
 				ok     bool
@@ -124,7 +156,7 @@ func classifyCorootClickHouseStorage(members [2]string, tables [2][]corootClickH
 				{"Keeper session", row.SessionExpired == "0"},
 				{"parts pending verification", row.PartsToCheck == "0"},
 				{"replica delay observation", err == nil},
-				{"replication queue exception", row.QueueErrorAbsent == 1},
+				{queueSignal, row.queueHealthVerified()},
 				{"Keeper exception", row.KeeperErrorAbsent == 1},
 			} {
 				if !check.ok {

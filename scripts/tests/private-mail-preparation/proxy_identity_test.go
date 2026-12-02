@@ -6,7 +6,7 @@ import (
 )
 
 func TestProxyIdentityKeepsNativeBackendFencedAndProxyCredentialless(t *testing.T) {
-	objects := render(t, "k8s/bases/apps/private-mail-proxy-identity")
+	objects := render(t, "k8s/bases/apps/mail/client-identity/proxy")
 	service := mapping(t, object(t, objects, "Service", "private-mail")["spec"])
 	ports := sequence(t, service["ports"])
 	if len(ports) != 1 || mapping(t, ports[0])["port"] != 8080 || mapping(t, ports[0])["targetPort"] != "client-proxy" {
@@ -64,13 +64,9 @@ func TestProxyIdentityKeepsNativeBackendFencedAndProxyCredentialless(t *testing.
 func TestMaintainedProxyIsActiveInProduction(t *testing.T) {
 	objects := render(t, "k8s/providers/hetzner/apps")
 	pod := mapping(t, mapping(t, mapping(t, object(t, objects, "StatefulSet", "private-mail")["spec"])["template"])["spec"])
-	initializers := sequence(t, pod["initContainers"])
-	// Production verifies encrypted storage before the managed setup.
-	if len(initializers) < 2 || mapping(t, initializers[1])["name"] != "configure" {
-		t.Fatal("active transport must retain the managed initializer")
-	}
+	setup := mailContainer(t, objects, "initContainers", "configure")
 	// Production also names the server (TestProductionNamesTheMailServer).
-	args := sequence(t, mapping(t, initializers[1])["args"])
+	args := sequence(t, setup["args"])
 	if len(args) < 4 || args[0] != "--proxy-client-ip=true" {
 		t.Fatal("activation must explicitly override a retained encrypted transport setting")
 	}

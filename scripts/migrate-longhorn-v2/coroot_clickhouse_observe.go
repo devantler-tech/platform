@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -30,11 +31,23 @@ SELECT database AS Database, table AS Name, engine AS Engine,
        toString(parts_to_check) AS PartsToCheck, toString(absolute_delay) AS DelaySeconds,
        active_replicas AS ActiveReplicas, total_replicas AS TotalReplicas,
        empty(last_queue_update_exception) AS QueueErrorAbsent,
+       toUInt32OrZero(extract(last_queue_update_exception, '^Code: ([0-9]+)[. ]')) AS QueueErrorCode,
+       toUnixTimestamp(last_queue_update) AS LastQueueUpdateUnix,
+       toString(log_max_index) AS LogMaximum, toString(log_pointer) AS LogPointer,
+       toString(queue_size) AS QueueDepth, toString(future_parts) AS FutureParts,
+       toString(lost_part_count) AS LostParts,
        empty(zookeeper_exception) AS KeeperErrorAbsent
 FROM system.replicas
 WHERE database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema')
 ORDER BY database, table
 LIMIT 2049
+FORMAT JSONEachRow`
+
+const corootClickHouseKeeperErrorQuery = `
+SELECT toUnixTimestamp(max(last_error_time)) AS LastErrorUnix,
+       toUnixTimestamp(now()) AS ReadAtUnix
+FROM system.errors
+WHERE code = 999 AND remote = 0 AND value > 0
 FORMAT JSONEachRow`
 
 type corootClickHouseSource struct {
@@ -99,6 +112,21 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 		if err != nil {
 			return none, fmt.Errorf("invalid replica response for member %d: %w", i, err)
 		}
+		if slices.ContainsFunc(replicas[i], corootClickHouseReplica.hasKeeperQueueError) {
+			// Read the local error ledger after the queue snapshot. An error
+			// raised during that snapshot must still hold the observation.
+			rawErrors, err := c.readCorootClickHouseCatalog(ctx, member, corootClickHouseKeeperErrorQuery)
+			if err != nil {
+				return none, fmt.Errorf("could not read the Keeper error time for member %d: %w", i, errCorootClickHouseStorage)
+			}
+			times, err := readClickHouseStorageRows[corootClickHouseKeeperError](rawErrors)
+			if err != nil || len(times) != 1 {
+				return none, fmt.Errorf("invalid Keeper error time response for member %d: %w", i, errCorootClickHouseStorage)
+			}
+			for j := range replicas[i] {
+				replicas[i][j].keeperError = times[0]
+			}
+		}
 	}
 	after, err := readCorootClickHouseSources(ctx, c)
 	if err != nil || before != after {
@@ -113,7 +141,7 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 func (c client) readCorootClickHouseCatalog(ctx context.Context, member corootClickHouseSource, query string) ([]byte, error) {
 	if c.context != "admin@prod" || member.Pod.Namespace != corootClickHouseNamespace || !isolationUID.MatchString(member.Pod.UID) ||
 		(member.Pod.Name != corootClickHouseController+"-0" && member.Pod.Name != corootClickHouseController+"-1") ||
-		(query != corootClickHouseTablesQuery && query != corootClickHouseReplicasQuery) {
+		(query != corootClickHouseTablesQuery && query != corootClickHouseReplicasQuery && query != corootClickHouseKeeperErrorQuery) {
 		return nil, errCorootClickHouseStorage
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)

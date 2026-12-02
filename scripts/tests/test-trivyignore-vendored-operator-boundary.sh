@@ -60,11 +60,12 @@ readonly first_party_pairs=(
   'KSV-0049:k8s/bases/infrastructure/cluster-roles/tenant-base-edit.yaml'
   'KSV-0048:k8s/bases/infrastructure/controllers/kyverno/role.yaml'
   'KSV-0048:k8s/bases/infrastructure/resource-graph-definitions/webapp/cluster-role.yaml'
-  'KSV-0113:k8s/bases/infrastructure/vault-config/role.yaml'
+  'KSV-0113:k8s/bases/infrastructure/openbao/config/role.yaml'
   'KSV-0113:k8s/bases/infrastructure/substrate/role.yaml'
   'KSV-0113:k8s/providers/hetzner/apps/customer-identity/role.yaml'
   'KSV-0113:k8s/providers/hetzner/apps/agentic-engineer/github-token/role.yaml'
   'KSV-0113:k8s/providers/hetzner/apps/github-config-token/role.yaml'
+  'KSV-0113:k8s/providers/hetzner/apps/claude-engineer/github-token/role.yaml'
   'KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-csi-sidecars.yaml'
   'KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-csi-plugin.yaml'
   'KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-engine-image.yaml'
@@ -80,28 +81,28 @@ readonly first_party_pairs=(
 readonly reviewed_workload_pairs=(
   # openbao runs at its image-baked uid 100; guarded per container by
   # scripts/tests/test-trivyignore-vault-config-identity-boundary.sh (#2787).
-  'KSV-0020:k8s/bases/infrastructure/vault-config/job.yaml'
+  'KSV-0020:k8s/bases/infrastructure/openbao/config/job.yaml'
   # openbao's image-baked gid 1000, the same identity one field over; guarded per container by
   # the same test, which asserts both dispositions together (#3258).
-  'KSV-0021:k8s/bases/infrastructure/vault-config/job.yaml'
+  'KSV-0021:k8s/bases/infrastructure/openbao/config/job.yaml'
   # The same openbao image-baked uid 100, on the two vault-backup workloads that pin the identical
   # digest; guarded per container by
   # scripts/tests/test-trivyignore-vault-backup-identity-boundary.sh (#3202, #2787). That guard now
   # also proves the narrower GID premise: only snapshot uses the image-defined primary GID 1000;
   # mirror keeps the high pod default and receives group 1000 only through fsGroup.
-  'KSV-0020:k8s/bases/infrastructure/vault-backup/job.yaml'
-  'KSV-0020:k8s/bases/infrastructure/vault-backup/cron-job.yaml'
-  'KSV-0021:k8s/bases/infrastructure/vault-backup/job.yaml'
-  'KSV-0021:k8s/bases/infrastructure/vault-backup/cron-job.yaml'
+  'KSV-0020:k8s/bases/infrastructure/openbao/backup/job.yaml'
+  'KSV-0020:k8s/bases/infrastructure/openbao/backup/cron-job.yaml'
+  'KSV-0021:k8s/bases/infrastructure/openbao/backup/job.yaml'
+  'KSV-0021:k8s/bases/infrastructure/openbao/backup/cron-job.yaml'
   # Stalwart's image-baked uid/gid 2000 on the private-mail StatefulSet and its two overlay
   # fragments; guarded per container, with the measured image digest, by
   # scripts/tests/test-trivyignore-private-mail-identity-boundary.sh.
-  'KSV-0020:k8s/bases/apps/private-mail/stateful-set.yaml'
-  'KSV-0020:k8s/bases/apps/private-mail-administration/patches/serve-after-initialization.yaml'
-  'KSV-0020:k8s/bases/apps/private-mail-proxy-identity/patches/add-client-proxy.yaml'
-  'KSV-0021:k8s/bases/apps/private-mail/stateful-set.yaml'
-  'KSV-0021:k8s/bases/apps/private-mail-administration/patches/serve-after-initialization.yaml'
-  'KSV-0021:k8s/bases/apps/private-mail-proxy-identity/patches/add-client-proxy.yaml'
+  'KSV-0020:k8s/bases/apps/mail/server/stateful-set.yaml'
+  'KSV-0020:k8s/bases/apps/mail/administration/patches/serve-after-initialization.yaml'
+  'KSV-0020:k8s/bases/apps/mail/client-identity/proxy/patches/add-client-proxy.yaml'
+  'KSV-0021:k8s/bases/apps/mail/server/stateful-set.yaml'
+  'KSV-0021:k8s/bases/apps/mail/administration/patches/serve-after-initialization.yaml'
+  'KSV-0021:k8s/bases/apps/mail/client-identity/proxy/patches/add-client-proxy.yaml'
 )
 
 # THIRD reviewed category: an ADMISSION verdict — the suppressed field is not absent at runtime, it

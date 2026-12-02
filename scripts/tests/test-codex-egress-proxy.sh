@@ -39,7 +39,7 @@ object() { kind="$1" name="$2" yq -o=json -I=0 'select(.kind == strenv(kind) and
 # Fail unless a jq condition holds for the object on standard input.
 holds() { jq -e "$2" >/dev/null || fail "$1"; }
 hosts='["api.github.com","auth.openai.com","chatgpt.com","github.com","release-assets.githubusercontent.com"]'
-object CiliumNetworkPolicy codex-egress | holds 'the proxy takes connections from elsewhere, or connects elsewhere' "(has(\"specs\") | not) and (.spec | (keys == [\"egress\", \"endpointSelector\", \"ingress\"])
+object CiliumNetworkPolicy codex-egress | holds 'the proxy takes connections from elsewhere, or connects elsewhere' "(has(\"specs\") | not) and .metadata.namespace == \"codex-engineer\" and (.spec | (keys == [\"egress\", \"endpointSelector\", \"ingress\"])
   and .endpointSelector == {\"matchLabels\": {\"app.kubernetes.io/name\": \"codex-egress\"}}
   and .ingress == [{\"fromEndpoints\": [{\"matchLabels\": {\"k8s:io.kubernetes.pod.namespace\": \"codex-engineer\", \"app.kubernetes.io/name\": \"codex-engineer\"}}], \"toPorts\": [{\"ports\": [{\"port\": \"8443\", \"protocol\": \"TCP\"}]}]}]
   and (.egress | length == 2) and ([.egress[0].toFQDNs[].matchName] | sort) == ${hosts} and (.egress[0] | keys == [\"toFQDNs\", \"toPorts\"])

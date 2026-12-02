@@ -24,8 +24,8 @@ resources:
   # their CRD.
   - deleting-policies/
   - tracing-policies/
-  - vault-config/
-  - vault-backup/
+  - openbao/config/
+  - openbao/backup/
   # Weekly blue/green rotation of Umami's DB login (#4107).
-  - vault-db-rotation/
-  - vault-seed/
+  - openbao/db-rotation/
+  - openbao/seed/
