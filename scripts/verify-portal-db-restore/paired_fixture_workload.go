@@ -184,8 +184,11 @@ func matchesFixturePolicy(live, expected object, binding pairedRestoreBinding, n
 }
 
 func pairedFixturePortMatches(container, expected object) bool {
-	ports, _ := container["ports"].([]any)
+	ports, present := container["ports"].([]any)
 	planned, _ := expected["ports"].([]any)
+	if len(planned) == 0 {
+		return container["ports"] == nil || present && len(ports) == 0
+	}
 	if len(ports) != 1 || len(planned) != 1 {
 		return false
 	}

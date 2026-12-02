@@ -163,9 +163,17 @@ func addressedPairedEntryPod(pod object, namespace, run, uid string) pairedEntry
 
 func (k client) boundFixtureEntryProbe(run, uid string, plan object) (pairedEntryProbePod, error) {
 	namespace := pairedRestoreNamespace + run
+	raw, err := json.Marshal(plan["spec"])
+	if err != nil {
+		return pairedEntryProbePod{}, refusal{"fixture-entry-probe-plan"}
+	}
+	var expected object
+	// Match the numeric types returned by the Kubernetes JSON API.
+	if json.Unmarshal(raw, &expected) != nil {
+		return pairedEntryProbePod{}, refusal{"fixture-entry-probe-plan"}
+	}
 	live, err := k.get(namespace, "pods", pairedEntryProbeName)
 	endpoint := addressedPairedEntryPod(live, namespace, run, uid)
-	expected, _ := plan["spec"].(object)
 	spec, _ := live["spec"].(object)
 	if err != nil || endpoint.name != pairedEntryProbeName || str(live, "metadata", "labels", "app.kubernetes.io/component") != pairedEntryProbeName ||
 		spec["restartPolicy"] != "Never" || spec["activeDeadlineSeconds"] != expected["activeDeadlineSeconds"] ||

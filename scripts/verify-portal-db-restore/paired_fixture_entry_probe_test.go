@@ -30,6 +30,44 @@ func TestHeldEntryProbeOnlyPermitsEgressToTheRestoredEntryListeners(t *testing.T
 	}
 }
 
+func TestHeldEntryProbeBindsTheAdmittedPortlessPod(t *testing.T) {
+	run := fixturePairedRun
+	uid := brokerTestUID(92)
+	plan := pairedFixtureEntryProbePlan(run)[0]
+	for _, withListener := range []bool{false, true} {
+		live := normalizePairedFixture(t, plan)
+		live["metadata"].(object)["uid"] = uid
+		spec := live["spec"].(object)
+		spec["nodeName"] = "fixture-test-node"
+		if withListener {
+			spec["containers"].([]any)[0].(object)["ports"] = []any{object{"containerPort": 8443}}
+		}
+		live["status"] = object{
+			"phase": "Running", "podIP": "10.1.1.10",
+			"conditions":        []any{object{"type": "Ready", "status": "True"}},
+			"containerStatuses": []any{object{"name": "probe", "ready": true, "imageID": pairedEntryProbeImage}},
+		}
+		response, err := json.Marshal(live)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k := client{ctx: t.Context(), command: func(_ context.Context, args []string, input []byte) ([]byte, error) {
+			if len(input) != 0 || !slices.Contains(args, "get") || !slices.Contains(args, pairedEntryProbeName) {
+				t.Fatal("expected a read of the held entry probe")
+			}
+			return response, nil
+		}}
+		got, err := k.boundFixtureEntryProbe(run, uid, plan)
+		if withListener {
+			if err == nil {
+				t.Fatal("accepted a probe with an unplanned listener")
+			}
+		} else if err != nil || got.uid != uid || got.node != "fixture-test-node" {
+			t.Fatalf("rejected the admitted credential-free probe: %v", err)
+		}
+	}
+}
+
 func TestHeldEntryDenialRequiresTheExactDestinationEvent(t *testing.T) {
 	started := time.Date(2026, 12, 2, 20, 1, 0, 0, time.UTC)
 	from := pairedEntryProbePod{name: "fixture-held-entry-probe", address: "10.1.1.10", node: "source-node"}
