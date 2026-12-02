@@ -243,6 +243,7 @@ Flux reconciliation.
 >   excludedNamespaces:
 >     - kube-system
 >     - velero
+>     - flux-system
 > EOF
 >
 > # 7. (If any CNPG Cluster exists) restore from R2
