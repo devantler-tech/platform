@@ -57,6 +57,23 @@ func TestCorootClickHouseStorageEvidenceJoinsBothReplicas(t *testing.T) {
 		}
 	}
 	reports[1] = []corootClickHouseReplica{other}
+	encoded, err := json.Marshal(struct {
+		corootClickHouseReplica
+		QueueErrorAbsent int
+		QueueErrorCode   uint32
+	}{corootClickHouseReplica: other, QueueErrorCode: 999})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reports[1], err = readClickHouseStorageRows[corootClickHouseReplica](encoded)
+	if err != nil {
+		t.Fatalf("numeric queue exception could not be decoded: %v", err)
+	}
+	if _, err := classifyCorootClickHouseStorage(members, before, reports); !errors.Is(err, errCorootClickHouseStorage) ||
+		!strings.Contains(err.Error(), "replication queue exception (ClickHouse code 999)") || strings.Contains(err.Error(), replica.KeeperPath) {
+		t.Fatalf("expected a failed gate with only the numeric queue exception: %v", err)
+	}
+	reports[1] = []corootClickHouseReplica{other}
 	before[1] = tableRows[:2]
 	if _, err := classifyCorootClickHouseStorage(members, before, reports); !errors.Is(err, errCorootClickHouseStorage) ||
 		!strings.Contains(err.Error(), "table catalogs differ") || strings.Contains(err.Error(), "local_history") {
