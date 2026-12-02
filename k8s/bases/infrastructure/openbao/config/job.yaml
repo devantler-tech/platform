@@ -1301,11 +1301,6 @@ spec:
               path "secret/data/infrastructure/email/ses-smtp" {
                 capabilities = ["create", "update", "read"]
               }
-              # The business site's SES SMTP credential, pushed the same way
-              # into its own prefix (platform#5400). Exact key only.
-              path "secret/data/apps/business-site/smtp" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/data/apps/actual-budget/*" {
                 capabilities = ["create", "update", "read"]
               }
@@ -1388,9 +1383,6 @@ spec:
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/infrastructure/email/ses-smtp" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/apps/business-site/smtp" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/apps/actual-budget/*" {
@@ -1530,6 +1522,29 @@ spec:
                 "token_max_ttl": 3600
               }
               EMAIL_STORAGE_ROLE
+
+              # Credential replay may seed an empty record. A restored record
+              # stays authoritative until an operator deliberately rotates it.
+              bao policy write business-site-smtp-seed - <<'POLICY'
+              path "secret/data/apps/business-site/smtp" {
+                capabilities = ["create", "read"]
+              }
+              path "auth/token/revoke-self" {
+                capabilities = ["update"]
+              }
+              POLICY
+
+              bao write auth/kubernetes/role/business-site-smtp-seed - <<'BUSINESS_SITE_SMTP_SEED_ROLE'
+              {
+                "audience": "vault",
+                "bound_service_account_names": ["business-site-smtp-seed"],
+                "bound_service_account_namespaces": ["aws"],
+                "token_policies": ["business-site-smtp-seed"],
+                "token_no_default_policy": true,
+                "token_ttl": 600,
+                "token_max_ttl": 600
+              }
+              BUSINESS_SITE_SMTP_SEED_ROLE
 
               # The source-owned SecretStore uses only this namespaced identity.
               # Explicit JSON preserves array/boolean types; no default policy is
