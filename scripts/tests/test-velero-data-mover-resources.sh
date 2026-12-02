@@ -204,6 +204,38 @@ if ! jq 'del(.items[0]) | .items[0].spec.excludedNamespaces += ["longhorn-benchm
   jq -e '. == {full: "full-1"}' >/dev/null; then
   fail 'rebuild must admit a qualifying full archive with its reviewed exclusions'
 fi
+# Velero writes a namespace labelled velero.io/exclude-from-backup into the
+# backup's own exclusions, so a proof that ran overnight leaves its name there.
+if ! jq 'del(.items[0]) | .items[0].spec.excludedNamespaces += ["longhorn-benchmark",
+    "actual-budget-recovery-1234567890123456789", "email-data-recovery-1234567",
+    "email-data-recovery-12345678901234567890", "longhorn-benchmark-v1-1234567890123456789",
+    "longhorn-benchmark-v2-1"]' <<<"${rebuild_backups}" |
+  jq -e --arg cutoff "${rebuild_cutoff}" -f "${rebuild_selector}" |
+  jq -e '. == {full: "full-1"}' >/dev/null; then
+  fail 'rebuild must admit a full archive that only left out disposable proof namespaces'
+fi
+for lookalike in actual-budget email-data openbao longhorn-benchmark-v3-1 longhorn-benchmark-v1 \
+  actual-budget-recovery actual-budget-recovery- actual-budget-recovery-0 actual-budget-recovery-1x \
+  actual-budget-recovery-1-data x-actual-budget-recovery-1 actual-budget-recovery-12345678901234567890 \
+  email-data-recovery-01 email-data-recovery-1 email-data-recovery-123456 \
+  email-data-recovery-123456789012345678901 longhorn-benchmark-v2-12345678901234567890 \
+  $'actual-budget-recovery-1\n' $'actual-budget-recovery-1\nopenbao' $'openbao\nactual-budget-recovery-1'; do
+  if ! jq --arg name "${lookalike}" 'del(.items[0]) | .items[0].spec.excludedNamespaces += [$name]' <<<"${rebuild_backups}" |
+    jq -e --arg cutoff "${rebuild_cutoff}" -f "${rebuild_selector}" |
+    jq -e '. == {full: null}' >/dev/null; then
+    fail "rebuild must reject an archive that left out ${lookalike}"
+  fi
+done
+if ! jq 'del(.items[0]) | .items[0].spec.excludedNamespaces += [7]' <<<"${rebuild_backups}" |
+  jq -e --arg cutoff "${rebuild_cutoff}" -f "${rebuild_selector}" |
+  jq -e '. == {full: null}' >/dev/null; then
+  fail 'rebuild must reject an exclusion that is not a namespace name'
+fi
+if ! jq 'del(.items[0]) | .items[0].spec.excludedNamespaces = ["kube-system", "actual-budget-recovery-1"]' <<<"${rebuild_backups}" |
+  jq -e --arg cutoff "${rebuild_cutoff}" -f "${rebuild_selector}" |
+  jq -e '. == {full: null}' >/dev/null; then
+  fail 'a proof namespace must not stand in for a required exclusion'
+fi
 if ! jq 'del(.items[0]) | .items[0].spec.includedNamespaces = ["openbao"]' <<<"${rebuild_backups}" |
   jq -e --arg cutoff "${rebuild_cutoff}" -f "${rebuild_selector}" |
   jq -e '. == {full: null}' >/dev/null; then

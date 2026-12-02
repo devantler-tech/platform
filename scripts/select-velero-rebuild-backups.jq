@@ -21,8 +21,16 @@ def reviewed_volume_policy:
   (.spec.resourcePolicy == {kind: "configmap", name: "velero-daily-volume-policies"} and
    .spec.defaultVolumesToFsBackup == true);
 
+# Velero adds every namespace labelled velero.io/exclude-from-backup to the
+# backup's own exclusions. Only the proof tools set that label on a namespace,
+# and each such namespace holds a copy made for one run, so leaving it out
+# removes no production data. Match the run ID widths each tool accepts.
+def proof_namespace:
+  type == "string" and
+  test("\\A((actual-budget-recovery|longhorn-benchmark-v[12])-[1-9][0-9]{0,18}|email-data-recovery-[1-9][0-9]{6,19})\\z");
+
 def full:
-  (.spec.excludedNamespaces // []) as $excluded |
+  ((.spec.excludedNamespaces // []) | map(select(proof_namespace | not))) as $excluded |
   .metadata.labels["velero.io/schedule-name"] == "velero-daily-full" and
   .spec.includedNamespaces == ["*"] and
   (["kube-system", "velero"] - $excluded) == [] and
