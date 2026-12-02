@@ -195,7 +195,7 @@ check_vault_role() {
 }
 
 yq -o=json '.' "${root}/k8s/bases/infrastructure/cluster-security-exceptions/world-at-ruin-trial-operator.yaml" >"${work}/exception.json"
-kubectl kustomize "${root}/k8s/bases/infrastructure/vault-config" >"${work}/vault.yaml"
+kubectl kustomize "${root}/k8s/bases/infrastructure/openbao/config" >"${work}/vault.yaml"
 yq -N -r 'select(.kind == "Job" and .metadata.name == "vault-config") |
   .spec.template.spec.containers[] | select(.name == "vault-config") | .command[-1]' \
   "${work}/vault.yaml" >"${work}/vault.sh"

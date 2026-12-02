@@ -3,7 +3,7 @@
 Status: **partly implemented**. Goal: automated rotation of platform secrets,
 preferring **OpenBao-native** mechanisms. The OpenBao Database secrets engine
 rotates the umami PostgreSQL credentials today (weekly blue/green handover by the
-`umami-db-rotation` CronJob in `k8s/bases/infrastructure/vault-db-rotation/`). The
+`umami-db-rotation` CronJob in `k8s/bases/infrastructure/openbao/db-rotation/`). The
 fleetdm MySQL static role is defined in the `vault-config` Job, which creates it
 only once fleetdm's MySQL is reachable, so it does not exist while fleetdm is disabled.
 This document is the design for the remaining phases; each ships as its own
@@ -22,7 +22,7 @@ reviewed PR.
   connection. The Job adds the `fleetdm-mysql` connection and its `fleet` role
   once fleetdm's MySQL is reachable.
 - **Two sourcing paths coexist (mid-migration):**
-  - **OpenBao → ESO**: generators (the `password-*` files in `k8s/bases/infrastructure/vault-seed/`) seed OpenBao KV
+  - **OpenBao → ESO**: generators (the `password-*` files in `k8s/bases/infrastructure/openbao/seed/`) seed OpenBao KV
     once; `ExternalSecret`s sync to consumer namespaces (1h refresh). Used by
     fleetdm DB/redis/license, actual-budget OIDC, cloudflare token, R2.
   - **SOPS → Flux postBuild substitution**: `${dex_client_secret}`,
@@ -32,7 +32,7 @@ reviewed PR.
 
 ### Validated finding — `refreshInterval` does **not** rotate generators
 
-The `external-secret-generated-*` files in `k8s/bases/infrastructure/vault-seed/`
+The `external-secret-generated-*` files in `k8s/bases/infrastructure/openbao/seed/`
 use `refreshInterval: "0"`, and the comment implies a non-zero value would rotate.
 **It would not.** ESO **v2.5.0**'s
 [PushSecret reconciler](https://github.com/external-secrets/external-secrets/blob/v2.5.0/pkg/controllers/pushsecret/pushsecret_controller.go)

@@ -1,10 +1,9 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-# The mail server on Stalwart 1.2.1 (#5387), which production runs: the parent selects
-# this overlay instead of ../private-mail, and bases/apps/private-mail-administration the
-# 1.2.1 setup image. Each one without the other starts no server. See docs/operations/email-server-upgrade.md.
+# Production mail uses the migrated encrypted store. The upgrade runbook
+# documents the storage transition and recovery procedure.
 resources:
-  - ../private-mail
+  - server/
 patches:
   - target:
       group: apps

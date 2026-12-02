@@ -16,7 +16,7 @@ func TestTheDeclaredImageDecidesTheServer(t *testing.T) {
 		"ghcr.io/example/mail": "",
 	} {
 		t.Chdir(t.TempDir())
-		path := "k8s/bases/apps/private-mail-administration/kustomization.yaml"
+		path := "k8s/bases/apps/mail/administration/kustomization.yaml"
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			t.Fatal(err)
 		}

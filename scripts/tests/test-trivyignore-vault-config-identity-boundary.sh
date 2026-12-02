@@ -45,7 +45,7 @@ readonly GID_CHECK_ID='KSV-0021'
 # Both dispositions on this Job are path-scoped and rest on the SAME per-container premise, so
 # they are structurally and behaviourally checked together rather than drifting apart.
 readonly CHECK_IDS=("$UID_CHECK_ID" "$GID_CHECK_ID")
-readonly JOB_PATH='k8s/bases/infrastructure/vault-config/job.yaml'
+readonly JOB_PATH='k8s/bases/infrastructure/openbao/config/job.yaml'
 readonly PROBE_PATH='k8s/bases/apps/trivyignore-identity-probe/job.yaml'
 # Pinned to the exact reviewed reference, not the repository name: the disposition rests on account
 # data measured from THIS digest, so an image bump must fail here until the identity is re-measured.
@@ -65,14 +65,14 @@ readonly VENDORED_KUBEVIRT='k8s/bases/infrastructure/controllers/kubevirt/kubevi
 
 # The vault-backup Job and CronJob carry their own reviewed KSV-0020 disposition on the same
 # image-defined identity, guarded by test-trivyignore-vault-backup-identity-boundary.sh.
-readonly VAULT_BACKUP_JOB='k8s/bases/infrastructure/vault-backup/job.yaml'
-readonly VAULT_BACKUP_CRON='k8s/bases/infrastructure/vault-backup/cron-job.yaml'
+readonly VAULT_BACKUP_JOB='k8s/bases/infrastructure/openbao/backup/job.yaml'
+readonly VAULT_BACKUP_CRON='k8s/bases/infrastructure/openbao/backup/cron-job.yaml'
 
 # The private-mail StatefulSet and its two overlay fragments carry their own reviewed disposition
 # on Stalwart's image-baked identity, guarded by test-trivyignore-private-mail-identity-boundary.sh.
-readonly PRIVATE_MAIL_SET='k8s/bases/apps/private-mail/stateful-set.yaml'
-readonly PRIVATE_MAIL_SERVE='k8s/bases/apps/private-mail-administration/patches/serve-after-initialization.yaml'
-readonly PRIVATE_MAIL_PROXY='k8s/bases/apps/private-mail-proxy-identity/patches/add-client-proxy.yaml'
+readonly PRIVATE_MAIL_SET='k8s/bases/apps/mail/server/stateful-set.yaml'
+readonly PRIVATE_MAIL_SERVE='k8s/bases/apps/mail/administration/patches/serve-after-initialization.yaml'
+readonly PRIVATE_MAIL_PROXY='k8s/bases/apps/mail/client-identity/proxy/patches/add-client-proxy.yaml'
 
 status=0
 fail() {

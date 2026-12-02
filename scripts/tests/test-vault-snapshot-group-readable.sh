@@ -421,8 +421,8 @@ printf 'ok: command normaliser — %d case(s): heredoc bodies are data, quote st
 
 # manifest:yq-path-to-the-snapshot-container-script
 readonly targets=(
-  "k8s/bases/infrastructure/vault-backup/job.yaml:.spec.template.spec.initContainers[]|select(.name==\"snapshot\")|.command[-1]"
-  "k8s/bases/infrastructure/vault-backup/cron-job.yaml:.spec.jobTemplate.spec.template.spec.initContainers[]|select(.name==\"snapshot\")|.command[-1]"
+  "k8s/bases/infrastructure/openbao/backup/job.yaml:.spec.template.spec.initContainers[]|select(.name==\"snapshot\")|.command[-1]"
+  "k8s/bases/infrastructure/openbao/backup/cron-job.yaml:.spec.jobTemplate.spec.template.spec.initContainers[]|select(.name==\"snapshot\")|.command[-1]"
 )
 
 for target in "${targets[@]}"; do
@@ -606,8 +606,8 @@ done
 
 # manifest:yq-path-to-the-pod-spec
 readonly uid_targets=(
-  "k8s/bases/infrastructure/vault-backup/job.yaml:.spec.template.spec"
-  "k8s/bases/infrastructure/vault-backup/cron-job.yaml:.spec.jobTemplate.spec.template.spec"
+  "k8s/bases/infrastructure/openbao/backup/job.yaml:.spec.template.spec"
+  "k8s/bases/infrastructure/openbao/backup/cron-job.yaml:.spec.jobTemplate.spec.template.spec"
 )
 
 for target in "${uid_targets[@]}"; do
@@ -664,7 +664,7 @@ done
 # The restore reads the fetched bytes from the vault-config Pod's emptyDir.
 # Bind the effective mode to the actual download destination and verify that
 # both init containers share that volume and its supplemental group.
-dr_manifest='k8s/bases/infrastructure/vault-config/job.yaml'
+dr_manifest='k8s/bases/infrastructure/openbao/config/job.yaml'
 dr_path="$root_dir/$dr_manifest"
 dr_source="$(yq -er '.spec.template.spec.initContainers[] | select(.name == "fetch-snapshot") | .command[2]' "$dr_path")" ||
   fail "$dr_manifest: the snapshot fetch command could not be read"

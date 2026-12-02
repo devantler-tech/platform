@@ -6,7 +6,7 @@ import (
 )
 
 func TestClientIdentityBundleReplacesUntrustedForwardingHeaders(t *testing.T) {
-	objects := render(t, "k8s/bases/apps/private-mail-client-identity")
+	objects := render(t, "k8s/bases/apps/mail/client-identity/direct")
 	route := object(t, objects, "HTTPRoute", "private-mail")
 	annotations := mapping(t, mapping(t, route["metadata"])["annotations"])
 	if annotations["external-dns.kubernetes.io/cloudflare-proxied"] != "false" {

@@ -24,7 +24,7 @@ type container struct {
 
 func fetcher(t *testing.T) ([]container, container) {
 	t.Helper()
-	b, err := os.ReadFile("../../../k8s/bases/infrastructure/vault-config/job.yaml")
+	b, err := os.ReadFile("../../../k8s/bases/infrastructure/openbao/config/job.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

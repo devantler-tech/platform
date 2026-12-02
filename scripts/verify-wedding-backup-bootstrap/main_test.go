@@ -317,7 +317,7 @@ func TestLoadRecipeRefusesMissingOrSymlinkedSource(t *testing.T) {
 	if _, err := loadRecipe(root); err == nil {
 		t.Fatal("missing source accepted")
 	}
-	rel := "k8s/bases/infrastructure/vault-seed/push-secret-seed-wedding-db-backup-r2.yaml"
+	rel := "k8s/bases/infrastructure/openbao/seed/push-secret-seed-wedding-db-backup-r2.yaml"
 	if err := os.MkdirAll(filepath.Dir(filepath.Join(root, rel)), 0700); err != nil {
 		t.Fatal(err)
 	}

@@ -27,10 +27,10 @@ func TestProductionRetainsMailStorage(t *testing.T) {
 }
 
 func TestMailStorageBundleDoesNotStartOrExposeAService(t *testing.T) {
-	objects := render(t, "k8s/bases/apps/private-mail-storage")
+	objects := render(t, "k8s/bases/apps/mail/storage")
 	if len(objects) != 2 {
 		t.Fatal("the independent storage bundle must contain only its namespace and claim")
 	}
 	assertRetainedMailStorage(t, objects)
-	assertRetainedMailStorage(t, render(t, "k8s/bases/apps/private-mail"))
+	assertRetainedMailStorage(t, render(t, "k8s/bases/apps/mail/server"))
 }

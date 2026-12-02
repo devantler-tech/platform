@@ -112,7 +112,7 @@ and workloads consume the values **from OpenBao via `ExternalSecret`s**.
   `apps/<tenant>/*` → an `ExternalSecret` that reads it back into the Secret your
   app consumes. See `wedding-app`'s `deploy/admin-code-*.yaml`.
 - **Platform (one-time per such tenant)** — in
-  [`vault-config/job.yaml`](../k8s/bases/infrastructure/vault-config/job.yaml) add
+  [the OpenBao configuration job](../k8s/bases/infrastructure/openbao/config/job.yaml) add
   an `app-<tenant>` policy scoped to `secret/{data,metadata}/apps/<tenant>/*` (read
   **+ write**, so the tenant can seed) and a dedicated `auth/kubernetes/role/<tenant>`
   bound to the tenant SA (mirror `app-wedding-app` + the `wedding-app` role). The

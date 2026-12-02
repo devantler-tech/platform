@@ -128,7 +128,7 @@ func TestPolicyGrantsReadsHCLAndJSONAndRefusesWhatItCannotRead(t *testing.T) {
 // policy may reach either one again, by name or through a wildcard, and the
 // copy's own role and policy must be dropped from the store.
 func TestNoWorkloadPolicyReachesTheRetiredHistoryCopySignIns(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(repositoryRoot(), "k8s/bases/infrastructure/vault-config/job.yaml"))
+	data, err := os.ReadFile(filepath.Join(repositoryRoot(), "k8s/bases/infrastructure/openbao/config/job.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -307,9 +307,9 @@ apply_plan() {
 }
 verify_rendered_self_checks() {
   local probe arg status rewritten i
-  local bundle=${1:-private-mail-administration} container=${2:-private-mail} target=${3:-$name} loopback=${4:-127.0.0.1:8080}
+  local bundle=${1:-administration} container=${2:-private-mail} target=${3:-$name} loopback=${4:-127.0.0.1:8080}
   local -a check_command=() refused_command=()
-  kubectl kustomize "$root/k8s/bases/apps/$bundle" >"$scratch/health-render.yaml"
+  kubectl kustomize "$root/k8s/bases/apps/mail/$bundle" >"$scratch/health-render.yaml"
   CONTAINER_NAME="$container" yq -o=json -I=0 'select(.kind == "StatefulSet" and .metadata.name == "private-mail").spec.template.spec.containers[] | select(.name == strenv(CONTAINER_NAME))' \
     "$scratch/health-render.yaml" >"$scratch/health-container.json"
   for probe in startupProbe readinessProbe livenessProbe; do
@@ -1523,7 +1523,7 @@ for proxy_enabled in true false; do
     exit 1
   }
 
-  yq -r '.configMapGenerator[0].literals[0] | sub("^Caddyfile=", "")' "$root/k8s/bases/apps/private-mail-proxy-identity/kustomization.yaml" >"$scratch/ClientProxy.Caddyfile"
+  yq -r '.configMapGenerator[0].literals[0] | sub("^Caddyfile=", "")' "$root/k8s/bases/apps/mail/client-identity/proxy/kustomization.yaml" >"$scratch/ClientProxy.Caddyfile"
   [ -s "$scratch/ClientProxy.Caddyfile" ] || {
     echo 'FAIL: the client proxy configuration could not be read' >&2
     exit 1
@@ -1548,7 +1548,7 @@ for proxy_enabled in true false; do
     echo 'FAIL: native proxy-to-mail health did not become ready' >&2
     exit 1
   }
-  verify_rendered_self_checks private-mail-proxy-identity client-proxy "$proxy_name" 127.0.0.1:8081
+  verify_rendered_self_checks client-identity/proxy client-proxy "$proxy_name" 127.0.0.1:8081
 
   for client_ip in 198.51.100.9 198.51.100.10 2001:db8::9 2001:db8::10 10.20.30.40 fd00::9; do
     expected=200
