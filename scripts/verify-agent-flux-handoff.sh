@@ -3,7 +3,7 @@
 # Flux owners and compare their UIDs after reconciliation.
 set -euo pipefail
 
-if [[ $# != 2 || ( "$1" != before-publish && "$1" != after-reconcile ) ]]; then
+if [[ $# != 2 || ("$1" != before-publish && "$1" != after-reconcile) ]]; then
   printf 'Usage: %s <before-publish|after-reconcile> <snapshot-file>\n' "$0" >&2
   exit 2
 fi
@@ -45,7 +45,10 @@ for cohort in kagent-crds substrate-crds agents; do
   fi
   kubectl kustomize "${root}/${source}" |
     yq -N -r '[.apiVersion, .kind, (.metadata.namespace // "-"), .metadata.name] | @tsv' >"${work}/objects"
-  [[ -s "${work}/objects" ]] || { printf 'The %s bundle rendered no objects\n' "${cohort}" >&2; exit 1; }
+  [[ -s "${work}/objects" ]] || {
+    printf 'The %s bundle rendered no objects\n' "${cohort}" >&2
+    exit 1
+  }
 
   while IFS=$'\t' read -r version kind namespace name; do
     resource="$(printf '%s' "${kind}" | tr '[:upper:]' '[:lower:]')"
@@ -62,7 +65,7 @@ for cohort in kagent-crds substrate-crds agents; do
       printf 'Missing verified pruning protection for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
       exit 1
     fi
-    if [[ "${owner}" != "${stage}" && ( "${phase}" != before-publish || "${owner}" != "${previous_owner}" ) ]]; then
+    if [[ "${owner}" != "${stage}" && ("${phase}" != before-publish || "${owner}" != "${previous_owner}") ]]; then
       printf 'Unexpected Flux owner for %s %s/%s during %s\n' "${kind}" "${namespace}" "${name}" "${phase}" >&2
       exit 1
     fi
@@ -74,6 +77,9 @@ sort -o "${work}/uids" "${work}/uids"
 if [[ "${phase}" == before-publish ]]; then
   cp "${work}/uids" "${snapshot}"
 else
-  cmp -s "${snapshot}" "${work}/uids" || { printf 'An agent resource UID changed during the handoff\n' >&2; exit 1; }
+  cmp -s "${snapshot}" "${work}/uids" || {
+    printf 'An agent resource UID changed during the handoff\n' >&2
+    exit 1
+  }
 fi
 printf 'Agent Flux handoff %s passed for %s objects.\n' "${phase}" "$(wc -l <"${work}/uids" | tr -d '[:space:]')"

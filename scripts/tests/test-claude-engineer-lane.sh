@@ -131,7 +131,8 @@ done
   fail 'the lane makes another secret of its own than its empty token'
 network="$(object CiliumNetworkPolicy allow-claude-sign-in)"
 holds 'the store reaches something, or takes requests from more than the gateway' '.spec.enableDefaultDeny == {"ingress": true, "egress": true} and (.spec | has("egress") | not) and .spec.ingress == [{"fromEndpoints": [{"matchLabels": {"app": "atenet-egress", "k8s:io.kubernetes.pod.namespace": "ate-system"}}], "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}]}] and .spec.endpointSelector == {"matchLabels": {"app.kubernetes.io/name": "claude-sign-in"}}' <<<"${network}"
-[[ "$(yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" or .kind == "NetworkPolicy" or .kind == "CiliumClusterwideNetworkPolicy")' "${work}/consumers.yaml" | jq -r '
+[[ "$(
+  yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" or .kind == "NetworkPolicy" or .kind == "CiliumClusterwideNetworkPolicy")' "${work}/consumers.yaml" | jq -r '
   select(.metadata.namespace == "kagent-credentials" or .kind == "CiliumClusterwideNetworkPolicy") |
   select(
     .kind != "CiliumClusterwideNetworkPolicy" or .metadata.name != "deny-workload-instance-metadata-egress" or
