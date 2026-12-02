@@ -2,6 +2,8 @@
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
 readonly root_dir
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/openbao-canary.XXXXXX")"
 readonly scratch
@@ -41,7 +43,7 @@ readonly chart_version
 [[ "${chart_version}" == '0.30.8' ]] ||
   fail 'the OpenBao chart changed; revalidate the staged rollout before updating this guard'
 
-helm pull openbao --repo https://openbao.github.io/openbao-helm \
+helm_pull openbao --repo https://openbao.github.io/openbao-helm \
   --version "${chart_version}" --destination "${scratch}" >/dev/null
 readonly archive="${scratch}/openbao-${chart_version}.tgz"
 readonly expected_sha='a1a202d6300de36b3be9d924d52ba7dd24c6a1c7cd5b660b9bbda975f725f02b'

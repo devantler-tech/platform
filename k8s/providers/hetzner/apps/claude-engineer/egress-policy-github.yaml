@@ -14,12 +14,12 @@ spec:
         header: Authorization
         prefix: "Bearer "
         secretKeyRef:
-          name: claude-engineer-github
+          name: brokered-claude-github-token
           key: token
     - origin: https://github.com
       authentication:
         header: Authorization
         prefix: "Basic "
         secretKeyRef:
-          name: claude-engineer-github
+          name: brokered-claude-github-token
           key: basic

@@ -1,10 +1,9 @@
 # Email storage encryption
 
 Production serves the mail store from one encrypted volume, the claim
-`email-data-encrypted-v2` on Longhorn's V2 engine with three replicas. The server
-starts only on that store: its first container refuses any other, and any store
-without the receipt of the verified copy
-(`k8s/providers/hetzner/apps/private-mail/patches/select-mail-store.yaml`).
+`email-data-encrypted-1x` on Longhorn's V2 engine with three replicas. The server
+starts only on a copy that the migration finished, and never on an empty claim
+([the upgrade to 1.2.1](email-server-upgrade.md#which-store-may-start)).
 
 ## What is protected, and what is not
 
@@ -13,7 +12,7 @@ without the receipt of the verified copy
 | The stored volume: every replica on every disk, and a disk that leaves the cluster | dm-crypt/LUKS beneath the filesystem, with the operational key |
 | Mail on the way to and from other servers and mail apps | TLS, not this volume |
 | The daily backup | The backup repository's password and the object storage's access control. The volume's key protects nothing there |
-| The two earlier copies below | One by the same operational key, one by nothing but access to the cluster's disks |
+| The three earlier copies below | Two by the same operational key, one by nothing but access to the cluster's disks |
 
 - **Not protected:** a running server. Whoever administers the cluster, reads its
   memory or signs in to the mailbox reads the mail.
@@ -65,11 +64,17 @@ privately (#5540; runs 40868827752 and 41732028996).
    (#6690). #6713 detached the V1 copy.
 5. A backup of the encrypted store was restored into an isolated, encrypted copy and
    compared (#6256, run 46271434127).
+6. The server moved to Stalwart 1.2.1, whose store is another format: it was copied to a
+   new claim with the same key and compared, and serves from there since 30 November 2026
+   ([how](email-server-upgrade.md), #6918).
 
 ## The earlier copies, and going back
 
-Two earlier copies are kept, detached and with `Retain`. No pod mounts them.
+Three earlier copies are kept with `Retain`. No pod mounts them, and the daily backup
+leaves them out ([what older backups hold](email-server-upgrade.md#what-the-backups-hold)).
 
+- `email-data-encrypted-v2`: the store of 0.16.27 until the switch, on the V2 engine, with
+  the same key. A mark beside it keeps every server from starting on it.
 - `email-data-encrypted`: the first encrypted copy, on the V1 engine, with the same key.
 - `private-mail-data`: the original store. **It is not encrypted** and holds the mail
   up to the first cutover.
@@ -81,7 +86,7 @@ resort and needs its own reviewed change. A damaged serving store is recovered f
 the daily backup instead.
 
 Removing a copy needs its own decision and a verified removal. The `private-mail`
-namespace and all three claims are retained if their configuration is removed.
+namespace and all four claims are retained if their configuration is removed.
 
 References: [Longhorn 1.13 volume encryption](https://longhorn.io/docs/1.13.0/advanced-resources/security/volume-encryption/),
 [Longhorn storage-class parameters](https://longhorn.io/docs/1.13.0/references/storage-class-parameters/).

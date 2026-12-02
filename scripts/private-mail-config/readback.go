@@ -6,6 +6,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
@@ -120,6 +121,13 @@ type management struct {
 	url, user, password string
 }
 
+// managementRequestError carries only a fixed diagnostic or an HTTP status.
+// The response body, endpoint and underlying transport error stay private.
+type managementRequestError string
+
+func (e managementRequestError) Error() string { return string(e) }
+func (e managementRequestError) Unwrap() error { return errConfiguration }
+
 func (m management) request(ctx context.Context, path string, body []byte) ([]byte, error) {
 	method := http.MethodGet
 	if body != nil {
@@ -137,12 +145,15 @@ func (m management) request(ctx context.Context, path string, body []byte) ([]by
 	req.Header.Set("Content-Type", "application/json")
 	response, err := m.client.Do(req)
 	if err != nil {
-		return nil, errConfiguration
+		return nil, managementRequestError("request failed")
 	}
 	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		return nil, managementRequestError(fmt.Sprintf("HTTP %d", response.StatusCode))
+	}
 	b, err := io.ReadAll(io.LimitReader(response.Body, 262145))
-	if err != nil || len(b) > 262144 || response.StatusCode != http.StatusOK {
-		return nil, errConfiguration
+	if err != nil || len(b) > 262144 {
+		return nil, managementRequestError("invalid response body")
 	}
 	return b, nil
 }

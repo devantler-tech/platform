@@ -51,12 +51,27 @@ type checkServer struct {
 	mu       sync.Mutex
 	users    map[string]bool
 	requests []string
+	// live is set when the server answers only then, as one that a setup starts.
+	live func() bool
+	// tasks says whether it accepts a task.
+	tasks bool
 }
 
 // others are the accounts it holds beside the three the setup declares.
 func newCheckServer(t *testing.T, change func(storedObjects), others ...map[string]any) *checkServer {
 	t.Helper()
+	return newStoredServer(t, "", change, others...)
+}
+
+// newStoredServer is newCheckServer for the server of a runtime version.
+func newStoredServer(t *testing.T, version string, change func(storedObjects), others ...map[string]any) *checkServer {
+	t.Helper()
 	v := fixture()
+	v.RuntimeVersion = version
+	request, err := inventoryRequestFor(version)
+	if err != nil {
+		t.Fatal(err)
+	}
 	v.MaintainerAliases = []string{"former-a"}
 	v.accountIDs = map[string]string{"operator": "administrator-id", "maintainer": "maintainer-id", "agents": "agent-id"}
 	plan, err := render(v)
@@ -100,8 +115,22 @@ func newCheckServer(t *testing.T, change func(storedObjects), others ...map[stri
 		receivingOwner("maintainer-id", "maintainer", map[string]any{"0": nativeAlias("former-a")}),
 		receivingOwner("agent-id", "agents", map[string]any{}),
 	}, others...), nil)
+	census, err := json.Marshal(inventory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version == "1.2.1" {
+		census = bytes.ReplaceAll(census, []byte(`"tlsImplicit"`), []byte(`"implicitTls"`))
+		census = bytes.ReplaceAll(census, []byte(`"enabled"`), []byte(`"enable"`))
+	}
 	s := &checkServer{users: map[string]bool{}}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.live != nil && !s.live() {
+			panic(http.ErrAbortHandler)
+		}
+		if r.URL.Path == "/healthz/ready" {
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		user, password, _ := r.BasicAuth()
 		s.mu.Lock()
@@ -112,8 +141,8 @@ func newCheckServer(t *testing.T, change func(storedObjects), others ...map[stri
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		if bytes.Equal(body, inventoryRequest) {
-			_ = json.NewEncoder(w).Encode(inventory)
+		if bytes.Equal(body, request) {
+			_, _ = w.Write(census)
 			return
 		}
 		var call struct {
@@ -150,6 +179,11 @@ func newCheckServer(t *testing.T, change func(storedObjects), others ...map[stri
 				list = append(list, item)
 			}
 			result = map[string]any{"list": list, "notFound": []string{}}
+		case "set":
+			result = map[string]any{"notCreated": map[string]any{"rules": map[string]any{}}}
+			if s.tasks && object == "Task" {
+				result = map[string]any{"created": map[string]any{"rules": map[string]any{"id": "b"}}}
+			}
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
@@ -316,13 +350,40 @@ func TestCheckWaitsUntilTheServerAcceptsAConnection(t *testing.T) {
 	})
 	t.Cleanup(func() { late.Stop(); _ = server.Close() })
 	status, log := runCheck(checkInputs(t), "http://"+address)
-	if status != checkUnknown || log != "Email configuration check could not run: inventory read\n" || answers.Load() != 1 {
+	if status != checkUnknown || log != "Email configuration check could not run: inventory read (HTTP 401)\n" || answers.Load() != 1 {
 		t.Fatalf("status %d after %d answers: %s", status, answers.Load(), log)
 	}
 	shortConnectWait(t, 50*time.Millisecond)
 	status, log = runCheck(checkInputs(t), "http://127.0.0.1:9")
 	if status != checkUnknown || log != "Email configuration check could not run: server unreachable\n" {
 		t.Fatalf("status %d: %s", status, log)
+	}
+}
+
+func TestCheckReportsSanitizedInventoryReadFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason string
+		handler      http.HandlerFunc
+	}{
+		{"HTTP failure", "HTTP 503", func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "private response details", http.StatusServiceUnavailable)
+		}},
+		{"request failure", "request failed", func(http.ResponseWriter, *http.Request) {
+			panic(http.ErrAbortHandler)
+		}},
+		{"invalid response", "invalid response body", func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, strings.Repeat("x", 262145))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(tc.handler)
+			defer server.Close()
+			status, log := runCheck(checkInputs(t), server.URL)
+			want := "Email configuration check could not run: inventory read (" + tc.reason + ")\n"
+			if status != checkUnknown || log != want {
+				t.Fatalf("status %d: %s", status, log)
+			}
+		})
 	}
 }
 

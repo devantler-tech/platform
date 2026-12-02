@@ -152,6 +152,13 @@ func ruleServing(t *testing.T, rules []any, path string) map[string]any {
 		for _, entry := range matches {
 			match, _ := entry.(map[string]any)
 			matcher, _ := match["path"].(map[string]any)
+			// The collector sends no Origin header. Its calls must work via
+			// the unconditional paths, without entering the browser's rule.
+			if len(match) == 2 && matcher != nil && reflect.DeepEqual(match["headers"], []any{map[string]any{
+				"name": "Origin", "value": "https://mail.${domain}",
+			}}) {
+				continue
+			}
 			kind, _ := matcher["type"].(string)
 			value, _ := matcher["value"].(string)
 			prefix := strings.TrimSuffix(value, "/")

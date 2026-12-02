@@ -4,6 +4,8 @@
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
 release="${DESCHEDULER_RELEASE_FILE:-${root_dir}/k8s/providers/hetzner/infrastructure/controllers/descheduler/helm-release.yaml}"
 repository="${root_dir}/k8s/providers/hetzner/infrastructure/controllers/descheduler/helm-repository.yaml"
 scratch="$(mktemp -d)"
@@ -22,7 +24,8 @@ chart="$(yq -r '.spec.chart.spec.chart' "${release}")"
 version="$(yq -r '.spec.chart.spec.version' "${release}")"
 url="$(yq -r '.spec.url' "${repository}")"
 yq -o=json '.spec.values' "${release}" >"${scratch}/values.json"
-helm template descheduler "${chart}" --repo "${url}" --version "${version}" \
+helm_pull "${chart}" --repo "${url}" --version "${version}" --destination "${scratch}" >/dev/null
+helm template descheduler "${scratch}/${chart}-${version}.tgz" \
   --namespace kube-system --values "${scratch}/values.json" >"${scratch}/resources.yaml"
 
 renderer_count="$(yq '.spec.postRenderers | length' "${release}")"

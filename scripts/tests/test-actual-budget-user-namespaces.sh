@@ -7,6 +7,8 @@
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
 readonly root_dir
 scratch_dir="$(mktemp -d)"
 readonly scratch_dir
@@ -107,7 +109,7 @@ cmp "${scratch_dir}/on.json" "${scratch_dir}/reenabled.json" ||
 chart_name="$(jq -r '.spec.chart.spec.chart' "${scratch_dir}/off-release.json")"
 chart_version="$(jq -r '.spec.chart.spec.version' "${scratch_dir}/off-release.json")"
 chart_repo="$(yq -r '.spec.url' "${root_dir}/k8s/bases/apps/actual-budget/helm-repository.yaml")"
-helm pull "${chart_name}" --repo "${chart_repo}" --version "${chart_version}" \
+helm_pull "${chart_name}" --repo "${chart_repo}" --version "${chart_version}" \
   --destination "${scratch_dir}"
 readonly chart_archive="${scratch_dir}/${chart_name}-${chart_version}.tgz"
 

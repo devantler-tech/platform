@@ -184,6 +184,8 @@ rbac.authorization.k8s.io/v1|ClusterRole||tenant-external-dns-global c53a5dbf6d2
 
 rbac.authorization.k8s.io/v1|ClusterRole||vpa-updater-event-writer 7106233f38657f6b35ee7847f0ff1b701430bc829bd07a20d963167fc07cd07b
 
+rbac.authorization.k8s.io/v1|RoleBinding|agentic-engineer|claude-github-token-writer 94daf117bd580b0371d5a3e4cd7dea3d18b7395bbfcc7380562b11c152861896
+
 rbac.authorization.k8s.io/v1|RoleBinding|agentic-engineer|github-token-writer 414fa8866a43ce3af56a9c132e9880bde24d59d103a217bccf0fc7c71c9b42ba
 
 rbac.authorization.k8s.io/v1|RoleBinding|agentic-engineer|lane-store-reader b12e4a6442cee6ac2e745785430ed909963d2d1c3a0407c04b0ee4e5d426d426
@@ -252,6 +254,8 @@ rbac.authorization.k8s.io/v1|RoleBinding|world-at-ruin|world-at-ruin 8b2cb844948
 
 rbac.authorization.k8s.io/v1|RoleBinding|world-at-ruin|world-at-ruin-zone-trial-operator 9e4c965617fbd9c6785776d8d740da09c1dc92a8da18445036e288a33ddc513f
 
+rbac.authorization.k8s.io/v1|Role|agentic-engineer|claude-github-token-writer 1b4afa7fa81542395a4f8f0e30050af481dffefc96c0328680aae8a69f1188be
+
 rbac.authorization.k8s.io/v1|Role|agentic-engineer|github-token-writer f0cd532df6903b26e2725bd40100eb6b1666a6339c2a1039767d20fedc6d8964
 
 rbac.authorization.k8s.io/v1|Role|agentic-engineer|lane-store-reader a8dd0204b0c1daa8d7614aa74df81630c2604a7943b1d4c03350f21bdf008da6
@@ -268,7 +272,7 @@ rbac.authorization.k8s.io/v1|Role|data-product-controller|khoist-documentation 0
 
 rbac.authorization.k8s.io/v1|Role|flux-system|agentic-engineer-cluster-reader 61b699fa66d3b045314055355bcc66d563bed04f48a0dcd4b48567b293b14b76
 
-rbac.authorization.k8s.io/v1|Role|github-config|github-config-managed-resources b97d5102756b520b0ca56504408d9c3e1e1e063474eef3e93eb64cddf0327664
+rbac.authorization.k8s.io/v1|Role|github-config|github-config-managed-resources 6c86782bee6ef70bfd7aae5b9d59cd950831f46e0eb1ad7305d0fba37d29c514
 
 rbac.authorization.k8s.io/v1|Role|github-config|github-token-writer 9d4665b745e6e06769a660a1e0252cc0e9cd7f8b7e43e3f827adf3b35a2b5134
 

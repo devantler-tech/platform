@@ -64,7 +64,7 @@ test('dedicated ObjectStore and credential are the only Wedding backup wiring',a
  assert.deepEqual(Object.keys(prodBootstrap.stringData).sort(),['access_key_id','secret_access_key']);
  assert.ok(Object.values(prodBootstrap.stringData).every(value=>/^ENC\[AES256_GCM,/.test(value)));
  assert.ok(yaml('k8s/clusters/prod/bootstrap/kustomization.yaml').resources.includes('secret-wedding-db-backup-r2.enc.yaml'));
- const seed=yaml('k8s/bases/infrastructure/vault-seed/push-secret-seed-wedding-db-backup-r2.yaml');
+ const seed=yaml('k8s/bases/infrastructure/openbao/seed/push-secret-seed-wedding-db-backup-r2.yaml');
  assert.equal(seed.spec.selector.secret.name,'wedding-db-backup-r2-bootstrap');
  assert.deepEqual(seed.spec.data.map(item=>[
   item.match.secretKey,

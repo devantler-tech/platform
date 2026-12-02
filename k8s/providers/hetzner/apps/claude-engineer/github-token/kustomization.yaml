@@ -1,0 +1,11 @@
+# The lane's GitHub token from the token broker: an empty Secret, and the right to
+# write it for the refresher that fills it (providers/hetzner/github-tokens), in the
+# two forms the gateway sends (egress-policy-github.yaml). The refresher is not the
+# agents': it can get only this token, and write only this Secret.
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - secret.yaml
+  - role.yaml
+  - role-binding.yaml

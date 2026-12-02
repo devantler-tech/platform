@@ -7,6 +7,5 @@ resources:
   - service-account.yaml
   - role.yaml
   - role-binding.yaml
-  - secret-store.yaml
   - oci-repository.yaml
   - flux-kustomization.yaml

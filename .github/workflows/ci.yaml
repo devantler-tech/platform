@@ -171,7 +171,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@c26a0b6a37e8f22d5854cf1a0a7aa5c6a811d7ee # v23.7.0
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@b01041dc9edca64991d6604e39f563e7a53c27c5 # v23.14.0
     with:
       apply-signed-fixes: false
       # Same measured eight-slot bound as the helper regression job above;
@@ -351,6 +351,7 @@ jobs:
               - 'scripts/tests/test-data-product-rollout.sh'
               - 'scripts/tests/test-fixture-workers.sh'
               - 'scripts/tests/lib/fixture-workers.lib.sh'
+              - 'scripts/tests/lib/helm-pull.lib.sh'
               - 'scripts/tests/test-data-product-runtime-digests.sh'
               - 'scripts/verify-data-product-rollout.sh'
               - 'scripts/tests/test-oauth2-proxy-sso-redirects.sh'
@@ -994,6 +995,18 @@ jobs:
           shellcheck scripts/generate-release-recovery-fixture.sh scripts/tests/test-release-recovery.sh
           bash scripts/tests/test-release-recovery.sh
 
+      - name: 🔎 Validate the rendered GitOps preview
+        run: |
+          shellcheck -x scripts/preview-gitops.sh scripts/tests/test-preview-gitops.sh
+          bash scripts/tests/test-preview-gitops.sh
+
+      # Scans every chart test, so it runs whichever paths a pull request touches.
+      - name: 📦 Validate chart download retries
+        timeout-minutes: 1
+        run: |
+          shellcheck scripts/tests/lib/helm-pull.lib.sh scripts/tests/test-helm-pull-lib.sh
+          bash scripts/tests/test-helm-pull-lib.sh
+
       - name: 💾 Validate storage audit regressions
         run: |
           go test ./scripts/audit-storage-retention
@@ -1621,7 +1634,7 @@ jobs:
           cache: false
 
       - name: 🔏 Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: 🔏 Test the cosign failure classifier
         # The check below words its failure by WHY cosign failed (#3545). This
@@ -3505,7 +3518,7 @@ jobs:
           !cancelled() &&
           steps.normalize-sarif.outputs.sarif == 'ready' &&
           github.event.pull_request.head.repo.full_name == github.repository
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: ${{ runner.temp }}/kubescape.sarif
           # Distinguishes these alerts from the CodeQL and zizmor analyses that
@@ -3765,7 +3778,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@c26a0b6a37e8f22d5854cf1a0a7aa5c6a811d7ee # v23.7.0
+        uses: devantler-tech/.github/actions/validate-naming@b01041dc9edca64991d6604e39f563e7a53c27c5 # v23.14.0
 
       - name: Confirm naming validation completed
         env:
@@ -4900,7 +4913,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@c26a0b6a37e8f22d5854cf1a0a7aa5c6a811d7ee # v23.7.0
+        uses: devantler-tech/.github/actions/aggregate-job-checks@b01041dc9edca64991d6604e39f563e7a53c27c5 # v23.14.0
         with:
           check-workflow-startup: "true"
           job-results: >-

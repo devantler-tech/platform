@@ -1,6 +1,18 @@
 --- a/pkg/container-collection/container-collection.go
 +++ b/pkg/container-collection/container-collection.go
-@@ -38,6 +38,13 @@
+@@ -23,9 +23,11 @@ package containercollection
+ 
+ import (
+ 	"sync"
++	"sync/atomic"
+ 	"time"
+ 
+ 	log "github.com/sirupsen/logrus"
++	"golang.org/x/sys/unix"
+ 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+ 
+ 	eventtypes "github.com/inspektor-gadget/inspektor-gadget/pkg/types"
+@@ -38,6 +40,17 @@ import (
  type ContainerCollection struct {
  	mu sync.Mutex
  
@@ -11,10 +23,102 @@
 +	// before mu, and released before publishing.
 +	addMu sync.Mutex
 +
++	// isWatched tells whether the end of a container has yet to be noticed. It is
++	// nil if nothing watches for it.
++	isWatched func(containerID string) bool
++
  	// Keys:   containerID string
  	// Values: container   Container
  	containers sync.Map
-@@ -213,34 +220,36 @@
+@@ -149,17 +162,73 @@ func (cc *ContainerCollection) RemoveContainer(id string) {
+ 		return
+ 	}
+ 
+-	container := v.(*Container)
++	cc.remove(v.(*Container))
++}
++
++// slowRelease is how long a removal may take before the container's volumes are
++// at risk of being detached while they are still mounted in its namespace.
++const slowRelease = 250 * time.Millisecond
++
++// closeMntNs is replaced in tests.
++var closeMntNs = unix.Close
++
++// remove removes a registered container, unless that is done or has begun.
++func (cc *ContainerCollection) remove(container *Container) {
++	// Only one removal may go on, and only once the subscribers have been told
++	// of the add. A removal ends by releasing the mount namespace. A subscriber
++	// that handled the add after that, or a second removal, would put a number
++	// into its filter, or drop one from it, that already is a new container's.
++	// A removal that comes too early is left to AddContainer.
++	if atomic.CompareAndSwapUint32(&container.state, stateAdding, stateRemovalPending) ||
++		!atomic.CompareAndSwapUint32(&container.state, stateAdded, stateRemoved) {
++		return
++	}
++	cc.removeAdded(container)
++}
+ 
++// removeAdded removes a container whose add and earlier removals are settled.
++func (cc *ContainerCollection) removeAdded(container *Container) {
++	id := container.Runtime.ContainerID
++	begun := time.Now()
+ 	if cc.pubsub != nil {
+ 		cc.pubsub.Publish(EventTypeRemoveContainer, container)
+ 	}
+ 
++	// Make this operation atomic, as RemoveContainer() could be called concurrently, which could result in
++	// dirty map contents
++	cc.mu.Lock()
++
++	// Release the ended container's mount namespace last, on every way out of
++	// here. Not earlier: releasing it lets the kernel give its number to a new
++	// container, and by now the subscribers' filters and the lookup of running
++	// containers have let go of that number, so none of them can drop the new
++	// one. Not later: a volume that is still mounted in it can be detached
++	// within half a second of its unmount, and then loses the writes it has
++	// not flushed (devantler-tech/platform#6912).
++	//
++	// The cache of removed containers still has the number, so that late events
++	// resolve. Until it expires, events that no filter selects can be credited
++	// to the ended container if something untracked was given the number.
++	//
++	// The close is outside the lock. If it is the last reference, it unmounts
++	// what is mounted in the namespace, and that can block on a volume.
++	defer func() {
++		mntNsFd := container.takeMntNsFd()
++		cc.mu.Unlock()
++		if mntNsFd == 0 {
++			return
++		}
++		closeMntNs(mntNsFd)
++		if took := time.Since(begun); took > slowRelease {
++			log.Warnf("container-collection: the mount namespace of container %s was released only %s after its removal began", id, took)
++		}
++	}()
++
+ 	// Save the container in the cache as enrichers might need the container some time after it
+ 	// has been removed.
+ 	if cc.cachedContainers != nil {
+ 		container.deletionTimestamp = time.Now()
+-		cc.cachedContainers.Store(id, v)
++		cc.cachedContainers.Store(id, container)
+ 	}
+ 
+ 	// Remove the container from the collection after publishing the event as
+@@ -168,11 +237,6 @@ func (cc *ContainerCollection) RemoveContainer(id string) {
+ 	// present.
+ 	cc.containers.Delete(id)
+ 
+-	// Make this operation atomic, as RemoveContainer() could be called concurrently, which could result in
+-	// dirty map contents
+-	cc.mu.Lock()
+-	defer cc.mu.Unlock()
+-
+ 	// Remove from MntNs lookup
+ 	mntNsContainer, ok := cc.containersByMntNs.Load(container.Mntns)
+ 	if !ok || mntNsContainer.(*Container).Runtime.ContainerID != container.Runtime.ContainerID {
+@@ -213,34 +277,41 @@ func (cc *ContainerCollection) RemoveContainer(id string) {
  
  // AddContainer adds a container to the collection.
  func (cc *ContainerCollection) AddContainer(container *Container) {
@@ -28,12 +132,18 @@
 +		warnDiscardedOciConfig(container, existing.(*Container))
 +		return
 +	}
++	container = cc.newRegistration(container)
  	for _, enricher := range cc.containerEnrichers {
  		ok := enricher(container)
  		// Enrichers can decide to drop a container
  		if !ok {
- 			container.close()
+-			container.close()
++			// Closed outside the lock, as in a removal. Taken inside it, so that
++			// an add of the same object does not share them.
++			dropped := &Container{mntNsFd: container.mntNsFd, netNsFd: container.netNsFd}
++			container.mntNsFd, container.netNsFd = 0, 0
 +			cc.addMu.Unlock()
++			dropped.close()
  			return
  		}
  	}
@@ -67,7 +177,7 @@
  		return
  	}
  	cc.mu.Lock()
-@@ -253,9 +262,28 @@
+@@ -253,10 +324,58 @@ func (cc *ContainerCollection) AddContainer(container *Container) {
  	newContainerArr = append(newContainerArr, container)
  	cc.containersByNetNs.Store(container.Netns, newContainerArr)
  	cc.mu.Unlock()
@@ -75,7 +185,36 @@
  
  	if cc.pubsub != nil {
  		cc.pubsub.Publish(EventTypeAddContainer, container)
+ 	}
++
++	// A removal that came while the container was being added was left to here.
++	if !atomic.CompareAndSwapUint32(&container.state, stateAdding, stateAdded) {
++		atomic.StoreUint32(&container.state, stateRemoved)
++		cc.removeAdded(container)
++		return
 +	}
++	// One that came before the container could be found had nothing to remove,
++	// and nothing watches for the container's end any more. Its namespaces, and
++	// the volumes mounted in them, would be held for good.
++	if cc.isWatched != nil && !cc.isWatched(container.Runtime.ContainerID) {
++		cc.remove(container)
++	}
++}
++
++// newRegistration returns the container to register: the given one, or a copy
++// of it if that one has been registered and removed before. Such a container is
++// still cached for late events, and its descriptors are closed when it expires.
++func (cc *ContainerCollection) newRegistration(container *Container) *Container {
++	cc.mu.Lock()
++	defer cc.mu.Unlock()
++	if atomic.LoadUint32(&container.state) != stateRemoved {
++		return container
++	}
++	registration := *container
++	registration.mntNsFd, registration.netNsFd = 0, 0
++	registration.deletionTimestamp = time.Time{}
++	registration.state = stateAdding
++	return &registration
 +}
 +
 +// warnDiscardedOciConfig makes a discarded second add observable when it
@@ -93,76 +232,100 @@
 +			log.Warnf("container-collection: discarding a second add for container %s with non-empty OciConfig; the already-stored container has none",
 +				container.Runtime.ContainerID)
 +		}
- 	}
++	}
  }
  
---- a/pkg/container-collection/options.go
-+++ b/pkg/container-collection/options.go
-@@ -979,29 +979,31 @@
- 		}()
+ // LookupMntnsByContainer returns the mount namespace inode of the container
+@@ -274,15 +393,16 @@ func (cc *ContainerCollection) LookupMntnsByContainer(namespace, pod, container
+ 	return
+ }
  
- 		cc.containerEnrichers = append(cc.containerEnrichers, func(container *Container) bool {
--			mntNsPath := filepath.Join(host.HostProcFs, fmt.Sprint(container.ContainerPid()), "ns", "mnt")
--			mntNsFd, err := unix.Open(mntNsPath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
--			if err != nil {
--				log.Warnf("WithTracerCollection: failed to open mntns reference for container %s: %s",
--					container.Runtime.ContainerID, err)
--				return false
--			}
--			if container.mntNsFd != 0 {
--				log.Warnf("WithTracerCollection: mntns reference already set for container %s", container.Runtime.ContainerID)
--			}
--			container.mntNsFd = mntNsFd
--
--			netNsPath := filepath.Join(host.HostProcFs, fmt.Sprint(container.ContainerPid()), "ns", "net")
--			netNsFd, err := unix.Open(netNsPath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
--			if err != nil {
--				log.Warnf("WithTracerCollection: failed to open netns reference for container %s: %s",
--					container.Runtime.ContainerID, err)
--				return false
-+			// A descriptor the container already holds is kept. Replacing it
-+			// would leak the original, and an open namespace descriptor keeps
-+			// that namespace, and every mount in it, alive after the container
-+			// exits (devantler-tech/platform#6327).
-+			if container.mntNsFd == 0 {
-+				mntNsPath := filepath.Join(host.HostProcFs, fmt.Sprint(container.ContainerPid()), "ns", "mnt")
-+				mntNsFd, err := unix.Open(mntNsPath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
-+				if err != nil {
-+					log.Warnf("WithTracerCollection: failed to open mntns reference for container %s: %s",
-+						container.Runtime.ContainerID, err)
-+					return false
-+				}
-+				container.mntNsFd = mntNsFd
- 			}
--			if container.netNsFd != 0 {
--				log.Warnf("WithTracerCollection: netns reference already set for container %s", container.Runtime.ContainerID)
++// lookupContainerByMntns finds a container in the cache of removed ones. Two of
++// them can have had the same number, one after the other. Late events belong to
++// the one that had it last.
+ func lookupContainerByMntns(m *sync.Map, mntnsid uint64) *Container {
+ 	var container *Container
+ 
+ 	m.Range(func(key, value interface{}) bool {
+ 		c := value.(*Container)
+-		if c.Mntns == mntnsid {
++		if c.Mntns == mntnsid && (container == nil || c.deletionTimestamp.After(container.deletionTimestamp)) {
+ 			container = c
+-			// container found, stop iterating
+-			return false
+ 		}
+ 		return true
+ 	})
+--- a/pkg/container-collection/containers.go
++++ b/pkg/container-collection/containers.go
+@@ -72,6 +72,9 @@ type Container struct {
+ 	// kernel doesn't reuse the inode id before we get rid of this container. This logic avoids
+ 	// a race condition when the ns inode id is reused by a new container and we erroneously
+ 	// pick events from it or enrich data using it.
++	// The mount one also keeps every volume mounted in that namespace alive, so it is held only
++	// until the removal of the container is done, and not for as long as the container is
++	// cached (devantler-tech/platform#6912).
+ 	// These are only used when cachedContainers are enabled through WithTracerCollection().
+ 	mntNsFd int
+ 	netNsFd int
+@@ -79,6 +82,9 @@ type Container struct {
+ 	// when the container was removed. Useful for running cached containers.
+ 	deletionTimestamp time.Time
+ 
++	// state is where the container is between its add and its removal. Accessed atomically.
++	state uint32
 +
-+			if container.netNsFd == 0 {
-+				netNsPath := filepath.Join(host.HostProcFs, fmt.Sprint(container.ContainerPid()), "ns", "net")
-+				netNsFd, err := unix.Open(netNsPath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
-+				if err != nil {
-+					log.Warnf("WithTracerCollection: failed to open netns reference for container %s: %s",
-+						container.Runtime.ContainerID, err)
-+					return false
-+				}
-+				container.netNsFd = netNsFd
- 			}
--			container.netNsFd = netNsFd
- 			return true
- 		})
+ 	// settledAtDiscovery is true when this container was discovered AFTER its
+ 	// entrypoint had already execve'd, so ContainerPid() names the container's
+ 	// own executable rather than the runtime shim. False (including the zero
+@@ -113,11 +119,28 @@ func NewSettledContainerForTest() *Container {
+ 	return &Container{settledAtDiscovery: true}
+ }
  
++const (
++	// stateAdding lasts until the subscribers have been told of the add.
++	stateAdding uint32 = iota
++	// stateRemovalPending is stateAdding with a removal that has to follow it.
++	stateRemovalPending
++	stateAdded
++	// stateRemoved begins when the one removal of the container does.
++	stateRemoved
++)
++
++// takeMntNsFd hands the reference to the container's mount namespace, or 0, to
++// the caller, who has to close it.
++func (c *Container) takeMntNsFd() int {
++	mntNsFd := c.mntNsFd
++	c.mntNsFd = 0
++	return mntNsFd
++}
++
+ // close releases any resources (like  file descriptors) the container is using.
+ func (c *Container) close() {
+-	if c.mntNsFd != 0 {
+-		unix.Close(c.mntNsFd)
+-		c.mntNsFd = 0
++	if mntNsFd := c.takeMntNsFd(); mntNsFd != 0 {
++		unix.Close(mntNsFd)
+ 	}
+ 	if c.netNsFd != 0 {
+ 		unix.Close(c.netNsFd)
 --- /dev/null
 +++ b/pkg/container-collection/namespace_descriptor_test.go
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,582 @@
 +package containercollection
 +
 +import (
++	"maps"
 +	"os"
++	"slices"
 +	"sync"
 +	"testing"
++	"time"
 +
 +	"github.com/inspektor-gadget/inspektor-gadget/pkg/types"
 +	"github.com/inspektor-gadget/inspektor-gadget/pkg/utils/host"
++	log "github.com/sirupsen/logrus"
 +	"golang.org/x/sys/unix"
 +)
 +
@@ -300,3 +463,626 @@
 +	}
 +	shared.close()
 +}
++
++// observer is a subscriber that records what it is told, and whether the
++// container's namespaces were held then. With a gate for an event, it announces
++// that it is in that event's callback, and stays there until the gate is closed.
++type observer struct {
++	mu      sync.Mutex
++	events  []EventType
++	held    map[EventType]bool
++	gates   map[EventType]chan struct{}
++	inside  chan EventType
++	onEvent func(PubSubEvent)
++}
++
++func (o *observer) observe(event PubSubEvent) {
++	o.mu.Lock()
++	o.events = append(o.events, event.Type)
++	o.held[event.Type] = isOpen(event.Container.mntNsFd) && isOpen(event.Container.netNsFd)
++	gate, onEvent := o.gates[event.Type], o.onEvent
++	o.mu.Unlock()
++	if onEvent != nil {
++		onEvent(event)
++	}
++	if gate != nil {
++		o.inside <- event.Type
++		<-gate
++	}
++}
++
++func (o *observer) isInside() bool {
++	select {
++	case <-o.inside:
++		return true
++	default:
++		return false
++	}
++}
++
++func (o *observer) seen() ([]EventType, map[EventType]bool) {
++	o.mu.Lock()
++	defer o.mu.Unlock()
++	return slices.Clone(o.events), maps.Clone(o.held)
++}
++
++func newObserved(t *testing.T) (*ContainerCollection, *observer) {
++	t.Helper()
++	original := host.HostProcFs
++	host.HostProcFs = "/proc"
++	t.Cleanup(func() { host.HostProcFs = original })
++	o := &observer{held: map[EventType]bool{}, gates: map[EventType]chan struct{}{}, inside: make(chan EventType, 64)}
++	cc := &ContainerCollection{}
++	if err := cc.Initialize(WithPubSub(o.observe), WithTracerCollection(noopTracer{})); err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(cc.Close)
++	return cc, o
++}
++
++// within fails the test instead of letting it hang.
++func within(t *testing.T, what string, done func() bool) {
++	t.Helper()
++	for deadline := time.Now().Add(10 * time.Second); !done(); time.Sleep(time.Millisecond) {
++		if time.Now().After(deadline) {
++			t.Fatalf("%s did not happen", what)
++		}
++	}
++}
++
++func inBackground(f func()) (finished func() bool) {
++	done := make(chan struct{})
++	go func() {
++		defer close(done)
++		f()
++	}()
++	return func() bool {
++		select {
++		case <-done:
++			return true
++		default:
++			return false
++		}
++	}
++}
++
++// A volume can be detached as soon as its pod has ended. Until the mount
++// namespace is released, the volume's file system is still mounted in it, and
++// the writes it has not flushed are lost with the device
++// (devantler-tech/platform#6912). So removal releases it at once, and does not
++// leave it to the cache, which keeps a removed container for seconds.
++func TestRemovalReleasesTheMountNamespaceAtOnce(t *testing.T) {
++	cc, _ := newObserved(t)
++	ended := candidate("ended-container")
++	cc.AddContainer(ended)
++	mnt, net := ended.mntNsFd, ended.netNsFd
++	cc.RemoveContainer("ended-container")
++	if isOpen(mnt) || ended.mntNsFd != 0 {
++		t.Fatalf("the ended container still holds its mount namespace: descriptor %d", ended.mntNsFd)
++	}
++	if !isOpen(net) || ended.netNsFd != net {
++		t.Fatal("removal released the network namespace, which late events still resolve by")
++	}
++	if _, cached := cc.cachedContainers.Load("ended-container"); !cached {
++		t.Fatal("the removed container is no longer cached for late events")
++	}
++}
++
++// Releasing the namespace lets the kernel give its number to a new container.
++// The subscribers' filters and the lookup of running containers have to have
++// let go of it by then: an entry deleted later would be the new container's.
++// The lock is held here to stop the removal right before it changes the lookup.
++func TestRemovalKeepsTheMountNamespaceUntilFiltersAndLookupLetGo(t *testing.T) {
++	cc, o := newObserved(t)
++	ended := candidate("ended-container")
++	cc.AddContainer(ended)
++	mnt := ended.mntNsFd
++
++	cc.mu.Lock()
++	removed := inBackground(func() { cc.RemoveContainer("ended-container") })
++	announced := func() bool {
++		events, _ := o.seen()
++		return len(events) == 2
++	}
++	for deadline := time.Now().Add(10 * time.Second); !announced() && time.Now().Before(deadline); {
++		time.Sleep(time.Millisecond)
++	}
++	// Give a release that does not wait for the lookup the time to happen.
++	time.Sleep(50 * time.Millisecond)
++	stillOpen, stillListed := isOpen(mnt), cc.LookupContainerByMntns(ended.Mntns) == ended
++	cc.mu.Unlock()
++	within(t, "the announcement of the removal", announced)
++	within(t, "the removal", removed)
++
++	if _, held := o.seen(); !held[EventTypeRemoveContainer] {
++		t.Fatal("the namespaces were released before the subscribers were told of the removal")
++	}
++	if !stillListed || !stillOpen {
++		t.Fatalf("the mount namespace was released while the lookup still had its number: listed=%t open=%t", stillListed, stillOpen)
++	}
++	if isOpen(mnt) || cc.LookupContainerByMntns(ended.Mntns) != nil {
++		t.Fatal("the removal did not finish")
++	}
++}
++
++// Closing the last reference unmounts what is in the namespace, and that can
++// block on a volume. Nothing else may have to wait for it.
++func TestReleaseHoldsNoLock(t *testing.T) {
++	cc, _ := newObserved(t)
++	free := false
++	original := closeMntNs
++	t.Cleanup(func() { closeMntNs = original })
++	closeMntNs = func(fd int) error {
++		if cc.mu.TryLock() {
++			cc.mu.Unlock()
++			if cc.addMu.TryLock() {
++				cc.addMu.Unlock()
++				free = true
++			}
++		}
++		return original(fd)
++	}
++	cc.AddContainer(candidate("ended-container"))
++	cc.RemoveContainer("ended-container")
++	if !free {
++		t.Fatal("the mount namespace was released while a lock was held")
++	}
++}
++
++// An enricher can drop a container, and nothing may stay open then.
++func TestDroppedContainerKeepsNothingOpen(t *testing.T) {
++	cc, o := newObserved(t)
++	cc.containerEnrichers = append(cc.containerEnrichers, func(*Container) bool { return false })
++	baseline := openDescriptors(t)
++	dropped := candidate("dropped-container")
++	cc.AddContainer(dropped)
++	if open := openDescriptors(t) - baseline; open != 0 || dropped.mntNsFd != 0 || dropped.netNsFd != 0 {
++		t.Fatalf("a dropped container left %d descriptors open and records %d,%d", open, dropped.mntNsFd, dropped.netNsFd)
++	}
++	if events, _ := o.seen(); len(events) != 0 || cc.GetContainer("dropped-container") != nil {
++		t.Fatalf("a dropped container was registered: %v", events)
++	}
++}
++
++// A number that already belongs to another container must stay that
++// container's, and the ended one must still let go.
++func TestRemovalReleasesTheMountNamespaceWhenItsNumberMovedOn(t *testing.T) {
++	cc, _ := newObserved(t)
++	ended := candidate("ended-container")
++	cc.AddContainer(ended)
++	successor := candidate("successor-container")
++	cc.AddContainer(successor)
++	cc.RemoveContainer("ended-container")
++	if ended.mntNsFd != 0 {
++		t.Fatalf("the ended container still holds its mount namespace: descriptor %d", ended.mntNsFd)
++	}
++	if found := cc.LookupContainerByMntns(successor.Mntns); found != successor {
++		t.Fatalf("removing the ended container took the number from its successor: %v", found)
++	}
++	if !isOpen(successor.mntNsFd) {
++		t.Fatal("removing the ended container closed its successor's descriptor")
++	}
++}
++
++// Overlapping removals are one removal. A second announcement could come after
++// the number has gone to a new container, and drop that container instead. The
++// first one is held in its announcement until the others are through.
++func TestOverlappingRemovalsAreOneRemoval(t *testing.T) {
++	cc, o := newObserved(t)
++	gate := make(chan struct{})
++	o.gates[EventTypeRemoveContainer] = gate
++	ended := candidate("ended-container")
++	cc.AddContainer(ended)
++	mnt := ended.mntNsFd
++
++	first := inBackground(func() { cc.RemoveContainer("ended-container") })
++	within(t, "the first announcement", o.isInside)
++	others := inBackground(func() {
++		for range 15 {
++			cc.RemoveContainer("ended-container")
++		}
++	})
++	for deadline := time.Now().Add(10 * time.Second); !others() && len(o.inside) == 0 && time.Now().Before(deadline); {
++		time.Sleep(time.Millisecond)
++	}
++	overlapped, stillOpen := !others() || len(o.inside) > 0, isOpen(mnt)
++	close(gate)
++	within(t, "the first removal", first)
++	within(t, "the other removals", others)
++	if overlapped || !stillOpen {
++		t.Fatalf("a removal overlapped the first one: announced=%t, namespace held until the first was done=%t", overlapped, stillOpen)
++	}
++	if events, _ := o.seen(); len(events) != 2 || isOpen(mnt) {
++		t.Fatalf("the subscribers were told %v and the mount namespace is open=%t; want one add and one removal, and released", events, isOpen(mnt))
++	}
++}
++
++// A container can end while the subscribers are still being told that it was
++// added. If they were told of the removal first, the add would then put the
++// number of an ended container into their filters.
++func TestRemovalDuringTheAddFollowsIt(t *testing.T) {
++	cc, o := newObserved(t)
++	gate := make(chan struct{})
++	o.gates[EventTypeAddContainer] = gate
++	ended := candidate("ended-container")
++	added := inBackground(func() { cc.AddContainer(ended) })
++	within(t, "the announcement of the add", o.isInside)
++	mnt := ended.mntNsFd
++
++	cc.RemoveContainer("ended-container")
++	events, _ := o.seen()
++	stillOpen := isOpen(mnt)
++	close(gate)
++	within(t, "the add", added)
++
++	if len(events) != 1 || !stillOpen {
++		t.Fatalf("the removal did not wait for the add: told %v, namespace held=%t", events, stillOpen)
++	}
++	events, held := o.seen()
++	if !slices.Equal(events, []EventType{EventTypeAddContainer, EventTypeRemoveContainer}) || !held[EventTypeRemoveContainer] {
++		t.Fatalf("the subscribers were told %v, holding the namespaces=%t", events, held[EventTypeRemoveContainer])
++	}
++	if isOpen(mnt) || cc.GetContainer("ended-container") != nil {
++		t.Fatal("the container that ended during its add was not removed")
++	}
++}
++
++// A subscriber removes a container it wants nothing to do with while it is told
++// of the add. That must neither block nor be lost.
++func TestRemovalFromInsideTheAddFollowsIt(t *testing.T) {
++	cc, o := newObserved(t)
++	o.onEvent = func(event PubSubEvent) {
++		if event.Type == EventTypeAddContainer {
++			cc.RemoveContainer(event.Container.Runtime.ContainerID)
++		}
++	}
++	ignored := candidate("ignored-container")
++	within(t, "the add", inBackground(func() { cc.AddContainer(ignored) }))
++	if events, _ := o.seen(); !slices.Equal(events, []EventType{EventTypeAddContainer, EventTypeRemoveContainer}) {
++		t.Fatalf("the subscribers were told %v", events)
++	}
++	if isOpen(ignored.mntNsFd) || cc.GetContainer("ignored-container") != nil {
++		t.Fatal("the ignored container was not removed")
++	}
++}
++
++// The end of a container can be noticed before the container can be found. The
++// removal then has nothing to remove, and nobody will ask for it again.
++func TestContainerWhoseEndWasNoticedBeforeItsAddIsRemoved(t *testing.T) {
++	for _, watched := range []bool{false, true} {
++		cc, o := newObserved(t)
++		cc.isWatched = func(id string) bool { return watched && id == "short-lived" }
++		shortLived := candidate("short-lived")
++		cc.RemoveContainer("short-lived")
++		cc.AddContainer(shortLived)
++		kept := cc.GetContainer("short-lived") != nil && isOpen(shortLived.mntNsFd)
++		if events, _ := o.seen(); kept != watched || (len(events) == 1) != watched {
++			t.Fatalf("watched=%t: kept=%t, the subscribers were told %v", watched, kept, events)
++		}
++	}
++}
++
++// A container that comes back under the same ID can be removed again, also as
++// the same object. The removed one is still cached, and its descriptors are
++// closed when it expires: none of them may be the new one's.
++func TestContainerAddedAgainIsItsOwn(t *testing.T) {
++	cc, o := newObserved(t)
++	for range 2 {
++		again := candidate("returning-container")
++		cc.AddContainer(again)
++		mnt := again.mntNsFd
++		if !isOpen(mnt) {
++			t.Fatal("the container was added without its mount namespace")
++		}
++		cc.RemoveContainer("returning-container")
++		if isOpen(mnt) || cc.GetContainer("returning-container") != nil {
++			t.Fatal("the container that came back was not removed")
++		}
++	}
++
++	same := candidate("same-object")
++	cc.AddContainer(same)
++	cc.RemoveContainer("same-object")
++	cc.AddContainer(same)
++	live := cc.GetContainer("same-object")
++	if live == nil || live == same {
++		t.Fatalf("the returning object shares its registration with the removed one: %p and %p", live, same)
++	}
++	cc.mu.Lock()
++	same.close()
++	cc.mu.Unlock()
++	if !isOpen(live.mntNsFd) || !isOpen(live.netNsFd) {
++		t.Fatal("the expiry of the removed container closed the running one's descriptors")
++	}
++	cc.RemoveContainer("same-object")
++	if cc.GetContainer("same-object") != nil || isOpen(live.mntNsFd) {
++		t.Fatal("the same object that came back was not removed")
++	}
++	if events, _ := o.seen(); len(events) != 8 {
++		t.Fatalf("the subscribers were told %v about four adds and four removals", events)
++	}
++}
++
++// A removal can find the container and be delayed. When it goes on, that
++// container is long gone, and another registration has its ID and its object.
++func TestDelayedRemovalLeavesTheNextRegistrationAlone(t *testing.T) {
++	cc, o := newObserved(t)
++	same := candidate("same-object")
++	cc.AddContainer(same)
++	cc.RemoveContainer("same-object")
++	cc.AddContainer(same)
++	live := cc.GetContainer("same-object")
++	cc.remove(same)
++	if cc.GetContainer("same-object") != live || !isOpen(live.mntNsFd) || !isOpen(live.netNsFd) {
++		t.Fatal("a delayed removal of the old registration removed the new one")
++	}
++	if events, _ := o.seen(); len(events) != 3 {
++		t.Fatalf("the subscribers were told %v; want an add, a removal and an add", events)
++	}
++}
++
++// pausingHook stops the first goroutine that logs a warning, in the middle of
++// what it does, until it is told to go on.
++type pausingHook struct {
++	once   sync.Once
++	paused chan struct{}
++	goOn   chan struct{}
++}
++
++func (h *pausingHook) Levels() []log.Level { return []log.Level{log.WarnLevel} }
++
++func (h *pausingHook) Fire(*log.Entry) error {
++	h.once.Do(func() {
++		close(h.paused)
++		<-h.goOn
++	})
++	return nil
++}
++
++// A container can be added again while its removal is under way: its ID is free
++// already, but its mount namespace is not released yet. The new registration
++// must not take over a descriptor that the removal then closes. The removal is
++// stopped in there by the warning it logs when the lookup does not match.
++func TestAddDuringTheRemovalOwnsItsMountNamespace(t *testing.T) {
++	cc, _ := newObserved(t)
++	same := candidate("same-object")
++	cc.AddContainer(same)
++	old := same.mntNsFd
++	cc.containersByMntNs.Store(same.Mntns, candidate("another-container"))
++
++	hook := &pausingHook{paused: make(chan struct{}), goOn: make(chan struct{})}
++	logger := log.StandardLogger()
++	original := logger.ReplaceHooks(log.LevelHooks{})
++	t.Cleanup(func() { logger.ReplaceHooks(original) })
++	logger.AddHook(hook)
++
++	removed := inBackground(func() { cc.RemoveContainer("same-object") })
++	within(t, "the pause inside the removal", func() bool {
++		select {
++		case <-hook.paused:
++			return true
++		default:
++			return false
++		}
++	})
++	idIsFree, stillOpen := cc.GetContainer("same-object") == nil, isOpen(old)
++	added := inBackground(func() { cc.AddContainer(same) })
++	// Give an add that does not wait for the removal the time to get through.
++	time.Sleep(50 * time.Millisecond)
++	close(hook.goOn)
++	within(t, "the removal", removed)
++	within(t, "the add", added)
++
++	if !idIsFree || !stillOpen {
++		t.Fatalf("the removal was not stopped between the two: ID free=%t, namespace held=%t", idIsFree, stillOpen)
++	}
++	live := cc.GetContainer("same-object")
++	if live == nil || live == same || !isOpen(live.mntNsFd) || !isOpen(live.netNsFd) {
++		t.Fatalf("the new registration does not own its namespaces: %+v", live)
++	}
++}
++
++// With the number free at once, two cached containers can have had the same one.
++func TestLateEventsResolveToTheLastHolderOfTheNumber(t *testing.T) {
++	cc, _ := newObserved(t)
++	for _, id := range []string{"first", "second", "third", "fourth", "fifth", "sixth"} {
++		last := candidate(id)
++		cc.AddContainer(last)
++		cc.RemoveContainer(id)
++		time.Sleep(time.Millisecond)
++		if found := lookupContainerByMntns(cc.cachedContainers, last.Mntns); found != last {
++			t.Fatalf("a late event of %s was credited to %s", id, found.Runtime.ContainerID)
++		}
++	}
++}
+--- a/pkg/container-collection/options.go
++++ b/pkg/container-collection/options.go
+@@ -668,6 +668,8 @@ func WithContainerFanotifyEbpf() ContainerCollectionOption {
+ 			containerNotifier.Close()
+ 		})
+ 
++		cc.isWatched = containerNotifier.IsWatchingContainerTermination
++
+ 		// Future containers
+ 		cc.containerEnrichers = append(cc.containerEnrichers, func(container *Container) bool {
+ 			err := containerNotifier.AddWatchContainerTermination(container.Runtime.ContainerID, int(container.ContainerPid()))
+@@ -979,29 +981,31 @@ func WithTracerCollection(tc TracerCollection) ContainerCollectionOption {
+ 		}()
+ 
+ 		cc.containerEnrichers = append(cc.containerEnrichers, func(container *Container) bool {
+-			mntNsPath := filepath.Join(host.HostProcFs, fmt.Sprint(container.ContainerPid()), "ns", "mnt")
+-			mntNsFd, err := unix.Open(mntNsPath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+-			if err != nil {
+-				log.Warnf("WithTracerCollection: failed to open mntns reference for container %s: %s",
+-					container.Runtime.ContainerID, err)
+-				return false
+-			}
+-			if container.mntNsFd != 0 {
+-				log.Warnf("WithTracerCollection: mntns reference already set for container %s", container.Runtime.ContainerID)
++			// A descriptor the container already holds is kept. Replacing it
++			// would leak the original, and an open namespace descriptor keeps
++			// that namespace, and every mount in it, alive after the container
++			// exits (devantler-tech/platform#6327).
++			if container.mntNsFd == 0 {
++				mntNsPath := filepath.Join(host.HostProcFs, fmt.Sprint(container.ContainerPid()), "ns", "mnt")
++				mntNsFd, err := unix.Open(mntNsPath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
++				if err != nil {
++					log.Warnf("WithTracerCollection: failed to open mntns reference for container %s: %s",
++						container.Runtime.ContainerID, err)
++					return false
++				}
++				container.mntNsFd = mntNsFd
+ 			}
+-			container.mntNsFd = mntNsFd
+ 
+-			netNsPath := filepath.Join(host.HostProcFs, fmt.Sprint(container.ContainerPid()), "ns", "net")
+-			netNsFd, err := unix.Open(netNsPath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+-			if err != nil {
+-				log.Warnf("WithTracerCollection: failed to open netns reference for container %s: %s",
+-					container.Runtime.ContainerID, err)
+-				return false
+-			}
+-			if container.netNsFd != 0 {
+-				log.Warnf("WithTracerCollection: netns reference already set for container %s", container.Runtime.ContainerID)
++			if container.netNsFd == 0 {
++				netNsPath := filepath.Join(host.HostProcFs, fmt.Sprint(container.ContainerPid()), "ns", "net")
++				netNsFd, err := unix.Open(netNsPath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
++				if err != nil {
++					log.Warnf("WithTracerCollection: failed to open netns reference for container %s: %s",
++						container.Runtime.ContainerID, err)
++					return false
++				}
++				container.netNsFd = netNsFd
+ 			}
+-			container.netNsFd = netNsFd
+ 			return true
+ 		})
+ 
+--- /dev/null
++++ b/pkg/container-hook/termination_test.go
+@@ -0,0 +1,70 @@
++//go:build linux
++// +build linux
++
++package containerhook
++
++import (
++	"os/exec"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/inspektor-gadget/inspektor-gadget/pkg/utils/host"
++)
++
++// A detach was seen to be requested within half a second of the unmount, and
++// until then the ended container has to be noticed and let go
++// (devantler-tech/platform#6912). This watches a real process end, several
++// times so that it cannot pass by landing just before a check.
++func TestEndedContainerIsNoticedWellWithinASecond(t *testing.T) {
++	require.Equal(t, 100*time.Millisecond, terminationCheckInterval)
++
++	original := host.HostProcFs
++	host.HostProcFs = "/proc"
++	t.Cleanup(func() { host.HostProcFs = original })
++
++	removed := make(chan ContainerEvent, 1)
++	n := &ContainerNotifier{
++		callback:   func(event ContainerEvent) { removed <- event },
++		containers: map[string]*watchedContainer{},
++		done:       make(chan bool),
++	}
++	n.wg.Add(1)
++	go n.watchContainersTermination()
++	t.Cleanup(func() {
++		close(n.done)
++		n.wg.Wait()
++	})
++
++	for _, phase := range []time.Duration{0, 90, 180, 270, 360, 450, 540, 630, 720, 810} {
++		process := exec.Command("sleep", "60")
++		require.NoError(t, process.Start())
++		t.Cleanup(func() {
++			_ = process.Process.Kill()
++			_ = process.Wait()
++		})
++		require.NoError(t, n.AddWatchContainerTermination("container", process.Process.Pid))
++		require.True(t, n.IsWatchingContainerTermination("container"))
++		time.Sleep(phase * time.Millisecond)
++
++		select {
++		case event := <-removed:
++			t.Fatalf("a running container was reported as ended: %+v", event)
++		default:
++		}
++
++		require.NoError(t, process.Process.Kill())
++		_ = process.Wait()
++		ended := time.Now()
++		select {
++		case event := <-removed:
++			require.Equal(t, EventTypeRemoveContainer, event.Type)
++			require.Equal(t, uint32(process.Process.Pid), event.ContainerPID)
++			require.Less(t, time.Since(ended), 500*time.Millisecond)
++			require.False(t, n.IsWatchingContainerTermination("container"))
++		case <-time.After(5 * time.Second):
++			t.Fatal("the ended container was never noticed")
++		}
++	}
++}
+--- a/pkg/container-hook/tracer.go
++++ b/pkg/container-hook/tracer.go
+@@ -553,11 +553,27 @@ func (n *ContainerNotifier) AddWatchContainerTermination(containerID string, con
+ 	return nil
+ }
+ 
++// IsWatchingContainerTermination tells whether a container is being watched, and
++// its end has not been noticed yet.
++func (n *ContainerNotifier) IsWatchingContainerTermination(containerID string) bool {
++	n.containersMu.Lock()
++	defer n.containersMu.Unlock()
++	_, ok := n.containers[containerID]
++	return ok
++}
++
++// terminationCheckInterval is how often the watched containers are checked for
++// having ended. Until an ended container is noticed, its mount namespace is kept
++// alive, and its volumes with it. A detach was seen to be requested within half
++// a second of the unmount, so this has to be well below that
++// (devantler-tech/platform#6912).
++const terminationCheckInterval = 100 * time.Millisecond
++
+ // watchContainerTermination waits until the container terminates
+ func (n *ContainerNotifier) watchContainersTermination() {
+ 	defer n.wg.Done()
+ 
+-	ticker := time.NewTicker(time.Second)
++	ticker := time.NewTicker(terminationCheckInterval)
+ 	defer ticker.Stop()
+ 
+ 	for {
+@@ -569,10 +585,14 @@ func (n *ContainerNotifier) watchContainersTermination() {
+ 				return
+ 			}
+ 
++			// Locked before reading /proc. A container that is added in between
++			// would not be in what was read, and be taken for ended while it runs.
++			n.containersMu.Lock()
+ 			dirEntries, err := os.ReadDir(host.HostProcFs)
+ 			if err != nil {
++				n.containersMu.Unlock()
+ 				log.Errorf("reading /proc: %s", err)
+-				return
++				continue
+ 			}
+ 			pids := make(map[int]bool)
+ 			for _, entry := range dirEntries {
+@@ -584,7 +604,6 @@ func (n *ContainerNotifier) watchContainersTermination() {
+ 				pids[pid] = true
+ 			}
+ 
+-			n.containersMu.Lock()
+ 			for _, c := range n.containers {
+ 				if pids[c.pid] {
+ 					// container still running

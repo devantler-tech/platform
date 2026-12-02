@@ -538,15 +538,15 @@ func TestRehearsalCleanupLeavesNoReference(t *testing.T) {
 // The script runs as it is, with stand-ins for the migration and for df.
 func TestRehearsalMeasuringNeverChangesTheMigrationsExit(t *testing.T) {
 	for name, test := range map[string]struct {
-		df, migrate, kill string
-		sizes             string
+		df, migrate, kill, mv string
+		sizes                 string
 	}{
 		"measured":         {df: "echo head; case $2 in /tmp) echo dev 9 5 ;; *) echo dev 9 7 ;; esac", migrate: "sleep 2", sizes: "source_mib=7 target_mib=7 peak_mib=7 tmp_mib=5 "},
 		"df fails":         {df: "exit 1", migrate: "sleep 1", sizes: "source_mib=0 target_mib=0 peak_mib=0 tmp_mib=0"},
 		"df prints words":  {df: "echo head; echo dev 9 many 1", migrate: "sleep 1", sizes: "source_mib=0 target_mib=0 peak_mib=0 tmp_mib=0"},
 		"sampler dies":     {df: "echo head; echo dev 9 7 1 1% /x", migrate: "sleep 1; kill -9 $(cat DIR/sampler); sleep 1", kill: "echo $sampler >DIR/sampler\n", sizes: "source_mib=7 target_mib=7 peak_mib=7 tmp_mib=7"},
 		"nothing to write": {df: "echo head; echo dev 9 7 1 1% /x", migrate: "chmod 500 DIR/tmp; sleep 1", sizes: "source_mib=7 target_mib=7 peak_mib="},
-		"no sample":        {df: "echo head; echo dev 9 7 1 1% /x", migrate: "kill -9 $(cat DIR/sampler); rm -f DIR/tmp/peak", kill: "echo $sampler >DIR/sampler\n", sizes: "source_mib=7 target_mib=7 peak_mib=0 tmp_mib=0"},
+		"no sample":        {df: "echo head; echo dev 9 7 1 1% /x", mv: "exit 1", migrate: "kill -9 $(cat DIR/sampler)", kill: "echo $sampler >DIR/sampler\n", sizes: "source_mib=7 target_mib=7 peak_mib=0 tmp_mib=0"},
 	} {
 		for _, exit := range []int{0, 2, 3, 4} {
 			t.Run(fmt.Sprintf("%s/%d", name, exit), func(t *testing.T) {
@@ -556,6 +556,11 @@ func TestRehearsalMeasuringNeverChangesTheMigrationsExit(t *testing.T) {
 				err = errors.Join(err, os.WriteFile(filepath.Join(dir, "stat"), []byte("anon 1048576\nfile 1073741824\nshmem 2097152\nslab_reclaimable 1073741824\nslab_unreclaimable 4194304\nsock 1073741824\n"), 0o600))
 				for file, body := range map[string]string{"df": test.df, "migrate": test.migrate + "\necho ran\nexit " + fmt.Sprint(exit)} {
 					err = errors.Join(err, os.WriteFile(filepath.Join(dir, file), []byte("#!/bin/sh\n"+strings.ReplaceAll(body, "DIR", dir)+"\n"), 0o700)) // #nosec G306 -- an executable stand-in.
+				}
+				// A rename that the killed sampler had begun still ends, after any removal of
+				// what it made. So the sampler that leaves no sample can make none.
+				if test.mv != "" {
+					err = errors.Join(err, os.WriteFile(filepath.Join(dir, "mv"), []byte("#!/bin/sh\n"+test.mv+"\n"), 0o700)) // #nosec G306 -- an executable stand-in.
 				}
 				if err != nil {
 					t.Fatal(err)
@@ -863,11 +868,11 @@ func TestRehearsalReportsRefusedRowsInReviewedWordsOnly(t *testing.T) {
 	}
 }
 
-// What the rehearsal runs is what production's activation runs: the arguments, in order,
-// where each step sees the two volumes, and the migration's memory.
+// The rehearsal's setup and server are still production's: the arguments, where the setup
+// sees its volume, and the resources.
 func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 	i := rehearsalInvocation(t)
-	output, err := exec.CommandContext(t.Context(), "kubectl", "kustomize", "../../k8s/providers/hetzner/apps/private-mail-1x").Output()
+	output, err := exec.CommandContext(t.Context(), "kubectl", "kustomize", "../../k8s/providers/hetzner/apps/mail").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -888,7 +893,8 @@ func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 		}
 	}
 	names := map[string]string{"data": "v2-data", migratedClaim: "data-1x"}
-	steps := []object{rehearsalMigrate(i, fixtureV1Image), rehearsalSetup(i, fixtureV1Image), rehearsalRetire(i, fixtureV1Image)}
+	// The migration and the retirement are done and gone from production.
+	steps := []object{rehearsalSetup(i, fixtureV1Image)}
 	if len(overlay) != len(steps) {
 		t.Fatalf("the overlay has %d steps before its server", len(overlay))
 	}
@@ -915,12 +921,7 @@ func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 		arguments, _ := overlay[n]["args"].([]any)
 		line := fmt.Sprint(append(slices.Clone(want), arguments...)...)
 		ran := fmt.Sprint(command...)
-		if n == 0 {
-			ran, line = fmt.Sprint(command[2]), strings.Join(strings.Fields(fmt.Sprintln(append(slices.Clone(want), arguments...)...)), " ")
-			if !strings.Contains(ran, line+" ||") || fmt.Sprint(arguments) != fmt.Sprint(migrateArguments) {
-				t.Errorf("the rehearsal does not run %s", line)
-			}
-		} else if ran != line {
+		if ran != line {
 			t.Errorf("the rehearsal runs %s, and production %s", ran, line)
 		}
 		if got, want := volumes(step), volumes(overlay[n]); !reflect.DeepEqual(got, want) {
@@ -932,6 +933,9 @@ func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 	}
 	if got, want := child(items(child(rehearsalServer(i, fixtureV1Image), "spec"), "containers")[0], "resources"), child(servers[0], "resources"); text(servers[0], "name") != "private-mail" || !reflect.DeepEqual(got, want) {
 		t.Errorf("the server has %v, and production %v", got, want)
+	}
+	if line := strings.TrimSpace(fmt.Sprintln(append([]any{"/usr/local/bin/private-mail-bootstrap", "migrate"}, migrateArguments...)...)); !strings.Contains(migrateScript, line+" ||") {
+		t.Errorf("the migration does not run %s", line)
 	}
 	// Nothing but the arguments selects the version, as in production.
 	secret, err := setupSecret(i, mailAccounts{})

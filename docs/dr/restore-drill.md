@@ -191,7 +191,7 @@ checked **before** changes reach `prod`.
 > set. Enable them first: in
 > `k8s/providers/docker/infrastructure/controllers/kustomization.yaml`
 > uncomment `velero/` + `minio/`, and in `…/infrastructure/kustomization.yaml`
-> uncomment `vault-backup/` and drop the `velero-r2-credentials` delete-patch.
+> uncomment `openbao/backup/` and drop the `velero-r2-credentials` delete-patch.
 > Then `ksail workload push && ksail workload reconcile`.
 
 ## What it does

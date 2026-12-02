@@ -79,6 +79,10 @@ func TestSourceAndIsolatedRestorePlan(t *testing.T) {
 	if selectors[0].(map[string]any)["matchLabels"].(map[string]any)["k8s:io.kubernetes.pod.namespace"] != "business-site" {
 		t.Fatal("production database traffic must be denied")
 	}
+	wantIngressDeny := obj(t, `{"fromEntities":["ingress","world"]}`)
+	if !reflect.DeepEqual(value(plan[1], "spec", "ingressDeny"), []any{wantIngressDeny}) {
+		t.Fatal("the isolated namespace must explicitly deny traffic from the public gateway and world")
+	}
 }
 
 // A cold Cilium node must learn the backup endpoint through the DNS proxy.
@@ -320,12 +324,12 @@ func TestDispatchBoundary(t *testing.T) {
 // the production code. Any production write other than this run's Backup, any
 // unproven backup reaching a restore, or a lost cleanup fails this test.
 func TestProofCleanupAcrossFailures(t *testing.T) {
-	phases := map[string]string{"": "", "empty-ledger": "", "backup-failed": "backup", "foreign-backup": "backup", "source-drift": "backup", "policy": "namespace", "foreign-secret": "credential", "secret": "credential", "store": "restore", "cluster": "restore", "wait": "restore", "rebound": "restore", "archive-stalled": "live-snapshot", "production-down": "isolation", "egress": "isolation", "inventory": "aggregates", "data": "aggregates", "cleanup": "cleanup"}
+	phases := map[string]string{"": "", "empty-ledger": "", "backup-failed": "backup", "foreign-backup": "backup", "source-drift": "backup", "policy": "isolation-policy", "policy-missing": "isolation-policy", "policy-replaced": "isolation-policy", "policy-generation": "isolation-policy", "policy-changed": "isolation-policy", "foreign-secret": "credential", "secret": "credential", "store": "restore", "cluster": "restore", "wait": "restore", "rebound": "restore", "archive-stalled": "live-snapshot", "production-down": "isolation", "egress": "isolation", "inventory": "aggregates", "data": "aggregates", "cleanup": "cleanup"}
 	for failure, phase := range phases {
 		t.Run(failure, func(t *testing.T) {
 			c, s := fixture(t)
 			objects := map[string]object{"business-site/clusters.postgresql.cnpg.io/business-site-portal-db": c, "business-site/objectstores.barmancloud.cnpg.io/business-site-portal-db": s, "business-site/secrets/" + credential: obj(t, `{"metadata":{"name":"business-site-portal-db-backup-r2"},"data":{"ACCESS_KEY_ID":"a2V5","SECRET_ACCESS_KEY":"c2VjcmV0","REGION":"YXV0bw=="}}`)}
-			created, deleted, polled, archiverReads := false, false, 0, 0
+			created, deleted, polled, archiverReads, policyReads := false, false, 0, 0, 0
 			live := inventory{Owner: "portal_migrator", Ledger: true, Applied: 24, Highest: 24, Tables: map[string]int64{"portal_schema_version": 24, "portal_sessions": 3}}
 			if failure == "empty-ledger" {
 				live = inventory{Owner: "portal_migrator", Tables: map[string]int64{}}
@@ -354,6 +358,23 @@ func TestProofCleanupAcrossFailures(t *testing.T) {
 						return encode(object{"items": []object{}})
 					}
 					key := ns + "/" + args[1] + "/" + args[2]
+					if args[1] == "ciliumnetworkpolicies.cilium.io" {
+						policyReads++
+						policy := objects[key]
+						if failure == "policy-missing" {
+							return nil, nil
+						}
+						if policyReads == 2 && policy != nil {
+							switch failure {
+							case "policy-replaced":
+								policy["metadata"].(map[string]any)["uid"] = "00000000-0000-0000-0000-000000000099"
+							case "policy-generation":
+								policy["metadata"].(map[string]any)["generation"] = float64(2)
+							case "policy-changed":
+								delete(policy["spec"].(map[string]any), "ingressDeny")
+							}
+						}
+					}
 					if args[1] == "backups.postgresql.cnpg.io" && objects[key] != nil {
 						// The first read sees the backup running; the next sees it finished.
 						polled++
@@ -400,6 +421,13 @@ func TestProofCleanupAcrossFailures(t *testing.T) {
 					if kind == "Namespace" {
 						created = true
 						objects["/namespaces/portal-db-restore-12345"] = o
+					}
+					if kind == "CiliumNetworkPolicy" {
+						o["metadata"].(map[string]any)["generation"] = float64(1)
+						objects[n+"/ciliumnetworkpolicies.cilium.io/restore-isolation"] = o
+					}
+					if policyReads == 0 && (kind == "Secret" || kind == "Cluster") && failure == "policy-missing" {
+						t.Fatal("restore began before reading back its isolation policy")
 					}
 					if kind == "Cluster" {
 						o["status"] = object{"readyInstances": float64(1), "currentPrimary": "restore-1", "conditions": []any{object{"type": "Ready", "status": "True"}}}
@@ -488,7 +516,7 @@ func TestProofCleanupAcrossFailures(t *testing.T) {
 				if err != nil {
 					t.Fatalf("proof failed: %v", err)
 				}
-				for _, key := range []string{"backupTaken", "restoreCompleted", "isolationProven", "aggregatesMatched", "cleanupVerified"} {
+				for _, key := range []string{"backupTaken", "restoreCompleted", "isolationProven", "isolationPolicyVerified", "aggregatesMatched", "cleanupVerified"} {
 					if proof[key] != true {
 						t.Fatalf("receipt lacks %s", key)
 					}

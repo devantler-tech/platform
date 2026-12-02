@@ -3,6 +3,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/helm-pull.lib.sh"
 release_dir="${root}/k8s/providers/hetzner/infrastructure/controllers/longhorn"
 work="$(mktemp -d)"
 completed=0
@@ -51,7 +53,7 @@ jq '.defaultSettings |= (del(.createDefaultDiskLabeledNodes) |
   .longhornManager.nodeSelector = {"node.longhorn.io/create-default-disk":"true"}' \
   "${work}/fixed-values.json" >"${work}/legacy-values.json"
 chart_repo="$(yq -r '.spec.url' "${release_dir}/helm-repository.yaml")"
-helm pull longhorn --repo "${chart_repo}" --version 1.13.0 --destination "${work}"
+helm_pull longhorn --repo "${chart_repo}" --version 1.13.0 --destination "${work}"
 
 render() {
   local mode="$1" phase="$2" index count

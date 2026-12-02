@@ -1,8 +1,7 @@
 # The GitHub token of Crossplane's provider (bases/apps/github-config) from the
 # token broker: a Secret, and the right to write it for the refresher that fills
 # it with the JSON document a ProviderConfig reads (providers/hetzner/github-tokens).
-# The refresher may change only this one Secret. No ProviderConfig names the Secret
-# yet (platform#6606).
+# The refresher may change only this one Secret.
 ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization

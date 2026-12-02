@@ -1,6 +1,5 @@
-# One Codex run at a time. Suspended: it starts when its proof holds
-# (devantler-tech/monorepo#4941). A run that finds no sign-in prints a one-time
-# link and code and waits for the maintainer to approve it.
+# One Codex run at a time. Suspended during the canary (devantler-tech/monorepo#4941).
+# Scheduled runs require the saved sign-in. See README.md for the manual sign-in Job.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -97,7 +96,9 @@ spec:
                   value: /tmp/home
                 - name: CODEX_HOME
                   value: /sign-in/codex
-                # Raise it to replace the sign-in (README.md).
+                - name: ALLOW_DEVICE_SIGN_IN
+                  value: "false"
+                # Change it to replace the sign-in (README.md).
                 - name: SIGN_IN_GENERATION
                   value: "1"
                 - name: NODE_IP

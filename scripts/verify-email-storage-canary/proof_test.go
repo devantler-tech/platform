@@ -147,8 +147,10 @@ func TestNegativeProofRequiresSpecificMountFailureOnTheCurrentPod(t *testing.T) 
 		})
 	}
 }
-func TestSuccessfulProbeNeedsExitAndReceipt(t *testing.T) {
-	pod := object{"metadata": object{"uid": "pod-uid"}, "status": object{"phase": "Succeeded", "containerStatuses": []any{object{"name": "probe", "imageID": "docker-pullable://image@sha256:abc", "state": object{"terminated": object{"exitCode": float64(0)}}}}}}
+func TestSuccessfulProbeNeedsLiveMountAndReceipt(t *testing.T) {
+	container := object{"name": "probe", "imageID": "docker-pullable://image@sha256:abc", "restartCount": float64(0),
+		"state": object{"running": object{"startedAt": "2026-12-02T10:16:01Z"}}}
+	pod := object{"metadata": object{"uid": "pod-uid"}, "status": object{"phase": "Running", "containerStatuses": []any{container}}}
 	if !probeSucceeded(pod, "pod-uid", "EMAIL_VOLUME_PROBE=PASS phase=read\n", "read") {
 		t.Fatal("complete native probe refused")
 	}
@@ -161,6 +163,11 @@ func TestSuccessfulProbeNeedsExitAndReceipt(t *testing.T) {
 	child(pod, "status")["phase"] = "Pending"
 	if probeSucceeded(pod, "pod-uid", "EMAIL_VOLUME_PROBE=PASS phase=read\n", "read") {
 		t.Fatal("log alone accepted")
+	}
+	child(pod, "status")["phase"] = "Succeeded"
+	container["state"] = object{"terminated": object{"exitCode": float64(0)}}
+	if probeSucceeded(pod, "pod-uid", "EMAIL_VOLUME_PROBE=PASS phase=read\n", "read") {
+		t.Fatal("a completed pod may already have released its mount")
 	}
 }
 func TestDeletionBindsUIDAtTheServer(t *testing.T) {

@@ -7,12 +7,15 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // cutoverVolumes writes what earlier runs left. "-" means no file.
@@ -74,6 +77,7 @@ func TestRerunKeepsDiscardsOrRefuses(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+				putStore(t, f.target)
 				f.put(t, "target/data/left", "stale")
 			}
 			if err := os.Mkdir(filepath.Join(f.target, "lost+found"), 0700); err != nil {
@@ -286,12 +290,7 @@ func TestMigratedStoreIsRequired(t *testing.T) {
 			}
 		}
 		if tc.store {
-			if err := os.Mkdir(filepath.Join(r.dataDir, migrationState), 0700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Mkdir(filepath.Join(r.dataDir, "data"), 0700); err != nil {
-				t.Fatal(err)
-			}
+			finishedCopy(t, r.dataDir)
 		}
 		if startsServer(t, inputsFor(t, tc.version), r, started) != tc.want {
 			t.Fatalf("%s with %q and a store %v: started = %v", tc.version, tc.marker, tc.store, !tc.want)
@@ -369,12 +368,7 @@ func TestWebmailRegistrationReadbackIsExact(t *testing.T) {
 func TestMigratedStoreIsOnlyFor1x(t *testing.T) {
 	dir := t.TempDir()
 	cutoverVolumes(t, t.TempDir(), dir, storeGenerationV1, "-", "-")
-	if err := os.Mkdir(filepath.Join(dir, "data"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(dir, migrationState), 0700); err != nil {
-		t.Fatal(err)
-	}
+	finishedCopy(t, dir)
 	for version, want := range map[string]bool{"0.16.27": false, "1.2.1": true} {
 		profile, err := schemaFor(version)
 		if err != nil || (verifyMigrated(dir, profile, true) == nil) != want {
@@ -495,6 +489,91 @@ func finishedCopy(t *testing.T, dir string) {
 			t.Fatal(err)
 		}
 	}
+	putStore(t, dir)
+}
+
+// putStore is the file by which RocksDB knows a store.
+func putStore(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "data", "CURRENT"), []byte("MANIFEST-000001\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// incomplete is what a restore that ended early, or a hand, may leave of a store.
+var incomplete = map[string]func(data string) error{
+	"an empty directory": func(data string) error { return errors.Join(os.RemoveAll(data), os.Mkdir(data, 0700)) },
+	"some files, no CURRENT": func(data string) error {
+		return errors.Join(os.Remove(filepath.Join(data, "CURRENT")), os.WriteFile(filepath.Join(data, "MANIFEST-000001"), []byte("x"), 0600))
+	},
+	"an empty CURRENT": func(data string) error { return os.Truncate(filepath.Join(data, "CURRENT"), 0) },
+	"a linked CURRENT": func(data string) error {
+		return errors.Join(os.Rename(filepath.Join(data, "CURRENT"), filepath.Join(data, "other")), os.Symlink("other", filepath.Join(data, "CURRENT")))
+	},
+	"a directory CURRENT": func(data string) error {
+		return errors.Join(os.Remove(filepath.Join(data, "CURRENT")), os.MkdirAll(filepath.Join(data, "CURRENT", "x"), 0700))
+	},
+	"a linked directory": func(data string) error {
+		return errors.Join(os.Rename(data, data+"-elsewhere"), os.Symlink("data-elsewhere", data))
+	},
+}
+
+// Every step refuses a store that a server would replace by an empty one, and changes
+// nothing: before and after the retirement, with the migration's record and without.
+func TestAnIncompleteStoreIsNotServed(t *testing.T) {
+	for name, damage := range incomplete {
+		for _, served := range []string{"-", storeGenerationV1} {
+			f := migratable(t)
+			f.rerun = true
+			retired := "-"
+			if served != "-" {
+				retired = retiredMark("claim-a")
+			}
+			cutoverVolumes(t, f.source, f.target, storeGenerationV1, served, retired)
+			finishedCopy(t, f.target)
+			if !migrated(f.target) {
+				t.Fatal("the whole store is not one")
+			}
+			if err := damage(filepath.Join(f.target, "data")); err != nil {
+				t.Fatal(err)
+			}
+			before := volumeFiles(t, f.dir)
+			if migrated(f.target) || keepAdopted(f.target, io.Discard) != 2 || retire(realDisk, f.source, f.target, "claim-a") == nil {
+				t.Errorf("%s was taken, with the served mark %q", name, served)
+			}
+			steps := [][]string{{"retire"}}
+			if served != "-" {
+				steps = append(steps, []string{"migrate", "--rerun"})
+			}
+			for _, step := range steps {
+				var log bytes.Buffer
+				if status := command(append(step, "--source="+f.source, "--target="+f.target, "--attempt=claim-a"), &log); status != 2 {
+					t.Errorf("%s, served %q: %v ended with %d: %s", name, served, step, status, log.String())
+				}
+			}
+			if volumeFiles(t, f.dir) != before {
+				t.Errorf("%s, served %q: a volume changed", name, served)
+			}
+			if err := os.RemoveAll(filepath.Join(f.target, migrationState)); err != nil {
+				t.Fatal(err)
+			}
+			if migrated(f.target) {
+				t.Errorf("%s was taken without the record", name)
+			}
+		}
+	}
+}
+
+// The migration marks no copy as finished that has no store.
+func TestMigrationMarksNoIncompleteCopy(t *testing.T) {
+	f := migratable(t)
+	f.during(t, "rm \"$path/CURRENT\"")
+	if claimed, err := migrateStore(context.Background(), f.migration); !claimed || err == nil {
+		t.Fatal("a copy without a store was accepted")
+	}
+	if marker, _ := markerIn(f.target, storeGenerationMarker); marker != storeGenerationUnfinished {
+		t.Fatalf("the copy is marked %q", marker)
+	}
 }
 
 // A marker alone is not a copy: nothing is retired for it, and no setup serves it.
@@ -519,6 +598,9 @@ func TestOnlyAFinishedCopyIsMigrated(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+		}
+		if tc.data {
+			putStore(t, f.target)
 		}
 		if migrated(f.target) != tc.want {
 			t.Errorf("%s: migrated = %v", tc.name, !tc.want)
@@ -672,5 +754,170 @@ func TestDiscardDoesNotFollowALinkedTarget(t *testing.T) {
 		if claimed, err := migrateStore(context.Background(), f.migration); claimed || err == nil || volumeFiles(t, volume) != before {
 			t.Errorf("%q: a linked target was discarded", generation)
 		}
+	}
+}
+
+// Production's Pod holds the 1.x volume alone. The whole setup runs on one that was
+// restored by itself, as the switch marked it or after the migration's record was removed,
+// and starts no server on any other: above all not on an empty one, which the 1.x setup
+// would otherwise make its own.
+func TestTheSetupStartsOnlyOnARestored1xStore(t *testing.T) {
+	restored := map[string]string{storeGenerationMarker: storeGenerationV1, servedMarker: storeGenerationV1, "data/CURRENT": "MANIFEST-000001\n", "data/mail": "received on 1.x",
+		migrationState + "/answers.toml": "x", ".private-mail-bootstrap.lock": "", ".velero/b7e1": "", "lost+found/x": ""}
+	type restoredCase struct {
+		name, version string
+		without       []string
+		with          map[string]string
+		starts        bool
+		damage        func(string) error
+	}
+	cases := []restoredCase{
+		{name: "as the backup holds it", version: "1.2.1", starts: true},
+		{name: "without the migration's record", version: "1.2.1", without: []string{migrationState + "/answers.toml"}, starts: true},
+		{name: "without the served mark", version: "1.2.1", without: []string{servedMarker}, starts: true},
+		{name: "without the record and the served mark", version: "1.2.1", without: []string{servedMarker, migrationState + "/answers.toml"}},
+		{name: "without its generation", version: "1.2.1", without: []string{storeGenerationMarker}},
+		{name: "without its store", version: "1.2.1", without: []string{"data/CURRENT", "data/mail"}},
+		{name: "an empty claim", version: "1.2.1", without: slices.Collect(maps.Keys(restored))},
+		{name: "an unfinished copy", version: "1.2.1", with: map[string]string{storeGenerationMarker: storeGenerationUnfinished}},
+		{name: "the old store", version: "1.2.1", without: []string{servedMarker, migrationState + "/answers.toml", storeGenerationMarker}},
+		{name: "the retired old store", version: "1.2.1", with: map[string]string{storeGenerationMarker: retiredMark("claim-a")}},
+		{name: "a 0.16 setup on it", version: "0.16.27"},
+		{name: "a 0.16 setup without the flag on it", version: "0.16.27", with: map[string]string{"": "no flag"}},
+	}
+	for name, damage := range incomplete {
+		cases = append(cases, restoredCase{name: name, version: "1.2.1", damage: damage})
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := checkInputs(t)
+			for name, value := range map[string]string{"maintainer-password": strings.Repeat("B", 40), "agent-password": strings.Repeat("C", 40), "relay-password": testRelayPassword} {
+				writeCheckInput(t, dir, name, value)
+			}
+			server := newStoredServer(t, tc.version, nil)
+			started := filepath.Join(t.TempDir(), "started")
+			server.live = func() bool {
+				_, err := os.Stat(started)
+				return err == nil
+			}
+			executable, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			v := matchedTools(t, tc.version)
+			binary, cli := v.write(t, "exec '"+executable+"' \"$@\"")
+			if err := os.WriteFile(cli, []byte("#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' '"+v.cli+"'; exit; fi\nexec '"+executable+"' '-test.run=^TestSetupCLI$' setup-cli \"$3\"\n"), 0700); err != nil { // #nosec G306 -- an executable fixture.
+				t.Fatal(err)
+			}
+			r := bootstrapRuntime{server: binary, serverArgs: []string{"-test.run=^TestOwnedBootstrapChild$", "--", started}, cli: cli, dataDir: t.TempDir(), url: server.URL, startup: 20 * time.Second, shutdown: 10 * time.Second}
+			r.names.runtimeVersion.value, r.names.migratedStore = tc.version, tc.with[""] == ""
+			r.applicationFile, r.applicationDigest = applicationAssetFixture(t)
+			files := maps.Clone(restored)
+			for _, name := range tc.without {
+				delete(files, name)
+			}
+			for name, content := range tc.with {
+				if name != "" {
+					files[name] = content
+				}
+			}
+			for name, content := range files {
+				path := filepath.Join(r.dataDir, name)
+				if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0700), os.WriteFile(path, []byte(content), 0600)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.damage != nil {
+				if err := tc.damage(filepath.Join(r.dataDir, "data")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := volumeFiles(t, r.dataDir)
+			err = bootstrap(t.Context(), dir, r)
+			if tc.damage != nil && volumeFiles(t, r.dataDir) != before {
+				t.Error("the setup changed an incomplete store")
+			}
+			_, statErr := os.Stat(started)
+			if (err == nil) != tc.starts || (statErr == nil) != tc.starts {
+				t.Fatalf("succeeded = %v (%v), a server started = %v, want %v", err == nil, err, statErr == nil, tc.starts)
+			}
+			if tc.damage != nil {
+				return
+			}
+			for name, content := range files {
+				if found, err := os.ReadFile(filepath.Join(r.dataDir, name)); err != nil || string(found) != content {
+					t.Errorf("%s changed", name)
+				}
+			}
+			if _, err := os.Lstat(filepath.Join(r.dataDir, storeGenerationMarker)); files[storeGenerationMarker] == "" && !os.IsNotExist(err) {
+				t.Error("the setup marked a volume that it refused")
+			}
+		})
+	}
+}
+
+// Production's state after the switch. Whatever image starts there, its migration keeps
+// the copy, through the whole command and without asking for a tool, and the retirement
+// changes nothing. With any one mark gone or foreign, a start migrates and discards
+// nothing either.
+func TestAServedStoreIsNeverMigratedAgain(t *testing.T) {
+	served := func(t *testing.T) migrationFixture {
+		f := migratable(t)
+		f.rerun = true
+		cutoverVolumes(t, f.source, f.target, storeGenerationV1, storeGenerationV1, retiredMark("claim-a"))
+		finishedCopy(t, f.target)
+		f.put(t, "target/data/mail", "received on 1.x")
+		return f
+	}
+	f := served(t)
+	before := volumeFiles(t, f.dir)
+	for _, start := range []string{"first", "second"} {
+		for _, step := range [][]string{{"migrate", "--rerun"}, {"retire"}} {
+			var log bytes.Buffer
+			if status := command(append(step, "--source="+f.source, "--target="+f.target, "--attempt=claim-a"), &log); status != 0 || volumeFiles(t, f.dir) != before {
+				t.Fatalf("%s start: %v ended with %d: %s", start, step, status, log.String())
+			}
+			if step[0] == "migrate" && log.String() != "Email store already migrated and adopted; nothing was changed.\n" {
+				t.Fatalf("%s start: %s", start, log.String())
+			}
+		}
+	}
+	profile, err := schemaFor("1.2.1")
+	if err != nil || verifyMigrated(f.target, profile, true) != nil {
+		t.Fatal("the setup refuses the served store")
+	}
+	old, err := schemaFor("0.16.27")
+	if err != nil || verifyMigrated(f.target, old, true) == nil || verifyStoreGeneration(f.source, old) == nil || verifyStoreGeneration(f.target, old) == nil || verifyStoreGeneration(f.source, profile) == nil {
+		t.Fatal("a 0.16 setup takes one of the stores, or a 1.x setup the old one")
+	}
+	for _, mark := range []string{"source/" + storeGenerationMarker, "target/" + storeGenerationMarker, "target/" + servedMarker} {
+		for _, content := range []string{"", "-", "other\n", "retired claim-b\n"} {
+			f := served(t)
+			f.put(t, mark, content)
+			if content == "-" {
+				if err := os.Remove(filepath.Join(f.dir, mark)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := volumeFiles(t, f.target)
+			v, err := readVolumes(f.source, f.target)
+			if err == nil && v.adopted("claim-a") {
+				// Only the served mark can be gone, and then the old store's mark decides.
+				if mark != "target/"+servedMarker || content != "-" || keepAdopted(f.target, io.Discard) != 0 {
+					t.Errorf("%s as %q: the copy was adopted", mark, content)
+				}
+			} else if claimed, err := migrateStore(context.Background(), f.migration); claimed || err == nil || f.log() != "" {
+				t.Errorf("%s as %q: migrated = %v, %v, and the tool was asked: %s", mark, content, claimed, err, f.log())
+			}
+			if volumeFiles(t, f.target) != before {
+				t.Errorf("%s as %q: the served store changed", mark, content)
+			}
+		}
+	}
+	// Another activation's name adopts nothing.
+	f = served(t)
+	before = volumeFiles(t, f.dir)
+	if claimed, err := migrateStore(context.Background(), f.migration); claimed || err == nil || volumeFiles(t, f.dir) != before {
+		t.Error("a served store was migrated under another name")
 	}
 }

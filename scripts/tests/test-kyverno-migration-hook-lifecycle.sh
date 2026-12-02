@@ -4,6 +4,8 @@
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
 release="${KYVERNO_RELEASE_FILE:-${root_dir}/k8s/bases/infrastructure/controllers/kyverno/helm-release.yaml}"
 repository="${root_dir}/k8s/bases/infrastructure/controllers/kyverno/helm-repository.yaml"
 scratch="$(mktemp -d)"
@@ -28,9 +30,10 @@ chart="$(yq -r '.spec.chart.spec.chart' "${release}")"
 version="$(yq -r '.spec.chart.spec.version' "${release}")"
 url="$(yq -r '.spec.url' "${repository}")"
 yq -o=json '.spec.values' "${release}" >"${scratch}/values.json"
-helm template kyverno "${chart}" --repo "${url}" --version "${version}" --is-upgrade \
+helm_pull "${chart}" --repo "${url}" --version "${version}" --destination "${scratch}" >/dev/null
+helm template kyverno "${scratch}/${chart}-${version}.tgz" --is-upgrade \
   --namespace kyverno --values "${scratch}/values.json" >"${scratch}/resources.yaml"
-helm template kyverno "${chart}" --repo "${url}" --version "${version}" --is-upgrade \
+helm template kyverno "${scratch}/${chart}-${version}.tgz" --is-upgrade \
   --namespace kyverno >"${scratch}/chart-defaults.yaml"
 # Kustomize normalizes what it reads, so the comparison baseline goes through it unpatched.
 printf 'resources: [resources.yaml]\n' >"${scratch}/kustomization.yaml"

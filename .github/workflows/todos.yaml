@@ -12,4 +12,4 @@ permissions:
 
 jobs:
   todos:
-    uses: devantler-tech/.github/.github/workflows/scan-for-todo-comments.yaml@c26a0b6a37e8f22d5854cf1a0a7aa5c6a811d7ee # v23.7.0
+    uses: devantler-tech/.github/.github/workflows/scan-for-todo-comments.yaml@b01041dc9edca64991d6604e39f563e7a53c27c5 # v23.14.0

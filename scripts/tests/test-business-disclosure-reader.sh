@@ -14,7 +14,7 @@ fail() {
   exit 1
 }
 
-rendered="$(kubectl kustomize "${root_dir}/k8s/bases/infrastructure/vault-config")"
+rendered="$(kubectl kustomize "${root_dir}/k8s/bases/infrastructure/openbao/config")"
 config_script="$(yq -r '
   select(.kind == "Job" and .metadata.name == "vault-config") |
   .spec.template.spec.containers[] | select(.name == "vault-config") | .command[-1]
@@ -108,7 +108,7 @@ check_preview_payload preview-dex-role 'bao write auth/kubernetes/role/business-
 check_preview_payload preview-policy 'bao policy write app-business-site-preview-readonly' BUSINESS_SITE_PREVIEW_POLICY
 check_preview_payload preview-dex-policy 'bao policy write app-business-site-preview-dex-readonly' BUSINESS_SITE_PREVIEW_DEX_POLICY
 
-preview_seeds="$(kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure/vault-seed")"
+preview_seeds="$(kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure/openbao/seed")"
 check_preview_seed() {
   local name="$1" key="$2" property="$3"
   yq -o=json -I=0 '.' <<<"$preview_seeds" |
