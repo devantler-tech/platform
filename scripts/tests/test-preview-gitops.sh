@@ -92,17 +92,24 @@ sed 's/common: first/common: second/' k8s/bases/shared/config-map.yaml >updated.
 mv updated.yaml k8s/bases/shared/config-map.yaml
 sed 's/secret-before/secret-after/' k8s/providers/hetzner/health/secret.yaml >updated.yaml
 mv updated.yaml k8s/providers/hetzner/health/secret.yaml
-bash "$script_dir/preview-gitops.sh" prod HEAD >changes.diff
+status=0
+bash "$script_dir/preview-gitops.sh" prod HEAD >changes.diff || status=$?
+test "$status" -eq 1
 grep -q '^+.*common: second' changes.diff
 grep -q '^Secret content changed: flux-system/health/system/probe$' changes.diff
 ! grep -qE 'secret-before|secret-after|annotation-secret' changes.diff || exit 1
+
+git show HEAD:k8s/bases/shared/config-map.yaml >k8s/bases/shared/config-map.yaml
+status=0
+bash "$script_dir/preview-gitops.sh" prod HEAD >secret-only.diff || status=$?
+test "$status" -eq 1
+test "$(cat secret-only.diff)" = 'Secret content changed: flux-system/health/system/probe'
 
 bash "$script_dir/preview-gitops.sh" prod HEAD HEAD >unchanged.diff
 test ! -s unchanged.diff
 
 rm k8s/providers/hetzner/health/secret.yaml
-if bash "$script_dir/preview-gitops.sh" prod >incomplete.yaml 2>/dev/null; then
-  echo 'Preview accepted an unrenderable production stage' >&2
-  exit 1
-fi
+status=0
+bash "$script_dir/preview-gitops.sh" prod >incomplete.yaml 2>/dev/null || status=$?
+test "$status" -eq 2
 test ! -s incomplete.yaml

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 
 usage() {
   echo 'Usage: bash scripts/preview-gitops.sh <prod|local> [base-ref [head-ref]]'
@@ -10,6 +10,7 @@ die() {
   printf 'GitOps preview: %s\n' "$*" >&2
   exit 2
 }
+trap 'die "unable to produce a complete preview"' ERR
 
 if [[ ${1:-} == --help && $# == 1 ]]; then
   usage
@@ -98,4 +99,8 @@ jq -nr --slurpfile before "$scratch/base.json" --slurpfile after "$scratch/head.
   ($before[0] | secrets) as $base | ($after[0] | secrets) as $head
   | ($base | keys[]) as $name
   | select(($head | has($name)) and $base[$name] != $head[$name])
-  | "Secret content changed: \($name)"'
+  | "Secret content changed: \($name)"' >"$scratch/secret-changes.txt"
+cat "$scratch/secret-changes.txt"
+if [[ $diff_status == 1 || -s "$scratch/secret-changes.txt" ]]; then
+  exit 1
+fi

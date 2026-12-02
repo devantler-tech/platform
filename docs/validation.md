@@ -44,9 +44,14 @@ and uses placeholders for unresolved values, including those held only in
 Secrets. The diff reports which Secret payloads changed by name and omits their
 contents.
 
+When comparing revisions, exit code `0` means the renders match, `1` means they
+differ, and `2` means the preview failed.
+
 The preview shows repository-owned desired state, including HelmRelease and
 tenant source declarations. Helm chart expansion, tenant artifacts, and live
-cluster state are outside this view. Continue to use the KSail validation
+cluster state are outside this view. For an authorized comparison against a
+live Flux-managed cluster, [`flux diff kustomization`](https://fluxcd.io/flux/cmd/flux_diff_kustomization/)
+uses Kubernetes server-side dry run. Continue to use the KSail validation
 commands above for schema checks.
 
 ## Go module files
