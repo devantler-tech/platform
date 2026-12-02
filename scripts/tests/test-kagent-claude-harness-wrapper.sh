@@ -115,7 +115,10 @@ printf '{}\n' >"${work}/source/.claude/settings.json"
 git -C "${work}/source" add .claude/settings.json
 git -C "${work}/source" -c user.name=test -c user.email=test@example.com commit --quiet -m first
 first="$(git -C "${work}/source" rev-parse HEAD)"
-mkdir -p "${work}/plugin/.claude-plugin"
+mkdir -p "${work}/plugin/.claude-plugin" "${work}/plugin/agents"
+for role in agentic-engineer agent-improver; do
+  printf '# Fixture role\n' >"${work}/plugin/agents/${role}.agent.md"
+done
 printf '{"version":"9.9.9"}\n' >"${work}/plugin/.claude-plugin/plugin.json"
 checkout=/data/workspace/monorepo
 repo_url=https://github.com/devantler-tech/monorepo.git
@@ -128,6 +131,7 @@ make_wrapper() {
   sed -e "s|${real}|${work}/real-claude|g" -e "s|^  checkout=${checkout}\$|  checkout=$2|" \
     -e "s|^  repo_url=${repo_url}\$|  repo_url=$3|" \
     -e "s|\"\${plugin}/.claude-plugin/plugin.json\"|\"${work}/plugin/.claude-plugin/plugin.json\"|" \
+    -e "s|${plugin}/agents/|${work}/plugin/agents/|" \
     -e "s|/opt/kagent-lane/signed-in-settings.json|${context}/signed-in-settings.json|" \
     -e 's#^    sleep 5 ||#    sleep 0.1 ||#' -e 's|ticks % 12|ticks % 2|' -e 's|^    sleep 10 |    sleep 1 |' \
     "${wrapper}" >"$1"
@@ -406,6 +410,36 @@ if grep -q Authorization "${work}/signed-in/curl"; then fail 'the sign-in is ask
 grep -Fxq 'Authorization: Bearer kagent-credential-injected' "${work}/signed-in/curl-switch" ||
   fail 'the switch is not asked for with the placeholder the gateway replaces'
 [[ "$(cat "${work}/signed-in/stdin")" == input ]] || fail "a signed-in run's input did not reach Claude Code"
+
+# A configured role uses the baked plugin instead of controller-generated
+# agent definitions, plugin paths or MCP configuration.
+for role in agentic-engineer agent-improver; do
+  LANE_AGENT_ROLE="${role}" call "bound-${role}" "${sign_in}" -p \
+    --plugin-dir /data/generated/plugin --agents '{}' --mcp-config /data/generated/mcp.json
+  [[ "${status}" == 0 ]] || fail "the ${role} bootstrap failed: $(cat "${work}/bound-${role}/err")"
+  bound_settings="$(tail -n 1 "${work}/bound-${role}/args")"
+  [[ "$(args "bound-${role}")" == "-p|--agent|agentic-engineering:${role}|--plugin-dir|${plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|${bound_settings}|" ]] ||
+    fail "the signed-in wrapper did not bind the reviewed ${role} role"
+done
+
+LANE_AGENT_ROLE=unknown-role call unknown-role "${sign_in}" -p
+[[ "${status}" != 0 && ! -e "${work}/unknown-role/curl" && ! -e "${work}/unknown-role/args" ]] ||
+  fail 'an unknown role reached sign-in or started Claude Code'
+
+mv "${work}/plugin/agents/agent-improver.agent.md" "${work}/missing-improver"
+LANE_AGENT_ROLE=agent-improver call missing-role "${sign_in}" -p
+mv "${work}/missing-improver" "${work}/plugin/agents/agent-improver.agent.md"
+[[ "${status}" != 0 && ! -e "${work}/missing-role/curl" && ! -e "${work}/missing-role/args" ]] ||
+  fail 'a missing reviewed role reached sign-in or started Claude Code'
+
+status=0
+mkdir -p "${work}/bound-without-subscription"
+printf 'input' | env -u LANE_SIGN_IN_URL "${billing[@]}" LANE_AGENT_ROLE=agent-improver \
+  PATH="${work}/bin:${PATH}" STUB_DIR="${work}/bound-without-subscription" \
+  sh "${work}/claude" -p >/dev/null 2>&1 || status=$?
+[[ "${status}" != 0 && ! -e "${work}/bound-without-subscription/args" ]] ||
+  fail 'a bound subscription role could fall through to API billing'
+
 cat >"${work}/expected" <<'EXPECTED'
 line one
 token=[redacted]
