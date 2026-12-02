@@ -12,6 +12,7 @@ readonly root_dir
 readonly acceptances_manifest="${root_dir}/k8s/providers/hetzner/infrastructure/coroot/config-map-risk-acceptances.yaml"
 readonly reconciler_manifest="${root_dir}/k8s/providers/hetzner/infrastructure/coroot/cron-job-risk-acceptance-reconciler.yaml"
 readonly infrastructure_kustomization="${root_dir}/k8s/providers/hetzner/infrastructure/kustomization.yaml"
+readonly coroot_kustomization="${root_dir}/k8s/providers/hetzner/infrastructure/coroot/kustomization.yaml"
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
@@ -26,10 +27,9 @@ if [ ! -f "${acceptances_manifest}" ] || [ ! -f "${reconciler_manifest}" ]; then
   fail 'declarative Coroot risk acceptance manifests are missing'
 fi
 
-if ! yq e -e '.resources[] == "coroot/config-map-risk-acceptances.yaml"' \
-  "${infrastructure_kustomization}" >/dev/null ||
-  ! yq e -e '.resources[] == "coroot/cron-job-risk-acceptance-reconciler.yaml"' \
-    "${infrastructure_kustomization}" >/dev/null; then
+if ! yq -e '.resources | any_c(. == "coroot/")' "${infrastructure_kustomization}" >/dev/null ||
+  ! yq -e '.resources | any_c(. == "config-map-risk-acceptances.yaml")' "${coroot_kustomization}" >/dev/null ||
+  ! yq -e '.resources | any_c(. == "cron-job-risk-acceptance-reconciler.yaml")' "${coroot_kustomization}" >/dev/null; then
   fail 'production must reconcile the declared Coroot risk acceptances'
 fi
 
