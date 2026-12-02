@@ -430,6 +430,19 @@ func main() {
 		}
 		return
 	}
+	if operation == openBaoStageRetirementOperation {
+		input, err := authorizeOpenBaoStageRetirement(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = runOpenBaoStageRetirement(ctx, c, input, os.Getenv("HCLOUD_TOKEN"), os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "OpenBao stage retirement held:", err)
+			os.Exit(1)
+		}
+		fmt.Println("OPENBAO_STAGING_VOLUME=RETIRED volumeCount=1 servingPair=VERIFIED providerOriginals=RETAINED")
+		return
+	}
 	if operation == temporaryReserveObservation {
 		observing, stop := context.WithTimeout(ctx, 20*time.Minute)
 		defer stop()

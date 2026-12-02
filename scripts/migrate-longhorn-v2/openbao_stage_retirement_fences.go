@@ -51,7 +51,7 @@ func openBaoStageRetirementFences(destination openBaoStorageRebind) ([]object, e
 	for _, policy := range policies {
 		spec := valueObject(policy, "spec")
 		spec["matchConditions"].([]any)[0].(object)["name"] = "references-openbao-retirement-storage"
-		spec["validations"].([]any)[0].(object)["message"] = "This OpenBao staging storage is completing guarded retirement."
+		spec["validations"].([]any)[0].(object)["message"] = openBaoStageRetirementFenceMessage
 	}
 	return policies, nil
 }

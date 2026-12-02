@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/devantler-tech/platform/internal/strictjson"
@@ -112,92 +114,117 @@ func overlapsOpenBaoDestinations(prior, other [2]openBaoStorageRebind) bool {
 	return false
 }
 
-// Verify the replacement and its retained provider originals first, then
-// return the old bound staging assets only while they are fully detached.
-func readSupersededOpenBaoStage(ctx context.Context, c client, member, earlierRun, token string,
-	disks []cnpgRecoveryDiskBinding) (openBaoStageRetirement, [2]nativeRestoreDetachedObservation, error) {
+// Verify the replacement and its retained provider originals before handing
+// the read-only storage observation to the selected stage's native checks.
+func readOpenBaoStageCustody(ctx context.Context, c client, member, earlierRun, token string,
+	disks []cnpgRecoveryDiskBinding) (openBaoStageRetirement, openBaoCopyStorage, error) {
 	var zero openBaoStageRetirement
-	var noAssets [2]nativeRestoreDetachedObservation
+	var noStorage openBaoCopyStorage
 	history, err := c.list(ctx, "configmaps", openBaoPairJournalNamespace)
 	if err != nil {
-		return zero, noAssets, err
+		return zero, noStorage, err
 	}
 	selection, err := bindSupersededOpenBaoJournals(history, member, earlierRun)
 	if err != nil {
-		return zero, noAssets, err
+		return zero, noStorage, err
 	}
 	if err := verifyInterruptedOpenBaoAttempt(ctx, c, selection.archived.Plan.Run, selection.archived.Plan.Source); err != nil {
-		return zero, noAssets, err
+		return zero, noStorage, err
 	}
 	journal := openBaoPairJournal{client: c, record: selection.serving}
 	replacement, err := journal.readServingV2Pair(ctx, token, disks)
 	if err != nil || replacement != selection.serving.Replacement {
-		return zero, noAssets, errOpenBaoProviderStorage
+		return zero, noStorage, errOpenBaoProviderStorage
 	}
 	storage, err := journal.readCopyStorage(ctx, token, 3, true)
 	if err != nil {
-		return zero, noAssets, err
+		return zero, noStorage, err
 	}
-	assets, err := readBoundOpenBaoRetirementAssets(ctx, c, selection, storage)
-	if err != nil {
-		return zero, noAssets, err
-	}
+	return selection, storage, nil
+}
+
+func rebindOpenBaoStageCustody(ctx context.Context, c client, member, earlierRun string, selection openBaoStageRetirement) error {
 	latest, err := c.list(ctx, "configmaps", openBaoPairJournalNamespace)
 	if err != nil {
-		return zero, noAssets, err
+		return err
 	}
 	current, err := bindSupersededOpenBaoJournals(latest, member, earlierRun)
 	if err != nil || current != selection {
-		return zero, noAssets, errOpenBaoProviderStorage
+		return errOpenBaoProviderStorage
 	}
-	return selection, assets, nil
+	return nil
 }
 
 func readBoundOpenBaoRetirementAssets(ctx context.Context, c client, selection openBaoStageRetirement,
 	storage openBaoCopyStorage) ([2]nativeRestoreDetachedObservation, error) {
 	var assets [2]nativeRestoreDetachedObservation
-	if err := verifyOpenBaoDestinationsDetached(ctx, c, selection.destinations); err != nil {
-		return assets, err
-	}
 	claims, err := c.list(ctx, "persistentvolumeclaims", "*")
 	if err != nil {
 		return assets, err
 	}
 	desired := openBaoStagingClaims(selection.archived.Plan.stagingOwner())
 	for index, target := range selection.destinations {
-		if !onlyOpenBaoRetirementBinding(target, storage.pvs, claims) {
-			return [2]nativeRestoreDetachedObservation{}, errOpenBaoProviderStorage
+		asset, err := readBoundOpenBaoRetirementAsset(ctx, c, target, storage, claims, desired[index], false)
+		if err != nil {
+			return [2]nativeRestoreDetachedObservation{}, err
 		}
-		claim, err := storage.claimForRelease(target.StagingClaim, target.DestinationPV, "longhorn-v2", "driver.longhorn.io",
-			target.DestinationVolume.Name, target.Source.Bytes)
-		if err != nil || !matchOpenBaoStagedClaim(claim, desired[index]) {
-			return [2]nativeRestoreDetachedObservation{}, errOpenBaoProviderStorage
-		}
-		assets[index] = nativeRestoreDetachedObservation{
-			Claim: claim, PV: uniqueOpenBaoObject(storage.pvs, target.DestinationPV.Name),
-		}
+		assets[index] = asset
 	}
 	return assets, nil
 }
 
-func onlyOpenBaoRetirementBinding(target openBaoStorageRebind, pvs, claims []object) bool {
+func readBoundOpenBaoRetirementAsset(ctx context.Context, c client, target openBaoStorageRebind,
+	storage openBaoCopyStorage, claims []object, desired object, reclaimRequested bool) (nativeRestoreDetachedObservation, error) {
+	var zero nativeRestoreDetachedObservation
+	fullClaim := onlyOpenBaoRetirementBinding(target, storage.pvs, claims)
+	if fullClaim == nil {
+		return zero, errOpenBaoProviderStorage
+	}
+	if err := verifyOpenBaoDestinationSetDetached(ctx, c, []openBaoStorageRebind{target}); err != nil {
+		return zero, err
+	}
+	pv := uniqueOpenBaoObject(storage.pvs, target.DestinationPV.Name)
+	if reclaimRequested && text(pv, "spec", "persistentVolumeReclaimPolicy") == "Delete" {
+		normalized := maps.Clone(pv)
+		spec := maps.Clone(valueObject(pv, "spec"))
+		spec["persistentVolumeReclaimPolicy"] = "Retain"
+		normalized["spec"] = spec
+		storage.pvs = slices.Clone(storage.pvs)
+		for index, candidate := range storage.pvs {
+			if benchmarkIdentity(candidate) == target.DestinationPV {
+				storage.pvs[index] = normalized
+			}
+		}
+	}
+	claim, err := storage.claimForRelease(target.StagingClaim, target.DestinationPV, "longhorn-v2", "driver.longhorn.io",
+		target.DestinationVolume.Name, target.Source.Bytes)
+	if err != nil || !matchOpenBaoStagedClaim(claim, desired) {
+		return zero, errOpenBaoProviderStorage
+	}
+	if text(fullClaim, "metadata", "resourceVersion") != text(claim, "metadata", "resourceVersion") {
+		return zero, errOpenBaoProviderStorage
+	}
+	return nativeRestoreDetachedObservation{Claim: claim, PV: pv}, nil
+}
+
+func onlyOpenBaoRetirementBinding(target openBaoStorageRebind, pvs, claims []object) object {
 	for _, pv := range pvs {
 		ref := valueObject(valueObject(pv, "spec"), "claimRef")
 		aliasesBackend := text(pv, "spec", "csi", "volumeHandle") == target.DestinationVolume.Name
 		referencesClaim := text(ref, "namespace") == target.StagingClaim.Namespace && text(ref, "name") == target.StagingClaim.Name
 		if (aliasesBackend || referencesClaim) && benchmarkIdentity(pv) != target.DestinationPV {
-			return false
+			return nil
 		}
 	}
-	found := false
+	var bound object
 	for _, claim := range claims {
 		if text(claim, "spec", "volumeName") != target.DestinationPV.Name {
 			continue
 		}
-		if found || benchmarkIdentity(claim) != target.StagingClaim {
-			return false
+		if bound != nil || benchmarkIdentity(claim) != target.StagingClaim {
+			return nil
 		}
-		found = true
+		bound = claim
 	}
-	return found
+	return bound
 }
