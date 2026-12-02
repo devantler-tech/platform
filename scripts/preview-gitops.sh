@@ -18,7 +18,10 @@ if [[ ${1:-} == --help && $# == 1 ]]; then
 fi
 case ${1:-} in
   prod | local) cluster=$1 ;;
-  *) usage >&2; exit 2 ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
 esac
 [[ $# -le 3 ]] || die 'expected a cluster and up to two Git refs'
 
