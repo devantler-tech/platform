@@ -175,6 +175,11 @@ fi
 
 lane_role="${LANE_AGENT_ROLE:-}"
 lane_state_origin="${LANE_MEMORY_STORE_ORIGIN:-}"
+if [ "${lane_prompt}" = 1 ] && [ "${LANE_MEMORY_STORE_BINDINGS+x}" = x ]; then
+  lane_binding="$(/usr/local/bin/lane-state --resolve-binding)"
+  lane_role="${lane_binding%% *}"
+  lane_state_origin="${lane_binding#* }"
+fi
 if [ "${lane_prompt}" = 1 ] && [ "${LANE_MEMORY_STORE_ORIGIN+x}" = x ] &&
   { [ -z "${lane_role}" ] || [ -z "${lane_state_origin}" ]; }; then
   echo 'claude: a state store requires a bound role and a configured origin' >&2

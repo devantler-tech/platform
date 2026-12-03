@@ -16,6 +16,15 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--resolve-binding" {
+		binding, err := resolveRoleStore(os.Getenv("OTEL_RESOURCE_ATTRIBUTES"), os.Getenv("LANE_MEMORY_STORE_BINDINGS"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "lane-state:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("%s %s\n", binding.Role, binding.Origin)
+		return
+	}
 	if len(os.Args) < 3 {
 		fmt.Fprintln(os.Stderr, "lane-state: expected a state origin and a harness command")
 		os.Exit(2)
