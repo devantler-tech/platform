@@ -66,7 +66,7 @@ func addFixtureReplayDatabaseTestInputs(t *testing.T, f *pairedReplayEvidenceFix
 		"name": "portal_runtime", "ensure": "present", "login": true, "inherit": false,
 		"passwordSecret": object{"name": pairedFixtureRuntimeSecret},
 	}}}}
-	ca, _, _, err := generateFixtureServingTLS(host, "Fictional CNPG root")
+	ca, _, servingKey, err := generateFixtureServingTLS(host, "Fictional CNPG root")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,10 @@ func addFixtureReplayDatabaseTestInputs(t *testing.T, f *pairedReplayEvidenceFix
 		"metadata": object{"namespace": fixturePairedNamespace, "name": "portal-restore-ca", "uid": brokerTestUID(42),
 			"resourceVersion": "200", "ownerReferences": []any{object{"apiVersion": "postgresql.cnpg.io/v1",
 				"kind": "Cluster", "name": "portal-restore", "uid": binding.Portal.UID, "controller": true}}},
-		"data": object{"ca.crt": base64.StdEncoding.EncodeToString([]byte(ca)), "ca.key": "ZmFrZS1wcml2YXRlLWtleQ=="},
+		"data": object{
+			"ca.crt": base64.StdEncoding.EncodeToString([]byte(ca)),
+			"ca.key": base64.StdEncoding.EncodeToString([]byte(servingKey)),
+		},
 	}
 	const password = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 	source := pairedFixtureSecret(binding, fixturePairedNamespace, pairedFixtureRuntimeSecret,
