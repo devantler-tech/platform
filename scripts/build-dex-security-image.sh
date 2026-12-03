@@ -19,7 +19,7 @@ mail_profile_patch="$root/k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-m
 git -C "$source_dir" apply --index --check --unidiff-zero "$mail_profile_patch"
 git -C "$source_dir" apply --index --unidiff-zero "$mail_profile_patch"
 git -C "$source_dir" diff --cached --check
-[[ $(git -C "$source_dir" write-tree) == d462b49805cc1847a041bf62bd210dc7a05f06da ]]
+[[ $(git -C "$source_dir" write-tree) == 1af802f9f035dc2f737659f1afb52b22c163798b ]]
 
 export GOTOOLCHAIN=local GOWORK=off
 export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOVCS='*:off'

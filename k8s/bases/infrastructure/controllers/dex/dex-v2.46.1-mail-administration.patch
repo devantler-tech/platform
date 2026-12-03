@@ -133,11 +133,27 @@ index 554d37ca07554f7f162d031186b18cc91b93670f..db96d7b7f07196fdd2e9c609d5437c2b
 +	// MailAdministration is the optional profile for the native mail WebUI.
 +	MailAdministration *tokens.MailAdministration
 +
+diff --git a/server/discovery/discovery.go b/server/discovery/discovery.go
+index d9119d4b68ecbde7c2e02e905051474ba7f6d27e..3197dc822143186451bc81c4ed1cf1152051e08a 100644
+--- a/server/discovery/discovery.go
++++ b/server/discovery/discovery.go
+@@ -33,0 +34 @@ type Handler struct {
++	MailRevocation  bool
+@@ -59,0 +61 @@ type Document struct {
++	Revocation     string `json:"revocation_endpoint,omitempty"`
+@@ -168,0 +171,3 @@ func (h *Handler) Construct(ctx context.Context) Document {
++	if h.MailRevocation {
++		d.Revocation = h.IssuerURL.AbsURL("/revoke")
++	}
 diff --git a/server/grants/grants.go b/server/grants/grants.go
-index 04eba65cf5d26c8f27a7d68e525508d608d4d484..2c44f05a3eb02ccde3f48d276ee176afcbbc5b74 100644
+index 04eba65cf5d26c8f27a7d68e525508d608d4d484..c2a9bd8a30a69bf7f3f0042f8d63e16056ef0f13 100644
 --- a/server/grants/grants.go
 +++ b/server/grants/grants.go
-@@ -228,0 +229,8 @@ func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request, grantType str
+@@ -189,0 +190,3 @@ func (h *Handler) Mount(m router.Mux) {
++	if h.Issuer.MailAdministration != nil {
++		m.HandleCORS("/revoke", h.revokeWebmailRefreshToken)
++	}
+@@ -228,0 +232,8 @@ func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request, grantType str
 +	if h.Issuer.MailAdministrationFor(req.ClientID) != nil {
 +		codeExchange := grantType == oauth2.GrantTypeAuthorizationCode && req.CodeVerifier != ""
 +		webmailRefresh := req.ClientID == tokens.MailWebmailClientID && grantType == oauth2.GrantTypeRefreshToken
@@ -146,10 +162,134 @@ index 04eba65cf5d26c8f27a7d68e525508d608d4d484..2c44f05a3eb02ccde3f48d276ee176af
 +			return true
 +		}
 +	}
-@@ -386,0 +395,3 @@ func issueTokens(ctx context.Context, logger *slog.Logger, issuer *tokens.Issuer
+@@ -386,0 +398,3 @@ func issueTokens(ctx context.Context, logger *slog.Logger, issuer *tokens.Issuer
 +		if errors.Is(err, tokens.ErrMailAdministrationDenied) {
 +			return nil, &oauth2.Error{Type: oauth2.InvalidGrant, Status: http.StatusBadRequest}
 +		}
+diff --git a/server/grants/mail_revocation.go b/server/grants/mail_revocation.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..783f715f79e6c38eb99b28ab5d7c57d55c8bd06b
+--- /dev/null
++++ b/server/grants/mail_revocation.go
+@@ -0,0 +1,49 @@
++package grants
++
++import (
++	"errors"
++	"net/http"
++
++	"github.com/dexidp/dex/server/internal"
++	"github.com/dexidp/dex/server/oauth2"
++	"github.com/dexidp/dex/server/tokens"
++)
++
++// revokeWebmailRefreshToken handles sign-out for the dedicated public client.
++// A caller must present the full refresh credential issued to that client.
++func (h *Handler) revokeWebmailRefreshToken(w http.ResponseWriter, r *http.Request) {
++	ctx := r.Context()
++	w.Header().Set("Cache-Control", "no-store")
++	if r.Method != http.MethodPost {
++		w.Header().Set("Allow", http.MethodPost)
++		w.WriteHeader(http.StatusMethodNotAllowed)
++		return
++	}
++	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
++	if err := r.ParseForm(); err != nil || len(r.PostForm["client_id"]) != 1 ||
++		len(r.PostForm["token"]) != 1 || r.PostForm.Get("token") == "" {
++		h.writeError(ctx, w, &oauth2.Error{Type: oauth2.InvalidRequest, Status: http.StatusBadRequest})
++		return
++	}
++	client := r.PostForm.Get("client_id")
++	if client != tokens.MailWebmailClientID || r.Header.Get("Authorization") != "" || r.PostForm.Has("client_secret") {
++		h.writeError(ctx, w, &oauth2.Error{Type: oauth2.InvalidClient, Status: http.StatusBadRequest})
++		return
++	}
++	var token internal.RefreshToken
++	if err := internal.Unmarshal(r.PostForm.Get("token"), &token); err != nil || token.RefreshId == "" || token.Token == "" {
++		w.WriteHeader(http.StatusOK)
++		return
++	}
++	stored, err := tokens.LookupRefreshToken(ctx, h.Storage, h.RefreshPolicy, h.Logger, &client, &token)
++	switch {
++	case errors.Is(err, tokens.ErrRefreshTokenInvalid), errors.Is(err, tokens.ErrRefreshTokenExpired), errors.Is(err, tokens.ErrRefreshTokenClaimedByOtherClient):
++		w.WriteHeader(http.StatusOK)
++	case err != nil:
++		w.WriteHeader(http.StatusServiceUnavailable)
++	case h.Issuer.Refresh.RevokeToken(ctx, stored) != nil:
++		w.WriteHeader(http.StatusServiceUnavailable)
++	default:
++		w.WriteHeader(http.StatusOK)
++	}
++}
+diff --git a/server/grants/mail_revocation_test.go b/server/grants/mail_revocation_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..d88a1da503b9b94b621d3cd58ef770b4b1fb79e3
+--- /dev/null
++++ b/server/grants/mail_revocation_test.go
+@@ -0,0 +1,63 @@
++package grants
++
++import (
++	"log/slog"
++	"net/http"
++	"net/http/httptest"
++	"net/url"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/dexidp/dex/server/internal"
++	"github.com/dexidp/dex/server/tokens"
++	"github.com/dexidp/dex/storage"
++	"github.com/dexidp/dex/storage/memory"
++)
++
++func TestWebmailSignOutRevokesOnlyThePresentedClientGrant(t *testing.T) {
++	ctx := t.Context()
++	logger := slog.New(slog.DiscardHandler)
++	store := memory.New(logger)
++	issuer := tokens.NewIssuer(store, nil, url.URL{}, time.Hour, time.Now, logger)
++	h := &Handler{Storage: store, Issuer: issuer, Logger: logger}
++	h.RefreshPolicy = tokens.NewRefreshStrategy(true, time.Hour, time.Hour, 0, time.Now)
++
++	issue := func(id string) string {
++		t.Helper()
++		raw, err := issuer.Refresh.Create(ctx, tokens.Authorization{
++			Client: storage.Client{ID: id, Public: true},
++			Claims: storage.Claims{UserID: "fixture-owner"}, ConnectorID: "fixture",
++		})
++		require.NoError(t, err)
++		return raw
++	}
++	webmail := issue(tokens.MailWebmailClientID)
++	other := issue("another-client")
++	revoke := func(id, raw string) int {
++		form := url.Values{"client_id": {id}, "token": {raw}, "token_type_hint": {"refresh_token"}}
++		r := httptest.NewRequest(http.MethodPost, "/revoke", strings.NewReader(form.Encode()))
++		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
++		w := httptest.NewRecorder()
++		h.revokeWebmailRefreshToken(w, r)
++		return w.Code
++	}
++	stored := func(raw string) error {
++		t.Helper()
++		var token internal.RefreshToken
++		require.NoError(t, internal.Unmarshal(raw, &token))
++		_, err := store.GetRefresh(ctx, token.RefreshId)
++		return err
++	}
++
++	require.Equal(t, http.StatusBadRequest, revoke(tokens.MailAdministrationClientID, webmail))
++	require.NoError(t, stored(webmail))
++	require.Equal(t, http.StatusOK, revoke(tokens.MailWebmailClientID, other))
++	require.NoError(t, stored(other))
++	require.Equal(t, http.StatusOK, revoke(tokens.MailWebmailClientID, webmail))
++	require.Equal(t, http.StatusOK, revoke(tokens.MailWebmailClientID, webmail))
++	require.ErrorIs(t, stored(webmail), storage.ErrNotFound)
++	require.NoError(t, stored(other))
++}
 diff --git a/server/grants/refresh.go b/server/grants/refresh.go
 index b07439097ed777e9cd1d60120a11f9736d5e6dec..bba8431b50cc411aa8067113b6ac94dd2242f76e 100644
 --- a/server/grants/refresh.go
@@ -166,7 +306,7 @@ index b07439097ed777e9cd1d60120a11f9736d5e6dec..bba8431b50cc411aa8067113b6ac94dd
 +			return nil, &oauth2.Error{Type: oauth2.InvalidGrant, Status: http.StatusBadRequest}
 +		}
 diff --git a/server/server.go b/server/server.go
-index 6433b619c3168e2e85a1b5ef7102c2d140a90305..59c550c2aa496b93ce0c739eca638051a2113f8a 100644
+index 6433b619c3168e2e85a1b5ef7102c2d140a90305..d29e76f1d6707356d7519ec5993c98c35562cedc 100644
 --- a/server/server.go
 +++ b/server/server.go
 @@ -30,0 +31 @@ import (
@@ -188,6 +328,8 @@ index 6433b619c3168e2e85a1b5ef7102c2d140a90305..59c550c2aa496b93ce0c739eca638051
 +	}
 @@ -106,0 +122 @@ func newServer(ctx context.Context, c Config) (*Server, error) {
 +	s.issuer.MailAdministration = c.MailAdministration
+@@ -117,0 +134 @@ func newServer(ctx context.Context, c Config) (*Server, error) {
++		MailRevocation:  c.MailAdministration != nil,
 diff --git a/server/signer/local.go b/server/signer/local.go
 index 30fd37d31e1a5b94715360fbf33ad97ce3d8754c..5a93a3eb1e10e7e37b1444b6454b144d5e60ab33 100644
 --- a/server/signer/local.go
@@ -592,3 +734,26 @@ index 0000000000000000000000000000000000000000..19b782fabc8aa2d6d628944ef53fc827
 +	_, err = issuer.Issue(ctx, wrong, "authorized-code", true)
 +	require.ErrorIs(t, err, ErrMailAdministrationDenied)
 +}
+diff --git a/server/tokens/refresh_store.go b/server/tokens/refresh_store.go
+index 0201e4ab1fc396716606d8ce428cc59b77a474b6..c70f0649cf283d07fd1de388f8f1490236cd8e94 100644
+--- a/server/tokens/refresh_store.go
++++ b/server/tokens/refresh_store.go
+@@ -252,0 +253,18 @@ func (rt *RefreshStore) updateOfflineSession(ctx context.Context, refresh *stora
++// RevokeToken deletes a verified refresh record without revoking a newer login
++// for the same client. Cleanup of the offline session is best effort.
++func (rt *RefreshStore) RevokeToken(ctx context.Context, token *storage.RefreshToken) error {
++	if err := rt.storage.DeleteRefresh(ctx, token.ID); err != nil && !errors.Is(err, storage.ErrNotFound) {
++		return err
++	}
++	removeReference := func(current storage.OfflineSessions) (storage.OfflineSessions, error) {
++		if ref := current.Refresh[token.ClientID]; ref != nil && ref.ID == token.ID {
++			delete(current.Refresh, token.ClientID)
++		}
++		return current, nil
++	}
++	if err := rt.storage.UpdateOfflineSessions(ctx, token.Claims.UserID, token.ConnectorID, removeReference); err != nil && !errors.Is(err, storage.ErrNotFound) {
++		rt.logger.WarnContext(ctx, "failed to clean up revoked refresh reference", "err", err)
++	}
++	return nil
++}
++

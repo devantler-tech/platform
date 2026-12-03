@@ -65,8 +65,9 @@ Stalwart origin for its browser token requests.
 Each client receives an access token for its own audience. Administration
 receives Stalwart's full scope. Webmail receives the standard mail, contact,
 calendar and file scopes and can refresh its access token. Refresh validates
-the webmail client's identity binding and allowed scopes again. Configure the
-profile after confirming the connector reports the expected subject and mailbox.
+the webmail client's identity binding and allowed scopes again. Webmail sign-out
+revokes its refresh token at Dex. Configure the profile after confirming the
+connector reports the expected subject and mailbox.
 
 ## Sign-in pages
 
