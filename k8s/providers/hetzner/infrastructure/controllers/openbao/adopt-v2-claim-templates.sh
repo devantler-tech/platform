@@ -63,7 +63,7 @@ $record
 EOF
   identity "$receipt_uid" && [ "$purpose" = openbao-v2-template-adoption ] && [ -z "$receipt_deleting" ] || return 1
   case "$receipt_version" in
-    ""|*[!0-9]*) return 1 ;;
+    "" | *[!0-9]*) return 1 ;;
   esac
 }
 
@@ -86,12 +86,13 @@ before=$(cohort "$uid") || fail current-cohort
 case "$templates" in
   data=longhorn-v2:10Gi,audit=longhorn-v2:40Gi,)
     printf '%s\n' 'OPENBAO_V2_TEMPLATE_ADOPTION=ALREADY_CURRENT'
-    exit ;;
+    exit
+    ;;
   data=hcloud:10Gi,audit=hcloud:1Gi,) ;;
   *) fail original-templates ;;
 esac
 case "$version" in
-  ""|*[!0-9]*) fail version ;;
+  "" | *[!0-9]*) fail version ;;
 esac
 
 saved=$(printf '%s\n' "$before" | tr '\n' ',')
