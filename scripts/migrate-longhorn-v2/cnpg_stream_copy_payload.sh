@@ -17,13 +17,13 @@ test ! -e "$data"
 test ! -L "$data"
 
 printf '%s\n' 'CNPG_STREAM_COPY=WAITING_FOR_ISOLATION'
-for ((attempt=0; attempt<360; attempt++)); do
-  if [[ $(< /gate/state) == "$confirmation" ]]; then
+for ((attempt = 0; attempt < 360; attempt++)); do
+  if [[ $(</gate/state) == "$confirmation" ]]; then
     break
   fi
   sleep 1
 done
-[[ $(< /gate/state) == "$confirmation" ]]
+[[ $(</gate/state) == "$confirmation" ]]
 
 client=$(mktemp -d /run/stream-client/credentials.XXXXXXXX)
 trap 'rm -rf -- "$client"' EXIT
@@ -34,11 +34,11 @@ export PGCONNECT_TIMEOUT=5 PGAPPNAME=platform-v2-basebackup PGPASSFILE=/dev/null
 unset PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGDATABASE
 
 if ! timeout 10m pg_basebackup --no-password --pgdata="$data" --format=plain --wal-method=stream \
-    --checkpoint=spread --max-rate=20M --manifest-checksums=SHA256 >/dev/null 2>&1; then
+  --checkpoint=spread --max-rate=20M --manifest-checksums=SHA256 >/dev/null 2>&1; then
   printf '%s\n' 'CNPG_STREAM_COPY=UNVERIFIED stage=base-backup' >&2
   exit 1
 fi
-[[ $(< "$data/PG_VERSION") == 18 ]]
+[[ $(<"$data/PG_VERSION") == 18 ]]
 actual=$(pg_controldata "$data" | awk -F ': *' '$1 == "Database system identifier" {print $2}')
 [[ "$actual" == "$system_id" ]]
 if ! pg_verifybackup "$data" >/dev/null 2>&1; then

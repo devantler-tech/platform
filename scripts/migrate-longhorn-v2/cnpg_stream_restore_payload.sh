@@ -8,7 +8,7 @@ system_id=$2
 barrier=$3
 confirmation=$4
 case "$database" in
-  substrate|kagent) ;;
+  substrate | kagent) ;;
   *) exit 2 ;;
 esac
 [[ "$system_id" =~ ^[1-9][0-9]{0,19}$ && "$barrier" =~ ^[A-F0-9]{1,8}/[A-F0-9]{1,8}$ ]]
@@ -18,13 +18,13 @@ readonly backup=/backup/pgdata data=/restore/pgdata
 [[ ! -e "$data" && ! -L "$data" ]]
 
 printf '%s\n' 'CNPG_STREAM_RESTORE=WAITING_FOR_ISOLATION'
-for ((attempt=0; attempt<360; attempt++)); do
-  if [[ $(< /gate/state) == "$confirmation" ]]; then
+for ((attempt = 0; attempt < 360; attempt++)); do
+  if [[ $(</gate/state) == "$confirmation" ]]; then
     break
   fi
   sleep 1
 done
-[[ $(< /gate/state) == "$confirmation" ]]
+[[ $(</gate/state) == "$confirmation" ]]
 
 pg_verifybackup --quiet "$backup"
 mkdir -m 0700 -- "$data"
@@ -41,7 +41,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-cat > "$work/postgresql.conf" <<EOF
+cat >"$work/postgresql.conf" <<EOF
 listen_addresses = ''
 port = 55434
 unix_socket_directories = '$work'
@@ -54,7 +54,7 @@ restore_command = ''
 primary_conninfo = ''
 shared_buffers = '32MB'
 EOF
-printf '%s\n' 'local all postgres trust' > "$work/pg_hba.conf"
+printf '%s\n' 'local all postgres trust' >"$work/pg_hba.conf"
 touch "$work/pg_ident.conf"
 start_attempted=true
 if ! pg_ctl -w -t 90 -D "$data" -l "$work/restore.log" -o "-c config_file=$work/postgresql.conf" start >/dev/null 2>&1; then
@@ -64,8 +64,9 @@ fi
 
 unset PGHOSTADDR PGDATABASE PGSERVICE PGSERVICEFILE PGOPTIONS PGPASSWORD
 export PGHOST="$work" PGPORT=55434 PGUSER=postgres PGCONNECT_TIMEOUT=5 PGPASSFILE=/dev/null
-state=$(psql --no-psqlrc --no-password --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 \
-  --set=system_id="$system_id" --set=barrier="$barrier" --set=schema="$database" --dbname="$database" 2>/dev/null <<'SQL'
+state=$(
+  psql --no-psqlrc --no-password --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 \
+    --set=system_id="$system_id" --set=barrier="$barrier" --set=schema="$database" --dbname="$database" 2>/dev/null <<'SQL'
 SELECT NOT pg_catalog.pg_is_in_recovery()
   AND (pg_catalog.pg_control_system()).system_identifier::text = :'system_id'
   AND pg_catalog.pg_last_wal_replay_lsn() >= :'barrier'::pg_catalog.pg_lsn
