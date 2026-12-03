@@ -16,8 +16,17 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--resolve-binding" {
+		binding, err := resolveRoleStore(os.Getenv("OTEL_RESOURCE_ATTRIBUTES"), os.Getenv("LANE_MEMORY_STORE_BINDINGS"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "lane-state:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("%s %s\n", binding.Role, binding.Origin)
+		return
+	}
 	if len(os.Args) < 3 {
-		fmt.Fprintln(os.Stderr, "lane-state: expected a state origin and the Claude command")
+		fmt.Fprintln(os.Stderr, "lane-state: expected a state origin and a harness command")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -29,6 +38,13 @@ func main() {
 }
 
 func run(ctx context.Context, address string, args []string, stdin io.Reader, stdout, stderr io.Writer) (err error) {
+	runTurn := runClaude
+	if len(args) > 0 && args[0] == "--codex-stdio" {
+		runTurn, args = runCodex, args[1:]
+	}
+	if len(args) == 0 {
+		return errors.New("missing harness command")
+	}
 	store, err := newStore(address)
 	if err != nil {
 		return err
@@ -89,7 +105,7 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 			cancelProcess()
 		}
 	}()
-	terminal, success, processErr := runClaude(processCtx, args, stdin, stdout, stderr, workspace)
+	terminal, success, processErr := runTurn(processCtx, args, stdin, stdout, stderr, workspace)
 	stopKeeping()
 	if err := <-leaseResult; err != nil {
 		release = false

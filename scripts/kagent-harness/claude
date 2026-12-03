@@ -115,10 +115,12 @@ lane_native_plugin=0
 if [ "${lane_prompt}" = 1 ] && [ "${LANE_PLUGIN_OCI+x}" = x ]; then
   # kagent binds digest-pinned plugin images read-only under the SHA-256 of
   # the image reference. Require the exact directory the controller passed.
-  lane_plugin_prefix=ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:
-  if [ "${#LANE_PLUGIN_OCI}" -ne "$((${#lane_plugin_prefix} + 64))" ] ||
-    ! printf '%s\n' "${LANE_PLUGIN_OCI}" |
-      grep -Eq '^ghcr\.io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}$'; then
+  lane_plugin_image="${LANE_PLUGIN_OCI%@sha256:*}"
+  lane_plugin_digest="${LANE_PLUGIN_OCI##*@sha256:}"
+  if { [ "${lane_plugin_image}" != ghcr.io/devantler-tech/platform-kagent-agentic-engineering-plugin ] &&
+    [ "${lane_plugin_image}" != ghcr.io/devantler-tech/platform-kagent-claude-harness ]; } ||
+    [ "${#lane_plugin_digest}" -ne 64 ] ||
+    ! printf '%s' "${lane_plugin_digest}" | grep -Eq '^[0-9a-f]{64}$'; then
     echo 'claude: invalid native plugin image reference' >&2
     exit 1
   fi
@@ -173,6 +175,11 @@ fi
 
 lane_role="${LANE_AGENT_ROLE:-}"
 lane_state_origin="${LANE_MEMORY_STORE_ORIGIN:-}"
+if [ "${lane_prompt}" = 1 ] && [ "${LANE_MEMORY_STORE_BINDINGS+x}" = x ]; then
+  lane_binding="$(/usr/local/bin/lane-state --resolve-binding)"
+  lane_role="${lane_binding%% *}"
+  lane_state_origin="${lane_binding#* }"
+fi
 if [ "${lane_prompt}" = 1 ] && [ "${LANE_MEMORY_STORE_ORIGIN+x}" = x ] &&
   { [ -z "${lane_role}" ] || [ -z "${lane_state_origin}" ]; }; then
   echo 'claude: a state store requires a bound role and a configured origin' >&2
