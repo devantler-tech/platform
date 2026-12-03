@@ -15,7 +15,13 @@ var errSignInTransfer = errors.New("the guarded sign-in filesystem copy is unver
 
 func (j *signInCopyJournal) copyRetainedSource(ctx context.Context, desired, fence object,
 	roster []benchmarkAPIServer, epoch benchmarkAdmissionEpoch, disks []cnpgRecoveryDiskBinding) error {
-	policy, gate, pod, err := j.createCopyAssets(ctx, desired)
+	policy, gate, pod, err := j.createCopyAssets(ctx, desired, func(ctx context.Context) error {
+		seen, err := j.proveCopyFence(ctx, fence, desired, roster)
+		if err != nil || seen != epoch {
+			return errors.Join(err, errSignInTransfer)
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
@@ -88,43 +94,59 @@ func matchesSignInCopyClaim(actual, desired object) bool {
 		value(actual, "spec", "dataSource") == nil && value(actual, "spec", "dataSourceRef") == nil
 }
 
-func (j *signInCopyJournal) createCopyAssets(ctx context.Context, spec object) (object, object, object, error) {
+func (j *signInCopyJournal) createCopyAssets(ctx context.Context, spec object,
+	provePodAdmission func(context.Context) error) (object, object, object, error) {
 	r := j.record
+	if (r.Phase != "fence-installed" && r.Phase != "target-reused") || provePodAdmission == nil {
+		return nil, nil, nil, errSignInTransfer
+	}
 	wantClaim, wantPolicy, wantGate := signInCopyClaim(r.Run, r.Source),
 		signInCopyIsolation.denyPolicy(r.Run, r.Source, signInCopyOwner), signInCopyGate(r.Run, r.Source)
+	if r.Phase == "fence-installed" {
+		if err := j.createCopyAsset(ctx, "target-create-requested", wantClaim,
+			func(r *signInCopyRecord, id benchmarkResource) { r.Target = id }); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	target, err := j.c.get(ctx, "persistentvolumeclaim", signInCopyNamespace, signInCopyTarget, false)
+	if err != nil || benchmarkIdentity(target) != j.record.Target || !matchesSignInCopyClaim(target, wantClaim) {
+		return nil, nil, nil, errors.Join(err, errSignInTransfer)
+	}
+	// Storage admission reads all referenced claims. Qualify the exact Pod
+	// against the recorded claim before creating any copy Pod or enabling it.
+	if err := provePodAdmission(ctx); err != nil {
+		return nil, nil, nil, err
+	}
 	steps := []struct {
 		phase string
 		asset object
 		save  func(*signInCopyRecord, benchmarkResource)
 	}{
-		{"target-create-requested", wantClaim, func(r *signInCopyRecord, id benchmarkResource) { r.Target = id }},
 		{"isolation-create-requested", wantPolicy, func(r *signInCopyRecord, id benchmarkResource) { r.Isolation = id }},
 		{"gate-create-requested", wantGate, func(r *signInCopyRecord, id benchmarkResource) { r.Gate = id }},
 		{"pod-create-requested", spec, func(r *signInCopyRecord, id benchmarkResource) { r.Pod = id }},
 	}
-	if r.Phase == "target-reused" {
-		target, err := j.c.get(ctx, "persistentvolumeclaim", signInCopyNamespace, signInCopyTarget, false)
-		if err != nil || benchmarkIdentity(target) != r.Target || !matchesSignInCopyClaim(target, wantClaim) {
-			return nil, nil, nil, errors.Join(err, errSignInTransfer)
-		}
-		steps = steps[1:]
-	}
 	for _, step := range steps {
-		if err := j.advance(ctx, step.phase, nil); err != nil {
-			return nil, nil, nil, err
-		}
-		created, err := j.c.create(ctx, j.mutationSource(), step.asset)
-		id := benchmarkIdentity(created)
-		kind := text(step.asset, "kind")
-		if err != nil || !recoveredNativeObject(created, text(step.asset, "apiVersion"), kind, signInCopyNamespace) ||
-			text(created, "metadata", "annotations", signInCopyOwner) != r.Run+":"+r.Source {
-			return nil, nil, nil, errors.Join(err, errSignInTransfer)
-		}
-		if err := j.advance(ctx, step.phase+"-confirmed", func(r *signInCopyRecord) { step.save(r, id) }); err != nil {
+		if err := j.createCopyAsset(ctx, step.phase, step.asset, step.save); err != nil {
 			return nil, nil, nil, err
 		}
 	}
 	return j.readCreatedCopyAssets(ctx, wantPolicy, wantGate, spec)
+}
+
+func (j *signInCopyJournal) createCopyAsset(ctx context.Context, phase string, spec object,
+	save func(*signInCopyRecord, benchmarkResource)) error {
+	if err := j.advance(ctx, phase, nil); err != nil {
+		return err
+	}
+	created, err := j.c.create(ctx, j.mutationSource(), spec)
+	if err != nil || !recoveredNativeObject(created, text(spec, "apiVersion"), text(spec, "kind"), signInCopyNamespace) ||
+		text(created, "metadata", "annotations", signInCopyOwner) != j.record.Run+":"+j.record.Source {
+		return errors.Join(err, errSignInTransfer)
+	}
+	return j.advance(ctx, phase+"-confirmed", func(r *signInCopyRecord) {
+		save(r, benchmarkIdentity(created))
+	})
 }
 
 func (j signInCopyJournal) readCreatedCopyAssets(ctx context.Context, wantPolicy, wantGate, desired object) (object, object, object, error) {
