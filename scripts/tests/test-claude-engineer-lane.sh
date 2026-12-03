@@ -47,6 +47,18 @@ object ModelConfig claude-subscription | holds 'the model is not the approved on
 placeholder="$(yq -o=json -I=0 '.spec' "${root}/k8s/providers/hetzner/infrastructure/agents/claude-api/external-secret-model-placeholder.yaml")"
 holds 'the key kagent requires is not a random one' '.dataFrom[0].sourceRef.generatorRef.kind == "Password" and (has("data") | not) and (has("secretStoreRef") | not)' <<<"${placeholder}"
 object AgentTemplate claude-engineer | holds 'the agent asks another model or has tools' '(.spec | keys == ["modelConfig", "systemPrompt"]) and .spec.modelConfig.name == "claude-subscription"'
+
+# The aggregate build can resolve names differently from an individual
+# binding. The production API agent must still select its own harness and model.
+kubectl kustomize "${lane}/.." >"${work}/catalog.yaml"
+yq -N -o=json -I=0 '
+  select(.metadata.namespace == "agentic-engineer" and .metadata.name == "agentic-engineer")
+  | select(.kind == "Agent" or .kind == "AgentTemplate")
+' "${work}/catalog.yaml" |
+  jq -se 'length == 2 and
+    any(.[]; .kind == "Agent" and .spec.template.ref.name == "agentic-engineer" and .spec.harnessRef.name == "claude") and
+    any(.[]; .kind == "AgentTemplate" and .spec.modelConfig.name == "claude-opus")' >/dev/null ||
+  fail 'the full catalog cross-wires the Claude API agent'
 object Agent claude-engineer | holds 'the agent names other egress policies or another harness' \
   '(.spec.egressPolicyRefs == [{"name": "claude-sign-in"}, {"name": "claude-engineer-github"}]) and .spec.harnessRef.name == "claude-subscription"'
 origins="$(yq -o=json -I=0 '[select(.kind == "EgressPolicy").spec.destinations[].origin]' "${work}/rendered.yaml" | jq -sc 'add | sort')"
