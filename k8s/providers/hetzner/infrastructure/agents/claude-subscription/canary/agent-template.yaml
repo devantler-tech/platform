@@ -5,8 +5,6 @@ metadata:
   name: claude-engineer
   namespace: agentic-engineer
 spec:
-  modelConfig:
-    name: claude-subscription
   systemPrompt: |
     You are a test run of the devantler-tech Claude lane, inside a gVisor sandbox
     on the platform cluster (devantler-tech/monorepo#4940). Do only what the

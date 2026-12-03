@@ -24,7 +24,8 @@ func TestPairedFixtureIdentityMaterialRequiresExactPrivateTrust(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = root.Close() }()
-			if err := verifyPairedFixtureIdentityMaterial(root, fixturePairedRun); (err == nil) != (fault == "") {
+			_, err = readPairedFixtureIdentityMaterial(root, fixturePairedRun)
+			if (err == nil) != (fault == "") {
 				t.Fatal("the runtime material did not distinguish an exact run-bound certificate from a refusal")
 			}
 		})

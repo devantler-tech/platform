@@ -5,11 +5,6 @@ metadata:
   name: claude
   namespace: agentic-engineer
 spec:
-  template:
-    ref:
-      name: claude
-  harnessRef:
-    name: claude
   egressPolicyRefs:
     - name: claude-sign-in
     - name: claude-engineer-github
