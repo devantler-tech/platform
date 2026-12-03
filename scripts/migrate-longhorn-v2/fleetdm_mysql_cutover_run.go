@@ -11,10 +11,12 @@ import (
 const (
 	fleetDMCutoverOperation = "migrate-fleetdm-mysql-v2"
 	fleetDMResumeOperation  = "resume-fleetdm-mysql-v2"
+	fleetDMRestoreOperation = "restore-fleetdm-mysql-original"
 )
 
 type fleetDMCutoverInput struct {
 	StageRun, StageSource, Confirmation, PreviousRun string
+	RestoreOriginal                                  bool
 }
 
 func authorizeFleetDMCutover(getenv func(string) string, operation string) (fleetDMCutoverInput, error) {
@@ -31,11 +33,12 @@ func authorizeFleetDMCutover(getenv func(string) string, operation string) (flee
 			return input, errFleetDMCutoverJournal
 		}
 		input.StageRun, input.StageSource, input.Confirmation = fields[1], fields[2], fields[3]
-	case fleetDMResumeOperation:
+	case fleetDMResumeOperation, fleetDMRestoreOperation:
 		if len(fields) != 2 || !validCanonicalRunID(fields[1]) {
 			return input, errFleetDMCutoverJournal
 		}
 		input.PreviousRun = fields[1]
+		input.RestoreOriginal = operation == fleetDMRestoreOperation
 	default:
 		return input, errFleetDMCutoverJournal
 	}
@@ -66,6 +69,18 @@ func runFleetDMCutover(ctx context.Context, c client, run, source string, input 
 		if err != nil || record.AttemptRun != run || record.AttemptSource != source {
 			return errors.Join(err, errFleetDMCutoverJournal)
 		}
+		if input.RestoreOriginal {
+			if record.Recovery == fleetDMOriginalRecoveryComplete {
+				return nil
+			}
+			if err := c.continueFleetDMOriginalRestore(ctx, cm, record); err != nil {
+				return fmt.Errorf("Fleet MySQL original recovery held in phase %s: %w", record.Phase, err)
+			}
+			continue
+		}
+		if record.Recovery != "" {
+			return errFleetDMCutoverJournal
+		}
 		if record.Phase == "cutover-completed" {
 			return nil
 		}
@@ -82,7 +97,7 @@ func (c client) openFleetDMCutover(ctx context.Context, run, source string, inpu
 		return err
 	}
 	if input.PreviousRun != "" {
-		return c.resumeFleetDMCutover(ctx, cm, run, source, input.PreviousRun)
+		return c.resumeFleetDMCutover(ctx, cm, run, source, input.PreviousRun, input.RestoreOriginal)
 	}
 	if cm != nil {
 		return errFleetDMCutoverJournal
@@ -119,10 +134,21 @@ func (c client) openFleetDMCutover(ctx context.Context, run, source string, inpu
 	return nil
 }
 
-func (c client) resumeFleetDMCutover(ctx context.Context, cm object, run, source, previous string) error {
+func (c client) resumeFleetDMCutover(ctx context.Context, cm object, run, source, previous string, restoreOriginal bool) error {
 	record, err := readFleetDMCutoverRecord(cm)
 	if err != nil || record.AttemptRun != previous || run == previous || record.Phase == "cutover-completed" {
 		return errors.Join(err, errFleetDMCutoverJournal)
+	}
+	if restoreOriginal {
+		proposed := record
+		if proposed.Recovery == "" {
+			proposed.Recovery = fleetDMOriginalRecoveryRequested
+		}
+		if !proposed.valid() || proposed.Recovery == fleetDMOriginalRecoveryComplete {
+			return errFleetDMCutoverJournal
+		}
+	} else if record.Recovery != "" {
+		return errFleetDMCutoverJournal
 	}
 	finished, err := readFinishedMigrationRun(ctx, c, previous, record.AttemptSource)
 	if err != nil || finished.Attempt != 1 {

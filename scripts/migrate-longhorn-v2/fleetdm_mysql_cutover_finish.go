@@ -97,7 +97,7 @@ func fleetDMReconciliationRestored(release object, expected benchmarkResource, e
 }
 
 func (c client) removeFleetDMCopyWorkspace(ctx context.Context, record fleetDMCutoverRecord) error {
-	pod, err := c.get(ctx, "pod", fleetDMNamespace, record.Copy.Pod.Name, true)
+	pod, err := c.get(ctx, "pod", fleetDMNamespace, fleetDMCopyPodStem+record.Run, true)
 	if err != nil || pod != nil {
 		return errors.Join(err, errFleetDMCopyQuiescence)
 	}
@@ -112,7 +112,8 @@ func (c client) removeFleetDMCopyWorkspace(ctx context.Context, record fleetDMCu
 		if err != nil {
 			return err
 		}
-		current, err := c.get(ctx, kind, namespace, asset.identity.Name, true)
+		name := text(desired, "metadata", "name")
+		current, err := c.get(ctx, kind, namespace, name, true)
 		if err != nil {
 			return err
 		}

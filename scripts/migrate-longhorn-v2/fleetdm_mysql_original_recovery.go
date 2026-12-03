@@ -1,0 +1,248 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+const (
+	fleetDMOriginalRecoveryRequested = "original-restart-requested"
+	fleetDMOriginalRecoveryStarted   = "original-restart-verified"
+	fleetDMOriginalRecoveryComplete  = "original-serving"
+)
+
+func (c client) continueFleetDMOriginalRestore(ctx context.Context, cm object, r fleetDMCutoverRecord) error {
+	switch r.Recovery {
+	case "":
+		return c.beginFleetDMOriginalRecovery(ctx, cm, r)
+	case fleetDMOriginalRecoveryRequested:
+		return c.restoreFleetDMOriginalWriter(ctx, cm, r)
+	case fleetDMOriginalRecoveryStarted:
+		return c.finishFleetDMOriginalRecovery(ctx, cm, r)
+	default:
+		return errFleetDMCutoverJournal
+	}
+}
+
+func validFleetDMOriginalRecovery(r fleetDMCutoverRecord) bool {
+	if r.Recovery == "" {
+		return true
+	}
+	switch r.Recovery {
+	case fleetDMOriginalRecoveryRequested, fleetDMOriginalRecoveryStarted, fleetDMOriginalRecoveryComplete:
+	default:
+		return false
+	}
+	switch r.Phase {
+	case "stop-verified", "copy-requested", "copy-release-requested", "copy-verified", "copy-detached", "rebind-requested":
+		return r.Copy.Pending == "" && r.Rebind.Pending == ""
+	default:
+		// Once either claim can have been released, resume forward with the
+		// retained V2 destination. A V2 writer may already have accepted data.
+		return false
+	}
+}
+
+func (r fleetDMCutoverRecord) acceptsOriginalRecovery(next fleetDMCutoverRecord) bool {
+	switch r.Recovery {
+	case "":
+		r.Recovery = fleetDMOriginalRecoveryRequested
+	case fleetDMOriginalRecoveryRequested:
+		r.Recovery = fleetDMOriginalRecoveryStarted
+	case fleetDMOriginalRecoveryStarted:
+		r.Recovery = fleetDMOriginalRecoveryComplete
+	default:
+		return false
+	}
+	return r == next
+}
+
+func (c client) beginFleetDMOriginalRecovery(ctx context.Context, cm object, r fleetDMCutoverRecord) error {
+	if c.context != "admin@prod" || r.Recovery != "" {
+		return errFleetDMCutoverJournal
+	}
+	r.Recovery = fleetDMOriginalRecoveryRequested
+	if !r.valid() {
+		return errFleetDMCutoverJournal
+	}
+	return c.advanceFleetDMCutover(ctx, cm, r)
+}
+
+func (c client) restoreFleetDMOriginalWriter(ctx context.Context, cm object, r fleetDMCutoverRecord) error {
+	if c.context != "admin@prod" || r.Recovery != fleetDMOriginalRecoveryRequested || !r.valid() {
+		return errFleetDMCutoverJournal
+	}
+	original := r.Witness.Original
+	helm, err := c.get(ctx, "helmrelease", fleetDMNamespace, fleetDMNamespace, false)
+	if err != nil || !fleetDMOwnedPause(helm, original.HelmRelease, r.Run, r.Source) {
+		return errors.Join(err, errFleetDMMySQLPause)
+	}
+	sts, err := c.get(ctx, "statefulset", fleetDMNamespace, fleetDMMySQLController, false)
+	if err != nil {
+		return err
+	}
+	if !fleetDMWriterStartObserved(sts, original) {
+		if err := c.restartFleetDMOriginalStoppedWriter(ctx, cm, r, helm, sts); err != nil {
+			return err
+		}
+	}
+	if err := waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
+		return c.verifyFleetDMOriginalServing(ctx, r, false)
+	}); err != nil {
+		return err
+	}
+	r.Recovery = fleetDMOriginalRecoveryStarted
+	return c.advanceFleetDMCutover(ctx, cm, r)
+}
+
+func (c client) restartFleetDMOriginalStoppedWriter(ctx context.Context, cm object, r fleetDMCutoverRecord, helm, sts object) error {
+	plan := fleetDMClaimRebind{Source: r.Witness.Original, Stage: r.Witness.Stage}
+	if !plan.controllerStopped(helm, sts) {
+		return errFleetDMClaimRebind
+	}
+	if r.Phase == "stop-verified" {
+		if err := c.verifyFleetDMCutoverStop(ctx, cm, time.Now); err != nil {
+			return err
+		}
+	}
+	if err := c.detachFleetDMRecoveryCopy(ctx, r); err != nil {
+		return err
+	}
+	if err := waitReadyWithin(ctx, 3*time.Minute, func(ctx context.Context) error {
+		return c.verifyFleetDMRecoverySources(ctx, r)
+	}); err != nil {
+		return err
+	}
+	if err := c.releaseFleetDMRecoveryFences(ctx, r); err != nil {
+		return err
+	}
+	if err := c.verifyFleetDMRecoverySources(ctx, r); err != nil {
+		return err
+	}
+	if err := sourceCurrent(ctx, c.run, r.AttemptSource); err != nil {
+		return err
+	}
+	writeErr := c.patch(ctx, "statefulset", fleetDMNamespace, sts,
+		object{"op": "test", "path": "/spec/replicas", "value": 0},
+		object{"op": "replace", "path": "/spec/replicas", "value": 1})
+	current, err := c.get(ctx, "statefulset", fleetDMNamespace, fleetDMMySQLController, false)
+	if err != nil || !fleetDMWriterStartObserved(current, r.Witness.Original) {
+		return errors.Join(err, writeErr, errFleetDMMySQLSource)
+	}
+	return nil
+}
+
+func (c client) verifyFleetDMRecoverySources(ctx context.Context, r fleetDMCutoverRecord) error {
+	storage, err := c.readFleetDMRebindStorage(ctx, r)
+	if err != nil {
+		return err
+	}
+	original, stage := fleetDMRetainedClaims(r)
+	for _, volume := range []struct {
+		witness fleetDMRetainedClaim
+		pv      object
+	}{{original, storage.original}, {stage, storage.staged}} {
+		claim, err := c.get(ctx, "persistentvolumeclaim", fleetDMNamespace, volume.witness.identity.Name, false)
+		if err != nil || !volume.witness.matchesBoundClaim(claim, volume.pv) {
+			return errors.Join(err, errFleetDMClaimRebind)
+		}
+	}
+	return nil
+}
+
+func (c client) detachFleetDMRecoveryCopy(ctx context.Context, r fleetDMCutoverRecord) error {
+	name := fleetDMCopyPodStem + r.Run
+	pod, err := c.get(ctx, "pod", fleetDMNamespace, name, true)
+	if err != nil || pod != nil && (benchmarkIdentity(pod) != r.Copy.Pod ||
+		text(pod, "metadata", "annotations", fleetDMCopyOwner) != r.Run+":"+r.Source) {
+		return errors.Join(err, errFleetDMCopyQuiescence)
+	}
+	if pod == nil || value(pod, "metadata", "deletionTimestamp") != nil {
+		return nil
+	}
+	return c.deleteObserved(ctx, r.AttemptSource, "/api/v1/namespaces/"+fleetDMNamespace+"/pods/"+name, pod)
+}
+
+func (c client) releaseFleetDMRecoveryFences(ctx context.Context, r fleetDMCutoverRecord) error {
+	for _, asset := range []struct {
+		prefix          string
+		policy, binding benchmarkResource
+		desired         func() (object, error)
+	}{
+		{"lh-fleetdm-copy-", r.Copy.Policy, r.Copy.Binding, func() (object, error) {
+			return fleetDMMySQLCopyFence(r, r.Copy.Executor)
+		}},
+		{"lh-fleetdm-claim-", r.Rebind.Policy, r.Rebind.Binding, func() (object, error) {
+			return fleetDMMySQLClaimFence(r.Run, r.Source, r.Witness.Stage.PV.Name)
+		}},
+	} {
+		if asset.policy == (benchmarkResource{}) {
+			for _, kind := range []string{keeperPolicyKind, keeperBindingKind} {
+				current, err := c.get(ctx, kind, "", asset.prefix+r.Run, true)
+				if err != nil || current != nil {
+					return errors.Join(err, errFleetDMCutoverJournal)
+				}
+			}
+			continue
+		}
+		desired, err := asset.desired()
+		if err != nil {
+			return err
+		}
+		receipt := benchmarkFenceReceipt{PolicyUID: asset.policy.UID, BindingUID: asset.binding.UID}
+		if err := removeOwnedStorageFence(ctx, c, r.AttemptSource, desired, receipt, fleetDMCopyOwner); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c client) verifyFleetDMOriginalServing(ctx context.Context, r fleetDMCutoverRecord, reconciled bool) error {
+	var pause *fleetDMCutoverRecord
+	if !reconciled {
+		pause = &r
+	}
+	current, err := readFleetDMMySQLSourceWithPause(ctx, c, pause)
+	original := r.Witness.Original
+	got := current.Volume
+	got.ClaimVersion, got.PVVersion = original.Volume.ClaimVersion, original.Volume.PVVersion
+	if err != nil || current.HelmRelease != original.HelmRelease || current.Controller != original.Controller ||
+		current.Revision != original.Revision || current.Generation != original.Generation+2 || current.Pod == original.Pod ||
+		got != original.Volume {
+		return errors.Join(err, errFleetDMMySQLSource)
+	}
+	server, err := readFleetDMMySQLIdentity(ctx, c)
+	if err != nil || fleetDMMySQLIdentityDigest(server) != r.Witness.MySQLIdentity {
+		return errors.Join(err, errFleetDMMySQLSource)
+	}
+	if err := probeFleetDMApplication(ctx); err != nil {
+		return err
+	}
+	source, _ := fleetDMRetainedClaims(r)
+	if err := c.verifyFleetDMProviderAssignment(ctx, source, current.Node); err != nil {
+		return err
+	}
+	latest, err := readFleetDMMySQLSourceWithPause(ctx, c, pause)
+	if err != nil || latest != current {
+		return errors.Join(err, errFleetDMMySQLSource)
+	}
+	return sourceCurrent(ctx, c.run, r.AttemptSource)
+}
+
+func (c client) finishFleetDMOriginalRecovery(ctx context.Context, cm object, r fleetDMCutoverRecord) error {
+	if c.context != "admin@prod" || r.Recovery != fleetDMOriginalRecoveryStarted || !r.valid() {
+		return errFleetDMCutoverJournal
+	}
+	if err := c.restoreFleetDMReconciliation(ctx, r); err != nil {
+		return err
+	}
+	if err := c.verifyFleetDMOriginalServing(ctx, r, true); err != nil {
+		return err
+	}
+	if err := c.removeFleetDMCopyWorkspace(ctx, r); err != nil {
+		return err
+	}
+	r.Recovery = fleetDMOriginalRecoveryComplete
+	return c.advanceFleetDMCutover(ctx, cm, r)
+}

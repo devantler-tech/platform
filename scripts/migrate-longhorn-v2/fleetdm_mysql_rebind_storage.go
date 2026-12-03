@@ -54,15 +54,22 @@ func (r fleetDMRetainedClaim) matchesProviderIdentity(disk object) bool {
 }
 
 func (c client) verifyFleetDMOriginalProviderSource(ctx context.Context, record fleetDMCutoverRecord) error {
-	if c.readProviderVolume == nil || !record.valid() {
+	if !record.valid() {
 		return errFleetDMClaimRebind
 	}
-	node, err := c.get(ctx, "node", "", record.Witness.Original.Node, false)
+	source, _ := fleetDMRetainedClaims(record)
+	return c.verifyFleetDMProviderAssignment(ctx, source, record.Witness.Original.Node)
+}
+
+func (c client) verifyFleetDMProviderAssignment(ctx context.Context, source fleetDMRetainedClaim, name string) error {
+	if c.readProviderVolume == nil {
+		return errFleetDMClaimRebind
+	}
+	node, err := c.get(ctx, "node", "", name, false)
 	server, known := openBaoServerID(node)
 	if err != nil || !known || !recoveredNativeObject(node, "v1", "Node", "") || !ready(valueObject(node, "status")) {
 		return errors.Join(err, errFleetDMClaimRebind)
 	}
-	source, _ := fleetDMRetainedClaims(record)
 	disk, err := c.readProviderVolume(ctx, source.handle)
 	if err != nil || !source.matchesProviderIdentity(disk) || text(disk, "assignee", "type") != "server" ||
 		value(disk, "assignee", "id") != float64(server) || disk["server"] != nil && disk["server"] != float64(server) {

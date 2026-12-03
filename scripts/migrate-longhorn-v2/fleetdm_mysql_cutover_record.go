@@ -21,6 +21,7 @@ type fleetDMCutoverRecord struct {
 	ShutdownVerified                       string                  `json:",omitempty"`
 	Copy                                   fleetDMCopyCheckpoint   `json:",omitzero"`
 	Rebind                                 fleetDMRebindCheckpoint `json:",omitzero"`
+	Recovery                               string                  `json:",omitempty"`
 }
 
 func (r fleetDMCutoverRecord) valid() bool {
@@ -33,7 +34,8 @@ func (r fleetDMCutoverRecord) valid() bool {
 		!witness.Stage.matchesCutoverSource(witness.Original, witness.Stage.Confirmation) ||
 		!stageResourceMatches(witness.Original.HelmRelease, fleetDMNamespace, fleetDMNamespace) ||
 		!stageResourceMatches(witness.Original.Controller, fleetDMMySQLController, fleetDMNamespace) ||
-		!stageResourceMatches(witness.Original.Pod, fleetDMMySQLPod, fleetDMNamespace) || !r.Rebind.valid(r) {
+		!stageResourceMatches(witness.Original.Pod, fleetDMMySQLPod, fleetDMNamespace) || !r.Rebind.valid(r) ||
+		!validFleetDMOriginalRecovery(r) {
 		return false
 	}
 	switch r.Phase {
@@ -104,6 +106,9 @@ func (r fleetDMCutoverRecord) accepts(next fleetDMCutoverRecord) bool {
 	if next.AttemptRun != r.AttemptRun {
 		r.AttemptRun, r.AttemptSource = next.AttemptRun, next.AttemptSource
 		return r == next
+	}
+	if r.Recovery != "" || next.Recovery != "" {
+		return r.acceptsOriginalRecovery(next)
 	}
 	switch r.Phase {
 	case "qualified":
