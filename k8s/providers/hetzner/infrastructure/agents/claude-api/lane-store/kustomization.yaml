@@ -5,7 +5,7 @@ namespace: agentic-engineer
 resources:
   - ../../lane-store/
 patches:
-  - path: add-reader.yaml
+  - path: patches/add-reader.yaml
     target:
       group: apps
       version: v1
