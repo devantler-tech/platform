@@ -33,10 +33,9 @@ a snapshot and none is available, the restore guard refuses re-initialization.
 
 ## Snapshot storage and verification
 
-Production's initial and scheduled snapshot jobs use the retained
-`vault-snapshots-recovery` claim. The original `vault-snapshots` claim remains
-protected and unmodified. Local deployments keep their original claim. Active
-claims must bind; the temporary preparation marker no longer bypasses readiness.
+Production's initial and scheduled snapshot jobs use the retained Longhorn V2
+claim `vault-snapshots-recovery-v2`. Local deployments use `vault-snapshots`.
+Active claims must bind before the snapshot jobs can run.
 
 The snapshot container completes before the mirror starts. The mirror copies
 without remote removal, then downloads each nonempty snapshot and compares its
@@ -58,8 +57,7 @@ the static-tool installer and remote mirror receive no Kubernetes identity.
 
 Complete recovery acceptance with an isolated restore of the new off-cluster
 snapshot and verification of its credential records using the matching recovery
-keys. Keep #5376 open until that native restore proof is observed, before moving
-Email credentials or retiring legacy custody.
+keys. Verify that isolated restore before retiring any retained snapshot source.
 
 ## Recovery Scenarios
 

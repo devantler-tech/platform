@@ -79,31 +79,25 @@ func TestCutoverMovesTheBackupWriterToV2(t *testing.T) {
 	if modes := replacementSpec["accessModes"].([]any); len(modes) != 1 || modes[0] != "ReadWriteOnce" {
 		t.Fatal("the V2 claim must preserve single-writer access")
 	}
-	for _, name := range []string{"vault-snapshots", "vault-snapshots-recovery"} {
-		claim := object(t, production, "PersistentVolumeClaim", name)
-		metadata := claim["metadata"].(map[string]any)
-		spec := claim["spec"].(map[string]any)
-		if metadata["namespace"] != "openbao" || metadata["annotations"].(map[string]any)["kustomize.toolkit.fluxcd.io/prune"] != "disabled" {
-			t.Fatal("both claims must remain independently retained in the original namespace")
-		}
-		if spec["storageClassName"] != "hcloud" || spec["resources"].(map[string]any)["requests"].(map[string]any)["storage"] != "10Gi" {
-			t.Fatal("recovery must preserve the declared storage class and capacity")
-		}
-		modes := spec["accessModes"].([]any)
-		if len(modes) != 1 || modes[0] != "ReadWriteOnce" {
-			t.Fatal("snapshot storage must preserve single-writer access")
-		}
-		if _, assigned := spec["volumeName"]; assigned {
-			t.Fatal("recovery must not rebind the missing provider volume")
-		}
-		if name == "vault-snapshots-recovery" {
-			labels, _ := metadata["labels"].(map[string]any)
-			if labels["backup.platform.devantler.tech/volume-data"] != "independently-mirrored" {
-				t.Fatal("the retained Hetzner source must preserve its independent mirror classification")
-			}
-			if _, marked := labels["platform.devantler.tech/storage-stage"]; marked {
-				t.Fatal("active recovery storage must leave the prepared-only health exemption")
-			}
+	claim := object(t, production, "PersistentVolumeClaim", "vault-snapshots")
+	metadata := claim["metadata"].(map[string]any)
+	spec := claim["spec"].(map[string]any)
+	if metadata["namespace"] != "openbao" || metadata["annotations"].(map[string]any)["kustomize.toolkit.fluxcd.io/prune"] != "disabled" {
+		t.Fatal("the original claim must remain independently retained in the original namespace")
+	}
+	if spec["storageClassName"] != "hcloud" || spec["resources"].(map[string]any)["requests"].(map[string]any)["storage"] != "10Gi" {
+		t.Fatal("recovery must preserve the declared storage class and capacity")
+	}
+	if modes := spec["accessModes"].([]any); len(modes) != 1 || modes[0] != "ReadWriteOnce" {
+		t.Fatal("snapshot storage must preserve single-writer access")
+	}
+	if _, assigned := spec["volumeName"]; assigned {
+		t.Fatal("recovery must not rebind the missing provider volume")
+	}
+	for _, resource := range production {
+		metadata := resource["metadata"].(map[string]any)
+		if resource["kind"] == "PersistentVolumeClaim" && metadata["namespace"] == "openbao" && metadata["name"] == "vault-snapshots-recovery" {
+			t.Fatal("production must not reprovision the superseded Hetzner recovery archive")
 		}
 	}
 	for _, workload := range []struct{ kind, name string }{{"Job", "vault-snapshot-init"}, {"CronJob", "vault-snapshot"}} {
@@ -240,12 +234,15 @@ func TestActiveSnapshotStorageRequiresBinding(t *testing.T) {
 		{name: "terminating bound claim", phase: "Bound", mutate: func(m, _ map[string]any) { m["deletionTimestamp"] = "2026-10-26T00:00:00Z" }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			name := tt.claim
-			if name == "" {
-				name = "vault-snapshots-recovery"
-			}
-			claim := object(t, render(t, "k8s/providers/hetzner/infrastructure/openbao/backup-recovery"), "PersistentVolumeClaim", name)
+			claim := object(t, render(t, "k8s/providers/hetzner/infrastructure/openbao/backup-recovery"), "PersistentVolumeClaim", "vault-snapshots-recovery-v2")
 			metadata, spec := claim["metadata"].(map[string]any), claim["spec"].(map[string]any)
+			if tt.claim == "" {
+				// Exercise existing retained claims after their declaration is removed.
+				metadata["name"] = "vault-snapshots-recovery"
+				metadata["labels"] = map[string]any{"backup.platform.devantler.tech/volume-data": "independently-mirrored"}
+				spec["storageClassName"] = "hcloud"
+				delete(spec, "volumeMode")
+			}
 			if tt.mutate != nil {
 				tt.mutate(metadata, spec)
 			}
