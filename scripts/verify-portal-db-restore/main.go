@@ -729,7 +729,7 @@ func main() {
 				mode = "prepare-paired-fixture-dex-client"
 			case "--prepare-paired-fixture-guard", "--plan-paired-fixture-guard-edge", "--plan-paired-fixture-guard-denylist",
 				"--prepare-paired-fixture-replay", "--verify-paired-fixture-removal", "--verify-paired-fixture-entry-hold",
-				"--verify-paired-fixture-post-replay-hold", "--replay-paired-fixture-removal":
+				"--verify-paired-fixture-post-replay-hold", "--replay-paired-fixture-removal", "--plan-paired-fixture-sign-in":
 				mode = os.Args[1][2:]
 			case "--retire-paired-fixture-bootstrap":
 				mode = "retire-paired-fixture-bootstrap"
@@ -801,7 +801,7 @@ func main() {
 				return err
 			}
 			return json.NewEncoder(os.Stdout).Encode(result)
-		case "verify-paired-fixture-post-replay-hold":
+		case "verify-paired-fixture-post-replay-hold", "plan-paired-fixture-sign-in":
 			var input pairedFixturePostReplayEntryInput
 			if !readPairedRestoreInput(os.Stdin, &input) {
 				return errRefused
@@ -811,6 +811,13 @@ func main() {
 				return refusal{"fixture-post-replay-source"}
 			}
 			defer func() { _ = archives.Close() }()
+			if mode == "plan-paired-fixture-sign-in" {
+				plan, err := k.planRestoredFixtureSignIn(run, input, archives)
+				if err != nil {
+					return err
+				}
+				return json.NewEncoder(os.Stdout).Encode(plan)
+			}
 			if err := k.verifyPairedFixturePostReplayHold(run, input, archives); err != nil {
 				return err
 			}
