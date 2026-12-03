@@ -17,8 +17,8 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
-readonly unifi_kustomization="${root_dir}/k8s/providers/hetzner/apps/unifi/flux-kustomization.yaml"
-readonly unifi_role="${root_dir}/k8s/providers/hetzner/apps/unifi/role.yaml"
+readonly unifi_kustomization="${root_dir}/k8s/bases/infrastructure/tenants/unifi/flux-kustomization.yaml"
+readonly unifi_role="${root_dir}/k8s/bases/infrastructure/tenants/unifi/role.yaml"
 readonly unifi_policy_dir="${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices"
 readonly tenant_rgd="${root_dir}/k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml"
 readonly retained_policies='Observe,Create,Update,LateInitialize'
@@ -43,7 +43,7 @@ overlays=(
   k8s/clusters/local
 )
 for provider in hetzner docker; do
-  for layer in bootstrap infrastructure/controllers infrastructure apps; do
+  for layer in bootstrap infrastructure/controllers infrastructure infrastructure/tenants apps; do
     overlays+=("k8s/providers/${provider}/${layer}")
   done
 done
@@ -92,6 +92,36 @@ not_pruning="$(awk -F '\t' '$4 != "true"' "${temp_dir}/kustomizations.tsv")"
 [[ -z "${not_pruning}" ]] ||
   fail "every Flux Kustomization must set spec.prune: true (overlay, namespace, name, prune):
 ${not_pruning}"
+
+# --- infrastructure tenants reconcile before app tenants --------------------
+
+for cluster in prod local; do
+  rendered="${temp_dir}/k8s-clusters-${cluster}.yaml"
+  tenant_stage="$(yq eval -N -r '
+    select(.kind == "Kustomization" and .metadata.name == "infrastructure-tenants") |
+    [(.spec.dependsOn | map(.name) | join(",")), (.spec.wait | tostring), .spec.path] | @tsv
+  ' "${rendered}" | sed '/^$/d')"
+  [[ "${tenant_stage}" == $'infrastructure\ttrue\t'*'/infrastructure/tenants' ]] ||
+    fail "${cluster}: infrastructure-tenants must use its own path and wait for infrastructure"
+  app_dependencies="$(yq eval -N -r '
+    select(.kind == "Kustomization" and .metadata.name == "apps") |
+    .spec.dependsOn | map(.name) | join(",")
+  ' "${rendered}" | sed '/^$/d')"
+  [[ "${app_dependencies}" == 'infrastructure-tenants' ]] ||
+    fail "${cluster}: apps must wait for infrastructure-tenants"
+done
+
+for tenant in aws github-config unifi; do
+  TENANT="${tenant}" yq eval -e '
+    select(.kind == "Namespace" and .metadata.name == strenv(TENANT))
+  ' "${temp_dir}/k8s-providers-hetzner-infrastructure-tenants.yaml" >/dev/null ||
+    fail "production infrastructure tenants must register ${tenant}"
+  if TENANT="${tenant}" yq eval -e '
+    select(.kind == "Namespace" and .metadata.name == strenv(TENANT))
+  ' "${temp_dir}/k8s-providers-hetzner-apps.yaml" >/dev/null 2>&1; then
+    fail "production apps also register ${tenant}, creating competing Flux owners"
+  fi
+done
 
 # --- unifi retains live objects at the resource layer -------------------------
 

@@ -3,7 +3,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-trial="${root}/k8s/providers/hetzner/apps/world-at-ruin"
+trial="${root}/k8s/bases/apps/tenants/world-at-ruin"
 policy="${root}/k8s/bases/infrastructure/cluster-policies/best-practices/verify-app-images.yaml"
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT

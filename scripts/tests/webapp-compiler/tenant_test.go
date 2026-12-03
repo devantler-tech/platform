@@ -203,13 +203,13 @@ func TestCommittedTenant(t *testing.T) {
 	}
 	t.Run("preview-isolated-and-source-only", func(t *testing.T) {
 		var prod unstructured.Unstructured
-		readYAML(t, filepath.Join(root, "k8s/providers/hetzner/apps/business-site/tenant.yaml"), &prod)
+		readYAML(t, filepath.Join(root, "k8s/bases/apps/tenants/business-site/tenant.yaml"), &prod)
 		prod.SetNamespace("default")
 		if err := admit(&prod); err != nil {
 			t.Fatal(err)
 		}
 		var preview unstructured.Unstructured
-		readYAML(t, filepath.Join(root, "k8s/providers/hetzner/apps/business-site/practice/tenant.yaml"), &preview)
+		readYAML(t, filepath.Join(root, "k8s/bases/apps/tenants/business-site/practice/tenant.yaml"), &preview)
 		preview.SetNamespace("default")
 		if err := admit(&preview); err != nil {
 			t.Fatal(err)
@@ -598,7 +598,7 @@ func TestCommittedTenant(t *testing.T) {
 			t.Fatal(err)
 		}
 		var committed unstructured.Unstructured
-		readYAML(t, filepath.Join(root, "k8s/providers/hetzner/apps/business-site/tenant.yaml"), &committed)
+		readYAML(t, filepath.Join(root, "k8s/bases/apps/tenants/business-site/tenant.yaml"), &committed)
 		migratedSource, found, err := unstructured.NestedMap(committed.Object, "spec", "source")
 		if err != nil || !found {
 			t.Fatalf("read the committed Business Site source: found=%t, error=%v", found, err)

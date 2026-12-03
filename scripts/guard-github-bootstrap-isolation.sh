@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-manifest="${1:-k8s/bases/apps/github-config/flux-kustomization.yaml}"
+manifest="${1:-k8s/bases/infrastructure/tenants/github-config/flux-kustomization.yaml}"
 if [[ ! -r "${manifest}" ]]; then
   printf 'UNKNOWN: cannot read GitHub bootstrap configuration\n' >&2
   exit 2

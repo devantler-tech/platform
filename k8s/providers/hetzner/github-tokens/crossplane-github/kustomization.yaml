@@ -1,4 +1,4 @@
-# Crossplane's GitHub token (providers/hetzner/apps/github-config), in the
+# Crossplane's GitHub token (bases/infrastructure/tenants/github-config/credentials), in the
 # JSON document its ProviderConfig reads.
 #
 # The provider keeps a client for 30 minutes after it reads the Secret

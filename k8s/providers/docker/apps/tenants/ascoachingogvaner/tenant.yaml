@@ -1,7 +1,7 @@
 ---
 # Tenant RGD local-first pilot (#1932 step 3): the typed `Tenant` declaration
 # that — once proven — replaces ascoachingogvaner's ~10-file control-plane
-# skeleton (k8s/bases/apps/ascoachingogvaner/). The KRO controller expands it
+# skeleton (k8s/bases/apps/tenants/ascoachingogvaner/). The KRO controller expands it
 # into the identical skeleton: Namespace (restricted PSS), Flux-impersonated
 # `edit` SA + RoleBinding, default-deny NetworkPolicy, cosign-verified
 # OCIRepository, impersonating Kustomization,

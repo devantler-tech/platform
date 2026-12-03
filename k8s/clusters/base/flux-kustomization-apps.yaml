@@ -17,7 +17,7 @@ spec:
     kind: OCIRepository
     name: flux-system
   dependsOn:
-    - name: infrastructure
+    - name: infrastructure-tenants
   decryption:
     provider: sops
     secretRef:

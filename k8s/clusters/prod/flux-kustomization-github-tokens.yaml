@@ -6,15 +6,16 @@
 # refresher in `apps` would wait for a broker that waits for `apps`: a rebuild
 # would never finish, and a fix for a broken broker would never be applied. So
 # this leaf applies the refreshers, the way platform-health is a leaf beside the
-# four layers:
+# main platform layers:
 # - `apps` never applies or waits on it;
 # - nothing may `dependsOn` it;
 # - the deploy's `ksail workload reconcile` skips it (reconcile-exclude), and
-#   the DR rebuild waits only on the four platform layers.
+#   the DR rebuild waits only on the main platform layers.
 #
 # It waits on the refreshers themselves, so one without a fresh token shows up as
-# this Kustomization NotReady, which the Flux alerts report. It depends on `apps`,
-# which applies the refreshers' namespace and the Secrets they fill.
+# this Kustomization NotReady, which the Flux alerts report. It depends on `apps`
+# so the app consumers and the earlier infrastructure tenants have applied
+# the namespaces and Secrets the refreshers need.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:

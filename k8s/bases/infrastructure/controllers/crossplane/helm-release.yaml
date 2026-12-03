@@ -51,7 +51,7 @@ spec:
       # apiserver ~3MiB once active, and provider-upjet-github alone ships 77.
       # The MRDs we actually use are activated by an explicit
       # ManagedResourceActivationPolicy in
-      # providers/hetzner/infrastructure/crossplane/.
+      # bases/infrastructure/crossplane/.
       defaultActivations: []
     # Admission validates stored controller templates before Pod-only defaults.
     # Merge these fields with the chart's existing 65532:65532 image identity.

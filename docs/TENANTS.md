@@ -1,10 +1,10 @@
 # Onboarding a GitOps tenant
 
-A **tenant** is an application that runs on the platform but lives in its **own
-repository**. The tenant repo builds a container image and publishes its
-Kubernetes manifests (`deploy/`) as a **signed OCI artifact** to GHCR; the
-platform pulls that artifact with a Flux `OCIRepository` + `Kustomization` and
-runs it in a dedicated, locked-down namespace.
+A **tenant** owns desired state in its own repository. An app tenant publishes
+its Kubernetes manifests from `deploy/` as a signed OCI artifact. Infrastructure
+repositories can use the same tenant boundary for Crossplane managed resources.
+Flux verifies the artifact and applies it with the tenant's namespace-scoped
+identity.
 
 > **KRO `Tenant` CR fast path.** The platform-registration half below (step 2)
 > is the original hand-copied skeleton. A local-first pilot now generates that
@@ -12,8 +12,25 @@ runs it in a dedicated, locked-down namespace.
 > [kro](https://kro.run) — see [`tenant-abstraction.md`](./tenant-abstraction.md)
 > (the ADR, including the opt-in `resourceQuota`/`limitRange` guardrails) and
 > the live examples under
-> [`k8s/providers/docker/apps/`](../k8s/providers/docker/apps). This file still
+> [`k8s/providers/docker/apps/tenants/`](../k8s/providers/docker/apps/tenants/). This file still
 > documents the pre-KRO flow in full; reconciling the two is an open follow-up.
+
+## Where tenants live
+
+| Type | Shared registration | Production selection |
+| --- | --- | --- |
+| Infrastructure | [AWS, UniFi, and GitHub](../k8s/bases/infrastructure/tenants/) | [Hetzner infrastructure tenants](../k8s/providers/hetzner/infrastructure/tenants/) |
+| Applications | [App tenants](../k8s/bases/apps/tenants/) | [Hetzner app tenants](../k8s/providers/hetzner/apps/tenants/) |
+
+Flux applies `infrastructure` first so the Crossplane provider APIs are ready.
+It waits for `infrastructure-tenants` before applying `apps`. When a tenant
+artifact itself needs a specific infrastructure resource, declare the dependency
+on that tenant's Flux Kustomization.
+
+Keep identities and manifests shared in bases. Provider overlays select the
+tenants they can run and carry environment-specific patches. Docker leaves
+infrastructure tenants opt-in. Cloudflare’s [OpenTofu bootstrap](https://github.com/devantler-tech/cloudflare)
+supplies account and DNS resources before Flux starts.
 
 There are two halves to onboarding, in two repos:
 
@@ -22,7 +39,7 @@ There are two halves to onboarding, in two repos:
    with platform tenancy, which ships the shared CI/CD plumbing and keeps it current
    via [template-sync](https://github.com/AndreasAugustin/actions-template-sync).
 2. **The platform registration** — a small directory in *this* repo under
-   `k8s/bases/apps/<tenant>/` that grants the tenant a namespace, identity, RBAC,
+   `k8s/bases/apps/tenants/<tenant>/` that grants the tenant a namespace, identity, RBAC,
    and the Flux resources that pull its artifact. The tenant's own
    `CiliumNetworkPolicy` allow-lists and its namespaced `SecretStore` live in the
    **tenant repo's `deploy/`** — the platform provides only the default-deny
@@ -31,7 +48,7 @@ There are two halves to onboarding, in two repos:
    `external-secrets-tenant-edit`) so its ServiceAccount may manage them.
 
 Use an existing tenant —
-[`k8s/bases/apps/ascoachingogvaner/`](../k8s/bases/apps/ascoachingogvaner) — as
+[`k8s/bases/apps/tenants/ascoachingogvaner/`](../k8s/bases/apps/tenants/ascoachingogvaner) — as
 the reference while following the steps below.
 
 ## 1. Create the tenant repository
@@ -261,7 +278,7 @@ a product must not expose a signing workflow other repositories can call.
 > NetworkPolicy, cosign-verified OCIRepository,
 > impersonating Kustomization, optional external-dns RBAC / SOPS decryption).
 > It is piloting **local-first** as an opt-in on the Docker provider
-> (`k8s/providers/docker/apps/tenant-ascoachingogvaner.yaml`); prod tenants keep
+> (`k8s/providers/docker/apps/tenants/ascoachingogvaner/tenant.yaml`); prod tenants keep
 > the manual skeleton until the pilot proves out. Until then, follow the steps
 > below for a new tenant.
 

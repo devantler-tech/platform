@@ -8,11 +8,11 @@
 # restored. So `apps` applies the broker's namespace, secrets, Service, route,
 # budget and policies, and this leaf applies only its Deployment
 # (providers/hetzner/apps/github-broker/server), the way platform-health is a
-# leaf beside the four layers:
+# leaf beside the main platform layers:
 # - `apps` never applies or waits on it;
 # - nothing may `dependsOn` it;
 # - the deploy's `ksail workload reconcile` skips it (reconcile-exclude), and
-#   the DR rebuild waits only on the four platform layers.
+#   the DR rebuild waits only on the main platform layers.
 #
 # It waits on the Deployment itself, so a broker without keys shows up as this
 # Kustomization NotReady, which the Flux alerts report, instead of passing
