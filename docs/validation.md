@@ -53,17 +53,10 @@ differ, and `2` means the preview failed.
 
 The preview shows repository-owned desired state, including HelmRelease and
 tenant source declarations. Helm chart expansion, tenant artifacts, and live
-cluster state are outside this view. Continue to use the KSail validation
+cluster state are outside this view. For an authorized comparison against a
+live Flux-managed cluster, [`flux diff kustomization`](https://fluxcd.io/flux/cmd/flux_diff_kustomization/)
+uses Kubernetes server-side dry run. Continue to use the KSail validation
 commands above for schema checks.
-
-For an authorized live-state comparison, use the command for the source you
-manage.
-
-| Source | Command |
-| --- | --- |
-| Flux Kustomization and local manifests | [`flux diff kustomization`](https://fluxcd.io/flux/cmd/flux_diff_kustomization/) |
-| Argo CD application | [`argocd app diff`](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/) |
-| Kubernetes manifest files | [`kubectl diff`](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_diff/) |
 
 ## Go module files
 
