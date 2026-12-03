@@ -30,7 +30,7 @@ patches:
               manager:
                 registry: ghcr.io
                 repository: devantler-tech/platform-longhorn-manager
-                tag: v1.13.0-platform.31@sha256:7c77fd47ffc7b27b7122f9b7745b3cb2022ef264acd0699236026dd0df6b8ffe
+                tag: v1.13.0-platform.35@sha256:2ef74a9ab57091b6ee1b59099be742f3bd9b1e495c65e662b183fdaf312a47e1
           longhornManager:
             updateStrategy:
               type: RollingUpdate

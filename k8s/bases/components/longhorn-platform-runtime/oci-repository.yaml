@@ -7,9 +7,9 @@ metadata:
 spec:
   interval: 10m
   url: oci://ghcr.io/devantler-tech/platform-charts/longhorn
-  # 1.13.0-platform.31, published from 0ad5067455e8da9f34ad3812838c24305a510bb4.
+  # 1.13.0-platform.35, published from 976cc28790e9c942130c4b2956691fbd0450dadf.
   ref:
-    digest: sha256:aaaa359eefd75b235016e72ea4a4134e2566c1d75429d22d80eae66f7ad47d77
+    digest: sha256:bd0212931f7af4dfd9d94fb040dad3cc56294da18a9f931a4dccf6d2df574c02
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy

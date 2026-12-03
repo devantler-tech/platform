@@ -13,8 +13,8 @@ import (
 )
 
 const runtimePlatformChart = "longhorn-platform"
-const runtimePlatformChartDigest = "sha256:aaaa359eefd75b235016e72ea4a4134e2566c1d75429d22d80eae66f7ad47d77"
-const runtimePlatformManagerTag = "v1.13.0-platform.31@sha256:7c77fd47ffc7b27b7122f9b7745b3cb2022ef264acd0699236026dd0df6b8ffe"
+const runtimePlatformChartDigest = "sha256:bd0212931f7af4dfd9d94fb040dad3cc56294da18a9f931a4dccf6d2df574c02"
+const runtimePlatformManagerTag = "v1.13.0-platform.35@sha256:2ef74a9ab57091b6ee1b59099be742f3bd9b1e495c65e662b183fdaf312a47e1"
 
 // Inspect the effective controllers render, rather than a patch that might not
 // be included. Unknown indirection holds publication; it is never a stock-image
