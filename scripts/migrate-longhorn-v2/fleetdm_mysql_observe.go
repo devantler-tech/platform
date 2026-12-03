@@ -121,14 +121,25 @@ func parseFleetDMMySQLIdentity(raw []byte) (string, error) {
 }
 
 func readFleetDMMySQLSource(ctx context.Context, c client) (fleetDMMySQLSource, error) {
+	return readFleetDMMySQLSourceWithPause(ctx, c, nil)
+}
+
+func readFleetDMMySQLSourceWithPause(ctx context.Context, c client, cutover *fleetDMCutoverRecord) (fleetDMMySQLSource, error) {
 	var none, current fleetDMMySQLSource
 	release, err := c.get(ctx, "helmrelease", fleetDMNamespace, fleetDMNamespace, false)
 	if err != nil || !recoveredNativeObject(release, "helm.toolkit.fluxcd.io/v2", "HelmRelease", fleetDMNamespace) ||
-		text(release, "metadata", "name") != fleetDMNamespace || value(release, "spec", "suspend") == true ||
+		text(release, "metadata", "name") != fleetDMNamespace ||
 		text(release, "spec", "chart", "spec", "version") != fleetDMMySQLChartVersion ||
-		text(release, "status", "lastAttemptedRevision") != fleetDMMySQLChartVersion ||
-		value(release, "metadata", "generation") != value(release, "status", "observedGeneration") ||
-		!conditionsTrue(valueObject(release, "status"), "Ready") {
+		text(release, "status", "lastAttemptedRevision") != fleetDMMySQLChartVersion {
+		return none, errFleetDMMySQLSource
+	}
+	if cutover == nil {
+		if value(release, "spec", "suspend") == true ||
+			value(release, "metadata", "generation") != value(release, "status", "observedGeneration") ||
+			!conditionsTrue(valueObject(release, "status"), "Ready") {
+			return none, errFleetDMMySQLSource
+		}
+	} else if !fleetDMOwnedPause(release, cutover.Witness.Original.HelmRelease, cutover.Run, cutover.Source) {
 		return none, errFleetDMMySQLSource
 	}
 	sts, err := c.get(ctx, "statefulset", fleetDMNamespace, fleetDMMySQLController, false)

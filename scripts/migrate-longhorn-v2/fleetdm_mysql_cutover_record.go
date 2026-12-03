@@ -1,0 +1,147 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+)
+
+const fleetDMCutoverJournalName = "longhorn-v2-fleetdm-mysql-cutover"
+const fleetDMCutoverJournalNamespace = "longhorn-system"
+
+var errFleetDMCutoverJournal = errors.New("the exact FleetDM cutover checkpoint could not be established")
+
+type fleetDMCutoverRecord struct {
+	Run, Source, AttemptRun, AttemptSource string
+	Phase                                  string
+	Witness                                fleetDMMySQLCutoverSource
+	ExplicitHelmSuspend                    bool
+}
+
+func (r fleetDMCutoverRecord) valid() bool {
+	witness := r.Witness
+	if !validBenchmarkOwner(r.Run, r.Source) || !validBenchmarkOwner(r.AttemptRun, r.AttemptSource) ||
+		r.Run == r.AttemptRun && r.Source != r.AttemptSource || r.Run == witness.Stage.AttemptRun ||
+		r.AttemptRun == witness.Stage.AttemptRun ||
+		!stageResourceMatches(witness.Journal, fleetDMStageRecordName, fleetDMCutoverJournalNamespace) ||
+		!witness.Stage.matchesCutoverSource(witness.Original, witness.Stage.Confirmation) ||
+		!stageResourceMatches(witness.Original.HelmRelease, fleetDMNamespace, fleetDMNamespace) ||
+		!stageResourceMatches(witness.Original.Controller, fleetDMMySQLController, fleetDMNamespace) ||
+		!stageResourceMatches(witness.Original.Pod, fleetDMMySQLPod, fleetDMNamespace) {
+		return false
+	}
+	switch r.Phase {
+	case "qualified", "pause-requested", "paused":
+		return true
+	default:
+		return false
+	}
+}
+
+func readFleetDMCutoverRecord(cm object) (fleetDMCutoverRecord, error) {
+	var r fleetDMCutoverRecord
+	raw := text(cm, "data", "record")
+	if !recoveredNativeObject(cm, "v1", "ConfigMap", fleetDMCutoverJournalNamespace) ||
+		text(cm, "metadata", "name") != fleetDMCutoverJournalName || len(valueObject(cm, "data")) != 1 ||
+		len(raw) > 16<<10 || json.Unmarshal([]byte(raw), &r) != nil || !r.valid() ||
+		text(cm, "metadata", "annotations", fleetDMPauseOwner) != r.Run+":"+r.Source {
+		return fleetDMCutoverRecord{}, errFleetDMCutoverJournal
+	}
+	canonical, err := json.Marshal(r)
+	if err != nil || string(canonical) != raw {
+		return fleetDMCutoverRecord{}, errFleetDMCutoverJournal
+	}
+	return r, nil
+}
+
+func (r fleetDMCutoverRecord) object() (object, error) {
+	if !r.valid() {
+		return nil, errFleetDMCutoverJournal
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		return nil, err
+	}
+	return object{"apiVersion": "v1", "kind": "ConfigMap",
+		"metadata": object{"name": fleetDMCutoverJournalName, "namespace": fleetDMCutoverJournalNamespace,
+			"annotations": object{fleetDMPauseOwner: r.Run + ":" + r.Source}},
+		"data": object{"record": string(data)},
+	}, nil
+}
+
+func (r fleetDMCutoverRecord) accepts(next fleetDMCutoverRecord) bool {
+	if !next.valid() {
+		return false
+	}
+	if next.AttemptRun != r.AttemptRun {
+		r.AttemptRun, r.AttemptSource = next.AttemptRun, next.AttemptSource
+		return r == next
+	}
+	switch r.Phase {
+	case "qualified":
+		r.Phase = "pause-requested"
+	case "pause-requested":
+		r.Phase = "paused"
+	default:
+		return false
+	}
+	return r == next
+}
+
+func (c client) advanceFleetDMCutover(ctx context.Context, cm object, next fleetDMCutoverRecord) error {
+	prior, err := readFleetDMCutoverRecord(cm)
+	if err != nil || !prior.accepts(next) || c.context != "admin@prod" {
+		return errors.Join(err, errFleetDMCutoverJournal)
+	}
+	if err := sourceCurrent(ctx, c.run, next.AttemptSource); err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	previous := text(cm, "data", "record")
+	writeErr := c.patch(ctx, "configmap", fleetDMCutoverJournalNamespace, cm,
+		object{"op": "test", "path": "/data/record", "value": previous},
+		object{"op": "replace", "path": "/data/record", "value": string(encoded)})
+	seen, err := c.get(ctx, "configmap", fleetDMCutoverJournalNamespace, fleetDMCutoverJournalName, false)
+	actual, decodeErr := readFleetDMCutoverRecord(seen)
+	if err != nil || decodeErr != nil || benchmarkIdentity(seen) != benchmarkIdentity(cm) || actual != next {
+		return errors.Join(err, decodeErr, writeErr, errFleetDMCutoverJournal)
+	}
+	return nil
+}
+
+func (c client) pauseFleetDMCutover(ctx context.Context, cm object) error {
+	record, err := readFleetDMCutoverRecord(cm)
+	if err != nil || record.Phase != "pause-requested" || c.context != "admin@prod" {
+		return errors.Join(err, errFleetDMCutoverJournal)
+	}
+	release, err := c.get(ctx, "helmrelease", fleetDMNamespace, fleetDMNamespace, false)
+	if err != nil {
+		return err
+	}
+	original, stage := record.Witness.Original, record.Witness.Stage
+	var writeErr error
+	if !fleetDMOwnedPause(release, original.HelmRelease, record.Run, record.Source) {
+		witness, err := bindFleetDMMySQLCutoverSource(ctx, c, record.AttemptRun, record.AttemptSource, stage.AttemptRun, stage.AttemptSource)
+		if err != nil || witness != record.Witness ||
+			(value(release, "spec", "suspend") != nil) != record.ExplicitHelmSuspend {
+			return errors.Join(err, errFleetDMMySQLCutoverSource)
+		}
+		changes, err := fleetDMPauseReleaseChanges(release, original.HelmRelease, record.Run, record.Source)
+		if err != nil {
+			return err
+		}
+		if err := sourceCurrent(ctx, c.run, record.AttemptSource); err != nil {
+			return err
+		}
+		writeErr = c.patch(ctx, "helmrelease", fleetDMNamespace, release, changes...)
+	}
+	observed, err := readFleetDMMySQLSourceWithPause(ctx, c, &record)
+	if err != nil || observed != original {
+		return errors.Join(err, writeErr, errFleetDMMySQLPause)
+	}
+	record.Phase = "paused"
+	return c.advanceFleetDMCutover(ctx, cm, record)
+}
