@@ -26,7 +26,7 @@ go -C "$root" build -mod=readonly -trimpath -ldflags='-s -w' \
 # Ship the notices for the modules used by this executable, rather than the
 # larger repository module graph.
 go -C "$root" list -mod=readonly -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}}{{end}}{{end}}' ./scripts/alert-publisher |
-  sed '/^$/d' | sort -u > "$packaged/linked-modules"
+  sed '/^$/d' | sort -u >"$packaged/linked-modules"
 [[ -s "$packaged/linked-modules" ]]
 mkdir -p "$stage/licenses/go"
 install -m 0444 "$(go env GOROOT)/LICENSE" "$(go env GOROOT)/PATENTS" "$stage/licenses/go/"
@@ -41,7 +41,7 @@ while IFS=' ' read -r module directory; do
   for notice in NOTICE NOTICE.txt; do
     if [[ -s "$directory/$notice" ]]; then install -m 0444 "$directory/$notice" "$destination/"; fi
   done
-done < "$packaged/linked-modules"
+done <"$packaged/linked-modules"
 
 docker build --platform linux/amd64 --file "$root/scripts/alert-publisher/Dockerfile" \
   --label org.opencontainers.image.source=https://github.com/devantler-tech/platform \
@@ -57,7 +57,7 @@ diff -r "$stage/licenses" "$packaged/licenses"
 restrictions=(--rm --platform linux/amd64 --network none --read-only --cap-drop ALL --security-opt no-new-privileges)
 disabled="$(docker run "${restrictions[@]}" "$image" 2>&1)"
 [[ "$disabled" == 'Publisher is disabled.' ]]
-printf '%s\n' '{"route":"mail-drift-check","state":"firing","observedAt":"2026-10-24T20:00:00Z","complete":true}' > "$packaged/observation.json"
+printf '%s\n' '{"route":"mail-drift-check","state":"firing","observedAt":"2026-10-24T20:00:00Z","complete":true}' >"$packaged/observation.json"
 chmod 0444 "$packaged/observation.json"
 status=0
 output="$(docker run "${restrictions[@]}" -v "$packaged/observation.json:/observation.json:ro" "$image" \
@@ -70,4 +70,4 @@ docker save --output "$archive" "$image"
   sha256sum "$archive" | awk '{print "archive_sha=" $1}'
   docker image inspect --format 'image_id={{.Id}}' "$image"
   sha256sum "$packaged/alert-publisher" | awk '{print "binary_sha=" $1}'
-} >> "${GITHUB_OUTPUT:?}"
+} >>"${GITHUB_OUTPUT:?}"
