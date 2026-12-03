@@ -5,8 +5,14 @@ umask 077
 
 operation=WEBSITE_SMTP_SEED
 case "${1:-}" in
-  --verify-simulator) operation=WEBSITE_SMTP_VERIFY; shift ;;
-  --verify-simulator-policy) operation=WEBSITE_SMTP_POLICY; shift ;;
+  --verify-simulator)
+    operation=WEBSITE_SMTP_VERIFY
+    shift
+    ;;
+  --verify-simulator-policy)
+    operation=WEBSITE_SMTP_POLICY
+    shift
+    ;;
 esac
 
 stage=authentication
