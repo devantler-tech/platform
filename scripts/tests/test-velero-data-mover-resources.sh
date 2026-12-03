@@ -394,9 +394,9 @@ hcloud_pvcs="$(
 )" || fail 'the production hcloud PVC inventory could not be read'
 readonly hcloud_pvcs
 
-# The retained original and active replacement snapshot caches use the same
-# independently mirrored route. Other hcloud data must retain filesystem backup.
-expected_hcloud_pvcs=$'openbao/vault-snapshots\nopenbao/vault-snapshots-recovery'
+# The original snapshot claim uses the independently mirrored route. Other
+# hcloud data must retain filesystem backup.
+expected_hcloud_pvcs='openbao/vault-snapshots'
 readonly expected_hcloud_pvcs
 
 [[ "${hcloud_pvcs}" == "${expected_hcloud_pvcs}" ]] ||
@@ -414,7 +414,7 @@ independently_mirrored_pvcs="$(
 readonly independently_mirrored_pvcs
 
 [[ "${independently_mirrored_pvcs}" == "${expected_hcloud_pvcs}" ]] ||
-  fail "only the retained original and active replacement snapshot caches must use independent mirrors; found: ${independently_mirrored_pvcs:-none}"
+  fail "the independently mirrored PVC inventory must match the declared hcloud archive; found: ${independently_mirrored_pvcs:-none}"
 
 controller_hcloud_claims="$({
   yq -r '
