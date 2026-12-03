@@ -7,6 +7,20 @@ All boundary tests still run before production credentials
 are restored. The original dispatch source must remain current: the production
 lock does not lock Git refs, and a stale source still refuses the operation.
 
+## Historical Wedding volume archive
+
+Select `archive-released-wedding-v1` from reviewed main with
+`archive-released-wedding-v1:pvc-<original claim UID>:<source digest>:<worker>`.
+Use an `observe-detached-v1-source` receipt for the exact released 2 GiB Wedding
+volume. The operation initializes a retained V2 destination and temporarily
+binds the V1 volume inside an isolated namespace. The copy mounts the original
+read-only and verifies both content and filesystem metadata.
+
+After detachment, the operation restores the original PV's full claim reference
+and preserves the V2 archive. A new confirmed dispatch can recover a terminal
+attempt using the same volume, digest and worker. The protected journal records
+the current binding and the copy pod's network isolation before release.
+
 ## Actual Budget backup restore
 
 `restore-actual-budget-v2` restores the independently uploaded backup to an isolated
