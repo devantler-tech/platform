@@ -205,7 +205,8 @@ func pairedFixturePortMatches(container, expected object) bool {
 
 func pairedFixtureDeploymentMatches(live, expected object, binding pairedRestoreBinding, revision pairedRestoreRevision) bool {
 	namespace := pairedRestoreNamespace + binding.Run
-	if !matchesPairedResource(live, "apps/v1", "Deployment", binding.Run, namespace, str(expected, "metadata", "name")) ||
+	name := str(expected, "metadata", "name")
+	if !matchesPairedResource(live, "apps/v1", "Deployment", binding.Run, namespace, name) ||
 		!distinctPairedResourceUIDs(binding.NamespaceUID, binding.IdentityService.UID, revision.UID) || !revision.matches(live) {
 		return false
 	}
@@ -221,9 +222,17 @@ func pairedFixtureDeploymentMatches(live, expected object, binding pairedRestore
 		return false
 	}
 	actual, _ := live["spec"].(object)
+	actualLabels, _ := value(actual, "template", "metadata", "labels").(object)
+	plannedLabels, _ := value(plan, "template", "metadata", "labels").(object)
+	// The add-recommended-labels policy stamps the workload's name onto the
+	// Pod template when the original request does not declare this label.
+	const nameLabel = "app.kubernetes.io/name"
+	if _, declared := plannedLabels[nameLabel]; plannedLabels != nil && !declared && actualLabels[nameLabel] == name {
+		plannedLabels[nameLabel] = name
+	}
 	if actual["replicas"] != plan["replicas"] || !reflect.DeepEqual(actual["selector"], plan["selector"]) ||
 		str(actual, "strategy", "type") != str(plan, "strategy", "type") ||
-		!reflect.DeepEqual(value(actual, "template", "metadata", "labels"), value(plan, "template", "metadata", "labels")) {
+		!reflect.DeepEqual(actualLabels, plannedLabels) {
 		return false
 	}
 	pod, _ := value(actual, "template", "spec").(object)
