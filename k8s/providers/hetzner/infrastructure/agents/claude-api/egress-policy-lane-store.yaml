@@ -1,4 +1,4 @@
-# The lane store for the agent (deployment-lane-store.yaml). The gateway
+# The shared lane store (../lane-store/deployment-lane-store.yaml). The gateway
 # replaces the Authorization header with the store credential, so the agent
 # sends only `Authorization: Basic kagent-credential-injected`.
 #

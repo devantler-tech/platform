@@ -17,9 +17,7 @@ resources:
   - external-secret-model-placeholder.yaml
   - password-lane-store.yaml
   - external-secret-lane-store.yaml
-  - persistent-volume-claim-lane-store.yaml
-  - deployment-lane-store.yaml
-  - service-lane-store.yaml
+  - lane-store/
   - service-lane-store-reader.yaml
   - role-lane-store-reader.yaml
   - role-binding-lane-store-reader.yaml
