@@ -68,6 +68,8 @@ func main() {
 		authorization = authorizeCNPGObservation(os.Getenv)
 	case observeCNPGStreamOperation:
 		authorization = authorizeCNPGStreamObservation(os.Getenv)
+	case observeCNPGStreamingRecoveryOperation:
+		authorization = authorizeCNPGStreamingRecoveryObservation(os.Getenv)
 	case observeCorootKeeperOperation:
 		authorization = authorizeCorootKeeperObservation(os.Getenv)
 	case observeCorootClickHouseOperation:
@@ -353,6 +355,21 @@ func main() {
 			role = "standby"
 		}
 		fmt.Printf("CNPG_STREAM_SOURCE=VERIFIED role=%s tlsRefs=BOUND tlsHandshake=VERIFIED walSenders=AVAILABLE storage=BOUND writes=0\n", role)
+		return
+	}
+	if operation == observeCNPGStreamingRecoveryOperation {
+		c := client{run: execute, context: "admin@prod"}
+		binding, err := readCNPGStreamingRecoverySource(ctx, c, os.Getenv("LONGHORN_V2_DATABASE"), os.Getenv("GITHUB_SHA"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		confirmation, err := cnpgStreamingRecoveryScope(binding)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "the current streaming source scope could not be encoded")
+			os.Exit(1)
+		}
+		fmt.Printf("CNPG_STREAM_RECOVERY_SOURCE=VERIFIED engine=v2 role=standby tls=VERIFIED prerequisites=VERIFIED confirmation=%s writes=0\n", confirmation)
 		return
 	}
 	if operation == observeCorootKeeperOperation {
