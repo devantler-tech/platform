@@ -5,9 +5,8 @@
 # lib/admin/paths.ts, lib/admin/stalwart-admin-access.ts):
 # - JMAP_SERVER_URL: Stalwart's web side. Browsers call it directly; the
 #   route there allows Bulwark's origin.
-# - OAUTH_ENABLED, OAUTH_ONLY, OAUTH_CLIENT_ID: the mailbox sign-in is only
-#   Stalwart's own OAuth login (a PKCE public client, no client secret), so the
-#   mail password and two-factor code are typed on Stalwart's page.
+# - OAUTH_ENABLED, OAUTH_ONLY, OAUTH_CLIENT_ID: use the dedicated public Dex
+#   client with PKCE. The issued scopes cover mailbox, contacts and calendars.
 # - NO_THIRD_PARTY_TRAFFIC: every built-in outside host is off (telemetry,
 #   update check, push relay, extension directory, connector, sender favicons,
 #   translation, maps links, WKD) and plugins that need the network don't run.
@@ -89,7 +88,14 @@ spec:
             - name: OAUTH_ONLY
               value: "true"
             - name: OAUTH_CLIENT_ID
-              value: bulwark
+              value: company-mail-webmail
+            - name: OAUTH_ISSUER_URL
+              value: https://dex.${domain}
+            - name: OAUTH_SCOPES
+              value: >-
+                openid email profile offline_access urn:ietf:params:oauth:scope:mail
+                urn:ietf:params:oauth:scope:contacts urn:ietf:params:oauth:scope:calendars
+                urn:ietf:params:oauth:scope:files
             - name: NO_THIRD_PARTY_TRAFFIC
               value: "true"
             - name: STALWART_FEATURES

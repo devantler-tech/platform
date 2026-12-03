@@ -27,6 +27,7 @@ resources:
   - external-secret-drift-key.yaml
   - service-management.yaml
   - cilium-network-policy-drift-check.yaml
+  - cilium-network-policy-oidc.yaml
   - role-cronjob-failure-alert.yaml
   - role-binding-cronjob-failure-alert.yaml
 patches:
@@ -85,6 +86,14 @@ patches:
       name: private-mail
       namespace: private-mail
     path: patches/name-mail-server.yaml
+  # Give setup and its hourly check the same expected provider.
+  - target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: private-mail
+      namespace: private-mail
+    path: patches/enable-native-oidc.yaml
   # SMTP, both submission ports and IMAPS are reachable from their own load
   # balancer only.
   - target:
