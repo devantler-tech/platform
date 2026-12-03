@@ -24,7 +24,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-dir="${root}/k8s/providers/hetzner/infrastructure/agents/lane-store"
+dir="${root}/k8s/bases/infrastructure/lane-store"
 deployment="${dir}/deployment-lane-store.yaml"
 work="$(mktemp -d)"
 container=''
