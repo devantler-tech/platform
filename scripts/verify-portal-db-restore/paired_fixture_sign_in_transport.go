@@ -48,7 +48,40 @@ func runRestoredSignInProbe(ctx context.Context, run string, inputs *os.Root) er
 	}
 	probeContext, stop := context.WithTimeout(ctx, time.Minute)
 	defer stop()
+	if err := waitForRestoredSignInListeners(probeContext, routes, origins[:]); err != nil {
+		return err
+	}
 	return flow.verify(probeContext, routes, password)
+}
+
+func waitForRestoredSignInListeners(ctx context.Context, routes http.RoundTripper, origins []string) error {
+	ready, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	session := &http.Client{Transport: routes, Timeout: 3 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	ticker := time.NewTicker(400 * time.Millisecond)
+	defer ticker.Stop()
+	for _, origin := range origins {
+		for {
+			request, err := http.NewRequestWithContext(ready, http.MethodGet, origin+"/", nil)
+			if err != nil {
+				return refusal{"fixture-sign-in-listener"}
+			}
+			response, err := session.Do(request)
+			if err == nil {
+				_ = response.Body.Close()
+				if response.StatusCode < http.StatusInternalServerError {
+					break
+				}
+			}
+			select {
+			case <-ready.Done():
+				return refusal{"fixture-sign-in-listener"}
+			case <-ticker.C:
+			}
+		}
+	}
+	return nil
 }
 
 type restoredSignInRoutes map[string]*http.Transport

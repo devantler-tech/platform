@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -730,7 +731,7 @@ func main() {
 			case "--prepare-paired-fixture-guard", "--plan-paired-fixture-guard-edge", "--plan-paired-fixture-guard-denylist",
 				"--prepare-paired-fixture-replay", "--verify-paired-fixture-removal", "--verify-paired-fixture-entry-hold",
 				"--verify-paired-fixture-post-replay-hold", "--replay-paired-fixture-removal", "--plan-paired-fixture-sign-in",
-				"--probe-paired-fixture-sign-in":
+				"--probe-paired-fixture-sign-in", "--verify-paired-fixture-sign-in":
 				mode = os.Args[1][2:]
 			case "--retire-paired-fixture-bootstrap":
 				mode = "retire-paired-fixture-bootstrap"
@@ -770,6 +771,10 @@ func main() {
 		stage = mode
 		switch mode {
 		case "probe-paired-fixture-sign-in":
+			podUID := os.Getenv("FIXTURE_POD_UID")
+			if !uuid.MatchString(podUID) {
+				return refusal{"fixture-sign-in-pod-uid"}
+			}
 			inputs, err := os.OpenRoot(restoredSignInMount)
 			if err != nil {
 				return refusal{"fixture-sign-in-mount"}
@@ -778,9 +783,7 @@ func main() {
 			if err := runRestoredSignInProbe(ctx, run, inputs); err != nil {
 				return err
 			}
-			return json.NewEncoder(os.Stdout).Encode(object{
-				"run": run, "source": sha, "removedRejected": true, "controlWorkspace": "fictional-shared", "operatorAccessDenied": true,
-			})
+			return json.NewEncoder(os.Stdout).Encode(restoredSignInSuccess(run, sha, podUID))
 		case "verify-paired-fixture-entry-hold":
 			var input pairedFixtureHeldEntryInput
 			if !readPairedRestoreInput(os.Stdin, &input) {
@@ -814,7 +817,7 @@ func main() {
 				return err
 			}
 			return json.NewEncoder(os.Stdout).Encode(result)
-		case "verify-paired-fixture-post-replay-hold", "plan-paired-fixture-sign-in":
+		case "verify-paired-fixture-post-replay-hold", "plan-paired-fixture-sign-in", "verify-paired-fixture-sign-in":
 			var input pairedFixturePostReplayEntryInput
 			if !readPairedRestoreInput(os.Stdin, &input) {
 				return errRefused
@@ -824,8 +827,19 @@ func main() {
 				return refusal{"fixture-post-replay-source"}
 			}
 			defer func() { _ = archives.Close() }()
+			if mode == "verify-paired-fixture-sign-in" {
+				program, err := restoredSignInSelfExecutable(sha)
+				if err != nil {
+					return err
+				}
+				result, err := k.verifyRestoredFixtureSignIn(run, sha, runtime.GOARCH, input, archives, program)
+				if err != nil {
+					return err
+				}
+				return json.NewEncoder(os.Stdout).Encode(result)
+			}
 			if mode == "plan-paired-fixture-sign-in" {
-				plan, err := k.planRestoredFixtureSignIn(run, input, archives)
+				plan, err := k.planRestoredFixtureSignIn(run, sha, runtime.GOARCH, input, archives)
 				if err != nil {
 					return err
 				}

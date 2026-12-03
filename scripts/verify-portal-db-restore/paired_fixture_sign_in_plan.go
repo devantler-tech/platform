@@ -13,13 +13,20 @@ type pairedFixtureSignInPlan struct {
 	Receipt        string   `json:"receipt"`
 	ServiceAccount object   `json:"serviceAccount"`
 	Policies       []object `json:"policies"`
+	Probe          object   `json:"probe"`
 }
 
-func (k client) planRestoredFixtureSignIn(run string, input pairedFixturePostReplayEntryInput, archives *os.Root) (pairedFixtureSignInPlan, error) {
+func (k client) planRestoredFixtureSignIn(run, source, arch string, input pairedFixturePostReplayEntryInput, archives *os.Root) (pairedFixtureSignInPlan, error) {
+	probe, err := restoredSignInPod(run, source, arch)
+	if err != nil {
+		return pairedFixtureSignInPlan{}, err
+	}
 	if err := k.verifyPairedFixturePostReplayHold(run, input, archives); err != nil {
 		return pairedFixtureSignInPlan{}, err
 	}
-	return restoredFixtureSignInPlan(run, input.Removal.Receipt), nil
+	plan := restoredFixtureSignInPlan(run, input.Removal.Receipt)
+	plan.Probe = probe
+	return plan, nil
 }
 
 func restoredFixtureSignInPlan(run, receipt string) pairedFixtureSignInPlan {
@@ -44,6 +51,9 @@ func restoredFixtureSignInPlan(run, receipt string) pairedFixtureSignInPlan {
 		policies = append(policies, pairedScopedIngress("fixture-sign-in-"+listener.workload.phase, namespace, run, probePeer, destination, port))
 	}
 	policies[0] = pairedNetworkPolicy("fixture-sign-in-egress", namespace, run, probe, "egress", egress)
+	// Deny the generated namespace DNS grant for this probe. It connects to
+	// verified pod addresses and uses the service names only for TLS.
+	policies[0]["spec"].(object)["egressDeny"] = pairedGeneratedCiliumSpecs()["allow-dns"]["egress"]
 	return pairedFixtureSignInPlan{
 		Receipt: receipt,
 		ServiceAccount: object{

@@ -44,14 +44,7 @@ func TestPairedFixtureReplaySequenceRequiresTheOriginalHoldBeforeProjection(t *t
 				JournalScope:   f.proof.JournalScope,
 			}
 			probe := pairedFixtureEntryProbePlan(binding.Run)[1]
-			live := append(pairedFixtureHeldPolicyPlan(binding.Run, fixturePairedNamespace), probe)
-			for index, policy := range live {
-				meta := policy["metadata"].(object)
-				meta["uid"], meta["generation"] = brokerTestUID(60+index), 1
-				if str(policy, "metadata", "name") == isolationPolicy {
-					meta["uid"], meta["generation"] = binding.Policy.UID, binding.Policy.Generation
-				}
-			}
+			live := heldFixtureTestPolicyObjects(binding, probe)
 			probe["metadata"].(object)["uid"] = input.ProbePolicyUID
 			switch test.name {
 			case "foreign entry":

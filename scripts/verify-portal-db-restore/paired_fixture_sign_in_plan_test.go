@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -27,7 +28,8 @@ func TestRestoredSignInPlanGrantsOnlyTheThreeFixtureListeners(t *testing.T) {
 	egress := plan.Policies[0]
 	rules, _ := value(egress, "spec", "egress").([]any)
 	if len(rules) != 3 || !reflect.DeepEqual(value(egress, "spec", "endpointSelector", "matchLabels"), probe) ||
-		len(egress["spec"].(object)) != 2 {
+		len(egress["spec"].(object)) != 3 ||
+		!reflect.DeepEqual(value(egress, "spec", "egressDeny"), pairedGeneratedCiliumSpecs()["allow-dns"]["egress"]) {
 		t.Fatal("the probe received unplanned egress or an unscoped selector")
 	}
 	for i, listener := range []struct {
@@ -69,8 +71,8 @@ func TestRestoredSignInPlanRequiresBoundPostReplayEvidence(t *testing.T) {
 		t.Fatalf("unbound proof reached Kubernetes: %q", args)
 		return nil, errRefused
 	}}
-	plan, err := k.planRestoredFixtureSignIn(fixturePairedRun, pairedFixturePostReplayEntryInput{}, nil)
-	if err == nil || plan.Receipt != "" || plan.ServiceAccount != nil || len(plan.Policies) != 0 {
+	plan, err := k.planRestoredFixtureSignIn(fixturePairedRun, strings.Repeat("a", 40), "amd64", pairedFixturePostReplayEntryInput{}, nil)
+	if err == nil || plan.Receipt != "" || plan.ServiceAccount != nil || plan.Probe != nil || len(plan.Policies) != 0 {
 		t.Fatal("unbound replay input produced a sign-in plan")
 	}
 }
