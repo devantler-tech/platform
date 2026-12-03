@@ -7,7 +7,14 @@ All boundary tests still run before production credentials
 are restored. The original dispatch source must remain current: the production
 lock does not lock Git refs, and a stale source still refuses the operation.
 
-## Elastic worker evacuation
+## Elastic worker storage checks
+
+Select `observe-elastic-v2-enrollment` with
+`observe-elastic-v2-enrollment:<node>:<node UID>:<boot ID>:<numeric provider ID>:<Longhorn node UID>:<owner run>:<owner source>`.
+The protected workflow verifies the worker's encrypted raw partition, provider
+deletion protection, and empty Longhorn disk before any replica can be placed
+there. The volume inventory must contain only V2 and have healthy redundancy.
+The observation leaves storage scheduling disabled for the worker.
 
 Select `observe-elastic-v2-evacuation` with
 `observe-elastic-v2-evacuation:<node>:<node UID>:<boot ID>:<numeric provider ID>:<Longhorn node UID>:<owner run>:<owner source>`.
