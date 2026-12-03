@@ -1,0 +1,52 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../kagent/
+  - harness.yaml
+patches:
+  - target:
+      group: api.kagent.dev
+      kind: Agent|AgentTemplate
+      name: binding
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: claude
+  - target:
+      group: api.kagent.dev
+      kind: Agent
+      name: binding
+    patch: |-
+      - op: replace
+        path: /spec/harnessRef/name
+        value: claude
+      - op: replace
+        path: /spec/template/ref/name
+        value: claude
+  - target:
+      group: api.kagent.dev
+      kind: AgentTemplate
+      name: binding
+    patch: |-
+      - op: add
+        path: /spec/plugins
+        value:
+          - source:
+              oci: ""
+              path: opt/agent-plugins/agentic-engineering
+replacements:
+  # The wrapper verifies the mount of the same signed image that runs the harness.
+  - source:
+      kind: Harness
+      name: claude
+      fieldPath: spec.workload.image
+    targets:
+      - select:
+          kind: Harness
+          name: claude
+        fieldPaths: ["spec.env.[name=LANE_PLUGIN_OCI].value"]
+      - select:
+          kind: AgentTemplate
+          name: claude
+        fieldPaths: [spec.plugins.0.source.oci]
