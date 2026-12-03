@@ -68,6 +68,7 @@ resources:
   # prod-only ConfigMap, and the patch below rewires the HelmRelease.
   - velero/
   - openbao/transport/
+  - openbao/config-map-v2-template-adoption.yaml
   # Opt-in game-day chaos engineering — uncomment to enable, re-comment when the
   # game day ends (see docs/chaos-engineering.md). Left off by default: the
   # chaos-daemon is a permanently-privileged DaemonSet, so it ships only while
@@ -137,15 +138,6 @@ configMapGenerator:
       - purpose=openbao-v2-template-adoption
     options:
       disableNameSuffixHash: true
-  - name: openbao-v2-template-adoption
-    namespace: openbao
-    files:
-      - openbao/adopt-v2-claim-templates.sh
-    options:
-      disableNameSuffixHash: true
-      immutable: true
-      annotations:
-        kustomize.toolkit.fluxcd.io/substitute: disabled
 patches:
   - path: cilium/patches/keep-hubble-ready-during-drains.yaml
   # Keep the two stateless canary-test endpoints on qualified workers during
