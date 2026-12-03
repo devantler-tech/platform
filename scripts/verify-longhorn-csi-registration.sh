@@ -14,7 +14,7 @@ unverified() {
   exit 1
 }
 
-k -n longhorn-system get helmrelease longhorn > "$scratch/helm.json" || unverified
+k -n longhorn-system get helmrelease longhorn >"$scratch/helm.json" || unverified
 if jq -e '.spec.chartRef == null and .spec.chart.spec.chart == "longhorn"' "$scratch/helm.json" >/dev/null; then
   exit 0
 fi
@@ -31,9 +31,9 @@ image="$(jq -er '
 ' "$scratch/helm.json")" || unverified
 
 registered() {
-  k -n longhorn-system get daemonset longhorn-csi-plugin > "$scratch/driver.json" &&
-    k -n longhorn-system get pods -l app=longhorn-csi-plugin > "$scratch/pods.json" &&
-    k get csinodes.storage.k8s.io > "$scratch/nodes.json" &&
+  k -n longhorn-system get daemonset longhorn-csi-plugin >"$scratch/driver.json" &&
+    k -n longhorn-system get pods -l app=longhorn-csi-plugin >"$scratch/pods.json" &&
+    k get csinodes.storage.k8s.io >"$scratch/nodes.json" &&
     jq -ne --arg image "$image" --slurpfile drivers "$scratch/driver.json" \
       --slurpfile pods "$scratch/pods.json" --slurpfile nodes "$scratch/nodes.json" '
       $drivers[0] as $set | $set.status.desiredNumberScheduled as $desired |

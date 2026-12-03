@@ -14,7 +14,7 @@ yq -o=json '.runs.steps' "$root/.github/actions/deploy-prod/action.yml" |
     $guard[0].value.if == null and $guard[0].value."continue-on-error" == null
   ' >/dev/null
 
-cat > "$work/kubectl" <<'STUB'
+cat >"$work/kubectl" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 image='ghcr.io/devantler-tech/platform-longhorn-manager:v1.13.0-platform.32@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
@@ -56,7 +56,7 @@ case " $* " in
   *) exit 2 ;;
 esac
 STUB
-cat > "$work/sleep" <<'STUB'
+cat >"$work/sleep" <<'STUB'
 #!/usr/bin/env bash
 exit 0
 STUB
@@ -67,7 +67,7 @@ FIXTURE=stock bash "$root/scripts/verify-longhorn-csi-registration.sh"
 FIXTURE=healthy bash "$root/scripts/verify-longhorn-csi-registration.sh" |
   grep -Fxq 'Longhorn CSI is Ready and registered on 2 worker nodes.'
 for fixture in missing wrong-image crash nonroot pod-nonroot; do
-  if FIXTURE="$fixture" bash "$root/scripts/verify-longhorn-csi-registration.sh" > "$work/$fixture.log" 2>&1; then
+  if FIXTURE="$fixture" bash "$root/scripts/verify-longhorn-csi-registration.sh" >"$work/$fixture.log" 2>&1; then
     printf 'Accepted the invalid Longhorn CSI fixture %s\n' "$fixture" >&2
     exit 1
   fi
