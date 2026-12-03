@@ -148,6 +148,99 @@ func TestCorootClickHouseRequiresCurrentProgressAfterRetainedKeeperError(t *test
 	}
 }
 
+func TestCorootClickHouseQuietQueueRequiresTwoCurrentKeeperReads(t *testing.T) {
+	first := corootClickHouseReplica{
+		Database: "app", Name: "events", Engine: "ReplicatedMergeTree", Replica: "member-0",
+		KeeperPath: "/app/events", ReadOnly: "0", SessionExpired: "0", PartsToCheck: "0",
+		ActiveReplicas: 2, TotalReplicas: 2, ActiveReplicaNames: []string{"member-0", "member-1"},
+		DelaySeconds: "0", KeeperErrorAbsent: 1, QueueErrorCode: 999,
+		QueueDepth: "0", FutureParts: "0", LostParts: "0", LastQueueUpdateUnix: 96,
+		LogMaximum: 51, LogPointer: 52, KeeperReadAtUnix: 101,
+		keeperError: corootClickHouseKeeperError{LastErrorUnix: 100, ReadAtUnix: 102},
+	}
+	members := [2]string{"member-0", "member-1"}
+	for _, tt := range []struct {
+		name   string
+		change func(*corootClickHouseReplica)
+		pass   bool
+	}{
+		{name: "unchanged quiet table", change: func(*corootClickHouseReplica) {}, pass: true},
+		{name: "outdated sample", change: func(r *corootClickHouseReplica) { r.KeeperReadAtUnix = 101 }},
+		{name: "newer local failure", change: func(r *corootClickHouseReplica) { r.keeperError.LastErrorUnix = 103 }},
+		{name: "failure in Keeper read", change: func(r *corootClickHouseReplica) { r.KeeperErrorAbsent = 0 }},
+		{name: "wrong active peers", change: func(r *corootClickHouseReplica) { r.ActiveReplicaNames = []string{"member-0", "foreign"} }},
+		{name: "duplicate active peer", change: func(r *corootClickHouseReplica) { r.ActiveReplicaNames = []string{"member-0", "member-0"} }},
+		{name: "different Keeper path", change: func(r *corootClickHouseReplica) { r.KeeperPath += "/foreign" }},
+		{name: "current queue work", change: func(r *corootClickHouseReplica) { r.QueueDepth = "1" }},
+		{name: "unread log", change: func(r *corootClickHouseReplica) { r.LogMaximum++ }},
+		{name: "cursor changed", change: func(r *corootClickHouseReplica) { r.LogMaximum++; r.LogPointer++ }},
+		{name: "expired session", change: func(r *corootClickHouseReplica) { r.SessionExpired = "1" }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			after := first
+			after.KeeperReadAtUnix, after.keeperError.ReadAtUnix = 103, 104
+			tt.change(&after)
+			if after.queueHoldReason() == "" {
+				t.Fatal("one observation must not qualify stale queue state")
+			}
+			after.quietKeeperRead = proveQuietClickHouseKeeperRead(first, after, members)
+			if (after.queueHoldReason() == "") != tt.pass {
+				t.Fatalf("unexpected quiet Keeper proof: %q", after.queueHoldReason())
+			}
+		})
+	}
+}
+
+func TestCorootClickHouseQuietQueueRechecksTheErrorLedger(t *testing.T) {
+	members := [2]string{corootClickHouseController + "-0", corootClickHouseController + "-1"}
+	member := corootClickHouseSource{Pod: benchmarkResource{
+		Name: members[0], Namespace: corootClickHouseNamespace, UID: "a61cc896-ab5f-498f-b1fc-b55febb32b66",
+	}}
+	replica := corootClickHouseReplica{
+		Database: "app", Name: "events", Engine: "ReplicatedMergeTree", Replica: members[0],
+		KeeperPath: "/app/events", ReadOnly: "0", SessionExpired: "0", PartsToCheck: "0",
+		ActiveReplicas: 2, TotalReplicas: 2, ActiveReplicaNames: members[:], DelaySeconds: "0",
+		KeeperErrorAbsent: 1, QueueErrorCode: 999, QueueDepth: "0", FutureParts: "0", LostParts: "0",
+		LastQueueUpdateUnix: 96, LogMaximum: 51, LogPointer: 52, KeeperReadAtUnix: 101,
+	}
+	queries := []string{corootClickHouseReplicasQuery, corootClickHouseKeeperErrorQuery,
+		corootClickHouseReplicasQuery, corootClickHouseKeeperErrorQuery}
+	for _, newerError := range []bool{false, true} {
+		var reads int
+		c := client{context: "admin@prod", run: func(_ context.Context, _ []byte, program string, args ...string) ([]byte, error) {
+			if reads >= len(queries) || program != "kubectl" || args[2] != "exec" || args[3] != member.Pod.Name ||
+				!slices.Contains(args, "--readonly=1") || args[len(args)-1] != queries[reads] {
+				t.Fatal("expected scoped read-only SQL with an error-ledger read after each snapshot")
+			}
+			reads++
+			switch reads {
+			case 1:
+				return json.Marshal(replica)
+			case 2:
+				return json.Marshal(corootClickHouseKeeperError{LastErrorUnix: 100, ReadAtUnix: 102})
+			case 3:
+				snapshot := replica
+				snapshot.KeeperReadAtUnix = 103
+				return json.Marshal(snapshot)
+			case 4:
+				ledger := corootClickHouseKeeperError{LastErrorUnix: 100, ReadAtUnix: 104}
+				if newerError {
+					ledger.LastErrorUnix = 104
+				}
+				return json.Marshal(ledger)
+			}
+			panic("unreachable SQL query")
+		}}
+		rows, err := c.readCorootClickHouseReplicas(t.Context(), member, members)
+		if err != nil || len(rows) != 1 || reads != len(queries) {
+			t.Fatalf("the replica reader did not complete both observations: %v", err)
+		}
+		if (rows[0].queueHoldReason() != "") != newerError {
+			t.Fatal("the last error ledger must decide whether the quiet proof qualifies")
+		}
+	}
+}
+
 func TestCorootClickHouseCatalogUsesOnlyFixedReadOnlyQueries(t *testing.T) {
 	pod := benchmarkResource{
 		Name: corootClickHouseController + "-0", Namespace: corootClickHouseNamespace,
