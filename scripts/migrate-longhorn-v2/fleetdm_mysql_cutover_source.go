@@ -2,15 +2,18 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 )
 
 var errFleetDMMySQLCutoverSource = errors.New("the exact serving Fleet MySQL source and completed V2 stage are unverified")
 
 type fleetDMMySQLCutoverSource struct {
-	Original fleetDMMySQLSource
-	Stage    fleetDMStageRecord
-	Journal  benchmarkResource
+	Original      fleetDMMySQLSource
+	Stage         fleetDMStageRecord
+	Journal       benchmarkResource
+	MySQLIdentity string
 }
 
 func bindFleetDMMySQLCutoverSource(ctx context.Context, c client, run, source, stageRun, stageSource string) (fleetDMMySQLCutoverSource, error) {
@@ -33,7 +36,7 @@ func bindFleetDMMySQLCutoverSource(ctx context.Context, c client, run, source, s
 	if err := c.verifyFleetDMStageDetached(ctx, stage); err != nil {
 		return none, err
 	}
-	original, confirmation, err := bindFleetDMMySQLObservation(ctx, c, source)
+	original, confirmation, server, err := readFleetDMMySQLObservationScope(ctx, c, source)
 	if err != nil || !stage.matchesCutoverSource(original, confirmation) {
 		return none, errors.Join(err, errFleetDMMySQLCutoverSource)
 	}
@@ -43,7 +46,11 @@ func bindFleetDMMySQLCutoverSource(ctx context.Context, c client, run, source, s
 		text(current, "data", "record") != text(cm, "data", "record") || sourceCurrent(ctx, c.run, source) != nil {
 		return none, errors.Join(err, errFleetDMMySQLCutoverSource)
 	}
-	return fleetDMMySQLCutoverSource{Original: original, Stage: stage, Journal: benchmarkIdentity(cm)}, nil
+	return fleetDMMySQLCutoverSource{Original: original, Stage: stage, Journal: benchmarkIdentity(cm), MySQLIdentity: fleetDMMySQLIdentityDigest(server)}, nil
+}
+
+func fleetDMMySQLIdentityDigest(server string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(server)))
 }
 
 func (r fleetDMStageRecord) matchesCutoverSource(original fleetDMMySQLSource, confirmation string) bool {

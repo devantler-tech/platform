@@ -10,7 +10,7 @@ func TestFleetDMCutoverCheckpointKeepsTheOriginalAndStageAcrossRecovery(t *testi
 	original.StartedAt = "2026-12-03T20:00:00Z"
 	record := fleetDMCutoverRecord{
 		Run: "7100002", Source: strings.Repeat("a", 40), AttemptRun: "7100002", AttemptSource: strings.Repeat("a", 40),
-		Phase: "qualified", Witness: fleetDMMySQLCutoverSource{Original: original, Stage: stage,
+		Phase: "qualified", Witness: fleetDMMySQLCutoverSource{Original: original, Stage: stage, MySQLIdentity: strings.Repeat("c", 64),
 			Journal: benchmarkResource{Name: fleetDMStageRecordName, Namespace: fleetDMCutoverJournalNamespace,
 				UID: "10000000-0000-0000-0000-000000000010"}},
 	}
@@ -37,6 +37,21 @@ func TestFleetDMCutoverCheckpointKeepsTheOriginalAndStageAcrossRecovery(t *testi
 	verified.Phase, verified.ShutdownVerified = "stop-verified", "2026-12-03T21:00:02Z"
 	if !stop.accepts(verified) || hold.accepts(verified) {
 		t.Fatal("the shutdown proof was accepted without the exact request")
+	}
+	copying := verified
+	copying.Phase, copying.Copy.Executor = "copy-requested", "exact-workflow-user"
+	pending := copying
+	pending.Copy.Pending = "policy"
+	policy := pending
+	policy.Copy.Policy = benchmarkResource{Name: "lh-fleetdm-copy-" + copying.Run, UID: "10000000-0000-0000-0000-000000000022"}
+	policy.Copy.Pending = ""
+	if !verified.accepts(copying) || !copying.accepts(pending) || !pending.accepts(policy) || copying.accepts(policy) {
+		t.Fatal("a copy asset was accepted without a durable request for its exact identity")
+	}
+	outOfOrder := policy
+	outOfOrder.Copy.Pending = "pod"
+	if policy.accepts(outOfOrder) {
+		t.Fatal("the copy Pod was admitted before isolation and gate assets were verified")
 	}
 	retry := requested
 	retry.AttemptRun, retry.AttemptSource = "7100003", strings.Repeat("b", 40)

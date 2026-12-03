@@ -8,7 +8,12 @@ import (
 var errFleetDMCopyQuiescence = errors.New("both Fleet MySQL copy volumes must be idle and the original binding must be intact")
 
 func (c client) verifyFleetDMCopyQuiescence(ctx context.Context, record fleetDMCutoverRecord) error {
-	if c.context != "admin@prod" || !record.valid() || record.Phase != "stop-verified" {
+	if c.context != "admin@prod" || !record.valid() {
+		return errFleetDMCopyQuiescence
+	}
+	switch record.Phase {
+	case "stop-verified", "copy-verified", "copy-detached", "rebind-requested":
+	default:
 		return errFleetDMCopyQuiescence
 	}
 	original, stage := record.Witness.Original, record.Witness.Stage

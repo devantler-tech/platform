@@ -33,14 +33,18 @@ func (r fleetDMClaimRebind) replacementClaim(helm, sts, original, staged, volume
 		value(volume, "spec", "numberOfReplicas") != float64(3) || verifyBenchmarkDetachedBackendState(volume) != nil {
 		return nil, errFleetDMClaimRebind
 	}
+	return fleetDMReplacementClaimAsset(stage.PV.Name), nil
+}
+
+func fleetDMReplacementClaimAsset(pv string) object {
 	return object{
 		"apiVersion": "v1", "kind": "PersistentVolumeClaim",
 		"metadata": object{"name": fleetDMMySQLClaim, "namespace": fleetDMNamespace},
 		"spec": object{
-			"volumeName": stage.PV.Name, "storageClassName": "longhorn-v2", "accessModes": []any{"ReadWriteOnce"},
+			"volumeName": pv, "storageClassName": "longhorn-v2", "accessModes": []any{"ReadWriteOnce"},
 			"volumeMode": "Filesystem", "resources": object{"requests": object{"storage": fleetDMMySQLSize}},
 		},
-	}, nil
+	}
 }
 
 func (r fleetDMClaimRebind) controllerStopped(helm, sts object) bool {

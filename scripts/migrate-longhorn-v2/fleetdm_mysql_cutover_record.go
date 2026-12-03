@@ -17,8 +17,10 @@ type fleetDMCutoverRecord struct {
 	Phase                                  string
 	Witness                                fleetDMMySQLCutoverSource
 	ExplicitHelmSuspend                    bool
-	ShutdownRequested                      string `json:",omitempty"`
-	ShutdownVerified                       string `json:",omitempty"`
+	ShutdownRequested                      string                  `json:",omitempty"`
+	ShutdownVerified                       string                  `json:",omitempty"`
+	Copy                                   fleetDMCopyCheckpoint   `json:",omitzero"`
+	Rebind                                 fleetDMRebindCheckpoint `json:",omitzero"`
 }
 
 func (r fleetDMCutoverRecord) valid() bool {
@@ -26,30 +28,42 @@ func (r fleetDMCutoverRecord) valid() bool {
 	if !validBenchmarkOwner(r.Run, r.Source) || !validBenchmarkOwner(r.AttemptRun, r.AttemptSource) ||
 		r.Run == r.AttemptRun && r.Source != r.AttemptSource || r.Run == witness.Stage.AttemptRun ||
 		r.AttemptRun == witness.Stage.AttemptRun ||
+		!retentionDigest.MatchString(witness.MySQLIdentity) ||
 		!stageResourceMatches(witness.Journal, fleetDMStageRecordName, fleetDMCutoverJournalNamespace) ||
 		!witness.Stage.matchesCutoverSource(witness.Original, witness.Stage.Confirmation) ||
 		!stageResourceMatches(witness.Original.HelmRelease, fleetDMNamespace, fleetDMNamespace) ||
 		!stageResourceMatches(witness.Original.Controller, fleetDMMySQLController, fleetDMNamespace) ||
-		!stageResourceMatches(witness.Original.Pod, fleetDMMySQLPod, fleetDMNamespace) {
+		!stageResourceMatches(witness.Original.Pod, fleetDMMySQLPod, fleetDMNamespace) || !r.Rebind.valid(r) {
 		return false
 	}
 	switch r.Phase {
 	case "qualified", "pause-requested", "paused", "pod-hold-requested":
-		return r.ShutdownRequested == "" && r.ShutdownVerified == ""
-	case "stop-requested", "stop-verified":
-		requested, err := time.Parse(time.RFC3339Nano, r.ShutdownRequested)
-		started, startErr := time.Parse(time.RFC3339Nano, witness.Original.StartedAt)
-		if err != nil || startErr != nil || !requested.After(started) || requested.UTC().Format(time.RFC3339Nano) != r.ShutdownRequested {
-			return false
-		}
-		if r.Phase == "stop-requested" {
-			return r.ShutdownVerified == ""
-		}
-		verified, err := time.Parse(time.RFC3339Nano, r.ShutdownVerified)
-		return err == nil && verified.After(requested) && verified.UTC().Format(time.RFC3339Nano) == r.ShutdownVerified
+		return r.ShutdownRequested == "" && r.ShutdownVerified == "" && r.Copy == (fleetDMCopyCheckpoint{})
+	case "stop-requested":
+		return r.validShutdownRequest() && r.ShutdownVerified == "" && r.Copy == (fleetDMCopyCheckpoint{})
+	case "stop-verified":
+		return r.validShutdownReadback() && r.Copy == (fleetDMCopyCheckpoint{})
+	case "copy-requested":
+		return r.validShutdownReadback() && r.Copy.valid(r.Run)
+	case "copy-release-requested", "copy-verified", "copy-detached", "rebind-requested", "release-claims-requested",
+		"claims-released", "replacement-requested", "replacement-created", "replacement-bind-requested", "replacement-bound",
+		"writer-start-requested", "writer-started", "serving-v2", "helm-resume-requested", "cutover-completed":
+		return r.validShutdownReadback() && r.Copy.valid(r.Run) && r.Copy.nextAsset() == ""
 	default:
 		return false
 	}
+}
+
+func (r fleetDMCutoverRecord) validShutdownRequest() bool {
+	requested, err := time.Parse(time.RFC3339Nano, r.ShutdownRequested)
+	started, startErr := time.Parse(time.RFC3339Nano, r.Witness.Original.StartedAt)
+	return err == nil && startErr == nil && requested.After(started) && requested.UTC().Format(time.RFC3339Nano) == r.ShutdownRequested
+}
+
+func (r fleetDMCutoverRecord) validShutdownReadback() bool {
+	verified, err := time.Parse(time.RFC3339Nano, r.ShutdownVerified)
+	requested, _ := time.Parse(time.RFC3339Nano, r.ShutdownRequested)
+	return r.validShutdownRequest() && err == nil && verified.After(requested) && verified.UTC().Format(time.RFC3339Nano) == r.ShutdownVerified
 }
 
 func readFleetDMCutoverRecord(cm object) (fleetDMCutoverRecord, error) {
@@ -104,6 +118,52 @@ func (r fleetDMCutoverRecord) accepts(next fleetDMCutoverRecord) bool {
 	case "stop-requested":
 		r.Phase = "stop-verified"
 		r.ShutdownVerified = next.ShutdownVerified
+	case "stop-verified":
+		r.Phase = "copy-requested"
+		r.Copy.Executor = next.Copy.Executor
+	case "copy-requested":
+		if next.Phase == "copy-release-requested" {
+			r.Phase = next.Phase
+		} else if r.Copy.accepts(next.Copy) {
+			r.Copy = next.Copy
+		} else {
+			return false
+		}
+	case "copy-release-requested":
+		r.Phase = "copy-verified"
+	case "copy-verified":
+		r.Phase = "copy-detached"
+	case "copy-detached":
+		r.Phase = "rebind-requested"
+	case "rebind-requested":
+		if next.Phase == "release-claims-requested" {
+			r.Phase = next.Phase
+		} else if r.Rebind.accepts(next.Rebind) {
+			r.Rebind = next.Rebind
+		} else {
+			return false
+		}
+	case "release-claims-requested":
+		r.Phase = "claims-released"
+	case "claims-released":
+		r.Phase = "replacement-requested"
+	case "replacement-requested":
+		r.Phase = "replacement-created"
+		r.Rebind.Claim = next.Rebind.Claim
+	case "replacement-created":
+		r.Phase = "replacement-bind-requested"
+	case "replacement-bind-requested":
+		r.Phase = "replacement-bound"
+	case "replacement-bound":
+		r.Phase = "writer-start-requested"
+	case "writer-start-requested":
+		r.Phase = "writer-started"
+	case "writer-started":
+		r.Phase = "serving-v2"
+	case "serving-v2":
+		r.Phase = "helm-resume-requested"
+	case "helm-resume-requested":
+		r.Phase = "cutover-completed"
 	default:
 		return false
 	}
