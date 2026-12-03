@@ -59,6 +59,29 @@ func TestFailedSaveWithholdsSuccessAndKeepsLease(t *testing.T) {
 	}
 }
 
+func TestCancellationAfterSaveReleasesLeaseAndPreservesState(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	store := newTestStore(t)
+	store.afterSavedBeforeUnlock = cancel
+	var output bytes.Buffer
+	first := `printf saved >"$LANE_MEMORY_DIR/cursor"; printf '%s\n' '{"type":"result","subtype":"success"}'`
+	err := run(ctx, store.url, []string{"sh", "-ec", first}, nil, &output, io.Discard)
+	if !errors.Is(err, context.Canceled) || output.Len() != 0 {
+		t.Errorf("err=%v stdout=%q, want cancellation without success", err, output.String())
+	}
+	store.mu.Lock()
+	if store.writes != 1 || store.releases != 1 || store.locked || store.endless {
+		t.Errorf("writes=%d releases=%d locked=%v endless=%v, want saved state and a released lease",
+			store.writes, store.releases, store.locked, store.endless)
+	}
+	store.mu.Unlock()
+	next := `test "$(cat "$LANE_MEMORY_DIR/cursor")" = saved; printf '%s\n' '{"type":"result","subtype":"success"}'`
+	if err := run(t.Context(), store.url, []string{"sh", "-ec", next}, nil, io.Discard, io.Discard); err != nil {
+		t.Fatalf("the next turn could not restore the saved state: %v", err)
+	}
+}
+
 func TestCancelledRunDoesNotWaitForInheritedOutputPipes(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
@@ -197,16 +220,17 @@ func TestArchiveCannotReadOrWriteOutsideState(t *testing.T) {
 }
 
 type testStore struct {
-	url       string
-	archive   []byte
-	owner     string
-	token     string
-	locked    bool
-	endless   bool
-	failWrite bool
-	writes    int
-	releases  int
-	mu        sync.Mutex
+	url                    string
+	archive                []byte
+	owner                  string
+	token                  string
+	locked                 bool
+	endless                bool
+	failWrite              bool
+	afterSavedBeforeUnlock func()
+	writes                 int
+	releases               int
+	mu                     sync.Mutex
 }
 
 func newTestStore(t *testing.T) *testStore {
@@ -227,6 +251,10 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodOptions:
+		if s.writes != 0 && s.afterSavedBeforeUnlock != nil {
+			s.afterSavedBeforeUnlock()
+			s.afterSavedBeforeUnlock = nil
+		}
 		w.WriteHeader(http.StatusOK)
 	case "PROPFIND":
 		w.WriteHeader(http.StatusMultiStatus)

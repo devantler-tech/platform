@@ -39,13 +39,19 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 	if err != nil {
 		return fmt.Errorf("take state lease: %w", err)
 	}
+	unlock := func() error {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		if err := lease.unlock(cleanup); err != nil {
+			return fmt.Errorf("release state lease: %w", err)
+		}
+		return nil
+	}
 	release := true
 	defer func() {
 		if release {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-			defer cancel()
-			if unlockErr := lease.unlock(cleanup); unlockErr != nil {
-				err = errors.Join(err, fmt.Errorf("release state lease: %w", unlockErr))
+			if unlockErr := unlock(); unlockErr != nil {
+				err = errors.Join(err, unlockErr)
 			}
 		}
 	}()
@@ -117,8 +123,11 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 	}
 
 	release = false
-	if err := lease.unlock(ctx); err != nil {
-		return fmt.Errorf("release state lease: %w", err)
+	if err := unlock(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	_, err = stdout.Write(terminal)
 	return err
