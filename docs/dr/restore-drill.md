@@ -225,16 +225,17 @@ credentials.
 Require successful cleanup of the namespace, backing volumes, and runner files
 before accepting the fixture result.
 
-Replay admission binds the immutable input Secret's UID and its exact file
-contents before granting network access or starting the job. Receipt verification
-checks the same projection again before accepting the result. The fixture replay
-also binds the original ingress probe policy's UID and checks the full policy
-inventory before replay network setup, before starting the job, while observing
-the job, and after reading the receipt.
-Before opening fixture ingress, check the exact archived subject's confirmed
-removal and the control customer's surviving membership under the runtime role.
-Run a fresh ingress probe after replay against the same three listeners. Check
-that the only extra rules are the probe's egress and the replay's scoped access.
+`--replay-paired-fixture-removal` takes the held entry and guard verification
+results, the original ingress probe policy UID, and the independently registered
+journal scope digest. It checks the complete held policy inventory before
+projecting credentials. The replay job binds the immutable input Secret's UID and
+exact file contents and rechecks the hold before network setup, before starting
+the job, while it runs, and after receipt verification.
+
+The command returns bound replay evidence only after reading the exact archived
+subject's confirmed removal and the control customer's surviving membership under
+the runtime role, observing fresh ingress denials at all three listeners, and
+verifying the replay receipt again. Both sign-in paths stay closed.
 
 Account removal activation requires the protected replay, registered deletion
 journal and verified sign-in after the hold is lifted.

@@ -722,7 +722,7 @@ func main() {
 				mode = "prepare-paired-fixture-dex-client"
 			case "--prepare-paired-fixture-guard", "--plan-paired-fixture-guard-edge", "--plan-paired-fixture-guard-denylist",
 				"--prepare-paired-fixture-replay", "--verify-paired-fixture-removal", "--verify-paired-fixture-entry-hold",
-				"--verify-paired-fixture-post-replay-hold":
+				"--verify-paired-fixture-post-replay-hold", "--replay-paired-fixture-removal":
 				mode = os.Args[1][2:]
 			case "--retire-paired-fixture-bootstrap":
 				mode = "retire-paired-fixture-bootstrap"
@@ -778,6 +778,22 @@ func main() {
 				return err
 			}
 			return json.NewEncoder(os.Stdout).Encode(object{"fixtureIngressDenied": true, "probePolicyUid": policyUID})
+		case "replay-paired-fixture-removal":
+			var input pairedFixtureReplaySequenceInput
+			if !readPairedRestoreInput(os.Stdin, &input) {
+				return errRefused
+			}
+			archives, runner, err := openBoundPairedFixtureReplayRoots(run, input.Entry.Import)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = archives.Close() }()
+			defer func() { _ = runner.Close() }()
+			result, err := k.replayPairedFixtureRemoval(run, input, archives, runner)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(result)
 		case "verify-paired-fixture-post-replay-hold":
 			var input pairedFixturePostReplayEntryInput
 			if !readPairedRestoreInput(os.Stdin, &input) {
@@ -811,15 +827,11 @@ func main() {
 			if !readPairedRestoreInput(os.Stdin, &input) {
 				return errRefused
 			}
-			archives, err := openBoundPairedFixtureArchives(run, input.Import)
+			archives, runner, err := openBoundPairedFixtureReplayRoots(run, input.Import)
 			if err != nil {
-				return refusal{"fixture-replay-source"}
+				return err
 			}
 			defer func() { _ = archives.Close() }()
-			runner, err := os.OpenRoot(os.Getenv("RUNNER_TEMP"))
-			if err != nil {
-				return refusal{"fixture-replay-journal-root"}
-			}
 			defer func() { _ = runner.Close() }()
 			launch, err := k.preparePairedFixtureReplay(run, input, archives, runner)
 			if err != nil {
