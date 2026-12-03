@@ -10,12 +10,19 @@ cat >"${work}/bin/kubectl" <<'STUB'
 set -euo pipefail
 uid=12345678-1234-1234-1234-123456789abc
 pv="pvc-${uid}"
+revision="latest@${PLATFORM_MANIFEST_DIGEST}"
+pruning='{kustomize.toolkit.fluxcd.io/prune: disabled}'
 case "${1}" in
   kustomize)
     if [[ "${2}" == */agents ]]; then
-      printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {namespace: codex-engineer, name: sign-in-v2}\n'
+      printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {namespace: codex-engineer, name: sign-in-v2, annotations: %s}\n' "${pruning}"
+      case "${ADOPTION_CASE}" in
+        *store*) printf '%s\n' '---' 'apiVersion: v1' 'kind: Service' "metadata: {namespace: agentic-engineer, name: role-store, annotations: ${pruning}}" ;;
+        *protection*) printf '%s\n' '---' 'apiVersion: api.kagent.dev/v1alpha3' 'kind: Harness' 'metadata: {namespace: agentic-engineer, name: claude}' ;;
+      esac
     else
-      printf 'apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata: {name: sample.example.org}\n'
+      cohort="${2##*/}"
+      printf 'apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata: {name: %s.example.org, annotations: %s}\n' "${cohort}" "${pruning}"
     fi
     ;;
   --context)
@@ -33,11 +40,56 @@ case "${1}" in
               printf '%s|flux-system|infrastructure|disabled\n' "${uid}"
             fi
             ;;
-          *' sample.example.org '*)
+          *' role-store '*)
+            if [[ "${ADOPTION_CASE}" == forbidden-store ]]; then
+              printf '%s\n' 'Error from server (Forbidden)' >&2
+              exit 1
+            fi
+            if [[ "${ADOPTION_PHASE}" == before-publish || "${ADOPTION_CASE}" == absent-after-store ]]; then
+              if [[ "${*}" != *' --ignore-not-found '* ]]; then
+                printf '%s\n' 'Error from server (NotFound): services "role-store" not found' >&2
+                exit 1
+              fi
+            else
+              printf 'store-uid|flux-system|infrastructure|disabled\n'
+            fi
+            ;;
+          *' claude '*)
+            if [[ "${ADOPTION_PHASE}" == after-reconcile || "${ADOPTION_CASE}" == already-released-protection ]]; then
+              harness_uid=harness-uid
+              if [[ "${ADOPTION_CASE}" == replaced-protection ]]; then harness_uid=changed-uid; fi
+              printf '%s|flux-system|infrastructure|<no value>\n' "${harness_uid}"
+            else
+              printf 'harness-uid|flux-system|infrastructure|disabled\n'
+            fi
+            ;;
+          *'.example.org '*)
             printf 'crd-uid|flux-system|infrastructure-controllers|disabled\n'
             ;;
           *) exit 2 ;;
         esac
+        ;;
+      *' get ocirepositories.source.toolkit.fluxcd.io '*)
+        signature=True
+        if [[ "${ADOPTION_CASE}" == unverified-store ]]; then signature=False; fi
+        jq -n --arg revision "${revision}" --arg signature "${signature}" '
+          {status:{artifact:{revision:$revision}, conditions:[{type:"SourceVerified",status:$signature}]}}'
+        ;;
+      *' get kustomizations.kustomize.toolkit.fluxcd.io '*)
+        jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" '
+          {items: (["infrastructure-controllers", "infrastructure", "apps"] | map(
+            . as $stage |
+            {metadata:{name:$stage}, status:{lastAppliedRevision:
+                (if $test=="stale-store" and $stage=="apps" then "stale" else $revision end),
+              conditions:[{type:"Ready",status:"True"}], inventory:{entries:[
+                {id:"baseline"},
+                (if $test=="missing-store" and $stage=="infrastructure" then
+                  {id:"agentic-engineer_role-store__Service"}
+                elif $test=="previous-owner-protection" and $stage=="apps" then
+                  {id:"agentic-engineer_claude_api.kagent.dev_Harness"}
+                elif ($test|endswith("protection")) and $stage=="infrastructure" then
+                  {id:"agentic-engineer_claude_api.kagent.dev_Harness"}
+                else empty end)]}}}))}'
         ;;
       *' get configmap longhorn-v2-codex-sign-in '*)
         [[ "${ADOPTION_CASE}" != no-journal ]]
@@ -105,3 +157,28 @@ for bad in no-final-owner new-uid; do
     exit 1
   fi
 done
+
+verify before-publish new-store
+verify after-reconcile new-store
+if verify after-reconcile absent-after-store; then
+  printf 'Accepted a new store that did not reconcile\n' >&2
+  exit 1
+fi
+for bad in missing-store stale-store unverified-store forbidden-store; do
+  if verify before-publish "${bad}"; then
+    printf 'Accepted missing state without proof of a first install: %s\n' "${bad}" >&2
+    exit 1
+  fi
+done
+
+verify before-publish release-protection
+verify after-reconcile release-protection
+if verify after-reconcile replaced-protection; then
+  printf 'Accepted a changed UID while restoring normal pruning\n' >&2
+  exit 1
+fi
+verify before-publish already-released-protection
+if verify before-publish previous-owner-protection; then
+  printf 'Released prune protection while the prior owner still recorded the object\n' >&2
+  exit 1
+fi
