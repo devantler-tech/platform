@@ -5,6 +5,7 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: lane-store
+  namespace: agentic-engineer
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:

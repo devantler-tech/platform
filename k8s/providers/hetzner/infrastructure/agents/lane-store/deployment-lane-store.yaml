@@ -14,6 +14,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: lane-store
+  namespace: agentic-engineer
   labels:
     app.kubernetes.io/name: lane-store
     platform.devantler.tech/replica-floor: exempt
