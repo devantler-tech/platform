@@ -54,6 +54,9 @@ func TestWebsiteSMTPSeedKeepsRecoveredCredentials(t *testing.T) {
 		unreadable  bool
 		wantWrites  int32
 		wantReceipt string
+		verify      bool
+		refuseSMTP  bool
+		wantSMTP    bool
 	}{
 		{name: "retained", initial: recoveredPair, wantReceipt: "WEBSITE_SMTP_SEED=PASS state=RETAINED"},
 		{name: "seed", wantWrites: 1, wantReceipt: "WEBSITE_SMTP_SEED=PASS state=CREATED"},
@@ -61,6 +64,10 @@ func TestWebsiteSMTPSeedKeepsRecoveredCredentials(t *testing.T) {
 		{name: "partial recovered", initial: "recovered-username|", wantReceipt: "WEBSITE_SMTP_SEED=UNVERIFIED stage=existing-record"},
 		{name: "unreadable recovered", unreadable: true, wantReceipt: "WEBSITE_SMTP_SEED=UNVERIFIED stage=existing-record"},
 		{name: "partial source", incomplete: true, wantReceipt: "WEBSITE_SMTP_SEED=UNVERIFIED stage=source"},
+		{name: "simulator accepts the retained pair", initial: recoveredPair, verify: true, wantSMTP: true, wantReceipt: "WEBSITE_SMTP_VERIFY=PASS state=SIMULATOR_ACCEPTED"},
+		{name: "simulator refusal", initial: recoveredPair, verify: true, wantSMTP: true, refuseSMTP: true, wantReceipt: "WEBSITE_SMTP_VERIFY=UNVERIFIED stage=simulator"},
+		{name: "verify does not seed a missing record", verify: true, wantReceipt: "WEBSITE_SMTP_VERIFY=UNVERIFIED stage=existing-record"},
+		{name: "verify refuses credential configuration injection", initial: "fixture-user|fixture-pass\nverbose", verify: true, wantReceipt: "WEBSITE_SMTP_VERIFY=UNVERIFIED stage=simulator"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -80,6 +87,30 @@ func TestWebsiteSMTPSeedKeepsRecoveredCredentials(t *testing.T) {
 			}
 			stub := "#!/bin/sh\n[ \"$*\" = '--context=admin@prod -n aws get secret business-site-smtp-credentials -o json' ] || exit 2\nprintf x > \"$SMTP_TEST_SOURCE_ACCESSED\"\nprintf '%s\\n' '" + string(source) + "'\n"
 			if err := os.WriteFile(kubectl, []byte(stub), 0700); err != nil {
+				t.Fatal(err)
+			}
+			realCurl, err := exec.LookPath("curl")
+			if err != nil {
+				t.Fatal(err)
+			}
+			curlStub := `#!/bin/bash
+set -euo pipefail
+for arg in "$@"; do
+  if [[ "$arg" == --mail-rcpt ]]; then
+    printf '%s\n' "$@" >"$SMTP_TEST_DIR/smtp-args"
+    while (( $# )); do
+      case "$1" in
+        --config) cp -- "$2" "$SMTP_TEST_DIR/smtp-config"; shift ;;
+        --upload-file) cp -- "$2" "$SMTP_TEST_DIR/smtp-message"; shift ;;
+      esac
+      shift
+    done
+    exit "$SMTP_TEST_CURL_EXIT"
+  fi
+done
+exec "$SMTP_TEST_REAL_CURL" "$@"
+`
+			if err := os.WriteFile(filepath.Join(dir, "curl"), []byte(curlStub), 0700); err != nil {
 				t.Fatal(err)
 			}
 
@@ -149,8 +180,18 @@ func TestWebsiteSMTPSeedKeepsRecoveredCredentials(t *testing.T) {
 			defer server.Close()
 
 			sourceAccessed := filepath.Join(dir, "source-accessed")
-			command := exec.Command("bash", filepath.Join(repositoryRoot(), "scripts/seed-business-site-smtp.sh"), server.URL, jwt, dir)
-			command.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "SMTP_TEST_SOURCE_ACCESSED="+sourceAccessed)
+			args := []string{filepath.Join(repositoryRoot(), "scripts/seed-business-site-smtp.sh")}
+			if test.verify {
+				args = append(args, "--verify-simulator")
+			}
+			command := exec.Command("bash", append(args, server.URL, jwt, dir)...)
+			curlExit := "0"
+			if test.refuseSMTP {
+				curlExit = "67"
+			}
+			command.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"SMTP_TEST_SOURCE_ACCESSED="+sourceAccessed, "SMTP_TEST_REAL_CURL="+realCurl,
+				"SMTP_TEST_DIR="+dir, "SMTP_TEST_CURL_EXIT="+curlExit)
 			output, err := command.CombinedOutput()
 			wantPass := strings.Contains(test.wantReceipt, "=PASS")
 			if (err == nil) != wantPass || strings.TrimSpace(string(output)) != test.wantReceipt {
@@ -160,9 +201,42 @@ func TestWebsiteSMTPSeedKeepsRecoveredCredentials(t *testing.T) {
 				t.Fatalf("unexpected proof requests: %d writes and %d revocations", writes.Load(), revocations.Load())
 			}
 			_, err = os.Stat(sourceAccessed)
-			needsSource := test.initial == "" && !test.unreadable
+			needsSource := test.initial == "" && !test.unreadable && !test.verify
 			if (needsSource && err != nil) || (!needsSource && !errors.Is(err, os.ErrNotExist)) {
 				t.Fatal("a retained record must take precedence over the Kubernetes source")
+			}
+			argsOutput, err := os.ReadFile(filepath.Join(dir, "smtp-args"))
+			if !test.wantSMTP {
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("SMTP should not run in this case")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal("the simulator request was not observed")
+			}
+			argv := strings.Split(strings.TrimSpace(string(argsOutput)), "\n")
+			for flag, value := range map[string]string{
+				"--url": "smtp://email-smtp.eu-central-1.amazonaws.com:587", "--mail-from": "no-reply@devantler.tech",
+				"--mail-rcpt": "success@simulator.amazonses.com",
+			} {
+				if strings.Count(string(argsOutput), flag+"\n"+value+"\n") != 1 {
+					t.Fatalf("the simulator request has the wrong %s", flag)
+				}
+			}
+			if argv[0] != "--disable" || !strings.Contains(string(argsOutput), "\n--ssl-reqd\n") ||
+				strings.Contains(string(argsOutput), "--retry") || strings.Contains(string(argsOutput), "--insecure") {
+				t.Fatal("the simulator request must require TLS and never retransmit the message")
+			}
+			config, err := os.ReadFile(filepath.Join(dir, "smtp-config"))
+			if err != nil || string(config) != "user = \"recovered-username:recovered-password\"\n" ||
+				strings.Contains(string(argsOutput), "recovered-password") {
+				t.Fatal("the retained pair must travel only in the private curl configuration")
+			}
+			message, err := os.ReadFile(filepath.Join(dir, "smtp-message"))
+			if err != nil || !strings.Contains(string(message), "\r\nTo: success@simulator.amazonses.com\r\n") ||
+				strings.Count(string(message), "\r\nTo:") != 1 || strings.Contains(string(message), "recovered-password") {
+				t.Fatal("the synthetic message must name only the simulator and contain no credential material")
 			}
 		})
 	}
