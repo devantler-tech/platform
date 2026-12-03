@@ -16,6 +16,10 @@ patches:
       - op: replace
         path: /spec/harnessRef/name
         value: agentic-engineer-claude
+      - op: add
+        path: /spec/egressPolicyRefs/-
+        value:
+          name: agentic-engineer-claude-lane-store
   - target:
       kind: Harness
       name: claude

@@ -17,3 +17,5 @@ resources:
   - canary/
   - roles/agentic-engineer/
   - roles/agent-improver/
+  - role-stores/agentic-engineer/
+  - role-stores/agent-improver/
