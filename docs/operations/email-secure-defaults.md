@@ -96,6 +96,25 @@ kubectl --context admin@prod -n private-mail port-forward pod/private-mail-0 808
 # then open http://localhost:8080/admin
 ```
 
+### Native administration sign-in
+
+Stalwart 1.2.1 setup takes `--oidc-issuer` for the reviewed HTTPS Dex issuer.
+Use the same argument for the drift check. The dedicated public client uses
+the `/admin/oauth/callback` and `/account/oauth/callback` URLs on
+`--web-hostname`. Dex must issue a typed access token for this client with the
+verified mailbox identity. Stalwart checks the configured issuer and audience
+before it maps the token to the account.
+
+Omit `--oidc-issuer` when preparing an independent restore with local
+authentication. Setup selects Stalwart's local directory and clears the managed
+external client and scopes from the administration application. Access the
+restored copy through the recovery path above.
+
+After Dex recovers from an outage that overlapped a mail server start, use
+independent administrator access to reload Stalwart's settings. The reload
+reopens the directory without restarting the server. Verify native sign-in
+after the reload.
+
 ## Drift check
 
 `private-mail-bootstrap check --api-key --url http://<host>:8080` reads the serving

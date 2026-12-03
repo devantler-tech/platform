@@ -158,6 +158,7 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 	if err != nil || validateInventoryFor(inventory, v.RuntimeVersion) != nil || validateRecipientOwnership(inventory, v) != nil {
 		return fmt.Errorf("initial inventory: %w", errConfiguration)
 	}
+	v.nativeOIDCInstalled = observesNativeOIDC(inventory)
 	v.accountIDs, v.domainID, err = managedAccountIDs(inventory, v)
 	if err != nil {
 		return fmt.Errorf("initial inventory: %w", errConfiguration)

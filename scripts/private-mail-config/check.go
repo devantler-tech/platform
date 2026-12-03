@@ -95,6 +95,7 @@ func checkCommand(args []string, log io.Writer) int {
 		_, _ = fmt.Fprintln(log, "Email configuration drift: the serving inventory differs from the declared one.")
 		return checkDrift
 	}
+	v.nativeOIDCInstalled = observesNativeOIDC(inventory)
 	if v.accountIDs, v.domainID, err = managedAccountIDs(inventory, v); err != nil {
 		_, _ = fmt.Fprintln(log, "Email configuration drift: the managed accounts differ from the declared ones.")
 		return checkDrift
