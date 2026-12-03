@@ -29,10 +29,11 @@ for file in auth.json sign-in-generation; do
 done
 test "$(stat -c %s "$source_dir/sign-in-generation")" -le 128 || fail
 test "$(cat "$source_dir/sign-in-generation")" = "$expected_generation" || fail
-jq -e '
-  .auth_mode=="chatgpt" and .OPENAI_API_KEY==null and
-  (.tokens.refresh_token|type=="string" and length>0) and
-  (.tokens.access_token|type=="string" and length>0)
+jq -es '
+  length == 1 and (.[0] | type=="object" and
+    .auth_mode=="chatgpt" and .OPENAI_API_KEY==null and
+    (.tokens.refresh_token|type=="string" and length>0) and
+    (.tokens.access_token|type=="string" and length>0))
 ' "$source_dir/auth.json" >/dev/null 2>&1 || fail
 
 verify_target() {
@@ -46,14 +47,35 @@ verify_target() {
   done
 }
 
+staging="$target_root/.codex-copy-tmp"
+clear_staging() {
+  if test ! -e "$staging" && test ! -L "$staging"; then
+    return
+  fi
+  test -d "$staging" && test ! -L "$staging" &&
+    test "$(stat -c '%u:%a' "$staging")" = 65532:700 || fail
+  unexpected=$(find "$staging" -mindepth 1 -maxdepth 1 ! -name auth.json ! -name sign-in-generation -print -quit) || fail
+  test -z "$unexpected" || fail
+  for file in auth.json sign-in-generation; do
+    staged="$staging/$file"
+    if test -e "$staged" || test -L "$staged"; then
+      test -f "$staged" && test ! -L "$staged" && test "$(stat -c '%u:%h' "$staged")" = 65532:1 || fail
+    fi
+  done
+  rm -f -- "$staging/auth.json" "$staging/sign-in-generation"
+  rmdir -- "$staging"
+}
+
 if test -e "$target_dir"; then
   verify_target
+  clear_staging
   printf '%s\n' 'CODEX_SIGN_IN_COPY=VERIFIED files=2 writes=0'
   exit 0
 fi
 
-staging=$(mktemp -d "$target_root/.codex-copy.XXXXXXXX")
-trap 'rm -rf -- "$staging"' EXIT
+clear_staging
+mkdir -m 700 -- "$staging"
+trap 'clear_staging' EXIT
 for file in auth.json sign-in-generation; do
   cp -- "$source_dir/$file" "$staging/$file"
   chmod 600 "$staging/$file"

@@ -32,6 +32,19 @@ func runSignInCopy(ctx context.Context, c client, record signInCopyRecord) error
 	if err := sourceCurrent(ctx, c.run, record.Source); err != nil {
 		return err
 	}
+	stored, err := readSignInCopyJournal(ctx, c)
+	if err != nil {
+		return err
+	}
+	if stored.record.Phase == "copy-verified" || stored.record.Phase == "original-only-fence-requested" {
+		return stored.resumeVerifiedCopy(ctx, record)
+	}
+	retry := retryableSignInCopyPhase(stored.record.Phase)
+	if retry {
+		if err := stored.prepareCopyRetry(ctx, record); err != nil {
+			return err
+		}
+	}
 	if err := observeSignInCopyQuiescence(ctx, c); err != nil {
 		return err
 	}
@@ -49,7 +62,7 @@ func runSignInCopy(ctx context.Context, c client, record signInCopyRecord) error
 		return errors.Join(err, errSignInCopyQuiescence)
 	}
 	target, err := c.get(ctx, "persistentvolumeclaim", signInCopyNamespace, signInCopyTarget, true)
-	if err != nil || target != nil {
+	if err != nil || target != nil && (!retry || benchmarkIdentity(target) != stored.record.Target) {
 		return errors.Join(err, errSignInCopyJournal)
 	}
 	if err := verifyLonghornV2RetainClass(ctx, c); err != nil {
@@ -59,8 +72,12 @@ func runSignInCopy(ctx context.Context, c client, record signInCopyRecord) error
 		return err
 	}
 	size := signInCopySize
+	var reservation *string
+	if target == nil || text(target, "spec", "volumeName") == "" {
+		reservation = &size
+	}
 	activation := temporaryV2Activation{c: c, source: record.Source, owner: record.Run, pools: c.inventoryPools}
-	capacity, err := activation.observeRecoveryStorage(ctx, &size)
+	capacity, err := activation.observeRecoveryStorage(ctx, reservation)
 	if err != nil {
 		return err
 	}
@@ -68,20 +85,23 @@ func runSignInCopy(ctx context.Context, c client, record signInCopyRecord) error
 	if err != nil {
 		return err
 	}
-	record.Original, record.Generation, record.Phase = original, generation, "qualified"
-	journal, err := newSignInCopyJournal(ctx, c, record)
+	roster, err := observeBenchmarkAPIServers(ctx, c)
 	if err != nil {
 		return err
+	}
+	record.Original, record.Generation, record.Phase = original, generation, "qualified"
+	journal := stored
+	if !retry {
+		journal, err = openSignInCopyJournal(ctx, c, record)
+		if err != nil {
+			return err
+		}
 	}
 	policy, err := journal.installCopyFence(ctx, executor)
 	if err != nil {
 		return err
 	}
-	spec := signInCopyPod(record.Run, record.Source, record.Node, generation)
-	roster, err := observeBenchmarkAPIServers(ctx, c)
-	if err != nil {
-		return err
-	}
+	spec := signInCopyPod(journal.record.Run, journal.record.Source, record.Node, generation)
 	epoch, err := journal.proveCopyFence(ctx, policy, spec, roster)
 	if err != nil {
 		return err

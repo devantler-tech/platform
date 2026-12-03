@@ -35,6 +35,10 @@ func (j *signInCopyJournal) copyRetainedSource(ctx context.Context, desired, fen
 		if err != nil {
 			return err
 		}
+		if j.record.PV != (benchmarkResource{}) && j.record.PV != pv ||
+			j.record.Volume != (benchmarkResource{}) && j.record.Volume != volume {
+			return errors.Join(errReadinessTerminal, errSignInTransfer)
+		}
 		before, err = signInCopyIsolation.observe(ctx, j.c, current, policy, j.record.Run, j.record.Node)
 		return err
 	}); err != nil {
@@ -70,7 +74,7 @@ func (j *signInCopyJournal) copyRetainedSource(ctx context.Context, desired, fen
 	if err := j.advance(ctx, "copy-verified", nil); err != nil {
 		return err
 	}
-	return j.finishCopy(ctx, pod, gate, policy, fence, roster)
+	return j.finishCopy(ctx, fence, roster)
 }
 
 func matchesSignInCopyClaim(actual, desired object) bool {
@@ -88,7 +92,7 @@ func (j *signInCopyJournal) createCopyAssets(ctx context.Context, spec object) (
 	r := j.record
 	wantClaim, wantPolicy, wantGate := signInCopyClaim(r.Run, r.Source),
 		signInCopyIsolation.denyPolicy(r.Run, r.Source, signInCopyOwner), signInCopyGate(r.Run, r.Source)
-	for _, step := range []struct {
+	steps := []struct {
 		phase string
 		asset object
 		save  func(*signInCopyRecord, benchmarkResource)
@@ -97,11 +101,19 @@ func (j *signInCopyJournal) createCopyAssets(ctx context.Context, spec object) (
 		{"isolation-create-requested", wantPolicy, func(r *signInCopyRecord, id benchmarkResource) { r.Isolation = id }},
 		{"gate-create-requested", wantGate, func(r *signInCopyRecord, id benchmarkResource) { r.Gate = id }},
 		{"pod-create-requested", spec, func(r *signInCopyRecord, id benchmarkResource) { r.Pod = id }},
-	} {
+	}
+	if r.Phase == "target-reused" {
+		target, err := j.c.get(ctx, "persistentvolumeclaim", signInCopyNamespace, signInCopyTarget, false)
+		if err != nil || benchmarkIdentity(target) != r.Target || !matchesSignInCopyClaim(target, wantClaim) {
+			return nil, nil, nil, errors.Join(err, errSignInTransfer)
+		}
+		steps = steps[1:]
+	}
+	for _, step := range steps {
 		if err := j.advance(ctx, step.phase, nil); err != nil {
 			return nil, nil, nil, err
 		}
-		created, err := j.c.create(ctx, r.Source, step.asset)
+		created, err := j.c.create(ctx, j.mutationSource(), step.asset)
 		id := benchmarkIdentity(created)
 		kind := text(step.asset, "kind")
 		if err != nil || !recoveredNativeObject(created, text(step.asset, "apiVersion"), kind, signInCopyNamespace) ||
@@ -173,8 +185,7 @@ func (j *signInCopyJournal) proveWrittenCopy(ctx context.Context, pod, spec, pol
 			return err
 		}
 		if text(seen, "status", "phase") != "Running" || !ready(valueObject(seen, "status")) ||
-			value(signInCopyInitStatus(seen), "state", "terminated", "exitCode") != float64(0) ||
-			!j.copyLogMatches(ctx, seen, signInCopyWaiting+"\nCODEX_SIGN_IN_COPY=VERIFIED files=2 writes=1") {
+			value(signInCopyInitStatus(seen), "state", "terminated", "exitCode") != float64(0) || !j.copyCompletionMatches(ctx, seen) {
 			return errSignInTransfer
 		}
 		after, err := signInCopyIsolation.observe(ctx, j.c, seen, policy, j.record.Run, j.record.Node)
@@ -187,6 +198,13 @@ func (j *signInCopyJournal) proveWrittenCopy(ctx context.Context, pod, spec, pol
 		}
 		return nil
 	})
+}
+
+func (j signInCopyJournal) copyCompletionMatches(ctx context.Context, pod object) bool {
+	raw, err := j.c.kubectl(ctx, nil, "logs", text(pod, "metadata", "name"), "--namespace="+signInCopyNamespace, "--container=copy")
+	line := strings.TrimSpace(string(raw))
+	const summary = signInCopyWaiting + "\nCODEX_SIGN_IN_COPY=VERIFIED files=2 writes="
+	return err == nil && (line == summary+"1" || line == summary+"0")
 }
 
 func (j signInCopyJournal) matchesGate(gate object, state string) bool {
@@ -205,7 +223,7 @@ func (j *signInCopyJournal) releaseCopyGate(ctx context.Context, original object
 		return errors.Join(err, errSignInTransfer)
 	}
 	state := j.record.Run + ":" + j.record.Source
-	if err := sourceCurrent(ctx, j.c.run, j.record.Source); err != nil {
+	if err := sourceCurrent(ctx, j.c.run, j.mutationSource()); err != nil {
 		return err
 	}
 	writeErr := j.c.patch(ctx, "configmap", signInCopyNamespace, gate,
@@ -218,22 +236,21 @@ func (j *signInCopyJournal) releaseCopyGate(ctx context.Context, original object
 	return nil
 }
 
-func (j *signInCopyJournal) finishCopy(ctx context.Context, pod, gate, policy, fence object, roster []benchmarkAPIServer) error {
-	const root = "/api/v1/namespaces/" + signInCopyNamespace + "/"
+func (j *signInCopyJournal) finishCopy(ctx context.Context, fence object, roster []benchmarkAPIServer) error {
 	if _, err := j.current(ctx); err != nil {
 		return err
 	}
-	if err := removeScratch(ctx, j.c, j.record.Source, "pod", signInCopyNamespace, root+"pods/"+j.record.Pod.Name, pod); err != nil {
+	if err := j.clearCopyAsset(ctx, "pod", "v1", "Pod", "/api/v1/namespaces/"+signInCopyNamespace+"/pods/", j.record.Pod); err != nil {
 		return err
 	}
 	if err := waitReadyWithin(ctx, 3*time.Minute, j.proveDetachedCopy); err != nil {
 		return err
 	}
-	if err := removeScratch(ctx, j.c, j.record.Source, "configmap", signInCopyNamespace, root+"configmaps/"+j.record.Gate.Name, gate); err != nil {
+	if err := j.clearCopyAsset(ctx, "configmap", "v1", "ConfigMap", "/api/v1/namespaces/"+signInCopyNamespace+"/configmaps/", j.record.Gate); err != nil {
 		return err
 	}
-	policyPath := "/apis/cilium.io/v2/namespaces/" + signInCopyNamespace + "/ciliumnetworkpolicies/" + j.record.Isolation.Name
-	if err := removeScratch(ctx, j.c, j.record.Source, "ciliumnetworkpolicies.cilium.io", signInCopyNamespace, policyPath, policy); err != nil {
+	policyPath := "/apis/cilium.io/v2/namespaces/" + signInCopyNamespace + "/ciliumnetworkpolicies/"
+	if err := j.clearCopyAsset(ctx, "ciliumnetworkpolicies.cilium.io", "cilium.io/v2", "CiliumNetworkPolicy", policyPath, j.record.Isolation); err != nil {
 		return err
 	}
 	if err := j.releaseCopiedDestination(ctx, fence, roster); err != nil {
@@ -244,4 +261,32 @@ func (j *signInCopyJournal) finishCopy(ctx context.Context, pod, gate, policy, f
 	}
 	fmt.Println("CODEX_SIGN_IN_V2_COPY=VERIFIED sourceRetained=true targetRetained=true originalFenced=true")
 	return nil
+}
+
+func (j signInCopyJournal) clearCopyAsset(ctx context.Context, resource, api, kind, path string, id benchmarkResource) error {
+	if !stageResourceMatches(id, id.Name, signInCopyNamespace) || !kubeName.MatchString(id.Name) {
+		return errSignInCopyJournal
+	}
+	actual, err := j.c.get(ctx, resource, signInCopyNamespace, id.Name, true)
+	if err != nil || actual == nil {
+		return err
+	}
+	if text(actual, "apiVersion") != api || text(actual, "kind") != kind || benchmarkIdentity(actual) != id ||
+		text(actual, "metadata", "resourceVersion") == "" ||
+		text(actual, "metadata", "annotations", signInCopyOwner) != j.record.Run+":"+j.record.Source {
+		return errSignInCopyJournal
+	}
+	if value(actual, "metadata", "deletionTimestamp") != nil {
+		return waitReadyWithin(ctx, 3*time.Minute, func(ctx context.Context) error {
+			seen, err := j.c.get(ctx, resource, signInCopyNamespace, id.Name, true)
+			if seen != nil && benchmarkIdentity(seen) != id {
+				return errors.Join(errReadinessTerminal, errSignInCopyJournal)
+			}
+			if seen != nil {
+				return errSignInCopyJournal
+			}
+			return err
+		})
+	}
+	return removeScratch(ctx, j.c, j.mutationSource(), resource, signInCopyNamespace, path+id.Name, actual)
 }

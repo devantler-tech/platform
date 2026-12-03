@@ -46,7 +46,7 @@ func signInCopyGate(run, source string) object {
 func signInCopyPod(run, source, node, generation string) object {
 	const guardedCopy = `set -eu
 printf '%s\n' CODEX_SIGN_IN_COPY=WAITING_FOR_ISOLATION
-remaining=360
+remaining=600
 while test "$remaining" -gt 0 && test "$(cat /gate/state)" != "$4"; do
   sleep 1
   remaining=$((remaining - 1))
@@ -76,7 +76,7 @@ set -- "$1" "$2" "$3"
 		},
 		"spec": object{
 			"restartPolicy": "Never", "automountServiceAccountToken": false, "enableServiceLinks": false,
-			"hostUsers": true, "activeDeadlineSeconds": float64(600), "dnsPolicy": "None",
+			"hostUsers": true, "activeDeadlineSeconds": float64(900), "dnsPolicy": "None",
 			"dnsConfig": object{"nameservers": []any{"127.0.0.1"}},
 			"securityContext": object{
 				"runAsNonRoot": true, "runAsUser": float64(65532), "runAsGroup": float64(65532),

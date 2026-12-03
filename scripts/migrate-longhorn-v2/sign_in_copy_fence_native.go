@@ -15,38 +15,77 @@ import (
 
 func (j *signInCopyJournal) installCopyFence(ctx context.Context, executor string) (object, error) {
 	record := j.record
+	if !signInCopyBeforeTarget(record) && record.Phase != "target-reused" {
+		return nil, errSignInCopyJournal
+	}
 	desired := signInCopyFence(record.Run, record.Source, executor)
 	owner := record.Run + ":" + record.Source
-	if err := j.advance(ctx, "policy-create-requested", nil); err != nil {
-		return nil, err
+	name := text(desired, "metadata", "name")
+	if record.Phase == "qualified" {
+		for _, kind := range []string{keeperPolicyKind, keeperBindingKind} {
+			seen, err := j.c.get(ctx, kind, "", name, true)
+			if err != nil || seen != nil {
+				return nil, errors.Join(err, errSignInCopyJournal)
+			}
+		}
+		if err := j.advance(ctx, "policy-create-requested", nil); err != nil {
+			return nil, err
+		}
 	}
-	policy, err := j.c.create(ctx, record.Source, desired)
+	policy, err := j.readOrCreateFenceObject(ctx, keeperPolicyKind, desired, j.record.Phase == "policy-create-requested")
 	policyID := benchmarkIdentity(policy)
 	if err != nil || !matchesOwnedBenchmarkPolicy(policy, desired, policyID.UID) ||
-		text(policy, "metadata", "annotations", signInCopyOwner) != owner {
+		j.record.Policy != (benchmarkResource{}) && j.record.Policy != policyID {
 		return nil, errors.Join(err, errSignInCopyJournal)
 	}
-	if err := j.advance(ctx, "binding-create-requested", func(r *signInCopyRecord) {
-		r.Policy = policyID
-	}); err != nil {
-		return nil, err
+	if j.record.Phase == "policy-create-requested" {
+		if err := j.advance(ctx, "binding-create-requested", func(r *signInCopyRecord) {
+			r.Policy = policyID
+		}); err != nil {
+			return nil, err
+		}
 	}
-	name := text(desired, "metadata", "name")
 	bindingSpec := benchmarkDenyBinding(name, policyID.UID)
 	valueObject(bindingSpec, "metadata")["annotations"] = object{signInCopyOwner: owner}
-	binding, err := j.c.create(ctx, record.Source, bindingSpec)
+	binding, err := j.readOrCreateFenceObject(ctx, keeperBindingKind, bindingSpec, j.record.Phase == "binding-create-requested")
 	bindingID := benchmarkIdentity(binding)
 	receipt := benchmarkFenceReceipt{PolicyUID: policyID.UID, BindingUID: bindingID.UID}
 	if err != nil || !matchesOwnedBenchmarkFence(policy, binding, desired, receipt) ||
-		text(binding, "metadata", "annotations", signInCopyOwner) != owner {
+		j.record.Binding != (benchmarkResource{}) && j.record.Binding != bindingID {
 		return nil, errors.Join(err, errSignInCopyJournal)
 	}
-	if err := j.advance(ctx, "fence-installed", func(r *signInCopyRecord) {
-		r.Binding = bindingID
-	}); err != nil {
-		return nil, err
+	if j.record.Phase == "binding-create-requested" {
+		if err := j.advance(ctx, "fence-installed", func(r *signInCopyRecord) {
+			r.Binding = bindingID
+		}); err != nil {
+			return nil, err
+		}
 	}
 	return desired, nil
+}
+
+// A create can commit before its response is delivered. Only a journaled
+// create intent permits recovery by exact owner, object or policy binding.
+func (j signInCopyJournal) readOrCreateFenceObject(ctx context.Context, kind string, desired object, canCreate bool) (object, error) {
+	name := text(desired, "metadata", "name")
+	seen, err := j.c.get(ctx, kind, "", name, true)
+	if err != nil {
+		return nil, err
+	}
+	var writeErr error
+	if seen == nil && canCreate {
+		if _, err := j.current(ctx); err != nil {
+			return nil, err
+		}
+		_, writeErr = j.c.create(ctx, j.mutationSource(), desired)
+		seen, err = j.c.get(ctx, kind, "", name, false)
+	}
+	if err != nil || !recoveredNativeObject(seen, text(desired, "apiVersion"), text(desired, "kind"), "") ||
+		text(seen, "metadata", "name") != name ||
+		text(seen, "metadata", "annotations", signInCopyOwner) != j.record.Run+":"+j.record.Source {
+		return nil, errors.Join(err, writeErr, errSignInCopyJournal)
+	}
+	return seen, nil
 }
 
 func (j *signInCopyJournal) proveCopyFence(ctx context.Context, policy, authorizedPod object, before []benchmarkAPIServer) (benchmarkAdmissionEpoch, error) {
@@ -54,7 +93,7 @@ func (j *signInCopyJournal) proveCopyFence(ctx context.Context, policy, authoriz
 	var lastProof error
 	receipt := benchmarkFenceReceipt{PolicyUID: j.record.Policy.UID, BindingUID: j.record.Binding.UID}
 	err := waitReadyWithin(ctx, 75*time.Second, func(ctx context.Context) error {
-		epoch, lastProof = proveReferenceFenceForRoster(ctx, j.c, j.record.Source, "", policy, receipt, before,
+		epoch, lastProof = proveReferenceFenceForRoster(ctx, j.c, j.mutationSource(), "", policy, receipt, before,
 			func(ctx context.Context, direct *http.Client, endpoint *url.URL) error {
 				return probeSignInCopyFence(ctx, direct, endpoint, policy, authorizedPod)
 			})
@@ -99,14 +138,17 @@ func signInSourceHoldFence(policy object) object {
 }
 
 func (j *signInCopyJournal) releaseCopiedDestination(ctx context.Context, fence object, roster []benchmarkAPIServer) error {
-	if j.record.Phase != "copy-verified" || j.record.PV.UID == "" || j.record.Volume.UID == "" {
+	if (j.record.Phase != "copy-verified" && j.record.Phase != "original-only-fence-requested") ||
+		j.record.PV.UID == "" || j.record.Volume.UID == "" {
 		return errSignInCopyJournal
 	}
 	if err := j.proveDetachedCopy(ctx); err != nil {
 		return err
 	}
-	if err := j.advance(ctx, "original-only-fence-requested", nil); err != nil {
-		return err
+	if j.record.Phase == "copy-verified" {
+		if err := j.advance(ctx, "original-only-fence-requested", nil); err != nil {
+			return err
+		}
 	}
 	r := j.record
 	policy, err := j.c.get(ctx, keeperPolicyKind, "", r.Policy.Name, false)
@@ -118,20 +160,24 @@ func (j *signInCopyJournal) releaseCopiedDestination(ctx context.Context, fence 
 		return err
 	}
 	receipt := benchmarkFenceReceipt{PolicyUID: r.Policy.UID, BindingUID: r.Binding.UID}
-	if !matchesOwnedBenchmarkFence(policy, binding, fence, receipt) ||
+	updated := signInSourceHoldFence(fence)
+	fullFence := matchesOwnedBenchmarkFence(policy, binding, fence, receipt)
+	if (!fullFence && !matchesOwnedBenchmarkFence(policy, binding, updated, receipt)) ||
 		text(policy, "metadata", "annotations", signInCopyOwner) != r.Run+":"+r.Source ||
 		text(binding, "metadata", "annotations", signInCopyOwner) != r.Run+":"+r.Source {
 		return errSignInCopyJournal
 	}
-	updated := signInSourceHoldFence(fence)
-	if err := sourceCurrent(ctx, j.c.run, r.Source); err != nil {
-		return err
+	var writeErr error
+	if fullFence {
+		if err := sourceCurrent(ctx, j.c.run, j.mutationSource()); err != nil {
+			return err
+		}
+		writeErr = j.c.patch(ctx, keeperPolicyKind, "", policy,
+			object{"op": "test", "path": "/spec/validations", "value": value(fence, "spec", "validations")},
+			object{"op": "replace", "path": "/spec/validations", "value": value(updated, "spec", "validations")})
 	}
-	writeErr := j.c.patch(ctx, keeperPolicyKind, "", policy,
-		object{"op": "test", "path": "/spec/validations", "value": value(fence, "spec", "validations")},
-		object{"op": "replace", "path": "/spec/validations", "value": value(updated, "spec", "validations")})
 	err = waitReadyWithin(ctx, 75*time.Second, func(ctx context.Context) error {
-		_, err := proveReferenceFenceForRoster(ctx, j.c, r.Source, "", updated, receipt, roster,
+		_, err := proveReferenceFenceForRoster(ctx, j.c, j.mutationSource(), "", updated, receipt, roster,
 			func(ctx context.Context, c *http.Client, endpoint *url.URL) error {
 				return probeSignInSourceHold(ctx, c, endpoint, updated)
 			})

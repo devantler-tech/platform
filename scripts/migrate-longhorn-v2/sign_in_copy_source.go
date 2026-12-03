@@ -117,6 +117,10 @@ func verifySignInCopyStorage(claim, pv, volume, tickets object, csi []object) bo
 }
 
 func observeSignInCopyQuiescence(ctx context.Context, c client) error {
+	return observeSignInCopyQuiescenceExcept(ctx, c, benchmarkResource{})
+}
+
+func observeSignInCopyQuiescenceExcept(ctx context.Context, c client, copyPod benchmarkResource) error {
 	crons, err := c.list(ctx, "cronjobs", signInCopyNamespace)
 	if err != nil {
 		return err
@@ -128,6 +132,11 @@ func observeSignInCopyQuiescence(ctx context.Context, c client) error {
 	pods, err := c.list(ctx, "pods", signInCopyNamespace)
 	if err != nil {
 		return err
+	}
+	if copyPod != (benchmarkResource{}) {
+		pods = slices.DeleteFunc(pods, func(pod object) bool {
+			return benchmarkIdentity(pod) == copyPod && text(pod, "kind") == "Pod"
+		})
 	}
 	return verifySignInCopyQuiescence(crons, jobs, pods)
 }
