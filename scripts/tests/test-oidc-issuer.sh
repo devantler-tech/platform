@@ -13,7 +13,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-app="${root}/k8s/providers/hetzner/apps/oidc-issuer"
+app="${root}/k8s/providers/hetzner/infrastructure/oidc-issuer"
 # Under TMPDIR, so a local Docker VM that shares only the home folder can mount it.
 work="$(mktemp -d "${TMPDIR:-/tmp}/oidc-issuer.XXXXXX")"
 container=''
@@ -99,7 +99,8 @@ check() {
 kubectl kustomize "${app}" | yq -o=json -I=0 '.' | jq -s '.' >"${work}/app.json" || fail 'the app does not render'
 reason="$(check "${work}/app.json")" || fail 'the checks did not run'
 [[ -z "${reason}" ]] || fail "${reason}"
-grep -Fxq '  - oidc-issuer/' "${root}/k8s/providers/hetzner/apps/kustomization.yaml" || fail 'the app is not in the production apps overlay'
+grep -Fxq '  - oidc-issuer/' "${root}/k8s/providers/hetzner/infrastructure/kustomization.yaml" ||
+  fail 'the issuer is missing from production infrastructure'
 # Nothing outside the app may lead here, answer for this host, open the namespace or bind the account. So
 # nothing there names any of them, in whatever kind of file and however it is written. The one exception
 # is the token broker, which verifies this issuer's tokens: three of its files, each of exactly the
@@ -107,10 +108,11 @@ grep -Fxq '  - oidc-issuer/' "${root}/k8s/providers/hetzner/apps/kustomization.y
 # named_elsewhere <root>: the files outside the app, below <root>/k8s, that name the issuer.
 named_elsewhere() {
   local broker="$1/k8s/providers/hetzner/apps/github-broker" file want
-  grep -rlE 'oidc-issuer|oidc\.(\$\{[A-Za-z_]+[}:]|platform\.devantler\.tech)' "$1/k8s" | grep -v "^$1/k8s/providers/hetzner/apps/oidc-issuer/" |
+  grep -rlE 'oidc-issuer|oidc\.(\$\{[A-Za-z_]+[}:]|platform\.devantler\.tech)' "$1/k8s" |
     while IFS= read -r file; do
       case "${file}" in
-        "$1/k8s/providers/hetzner/apps/kustomization.yaml") continue ;;
+        "$1/k8s/bases/infrastructure/oidc-issuer/"* | "$1/k8s/providers/hetzner/infrastructure/oidc-issuer/"* | \
+          "$1/k8s/providers/hetzner/infrastructure/kustomization.yaml") continue ;;
         "${broker}/server/config-map-gate.yaml") want='ConfigMap github-broker' ;;
         "${broker}/server/deployment.yaml") want='Deployment github-broker' ;;
         "${broker}/cilium-network-policy.yaml") want='CiliumNetworkPolicy github-broker' ;;
