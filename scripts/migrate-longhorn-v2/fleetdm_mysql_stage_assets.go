@@ -67,7 +67,8 @@ sleep 180
 				"volumeMounts": []any{object{"name": "destination", "mountPath": "/destination"}},
 				"securityContext": object{
 					"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "runAsNonRoot": true,
-					"capabilities": object{"drop": []any{"ALL"}}, "seccompProfile": object{"type": "RuntimeDefault"},
+					"seLinuxOptions": object{}, "capabilities": object{"drop": []any{"ALL"}},
+					"seccompProfile": object{"type": "RuntimeDefault"},
 				},
 				"resources": object{
 					"requests": object{"cpu": "50m", "memory": "32Mi"},

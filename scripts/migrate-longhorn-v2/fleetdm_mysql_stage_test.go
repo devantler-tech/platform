@@ -95,4 +95,7 @@ func TestFleetDMStageProbeCannotMountTheOriginalOrUseApplicationCredentials(t *t
 		value(pod, "spec", "securityContext", "fsGroup") != float64(999) {
 		t.Fatal("the stage probe must mount only its V2 destination as MySQL UID 999 without credentials")
 	}
+	if options := valueObject(container, "securityContext", "seLinuxOptions"); options == nil || len(options) != 0 {
+		t.Fatal("the stage probe must declare the production container SELinux baseline")
+	}
 }
