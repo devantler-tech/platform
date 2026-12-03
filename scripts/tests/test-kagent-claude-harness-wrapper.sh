@@ -12,7 +12,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-context="${root}/scripts/kagent-claude-harness"
+context="${root}/scripts/kagent-harness"
 dockerfile="${context}/Dockerfile"
 installer="${context}/install-tools.sh"
 publisher="${root}/.github/workflows/publish-kagent-claude-harness.yaml"
@@ -102,7 +102,7 @@ grep -Fq 'test "$(git -C /tmp/src rev-parse HEAD)" = "${AGENT_PLUGINS_COMMIT}"' 
   fail 'the build does not check it fetched the pinned commit'
 manager="$(jq -c '[.customManagers[] | select(.depNameTemplate == "devantler-tech/agent-plugins")
   | select(.datasourceTemplate == "github-digest" and .currentValueTemplate == "main")
-  | select(any(.managerFilePatterns[]; . == "/^scripts/kagent-claude-harness/Dockerfile$/"))
+  | select(any(.managerFilePatterns[]; . == "/^scripts/kagent-harness/Dockerfile$/"))
   | select(any(.matchStrings[]; startswith("ARG AGENT_PLUGINS_COMMIT=")))] | length' \
   "${root}/.github/renovate.json")"
 [[ "${manager}" == 1 ]] || fail 'Renovate does not move the plugin commit'

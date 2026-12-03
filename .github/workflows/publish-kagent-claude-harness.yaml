@@ -2,7 +2,7 @@
 name: Publish kagent harness images
 
 # Agentic Engineer and Agent Improver use the same tools with their native
-# Claude and Codex harnesses (scripts/kagent-claude-harness/Dockerfile,
+# Claude and Codex harnesses (scripts/kagent-harness/Dockerfile,
 # devantler-tech/monorepo#4867). Pull requests build it; main publishes and
 # signs one immutable image, which the lane's Harness pins by digest.
 "on":
@@ -10,13 +10,13 @@ name: Publish kagent harness images
     branches: [main]
     paths:
       - .github/workflows/publish-kagent-claude-harness.yaml
-      - scripts/kagent-claude-harness/**
+      - scripts/kagent-harness/**
       - scripts/tests/claude-lane-sandbox/**
   push:
     branches: [main]
     paths:
       - .github/workflows/publish-kagent-claude-harness.yaml
-      - scripts/kagent-claude-harness/**
+      - scripts/kagent-harness/**
   workflow_dispatch:
 
 permissions: {}
@@ -26,7 +26,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  CONTEXT: scripts/kagent-claude-harness
+  CONTEXT: scripts/kagent-harness
 
 jobs:
   build:
