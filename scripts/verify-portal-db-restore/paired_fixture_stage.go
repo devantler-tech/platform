@@ -124,9 +124,13 @@ func (k client) stagePairedFixtureImport(run, directory string, authority paired
 
 func (k client) verifyRestoredPairedPortal(binding pairedRestoreBinding, sql string) bool {
 	ns := pairedRestoreNamespace + binding.Run
+	return k.fixtureIdentityAbsent(binding.Run, ns) && k.readPairedFixturePortal(binding, sql) && k.fixtureIdentityAbsent(binding.Run, ns)
+}
+
+func (k client) readPairedFixturePortal(binding pairedRestoreBinding, sql string) bool {
+	ns := pairedRestoreNamespace + binding.Run
 	dest := pairedFixtureDestination{cluster: "portal-restore", database: databaseName, revision: binding.Portal}
-	if !strings.HasPrefix(sql, "BEGIN READ ONLY;\n") || !k.matchesPairedRestoreBinding(binding) ||
-		!k.fixtureIdentityAbsent(binding.Run, ns) {
+	if !strings.HasPrefix(sql, "BEGIN READ ONLY;\n") || !k.matchesPairedRestoreBinding(binding) {
 		return false
 	}
 	before, err := k.pairedFixturePrimary(binding.Run, ns, dest)
@@ -141,5 +145,5 @@ func (k client) verifyRestoredPairedPortal(binding pairedRestoreBinding, sql str
 		return false
 	}
 	after, err := k.pairedFixturePrimary(binding.Run, ns, dest)
-	return err == nil && before == after && k.matchesPairedRestoreBinding(binding) && k.fixtureIdentityAbsent(binding.Run, ns)
+	return err == nil && before == after && k.matchesPairedRestoreBinding(binding)
 }
