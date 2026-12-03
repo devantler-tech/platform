@@ -4,7 +4,7 @@ package main
 // deployment).
 const webmailClientID = "bulwark"
 
-// webmailLanguages are those of Bulwark 1.22.0 (i18n/routing.ts). A test fails when the
+// webmailLanguages are those of Bulwark 1.22.1 (i18n/routing.ts). A test fails when the
 // deployed version is another one.
 var webmailLanguages = []string{"ar", "ca", "cs", "da", "de", "el", "en", "es", "et", "fa", "fr", "he", "hu", "it", "ja", "ko", "lv", "mn", "nb", "nl", "nn", "pl", "pt", "ro", "ru", "sk", "sv", "th", "tr", "uk", "vi", "zh", "zh-TW"}
 
