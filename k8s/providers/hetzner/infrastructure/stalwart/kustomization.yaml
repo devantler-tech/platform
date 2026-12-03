@@ -4,8 +4,6 @@ kind: Kustomization
 # documents the storage transition and recovery procedure.
 resources:
   - server/
-transformers:
-  - annotations-transformer-flux-handoff.yaml
 patches:
   - target:
       group: apps

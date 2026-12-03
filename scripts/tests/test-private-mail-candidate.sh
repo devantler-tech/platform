@@ -42,7 +42,7 @@ run() {
     --mount "type=bind,source=$scratch/${store:-data},target=/var/lib/stalwart" \
     --mount "type=bind,source=$scratch/tmp,target=/tmp" "$@"
 }
-setup() { run "$image" --hostname=mail.example.test >"$scratch/setup.log" 2>&1; }
+setup() { run "$image" --hostname=mail.example.test "$@" >"$scratch/setup.log" 2>&1; }
 serve() {
   run --detach --name "$name" --entrypoint /usr/local/bin/stalwart "$image" --config /etc/stalwart/config.json >/dev/null
   ready
@@ -92,12 +92,13 @@ reader() {
 }
 # The check runs beside the server, with nothing but the inputs.
 expect_check() {
-  local status=0
+  local expected=$1 message=$2 status=0
+  shift 2
   docker run --rm --network "container:$name" "${isolated[@]}" \
-    --mount "type=bind,source=$scratch/inputs,target=/etc/private-mail,readonly" \
-    --entrypoint /usr/local/bin/private-mail-bootstrap "$image" check --url http://127.0.0.1:8080 --hostname=mail.example.test >"$scratch/check.log" 2>&1 || status=$?
-  if [ "$status" != "$1" ] || ! grep -Fq "$2" "$scratch/check.log"; then
-    fail "the drift check ended with $status, want $1 and: $2"
+    --mount "type=bind,source=$scratch/${check_inputs:-inputs},target=/etc/private-mail,readonly" \
+    --entrypoint /usr/local/bin/private-mail-bootstrap "$image" check --url http://127.0.0.1:8080 --hostname=mail.example.test "$@" >"$scratch/check.log" 2>&1 || status=$?
+  if [ "$status" != "$expected" ] || ! grep -Fq "$message" "$scratch/check.log"; then
+    fail "the drift check ended with $status, want $expected and: $message"
   fi
 }
 expect_refusal() {
@@ -113,10 +114,30 @@ webui=$(jq -er .sha256 "$root/scripts/private-mail-config/webui-v1-pins.json")
 
 setup || fail "the setup of an empty volume failed: $(cat "$scratch/setup.log")"
 [ "$(cat "$scratch/data/.private-mail-store-generation")" = 1 ] || fail 'the store is not marked as made by 1.x'
-setup || fail 'the setup of its own store failed'
+setup --webmail-hostname=webmail.example.test || fail 'the setup of its own store failed'
 serve
 expect_check 0 'matches the declared configuration'
 echo 'PASS: the candidate sets up an empty volume, sets it up again and reads it back'
+
+# A key with only the declared read permissions can check the same server
+# without the administrator's password. The secret stays in private files.
+mkdir "$scratch/drift"
+cp "$scratch/inputs/"{settings.json,maintainer-aliases,relay-username} "$scratch/drift/"
+key_permissions="$root/scripts/private-mail-config/testdata/drift-key-permissions.json"
+jq -e 'all(to_entries[]; .value == true and (.key == "authenticate" or (.key | test("^sys[A-Za-z]+(Get|Query)$"))))' "$key_permissions" >/dev/null
+key_request=$(jq -nc --slurpfile permissions "$key_permissions" '
+  [["x:ApiKey/set", {create:{drift:{description:"Drift proof", permissions:{"@type":"Replace", permissions:$permissions[0]}}}}, "0"]]')
+jmap "$key_request" | jq -erj '.methodResponses[0][1].created.drift.secret' >"$scratch/drift/drift-api-key"
+check_inputs=drift expect_check 0 'matches the declared configuration' --api-key --webmail-hostname=webmail.example.test
+printf 'header = "Authorization: Bearer %s"\n' "$(cat "$scratch/drift/drift-api-key")" |
+  docker exec -i "$name" curl --fail --silent --max-time 10 --config - --header 'Content-Type: application/json' \
+    --data-binary '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:Calendar/set",{"update":{"singleton":{"shareFreeBusy":false}}},"0"]]}' http://127.0.0.1:8080/jmap |
+  jq -e '.methodResponses[0] | .[0] == "error" and .[1].type == "forbidden"' >/dev/null
+change Calendar '{"update":{"singleton":{"shareFreeBusy":true}}}'
+check_inputs=drift expect_check 1 'drift in Calendar:' --api-key --webmail-hostname=webmail.example.test
+change Calendar '{"update":{"singleton":{"shareFreeBusy":false}}}'
+check_inputs=drift expect_check 0 'matches the declared configuration' --api-key --webmail-hostname=webmail.example.test
+echo 'PASS: the scoped key checks the declared configuration and reports drift'
 
 imported='[]'
 for ((attempt = 0; attempt < 30; attempt++)); do

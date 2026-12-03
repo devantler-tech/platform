@@ -36,24 +36,11 @@ spec:
   # KRO reports readiness via `status.state: Active|Inactive`, so teach Flux to
   # health-check RGDs by that field via a CEL expression.
   healthCheckExprs:
-    # Stalwart's prepared WaitForFirstConsumer claims can stay Pending until
-    # selected for service. Serving claims must bind before Flux reports Ready.
     - apiVersion: v1
       kind: PersistentVolumeClaim
       failed: has(status.phase) && status.phase == 'Lost'
       current: >-
-        !has(metadata.deletionTimestamp) && has(status.phase) &&
-        (status.phase == 'Bound' ||
-          (status.phase == 'Pending' && metadata.namespace == 'private-mail' &&
-           has(metadata.labels) && 'platform.devantler.tech/storage-stage' in metadata.labels &&
-           metadata.labels['platform.devantler.tech/storage-stage'] == 'prepared' &&
-           has(spec.storageClassName) &&
-           ((metadata.name == 'private-mail-data' && spec.storageClassName == 'longhorn-wffc') ||
-            (metadata.name == 'email-data-encrypted' && spec.storageClassName == 'email-encrypted') ||
-            (metadata.name == 'email-data-encrypted-v2' && spec.storageClassName == 'email-encrypted-v2') ||
-            (metadata.name == 'email-data-encrypted-1x' && spec.storageClassName == 'email-encrypted-v2')) &&
-           !has(spec.volumeName) &&
-           (!has(metadata.annotations) || !('volume.kubernetes.io/selected-node' in metadata.annotations))))
+        !has(metadata.deletionTimestamp) && has(status.phase) && status.phase == 'Bound'
     # `Active` alone stays true from the previous generation while kro is still
     # regenerating the instance CRD from a changed graph. Wait until kro reports
     # Ready for THIS generation, so `apps` never applies an instance against the

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prove the Codex lane's limits (k8s/providers/hetzner/apps/codex-engineer, devantler-tech/monorepo#4941).
+# Prove the Codex subscription binding's limits (devantler-tech/monorepo#4941).
 #
 # 1. Its rendered manifests: suspended, one run at a time, no API key or other Secret, and a network
 #    policy that names the same hosts for addresses, TLS names and lookups, without the per-token API.
@@ -10,7 +10,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-lane="${root}/k8s/providers/hetzner/apps/codex-engineer"
+lane="${root}/k8s/providers/hetzner/infrastructure/agents/codex-subscription"
 work="$(mktemp -d)"
 container=""
 completed=0
