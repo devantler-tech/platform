@@ -1,11 +1,9 @@
-# GitHub, to read the monorepo. The gateway replaces the Authorization header of
-# every request that has one with a token that can only read, so a run holds no
-# GitHub credential and cannot send one it was handed, for example by a text it
-# read.
+# The gateway replaces placeholder credentials for GitHub API and Git HTTPS.
+# Each provider binds the rules to its own GitHub credential.
 apiVersion: api.kagent.dev/v1alpha3
 kind: EgressPolicy
 metadata:
-  name: claude-engineer-github
+  name: github
   namespace: agentic-engineer
 spec:
   destinations:
@@ -14,12 +12,12 @@ spec:
         header: Authorization
         prefix: "Bearer "
         secretKeyRef:
-          name: brokered-claude-github-token
+          name: brokered-github-token
           key: token
     - origin: https://github.com
       authentication:
         header: Authorization
         prefix: "Basic "
         secretKeyRef:
-          name: brokered-claude-github-token
+          name: brokered-github-token
           key: basic
