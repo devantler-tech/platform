@@ -729,7 +729,8 @@ func main() {
 				mode = "prepare-paired-fixture-dex-client"
 			case "--prepare-paired-fixture-guard", "--plan-paired-fixture-guard-edge", "--plan-paired-fixture-guard-denylist",
 				"--prepare-paired-fixture-replay", "--verify-paired-fixture-removal", "--verify-paired-fixture-entry-hold",
-				"--verify-paired-fixture-post-replay-hold", "--replay-paired-fixture-removal", "--plan-paired-fixture-sign-in":
+				"--verify-paired-fixture-post-replay-hold", "--replay-paired-fixture-removal", "--plan-paired-fixture-sign-in",
+				"--probe-paired-fixture-sign-in":
 				mode = os.Args[1][2:]
 			case "--retire-paired-fixture-bootstrap":
 				mode = "retire-paired-fixture-bootstrap"
@@ -768,6 +769,18 @@ func main() {
 		}}
 		stage = mode
 		switch mode {
+		case "probe-paired-fixture-sign-in":
+			inputs, err := os.OpenRoot(restoredSignInMount)
+			if err != nil {
+				return refusal{"fixture-sign-in-mount"}
+			}
+			defer func() { _ = inputs.Close() }()
+			if err := runRestoredSignInProbe(ctx, run, inputs); err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(object{
+				"run": run, "source": sha, "removedRejected": true, "controlWorkspace": "fictional-shared", "operatorAccessDenied": true,
+			})
 		case "verify-paired-fixture-entry-hold":
 			var input pairedFixtureHeldEntryInput
 			if !readPairedRestoreInput(os.Stdin, &input) {
