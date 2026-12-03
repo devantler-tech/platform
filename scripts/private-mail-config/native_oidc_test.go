@@ -15,7 +15,7 @@ func nativeOIDCInputs(t *testing.T, issuer string) (inputs, error) {
 	flags.SetOutput(io.Discard)
 	var names deploymentNames
 	names.register(flags)
-	if err := flags.Parse([]string{"--runtime-version=1.2.1", "--web-hostname=mail.platform.example.test", "--oidc-issuer=" + issuer}); err != nil {
+	if err := flags.Parse([]string{"--runtime-version=1.2.1", "--web-hostname=mail.platform.example.test", "--webmail-hostname=webmail.platform.example.test", "--oidc-issuer=" + issuer}); err != nil {
 		return inputs{}, err
 	}
 	v := fixture()
@@ -38,7 +38,7 @@ func TestNativeOIDCPlanKeepsStrictDirectoryAndIndependentRecovery(t *testing.T) 
 	if directory["issuerUrl"] != issuer || directory["claimUsername"] != "email" ||
 		directory["allowInvalidCerts"] != false || directory["skipAudienceValidation"] != false ||
 		directory["allowIdTokenClaims"] != false || directory["opaqueTokenValidation"] != "none" || directory["unscopedTokens"] != "reject" ||
-		!policyMatches(map[string]any{client: true}, directory["acceptedAudiences"], "acceptedAudiences") {
+		!policyMatches(map[string]any{client: true, "company-mail-webmail": true}, directory["acceptedAudiences"], "acceptedAudiences") {
 		t.Fatal("the serving directory is not restricted to the declared issuer and audience")
 	}
 	web := plan["Application"].Value["webadmin"].(map[string]any)
@@ -78,6 +78,19 @@ func TestNativeOIDCRefusesForeignIssuerAndOlderSchema(t *testing.T) {
 	v.RuntimeVersion = "0.16.27"
 	if _, err := render(v); err == nil {
 		t.Fatal("legacy Stalwart accepted a native OIDC plan")
+	}
+}
+
+func TestNativeOIDCRequiresDistinctAdministrationAndWebmailHosts(t *testing.T) {
+	v, err := nativeOIDCInputs(t, "https://dex.platform.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, host := range []string{"", v.webHostname} {
+		v.webmailHostname = host
+		if _, err := render(v); err == nil {
+			t.Fatalf("accepted native OIDC without a separate webmail host: %q", host)
+		}
 	}
 }
 

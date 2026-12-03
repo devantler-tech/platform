@@ -44,7 +44,7 @@ type inputs struct {
 	// webmailHostname is the webmail's public host, given only by the deployment's
 	// --webmail-hostname flag. A 1.x server refuses a webmail that is not registered.
 	webmailHostname string
-	// oidcIssuer names the reviewed issuer for native administration sign-in.
+	// oidcIssuer names the reviewed issuer for webmail and administration.
 	oidcIssuer string
 	// nativeOIDCInstalled records the managed application binding seen before replay.
 	nativeOIDCInstalled bool
@@ -121,7 +121,8 @@ func render(v inputs) ([]byte, error) {
 	if v.webmailHostname != "" && !hostnameUnder(v.webmailHostname, v.Domain) {
 		return nil, errConfiguration
 	}
-	if v.oidcIssuer != "" && (!profile.v1 || !hostnameUnder(oidcIssuerHost(v.oidcIssuer), v.Domain) || v.webHostname == "") {
+	if v.oidcIssuer != "" && (!profile.v1 || !hostnameUnder(oidcIssuerHost(v.oidcIssuer), v.Domain) ||
+		v.webHostname == "" || v.webmailHostname == "" || v.webHostname == v.webmailHostname) {
 		return nil, errConfiguration
 	}
 	seen := map[string]bool{}
@@ -416,7 +417,9 @@ func render(v inputs) ([]byte, error) {
 			update("Encryption", map[string]any{"gatewayEnable": false, "harvestKeys": expression("false")}),
 			update("Calendar", map[string]any{"shareFreeBusy": false}),
 		)
-		operations = append(operations, webmailRegistration(v.webmailHostname)...)
+		if v.oidcIssuer == "" {
+			operations = append(operations, webmailRegistration(v.webmailHostname)...)
+		}
 	}
 	operations = append(operations, update("SpamSettings", map[string]any{"spamFilterRulesUrl": "file://" + rulesPath}))
 	var output bytes.Buffer

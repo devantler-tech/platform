@@ -66,7 +66,7 @@ func (n *deploymentNames) register(f *flag.FlagSet) {
 	f.Var(&n.webHostname, "web-hostname", "public web host of the mail server")
 	f.Var(&n.webmailHostname, "webmail-hostname", "public host of the webmail, registered with a 1.x server")
 	f.Var(&n.runtimeVersion, "runtime-version", "server version; overrides the settings runtimeVersion")
-	f.Var(&n.oidcIssuer, "oidc-issuer", "HTTPS issuer for the dedicated native administration client")
+	f.Var(&n.oidcIssuer, "oidc-issuer", "HTTPS issuer for the webmail and administration clients")
 	f.BoolVar(&n.migratedStore, "migrated-store", false, "require a store that the migration finished")
 }
 

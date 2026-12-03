@@ -3,6 +3,7 @@ package main
 import "strings"
 
 const nativeOIDCClientID = "company-mail-admin"
+const webmailOIDCClientID = "company-mail-webmail"
 
 type oidcIssuerOption struct{ value string }
 
@@ -24,9 +25,8 @@ func oidcIssuerHost(value string) string {
 	return host
 }
 
-// nativeOIDCPlan binds the application and its two authorization servers to
-// one public client. The internal registration keeps the recovery administrator
-// independent of the external directory.
+// nativeOIDCPlan accepts only the external administration and webmail audiences.
+// Keep their existing local registrations available for independent recovery.
 func nativeOIDCPlan(v inputs) []map[string]any {
 	authentication := map[string]any{"@type": "update", "object": "Authentication", "value": map[string]any{"directoryId": nil}}
 	if v.oidcIssuer == "" {
@@ -37,7 +37,7 @@ func nativeOIDCPlan(v inputs) []map[string]any {
 	directory := map[string]any{
 		"@type": "Oidc", "description": "Company Email identity provider", "issuerUrl": v.oidcIssuer,
 		"claimUsername": "email", "claimName": nil, "claimGroups": nil, "usernameDomain": nil,
-		"acceptedAudiences": map[string]bool{nativeOIDCClientID: true},
+		"acceptedAudiences": map[string]bool{nativeOIDCClientID: true, webmailOIDCClientID: true},
 		"allowInvalidCerts": false, "skipAudienceValidation": false, "allowIdTokenClaims": false,
 		"lenientIssuerMatch": false, "opaqueTokenValidation": "none", "unscopedTokens": "reject",
 	}
@@ -52,7 +52,7 @@ func nativeOIDCPlan(v inputs) []map[string]any {
 	}
 	return []map[string]any{
 		{"@type": "upsert", "object": "Directory", "matchOn": []string{"description"}, "value": map[string]any{directoryRef: directory}},
-		{"@type": "upsert", "object": "OAuthClient", "matchOn": []string{"clientId"}, "value": map[string]any{"mail-oidc-recovery": client}},
+		{"@type": "upsert", "object": "OAuthClient", "matchOn": []string{"clientId"}, "value": map[string]any{"mail-oidc-recovery": client, "webmail": webmailOAuthClient(v.webmailHostname)}},
 		authentication,
 	}
 }
