@@ -45,8 +45,12 @@ grep -Fq "mv /usr/local/bin/claude ${real}" "${dockerfile}" ||
   fail "the Dockerfile does not move Claude Code to ${real}"
 grep -Fq 'COPY --chmod=0755 claude /usr/local/bin/claude' "${dockerfile}" ||
   fail 'the Dockerfile does not put the wrapper where the harness finds Claude Code'
-grep -Fq "COPY --from=plugin /tmp/src/plugins/agentic-engineering ${plugin}" "${dockerfile}" ||
-  fail "the Dockerfile does not copy the plugin to ${plugin}"
+grep -Fxq 'COPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/' "${dockerfile}" ||
+  fail 'the Dockerfile does not copy the packaged plugin roots into the image'
+grep -Fq "test -f ${plugin}/.claude-plugin/plugin.json" "${dockerfile}" ||
+  fail "the image build does not verify the Claude plugin at ${plugin}"
+grep -Fq '/opt/agent-plugins/agentic-engineering-native/plugin.json' "${dockerfile}" ||
+  fail 'the image build does not verify the Agent Plugins manifest'
 # Every stage pinned by digest, the plugin stage and the image on one kagent harness base, and the
 # plugin pinned by a full commit.
 froms="$(sed -n 's/^FROM \([^ ]*\).*/\1/p' "${dockerfile}")"
