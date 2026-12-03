@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	corootClickHouseMaxRows       = 2048
-	corootClickHouseMaxBytes      = 1024 * 1024
-	clickHouseKeeperExceptionCode = 999
+	corootClickHouseMaxRows         = 2048
+	corootClickHouseMaxBytes        = 1024 * 1024
+	clickHouseKeeperExceptionCode   = 999
+	clickHouseReadOnlyExceptionCode = 242
 )
 
 var errCorootClickHouseStorage = errors.New("the Coroot ClickHouse storage or replication evidence is unverified")
@@ -33,6 +34,7 @@ type corootClickHouseReplica struct {
 	ActiveReplicas, TotalReplicas                        int
 	QueueErrorAbsent, KeeperErrorAbsent                  int
 	QueueErrorCode                                       uint32
+	QueueReadOnlyUpdate                                  int
 	LastQueueUpdateUnix                                  uint64
 	KeeperReadAtUnix                                     uint64
 	ActiveReplicaNames                                   []string
@@ -55,22 +57,28 @@ func (l corootClickHouseEmptyLog) valid() bool {
 
 type corootClickHouseKeeperError struct {
 	LastErrorUnix, ReadAtUnix uint64
+	Count                     uint64 `json:",string"`
 }
 
-func (r corootClickHouseReplica) hasKeeperQueueError() bool {
-	return r.QueueErrorAbsent == 0 && r.QueueErrorCode == clickHouseKeeperExceptionCode
+func (r corootClickHouseReplica) hasRecoverableQueueError() bool {
+	return r.QueueErrorAbsent == 0 &&
+		(r.QueueErrorCode == clickHouseKeeperExceptionCode ||
+			r.QueueErrorCode == clickHouseReadOnlyExceptionCode && r.QueueReadOnlyUpdate == 1)
 }
 
 func (r corootClickHouseReplica) queueHoldReason() string {
 	if r.QueueErrorAbsent == 1 && r.QueueErrorCode == 0 {
 		return ""
 	}
-	// ClickHouse 26.10.3.7 can retain a queue exception after Keeper recovers.
+	// ClickHouse 26.10.3.7 retains the last queue exception after a later
+	// successful update, including when a previously read-only table recovers.
 	// Require later queue progress or independently confirmed current Keeper
 	// reads, and prove that the log and execution queue are caught up.
 	switch {
-	case !r.hasKeeperQueueError():
+	case !r.hasRecoverableQueueError():
 		return "queue exception type is unqualified"
+	case r.QueueErrorCode == clickHouseReadOnlyExceptionCode && r.keeperError.Count == 0:
+		return "local read-only error count unavailable"
 	case r.keeperError.LastErrorUnix == 0:
 		return "local Keeper error time unavailable"
 	case r.needsQuietKeeperRead() && !r.quietKeeperRead:
@@ -98,7 +106,8 @@ func (r corootClickHouseReplica) queueHoldReason() string {
 }
 
 func (r corootClickHouseReplica) needsQuietKeeperRead() bool {
-	return r.hasKeeperQueueError() && (r.keeperError.LastErrorUnix >= r.LastQueueUpdateUnix || r.zeroKeeperCursor())
+	return r.hasRecoverableQueueError() &&
+		(r.QueueErrorCode == clickHouseReadOnlyExceptionCode || r.keeperError.LastErrorUnix >= r.LastQueueUpdateUnix || r.zeroKeeperCursor())
 }
 
 func (r corootClickHouseReplica) zeroKeeperCursor() bool {
@@ -122,7 +131,9 @@ func quietClickHouseKeeperHold(before, after corootClickHouseReplica, members [2
 	case before.Database != after.Database || before.Name != after.Name || before.Engine != after.Engine ||
 		before.Replica != after.Replica || before.KeeperPath != after.KeeperPath:
 		return "the table binding changed between samples"
-	case before.keeperError.LastErrorUnix != after.keeperError.LastErrorUnix:
+	case before.QueueErrorCode != after.QueueErrorCode:
+		return "the queue exception changed between samples"
+	case before.keeperError.LastErrorUnix != after.keeperError.LastErrorUnix || before.keeperError.Count != after.keeperError.Count:
 		return "the local Keeper error changed between samples"
 	case after.KeeperReadAtUnix < before.keeperError.ReadAtUnix:
 		return "the second Keeper sample preceded the first error ledger"

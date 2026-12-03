@@ -12,7 +12,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-context="${root}/scripts/kagent-claude-harness"
+context="${root}/scripts/kagent-harness"
 dockerfile="${context}/Dockerfile"
 installer="${context}/install-tools.sh"
 publisher="${root}/.github/workflows/publish-kagent-claude-harness.yaml"
@@ -59,10 +59,13 @@ while IFS= read -r from; do
   [[ "${from}" != scratch ]] || continue
   [[ "${from}" =~ @sha256:[0-9a-f]{64}$ ]] || fail "a stage is not pinned by digest: ${from}"
 done <<<"${froms}"
-if [[ "$(grep -c '^FROM scratch ' "${dockerfile}")" != 1 ]] ||
+if [[ "$(grep -c '^FROM scratch ' "${dockerfile}")" != 2 ]] ||
   ! grep -Fxq 'FROM scratch AS tools' "${dockerfile}"; then
   fail 'the shared tools stage is not empty at its base'
 fi
+plugin_stage="$(awk '/^FROM / { active = ($NF == "agent-plugin") } active && NF && $1 !~ /^#/' "${dockerfile}")"
+[[ "${plugin_stage}" == $'FROM scratch AS agent-plugin\nCOPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/' ]] ||
+  fail 'the shared OCI plugin image contains more than the plugin files'
 bases="$(grep -F 'ghcr.io/kagent-dev/kagent/claude-harness:' <<<"${froms}" | sort -u || true)"
 [[ "$(grep -c . <<<"${bases}")" -eq 1 ]] || fail "the plugin stage and the image do not share one base: ${bases}"
 [[ "$(tail -n 1 <<<"${froms}")" == "${bases}" ]] || fail 'the image is not built on the kagent Claude harness'
@@ -102,7 +105,7 @@ grep -Fq 'test "$(git -C /tmp/src rev-parse HEAD)" = "${AGENT_PLUGINS_COMMIT}"' 
   fail 'the build does not check it fetched the pinned commit'
 manager="$(jq -c '[.customManagers[] | select(.depNameTemplate == "devantler-tech/agent-plugins")
   | select(.datasourceTemplate == "github-digest" and .currentValueTemplate == "main")
-  | select(any(.managerFilePatterns[]; . == "/^scripts/kagent-claude-harness/Dockerfile$/"))
+  | select(any(.managerFilePatterns[]; . == "/^scripts/kagent-harness/Dockerfile$/"))
   | select(any(.matchStrings[]; startswith("ARG AGENT_PLUGINS_COMMIT=")))] | length' \
   "${root}/.github/renovate.json")"
 [[ "${manager}" == 1 ]] || fail 'Renovate does not move the plugin commit'
@@ -112,12 +115,13 @@ command -v yq >/dev/null || fail 'yq is required'
 harness_image="$(yq '.spec.workload.image' "${root}/k8s/bases/infrastructure/agents/claude/harness.yaml")"
 [[ "${harness_image}" =~ ^ghcr\.io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}$ ]] ||
   fail "the lane's Harness does not run this image by digest: ${harness_image}"
-image_pattern="$(printf 'ghcr.io/devantler-tech/platform-kagent-$%s-harness' '{{ matrix.harness }}')"
-target_expression="$(printf '$%s' '{{ matrix.harness }}')"
+image_pattern="$(printf 'ghcr.io/devantler-tech/platform-kagent-$%s' '{{ matrix.artifact }}')"
+target_expression="$(printf '$%s' '{{ matrix.target }}')"
+publish_targets="$(yq '.jobs.publish.strategy.matrix.include[] | [.target, .artifact] | join(":")' "${publisher}")"
 [[ "$(yq '.jobs.publish.env.IMAGE' "${publisher}")" == "${image_pattern}" &&
-"$(yq '.jobs.publish.strategy.matrix.include[].harness' "${publisher}")" == $'claude\ncodex' &&
+"${publish_targets}" == $'claude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin' &&
 "$(yq '.jobs.publish.steps[] | select(.id == "build").with.target' "${publisher}")" == "${target_expression}" ]] ||
-  fail 'the signed publisher does not build the matching Claude and Codex targets'
+  fail 'the signed publisher does not match the harness and plugin images to their build targets'
 
 # The stub Claude Code records its arguments one per line, then its input, the folder it runs in and
 # GH_TELEMETRY, and exits with $STUB_EXIT.
@@ -227,6 +231,19 @@ mv "${work}/r" "${registry}"
 jq -e --arg path "${native_plugin}" '.plugins["agentic-engineering@devantler-plugins"] ==
   [{scope:"user", installPath:$path, version:"10.0.0"}] and .plugins.other == [1]' "${registry}" >/dev/null ||
   fail 'the registry does not refer to the mounted revision'
+shared_image="${native_image/platform-kagent-claude-harness/platform-kagent-agentic-engineering-plugin}"
+shared_hash="$(printf '%s' "${shared_image}" | sha256sum)"
+shared_volume="${native_mount}/${shared_hash%% *}"
+shared_plugin="${shared_volume}/opt/agent-plugins/agentic-engineering"
+cp -R "${native_volume}" "${shared_volume}"
+printf '32 29 0:30 / %s ro - overlay overlay ro\n' "${shared_volume}" >>"${work}/mountinfo"
+[[ "$(LANE_PLUGIN_OCI="${shared_image}" run shared-native-api '' -p --plugin-dir "${shared_plugin}")" == 0 &&
+"$(args shared-native-api)" == "-p|--plugin-dir|${shared_plugin}|" ]] ||
+  fail 'the API lane did not load the shared plugin package'
+wrong_image="${shared_image/devantler-tech/other}"
+[[ "$(LANE_PLUGIN_OCI="${wrong_image}" run untrusted-native-api '' -p --plugin-dir "${shared_plugin}")" != 0 &&
+! -e "${work}/untrusted-native-api/args" ]] ||
+  fail 'a plugin from an unapproved image was accepted'
 [[ "$(LANE_PLUGIN_OCI="${native_image}" run wrong-native-path '' -p --plugin-dir "${plugin}")" != 0 &&
 ! -e "${work}/wrong-native-path/args" ]] ||
   fail 'a native run fell back to the baked plugin'

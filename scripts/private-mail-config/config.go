@@ -44,6 +44,10 @@ type inputs struct {
 	// webmailHostname is the webmail's public host, given only by the deployment's
 	// --webmail-hostname flag. A 1.x server refuses a webmail that is not registered.
 	webmailHostname string
+	// oidcIssuer names the reviewed issuer for webmail and administration.
+	oidcIssuer string
+	// nativeOIDCInstalled records the managed application binding seen before replay.
+	nativeOIDCInstalled bool
 	// implicitSubmission serves submission with implicit TLS on 465. Only the
 	// deployment's --hostname flag sets it; without it a stored listener is
 	// removed (implicitSubmissionRemoval).
@@ -115,6 +119,10 @@ func render(v inputs) ([]byte, error) {
 		return nil, errConfiguration
 	}
 	if v.webmailHostname != "" && !hostnameUnder(v.webmailHostname, v.Domain) {
+		return nil, errConfiguration
+	}
+	if v.oidcIssuer != "" && (!profile.v1 || !hostnameUnder(oidcIssuerHost(v.oidcIssuer), v.Domain) ||
+		v.webHostname == "" || v.webmailHostname == "" || v.webHostname == v.webmailHostname) {
 		return nil, errConfiguration
 	}
 	seen := map[string]bool{}
@@ -273,11 +281,9 @@ func render(v inputs) ([]byte, error) {
 				"security.loiter-ban": true, "security.ip-blocked": true,
 			},
 		}}),
-		// Declare the existing local authentication state explicitly. A main
-		// recovery must clear a later external directory rather than retain it.
-		update("Authentication", map[string]any{"directoryId": nil}),
-		upsert("Domain", []string{"name"}, map[string]any{"domain": map[string]any{"name": v.Domain, profile.domainEnabled: true, "allowRelaying": false, "catchAllAddress": nil, "subAddressing": map[string]any{"@type": "Disabled"}, "dkimManagement": manualSigningKeys(), "dnsManagement": map[string]any{"@type": "Manual"}}}),
 	}
+	operations = append(operations, nativeOIDCPlan(v)...)
+	operations = append(operations, upsert("Domain", []string{"name"}, map[string]any{"domain": map[string]any{"name": v.Domain, profile.domainEnabled: true, "allowRelaying": false, "catchAllAddress": nil, "subAddressing": map[string]any{"@type": "Disabled"}, "dkimManagement": manualSigningKeys(), "dnsManagement": map[string]any{"@type": "Manual"}}}))
 	if len(newAccounts) != 0 {
 		operations = append(operations, map[string]any{"@type": "create", "object": "Account", "value": newAccounts})
 	}
@@ -289,6 +295,18 @@ func render(v inputs) ([]byte, error) {
 	}
 	if v.domainID != "" {
 		operations = append(operations, signingKeyRemoval(v.domainID))
+	}
+	webAdmin := map[string]any{
+		"description": "Stalwart Web Interface", profile.applicationEnabled: true,
+		"resourceUrl": "file://" + applicationAssetPath(applicationDigest), profile.applicationInterval: int64(30 * 24 * 60 * 60 * 1000),
+		"urlPrefix": map[string]bool{"/admin": true, "/account": true}, "unpackDirectory": nil, "oauthClientId": nil,
+	}
+	if v.nativeOIDCInstalled {
+		webAdmin["oauthScopes"] = map[string]bool{}
+	}
+	if v.oidcIssuer != "" {
+		webAdmin["oauthClientId"] = nativeOIDCClientID
+		webAdmin["oauthScopes"] = map[string]bool{"urn:stalwart:oauth:scope:full": true}
 	}
 	operations = append(operations, []map[string]any{
 		// Address the exact ID returned by the upsert and replace the whole
@@ -327,12 +345,7 @@ func render(v inputs) ([]byte, error) {
 		// list. It is refused everywhere except the maintainer's own upload URL,
 		// so webmail can attach files and save filters (uploadRule).
 		update("Http", httpSettings(v, profile)),
-		upsert("Application", []string{"description"}, map[string]any{"webadmin": map[string]any{
-			"description": "Stalwart Web Interface", profile.applicationEnabled: true,
-			"resourceUrl": "file://" + applicationAssetPath(applicationDigest), profile.applicationInterval: int64(30 * 24 * 60 * 60 * 1000),
-			"urlPrefix":       map[string]bool{"/admin": true, "/account": true},
-			"unpackDirectory": nil, "oauthClientId": nil,
-		}}),
+		upsert("Application", []string{"description"}, map[string]any{"webadmin": webAdmin}),
 		upsert("SieveSystemScript", []string{"name"}, map[string]any{"reply-threading": replyThreading()}),
 		// Upstream keys these on local port 25; the inbound listener is 1025.
 		update("MtaStageData", stageData),
@@ -404,7 +417,9 @@ func render(v inputs) ([]byte, error) {
 			update("Encryption", map[string]any{"gatewayEnable": false, "harvestKeys": expression("false")}),
 			update("Calendar", map[string]any{"shareFreeBusy": false}),
 		)
-		operations = append(operations, webmailRegistration(v.webmailHostname)...)
+		if v.oidcIssuer == "" {
+			operations = append(operations, webmailRegistration(v.webmailHostname)...)
+		}
 	}
 	operations = append(operations, update("SpamSettings", map[string]any{"spamFilterRulesUrl": "file://" + rulesPath}))
 	var output bytes.Buffer

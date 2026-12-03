@@ -16,8 +16,17 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--resolve-binding" {
+		binding, err := resolveRoleStore(os.Getenv("OTEL_RESOURCE_ATTRIBUTES"), os.Getenv("LANE_MEMORY_STORE_BINDINGS"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "lane-state:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("%s %s\n", binding.Role, binding.Origin)
+		return
+	}
 	if len(os.Args) < 3 {
-		fmt.Fprintln(os.Stderr, "lane-state: expected a state origin and the Claude command")
+		fmt.Fprintln(os.Stderr, "lane-state: expected a state origin and a harness command")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -29,6 +38,26 @@ func main() {
 }
 
 func run(ctx context.Context, address string, args []string, stdin io.Reader, stdout, stderr io.Writer) (err error) {
+	runTurn := runClaude
+	var canary *apiCanary
+	if len(args) > 0 {
+		switch args[0] {
+		case "--codex-stdio":
+			runTurn, args = runCodex, args[1:]
+		case "--claude-api-canary":
+			canary, err = newAPICanary(os.Getenv("LANE_CLAUDE_API_CANARY_STARTS"), time.Now())
+			if err != nil {
+				return err
+			}
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, canary.deadline())
+			defer cancel()
+			args = args[1:]
+		}
+	}
+	if len(args) == 0 {
+		return errors.New("missing harness command")
+	}
 	store, err := newStore(address)
 	if err != nil {
 		return err
@@ -72,6 +101,11 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 	if err := store.restore(ctx, workspace); err != nil {
 		return fmt.Errorf("restore state: %w", err)
 	}
+	if canary != nil {
+		if err := canary.admit(ctx, lease, workspace); err != nil {
+			return fmt.Errorf("admit Claude API canary: %w", err)
+		}
+	}
 	archive := filepath.Join(scratch, "state.tar")
 	original, err := writeArchive(workspace, archive)
 	if err != nil {
@@ -89,7 +123,7 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 			cancelProcess()
 		}
 	}()
-	terminal, success, processErr := runClaude(processCtx, args, stdin, stdout, stderr, workspace)
+	terminal, success, processErr := runTurn(processCtx, args, stdin, stdout, stderr, workspace)
 	stopKeeping()
 	if err := <-leaseResult; err != nil {
 		release = false
@@ -104,6 +138,14 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 	}
 	if processErr != nil {
 		return processErr
+	}
+	if canary != nil {
+		if err := checkAPICanaryReply(terminal); err != nil {
+			return err
+		}
+		if err := canary.saveReceipt(workspace); err != nil {
+			return fmt.Errorf("write Claude API canary receipt: %w", err)
+		}
 	}
 
 	updated, err := writeArchive(workspace, archive)
