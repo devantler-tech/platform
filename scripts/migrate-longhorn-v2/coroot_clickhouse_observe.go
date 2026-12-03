@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -53,6 +54,14 @@ SELECT toUnixTimestamp(max(last_error_time)) AS LastErrorUnix,
 FROM system.errors
 WHERE code = 999 AND remote = 0 AND value > 0
 FORMAT JSONEachRow`
+
+const corootClickHouseKeeperLogQuery = `
+SELECT path AS KeeperPath, numChildren AS Children,
+       toString(czxid) AS Created, toString(pzxid) AS Changed
+FROM system.zookeeper
+WHERE path IN {keeper_roots:Array(String)} AND name = 'log'
+ORDER BY path
+LIMIT 2049 FORMAT JSONEachRow`
 
 type corootClickHouseSource struct {
 	Pod     benchmarkResource
@@ -167,6 +176,9 @@ func (c client) readCorootClickHouseReplicaSnapshot(ctx context.Context, member 
 	if err != nil || !slices.ContainsFunc(rows, corootClickHouseReplica.hasKeeperQueueError) {
 		return rows, err
 	}
+	if err := c.readCorootClickHouseEmptyLogs(ctx, member, rows); err != nil {
+		return nil, err
+	}
 	// Read the local error ledger after the queue snapshot to catch errors
 	// raised while that snapshot was being collected.
 	raw, err = c.readCorootClickHouseCatalog(ctx, member, corootClickHouseKeeperErrorQuery)
@@ -183,19 +195,89 @@ func (c client) readCorootClickHouseReplicaSnapshot(ctx context.Context, member 
 	return rows, nil
 }
 
-func (c client) readCorootClickHouseCatalog(ctx context.Context, member corootClickHouseSource, query string) ([]byte, error) {
+func (c client) readCorootClickHouseEmptyLogs(ctx context.Context, member corootClickHouseSource, replicas []corootClickHouseReplica) error {
+	allowed := make(map[string]bool)
+	for _, row := range replicas {
+		if row.hasKeeperQueueError() && row.zeroKeeperCursor() {
+			allowed[row.KeeperPath] = true
+		}
+	}
+	logs := make(map[string]corootClickHouseEmptyLog, len(allowed))
+	// Keep each typed CLI parameter within the operating system's per-argument limit.
+	for batch := range slices.Chunk(slices.Sorted(maps.Keys(allowed)), 8) {
+		raw, err := c.readCorootClickHouseCatalog(ctx, member, corootClickHouseKeeperLogQuery, batch...)
+		if err != nil {
+			return fmt.Errorf("could not read exact Keeper log nodes: %w", errCorootClickHouseStorage)
+		}
+		observed, err := readClickHouseStorageRows[struct {
+			KeeperPath string
+			Children   *int
+			corootClickHouseEmptyLog
+		}](raw)
+		if err != nil || len(observed) != len(batch) {
+			return fmt.Errorf("Keeper did not return every requested log node: %w", errCorootClickHouseStorage)
+		}
+		for _, log := range observed {
+			if _, duplicate := logs[log.KeeperPath]; duplicate || !slices.Contains(batch, log.KeeperPath) ||
+				log.Children == nil || *log.Children < 0 || !log.corootClickHouseEmptyLog.valid() {
+				return fmt.Errorf("Keeper returned an unverified log node: %w", errCorootClickHouseStorage)
+			}
+			logs[log.KeeperPath] = corootClickHouseEmptyLog{}
+			if *log.Children == 0 {
+				logs[log.KeeperPath] = log.corootClickHouseEmptyLog
+			}
+		}
+	}
+	for i := range replicas {
+		if replicas[i].hasKeeperQueueError() && replicas[i].zeroKeeperCursor() {
+			replicas[i].emptyKeeperLog = logs[replicas[i].KeeperPath]
+		}
+	}
+	return nil
+}
+
+func corootClickHouseKeeperRootParameter(roots []string) (string, error) {
+	if len(roots) == 0 || len(roots) > 8 {
+		return "", errCorootClickHouseStorage
+	}
+	escaped := make([]string, len(roots))
+	quote := strings.NewReplacer("\\", "\\\\", "'", "\\'")
+	for i, root := range roots {
+		if len(root) > 4096 || root == "/" || !path.IsAbs(root) || path.Clean(root) != root || strings.ContainsAny(root, "\x00\r\n\t") {
+			return "", errCorootClickHouseStorage
+		}
+		escaped[i] = "'" + quote.Replace(root) + "'"
+	}
+	return "--param_keeper_roots=[" + strings.Join(escaped, ",") + "]", nil
+}
+
+func (c client) readCorootClickHouseCatalog(ctx context.Context, member corootClickHouseSource, query string, roots ...string) ([]byte, error) {
 	if c.context != "admin@prod" || member.Pod.Namespace != corootClickHouseNamespace || !isolationUID.MatchString(member.Pod.UID) ||
-		(member.Pod.Name != corootClickHouseController+"-0" && member.Pod.Name != corootClickHouseController+"-1") ||
-		(query != corootClickHouseTablesQuery && query != corootClickHouseReplicasQuery && query != corootClickHouseKeeperErrorQuery) {
+		(member.Pod.Name != corootClickHouseController+"-0" && member.Pod.Name != corootClickHouseController+"-1") {
+		return nil, errCorootClickHouseStorage
+	}
+	args := []string{"exec", member.Pod.Name, "--namespace=" + corootClickHouseNamespace,
+		"--container=" + corootClickHouseContainer, "--", "/usr/bin/clickhouse", "client",
+		"--host=127.0.0.1", "--port=9000", "--user=default", "--readonly=1"}
+	switch query {
+	case corootClickHouseTablesQuery, corootClickHouseReplicasQuery, corootClickHouseKeeperErrorQuery:
+		if len(roots) != 0 {
+			return nil, errCorootClickHouseStorage
+		}
+	case corootClickHouseKeeperLogQuery:
+		parameter, err := corootClickHouseKeeperRootParameter(roots)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, parameter)
+	default:
 		return nil, errCorootClickHouseStorage
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	// The pinned client uses the container's existing password environment.
 	// Its direct loopback connection uses ClickHouse's read-only query mode.
-	raw, err := c.kubectl(ctx, nil, "exec", member.Pod.Name, "--namespace="+corootClickHouseNamespace,
-		"--container="+corootClickHouseContainer, "--", "/usr/bin/clickhouse", "client",
-		"--host=127.0.0.1", "--port=9000", "--user=default", "--readonly=1", "--query", query)
+	raw, err := c.kubectl(ctx, nil, append(args, "--query", query)...)
 	if err != nil {
 		return nil, errCorootClickHouseStorage
 	}

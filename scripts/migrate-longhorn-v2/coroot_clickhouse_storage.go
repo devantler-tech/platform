@@ -41,6 +41,16 @@ type corootClickHouseReplica struct {
 	keeperError                                          corootClickHouseKeeperError
 	quietKeeperRead                                      bool
 	quietKeeperHold                                      string
+	emptyKeeperLog                                       corootClickHouseEmptyLog
+}
+
+type corootClickHouseEmptyLog struct {
+	Created int64 `json:",string"`
+	Changed int64 `json:",string"`
+}
+
+func (l corootClickHouseEmptyLog) valid() bool {
+	return l.Created > 0 && l.Changed >= l.Created
 }
 
 type corootClickHouseKeeperError struct {
@@ -70,9 +80,9 @@ func (r corootClickHouseReplica) queueHoldReason() string {
 		return "no observed queue update after the Keeper error"
 	case r.LastQueueUpdateUnix > r.keeperError.ReadAtUnix:
 		return "queue update follows the error-ledger read"
-	case r.LogMaximum == 0 || r.LogPointer == 0:
+	case r.LogPointer == 0 && !r.emptyKeeperLog.valid():
 		return "replication log progress unavailable"
-	case r.LogPointer-1 != r.LogMaximum:
+	case !r.keeperLogConsumed():
 		return "replication log and queue pointer disagree"
 	case r.QueueDepth != "0":
 		return "replication work remains queued"
@@ -88,7 +98,16 @@ func (r corootClickHouseReplica) queueHoldReason() string {
 }
 
 func (r corootClickHouseReplica) needsQuietKeeperRead() bool {
-	return r.hasKeeperQueueError() && r.keeperError.LastErrorUnix >= r.LastQueueUpdateUnix
+	return r.hasKeeperQueueError() && (r.keeperError.LastErrorUnix >= r.LastQueueUpdateUnix || r.zeroKeeperCursor())
+}
+
+func (r corootClickHouseReplica) zeroKeeperCursor() bool {
+	return r.LogMaximum == 0 && r.LogPointer == 0
+}
+
+func (r corootClickHouseReplica) keeperLogConsumed() bool {
+	return (r.LogPointer > 0 && r.LogPointer-1 == r.LogMaximum) ||
+		(r.zeroKeeperCursor() && r.emptyKeeperLog.valid())
 }
 
 func quietClickHouseKeeperHold(before, after corootClickHouseReplica, members [2]string) string {
@@ -109,6 +128,8 @@ func quietClickHouseKeeperHold(before, after corootClickHouseReplica, members [2
 		return "the second Keeper sample preceded the first error ledger"
 	case before.LogMaximum != after.LogMaximum || before.LogPointer != after.LogPointer:
 		return "the Keeper log cursor changed between samples"
+	case before.emptyKeeperLog != after.emptyKeeperLog:
+		return "the empty Keeper log changed between samples"
 	case before.LastQueueUpdateUnix != after.LastQueueUpdateUnix:
 		return "the queue timestamp changed between samples"
 	}
@@ -122,9 +143,9 @@ func quietClickHouseKeeperHold(before, after corootClickHouseReplica, members [2
 			return "Keeper returned unexpected active replica identities"
 		case row.ReadOnly != "0" || row.PartsToCheck != "0":
 			return "the replica is read-only or has parts pending verification"
-		case row.LogMaximum == 0:
-			return "the reported Keeper log index is zero"
-		case row.LogPointer == 0 || row.LogPointer-1 != row.LogMaximum:
+		case row.zeroKeeperCursor() && !row.emptyKeeperLog.valid():
+			return "Keeper has not verified an empty zero-pointer log"
+		case !row.keeperLogConsumed():
 			return "the replica has unread Keeper log entries"
 		case row.QueueDepth != "0" || row.FutureParts != "0":
 			return "the replica still has queued work or future parts"
