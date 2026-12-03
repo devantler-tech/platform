@@ -16,6 +16,7 @@ func TestElasticEvacuationReaderHoldsIncompleteOrMovingInventory(t *testing.T) {
 		changeNode  bool
 		changeFence bool
 		changeCloud bool
+		loseBackend bool
 		warnOnly    bool
 		want        bool
 	}{
@@ -28,9 +29,13 @@ func TestElasticEvacuationReaderHoldsIncompleteOrMovingInventory(t *testing.T) {
 		{name: "warning-only admission binding", warnOnly: true},
 		{name: "admission policy changes during the read", changeFence: true},
 		{name: "provider protection changes during the read", changeCloud: true},
+		{name: "the last surviving Service endpoint disappears during the read", loseBackend: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			e := elasticEvacuationFixture()
+			if tt.loseBackend {
+				withObservedElasticService(&e)
+			}
 			kinds := map[string][]object{
 				"nodes": e.Storage.nodes, "nodes.longhorn.io": e.Storage.storageNodes,
 				"volumes.longhorn.io": e.Storage.volumes, "engines.longhorn.io": e.Storage.engines,
@@ -48,7 +53,7 @@ func TestElasticEvacuationReaderHoldsIncompleteOrMovingInventory(t *testing.T) {
 				}
 			}
 			placement, fences := elasticPlacementFixture(t, e.Target)
-			fenceReads := map[string]int{}
+			fenceReads, listReads := map[string]int{}, map[string]int{}
 			if tt.warnOnly {
 				valueObject(placement[0].Binding, "spec")["validationActions"] = []any{"Warn"}
 			}
@@ -72,6 +77,10 @@ func TestElasticEvacuationReaderHoldsIncompleteOrMovingInventory(t *testing.T) {
 					items, present := kinds[args[3]]
 					if !present {
 						return nil, errors.New("unexpected fixture inventory")
+					}
+					listReads[args[3]]++
+					if tt.loseBackend && args[3] == "endpointslices.discovery.k8s.io" && listReads[args[3]] > 1 {
+						items = []object{}
 					}
 					return json.Marshal(object{"items": items})
 				}
@@ -107,6 +116,30 @@ func TestElasticEvacuationReaderHoldsIncompleteOrMovingInventory(t *testing.T) {
 			}
 		})
 	}
+}
+
+func withObservedElasticService(e *elasticEvacuation) {
+	const namespace = "observability"
+	service, peer, slice := resource("app"), resource("app-worker"), resource("app-ipv4")
+	for _, item := range []object{service, peer, slice} {
+		valueObject(item, "metadata")["namespace"] = namespace
+	}
+	service["spec"] = object{"type": "ClusterIP"}
+	peer["spec"] = object{"nodeName": "storage-1"}
+	peer["status"] = object{"phase": "Running", "podIP": "192.0.2.6", "conditions": readyConditions()}
+	metadata := valueObject(slice, "metadata")
+	metadata["labels"] = object{"kubernetes.io/service-name": "app", "endpointslice.kubernetes.io/managed-by": "endpointslice-controller.k8s.io"}
+	metadata["ownerReferences"] = []any{object{
+		"apiVersion": "v1", "kind": "Service", "name": "app", "uid": benchmarkIdentity(service).UID, "controller": true,
+	}}
+	slice["addressType"] = "IPv4"
+	slice["ports"] = []any{object{"name": "api", "protocol": "TCP", "port": float64(9090)}}
+	slice["endpoints"] = []any{object{
+		"nodeName": "storage-1", "conditions": object{"ready": true}, "addresses": []any{"192.0.2.6"},
+		"targetRef": object{"kind": "Pod", "namespace": namespace, "name": "app-worker", "uid": benchmarkIdentity(peer).UID},
+	}}
+	e.Storage.pods, e.Services, e.EndpointSlices = []object{peer}, []object{service}, []object{slice}
+	setElasticServiceBaseline(*e, []elasticServiceRoute{{Service: benchmarkIdentity(service), Family: "IPv4", Ports: "TCP:api"}})
 }
 
 func elasticPlacementFixture(t *testing.T, target elasticEvacuationTarget) ([]elasticPlacementFence, map[string]object) {

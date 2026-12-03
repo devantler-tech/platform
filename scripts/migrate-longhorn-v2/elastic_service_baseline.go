@@ -53,8 +53,8 @@ func recordElasticServiceBaseline(ctx context.Context, c client, target elasticE
 	if err != nil {
 		return false, err
 	}
-	if !slices.Equal(before.Fences, after.Fences) || !sameElasticBaselineResource(before.Node, after.Node) ||
-		!sameElasticBaselineResource(before.Storage, after.Storage) {
+	if !slices.Equal(before.Fences, after.Fences) || !sameElasticResourceVersion(before.Node, after.Node) ||
+		!sameElasticResourceVersion(before.Storage, after.Storage) {
 		return false, errElasticServiceContinuity
 	}
 	if text(after.Node, "metadata", "annotations", elasticServiceBaselineAnnotation) != "" {
@@ -82,7 +82,7 @@ func recordElasticServiceBaseline(ctx context.Context, c client, target elasticE
 	if err != nil || text(current.Node, "metadata", "annotations", elasticServiceBaselineAnnotation) != matching {
 		return false, errors.Join(writeErr, err, errElasticServiceContinuity)
 	}
-	if !slices.Equal(after.Fences, current.Fences) || !sameElasticBaselineResource(after.Storage, current.Storage) {
+	if !slices.Equal(after.Fences, current.Fences) || !sameElasticResourceVersion(after.Storage, current.Storage) {
 		return false, errElasticPlacementFence
 	}
 	if err := verifyElasticServiceEndpoints(current.Evacuation, current.Nodes); err != nil {
@@ -137,7 +137,7 @@ func readElasticServiceBaselineObservation(ctx context.Context, c client, target
 	return elasticServiceBaselineObservation{Node: node, Storage: storage, Fences: fences, Evacuation: e, Nodes: byName}, nil
 }
 
-func sameElasticBaselineResource(before, after object) bool {
+func sameElasticResourceVersion(before, after object) bool {
 	version := text(before, "metadata", "resourceVersion")
 	return version != "" && version == text(after, "metadata", "resourceVersion") && benchmarkIdentity(before) == benchmarkIdentity(after)
 }
