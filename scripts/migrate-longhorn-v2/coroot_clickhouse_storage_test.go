@@ -115,19 +115,20 @@ func TestCorootClickHouseRequiresCurrentProgressAfterRetainedKeeperError(t *test
 		name   string
 		change func(*corootClickHouseReplica)
 		pass   bool
+		reason string
 	}{
 		{name: "queue caught up after recorded error", change: func(*corootClickHouseReplica) {}, pass: true},
-		{name: "no server error observation", change: func(r *corootClickHouseReplica) { r.keeperError.LastErrorUnix = 0 }},
-		{name: "same-second error", change: func(r *corootClickHouseReplica) { r.keeperError.LastErrorUnix = 200 }},
+		{name: "no server error observation", change: func(r *corootClickHouseReplica) { r.keeperError.LastErrorUnix = 0 }, reason: "local Keeper error time unavailable"},
+		{name: "same-second error", change: func(r *corootClickHouseReplica) { r.keeperError.LastErrorUnix = 200 }, reason: "no observed queue update after the Keeper error"},
 		{name: "newer error", change: func(r *corootClickHouseReplica) { r.keeperError.LastErrorUnix = 201 }},
 		{name: "update after observation", change: func(r *corootClickHouseReplica) { r.LastQueueUpdateUnix = 202 }},
-		{name: "unread log entry", change: func(r *corootClickHouseReplica) { r.LogMaximum++ }},
+		{name: "unread log entry", change: func(r *corootClickHouseReplica) { r.LogMaximum++ }, reason: "replication log and queue pointer disagree"},
 		{name: "absent log progress", change: func(r *corootClickHouseReplica) { r.LogMaximum, r.LogPointer = 0, 0 }},
-		{name: "queued work", change: func(r *corootClickHouseReplica) { r.QueueDepth = "1" }},
-		{name: "future parts", change: func(r *corootClickHouseReplica) { r.FutureParts = "1" }},
+		{name: "queued work", change: func(r *corootClickHouseReplica) { r.QueueDepth = "1" }, reason: "replication work remains queued"},
+		{name: "future parts", change: func(r *corootClickHouseReplica) { r.FutureParts = "1" }, reason: "future parts remain"},
 		{name: "missing parts signal", change: func(r *corootClickHouseReplica) { r.LostParts = "" }},
-		{name: "data loss", change: func(r *corootClickHouseReplica) { r.LostParts = "1" }},
-		{name: "replica lag", change: func(r *corootClickHouseReplica) { r.DelaySeconds = "1" }},
+		{name: "data loss", change: func(r *corootClickHouseReplica) { r.LostParts = "1" }, reason: "zero lost parts are unverified"},
+		{name: "replica lag", change: func(r *corootClickHouseReplica) { r.DelaySeconds = "1" }, reason: "zero replica lag is unverified"},
 		{name: "other error", change: func(r *corootClickHouseReplica) { r.QueueErrorCode = 123 }},
 		{name: "contradictory status", change: func(r *corootClickHouseReplica) { r.QueueErrorAbsent = 1 }},
 		{name: "unhealthy current Keeper", change: func(r *corootClickHouseReplica) { r.KeeperErrorAbsent = 0 }},
@@ -138,6 +139,10 @@ func TestCorootClickHouseRequiresCurrentProgressAfterRetainedKeeperError(t *test
 			_, err := classifyCorootClickHouseStorage(members, catalogs, [2][]corootClickHouseReplica{{observed}, {second}})
 			if (err == nil) != tt.pass {
 				t.Fatalf("unexpected replication proof result: %v", err)
+			}
+			if tt.reason != "" && (err == nil || !strings.Contains(err.Error(), tt.reason) ||
+				strings.Contains(err.Error(), observed.KeeperPath) || strings.Contains(err.Error(), observed.Name)) {
+				t.Fatalf("missing sanitized hold reason %q: %v", tt.reason, err)
 			}
 		})
 	}
