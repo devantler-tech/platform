@@ -1,0 +1,58 @@
+diff --git a/csi/deployment.go b/csi/deployment.go
+index fce03d6..97f853c 100644
+--- a/csi/deployment.go
++++ b/csi/deployment.go
+@@ -431,6 +431,10 @@ func NewPluginDeployment(namespace, serviceAccount, nodeDriverRegistrarImage, li
+ 						{
+ 							Name: types.CSIPluginName,
+ 							SecurityContext: &corev1.SecurityContext{
++								// The host-owned kubelet socket and mount paths require
++								// root even when the manager image defaults to a non-root user.
++								RunAsUser:  ptr.To(int64(0)),
++								RunAsGroup: ptr.To(int64(0)),
+ 								Privileged: ptr.To(true),
+ 								Capabilities: &corev1.Capabilities{
+ 									Add: []corev1.Capability{
+diff --git a/csi/deployment_host_identity_test.go b/csi/deployment_host_identity_test.go
+new file mode 100644
+index 0000000..06a307c
+--- /dev/null
++++ b/csi/deployment_host_identity_test.go
+@@ -0,0 +1,37 @@
++package csi
++
++import (
++	"testing"
++
++	longhorn "github.com/longhorn/longhorn-manager/k8s/pkg/apis/longhorn/v1beta2"
++	"github.com/longhorn/longhorn-manager/types"
++)
++
++func TestCSIHostPluginUsesRootWithoutChangingSidecars(t *testing.T) {
++	const rootDir = "/var/lib/kubelet"
++	network := &longhorn.Setting{Value: string(types.CniNetworkNone)}
++	plugin := NewPluginDeployment("fixture", "fixture", "registrar", "liveness", "manager",
++		"http://longhorn-backend:9500/v1", rootDir, nil, "", "", "", "", nil, network, nil, false)
++	pod := plugin.daemonSet.Spec.Template.Spec
++	if pod.SecurityContext != nil && (pod.SecurityContext.RunAsUser != nil || pod.SecurityContext.RunAsGroup != nil) {
++		t.Fatal("the CSI Pod must preserve each sidecar's image identity")
++	}
++	found := false
++	for _, container := range pod.Containers {
++		context := container.SecurityContext
++		if container.Name != types.CSIPluginName {
++			if context != nil && (context.RunAsUser != nil || context.RunAsGroup != nil) {
++				t.Fatalf("sidecar %s must retain its image identity", container.Name)
++			}
++			continue
++		}
++		found = true
++		if context == nil || context.RunAsUser == nil || *context.RunAsUser != 0 ||
++			context.RunAsGroup == nil || *context.RunAsGroup != 0 {
++			t.Fatal("the node plugin must run as root to bind CSI in the kubelet-owned socket directory")
++		}
++	}
++	if !found {
++		t.Fatal("the deployed CSI node plugin was absent")
++	}
++}
