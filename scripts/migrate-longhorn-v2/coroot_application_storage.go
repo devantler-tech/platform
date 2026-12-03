@@ -52,14 +52,15 @@ func readCorootApplicationSources(ctx context.Context, c client) (corootApplicat
 		return sources, errCorootApplicationStorage
 	}
 	controller, err := c.get(ctx, "statefulset", corootApplicationNamespace, corootApplication, false)
-	if err != nil || !corootApplicationControllerReady(controller) {
+	if err != nil || !corootApplicationControllerHasReadyMembers(controller, 2) {
 		return sources, errCorootApplicationStorage
 	}
 	sources.Controller = benchmarkIdentity(controller)
 	sources.Generation = value(controller, "metadata", "generation").(float64)
 	sources.Revision = text(controller, "status", "currentRevision")
 	budget, err := c.get(ctx, "poddisruptionbudget", corootApplicationNamespace, corootApplication, false)
-	if err != nil || !corootApplicationAllowsEviction(budget, controller) {
+	if err != nil || !corootApplicationBudgetMatches(budget, controller, 2) ||
+		!conditionsTrue(valueObject(budget, "status"), "DisruptionAllowed") {
 		return sources, errCorootApplicationStorage
 	}
 	sources.Budget = benchmarkIdentity(budget)
@@ -71,22 +72,7 @@ func readCorootApplicationSources(ctx context.Context, c client) (corootApplicat
 	}
 	sources.Service = benchmarkIdentity(service)
 	for ordinal := range sources.Members {
-		name := corootApplication + "-" + strconv.Itoa(ordinal)
-		claimName := "data-" + name
-		pod, podErr := c.get(ctx, "pod", corootApplicationNamespace, name, false)
-		claim, claimErr := c.get(ctx, "persistentvolumeclaim", corootApplicationNamespace, claimName, false)
-		if podErr != nil || claimErr != nil || !corootApplicationMountedPod(pod, sources, name, claimName) {
-			return sources, errCorootApplicationStorage
-		}
-		pv, err := c.get(ctx, "persistentvolume", "", text(claim, "spec", "volumeName"), false)
-		if err != nil {
-			return sources, errCorootApplicationStorage
-		}
-		source, err := validateCorootApplicationProviderClaim(claimName, claim, pv)
-		if err != nil {
-			return sources, err
-		}
-		member, err := readCorootApplicationProviderMember(ctx, c, pod, source)
+		member, err := readCorootApplicationMember(ctx, c, sources, ordinal)
 		if err != nil {
 			return sources, err
 		}
@@ -94,19 +80,39 @@ func readCorootApplicationSources(ctx context.Context, c client) (corootApplicat
 	}
 	first, second := sources.Members[0], sources.Members[1]
 	if first.Node.UID == second.Node.UID || first.Source.Handle == second.Source.Handle ||
-		first.Source.PVUID == second.Source.PVUID || !verifyCorootApplicationEndpoints(ctx, c, service, sources.Members) {
+		first.Source.PVUID == second.Source.PVUID || !verifyCorootApplicationEndpoints(ctx, c, sources.Service, first.Pod, second.Pod) {
 		return sources, errCorootApplicationStorage
 	}
 	return sources, nil
 }
 
-func corootApplicationControllerReady(controller object) bool {
+func readCorootApplicationMember(ctx context.Context, c client, sources corootApplicationSources, ordinal int) (corootApplicationMember, error) {
+	var zero corootApplicationMember
+	name := corootApplication + "-" + strconv.Itoa(ordinal)
+	claimName := "data-" + name
+	pod, podErr := c.get(ctx, "pod", corootApplicationNamespace, name, false)
+	claim, claimErr := c.get(ctx, "persistentvolumeclaim", corootApplicationNamespace, claimName, false)
+	if podErr != nil || claimErr != nil || !corootApplicationMountedPod(pod, sources, name, claimName) {
+		return zero, errCorootApplicationStorage
+	}
+	pv, err := c.get(ctx, "persistentvolume", "", text(claim, "spec", "volumeName"), false)
+	if err != nil {
+		return zero, errCorootApplicationStorage
+	}
+	source, err := validateCorootApplicationProviderClaim(claimName, claim, pv)
+	if err != nil {
+		return zero, err
+	}
+	return readCorootApplicationProviderMember(ctx, c, pod, source)
+}
+
+func corootApplicationControllerHasReadyMembers(controller object, count float64) bool {
 	generation, known := value(controller, "metadata", "generation").(float64)
 	refs, _ := value(controller, "metadata", "ownerReferences").([]any)
 	if !recoveredNativeObject(controller, "apps/v1", "StatefulSet", corootApplicationNamespace) ||
 		text(controller, "metadata", "name") != corootApplication || !known || generation < 1 ||
 		value(controller, "status", "observedGeneration") != generation ||
-		value(controller, "spec", "replicas") != float64(2) || value(controller, "status", "readyReplicas") != float64(2) ||
+		value(controller, "spec", "replicas") != float64(2) || value(controller, "status", "readyReplicas") != count ||
 		text(controller, "status", "currentRevision") == "" ||
 		text(controller, "status", "currentRevision") != text(controller, "status", "updateRevision") ||
 		text(controller, "spec", "podManagementPolicy") != "OrderedReady" ||
@@ -119,16 +125,15 @@ func corootApplicationControllerReady(controller object) bool {
 		isolationUID.MatchString(text(ref, "uid")) && value(ref, "controller") == true
 }
 
-func corootApplicationAllowsEviction(budget, controller object) bool {
+func corootApplicationBudgetMatches(budget, controller object, readyCount float64) bool {
 	generation, known := value(budget, "metadata", "generation").(float64)
 	return recoveredNativeObject(budget, "policy/v1", "PodDisruptionBudget", corootApplicationNamespace) &&
 		text(budget, "metadata", "name") == corootApplication && known && generation > 0 &&
 		reflect.DeepEqual(value(budget, "spec", "selector"), value(controller, "spec", "selector")) &&
 		value(budget, "status", "observedGeneration") == generation && value(budget, "status", "expectedPods") == float64(2) &&
-		value(budget, "status", "currentHealthy") == float64(2) && value(budget, "status", "desiredHealthy") == float64(1) &&
-		value(budget, "status", "disruptionsAllowed") == float64(1) &&
-		absentOrEmptyMap(value(budget, "status", "disruptedPods")) &&
-		conditionsTrue(valueObject(budget, "status"), "DisruptionAllowed")
+		value(budget, "status", "currentHealthy") == readyCount && value(budget, "status", "desiredHealthy") == float64(1) &&
+		value(budget, "status", "disruptionsAllowed") == readyCount-1 &&
+		absentOrEmptyMap(value(budget, "status", "disruptedPods"))
 }
 
 func corootApplicationMountedPod(pod object, sources corootApplicationSources, name, claim string) bool {
@@ -215,18 +220,32 @@ func corootApplicationProviderAttached(volume object, source providerVolumeClaim
 	assignee, known := value(volume, "assignee", "id").(float64)
 	return known && assignee >= 1 && assignee < 1<<53 && assignee == float64(int64(assignee)) &&
 		text(volume, "assignee", "type") == "server" && providerID == "hcloud://"+strconv.FormatInt(int64(assignee), 10) &&
-		(volume["server"] == nil || volume["server"] == assignee) && volume["size"] == float64(10) && volume["status"] == "available" &&
-		text(volume, "linux_device") == "/dev/disk/by-id/scsi-0HC_Volume_"+source.Handle &&
-		text(volume, "labels", "managed-by") == "csi-driver" && text(volume, "labels", "pv-name") == source.PV &&
-		text(volume, "labels", "pvc-name") == source.Claim && text(volume, "labels", "pvc-namespace") == source.Namespace
+		(volume["server"] == nil || volume["server"] == assignee) &&
+		providerCNPGBackendMatches(corootApplicationProviderDisk(source), volume)
 }
 
-func verifyCorootApplicationEndpoints(ctx context.Context, c client, service object, members [2]corootApplicationMember) bool {
+func corootApplicationProviderDisk(source providerVolumeClaim) providerCNPGOriginal {
+	return providerCNPGOriginal{
+		Claim: benchmarkResource{Name: source.Claim, Namespace: source.Namespace, UID: source.ClaimUID},
+		PV:    benchmarkResource{Name: source.PV, UID: source.PVUID}, Handle: source.Handle,
+	}
+}
+
+func verifyCorootApplicationEndpoints(ctx context.Context, c client, service benchmarkResource, pods ...benchmarkResource) bool {
+	if len(pods) < 1 || len(pods) > 2 {
+		return false
+	}
 	slices, err := c.list(ctx, "endpointslices.discovery.k8s.io", corootApplicationNamespace)
 	if err != nil {
 		return false
 	}
-	unseen := map[string]string{members[0].Pod.Name: members[0].Pod.UID, members[1].Pod.Name: members[1].Pod.UID}
+	unseen := make(map[string]string, len(pods))
+	for _, pod := range pods {
+		if !stageResourceMatches(pod, pod.Name, corootApplicationNamespace) || unseen[pod.Name] != "" {
+			return false
+		}
+		unseen[pod.Name] = pod.UID
+	}
 	for _, endpointSlice := range slices {
 		if text(endpointSlice, "metadata", "labels", "kubernetes.io/service-name") != corootApplication {
 			continue
@@ -237,7 +256,7 @@ func verifyCorootApplicationEndpoints(ctx context.Context, c client, service obj
 		}
 		ref, _ := refs[0].(object)
 		if text(ref, "apiVersion") != "v1" || text(ref, "kind") != "Service" || text(ref, "name") != corootApplication ||
-			text(ref, "uid") != text(service, "metadata", "uid") || value(ref, "controller") != true {
+			text(ref, "uid") != service.UID || value(ref, "controller") != true {
 			return false
 		}
 		endpoints, _ := value(endpointSlice, "endpoints").([]any)

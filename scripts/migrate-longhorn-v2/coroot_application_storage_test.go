@@ -79,6 +79,11 @@ func TestCorootApplicationProviderAttachmentRequiresExactCSIOwner(t *testing.T) 
 	if corootApplicationProviderAttached(volume, source, "hcloud://56") {
 		t.Fatal("an unrelated Kubernetes node was accepted")
 	}
+	volume["id"] = float64(124)
+	if corootApplicationProviderAttached(volume, source, "hcloud://55") {
+		t.Fatal("a response for another disk was accepted")
+	}
+	volume["id"] = float64(123)
 	for _, key := range []string{"managed-by", "pvc-namespace", "pvc-name", "pv-name"} {
 		labels := valueObject(volume, "labels")
 		original := labels[key]
