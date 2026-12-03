@@ -15,7 +15,6 @@ metadata:
   name: claude
   namespace: agentic-engineer
 spec:
-  claude: {}
   # The lane's own harness image, pinned by digest as kagent requires: kagent's
   # Claude harness plus the engineer's tools and the whole agentic-engineering
   # plugin (scripts/kagent-claude-harness, devantler-tech/monorepo#4867, #4868).

@@ -96,6 +96,10 @@ helper_image=docker.io/library/node@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6
 identity_image=ghcr.io/zitadel/zitadel@sha256:1b30fea7ed88826dc0a98dacee4e2f2c8b05201fd26f5e4cb5386615b29f7638
 database_host="source-db-$run_id"
 identity_host="accounts-restore.portal-recovery-$run_id.svc.cluster.local"
+guard_host="guard-restore.portal-recovery-$run_id.svc.cluster.local"
+guard_edge="$name-guard-edge"
+guard_edge_mount=--mount="source=$name-guard-edge,target=/run/fixture-edge"
+guard_input_mount=--mount="source=$name-guard-reader,target=/run/fixture-guard"
 portal_db="portal_restore_fixture_$run_id"
 
 certificate() {
@@ -121,13 +125,14 @@ fixture_tool() {
     --cap-drop=ALL --security-opt no-new-privileges "$identity_mount" \
     --env "GITHUB_RUN_ID=$run_id" --env "GITHUB_SHA=$GITHUB_SHA" --env GITHUB_REPOSITORY=devantler-tech/platform \
     --env GITHUB_EVENT_NAME=workflow_dispatch --env GITHUB_REF=refs/heads/main --env GITHUB_RUN_ATTEMPT=1 \
-    --env PORTAL_RESTORE_CONFIRM=verify-portal-db-restore --env RUNNER_TEMP=/seed-run \
+    --env PORTAL_RESTORE_CONFIRM=verify-portal-db-restore --env RUNNER_TEMP=/seed-run --env PORTAL_PAIRED_FIXTURE_INSTANCE \
     "$helper_image" /seed-run/verify-paired-fixture "$@"
 }
 
 phase=certificates
 certificate "$scratch/db-tls" "$database_host"
 certificate "$scratch/identity-tls" "$identity_host"
+certificate "$scratch/guard-tls" "$guard_host"
 pg_password=$(openssl rand -hex 24)
 identity_password=$(openssl rand -hex 24)
 portal_owner_password=$(openssl rand -hex 24)
@@ -164,13 +169,16 @@ done
 phase=source-inputs
 docker volume create --driver local --label "$label" --opt type=tmpfs --opt device=tmpfs --opt o=size=96m,mode=0755 "$identity_volume" >/dev/null
 docker volume create --driver local --label "$label" --opt type=tmpfs --opt device=tmpfs --opt o=size=8m,mode=0755 "$portal_volume" >/dev/null
-docker run --detach --name "$volume_writer" --label "$label" --network none "$identity_mount" "$portal_mount" \
-  "$helper_image" sleep 300 >/dev/null
+docker volume create --driver local --label "$label" --opt type=tmpfs --opt device=tmpfs --opt o=size=8m,mode=0755 "$name-guard-edge" >/dev/null
+docker volume create --driver local --label "$label" --opt type=tmpfs --opt device=tmpfs --opt o=size=8m,mode=0755 "$name-guard-reader" >/dev/null
+docker run --detach --name "$volume_writer" --label "$label" --network none \
+  "$identity_mount" "$portal_mount" "$guard_edge_mount" "$guard_input_mount" "$helper_image" sleep 300 >/dev/null
 docker exec "$volume_writer" sh -ec 'mkdir -m 0750 /seed-run/paired-fixture-seed'
 docker cp "$binary" "$volume_writer:/seed-run/verify-paired-fixture"
 docker cp "$scratch/identity-tls" "$volume_writer:/seed-run/provider-tls"
 docker cp "$scratch/identity-master" "$volume_writer:/seed-run/fixture-master"
 docker cp "$scratch/identity-tls/ca.crt" "$volume_writer:/seed-run/paired-fixture-seed/source-ca.crt"
+docker cp "$scratch/guard-tls/ca.crt" "$volume_writer:/seed-run/guard-ca.crt"
 docker cp "$scratch/customer-password" "$volume_writer:/seed-run/paired-fixture-seed/source-user-password"
 docker cp "$scratch/db-tls/ca.crt" "$volume_writer:/seed-run/pg-ca.crt"
 docker cp "$scratch/db-tls/ca.crt" "$volume_writer:/portal-run/pg-ca.crt"
@@ -184,15 +192,37 @@ docker exec "$volume_writer" sh -ec '
   chmod 0755 /seed-run/provider-tls /seed-run/verify-paired-fixture
   chmod 0400 /seed-run/fixture-master /seed-run/provider-tls/tls.key /seed-run/paired-fixture-seed/source-user-password
   chmod 0444 /seed-run/provider-tls/tls.crt /seed-run/pg-ca.crt /seed-run/paired-fixture-seed/source-ca.crt
+  chmod 0444 /seed-run/guard-ca.crt
   chown root:root /portal-run/pg-ca.crt
   chmod 0444 /portal-run/pg-ca.crt
   chown 1000:1000 /portal-run/migration.dsn /portal-run/runtime.pgpass
   chmod 0400 /portal-run/migration.dsn /portal-run/runtime.pgpass
 '
 
+phase=guard-route
+fixture_tool --plan-paired-fixture-guard-edge >"$scratch/guard-edge.json"
+edge_image=$(jq -er '.image | select(test("^docker[.]io/envoyproxy/envoy:distroless-v[0-9.]+@sha256:[a-f0-9]{64}$"))' "$scratch/guard-edge.json")
+jq -e '.config' "$scratch/guard-edge.json" >"$scratch/envoy.json"
+docker cp "$scratch/envoy.json" "$volume_writer:/run/fixture-edge/envoy.json"
+docker cp "$scratch/guard-tls/tls.crt" "$volume_writer:/run/fixture-edge/tls.crt"
+docker cp "$scratch/guard-tls/tls.key" "$volume_writer:/run/fixture-edge/tls.key"
+docker exec "$volume_writer" sh -ec 'chown 1000:1000 /run/fixture-edge/* && chmod 0400 /run/fixture-edge/*'
+docker run --detach --name "$guard_edge" --label "$label" --network "$network" --network-alias "$guard_host" \
+  --user 1000:1000 --read-only --cap-drop=ALL --security-opt no-new-privileges "$guard_edge_mount,readonly" \
+  "$edge_image" --config-path /run/fixture-edge/envoy.json --log-level warn >/dev/null
+docker network inspect "$network" | jq -e --arg label "${label#*=}" '
+  length == 1 and .[0].Internal == true and .[0].Labels["tech.devantler.paired-source"] == $label
+' >/dev/null
+guard_ip=$(docker container inspect "$guard_edge" | jq -er --arg label "${label#*=}" --arg network "$network" --arg host "$guard_host" '
+  .[0] | select(.State.Running and .Config.Labels["tech.devantler.paired-source"] == $label) |
+  .NetworkSettings.Networks | select(length == 1) | .[$network] |
+  select(.Aliases | index($host)) | .IPAddress | select(length > 0)
+')
+guard_denylist=$(jq -n --arg address "$guard_ip" '$address' | fixture_tool --plan-paired-fixture-guard-denylist)
+
 phase=identity
 cat >"$scratch/identity.env" <<EOF
-ZITADEL_PORT=8443
+ZITADEL_PORT=443
 ZITADEL_EXTERNALSECURE=true
 ZITADEL_EXTERNALDOMAIN=$identity_host
 ZITADEL_EXTERNALPORT=443
@@ -219,6 +249,9 @@ ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_USERNAME=fixture-bootstrap
 ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_NAME=Fixture bootstrap
 ZITADEL_FIRSTINSTANCE_ORG_MACHINE_PAT_EXPIRATIONDATE=$token_expiry
 ZITADEL_FIRSTINSTANCE_PATPATH=/seed-run/paired-fixture-seed/source-owner.pat
+ZITADEL_HTTPCLIENT_DENYLIST=$guard_denylist
+ZITADEL_HTTPCLIENT_MAXREDIRECTS=0
+SSL_CERT_FILE=/seed-run/guard-ca.crt
 EOF
 docker run --detach --name "$identity" --label "$label" --network "$network" --network-alias "$identity_host" \
   --user 1000:1000 --read-only --cap-drop=ALL --security-opt no-new-privileges \
@@ -234,7 +267,7 @@ docker run --rm --label "$label" --network "$network" --user 1000:1000 --read-on
     const ca = fs.readFileSync("/seed-run/paired-fixture-seed/source-ca.crt");
     function discover() {
       return new Promise((resolve, reject) => {
-        const request = https.get({hostname: host, port: 8443, path: "/.well-known/openid-configuration",
+        const request = https.get({hostname: host, port: 443, path: "/.well-known/openid-configuration",
           headers: {host}, ca, timeout: 1000}, response => {
           let data = "";
           response.setEncoding("utf8").on("data", chunk => data += chunk).on("end", () => {
@@ -261,6 +294,22 @@ docker exec "$volume_writer" chmod 0400 /seed-run/paired-fixture-seed/source-own
 phase=fictional-routing
 fixture_tool --seed-paired-fixture-users >"$scratch/users.json"
 fixture_tool --prepare-paired-fixture-dex-client
+
+phase=guard-authority
+instance=$(db_admin -At zitadel -c 'SELECT id FROM projections.instances' 2>"$scratch/guard-authority.log")
+[[ $instance =~ ^[1-9][0-9]{0,19}$ ]]
+PORTAL_PAIRED_FIXTURE_INSTANCE="$instance" fixture_tool --prepare-paired-fixture-guard \
+  <"$scratch/users.json" >"$scratch/guard-authorities.json"
+jq -e '.reader' "$scratch/guard-authorities.json" >"$scratch/guard-reader.json"
+docker cp "$scratch/guard-reader.json" "$volume_writer:/run/fixture-guard/guard-reader.json"
+docker cp "$scratch/identity-tls/ca.crt" "$volume_writer:/run/fixture-guard/provider-ca.crt"
+docker exec "$volume_writer" sh -ec 'chown 1000:1000 /run/fixture-guard/* && chmod 0400 /run/fixture-guard/*'
+docker run --rm --label "$label" --platform linux/amd64 --network "$network" --user 1000:1000 --read-only \
+  --cap-drop=ALL --security-opt no-new-privileges "$guard_input_mount,readonly" \
+  --env SSL_CERT_FILE=/run/fixture-guard/provider-ca.crt --entrypoint /app/business-site "$portal_image" \
+  --verify-customer-grant-guard-projection /run/fixture-guard/guard-reader.json >"$scratch/guard-verification.log" 2>&1
+
+phase=portal-routing
 fixture_tool --plan-paired-fixture-portal-data <"$scratch/users.json" >"$scratch/portal-plan.json"
 jq -e --arg db "$portal_db" --arg run "$run_id" '
   .database==$db and .issuer==("https://dex-restore.portal-recovery-"+$run+".svc.cluster.local")
@@ -305,12 +354,18 @@ cp -- "$scratch/users.json" "$archives/users.json"
 cp -- "$scratch/customer-password" "$archives/customer-password"
 cp -- "$scratch/identity-master" "$archives/identity-master"
 cp -R -- "$scratch/identity-tls" "$archives/identity-tls"
+cp -- "$scratch/guard-authorities.json" "$archives/guard-authorities.json"
 docker exec "$volume_writer" cat /seed-run/paired-fixture-dex.json >"$archives/dex-client.json"
-openssl dgst -sha256 -r "$archives/portal.dump" "$archives/customer-identity.dump" | (
+openssl dgst -sha256 -r "$archives/portal.dump" "$archives/customer-identity.dump" \
+  "$archives/dex-client.json" "$archives/guard-authorities.json" "$archives/users.json" | (
   read -r portal_digest _
   read -r identity_digest _
+  read -r dex_client_digest _
+  read -r guard_digest _
+  read -r users_digest _
   jq -n --arg run "$run_id" --arg source "$release_source" --arg image "$portal_image" \
-    --arg portal "$portal_digest" --arg identity "$identity_digest" \
-    '{run:$run, sourceRevision:$source, image:$image, portalSha256:$portal, identitySha256:$identity}'
+    --arg portal "$portal_digest" --arg identity "$identity_digest" --arg dex_client "$dex_client_digest" \
+    --arg guard "$guard_digest" --arg users "$users_digest" \
+    '{run:$run, sourceRevision:$source, image:$image, portalSha256:$portal, identitySha256:$identity, dexClientSha256:$dex_client, guardSha256:$guard, usersSha256:$users}'
 ) >"$archives/receipt.json"
 printf '%s\n' 'Prepared both fictional recovery archives and their run-bound receipt.'

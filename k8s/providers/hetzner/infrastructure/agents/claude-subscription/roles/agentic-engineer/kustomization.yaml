@@ -3,9 +3,9 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namePrefix: agentic-engineer-
 resources:
-  - ../base/
-  - agent-template.yaml
+  - ../../binding/
 patches:
+  - path: agent-template.yaml
   - target:
       kind: Agent
       name: claude
@@ -23,9 +23,8 @@ patches:
       - op: replace
         path: /spec/substrate/snapshotPolicy/location
         value: gs://ate-snapshots/agentic-engineer-claude/
-      - op: test
-        path: /spec/env/4/name
-        value: LANE_AGENT_ROLE
-      - op: replace
-        path: /spec/env/4/value
-        value: agentic-engineer
+      - op: add
+        path: /spec/env/-
+        value:
+          name: LANE_AGENT_ROLE
+          value: agentic-engineer

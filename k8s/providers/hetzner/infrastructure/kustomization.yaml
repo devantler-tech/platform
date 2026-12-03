@@ -11,6 +11,8 @@ resources:
   - ../../../bases/infrastructure/substrate/
   - ../../../bases/infrastructure/kagent/
   - agents/
+  # Verify the copied sign-in with a separate Job that Flux can prune on rollback.
+  - agents/codex-subscription/probe-v2/
   # Re-adopt the retained release without activating a runner. Suspension does
   # not drain an installed scale set; runtime acceptance remains a separate gate.
   - retained-ksail-analysis/

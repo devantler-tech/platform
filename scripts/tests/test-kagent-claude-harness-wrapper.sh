@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Prove the kagent lane's harness image loads the whole agentic-engineering plugin.
 #
-# kagent's Claude harness cannot load the plugin whole yet (kagent-dev/kagent#3388), so the image
-# bakes the plugin in at a pinned agent-plugins commit and puts a `claude` wrapper where the harness
-# finds Claude Code. This runs the real wrapper against a stub Claude Code: a prompt run (-p) gets
+# The image bakes in the plugin at a pinned commit and installs the `claude` wrapper. The wrapper can
+# also take the whole Claude-format plugin from kagent's immutable OCI mount. A stub Claude Code
+# proves that a prompt run (-p) gets
 # the plugin once and starts in a complete checkout of the monorepo, cloned once, with a registry
 # record for the surveyor hook; every other call passes through unchanged, and arguments, input and
 # exit status reach Claude Code intact. It also checks that the Dockerfile puts the plugin and
@@ -31,7 +31,7 @@ fail() {
   printf 'FAIL: kagent Claude harness wrapper: %s\n' "$1" >&2
   exit 1
 }
-for tool in git jq sh; do
+for tool in git jq realpath sh sha256sum; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
 
@@ -39,14 +39,18 @@ real=/usr/local/libexec/claude-code/claude
 plugin=/opt/agent-plugins/agentic-engineering
 
 # The Dockerfile and the wrapper must agree on where Claude Code and the plugin live.
-grep -Fq "exec ${real} \"\$@\" --plugin-dir ${plugin}" "${wrapper}" ||
-  fail "the wrapper does not run ${real} with --plugin-dir ${plugin}"
+grep -Fxq "lane_plugin_subpath=${plugin#/}" "${wrapper}" ||
+  fail "the wrapper does not use ${plugin}"
 grep -Fq "mv /usr/local/bin/claude ${real}" "${dockerfile}" ||
   fail "the Dockerfile does not move Claude Code to ${real}"
 grep -Fq 'COPY --chmod=0755 claude /usr/local/bin/claude' "${dockerfile}" ||
   fail 'the Dockerfile does not put the wrapper where the harness finds Claude Code'
-grep -Fq "COPY --from=plugin /tmp/src/plugins/agentic-engineering ${plugin}" "${dockerfile}" ||
-  fail "the Dockerfile does not copy the plugin to ${plugin}"
+grep -Fxq 'COPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/' "${dockerfile}" ||
+  fail 'the Dockerfile does not copy the packaged plugin roots into the image'
+grep -Fq "test -f ${plugin}/.claude-plugin/plugin.json" "${dockerfile}" ||
+  fail "the image build does not verify the Claude plugin at ${plugin}"
+grep -Fq '/opt/agent-plugins/agentic-engineering-native/plugin.json' "${dockerfile}" ||
+  fail 'the image build does not verify the Agent Plugins manifest'
 # Every stage pinned by digest, the plugin stage and the image on one kagent harness base, and the
 # plugin pinned by a full commit.
 froms="$(sed -n 's/^FROM \([^ ]*\).*/\1/p' "${dockerfile}")"
@@ -120,6 +124,16 @@ for role in agentic-engineer agent-improver; do
   printf '# Fixture role\n' >"${work}/plugin/agents/${role}.agent.md"
 done
 printf '{"version":"9.9.9"}\n' >"${work}/plugin/.claude-plugin/plugin.json"
+plugin="${work}/plugin"
+native_mount="$(cd "${work}" && pwd -P)/artifacts"
+native_image="ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+native_hash="$(printf '%s' "${native_image}" | sha256sum)"
+native_volume="${native_mount}/${native_hash%% *}"
+native_plugin="${native_volume}/opt/agent-plugins/agentic-engineering"
+printf '31 29 0:30 / %s ro - overlay overlay ro\n' "${native_volume}" >"${work}/mountinfo"
+mkdir -p "${native_plugin}/.claude-plugin" "${native_plugin}/agents"
+printf '{"name":"agentic-engineering","version":"10.0.0"}\n' >"${native_plugin}/.claude-plugin/plugin.json"
+cp "${plugin}/agents/agentic-engineer.agent.md" "${native_plugin}/agents/"
 checkout=/data/workspace/monorepo
 repo_url=https://github.com/devantler-tech/monorepo.git
 grep -Fxq "  checkout=${checkout}" "${wrapper}" || fail "the wrapper does not use the fixed checkout ${checkout}"
@@ -130,8 +144,8 @@ grep -Fq '"${plugin}/.claude-plugin/plugin.json"' "${wrapper}" || fail "the wrap
 make_wrapper() {
   sed -e "s|${real}|${work}/real-claude|g" -e "s|^  checkout=${checkout}\$|  checkout=$2|" \
     -e "s|^  repo_url=${repo_url}\$|  repo_url=$3|" \
-    -e "s|\"\${plugin}/.claude-plugin/plugin.json\"|\"${work}/plugin/.claude-plugin/plugin.json\"|" \
-    -e "s|${plugin}/agents/|${work}/plugin/agents/|" \
+    -e "s|^plugin=.*$|plugin=${plugin}|" -e "s|/run/kagent/artifacts|${native_mount}|" \
+    -e "s|/proc/self/mountinfo|${work}/mountinfo|" \
     -e "s|/opt/kagent-lane/signed-in-settings.json|${context}/signed-in-settings.json|" \
     -e 's#^    sleep 5 ||#    sleep 0.1 ||#' -e 's|ticks % 12|ticks % 2|' -e 's|^    sleep 10 |    sleep 1 |' \
     "${wrapper}" >"$1"
@@ -184,6 +198,26 @@ mv "${work}/r" "${registry}"
 [[ "$(cat "${work}/resumed/cwd")" == "$(cd "${mon}" && pwd -P)" ]] || fail 'a later turn started in another folder'
 [[ "$(jq -c '[.plugins["agentic-engineering@devantler-plugins"][0].version, .plugins.other]' "${registry}")" == '["kept",[1]]' ]] ||
   fail "a later turn rewrote the registry: $(cat "${registry}")"
+
+# The mounted plugin travels through Claude's own arguments once. Its pin and
+# name select the same path for the registry even after a legacy turn.
+[[ "$(LANE_PLUGIN_OCI="${native_image}" run native-api '' -p --plugin-dir "${native_plugin}")" == 0 &&
+"$(args native-api)" == "-p|--plugin-dir|${native_plugin}|" ]] ||
+  fail 'the API lane did not pass the mounted plugin exactly once'
+jq -e --arg path "${native_plugin}" '.plugins["agentic-engineering@devantler-plugins"] ==
+  [{scope:"user", installPath:$path, version:"10.0.0"}] and .plugins.other == [1]' "${registry}" >/dev/null ||
+  fail 'the registry does not refer to the mounted revision'
+[[ "$(LANE_PLUGIN_OCI="${native_image}" run wrong-native-path '' -p --plugin-dir "${plugin}")" != 0 &&
+! -e "${work}/wrong-native-path/args" ]] ||
+  fail 'a native run fell back to the baked plugin'
+[[ "$(LANE_PLUGIN_OCI="${native_image}" run duplicate-native-path '' -p --plugin-dir "${native_plugin}" --plugin-dir "${native_plugin}")" != 0 &&
+! -e "${work}/duplicate-native-path/args" ]] ||
+  fail 'the native wrapper accepted two copies of the plugin'
+printf '31 29 0:30 / %s rw - overlay overlay rw\n' "${native_volume}" >"${work}/mountinfo"
+[[ "$(LANE_PLUGIN_OCI="${native_image}" run writable-native-volume '' -p --plugin-dir "${native_plugin}")" != 0 &&
+! -e "${work}/writable-native-volume/args" ]] ||
+  fail 'a writable volume was accepted as the immutable plugin'
+printf '31 29 0:30 / %s ro - overlay overlay ro\n' "${native_volume}" >"${work}/mountinfo"
 # An empty registry, as Claude Code writes one, gets the record; one it cannot parse stops the run.
 printf '{"version":2,"plugins":{}}\n' >"${registry}"
 [[ "$(run empty '' -p)" == 0 ]] || fail 'a prompt run failed on an empty registry'
@@ -421,6 +455,18 @@ for role in agentic-engineer agent-improver; do
   [[ "$(args "bound-${role}")" == "-p|--agent|agentic-engineering:${role}|--plugin-dir|${plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|${bound_settings}|" ]] ||
     fail "the signed-in wrapper did not bind the reviewed ${role} role"
 done
+
+LANE_AGENT_ROLE=agentic-engineer LANE_PLUGIN_OCI="${native_image}" call native-subscription "${sign_in}" -p \
+  --plugin-dir /data/generated/plugin --plugin-dir "${native_plugin}" --mcp-config /data/extra
+native_settings="$(tail -n 1 "${work}/native-subscription/args")"
+[[ "${status}" == 0 &&
+  "$(args native-subscription)" == "-p|--agent|agentic-engineering:agentic-engineer|--plugin-dir|${native_plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|${native_settings}|" ]] ||
+  fail 'the subscription lane did not keep its tool sandbox and select the mounted plugin'
+clean_env native-subscription
+LANE_AGENT_ROLE=agent-improver LANE_PLUGIN_OCI="${native_image}" call missing-native-role "${sign_in}" -p \
+  --plugin-dir "${native_plugin}"
+[[ "${status}" != 0 && ! -e "${work}/missing-native-role/curl" && ! -e "${work}/missing-native-role/args" ]] ||
+  fail 'a missing native role reached sign-in or fell back to the baked plugin'
 
 LANE_AGENT_ROLE=unknown-role call unknown-role "${sign_in}" -p
 [[ "${status}" != 0 && ! -e "${work}/unknown-role/curl" && ! -e "${work}/unknown-role/args" ]] ||

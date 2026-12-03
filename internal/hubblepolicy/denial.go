@@ -23,6 +23,7 @@ type Denial struct {
 	Port                          uint16
 	Since, Until                  time.Time
 	RequireEgress                 bool
+	RequireIngress                bool
 }
 
 // DenialFailure describes an unmatched part of a native flow without including
@@ -129,7 +130,9 @@ func compareDenial(observed flow, expected Denial) (int, DenialFailure) {
 		return 3, "observer-node"
 	case observed.Verdict != "DROPPED" || observed.Reason != "POLICY_DENIED":
 		return 4, "policy-verdict"
-	case observed.Direction != "EGRESS" && (expected.RequireEgress || observed.Direction != "INGRESS"):
+	case observed.Direction != "EGRESS" && observed.Direction != "INGRESS",
+		expected.RequireEgress && observed.Direction != "EGRESS",
+		expected.RequireIngress && observed.Direction != "INGRESS":
 		return 5, "traffic-direction"
 	case !observed.L4.TCP.Flags.SYN:
 		return 6, "tcp-syn"

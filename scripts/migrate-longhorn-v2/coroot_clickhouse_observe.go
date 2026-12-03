@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -35,6 +36,8 @@ SELECT database AS Database, table AS Name, engine AS Engine,
        empty(last_queue_update_exception) AS QueueErrorAbsent,
        toUInt32OrZero(extract(last_queue_update_exception, '^Code: ([0-9]+)[. ]')) AS QueueErrorCode,
        toUnixTimestamp(last_queue_update) AS LastQueueUpdateUnix,
+       toUnixTimestamp(now()) AS KeeperReadAtUnix,
+       arraySort(mapKeys(mapFilter((name, active) -> active = 1, replica_is_active))) AS ActiveReplicaNames,
        toString(log_max_index) AS LogMaximum, toString(log_pointer) AS LogPointer,
        toString(queue_size) AS QueueDepth, toString(future_parts) AS FutureParts,
        toString(lost_part_count) AS LostParts,
@@ -52,11 +55,20 @@ FROM system.errors
 WHERE code = 999 AND remote = 0 AND value > 0
 FORMAT JSONEachRow`
 
+const corootClickHouseKeeperLogQuery = `
+SELECT path AS KeeperPath, numChildren AS Children,
+       toString(czxid) AS Created, toString(pzxid) AS Changed
+FROM system.zookeeper
+WHERE path IN {keeper_roots:Array(String)} AND name = 'log'
+ORDER BY path
+LIMIT 2049 FORMAT JSONEachRow`
+
 type corootClickHouseSource struct {
-	Pod     benchmarkResource
-	Node    string
-	Volume  providerVolumeClaim
-	Process corootClickHouseProcess
+	Pod         benchmarkResource
+	Node        string
+	Volume      providerVolumeClaim
+	Process     corootClickHouseProcess
+	ExpandedGiB uint64 `json:",omitempty"`
 }
 
 type corootClickHouseProcess struct {
@@ -96,8 +108,10 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 	var names [2]string
 	var tables [2][]corootClickHouseTable
 	var replicas [2][]corootClickHouseReplica
+	for i := range before.Members {
+		names[i] = before.Members[i].Pod.Name
+	}
 	for i, member := range before.Members {
-		names[i] = member.Pod.Name
 		rawTables, err := c.readCorootClickHouseCatalog(ctx, member, corootClickHouseTablesQuery)
 		if err != nil {
 			return none, fmt.Errorf("table query failed for member %d: %w", i, errCorootClickHouseStorage)
@@ -106,29 +120,15 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 		if err != nil {
 			return none, fmt.Errorf("invalid table response for member %d: %w", i, err)
 		}
-		rawReplicas, err := c.readCorootClickHouseCatalog(ctx, member, corootClickHouseReplicasQuery)
-		if err != nil {
-			return none, fmt.Errorf("replica query failed for member %d: %w", i, errCorootClickHouseStorage)
-		}
-		replicas[i], err = readClickHouseStorageRows[corootClickHouseReplica](rawReplicas)
+		replicas[i], err = c.readCorootClickHouseReplicas(ctx, member, names)
 		if err != nil {
 			return none, fmt.Errorf("invalid replica response for member %d: %w", i, err)
 		}
-		if slices.ContainsFunc(replicas[i], corootClickHouseReplica.hasKeeperQueueError) {
-			// Read the local error ledger after the queue snapshot. An error
-			// raised during that snapshot must still hold the observation.
-			rawErrors, err := c.readCorootClickHouseCatalog(ctx, member, corootClickHouseKeeperErrorQuery)
-			if err != nil {
-				return none, fmt.Errorf("could not read the Keeper error time for member %d: %w", i, errCorootClickHouseStorage)
-			}
-			times, err := readClickHouseStorageRows[corootClickHouseKeeperError](rawErrors)
-			if err != nil || len(times) != 1 {
-				return none, fmt.Errorf("invalid Keeper error time response for member %d: %w", i, errCorootClickHouseStorage)
-			}
-			for j := range replicas[i] {
-				replicas[i][j].keeperError = times[0]
-			}
-		}
+	}
+	summary, classificationErr := classifyCorootClickHouseStorage(names, tables, replicas)
+	var queueDiagnostics []string
+	if classificationErr != nil {
+		queueDiagnostics = c.corootClickHouseQueueDiagnostics(ctx, before, replicas)
 	}
 	after, err := readCorootClickHouseSources(ctx, c)
 	if err != nil || before != after {
@@ -137,9 +137,14 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 	if sourceCurrent(ctx, c.run, source) != nil || !commandContextActive(ctx) {
 		return none, fmt.Errorf("could not verify current main after the read: %w", errCorootClickHouseStorage)
 	}
-	summary, err := classifyCorootClickHouseStorage(names, tables, replicas)
-	if err != nil {
-		return none, err
+	if classificationErr != nil {
+		if holds := quietClickHouseHoldSummary(replicas); holds != "" {
+			classificationErr = fmt.Errorf("%w. Quiet Keeper checks failed on %s", classificationErr, holds)
+		}
+		if len(queueDiagnostics) > 0 {
+			classificationErr = fmt.Errorf("%w. Queue details %s", classificationErr, strings.Join(queueDiagnostics, ". "))
+		}
+		return none, classificationErr
 	}
 	for ordinal := range summary.CopyConfirmation {
 		confirmation, err := corootClickHouseCopyConfirmation(before, ordinal)
@@ -151,19 +156,137 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 	return summary, nil
 }
 
-func (c client) readCorootClickHouseCatalog(ctx context.Context, member corootClickHouseSource, query string) ([]byte, error) {
+func (c client) readCorootClickHouseReplicas(ctx context.Context, member corootClickHouseSource, members [2]string) ([]corootClickHouseReplica, error) {
+	rows, err := c.readCorootClickHouseReplicaSnapshot(ctx, member)
+	if err != nil || !slices.ContainsFunc(rows, corootClickHouseReplica.needsQuietKeeperRead) {
+		return rows, err
+	}
+	confirmed, err := c.readCorootClickHouseReplicaSnapshot(ctx, member)
+	if err != nil || len(confirmed) != len(rows) {
+		return nil, fmt.Errorf("could not confirm current Keeper state: %w", errCorootClickHouseStorage)
+	}
+	for i := range confirmed {
+		if confirmed[i].needsQuietKeeperRead() {
+			hold := quietClickHouseKeeperHold(rows[i], confirmed[i], members)
+			confirmed[i].quietKeeperHold = hold
+			confirmed[i].quietKeeperRead = hold == ""
+		}
+	}
+	return confirmed, nil
+}
+
+func (c client) readCorootClickHouseReplicaSnapshot(ctx context.Context, member corootClickHouseSource) ([]corootClickHouseReplica, error) {
+	raw, err := c.readCorootClickHouseCatalog(ctx, member, corootClickHouseReplicasQuery)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := readClickHouseStorageRows[corootClickHouseReplica](raw)
+	if err != nil || !slices.ContainsFunc(rows, corootClickHouseReplica.hasKeeperQueueError) {
+		return rows, err
+	}
+	if err := c.readCorootClickHouseEmptyLogs(ctx, member, rows); err != nil {
+		return nil, err
+	}
+	// Read the local error ledger after the queue snapshot to catch errors
+	// raised while that snapshot was being collected.
+	raw, err = c.readCorootClickHouseCatalog(ctx, member, corootClickHouseKeeperErrorQuery)
+	if err != nil {
+		return nil, err
+	}
+	times, err := readClickHouseStorageRows[corootClickHouseKeeperError](raw)
+	if err != nil || len(times) != 1 {
+		return nil, errCorootClickHouseStorage
+	}
+	for i := range rows {
+		rows[i].keeperError = times[0]
+	}
+	return rows, nil
+}
+
+func (c client) readCorootClickHouseEmptyLogs(ctx context.Context, member corootClickHouseSource, replicas []corootClickHouseReplica) error {
+	allowed := make(map[string]bool)
+	for _, row := range replicas {
+		if row.hasKeeperQueueError() && row.zeroKeeperCursor() {
+			allowed[row.KeeperPath] = true
+		}
+	}
+	logs := make(map[string]corootClickHouseEmptyLog, len(allowed))
+	// Keep each typed CLI parameter within the operating system's per-argument limit.
+	for batch := range slices.Chunk(slices.Sorted(maps.Keys(allowed)), 8) {
+		raw, err := c.readCorootClickHouseCatalog(ctx, member, corootClickHouseKeeperLogQuery, batch...)
+		if err != nil {
+			return fmt.Errorf("could not read exact Keeper log nodes: %w", errCorootClickHouseStorage)
+		}
+		observed, err := readClickHouseStorageRows[struct {
+			KeeperPath string
+			Children   *int
+			corootClickHouseEmptyLog
+		}](raw)
+		if err != nil || len(observed) != len(batch) {
+			return fmt.Errorf("missing requested Keeper log nodes: %w", errCorootClickHouseStorage)
+		}
+		for _, log := range observed {
+			if _, duplicate := logs[log.KeeperPath]; duplicate || !slices.Contains(batch, log.KeeperPath) ||
+				log.Children == nil || *log.Children < 0 || !log.valid() {
+				return fmt.Errorf("unverified Keeper log node: %w", errCorootClickHouseStorage)
+			}
+			logs[log.KeeperPath] = corootClickHouseEmptyLog{}
+			if *log.Children == 0 {
+				logs[log.KeeperPath] = log.corootClickHouseEmptyLog
+			}
+		}
+	}
+	for i := range replicas {
+		if replicas[i].hasKeeperQueueError() && replicas[i].zeroKeeperCursor() {
+			replicas[i].emptyKeeperLog = logs[replicas[i].KeeperPath]
+		}
+	}
+	return nil
+}
+
+func corootClickHouseKeeperRootParameter(roots []string) (string, error) {
+	if len(roots) == 0 || len(roots) > 8 {
+		return "", errCorootClickHouseStorage
+	}
+	escaped := make([]string, len(roots))
+	quote := strings.NewReplacer("\\", "\\\\", "'", "\\'")
+	for i, root := range roots {
+		if len(root) > 4096 || root == "/" || !path.IsAbs(root) || path.Clean(root) != root || strings.ContainsAny(root, "\x00\r\n\t") {
+			return "", errCorootClickHouseStorage
+		}
+		escaped[i] = "'" + quote.Replace(root) + "'"
+	}
+	return "--param_keeper_roots=[" + strings.Join(escaped, ",") + "]", nil
+}
+
+func (c client) readCorootClickHouseCatalog(ctx context.Context, member corootClickHouseSource, query string, roots ...string) ([]byte, error) {
 	if c.context != "admin@prod" || member.Pod.Namespace != corootClickHouseNamespace || !isolationUID.MatchString(member.Pod.UID) ||
-		(member.Pod.Name != corootClickHouseController+"-0" && member.Pod.Name != corootClickHouseController+"-1") ||
-		(query != corootClickHouseTablesQuery && query != corootClickHouseReplicasQuery && query != corootClickHouseKeeperErrorQuery) {
+		(member.Pod.Name != corootClickHouseController+"-0" && member.Pod.Name != corootClickHouseController+"-1") {
+		return nil, errCorootClickHouseStorage
+	}
+	args := []string{"exec", member.Pod.Name, "--namespace=" + corootClickHouseNamespace,
+		"--container=" + corootClickHouseContainer, "--", "/usr/bin/clickhouse", "client",
+		"--host=127.0.0.1", "--port=9000", "--user=default", "--readonly=1"}
+	switch query {
+	case corootClickHouseTablesQuery, corootClickHouseReplicasQuery, corootClickHouseKeeperErrorQuery,
+		corootClickHouseQueueQuery, corootClickHouseMergeHeadroomQuery, corootClickHouseDiskBytesQuery:
+		if len(roots) != 0 {
+			return nil, errCorootClickHouseStorage
+		}
+	case corootClickHouseKeeperLogQuery:
+		parameter, err := corootClickHouseKeeperRootParameter(roots)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, parameter)
+	default:
 		return nil, errCorootClickHouseStorage
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	// The pinned client uses the container's existing password environment.
 	// Its direct loopback connection uses ClickHouse's read-only query mode.
-	raw, err := c.kubectl(ctx, nil, "exec", member.Pod.Name, "--namespace="+corootClickHouseNamespace,
-		"--container="+corootClickHouseContainer, "--", "/usr/bin/clickhouse", "client",
-		"--host=127.0.0.1", "--port=9000", "--user=default", "--readonly=1", "--query", query)
+	raw, err := c.kubectl(ctx, nil, append(args, "--query", query)...)
 	if err != nil {
 		return nil, errCorootClickHouseStorage
 	}
@@ -246,7 +369,14 @@ func readCorootClickHouseSource(ctx context.Context, c client, controller benchm
 	if count != 1 {
 		return none, errCorootClickHouseStorage
 	}
-	return corootClickHouseSource{Pod: benchmarkIdentity(pod), Node: node, Volume: volumes[0], Process: process}, nil
+	expansion := text(claim, "metadata", "annotations", corootClickHouseExpandAnnotation)
+	expanded := corootClickHouseRecordedExpansion(expansion, volumes[0], ordinal)
+	if (expansion != "" || volumes[0].RequestedBytes != corootClickHouseSourceGiB*recoveryGiB) &&
+		(expanded == 0 || providerVolumeBytes(text(claim, "spec", "resources", "requests", "storage")) != volumes[0].RequestedBytes ||
+			text(claim, "spec", "storageClassName") != "hcloud" || text(pv, "spec", "csi", "fsType") != "ext4") {
+		return none, errCorootClickHouseStorage
+	}
+	return corootClickHouseSource{Pod: benchmarkIdentity(pod), Node: node, Volume: volumes[0], Process: process, ExpandedGiB: expanded}, nil
 }
 
 // Both SQL samples must describe the same running server, including across

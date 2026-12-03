@@ -26,6 +26,14 @@ func TestPairedReplayProofRequiresTheExactCompletedJob(t *testing.T) {
 		{"job runs another command", func(f *pairedReplayEvidenceFixture) {
 			value(f.job, "spec", "template", "spec", "containers").([]any)[0].(object)["command"] = []any{"/app/other"}
 		}},
+		{"job substituted its replay projection", func(f *pairedReplayEvidenceFixture) {
+			volumes := value(f.job, "spec", "template", "spec", "volumes").([]any)
+			volumes[1].(object)["secret"].(object)["secretName"] = "different-replay-input"
+		}},
+		{"job substituted its pod selector", func(f *pairedReplayEvidenceFixture) {
+			labels := value(f.job, "spec", "template", "metadata", "labels").(object)
+			labels[ownerKey] = "9999"
+		}},
 		{"additional job pod", func(f *pairedReplayEvidenceFixture) { f.extraPod = true }},
 		{"foreign pod", func(f *pairedReplayEvidenceFixture) { delete(f.pod["metadata"].(object), "ownerReferences") }},
 		{"wrong executed image", func(f *pairedReplayEvidenceFixture) {
@@ -34,12 +42,29 @@ func TestPairedReplayProofRequiresTheExactCompletedJob(t *testing.T) {
 		{"alternate pod command", func(f *pairedReplayEvidenceFixture) {
 			value(f.pod, "spec", "containers").([]any)[0].(object)["args"] = []any{"--listen"}
 		}},
+		{"admitted pod changed the input mount", func(f *pairedReplayEvidenceFixture) {
+			replay := value(f.pod, "spec", "containers").([]any)[0].(object)
+			replay["volumeMounts"].([]any)[1].(object)["subPath"] = "different-replay-input"
+		}},
+		{"admitted pod has an extra credential", func(f *pairedReplayEvidenceFixture) {
+			spec := f.pod["spec"].(object)
+			spec["automountServiceAccountToken"] = true
+		}},
+		{"admitted pod gained host networking", func(f *pairedReplayEvidenceFixture) {
+			f.pod["spec"].(object)["hostNetwork"] = true
+		}},
 		{"restarted pod", func(f *pairedReplayEvidenceFixture) { f.status()["restartCount"] = 1 }},
 		{"process failure", func(f *pairedReplayEvidenceFixture) {
 			value(f.status(), "state", "terminated").(object)["exitCode"] = 1
 		}},
 		{"wrong journal", func(f *pairedReplayEvidenceFixture) { f.proof.JournalScope = strings.Repeat("c", 64) }},
 		{"changed expected route", func(f *pairedReplayEvidenceFixture) { f.proof.Binding.IdentityService.ResourceVersion = "17" }},
+		{"missing replay projection", func(f *pairedReplayEvidenceFixture) { delete(f.resources, "secrets/customer-removal-replay") }},
+		{"projection replaced after logs", func(f *pairedReplayEvidenceFixture) {
+			f.afterLog = func() {
+				f.resources["secrets/customer-removal-replay"]["data"].(object)["database.dsn"] = "cmVwbGFjZWQtZGF0YWJhc2U="
+			}
+		}},
 		{"extra log", func(f *pairedReplayEvidenceFixture) { f.log += "unexpected line\n" }},
 		{"route replaced after logs", func(f *pairedReplayEvidenceFixture) {
 			f.afterLog = func() { f.resources[identityServiceKey]["metadata"].(object)["resourceVersion"] = "17" }
@@ -111,11 +136,7 @@ func newPairedReplayEvidenceFixture(t *testing.T) *pairedReplayEvidenceFixture {
 	podMeta["ownerReferences"] = []any{object{"apiVersion": "batch/v1", "kind": "Job", "name": pairedReplayJobName, "uid": jobUID, "controller": true}}
 	pod := object{
 		"apiVersion": "v1", "kind": "Pod", "metadata": podMeta,
-		"spec": object{
-			"serviceAccountName": "removal-replay", "restartPolicy": "Never",
-			"containers": []any{object{"name": "replay", "image": image,
-				"args": []any{"--replay-customer-removals-projection", "/run/customer-removal/replay.json"}}},
-		},
+		"spec": normalizePairedFixture(t, value(job, "spec", "template", "spec").(object)),
 		"status": object{"phase": "Succeeded", "containerStatuses": []any{object{
 			"name": "replay", "imageID": image, "restartCount": 0,
 			"state": object{"terminated": object{"exitCode": 0, "reason": "Completed"}},
@@ -157,9 +178,31 @@ func newPairedReplayEvidenceFixture(t *testing.T) *pairedReplayEvidenceFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := strings.Repeat("b", 64)
+	const inputUID = "10000000-0000-4000-8000-000000000066"
+	journal := fixtureReplayJournal{
+		Account: strings.Repeat("a", 32), Bucket: "fictional-journal", Namespace: ns,
+		Access: "fictional-storage-access", Secret: "fictional-storage-secret",
+		IndexKey: strings.Repeat("b", 64), EnvelopeKey: strings.Repeat("c", 64),
+	}
+	journalData, err := json.Marshal(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := pairedFixtureSecret(binding, ns, "customer-removal-replay", "Opaque", map[string]string{
+		"replay.json": "fixture projection", "database.dsn": "held database connection", "database-ca.crt": "fixture PostgreSQL public CA",
+		"provider-ca.crt": "fixture provider public CA", "provider-guard.json": "fixture reader",
+		"provider-writer.json": "fictional organization-scoped writer", "journal.json": string(journalData),
+	})
+	secret["metadata"].(object)["uid"] = inputUID
+	f.resources["secrets/customer-removal-replay"] = secret
+	encoded, err := json.Marshal(secret["data"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := pairedPolicyDigest([]byte(journal.Account + "/" + journal.Bucket + "/" + journal.Namespace))
 	f.proof = pairedReplayProof{
 		Binding: binding, Job: pairedRestoreRevision{UID: jobUID, Generation: 1}, Image: image, JournalScope: scope,
+		Inputs: pairedReplayInputs{UID: inputUID, SHA256: pairedPolicyDigest(encoded)},
 	}
 	canonical, err := json.Marshal(binding)
 	if err != nil {
