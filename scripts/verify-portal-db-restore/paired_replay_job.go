@@ -18,34 +18,23 @@ func pairedReplayJobPlan(run, image string) (object, error) {
 	}
 	namespace := pairedRestoreNamespace + run
 	podMetadata := object{"labels": pairedReplayLabels(run)}
-	podSpec := object{
-		"serviceAccountName":           pairedRestoreReader,
-		"automountServiceAccountToken": false,
-		"enableServiceLinks":           false,
-		"restartPolicy":                "Never",
-		"dnsConfig":                    object{"options": []any{object{"name": "ndots", "value": "1"}}},
-		"securityContext": object{
-			"runAsNonRoot": true, "runAsUser": 65532, "runAsGroup": 65532, "fsGroup": 65532,
-			"seccompProfile": object{"type": "RuntimeDefault"},
+	podSpec := restrictedFixturePod(65532)
+	podSpec["serviceAccountName"] = pairedRestoreReader
+	podSpec["restartPolicy"] = "Never"
+	podSpec["containers"] = []any{object{
+		"name": "replay", "image": image,
+		"args": []any{"--replay-customer-removals-projection", pairedReplayInputDir + "/" + pairedReplayInput},
+		"resources": object{
+			"requests": object{"cpu": "50m", "memory": "128Mi"},
+			"limits":   object{"memory": "256Mi"},
 		},
-		"containers": []any{object{
-			"name": "replay", "image": image,
-			"args": []any{"--replay-customer-removals-projection", pairedReplayInputDir + "/" + pairedReplayInput},
-			"resources": object{
-				"requests": object{"cpu": "50m", "memory": "128Mi"},
-				"limits":   object{"memory": "256Mi"},
-			},
-			"securityContext": object{
-				"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true,
-				"capabilities": object{"drop": []any{"ALL"}},
-			},
-			"volumeMounts": []any{
-				object{"name": "restore-control", "mountPath": "/run/customer-restore-control", "readOnly": true},
-				object{"name": "replay-input", "mountPath": pairedReplayInputDir, "readOnly": true},
-			},
-		}},
-		"volumes": pairedReplayVolumes(),
-	}
+		"securityContext": restrictedFixtureContainer(),
+		"volumeMounts": []any{
+			object{"name": "restore-control", "mountPath": "/run/customer-restore-control", "readOnly": true},
+			object{"name": "replay-input", "mountPath": pairedReplayInputDir, "readOnly": true},
+		},
+	}}
+	podSpec["volumes"] = pairedReplayVolumes()
 	return object{
 		"apiVersion": "batch/v1", "kind": "Job", "metadata": metadata(pairedReplayJobName, namespace, run),
 		"spec": object{

@@ -720,10 +720,23 @@ func main() {
 				mode = "plan-paired-fixture-portal-data"
 			case "--prepare-paired-fixture-dex-client":
 				mode = "prepare-paired-fixture-dex-client"
+			case "--prepare-paired-fixture-guard", "--plan-paired-fixture-guard-edge", "--plan-paired-fixture-guard-denylist",
+				"--verify-paired-fixture-entry-hold":
+				mode = os.Args[1][2:]
 			case "--retire-paired-fixture-bootstrap":
 				mode = "retire-paired-fixture-bootstrap"
 			case "--stage-paired-fixture-import":
 				mode = "stage-paired-fixture-import"
+			case "--start-paired-fixture-identity":
+				mode = "start-paired-fixture-identity"
+			case "--start-paired-fixture-guard":
+				mode = "start-paired-fixture-guard"
+			case "--start-paired-fixture-broker":
+				mode = "start-paired-fixture-broker"
+			case "--start-paired-fixture-portal":
+				mode = "start-paired-fixture-portal"
+			case "--start-paired-fixture-gateway":
+				mode = "start-paired-fixture-gateway"
 			default:
 				return errRefused
 			}
@@ -747,6 +760,97 @@ func main() {
 		}}
 		stage = mode
 		switch mode {
+		case "verify-paired-fixture-entry-hold":
+			var input pairedFixtureHeldEntryInput
+			if !readPairedRestoreInput(os.Stdin, &input) {
+				return errRefused
+			}
+			archives, err := openBoundPairedFixtureArchives(run, input.Import)
+			if err != nil {
+				return refusal{"fixture-entry-source"}
+			}
+			if archives.Close() != nil {
+				return refusal{"fixture-entry-source"}
+			}
+			if err := k.verifyPairedFixtureEntryHold(run, input); err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(object{"fixtureIngressDenied": true})
+		case "start-paired-fixture-identity":
+			var imported pairedFixtureImportReceipt
+			if !readPairedRestoreInput(os.Stdin, &imported) {
+				return errRefused
+			}
+			root, err := openBoundPairedFixtureArchives(run, imported)
+			if err != nil {
+				return refusal{"fixture-identity-start-source"}
+			}
+			defer func() { _ = root.Close() }()
+			material, err := readPairedFixtureIdentityMaterial(root, run)
+			if err != nil {
+				return err
+			}
+			started, err := k.startPairedFixtureIdentity(run, imported, material)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(started)
+		case "start-paired-fixture-guard", "start-paired-fixture-broker":
+			var input pairedFixtureIdentityInput
+			if !readPairedRestoreInput(os.Stdin, &input) {
+				return errRefused
+			}
+			root, err := openBoundPairedFixtureArchives(run, input.Import)
+			if err != nil {
+				return refusal{"fixture-held-identity-source"}
+			}
+			defer func() { _ = root.Close() }()
+			if mode == "start-paired-fixture-guard" {
+				started, err := k.startPairedFixtureGuard(run, input, root)
+				if err != nil {
+					return err
+				}
+				return json.NewEncoder(os.Stdout).Encode(started)
+			}
+			started, err := k.startPairedFixtureBroker(run, input, root)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(started)
+		case "start-paired-fixture-portal":
+			var input pairedFixturePortalInput
+			if !readPairedRestoreInput(os.Stdin, &input) {
+				return errRefused
+			}
+			root, err := openBoundPairedFixtureArchives(run, input.Import)
+			if err != nil {
+				return refusal{"fixture-portal-start-source"}
+			}
+			if root.Close() != nil {
+				return refusal{"fixture-portal-start-source"}
+			}
+			started, err := k.startPairedFixturePortal(run, input)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(started)
+		case "start-paired-fixture-gateway":
+			var input pairedFixtureGatewayInput
+			if !readPairedRestoreInput(os.Stdin, &input) {
+				return errRefused
+			}
+			root, err := openBoundPairedFixtureArchives(run, input.Import)
+			if err != nil {
+				return refusal{"fixture-gateway-start-source"}
+			}
+			if root.Close() != nil {
+				return refusal{"fixture-gateway-start-source"}
+			}
+			started, err := k.startPairedFixtureGateway(run, input)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(started)
 		case "stage-paired-fixture-import":
 			authority, err := readPairedRestoreAuthority(os.Stdin)
 			if err != nil || authority.NamespaceUID != os.Getenv("PORTAL_PAIRED_NAMESPACE_UID") {
@@ -757,12 +861,25 @@ func main() {
 			if err != nil {
 				return err
 			}
-			binding, err := k.stagePairedFixtureImport(run, filepath.Join(directory, pairedFixtureArchiveDirectory), authority, receipt)
+			imported, err := k.stagePairedFixtureImport(run, filepath.Join(directory, pairedFixtureArchiveDirectory), authority, receipt)
 			if err != nil {
 				return err
 			}
-			return json.NewEncoder(os.Stdout).Encode(object{"pairedFixtureImported": true, "binding": binding})
-		case "prepare-paired-fixture-dex-client", "retire-paired-fixture-bootstrap", "seed-paired-fixture-users":
+			return json.NewEncoder(os.Stdout).Encode(imported)
+		case "plan-paired-fixture-guard-edge":
+			return json.NewEncoder(os.Stdout).Encode(object{"image": pairedFixtureGatewayImage, "config": pairedFixtureSourceGuardEdgeConfig(run)})
+		case "plan-paired-fixture-guard-denylist":
+			var address string
+			if !readPairedRestoreInput(os.Stdin, &address) {
+				return errRefused
+			}
+			denylist, err := pairedFixtureGuardDenylist(address)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(os.Stdout, denylist)
+			return err
+		case "prepare-paired-fixture-dex-client", "prepare-paired-fixture-guard", "retire-paired-fixture-bootstrap", "seed-paired-fixture-users":
 			directory := os.Getenv("RUNNER_TEMP")
 			source, err := newPairedFixtureProvider(run, filepath.Join(directory, "paired-fixture-seed"))
 			if err != nil {
@@ -775,6 +892,16 @@ func main() {
 				return writePairedFixtureDexCredential(directory, func() (pairedFixtureDexCredentials, error) {
 					return source.provisionDexClient(sourceContext, run)
 				})
+			case "prepare-paired-fixture-guard":
+				users, err := readPairedFixtureUsers(run, os.Stdin)
+				if err != nil {
+					return err
+				}
+				material, err := source.provisionGrantGuard(sourceContext, run, os.Getenv("PORTAL_PAIRED_FIXTURE_INSTANCE"), users.Organization, users.Users[1].ID)
+				if err != nil {
+					return err
+				}
+				return json.NewEncoder(os.Stdout).Encode(material)
 			case "retire-paired-fixture-bootstrap":
 				return source.retireBootstrap(sourceContext, run)
 			default:
@@ -795,7 +922,19 @@ func main() {
 			if err != nil {
 				return err
 			}
-			plan, err := k.planPairedFixtureIdentity(run, authority)
+			binding, err := k.bindPairedRestore(run, authority)
+			if err != nil {
+				return err
+			}
+			service, err := k.get(pairedRestoreNamespace+run, "services", pairedFixtureGuardService)
+			if err != nil {
+				return err
+			}
+			route, err := readFixtureGuardRoute(service, binding)
+			if err != nil {
+				return err
+			}
+			plan, err := k.planPairedFixtureIdentity(run, authority, route.Address)
 			if err != nil {
 				return err
 			}

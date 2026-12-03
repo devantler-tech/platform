@@ -4,14 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"reflect"
 	"strings"
 	"testing"
 )
 
+const fixtureGuardTestIP = "10.96.40.17"
+
 func TestPairedFixtureIdentityPlanUsesPrivateRouteAndRuntimeCredentials(t *testing.T) {
 	k, authority := pairedIdentityPlanFixture(t, "")
-	plan, err := k.planPairedFixtureIdentity(fixturePairedRun, authority)
+	plan, err := k.planPairedFixtureIdentity(fixturePairedRun, authority, fixtureGuardTestIP)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,11 +32,17 @@ func TestPairedFixtureIdentityPlanUsesPrivateRouteAndRuntimeCredentials(t *testi
 	egress, _ := value(items[0], "spec", "egress").([]any)
 	ingress, _ := value(items[1], "spec", "ingress").([]any)
 	if str(items[0], "kind") != "CiliumNetworkPolicy" || !reflect.DeepEqual(value(items[0], "spec", "endpointSelector", "matchLabels"), identity) ||
-		len(egress) != 2 || !reflect.DeepEqual(egress[0], object{
+		len(egress) != 3 || !reflect.DeepEqual(egress[0], object{
 		"toEndpoints": []any{object{"matchLabels": database}}, "toPorts": pairedTCPPorts(5432),
-	}) || len(ingress) != 1 || !reflect.DeepEqual(value(items[1], "spec", "endpointSelector", "matchLabels"), database) ||
+	}) || !reflect.DeepEqual(egress[1], object{
+		"toEndpoints": []any{object{"matchLabels": object{ownerKey: fixturePairedRun, "app.kubernetes.io/component": "guard-restore"}}},
+		"toPorts":     pairedTCPPorts(8443),
+	}) || !reflect.DeepEqual(egress[2], pairedDNSRule(
+		"identity-restore-rw."+fixturePairedNamespace+".svc.cluster.local",
+		"guard-restore."+fixturePairedNamespace+".svc.cluster.local")) ||
+		len(ingress) != 1 || !reflect.DeepEqual(value(items[1], "spec", "endpointSelector", "matchLabels"), database) ||
 		!reflect.DeepEqual(ingress[0], object{"fromEndpoints": []any{object{"matchLabels": identity}}, "toPorts": pairedTCPPorts(5432)}) {
-		t.Fatal("the provider can reach beyond its isolated database")
+		t.Fatal("the provider can reach beyond its isolated database and guard")
 	}
 	service := items[2]
 	ports, _ := value(service, "spec", "ports").([]any)
@@ -45,16 +54,20 @@ func TestPairedFixtureIdentityPlanUsesPrivateRouteAndRuntimeCredentials(t *testi
 	}
 	pod, _ := value(items[3], "spec", "template", "spec").(object)
 	volumes, _ := pod["volumes"].([]any)
-	verifiedCAProjection := false
+	verifiedCAProjection, verifiedGuardCA := false, false
 	for _, entry := range volumes {
 		volume := entry.(object)
 		if str(volume, "name") == "database-ca" {
 			verifiedCAProjection = str(volume, "secret", "secretName") == "identity-restore-server" &&
 				reflect.DeepEqual(value(volume, "secret", "items"), []any{object{"key": "ca.crt", "path": "ca.crt"}})
 		}
+		if str(volume, "name") == "guard-ca" {
+			verifiedGuardCA = str(volume, "secret", "secretName") == "paired-fixture-guard-trust" &&
+				reflect.DeepEqual(value(volume, "secret", "items"), []any{object{"key": "ca.crt", "path": "ca.crt"}})
+		}
 	}
-	if !verifiedCAProjection {
-		t.Fatal("expected only the public CA key from the exact restored database’s active server trust")
+	if !verifiedCAProjection || !verifiedGuardCA || len(volumes) != 4 {
+		t.Fatal("expected only the public CAs from the exact database and guard")
 	}
 	containers, _ := pod["containers"].([]any)
 	if len(containers) != 1 || pod["automountServiceAccountToken"] != false ||
@@ -70,16 +83,36 @@ func TestPairedFixtureIdentityPlanUsesPrivateRouteAndRuntimeCredentials(t *testi
 		t.Fatal("expected the pinned native provider and file-based master key")
 	}
 	env, _ := app["env"].([]any)
+	denylist := ""
 	for _, entry := range env {
 		name := str(entry.(object), "name")
 		if strings.Contains(name, "_ADMIN_") || name == "ZITADEL_MASTERKEY" {
 			t.Fatalf("unexpected privileged credential %q", name)
 		}
+		if name == "ZITADEL_HTTPCLIENT_DENYLIST" {
+			denylist = str(entry.(object), "value")
+		}
+	}
+	var controlDenied bool
+	for _, entry := range strings.Split(denylist, ",") {
+		prefix, err := netip.ParsePrefix(entry)
+		if err != nil {
+			continue
+		}
+		if prefix.Contains(netip.MustParseAddr(fixtureGuardTestIP)) {
+			t.Fatal("the exact held callback remains unreachable")
+		}
+		controlDenied = controlDenied || prefix.Contains(netip.MustParseAddr("10.96.40.18"))
+	}
+	if !controlDenied {
+		t.Fatal("the provider admitted a neighboring address")
 	}
 	for _, expected := range []object{
 		{"name": "ZITADEL_EXTERNALDOMAIN", "value": "accounts-restore." + fixturePairedNamespace + ".svc.cluster.local"},
 		{"name": "ZITADEL_DATABASE_POSTGRES_HOST", "value": "identity-restore-rw"},
 		{"name": "ZITADEL_DATABASE_POSTGRES_USER_SSL_MODE", "value": "verify-full"},
+		{"name": "ZITADEL_HTTPCLIENT_MAXREDIRECTS", "value": "0"},
+		{"name": "SSL_CERT_FILE", "value": "/run/fixture-guard-ca/ca.crt"},
 		{"name": "ZITADEL_DATABASE_POSTGRES_USER_PASSWORD",
 			"valueFrom": object{"secretKeyRef": object{"name": "identity-restore-app", "key": "password"}}},
 	} {
@@ -101,7 +134,7 @@ func TestPairedFixtureIdentityPlanRefusesChangedHoldOrDatabase(t *testing.T) {
 			if fault == "wrong run" {
 				run = "customer-identity"
 			}
-			plan, err := k.planPairedFixtureIdentity(run, authority)
+			plan, err := k.planPairedFixtureIdentity(run, authority, fixtureGuardTestIP)
 			expected := errRefused
 			switch fault {
 			case "missing server trust", "foreign CA", "incorrect server names":
