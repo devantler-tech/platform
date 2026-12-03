@@ -207,7 +207,7 @@ func main() {
 	if operation == "observe-database" {
 		observationContext, stop := context.WithTimeout(ctx, 5*time.Minute)
 		defer stop()
-		observation, err := observeCNPGMigration(observationContext, client{run: execute, context: "admin@prod"}, os.Getenv("LONGHORN_V2_DATABASE"), os.Getenv("GITHUB_SHA"))
+		observation, err := observeServingCNPGMigration(observationContext, client{run: execute, context: "admin@prod"}, os.Getenv("LONGHORN_V2_DATABASE"), os.Getenv("GITHUB_SHA"))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Database migration observation held:", err)
 			os.Exit(1)
