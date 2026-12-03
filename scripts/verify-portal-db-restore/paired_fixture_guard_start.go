@@ -85,24 +85,36 @@ func (k client) startPairedFixtureGuard(run string, input pairedFixtureIdentityI
 }
 
 func readFixtureGuardReaderSecret(root *os.Root, imported pairedFixtureImportReceipt) (object, error) {
+	authorities, ca, err := readFixtureGuardInputs(root, imported)
+	if err != nil {
+		return nil, err
+	}
+	return fixtureGuardReaderSecret(imported.Binding, authorities.Reader, ca)
+}
+
+func readFixtureGuardInputs(root *os.Root, imported pairedFixtureImportReceipt) (pairedFixtureGuardAuthorities, string, error) {
 	binding := imported.Binding
 	material, err := readPairedFixtureIdentityMaterial(root, binding.Run)
 	if err != nil || imported.IdentityMaterialSHA256 != material.digest() {
-		return nil, refusal{"fixture-guard-provider-trust"}
+		return pairedFixtureGuardAuthorities{}, "", refusal{"fixture-guard-provider-trust"}
 	}
 	users, err := readPairedFixtureArchiveUsers(root, imported.Source)
 	if err != nil {
-		return nil, err
+		return pairedFixtureGuardAuthorities{}, "", err
 	}
 	authorities, err := readPairedFixtureGuard(root, users, imported.Source.GuardSHA256)
 	if err != nil {
-		return nil, err
+		return pairedFixtureGuardAuthorities{}, "", err
 	}
-	reader, err := json.Marshal(authorities.Reader)
+	return authorities, material.ca, nil
+}
+
+func fixtureGuardReaderSecret(binding pairedRestoreBinding, authority pairedFixtureGuardReader, ca string) (object, error) {
+	reader, err := json.Marshal(authority)
 	if err != nil {
 		return nil, refusal{"fixture-guard-reader-projection"}
 	}
 	return pairedFixtureSecret(binding, pairedRestoreNamespace+binding.Run, pairedFixtureGuardReaderSecret, "Opaque", map[string]string{
-		"reader.json": string(reader), "provider-ca.crt": material.ca,
+		"reader.json": string(reader), "provider-ca.crt": ca,
 	}), nil
 }

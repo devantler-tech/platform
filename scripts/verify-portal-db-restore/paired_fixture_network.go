@@ -109,7 +109,8 @@ func (k client) matchesPairedFixtureHeldNetwork(binding pairedRestoreBinding, ex
 			continue
 		}
 		planned, known := expected[name]
-		if !known ||
+		plannedUID := str(planned, "metadata", "uid")
+		if !known || plannedUID != "" && plannedUID != uid ||
 			!matchesPairedResource(policy, "cilium.io/v2", "CiliumNetworkPolicy", run, namespace, name) ||
 			value(policy, "metadata", "generation") != float64(1) || policy["specs"] != nil ||
 			!reflect.DeepEqual(policy["spec"], planned["spec"]) ||

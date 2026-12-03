@@ -4,6 +4,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
+  - ../claude/
   - namespace-credentials.yaml
   - service-account-anthropic-federation.yaml
   - service-account-workers.yaml
@@ -31,13 +32,24 @@ resources:
   - service-cluster-reader.yaml
   - worker-pool.yaml
   - model-config.yaml
-  - harness.yaml
   - egress-policy-github.yaml
   - egress-policy-lane-store.yaml
   - egress-policy-cluster-reader.yaml
-  - agent-template.yaml
-  - agent.yaml
   - cilium-network-policy-agents.yaml
   - cilium-network-policy-credentials.yaml
   - cilium-network-policy-lane-store.yaml
   - cilium-network-policy-cluster-reader.yaml
+patches:
+  - path: agent.yaml
+    target:
+      kind: Agent
+      name: claude
+    options:
+      allowNameChange: true
+  - path: agent-template.yaml
+    target:
+      kind: AgentTemplate
+      name: claude
+    options:
+      allowNameChange: true
+  - path: harness.yaml
