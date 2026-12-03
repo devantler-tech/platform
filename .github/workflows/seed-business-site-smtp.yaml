@@ -5,7 +5,7 @@ name: Seed Website Mail Credential
   workflow_dispatch:
     inputs:
       confirm:
-        description: "Type exactly: seed-business-site-smtp"
+        description: Type seed-business-site-smtp or verify-business-site-smtp
         required: true
         type: string
 
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   seed:
-    name: Seed the website sender's OpenBao record
+    name: Seed or verify the website sender
     environment: prod
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -33,7 +33,7 @@ jobs:
                 "$GITHUB_REPOSITORY" != devantler-tech/platform || "$GITHUB_ACTOR" != devantler ||
                 "$GITHUB_WORKFLOW_REF" != devantler-tech/platform/.github/workflows/seed-business-site-smtp.yaml@refs/heads/main ||
                 "$GITHUB_RUN_ATTEMPT" != 1 || "$RUNNER_ENVIRONMENT" != github-hosted ||
-                "$CONFIRM" != seed-business-site-smtp ]]; then
+                ( "$CONFIRM" != seed-business-site-smtp && "$CONFIRM" != verify-business-site-smtp ) ]]; then
             printf '%s\n' 'WEBSITE_SMTP_SEED=UNVERIFIED stage=dispatch' >&2
             exit 2
           fi
@@ -66,17 +66,24 @@ jobs:
           install -m 0700 "$kubectl_path" "$tools_dir/kubectl"
           printf '%s\n' "$tools_dir" >>"$GITHUB_PATH"
 
-      - name: Preserve the recovered record or seed it once
+      - name: Preserve or seed the credential, or verify the sender
         shell: bash
         env:
+          CONFIRM: ${{ inputs.confirm }}
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
         run: |
           set +x
           set -euo pipefail
           umask 077
+          operation=WEBSITE_SMTP_SEED
+          args=()
+          if [[ "$CONFIRM" == verify-business-site-smtp ]]; then
+            operation=WEBSITE_SMTP_VERIFY
+            args=(--verify-simulator)
+          fi
           stage=private-workspace
-          fail() { printf 'WEBSITE_SMTP_SEED=UNVERIFIED stage=%s\n' "$stage" >&2; exit 2; }
+          fail() { printf '%s=UNVERIFIED stage=%s\n' "$operation" "$stage" >&2; exit 2; }
           [[ "$(findmnt -n -o FSTYPE --target /dev/shm)" == tmpfs ]] || fail
           private_dir=$(mktemp -d /dev/shm/website-smtp.XXXXXXXX)
           forward_pid=''
@@ -117,4 +124,4 @@ jobs:
           stage=scoped-identity
           kubectl --context=admin@prod -n aws create token business-site-smtp-seed --audience=vault --duration=10m \
             >"$private_dir/seed-jwt" 2>"$private_dir/token.log" || fail
-          bash scripts/seed-business-site-smtp.sh http://127.0.0.1:38200 "$private_dir/seed-jwt" "$private_dir"
+          bash scripts/seed-business-site-smtp.sh "${args[@]}" http://127.0.0.1:38200 "$private_dir/seed-jwt" "$private_dir"

@@ -93,7 +93,7 @@ func verifyElasticEvacuation(observed elasticEvacuation) error {
 }
 
 func bindElasticProviderNodes(nodes map[string]object, servers []object) (map[string]object, error) {
-	unverified := errors.New("Kubernetes nodes do not resolve to distinct running Hetzner servers")
+	unverified := errors.New("node inventory does not resolve to distinct running Hetzner servers")
 	byID := make(map[string]object, len(servers))
 	for _, server := range servers {
 		id, ok := server["id"].(float64)
