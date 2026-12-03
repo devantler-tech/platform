@@ -81,7 +81,8 @@ spec:
 
               \`\`\`sh
               set -eu
-              file="\${LANE_MEMORY_DIR:?}/.kagent-schedule-check"
+              [ -n "\$LANE_MEMORY_DIR" ]
+              file="\$LANE_MEMORY_DIR/.kagent-schedule-check"
               if [ -f "\$file" ]; then
                 previous=\$(cat "\$file")
                 printf 'previous: %s\n' "\$previous"
@@ -89,7 +90,7 @@ spec:
                 printf 'previous: none\n'
               fi
               nonce=\$(od -An -v -N16 -tx1 /dev/urandom | tr -d '[:space:]')
-              [ "\${#nonce}" -eq 32 ]
+              [ "\$(printf '%s' "\$nonce" | wc -c)" -eq 32 ]
               current="$entry \$nonce"
               printf '%s\n' "\$current" > "\$file"
               printf 'current: %s\n' "\$current"
