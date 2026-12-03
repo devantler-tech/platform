@@ -45,11 +45,17 @@ func TestRestoredPortalBootsWithTheBoundLowPrivilegeSettings(t *testing.T) {
 func TestRestoredPortalReceivesNoIngressDuringBackendStartup(t *testing.T) {
 	run := fixturePairedRun
 	portal := fixturePortalSelector(run)
+	database := pairedPortalSelector()
+	database[ownerKey] = run
+	broker := pairedFixtureBrokerSelector(run)
 	policies := pairedFixturePortalPolicies(run, fixturePairedNamespace)
 	for _, policy := range policies {
-		if reflect.DeepEqual(value(policy, "spec", "endpointSelector", "matchLabels"), portal) &&
-			value(policy, "spec", "ingress") != nil {
-			t.Fatal("the backend acquired an incoming client path")
+		if value(policy, "spec", "ingress") != nil {
+			selector := value(policy, "spec", "endpointSelector")
+			if !reflect.DeepEqual(selector, object{"matchLabels": database}) &&
+				!reflect.DeepEqual(selector, object{"matchLabels": broker}) {
+				t.Fatal("an ingress policy selects endpoints outside the exact database or broker")
+			}
 		}
 		if value(policy, "spec", "ingressDeny") != nil || value(policy, "spec", "egressDeny") != nil ||
 			str(policy, "metadata", "namespace") != fixturePairedNamespace {

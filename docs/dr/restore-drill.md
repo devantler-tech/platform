@@ -211,14 +211,17 @@ The fixture creates no external sign-in route.
 The signed portal starts with the restored database runtime role, the
 database certificate authority and the broker's separate trust root. The
 backend reaches only the restored database, the broker and scoped DNS.
-The fixture verifies backend readiness before starting a private HTTPS
-gateway. The gateway holds only its own server certificate and connects
-only to the restored backend. It verifies the portal health endpoint
-and checks the complete namespace policy inventory before the later
-replay and sign-in probes.
-An isolated probe can send traffic only to the three private listeners.
-Each probe requires a matching Cilium ingress-denial event before the
-rehearsal accepts the hold. The probe carries no customer credentials.
+The fixture verifies backend readiness and the complete namespace policy
+inventory before starting a private HTTPS gateway. The gateway holds only
+its own server certificate and connects only to the restored backend.
+The fixture checks the gateway health endpoint and checks the policy
+inventory again before testing denied ingress.
+The probe-specific policy allows traffic to the three private listeners.
+The namespace baseline also allows TCP and UDP port 53 to cluster DNS.
+Each probe requires a matching Cilium ingress-denial event. The event
+window allows up to two seconds of clock offset in either direction
+between the runner and receiving node. The probe carries no customer
+credentials.
 Require successful cleanup of the namespace, backing volumes, and runner files
 before accepting the fixture result.
 

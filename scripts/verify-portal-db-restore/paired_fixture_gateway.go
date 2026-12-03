@@ -78,6 +78,9 @@ func (k client) startPairedFixtureGateway(run string, input pairedFixtureGateway
 	if !readyInputs() {
 		return pairedFixtureGatewayStart{}, refusal{"fixture-gateway-before-start"}
 	}
+	if !k.matchesPairedFixtureHeldNetwork(binding) {
+		return pairedFixtureGatewayStart{}, refusal{"fixture-gateway-held-network"}
+	}
 	expected := pairedFixtureGatewayDeployment(run, namespace)
 	deployment, err := k.create(expected)
 	revision := pairedRestoreRevision{UID: str(deployment, "metadata", "uid"), Generation: 1}

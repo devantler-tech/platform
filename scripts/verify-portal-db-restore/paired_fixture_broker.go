@@ -85,6 +85,14 @@ func (k client) startPairedFixtureBroker(run string, input pairedFixtureIdentity
 			return pairedFixtureBrokerStart{}, refusal{"fixture-broker-policy-readback"}
 		}
 	}
+	policiesMatch := func() bool {
+		for index, policy := range policies {
+			if !k.matchHeldFixturePolicy(binding, policy, policyUIDs[index]) {
+				return false
+			}
+		}
+		return true
+	}
 	if !heldWithoutBroker() || !k.matchesFixtureIdentity(input.Identity) ||
 		!k.matchHeldBrokerService(binding, serviceRef) {
 		return pairedFixtureBrokerStart{}, refusal{"fixture-broker-before-start"}
@@ -93,6 +101,9 @@ func (k client) startPairedFixtureBroker(run string, input pairedFixtureIdentity
 		if !k.matchHeldFixtureSecret(binding, secret, secretUIDs[index]) {
 			return pairedFixtureBrokerStart{}, refusal{"fixture-broker-secret-readback"}
 		}
+	}
+	if !policiesMatch() {
+		return pairedFixtureBrokerStart{}, refusal{"fixture-broker-policy-readback"}
 	}
 	expected := pairedFixtureBrokerDeployment(run, namespace)
 	deployment, err := k.create(expected)
@@ -113,10 +124,8 @@ func (k client) startPairedFixtureBroker(run string, input pairedFixtureIdentity
 			return pairedFixtureBrokerStart{}, refusal{"fixture-broker-secret-readback"}
 		}
 	}
-	for index, policy := range policies {
-		if !k.matchHeldFixturePolicy(binding, policy, policyUIDs[index]) {
-			return pairedFixtureBrokerStart{}, refusal{"fixture-broker-policy-readback"}
-		}
+	if !policiesMatch() {
+		return pairedFixtureBrokerStart{}, refusal{"fixture-broker-policy-readback"}
 	}
 	if !k.matchHeldBrokerService(binding, serviceRef) || !k.matchesFixtureIdentity(input.Identity) ||
 		!k.matchesPairedRestoreBinding(binding) ||

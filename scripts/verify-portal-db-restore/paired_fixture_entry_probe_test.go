@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -24,7 +26,10 @@ func TestHeldEntryProbeOnlyPermitsEgressToTheRestoredEntryListeners(t *testing.T
 		targets := rule["toEndpoints"].([]any)
 		selector := targets[0].(object)["matchLabels"].(object)
 		if len(rule) != 2 || len(targets) != 1 || selector[ownerKey] != run ||
-			selector["app.kubernetes.io/component"] != pairedEntryListeners[i].workload.component {
+			len(selector) != 2 || selector["app.kubernetes.io/component"] != pairedEntryListeners[i].workload.component ||
+			!reflect.DeepEqual(rule["toPorts"], []any{object{"ports": []any{
+				object{"port": strconv.Itoa(int(pairedEntryListeners[i].port)), "protocol": "TCP"},
+			}}}) {
 			t.Fatal("the held probe reaches something other than the exact fixture listener")
 		}
 	}
@@ -72,7 +77,20 @@ func TestHeldEntryDenialRequiresTheExactDestinationEvent(t *testing.T) {
 	started := time.Date(2026, 12, 2, 20, 1, 0, 0, time.UTC)
 	from := pairedEntryProbePod{name: "fixture-held-entry-probe", address: "10.1.1.10", node: "source-node"}
 	target := pairedEntryProbePod{name: "portal-restore-fixture", address: "10.1.1.20", node: "destination-node"}
-	for _, fault := range []string{"", "successful connection", "no flow", "source egress", "wrong destination", "missing events"} {
+	for _, test := range []struct {
+		name   string
+		offset time.Duration
+		pass   bool
+	}{
+		{name: "in window", offset: time.Second, pass: true},
+		{name: "receiving clock behind", offset: -time.Second, pass: true},
+		{name: "receiving clock ahead", offset: 3 * time.Second, pass: true},
+		{name: "flow too early", offset: -3 * time.Second},
+		{name: "flow too late", offset: 5 * time.Second},
+		{name: "successful connection"}, {name: "no flow"}, {name: "source egress", offset: time.Second},
+		{name: "wrong destination", offset: time.Second}, {name: "missing events", offset: time.Second},
+	} {
+		fault := test.name
 		t.Run(fault, func(t *testing.T) {
 			k := client{ctx: t.Context(), command: func(_ context.Context, args []string, input []byte) ([]byte, error) {
 				if len(input) != 0 || !slices.Contains(args, "exec") {
@@ -90,6 +108,10 @@ func TestHeldEntryDenialRequiresTheExactDestinationEvent(t *testing.T) {
 				if !slices.Contains(args, "hubble") || !slices.Contains(args, "cilium-receiving") {
 					t.Fatal("observer did not read the receiving agent")
 				}
+				if !slices.Contains(args, started.Add(-2*time.Second).Format(time.RFC3339Nano)) ||
+					!slices.Contains(args, started.Add(4*time.Second).Format(time.RFC3339Nano)) {
+					t.Error("observer did not apply the same bounded clock tolerance to the Hubble query")
+				}
 				if fault == "no flow" {
 					return nil, nil
 				}
@@ -102,7 +124,7 @@ func TestHeldEntryDenialRequiresTheExactDestinationEvent(t *testing.T) {
 				}
 				result, err := json.Marshal(object{"flow": object{
 					"verdict": "DROPPED", "drop_reason_desc": "POLICY_DENIED", "traffic_direction": direction,
-					"time": started.Add(time.Second).Format(time.RFC3339Nano), "node_name": target.node,
+					"time": started.Add(test.offset).Format(time.RFC3339Nano), "node_name": target.node,
 					"source":      object{"namespace": fixturePairedNamespace, "pod_name": from.name},
 					"destination": object{"namespace": fixturePairedNamespace, "pod_name": target.name},
 					"IP":          object{"source": from.address, "destination": address},
@@ -120,7 +142,7 @@ func TestHeldEntryDenialRequiresTheExactDestinationEvent(t *testing.T) {
 			}
 			err := k.observePairedFixtureEntryDenial(fixturePairedNamespace, from, target, pairedFixtureGatewayPort,
 				"cilium-receiving", target.node, now)
-			if (err == nil) != (fault == "") {
+			if (err == nil) != test.pass {
 				t.Fatalf("unexpected denied connection result for %q: %v", fault, err)
 			}
 		})

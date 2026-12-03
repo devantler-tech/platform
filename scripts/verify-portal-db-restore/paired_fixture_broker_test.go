@@ -14,7 +14,8 @@ import (
 func TestRestoredFixtureBrokerStartsOnlyBehindTheHeldIdentity(t *testing.T) {
 	for _, fault := range []string{
 		"", "foreign provider", "changed archive", "existing broker", "widened egress",
-		"changed service", "changed pod", "replaced portal secret before start", "replaced portal secret at readiness",
+		"changed service", "changed pod", "replaced egress before start",
+		"replaced portal secret before start", "replaced portal secret at readiness",
 	} {
 		t.Run(fault, func(t *testing.T) {
 			dir := t.TempDir()
@@ -85,6 +86,8 @@ func TestRestoredFixtureBrokerStartsOnlyBehindTheHeldIdentity(t *testing.T) {
 							item["spec"].(object)["externalIPs"] = []any{"192.0.2.52"}
 						case fault == "widened egress" && args[7] == pairedFixtureBrokerEgress:
 							item["spec"].(object)["egress"] = []any{object{}}
+						case fault == "replaced egress before start" && args[7] == pairedFixtureBrokerEgress && len(writes) >= 5:
+							item["metadata"].(object)["uid"] = brokerTestUID(91)
 						case args[7] == pairedFixturePortalOIDCSecret &&
 							(fault == "replaced portal secret before start" && len(writes) == 5 ||
 								fault == "replaced portal secret at readiness" && len(writes) == 6):
@@ -110,7 +113,7 @@ func TestRestoredFixtureBrokerStartsOnlyBehindTheHeldIdentity(t *testing.T) {
 				expected = expected[:3]
 			case "widened egress":
 				expected = expected[:4]
-			case "replaced portal secret before start":
+			case "replaced egress before start", "replaced portal secret before start":
 				expected = expected[:5]
 			}
 			if !reflect.DeepEqual(writes, expected) {

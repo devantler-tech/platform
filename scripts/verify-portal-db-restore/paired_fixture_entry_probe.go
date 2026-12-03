@@ -11,9 +11,10 @@ import (
 )
 
 const (
-	pairedEntryProbeName  = "fixture-held-entry-probe"
-	pairedEntryProbeImage = "docker.io/curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777"
-	pairedEntryCurl       = `status=0
+	pairedEntryProbeName      = "fixture-held-entry-probe"
+	pairedEntryProbeImage     = "docker.io/curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777"
+	pairedEntryClockTolerance = 2 * time.Second
+	pairedEntryCurl           = `status=0
 curl --noproxy '*' --silent --connect-timeout 2 --max-time 3 --output /dev/null "$1" || status=$?
 printf 'FIXTURE_ENTRY_CURL=%d\n' "$status"`
 )
@@ -231,6 +232,10 @@ func (k client) observePairedFixtureEntryDenial(namespace string, probe, target 
 		!bytes.Equal(result, []byte("FIXTURE_ENTRY_CURL=28\n")) {
 		return refusal{"fixture-entry-probe-result"}
 	}
+	// Hubble stamps the event on the receiving node. Each run has a new probe
+	// and attempts each target once, so the offset covers only that attempt.
+	since = since.Add(-pairedEntryClockTolerance)
+	until = until.Add(pairedEntryClockTolerance)
 	filter, err := json.Marshal(map[string][]string{
 		"source_ip": {probe.address}, "source_pod": {namespace + "/" + probe.name},
 		"destination_ip": {target.address}, "destination_port": {portNumber}, "protocol": {"tcp"},
