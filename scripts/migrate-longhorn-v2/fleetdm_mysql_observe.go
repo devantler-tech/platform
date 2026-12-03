@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 	"time"
 )
@@ -16,12 +17,14 @@ const (
 	fleetDMMySQLController           = "fleetdm-mysql"
 	fleetDMMySQLPod                  = "fleetdm-mysql-0"
 	fleetDMMySQLClaim                = "data-fleetdm-mysql-0"
+	fleetDMMySQLDataDirectory        = "/var/lib/mysql"
 	fleetDMMySQLSize                 = "20Gi"
 	fleetDMMySQLChartVersion         = "v7.0.34"
 	fleetDMMySQLImage                = "docker.io/library/mysql@sha256:8dbcf531a03aade657e181b9cf2f1d1803ce621a1d55610cb44cb531ab7d7db6"
 	fleetDMMySQLMetadataCommand      = `test "$MYSQL_USER" = fleet_server
 test -n "$MYSQL_PASSWORD"
 test "$MYSQL_DATABASE" = fleet
+test "$(readlink -f /var/lib/mysql)" = /var/lib/mysql
 MYSQL_PWD="$MYSQL_PASSWORD" exec mysql --protocol=socket --user="$MYSQL_USER" --database=fleet --batch --skip-column-names --execute="$1"`
 	fleetDMMySQLMetadataQuery = `SET SESSION TRANSACTION READ ONLY;
 SELECT @@server_uuid, SUBSTRING_INDEX(@@version, '-', 1),
@@ -29,7 +32,8 @@ SELECT @@server_uuid, SUBSTRING_INDEX(@@version, '-', 1),
        SUBSTRING_INDEX(CURRENT_USER(), '@', 1) = 'fleet_server',
        (SELECT COUNT(*) FROM information_schema.tables
         WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'
-          AND CONCAT(table_schema, '.', table_name) IN ('fleet.hosts', 'fleet.users'));`
+          AND CONCAT(table_schema, '.', table_name) IN ('fleet.hosts', 'fleet.users')),
+       @@global.datadir;`
 )
 
 var errFleetDMMySQLSource = errors.New("the running Fleet MySQL source cannot be verified")
@@ -102,8 +106,9 @@ func parseFleetDMMySQLIdentity(raw []byte) (string, error) {
 		return "", errFleetDMMySQLSource
 	}
 	fields := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\t")
-	if len(fields) != 5 || !isolationUID.MatchString(fields[0]) || fields[1] != "8.4.10" ||
-		fields[2] != "1" || fields[3] != "1" || fields[4] != "2" {
+	if len(fields) != 6 || !isolationUID.MatchString(fields[0]) || fields[1] != "8.4.10" ||
+		fields[2] != "1" || fields[3] != "1" || fields[4] != "2" ||
+		strings.TrimSuffix(fields[5], "/") != fleetDMMySQLDataDirectory {
 		return "", errFleetDMMySQLSource
 	}
 	return fields[0], nil
@@ -209,6 +214,9 @@ func fleetDMMySQLMountsSource(pod object) bool {
 		return false
 	}
 	container, _ := containers[0].(object)
+	if text(container, "name") != "mysql" || !absentOrEmptyArray(value(container, "volumeDevices")) {
+		return false
+	}
 	mounts, _ := value(container, "volumeMounts").([]any)
 	source, mounted := 0, 0
 	for _, entry := range volumes {
@@ -220,9 +228,22 @@ func fleetDMMySQLMountsSource(pod object) bool {
 	}
 	for _, entry := range mounts {
 		mount, _ := entry.(object)
-		if text(mount, "name") == "data" && text(mount, "mountPath") == "/var/lib/mysql" &&
-			value(mount, "readOnly") != true && text(mount, "subPath") == "" && text(mount, "subPathExpr") == "" {
+		mountPath := path.Clean(text(mount, "mountPath"))
+		if !path.IsAbs(mountPath) {
+			return false
+		}
+		switch {
+		case mountPath == fleetDMMySQLDataDirectory:
+			propagation := text(mount, "mountPropagation")
+			if text(mount, "name") != "data" || text(mount, "mountPath") != fleetDMMySQLDataDirectory ||
+				value(mount, "readOnly") == true || text(mount, "subPath") != "" || text(mount, "subPathExpr") != "" ||
+				propagation != "" && propagation != "None" {
+				return false
+			}
 			mounted++
+		case mountPath == "/", strings.HasPrefix(mountPath, fleetDMMySQLDataDirectory+"/"),
+			strings.HasPrefix(fleetDMMySQLDataDirectory, mountPath+"/"):
+			return false
 		}
 	}
 	return source == 1 && mounted == 1

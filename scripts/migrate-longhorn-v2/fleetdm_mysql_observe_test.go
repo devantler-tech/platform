@@ -39,7 +39,7 @@ func TestFleetDMMySQLObservationRequiresConfirmedMainDispatch(t *testing.T) {
 
 func TestFleetDMMySQLReadUsesTheApplicationRoleAndAFixedQuery(t *testing.T) {
 	const identity = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-	result := identity + "\t8.4.10\t1\t1\t2\n"
+	result := identity + "\t8.4.10\t1\t1\t2\t/var/lib/mysql/\n"
 	c := client{context: "admin@prod", run: func(_ context.Context, input []byte, program string, args ...string) ([]byte, error) {
 		if input != nil || program != "kubectl" ||
 			!slices.Equal(args, []string{"--context=admin@prod", "--request-timeout=20s", "exec", "fleetdm-mysql-0", "--namespace=fleetdm",
@@ -52,15 +52,43 @@ func TestFleetDMMySQLReadUsesTheApplicationRoleAndAFixedQuery(t *testing.T) {
 		t.Fatalf("the running Fleet schema and writer were not verified: %v", err)
 	}
 	for _, invalid := range []string{
-		identity + "\t8.4.11\t1\t1\t2\n",
-		identity + "\t8.4.10\t0\t1\t2\n",
-		identity + "\t8.4.10\t1\t0\t2\n",
-		identity + "\t8.4.10\t1\t1\t1\n",
-		"unknown\t8.4.10\t1\t1\t2\n",
+		identity + "\t8.4.11\t1\t1\t2\t/var/lib/mysql/\n",
+		identity + "\t8.4.10\t0\t1\t2\t/var/lib/mysql/\n",
+		identity + "\t8.4.10\t1\t0\t2\t/var/lib/mysql/\n",
+		identity + "\t8.4.10\t1\t1\t1\t/var/lib/mysql/\n",
+		identity + "\t8.4.10\t1\t1\t2\t/tmp/alternate-db/\n",
+		"unknown\t8.4.10\t1\t1\t2\t/var/lib/mysql/\n",
 		result + result,
 	} {
 		if _, err := parseFleetDMMySQLIdentity([]byte(invalid)); err == nil {
 			t.Errorf("incomplete or different server accepted for %q", invalid)
 		}
+	}
+}
+
+func TestFleetDMMySQLSourceRejectsShadowedDataMounts(t *testing.T) {
+	for _, trial := range []struct {
+		name, extraMount string
+		valid            bool
+	}{
+		{"normal socket mount", "/var/run/mysqld", true},
+		{"shadowed source mount", "/var/lib/mysql", false},
+		{"shadowed database directory", "/var/lib/mysql/fleet", false},
+		{"shadowed parent", "/var/lib", false},
+		{"shadowed root", "/", false},
+		{"normalized shadow", "/var/lib/mysql/../mysql/fleet", false},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			pod := object{"spec": object{
+				"volumes": []any{object{"name": "data", "persistentVolumeClaim": object{"claimName": fleetDMMySQLClaim}}},
+				"containers": []any{object{"name": "mysql", "volumeMounts": []any{
+					object{"name": "data", "mountPath": "/var/lib/mysql"},
+					object{"name": "other", "mountPath": trial.extraMount},
+				}}},
+			}}
+			if fleetDMMySQLMountsSource(pod) != trial.valid {
+				t.Fatalf("the extra mount %q was evaluated incorrectly", trial.extraMount)
+			}
+		})
 	}
 }
