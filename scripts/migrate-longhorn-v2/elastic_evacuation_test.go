@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 )
@@ -41,7 +42,7 @@ func elasticEvacuationFixture() elasticEvacuation {
 			valueObject(item, "spec")["dataEngine"] = "v2"
 		}
 	}
-	return elasticEvacuation{
+	e := elasticEvacuation{
 		Target: elasticEvacuationTarget{
 			Node: elasticTestNode, NodeUID: text(node, "metadata", "uid"), BootID: "test-boot", ProviderID: "hcloud://123",
 			StorageUID: text(storage, "metadata", "uid"), Ownership: "evacuation-owner",
@@ -50,6 +51,18 @@ func elasticEvacuationFixture() elasticEvacuation {
 		DaemonSets: []object{}, InstanceManagers: []object{}, Services: []object{}, EndpointSlices: []object{},
 		Shards: []object{}, ShardGroups: []object{},
 	}
+	setElasticServiceBaseline(e, []elasticServiceRoute{})
+	return e
+}
+
+func setElasticServiceBaseline(e elasticEvacuation, routes []elasticServiceRoute) {
+	baseline, err := json.Marshal(elasticServiceBaseline{
+		NodeUID: e.Target.NodeUID, BootID: e.Target.BootID, Owner: e.Target.Ownership, Routes: routes,
+	})
+	if err != nil {
+		panic(err)
+	}
+	valueObject(e.Storage.nodes[0], "metadata", "annotations")[elasticServiceBaselineAnnotation] = string(baseline)
 }
 
 func TestElasticEvacuationRequiresBothFencesAndThreeCopies(t *testing.T) {
@@ -105,6 +118,12 @@ func TestElasticEvacuationRequiresBothFencesAndThreeCopies(t *testing.T) {
 			frontend := resource("active-frontend")
 			frontend["spec"] = object{"nodeID": elasticTestNode}
 			e.Frontends = []object{frontend}
+		},
+		"stopped engine still has a target assignment": func(e *elasticEvacuation) {
+			engine := resource("stopped-target-engine")
+			engine["spec"] = object{"dataEngine": "v2", "nodeID": elasticTestNode, "desireState": "running"}
+			engine["status"] = object{"currentState": "stopped"}
+			e.Storage.engines = append(e.Storage.engines, engine)
 		},
 		"frontend list missing":         func(e *elasticEvacuation) { e.Frontends = nil },
 		"instance manager list missing": func(e *elasticEvacuation) { e.InstanceManagers = nil },
@@ -230,7 +249,13 @@ func TestElasticEvacuationOnlyAllowsOwnedDaemonPodsWithoutClaims(t *testing.T) {
 }
 
 func TestElasticEvacuationKeepsAReadyEndpointForServicesOnTheTarget(t *testing.T) {
-	for _, fault := range []string{"", "internal node-local service", "internal local service with an external IP", "only target", "different service UID", "foreign manager", "different address family", "different port", "stale peer IP", "nonserving endpoint", "unready pod", "peer cordoned", "external local policy", "missing endpoint inventory"} {
+	for _, fault := range []string{
+		"", "internal node-local service", "internal local service with an external IP", "only target",
+		"different service UID", "foreign manager", "different address family", "different port", "stale peer IP",
+		"nonserving endpoint", "unready pod", "peer cordoned", "external local policy", "missing endpoint inventory",
+		"missing baseline", "foreign baseline", "only replacement", "replacement pending", "all endpoints removed",
+		"service replaced", "unrelated idle service",
+	} {
 		t.Run(fault, func(t *testing.T) {
 			e := elasticEvacuationFixture()
 			const namespace = "observability"
@@ -296,8 +321,34 @@ func TestElasticEvacuationKeepsAReadyEndpointForServicesOnTheTarget(t *testing.T
 				svc["spec"] = object{"type": "LoadBalancer", "externalTrafficPolicy": "Local"}
 			case "missing endpoint inventory":
 				e.EndpointSlices = nil
+			case "missing baseline":
+				delete(valueObject(e.Storage.nodes[0], "metadata", "annotations"), elasticServiceBaselineAnnotation)
+			case "foreign baseline":
+				foreign := e
+				foreign.Target.Ownership = "other-evacuation"
+				setElasticServiceBaseline(foreign, []elasticServiceRoute{})
+			case "only replacement", "replacement pending", "all endpoints removed", "service replaced", "unrelated idle service":
+				route := elasticServiceRoute{Service: benchmarkIdentity(svc), Family: "IPv4", Ports: "TCP:metrics"}
+				setElasticServiceBaseline(e, []elasticServiceRoute{route})
+				e.Storage.pods, e.EndpointSlices = []object{peer}, []object{second}
+				switch fault {
+				case "replacement pending":
+					valueObject(peer, "status")["conditions"] = []any{}
+					valueObject(offTarget, "conditions")["ready"] = false
+				case "all endpoints removed":
+					e.EndpointSlices = []object{}
+				case "service replaced":
+					valueObject(svc, "metadata")["uid"] = "new-service"
+					elasticController(second)["uid"] = "new-service"
+				case "unrelated idle service":
+					idle := resource("idle-canary")
+					valueObject(idle, "metadata")["namespace"] = namespace
+					idle["spec"] = object{"type": "ClusterIP", "selector": object{"app": "idle"}}
+					e.Services = append(e.Services, idle)
+				}
 			}
-			if err := verifyElasticEvacuation(e); (err == nil) != (fault == "" || fault == "internal node-local service") {
+			accepted := fault == "" || fault == "internal node-local service" || fault == "only replacement" || fault == "unrelated idle service"
+			if err := verifyElasticEvacuation(e); (err == nil) != accepted {
 				t.Fatalf("unexpected service continuity decision: %v", err)
 			}
 		})

@@ -1,22 +1,42 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
 )
+
+const elasticServiceBaselineAnnotation = "storage.platform.devantler.tech/elastic-service-baseline"
 
 type elasticEndpointGroup struct {
 	service       [2]string
 	family, ports string
 }
 
-// DaemonSet pods may stay through drain. Their Services still need a ready
-// backend for each affected address family and port set before the provider
-// fence can be released.
+type elasticServiceBaseline struct {
+	NodeUID, BootID, Owner string
+	Routes                 []elasticServiceRoute
+}
+
+type elasticServiceRoute struct {
+	Service       benchmarkResource
+	Family, Ports string
+}
+
+// Keep requiring the affected backends captured while the worker was fenced
+// and before eviction. The current EndpointSlices alone lose that evidence
+// when an evicted Pod's endpoint is removed.
 func verifyElasticServiceEndpoints(e elasticEvacuation, nodes map[string]object) error {
 	held := errors.New("service continuity outside the elastic worker is unproven")
 	if e.Services == nil || e.EndpointSlices == nil {
+		return held
+	}
+	target := e.Target
+	raw := text(nodes[target.Node], "metadata", "annotations", elasticServiceBaselineAnnotation)
+	var baseline elasticServiceBaseline
+	if len(raw) > 65536 || json.Unmarshal([]byte(raw), &baseline) != nil || baseline.Routes == nil ||
+		baseline.NodeUID != target.NodeUID || baseline.BootID != target.BootID || baseline.Owner != target.Ownership {
 		return held
 	}
 	services := make(map[[2]string]object, len(e.Services))
@@ -37,6 +57,16 @@ func verifyElasticServiceEndpoints(e elasticEvacuation, nodes map[string]object)
 	}
 	targetAddresses := elasticWorkerAddresses(nodes[e.Target.Node], e.Storage.pods, e.Target.Node)
 	affected, remaining := map[elasticEndpointGroup]bool{}, map[elasticEndpointGroup]bool{}
+	for _, route := range baseline.Routes {
+		key := [2]string{route.Service.Namespace, route.Service.Name}
+		group := elasticEndpointGroup{service: key, family: route.Family, ports: route.Ports}
+		service := services[key]
+		if route.Service.UID == "" || benchmarkIdentity(service) != route.Service || affected[group] ||
+			text(service, "spec", "externalTrafficPolicy") == "Local" {
+			return held
+		}
+		affected[group] = true
+	}
 	for _, slice := range e.EndpointSlices {
 		group, err := elasticServiceEndpointGroup(slice)
 		if err != nil {

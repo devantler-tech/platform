@@ -176,7 +176,7 @@ func verifyElasticConsumers(e elasticEvacuation) error {
 			return err
 		}
 	}
-	for _, objects := range [][]object{e.Frontends, e.Shards, e.ShardGroups} {
+	for _, objects := range [][]object{e.Storage.engines, e.Frontends, e.Shards, e.ShardGroups} {
 		if _, err := indexed(objects); err != nil {
 			return err
 		}
