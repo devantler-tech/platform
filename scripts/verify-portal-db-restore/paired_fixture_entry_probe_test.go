@@ -1,0 +1,176 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"reflect"
+	"slices"
+	"strconv"
+	"testing"
+	"time"
+)
+
+func TestHeldEntryProbeOnlyPermitsEgressToTheRestoredEntryListeners(t *testing.T) {
+	run := fixturePairedRun
+	resources := pairedFixtureEntryProbePlan(run)
+	probe, policy := resources[0], resources[1]
+	pod, _ := probe["spec"].(object)
+	egress, _ := value(policy, "spec", "egress").([]any)
+	labels := value(policy, "spec", "endpointSelector", "matchLabels").(object)
+	if len(egress) != 3 || value(policy, "spec", "ingress") != nil || len(labels) != 2 || labels[ownerKey] != run ||
+		pod["automountServiceAccountToken"] != false || pod["volumes"] != nil {
+		t.Fatal("the fixture probe gained unrelated access or credentials")
+	}
+	for i, entry := range egress {
+		rule := entry.(object)
+		targets := rule["toEndpoints"].([]any)
+		selector := targets[0].(object)["matchLabels"].(object)
+		if len(rule) != 2 || len(targets) != 1 || selector[ownerKey] != run ||
+			len(selector) != 2 || selector["app.kubernetes.io/component"] != pairedEntryListeners[i].workload.component ||
+			!reflect.DeepEqual(rule["toPorts"], []any{object{"ports": []any{
+				object{"port": strconv.Itoa(int(pairedEntryListeners[i].port)), "protocol": "TCP"},
+			}}}) {
+			t.Fatal("the held probe reaches something other than the exact fixture listener")
+		}
+	}
+}
+
+func TestHeldEntryProbeBindsTheAdmittedPortlessPod(t *testing.T) {
+	run := fixturePairedRun
+	uid := brokerTestUID(92)
+	for _, trial := range []struct {
+		name         string
+		withListener bool
+	}{
+		{name: pairedEntryProbeName},
+		{name: pairedEntryProbeName, withListener: true},
+		{name: "fixture-post-replay-entry-probe"},
+	} {
+		plan := pairedFixtureEntryProbePlan(run)[0]
+		plan["metadata"].(object)["name"] = trial.name
+		live := normalizePairedFixture(t, plan)
+		live["metadata"].(object)["uid"] = uid
+		spec := live["spec"].(object)
+		spec["nodeName"] = "fixture-test-node"
+		if trial.withListener {
+			spec["containers"].([]any)[0].(object)["ports"] = []any{object{"containerPort": 8443}}
+		}
+		live["status"] = object{
+			"phase": "Running", "podIP": "10.1.1.10",
+			"conditions":        []any{object{"type": "Ready", "status": "True"}},
+			"containerStatuses": []any{object{"name": "probe", "ready": true, "imageID": pairedEntryProbeImage}},
+		}
+		response, err := json.Marshal(live)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k := client{ctx: t.Context(), command: func(_ context.Context, args []string, input []byte) ([]byte, error) {
+			if len(input) != 0 || !slices.Contains(args, "get") || !slices.Contains(args, trial.name) {
+				t.Fatal("expected a read of the held entry probe")
+			}
+			return response, nil
+		}}
+		got, err := k.boundFixtureEntryProbe(run, uid, plan)
+		if trial.withListener {
+			if err == nil {
+				t.Fatal("accepted a probe with an unplanned listener")
+			}
+		} else if err != nil || got.uid != uid || got.node != "fixture-test-node" {
+			t.Fatalf("rejected the admitted credential-free probe: %v", err)
+		}
+	}
+}
+
+func TestHeldEntryDenialRequiresTheExactDestinationEvent(t *testing.T) {
+	started := time.Date(2026, 12, 2, 20, 1, 0, 0, time.UTC)
+	from := pairedEntryProbePod{name: "fixture-held-entry-probe", address: "10.1.1.10", node: "source-node"}
+	target := pairedEntryProbePod{name: "portal-restore-fixture", address: "10.1.1.20", node: "destination-node"}
+	for _, test := range []struct {
+		name   string
+		offset time.Duration
+		pass   bool
+	}{
+		{name: "in window", offset: time.Second, pass: true},
+		{name: "receiving clock behind", offset: -time.Second, pass: true},
+		{name: "receiving clock ahead", offset: 3 * time.Second, pass: true},
+		{name: "flow too early", offset: -3 * time.Second},
+		{name: "flow too late", offset: 5 * time.Second},
+		{name: "successful connection"}, {name: "no flow"}, {name: "source egress", offset: time.Second},
+		{name: "wrong destination", offset: time.Second}, {name: "missing events", offset: time.Second},
+	} {
+		fault := test.name
+		t.Run(fault, func(t *testing.T) {
+			k := client{ctx: t.Context(), command: func(_ context.Context, args []string, input []byte) ([]byte, error) {
+				if len(input) != 0 || !slices.Contains(args, "exec") {
+					t.Fatal("observer attempted an unrelated action")
+				}
+				if slices.Contains(args, "curl") || slices.Contains(args, from.name) {
+					if !slices.Contains(args, "https://10.1.1.20:8443/healthz") {
+						t.Fatal("probe did not use the fixed private endpoint")
+					}
+					if fault == "successful connection" {
+						return []byte("FIXTURE_ENTRY_CURL=0\n"), nil
+					}
+					return []byte("FIXTURE_ENTRY_CURL=28\n"), nil
+				}
+				if !slices.Contains(args, "hubble") || !slices.Contains(args, "cilium-receiving") {
+					t.Fatal("observer did not read the receiving agent")
+				}
+				if !slices.Contains(args, started.Add(-2*time.Second).Format(time.RFC3339Nano)) ||
+					!slices.Contains(args, started.Add(4*time.Second).Format(time.RFC3339Nano)) {
+					t.Error("observer did not apply the same bounded clock tolerance to the Hubble query")
+				}
+				if fault == "no flow" {
+					return nil, nil
+				}
+				direction, address := "INGRESS", target.address
+				if fault == "source egress" {
+					direction = "EGRESS"
+				}
+				if fault == "wrong destination" {
+					address = "10.1.1.70"
+				}
+				result, err := json.Marshal(object{"flow": object{
+					"verdict": "DROPPED", "drop_reason_desc": "POLICY_DENIED", "traffic_direction": direction,
+					"time": started.Add(test.offset).Format(time.RFC3339Nano), "node_name": target.node,
+					"source":      object{"namespace": fixturePairedNamespace, "pod_name": from.name},
+					"destination": object{"namespace": fixturePairedNamespace, "pod_name": target.name},
+					"IP":          object{"source": from.address, "destination": address},
+					"l4":          object{"TCP": object{"destination_port": 8443, "flags": object{"SYN": true}}},
+				}})
+				if fault == "missing events" {
+					result = append(result, []byte(`{"lost_events":{}}`)...)
+				}
+				return result, err
+			}}
+			count := 0
+			now := func() time.Time {
+				count++
+				return started.Add(time.Duration(count-1) * 2 * time.Second)
+			}
+			err := k.observePairedFixtureEntryDenial(fixturePairedNamespace, from, target, pairedFixtureGatewayPort,
+				"cilium-receiving", target.node, now)
+			if (err == nil) != test.pass {
+				t.Fatalf("unexpected denied connection result for %q: %v", fault, err)
+			}
+		})
+	}
+}
+
+func TestEntryHoldRefusesARouteFromAnotherRestoreBeforeAnyCommand(t *testing.T) {
+	binding := newPairedReplayEvidenceFixture(t).proof.Binding
+	foreign := binding
+	foreign.IdentityService.UID = brokerTestUID(92)
+	input := pairedFixtureHeldEntryInput{
+		Import:   pairedFixtureImportReceipt{Imported: true, Binding: binding, Source: pairedFixtureSourceReceipt{Run: binding.Run}},
+		Identity: pairedFixtureIdentityStart{Binding: binding}, Broker: pairedFixtureBrokerStart{Binding: foreign},
+		Gateway: pairedFixtureGatewayStart{pairedFixturePortalStart: pairedFixturePortalStart{Binding: binding}},
+	}
+	k := client{ctx: t.Context(), command: func(_ context.Context, _ []string, _ []byte) ([]byte, error) {
+		t.Fatal("foreign fixture entered the cluster command path")
+		return nil, nil
+	}}
+	if _, err := k.verifyPairedFixtureEntryHold(binding.Run, input); err == nil {
+		t.Fatal("unexpected proof for an unbound broker")
+	}
+}

@@ -9,10 +9,38 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 )
+
+func TestWebsiteSMTPConsumersCanReadWithoutReplacingTheRecord(t *testing.T) {
+	config, err := os.ReadFile(filepath.Join(repositoryRoot(), "k8s/bases/infrastructure/openbao/config/job.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const policy = "app-business-site-smtp-readonly"
+	const smtpACL = `path "secret/data/apps/business-site/smtp" { capabilities = ["read"] }`
+	policyPattern := `(?ms)^ +bao policy write ` + policy + ` - <<'POLICY'\n(.*?)^ +POLICY\n`
+	match := regexp.MustCompile(policyPattern).FindStringSubmatch(string(config))
+	if len(match) != 2 || !slices.Equal(strings.Fields(match[1]), strings.Fields(smtpACL)) {
+		t.Fatal("the business site and identity mail consumers need one exact read-only SMTP record")
+	}
+	esoRole := regexp.MustCompile(`(?ms)^ +bao write auth/kubernetes/role/external-secrets \\\n(.*?)^ +ttl=1h\n`).FindStringSubmatch(string(config))
+	if len(esoRole) != 2 {
+		t.Fatal("the shared external-secrets role is missing")
+	}
+	bound := regexp.MustCompile(`policies=([^\s]+)`).FindStringSubmatch(esoRole[1])
+	if len(bound) != 2 || !slices.Contains(strings.Split(bound[1], ","), policy) {
+		t.Fatal("the shared external-secrets role must receive the read-only SMTP policy")
+	}
+	writer := regexp.MustCompile(`(?ms)^ +bao policy write vault-seed-write - <<'POLICY'\n(.*?)^ +POLICY\n`).FindStringSubmatch(string(config))
+	if len(writer) != 2 || strings.Contains(writer[1], "/apps/business-site/smtp\"") {
+		t.Fatal("the shared seed writer cannot regain access to the restored SMTP record")
+	}
+}
 
 func TestWebsiteSMTPSeedKeepsRecoveredCredentials(t *testing.T) {
 	const readPath = "/v1/secret/data/apps/business-site/smtp"

@@ -165,8 +165,10 @@ func (j corootClickHouseCutoverJournal) verifyReplacementStorageAndSQL(ctx conte
 	var members [2]string
 	var tables [2][]corootClickHouseTable
 	var replicas [2][]corootClickHouseReplica
+	for i := range before.Members {
+		members[i] = before.Members[i].Pod.Name
+	}
 	for i, member := range before.Members {
-		members[i] = member.Pod.Name
 		raw, err := j.client.readCorootClickHouseCatalog(ctx, member, corootClickHouseTablesQuery)
 		if err != nil {
 			return none, err
@@ -175,7 +177,7 @@ func (j corootClickHouseCutoverJournal) verifyReplacementStorageAndSQL(ctx conte
 		if err != nil {
 			return none, err
 		}
-		replicas[i], err = readCorootClickHouseReplicas(ctx, j.client, member)
+		replicas[i], err = j.client.readCorootClickHouseReplicas(ctx, member, members)
 		if err != nil {
 			return none, err
 		}

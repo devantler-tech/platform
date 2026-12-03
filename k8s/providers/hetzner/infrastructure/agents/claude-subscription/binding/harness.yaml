@@ -5,14 +5,13 @@ metadata:
   name: claude
   namespace: agentic-engineer
 spec:
-  claude: {}
   workload:
     image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:e75b72e132fd6ad58dbf92a9ca4e11b1fd76b8fb6cce895da8c6be0f7a5efeb5
   substrate:
     workerPoolRef:
       name: claude-engineer
     snapshotPolicy:
-      location: gs://ate-snapshots/binding/
+      location: gs://ate-snapshots/claude-engineer/
   env:
     - name: LANE_SIGN_IN_URL
       value: http://claude-sign-in.kagent-credentials.svc.cluster.local:8080/token
@@ -22,5 +21,3 @@ spec:
       value: xhigh
     - name: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
       value: "1"
-    - name: LANE_AGENT_ROLE
-      value: binding

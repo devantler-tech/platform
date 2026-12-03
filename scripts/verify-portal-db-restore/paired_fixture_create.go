@@ -94,6 +94,10 @@ func matchesFixtureDatabasePlan(live, expected object, run, namespace string) bo
 	if name == "identity-restore" {
 		return len(role) == 0
 	}
+	return matchesFixturePortalRuntimeRole(role)
+}
+
+func matchesFixturePortalRuntimeRole(role []any) bool {
 	if len(role) != 1 {
 		return false
 	}

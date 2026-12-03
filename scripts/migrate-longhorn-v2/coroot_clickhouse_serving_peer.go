@@ -67,7 +67,8 @@ func (j corootClickHouseCutoverJournal) readVerifiedServingPeer(ctx context.Cont
 	if err != nil {
 		return none, err
 	}
-	replicas, err := readCorootClickHouseReplicas(ctx, j.client, before)
+	members := [2]string{cohort.Members[0].Pod.Name, cohort.Members[1].Pod.Name}
+	replicas, err := j.client.readCorootClickHouseReplicas(ctx, before, members)
 	if err != nil || !corootClickHousePeerReplicasWritable(before.Pod.Name, tables, replicas) {
 		return none, errors.Join(err, errCorootClickHouseCutover)
 	}
@@ -102,7 +103,7 @@ func corootClickHousePeerReplicasWritable(member string, tables []corootClickHou
 			row.Replica != member || !strings.HasPrefix(row.KeeperPath, "/") ||
 			row.ActiveReplicas < 1 || row.ActiveReplicas > 2 || row.TotalReplicas != 2 ||
 			row.ReadOnly != "0" || row.SessionExpired != "0" || row.PartsToCheck != "0" || row.LostParts != "0" ||
-			row.KeeperErrorAbsent != 1 || !row.queueHealthVerified() || delayErr != nil {
+			row.KeeperErrorAbsent != 1 || row.queueHoldReason() != "" || delayErr != nil {
 			return false
 		}
 		delete(expected, name)

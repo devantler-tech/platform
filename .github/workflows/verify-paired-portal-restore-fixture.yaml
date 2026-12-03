@@ -144,7 +144,100 @@ jobs:
           umask 077
           "${RUNNER_TEMP}/verify-paired-fixture" --stage-paired-fixture-import \
             <"${RUNNER_TEMP}/paired-authority.json" >"${RUNNER_TEMP}/paired-fixture-import.json"
-          jq -e '.pairedFixtureImported == true' "${RUNNER_TEMP}/paired-fixture-import.json" >/dev/null
+          jq -e '.pairedFixtureImported == true and .guard.service.uid and .guard.address' "${RUNNER_TEMP}/paired-fixture-import.json" >/dev/null
+
+      - name: Start and verify the restored identity provider under the hold
+        shell: bash
+        env:
+          PORTAL_PAIRED_NAMESPACE_UID: ${{ steps.namespace.outputs.uid }}
+          PORTAL_PAIRED_RELEASE_VERSION: ${{ inputs.release_version }}
+          PORTAL_PAIRED_RELEASE_SOURCE: ${{ inputs.release_source }}
+        run: |
+          set -euo pipefail
+          umask 077
+          "${RUNNER_TEMP}/verify-paired-fixture" --start-paired-fixture-identity \
+            <"${RUNNER_TEMP}/paired-fixture-import.json" >"${RUNNER_TEMP}/paired-fixture-identity.json"
+          jq -e '.deployment.uid and .deployment.generation == 1 and .podUid' "${RUNNER_TEMP}/paired-fixture-identity.json" >/dev/null
+
+      - name: Start the signed customer grant guard on its private HTTPS service
+        shell: bash
+        env:
+          PORTAL_PAIRED_NAMESPACE_UID: ${{ steps.namespace.outputs.uid }}
+          PORTAL_PAIRED_RELEASE_VERSION: ${{ inputs.release_version }}
+          PORTAL_PAIRED_RELEASE_SOURCE: ${{ inputs.release_source }}
+        run: |
+          set -euo pipefail
+          umask 077
+          jq -n --slurpfile imported "${RUNNER_TEMP}/paired-fixture-import.json" \
+            --slurpfile identity "${RUNNER_TEMP}/paired-fixture-identity.json" \
+            '{import: $imported[0], identity: $identity[0]}' >"${RUNNER_TEMP}/paired-fixture-identity-input.json"
+          "${RUNNER_TEMP}/verify-paired-fixture" --start-paired-fixture-guard \
+            <"${RUNNER_TEMP}/paired-fixture-identity-input.json" >"${RUNNER_TEMP}/paired-fixture-guard.json"
+          jq -e '.deployment.uid and .deployment.generation == 1 and .route.service.uid and .podUid and .readerSecretUid' \
+            "${RUNNER_TEMP}/paired-fixture-guard.json" >/dev/null
+
+      - name: Start and verify the private sign-in broker under the hold
+        shell: bash
+        env:
+          PORTAL_PAIRED_NAMESPACE_UID: ${{ steps.namespace.outputs.uid }}
+          PORTAL_PAIRED_RELEASE_VERSION: ${{ inputs.release_version }}
+          PORTAL_PAIRED_RELEASE_SOURCE: ${{ inputs.release_source }}
+        run: |
+          set -euo pipefail
+          umask 077
+          "${RUNNER_TEMP}/verify-paired-fixture" --start-paired-fixture-broker \
+            <"${RUNNER_TEMP}/paired-fixture-identity-input.json" >"${RUNNER_TEMP}/paired-fixture-broker.json"
+          jq -e '.deployment.uid and .deployment.generation == 1 and .service.uid and .podUid and .portalSecretUid' \
+            "${RUNNER_TEMP}/paired-fixture-broker.json" >/dev/null
+
+      - name: Start the signed portal behind the hold
+        shell: bash
+        env:
+          PORTAL_PAIRED_NAMESPACE_UID: ${{ steps.namespace.outputs.uid }}
+          PORTAL_PAIRED_RELEASE_VERSION: ${{ inputs.release_version }}
+          PORTAL_PAIRED_RELEASE_SOURCE: ${{ inputs.release_source }}
+        run: |
+          set -euo pipefail
+          umask 077
+          jq -n --slurpfile imported "${RUNNER_TEMP}/paired-fixture-import.json" \
+            --slurpfile broker "${RUNNER_TEMP}/paired-fixture-broker.json" \
+            '{import: $imported[0], broker: $broker[0]}' |
+            "${RUNNER_TEMP}/verify-paired-fixture" --start-paired-fixture-portal >"${RUNNER_TEMP}/paired-fixture-portal.json"
+          jq -e '.deployment.uid and .deployment.generation == 1 and .service.uid and .podUid' \
+            "${RUNNER_TEMP}/paired-fixture-portal.json" >/dev/null
+
+      - name: Verify the private HTTPS gateway without opening client access
+        shell: bash
+        env:
+          PORTAL_PAIRED_NAMESPACE_UID: ${{ steps.namespace.outputs.uid }}
+          PORTAL_PAIRED_RELEASE_VERSION: ${{ inputs.release_version }}
+          PORTAL_PAIRED_RELEASE_SOURCE: ${{ inputs.release_source }}
+        run: |
+          set -euo pipefail
+          umask 077
+          jq -n --slurpfile imported "${RUNNER_TEMP}/paired-fixture-import.json" \
+            --slurpfile portal "${RUNNER_TEMP}/paired-fixture-portal.json" \
+            '{import: $imported[0], portal: $portal[0]}' |
+            "${RUNNER_TEMP}/verify-paired-fixture" --start-paired-fixture-gateway >"${RUNNER_TEMP}/paired-fixture-gateway.json"
+          jq -e '.deployment.uid and .deployment.generation == 1 and .service.uid and .podUid and .trustSecretUid' \
+            "${RUNNER_TEMP}/paired-fixture-gateway.json" >/dev/null
+
+      - name: Observe denied connections to each private sign-in listener
+        shell: bash
+        env:
+          PORTAL_PAIRED_NAMESPACE_UID: ${{ steps.namespace.outputs.uid }}
+          PORTAL_PAIRED_RELEASE_VERSION: ${{ inputs.release_version }}
+          PORTAL_PAIRED_RELEASE_SOURCE: ${{ inputs.release_source }}
+        run: |
+          set -euo pipefail
+          umask 077
+          jq -n --slurpfile imported "${RUNNER_TEMP}/paired-fixture-import.json" \
+            --slurpfile identity "${RUNNER_TEMP}/paired-fixture-identity.json" \
+            --slurpfile broker "${RUNNER_TEMP}/paired-fixture-broker.json" \
+            --slurpfile gateway "${RUNNER_TEMP}/paired-fixture-gateway.json" \
+            '{import: $imported[0], identity: $identity[0], broker: $broker[0], gateway: $gateway[0]}' |
+            "${RUNNER_TEMP}/verify-paired-fixture" --verify-paired-fixture-entry-hold >"${RUNNER_TEMP}/paired-fixture-entry-hold.json"
+          jq -e '.fixtureIngressDenied == true' "${RUNNER_TEMP}/paired-fixture-entry-hold.json" >/dev/null
 
       - name: Verify temporary namespace, reader and volume cleanup
         if: ${{ always() && steps.cleanup.outputs.marker != '' && steps.namespace.outcome != 'skipped' }}
@@ -168,4 +261,4 @@ jobs:
         run: |
           set -euo pipefail
           jq -r '"Verified portal image: " + .image' "${RUNNER_TEMP}/paired-publication.json" >>"${GITHUB_STEP_SUMMARY}"
-          printf '\nBoth fictional backups were restored behind the hold. The restored portal database held the expected memberships, and temporary resources were removed.\n' >>"${GITHUB_STEP_SUMMARY}"
+          printf '\nBoth fictional backups were restored behind the hold. The restored workloads passed readiness, Cilium confirmed denied ingress on all three sign-in listeners, and temporary resources were removed.\n' >>"${GITHUB_STEP_SUMMARY}"

@@ -10,11 +10,34 @@ import (
 const pairedFixtureArchiveDirectory = "paired-fixture-archives"
 
 type pairedFixtureSourceReceipt struct {
-	Run            string `json:"run"`
-	SourceRevision string `json:"sourceRevision"`
-	Image          string `json:"image"`
-	PortalSHA256   string `json:"portalSha256"`
-	IdentitySHA256 string `json:"identitySha256"`
+	Run             string `json:"run"`
+	SourceRevision  string `json:"sourceRevision"`
+	Image           string `json:"image"`
+	PortalSHA256    string `json:"portalSha256"`
+	IdentitySHA256  string `json:"identitySha256"`
+	DexClientSHA256 string `json:"dexClientSha256"`
+	GuardSHA256     string `json:"guardSha256"`
+	UsersSHA256     string `json:"usersSha256"`
+}
+
+type pairedFixtureImportReceipt struct {
+	Imported               bool                       `json:"pairedFixtureImported"`
+	Binding                pairedRestoreBinding       `json:"binding"`
+	Source                 pairedFixtureSourceReceipt `json:"source"`
+	IdentityMaterialSHA256 string                     `json:"identityMaterialSha256"`
+	Guard                  pairedFixtureGuardRoute    `json:"guard"`
+}
+
+func openBoundPairedFixtureArchives(run string, imported pairedFixtureImportReceipt) (*os.Root, error) {
+	if !imported.Imported || imported.Binding.Run != run || imported.Binding.NamespaceUID != os.Getenv("PORTAL_PAIRED_NAMESPACE_UID") {
+		return nil, errRefused
+	}
+	directory := os.Getenv("RUNNER_TEMP")
+	receipt, err := readPairedFixtureStage(directory, run, os.Getenv("PORTAL_PAIRED_RELEASE_SOURCE"), os.Getenv("PORTAL_PAIRED_RELEASE_VERSION"))
+	if err != nil || imported.Source != receipt {
+		return nil, errRefused
+	}
+	return os.OpenRoot(filepath.Join(directory, pairedFixtureArchiveDirectory))
 }
 
 func readPairedFixtureStage(directory, run, source, version string) (pairedFixtureSourceReceipt, error) {
@@ -38,7 +61,8 @@ func readPairedFixtureStage(directory, run, source, version string) (pairedFixtu
 	if err != nil || !readPairedRestoreInput(strings.NewReader(data), &receipt) ||
 		receipt.Run != run || receipt.SourceRevision != publication.SourceRevision || receipt.Image != publication.Image ||
 		!pairedReplaySHA256.MatchString(receipt.PortalSHA256) || !pairedReplaySHA256.MatchString(receipt.IdentitySHA256) ||
-		receipt.PortalSHA256 == receipt.IdentitySHA256 {
+		receipt.PortalSHA256 == receipt.IdentitySHA256 || !pairedReplaySHA256.MatchString(receipt.DexClientSHA256) ||
+		!pairedReplaySHA256.MatchString(receipt.GuardSHA256) || !pairedReplaySHA256.MatchString(receipt.UsersSHA256) {
 		return pairedFixtureSourceReceipt{}, refusal{"fixture-archive-receipt"}
 	}
 	return receipt, nil
@@ -54,45 +78,59 @@ func matchesFixtureRelease(paired pairedPublication, source, version string) boo
 		imageOK && manifestsOK && pairedOCIDigest.MatchString(image) && pairedOCIDigest.MatchString(manifests)
 }
 
-func (k client) stagePairedFixtureImport(run, directory string, authority pairedRestoreAuthority, receipt pairedFixtureSourceReceipt) (pairedRestoreBinding, error) {
+func (k client) stagePairedFixtureImport(run, directory string, authority pairedRestoreAuthority, receipt pairedFixtureSourceReceipt) (pairedFixtureImportReceipt, error) {
 	if receipt.Run != run {
-		return pairedRestoreBinding{}, errRefused
+		return pairedFixtureImportReceipt{}, errRefused
 	}
 	root, err := os.OpenRoot(directory)
 	if err != nil {
-		return pairedRestoreBinding{}, errRefused
+		return pairedFixtureImportReceipt{}, errRefused
 	}
 	defer func() { _ = root.Close() }()
-	if err := verifyPairedFixtureIdentityMaterial(root, run); err != nil {
-		return pairedRestoreBinding{}, err
-	}
-	users, err := pairedFixtureSeedFile(root, "users.json")
+	material, err := readPairedFixtureIdentityMaterial(root, run)
 	if err != nil {
-		return pairedRestoreBinding{}, refusal{"fixture-user-authority"}
+		return pairedFixtureImportReceipt{}, err
 	}
-	plan, err := planPairedFixturePortal(run, strings.NewReader(users))
+	if _, err := readPairedFixtureDexCredential(root, run, receipt.DexClientSHA256); err != nil {
+		return pairedFixtureImportReceipt{}, err
+	}
+	users, err := readPairedFixtureArchiveUsers(root, receipt)
 	if err != nil {
-		return pairedRestoreBinding{}, refusal{"fixture-user-authority"}
+		return pairedFixtureImportReceipt{}, err
+	}
+	if _, err := readPairedFixtureGuard(root, users, receipt.GuardSHA256); err != nil {
+		return pairedFixtureImportReceipt{}, err
 	}
 	binding, err := k.reservePairedFixtureIdentityRoute(run, authority)
 	if err != nil {
-		return pairedRestoreBinding{}, refusal{"fixture-held-route"}
+		return pairedFixtureImportReceipt{}, refusal{"fixture-held-route"}
+	}
+	guard, err := k.reserveFixtureGuardRoute(binding)
+	if err != nil {
+		return pairedFixtureImportReceipt{}, err
 	}
 	input := pairedFixtureImport{Binding: binding, PortalSHA256: receipt.PortalSHA256, IdentitySHA256: receipt.IdentitySHA256}
 	if err := k.importPairedFixture(run, directory, input); err != nil {
-		return pairedRestoreBinding{}, refusal{"fixture-archive-import"}
+		return pairedFixtureImportReceipt{}, refusal{"fixture-archive-import"}
 	}
-	if !k.verifyRestoredPairedPortal(binding, plan.VerifySQL) {
-		return pairedRestoreBinding{}, refusal{"fixture-portal-readback"}
+	if !k.verifyRestoredPairedPortal(binding, pairedFixturePortalPlanForUsers(users).VerifySQL) {
+		return pairedFixtureImportReceipt{}, refusal{"fixture-portal-readback"}
 	}
-	return binding, nil
+	if !k.matchesFixtureGuardRoute(binding, guard) {
+		return pairedFixtureImportReceipt{}, refusal{"fixture-guard-after-import"}
+	}
+	return pairedFixtureImportReceipt{Imported: true, Binding: binding, Source: receipt, IdentityMaterialSHA256: material.digest(), Guard: guard}, nil
 }
 
 func (k client) verifyRestoredPairedPortal(binding pairedRestoreBinding, sql string) bool {
 	ns := pairedRestoreNamespace + binding.Run
+	return k.fixtureIdentityAbsent(binding.Run, ns) && k.readPairedFixturePortal(binding, sql) && k.fixtureIdentityAbsent(binding.Run, ns)
+}
+
+func (k client) readPairedFixturePortal(binding pairedRestoreBinding, sql string) bool {
+	ns := pairedRestoreNamespace + binding.Run
 	dest := pairedFixtureDestination{cluster: "portal-restore", database: databaseName, revision: binding.Portal}
-	if !strings.HasPrefix(sql, "BEGIN READ ONLY;\n") || !k.matchesPairedRestoreBinding(binding) ||
-		!k.fixtureIdentityAbsent(binding.Run, ns) {
+	if !strings.HasPrefix(sql, "BEGIN READ ONLY;\n") || !k.matchesPairedRestoreBinding(binding) {
 		return false
 	}
 	before, err := k.pairedFixturePrimary(binding.Run, ns, dest)
@@ -107,5 +145,5 @@ func (k client) verifyRestoredPairedPortal(binding pairedRestoreBinding, sql str
 		return false
 	}
 	after, err := k.pairedFixturePrimary(binding.Run, ns, dest)
-	return err == nil && before == after && k.matchesPairedRestoreBinding(binding) && k.fixtureIdentityAbsent(binding.Run, ns)
+	return err == nil && before == after && k.matchesPairedRestoreBinding(binding)
 }

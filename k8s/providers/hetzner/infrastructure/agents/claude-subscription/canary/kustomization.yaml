@@ -1,0 +1,56 @@
+---
+# The manual canary keeps its own identity and snapshots.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../binding/
+patches:
+  - path: agent-template.yaml
+    target:
+      kind: AgentTemplate
+      name: claude
+    options:
+      allowNameChange: true
+  - target:
+      kind: Agent
+      name: claude
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: claude-engineer
+      - op: replace
+        path: /spec/template/ref/name
+        value: claude-engineer
+      - op: replace
+        path: /spec/harnessRef/name
+        value: claude-subscription
+  - path: harness.yaml
+    target:
+      kind: Harness
+      name: claude
+    options:
+      allowNameChange: true
+  - target:
+      kind: Harness
+      name: claude-subscription
+    patch: |-
+      - op: add
+        path: /spec/env/-
+        value:
+          name: LANE_PLUGIN_OCI
+          value: ""
+replacements:
+  # Use the same signed image for the canary workload and the native plugin.
+  - source:
+      kind: Harness
+      name: claude-subscription
+      fieldPath: spec.workload.image
+    targets:
+      - select:
+          kind: Harness
+          name: claude-subscription
+        fieldPaths: ["spec.env.[name=LANE_PLUGIN_OCI].value"]
+      - select:
+          kind: AgentTemplate
+          name: claude-engineer
+        fieldPaths: [spec.plugins.0.source.oci]

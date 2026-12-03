@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -31,6 +34,23 @@ type pairedFixtureDexCredentials struct {
 	ClientID     string `json:"clientId"`
 	ClientSecret string `json:"clientSecret"`
 	Redirect     string `json:"redirect"`
+}
+
+func (c pairedFixtureDexCredentials) valid() bool {
+	return pairedFixtureClientID.MatchString(c.ClientID) && len(c.ClientSecret) >= 20 && len(c.ClientSecret) <= 2048 &&
+		!strings.ContainsAny(c.ClientSecret, "\r\n\x00")
+}
+
+func readPairedFixtureDexCredential(root *os.Root, run, digest string) (pairedFixtureDexCredentials, error) {
+	data, err := pairedFixtureSeedBytes(root, "dex-client.json")
+	sum := sha256.Sum256(data)
+	var credential pairedFixtureDexCredentials
+	callback := "https://" + pairedFixtureHost(pairedFixtureDexServiceName, run) + "/callback"
+	if err != nil || !digits.MatchString(run) || hex.EncodeToString(sum[:]) != digest ||
+		!readPairedRestoreInput(bytes.NewReader(data), &credential) || !credential.valid() || credential.Redirect != callback {
+		return pairedFixtureDexCredentials{}, refusal{"fixture-broker-credential"}
+	}
+	return credential, nil
 }
 
 func (p pairedFixtureProvider) provisionDexClient(ctx context.Context, run string) (pairedFixtureDexCredentials, error) {
@@ -78,8 +98,8 @@ func (p pairedFixtureProvider) createDexApp(ctx context.Context, org, project, c
 	appID := str(reply, "applicationId")
 	clientID := str(reply, "oidcConfiguration", "clientId")
 	secret := str(reply, "oidcConfiguration", "clientSecret")
-	if err != nil || !digits.MatchString(appID) || !pairedFixtureClientID.MatchString(clientID) ||
-		len(secret) < 20 || len(secret) > 2048 || strings.ContainsAny(secret, "\r\n\x00") {
+	credential := pairedFixtureDexCredentials{ClientID: clientID, ClientSecret: secret, Redirect: callback}
+	if err != nil || !digits.MatchString(appID) || !credential.valid() {
 		return pairedFixtureDexCredentials{}, refusal{"fictional-dex-app-create"}
 	}
 	readback, err := p.readCreatedDexObject(ctx, pairedFixtureReadOIDCApp, org, object{"applicationId": appID})
@@ -91,7 +111,7 @@ func (p pairedFixtureProvider) createDexApp(ctx context.Context, org, project, c
 		str(readback, "application", "state") != "APPLICATION_STATE_ACTIVE" || !matchesFixtureDexApp(readback, clientID, callback) {
 		return pairedFixtureDexCredentials{}, refusal{"fictional-dex-app-binding"}
 	}
-	return pairedFixtureDexCredentials{ClientID: clientID, ClientSecret: secret, Redirect: callback}, nil
+	return credential, nil
 }
 
 // A successful native write can precede its read projection. Only the exact
