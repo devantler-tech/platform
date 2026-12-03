@@ -115,19 +115,20 @@ func TestCorootClickHouseRequiresCurrentProgressAfterRetainedKeeperError(t *test
 		name   string
 		change func(*corootClickHouseReplica)
 		pass   bool
+		reason string
 	}{
 		{name: "queue caught up after recorded error", change: func(*corootClickHouseReplica) {}, pass: true},
-		{name: "no server error observation", change: func(r *corootClickHouseReplica) { r.keeperError.LastErrorUnix = 0 }},
-		{name: "same-second error", change: func(r *corootClickHouseReplica) { r.keeperError.LastErrorUnix = 200 }},
+		{name: "no server error observation", change: func(r *corootClickHouseReplica) { r.keeperError.LastErrorUnix = 0 }, reason: "local Keeper error time unavailable"},
+		{name: "same-second error", change: func(r *corootClickHouseReplica) { r.keeperError.LastErrorUnix = 200 }, reason: "no observed queue update after the Keeper error"},
 		{name: "newer error", change: func(r *corootClickHouseReplica) { r.keeperError.LastErrorUnix = 201 }},
 		{name: "update after observation", change: func(r *corootClickHouseReplica) { r.LastQueueUpdateUnix = 202 }},
-		{name: "unread log entry", change: func(r *corootClickHouseReplica) { r.LogMaximum++ }},
+		{name: "unread log entry", change: func(r *corootClickHouseReplica) { r.LogMaximum++ }, reason: "replication log and queue pointer disagree"},
 		{name: "absent log progress", change: func(r *corootClickHouseReplica) { r.LogMaximum, r.LogPointer = 0, 0 }},
-		{name: "queued work", change: func(r *corootClickHouseReplica) { r.QueueDepth = "1" }},
-		{name: "future parts", change: func(r *corootClickHouseReplica) { r.FutureParts = "1" }},
+		{name: "queued work", change: func(r *corootClickHouseReplica) { r.QueueDepth = "1" }, reason: "replication work remains queued"},
+		{name: "future parts", change: func(r *corootClickHouseReplica) { r.FutureParts = "1" }, reason: "future parts remain"},
 		{name: "missing parts signal", change: func(r *corootClickHouseReplica) { r.LostParts = "" }},
-		{name: "data loss", change: func(r *corootClickHouseReplica) { r.LostParts = "1" }},
-		{name: "replica lag", change: func(r *corootClickHouseReplica) { r.DelaySeconds = "1" }},
+		{name: "data loss", change: func(r *corootClickHouseReplica) { r.LostParts = "1" }, reason: "zero lost parts are unverified"},
+		{name: "replica lag", change: func(r *corootClickHouseReplica) { r.DelaySeconds = "1" }, reason: "zero replica lag is unverified"},
 		{name: "other error", change: func(r *corootClickHouseReplica) { r.QueueErrorCode = 123 }},
 		{name: "contradictory status", change: func(r *corootClickHouseReplica) { r.QueueErrorAbsent = 1 }},
 		{name: "unhealthy current Keeper", change: func(r *corootClickHouseReplica) { r.KeeperErrorAbsent = 0 }},
@@ -139,7 +140,116 @@ func TestCorootClickHouseRequiresCurrentProgressAfterRetainedKeeperError(t *test
 			if (err == nil) != tt.pass {
 				t.Fatalf("unexpected replication proof result: %v", err)
 			}
+			if tt.reason != "" && (err == nil || !strings.Contains(err.Error(), tt.reason) ||
+				strings.Contains(err.Error(), observed.KeeperPath) || strings.Contains(err.Error(), observed.Name)) {
+				t.Fatalf("missing sanitized hold reason %q: %v", tt.reason, err)
+			}
 		})
+	}
+}
+
+func TestCorootClickHouseQuietQueueRequiresTwoCurrentKeeperReads(t *testing.T) {
+	first := corootClickHouseReplica{
+		Database: "app", Name: "events", Engine: "ReplicatedMergeTree", Replica: "member-0",
+		KeeperPath: "/app/events", ReadOnly: "0", SessionExpired: "0", PartsToCheck: "0",
+		ActiveReplicas: 2, TotalReplicas: 2, ActiveReplicaNames: []string{"member-0", "member-1"},
+		DelaySeconds: "0", KeeperErrorAbsent: 1, QueueErrorCode: 999,
+		QueueDepth: "0", FutureParts: "0", LostParts: "0", LastQueueUpdateUnix: 96,
+		LogMaximum: 51, LogPointer: 52, KeeperReadAtUnix: 101,
+		keeperError: corootClickHouseKeeperError{LastErrorUnix: 100, ReadAtUnix: 102},
+	}
+	members := [2]string{"member-0", "member-1"}
+	for _, tt := range []struct {
+		name   string
+		change func(*corootClickHouseReplica)
+		pass   bool
+	}{
+		{name: "unchanged quiet table", change: func(*corootClickHouseReplica) {}, pass: true},
+		{name: "outdated sample", change: func(r *corootClickHouseReplica) { r.KeeperReadAtUnix = 101 }},
+		{name: "newer local failure", change: func(r *corootClickHouseReplica) { r.keeperError.LastErrorUnix = 103 }},
+		{name: "failure in Keeper read", change: func(r *corootClickHouseReplica) { r.KeeperErrorAbsent = 0 }},
+		{name: "wrong active peers", change: func(r *corootClickHouseReplica) { r.ActiveReplicaNames = []string{"member-0", "foreign"} }},
+		{name: "duplicate active peer", change: func(r *corootClickHouseReplica) { r.ActiveReplicaNames = []string{"member-0", "member-0"} }},
+		{name: "different Keeper path", change: func(r *corootClickHouseReplica) { r.KeeperPath += "/foreign" }},
+		{name: "current queue work", change: func(r *corootClickHouseReplica) { r.QueueDepth = "1" }},
+		{name: "unread log", change: func(r *corootClickHouseReplica) { r.LogMaximum++ }},
+		{name: "cursor changed", change: func(r *corootClickHouseReplica) { r.LogMaximum++; r.LogPointer++ }},
+		{name: "expired session", change: func(r *corootClickHouseReplica) { r.SessionExpired = "1" }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			after := first
+			after.KeeperReadAtUnix, after.keeperError.ReadAtUnix = 103, 104
+			tt.change(&after)
+			if after.queueHoldReason() == "" {
+				t.Fatal("one observation must not qualify stale queue state")
+			}
+			after.quietKeeperHold = quietClickHouseKeeperHold(first, after, members)
+			after.quietKeeperRead = after.quietKeeperHold == ""
+			if (after.queueHoldReason() == "") != tt.pass {
+				t.Fatalf("unexpected quiet Keeper proof: %q", after.queueHoldReason())
+			}
+		})
+	}
+}
+
+func TestCorootClickHouseQuietQueueRechecksTheErrorLedger(t *testing.T) {
+	members := [2]string{corootClickHouseController + "-0", corootClickHouseController + "-1"}
+	member := corootClickHouseSource{Pod: benchmarkResource{
+		Name: members[0], Namespace: corootClickHouseNamespace, UID: "a61cc896-ab5f-498f-b1fc-b55febb32b66",
+	}}
+	replica := corootClickHouseReplica{
+		Database: "app", Name: "events", Engine: "ReplicatedMergeTree", Replica: members[0],
+		KeeperPath: "/app/events", ReadOnly: "0", SessionExpired: "0", PartsToCheck: "0",
+		ActiveReplicas: 2, TotalReplicas: 2, ActiveReplicaNames: members[:], DelaySeconds: "0",
+		KeeperErrorAbsent: 1, QueueErrorCode: 999, QueueDepth: "0", FutureParts: "0", LostParts: "0",
+		LastQueueUpdateUnix: 96, LogMaximum: 51, LogPointer: 52, KeeperReadAtUnix: 101,
+	}
+	queries := []string{corootClickHouseReplicasQuery, corootClickHouseKeeperErrorQuery,
+		corootClickHouseReplicasQuery, corootClickHouseKeeperErrorQuery}
+	for _, newerError := range []bool{false, true} {
+		var reads int
+		c := client{context: "admin@prod", run: func(_ context.Context, _ []byte, program string, args ...string) ([]byte, error) {
+			if reads >= len(queries) || program != "kubectl" || args[2] != "exec" || args[3] != member.Pod.Name ||
+				!slices.Contains(args, "--readonly=1") || args[len(args)-1] != queries[reads] {
+				t.Fatal("expected scoped read-only SQL with an error-ledger read after each snapshot")
+			}
+			reads++
+			switch reads {
+			case 1:
+				return json.Marshal(replica)
+			case 2:
+				return json.Marshal(corootClickHouseKeeperError{LastErrorUnix: 100, ReadAtUnix: 102})
+			case 3:
+				snapshot := replica
+				snapshot.KeeperReadAtUnix = 103
+				return json.Marshal(snapshot)
+			case 4:
+				ledger := corootClickHouseKeeperError{LastErrorUnix: 100, ReadAtUnix: 104}
+				if newerError {
+					ledger.LastErrorUnix = 104
+				}
+				return json.Marshal(ledger)
+			}
+			panic("unreachable SQL query")
+		}}
+		rows, err := c.readCorootClickHouseReplicas(t.Context(), member, members)
+		if err != nil || len(rows) != 1 || reads != len(queries) {
+			t.Fatalf("the replica reader did not complete both observations: %v", err)
+		}
+		if (rows[0].queueHoldReason() != "") != newerError {
+			t.Fatal("the last error ledger must decide whether the quiet proof qualifies")
+		}
+		if newerError && !strings.Contains(rows[0].queueHoldReason(), "local Keeper error changed between samples") {
+			t.Fatal("the refusal must identify the changed local error ledger")
+		}
+		report := quietClickHouseHoldSummary([2][]corootClickHouseReplica{rows, rows})
+		if newerError && (!strings.Contains(report, "member 0, 1 tables") || !strings.Contains(report, "member 1, 1 tables") ||
+			strings.Contains(report, replica.Name) || strings.Contains(report, replica.KeeperPath)) {
+			t.Fatalf("the refusal should count both members without exposing database details: %q", report)
+		}
+		if !newerError && report != "" {
+			t.Fatalf("a successful proof produced a refusal: %q", report)
+		}
 	}
 }
 

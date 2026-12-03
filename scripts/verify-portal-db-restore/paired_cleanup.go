@@ -1,5 +1,43 @@
 package main
 
+// Inspect the run-specific creation marker saved before the namespace request.
+// If the create response was lost, wait briefly for the bounded request before
+// concluding that it wrote nothing. Never substitute a different recorded UID.
+func (k client) cleanupPairedCreation(run, uid, mark string) error {
+	if !digits.MatchString(run) || !pairedReplaySHA256.MatchString(mark) || uid != "" && !uuid.MatchString(uid) {
+		return errRefused
+	}
+	namespace := pairedRestoreNamespace + run
+	for attempt := range 7 {
+		live, err := k.get("", "namespaces", namespace)
+		if err != nil {
+			return err
+		}
+		if live != nil {
+			actual := str(live, "metadata", "uid")
+			if str(live, "metadata", "annotations", pairedCreationMarkAnnotation) != mark || uid != "" && uid != actual {
+				return errRefused
+			}
+			return k.cleanupPaired(run, actual)
+		}
+		if uid != "" {
+			return k.cleanupPaired(run, uid)
+		}
+		if attempt < 6 {
+			if err := k.pause(); err != nil {
+				return err
+			}
+		}
+	}
+	if remaining, err := k.pairedReaderRemaining(run, namespace, ""); err != nil || remaining {
+		return errRefused
+	}
+	if remaining, err := k.restoreVolumesRemaining(namespace); err != nil || remaining {
+		return errRefused
+	}
+	return k.ctx.Err()
+}
+
 // cleanupPaired removes only the namespace UID recorded at creation. Its
 // cluster-scoped reader is collected by its namespace owner reference.
 func (k client) cleanupPaired(run, uid string) error {

@@ -7,6 +7,23 @@ All boundary tests still run before production credentials
 are restored. The original dispatch source must remain current: the production
 lock does not lock Git refs, and a stale source still refuses the operation.
 
+## Codex sign-in copy
+
+Select `copy-codex-sign-in-v2` from reviewed main with
+`copy-codex-sign-in-v2:<source claim digest>:<worker>`. Keep the Codex subscription
+CronJob suspended. The operation verifies the retained V1 source and copies the
+two sign-in files through an isolated pod to the owned `sign-in-v2` claim. The
+source is mounted read-only. The target becomes available only after the copy
+verifies both files and both volumes detach.
+
+After a failure, a new first-attempt dispatch with the same confirmation
+checks the prior workflow's terminal status and reuses the recorded source,
+fence, and target identities. It reads back interrupted fence creation or
+cleans up the owned transient copy resources before repeating verification.
+It preserves both volumes. A verified copy resumes at detachment and fence
+readback. A different source, credential generation, or resource owner blocks
+recovery.
+
 ## Actual Budget backup restore
 
 `restore-actual-budget-v2` restores the independently uploaded backup to an isolated

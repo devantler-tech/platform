@@ -22,12 +22,7 @@ patches:
   - path: patches/isolate-administration.yaml
 images:
   - name: ghcr.io/devantler-tech/platform-private-mail-bootstrap
-    # The Stalwart 1.2.1 bootstrap published and signed from c2c33cc0 (the merge of
-    # #6925) by Publish Email Bootstrap run 46554876092.
-    #
-    # That publication adds one step to the setup: it plans the server's own rules task
-    # when the store holds another release's number of spam rules. A heal back to the
-    # image before it (e96d4b95, which the rehearsal ran and which migrated the store)
-    # starts: it only plans nothing.
+    # Stalwart 1.2.1 bootstrap signed from bc564736 (#7005) in publication run 46980202651.
+    # It checks the current store at startup and supports a read-only key for scheduled drift checks.
     newName: ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate
-    digest: sha256:acbac3125b216ecfdb8e5ba15a138c64a5882b83b655e0d8c006342d064402d8
+    digest: sha256:ba0242097115b47b14db54f02fb27dbd9040d9e4ef01d81271de27fbaf71ab14

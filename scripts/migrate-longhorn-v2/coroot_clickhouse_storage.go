@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -33,9 +34,13 @@ type corootClickHouseReplica struct {
 	QueueErrorAbsent, KeeperErrorAbsent                  int
 	QueueErrorCode                                       uint32
 	LastQueueUpdateUnix                                  uint64
+	KeeperReadAtUnix                                     uint64
+	ActiveReplicaNames                                   []string
 	LogMaximum                                           uint64 `json:",string"`
 	LogPointer                                           uint64 `json:",string"`
 	keeperError                                          corootClickHouseKeeperError
+	quietKeeperRead                                      bool
+	quietKeeperHold                                      string
 }
 
 type corootClickHouseKeeperError struct {
@@ -46,22 +51,114 @@ func (r corootClickHouseReplica) hasKeeperQueueError() bool {
 	return r.QueueErrorAbsent == 0 && r.QueueErrorCode == clickHouseKeeperExceptionCode
 }
 
-func (r corootClickHouseReplica) queueHealthVerified() bool {
+func (r corootClickHouseReplica) queueHoldReason() string {
 	if r.QueueErrorAbsent == 1 && r.QueueErrorCode == 0 {
-		return true
+		return ""
 	}
-	// ClickHouse 26.10.3.7 keeps a queue exception after successfully pulling
-	// newer log entries. Require later progress than every local 999 error and
-	// prove the log and execution queue are caught up.
-	return r.hasKeeperQueueError() && r.keeperError.LastErrorUnix > 0 &&
-		r.keeperError.LastErrorUnix < r.LastQueueUpdateUnix && r.LastQueueUpdateUnix <= r.keeperError.ReadAtUnix &&
-		r.LogMaximum > 0 && r.LogPointer > 0 && r.LogPointer-1 == r.LogMaximum &&
-		r.QueueDepth == "0" && r.FutureParts == "0" && r.LostParts == "0" && r.DelaySeconds == "0"
+	// ClickHouse 26.10.3.7 can retain a queue exception after Keeper recovers.
+	// Require later queue progress or independently confirmed current Keeper
+	// reads, and prove that the log and execution queue are caught up.
+	switch {
+	case !r.hasKeeperQueueError():
+		return "queue exception type is unqualified"
+	case r.keeperError.LastErrorUnix == 0:
+		return "local Keeper error time unavailable"
+	case r.needsQuietKeeperRead() && !r.quietKeeperRead:
+		if r.quietKeeperHold != "" {
+			return "no observed queue update after the Keeper error (" + r.quietKeeperHold + ")"
+		}
+		return "no observed queue update after the Keeper error"
+	case r.LastQueueUpdateUnix > r.keeperError.ReadAtUnix:
+		return "queue update follows the error-ledger read"
+	case r.LogMaximum == 0 || r.LogPointer == 0:
+		return "replication log progress unavailable"
+	case r.LogPointer-1 != r.LogMaximum:
+		return "replication log and queue pointer disagree"
+	case r.QueueDepth != "0":
+		return "replication work remains queued"
+	case r.FutureParts != "0":
+		return "future parts remain"
+	case r.LostParts != "0":
+		return "zero lost parts are unverified"
+	case r.DelaySeconds != "0":
+		return "zero replica lag is unverified"
+	default:
+		return ""
+	}
+}
+
+func (r corootClickHouseReplica) needsQuietKeeperRead() bool {
+	return r.hasKeeperQueueError() && r.keeperError.LastErrorUnix >= r.LastQueueUpdateUnix
+}
+
+func quietClickHouseKeeperHold(before, after corootClickHouseReplica, members [2]string) string {
+	// On the pinned server, last_queue_update changes only when entries are
+	// copied into the queue. These independent system.replicas reads both
+	// fetched the same log cursor and active identities from Keeper.
+	expected := slices.Clone(members[:])
+	slices.Sort(expected)
+	switch {
+	case expected[0] == "" || expected[0] == expected[1]:
+		return "the expected replica identities are incomplete"
+	case before.Database != after.Database || before.Name != after.Name || before.Engine != after.Engine ||
+		before.Replica != after.Replica || before.KeeperPath != after.KeeperPath:
+		return "the table binding changed between samples"
+	case before.keeperError.LastErrorUnix != after.keeperError.LastErrorUnix:
+		return "the local Keeper error changed between samples"
+	case after.KeeperReadAtUnix < before.keeperError.ReadAtUnix:
+		return "the second Keeper sample preceded the first error ledger"
+	case before.LogMaximum != after.LogMaximum || before.LogPointer != after.LogPointer:
+		return "the Keeper log cursor changed between samples"
+	case before.LastQueueUpdateUnix != after.LastQueueUpdateUnix:
+		return "the queue timestamp changed between samples"
+	}
+	for _, row := range [2]corootClickHouseReplica{before, after} {
+		switch {
+		case !row.needsQuietKeeperRead():
+			return "the queue exception changed during the quiet proof"
+		case row.KeeperErrorAbsent != 1 || row.SessionExpired != "0":
+			return "a current Keeper exception or expired session was reported"
+		case row.ActiveReplicas != 2 || row.TotalReplicas != 2 || !slices.Equal(row.ActiveReplicaNames, expected):
+			return "Keeper returned unexpected active replica identities"
+		case row.ReadOnly != "0" || row.PartsToCheck != "0":
+			return "the replica is read-only or has parts pending verification"
+		case row.LogMaximum == 0:
+			return "the reported Keeper log index is zero"
+		case row.LogPointer == 0 || row.LogPointer-1 != row.LogMaximum:
+			return "the replica has unread Keeper log entries"
+		case row.QueueDepth != "0" || row.FutureParts != "0":
+			return "the replica still has queued work or future parts"
+		case row.LostParts != "0" || row.DelaySeconds != "0":
+			return "the replica has lag or lost parts"
+		case row.keeperError.LastErrorUnix == 0 || row.keeperError.LastErrorUnix >= row.KeeperReadAtUnix:
+			return "the local Keeper error did not precede the sample"
+		case row.KeeperReadAtUnix > row.keeperError.ReadAtUnix:
+			return "the error ledger preceded the Keeper sample"
+		}
+	}
+	return ""
+}
+
+func quietClickHouseHoldSummary(replicas [2][]corootClickHouseReplica) string {
+	var reported []string
+	for member, rows := range replicas {
+		counts := make(map[string]int)
+		for _, row := range rows {
+			if row.needsQuietKeeperRead() && row.quietKeeperHold != "" {
+				counts[row.quietKeeperHold]++
+			}
+		}
+		for _, reason := range slices.Sorted(maps.Keys(counts)) {
+			reported = append(reported, fmt.Sprintf("member %d, %d tables (%s)", member, counts[reason], reason))
+		}
+	}
+	return strings.Join(reported, ", ")
 }
 
 type corootClickHouseStorageSummary struct {
 	Tables, Replicated, Local, Views int
 	MaxReplicaDelaySeconds           uint64
+	CopyConfirmation                 [2]string
 }
 
 func readClickHouseStorageRows[T any](raw []byte) ([]T, error) {
@@ -146,6 +243,7 @@ func classifyCorootClickHouseStorage(members [2]string, tables [2][]corootClickH
 			if row.QueueErrorCode != 0 {
 				queueSignal = fmt.Sprintf("%s (ClickHouse code %d)", queueSignal, row.QueueErrorCode)
 			}
+			queueHold := row.queueHoldReason()
 			for _, check := range []struct {
 				signal string
 				ok     bool
@@ -156,7 +254,7 @@ func classifyCorootClickHouseStorage(members [2]string, tables [2][]corootClickH
 				{"Keeper session", row.SessionExpired == "0"},
 				{"parts pending verification", row.PartsToCheck == "0"},
 				{"replica delay observation", err == nil},
-				{queueSignal, row.queueHealthVerified()},
+				{queueSignal + ": " + queueHold, queueHold == ""},
 				{"Keeper exception", row.KeeperErrorAbsent == 1},
 			} {
 				if !check.ok {

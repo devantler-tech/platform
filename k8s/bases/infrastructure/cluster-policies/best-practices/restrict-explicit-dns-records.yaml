@@ -127,6 +127,18 @@ spec:
             "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
           }
         ]
+    # TLS aggregate reports go to the mail domain's approved postmaster address.
+    - name: mailTLSReportEndpoints
+      expression: >-
+        [
+          {
+            "dnsName": dyn("_smtp._tls.devantler.tech"),
+            "recordType": dyn("TXT"),
+            "recordTTL": dyn(300),
+            "targets": dyn(["v=TLSRPTv1;rua=mailto:postmaster@devantler.tech"]),
+            "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
+          }
+        ]
   validations:
     # CEL equality compares the complete endpoint list, field by field and
     # without wildcard matching: extra targets, endpoints, routing fields or
@@ -142,7 +154,10 @@ spec:
          object.?spec.?endpoints.orValue([]) == variables.mailServerEndpoints) ||
         (object.metadata.namespace == 'private-mail' &&
          object.metadata.name == 'mail-discovery' &&
-         object.?spec.?endpoints.orValue([]) == variables.mailDiscoveryEndpoints)
+         object.?spec.?endpoints.orValue([]) == variables.mailDiscoveryEndpoints) ||
+        (object.metadata.namespace == 'private-mail' &&
+         object.metadata.name == 'mail-tls-reports' &&
+         object.?spec.?endpoints.orValue([]) == variables.mailTLSReportEndpoints)
       message: >-
         Explicit DNS records require platform ownership and an approved
         endpoint, target, record type and DNS-only provider configuration.

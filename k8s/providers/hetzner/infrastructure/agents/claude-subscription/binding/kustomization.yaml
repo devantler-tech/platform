@@ -1,0 +1,37 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../claude/
+patches:
+  - path: agent.yaml
+  - path: harness.yaml
+  - target:
+      kind: AgentTemplate
+      name: claude
+    patch: |-
+      - op: add
+        path: /spec/modelConfig
+        value:
+          name: claude-subscription
+      - op: add
+        path: /spec/plugins
+        value:
+          - source:
+              oci: ""
+              path: opt/agent-plugins/agentic-engineering
+replacements:
+  # The subscription harness and its native plugin use one signed image pin.
+  - source:
+      kind: Harness
+      name: claude
+      fieldPath: spec.workload.image
+    targets:
+      - select:
+          kind: Harness
+          name: claude
+        fieldPaths: ["spec.env.[name=LANE_PLUGIN_OCI].value"]
+      - select:
+          kind: AgentTemplate
+          name: claude
+        fieldPaths: [spec.plugins.0.source.oci]

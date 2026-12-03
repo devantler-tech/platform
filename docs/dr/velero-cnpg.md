@@ -84,7 +84,9 @@ read-only.
 - Namespace: `velero`.
 - BackupStorageLocation: `default` → R2, prefix `velero/<env>`.
 - Daily schedule `daily-full` at 02:17, 14-day TTL, all namespaces except
-  `kube-system` and `velero`. Long-term retention is enforced by R2 object
+  `kube-system`, `velero`, `flux-system` and the disposable `longhorn-benchmark`.
+  A rebuild creates `flux-system` from Git and the cluster bootstrap, so no
+  restore uses an archived copy. Long-term retention is enforced by R2 object
   lock + lifecycle rules (configured on the bucket) so even a misconfigured
   Velero cannot delete history beyond the 30-day governance window.
 - HA: `velero_replicas` (prod = 1, leader-elected), hostname topologySpread,

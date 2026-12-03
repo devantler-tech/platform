@@ -1,0 +1,19 @@
+# Claude subscription binding for the shared roles. The staged schedules are
+# paused. Keep this binding's sign-in and state independent of the API binding.
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace-credentials.yaml
+  - github-token
+  - deployment.yaml
+  - service.yaml
+  - cilium-network-policy.yaml
+  - worker-pool.yaml
+  - model-config.yaml
+  - egress-policy-sign-in.yaml
+  - egress-policy-github.yaml
+  - external-secret-sign-in.yaml
+  - canary/
+  - roles/agentic-engineer/
+  - roles/agent-improver/

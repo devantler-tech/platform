@@ -1,0 +1,7 @@
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: binding
+  namespace: agentic-engineer
+spec: {}
