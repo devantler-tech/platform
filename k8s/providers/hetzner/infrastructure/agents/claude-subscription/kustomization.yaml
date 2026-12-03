@@ -19,3 +19,18 @@ resources:
   - roles/agent-improver/
   - role-stores/agentic-engineer/
   - role-stores/agent-improver/
+replacements:
+  - source:
+      kind: EgressPolicy
+      name: agentic-engineer-claude-lane-store
+      fieldPath: spec.destinations.0.origin
+    targets:
+      - select: {kind: Harness, name: agentic-engineer-claude}
+        fieldPaths: ["spec.env.[name=LANE_MEMORY_STORE_ORIGIN].value"]
+  - source:
+      kind: EgressPolicy
+      name: agent-improver-claude-lane-store
+      fieldPath: spec.destinations.0.origin
+    targets:
+      - select: {kind: Harness, name: agent-improver-claude}
+        fieldPaths: ["spec.env.[name=LANE_MEMORY_STORE_ORIGIN].value"]

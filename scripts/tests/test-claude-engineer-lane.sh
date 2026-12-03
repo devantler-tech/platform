@@ -173,8 +173,10 @@ for role in agentic-engineer agent-improver; do
     holds "${role} does not select its own role and snapshot on the shared harness image" "
       .spec.substrate.snapshotPolicy.location == \"gs://ate-snapshots/${binding}/\"
       and .spec.workload == {\"image\": \$image}
-      and .spec.env == (\$env + [{\"name\": \"LANE_AGENT_ROLE\", \"value\": \$role}])
-    " --arg image "${canary_image}" --argjson env "${canary_env}" --arg role "${role}"
+      and .spec.env == (\$env + [{\"name\": \"LANE_AGENT_ROLE\", \"value\": \$role},
+        {\"name\": \"LANE_MEMORY_STORE_ORIGIN\", \"value\": \$origin}])
+    " --arg image "${canary_image}" --argjson env "${canary_env}" --arg role "${role}" \
+      --arg origin "http://${state_store}.agentic-engineer.svc.cluster.local:8080"
 done
 # What production applies: the lane is in its layer, the gateway may reach the store, and no other egress
 # policy covers it. An origin is a whole host, or starts with one wildcard label.

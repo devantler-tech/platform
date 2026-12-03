@@ -32,3 +32,8 @@ patches:
         value:
           name: LANE_AGENT_ROLE
           value: agent-improver
+      - op: add
+        path: /spec/env/-
+        value:
+          name: LANE_MEMORY_STORE_ORIGIN
+          value: ""
