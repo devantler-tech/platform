@@ -3,9 +3,15 @@ set +x
 set -euo pipefail
 umask 077
 
+operation=WEBSITE_SMTP_SEED
+if [[ ${1:-} == --verify-simulator ]]; then
+  operation=WEBSITE_SMTP_VERIFY
+  shift
+fi
+
 stage=authentication
 fail() {
-  printf 'WEBSITE_SMTP_SEED=UNVERIFIED stage=%s\n' "$stage" >&2
+  printf '%s=UNVERIFIED stage=%s\n' "$operation" "$stage" >&2
   exit 2
 }
 
@@ -51,6 +57,32 @@ complete_record() {
 
 stage=existing-record
 request GET "$record_path"
+if [[ "$operation" == WEBSITE_SMTP_VERIFY ]]; then
+  [[ "$status" == 200 ]] || fail
+  complete_record || fail
+  stage=simulator
+  jq -er '
+    def credential: type == "string" and length > 0 and length <= 256
+      and (explode | all(. > 32 and . < 127)) and test("^[A-Za-z0-9._+/=-]+$");
+    .data.data | select((.username | credential) and (.password | credential))
+    | "user = " + ((.username + ":" + .password) | @json)
+  ' "$work/response.json" >"$work/smtp-config" 2>"$work/json-error" || fail
+
+  readonly sender=no-reply@devantler.tech recipient=success@simulator.amazonses.com
+  printf '%s\r\n' "From: $sender" "To: $recipient" \
+    'Subject: Devantler Tech SMTP verification' 'MIME-Version: 1.0' \
+    'Content-Type: text/plain; charset=UTF-8' '' \
+    'Synthetic sender verification for the Amazon SES mailbox simulator.' >"$work/smtp-message"
+  curl --disable --silent --show-error --noproxy '*' \
+    --proto '=smtp' --ssl-reqd --connect-timeout 5 --max-time 25 \
+    --url smtp://email-smtp.eu-central-1.amazonaws.com:587 \
+    --mail-from "$sender" --mail-rcpt "$recipient" \
+    --upload-file "$work/smtp-message" --config "$work/smtp-config" \
+    >/dev/null 2>"$work/smtp-error" || fail
+  printf '%s\n' 'WEBSITE_SMTP_VERIFY=PASS state=SIMULATOR_ACCEPTED'
+  exit 0
+fi
+
 case "$status" in
   200)
     complete_record || fail
