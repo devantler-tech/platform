@@ -699,3 +699,25 @@ The workflow verifies the original binding and provider handle, changes
 only that PV's reclaim policy, and reads the same binding back. Keep the
 retained provider volume until the workload has passed its V2 recovery and
 application checks.
+
+## Move the first Coroot ClickHouse member to V2
+
+1. Run `observe-coroot-v2-clickhouse` for the two serving provider-backed
+   members. Use the selected ordinal and its confirmation digest to run
+   `stage-coroot-clickhouse-v2:<ordinal>:<digest>`.
+2. After `COROOT_CLICKHOUSE_STAGE=VERIFIED`, dispatch
+   `migrate-coroot-clickhouse-v2:<ordinal>:<digest>` on current reviewed main.
+   The workflow keeps the other replica serving while it verifies clean
+   shutdown, copies the filesystem through an isolated pod, and binds the
+   retained V2 volume. It checks both SQL catalogs and all three V2 replicas
+   before releasing its last fence.
+3. Keep the original Hetzner PV and backend until application and backup
+   verification accepts the recovered member. The workflow records their
+   exact identities and verifies the provider backend is detached.
+
+For an interrupted attempt, use
+`resume-coroot-clickhouse-v2:<ordinal>:<digest>:<prior-run>` with the exact
+terminal run ID. When the original claim still has its exact bound provider
+PV, `rollback-coroot-clickhouse-v2:<ordinal>:<digest>:<prior-run>` can reopen
+that member on the preserved disk. The rollback keeps the staged volume for
+inspection. A later cutover requires a newly verified destination.

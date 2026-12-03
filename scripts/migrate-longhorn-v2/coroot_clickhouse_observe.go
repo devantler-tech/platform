@@ -106,28 +106,9 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 		if err != nil {
 			return none, fmt.Errorf("invalid table response for member %d: %w", i, err)
 		}
-		rawReplicas, err := c.readCorootClickHouseCatalog(ctx, member, corootClickHouseReplicasQuery)
-		if err != nil {
-			return none, fmt.Errorf("replica query failed for member %d: %w", i, errCorootClickHouseStorage)
-		}
-		replicas[i], err = readClickHouseStorageRows[corootClickHouseReplica](rawReplicas)
+		replicas[i], err = readCorootClickHouseReplicas(ctx, c, member)
 		if err != nil {
 			return none, fmt.Errorf("invalid replica response for member %d: %w", i, err)
-		}
-		if slices.ContainsFunc(replicas[i], corootClickHouseReplica.hasKeeperQueueError) {
-			// Read the local error ledger after the queue snapshot. An error
-			// raised during that snapshot must still hold the observation.
-			rawErrors, err := c.readCorootClickHouseCatalog(ctx, member, corootClickHouseKeeperErrorQuery)
-			if err != nil {
-				return none, fmt.Errorf("could not read the Keeper error time for member %d: %w", i, errCorootClickHouseStorage)
-			}
-			times, err := readClickHouseStorageRows[corootClickHouseKeeperError](rawErrors)
-			if err != nil || len(times) != 1 {
-				return none, fmt.Errorf("invalid Keeper error time response for member %d: %w", i, errCorootClickHouseStorage)
-			}
-			for j := range replicas[i] {
-				replicas[i][j].keeperError = times[0]
-			}
 		}
 	}
 	after, err := readCorootClickHouseSources(ctx, c)
@@ -149,6 +130,31 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 		summary.CopyConfirmation[ordinal] = confirmation
 	}
 	return summary, nil
+}
+
+func readCorootClickHouseReplicas(ctx context.Context, c client, member corootClickHouseSource) ([]corootClickHouseReplica, error) {
+	raw, err := c.readCorootClickHouseCatalog(ctx, member, corootClickHouseReplicasQuery)
+	if err != nil {
+		return nil, err
+	}
+	replicas, err := readClickHouseStorageRows[corootClickHouseReplica](raw)
+	if err != nil || !slices.ContainsFunc(replicas, corootClickHouseReplica.hasKeeperQueueError) {
+		return replicas, err
+	}
+	// Read the local error ledger after the queue snapshot so a concurrent
+	// Keeper failure cannot be hidden behind earlier replication progress.
+	raw, err = c.readCorootClickHouseCatalog(ctx, member, corootClickHouseKeeperErrorQuery)
+	if err != nil {
+		return nil, err
+	}
+	times, err := readClickHouseStorageRows[corootClickHouseKeeperError](raw)
+	if err != nil || len(times) != 1 {
+		return nil, errCorootClickHouseStorage
+	}
+	for i := range replicas {
+		replicas[i].keeperError = times[0]
+	}
+	return replicas, nil
 }
 
 func (c client) readCorootClickHouseCatalog(ctx context.Context, member corootClickHouseSource, query string) ([]byte, error) {

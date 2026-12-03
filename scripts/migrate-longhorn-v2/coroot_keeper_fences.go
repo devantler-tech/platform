@@ -8,10 +8,10 @@ const (
 	corootKeeperClaimFenceMessage = "This Keeper claim must bind only to its prepared Longhorn V2 destination"
 )
 
-func corootKeeperAdmissionFence(name, owner, resource, expression, message string) object {
+func corootAdmissionFence(name, ownerAnnotation, owner, resource, expression, message string) object {
 	return object{
 		"apiVersion": benchmarkAdmissionAPI, "kind": "ValidatingAdmissionPolicy",
-		"metadata": object{"name": name, "annotations": object{corootKeeperFenceOwner: owner}},
+		"metadata": object{"name": name, "annotations": object{ownerAnnotation: owner}},
 		"spec": object{
 			"failurePolicy": "Fail",
 			"matchConstraints": object{
@@ -28,6 +28,11 @@ func corootKeeperAdmissionFence(name, owner, resource, expression, message strin
 }
 
 func corootKeeperPodFence(name, owner, pod, claim, copyPod, executor string) object {
+	return corootAdmissionFence(name, corootKeeperFenceOwner, owner, "pods",
+		corootPodFenceExpression(pod, claim, copyPod, executor), corootKeeperPodFenceMessage)
+}
+
+func corootPodFenceExpression(pod, claim, copyPod, executor string) string {
 	mount := "has(object.spec.volumes) && object.spec.volumes.exists(v, has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == " +
 		strconv.Quote(claim) + ")"
 	isOriginal := "has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == " + strconv.Quote(claim)
@@ -36,14 +41,22 @@ func corootKeeperPodFence(name, owner, pod, claim, copyPod, executor string) obj
 	copyMatches := "has(object.metadata.name) && object.metadata.name == " + strconv.Quote(copyPod) +
 		" && request.userInfo.username == " + strconv.Quote(executor) + " && (" + allowedMount + ")"
 	blocked := "(has(object.metadata.name) && object.metadata.name == " + strconv.Quote(pod) + ") || (" + mount + ")"
-	return corootKeeperAdmissionFence(name, owner, "pods", "!("+blocked+") || ("+copyMatches+")", corootKeeperPodFenceMessage)
+	return "!(" + blocked + ") || (" + copyMatches + ")"
 }
 
 func corootKeeperClaimFence(name, owner, claim, targetPV string) object {
-	approved := `has(object.spec.storageClassName) && object.spec.storageClassName == "longhorn-v2" && ` +
+	return corootAdmissionFence(name, corootKeeperFenceOwner, owner, "persistentvolumeclaims",
+		corootClaimFenceExpression(claim, corootClaimBindingExpression(targetPV)), corootKeeperClaimFenceMessage)
+}
+
+func corootClaimBindingExpression(targetPV string) string {
+	return `has(object.spec.storageClassName) && object.spec.storageClassName == "longhorn-v2" && ` +
 		"has(object.spec.volumeName) && object.spec.volumeName == " + strconv.Quote(targetPV) +
 		` && object.spec.accessModes == ["ReadWriteOnce"] && object.spec.volumeMode == "Filesystem" && ` +
 		`!has(object.spec.dataSource) && !has(object.spec.dataSourceRef)`
+}
+
+func corootClaimFenceExpression(claim, approved string) string {
 	affected := "has(object.metadata.name) && object.metadata.name == " + strconv.Quote(claim)
-	return corootKeeperAdmissionFence(name, owner, "persistentvolumeclaims", "!("+affected+") || ("+approved+")", corootKeeperClaimFenceMessage)
+	return "!(" + affected + ") || (" + approved + ")"
 }
