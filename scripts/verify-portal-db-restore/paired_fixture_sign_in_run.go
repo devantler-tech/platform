@@ -59,7 +59,8 @@ func (k client) runRestoredFixtureSignIn(run, source string, entry pairedFixture
 		cleanup := k
 		cleanup.ctx = ctx
 		if err := cleanup.retireRestoredSignInResources(binding, resources); err != nil {
-			result, resultErr = restoredSignInResult{}, errors.Join(resultErr, err)
+			// The first refusal is the one the protected command reports.
+			result, resultErr = restoredSignInResult{}, errors.Join(err, resultErr)
 		}
 	}()
 	resourcesToStart := resources[:3]

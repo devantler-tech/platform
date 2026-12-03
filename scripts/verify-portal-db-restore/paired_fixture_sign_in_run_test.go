@@ -1,6 +1,6 @@
 package main
 
-// cspell:words ciliumnetworkpolicies networkpolicies serviceaccounts
+// cspell:words ciliumnetworkpolicies networkpolicies readback serviceaccounts
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -131,6 +132,14 @@ func TestRestoredSignInShellRequiresTheAdmittedPodAndExecutableDigest(t *testing
 }
 
 func TestRestoredSignInReadinessFailureRetiresOwnedResourcesBeforeGrantingIngress(t *testing.T) {
+	t.Run("all owned resources are removed", func(t *testing.T) { testRestoredSignInReadinessFailure(t, false) })
+	t.Run("a replacement is preserved and cleanup failure is surfaced", func(t *testing.T) {
+		testRestoredSignInReadinessFailure(t, true)
+	})
+}
+
+func testRestoredSignInReadinessFailure(t *testing.T, replacePod bool) {
+	t.Helper()
 	f := newPairedReplayEvidenceFixture(t)
 	binding := f.proof.Binding
 	live := heldFixtureTestPolicyObjects(binding)
@@ -190,6 +199,9 @@ func TestRestoredSignInReadinessFailureRetiresOwnedResourcesBeforeGrantingIngres
 		}
 		if len(command) > 4 && command[2] == "wait" {
 			if command[3] == "--for=condition=Ready" {
+				if replacePod {
+					objects["pods"]["metadata"].(object)["uid"] = brokerTestUID(99)
+				}
 				return nil, errRefused
 			}
 			if command[3] == "--for=delete" {
@@ -206,6 +218,15 @@ func TestRestoredSignInReadinessFailureRetiresOwnedResourcesBeforeGrantingIngres
 	}
 	result, err := f.client.runRestoredFixtureSignIn(binding.Run, source, entry, [3]pairedEntryProbePod{},
 		plan, nil, secret, []byte("fixture"))
+	if replacePod {
+		var phase refusal
+		if !errors.As(err, &phase) || phase.phase != "fixture-sign-in-cleanup-readback" || result != (restoredSignInResult{}) ||
+			len(objects) != 1 || str(objects["pods"], "metadata", "uid") != brokerTestUID(99) ||
+			!slices.Equal(retired, []string{"secrets", "serviceaccounts"}) {
+			t.Fatalf("the replacement changed or cleanup failure was hidden: %v, retired %v", err, retired)
+		}
+		return
+	}
 	if err != (refusal{"fixture-sign-in-probe-ready"}) || result != (restoredSignInResult{}) ||
 		len(objects) != 0 || !slices.Equal(retired, []string{"pods", "secrets", "serviceaccounts"}) {
 		t.Fatalf("the failed check did not leave the entry hold and remove its owned resources: %v, retired %v", err, retired)

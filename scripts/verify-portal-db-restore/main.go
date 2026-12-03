@@ -731,7 +731,7 @@ func main() {
 			case "--prepare-paired-fixture-guard", "--plan-paired-fixture-guard-edge", "--plan-paired-fixture-guard-denylist",
 				"--prepare-paired-fixture-replay", "--verify-paired-fixture-removal", "--verify-paired-fixture-entry-hold",
 				"--verify-paired-fixture-post-replay-hold", "--replay-paired-fixture-removal", "--plan-paired-fixture-sign-in",
-				"--probe-paired-fixture-sign-in", "--verify-paired-fixture-sign-in":
+				"--probe-paired-fixture-sign-in", "--verify-paired-fixture-sign-in", "--rehearse-paired-fixture-removal":
 				mode = os.Args[1][2:]
 			case "--retire-paired-fixture-bootstrap":
 				mode = "retire-paired-fixture-bootstrap"
@@ -801,7 +801,7 @@ func main() {
 				return err
 			}
 			return json.NewEncoder(os.Stdout).Encode(object{"fixtureIngressDenied": true, "probePolicyUid": policyUID})
-		case "replay-paired-fixture-removal":
+		case "replay-paired-fixture-removal", "rehearse-paired-fixture-removal":
 			var input pairedFixtureReplaySequenceInput
 			if !readPairedRestoreInput(os.Stdin, &input) {
 				return errRefused
@@ -812,6 +812,17 @@ func main() {
 			}
 			defer func() { _ = archives.Close() }()
 			defer func() { _ = runner.Close() }()
+			if mode == "rehearse-paired-fixture-removal" {
+				program, err := restoredSignInSelfExecutable(sha)
+				if err != nil {
+					return err
+				}
+				result, err := k.rehearsePairedFixtureRemoval(run, sha, runtime.GOARCH, input, archives, runner, program)
+				if err != nil {
+					return err
+				}
+				return json.NewEncoder(os.Stdout).Encode(result)
+			}
 			result, err := k.replayPairedFixtureRemoval(run, input, archives, runner)
 			if err != nil {
 				return err

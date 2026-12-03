@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -87,5 +88,15 @@ func TestPairedFixtureReplaySequenceRequiresTheOriginalHoldBeforeProjection(t *t
 				t.Fatalf("replay returned evidence without admission or gave the wrong refusal: %v", err)
 			}
 		})
+	}
+}
+
+func TestPairedFixtureRehearsalCannotProduceEvidenceAfterReplayRefusal(t *testing.T) {
+	k := refusedFixtureKubernetesClient(t)
+	source := strings.Repeat("a", 40)
+	result, err := k.rehearsePairedFixtureRemoval(fixturePairedRun, source, "amd64",
+		pairedFixtureReplaySequenceInput{}, nil, nil, nil)
+	if err != (refusal{"fixture-replay-sequence-binding"}) || result != (pairedFixtureSignInVerification{}) {
+		t.Fatalf("the rehearsal reported evidence or hid the replay refusal: %v", err)
 	}
 }

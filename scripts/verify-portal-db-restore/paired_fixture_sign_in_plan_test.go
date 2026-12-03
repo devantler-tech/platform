@@ -67,12 +67,17 @@ func TestRestoredSignInPlanGrantsOnlyTheThreeFixtureListeners(t *testing.T) {
 }
 
 func TestRestoredSignInPlanRequiresBoundPostReplayEvidence(t *testing.T) {
-	k := client{ctx: t.Context(), command: func(_ context.Context, args []string, _ []byte) ([]byte, error) {
-		t.Fatalf("unbound proof reached Kubernetes: %q", args)
-		return nil, errRefused
-	}}
+	k := refusedFixtureKubernetesClient(t)
 	plan, err := k.planRestoredFixtureSignIn(fixturePairedRun, strings.Repeat("a", 40), "amd64", pairedFixturePostReplayEntryInput{}, nil)
 	if err == nil || plan.Receipt != "" || plan.ServiceAccount != nil || plan.Probe != nil || len(plan.Policies) != 0 {
 		t.Fatal("unbound replay input produced a sign-in plan")
 	}
+}
+
+func refusedFixtureKubernetesClient(t *testing.T) client {
+	t.Helper()
+	return client{ctx: t.Context(), command: func(_ context.Context, args []string, _ []byte) ([]byte, error) {
+		t.Fatalf("unbound proof reached Kubernetes: %q", args)
+		return nil, errRefused
+	}}
 }
