@@ -2,46 +2,36 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/bradleyfalzon/ghinstallation/v2"
 	"github.com/google/go-github/v88/github"
 )
 
-// Exercise the actual SDK and App issuer through a fake HTTP transport. No
-// production key, token, hostname lookup or network request is used.
+var fixtureInstallationToken = "ghs_" + strings.Repeat("x", 516)
+
+// Exercise the actual SDK through a fake HTTP transport. The fixture never
+// uses the real broker or publisher identity.
 type fakeGitHubHTTP struct {
-	comments                                               []map[string]any
-	mu                                                     sync.Mutex
-	issues                                                 []map[string]any
-	posts, mints, repoReads                                int
-	failRepoReads                                          int
-	mintStatus, postStatus                                 int
-	extraGrant, wrongOwner, privateRepo, missingVisibility bool
-	copyMarker, onlyForeign, duplicateBot                  bool
-	commitThenTimeout                                      bool
-	mintFailureBody                                        *trackedBody
-	unsafeRequest                                          bool
-}
-type trackedBody struct {
-	io.Reader
-	closed atomic.Bool
+	comments                                                    []map[string]any
+	mu                                                          sync.Mutex
+	issues                                                      []map[string]any
+	posts, scopeReads                                           int
+	failRepoReads                                               int
+	scopeStatus, postStatus                                     int
+	extraRepository, wrongOwner, privateRepo, missingVisibility bool
+	copyMarker, onlyForeign, duplicateBot                       bool
+	commitThenTimeout                                           bool
+	unsafeRequest                                               bool
 }
 
-func (b *trackedBody) Close() error { b.closed.Store(true); return nil }
 func jsonResponse(req *http.Request, status int, value any) *http.Response {
 	b, _ := json.Marshal(value)
 	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(string(b))), Request: req}
@@ -54,39 +44,24 @@ func (f *fakeGitHubHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, errors.New("private-canary")
 	}
 	path := req.URL.Path
-	if path == "/app/installations/17/access_tokens" && req.Method == "POST" {
-		f.mints++
-		var body struct {
-			IDs         []int64           `json:"repository_ids"`
-			Permissions map[string]string `json:"permissions"`
-		}
-		if json.NewDecoder(req.Body).Decode(&body) != nil || len(body.IDs) != 1 || body.IDs[0] != repositoryID || len(body.Permissions) != 1 || body.Permissions["issues"] != "write" || !strings.HasPrefix(req.Header.Get("Authorization"), "Bearer ") {
-			f.unsafeRequest = true
-			return jsonResponse(req, 400, map[string]string{"message": "private-canary"}), nil
-		}
-		if f.mintStatus != 0 {
-			resp := jsonResponse(req, f.mintStatus, map[string]string{"message": "private-canary"})
-			body := &trackedBody{Reader: strings.NewReader(`{"message":"private-canary"}`)}
-			resp.Body = body
-			resp.Header.Set("Retry-After", "600")
-			f.mintFailureBody = body
-			return resp, nil
-		}
-		permissions := map[string]string{"issues": "write", "metadata": "read"}
-		if f.extraGrant {
-			permissions["contents"] = "write"
-		}
-		return jsonResponse(req, 201, map[string]any{"token": "ghs_" + strings.Repeat("x", 516), "expires_at": time.Now().Add(time.Hour).Format(time.RFC3339), "permissions": permissions, "repositories": []any{f.repository()}}), nil
-	}
-	if req.Header.Get("Authorization") != "Bearer ghs_"+strings.Repeat("x", 516) {
+	if req.Header.Get("Authorization") != "Bearer "+fixtureInstallationToken {
 		f.unsafeRequest = true
 		return jsonResponse(req, 401, map[string]string{"message": "private-canary"}), nil
 	}
 	switch {
-	case path == "/apps/"+publisherAppSlug:
-		return jsonResponse(req, 200, map[string]any{"id": publisherAppID, "slug": publisherAppSlug, "owner": map[string]any{"login": repositoryOwner}}), nil
+	case path == "/installation/repositories" && req.Method == "GET":
+		f.scopeReads++
+		if f.scopeStatus != 0 {
+			resp := jsonResponse(req, f.scopeStatus, map[string]string{"message": "private-canary"})
+			resp.Header.Set("Retry-After", "600")
+			return resp, nil
+		}
+		repositories := []any{f.repository()}
+		if f.extraRepository {
+			repositories = append(repositories, map[string]any{"id": 1})
+		}
+		return jsonResponse(req, 200, map[string]any{"total_count": len(repositories), "repositories": repositories}), nil
 	case path == "/repos/"+repositoryOwner+"/"+repositoryName:
-		f.repoReads++
 		if f.failRepoReads > 0 {
 			f.failRepoReads--
 			return jsonResponse(req, 503, map[string]string{"message": "private-canary"}), nil
@@ -210,8 +185,8 @@ func TestSDKExpiredTokenRefusalRetainsOperationForNewInvocation(t *testing.T) {
 	if err := p.run(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if f.mints != 2 || f.posts != 2 || len(f.issues) != 1 {
-		t.Fatal("expired authentication was not renewed safely")
+	if f.scopeReads != 3 || f.posts != 2 || len(f.issues) != 1 {
+		t.Fatalf("expired authentication was not renewed safely, scope reads=%d, writes=%d, issues=%d", f.scopeReads, f.posts, len(f.issues))
 	}
 }
 func (f *fakeGitHubHTTP) repository() map[string]any {
@@ -226,42 +201,18 @@ func (f *fakeGitHubHTTP) repository() map[string]any {
 	return r
 }
 func botUser() map[string]any {
-	return map[string]any{"id": 77, "login": publisherAppSlug + "[bot]", "type": "Bot"}
-}
-
-var fixtureKeyOnce sync.Once
-var fixtureKey []byte
-var fixtureKeyErr error
-
-func testKey(t *testing.T) []byte {
-	t.Helper()
-	fixtureKeyOnce.Do(func() {
-		var key *rsa.PrivateKey
-		key, fixtureKeyErr = rsa.GenerateKey(rand.Reader, 2048)
-		if fixtureKeyErr == nil {
-			fixtureKey = pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
-		}
-	})
-	if fixtureKeyErr != nil {
-		t.Fatal(fixtureKeyErr)
-	}
-	return fixtureKey
+	return map[string]any{"id": 185060876, "login": "botantler-1[bot]", "type": "Bot"}
 }
 func testRemote(t *testing.T, server *fakeGitHubHTTP, now func() time.Time) *githubRemote {
 	t.Helper()
-	transport, err := ghinstallation.New(server, publisherAppID, 17, testKey(t))
+	remote, err := newGitHubRemote(fixtureInstallationToken, server)
 	if err != nil {
 		t.Fatal(err)
 	}
-	transport.Client = &http.Client{Transport: server, Timeout: time.Second, CheckRedirect: noRedirect}
-	transport.InstallationTokenOptions = &github.InstallationTokenOptions{RepositoryIDs: []int64{repositoryID}, Permissions: &github.InstallationPermissions{Issues: github.Ptr("write")}}
-	client, err := github.NewClient(github.WithHTTPClient(&http.Client{Transport: &scopedTransport{installation: transport, base: server}, CheckRedirect: noRedirect, Timeout: time.Second}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &githubRemote{client: client, now: now}
+	remote.now = now
+	return remote
 }
-func TestNativeSDKMintAndReceipt(t *testing.T) {
+func TestNativeSDKBrokerTokenAndReceipt(t *testing.T) {
 	f := &fakeGitHubHTTP{}
 	now := func() time.Time { return fixtureTime.Add(30 * time.Minute) }
 	p := publisher{dir: t.TempDir() + "/state", api: testRemote(t, f, now), now: now}
@@ -272,8 +223,8 @@ func TestNativeSDKMintAndReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.posts != 1 || f.mints != 1 || f.unsafeRequest || len(s.Receipts) != 1 || len(s.Pending) != 0 {
-		t.Fatal("scoped mint and receipt were not verified")
+	if f.posts != 1 || f.scopeReads != 2 || f.unsafeRequest || len(s.Receipts) != 1 || len(s.Pending) != 0 {
+		t.Fatalf("broker token scope and receipt were not verified, scope reads=%d, writes=%d, receipts=%d", f.scopeReads, f.posts, len(s.Receipts))
 	}
 }
 func TestPreWriteReadFailureRemainsDefinitelyUnsent(t *testing.T) {
@@ -302,31 +253,31 @@ func TestPreWriteReadFailureRemainsDefinitelyUnsent(t *testing.T) {
 		t.Fatal("unsent operation did not retry exactly once")
 	}
 }
-func TestMintRefusalsRetryWithoutPublishingOrLeaking(t *testing.T) {
+func TestTokenScopeReadsRetryWithoutPublishingOrLeaking(t *testing.T) {
 	for _, status := range []int{401, 429, 503} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
-			f := &fakeGitHubHTTP{mintStatus: status}
+			f := &fakeGitHubHTTP{scopeStatus: status}
 			clock := fixtureTime.Add(30 * time.Minute)
 			now := func() time.Time { return clock }
 			p := publisher{dir: t.TempDir() + "/state", api: testRemote(t, f, now), now: now}
 			err := p.run(context.Background(), ptr(eventAt("firing", 0)))
-			if !errors.As(err, new(*retryError)) || strings.Contains(err.Error(), "private-canary") || f.posts != 0 || f.mintFailureBody == nil || !f.mintFailureBody.closed.Load() {
-				t.Fatal("mint failure was not safely deferred")
+			if !errors.As(err, new(*retryError)) || strings.Contains(err.Error(), "private-canary") || f.posts != 0 {
+				t.Fatal("scope read failure was not safely deferred")
 			}
 			clock = clock.Add(11 * time.Minute)
-			f.mintStatus = 0
+			f.scopeStatus = 0
 			p.api = testRemote(t, f, now)
 			if err = p.run(context.Background(), nil); err != nil {
 				t.Fatal(err)
 			}
 			if f.posts != 1 {
-				t.Fatal("deferred mint lost or repeated publication")
+				t.Fatal("deferred scope check lost or repeated publication")
 			}
 		})
 	}
 }
 func TestScopeAndVisibilityMismatchPreventAllPosts(t *testing.T) {
-	for name, f := range map[string]*fakeGitHubHTTP{"extra-grant": {extraGrant: true}, "wrong-owner": {wrongOwner: true}, "private": {privateRepo: true}, "unknown-visibility": {missingVisibility: true}} {
+	for name, f := range map[string]*fakeGitHubHTTP{"extra-repository": {extraRepository: true}, "wrong-owner": {wrongOwner: true}, "private": {privateRepo: true}, "unknown-visibility": {missingVisibility: true}} {
 		t.Run(name, func(t *testing.T) {
 			now := func() time.Time { return fixtureTime.Add(30 * time.Minute) }
 			p := publisher{dir: t.TempDir() + "/state", api: testRemote(t, f, now), now: now}
@@ -370,5 +321,53 @@ func TestDuplicateAuthenticatedMarkersRequireReconciliation(t *testing.T) {
 	p := publisher{dir: t.TempDir() + "/state", api: testRemote(t, f, now), now: now}
 	if err := p.run(context.Background(), ptr(eventAt("firing", 0))); !errors.Is(err, errQuarantined) {
 		t.Fatal("duplicate bot receipts were accepted", err)
+	}
+}
+
+func TestBrokerReceiptActors(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		id   int64
+		kind string
+		want bool
+	}{
+		{"botantler-1[bot]", 185060876, "Bot", true},
+		{"botantler-2[bot]", 296234498, "Bot", true},
+		{"botantler-1[bot]", 296234498, "Bot", false},
+		{"botantler-2[bot]", 296234498, "User", false},
+		{"provider-upjet-github[bot]", 159719236, "Bot", false},
+	} {
+		user := &github.User{Login: github.Ptr(test.name), ID: github.Ptr(test.id), Type: github.Ptr(test.kind)}
+		issue := &github.Issue{Number: github.Ptr(1), User: user}
+		comment := &github.IssueComment{ID: github.Ptr(int64(1)), User: user}
+		if trustedIssue(issue) != test.want || trustedComment(comment) != test.want {
+			t.Errorf("unexpected receipt authority for %s, %d, %s", test.name, test.id, test.kind)
+		}
+	}
+}
+
+func TestBrokerCredentialStaysOnReviewedEndpoints(t *testing.T) {
+	fixture := &fakeGitHubHTTP{}
+	transport := scopedTransport{base: fixture, token: fixtureInstallationToken}
+	for _, test := range []struct {
+		method, target string
+	}{
+		{http.MethodGet, "https://api.example.invalid/installation/repositories"},
+		{http.MethodGet, "https://api.github.com/repos/devantler-tech/another-repo"},
+		{http.MethodGet, "https://api.github.com" + repositoryAPI + "/actions/runs"},
+		{http.MethodPost, "https://api.github.com" + repositoryAPI + "/issues/1"},
+		{http.MethodPost, "https://api.github.com" + repositoryAPI + "/issues/%31/comments"},
+		{http.MethodPatch, "https://api.github.com" + repositoryAPI + "/issues/1/comments"},
+	} {
+		request, err := http.NewRequest(test.method, test.target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp, err := transport.RoundTrip(request); resp != nil || !errors.Is(err, errQuarantined) {
+			t.Errorf("passed an unreviewed route to the transport: %s %s", test.method, test.target)
+		}
+	}
+	if fixture.unsafeRequest || fixture.posts != 0 || fixture.scopeReads != 0 {
+		t.Fatal("an unreviewed request reached the underlying transport")
 	}
 }
