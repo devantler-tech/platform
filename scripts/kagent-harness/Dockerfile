@@ -40,6 +40,10 @@ FROM ghcr.io/fluxcd/flux-cli:v2.10.1@sha256:0253c5c82a8d98858f33dfe722afdfde83aa
 FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2 AS plugin
 ARG AGENT_PLUGINS_COMMIT=c814a8bb2db540e8d94105bdb0cbde0334dffdc9
 COPY --chmod=0444 agent-plugin.json /tmp/agent-plugin.json
+USER 0
+# hadolint ignore=DL3018
+RUN apk add --no-cache yq-go
+USER 65532:65532
 # The base image's unprivileged user fetches into /tmp, which it can write.
 # The two package roots use the same reviewed files. Claude loads its original
 # manifest. The other kagent harnesses load the Agent Plugins manifest and select
@@ -54,7 +58,20 @@ RUN git init -q /tmp/src && \
     mkdir -p "${native}" && \
     cp -al "${source}" /tmp/agent-plugins/agentic-engineering && \
     cp -al "${source}/agents" "${source}/scripts" "${source}/skills" "${native}/" && \
-    cp /tmp/agent-plugin.json "${native}/plugin.json"
+    cp /tmp/agent-plugin.json "${native}/plugin.json" && \
+    for role in agentic-engineer agent-improver; do \
+        skill="${native}/skills/${role}" && \
+        mkdir "${skill}" && \
+        yq --front-matter=process 'pick(["name", "description"])' \
+            "${native}/agents/${role}.agent.md" > "${skill}/SKILL.md" && \
+        SKILL_ROLE="${role}" yq --front-matter=extract -e \
+            '(.name == strenv(SKILL_ROLE)) and ((.description | length) >= 1) and ((.description | length) <= 1024)' \
+            "${skill}/SKILL.md" >/dev/null || exit 1; \
+    done
+
+# Substrate mounts the package's files. The artifact has no runtime.
+FROM scratch AS agent-plugin
+COPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/
 
 # util-linux's unshare for lane-bwrap, alone: its package would also replace other BusyBox tools that
 # the engineer's scripts use. It needs nothing but the C library.
@@ -95,18 +112,6 @@ ENV KUBECONFIG=/opt/kagent-lane/kubeconfig
 RUN test "$(kubectl config view -o jsonpath='{.contexts[0].context.cluster}')" = prod
 
 COPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/
-# Codex schedules can invoke the reviewed role by its skill name. Keep the
-# role instructions intact and project only the standard skill metadata.
-RUN native=/opt/agent-plugins/agentic-engineering-native && \
-    for role in agentic-engineer agent-improver; do \
-        skill="${native}/skills/${role}" && \
-        mkdir "${skill}" && \
-        yq --front-matter=process 'pick(["name", "description"])' \
-            "${native}/agents/${role}.agent.md" > "${skill}/SKILL.md" && \
-        SKILL_ROLE="${role}" yq --front-matter=extract -e \
-            '(.name == strenv(SKILL_ROLE)) and ((.description | length) >= 1) and ((.description | length) <= 1024)' \
-            "${skill}/SKILL.md" >/dev/null || exit 1; \
-    done
 # The wrapper takes Claude Code's place on PATH, where the harness looks for it.
 RUN mkdir -p /usr/local/libexec/claude-code && \
     mv /usr/local/bin/claude /usr/local/libexec/claude-code/claude
