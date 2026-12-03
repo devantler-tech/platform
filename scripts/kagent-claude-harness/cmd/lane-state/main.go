@@ -145,6 +145,7 @@ func keepLease(ctx context.Context, lease *stateLease) error {
 
 func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, workspace string) ([]byte, bool, error) {
 	command := exec.CommandContext(ctx, args[0], args[1:]...)
+	command.WaitDelay = time.Second
 	// Give sandboxed Bash access to this turn's workspace. The restored files
 	// are role data, so Claude must not load instruction files from this path.
 	command.Args = append(command.Args, "--add-dir", workspace)
@@ -160,11 +161,19 @@ func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	if err := command.Start(); err != nil {
 		return nil, false, err
 	}
-	terminal, success, err := readTurn(stream, stdout)
-	if err != nil {
+	// Cancel the read even when a descendant still holds the write end.
+	// The native harness owns the process group and stops remaining children.
+	stopReading := context.AfterFunc(ctx, func() { _ = stream.Close() })
+	defer stopReading()
+	terminal, success, readErr := readTurn(stream, stdout)
+	if readErr != nil && ctx.Err() == nil {
 		_ = command.Process.Kill()
 	}
-	return terminal, success, errors.Join(err, command.Wait())
+	waitErr := command.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	return terminal, success, errors.Join(readErr, waitErr)
 }
 
 func readTurn(stream io.Reader, stdout io.Writer) ([]byte, bool, error) {

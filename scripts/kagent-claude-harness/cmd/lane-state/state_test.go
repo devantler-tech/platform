@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -55,6 +56,47 @@ func TestFailedSaveWithholdsSuccessAndKeepsLease(t *testing.T) {
 	if output.String() != "{\"type\":\"assistant\"}\n" || store.releases != 0 || !store.endless {
 		t.Fatalf("stdout=%q releases=%d endless=%v", output.String(), store.releases, store.endless)
 	}
+}
+
+func TestCancelledRunDoesNotWaitForInheritedOutputPipes(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	started := make(chan struct{}, 1)
+	ended := make(chan error, 1)
+	workspace := t.TempDir()
+	go func() {
+		// A helper may inherit Claude's output descriptors and outlive Claude.
+		// It exits on its own after the test's cancellation deadline.
+		command := `sleep 5 & printf '%s\n' '{"type":"assistant"}'; wait`
+		_, _, err := runClaude(ctx, []string{"sh", "-ec", command}, nil, turnOutputSignal(started), io.Discard, workspace)
+		ended <- err
+	}()
+	select {
+	case <-started:
+	case err := <-ended:
+		t.Fatalf("Claude exited before starting the turn: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Claude did not start the turn")
+	}
+	cancel()
+	select {
+	case err := <-ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("got %v, want the cancellation cause", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("cancellation waited for an inherited output descriptor")
+	}
+}
+
+type turnOutputSignal chan<- struct{}
+
+func (s turnOutputSignal) Write(data []byte) (int, error) {
+	select {
+	case s <- struct{}{}:
+	default:
+	}
+	return len(data), nil
 }
 
 func TestBusyStorePreventsAgentStart(t *testing.T) {
