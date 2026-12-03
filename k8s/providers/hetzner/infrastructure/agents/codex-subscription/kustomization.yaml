@@ -16,4 +16,4 @@ resources:
   - deployment.yaml
   - service.yaml
   - cron-job.yaml
-  - job.yaml
+  - probe/

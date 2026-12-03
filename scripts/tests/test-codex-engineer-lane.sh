@@ -10,7 +10,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-lane="${root}/k8s/providers/hetzner/infrastructure/agents/codex-subscription"
+infrastructure="${root}/k8s/providers/hetzner/infrastructure"
+lane="${infrastructure}/agents/codex-subscription"
 work="$(mktemp -d)"
 container=""
 completed=0
@@ -70,10 +71,22 @@ yq -o=json -I=0 'select(.kind == "PersistentVolumeClaim")' "${work}/rendered.yam
 excludes='.metadata.annotations["backup.velero.io/backup-volumes-excludes"] == "sign-in" and ([.spec.volumes[] | select(.name == "sign-in").persistentVolumeClaim.claimName] == ["sign-in-v2"])'
 jq -c '.spec.jobTemplate.spec.template' <<<"${cron}" | holds "a run's sign-in is in the file backups" "${excludes}"
 
-# The claim binds when a pod first uses it, and the apps layer waits for it, so a suspended lane
-# needs the Job that uses it. It must succeed whatever the checks say, or it would hold up deploys.
-probe="$(object Job codex-engineer-probe)"
-[[ -n "${probe}" ]] || fail 'the Job that binds the claim is missing'
+# Keep the completed V1 probe in the handoff so recovery never recreates it
+# against the fenced original. The V2 verification Job has its own identity.
+legacy_probe="$(object Job codex-engineer-probe)"
+holds 'the completed V1 probe would be recreated during the handoff' '
+  .spec.template.metadata.annotations["platform.devantler.tech/probe-revision"] == "2" and
+  [.spec.template.spec.volumes[] | .persistentVolumeClaim.claimName // empty] == ["sign-in"]
+' <<<"${legacy_probe}"
+[[ -z "$(object Job codex-engineer-probe-v2)" ]] || fail 'the new probe is in the existing-agent handoff cohort'
+kubectl kustomize "${infrastructure}" >"${work}/infrastructure.yaml"
+probe="$(yq -o=json -I=0 'select(.kind == "Job" and .metadata.name == "codex-engineer-probe-v2")' "${work}/infrastructure.yaml")"
+[[ -n "${probe}" ]] || fail 'the separate Job that verifies the V2 claim is missing'
+holds 'the V2 probe has an unsafe rollback policy' '
+  .metadata.namespace == "codex-engineer" and
+  .metadata.annotations["kustomize.toolkit.fluxcd.io/prune"] != "disabled" and
+  .spec.template.metadata.annotations["platform.devantler.tech/probe-revision"] == "3"
+' <<<"${probe}"
 holds 'the Job does not use the V2 claim' '[.spec.template.spec.volumes[].persistentVolumeClaim.claimName // empty] == ["sign-in-v2"]' <<<"${probe}"
 jq -c '.spec.template' <<<"${probe}" | holds "the Job's sign-in is in the file backups" "${excludes}"
 # shellcheck disable=SC2016 # a jq variable, not an expansion
