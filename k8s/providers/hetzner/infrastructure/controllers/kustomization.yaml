@@ -172,6 +172,7 @@ patches:
   - path: kyverno/patches/allow-sigstore-cache-eviction.yaml
   # Prod-only: run Dex on the source-built, signed distribution — see file.
   - path: dex/patches/run-source-built-image.yaml
+  - path: dex/patches/company-mail-identity-values.yaml
   - path: dex/patches/enable-company-mail-clients.yaml
     target:
       group: helm.toolkit.fluxcd.io

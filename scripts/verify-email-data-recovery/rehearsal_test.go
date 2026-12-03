@@ -919,10 +919,14 @@ func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 			want = declared
 		}
 		arguments, _ := overlay[n]["args"].([]any)
-		line := fmt.Sprint(append(slices.Clone(want), arguments...)...)
-		ran := fmt.Sprint(command...)
-		if ran != line {
-			t.Errorf("the rehearsal runs %s, and production %s", ran, line)
+		// The independent rehearsal uses local authentication without Dex.
+		issuer := slices.Index(arguments, any("--oidc-issuer=https://dex.platform.devantler.tech"))
+		if issuer < 0 {
+			t.Fatal("the serving overlay must declare the reviewed Dex issuer")
+		}
+		localArgs := slices.Delete(slices.Clone(arguments), issuer, issuer+1)
+		if expected := append(slices.Clone(want), localArgs...); !reflect.DeepEqual(command, expected) {
+			t.Errorf("the rehearsal runs %q, want %q", command, expected)
 		}
 		if got, want := volumes(step), volumes(overlay[n]); !reflect.DeepEqual(got, want) {
 			t.Errorf("step %d sees %v, and production %v", n, got, want)

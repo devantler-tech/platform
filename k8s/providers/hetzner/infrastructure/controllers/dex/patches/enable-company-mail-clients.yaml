@@ -65,9 +65,3 @@
       - https://mail.${domain}/vi/auth/callback
       - https://mail.${domain}/zh/auth/callback
       - https://mail.${domain}/zh-TW/auth/callback
-- op: add
-  path: /spec/valuesFrom
-  value:
-    - kind: Secret
-      name: dex-company-mail-identity
-      valuesKey: values.yaml
