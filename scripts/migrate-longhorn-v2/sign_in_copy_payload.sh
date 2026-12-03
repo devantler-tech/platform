@@ -52,8 +52,12 @@ clear_staging() {
   if test ! -e "$staging" && test ! -L "$staging"; then
     return
   fi
-  test -d "$staging" && test ! -L "$staging" &&
-    test "$(stat -c '%u:%a' "$staging")" = 65532:700 || fail
+  test -d "$staging" && test ! -L "$staging" || fail
+  # A Kubernetes fsGroup mount can pass its setgid bit to the staging directory.
+  case "$(stat -c '%u:%g:%a' "$staging")" in
+    65532:65532:700 | 65532:65532:2700) ;;
+    *) fail ;;
+  esac
   unexpected=$(find "$staging" -mindepth 1 -maxdepth 1 ! -name auth.json ! -name sign-in-generation -print -quit) || fail
   test -z "$unexpected" || fail
   for file in auth.json sign-in-generation; do
