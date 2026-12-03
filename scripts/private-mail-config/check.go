@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -124,10 +125,49 @@ func checkCommand(args []string, log io.Writer) int {
 		_, _ = fmt.Fprintln(log, "Email configuration drift: the server holds an account that is not declared.")
 		return checkDrift
 	}
+	if v.oidcIssuer != "" {
+		matches, err := m.discoversMailIssuer(ctx, v.Domain, v.oidcIssuer)
+		if err != nil {
+			return unknown("browser sign-in discovery")
+		}
+		if !matches {
+			_, _ = fmt.Fprintln(log, "Email sign-in drift: Stalwart is not serving the declared identity provider. Reload settings after the provider is available.")
+			return checkDrift
+		}
+	}
 	if _, err := fmt.Fprintln(log, "Email configuration matches the declared configuration."); err != nil {
 		return checkUnknown
 	}
 	return checkMatches
+}
+
+// Browser discovery reads Stalwart's loaded directory. Reading the registry
+// alone can pass while discovery remains unavailable after a provider outage.
+func (m management) discoversMailIssuer(ctx context.Context, domain, issuer string) (bool, error) {
+	const maxMetadataBytes = 65536
+	// Discovery selects the directory by domain. The local part needs no account.
+	endpoint := m.url + "/api/discover/" + url.PathEscape("mail-sso-probe@"+domain)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return false, err
+	}
+	resp, err := m.client.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false, errConfiguration
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxMetadataBytes+1))
+	var metadata struct {
+		Issuer                string `json:"issuer"`
+		AuthorizationEndpoint string `json:"authorization_endpoint"`
+	}
+	if err != nil || len(raw) > maxMetadataBytes || json.Unmarshal(raw, &metadata) != nil || metadata.AuthorizationEndpoint == "" {
+		return false, errConfiguration
+	}
+	return metadata.Issuer == issuer && metadata.AuthorizationEndpoint == issuer+"/auth", nil
 }
 
 // checkPlaceholders stand in for the credentials the check is not given. The
