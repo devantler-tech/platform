@@ -9,19 +9,19 @@ export GOTOOLCHAIN=local GOWORK=off GOENV=off GOFLAGS=
 [[ "$(go env GOVERSION)" == "go$(awk '$1 == "go" { print $2 }' "$root/go.mod")" ]]
 export DOCKER_BUILDKIT=1
 
-stage="$(mktemp -d "${RUNNER_TEMP:?}/alert-publisher-context.XXXXXXXX")"
-packaged="$(mktemp -d "$RUNNER_TEMP/alert-publisher-verify.XXXXXXXX")"
+packaged="$(mktemp -d "${RUNNER_TEMP:?}/alert-publisher-verify.XXXXXXXX")"
+stage="$root/.alert-publisher-release"
+mkdir "$stage"
 container=
 cleanup() {
-  if [[ -n "$container" ]]; then docker rm "$container" >/dev/null; fi
+  if [[ -n "$container" ]]; then docker rm "$container" >/dev/null || true; fi
+  rm -r -- "$stage"
 }
 trap cleanup EXIT
 
 CGO_ENABLED=1 go -C "$root" test -mod=readonly -race -count=1 -timeout=3m ./scripts/alert-publisher
 go -C "$root" vet -mod=readonly ./scripts/alert-publisher
 export CGO_ENABLED=0 GOOS=linux GOARCH=amd64
-go -C "$root" build -mod=readonly -trimpath -ldflags='-s -w' \
-  -o "$stage/alert-publisher" ./scripts/alert-publisher
 
 # Ship the notices for the modules used by this executable, rather than the
 # larger repository module graph.
@@ -43,15 +43,21 @@ while IFS=' ' read -r module directory; do
   done
 done <"$packaged/linked-modules"
 
-docker build --platform linux/amd64 --file "$root/scripts/alert-publisher/Dockerfile" \
-  --label org.opencontainers.image.source=https://github.com/devantler-tech/platform \
-  --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" "$stage"
+export ALERT_PUBLISHER_IMAGE="${image%:*}" ALERT_PUBLISHER_TAG="${image##*:}"
+(
+  cd "$root"
+  goreleaser release --snapshot --skip=archive --config scripts/alert-publisher/goreleaser.yaml
+)
+# GoReleaser appends the single Linux platform to the snapshot tag.
+docker image tag "$image-amd64" "$image"
+binary="$stage/dist/alert-publisher_linux_amd64_v1/alert-publisher"
+test -s "$binary"
 docker image inspect "$image" | jq -e 'length == 1 and (.[0] | .Os == "linux" and .Architecture == "amd64" and
   .Config.User == "65532:65532" and .Config.Entrypoint == ["/usr/local/bin/alert-publisher"] and ((.Config.Cmd // []) | length == 0))' >/dev/null
 container="$(docker create --platform linux/amd64 "$image")"
 docker cp "$container:/usr/local/bin/alert-publisher" "$packaged/alert-publisher"
 docker cp "$container:/usr/local/share/licenses/alert-publisher" "$packaged/licenses"
-cmp "$stage/alert-publisher" "$packaged/alert-publisher"
+cmp "$binary" "$packaged/alert-publisher"
 diff -r "$stage/licenses" "$packaged/licenses"
 
 restrictions=(--rm --platform linux/amd64 --network none --read-only --cap-drop ALL --security-opt no-new-privileges)

@@ -51,9 +51,10 @@ alert-publisher --enabled --state-dir /state/alert-publisher \
 deployment, route, scheduler or existing notification consumer invokes this
 prepared command yet.
 
-The package workflow tests the executable and ships the verified image archive
-from reviewed main. It signs the resulting digest and records the source revision
-and tested archive in the build attestation.
+GoReleaser builds the Linux executable and the local snapshot image. The
+package workflow tests the image, archives it, and publishes those same bytes
+from reviewed main. It signs the resulting digest and records the source
+revision and tested archive in the build attestation.
 
 ## Durable handling
 

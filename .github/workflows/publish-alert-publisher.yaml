@@ -55,6 +55,11 @@ jobs:
           cache: false
       - name: Set up BuildKit
         uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
+      - name: Set up GoReleaser
+        uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7.2.3
+        with:
+          version: v2.20.0
+          install-only: true
       - name: Build and exercise exact distribution
         id: build
         run: bash scripts/build-alert-publisher-image.sh "${IMAGE}:${IMAGE_TAG}"
