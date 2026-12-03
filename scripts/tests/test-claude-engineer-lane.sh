@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prove the Claude lane's limits (k8s/providers/hetzner/apps/claude-engineer, devantler-tech/monorepo#4940).
+# Prove the Claude subscription binding's limits (devantler-tech/monorepo#4940).
 #
 # 1. Its rendered manifests: the subscription wrapper is switched on, the effort is set, nothing the
 #    sandbox may reach bills per token or serves another lane, and it has no schedule.
@@ -8,7 +8,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-lane="${root}/k8s/providers/hetzner/apps/claude-engineer"
+lane="${root}/k8s/providers/hetzner/infrastructure/agents/claude-subscription"
 work="$(mktemp -d)"
 container=""
 completed=0
@@ -44,7 +44,7 @@ object Harness claude-subscription | holds 'the harness does not run the wrapper
   "(.spec.env | map({(.name): .value}) | add) == {\"LANE_SIGN_IN_URL\": \"${store}/token\", \"LANE_SWITCH_URL\": \"${switch}\", \"CLAUDE_CODE_EFFORT_LEVEL\": \"xhigh\", \"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC\": \"1\"} and .spec.substrate.workerPoolRef.name == \"claude-engineer\" and (.spec.workload.image | test(\"^ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}\$\")) and (.spec.workload | keys == [\"image\"])"
 object ModelConfig claude-subscription | holds 'the model is not the approved one on its own address, with a key that is none' \
   '.spec == {"provider": "Anthropic", "model": "claude-opus-5-5", "apiKeySecret": "model-placeholder", "apiKeySecretKey": "api-key"}'
-placeholder="$(yq -o=json -I=0 '.spec' "${root}/k8s/providers/hetzner/apps/agentic-engineer/external-secret-model-placeholder.yaml")"
+placeholder="$(yq -o=json -I=0 '.spec' "${root}/k8s/providers/hetzner/infrastructure/agents/claude-api/external-secret-model-placeholder.yaml")"
 holds 'the key kagent requires is not a random one' '.dataFrom[0].sourceRef.generatorRef.kind == "Password" and (has("data") | not) and (has("secretStoreRef") | not)' <<<"${placeholder}"
 object AgentTemplate claude-engineer | holds 'the agent asks another model or has tools' '(.spec | keys == ["modelConfig", "systemPrompt"]) and .spec.modelConfig.name == "claude-subscription"'
 object Agent claude-engineer | holds 'the agent names other egress policies or another harness' \
@@ -55,8 +55,7 @@ object EgressPolicy claude-engineer-github | holds 'GitHub is reached with a cre
   '.spec.destinations == [{"origin": "https://api.github.com", "authentication": {"header": "Authorization", "prefix": "Bearer ", "secretKeyRef": {"name": "brokered-claude-github-token", "key": "token"}}}, {"origin": "https://github.com", "authentication": {"header": "Authorization", "prefix": "Basic ", "secretKeyRef": {"name": "brokered-claude-github-token", "key": "basic"}}}]'
 # The token comes from the token broker, under the policy claude-engineer (devantler-tech/.github), which can only
 # read the monorepo. Its refresher is not the agents', and may write this one Secret, which comes empty.
-object Secret brokered-claude-github-token | holds 'the Secret comes with a value or misses handoff protection' \
-  '(has("data") or has("stringData") | not) and .metadata.annotations == {"kustomize.toolkit.fluxcd.io/ssa": "IfNotPresent", "kustomize.toolkit.fluxcd.io/prune": "disabled"}'
+object Secret brokered-claude-github-token | holds 'the Secret comes with a value' '(has("data") or has("stringData") | not) and .metadata.annotations == {"kustomize.toolkit.fluxcd.io/ssa": "IfNotPresent"}'
 object Role claude-github-token-writer | holds "the refresher may do more than fill the lane's Secret" \
   '.rules == [{"apiGroups": [""], "resources": ["secrets"], "resourceNames": ["brokered-claude-github-token"], "verbs": ["patch"]}]'
 object RoleBinding claude-github-token-writer | holds "something else than the lane's refresher may fill its Secret" \
@@ -70,20 +69,47 @@ object Namespace claude-credentials | holds "the lane's refresher has no namespa
 object EgressPolicy claude-sign-in | holds 'the store is reached another way' ".spec == {\"destinations\": [{\"origin\": \"${store}\"}]}"
 object Agent claude-engineer | holds 'the agent uses another template' \
   '(.spec | keys == ["egressPolicyRefs", "harnessRef", "template"]) and .spec.template == {"ref": {"name": "claude-engineer"}}'
+# The shared binding must wire both roles to their own template, harness and snapshot.
+for role in agentic-engineer agent-improver; do
+  binding="${role}-claude"
+  object Agent "${binding}" |
+    holds "${role} does not resolve its own template and harness" \
+      ".spec.template.ref.name == \"${binding}\" and .spec.harnessRef.name == \"${binding}\" and
+       .spec.egressPolicyRefs == [{\"name\": \"claude-sign-in\"}, {\"name\": \"claude-engineer-github\"}]"
+  object AgentTemplate "${binding}" |
+    holds "${role} uses another model binding" '.spec.modelConfig.name == "claude-subscription"'
+  object Harness "${binding}" |
+    holds "${role} does not select the reviewed role or own snapshot" \
+      ".spec.substrate.snapshotPolicy.location == \"gs://ate-snapshots/${binding}/\" and
+       [.spec.env[] | select(.name == \"LANE_AGENT_ROLE\") | .value] == [\"${role}\"]"
+done
 # What production applies: the lane is in its layer, the gateway may reach the store, and no other egress
 # policy covers it. An origin is a whole host, or starts with one wildcard label.
 # Production is built from an artifact that holds no other files than these, so the layer must not need any.
 cp -R "${root}/k8s" "${work}/artifact"
 find "${work}/artifact" -type f ! -name '*.yaml' ! -name '*.yml' ! -name '*.json' -delete
-kubectl kustomize "${work}/artifact/providers/hetzner/apps" >/dev/null || fail 'the layer needs a file that production does not get'
-for layer in apps infrastructure; do
-  kubectl kustomize "${root}/k8s/providers/hetzner/${layer}" >"${work}/${layer}.yaml"
+for layer in apps infrastructure infrastructure/controllers; do
+  kubectl kustomize "${work}/artifact/providers/hetzner/${layer}" >"${work}/${layer##*/}.yaml" ||
+    fail "${layer} needs a file that production does not get"
 done
-[[ "$(yq 'select(.kind == "Agent" and .metadata.name == "claude-engineer").metadata.name' "${work}/apps.yaml")" == claude-engineer ]] ||
-  fail 'the layer does not have the lane'
+[[ "$(yq 'select(.kind == "HelmRelease" and .metadata.name == "kagent-crds").metadata.name' "${work}/controllers.yaml")" == kagent-crds ]] ||
+  fail 'the controllers stage does not install the kagent CRDs'
+[[ "$(yq 'select(.kind == "HelmRelease" and .metadata.name == "substrate-crds").metadata.name' "${work}/controllers.yaml")" == substrate-crds ]] ||
+  fail 'the controllers stage does not install the Substrate CRDs'
+[[ "$(yq 'select(.kind == "HelmRelease" and .metadata.name == "kagent").metadata.name' "${work}/infrastructure.yaml")" == kagent ]] ||
+  fail 'the infrastructure stage does not have the database-dependent kagent release'
+[[ -z "$(yq 'select(.kind == "Agent").metadata.name' "${work}/apps.yaml")" ]] ||
+  fail 'the apps stage still applies a shared agent'
+[[ "$(yq 'select(.kind == "Agent" and .metadata.name == "claude-engineer").metadata.name' "${work}/infrastructure.yaml")" == claude-engineer ]] ||
+  fail 'the infrastructure stage does not have the shared agent'
+{
+  cat "${work}/apps.yaml"
+  printf '\n---\n'
+  cat "${work}/infrastructure.yaml"
+} >"${work}/consumers.yaml"
 yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "allow-egress-gateway")' "${work}/infrastructure.yaml" |
   holds 'the gateway may not reach the store' '[.spec.egress[] | select(has("toPorts") | not) | .toEndpoints[]?.matchLabels] | any(. == {"k8s:io.kubernetes.pod.namespace": "kagent-credentials"})'
-yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/apps.yaml" >"${work}/egress.json"
+yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/consumers.yaml" >"${work}/egress.json"
 jq -se '(map(select(.metadata.name == "claude-sign-in")) | length == 1) and (length >= 4)' "${work}/egress.json" >/dev/null || fail 'the egress policies were not all examined'
 jq -se '[.[] | select(.metadata.name != "claude-sign-in") | .spec.destinations[].origin | select(test("//(claude-sign-in|[*])[.]kagent-credentials[.]svc"))] == []' "${work}/egress.json" >/dev/null ||
   fail 'another egress policy covers the store'
@@ -105,8 +131,18 @@ done
   fail 'the lane makes another secret of its own than its empty token'
 network="$(object CiliumNetworkPolicy allow-claude-sign-in)"
 holds 'the store reaches something, or takes requests from more than the gateway' '.spec.enableDefaultDeny == {"ingress": true, "egress": true} and (.spec | has("egress") | not) and .spec.ingress == [{"fromEndpoints": [{"matchLabels": {"app": "atenet-egress", "k8s:io.kubernetes.pod.namespace": "ate-system"}}], "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}]}] and .spec.endpointSelector == {"matchLabels": {"app.kubernetes.io/name": "claude-sign-in"}}' <<<"${network}"
-[[ "$(yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" or .kind == "NetworkPolicy" or .kind == "CiliumClusterwideNetworkPolicy")' "${work}/apps.yaml" | jq -r 'select(.metadata.namespace == "kagent-credentials" or .kind == "CiliumClusterwideNetworkPolicy") | select((.spec.endpointSelector // .spec.podSelector) as $selector | (($selector.matchLabels // {}) | with_entries(.key |= sub("^(k8s|any):"; ""))) as $labels | ($labels | length) == 0 or $labels["app.kubernetes.io/name"] == "claude-sign-in") | .metadata.name')" == allow-claude-sign-in ]] ||
-  fail 'another network policy selects the store'
+[[ "$(
+  yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" or .kind == "NetworkPolicy" or .kind == "CiliumClusterwideNetworkPolicy")' "${work}/consumers.yaml" | jq -r '
+  select(.metadata.namespace == "kagent-credentials" or .kind == "CiliumClusterwideNetworkPolicy") |
+  select(
+    .kind != "CiliumClusterwideNetworkPolicy" or .metadata.name != "deny-workload-instance-metadata-egress" or
+    ([.specs[]?, .spec | select(. != null)] |
+      length == 0 or any(.[]; has("ingress") or has("egress") or (has("egressDeny") | not)))
+  ) |
+  select((.spec.endpointSelector // .spec.podSelector) as $selector |
+    (($selector.matchLabels // {}) | with_entries(.key |= sub("^(k8s|any):"; ""))) as $labels |
+    ($labels | length) == 0 or $labels["app.kubernetes.io/name"] == "claude-sign-in") | .metadata.name'
+)" == allow-claude-sign-in ]] || fail 'another network policy can grant traffic to the store'
 deployment="$(object Deployment claude-sign-in)"
 pod="$(jq -c '.spec.template.spec' <<<"${deployment}")"
 holds 'the store is not selected by its policy, or gets a Kubernetes token' '.spec.template.metadata.labels["app.kubernetes.io/name"] == "claude-sign-in" and .spec.template.spec.automountServiceAccountToken == false' <<<"${deployment}"

@@ -37,11 +37,7 @@ resources:
   - aws/
   # Owner-only scripted zone trial; public packages need no registry credential fanout.
   - world-at-ruin/
-  - agentic-engineer/
-  # The Claude engineer lane on the subscription, without a schedule (devantler-tech/monorepo#4940).
-  - claude-engineer/
-  # The Codex engineer lane, suspended (devantler-tech/monorepo#4941, ADR 0015).
-  - codex-engineer/
+  - agent-schedules/
   # Prod-only Coroot Postgres integrations for platform-owned databases:
   # the Cluster patches below configure CNPG annotations, roles and extensions.
   # Additive CiliumNetworkPolicies let only the observability cluster-agent
@@ -65,18 +61,6 @@ components:
 # they need only a path — no redundant `target:` selector. JSON6902 patches have
 # no embedded identity and keep an explicit target.
 patches:
-  # Apply the handoff annotation while the token refresher owns the data.
-  - target:
-      kind: Secret
-      namespace: agentic-engineer
-      name: brokered-(claude-)?github-token
-    patch: |-
-      - op: test
-        path: /metadata/annotations/kustomize.toolkit.fluxcd.io~1ssa
-        value: IfNotPresent
-      - op: replace
-        path: /metadata/annotations/kustomize.toolkit.fluxcd.io~1ssa
-        value: Merge
   # Request a controlled CNPG rollout for the existing platform databases.
   # Pod priority is immutable: CREATE admission alone cannot protect them.
   - target:
