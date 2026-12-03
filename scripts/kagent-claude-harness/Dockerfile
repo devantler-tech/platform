@@ -102,6 +102,18 @@ RUN kubectl version --client && \
     test "$(kubectl config view -o jsonpath='{.contexts[0].context.cluster}')" = prod
 
 COPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/
+# Codex schedules can invoke the reviewed role by its skill name. Keep the
+# role instructions intact and project only the standard skill metadata.
+RUN native=/opt/agent-plugins/agentic-engineering-native && \
+    for role in agentic-engineer agent-improver; do \
+        skill="${native}/skills/${role}" && \
+        mkdir "${skill}" && \
+        yq --front-matter=process 'pick(["name", "description"])' \
+            "${native}/agents/${role}.agent.md" > "${skill}/SKILL.md" && \
+        SKILL_ROLE="${role}" yq --front-matter=extract -e \
+            '(.name == strenv(SKILL_ROLE)) and ((.description | length) >= 1) and ((.description | length) <= 1024)' \
+            "${skill}/SKILL.md" >/dev/null || exit 1; \
+    done
 # The wrapper takes Claude Code's place on PATH, where the harness looks for it.
 RUN mkdir -p /usr/local/libexec/claude-code && \
     mv /usr/local/bin/claude /usr/local/libexec/claude-code/claude
