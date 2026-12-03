@@ -132,7 +132,7 @@ for cohort in kagent-crds substrate-crds agents; do
     if [[ "${namespace}" != "-" ]]; then
       args+=(--namespace "${namespace}")
     fi
-    inventory_id="${namespace/#-}_${name}_${group}_${kind}"
+    inventory_id="${namespace/#-/}_${name}_${group}_${kind}"
     copied_sign_in=false
     if [[ "${cohort}:${version}:${kind}:${namespace}:${name}" == agents:v1:PersistentVolumeClaim:codex-engineer:sign-in-v2 ]]; then
       copied_sign_in=true
@@ -170,7 +170,7 @@ for cohort in kagent-crds substrate-crds agents; do
     if [[ "${phase}" == before-publish && "${desired_protection}" == - ]]; then
       owners="$(inventory_owners "${inventory_id}")"
       if [[ "${owners}" != "${stage}" || "${owner}" != "${stage}" ||
-        ( "${protection}" != disabled && "${protection}" != - ) ]]; then
+        ("${protection}" != disabled && "${protection}" != -) ]]; then
         printf 'The Flux owner has not settled for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
         exit 1
       fi
