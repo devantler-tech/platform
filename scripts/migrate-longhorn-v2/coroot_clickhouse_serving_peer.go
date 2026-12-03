@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func (j corootClickHouseCutoverJournal) verifyServingPeer(ctx context.Context) error {
@@ -68,15 +70,62 @@ func (j corootClickHouseCutoverJournal) readVerifiedServingPeer(ctx context.Cont
 		return none, err
 	}
 	members := [2]string{cohort.Members[0].Pod.Name, cohort.Members[1].Pod.Name}
-	replicas, err := j.client.readCorootClickHouseReplicas(ctx, before, members)
+	servingOnly, err := j.allowedSingleClickHousePeer(ctx)
+	if err != nil {
+		return none, err
+	}
+	replicas, err := j.client.readCorootClickHouseReplicas(ctx, before, members, servingOnly)
 	if err != nil || !corootClickHousePeerReplicasWritable(before.Pod.Name, tables, replicas) {
 		return none, errors.Join(err, errCorootClickHouseCutover)
+	}
+	if servingOnly != "" {
+		confirmed, err := j.allowedSingleClickHousePeer(ctx)
+		if err != nil || confirmed != servingOnly {
+			return none, errors.Join(err, errCorootClickHouseCutover)
+		}
 	}
 	after, err := read()
 	if err != nil || after != before {
 		return none, errors.Join(err, errCorootClickHouseCutover)
 	}
 	return after, nil
+}
+
+// A single active Keeper identity is expected only after this journal's
+// eviction has reached the original Pod or its clean exit has been recorded.
+func (j corootClickHouseCutoverJournal) allowedSingleClickHousePeer(ctx context.Context) (string, error) {
+	r := j.record
+	phase := slices.Index(corootClickHouseCutoverPhases, r.Phase)
+	eviction := slices.Index(corootClickHouseCutoverPhases, "eviction-requested")
+	if phase < eviction || phase >= slices.Index(corootClickHouseCutoverPhases, "member-released") {
+		return "", nil
+	}
+	selected := r.Stage.Before.Members[r.Stage.Ordinal]
+	pod, err := j.client.get(ctx, "pod", corootClickHouseNamespace, selected.Pod.Name, true)
+	if err != nil {
+		return "", err
+	}
+	peer := r.servingPeer().Pod.Name
+	if pod == nil && phase > eviction {
+		return peer, nil
+	}
+	if !corootClickHousePodMatchesMember(pod, selected) {
+		return "", nil
+	}
+	requested, err := time.Parse(time.RFC3339Nano, r.StopRequestedAt)
+	if err != nil {
+		return "", err
+	}
+	deleted, err := time.Parse(time.RFC3339Nano, text(pod, "metadata", "deletionTimestamp"))
+	if err != nil || deleted.Before(requested.Truncate(time.Second)) {
+		return "", nil
+	}
+	finalizers, _ := value(pod, "metadata", "finalizers").([]any)
+	if (len(finalizers) == 1 && finalizers[0] == corootClickHouseCopyFinalizer) ||
+		(phase > eviction && proveCorootClickHouseCleanShutdown(pod, selected, requested, time.Now()) == nil) {
+		return peer, nil
+	}
+	return "", nil
 }
 
 func corootClickHousePeerReplicasWritable(member string, tables []corootClickHouseTable, replicas []corootClickHouseReplica) bool {

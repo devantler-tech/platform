@@ -183,7 +183,7 @@ func TestCorootClickHouseQuietQueueRequiresTwoCurrentKeeperReads(t *testing.T) {
 			if after.queueHoldReason() == "" {
 				t.Fatal("one observation must not qualify stale queue state")
 			}
-			after.quietKeeperRead = proveQuietClickHouseKeeperRead(first, after, members)
+			after.quietKeeperRead = proveQuietClickHouseKeeperRead(first, after, members, "")
 			if (after.queueHoldReason() == "") != tt.pass {
 				t.Fatalf("unexpected quiet Keeper proof: %q", after.queueHoldReason())
 			}
@@ -231,7 +231,7 @@ func TestCorootClickHouseQuietQueueRechecksTheErrorLedger(t *testing.T) {
 			}
 			panic("unreachable SQL query")
 		}}
-		rows, err := c.readCorootClickHouseReplicas(t.Context(), member, members)
+		rows, err := c.readCorootClickHouseReplicas(t.Context(), member, members, "")
 		if err != nil || len(rows) != 1 || reads != len(queries) {
 			t.Fatalf("the replica reader did not complete both observations: %v", err)
 		}

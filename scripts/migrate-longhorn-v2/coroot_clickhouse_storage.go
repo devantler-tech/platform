@@ -87,22 +87,25 @@ func (r corootClickHouseReplica) needsQuietKeeperRead() bool {
 	return r.hasKeeperQueueError() && r.keeperError.LastErrorUnix >= r.LastQueueUpdateUnix
 }
 
-func proveQuietClickHouseKeeperRead(before, after corootClickHouseReplica, members [2]string) bool {
+func proveQuietClickHouseKeeperRead(before, after corootClickHouseReplica, members [2]string, servingOnly string) bool {
 	// On the pinned server, last_queue_update changes only when entries are
 	// copied into the queue. These independent system.replicas reads both
 	// fetched the same log cursor and active identities from Keeper.
 	expected := slices.Clone(members[:])
 	slices.Sort(expected)
+	if servingOnly != "" && slices.Equal(before.ActiveReplicaNames, []string{servingOnly}) && slices.Contains(expected, servingOnly) {
+		expected = []string{servingOnly}
+	}
 	idle := func(row corootClickHouseReplica) bool {
 		return row.needsQuietKeeperRead() && row.KeeperErrorAbsent == 1 &&
-			row.ActiveReplicas == 2 && row.TotalReplicas == 2 && slices.Equal(row.ActiveReplicaNames, expected) &&
+			row.ActiveReplicas == len(expected) && row.TotalReplicas == 2 && slices.Equal(row.ActiveReplicaNames, expected) &&
 			row.ReadOnly == "0" && row.SessionExpired == "0" && row.PartsToCheck == "0" &&
 			row.QueueDepth == "0" && row.FutureParts == "0" && row.LostParts == "0" && row.DelaySeconds == "0" &&
 			row.LogMaximum > 0 && row.LogPointer > 0 && row.LogPointer-1 == row.LogMaximum &&
 			row.keeperError.LastErrorUnix > 0 && row.keeperError.LastErrorUnix < row.KeeperReadAtUnix &&
 			row.KeeperReadAtUnix <= row.keeperError.ReadAtUnix
 	}
-	return expected[0] != "" && expected[0] != expected[1] && idle(before) && idle(after) &&
+	return members[0] != "" && members[1] != "" && members[0] != members[1] && idle(before) && idle(after) &&
 		before.Database == after.Database && before.Name == after.Name && before.Engine == after.Engine &&
 		before.Replica == after.Replica && before.KeeperPath == after.KeeperPath &&
 		before.LogMaximum == after.LogMaximum && before.LogPointer == after.LogPointer &&

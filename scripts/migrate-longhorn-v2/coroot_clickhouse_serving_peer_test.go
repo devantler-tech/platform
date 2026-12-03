@@ -46,13 +46,29 @@ func TestClickHouseRecoveryRequiresStablePeerReadbackAcrossSQL(t *testing.T) {
 		name               string
 		restartAcrossSQL   bool
 		changeProvider     bool
+		selectedStopped    bool
+		quietKeeperError   bool
+		activeIdentity     string
 		expectVerifiedPeer bool
 	}{
 		{name: "same storage recovered", expectVerifiedPeer: true},
 		{name: "restart during SQL", restartAcrossSQL: true},
 		{name: "different provider disk", changeProvider: true},
+		{name: "quiet Keeper reads while selected member is stopped", selectedStopped: true, quietKeeperError: true, expectVerifiedPeer: true},
+		{name: "single active identity before stopping is refused", quietKeeperError: true},
+		{name: "single active identity must be the serving peer", selectedStopped: true, quietKeeperError: true, activeIdentity: cohort.Members[0].Pod.Name},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
+			record := record
+			if trial.selectedStopped {
+				record.Phase, record.StopRequestedAt = "clean-shutdown", "2026-12-03T01:02:03Z"
+				record.PodFence = benchmarkFenceReceipt{
+					PolicyUID: "ff40aa18-908a-48a6-ba06-25116e432071", BindingUID: "d531657a-75ff-45a9-8431-6f99981e21c5",
+				}
+				record.ClaimFence = benchmarkFenceReceipt{
+					PolicyUID: "8a33adfc-417b-4569-8faa-172d4f7bdce9", BindingUID: "71fa5c79-ade2-42d7-bea2-523bb2d754fb",
+				}
+			}
 			objects := clickHouseServingPeerObjects(cohort, member, restarted)
 			if trial.changeProvider {
 				valueObject(objects["persistentvolume"], "spec", "csi")["volumeHandle"] = "987"
@@ -68,11 +84,27 @@ func TestClickHouseRecoveryRequiresStablePeerReadbackAcrossSQL(t *testing.T) {
 					case corootClickHouseTablesQuery:
 						return append(mustClickHouseJSON(t, corootClickHouseTable{Database: "fixture", Name: "events", Engine: "ReplicatedMergeTree"}), '\n'), nil
 					case corootClickHouseReplicasQuery:
-						return append(mustClickHouseJSON(t, corootClickHouseReplica{
+						row := corootClickHouseReplica{
 							Database: "fixture", Name: "events", Engine: "ReplicatedMergeTree", Replica: member.Pod.Name,
 							KeeperPath: "/fixture/events", ReadOnly: "0", SessionExpired: "0", PartsToCheck: "0", DelaySeconds: "0",
 							LostParts: "0", ActiveReplicas: 1, TotalReplicas: 2, QueueErrorAbsent: 1, KeeperErrorAbsent: 1,
-						}), '\n'), nil
+						}
+						if trial.quietKeeperError {
+							row.QueueErrorAbsent, row.QueueErrorCode = 0, 999
+							row.QueueDepth, row.FutureParts = "0", "0"
+							row.ActiveReplicaNames = []string{member.Pod.Name}
+							if trial.activeIdentity != "" {
+								row.ActiveReplicaNames[0] = trial.activeIdentity
+							}
+							row.LogMaximum, row.LogPointer = 51, 52
+							row.LastQueueUpdateUnix, row.KeeperReadAtUnix = 96, 100+uint64(sqlReads)
+						}
+						return append(mustClickHouseJSON(t, row), '\n'), nil
+					case corootClickHouseKeeperErrorQuery:
+						if !trial.quietKeeperError {
+							t.Fatal("an error-free queue needs no error ledger")
+						}
+						return mustClickHouseJSON(t, corootClickHouseKeeperError{LastErrorUnix: 100, ReadAtUnix: 100 + uint64(sqlReads)}), nil
 					}
 					t.Fatalf("unexpected query during recovery: %s", args[len(args)-1])
 				}
@@ -80,6 +112,9 @@ func TestClickHouseRecoveryRequiresStablePeerReadbackAcrossSQL(t *testing.T) {
 					t.Fatalf("unexpected recovery read: %s %v", program, args)
 				}
 				if args[3] == "pod" {
+					if args[4] == cohort.Members[record.Stage.Ordinal].Pod.Name && trial.selectedStopped {
+						return nil, nil
+					}
 					podReads++
 					statuses, _ := value(objects["pod"], "status", "containerStatuses").([]any)
 					status, _ := statuses[0].(object)
@@ -92,7 +127,11 @@ func TestClickHouseRecoveryRequiresStablePeerReadbackAcrossSQL(t *testing.T) {
 			journal := corootClickHouseCutoverJournal{client: c, record: record}
 			peer, err := journal.readVerifiedServingPeer(t.Context(), true)
 			if trial.expectVerifiedPeer {
-				if err != nil || peer.Process.StartedAt != restarted || podReads != 2 || sqlReads != 2 {
+				wantSQL := 2
+				if trial.quietKeeperError {
+					wantSQL = 5
+				}
+				if err != nil || peer.Process.StartedAt != restarted || podReads != 2 || sqlReads != wantSQL {
 					t.Fatalf("expected a restarted peer verified around both SQL reads: %v", err)
 				}
 			} else if err == nil {

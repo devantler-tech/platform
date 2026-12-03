@@ -177,7 +177,7 @@ func (j corootClickHouseCutoverJournal) verifyReplacementStorageAndSQL(ctx conte
 		if err != nil {
 			return none, err
 		}
-		replicas[i], err = j.client.readCorootClickHouseReplicas(ctx, member, members)
+		replicas[i], err = j.client.readCorootClickHouseReplicas(ctx, member, members, "")
 		if err != nil {
 			return none, err
 		}
