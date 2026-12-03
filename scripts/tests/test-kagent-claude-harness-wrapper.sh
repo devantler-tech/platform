@@ -114,8 +114,8 @@ harness_image="$(yq '.spec.workload.image' "${root}/k8s/providers/hetzner/infras
 image_pattern="$(printf 'ghcr.io/devantler-tech/platform-kagent-$%s-harness' '{{ matrix.harness }}')"
 target_expression="$(printf '$%s' '{{ matrix.harness }}')"
 [[ "$(yq '.jobs.publish.env.IMAGE' "${publisher}")" == "${image_pattern}" &&
-   "$(yq '.jobs.publish.strategy.matrix.include[].harness' "${publisher}")" == $'claude\ncodex' &&
-   "$(yq '.jobs.publish.steps[] | select(.id == "build").with.target' "${publisher}")" == "${target_expression}" ]] ||
+"$(yq '.jobs.publish.strategy.matrix.include[].harness' "${publisher}")" == $'claude\ncodex' &&
+"$(yq '.jobs.publish.steps[] | select(.id == "build").with.target' "${publisher}")" == "${target_expression}" ]] ||
   fail 'the signed publisher does not build the matching Claude and Codex targets'
 
 # The stub Claude Code records its arguments one per line, then its input, the folder it runs in and

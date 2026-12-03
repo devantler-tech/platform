@@ -12,8 +12,11 @@ node --version
 npm --version
 perl -v
 case "$(timeout --version) $(date --version)" in
-    *'GNU coreutils'*' '*'GNU coreutils'*) ;;
-    *) echo 'BusyBox still shadows GNU timeout or date' >&2; exit 1 ;;
+  *'GNU coreutils'*' '*'GNU coreutils'*) ;;
+  *)
+    echo 'BusyBox still shadows GNU timeout or date' >&2
+    exit 1
+    ;;
 esac
 
 # The harness controls the runtime environment. Set the toolchain directory
