@@ -13,6 +13,7 @@ on:
       - .github/scripts/release-asset-download.sh
       - k8s/bases/infrastructure/controllers/dex/DexSecurity.Dockerfile
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-network.patch
+      - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-mail-administration.patch
       - k8s/bases/infrastructure/controllers/dex/IMAGE-NOTICE
   push:
     branches: [main]
@@ -26,6 +27,7 @@ on:
       - .github/scripts/release-asset-download.sh
       - k8s/bases/infrastructure/controllers/dex/DexSecurity.Dockerfile
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-network.patch
+      - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-mail-administration.patch
       - k8s/bases/infrastructure/controllers/dex/IMAGE-NOTICE
   workflow_dispatch:
 
@@ -150,7 +152,7 @@ jobs:
           cosign sign --yes "${digest_ref}"
           jq -n --arg revision "${GITHUB_SHA}" --arg imageId "${IMAGE_ID}" --arg binarySha "${BINARY_SHA}" \
             --arg archiveSha "${ARCHIVE_SHA}" --arg run "${GITHUB_RUN_ID}" \
-            '{sourceRevision:$revision,upstreamRevision:"75eb19238e10fc4750e7efb05a4031b254b04029",patchedSourceTree:"072d81808a1d5f63e257d1574aacfcffcceff3b6",imageId:$imageId,binarySha256:$binarySha,verifiedArchiveSha256:$archiveSha,workflowRunId:$run}' \
+            '{sourceRevision:$revision,upstreamRevision:"75eb19238e10fc4750e7efb05a4031b254b04029",patchedSourceTree:"1af802f9f035dc2f737659f1afb52b22c163798b",imageId:$imageId,binarySha256:$binarySha,verifiedArchiveSha256:$archiveSha,workflowRunId:$run}' \
             > "${RUNNER_TEMP}/dex-build.json"
           cosign attest --yes --predicate "${RUNNER_TEMP}/dex-build.json" --type https://devantler.tech/attestations/dex-build/v1 "${digest_ref}"
           cosign attest --yes --predicate "${RUNNER_TEMP}/dex-sbom.json" --type cyclonedx "${digest_ref}"
