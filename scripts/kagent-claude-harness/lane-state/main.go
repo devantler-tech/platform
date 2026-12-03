@@ -54,7 +54,11 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(scratch)
+	defer func() {
+		if cleanupErr := os.RemoveAll(scratch); cleanupErr != nil {
+			err = errors.Join(err, fmt.Errorf("remove restored state: %w", cleanupErr))
+		}
+	}()
 	workspace := filepath.Join(scratch, "memory")
 	if err := os.Mkdir(workspace, 0700); err != nil {
 		return err
@@ -180,7 +184,7 @@ func readTurn(stream io.Reader, stdout io.Writer) ([]byte, bool, error) {
 		}
 		if json.Unmarshal(line, &result) == nil && result.Type == "result" && result.Origin.Kind != "task-notification" {
 			if terminal != nil {
-				return nil, false, errors.New("Claude sent more than one terminal result")
+				return nil, false, errors.New("more than one terminal Claude result")
 			}
 			terminal = append([]byte(nil), line...)
 			terminal = append(terminal, '\n')
@@ -195,7 +199,7 @@ func readTurn(stream io.Reader, stdout io.Writer) ([]byte, bool, error) {
 		return nil, false, err
 	}
 	if terminal == nil {
-		return nil, false, errors.New("Claude exited without a terminal result")
+		return nil, false, errors.New("no terminal Claude result before process exit")
 	}
 	return terminal, success, nil
 }

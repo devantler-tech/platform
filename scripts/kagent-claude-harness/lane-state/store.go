@@ -172,7 +172,10 @@ func (l *stateLease) validate(response *http.Response, timeout string) (err erro
 	}
 	// The pinned rclone reports an infinite WebDAV lock as Second-0.
 	reported := lockDiscovery.Active[0].Timeout
-	if reported != timeout && !(timeout == "Infinite" && reported == "Second-0") {
+	if reported == "Second-0" {
+		reported = "Infinite"
+	}
+	if reported != timeout {
 		return errors.New("the store returned a different lease duration")
 	}
 	if token := response.Header.Get("Lock-Token"); token != "" && token != l.token {
