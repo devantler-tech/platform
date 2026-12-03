@@ -104,13 +104,13 @@ readonly reviewed_pairs=(
   "KSV-0113:k8s/bases/infrastructure/substrate/role.yaml"
   "KSV-0113:k8s/providers/hetzner/apps/customer-identity/role.yaml"
   "KSV-0113:k8s/providers/hetzner/infrastructure/agents/claude-api/github-token/role.yaml"
-  "KSV-0113:k8s/providers/hetzner/apps/github-config/role.yaml"
+  "KSV-0113:k8s/bases/infrastructure/tenants/github-config/credentials/role.yaml"
   "KSV-0113:k8s/providers/hetzner/infrastructure/agents/claude-subscription/github-token/role.yaml"
   "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-csi-sidecars.yaml"
   "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-csi-plugin.yaml"
   "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-engine-image.yaml"
   "KSV-0049:k8s/bases/infrastructure/controllers/prune-protected-orphan-alert/role.yaml"
-  "KSV-0053:k8s/providers/hetzner/apps/world-at-ruin/role-operator.yaml"
+  "KSV-0053:k8s/bases/apps/tenants/world-at-ruin/role-operator.yaml"
 )
 readonly vendored_cdi='k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml'
 readonly vendored_kubevirt='k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml'
@@ -392,11 +392,11 @@ assert_single_rule_role KSV-0113 'k8s/providers/hetzner/apps/customer-identity/r
   'customer-dex-zitadel-client,business-portal-zitadel-token' 'get patch'
 assert_single_rule_role KSV-0113 'k8s/providers/hetzner/infrastructure/agents/claude-api/github-token/role.yaml' agentic-engineer '/secrets' \
   'brokered-github-token' 'patch'
-assert_single_rule_role KSV-0113 'k8s/providers/hetzner/apps/github-config/role.yaml' github-config '/secrets' \
+assert_single_rule_role KSV-0113 'k8s/bases/infrastructure/tenants/github-config/credentials/role.yaml' github-config '/secrets' \
   'brokered-github-credentials' 'patch'
 assert_single_rule_role KSV-0113 'k8s/providers/hetzner/infrastructure/agents/claude-subscription/github-token/role.yaml' agentic-engineer '/secrets' \
   'brokered-claude-github-token' 'patch'
-readonly war_role='k8s/providers/hetzner/apps/world-at-ruin/role-operator.yaml'
+readonly war_role='k8s/bases/apps/tenants/world-at-ruin/role-operator.yaml'
 assert_single_rule_role KSV-0053 "$war_role" world-at-ruin '/pods/portforward,pods/exec' '' 'create'
 
 # The World at Ruin exception is owner-only: every binding of the role names exactly one subject,

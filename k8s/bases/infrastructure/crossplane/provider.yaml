@@ -5,7 +5,7 @@
 # are pkg.crossplane.io CRs that need the Crossplane CRDs the core HelmRelease in
 # controllers/crossplane/ installs first — the same controller-then-CR ordering
 # as Coroot and Flagger. Installing this provider also establishes the namespaced
-# github CRDs the github-config app (k8s/bases/apps/github-config/) consumes.
+# github CRDs the github-config app (k8s/bases/infrastructure/tenants/github-config/) consumes.
 # ghcr.io is the project's publish registry (xpkg.crossplane.io merely proxies
 # it) and is already the trust root for every first-party image in this cluster.
 apiVersion: pkg.crossplane.io/v1

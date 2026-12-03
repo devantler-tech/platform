@@ -64,13 +64,13 @@ readonly first_party_pairs=(
   'KSV-0113:k8s/bases/infrastructure/substrate/role.yaml'
   'KSV-0113:k8s/providers/hetzner/apps/customer-identity/role.yaml'
   'KSV-0113:k8s/providers/hetzner/infrastructure/agents/claude-api/github-token/role.yaml'
-  'KSV-0113:k8s/providers/hetzner/apps/github-config/role.yaml'
+  'KSV-0113:k8s/bases/infrastructure/tenants/github-config/credentials/role.yaml'
   'KSV-0113:k8s/providers/hetzner/infrastructure/agents/claude-subscription/github-token/role.yaml'
   'KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-csi-sidecars.yaml'
   'KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-csi-plugin.yaml'
   'KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-engine-image.yaml'
   'KSV-0049:k8s/bases/infrastructure/controllers/prune-protected-orphan-alert/role.yaml'
-  'KSV-0053:k8s/providers/hetzner/apps/world-at-ruin/role-operator.yaml'
+  'KSV-0053:k8s/bases/apps/tenants/world-at-ruin/role-operator.yaml'
 )
 
 # Reviewed NON-RBAC dispositions for these same check ids, as exact CHECK:PATH pairs. Kept

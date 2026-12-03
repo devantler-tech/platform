@@ -67,7 +67,7 @@ const (
 )
 
 func TestRuntimeSettingsEnableTheCustomerDirectory(t *testing.T) {
-	doc := manifest(t, "k8s/providers/hetzner/apps/business-site/external-secret-runtime.yaml")
+	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
 	source, ok := field(t, doc, "spec", "target", "template", "data", "portal-settings").(string)
 	if !ok {
 		t.Fatal("missing runtime settings template")
@@ -110,7 +110,7 @@ func TestRuntimeSettingsEnableTheCustomerDirectory(t *testing.T) {
 // cancelling a request before it is ordered. Billing is a separate decision, and no
 // other capability is on.
 func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
-	doc := manifest(t, "k8s/providers/hetzner/apps/business-site/external-secret-runtime.yaml")
+	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
 	source, ok := field(t, doc, "spec", "target", "template", "data", "portal-settings").(string)
 	if !ok {
 		t.Fatal("missing runtime settings template")
@@ -144,7 +144,7 @@ func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 }
 
 func TestRuntimeTokenAndOrganizationUseTheApprovedExactRecord(t *testing.T) {
-	doc := manifest(t, "k8s/providers/hetzner/apps/business-site/external-secret-runtime.yaml")
+	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
 	if got := field(t, doc, "spec", "target", "template", "data", "portal-zitadel-token"); got != "{{ .portal_zitadel_token }}" {
 		t.Fatalf("wrong projected token template: %v", got)
 	}

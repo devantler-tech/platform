@@ -5,50 +5,42 @@ repositories (and, over time, rulesets, labels, branch protection, …) are
 **Crossplane managed resources** reconciled by
 [provider-upjet-github](https://github.com/crossplane-contrib/provider-upjet-github)
 against the GitHub API. Change a manifest, merge, and Flux + Crossplane converge
-GitHub to it — including reverting out-of-band UI edits.
+GitHub to it, including reverting out-of-band UI edits.
 
-The desired state does **not** live in this repo. It lives in
+The desired state lives in
 [`devantler-tech/.github`](https://github.com/devantler-tech/.github) under
-`deploy/`, onboarded here as a **normal app** (`github-config`) using the same
-pattern as every other tenant (cosign-verified OCI artifact → namespace-scoped
-`Kustomization`) — only the artifact carries managed resources instead of a
-workload. There is **no** bespoke Flux Kustomization for GitHub; it rides the
-existing `apps` layer.
+`deploy/`. The `github-config` infrastructure tenant applies the managed
+resources from a cosign-verified OCI artifact with a namespace-scoped
+`Kustomization`.
 
-## Why an app, and why namespaced
+## Tenant isolation
 
 GitHub's managed resources ship in two flavours: cluster-scoped
 (`repo.github.upbound.io`) and **namespaced** (`repo.github.m.upbound.io`,
 Crossplane v2). We use the **namespaced** variants. That choice is what lets
-`github-config` be a *genuinely isolated* app: a namespaced managed resource can
-be applied by a namespace-scoped `ServiceAccount` with a plain `Role` — no
-`ClusterRoleBinding`, no cluster RBAC. The app's authority to touch GitHub is
-confined to its own namespace and is **not** aggregated into the built-in `edit`
-ClusterRole, so no other tenant inherits it.
+`github-config` apply its resources with a namespace-scoped `ServiceAccount`
+and `Role`. That role is scoped to the tenant and kept separate from the
+built-in `edit` ClusterRole.
 
 ## Architecture
 
-Three tiers, each in its conventional place — controller in `controllers/`, its
-CRs one tier later in `infrastructure/`, the workload in `apps/`:
-
 | Piece | Where | Notes |
 | --- | --- | --- |
-| Crossplane core | `k8s/providers/hetzner/infrastructure/controllers/crossplane/` | HelmRelease; prod-only. `provider.defaultActivations: []` keeps unused provider CRDs inactive. Installs the pkg.crossplane.io CRDs. |
-| Provider + activation policy | `k8s/providers/hetzner/infrastructure/crossplane/` | The `Provider` package + `DeploymentRuntimeConfig` + `ManagedResourceActivationPolicy` (namespaced MRDs only). One tier after the controller (needs its CRDs), like Coroot/Flagger CRs. Establishes the namespaced github CRDs. |
-| The `github-config` app (platform scaffolding) | `k8s/bases/apps/github-config/` | namespace, SA, least-privilege `Role`, and the cosign-verified `OCIRepository` + `Kustomization`. Applied by the existing `apps` Flux Kustomization. Prod-only in practice (the docker provider deploys no apps). The package is **public**, so the OCIRepository pulls anonymously — no ghcr pull credential. |
+| Crossplane core | `k8s/bases/infrastructure/controllers/crossplane/` | HelmRelease; prod-only. `provider.defaultActivations: []` keeps unused provider CRDs inactive. Installs the pkg.crossplane.io CRDs. |
+| Provider + activation policy | `k8s/bases/infrastructure/crossplane/` | The `Provider` package + `DeploymentRuntimeConfig` + `ManagedResourceActivationPolicy` (namespaced MRDs only). One tier after the controller (needs its CRDs), like Coroot/Flagger CRs. Establishes the namespaced github CRDs. |
+| The `github-config` tenant (platform registration) | `k8s/bases/infrastructure/tenants/github-config/` | Namespace, ServiceAccount, Role, and the cosign-verified OCIRepository and Kustomization. Hetzner selects it under `infrastructure-tenants`. Flux pulls the public artifact anonymously. |
 | Desired state (tenant-owned) | [`devantler-tech/.github`](https://github.com/devantler-tech/.github) `deploy/` | The `Repository`/ruleset/label managed resources, **plus the namespaced `ProviderConfig`** (applied by the app's own SA). Published as a cosign-signed OCI artifact to `ghcr.io/devantler-tech/github-config/manifests` on `v*` tags by the `publish-app` action. |
-| Credentials | `k8s/providers/hetzner/github-tokens/crossplane-github/` and `k8s/providers/hetzner/apps/github-config/` | A one-hour GitHub token from the token broker ([monorepo ADR 0020](https://github.com/devantler-tech/monorepo/blob/main/docs/adr/0020-one-github-token-broker.md)). A refresher in the `github-config` namespace proves who it is with its service-account token, gets a new token every five minutes and writes it to the `brokered-github-credentials` Secret the `ProviderConfig` names. Neither it nor the provider holds an App key. |
+| Credentials | `k8s/providers/hetzner/github-tokens/crossplane-github/` and `k8s/bases/infrastructure/tenants/github-config/credentials/` | A one-hour GitHub token from the token broker ([monorepo ADR 0020](https://github.com/devantler-tech/monorepo/blob/main/docs/adr/0020-one-github-token-broker.md)). A refresher in the `github-config` namespace proves who it is with its service-account token, gets a new token every five minutes and writes it to the `brokered-github-credentials` Secret the `ProviderConfig` names. Neither it nor the provider holds an App key. |
 
-Ordering is the normal chain: `apps` `dependsOn` `infrastructure`, so by the
-time the app reconciles, the provider (infrastructure tier) has installed the
-namespaced github CRDs the `ProviderConfig` and managed resources need. On a
-fresh install the app's `Kustomization` retries benignly until those CRDs exist.
+`infrastructure-tenants` depends on `infrastructure`, where the provider
+installs the namespaced GitHub CRDs used by the tenant. The shared token bridge
+runs in the separate `github-tokens` layer.
 
 GitHub API reconciliation is asynchronous: the tenant Kustomization uses
 `wait: false` and has no explicit managed-resource health checks. A repository
 awaiting manual bootstrap cannot freeze unrelated application delivery. Artifact
 verification, admission and apply failures still fail the tenant reconciliation;
-the parent continues checking application health. Crossplane's separate sync
+the parent reports the tenant's Flux readiness. Crossplane's separate sync
 exporter and the `crossplane-sync-alerter` CronJob report unsynced repositories and failed
 alert delivery rather than hiding them behind Flux readiness. The bootstrap
 isolation guard checks the rendered tenant before publication.
@@ -101,9 +93,9 @@ reconcile, then batch the rest.
 ## Adding more GitHub resource kinds
 
 1. Activate the namespaced MRD in
-   `k8s/providers/hetzner/infrastructure/crossplane/managed-resource-activation-policy.yaml`
+   `k8s/bases/infrastructure/crossplane/managed-resource-activation-policy.yaml`
    (plural.group form, e.g. `repositoryrulesets.repo.github.m.upbound.io`); add
-   its API group to the app `Role` in `k8s/bases/apps/github-config/role.yaml`
+   its API group to the app `Role` in `k8s/bases/infrastructure/tenants/github-config/role.yaml`
    if it is a new group.
 2. Add the managed resources in `.github`'s `deploy/` — same Observe-first flow
    where an external object already exists. Each active MRD costs the apiserver

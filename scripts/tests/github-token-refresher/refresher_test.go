@@ -35,14 +35,16 @@ import (
 )
 
 const (
-	k8s      = "../../../k8s/"
-	apps     = k8s + "providers/hetzner/apps/"
-	agents   = k8s + "providers/hetzner/infrastructure/agents/"
-	infra    = k8s + "providers/hetzner/infrastructure/"
-	leaf     = k8s + "providers/hetzner/github-tokens"
-	token    = "ghs_ExampleInstallationToken0123456789"
-	identity = "header.broker-identity.ABCXYZ019_-z"
-	apiToken = "header.api-identity.ABCXYZ019_-z"
+	k8s                   = "../../../k8s/"
+	apps                  = k8s + "providers/hetzner/apps/"
+	infraTenants          = k8s + "providers/hetzner/infrastructure/tenants"
+	crossplaneCredentials = k8s + "bases/infrastructure/tenants/github-config/credentials"
+	agents                = k8s + "providers/hetzner/infrastructure/agents/"
+	infra                 = k8s + "providers/hetzner/infrastructure/"
+	leaf                  = k8s + "providers/hetzner/github-tokens"
+	token                 = "ghs_ExampleInstallationToken0123456789"
+	identity              = "header.broker-identity.ABCXYZ019_-z"
+	apiToken              = "header.api-identity.ABCXYZ019_-z"
 	// Both are the same for every workload, in the base.
 	interval, staleAfter = 300, 1500
 )
@@ -79,7 +81,7 @@ var workloads = []workload{
 		},
 	},
 	{
-		leaf + "/crossplane-github", apps + "github-config", "crossplane-github", "github-config", "github-config",
+		leaf + "/crossplane-github", crossplaneCredentials, "crossplane-github", "github-config", "github-config",
 		"brokered-github-credentials", `{credentials: ({token: .token, owner: "devantler-tech"} | tojson)}`,
 		func(t string) map[string]string {
 			return map[string]string{"credentials": b64(`{"token":"` + t + `","owner":"devantler-tech"}`)}
@@ -584,7 +586,7 @@ func TestTokensOutliveTheirUse(t *testing.T) {
 			t.Errorf("%s: unknown use, a token may be used after it expires, or one failed refresh makes it stale", w.identity)
 		}
 	}
-	provider, err := os.ReadFile(k8s + "providers/hetzner/infrastructure/crossplane/provider.yaml")
+	provider, err := os.ReadFile(k8s + "bases/infrastructure/crossplane/provider.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -629,7 +631,7 @@ func reviewed(t *testing.T) map[string]any {
 	}
 	// Where the gateway puts the tokens of the agents and of the Claude lane: which servers get one, and in which form.
 	var gateway []map[string]any
-	for _, layer := range []string{apps, infra} {
+	for _, layer := range []string{apps, infra, infraTenants} {
 		for _, doc := range build(t, layer) {
 			if raw, err := json.Marshal(doc); err != nil || doc["kind"] == "EgressPolicy" && bytes.Contains(raw, []byte(`"brokered-`)) {
 				gateway = append(gateway, doc)
@@ -735,16 +737,17 @@ func TestManifests(t *testing.T) {
 		t.Error("did not read the layers", layers)
 	}
 	for file, entry := range map[string]string{
-		agents + "claude-api/kustomization.yaml":          "\n  - github-token\n",
-		agents + "claude-subscription/kustomization.yaml": "\n  - github-token\n",
-		apps + "kustomization.yaml":                       "\n  - github-config/\n",
+		agents + "claude-api/kustomization.yaml":                "\n  - github-token\n",
+		agents + "claude-subscription/kustomization.yaml":       "\n  - github-token\n",
+		infraTenants + "/kustomization.yaml":                    "\n  - ../../../../bases/infrastructure/tenants/\n",
+		k8s + "bases/infrastructure/tenants/kustomization.yaml": "\n  - github-config/\n",
 	} {
 		if raw, err := os.ReadFile(file); err != nil || !bytes.Contains(raw, []byte(entry)) {
 			t.Errorf("%s does not deploy %s (%v)", file, strings.TrimSpace(entry), err)
 		}
 	}
 	// Crossplane's provider would work anonymously with a missing key or a document without a token.
-	for _, doc := range build(t, apps+"github-config") {
+	for _, doc := range build(t, crossplaneCredentials) {
 		if doc["kind"] == "Secret" {
 			data, _ := doc["stringData"].(map[string]any)
 			first, ok := data["credentials"].(string)

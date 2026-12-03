@@ -9,7 +9,7 @@ const root=path.resolve(import.meta.dirname,'../..');
 const yaml=p=>JSON.parse(execFileSync('yq',['-o=json','.',path.join(root,p)],{encoding:'utf8'}));
 
 for(const store of ['wedding-db-dedicated','tenant-selected-archive'])test('production patches preserve the tenant-selected store and database protections: '+store,async t=>{
- const overlay=yaml('k8s/providers/hetzner/apps/wedding-app/patches/flux-kustomization-protect-wedding-db.yaml');
+ const overlay=yaml('k8s/providers/hetzner/apps/tenants/wedding-app/patches/flux-kustomization-protect-wedding-db.yaml');
  const dir=await mkdtemp(path.join(tmpdir(),'wedding-archive-render-'));
  t.after(()=>rm(dir,{recursive:true,force:true}));
  const cluster={apiVersion:'postgresql.cnpg.io/v1',kind:'Cluster',metadata:{name:'wedding-db',namespace:'wedding-app'},spec:{instances:3,plugins:[{name:'barman-cloud.cloudnative-pg.io',enabled:true,isWALArchiver:true,parameters:{barmanObjectName:store}}]}};
@@ -74,7 +74,7 @@ test('dedicated ObjectStore and credential are the only Wedding backup wiring',a
   ['access_key_id','apps/wedding-app/backup/r2','access_key_id'],
   ['secret_access_key','apps/wedding-app/backup/r2','secret_access_key'],
  ]);
- const projection=yaml('k8s/bases/apps/wedding-app/external-secret-db-backup-dedicated.yaml');
+ const projection=yaml('k8s/bases/apps/tenants/wedding-app/external-secret-db-backup-dedicated.yaml');
  assert.equal(projection.spec.target.name,'wedding-db-backup-r2-dedicated');
  assert.deepEqual(projection.spec.data.map(item=>[
   item.secretKey,
@@ -84,7 +84,7 @@ test('dedicated ObjectStore and credential are the only Wedding backup wiring',a
   ['ACCESS_KEY_ID','apps/wedding-app/backup/r2','access_key_id'],
   ['SECRET_ACCESS_KEY','apps/wedding-app/backup/r2','secret_access_key'],
  ]);
- const store=yaml('k8s/bases/apps/wedding-app/object-store-dedicated.yaml');
+ const store=yaml('k8s/bases/apps/tenants/wedding-app/object-store-dedicated.yaml');
  assert.equal(store.metadata.name,'wedding-db-dedicated');
  assert.equal(store.spec.configuration.destinationPath,'s3://wedding-db-backups/cnpg/wedding-db');
  assert.deepEqual([
@@ -92,17 +92,17 @@ test('dedicated ObjectStore and credential are the only Wedding backup wiring',a
   store.spec.configuration.s3Credentials.secretAccessKey.name,
   store.spec.configuration.s3Credentials.region.name,
  ],['wedding-db-backup-r2-dedicated','wedding-db-backup-r2-dedicated','wedding-db-backup-r2-dedicated']);
- const resources=yaml('k8s/bases/apps/wedding-app/kustomization.yaml').resources;
+ const resources=yaml('k8s/bases/apps/tenants/wedding-app/kustomization.yaml').resources;
   assert.ok(resources.includes('external-secret-db-backup-dedicated.yaml'));
  assert.ok(resources.includes('object-store-dedicated.yaml'));
  // Shared access is retired (#3253): the tenant namespace must not hold the
  // platform-wide backup credential, nor a store that reads the shared bucket.
  for(const retired of ['object-store.yaml','external-secret-db-backup.yaml']){
   assert.ok(!resources.includes(retired),retired+' must stay retired');
-  await assert.rejects(readFile(path.join(root,'k8s/bases/apps/wedding-app',retired)),{code:'ENOENT'});
+  await assert.rejects(readFile(path.join(root,'k8s/bases/apps/tenants/wedding-app',retired)),{code:'ENOENT'});
  }
  for(const file of resources.filter(name=>name.endsWith('.yaml'))){
-  const text=await readFile(path.join(root,'k8s/bases/apps/wedding-app',file),'utf8');
+  const text=await readFile(path.join(root,'k8s/bases/apps/tenants/wedding-app',file),'utf8');
   assert.doesNotMatch(text,/infrastructure\/backup\/r2|\$\{r2_bucket\}/,file+' must not reach the shared backup credential or bucket');
  }
  // The same holds for what production actually renders, whichever file or

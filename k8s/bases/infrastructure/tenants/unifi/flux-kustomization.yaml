@@ -3,9 +3,8 @@
 # artifact (oci-repository.yaml; its root is unifi's deploy/ folder) into this
 # namespace, AS the namespace-scoped `unifi` ServiceAccount (so the MRs
 # are created with only the authority granted in role.yaml). It is itself applied
-# by the `apps` Flux Kustomization; it must NOT dependsOn it (deadlock) — it
-# retries benignly until the provider (infrastructure layer) has established the
-# namespaced unifi CRDs.
+# by the `infrastructure-tenants` Flux Kustomization after the infrastructure
+# layer has established the namespaced UniFi CRDs.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:

@@ -34,9 +34,8 @@ resources:
   # `infrastructure` layer (not `infrastructure/controllers/`) because these are
   # pkg.crossplane.io CRs that need the Crossplane CRDs the core HelmRelease in
   # controllers/crossplane/ installs first — same controller-then-CR ordering as
-  # Coroot/Flagger. Establishes the namespaced github CRDs the github-config app
-  # (bases/apps/github-config/) consumes. Prod-only (Crossplane is Hetzner-only).
-  - crossplane/
+  # Coroot/Flagger. Installs the CRDs used by the infrastructure tenants.
+  - ../../../bases/infrastructure/crossplane/
   # Native admission guard for the EKS CI identity (platform#6270).
   - ci-identity/
   # external-dns lives in this `infrastructure` layer (not
