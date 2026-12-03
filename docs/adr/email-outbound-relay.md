@@ -91,18 +91,23 @@ sign-in, recovery or public submission work, and it cannot reach any mailbox.
   `ses:SendRawEmail` on the same domain identity, with the sender equal to
   `no-reply@devantler.tech`. Its access key, policy and attachment are
   platform-owned like the relay's, and no policy includes Delete.
-- **Custody.** A platform PushSecret copies the key ID and the derived SMTP
-  password to `apps/business-site/smtp` in OpenBao, as `username` and
-  `password`. The business site reads that one key through its dedicated role,
+- **Custody.** The protected **Seed Website Mail Credential** workflow
+  seeds the key ID and derived SMTP password together in one OpenBao record.
+  Run it on `main` with confirmation `seed-business-site-smtp` after recovering
+  OpenBao and the site's IAM identity, or when provisioning the identity for
+  the first time. OpenBao preserves existing and restored records. The
+  business site reads that record through its dedicated role,
   which otherwise reads only its public disclosure and its portal billing
   keys (platform#6337).
 - **Use.** The site's mail client connects to
   `email-smtp.eu-central-1.amazonaws.com` on port 587 with STARTTLS and SMTP
   authentication, sending from `no-reply@devantler.tech`. The tenant owns its
   own egress to that endpoint.
-- **Rotation.** Declare a new access key; the PushSecret then writes the new
-  credential. Remove the old key afterwards, with Delete added to its
-  policies first.
+- **Rotation.** Declare and verify a new access key while the previous key still
+  works. A maintainer updates the OpenBao record with both new values in a
+  version-checked write. Verify that the site sends with the new key before
+  retiring the previous key. Restore the previous record version to roll back.
+  Add Delete to the old key's policies before removing its declaration.
 - **Revocation.** No policy includes Delete, so removing a manifest leaves the
   AWS object in place and the credential still sends. To stop sending, first
   add Delete to the attachment's management policies and let it reconcile,
