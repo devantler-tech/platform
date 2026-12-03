@@ -171,7 +171,7 @@ func decodedFixtureSecret(secret object, key string) string {
 	return string(data)
 }
 
-func fixturePortalSettings(binding pairedRestoreBinding, runtime object) object {
+func fixturePortalRuntimePassword(binding pairedRestoreBinding, runtime object) string {
 	namespace := pairedRestoreNamespace + binding.Run
 	role, password := decodedFixtureSecret(runtime, "username"), decodedFixtureSecret(runtime, "password")
 	asserted := pairedFixtureSecret(binding, namespace, pairedFixtureRuntimeSecret,
@@ -179,11 +179,20 @@ func fixturePortalSettings(binding pairedRestoreBinding, runtime object) object 
 	if role != "portal_runtime" || !fixturePortalPassword.MatchString(password) ||
 		str(runtime, "metadata", "labels", "cnpg.io/reload") != "true" ||
 		!matchesFixtureSecret(asserted, runtime, binding, namespace, str(runtime, "metadata", "uid")) {
+		return ""
+	}
+	return password
+}
+
+func fixturePortalSettings(binding pairedRestoreBinding, runtime object) object {
+	namespace := pairedRestoreNamespace + binding.Run
+	password := fixturePortalRuntimePassword(binding, runtime)
+	if password == "" {
 		return nil
 	}
 	connection := url.URL{
 		Scheme: "postgresql", Host: fixturePortalDatabaseHost + ":5432", Path: "/portal",
-		User:     url.UserPassword(role, password),
+		User:     url.UserPassword("portal_runtime", password),
 		RawQuery: url.Values{"sslmode": {"verify-full"}, "sslrootcert": {fixturePortalDatabaseCADirectory + "/ca.crt"}}.Encode(),
 	}
 	settings := strings.Join([]string{

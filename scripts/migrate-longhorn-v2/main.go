@@ -76,6 +76,8 @@ func main() {
 		_, _, authorization = authorizeCorootClickHouseStage(os.Getenv)
 	case releasedV1ArchiveOperation:
 		_, authorization = authorizeReleasedV1Archive(os.Getenv)
+	case signInCopyOperation:
+		_, _, authorization = authorizeSignInCopy(os.Getenv)
 	case corootKeeperCutoverOperation:
 		_, authorization = authorizeCorootKeeperCutover(os.Getenv)
 	case transferCorootKeeperOperation:
@@ -404,6 +406,20 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("WEDDING_HISTORICAL_ARCHIVE=VERIFIED engine=v2 originalStorage=RETAINED originalReference=RESTORED")
+		return
+	}
+	if operation == signInCopyOperation {
+		digest, node, err := authorizeSignInCopy(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = runSignInCopy(ctx, c, signInCopyRecord{
+				Run: os.Getenv("GITHUB_RUN_ID"), Source: os.Getenv("GITHUB_SHA"), Confirmation: digest, Node: node,
+			})
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		return
 	}
 	if operation == corootKeeperCutoverOperation {

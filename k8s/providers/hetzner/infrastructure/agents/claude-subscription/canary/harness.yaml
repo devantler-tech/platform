@@ -1,8 +1,0 @@
----
-apiVersion: api.kagent.dev/v1alpha3
-kind: Harness
-metadata:
-  name: claude-subscription
-spec:
-  workload:
-    image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:2f2d9fa42dca425856b5062a45db694fada9d11e692b12089034fa329508ee13

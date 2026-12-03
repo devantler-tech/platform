@@ -1,5 +1,5 @@
 ---
-# The manual canary keeps the image, identity and snapshots it was proved on.
+# The manual canary keeps its own identity and snapshots.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -24,9 +24,10 @@ patches:
       - op: replace
         path: /spec/harnessRef/name
         value: claude-subscription
-  - path: harness.yaml
-    target:
+  - target:
       kind: Harness
       name: claude
-    options:
-      allowNameChange: true
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: claude-subscription

@@ -21,6 +21,7 @@ const (
 
 var pairedReleaseVersion = regexp.MustCompile(`^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$`)
 var pairedOCIDigest = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+var pairedCIAttempt = regexp.MustCompile(`^[1-9][0-9]{0,5}$`)
 
 type pairedPublication struct {
 	SourceRevision   string `json:"sourceRevision"`
@@ -50,8 +51,8 @@ func verifyPairedPublication(version, source string, api func(string) ([]byte, e
 		return pairedPublication{}, refusal{"publication-run"}
 	}
 	release, _ := list[0].(object)
-	releaseID := pairedPublicationNumber(release)
-	if releaseID == "" || !matchesPairedPublicationRun(release, source, tag, "release", pairedPublishPath) {
+	releaseID := pairedPublicationNumber(release, "id")
+	if releaseID == "" || !matchesPairedPublicationRun(release, source, tag, "release", pairedPublishPath, "1") {
 		return pairedPublication{}, refusal{"publication-run"}
 	}
 	workflow := pairedPublisherRepo + "/" + pairedPublishPath + "@refs/tags/" + tag
@@ -61,19 +62,26 @@ func verifyPairedPublication(version, source string, api func(string) ([]byte, e
 		"-a", "devantler.repository=" + pairedPublisherRepo, "-a", "devantler.source-sha=" + source,
 		"-a", "devantler.source-ref=" + tag, "-a", "devantler.version=" + version,
 		"-a", "devantler.run-id=" + releaseID, "-a", "devantler.run-attempt=1", "-a", "devantler.workflow-ref=" + workflow,
-		"-a", "devantler.ci-run-attempt=1", "-a", "devantler.public-profile=production-template",
+		"-a", "devantler.public-profile=production-template",
 		"-a", "devantler.image-producer=https://github.com/" + pairedPublisherRepo + "/" + pairedCIPath + "@refs/heads/main",
 	}
 	refs, err := discoverPairedPublication(cosign, args, version)
 	if err != nil {
 		return pairedPublication{}, refusal{"signed-release-tag"}
 	}
-	ci := pairedPublicationObject(api, "actions/runs/"+refs.ciRun)
-	if pairedPublicationNumber(ci) != refs.ciRun || !matchesPairedPublicationRun(ci, source, "main", "push", pairedCIPath) {
-		return pairedPublication{}, refusal{"source-ci"}
+	ciEndpoint := "actions/runs/" + refs.ciRun
+	// The receipt's signed attempt must still be current and independently
+	// resolvable as a successful original push.
+	for _, endpoint := range []string{ciEndpoint, ciEndpoint + "/attempts/" + refs.ciAttempt} {
+		ci := pairedPublicationObject(api, endpoint)
+		if pairedPublicationNumber(ci, "id") != refs.ciRun ||
+			!matchesPairedPublicationRun(ci, source, "main", "push", pairedCIPath, refs.ciAttempt) {
+			return pairedPublication{}, refusal{"source-ci"}
+		}
 	}
 	args = append(args,
-		"-a", "devantler.ci-run-id="+refs.ciRun, "-a", "devantler.image-digest="+refs.image,
+		"-a", "devantler.ci-run-id="+refs.ciRun, "-a", "devantler.ci-run-attempt="+refs.ciAttempt,
+		"-a", "devantler.image-digest="+refs.image,
 		"-a", "devantler.manifests-digest="+refs.manifests, "-a", "devantler.public-digest="+refs.public)
 	const repository = "ghcr.io/" + pairedPublisherRepo
 	result := pairedPublication{
@@ -90,7 +98,7 @@ func verifyPairedPublication(version, source string, api func(string) ([]byte, e
 	return result, nil
 }
 
-type pairedPublicationRefs struct{ image, manifests, public, ciRun string }
+type pairedPublicationRefs struct{ image, manifests, public, ciRun, ciAttempt string }
 
 func discoverPairedPublication(cosign func(...string) ([]byte, error), args []string, version string) (pairedPublicationRefs, error) {
 	signatures, digest := pairedPublicationSignatures(cosign, args, "ghcr.io/"+pairedPublisherRepo+":"+version)
@@ -99,10 +107,11 @@ func discoverPairedPublication(cosign func(...string) ([]byte, error), args []st
 		candidate := pairedPublicationRefs{
 			image: str(signed, "optional", "devantler.image-digest"), manifests: str(signed, "optional", "devantler.manifests-digest"),
 			public: str(signed, "optional", "devantler.public-digest"), ciRun: str(signed, "optional", "devantler.ci-run-id"),
+			ciAttempt: str(signed, "optional", "devantler.ci-run-attempt"),
 		}
 		if candidate.image != digest || !pairedOCIDigest.MatchString(candidate.manifests) ||
 			!pairedReplaySHA256.MatchString(candidate.public) || !digits.MatchString(candidate.ciRun) || len(candidate.ciRun) > 15 ||
-			index > 0 && candidate != refs {
+			!pairedCIAttempt.MatchString(candidate.ciAttempt) || index > 0 && candidate != refs {
 			return pairedPublicationRefs{}, errRefused
 		}
 		refs = candidate
@@ -140,17 +149,17 @@ func pairedPublicationObject(api func(string) ([]byte, error), endpoint string) 
 	return result
 }
 
-func pairedPublicationNumber(o object) string {
-	raw, _ := value(o, "id").(float64)
+func pairedPublicationNumber(o object, key string) string {
+	raw, _ := value(o, key).(float64)
 	if raw < 1 || raw >= 1e15 || raw != float64(int64(raw)) {
 		return ""
 	}
 	return strconv.FormatInt(int64(raw), 10)
 }
 
-func matchesPairedPublicationRun(run object, source, ref, event, path string) bool {
+func matchesPairedPublicationRun(run object, source, ref, event, path, attempt string) bool {
 	return str(run, "head_sha") == source && str(run, "head_branch") == ref && str(run, "event") == event &&
-		str(run, "path") == path && value(run, "run_attempt") == float64(1) && str(run, "status") == "completed" &&
+		str(run, "path") == path && pairedPublicationNumber(run, "run_attempt") == attempt && str(run, "status") == "completed" &&
 		str(run, "conclusion") == "success" && value(run, "repository", "id") == float64(pairedPublisherID) &&
 		value(run, "head_repository", "id") == float64(pairedPublisherID)
 }

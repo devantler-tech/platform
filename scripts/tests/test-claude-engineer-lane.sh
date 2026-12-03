@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Prove the Claude subscription binding's limits (devantler-tech/monorepo#4940).
 #
-# 1. Its rendered manifests: the subscription wrapper is switched on, the effort is set, nothing the
-#    sandbox may reach bills per token or serves another lane, and it has no schedule.
+# 1. Its rendered manifests: the subscription wrapper is switched on, the effort is set, only the
+#    canary uses the pinned OCI plugin, and no sandbox destination bills per token or serves another lane.
 # 2. The sign-in store, in its own image: it hands out nothing but the sign-in, takes no change, and is
 #    up before the sign-in exists, when it answers that there is none.
 set -euo pipefail
@@ -35,18 +35,38 @@ kubectl kustomize "${lane}" >"${work}/rendered.yaml"
 # Print one rendered object, by kind and name, as JSON.
 object() { kind="$1" name="$2" yq -o=json -I=0 'select(.kind == strenv(kind) and .metadata.name == strenv(name))' "${work}/rendered.yaml"; }
 # Fail unless a jq condition holds for the object on standard input.
-holds() { jq -e "$2" >/dev/null || fail "$1"; }
+holds() {
+  local reason="$1" condition="$2"
+  shift 2
+  jq -e "$@" "${condition}" >/dev/null || fail "${reason}"
+}
 store=http://claude-sign-in.kagent-credentials.svc.cluster.local:8080
 switch=https://api.github.com/repos/devantler-tech/monorepo/issues/5270
 
 object Harness claude-subscription | holds 'the harness is another runtime' '(.spec | keys == ["claude", "env", "substrate", "workload"]) and .spec.claude == {}'
-object Harness claude-subscription | holds 'the harness does not run the wrapper signed in, at the set effort' \
-  "(.spec.env | map({(.name): .value}) | add) == {\"LANE_SIGN_IN_URL\": \"${store}/token\", \"LANE_SWITCH_URL\": \"${switch}\", \"CLAUDE_CODE_EFFORT_LEVEL\": \"xhigh\", \"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC\": \"1\"} and .spec.substrate.workerPoolRef.name == \"claude-engineer\" and (.spec.workload.image | test(\"^ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}\$\")) and (.spec.workload | keys == [\"image\"])"
+canary_image="$(object Harness claude-subscription | jq -er '.spec.workload.image')"
+canary_env="$(object Harness claude-subscription | jq -ec '.spec.env')"
+object Harness claude-subscription | holds 'the canary harness does not use the pinned image and subscription settings' "
+  .spec.workload == {\"image\": \$image}
+  and (\$image | test(\"^ghcr[.]io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}$\"))
+  and .spec.substrate.workerPoolRef.name == \"claude-engineer\"
+  and (.spec.env | length) == 5
+  and (.spec.env | map({(.name): .value}) | add) == {
+    \"LANE_SIGN_IN_URL\": \$signIn,
+    \"LANE_SWITCH_URL\": \$switch,
+    \"CLAUDE_CODE_EFFORT_LEVEL\": \"xhigh\",
+    \"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC\": \"1\",
+    \"LANE_PLUGIN_OCI\": \$image
+  }" --arg image "${canary_image}" --arg signIn "${store}/token" --arg switch "${switch}"
 object ModelConfig claude-subscription | holds 'the model is not the approved one on its own address, with a key that is none' \
   '.spec == {"provider": "Anthropic", "model": "claude-opus-5-5", "apiKeySecret": "model-placeholder", "apiKeySecretKey": "api-key"}'
 placeholder="$(yq -o=json -I=0 '.spec' "${root}/k8s/providers/hetzner/infrastructure/agents/claude-api/external-secret-model-placeholder.yaml")"
 holds 'the key kagent requires is not a random one' '.dataFrom[0].sourceRef.generatorRef.kind == "Password" and (has("data") | not) and (has("secretStoreRef") | not)' <<<"${placeholder}"
-object AgentTemplate claude-engineer | holds 'the agent asks another model or has tools' '(.spec | keys == ["modelConfig", "systemPrompt"]) and .spec.modelConfig.name == "claude-subscription"'
+object AgentTemplate claude-engineer | holds 'the canary template uses a different plugin or model, or has tools' "
+  (.spec | keys == [\"modelConfig\", \"plugins\", \"systemPrompt\"])
+  and .spec.modelConfig.name == \"claude-subscription\"
+  and .spec.plugins == [{\"source\": {\"oci\": \$image, \"path\": \"opt/agent-plugins/agentic-engineering\"}}]
+" --arg image "${canary_image}"
 
 # The aggregate build can resolve names differently from an individual
 # binding. The production API agent must still select its own harness and model.
@@ -89,11 +109,17 @@ for role in agentic-engineer agent-improver; do
       ".spec.template.ref.name == \"${binding}\" and .spec.harnessRef.name == \"${binding}\" and
        .spec.egressPolicyRefs == [{\"name\": \"claude-sign-in\"}, {\"name\": \"claude-engineer-github\"}]"
   object AgentTemplate "${binding}" |
-    holds "${role} uses another model binding" '.spec.modelConfig.name == "claude-subscription"'
+    holds "${role} uses another model binding or plugin" "
+      (.spec | keys == [\"modelConfig\", \"plugins\", \"systemPrompt\"])
+      and .spec.modelConfig.name == \"claude-subscription\"
+      and .spec.plugins == [{\"source\": {\"oci\": \$image, \"path\": \"opt/agent-plugins/agentic-engineering\"}}]
+    " --arg image "${canary_image}"
   object Harness "${binding}" |
-    holds "${role} does not select the reviewed role or own snapshot" \
-      ".spec.substrate.snapshotPolicy.location == \"gs://ate-snapshots/${binding}/\" and
-       [.spec.env[] | select(.name == \"LANE_AGENT_ROLE\") | .value] == [\"${role}\"]"
+    holds "${role} does not select its own role and snapshot on the shared harness image" "
+      .spec.substrate.snapshotPolicy.location == \"gs://ate-snapshots/${binding}/\"
+      and .spec.workload == {\"image\": \$image}
+      and .spec.env == (\$env + [{\"name\": \"LANE_AGENT_ROLE\", \"value\": \$role}])
+    " --arg image "${canary_image}" --argjson env "${canary_env}" --arg role "${role}"
 done
 # What production applies: the lane is in its layer, the gateway may reach the store, and no other egress
 # policy covers it. An origin is a whole host, or starts with one wildcard label.

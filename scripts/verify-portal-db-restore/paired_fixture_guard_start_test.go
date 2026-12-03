@@ -17,18 +17,9 @@ func TestRestoredGuardOnlyStartsWithItsAuthenticatedReaderAndHeldProvider(t *tes
 			f, root, material := fixtureIdentityStartTest(t, dir)
 			identity, resources, identityPod := readyFixtureTestIdentity(t, f)
 			binding := identity.Binding
-			usersDigest := writeGuardFixtureArchives(t, dir)
-			raw, err := root.ReadFile("guard-authorities.json")
-			if err != nil {
-				t.Fatal(err)
-			}
 			input := pairedFixtureIdentityInput{
 				Identity: identity,
-				Import: pairedFixtureImportReceipt{
-					Imported: true, Binding: binding, Guard: identity.Guard, IdentityMaterialSHA256: material.digest(),
-					Source: pairedFixtureSourceReceipt{Run: binding.Run, GuardSHA256: pairedPolicyDigest(raw), UsersSHA256: usersDigest,
-						Image: "ghcr.io/devantler-tech/business-site@sha256:" + strings.Repeat("a", 64)},
-				},
+				Import:   guardFixtureImportReceipt(t, dir, root, identity, material),
 			}
 			switch fault {
 			case "changed source":
@@ -102,6 +93,22 @@ func TestRestoredGuardOnlyStartsWithItsAuthenticatedReaderAndHeldProvider(t *tes
 				t.Fatalf("attempted unexpected guard writes: %v", writes)
 			}
 		})
+	}
+}
+
+func guardFixtureImportReceipt(t *testing.T, dir string, root *os.Root, identity pairedFixtureIdentityStart, material pairedFixtureIdentityMaterial) pairedFixtureImportReceipt {
+	t.Helper()
+	usersDigest := writeGuardFixtureArchives(t, dir)
+	raw, err := root.ReadFile("guard-authorities.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pairedFixtureImportReceipt{
+		Imported: true, Binding: identity.Binding, Guard: identity.Guard, IdentityMaterialSHA256: material.digest(),
+		Source: pairedFixtureSourceReceipt{
+			Run: identity.Binding.Run, GuardSHA256: pairedPolicyDigest(raw), UsersSHA256: usersDigest,
+			Image: "ghcr.io/devantler-tech/business-site@sha256:" + strings.Repeat("a", 64),
+		},
 	}
 }
 
