@@ -64,10 +64,11 @@ ORDER BY path
 LIMIT 2049 FORMAT JSONEachRow`
 
 type corootClickHouseSource struct {
-	Pod     benchmarkResource
-	Node    string
-	Volume  providerVolumeClaim
-	Process corootClickHouseProcess
+	Pod         benchmarkResource
+	Node        string
+	Volume      providerVolumeClaim
+	Process     corootClickHouseProcess
+	ExpandedGiB uint64 `json:",omitempty"`
 }
 
 type corootClickHouseProcess struct {
@@ -267,7 +268,8 @@ func (c client) readCorootClickHouseCatalog(ctx context.Context, member corootCl
 		"--container=" + corootClickHouseContainer, "--", "/usr/bin/clickhouse", "client",
 		"--host=127.0.0.1", "--port=9000", "--user=default", "--readonly=1"}
 	switch query {
-	case corootClickHouseTablesQuery, corootClickHouseReplicasQuery, corootClickHouseKeeperErrorQuery, corootClickHouseQueueQuery:
+	case corootClickHouseTablesQuery, corootClickHouseReplicasQuery, corootClickHouseKeeperErrorQuery,
+		corootClickHouseQueueQuery, corootClickHouseMergeHeadroomQuery, corootClickHouseDiskBytesQuery:
 		if len(roots) != 0 {
 			return nil, errCorootClickHouseStorage
 		}
@@ -367,7 +369,14 @@ func readCorootClickHouseSource(ctx context.Context, c client, controller benchm
 	if count != 1 {
 		return none, errCorootClickHouseStorage
 	}
-	return corootClickHouseSource{Pod: benchmarkIdentity(pod), Node: node, Volume: volumes[0], Process: process}, nil
+	expansion := text(claim, "metadata", "annotations", corootClickHouseExpandAnnotation)
+	expanded := corootClickHouseRecordedExpansion(expansion, volumes[0], ordinal)
+	if (expansion != "" || volumes[0].RequestedBytes != corootClickHouseSourceGiB*recoveryGiB) &&
+		(expanded == 0 || providerVolumeBytes(text(claim, "spec", "resources", "requests", "storage")) != volumes[0].RequestedBytes ||
+			text(claim, "spec", "storageClassName") != "hcloud" || text(pv, "spec", "csi", "fsType") != "ext4") {
+		return none, errCorootClickHouseStorage
+	}
+	return corootClickHouseSource{Pod: benchmarkIdentity(pod), Node: node, Volume: volumes[0], Process: process, ExpandedGiB: expanded}, nil
 }
 
 // Both SQL samples must describe the same running server, including across

@@ -103,6 +103,15 @@ identities. Changed source, cluster, process or replication evidence holds the
 operation. This observation neither proves backup recovery nor authorizes
 replacement, promotion, storage retirement or application cutover.
 
+`observe-v2-database-stream-recovery` accepts only `substrate-db` and
+`kagent-db`. Leave `node` empty and confirm with
+`observe-v2-database-stream-recovery:<database>`. The protected reader requires
+three healthy members and binds the sole V2 standby to its exact 5 GiB
+claim, retained process identity and TLS replication connection. It checks
+primary full-page writes, the absence of alternate tablespaces, and available
+WAL senders and replication slots on the standby. The result qualifies only the
+backup source. A completed backup and independent replay are separate checks.
+
 `repair-v1-reservation` selects the fixed original worker and requires
 `repair-longhorn-v1-reservation` on a first-attempt main dispatch. It admits the
 two identified missing V1 copies only when both surviving copies, the complete
@@ -224,8 +233,9 @@ V2 activation requires completed preparation on the temporary workers.
 
 ## Temporary V2 activation
 
-The activation manifests retain V1 and the existing default StorageClass, enable
-V2, and add the opt-in `longhorn-v2` Retain class. Eight-CPU workers reserve two
+The activation manifests run both engines and default new unqualified claims
+to the `longhorn-v2` Retain class. Existing claims retain their storage class.
+Eight-CPU workers reserve two
 cores for polling SPDK reactors with mask `0x3`, CPU isolation, and 2048 MiB of
 huge pages. The CPU-only LimitRange rises to four cores so management and network
 work have headroom above those reactors; it adds no memory limit. The reviewed

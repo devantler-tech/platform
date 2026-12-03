@@ -360,6 +360,28 @@ func TestCorootClickHouseEmptyKeeperChecksBothSnapshots(t *testing.T) {
 	}
 }
 
+func TestCorootClickHouseMergeHeadroomRejectsIncompleteEvidence(t *testing.T) {
+	const valid = `{"SourceBytes":"9663676416","LimitBytes":"6442450944","UnreservedBytes":"12884901888","DiskBytes":"37580963840","PoolTasks":"2","PoolSize":"32","PostponedUnix":202,"ObservedUnix":205}`
+	report, err := formatCorootClickHouseMergeHeadroom([]byte(valid))
+	if err != nil || !strings.Contains(report, "sourceApproxBytes=9663676416 limitApproxBytes=6442450944 unreservedBytes=12884901888") ||
+		!strings.Contains(report, "poolTasks=2 poolSize=32 sampledPostponeAgeSeconds=3") {
+		t.Fatalf("expected bounded numeric evidence: %q, %v", report, err)
+	}
+	for _, bad := range []string{
+		strings.Replace(valid, `"9663676416"`, `null`, 1),
+		strings.Replace(valid, `"6442450944"`, `"9999999999"`, 1),
+		strings.Replace(valid, `"12884901888"`, `"47580963840"`, 1),
+		strings.Replace(valid, `"32"`, `"1"`, 1),
+		strings.Replace(valid, `"PostponedUnix":202`, `"PostponedUnix":206`, 1),
+		strings.Replace(valid, `"UnreservedBytes"`, `"SourcePath"`, 1),
+		strings.Repeat(valid+"\n", 17),
+	} {
+		if report, err := formatCorootClickHouseMergeHeadroom([]byte(bad)); err == nil || report != "" {
+			t.Fatalf("incomplete or contradictory source evidence was formatted: %q, %v", report, err)
+		}
+	}
+}
+
 func TestCorootClickHouseCatalogUsesOnlyFixedReadOnlyQueries(t *testing.T) {
 	pod := benchmarkResource{
 		Name: corootClickHouseController + "-0", Namespace: corootClickHouseNamespace,
@@ -378,7 +400,7 @@ func TestCorootClickHouseCatalogUsesOnlyFixedReadOnlyQueries(t *testing.T) {
 		}
 		return []byte("fixture"), nil
 	}}
-	for _, query := range []string{corootClickHouseTablesQuery, corootClickHouseReplicasQuery, corootClickHouseKeeperErrorQuery} {
+	for _, query := range []string{corootClickHouseTablesQuery, corootClickHouseReplicasQuery, corootClickHouseKeeperErrorQuery, corootClickHouseMergeHeadroomQuery} {
 		if raw, err := c.readCorootClickHouseCatalog(t.Context(), member, query); err != nil || string(raw) != "fixture" {
 			t.Fatalf("fixed catalog query refused: %v", err)
 		}
@@ -390,8 +412,8 @@ func TestCorootClickHouseCatalogUsesOnlyFixedReadOnlyQueries(t *testing.T) {
 	if _, err := c.readCorootClickHouseCatalog(t.Context(), member, corootClickHouseTablesQuery); err == nil {
 		t.Fatal("an unrelated pod was accepted")
 	}
-	if calls != 3 {
-		t.Fatalf("the command runner observed %d calls, want three fixed queries", calls)
+	if calls != 4 {
+		t.Fatalf("the command runner observed %d calls, want four fixed queries", calls)
 	}
 }
 

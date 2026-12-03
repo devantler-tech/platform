@@ -1,19 +1,10 @@
 package main
 
-import (
-	_ "embed"
-	"strconv"
-)
-
 const (
 	corootApplicationStageClaimPrefix = "coroot-app-v2-data-"
-	corootApplicationCopyGatePrefix   = "coroot-app-copy-gate-"
 	corootApplicationCopyLabel        = "storage.platform.devantler.tech/coroot-app-copy-run"
 	corootApplicationCopyOwner        = "storage.platform.devantler.tech/coroot-app-copy-owner"
 )
-
-//go:embed coroot_application_copy_payload.sh
-var corootApplicationCopyPayload string
 
 func corootApplicationStageClaim(run, source string) object {
 	return object{
@@ -47,35 +38,6 @@ sleep 300
 	spec["containers"] = []any{corootKeeperVolumeContainer("verify", []any{"bash", "-ec", inspect},
 		[]any{object{"name": "destination", "mountPath": "/destination"}})}
 	return pod
-}
-
-func corootApplicationCopyPod(run, source, stageRun string, ordinal int, hostname string) (object, error) {
-	if !validBenchmarkOwner(run, source) || !validBenchmarkOwner(stageRun, source) || ordinal < 0 || ordinal > 1 ||
-		!providerStatsWorker.MatchString(hostname) {
-		return nil, errCorootApplicationStorage
-	}
-	const wait = `set -eu
-printf '%s\n' 'COROOT_APPLICATION_OFFLINE_COPY=WAITING_FOR_ISOLATION'
-for ((n=0; n<420; n++)); do
-    if [[ $(< /gate/state) == "$1" ]]; then break; fi
-    sleep 1
-done
-[[ $(< /gate/state) == "$1" ]]
-`
-	original := "data-" + corootApplication + "-" + strconv.Itoa(ordinal)
-	pod := corootApplicationVolumePod("coroot-app-copy-"+run, run, source, stageRun, hostname)
-	spec := valueObject(pod, "spec")
-	spec["activeDeadlineSeconds"] = float64(1200)
-	spec["volumes"] = append(value(spec, "volumes").([]any),
-		object{"name": "original", "persistentVolumeClaim": object{"claimName": original, "readOnly": true}},
-		object{"name": "gate", "configMap": object{"name": corootApplicationCopyGatePrefix + run, "defaultMode": float64(292)}})
-	spec["initContainers"] = []any{corootKeeperVolumeContainer("copy",
-		[]any{"bash", "-ec", wait + corootApplicationCopyPayload, "coroot-application-copy", run + ":" + source},
-		[]any{object{"name": "destination", "mountPath": "/destination"},
-			object{"name": "original", "mountPath": "/original", "readOnly": true},
-			object{"name": "gate", "mountPath": "/gate", "readOnly": true}})}
-	spec["containers"] = []any{corootKeeperVolumeContainer("verify", []any{"sleep", "300"}, nil)}
-	return pod, nil
 }
 
 func corootApplicationVolumePod(name, run, source, stageRun, hostname string) object {

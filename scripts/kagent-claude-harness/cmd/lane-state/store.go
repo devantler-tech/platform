@@ -1,0 +1,247 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	stateFolder = "/memory/"
+	stateObject = stateFolder + "state.tar"
+	leaseTime   = "Second-14400"
+)
+
+type stateStore struct {
+	url    url.URL
+	client *http.Client
+}
+
+type stateLease struct {
+	store *stateStore
+	owner string
+	token string
+}
+
+func newStore(address string) (*stateStore, error) {
+	base, err := url.Parse(address)
+	if err != nil || base.Scheme != "http" || base.Hostname() == "" || base.User != nil ||
+		(base.Path != "" && base.Path != "/") || base.RawQuery != "" || base.Fragment != "" {
+		return nil, errors.New("the state store must be a plain HTTP origin")
+	}
+	// The Agent Substrate gateway injects the real credential for this origin.
+	// Keep redirects and explicit HTTP proxies out of the request path.
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.MaxConnsPerHost = 1
+	client := &http.Client{
+		Transport: transport, Timeout: 2 * time.Minute,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return &stateStore{url: *base, client: client}, nil
+}
+
+func (s *stateStore) request(ctx context.Context, method, path string, body io.Reader, headers http.Header) (*http.Response, error) {
+	// Like the API lane's curl helper, open native WebDAV requests with
+	// OPTIONS so the gateway classifies their connection as HTTP.
+	switch method {
+	case "PROPFIND", "MKCOL", "LOCK", "UNLOCK":
+		opening, err := s.request(ctx, http.MethodOptions, "/", nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		if err := closeResponse(opening, http.StatusOK, http.StatusNoContent); err != nil {
+			return nil, fmt.Errorf("open WebDAV connection: %w", err)
+		}
+	}
+	destination := s.url
+	destination.Path = path
+	request, err := http.NewRequestWithContext(ctx, method, destination.String(), body)
+	if err != nil {
+		return nil, err
+	}
+	if section, ok := body.(*io.SectionReader); ok {
+		request.ContentLength = section.Size()
+	}
+	request.Header.Set("Authorization", "Basic kagent-credential-injected")
+	for name, values := range headers {
+		request.Header[name] = values
+	}
+	return s.client.Do(request)
+}
+
+func closeResponse(response *http.Response, expected ...int) error {
+	_, err := io.Copy(io.Discard, response.Body)
+	err = errors.Join(err, response.Body.Close())
+	for _, status := range expected {
+		if response.StatusCode == status {
+			return err
+		}
+	}
+	return errors.Join(err, fmt.Errorf("WebDAV returned HTTP %d", response.StatusCode))
+}
+
+func (s *stateStore) acquire(ctx context.Context) (*stateLease, error) {
+	response, err := s.request(ctx, "PROPFIND", stateFolder, nil, http.Header{"Depth": {"0"}})
+	if err != nil {
+		return nil, err
+	}
+	missing := response.StatusCode == http.StatusNotFound
+	if err := closeResponse(response, http.StatusMultiStatus, http.StatusNotFound); err != nil {
+		return nil, err
+	}
+	if missing {
+		response, err := s.request(ctx, "MKCOL", stateFolder, nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		if err := closeResponse(response, http.StatusCreated, http.StatusMethodNotAllowed); err != nil {
+			return nil, err
+		}
+	}
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return nil, err
+	}
+	lease := &stateLease{store: s, owner: "lane-" + hex.EncodeToString(nonce[:])}
+	body := `<lockinfo xmlns="DAV:"><lockscope><exclusive/></lockscope><locktype><write/></locktype><owner>` + lease.owner + `</owner></lockinfo>`
+	response, err = s.request(ctx, "LOCK", stateFolder, strings.NewReader(body),
+		http.Header{"Timeout": {leaseTime}, "Content-Type": {"application/xml"}})
+	if err != nil {
+		return nil, err
+	}
+	lease.token = response.Header.Get("Lock-Token")
+	number, err := strconv.ParseInt(strings.Trim(lease.token, "<>"), 10, 64)
+	clock, clockErr := http.ParseTime(response.Header.Get("Date"))
+	if err != nil || clockErr != nil || number <= 0 || lease.token != fmt.Sprintf("<%d>", number) {
+		_ = response.Body.Close()
+		return nil, fmt.Errorf("cannot safely identify the lease (HTTP %d)", response.StatusCode)
+	}
+	if err := lease.validate(response, leaseTime); err != nil {
+		return nil, err
+	}
+	// The server can reuse a numeric token after a restart. Follow its Date
+	// header and the existing lane's one-minute clock-skew guard before using it.
+	safeAt := time.Unix(number, 0).Add(61 * time.Second)
+	delay := safeAt.Sub(clock)
+	if delay > 10*time.Minute {
+		return nil, errors.New("the lease token is too far ahead of the store clock")
+	}
+	if delay > 0 {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+		clock, err = lease.refresh(ctx, leaseTime)
+		if err != nil || clock.Before(safeAt) {
+			return nil, errors.Join(err, errors.New("the lease token did not become safe"))
+		}
+	}
+	return lease, nil
+}
+
+func (l *stateLease) validate(response *http.Response, timeout string) (err error) {
+	defer func() { err = errors.Join(err, response.Body.Close()) }()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("WebDAV returned HTTP %d", response.StatusCode)
+	}
+	var lockDiscovery struct {
+		Active []struct {
+			Owner   string `xml:"owner"`
+			Timeout string `xml:"timeout"`
+		} `xml:"lockdiscovery>activelock"`
+	}
+	if err := xml.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&lockDiscovery); err != nil {
+		return err
+	}
+	if len(lockDiscovery.Active) != 1 || lockDiscovery.Active[0].Owner != l.owner {
+		return errors.New("the store did not confirm the requested lease")
+	}
+	// The pinned rclone reports an infinite WebDAV lock as Second-0.
+	reported := lockDiscovery.Active[0].Timeout
+	if reported == "Second-0" {
+		reported = "Infinite"
+	}
+	if reported != timeout {
+		return errors.New("the store returned a different lease duration")
+	}
+	if token := response.Header.Get("Lock-Token"); token != "" && token != l.token {
+		return errors.New("the store returned a different lease token")
+	}
+	return nil
+}
+
+func (l *stateLease) refresh(ctx context.Context, timeout string) (time.Time, error) {
+	response, err := l.store.request(ctx, "LOCK", stateFolder, nil,
+		http.Header{"Timeout": {timeout}, "If": {"(" + l.token + ")"}})
+	if err != nil {
+		return time.Time{}, err
+	}
+	clock, clockErr := http.ParseTime(response.Header.Get("Date"))
+	return clock, errors.Join(l.validate(response, timeout), clockErr)
+}
+
+func (l *stateLease) unlock(ctx context.Context) error {
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		response, requestErr := l.store.request(ctx, "UNLOCK", stateFolder, nil,
+			http.Header{"Lock-Token": {l.token}})
+		err = requestErr
+		if err == nil {
+			err = closeResponse(response, http.StatusNoContent)
+			if err == nil || response.StatusCode < 500 {
+				break
+			}
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return err
+}
+
+func (s *stateStore) restore(ctx context.Context, workspace string) (err error) {
+	response, err := s.request(ctx, http.MethodGet, stateObject, nil, nil)
+	if err != nil {
+		return err
+	}
+	if response.StatusCode == http.StatusNotFound {
+		return closeResponse(response, http.StatusNotFound)
+	}
+	if response.StatusCode != http.StatusOK {
+		return closeResponse(response, http.StatusOK)
+	}
+	defer func() { err = errors.Join(err, response.Body.Close()) }()
+	return restoreArchive(workspace, response.Body)
+}
+
+func (l *stateLease) save(ctx context.Context, archive string) (err error) {
+	file, err := os.Open(archive)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, file.Close()) }()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	response, err := l.store.request(ctx, http.MethodPut, stateObject, io.NewSectionReader(file, 0, info.Size()),
+		http.Header{"If": {"(" + l.token + ")"}, "Content-Type": {"application/x-tar"}})
+	if err != nil {
+		return err
+	}
+	return closeResponse(response, http.StatusCreated, http.StatusNoContent)
+}

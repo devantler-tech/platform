@@ -1,0 +1,13 @@
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Harness
+metadata:
+  name: claude
+  namespace: agentic-engineer
+spec:
+  claude: {}
+  workload:
+    image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:26cc833c7f57c66c171db86111db8b128d3825be3d20a48f9a297654ffc3b239
+  env:
+    - name: LANE_PLUGIN_OCI
+      value: ""
