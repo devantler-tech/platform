@@ -199,16 +199,16 @@ mv "${work}/r" "${registry}"
 # The mounted plugin travels through Claude's own arguments once. Its pin and
 # name select the same path for the registry even after a legacy turn.
 [[ "$(LANE_PLUGIN_OCI="${native_image}" run native-api '' -p --plugin-dir "${native_plugin}")" == 0 &&
-   "$(args native-api)" == "-p|--plugin-dir|${native_plugin}|" ]] ||
+"$(args native-api)" == "-p|--plugin-dir|${native_plugin}|" ]] ||
   fail 'the API lane did not pass the mounted plugin exactly once'
 jq -e --arg path "${native_plugin}" '.plugins["agentic-engineering@devantler-plugins"] ==
   [{scope:"user", installPath:$path, version:"10.0.0"}] and .plugins.other == [1]' "${registry}" >/dev/null ||
   fail 'the registry does not refer to the mounted revision'
 [[ "$(LANE_PLUGIN_OCI="${native_image}" run wrong-native-path '' -p --plugin-dir "${plugin}")" != 0 &&
-   ! -e "${work}/wrong-native-path/args" ]] ||
+! -e "${work}/wrong-native-path/args" ]] ||
   fail 'a native run fell back to the baked plugin'
 [[ "$(LANE_PLUGIN_OCI="${native_image}" run duplicate-native-path '' -p --plugin-dir "${native_plugin}" --plugin-dir "${native_plugin}")" != 0 &&
-   ! -e "${work}/duplicate-native-path/args" ]] ||
+! -e "${work}/duplicate-native-path/args" ]] ||
   fail 'the native wrapper accepted two copies of the plugin'
 # An empty registry, as Claude Code writes one, gets the record; one it cannot parse stops the run.
 printf '{"version":2,"plugins":{}}\n' >"${registry}"
@@ -452,7 +452,7 @@ LANE_AGENT_ROLE=agentic-engineer LANE_PLUGIN_OCI="${native_image}" call native-s
   --plugin-dir /data/generated/plugin --plugin-dir "${native_plugin}" --mcp-config /data/extra
 native_settings="$(tail -n 1 "${work}/native-subscription/args")"
 [[ "${status}" == 0 &&
-   "$(args native-subscription)" == "-p|--agent|agentic-engineering:agentic-engineer|--plugin-dir|${native_plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|${native_settings}|" ]] ||
+  "$(args native-subscription)" == "-p|--agent|agentic-engineering:agentic-engineer|--plugin-dir|${native_plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|${native_settings}|" ]] ||
   fail 'the subscription lane did not keep its tool sandbox and select the mounted plugin'
 clean_env native-subscription
 LANE_AGENT_ROLE=agent-improver LANE_PLUGIN_OCI="${native_image}" call missing-native-role "${sign_in}" -p \
