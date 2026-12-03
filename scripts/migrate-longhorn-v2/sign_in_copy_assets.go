@@ -99,7 +99,8 @@ func signInCopyContainer(name string, command []any) object {
 		"name": name, "image": signInCopyImage, "imagePullPolicy": "IfNotPresent", "command": command,
 		"securityContext": object{
 			"runAsNonRoot": true, "allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true,
-			"capabilities": object{"drop": []any{"ALL"}}, "seccompProfile": object{"type": "RuntimeDefault"},
+			"seLinuxOptions": object{}, "capabilities": object{"drop": []any{"ALL"}},
+			"seccompProfile": object{"type": "RuntimeDefault"},
 		},
 		"resources": object{
 			"requests": object{"cpu": "25m", "memory": "32Mi"},
