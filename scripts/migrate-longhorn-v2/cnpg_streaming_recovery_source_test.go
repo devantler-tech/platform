@@ -138,3 +138,30 @@ func TestStreamingRecoverySourceRefusesUnknownContextOrOwner(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamingRecoveryScopeIgnoresReplayProgressButBindsTheProcessAndHistory(t *testing.T) {
+	binding := cnpgStreamSource{
+		Member: benchmarkResource{Name: "substrate-db-3", UID: "original"},
+		State:  postgresState{SystemID: "1234", Timeline: "7", ReplayLSN: "2/100", InRecovery: true},
+	}
+	old, err := cnpgStreamingRecoveryScope(binding)
+	if err != nil || len(old) != 64 {
+		t.Fatal("the initial source confirmation did not encode")
+	}
+	binding.State.ReplayLSN = "2/200"
+	progressed, err := cnpgStreamingRecoveryScope(binding)
+	if err != nil || progressed != old {
+		t.Fatal("normal WAL replay changed the source confirmation")
+	}
+	binding.State.Timeline = "8"
+	newHistory, err := cnpgStreamingRecoveryScope(binding)
+	if err != nil || newHistory == old {
+		t.Fatal("a different PostgreSQL history reused the source confirmation")
+	}
+	binding.State.Timeline = "7"
+	binding.Member.UID = "replacement"
+	newPod, err := cnpgStreamingRecoveryScope(binding)
+	if err != nil || newPod == old {
+		t.Fatal("a replacement Pod reused the source confirmation")
+	}
+}

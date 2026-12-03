@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 )
@@ -9,6 +11,16 @@ import (
 var errCNPGStreamingRecoverySource = errors.New("the serving V2 standby has no verified streaming recovery source")
 
 const observeCNPGStreamingRecoveryOperation = "observe-v2-database-stream-recovery"
+
+func cnpgStreamingRecoveryScope(binding cnpgStreamSource) (string, error) {
+	binding.State.FlushLSN, binding.State.ReplayLSN = "", ""
+	raw, err := json.Marshal(binding)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(raw)
+	return hex.EncodeToString(digest[:]), nil
+}
 
 const cnpgStreamingStandbyLimitsSQL = `SELECT pg_catalog.json_build_object(
   'version', pg_catalog.current_setting('server_version_num')::int,
