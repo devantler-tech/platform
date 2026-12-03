@@ -73,9 +73,8 @@ coverage, required the complete shared object set to stay unchanged, and removed
 listed zero shared objects. Existing Umami, Coroot and Velero backup records
 remained present, and all three consumers completed a fresh backup before the
 run succeeded. Independent readback found neither run-owned proof Pod nor
-ConfigMap in either namespace. These are runtime receipts, rather than a claim
-inferred from the workflow's source merge; the normal coverage workflow remains
-read-only.
+ConfigMap in either namespace. The completed deletion workflow has been retired.
+Use **Verify Wedding Shared Backup Coverage** to confirm the prefix is still empty.
 
 ## Velero
 
