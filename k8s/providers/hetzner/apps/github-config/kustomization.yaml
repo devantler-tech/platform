@@ -9,3 +9,7 @@ resources:
   - secret.yaml
   - role.yaml
   - role-binding.yaml
+
+# Retain live resources until the infrastructure tenant stage adopts them (#7025).
+commonAnnotations:
+  kustomize.toolkit.fluxcd.io/prune: disabled
