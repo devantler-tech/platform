@@ -1,13 +1,82 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
+	"reflect"
 )
 
 type elasticPlacementFence struct {
 	Policy, Binding object
+}
+
+type elasticPlacementFenceReadback struct {
+	Policy, Binding               benchmarkResource
+	PolicyVersion, BindingVersion string
+}
+
+var errElasticPlacementFence = errors.New("the owned elastic placement admission is missing, inactive or changed")
+
+func readElasticPlacementFences(ctx context.Context, c client, target elasticEvacuationTarget) ([]elasticPlacementFenceReadback, error) {
+	expected, err := elasticPlacementFences(target)
+	if err != nil {
+		return nil, err
+	}
+	var result []elasticPlacementFenceReadback
+	for _, pair := range expected {
+		name := text(pair.Policy, "metadata", "name")
+		policy, err := c.get(ctx, "validatingadmissionpolicy", "", name, false)
+		if err != nil || !matchesElasticPlacementAdmission(policy, pair.Policy, target.Ownership) {
+			return nil, errElasticPlacementFence
+		}
+		binding, err := c.get(ctx, "validatingadmissionpolicybinding", "", name, false)
+		if err != nil || !matchesElasticPlacementAdmission(binding, pair.Binding, target.Ownership) {
+			return nil, errElasticPlacementFence
+		}
+		result = append(result, elasticPlacementFenceReadback{
+			Policy: benchmarkIdentity(policy), Binding: benchmarkIdentity(binding),
+			PolicyVersion: text(policy, "metadata", "resourceVersion"), BindingVersion: text(binding, "metadata", "resourceVersion"),
+		})
+	}
+	return result, nil
+}
+
+func matchesElasticPlacementAdmission(current, desired object, owner string) bool {
+	kind := text(desired, "kind")
+	if !recoveredNativeObject(current, "admissionregistration.k8s.io/v1", kind, "") ||
+		text(current, "metadata", "name") != text(desired, "metadata", "name") ||
+		text(current, "metadata", "annotations", elasticEvacuationOwner) != owner {
+		return false
+	}
+	spec := maps.Clone(valueObject(current, "spec"))
+	if spec == nil {
+		return false
+	}
+	if kind == "ValidatingAdmissionPolicy" {
+		if !elasticPlacementPolicyCompiled(current) {
+			return false
+		}
+		constraints := maps.Clone(valueObject(spec, "matchConstraints"))
+		for _, field := range []string{"objectSelector", "namespaceSelector"} {
+			if selector, ok := constraints[field].(object); ok && len(selector) == 0 {
+				delete(constraints, field)
+			}
+		}
+		spec["matchConstraints"] = constraints
+	}
+	return reflect.DeepEqual(spec, valueObject(desired, "spec"))
+}
+
+func elasticPlacementPolicyCompiled(policy object) bool {
+	generation, known := value(policy, "metadata", "generation").(float64)
+	checking, checked := value(policy, "status", "typeChecking").(object)
+	warnings, hasWarnings := checking["expressionWarnings"]
+	warningList, valid := warnings.([]any)
+	return known && generation > 0 && value(policy, "status", "observedGeneration") == generation &&
+		checked && (!hasWarnings || valid && len(warningList) == 0)
 }
 
 // Close new Pod placements after draining, including a scheduler binding

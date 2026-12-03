@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 )
 
 func observeElasticEvacuation(ctx context.Context, c client, target elasticEvacuationTarget,
@@ -10,6 +11,10 @@ func observeElasticEvacuation(ctx context.Context, c client, target elasticEvacu
 	unverified := errors.New("the complete elastic evacuation inventory is unverified")
 	if !elasticNodeName.MatchString(target.Node) || readServers == nil {
 		return unverified
+	}
+	fences, err := readElasticPlacementFences(ctx, c, target)
+	if err != nil {
+		return err
 	}
 	storage, err := c.snapshot(ctx)
 	if err != nil {
@@ -60,6 +65,10 @@ func observeElasticEvacuation(ctx context.Context, c client, target elasticEvacu
 			version == "" || text(current, "metadata", "resourceVersion") != version {
 			return errors.New("the fenced elastic worker changed during the evacuation read")
 		}
+	}
+	currentFences, err := readElasticPlacementFences(ctx, c, target)
+	if err != nil || !slices.Equal(fences, currentFences) {
+		return errElasticPlacementFence
 	}
 	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -13,6 +14,8 @@ func TestElasticEvacuationReaderHoldsIncompleteOrMovingInventory(t *testing.T) {
 		name        string
 		missingKind string
 		changeNode  bool
+		changeFence bool
+		warnOnly    bool
 		want        bool
 	}{
 		{name: "fresh complete inventory", want: true},
@@ -20,6 +23,9 @@ func TestElasticEvacuationReaderHoldsIncompleteOrMovingInventory(t *testing.T) {
 		{name: "missing shard inventory", missingKind: "shards.longhorn.io"},
 		{name: "missing shard group inventory", missingKind: "shardgroups.longhorn.io"},
 		{name: "worker changes during the read", changeNode: true},
+		{name: "missing admission binding", missingKind: "validatingadmissionpolicybinding"},
+		{name: "warning-only admission binding", warnOnly: true},
+		{name: "admission policy changes during the read", changeFence: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			e := elasticEvacuationFixture()
@@ -39,6 +45,28 @@ func TestElasticEvacuationReaderHoldsIncompleteOrMovingInventory(t *testing.T) {
 					valueObject(item, "metadata")["resourceVersion"] = "9"
 				}
 			}
+			placement, err := elasticPlacementFences(e.Target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fences, fenceReads := map[string]object{}, map[string]int{}
+			for i, pair := range placement {
+				for j, item := range []object{pair.Policy, pair.Binding} {
+					meta := valueObject(item, "metadata")
+					meta["uid"] = fmt.Sprintf("aaaaaaaa-aaaa-4aaa-8aaa-%012d", 2*i+j+1)
+					meta["resourceVersion"] = "9"
+					if j == 0 {
+						meta["generation"] = 1
+						item["status"] = object{"observedGeneration": 1, "typeChecking": object{}}
+						constraints := valueObject(item, "spec", "matchConstraints")
+						constraints["namespaceSelector"], constraints["objectSelector"] = object{}, object{}
+					}
+					fences[strings.ToLower(text(item, "kind"))+"/"+text(item, "metadata", "name")] = item
+				}
+			}
+			if tt.warnOnly {
+				valueObject(placement[0].Binding, "spec")["validationActions"] = []any{"Warn"}
+			}
 			c := client{context: "admin@prod", run: func(_ context.Context, _ []byte, program string, args ...string) ([]byte, error) {
 				if program != "kubectl" || len(args) < 5 || args[2] != "get" {
 					t.Errorf("unexpected mutation or command: %s %v", program, args)
@@ -46,6 +74,14 @@ func TestElasticEvacuationReaderHoldsIncompleteOrMovingInventory(t *testing.T) {
 				}
 				if args[3] == tt.missingKind {
 					return nil, errors.New("missing fixture inventory")
+				}
+				key := args[3] + "/" + args[4]
+				if item := fences[key]; item != nil {
+					fenceReads[key]++
+					if tt.changeFence && fenceReads[key] == 2 {
+						valueObject(item, "metadata")["resourceVersion"] = "10"
+					}
+					return json.Marshal(item)
 				}
 				if strings.HasPrefix(args[4], "--") {
 					items, present := kinds[args[3]]
@@ -69,7 +105,7 @@ func TestElasticEvacuationReaderHoldsIncompleteOrMovingInventory(t *testing.T) {
 				}
 				return nil, errors.New("unexpected fixture object")
 			}}
-			err := observeElasticEvacuation(t.Context(), c, e.Target, func(context.Context, []object) ([]object, error) {
+			err = observeElasticEvacuation(t.Context(), c, e.Target, func(context.Context, []object) ([]object, error) {
 				return e.Servers, nil
 			})
 			if (err == nil) != tt.want {
