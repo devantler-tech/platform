@@ -1,0 +1,9 @@
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: agentic-engineer-claude
+  namespace: agentic-engineer
+spec:
+  egressPolicyRefs:
+    - name: agentic-engineer-claude-lane-store

@@ -8,19 +8,28 @@ An app can use an existing agent by referencing its namespace and name.
 The [schedule reconciler](../../apps/agent-schedules/) applies provider and role bindings to
 the kagent schedule records and is shared by the API and subscription Jobs.
 
-The kagent base supplies the Agent and AgentTemplate skeletons. The Claude
-base adds the Harness runtime type. Each provider sets
-its own model, runtime image, credentials, permissions, and storage. The
-Claude subscription binding also supplies the common model, sign-in, and
-egress for the canary, Engineer, and Improver.
-The ModelConfig reference is part of an AgentTemplate, so each provider
-renders its own template from the shared source.
-[kagent base](kagent/) · [Claude base](claude/) · [Subscription binding](claude-subscription/binding/)
+The [kagent template base](../../../../bases/infrastructure/agents/kagent/)
+supplies the AgentTemplate skeleton. The
+[Claude runtime base](../../../../bases/infrastructure/agents/claude/) adds
+the native Claude Harness and plugin mount for both Claude lanes. An
+AgentTemplate selects one ModelConfig, so provider bindings render their own
+templates from the shared source. Use the provider's name for its ModelConfig.
+Engineer and Improver share the [Claude subscription template and harness](claude-subscription/).
+Each Agent grants access to its own state store. Substrate keeps the sessions
+distinct and the harness selects the reviewed role from the compiled agent identity.
+
+The [GitHub policy source](../../../../bases/infrastructure/agents/github-egress/)
+defines the API and Git HTTPS grants. Each provider binds its own credential.
+The Claude API lane adds upload and download destinations, and both Claude
+subscription roles use the same read-only GitHub policy. The
+[role store base](../../../../bases/infrastructure/agents/role-store/) shares
+the store, credential generator, and policy definitions with each role's own
+volume, origin, and credential.
 
 | Provider | Current production configuration |
 | --- | --- |
 | [Claude API](claude-api/) | Agentic Engineer on the active kagent credit schedule. |
-| [Claude subscription](claude-subscription/) | Engineer and Improver share one subscription harness configuration. Their kagent schedules are paused pending production proof. |
+| [Claude subscription](claude-subscription/) | Engineer and Improver share a subscription template and harness. Each role has a dedicated state store. |
 | [Codex subscription](codex-subscription/) | Suspended ChatGPT sign-in and execution canary. The shared roles still need a production Codex binding. |
 
 The [kagent](../../../../bases/infrastructure/controllers/kagent/) and

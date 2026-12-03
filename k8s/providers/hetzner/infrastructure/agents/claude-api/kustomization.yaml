@@ -4,8 +4,9 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - ../../../../../bases/infrastructure/agents/claude/
   - ../../../../../bases/infrastructure/agents/github-egress/
+  - engineer/
+  - improver/
   - namespace-credentials.yaml
   - service-account-anthropic-federation.yaml
   - service-account-workers.yaml
@@ -45,6 +46,9 @@ patches:
       name: github
     patch: |-
       - op: replace
+        path: /metadata/name
+        value: claude-api-github
+      - op: replace
         path: /spec/destinations/0/authentication/secretKeyRef/name
         value: brokered-github-token
       - op: replace
@@ -72,30 +76,3 @@ patches:
       - op: add
         path: /spec/destinations/-
         value: {origin: https://release-assets.githubusercontent.com}
-  - path: agent.yaml
-    target:
-      kind: Agent
-      name: claude
-    options:
-      allowNameChange: true
-  - path: agent-template.yaml
-    target:
-      kind: AgentTemplate
-      name: claude
-    options:
-      allowNameChange: true
-  - path: harness.yaml
-  - target:
-      kind: Harness
-      name: claude
-    patch: |-
-      - op: add
-        path: /spec/env/0
-        value:
-          name: GH_TOKEN
-          value: kagent-credential-injected
-      - op: add
-        path: /spec/env/1
-        value:
-          name: KUBECONFIG
-          value: /opt/kagent-lane/kubeconfig

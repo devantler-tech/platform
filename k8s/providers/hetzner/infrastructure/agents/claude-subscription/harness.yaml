@@ -1,0 +1,29 @@
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Harness
+metadata:
+  name: claude-subscription
+  namespace: agentic-engineer
+spec:
+  substrate:
+    workerPoolRef:
+      name: claude-engineer
+    snapshotPolicy:
+      location: gs://ate-snapshots/claude-engineer/
+  env:
+    - name: LANE_PLUGIN_OCI
+      value: ""
+    - name: LANE_SIGN_IN_URL
+      value: http://claude-sign-in.kagent-credentials.svc.cluster.local:8080/token
+    - name: LANE_SWITCH_URL
+      value: https://api.github.com/repos/devantler-tech/monorepo/issues/5270
+    - name: CLAUDE_CODE_EFFORT_LEVEL
+      value: xhigh
+    - name: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
+      value: "1"
+    - name: LANE_MEMORY_STORE_BINDINGS
+      value: >-
+        [
+          {"agent":"agentic-engineer/agentic-engineer-claude","role":"agentic-engineer","origin":"http://agentic-engineer-claude-lane-store.agentic-engineer.svc.cluster.local:8080"},
+          {"agent":"agentic-engineer/agent-improver-claude","role":"agent-improver","origin":"http://agent-improver-claude-lane-store.agentic-engineer.svc.cluster.local:8080"}
+        ]
