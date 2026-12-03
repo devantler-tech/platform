@@ -22,17 +22,17 @@ func (r corootClickHouseCutoverRecord) creationAsset() (string, object, error) {
 	}
 	switch r.Creating {
 	case "copy-isolation-created", "copy-gate-created", "copy-pod-created":
-		copy, err := r.copyAssets()
+		copyAssets, err := r.copyAssets()
 		if err != nil {
 			return "", nil, err
 		}
 		switch r.Creating {
 		case "copy-isolation-created":
-			return "ciliumnetworkpolicy.cilium.io", copy.Isolation, nil
+			return "ciliumnetworkpolicy.cilium.io", copyAssets.Isolation, nil
 		case "copy-gate-created":
-			return "configmap", copy.Gate, nil
+			return "configmap", copyAssets.Gate, nil
 		default:
-			return "pod", copy.Pod, nil
+			return "pod", copyAssets.Pod, nil
 		}
 	}
 	pod, claim, err := corootClickHouseFences(r.Rebind, r.FenceUser)
