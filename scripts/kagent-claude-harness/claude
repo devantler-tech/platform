@@ -124,6 +124,26 @@ if [ "${lane_prompt}" = 1 ]; then
   done
 fi
 
+lane_role="${LANE_AGENT_ROLE:-}"
+if [ "${lane_prompt}" = 1 ] && [ -n "${lane_role}" ]; then
+  # A bound deployment selects a role from the reviewed image before sign-in.
+  case "${lane_role}" in
+    agentic-engineer | agent-improver) ;;
+    *)
+      echo "claude: the scheduled role is unknown; nothing was run" >&2
+      exit 1
+      ;;
+  esac
+  if [ -z "${LANE_SIGN_IN_URL:-}" ]; then
+    echo "claude: a scheduled role requires subscription sign-in; nothing was run" >&2
+    exit 1
+  fi
+  if [ ! -f "/opt/agent-plugins/agentic-engineering/agents/${lane_role}.agent.md" ]; then
+    echo "claude: the reviewed role is missing from the image; nothing was run" >&2
+    exit 1
+  fi
+fi
+
 if [ -z "${LANE_SIGN_IN_URL+set}" ]; then
   if [ "${lane_prompt}" = 1 ]; then
     lane_prepare_prompt_run
@@ -212,6 +232,11 @@ while [ "${lane_left}" -gt 0 ]; do
       ;;
   esac
   case "${lane_arg}" in
+    --agents | --plugin-dir | --mcp-config)
+      # For a bound role, only the baked plugin and the restricted tools below
+      # are loaded. The controller's default paths still serve the canary.
+      if [ -z "${lane_role}" ]; then set -- "$@" "${lane_arg}" "${lane_value}"; fi
+      ;;
     --resume)
       if [ "${lane_resumed}" = 1 ] || [ -z "${lane_value}" ]; then
         echo "claude: not exactly one session to go on with; nothing was run" >&2
@@ -231,6 +256,9 @@ while [ "${lane_left}" -gt 0 ]; do
     *) set -- "$@" "${lane_arg}" "${lane_value}" ;;
   esac
 done
+if [ -n "${lane_role}" ]; then
+  set -- "$@" --agent "agentic-engineering:${lane_role}"
+fi
 lane_prepare_prompt_run
 lane_settings="$(mktemp "${TMPDIR:-/tmp}/lane-settings.XXXXXX")"
 jq -es --argjson files "$((${lane_given:+1} + 1))" '

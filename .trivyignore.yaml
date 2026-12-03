@@ -118,7 +118,7 @@ misconfigurations:
       secrets in the key name, not secret material.
   - id: KSV-0109
     paths:
-      - k8s/providers/hetzner/apps/agentic-engineer/config-map-anthropic-proxy.yaml
+      - k8s/providers/hetzner/infrastructure/agents/claude-api/config-map-anthropic-proxy.yaml
     statement: >-
       The ConfigMap embeds the token-refresher script and Envoy configuration. Trivy matches the
       printf template that writes the fetched token to a file at runtime, not credential values.
@@ -521,7 +521,7 @@ misconfigurations:
       scanners disagreeing about one deliberate decision.
   - id: KSV-0113
     paths:
-      - k8s/bases/infrastructure/vault-config/role.yaml
+      - k8s/bases/infrastructure/openbao/config/role.yaml
     statement: >-
       This is a namespaced Role in the openbao namespace, bound to the openbao/vault-config
       ServiceAccount, and it fires twice because the grant is deliberately split. The read/write
@@ -554,7 +554,7 @@ misconfigurations:
       delete one.
   - id: KSV-0113
     paths:
-      - k8s/providers/hetzner/apps/agentic-engineer/github-token/role.yaml
+      - k8s/providers/hetzner/infrastructure/agents/claude-api/github-token/role.yaml
     statement: >-
       This is a namespaced Role in the agentic-engineer namespace, bound to the
       kagent-credentials/github-token-refresher ServiceAccount that keeps the agents' GitHub token
@@ -574,7 +574,7 @@ misconfigurations:
       because the answer to a patch is the whole object.
   - id: KSV-0113
     paths:
-      - k8s/providers/hetzner/apps/claude-engineer/github-token/role.yaml
+      - k8s/providers/hetzner/infrastructure/agents/claude-subscription/github-token/role.yaml
     statement: >-
       This is a namespaced Role in the agentic-engineer namespace, bound to the
       claude-credentials/github-token-refresher ServiceAccount that keeps the Claude lane's GitHub
@@ -618,7 +618,7 @@ misconfigurations:
   # this disposition does not borrow it. It stands on the image-defined identity alone.
   - id: KSV-0020
     paths:
-      - k8s/bases/infrastructure/vault-config/job.yaml
+      - k8s/bases/infrastructure/openbao/config/job.yaml
     statement: >-
       UID 100 is the identity the openbao image itself DEFINES: its /etc/passwd carries
       openbao:x:100:1000::/home/openbao and its /etc/group carries openbao:x:1000, both read
@@ -663,8 +663,8 @@ misconfigurations:
   #
   - id: KSV-0020
     paths:
-      - k8s/bases/infrastructure/vault-backup/job.yaml
-      - k8s/bases/infrastructure/vault-backup/cron-job.yaml
+      - k8s/bases/infrastructure/openbao/backup/job.yaml
+      - k8s/bases/infrastructure/openbao/backup/cron-job.yaml
     statement: >-
       UID 100 is the identity the openbao image itself DEFINES, measured against the same pinned
       digest these workloads share with the vault-config Job: /etc/passwd carries
@@ -691,8 +691,8 @@ misconfigurations:
   # remains present. Identical bytes copied to an unlisted probe path must continue to report.
   - id: KSV-0021
     paths:
-      - k8s/bases/infrastructure/vault-backup/job.yaml
-      - k8s/bases/infrastructure/vault-backup/cron-job.yaml
+      - k8s/bases/infrastructure/openbao/backup/job.yaml
+      - k8s/bases/infrastructure/openbao/backup/cron-job.yaml
     statement: >-
       Primary GID 1000 is the group the digest-pinned openbao image defines for its snapshot
       container: /etc/passwd carries openbao:x:100:1000 and /etc/group carries openbao:x:1000.
@@ -735,7 +735,7 @@ misconfigurations:
   # only" premise is not available here and is not borrowed.
   - id: KSV-0021
     paths:
-      - k8s/bases/infrastructure/vault-config/job.yaml
+      - k8s/bases/infrastructure/openbao/config/job.yaml
     statement: >-
       GID 1000 is the group the openbao image itself DEFINES — /etc/group carries openbao:x:1000
       and /etc/passwd carries openbao:x:100:1000, both read from the pinned DIGEST rather than the
@@ -768,9 +768,9 @@ misconfigurations:
   # nothing but 2000:2000 runs here and that the images are still the measured digest.
   - id: KSV-0020
     paths:
-      - k8s/bases/apps/private-mail/stateful-set.yaml
-      - k8s/bases/apps/private-mail-administration/patches/serve-after-initialization.yaml
-      - k8s/bases/apps/private-mail-proxy-identity/patches/add-client-proxy.yaml
+      - k8s/bases/apps/mail/server/stateful-set.yaml
+      - k8s/bases/apps/mail/administration/patches/serve-after-initialization.yaml
+      - k8s/bases/apps/mail/client-identity/proxy/patches/add-client-proxy.yaml
     statement: >-
       UID 2000 is the stalwart user the digest-pinned Stalwart image defines and runs as; the
       bootstrap image is built from that digest with USER 2000:2000, and the mail store on the data
@@ -778,9 +778,9 @@ misconfigurations:
       runs at it and that the measured image digest is unchanged.
   - id: KSV-0021
     paths:
-      - k8s/bases/apps/private-mail/stateful-set.yaml
-      - k8s/bases/apps/private-mail-administration/patches/serve-after-initialization.yaml
-      - k8s/bases/apps/private-mail-proxy-identity/patches/add-client-proxy.yaml
+      - k8s/bases/apps/mail/server/stateful-set.yaml
+      - k8s/bases/apps/mail/administration/patches/serve-after-initialization.yaml
+      - k8s/bases/apps/mail/client-identity/proxy/patches/add-client-proxy.yaml
     statement: >-
       GID 2000 is the stalwart group the same digest-pinned image defines (/etc/group
       stalwart:x:2000) and that the UID entry above runs with; fsGroup 2000 owns the mail store.
@@ -794,8 +794,8 @@ misconfigurations:
   # (`setcap -r` in scripts/private-mail-config/Dockerfile) and adds nothing.
   - id: KSV-0022
     paths:
-      - k8s/bases/apps/private-mail/stateful-set.yaml
-      - k8s/bases/apps/private-mail-administration/patches/serve-after-initialization.yaml
+      - k8s/bases/apps/mail/server/stateful-set.yaml
+      - k8s/bases/apps/mail/administration/patches/serve-after-initialization.yaml
     statement: >-
       The Stalwart binary's effective file capability requires NET_BIND_SERVICE in the bounding
       set for it to execute at all; each container drops every other capability and runs as the
@@ -809,9 +809,9 @@ misconfigurations:
   # digest-pinned. Writing the digest into these files as well would leave copies to keep in step.
   - id: KSV-0013
     paths:
-      - k8s/bases/apps/private-mail-administration/patches/serve-after-initialization.yaml
-      - k8s/bases/apps/private-mail-proxy-identity/patches/add-client-proxy.yaml
-      - k8s/providers/hetzner/apps/private-mail/cron-job-drift-check.yaml
+      - k8s/bases/apps/mail/administration/patches/serve-after-initialization.yaml
+      - k8s/bases/apps/mail/client-identity/proxy/patches/add-client-proxy.yaml
+      - k8s/providers/hetzner/apps/mail/server/cron-job-drift-check.yaml
     statement: >-
       The files name only the image repository; the kustomization's images transformer and
       replacements pin every rendered container to the signed bootstrap image digest.
@@ -823,8 +823,8 @@ misconfigurations:
   # overlays build on.
   - id: KSV-0118
     paths:
-      - k8s/bases/apps/private-mail-proxy-identity/patches/add-client-proxy.yaml
-      - k8s/providers/hetzner/apps/private-mail/patches/serve-from-encrypted-storage.yaml
+      - k8s/bases/apps/mail/client-identity/proxy/patches/add-client-proxy.yaml
+      - k8s/providers/hetzner/apps/mail/server/patches/serve-from-encrypted-storage.yaml
     statement: >-
       These patches add a hardened container or change volumes on a StatefulSet whose pod
       securityContext is set by serve-after-initialization; the rendered pod does not use the
@@ -844,10 +844,10 @@ misconfigurations:
   # https://github.com/aquasecurity/trivy/discussions/11784: remove these entries once that is fixed.
   - id: KSV-0036
     paths:
-      - k8s/bases/infrastructure/vault-backup/job.yaml
-      - k8s/bases/infrastructure/vault-backup/cron-job.yaml
+      - k8s/bases/infrastructure/openbao/backup/job.yaml
+      - k8s/bases/infrastructure/openbao/backup/cron-job.yaml
       - k8s/bases/infrastructure/coroot/components/security-progress/deployment.yaml
-      - k8s/providers/hetzner/apps/agentic-engineer/deployment-cluster-reader.yaml
+      - k8s/providers/hetzner/infrastructure/agents/claude-api/deployment-cluster-reader.yaml
       - k8s/providers/hetzner/apps/oidc-issuer/deployment.yaml
     statement: >-
       The pods disable token automounting and project a short-lived token only into the container
@@ -858,8 +858,8 @@ misconfigurations:
   # replace no real lookup: no resolver is reachable. The lane's test compares them with the proxy's list.
   - id: KSV-0007
     paths:
-      - k8s/providers/hetzner/apps/codex-engineer/cron-job.yaml
-      - k8s/providers/hetzner/apps/codex-engineer/job.yaml
+      - k8s/providers/hetzner/infrastructure/agents/codex-subscription/cron-job.yaml
+      - k8s/providers/hetzner/infrastructure/agents/codex-subscription/job.yaml
     statement: >-
       The hosts file is the lane's only name resolution, by design, and leads to its egress proxy.
 

@@ -72,6 +72,8 @@ func main() {
 		authorization = authorizeCorootKeeperObservation(os.Getenv)
 	case observeCorootClickHouseOperation:
 		authorization = authorizeCorootClickHouseObservation(os.Getenv)
+	case corootClickHouseStageOperation:
+		_, _, authorization = authorizeCorootClickHouseStage(os.Getenv)
 	case corootKeeperCutoverOperation:
 		_, authorization = authorizeCorootKeeperCutover(os.Getenv)
 	case transferCorootKeeperOperation:
@@ -80,6 +82,8 @@ func main() {
 		_, _, authorization = authorizeOpenBaoPair(os.Getenv)
 	case openBaoPairResumeOperation:
 		_, _, authorization = authorizeOpenBaoPairResume(os.Getenv)
+	case openBaoStageRetirementOperation:
+		_, authorization = authorizeOpenBaoStageRetirement(os.Getenv)
 	case cnpgArchiveProofOperation:
 		authorization = authorizeCNPGArchiveProof(os.Getenv)
 	case umamiArchiveIsolationResumeOperation:
@@ -342,7 +346,7 @@ func main() {
 		if binding.State.InRecovery {
 			role = "standby"
 		}
-		fmt.Printf("CNPG_STREAM_SOURCE=VERIFIED role=%s tlsRefs=BOUND tlsHandshake=UNVERIFIED walSenders=AVAILABLE storage=BOUND writes=0\n", role)
+		fmt.Printf("CNPG_STREAM_SOURCE=VERIFIED role=%s tlsRefs=BOUND tlsHandshake=VERIFIED walSenders=AVAILABLE storage=BOUND writes=0\n", role)
 		return
 	}
 	if operation == observeCorootKeeperOperation {
@@ -369,6 +373,22 @@ func main() {
 		}
 		fmt.Printf("COROOT_CLICKHOUSE_STORAGE=VERIFIED members=2 providerVolumes=2 tables=%d replicated=%d local=%d views=%d maxReplicaDelaySeconds=%d writes=0\n",
 			receipt.Tables, receipt.Replicated, receipt.Local, receipt.Views, receipt.MaxReplicaDelaySeconds)
+		for ordinal, confirmation := range receipt.CopyConfirmation {
+			fmt.Printf("COROOT_CLICKHOUSE_COPY_SCOPE ordinal=%d confirmation=%s\n", ordinal, confirmation)
+		}
+		return
+	}
+	if operation == corootClickHouseStageOperation {
+		ordinal, confirmation, err := authorizeCorootClickHouseStage(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			_, err = runCorootClickHouseStage(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), ordinal, confirmation)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("COROOT_CLICKHOUSE_STAGE=VERIFIED ordinal=%d replicas=3 source=UNCHANGED\n", ordinal)
 		return
 	}
 	if operation == corootKeeperCutoverOperation {
@@ -428,6 +448,19 @@ func main() {
 		} else {
 			fmt.Println("OPENBAO_ORIGINAL_PAIR=RESTORED volumes=2 raft=VERIFIED")
 		}
+		return
+	}
+	if operation == openBaoStageRetirementOperation {
+		input, err := authorizeOpenBaoStageRetirement(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = runOpenBaoStageRetirement(ctx, c, input, os.Getenv("HCLOUD_TOKEN"), os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "OpenBao stage retirement held:", err)
+			os.Exit(1)
+		}
+		fmt.Println("OPENBAO_STAGING_VOLUME=RETIRED volumeCount=1 servingPair=VERIFIED providerOriginals=RETAINED")
 		return
 	}
 	if operation == temporaryReserveObservation {

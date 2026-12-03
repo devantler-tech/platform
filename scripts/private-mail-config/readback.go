@@ -6,6 +6,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
@@ -117,8 +118,15 @@ func policyMatches(want, actual any, key string) bool {
 type management struct {
 	client *http.Client
 	// user defaults to the recovery administrator the bootstrap starts.
-	url, user, password string
+	url, user, password, apiKey string
 }
+
+// managementRequestError carries only a fixed diagnostic or an HTTP status.
+// The response body, endpoint and underlying transport error stay private.
+type managementRequestError string
+
+func (e managementRequestError) Error() string { return string(e) }
+func (e managementRequestError) Unwrap() error { return errConfiguration }
 
 func (m management) request(ctx context.Context, path string, body []byte) ([]byte, error) {
 	method := http.MethodGet
@@ -129,20 +137,27 @@ func (m management) request(ctx context.Context, path string, body []byte) ([]by
 	if err != nil {
 		return nil, errConfiguration
 	}
-	user := m.user
-	if user == "" {
-		user = "bootstrap"
+	if m.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+m.apiKey)
+	} else {
+		user := m.user
+		if user == "" {
+			user = "bootstrap"
+		}
+		req.SetBasicAuth(user, m.password)
 	}
-	req.SetBasicAuth(user, m.password)
 	req.Header.Set("Content-Type", "application/json")
 	response, err := m.client.Do(req)
 	if err != nil {
-		return nil, errConfiguration
+		return nil, managementRequestError("request failed")
 	}
 	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		return nil, managementRequestError(fmt.Sprintf("HTTP %d", response.StatusCode))
+	}
 	b, err := io.ReadAll(io.LimitReader(response.Body, 262145))
-	if err != nil || len(b) > 262144 || response.StatusCode != http.StatusOK {
-		return nil, errConfiguration
+	if err != nil || len(b) > 262144 {
+		return nil, managementRequestError("invalid response body")
 	}
 	return b, nil
 }

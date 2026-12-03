@@ -52,8 +52,10 @@ or a managed-service equivalent.
 
 ## Start here
 
-- **Explore the design:** read the [architecture guide](docs/architecture.md),
-  then browse [shared components](k8s/bases),
+- **Find a service:** use the [GitOps service index](docs/architecture.md#find-a-service)
+  to locate its shared manifests, production overrides, and runbook.
+- **Explore the design:** read the [architecture guide](docs/architecture.md)
+  and browse [shared components](k8s/bases),
   [provider overlays](k8s/providers), and [cluster definitions](k8s/clusters).
 - **Build your own platform:** follow the template's
   [bootstrap guide](https://github.com/devantler-tech/platform-template/blob/main/docs/BOOTSTRAP.md).

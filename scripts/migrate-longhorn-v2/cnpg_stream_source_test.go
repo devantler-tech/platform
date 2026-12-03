@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -46,6 +47,29 @@ func TestCNPGStreamSourcePinsTheReplicaAndItsTLSNames(t *testing.T) {
 	}
 }
 
+func TestCNPGStreamIdentityRequiresTheSameHistoryAndProgress(t *testing.T) {
+	expected := postgresState{SystemID: "765432109876543210", Timeline: "3", InRecovery: true, ReplayLSN: "0/ABC"}
+	for _, tt := range []struct {
+		name, row string
+		valid     bool
+	}{
+		{name: "same history and replay point", row: "765432109876543210|3|0/ABC|\n", valid: true},
+		{name: "same history with progress", row: "765432109876543210|3|0/ABD|\n", valid: true},
+		{name: "different system", row: "765432109876543211|3|0/ABD|\n"},
+		{name: "different timeline", row: "765432109876543210|4|0/ABD|\n"},
+		{name: "behind last observation", row: "765432109876543210|3|0/ABB|\n"},
+		{name: "nonphysical connection", row: "765432109876543210|3|0/ABD|postgres\n"},
+		{name: "extra row", row: "765432109876543210|3|0/ABD|\n765432109876543210|3|0/ABD|\n"},
+		{name: "malformed WAL position", row: "765432109876543210|3|INVALID|\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := matchesCNPGStreamIdentity([]byte(tt.row), expected); got != tt.valid {
+				t.Fatalf("replication identity matched=%t, want %t", got, tt.valid)
+			}
+		})
+	}
+}
+
 func TestCNPGStreamSourceRejectsASwitchoverDuringTheFinalProbe(t *testing.T) {
 	for _, switchover := range []bool{false, true} {
 		t.Run(strconv.FormatBool(switchover), func(t *testing.T) {
@@ -80,6 +104,7 @@ func TestCNPGStreamSourceRejectsASwitchoverDuringTheFinalProbe(t *testing.T) {
 					"kubernetesStatus": object{"pvName": pvName, "namespace": namespace, "pvcName": claimName}}}
 			roleChanged := false
 			physicalReads := 0
+			tlsProbes := 0
 			c := client{context: "admin@prod", run: func(_ context.Context, input []byte, program string, args ...string) ([]byte, error) {
 				if len(input) != 0 {
 					t.Fatal("the source observation attempted a write")
@@ -91,6 +116,15 @@ func TestCNPGStreamSourceRejectsASwitchoverDuringTheFinalProbe(t *testing.T) {
 					t.Fatal("unexpected command")
 				}
 				if args[2] == "exec" {
+					if args[len(args)-1] == "--command=IDENTIFY_SYSTEM" {
+						tlsProbes++
+						if args[3] != claimName || !slices.Contains(args, "PGSSLMODE=verify-full") ||
+							!slices.Contains(args, "PGSSLCERTMODE=require") || !slices.Contains(args, "PGPASSFILE=/dev/null") {
+							t.Fatal("the read did not bind the exact standby and certificate authentication")
+						}
+						state := fixture.States[claimName]
+						return []byte(state.SystemID + "|" + state.Timeline + "|" + state.ReplayLSN + "|\n"), nil
+					}
 					if args[len(args)-1] == "--command="+postgresStateSQL {
 						physicalReads++
 						if physicalReads == 6 && switchover {
@@ -132,8 +166,8 @@ func TestCNPGStreamSourceRejectsASwitchoverDuringTheFinalProbe(t *testing.T) {
 				return nil, errors.New("unexpected read")
 			}}
 			binding, err := resolveCNPGStreamSource(t.Context(), c, name, source)
-			if physicalReads != 6 {
-				t.Fatalf("did not reach the final SQL probe: probes=%d error=%v", physicalReads, err)
+			if physicalReads != 6 || tlsProbes != 1 {
+				t.Fatalf("incomplete stream read: physical probes=%d TLS probes=%d error=%v", physicalReads, tlsProbes, err)
 			}
 			if switchover {
 				if err == nil {

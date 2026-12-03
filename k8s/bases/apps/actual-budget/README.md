@@ -83,7 +83,7 @@ the **password of record** (in OpenBao) so it survives DR:
 
 1. Store the password in OpenBao at `apps/actual-budget/encryption`
    (property `password`). The path is seeded create-only with a placeholder by
-   [`push-secret-seed-actual-budget-encryption.yaml`](../../infrastructure/vault-seed/push-secret-seed-actual-budget-encryption.yaml);
+   [`push-secret-seed-actual-budget-encryption.yaml`](../../infrastructure/openbao/seed/push-secret-seed-actual-budget-encryption.yaml);
    type the real password in via the OpenBao UI/CLI. Nothing in-cluster reads it
    back — it exists only as the durable record of the password.
 2. In the Actual web UI: open the budget → **Settings → Show advanced settings →

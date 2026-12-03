@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"path"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -31,11 +34,22 @@ SELECT database AS Database, table AS Name, engine AS Engine,
        active_replicas AS ActiveReplicas, total_replicas AS TotalReplicas,
        empty(last_queue_update_exception) AS QueueErrorAbsent,
        toUInt32OrZero(extract(last_queue_update_exception, '^Code: ([0-9]+)[. ]')) AS QueueErrorCode,
+       toUnixTimestamp(last_queue_update) AS LastQueueUpdateUnix,
+       toString(log_max_index) AS LogMaximum, toString(log_pointer) AS LogPointer,
+       toString(queue_size) AS QueueDepth, toString(future_parts) AS FutureParts,
+       toString(lost_part_count) AS LostParts,
        empty(zookeeper_exception) AS KeeperErrorAbsent
 FROM system.replicas
 WHERE database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema')
 ORDER BY database, table
 LIMIT 2049
+FORMAT JSONEachRow`
+
+const corootClickHouseKeeperErrorQuery = `
+SELECT toUnixTimestamp(max(last_error_time)) AS LastErrorUnix,
+       toUnixTimestamp(now()) AS ReadAtUnix
+FROM system.errors
+WHERE code = 999 AND remote = 0 AND value > 0
 FORMAT JSONEachRow`
 
 type corootClickHouseSource struct {
@@ -100,6 +114,21 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 		if err != nil {
 			return none, fmt.Errorf("invalid replica response for member %d: %w", i, err)
 		}
+		if slices.ContainsFunc(replicas[i], corootClickHouseReplica.hasKeeperQueueError) {
+			// Read the local error ledger after the queue snapshot. An error
+			// raised during that snapshot must still hold the observation.
+			rawErrors, err := c.readCorootClickHouseCatalog(ctx, member, corootClickHouseKeeperErrorQuery)
+			if err != nil {
+				return none, fmt.Errorf("could not read the Keeper error time for member %d: %w", i, errCorootClickHouseStorage)
+			}
+			times, err := readClickHouseStorageRows[corootClickHouseKeeperError](rawErrors)
+			if err != nil || len(times) != 1 {
+				return none, fmt.Errorf("invalid Keeper error time response for member %d: %w", i, errCorootClickHouseStorage)
+			}
+			for j := range replicas[i] {
+				replicas[i][j].keeperError = times[0]
+			}
+		}
 	}
 	after, err := readCorootClickHouseSources(ctx, c)
 	if err != nil || before != after {
@@ -108,13 +137,24 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 	if sourceCurrent(ctx, c.run, source) != nil || !commandContextActive(ctx) {
 		return none, fmt.Errorf("could not verify current main after the read: %w", errCorootClickHouseStorage)
 	}
-	return classifyCorootClickHouseStorage(names, tables, replicas)
+	summary, err := classifyCorootClickHouseStorage(names, tables, replicas)
+	if err != nil {
+		return none, err
+	}
+	for ordinal := range summary.CopyConfirmation {
+		confirmation, err := corootClickHouseCopyConfirmation(before, ordinal)
+		if err != nil {
+			return none, err
+		}
+		summary.CopyConfirmation[ordinal] = confirmation
+	}
+	return summary, nil
 }
 
 func (c client) readCorootClickHouseCatalog(ctx context.Context, member corootClickHouseSource, query string) ([]byte, error) {
 	if c.context != "admin@prod" || member.Pod.Namespace != corootClickHouseNamespace || !isolationUID.MatchString(member.Pod.UID) ||
 		(member.Pod.Name != corootClickHouseController+"-0" && member.Pod.Name != corootClickHouseController+"-1") ||
-		(query != corootClickHouseTablesQuery && query != corootClickHouseReplicasQuery) {
+		(query != corootClickHouseTablesQuery && query != corootClickHouseReplicasQuery && query != corootClickHouseKeeperErrorQuery) {
 		return nil, errCorootClickHouseStorage
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -270,12 +310,21 @@ func corootClickHousePodUsesSource(pod object, controller benchmarkResource, rev
 		return false
 	}
 	mounts, _ := value(container, "volumeMounts").([]any)
+	const root = "/var/lib/clickhouse"
+	found := false
 	for _, raw := range mounts {
 		mount, _ := raw.(object)
-		if text(mount, "name") == "data" && text(mount, "mountPath") == "/var/lib/clickhouse" &&
-			text(mount, "subPath") == "" && text(mount, "subPathExpr") == "" && value(mount, "readOnly") != true {
-			return true
+		mountPath := path.Clean(text(mount, "mountPath"))
+		switch {
+		case mountPath == root:
+			if found || text(mount, "name") != "data" || text(mount, "mountPath") != root ||
+				text(mount, "subPath") != "" || text(mount, "subPathExpr") != "" || !falseOrAbsent(value(mount, "readOnly")) {
+				return false
+			}
+			found = true
+		case !path.IsAbs(mountPath), mountPath == "/", strings.HasPrefix(mountPath, root+"/"), strings.HasPrefix(root, mountPath+"/"):
+			return false
 		}
 	}
-	return false
+	return found
 }

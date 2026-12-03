@@ -50,8 +50,8 @@ readonly IGNOREFILE="$REPO_ROOT/.trivyignore.yaml"
 readonly MEGALINTER_CONFIG="$REPO_ROOT/.mega-linter.yml"
 readonly UID_CHECK_ID='KSV-0020'
 readonly GID_CHECK_ID='KSV-0021'
-readonly JOB_PATH='k8s/bases/infrastructure/vault-backup/job.yaml'
-readonly CRON_PATH='k8s/bases/infrastructure/vault-backup/cron-job.yaml'
+readonly JOB_PATH='k8s/bases/infrastructure/openbao/backup/job.yaml'
+readonly CRON_PATH='k8s/bases/infrastructure/openbao/backup/cron-job.yaml'
 readonly WORKLOAD_PATHS=("$JOB_PATH" "$CRON_PATH")
 readonly PROBE_PATH='k8s/bases/apps/trivyignore-vault-backup-probe/job.yaml'
 # The disposition rests on account data measured from THIS digest -- /etc/passwd's
@@ -75,11 +75,11 @@ readonly EXPECTED_LOW_CONTAINER_NAME='snapshot'
 readonly REVIEWED_ELSEWHERE=(
   'k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml'
   'k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml'
-  'k8s/bases/infrastructure/vault-config/job.yaml'
+  'k8s/bases/infrastructure/openbao/config/job.yaml'
   # Stalwart's image-baked identity, guarded by test-trivyignore-private-mail-identity-boundary.sh.
-  'k8s/bases/apps/private-mail/stateful-set.yaml'
-  'k8s/bases/apps/private-mail-administration/patches/serve-after-initialization.yaml'
-  'k8s/bases/apps/private-mail-proxy-identity/patches/add-client-proxy.yaml'
+  'k8s/bases/apps/mail/server/stateful-set.yaml'
+  'k8s/bases/apps/mail/administration/patches/serve-after-initialization.yaml'
+  'k8s/bases/apps/mail/client-identity/proxy/patches/add-client-proxy.yaml'
 )
 
 # A Job keeps its pod spec one level down; a CronJob keeps it under jobTemplate. Selecting whichever

@@ -27,7 +27,7 @@ func TestPinnedOpenBaoPreservesValuesAndVersions(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Fatal("native container proof requires Linux host networking")
 	}
-	manifest, err := os.ReadFile(filepath.Join(repositoryRoot(), "k8s/bases/infrastructure/vault-config/job.yaml"))
+	manifest, err := os.ReadFile(filepath.Join(repositoryRoot(), "k8s/bases/infrastructure/openbao/config/job.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

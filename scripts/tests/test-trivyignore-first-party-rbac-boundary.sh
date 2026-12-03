@@ -45,7 +45,7 @@ readonly kro_tenant='k8s/bases/infrastructure/resource-graph-definitions/tenant/
 readonly kro_webapp='k8s/bases/infrastructure/resource-graph-definitions/webapp/cluster-role.yaml'
 readonly kro_release='k8s/bases/infrastructure/controllers/kro/helm-release.yaml'
 readonly kyverno_role='k8s/bases/infrastructure/controllers/kyverno/role.yaml'
-readonly vault_config_role='k8s/bases/infrastructure/vault-config/role.yaml'
+readonly vault_config_role='k8s/bases/infrastructure/openbao/config/role.yaml'
 
 status=0
 
@@ -103,9 +103,9 @@ readonly reviewed_pairs=(
   # Premises asserted in section 6 below.
   "KSV-0113:k8s/bases/infrastructure/substrate/role.yaml"
   "KSV-0113:k8s/providers/hetzner/apps/customer-identity/role.yaml"
-  "KSV-0113:k8s/providers/hetzner/apps/agentic-engineer/github-token/role.yaml"
+  "KSV-0113:k8s/providers/hetzner/infrastructure/agents/claude-api/github-token/role.yaml"
   "KSV-0113:k8s/providers/hetzner/apps/github-config-token/role.yaml"
-  "KSV-0113:k8s/providers/hetzner/apps/claude-engineer/github-token/role.yaml"
+  "KSV-0113:k8s/providers/hetzner/infrastructure/agents/claude-subscription/github-token/role.yaml"
   "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-csi-sidecars.yaml"
   "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-csi-plugin.yaml"
   "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-engine-image.yaml"
@@ -390,11 +390,11 @@ assert_single_rule_role KSV-0113 'k8s/bases/infrastructure/substrate/role.yaml' 
   'substrate-actor-id-ca,substrate-actor-id-jwt,substrate-egress-mitm-ca,substrate-service-dns-ca,substrate-pod-identity-ca,substrate-postgres-ca' 'get'
 assert_single_rule_role KSV-0113 'k8s/providers/hetzner/apps/customer-identity/role.yaml' customer-identity '/secrets' \
   'customer-dex-zitadel-client,business-portal-zitadel-token' 'get patch'
-assert_single_rule_role KSV-0113 'k8s/providers/hetzner/apps/agentic-engineer/github-token/role.yaml' agentic-engineer '/secrets' \
+assert_single_rule_role KSV-0113 'k8s/providers/hetzner/infrastructure/agents/claude-api/github-token/role.yaml' agentic-engineer '/secrets' \
   'brokered-github-token' 'patch'
 assert_single_rule_role KSV-0113 'k8s/providers/hetzner/apps/github-config-token/role.yaml' github-config '/secrets' \
   'brokered-github-credentials' 'patch'
-assert_single_rule_role KSV-0113 'k8s/providers/hetzner/apps/claude-engineer/github-token/role.yaml' agentic-engineer '/secrets' \
+assert_single_rule_role KSV-0113 'k8s/providers/hetzner/infrastructure/agents/claude-subscription/github-token/role.yaml' agentic-engineer '/secrets' \
   'brokered-claude-github-token' 'patch'
 readonly war_role='k8s/providers/hetzner/apps/world-at-ruin/role-operator.yaml'
 assert_single_rule_role KSV-0053 "$war_role" world-at-ruin '/pods/portforward,pods/exec' '' 'create'

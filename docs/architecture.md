@@ -22,6 +22,32 @@ on the default branch.
   in the configuration.
 - Config: [`ksail.prod.yaml`](../ksail.prod.yaml)
 
+To see a change across the full production overlay, use the
+[rendered GitOps preview](validation.md#preview-the-effective-gitops-configuration).
+
+## Find a service
+
+Start with the shared manifests for a change that applies to every consumer.
+Use the provider overlay for a difference specific to that environment.
+
+| Service | Shared manifests | Production configuration | Flux stage and runbook |
+| --- | --- | --- | --- |
+| Mail (Stalwart) | [Mail packages](../k8s/bases/apps/mail) | [Mail entrypoint](../k8s/providers/hetzner/apps/mail) | `apps`. [Mail operations](../k8s/bases/apps/mail/README.md#operations) |
+| Webmail (Bulwark) | | [Bulwark](../k8s/providers/hetzner/apps/bulwark) | `apps`. [Company email](adr/email.md) |
+| OpenBao | [Release](../k8s/bases/infrastructure/controllers/openbao) · [Configuration and jobs](../k8s/bases/infrastructure/openbao) | [Release patches](../k8s/providers/hetzner/infrastructure/controllers/openbao) · [Backup and seed](../k8s/providers/hetzner/infrastructure/openbao) | Release in `infrastructure-controllers`. Configuration in `infrastructure`. [Secret rotation](secret-rotation.md) |
+| Coroot | [Operator](../k8s/bases/infrastructure/controllers/coroot) · [Instance](../k8s/bases/infrastructure/coroot) | [Add-ons and patches](../k8s/providers/hetzner/infrastructure/coroot) | Operator in `infrastructure-controllers`. Instance and add-ons in `infrastructure`. [Alerting](dr/alerting.md) |
+| Networking and ingress | [Cilium](../k8s/bases/infrastructure/controllers/cilium) · [Gateway](../k8s/bases/infrastructure/gateway) | [Cilium patches](../k8s/providers/hetzner/infrastructure/controllers/cilium) · [External DNS](../k8s/providers/hetzner/infrastructure/external-dns) | Cilium in `infrastructure-controllers`. Gateway and external DNS in `infrastructure`. [Cilium notes](../k8s/bases/infrastructure/controllers/cilium) |
+| Sign-in (Dex) | [Dex](../k8s/bases/infrastructure/controllers/dex) | [Dex patches](../k8s/providers/hetzner/infrastructure/controllers/dex) | `infrastructure-controllers`. [Cluster access](oidc-kubectl.md) |
+| Block storage (Longhorn) | | [Longhorn](../k8s/providers/hetzner/infrastructure/controllers/longhorn) | `infrastructure-controllers`. [Storage and retention](deletion-and-data-retention.md) |
+| Homepage | [Homepage](../k8s/bases/apps/homepage) | [Homepage patches](../k8s/providers/hetzner/apps/homepage) | `apps`. The [base configuration](../k8s/bases/apps/homepage/config-map.yaml) defines the dashboard. |
+| Device management (FleetDM) | [Fleet server](../k8s/bases/infrastructure/fleetdm) | [Storage and operator access](../k8s/providers/hetzner/infrastructure/fleetdm) | `infrastructure`. [Server setup](../k8s/bases/infrastructure/fleetdm/README.md) |
+| Tenant apps | [Shared app registrations](../k8s/bases/apps) | [Production apps](../k8s/providers/hetzner/apps) | `apps` registers the tenant. The tenant repository owns its application manifests. [Tenant onboarding](TENANTS.md) |
+
+The [Docker app assembly](../k8s/providers/docker/apps/kustomization.yaml)
+documents local opt-ins. The [Hetzner app assembly](../k8s/providers/hetzner/apps/kustomization.yaml)
+lists production apps and marks opt-in fixtures such as the user namespace
+storage smoke test.
+
 ## Platform components
 
 A high-level inventory of what Flux reconciles onto the cluster. The manifests
@@ -66,10 +92,10 @@ ships only core controllers by default and makes additional components opt-in.
 
 Application manifests live in [`k8s/bases/apps/`](../k8s/bases/apps).
 
-- Homepage (dashboard), Umami (analytics), Actual Budget (budgeting), `whoami`
-  (debug)
-- The [apps assembly](../k8s/bases/apps/kustomization.yaml) declares which
-  optional applications are enabled.
+- Homepage (dashboard), Umami (analytics), Actual Budget (budgeting), and
+  `whoami` (debug) are in the [shared apps assembly](../k8s/bases/apps/kustomization.yaml).
+- Mail (Stalwart) and webmail (Bulwark) are selected by the
+  [production apps assembly](../k8s/providers/hetzner/apps/kustomization.yaml).
 - **Tenants** — apps deployed from their own repositories (`ascoachingogvaner`,
   `wedding-app`); see [`docs/TENANTS.md`](TENANTS.md)
 
@@ -144,19 +170,29 @@ graph LR
   hetzner --> bases
 ```
 
-Second, Flux applies those layers in order, each waiting for the one before it
-to come up:
+The [shared Flux definitions](../k8s/clusters/base) set the reconciliation
+order. The [production overlay](../k8s/clusters/prod/kustomization.yaml) adds
+three Kustomizations that depend on `apps`.
 
 ```mermaid
 graph TB
   bootstrap["bootstrap"]
+  fluxInstance["flux-instance"]
   controllers["infrastructure-controllers"]
   infra["infrastructure"]
   apps["apps"]
+  broker["github-broker (prod)"]
+  tokens["github-tokens (prod)"]
+  health["platform-health (prod)"]
 
+  fluxInstance -- "depends on" --> bootstrap
   controllers -- "depends on" --> bootstrap
+  controllers -- "depends on" --> fluxInstance
   infra -- "depends on" --> controllers
   apps -- "depends on" --> infra
+  broker -- "depends on" --> apps
+  tokens -- "depends on" --> apps
+  health -- "depends on" --> apps
 ```
 
 The controllers, infrastructure, and apps layers have matching folders under
@@ -164,13 +200,13 @@ The controllers, infrastructure, and apps layers have matching folders under
 example, is backed by `k8s/providers/<provider-name>/infrastructure/` and
 `k8s/bases/infrastructure/`.
 
-Bootstrap is cluster-specific: its Kustomization maps to
-`k8s/clusters/<cluster-name>/bootstrap/`, not a provider folder.
+Bootstrap maps to `k8s/clusters/<cluster-name>/bootstrap/`. The Flux instance
+maps to `k8s/providers/<provider-name>/infrastructure/controllers/flux-instance/`
+and installs the Flux CRDs ahead of the controller stage.
 
-The layer definitions themselves are written once in `k8s/clusters/base/` with
-placeholders where the cluster and provider names go; each cluster's overlay
-fills those in. Only the per-cluster `bootstrap/` directory holds manifests
-unique to one cluster.
+The cluster overlays fill in the shared definitions' cluster and provider path
+placeholders. Production defines its three additional Kustomizations alongside
+the production overlay.
 
 - [`docs/TEMPLATING.md`](TEMPLATING.md) — the exact files a fork must edit,
   including how those placeholders get filled in.

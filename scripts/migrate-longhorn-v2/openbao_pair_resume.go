@@ -29,17 +29,20 @@ func runOpenBaoPairResume(ctx context.Context, c client, input openBaoPairInput,
 		!validBenchmarkOwner(priorRun, source) || !validBenchmarkOwner(run, source) || priorRun == run {
 		return false, errOpenBaoProviderStorage
 	}
-	if err := verifyInterruptedOpenBaoAttempt(ctx, c, priorRun, source); err != nil {
-		return false, err
-	}
 	cm, err := c.get(ctx, "configmap", openBaoPairJournalNamespace, openBaoPairJournalName(input.Member), false)
 	var record openBaoPairRecord
 	if err != nil || json.Unmarshal([]byte(text(cm, "data", "record")), &record) != nil ||
 		!record.valid() || record.RolledBack || record.Plan.Input != input ||
-		record.Plan.Run != priorRun || record.Plan.Source != source || record.FencePending != "" {
+		record.Plan.Run != priorRun || record.FencePending != "" {
 		return false, errOpenBaoProviderStorage
 	}
-	j := openBaoPairJournal{client: c, id: benchmarkIdentity(cm), record: record}
+	if err := verifyInterruptedOpenBaoAttempt(ctx, c, priorRun, record.Plan.Source); err != nil {
+		return false, err
+	}
+	if err := verifyOpenBaoResumeSource(ctx, c.run, record, source); err != nil {
+		return false, err
+	}
+	j := openBaoPairJournal{client: c, id: benchmarkIdentity(cm), record: record, resumeSource: source}
 	if _, err := j.read(ctx); err != nil {
 		return false, err
 	}
@@ -53,6 +56,11 @@ func runOpenBaoPairResume(ctx context.Context, c client, input openBaoPairInput,
 	storage, err := activation.observeRecoveryStorage(ctx, nil)
 	if err != nil {
 		return false, err
+	}
+	if source != record.Plan.Source {
+		if _, err := j.readServingV2Pair(ctx, token, storage.Disks); err != nil {
+			return false, err
+		}
 	}
 	switch j.record.Phase {
 	case openBaoPairPlanned, openBaoPairStaged, openBaoPairCopied:
@@ -71,6 +79,35 @@ func runOpenBaoPairResume(ctx context.Context, c client, input openBaoPairInput,
 		return false, err
 	}
 	return true, nil
+}
+
+// A newer main can finish a pair whose claims were already released and
+// rebound, while preserving the original run as the owner of all stage assets.
+func verifyOpenBaoResumeSource(ctx context.Context, run command, record openBaoPairRecord, source string) error {
+	prior := record.Plan.Source
+	if !validBenchmarkOwner(record.Plan.Run, prior) || !validBenchmarkOwner(record.Plan.Run, source) {
+		return errOpenBaoProviderStorage
+	}
+	if source == prior {
+		return nil
+	}
+	if record.Phase != openBaoPairResuming {
+		return errOpenBaoProviderStorage
+	}
+	path := "repos/devantler-tech/platform/compare/" + prior + "..." + source
+	raw, err := run(ctx, nil, "gh", "api", path)
+	var comparison object
+	if err != nil || json.Unmarshal(raw, &comparison) != nil || text(comparison, "status") != "ahead" ||
+		text(comparison, "base_commit", "sha") != prior || text(comparison, "merge_base_commit", "sha") != prior ||
+		value(comparison, "base_commit", "commit", "verification", "verified") != true ||
+		value(comparison, "behind_by") != float64(0) {
+		return errOpenBaoProviderStorage
+	}
+	aheadBy, _ := value(comparison, "ahead_by").(float64)
+	if aheadBy < 1 {
+		return errOpenBaoProviderStorage
+	}
+	return nil
 }
 
 func verifyInterruptedOpenBaoAttempt(ctx context.Context, c client, run, source string) error {

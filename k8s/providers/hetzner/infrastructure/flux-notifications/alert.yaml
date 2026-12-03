@@ -138,6 +138,9 @@ spec:
       namespace: flagger-system
     - kind: HelmRelease
       name: "*"
+      namespace: fleetdm
+    - kind: HelmRelease
+      name: "*"
       namespace: flux-system
     - kind: HelmRelease
       name: "*"

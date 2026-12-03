@@ -3,13 +3,14 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../../bases/infrastructure/
+  - fleetdm/
   # Apply the OIDC-dependent release with the Gateway. Its namespace, signed
   # source, policy and route remain in controllers, which must finish first.
   - ../../../bases/infrastructure/ksail-operator/
-  # kagent 1.0 and its Substrate sandbox runtime (prod-only: they need the beta
-  # Pod Certificate APIs talos/cluster/enable-pod-certificates.yaml turns on).
+  # The releases depend on the databases, certificates and secrets in this stage.
   - ../../../bases/infrastructure/substrate/
   - ../../../bases/infrastructure/kagent/
+  - agents/
   # Re-adopt the retained release without activating a runner. Suspension does
   # not drain an installed scale set; runtime acceptance remains a separate gate.
   - retained-ksail-analysis/
@@ -46,10 +47,10 @@ resources:
   # bootstrap dependency chain. Not bootstrap-critical: existing DNS records
   # keep serving while it waits for the token.
   - external-dns/
-  - vault-seed/
+  - openbao/seed/
   # Retain replacement snapshot storage before any Job starts consuming it.
   # The original claim remains intact throughout recovery (#5376).
-  - vault-backup-recovery/
+  - openbao/backup-recovery/
   # Prod-only FinOps: a Kyverno ClusterPolicy that biases pod scheduling toward
   # the static baseline workers and away from the autoscaler nodes, so the
   # cost-optimized `autoscale-cx*` pools stay idle and scale to zero. Lives in
@@ -105,55 +106,7 @@ resources:
   # bootstrap layer so it exists before any Pod names it.
   - cluster-policies/prioritise-hcloud-volume-pods.yaml
   - cluster-policies/prioritise-database-pods.yaml
-  # Prod-only: reconcile Coroot's node Custom Cloud Pricing to Hetzner rates
-  # (Coroot otherwise prices non-AWS/GCP/Azure nodes at the GCP-C4 fallback,
-  # ~16x the real bill). Lives in this `infrastructure` layer because it targets
-  # the `platform` project the coroot-patch below adds to the Coroot CR.
-  - coroot/cron-job-custom-cloud-pricing.yaml
-  # Re-asserts narrow suppressions for genuinely by-design Coroot alerts via the
-  # API on a schedule, since Coroot has no declarative per-alert exemption. See
-  # the file header for the exemption list + why each is by-design.
-  - coroot/cron-job-alert-autosuppressor.yaml
-  # Reconciles narrow, reasoned per-application inspection thresholds. Log
-  # exemptions remain active only while every current error pattern matches its
-  # reviewed contract; any novel pattern restores the global fail-visible rule.
-  - coroot/cron-job-application-health-reconciler.yaml
-  # Reconcile reviewed Coroot availability-risk acceptances from an exact
-  # version-controlled allowlist. Unknown findings remain active, and removing
-  # an entry reactivates any dismissal previously managed by platform#3812.
-  - coroot/config-map-risk-acceptances.yaml
-  - coroot/cron-job-risk-acceptance-reconciler.yaml
-  # Prod-only: turns the crossplane-sync-exporter's series into a Slack
-  # notification via Alertmanager, which nothing else consumes. See the file
-  # header for why this is a CronJob rather than a PrometheusRule.
-  - coroot/cron-job-crossplane-sync-alerter.yaml
-  - coroot/service-account-crossplane-sync-alerter.yaml
-  - coroot/cluster-role-crossplane-sync-alerter.yaml
-  - coroot/cluster-role-binding-crossplane-sync-alerter.yaml
-  # Prod-only: alerts through Alertmanager when an autoscaler node belongs to a
-  # pool ksail.prod.yaml no longer declares, since the autoscaler never scales
-  # such a node down (#3178). See the file header.
-  - coroot/cron-job-stranded-autoscaler-node-alerter.yaml
-  - coroot/service-account-stranded-autoscaler-node-alerter.yaml
-  - coroot/cluster-role-stranded-autoscaler-node-alerter.yaml
-  - coroot/cluster-role-binding-stranded-autoscaler-node-alerter.yaml
-  # Prod-only: the CloudNativePG datastore + backup wiring that lets the Coroot
-  # SERVER run HA (replicas: 2 — set in the coroot-patch below). The operator
-  # only honours replicas > 1 when spec.postgres is set, so this Postgres is the
-  # precondition for a non-singleton Coroot server. CNPG/hcloud are prod-only, so
-  # (like umami-db) these live in this overlay, not the shared base. The
-  # drain-safe PDB for the operator-built server StatefulSet ships here too.
-  - coroot/cluster.yaml
-  - coroot/password-coroot-monitor.yaml
-  - coroot/external-secret-coroot-monitor.yaml
-  - coroot/external-secret.yaml
-  - coroot/object-store.yaml
-  - coroot/scheduled-backup.yaml
-  - coroot/cilium-network-policy.yaml
-  - coroot/cilium-network-policy-wedding-backup-denial.yaml
-  - coroot/pod-disruption-budget.yaml
-  - coroot/pod-disruption-budget-clickhouse.yaml
-  - coroot/pod-disruption-budget-clickhouse-keeper.yaml
+  - coroot/
   # Prod-only safety-net alerting: a Flux notification-controller Provider + Alert
   # that posts Kustomization reconciliation errors to the SAME Slack webhook the
   # Coroot integration uses (${alertmanager_webhook_url}). Re-instates the
@@ -259,14 +212,14 @@ patches:
                           operator: In
                           values: [v2]
   - path: ksail-operator/patches/enable-oidc.yaml
-  - path: vault-backup-recovery/patches/use-recovery-storage-for-initial-snapshot.yaml
+  - path: openbao/backup-recovery/patches/use-recovery-storage-for-initial-snapshot.yaml
     target:
       group: batch
       version: v1
       kind: Job
       name: vault-snapshot-init
       namespace: openbao
-  - path: vault-backup-recovery/patches/use-recovery-storage-for-daily-snapshot.yaml
+  - path: openbao/backup-recovery/patches/use-recovery-storage-for-daily-snapshot.yaml
     target:
       group: batch
       version: v1
@@ -333,8 +286,8 @@ patches:
   # StorageClass to hcloud so node-mobile snapshot Jobs can attach it reliably
   # (see the file header). Self-identifies via PersistentVolumeClaim/openbao/
   # vault-snapshots, so no explicit target is needed.
-  - path: patches/store-vault-snapshots-on-hcloud.yaml
-  - path: patches/recover-vault-snapshot.yaml
+  - path: openbao/backup/patches/store-vault-snapshots-on-hcloud.yaml
+  - path: openbao/backup/patches/recover-vault-snapshot.yaml
     target:
       group: batch
       version: v1
@@ -344,14 +297,14 @@ patches:
   # Prod-only: the vault-snapshot CronJob and Job mount that hcloud volume, so
   # both require a static baseline worker (#3287). JSON patches don't
   # self-identify, so each names its target.
-  - path: patches/keep-vault-snapshot-on-baseline-workers.yaml
+  - path: openbao/backup/patches/keep-vault-snapshot-on-baseline-workers.yaml
     target:
       group: batch
       version: v1
       kind: CronJob
       name: vault-snapshot
       namespace: openbao
-  - path: patches/keep-vault-snapshot-init-on-baseline-workers.yaml
+  - path: openbao/backup/patches/keep-vault-snapshot-init-on-baseline-workers.yaml
     target:
       group: batch
       version: v1

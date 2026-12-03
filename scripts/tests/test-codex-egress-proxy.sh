@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prove what the Codex lane's egress proxy lets through (k8s/providers/hetzner/apps/codex-engineer).
+# Prove what the Codex subscription binding's egress proxy lets through.
 #
 # 1. Its rendered manifests: it takes connections only from the lane's runs, connects only to the listed
 #    hosts, and the hosts are one list in the proxy, its network policy and the runs' hosts file.
@@ -9,7 +9,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-lane="${root}/k8s/providers/hetzner/apps/codex-engineer"
+lane="${root}/k8s/providers/hetzner/infrastructure/agents/codex-subscription"
 work="$(mktemp -d)"
 name="codex-egress-test-$$"
 completed=0
@@ -39,7 +39,7 @@ object() { kind="$1" name="$2" yq -o=json -I=0 'select(.kind == strenv(kind) and
 # Fail unless a jq condition holds for the object on standard input.
 holds() { jq -e "$2" >/dev/null || fail "$1"; }
 hosts='["api.github.com","auth.openai.com","chatgpt.com","github.com","release-assets.githubusercontent.com"]'
-object CiliumNetworkPolicy codex-egress | holds 'the proxy takes connections from elsewhere, or connects elsewhere' "(has(\"specs\") | not) and (.spec | (keys == [\"egress\", \"endpointSelector\", \"ingress\"])
+object CiliumNetworkPolicy codex-egress | holds 'the proxy takes connections from elsewhere, or connects elsewhere' "(has(\"specs\") | not) and .metadata.namespace == \"codex-engineer\" and (.spec | (keys == [\"egress\", \"endpointSelector\", \"ingress\"])
   and .endpointSelector == {\"matchLabels\": {\"app.kubernetes.io/name\": \"codex-egress\"}}
   and .ingress == [{\"fromEndpoints\": [{\"matchLabels\": {\"k8s:io.kubernetes.pod.namespace\": \"codex-engineer\", \"app.kubernetes.io/name\": \"codex-engineer\"}}], \"toPorts\": [{\"ports\": [{\"port\": \"8443\", \"protocol\": \"TCP\"}]}]}]
   and (.egress | length == 2) and ([.egress[0].toFQDNs[].matchName] | sort) == ${hosts} and (.egress[0] | keys == [\"toFQDNs\", \"toPorts\"])

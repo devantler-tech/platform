@@ -239,6 +239,11 @@ runs:
         bash scripts/retire-arc-pool.sh before-publish
         go run ./scripts/guard-arc-recovery before-publish
 
+    - name: Verify agent handoff protection
+      if: hashFiles('k8s/providers/hetzner/infrastructure/agents/annotations-transformer-flux-handoff.yaml') != ''
+      shell: bash
+      run: bash scripts/verify-agent-flux-handoff.sh before-publish "${RUNNER_TEMP}/agent-handoff-uids"
+
     - name: 🛡️ Suspend autoscaling for gated Cilium rollout
       id: cilium_rollout_gate
       # The widened device component deliberately uses OnDelete so the Cilium
@@ -345,6 +350,13 @@ runs:
       env:
         PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
       run: ./scripts/wait-for-platform-flux-revision.sh "${PLATFORM_MANIFEST_DIGEST}"
+
+    - name: Verify the new agent Flux owners
+      if: hashFiles('k8s/providers/hetzner/infrastructure/agents/annotations-transformer-flux-handoff.yaml') != ''
+      shell: bash
+      env:
+        PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
+      run: bash scripts/verify-agent-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/agent-handoff-uids"
 
     - name: 🧪 Verify Longhorn CSI registration for the signed runtime
       # The CSI DaemonSet is created by the driver's deployment, outside the

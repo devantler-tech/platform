@@ -13,7 +13,7 @@ import (
 // source (#5481): the policy reads exactly that key, writes nothing, and only
 // the shared External Secrets role carries it.
 func TestEmailAliasesPolicyIsAnExactReadOnTheSharedRole(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(repositoryRoot(), "k8s/bases/infrastructure/vault-config/job.yaml"))
+	data, err := os.ReadFile(filepath.Join(repositoryRoot(), "k8s/bases/infrastructure/openbao/config/job.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

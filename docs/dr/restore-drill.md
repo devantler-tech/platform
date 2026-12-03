@@ -174,6 +174,28 @@ any table refuses the proof, and the owner check still rules out an empty
 database that was never restored. Dispatch it again after the first migration
 to prove the migrated schema.
 
+## Paired fictional portal restore
+
+Dispatch **Verify Paired Portal Restore Fixture** from `main` with
+`confirm=verify-paired-portal-restore-fixture`, the numeric release version
+such as `3.47.0`, and its full signed source commit. The protected workflow
+uses the production deployment lock and requires a first-attempt run.
+
+The runner verifies the published portal image and manifests before starting
+an isolated source with two fictional customers. It seeds their workspace
+memberships with the signed portal release and retires the temporary provider
+credential before creating the two logical archives.
+
+The workflow imports the archives into the exact CloudNativePG primaries
+bound to the run's restricted namespace and isolation policy. The identity
+Service is reserved before import. Its provider starts in a later recovery
+phase. The fixture checks the restored workspace memberships using the portal
+runtime role. Require successful cleanup of the namespace, backing volumes,
+and runner files before accepting the fixture result.
+
+Account removal activation requires the protected replay, registered deletion
+journal and verified sign-in after the hold is lifted.
+
 ## Velero namespace drill
 
 > **No longer runs in CI.** CI no longer boots a cluster — the local Docker
@@ -191,7 +213,7 @@ checked **before** changes reach `prod`.
 > set. Enable them first: in
 > `k8s/providers/docker/infrastructure/controllers/kustomization.yaml`
 > uncomment `velero/` + `minio/`, and in `…/infrastructure/kustomization.yaml`
-> uncomment `vault-backup/` and drop the `velero-r2-credentials` delete-patch.
+> uncomment `openbao/backup/` and drop the `velero-r2-credentials` delete-patch.
 > Then `ksail workload push && ksail workload reconcile`.
 
 ## What it does

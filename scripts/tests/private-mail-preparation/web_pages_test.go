@@ -26,16 +26,18 @@ func openPath(kind, value string) any {
 }
 
 var (
-	mailServerBackend = []any{map[string]any{"name": "private-mail", "port": 8080}}
-	signOnBackend     = []any{map[string]any{"name": "oauth2-proxy", "namespace": "oauth2-proxy", "port": 80}}
+	mailServerBackend    = []any{map[string]any{"name": "private-mail", "port": 8080}}
+	signOnBackend        = []any{map[string]any{"name": "oauth2-proxy", "namespace": "oauth2-proxy", "port": 80}}
+	bulwarkOriginHeaders = []any{map[string]any{"name": "Origin", "value": "https://mail.${domain}"}}
 )
 
 // webPagesFault says how a route leaves a page of the mail server open, or
 // nothing. Everything goes to the sign-on unless a match on the list says
 // otherwise, so a rule that reaches the server may carry only those matches: a
-// rule without any, a prefix such as "/", a regular expression, or a match on
-// anything but the path would let more through than it names. A filter may only
-// change headers: a rewrite could turn an open path into a page.
+// rule without any, a prefix such as "/" or a regular expression would let
+// more through than it names. The exact Bulwark origin may narrow a match,
+// but clients without an Origin header still need every listed path.
+// A filter may only change headers: a rewrite could turn an open path into a page.
 func webPagesFault(rules []any) string {
 	open, signOn := map[string]bool{}, 0
 	for _, item := range rules {
@@ -66,13 +68,16 @@ func webPagesFault(rules []any) string {
 		for _, value := range matches {
 			match, _ := value.(map[string]any)
 			path, _ := match["path"].(map[string]any)
-			if len(match) != 1 || len(path) != 2 || (path["type"] != "Exact" && path["type"] != "PathPrefix") {
-				return fmt.Sprintf("an open match can be widened: %v", match)
-			}
-			if !slices.ContainsFunc(openPaths, func(open any) bool { return reflect.DeepEqual(open, value) }) {
+			pathOnly := map[string]any{"path": path}
+			if !slices.ContainsFunc(openPaths, func(open any) bool { return reflect.DeepEqual(open, pathOnly) }) {
 				return fmt.Sprintf("an open path is not on the list: %v", path)
 			}
-			open[fmt.Sprint(path)] = true
+			switch {
+			case reflect.DeepEqual(match, pathOnly):
+				open[fmt.Sprint(path)] = true
+			case !reflect.DeepEqual(match, map[string]any{"path": path, "headers": bulwarkOriginHeaders}):
+				return fmt.Sprintf("unexpected conditions on an open path: %v", match)
+			}
 		}
 	}
 	if len(open) != len(openPaths) {
@@ -89,8 +94,8 @@ func webPagesFault(rules []any) string {
 // the listed paths, whichever bundle renders the route.
 func TestWebPagesAreBehindTheSignOn(t *testing.T) {
 	for _, path := range []string{
-		"k8s/bases/apps/private-mail-administration", "k8s/bases/apps/private-mail-client-identity",
-		"k8s/bases/apps/private-mail-proxy-identity", "k8s/providers/hetzner/apps",
+		"k8s/bases/apps/mail/administration", "k8s/bases/apps/mail/client-identity/direct",
+		"k8s/bases/apps/mail/client-identity/proxy", "k8s/providers/hetzner/apps",
 	} {
 		spec := mapping(t, object(t, render(t, path), "HTTPRoute", "private-mail")["spec"])
 		if fault := webPagesFault(sequence(t, spec["rules"])); fault != "" {
@@ -125,6 +130,7 @@ func TestWebPagesFaultRefusesEveryOpening(t *testing.T) {
 		"a regular expression":                 {rule(mailServerBackend, with(openPath("RegularExpression", "/jmap.*"))), signOn},
 		"a match without a path":               {rule(mailServerBackend, with(map[string]any{"method": "GET"})), signOn},
 		"a match on a header as well":          {rule(mailServerBackend, with(map[string]any{"path": map[string]any{"type": "Exact", "value": "/healthz/ready"}, "headers": []any{map[string]any{"name": "a", "value": "b"}}})), signOn},
+		"a direct path served only to Bulwark": {rule(mailServerBackend, append(slices.Clone(openPaths[:len(openPaths)-1]), map[string]any{"path": map[string]any{"type": "Exact", "value": "/healthz/ready"}, "headers": bulwarkOriginHeaders})), signOn},
 		"an open path in a rule of its own":    {rule(mailServerBackend, openPaths), rule(mailServerBackend, []any{openPath("PathPrefix", "/admin")}), signOn},
 		"a mail app's path dropped":            {rule(mailServerBackend, openPaths[1:]), signOn},
 		"a mail app's path given twice":        {rule(mailServerBackend, append([]any{openPaths[1]}, openPaths[1:]...)), signOn},
@@ -142,8 +148,8 @@ func TestWebPagesFaultRefusesEveryOpening(t *testing.T) {
 // the same port as the Gateway's. Nothing else in the pod is opened to it.
 func TestOnlyTheGatewayAndTheAuthProxyReachTheWebPages(t *testing.T) {
 	for path, port := range map[string]string{
-		"k8s/bases/apps/private-mail-administration": "8080",
-		"k8s/bases/apps/private-mail-proxy-identity": "8081",
+		"k8s/bases/apps/mail/administration":        "8080",
+		"k8s/bases/apps/mail/client-identity/proxy": "8081",
 	} {
 		policy := mapping(t, object(t, render(t, path), "CiliumNetworkPolicy", "private-mail")["spec"])
 		if want := webIngress(port); !reflect.DeepEqual(policy["ingress"], want) {

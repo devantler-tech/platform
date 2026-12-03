@@ -18,19 +18,6 @@ func pairedRestoreHoldPlan(run string) (object, error) {
 	delete(namespace, "namespace")
 	namespace["labels"].(object)["pod-security.kubernetes.io/enforce"] = "restricted"
 
-	const namespaceLabel = "k8s:io.kubernetes.pod.namespace"
-	policy := object{
-		"apiVersion": "cilium.io/v2", "kind": "CiliumNetworkPolicy", "metadata": metadata(isolationPolicy, ns, run),
-		"spec": object{
-			"endpointSelector":  object{},
-			"enableDefaultDeny": object{"ingress": true, "egress": true},
-			"ingressDeny":       []any{object{"fromEntities": []any{"ingress", "world"}}},
-			"egressDeny": []any{object{"toEndpoints": []any{
-				object{"matchLabels": object{namespaceLabel: sourceNamespace}},
-				object{"matchLabels": object{namespaceLabel: "customer-identity"}},
-			}}},
-		},
-	}
 	rules := []any{
 		pairedRestoreGet("", "services", "portal-restore-rw", "accounts-restore"),
 		pairedRestoreGet("postgresql.cnpg.io", "clusters", "portal-restore", "identity-restore"),
@@ -38,7 +25,7 @@ func pairedRestoreHoldPlan(run string) (object, error) {
 	}
 	items := []object{
 		{"apiVersion": "v1", "kind": "Namespace", "metadata": namespace},
-		policy,
+		{"apiVersion": "cilium.io/v2", "kind": "CiliumNetworkPolicy", "metadata": metadata(isolationPolicy, ns, run), "spec": pairedRestoreIsolation()},
 		{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": metadata(pairedRestoreReader, ns, run), "automountServiceAccountToken": false},
 		{"apiVersion": restoreRBAC + "/v1", "kind": "Role", "metadata": metadata(pairedRestoreReader, ns, run), "rules": rules},
 		{
@@ -50,21 +37,29 @@ func pairedRestoreHoldPlan(run string) (object, error) {
 	return object{"apiVersion": "v1", "kind": "List", "items": items}, nil
 }
 
+func pairedRestoreIsolation() object {
+	const namespaceLabel = "k8s:io.kubernetes.pod.namespace"
+	return object{
+		"endpointSelector":  object{},
+		"enableDefaultDeny": object{"ingress": true, "egress": true},
+		"ingressDeny":       []any{object{"fromEntities": []any{"ingress", "world"}}},
+		"egressDeny": []any{object{"toEndpoints": []any{
+			object{"matchLabels": object{namespaceLabel: sourceNamespace}},
+			object{"matchLabels": object{namespaceLabel: "customer-identity"}},
+		}}},
+	}
+}
+
 // Namespace reads are cluster scoped. Bind the read permission to the only
 // named recovery account and the lifetime of the exact restored namespace.
 func pairedRestoreNamespaceReader(run string, live object) (object, error) {
 	ns := pairedRestoreNamespace + run
-	namespaceUID := str(live, "metadata", "uid")
-	if !digits.MatchString(run) || str(live, "apiVersion") != "v1" || str(live, "kind") != "Namespace" ||
-		str(live, "metadata", "name") != ns || str(live, "metadata", "namespace") != "" || !uuid.MatchString(namespaceUID) ||
-		str(live, "metadata", "labels", ownerKey) != run || str(live, "metadata", "labels", "app.kubernetes.io/managed-by") != "github-actions" ||
-		str(live, "metadata", "labels", "pod-security.kubernetes.io/enforce") != "restricted" ||
-		value(live, "metadata", "deletionTimestamp") != nil || str(live, "status", "phase") != "Active" {
+	if !validPairedRestoreNamespace(run, live) {
 		return nil, errRefused
 	}
 	meta := metadata(ns, "", run)
 	delete(meta, "namespace")
-	meta["ownerReferences"] = []any{object{"apiVersion": "v1", "kind": "Namespace", "name": ns, "uid": namespaceUID}}
+	meta["ownerReferences"] = []any{object{"apiVersion": "v1", "kind": "Namespace", "name": ns, "uid": str(live, "metadata", "uid")}}
 	items := []object{
 		{
 			"apiVersion": restoreRBAC + "/v1", "kind": "ClusterRole", "metadata": meta,
@@ -77,6 +72,14 @@ func pairedRestoreNamespaceReader(run string, live object) (object, error) {
 		},
 	}
 	return object{"apiVersion": "v1", "kind": "List", "items": items}, nil
+}
+
+func validPairedRestoreNamespace(run string, live object) bool {
+	return digits.MatchString(run) && matchesPairedResource(live, "v1", "Namespace", run, "", pairedRestoreNamespace+run) &&
+		uuid.MatchString(str(live, "metadata", "uid")) &&
+		str(live, "metadata", "labels", "app.kubernetes.io/managed-by") == "github-actions" &&
+		str(live, "metadata", "labels", "pod-security.kubernetes.io/enforce") == "restricted" &&
+		str(live, "status", "phase") == "Active"
 }
 
 func pairedRestoreGet(group, resource string, names ...any) object {

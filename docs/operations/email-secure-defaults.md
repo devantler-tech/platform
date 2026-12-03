@@ -39,7 +39,7 @@ was checked against the Stalwart v0.16.27 source. Production runs 1.2.1 since
 
 People sign in with GitHub before they reach the mail server's own sign-in,
 account and administration pages at `stalwart.${domain}`. The route
-(`k8s/bases/apps/private-mail-administration/http-route.yaml`) sends everything
+(`k8s/bases/apps/mail/administration/http-route.yaml`) sends everything
 to oauth2-proxy except these paths, which go straight to the server as before:
 
 | Open path | Match | Who calls it |
@@ -98,23 +98,22 @@ kubectl --context admin@prod -n private-mail port-forward pod/private-mail-0 808
 
 ## Drift check
 
-`private-mail-bootstrap check --url http://<host>:8080` reads the serving
-configuration back as the managed administrator and compares it with the
+`private-mail-bootstrap check --api-key --url http://<host>:8080` reads the serving
+configuration back with a scoped API key and compares it with the
 declared plan, without writing. It exits 0 when they match, 1 on drift (a
 setting changed by hand, an unexpected listener or account, or a setting it
-could not read) and 2 when it could not run. Give it the same flags as the setup:
-without `--mail-proxy-source`, `--hostname` and `--web-hostname` it declares the
-settings' hostname and reports drift.
+could not read) and 2 when it could not run. Use the same production proxy source,
+mail hostname, web hostname and webmail hostname flags as the setup.
 
 An account that is not declared, such as a person's second mailbox, does not stop the
 setup, and a start does not remove it. The check reports it, without its name, when
 nothing else differs.
 
-It reads four inputs: `settings.json`, `administrator-password`, `relay-username`
-and `maintainer-aliases`. It cannot run without each of them. The readback
-compares no password and no relay secret, so the check never opens the setup's
-other inputs, even when they are mounted. It waits up to 30 seconds for the
-server to accept a connection, then asks once and reports what it got.
+It requires `settings.json`, `drift-api-key`, `relay-username` and
+`maintainer-aliases`. A dedicated namespaced store projects the key from OpenBao.
+Create and verify a replacement key before retiring the old one. The check waits
+up to 30 seconds for the server to accept a connection, then asks once and
+reports what it got.
 
 In production the CronJob `private-mail/private-mail-drift-check` runs it at 37
 minutes past every hour. It notices a change made in the web interface that is
@@ -229,7 +228,8 @@ restart, check that the lookup's key count is the derived 1,008 and that the
 has another rule format, so its image and its plan name v3.0.5, derived the same
 way. It has no schedule for rules either: it plans the update-rules task by itself only
 for a store without any rule, so a migrated store comes with the 66 rules of v3.0.2. From
-the setup of #6925 on (image digest `acbac312`), the setup plans that task when the store
+the setup of #6925 on (image digest `acbac312`, live since 1 December 2026, 05:18 UTC),
+the setup plans that task when the store
 holds another number of rules than the release, and the server runs it at its next normal
 start. An earlier setup plans nothing. With any setup an administrator can run the task by
 hand, also when the planned one was refused or failed. The number is only a hint: one rule

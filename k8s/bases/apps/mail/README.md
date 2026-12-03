@@ -1,0 +1,22 @@
+# Mail
+
+Stalwart provides the mail server. The [production mail entrypoint](../../../providers/hetzner/apps/mail)
+selects the shared packages and adds production routing, DNS, and the startup
+patches for the migrated store.
+
+| Directory | Holds |
+| --- | --- |
+| [Server](server) | StatefulSet, service, and base configuration |
+| [Administration](administration) | Administration route, certificate, and account setup |
+| [Client identity](client-identity) | [Proxy transport](client-identity/proxy), selected by production, and the [direct transport](client-identity/direct) alternative |
+| [Storage](storage) | Namespace and original claim |
+| [Encrypted storage](encrypted-storage) | Encrypted storage classes and claims |
+
+[Bulwark webmail](../../../providers/hetzner/apps/bulwark) has its own deployment.
+
+## Operations
+
+- [Company email](../../../../docs/adr/email.md)
+- [Client transport](../../../../docs/operations/email-proxy-identity.md)
+- [Storage encryption](../../../../docs/operations/email-storage-encryption.md)
+- [Mail server upgrade and recovery](../../../../docs/operations/email-server-upgrade.md)
