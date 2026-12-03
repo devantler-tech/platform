@@ -102,11 +102,19 @@ done
 }
 
 func archiveVolume(name, claim string, readOnly bool) object {
-	return object{"name": name, "persistentVolumeClaim": object{"claimName": claim, "readOnly": readOnly}}
+	source := object{"claimName": claim}
+	if readOnly {
+		source["readOnly"] = true
+	}
+	return object{"name": name, "persistentVolumeClaim": source}
 }
 
 func archiveMount(name, path string, readOnly bool) object {
-	return object{"name": name, "mountPath": path, "readOnly": readOnly}
+	mount := object{"name": name, "mountPath": path}
+	if readOnly {
+		mount["readOnly"] = true
+	}
+	return mount
 }
 
 func (a releasedV1ArchiveAssets) pod(name string, volumes, mounts []any, command string) object {

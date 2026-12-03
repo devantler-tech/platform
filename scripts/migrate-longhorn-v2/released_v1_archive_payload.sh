@@ -57,26 +57,23 @@ if [[ -e /destination/pgdata || -L /destination/pgdata ]]; then
   [[ -d /destination/pgdata && ! -L /destination/pgdata ]] || fail destination
   unexpected=$(find /destination -xdev -mindepth 1 -maxdepth 1 ! -name pgdata ! -name lost+found -printf x -quit) || fail destination
   [[ -z "$unexpected" ]] || fail destination
-  after=$(archive /destination | sha256sum) || fail readback
-  [[ "$before" == "$after" ]] || fail data-or-metadata-mismatch
-  printf '%s\n' 'RELEASED_V1_ARCHIVE_COPY=VERIFIED'
-  exit 0
-fi
-unexpected=$(find /destination -xdev -mindepth 1 -maxdepth 1 ! -name lost+found -printf x -quit) || fail destination
-[[ -z "$unexpected" ]] || fail destination
+else
+  unexpected=$(find /destination -xdev -mindepth 1 -maxdepth 1 ! -name lost+found -printf x -quit) || fail destination
+  [[ -z "$unexpected" ]] || fail destination
 
-mkdir -m 700 -- "$stage" || fail stage
-# Preserve the source directory modes during extraction on a setgid volume.
-chmod g-s -- "$stage" || fail stage
-[[ "$(stat -c '%u:%g:%a' "$stage")" == 26:26:700 ]] || fail stage
-archive /source --sparse | tar --extract --file=- --directory="$stage" \
-  --acls --xattrs --same-permissions --no-same-owner || fail transfer
-after=$(archive "$stage" | sha256sum) || fail readback
-[[ "$before" == "$after" ]] || fail data-or-metadata-mismatch
-sync -f -- "$stage" || fail flush
-mv -nT -- "$stage/pgdata" /destination/pgdata || fail publish
-rmdir -- "$stage" || fail stage
-sync -f -- /destination || fail flush
+  mkdir -m 700 -- "$stage" || fail stage
+  # Preserve the source directory modes during extraction on a setgid volume.
+  chmod g-s -- "$stage" || fail stage
+  [[ "$(stat -c '%u:%g:%a' "$stage")" == 26:26:700 ]] || fail stage
+  archive /source --sparse | tar --extract --file=- --directory="$stage" \
+    --acls --xattrs --same-permissions --no-same-owner || fail transfer
+  after=$(archive "$stage" | sha256sum) || fail readback
+  [[ "$before" == "$after" ]] || fail data-or-metadata-mismatch
+  sync -f -- "$stage" || fail flush
+  mv -nT -- "$stage/pgdata" /destination/pgdata || fail publish
+  rmdir -- "$stage" || fail stage
+fi
 after=$(archive /destination | sha256sum) || fail readback
 [[ "$before" == "$after" ]] || fail data-or-metadata-mismatch
+sync -f -- /destination || fail flush
 printf '%s\n' 'RELEASED_V1_ARCHIVE_COPY=VERIFIED'

@@ -47,17 +47,9 @@ func (c client) stageReleasedV1Archive(ctx context.Context, cm object, r release
 			return errors.Join(err, writeErr, errReleasedV1Archive)
 		}
 	}
-	desired := a.initializePod()
-	probe, err := c.get(ctx, "pod", a.scope(), text(desired, "metadata", "name"), true)
+	probe, err := c.ensureReleasedV1ArchiveInitializer(ctx, r.AttemptSource, a)
 	if err != nil {
 		return err
-	}
-	if probe == nil {
-		created, writeErr := c.create(ctx, r.AttemptSource, desired)
-		probe, err = c.get(ctx, "pod", a.scope(), text(desired, "metadata", "name"), false)
-		if err != nil || created != nil && benchmarkIdentity(probe) != benchmarkIdentity(created) {
-			return errors.Join(err, writeErr, errReleasedV1Archive)
-		}
 	}
 	next := r
 	next.Phase, next.Destination, next.Initializer = "destination-verified", benchmarkIdentity(claim), benchmarkIdentity(probe)
@@ -70,6 +62,46 @@ func (c client) stageReleasedV1Archive(ctx context.Context, cm object, r release
 		return err
 	}
 	return c.advanceReleasedV1Archive(ctx, cm, next)
+}
+
+func (c client) ensureReleasedV1ArchiveInitializer(ctx context.Context, source string, a releasedV1ArchiveAssets) (object, error) {
+	desired := a.initializePod()
+	name := text(desired, "metadata", "name")
+	probe, err := c.get(ctx, "pod", a.scope(), name, true)
+	if err != nil {
+		return nil, err
+	}
+	if probe != nil {
+		expected, err := c.expectedCopyPodTopology(ctx, probe, desired, a.node)
+		if err != nil || !recoveredNativeObject(probe, "v1", "Pod", a.scope()) ||
+			!matchStorageCopyVolumePodShape(probe, expected, a.scope(), releasedV1ArchiveOwner) {
+			return nil, errors.Join(err, errReleasedV1Archive)
+		}
+		phase := text(probe, "status", "phase")
+		if phase != "Succeeded" && phase != "Failed" {
+			return probe, nil
+		}
+		// A terminal initializer cannot supply a Ready attachment witness.
+		// Retire that exact Pod before accepting a new initializer UID.
+		identity := benchmarkIdentity(probe)
+		if err := c.verifyReleasedArchivePods(ctx, a, identity); err != nil {
+			return nil, err
+		}
+		if err := c.removeReleasedV1ArchivePod(ctx, a, source, identity); err != nil {
+			return nil, err
+		}
+	}
+	created, writeErr := c.create(ctx, source, desired)
+	probe, err = c.get(ctx, "pod", a.scope(), name, false)
+	if err != nil || created != nil && benchmarkIdentity(probe) != benchmarkIdentity(created) {
+		return nil, errors.Join(err, writeErr, errReleasedV1Archive)
+	}
+	expected, err := c.expectedCopyPodTopology(ctx, probe, desired, a.node)
+	if err != nil || !recoveredNativeObject(probe, "v1", "Pod", a.scope()) ||
+		!matchStorageCopyVolumePodShape(probe, expected, a.scope(), releasedV1ArchiveOwner) {
+		return nil, errors.Join(err, writeErr, errReleasedV1Archive)
+	}
+	return probe, nil
 }
 
 func (c client) verifyReleasedArchiveNamespace(ctx context.Context, a releasedV1ArchiveAssets, owner benchmarkResource) error {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -68,5 +69,42 @@ func TestReleasedV1ArchiveAssetsRejectUnqualifiedScope(t *testing.T) {
 		if _, err := newReleasedV1ArchiveAssets(scope[0], scope[1], scope[2], scope[3]); err == nil {
 			t.Fatal("the archive assets accepted an unqualified scope")
 		}
+	}
+}
+
+func TestReleasedV1ArchivePodMatchesKubernetesMountEncoding(t *testing.T) {
+	assets, err := newReleasedV1ArchiveAssets("123", strings.Repeat("a", 40), "prod-worker-1", "2Gi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, desired := range []object{assets.initializePod(), assets.copyPod()} {
+		name := text(desired, "metadata", "name")
+		t.Run(name, func(t *testing.T) {
+			raw, err := json.Marshal(desired)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var seen object
+			if err := json.Unmarshal(raw, &seen); err != nil {
+				t.Fatal(err)
+			}
+			// The API omits readOnly when writable for both volumes and mounts.
+			for _, rawVolume := range value(seen, "spec", "volumes").([]any) {
+				claim := valueObject(rawVolume.(object), "persistentVolumeClaim")
+				if claim["readOnly"] == false {
+					delete(claim, "readOnly")
+				}
+			}
+			container := value(seen, "spec", "containers").([]any)[0].(object)
+			for _, rawMount := range value(container, "volumeMounts").([]any) {
+				mount := rawMount.(object)
+				if mount["readOnly"] == false {
+					delete(mount, "readOnly")
+				}
+			}
+			if !matchStorageCopyVolumePodShape(seen, desired, assets.scope(), releasedV1ArchiveOwner) {
+				t.Fatal("the reviewed pod shape rejected the Kubernetes API encoding")
+			}
+		})
 	}
 }
