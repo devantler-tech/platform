@@ -215,12 +215,12 @@ func (c client) readCorootClickHouseEmptyLogs(ctx context.Context, member coroot
 			corootClickHouseEmptyLog
 		}](raw)
 		if err != nil || len(observed) != len(batch) {
-			return fmt.Errorf("Keeper did not return every requested log node: %w", errCorootClickHouseStorage)
+			return fmt.Errorf("missing requested Keeper log nodes: %w", errCorootClickHouseStorage)
 		}
 		for _, log := range observed {
 			if _, duplicate := logs[log.KeeperPath]; duplicate || !slices.Contains(batch, log.KeeperPath) ||
 				log.Children == nil || *log.Children < 0 || !log.corootClickHouseEmptyLog.valid() {
-				return fmt.Errorf("Keeper returned an unverified log node: %w", errCorootClickHouseStorage)
+				return fmt.Errorf("unverified Keeper log node: %w", errCorootClickHouseStorage)
 			}
 			logs[log.KeeperPath] = corootClickHouseEmptyLog{}
 			if *log.Children == 0 {
