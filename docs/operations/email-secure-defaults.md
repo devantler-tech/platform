@@ -107,15 +107,18 @@ Bulwark host. Dex issues a typed access token for each client with its own
 audience and the verified mailbox identity. Stalwart checks the configured
 issuer and audience before it maps the token to the account.
 
-Omit `--oidc-issuer` when preparing an independent restore with local
-authentication. Setup selects Stalwart's local directory and clears the managed
-external client and scopes from the administration application. Access the
-restored copy through the recovery path above.
+While GitHub sign-in is enabled, Stalwart sends normal password authentication
+to the external directory. For independent local administration, run setup with
+`--oidc-issuer` omitted. Setup selects the local directory and clears the
+managed external client and scopes from the administration application. On a
+fresh store, Stalwart 1.2.1 assigns the default roles on its first normal start
+and preserves them when setup switches directories. Use the recovery path above
+to sign in after startup.
 
-After Dex recovers from an outage that overlapped a mail server start, use
-independent administrator access to reload Stalwart's settings. The reload
-reopens the directory without restarting the server. Verify both sign-ins
-after the reload.
+If Dex was unavailable at mail server startup, an authenticated settings
+reload reopens the directory once Dex is reachable. If no administrator session
+is available, use the protected GitOps deployment to restart the mail server.
+Verify both GitHub sign-ins after the directory reopens.
 
 ## Drift check
 

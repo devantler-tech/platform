@@ -167,6 +167,22 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 	if err != nil || os.WriteFile(planPath, plan, 0600) != nil {
 		return errConfiguration
 	}
+	if profile.v1 {
+		changed, err := m.selectLocalDirectory(ctx)
+		if err != nil {
+			return fmt.Errorf("recovery directory: %w", errConfiguration)
+		}
+		if changed {
+			if stop() != nil {
+				return fmt.Errorf("recovery directory shutdown: %w", errConfiguration)
+			}
+			next, err := startRecovery(ctx, runtime, m, work)
+			if err != nil {
+				return fmt.Errorf("recovery directory restart: %w", errConfiguration)
+			}
+			stop = next
+		}
+	}
 	applyCtx, applyCancel := context.WithTimeout(ctx, time.Minute)
 	defer applyCancel()
 	cli := exec.CommandContext(applyCtx, runtime.cli, "apply", "--file", planPath, "--json")
