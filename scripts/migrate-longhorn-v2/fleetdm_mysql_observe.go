@@ -55,25 +55,31 @@ func authorizeFleetDMMySQLObservation(getenv func(string) string) error {
 }
 
 func observeFleetDMMySQL(ctx context.Context, c client, source string) (string, error) {
+	_, digest, err := bindFleetDMMySQLObservation(ctx, c, source)
+	return digest, err
+}
+
+func bindFleetDMMySQLObservation(ctx context.Context, c client, source string) (fleetDMMySQLSource, string, error) {
+	var none fleetDMMySQLSource
 	if c.context != "admin@prod" || !commandContextActive(ctx) {
-		return "", errFleetDMMySQLSource
+		return none, "", errFleetDMMySQLSource
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	if err := sourceCurrent(ctx, c.run, source); err != nil {
-		return "", err
+		return none, "", err
 	}
 	before, err := readFleetDMMySQLSource(ctx, c)
 	if err != nil {
-		return "", err
+		return none, "", err
 	}
 	server, err := readFleetDMMySQLIdentity(ctx, c)
 	if err != nil {
-		return "", err
+		return none, "", err
 	}
 	after, err := readFleetDMMySQLSource(ctx, c)
 	if err != nil || after != before || sourceCurrent(ctx, c.run, source) != nil || !commandContextActive(ctx) {
-		return "", errFleetDMMySQLSource
+		return none, "", errFleetDMMySQLSource
 	}
 	encoded, err := json.Marshal(struct {
 		Version int
@@ -81,9 +87,9 @@ func observeFleetDMMySQL(ctx context.Context, c client, source string) (string, 
 		Server  string
 	}{Version: 1, Source: before, Server: server})
 	if err != nil {
-		return "", err
+		return none, "", err
 	}
-	return fmt.Sprintf("%x", sha256.Sum256(encoded)), nil
+	return before, fmt.Sprintf("%x", sha256.Sum256(encoded)), nil
 }
 
 func readFleetDMMySQLIdentity(ctx context.Context, c client) (string, error) {
