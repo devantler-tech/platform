@@ -39,6 +39,70 @@ WHERE database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema')
 GROUP BY type ORDER BY type LIMIT 33
 FORMAT JSONEachRow`
 
+// The pinned server rounds the sizes in its reason string. Report them as
+// approximate values and include current disk and pool readings independently.
+const corootClickHouseMergeHeadroomQuery = `
+WITH default_disk AS (
+    SELECT if(count() = 1, any(unreserved_space), NULL) AS Unreserved,
+           if(count() = 1, any(total_space), NULL) AS Total
+    FROM system.disks WHERE name = 'default' AND path = '/var/lib/clickhouse/'
+), merge_pool AS (
+    SELECT if(countIf(metric = 'BackgroundMergesAndMutationsPoolTask') = 1,
+              maxIf(value, metric = 'BackgroundMergesAndMutationsPoolTask'), NULL) AS Tasks,
+           if(countIf(metric = 'BackgroundMergesAndMutationsPoolSize') = 1,
+              maxIf(value, metric = 'BackgroundMergesAndMutationsPoolSize'), NULL) AS Capacity
+    FROM system.metrics
+)
+SELECT toString(parseReadableSizeOrNull(extract(q.postpone_reason,
+           'because source parts size [(]([^)]{1,32})[)]'))) AS SourceBytes,
+       toString(parseReadableSizeOrNull(extract(q.postpone_reason,
+           'is greater than the current maximum [(]([^)]{1,32})[)]'))) AS LimitBytes,
+       toString(d.Unreserved) AS UnreservedBytes, toString(d.Total) AS DiskBytes,
+       toString(p.Tasks) AS PoolTasks, toString(p.Capacity) AS PoolSize,
+       toUnixTimestamp(q.last_postpone_time) AS PostponedUnix,
+       toUnixTimestamp(now()) AS ObservedUnix
+FROM system.replication_queue AS q CROSS JOIN default_disk AS d CROSS JOIN merge_pool AS p
+WHERE q.type = 'MERGE_PARTS'
+  AND position(q.postpone_reason, 'because source parts size (') > 0
+  AND (q.database, q.table) IN (
+      SELECT database, name FROM system.tables
+      WHERE database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema')
+        AND storage_policy = 'default'
+  )
+  AND (SELECT groupUniqArrayArray(disks) FROM system.storage_policies WHERE policy_name = 'default') = ['default']
+ORDER BY q.last_postpone_time DESC LIMIT 17
+FORMAT JSONEachRow`
+
+type corootClickHouseMergeHeadroom struct {
+	SourceBytes     *uint64 `json:",string"`
+	LimitBytes      *uint64 `json:",string"`
+	UnreservedBytes *uint64 `json:",string"`
+	DiskBytes       *uint64 `json:",string"`
+	PoolTasks       *uint64 `json:",string"`
+	PoolSize        *uint64 `json:",string"`
+	PostponedUnix   uint32
+	ObservedUnix    uint32
+}
+
+func formatCorootClickHouseMergeHeadroom(raw []byte) (string, error) {
+	rows, err := readClickHouseStorageRows[corootClickHouseMergeHeadroom](raw)
+	if err != nil || len(rows) > 16 {
+		return "", errCorootClickHouseStorage
+	}
+	var reports []string
+	for _, row := range rows {
+		if row.SourceBytes == nil || row.LimitBytes == nil || row.UnreservedBytes == nil || row.DiskBytes == nil ||
+			row.PoolTasks == nil || row.PoolSize == nil || *row.SourceBytes == 0 || *row.SourceBytes < *row.LimitBytes ||
+			*row.DiskBytes == 0 || *row.UnreservedBytes > *row.DiskBytes || *row.PoolSize == 0 || *row.PoolTasks > *row.PoolSize ||
+			row.PostponedUnix == 0 || row.PostponedUnix > row.ObservedUnix {
+			return "", errCorootClickHouseStorage
+		}
+		reports = append(reports, fmt.Sprintf("sourceApproxBytes=%d limitApproxBytes=%d unreservedBytes=%d diskBytes=%d poolTasks=%d poolSize=%d sampledPostponeAgeSeconds=%d",
+			*row.SourceBytes, *row.LimitBytes, *row.UnreservedBytes, *row.DiskBytes, *row.PoolTasks, *row.PoolSize, row.ObservedUnix-row.PostponedUnix))
+	}
+	return strings.Join(reports, " | "), nil
+}
+
 type corootClickHouseQueueTask struct {
 	Kind            string
 	Pending         uint64  `json:",string"`
@@ -143,6 +207,14 @@ func (c client) readCorootClickHouseQueueTasks(ctx context.Context, sources coro
 			summary = "queue diagnostic unverified"
 		}
 		reports = append(reports, fmt.Sprintf("member %d %s", ordinal, summary))
+		if strings.Contains(summary, "PART_SIZE_LIMIT") {
+			raw, err := c.readCorootClickHouseCatalog(ctx, member, corootClickHouseMergeHeadroomQuery)
+			headroom, formatErr := formatCorootClickHouseMergeHeadroom(raw)
+			if err != nil || formatErr != nil {
+				headroom = "unverified"
+			}
+			reports = append(reports, fmt.Sprintf("member %d merge headroom %s", ordinal, headroom))
+		}
 	}
 	return reports
 }

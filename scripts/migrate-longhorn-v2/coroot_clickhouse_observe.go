@@ -267,7 +267,7 @@ func (c client) readCorootClickHouseCatalog(ctx context.Context, member corootCl
 		"--container=" + corootClickHouseContainer, "--", "/usr/bin/clickhouse", "client",
 		"--host=127.0.0.1", "--port=9000", "--user=default", "--readonly=1"}
 	switch query {
-	case corootClickHouseTablesQuery, corootClickHouseReplicasQuery, corootClickHouseKeeperErrorQuery, corootClickHouseQueueQuery:
+	case corootClickHouseTablesQuery, corootClickHouseReplicasQuery, corootClickHouseKeeperErrorQuery, corootClickHouseQueueQuery, corootClickHouseMergeHeadroomQuery:
 		if len(roots) != 0 {
 			return nil, errCorootClickHouseStorage
 		}
