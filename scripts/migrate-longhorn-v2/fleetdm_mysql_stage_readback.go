@@ -77,8 +77,8 @@ func (c client) verifyFleetDMStageDetached(ctx context.Context, r fleetDMStageRe
 		return errors.Join(err, errFleetDMStage)
 	}
 	pv, err := c.get(ctx, "persistentvolume", "", r.PV.Name, false)
-	if err != nil || !keeperRetainedPVBinding(pv, r.PV, r.Claim, "longhorn-v2", "driver.longhorn.io", r.Volume.Name) ||
-		text(pv, "spec", "capacity", "storage") != fleetDMMySQLSize {
+	if err != nil || !retainedPVBinding(pv, r.PV, r.Claim, fleetDMNamespace, "longhorn-v2", "driver.longhorn.io", r.Volume.Name) ||
+		text(pv, "status", "phase") != "Bound" || text(pv, "spec", "capacity", "storage") != fleetDMMySQLSize {
 		return errors.Join(err, errFleetDMStage)
 	}
 	backend, err := c.get(ctx, "volumes.longhorn.io", "longhorn-system", r.Volume.Name, false)
