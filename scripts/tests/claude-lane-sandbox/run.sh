@@ -166,7 +166,7 @@ docker cp --quiet "${host}:/work/out" "${work}/out"
 
 # The watch that can no longer start a process ends the run, in the image's own shell; without its trap, or
 # without the limit, it does not.
-wrapper="${here}/../../kagent-claude-harness/claude"
+wrapper="${here}/../../kagent-harness/claude"
 watch() {
   # shellcheck disable=SC2016 # the script expands it
   printf '%s\n' 'set -eu' 'LANE_SWITCH_URL=x' 'lane_switch() { echo open; }' 'lane_pid="$1"'

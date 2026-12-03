@@ -75,9 +75,11 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	if err != nil {
 		return nil, false, err
 	}
-	defer input.Close()
 	stream, writer := io.Pipe()
-	defer stream.Close()
+	defer func() {
+		_ = input.Close()
+		_ = stream.Close()
+	}()
 	command.Stdout = writer
 	command.Stderr = io.MultiWriter(stderr)
 	if err := command.Start(); err != nil {
