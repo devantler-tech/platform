@@ -15,7 +15,7 @@ import (
 // remote journal or its explicit initialization command.
 func TestDisabledRemoteJournalDoesNotReadDeploymentFacts(t *testing.T) {
 	var output bytes.Buffer
-	code := command([]string{"--journal-backend", "r2", "--r2-config-file", "/missing/private-canary", "--r2-credential-file", "/missing/private-canary", "--initialize-journal"}, forbiddenReader{}, &output, func(int64, []byte) (githubAPI, error) {
+	code := command([]string{"--journal-backend", "r2", "--r2-config-file", "/missing/private-canary", "--r2-credential-file", "/missing/private-canary", "--initialize-journal"}, forbiddenReader{}, &output, func(string) (githubAPI, error) {
 		t.Fatal("disabled remote mode constructed the GitHub publisher")
 		return nil, errQuarantined
 	})
@@ -45,7 +45,7 @@ func TestRemoteInitializationDoesNotNeedOrReadGitHubCredentials(t *testing.T) {
 	config, credential := r2PrivateFacts(t)
 	f := &r2HTTPFixture{}
 	var output bytes.Buffer
-	code := commandWithJournal([]string{"--enabled", "--journal-backend", "r2", "--r2-config-file", config, "--r2-credential-file", credential, "--initialize-journal"}, forbiddenReader{}, &output, func(int64, []byte) (githubAPI, error) {
+	code := commandWithJournal([]string{"--enabled", "--journal-backend", "r2", "--r2-config-file", config, "--r2-credential-file", credential, "--initialize-journal"}, forbiddenReader{}, &output, func(string) (githubAPI, error) {
 		t.Fatal("initialization accessed the GitHub publisher")
 		return nil, errQuarantined
 	}, func(facts r2Settings, credential r2Credentials) (*r2JournalStore, error) {
@@ -62,8 +62,8 @@ func TestRemoteInitializationDoesNotNeedOrReadGitHubCredentials(t *testing.T) {
 
 func TestEnabledRemoteCommandUsesItsJournalThroughConfirmedDelivery(t *testing.T) {
 	config, credential := r2PrivateFacts(t)
-	key := filepath.Join(t.TempDir(), "app.pem")
-	if err := os.WriteFile(key, testKey(t), 0400); err != nil {
+	tokenPath := filepath.Join(t.TempDir(), "fixture.token")
+	if err := os.WriteFile(tokenPath, []byte(fixtureInstallationToken), 0400); err != nil {
 		t.Fatal(err)
 	}
 	f := &r2HTTPFixture{}
@@ -74,9 +74,9 @@ func TestEnabledRemoteCommandUsesItsJournalThroughConfirmedDelivery(t *testing.T
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	code := commandWithJournal([]string{"--enabled", "--journal-backend", "r2", "--r2-config-file", config, "--r2-credential-file", credential, "--key-file", key, "--installation-id", "17"}, bytes.NewReader(raw), &output, func(id int64, key []byte) (githubAPI, error) {
-		if id != 17 || len(key) == 0 {
-			t.Fatal("App identity facts lost")
+	code := commandWithJournal([]string{"--enabled", "--journal-backend", "r2", "--r2-config-file", config, "--r2-credential-file", credential, "--token-file", tokenPath}, bytes.NewReader(raw), &output, func(token string) (githubAPI, error) {
+		if token != fixtureInstallationToken {
+			t.Fatal("broker token lost")
 		}
 		return api, nil
 	}, func(facts r2Settings, credential r2Credentials) (*r2JournalStore, error) {
@@ -105,7 +105,7 @@ func TestInvalidRemoteInvocationAndInputReadNoCredentialOrProvider(t *testing.T)
 		{"--enabled", "--journal-backend", "r2", "--r2-config-file", "/private-canary", "--r2-credential-file", "/private-canary", "--initialize-journal", "--drain"},
 	} {
 		var output bytes.Buffer
-		code := commandWithJournal(args, forbiddenReader{}, &output, func(int64, []byte) (githubAPI, error) {
+		code := commandWithJournal(args, forbiddenReader{}, &output, func(string) (githubAPI, error) {
 			t.Fatal("invalid invocation constructed GitHub")
 			return nil, errStore
 		}, func(r2Settings, r2Credentials) (*r2JournalStore, error) {
@@ -117,7 +117,7 @@ func TestInvalidRemoteInvocationAndInputReadNoCredentialOrProvider(t *testing.T)
 		}
 	}
 	var output bytes.Buffer
-	code := commandWithJournal([]string{"--enabled", "--journal-backend", "r2", "--r2-config-file", "/missing/private-canary", "--r2-credential-file", "/missing/private-canary", "--key-file", "/missing/private-canary", "--installation-id", "17"}, strings.NewReader(`{"route":"private-canary"}`), &output, func(int64, []byte) (githubAPI, error) {
+	code := commandWithJournal([]string{"--enabled", "--journal-backend", "r2", "--r2-config-file", "/missing/private-canary", "--r2-credential-file", "/missing/private-canary", "--token-file", "/missing/private-canary"}, strings.NewReader(`{"route":"private-canary"}`), &output, func(string) (githubAPI, error) {
 		t.Fatal("invalid observation constructed GitHub")
 		return nil, errStore
 	}, func(r2Settings, r2Credentials) (*r2JournalStore, error) {
@@ -186,7 +186,7 @@ func TestR2PrivateFilesRefusePublicAmbiguousOrPartialFacts(t *testing.T) {
 				}
 			}
 			var output bytes.Buffer
-			code := commandWithJournal([]string{"--enabled", "--journal-backend", "r2", "--r2-config-file", config, "--r2-credential-file", credential, "--initialize-journal"}, forbiddenReader{}, &output, func(int64, []byte) (githubAPI, error) { t.Fatal("invalid facts accessed GitHub"); return nil, errStore }, func(r2Settings, r2Credentials) (*r2JournalStore, error) {
+			code := commandWithJournal([]string{"--enabled", "--journal-backend", "r2", "--r2-config-file", config, "--r2-credential-file", credential, "--initialize-journal"}, forbiddenReader{}, &output, func(string) (githubAPI, error) { t.Fatal("invalid facts accessed GitHub"); return nil, errStore }, func(r2Settings, r2Credentials) (*r2JournalStore, error) {
 				t.Fatal("invalid files constructed a provider client")
 				return nil, errStore
 			})

@@ -9,10 +9,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"time"
 )
 
-type remoteFactory func(int64, []byte) (githubAPI, error)
+type remoteFactory func(string) (githubAPI, error)
 type r2Factory func(r2Settings, r2Credentials) (*r2JournalStore, error)
 
 func command(args []string, input io.Reader, output io.Writer, factory remoteFactory) int {
@@ -36,8 +38,7 @@ func commandWithJournal(args []string, input io.Reader, output io.Writer, factor
 	r2Config := flags.String("r2-config-file", "", "private R2 journal configuration file")
 	r2Credential := flags.String("r2-credential-file", "", "projected R2 credential file")
 	initialize := flags.Bool("initialize-journal", false, "create an absent remote journal once")
-	keyPath := flags.String("key-file", "", "projected App private key file")
-	installation := flags.Int64("installation-id", 0, "configured existing App installation")
+	tokenPath := flags.String("token-file", "", "projected GitHub broker installation token")
 	if flags.Parse(args) != nil || flags.NArg() != 0 {
 		return report(2, "Invalid publisher invocation.")
 	}
@@ -56,10 +57,10 @@ func commandWithJournal(args []string, input io.Reader, output io.Writer, factor
 	default:
 		return report(2, "Publisher deployment facts are incomplete.")
 	}
-	if *initialize && (*drain || *keyPath != "" || *installation != 0) {
+	if *initialize && (*drain || *tokenPath != "") {
 		return report(2, "Publisher deployment facts are incomplete.")
 	}
-	if !*initialize && (!filepath.IsAbs(*keyPath) || *installation <= 0) {
+	if !*initialize && !filepath.IsAbs(*tokenPath) {
 		return report(2, "Publisher deployment facts are incomplete.")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -94,17 +95,11 @@ func commandWithJournal(args []string, input io.Reader, output io.Writer, factor
 			return report(2, "Publisher storage configuration is unavailable or invalid.")
 		}
 	}
-	keyFile, err := os.Open(*keyPath)
+	token, err := loadPublisherToken(*tokenPath)
 	if err != nil {
 		return report(2, "Publisher credential is unavailable.")
 	}
-	info, statErr := keyFile.Stat()
-	key, readErr := io.ReadAll(io.LimitReader(keyFile, 64*1024+1))
-	closeErr := keyFile.Close()
-	if statErr != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0027 != 0 || readErr != nil || closeErr != nil || len(key) == 0 || len(key) > 64*1024 {
-		return report(2, "Publisher credential is unavailable.")
-	}
-	api, err := factory(*installation, key)
+	api, err := factory(token)
 	if err != nil {
 		return report(2, "Publisher App identity is unverified.")
 	}
@@ -120,6 +115,25 @@ func commandWithJournal(args []string, input io.Reader, output io.Writer, factor
 	}
 	return report(0, "Observation processed; confirmed receipts are recorded in the journal.")
 }
+func loadPublisherToken(path string) (string, error) {
+	// Kubernetes projects Secrets through symlinks. Check the opened target,
+	// and never wait for a token written through a FIFO.
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", errQuarantined
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0027 != 0 {
+		return "", errQuarantined
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, maxTokenBytes+2))
+	token := strings.TrimSuffix(string(raw), "\n")
+	if err != nil || !validInstallationToken(token) {
+		return "", errQuarantined
+	}
+	return token, nil
+}
 func main() {
-	os.Exit(command(os.Args[1:], os.Stdin, os.Stderr, func(id int64, key []byte) (githubAPI, error) { return newGitHubRemote(id, key) }))
+	os.Exit(command(os.Args[1:], os.Stdin, os.Stderr, func(token string) (githubAPI, error) { return newGitHubRemote(token, nil) }))
 }

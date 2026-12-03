@@ -18,7 +18,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-dir="${root}/k8s/providers/hetzner/infrastructure/agents/claude-api"
+dir="${root}/k8s/bases/infrastructure/lane-store"
 # The gateway image Substrate's control-plane chart runs as atenet-egress. The chart, not this
 # repository, chooses it, so the pin below is the one chart 1.0.0 deploys; moving the chart fails
 # this test until the pin follows it.

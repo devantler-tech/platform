@@ -45,8 +45,12 @@ grep -Fq "mv /usr/local/bin/claude ${real}" "${dockerfile}" ||
   fail "the Dockerfile does not move Claude Code to ${real}"
 grep -Fq 'COPY --chmod=0755 claude /usr/local/bin/claude' "${dockerfile}" ||
   fail 'the Dockerfile does not put the wrapper where the harness finds Claude Code'
-grep -Fq "COPY --from=plugin /tmp/src/plugins/agentic-engineering ${plugin}" "${dockerfile}" ||
-  fail "the Dockerfile does not copy the plugin to ${plugin}"
+grep -Fxq 'COPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/' "${dockerfile}" ||
+  fail 'the Dockerfile does not copy the packaged plugin roots into the image'
+grep -Fq "test -f ${plugin}/.claude-plugin/plugin.json" "${dockerfile}" ||
+  fail "the image build does not verify the Claude plugin at ${plugin}"
+grep -Fq '/opt/agent-plugins/agentic-engineering-native/plugin.json' "${dockerfile}" ||
+  fail 'the image build does not verify the Agent Plugins manifest'
 # Every stage pinned by digest, the plugin stage and the image on one kagent harness base, and the
 # plugin pinned by a full commit.
 froms="$(sed -n 's/^FROM \([^ ]*\).*/\1/p' "${dockerfile}")"
@@ -90,7 +94,7 @@ manager="$(jq -c '[.customManagers[] | select(.depNameTemplate == "devantler-tec
 # The lane's Harness runs this image, pinned by digest as kagent requires; the built-in image has
 # neither the tools nor the whole plugin.
 command -v yq >/dev/null || fail 'yq is required'
-harness_image="$(yq '.spec.workload.image' "${root}/k8s/providers/hetzner/infrastructure/agents/claude-api/harness.yaml")"
+harness_image="$(yq '.spec.workload.image' "${root}/k8s/bases/infrastructure/agents/claude/harness.yaml")"
 [[ "${harness_image}" =~ ^ghcr\.io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}$ ]] ||
   fail "the lane's Harness does not run this image by digest: ${harness_image}"
 grep -Fq 'IMAGE: ghcr.io/devantler-tech/platform-kagent-claude-harness' "${root}/.github/workflows/publish-kagent-claude-harness.yaml" ||
