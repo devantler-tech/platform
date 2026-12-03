@@ -16,8 +16,9 @@ const cnpgStreamingRecoveryFenceDenial = "The database streaming recovery claims
 
 func cnpgStreamingRecoveryFence(record cnpgStreamingRecoveryRecord, assets cnpgStreamingRecoveryAssets, executor string) (object, error) {
 	namespace := record.Cluster.Namespace
-	if !validBenchmarkOwner(record.Run, record.Source) || !validCorootKeeperFenceUser(executor) ||
-		!(namespace == "ate-system" && record.Database == "substrate-db" || namespace == "kagent" && record.Database == "kagent-db") {
+	databaseMatchesNamespace := namespace == "ate-system" && record.Database == "substrate-db" ||
+		namespace == "kagent" && record.Database == "kagent-db"
+	if !validBenchmarkOwner(record.Run, record.Source) || !validCorootKeeperFenceUser(executor) || !databaseMatchesNamespace {
 		return nil, errors.New("the streaming recovery fence needs its exact workflow actor and namespace")
 	}
 	backupName, replayName := text(assets.BackupClaim, "metadata", "name"), text(assets.ReplayClaim, "metadata", "name")
