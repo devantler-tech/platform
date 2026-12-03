@@ -1,0 +1,19 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - service-account.yaml
+  - persistent-volume-claim-journal.yaml
+  - job-journal-preflight.yaml
+  - cron-job.yaml
+  - cilium-network-policy.yaml
+configMapGenerator:
+  - name: mail-alert-publisher-scripts
+    namespace: observability
+    files:
+      - exchange.sh=scripts/exchange-mail-publisher-token.sh
+      - scripts/observe-mail-alert.jq
+      - scripts/read-mail-alert-observation.sh
+generatorOptions:
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled
