@@ -11,6 +11,10 @@ spec:
   enableDefaultDeny:
     ingress: true
     egress: true
+  # The namespace-wide DNS allowance also selects these pods. They only serve
+  # files from a local volume, so deny any new outbound connection.
+  egressDeny:
+    - toEntities: [all]
   ingress:
     - fromEndpoints:
         - matchLabels:

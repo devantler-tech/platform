@@ -159,6 +159,7 @@ for role in agentic-engineer agent-improver; do
       any(.[]; .metadata.namespace == "agentic-engineer" and
         .spec.endpointSelector.matchLabels == $labels and
         .spec.enableDefaultDeny == {ingress:true,egress:true} and (.spec | has("egress") | not) and
+        .spec.egressDeny == [{toEntities:["all"]}] and
         .spec.ingress == [{fromEndpoints:[{matchLabels:{"k8s:io.kubernetes.pod.namespace":"ate-system",app:"atenet-egress"}}],toPorts:$port}]) and
       any(.[]; .metadata.namespace == "ate-system" and .spec.endpointSelector.matchLabels == {app:"atenet-egress"} and
         .spec.egress == [{toEndpoints:[{matchLabels:($labels+{"k8s:io.kubernetes.pod.namespace":"agentic-engineer"})}],toPorts:$port}])
