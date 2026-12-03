@@ -51,7 +51,6 @@ name: Prepare Longhorn V2 Migration
             observe-coroot-v2-clickhouse,
             observe-coroot-v2-clickhouse-expansion,
             expand-coroot-v2-clickhouse-source,
-            observe-fleetdm-mysql-v2,
             stage-fleetdm-mysql-v2,
             stage-coroot-clickhouse-v2,
             migrate-coroot-keeper-v2,
