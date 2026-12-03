@@ -51,6 +51,8 @@ name: Prepare Longhorn V2 Migration
             observe-coroot-v2-clickhouse,
             observe-coroot-v2-clickhouse-expansion,
             expand-coroot-v2-clickhouse-source,
+            observe-fleetdm-mysql-v2,
+            stage-fleetdm-mysql-v2,
             stage-coroot-clickhouse-v2,
             migrate-coroot-keeper-v2,
             transfer-coroot-keeper-leadership-to-v2,
@@ -230,6 +232,10 @@ jobs:
             expand-coroot-v2-clickhouse-source)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^expand-coroot-v2-clickhouse-source:0:[a-f0-9]{64}$ ]]
+              ;;
+            stage-fleetdm-mysql-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^stage-fleetdm-mysql-v2:[0-9a-f]{64}$ ]]
               ;;
             stage-coroot-clickhouse-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
