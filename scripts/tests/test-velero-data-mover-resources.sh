@@ -394,13 +394,10 @@ hcloud_pvcs="$(
 )" || fail 'the production hcloud PVC inventory could not be read'
 readonly hcloud_pvcs
 
-# The original snapshot claim uses the independently mirrored route. Other
-# hcloud data must retain filesystem backup.
-expected_hcloud_pvcs='openbao/vault-snapshots'
-readonly expected_hcloud_pvcs
-
-[[ "${hcloud_pvcs}" == "${expected_hcloud_pvcs}" ]] ||
-  fail "the explicit production hcloud PVC inventory changed; found: ${hcloud_pvcs:-none}"
+# The remaining provider claims are controller-managed. Explicit production
+# PVCs must use the reviewed Longhorn backup profile.
+[[ -z "${hcloud_pvcs}" ]] ||
+  fail "unexpected explicit production hcloud PVCs: ${hcloud_pvcs}"
 
 independently_mirrored_pvcs="$(
   yq -r '
@@ -413,8 +410,8 @@ independently_mirrored_pvcs="$(
 )" || fail 'the independently mirrored PVC inventory could not be read'
 readonly independently_mirrored_pvcs
 
-[[ "${independently_mirrored_pvcs}" == "${expected_hcloud_pvcs}" ]] ||
-  fail "the independently mirrored PVC inventory must match the declared hcloud archive; found: ${independently_mirrored_pvcs:-none}"
+[[ -z "${independently_mirrored_pvcs}" ]] ||
+  fail "unexpected production PVC backup opt-outs: ${independently_mirrored_pvcs}"
 
 controller_hcloud_claims="$({
   yq -r '

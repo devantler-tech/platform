@@ -79,25 +79,11 @@ func TestCutoverMovesTheBackupWriterToV2(t *testing.T) {
 	if modes := replacementSpec["accessModes"].([]any); len(modes) != 1 || modes[0] != "ReadWriteOnce" {
 		t.Fatal("the V2 claim must preserve single-writer access")
 	}
-	claim := object(t, production, "PersistentVolumeClaim", "vault-snapshots")
-	metadata := claim["metadata"].(map[string]any)
-	spec := claim["spec"].(map[string]any)
-	if metadata["namespace"] != "openbao" || metadata["annotations"].(map[string]any)["kustomize.toolkit.fluxcd.io/prune"] != "disabled" {
-		t.Fatal("the original claim must remain independently retained in the original namespace")
-	}
-	if spec["storageClassName"] != "hcloud" || spec["resources"].(map[string]any)["requests"].(map[string]any)["storage"] != "10Gi" {
-		t.Fatal("recovery must preserve the declared storage class and capacity")
-	}
-	if modes := spec["accessModes"].([]any); len(modes) != 1 || modes[0] != "ReadWriteOnce" {
-		t.Fatal("snapshot storage must preserve single-writer access")
-	}
-	if _, assigned := spec["volumeName"]; assigned {
-		t.Fatal("recovery must not rebind the missing provider volume")
-	}
 	for _, resource := range production {
 		metadata := resource["metadata"].(map[string]any)
-		if resource["kind"] == "PersistentVolumeClaim" && metadata["namespace"] == "openbao" && metadata["name"] == "vault-snapshots-recovery" {
-			t.Fatal("production must not reprovision the superseded Hetzner recovery archive")
+		if resource["kind"] == "PersistentVolumeClaim" && metadata["namespace"] == "openbao" &&
+			(metadata["name"] == "vault-snapshots" || metadata["name"] == "vault-snapshots-recovery") {
+			t.Fatalf("production must not reprovision the superseded Hetzner archive %s", metadata["name"])
 		}
 	}
 	for _, workload := range []struct{ kind, name string }{{"Job", "vault-snapshot-init"}, {"CronJob", "vault-snapshot"}} {
@@ -156,7 +142,12 @@ func TestCutoverMovesTheBackupWriterToV2(t *testing.T) {
 	if !foundScratch {
 		t.Fatal("bootstrap restore lost its snapshot scratch space")
 	}
-	for _, resource := range render(t, "k8s/providers/docker/infrastructure") {
+	local := render(t, "k8s/providers/docker/infrastructure")
+	localClaim := object(t, render(t, "k8s/bases/infrastructure/openbao/backup"), "PersistentVolumeClaim", "vault-snapshots")
+	if localClaim["spec"].(map[string]any)["storageClassName"] != nil {
+		t.Fatal("the local snapshot claim must use its default storage class")
+	}
+	for _, resource := range local {
 		if resource["kind"] == "PersistentVolumeClaim" && resource["metadata"].(map[string]any)["name"] == "vault-snapshots-recovery" {
 			t.Fatal("provider recovery storage must not enter local deployments")
 		}

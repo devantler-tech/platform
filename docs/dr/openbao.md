@@ -86,8 +86,8 @@ Job restore the newest snapshot:
    ```bash
    kubectl scale statefulset -n openbao openbao --replicas=0
    ```
-2. Delete the corrupted data PVCs (NOT `vault-snapshots`, and do NOT delete
-   the `openbao-unseal` Secret — both are the restore inputs):
+2. Keep the snapshot archive and the `openbao-unseal` Secret. Delete only the
+   corrupted data PVCs.
    ```bash
    kubectl delete pvc -n openbao data-openbao-0 data-openbao-1 data-openbao-2
    ```
@@ -124,9 +124,9 @@ the Scenario 2 shape:
 1. `ksail cluster create` + `workload push`/`reconcile` — the platform
    converges with a fresh, empty vault (PushSecrets re-seed SOPS-sourced
    values, so the cluster is functional but generated secrets are new).
-2. Restore the old `openbao-unseal` Secret (from the Velero backup) over the
-   fresh one, and copy the newest snapshot from the R2 `openbao-snapshots/`
-   mirror onto the `vault-snapshots` PVC.
+2. Restore the old `openbao-unseal` Secret from the Velero backup over the
+   fresh one. Verify that the newest recovery snapshot is readable from the
+   R2 `openbao-snapshots/` mirror. The `vault-config` Job reads it from R2.
 3. Scale OpenBao to 0, delete the fresh `data-openbao-*` PVCs, scale it back
    to 3 and reconcile, as in Scenario 2 — the `vault-config` Job now hits the
    automated restore path and brings back the pre-incident vault.
@@ -179,7 +179,7 @@ reset Scenario 2 uses:
    ```bash
    kubectl scale statefulset -n openbao openbao --replicas=0
    ```
-2. Delete the data PVC of **every** server (NOT `vault-snapshots`):
+2. Keep the snapshot archive and delete the data PVC of **every** server.
    ```bash
    kubectl delete pvc -n openbao data-openbao-0 data-openbao-1 data-openbao-2
    ```
