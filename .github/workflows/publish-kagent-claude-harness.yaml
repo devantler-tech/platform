@@ -100,11 +100,16 @@ jobs:
           docker run --rm --network none --read-only --entrypoint /bin/sh kagent-codex-harness:pr -c '
             set -eu
             test "$(id -u)" = 65532
-            for tool in kagent-codex codex git gh jq yq curl kubectl go node ksail flux; do
+            for tool in kagent-codex codex lane-state git gh jq yq curl kubectl go node ksail flux; do
               command -v "${tool}" >/dev/null
             done
+            test "$(command -v codex)" = /usr/local/sbin/codex
             grep -Fxq "model_reasoning_effort = \"xhigh\"" /etc/codex/config.toml
             test ! -w /etc/codex/config.toml
+            if refusal=$(LANE_MEMORY_STORE_ORIGIN= codex app-server --strict-config --stdio </dev/null 2>&1); then
+              exit 1
+            fi
+            test "${refusal}" = "codex: a state store requires a bound role and a configured origin"
             test ! -e /opt/kagent-lane/kubeconfig
             test ! -e /opt/agent-plugins
             test -z "${OPENAI_API_KEY:-}"

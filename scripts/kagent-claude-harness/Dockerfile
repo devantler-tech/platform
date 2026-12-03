@@ -77,6 +77,8 @@ COPY --from=tools /usr/local/ /usr/local/
 RUN --mount=type=bind,source=install-tools.sh,target=/tmp/install-tools.sh sh /tmp/install-tools.sh
 RUN install -d -m 0755 /etc/codex
 COPY --chmod=0644 codex-system.toml /etc/codex/config.toml
+COPY --from=go /lane-state /usr/local/bin/lane-state
+COPY --chmod=0755 codex /usr/local/sbin/codex
 USER 65532:65532
 RUN codex --version
 HEALTHCHECK NONE
