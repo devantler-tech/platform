@@ -48,6 +48,7 @@ name: Prepare Longhorn V2 Migration
             observe-v2-database-stream,
             observe-coroot-v2-keeper,
             observe-coroot-v2-clickhouse,
+            observe-coroot-v2-application,
             stage-coroot-clickhouse-v2,
             migrate-coroot-keeper-v2,
             transfer-coroot-keeper-leadership-to-v2,
@@ -216,7 +217,7 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db|portal-preview-db)$ &&
                  "${LONGHORN_V2_CONFIRM}" == "observe-v2-database-stream:${LONGHORN_V2_DATABASE}" ]]
               ;;
-            observe-coroot-v2-keeper|observe-coroot-v2-clickhouse)
+            observe-coroot-v2-keeper|observe-coroot-v2-clickhouse|observe-coroot-v2-application)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
               ;;
             stage-coroot-clickhouse-v2)
@@ -482,7 +483,7 @@ jobs:
               inputs.operation != 'prepare-native-v1-seed' && inputs.operation != 'reclaim-native-v2-seed' &&
               inputs.operation != 'resume-native-v2-reclaim' && inputs.operation != 'recover-umami-standby-name' &&
               inputs.operation != 'recover-wedding-standby-name' && inputs.operation != 'migrate-coroot-keeper-v2' &&
-              inputs.operation != 'stage-coroot-clickhouse-v2' &&
+              inputs.operation != 'stage-coroot-clickhouse-v2' && inputs.operation != 'observe-coroot-v2-application' &&
               inputs.operation != 'replace-provider-cnpg-v2-standby' && inputs.operation != 'resume-retained-provider-cnpg-v2-standby' &&
               inputs.operation != 'recover-provider-cnpg-standby-name' && inputs.operation != 'switch-provider-cnpg-primary-to-v2' &&
               inputs.operation != 'migrate-openbao-v2-pair' && inputs.operation != 'resume-openbao-v2-pair' &&
@@ -495,6 +496,11 @@ jobs:
         if: ${{ inputs.operation == 'stage-coroot-clickhouse-v2' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Observe the exact Coroot application storage sources
+        if: ${{ inputs.operation == 'observe-coroot-v2-application' }}
+        env:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Copy the retained Codex sign-in to Longhorn V2

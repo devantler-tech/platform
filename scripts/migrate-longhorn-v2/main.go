@@ -72,6 +72,8 @@ func main() {
 		authorization = authorizeCorootKeeperObservation(os.Getenv)
 	case observeCorootClickHouseOperation:
 		authorization = authorizeCorootClickHouseObservation(os.Getenv)
+	case observeCorootApplicationOperation:
+		authorization = authorizeCorootApplicationObservation(os.Getenv)
 	case corootClickHouseStageOperation:
 		_, _, authorization = authorizeCorootClickHouseStage(os.Getenv)
 	case signInCopyOperation:
@@ -182,6 +184,15 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("LONGHORN_NATIVE_SEED=SOURCE_CLEANED transfer=KOPIA v2Restore=UNVERIFIED reattachment=UNVERIFIED migration=UNVERIFIED")
+		return
+	}
+	if operation == observeCorootApplicationOperation {
+		digest, err := runCorootApplicationObservation(ctx, os.Getenv("GITHUB_SHA"), os.Getenv("HCLOUD_TOKEN"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Coroot application storage observation held:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("COROOT_APPLICATION_V2_SOURCE=VERIFIED members=2 providerDisks=2 destinationGiB=10 scope=%s writes=0\n", digest)
 		return
 	}
 	if operation == runtimeInventoryOperation {
