@@ -44,7 +44,12 @@ unexpected=$(find /source/pgdata -xdev \( ! -type f ! -type d -o ! -uid 26 -o ! 
 [[ -z "$unexpected" ]] || fail source
 stage=/destination/.archive-copy
 if [[ -e "$stage" || -L "$stage" ]]; then
-  [[ -d "$stage" && ! -L "$stage" && "$(stat -c '%u:%a' "$stage")" == 26:700 ]] || fail stage
+  [[ -d "$stage" && ! -L "$stage" ]] || fail stage
+  # The destination fsGroup can leave setgid on its root and new subdirectories.
+  case "$(stat -c '%u:%g:%a' "$stage")" in
+    26:26:700 | 26:26:2700) ;;
+    *) fail stage ;;
+  esac
   rm -rf --one-file-system -- "$stage" || fail stage
 fi
 before=$(archive /source | sha256sum) || fail source-read
@@ -61,6 +66,9 @@ unexpected=$(find /destination -xdev -mindepth 1 -maxdepth 1 ! -name lost+found 
 [[ -z "$unexpected" ]] || fail destination
 
 mkdir -m 700 -- "$stage" || fail stage
+# Preserve the source directory modes during extraction on a setgid volume.
+chmod g-s -- "$stage" || fail stage
+[[ "$(stat -c '%u:%g:%a' "$stage")" == 26:26:700 ]] || fail stage
 archive /source --sparse | tar --extract --file=- --directory="$stage" \
   --acls --xattrs --same-permissions --no-same-owner || fail transfer
 after=$(archive "$stage" | sha256sum) || fail readback
