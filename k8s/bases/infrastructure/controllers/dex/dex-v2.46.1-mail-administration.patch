@@ -15,10 +15,10 @@ index 271a90472e9d05ab01d44fb0bc71f891a7996112..1ba205767ccd3a1d9b2489c50e5763d0
 +		MailAdministration:     c.OAuth2.MailAdministration,
 diff --git a/server/authflow/mail_administration_test.go b/server/authflow/mail_administration_test.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..c9304c62a258b5b7a0e82375a40e263f8b3d8ef4
+index 0000000000000000000000000000000000000000..0c3b050fe0f57d98ff750894c56c6d7d76ab2609
 --- /dev/null
 +++ b/server/authflow/mail_administration_test.go
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,83 @@
 +package authflow
 +
 +import (
@@ -67,8 +67,43 @@ index 0000000000000000000000000000000000000000..c9304c62a258b5b7a0e82375a40e263f
 +		})
 +	}
 +}
++
++func TestWebmailAuthorizationKeepsTheRegisteredCallbackAndMailScopes(t *testing.T) {
++	httpServer, server := newTestHandler(t, nil)
++	server.Issuer.MailAdministration = &tokens.MailAdministration{ConnectorID: "mock", Subject: "known-subject", Mailbox: "operator@example.test"}
++	const callback = "https://webmail.example.test/en/auth/callback"
++	for _, id := range []string{tokens.MailWebmailClientID, "unrelated-client"} {
++		require.NoError(t, server.Storage.CreateClient(t.Context(), storage.Client{
++			ID: id, RedirectURIs: []string{callback}, Public: true, AllowedConnectors: []string{"mock"},
++		}))
++	}
++	scopes := strings.Join([]string{tokens.ScopeOpenID, tokens.ScopeEmail, tokens.ScopeOfflineAccess,
++		tokens.MailWebmailMailScope, tokens.MailWebmailContactsScope, tokens.MailWebmailCalendarsScope, tokens.MailWebmailFilesScope}, " ")
++	for _, tc := range []struct {
++		name, client, method, scope, redirect string
++		allow                                 bool
++	}{
++		{"webmail", tokens.MailWebmailClientID, "S256", scopes, callback, true},
++		{"requires S256", tokens.MailWebmailClientID, "plain", scopes, callback, false},
++		{"unregistered callback", tokens.MailWebmailClientID, "S256", scopes, "https://webmail.example.test/fr/auth/callback", false},
++		{"no administration scope", tokens.MailWebmailClientID, "S256", scopes + " " + tokens.MailAdministrationScope, callback, false},
++		{"no mail scopes on other clients", "unrelated-client", "S256", scopes, callback, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			query := url.Values{"client_id": {tc.client}, "redirect_uri": {tc.redirect}, "response_type": {"code"},
++				"scope": {tc.scope}, "connector_id": {"mock"}, "code_challenge": {strings.Repeat("a", 43)}, "code_challenge_method": {tc.method}}
++			req := httptest.NewRequest(http.MethodGet, httpServer.URL+"/auth?"+query.Encode(), nil)
++			_, _, err := server.parseAuthorizationRequest(req)
++			if tc.allow {
++				require.NoError(t, err)
++			} else {
++				require.Error(t, err)
++			}
++		})
++	}
++}
 diff --git a/server/authflow/request.go b/server/authflow/request.go
-index 4b47887e6fb15fe8adb7f3ed3eaea3ac4ee15c1e..1aa1dd74633ae1ad0270fccc691e523d7436fe60 100644
+index 4b47887e6fb15fe8adb7f3ed3eaea3ac4ee15c1e..55d66001b137efe395d73ca26a3aec27ae1650f9 100644
 --- a/server/authflow/request.go
 +++ b/server/authflow/request.go
 @@ -224,0 +225,12 @@ func (h *Handler) parseAuthorizationRequest(r *http.Request) (*storage.AuthReque
@@ -78,14 +113,15 @@ index 4b47887e6fb15fe8adb7f3ed3eaea3ac4ee15c1e..1aa1dd74633ae1ad0270fccc691e523d
 +			return nil, "", newredirectedAuthErr(oauth2.InvalidRequest, "%s", err)
 +		}
 +		if !slices.Equal(responseTypes, []string{"code"}) || codeChallenge == "" || codeChallengeMethod != oauth2.PKCEMethodS256 {
-+			return nil, "", newredirectedAuthErr(oauth2.InvalidRequest, "Mail administration requires an authorization code with S256 PKCE.")
++			return nil, "", newredirectedAuthErr(oauth2.InvalidRequest, "Mail sign-in requires an authorization code with S256 PKCE.")
 +		}
-+		if !mailAdministration.AllowsScopes(scopes) {
-+			return nil, "", newredirectedAuthErr(oauth2.InvalidScope, "The requested scope set is not valid for mail administration.")
++		if !mailAdministration.AllowsScopes(client.ID, scopes) {
++			return nil, "", newredirectedAuthErr(oauth2.InvalidScope, "The requested scope set is not valid for this mail client.")
 +		}
 +	}
-@@ -265,0 +278,4 @@ func (h *Handler) parseAuthorizationRequest(r *http.Request) (*storage.AuthReque
-+		case tokens.MailAdministrationScope:
+@@ -265,0 +278,5 @@ func (h *Handler) parseAuthorizationRequest(r *http.Request) (*storage.AuthReque
++		case tokens.MailAdministrationScope, tokens.MailWebmailMailScope, tokens.MailWebmailContactsScope,
++			tokens.MailWebmailCalendarsScope, tokens.MailWebmailFilesScope:
 +			if mailAdministration == nil {
 +				unrecognized = append(unrecognized, scope)
 +			}
@@ -98,39 +134,59 @@ index 554d37ca07554f7f162d031186b18cc91b93670f..db96d7b7f07196fdd2e9c609d5437c2b
 +	MailAdministration *tokens.MailAdministration
 +
 diff --git a/server/grants/grants.go b/server/grants/grants.go
-index 04eba65cf5d26c8f27a7d68e525508d608d4d484..4c2895d1babcdeff4777e94bfb5677c6844af519 100644
+index 04eba65cf5d26c8f27a7d68e525508d608d4d484..2c44f05a3eb02ccde3f48d276ee176afcbbc5b74 100644
 --- a/server/grants/grants.go
 +++ b/server/grants/grants.go
-@@ -228,0 +229,5 @@ func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request, grantType str
-+	if h.Issuer.MailAdministrationFor(req.ClientID) != nil &&
-+		(grantType != oauth2.GrantTypeAuthorizationCode || req.CodeVerifier == "") {
-+		h.writeError(ctx, w, &oauth2.Error{Type: oauth2.InvalidGrant, Status: http.StatusBadRequest})
-+		return true
+@@ -228,0 +229,8 @@ func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request, grantType str
++	if h.Issuer.MailAdministrationFor(req.ClientID) != nil {
++		codeExchange := grantType == oauth2.GrantTypeAuthorizationCode && req.CodeVerifier != ""
++		webmailRefresh := req.ClientID == tokens.MailWebmailClientID && grantType == oauth2.GrantTypeRefreshToken
++		if !codeExchange && !webmailRefresh {
++			h.writeError(ctx, w, &oauth2.Error{Type: oauth2.InvalidGrant, Status: http.StatusBadRequest})
++			return true
++		}
 +	}
-@@ -386,0 +392,3 @@ func issueTokens(ctx context.Context, logger *slog.Logger, issuer *tokens.Issuer
+@@ -386,0 +395,3 @@ func issueTokens(ctx context.Context, logger *slog.Logger, issuer *tokens.Issuer
++		if errors.Is(err, tokens.ErrMailAdministrationDenied) {
++			return nil, &oauth2.Error{Type: oauth2.InvalidGrant, Status: http.StatusBadRequest}
++		}
+diff --git a/server/grants/refresh.go b/server/grants/refresh.go
+index b07439097ed777e9cd1d60120a11f9736d5e6dec..bba8431b50cc411aa8067113b6ac94dd2242f76e 100644
+--- a/server/grants/refresh.go
++++ b/server/grants/refresh.go
+@@ -78,0 +79,3 @@ func (g *refresh) Authorize(ctx context.Context, req *Request, client storage.Cl
++	if profile := g.issuer.MailAdministrationFor(client.ID); profile != nil && !profile.AllowsScopes(client.ID, scopes) {
++		return nil, &oauth2.Error{Type: oauth2.InvalidScope, Status: http.StatusBadRequest}
++	}
+@@ -138 +141 @@ func (g *refresh) Authorize(ctx context.Context, req *Request, client storage.Cl
+-	accessToken, _, err := g.issuer.SignAccessToken(ctx, auth)
++	accessToken, _, err := g.issuer.SignRefreshedAccessToken(ctx, auth)
+@@ -139,0 +143,3 @@ func (g *refresh) Authorize(ctx context.Context, req *Request, client storage.Cl
 +		if errors.Is(err, tokens.ErrMailAdministrationDenied) {
 +			return nil, &oauth2.Error{Type: oauth2.InvalidGrant, Status: http.StatusBadRequest}
 +		}
 diff --git a/server/server.go b/server/server.go
-index 6433b619c3168e2e85a1b5ef7102c2d140a90305..04ea7aa51eafb44837ab342c97173d18205382ca 100644
+index 6433b619c3168e2e85a1b5ef7102c2d140a90305..59c550c2aa496b93ce0c739eca638051a2113f8a 100644
 --- a/server/server.go
 +++ b/server/server.go
 @@ -30,0 +31 @@ import (
 +	"github.com/dexidp/dex/server/signer"
-@@ -91,0 +93,12 @@ func newServer(ctx context.Context, c Config) (*Server, error) {
+@@ -91,0 +93,14 @@ func newServer(ctx context.Context, c Config) (*Server, error) {
 +	if c.MailAdministration != nil {
-+		client, err := c.Storage.GetClient(ctx, tokens.MailAdministrationClientID)
-+		if err != nil {
-+			return nil, fmt.Errorf("load dedicated mail administration client: %w", err)
-+		}
-+		if err := c.MailAdministration.ValidateClient(client); err != nil {
-+			return nil, err
++		for _, id := range []string{tokens.MailAdministrationClientID, tokens.MailWebmailClientID} {
++			client, err := c.Storage.GetClient(ctx, id)
++			if err != nil {
++				return nil, fmt.Errorf("load dedicated mail sign-in client %s: %w", id, err)
++			}
++			if err := c.MailAdministration.ValidateClient(client); err != nil {
++				return nil, err
++			}
 +		}
 +		if _, ok := c.Signer.(signer.JWTAccessTokenSigner); !ok {
-+			return nil, errors.New("mail administration requires a JWT access token signer")
++			return nil, errors.New("mail sign-in requires a JWT access token signer")
 +		}
 +	}
-@@ -106,0 +120 @@ func newServer(ctx context.Context, c Config) (*Server, error) {
+@@ -106,0 +122 @@ func newServer(ctx context.Context, c Config) (*Server, error) {
 +	s.issuer.MailAdministration = c.MailAdministration
 diff --git a/server/signer/local.go b/server/signer/local.go
 index 30fd37d31e1a5b94715360fbf33ad97ce3d8754c..5a93a3eb1e10e7e37b1444b6454b144d5e60ab33 100644
@@ -176,7 +232,7 @@ index 92926d5b571e2046cd30efe492ec429951ee1021..de338f5d80ece389581e33d911b8b4eb
 +	}
 +	signer, err := jose.NewSigner(signingKey, options)
 diff --git a/server/tokens/issuer.go b/server/tokens/issuer.go
-index bd212211bd3e963097445d668ad226a794d2132a..d63cd7d8904cdd69853a72136defc547a9dc72a6 100644
+index bd212211bd3e963097445d668ad226a794d2132a..0909d248da079eeaa5fe7796b277af8d45527ed7 100644
 --- a/server/tokens/issuer.go
 +++ b/server/tokens/issuer.go
 @@ -21,6 +21,7 @@ type Issuer struct {
@@ -199,23 +255,31 @@ index bd212211bd3e963097445d668ad226a794d2132a..d63cd7d8904cdd69853a72136defc547
 +	var expiry time.Time
 +	var err error
 +	if profile := i.MailAdministrationFor(auth.Client.ID); profile != nil {
-+		if code == "" || withRefresh {
-+			return TokenSet{}, fmt.Errorf("mail administration requires authorization code with no refresh token")
++		if code == "" || (withRefresh && auth.Client.ID != MailWebmailClientID) {
++			return TokenSet{}, fmt.Errorf("mail sign-in requires authorization code and permits refresh only for webmail")
 +		}
 +		accessToken, expiry, err = i.signMailAdministrationAccessToken(ctx, profile, auth)
 +	} else {
 +		accessToken, expiry, err = i.SignAccessToken(ctx, auth)
 +	}
-@@ -88,0 +100,3 @@ func (i *Issuer) SignAccessToken(ctx context.Context, auth Authorization) (strin
+@@ -85,0 +97,7 @@ func (i *Issuer) IssueResponse(ctx context.Context, auth Authorization, code str
++func (i *Issuer) SignRefreshedAccessToken(ctx context.Context, auth Authorization) (string, time.Time, error) {
++	if profile := i.MailAdministrationFor(auth.Client.ID); profile != nil && auth.Client.ID == MailWebmailClientID {
++		return i.signMailAdministrationAccessToken(ctx, profile, auth)
++	}
++	return i.SignAccessToken(ctx, auth)
++}
++
+@@ -88,0 +107,3 @@ func (i *Issuer) SignAccessToken(ctx context.Context, auth Authorization) (strin
 +	if i.MailAdministrationFor(auth.Client.ID) != nil {
 +		return "", time.Time{}, fmt.Errorf("mail administration requires the dedicated authorization code flow")
 +	}
 diff --git a/server/tokens/mail_administration.go b/server/tokens/mail_administration.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..77258f438f27864ebde34b069a11c45d5069a4a3
+index 0000000000000000000000000000000000000000..80d512d93b9d490d7e192a2744bb62a3ff02cef8
 --- /dev/null
 +++ b/server/tokens/mail_administration.go
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,150 @@
 +package tokens
 +
 +import (
@@ -237,6 +301,11 @@ index 0000000000000000000000000000000000000000..77258f438f27864ebde34b069a11c45d
 +const (
 +	MailAdministrationClientID = "company-mail-admin"
 +	MailAdministrationScope    = "urn:stalwart:oauth:scope:full"
++	MailWebmailClientID        = "company-mail-webmail"
++	MailWebmailMailScope       = "urn:ietf:params:oauth:scope:mail"
++	MailWebmailContactsScope   = "urn:ietf:params:oauth:scope:contacts"
++	MailWebmailCalendarsScope  = "urn:ietf:params:oauth:scope:calendars"
++	MailWebmailFilesScope      = "urn:ietf:params:oauth:scope:files"
 +)
 +
 +var ErrMailAdministrationDenied = errors.New("identity is not authorized for native mail administration")
@@ -248,7 +317,7 @@ index 0000000000000000000000000000000000000000..77258f438f27864ebde34b069a11c45d
 +}
 +
 +func (i *Issuer) MailAdministrationFor(clientID string) *MailAdministration {
-+	if i == nil || clientID != MailAdministrationClientID {
++	if i == nil || (clientID != MailAdministrationClientID && clientID != MailWebmailClientID) {
 +		return nil
 +	}
 +	return i.MailAdministration
@@ -260,10 +329,15 @@ index 0000000000000000000000000000000000000000..77258f438f27864ebde34b069a11c45d
 +		m.Subject == "" || strings.ContainsAny(m.Subject, " \t\r\n") || m.ConnectorID == "" {
 +		return errors.New("mail administration requires a connector, stable subject and verified mailbox")
 +	}
-+	if client.ID != MailAdministrationClientID || !client.Public || client.Secret != "" ||
-+		len(client.TrustedPeers) != 0 || !slices.Equal(client.AllowedConnectors, []string{m.ConnectorID}) ||
-+		len(client.RedirectURIs) != 2 {
-+		return errors.New("mail administration requires its dedicated public client and single connector")
++	if !client.Public || client.Secret != "" || len(client.TrustedPeers) != 0 ||
++		!slices.Equal(client.AllowedConnectors, []string{m.ConnectorID}) || len(client.RedirectURIs) == 0 {
++		return errors.New("mail sign-in requires a dedicated public client and single connector")
++	}
++	if client.ID != MailAdministrationClientID && client.ID != MailWebmailClientID {
++		return errors.New("unknown mail sign-in client")
++	}
++	if client.ID == MailAdministrationClientID && len(client.RedirectURIs) != 2 {
++		return errors.New("mail administration requires both local application callbacks")
 +	}
 +	_, domain, _ := strings.Cut(m.Mailbox, "@")
 +	paths := map[string]bool{"/admin/oauth/callback": true, "/account/oauth/callback": true}
@@ -271,18 +345,50 @@ index 0000000000000000000000000000000000000000..77258f438f27864ebde34b069a11c45d
 +	for _, redirect := range client.RedirectURIs {
 +		u, err := url.Parse(redirect)
 +		if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
-+			u.Host != u.Hostname() || !strings.HasSuffix(u.Host, "."+domain) || u.RawPath != "" || !paths[u.Path] ||
++			u.Host != u.Hostname() || !strings.HasSuffix(u.Host, "."+domain) || u.RawPath != "" ||
 +			(host != "" && host != u.Host) {
-+			return errors.New("mail administration requires its exact HTTPS callbacks on one mailbox-domain host")
++			return errors.New("mail sign-in requires HTTPS callbacks on one mailbox-domain host")
++		}
++		if client.ID == MailAdministrationClientID {
++			if !paths[u.Path] {
++				return errors.New("invalid mail administration callback")
++			}
++			delete(paths, u.Path)
++		} else if !isWebmailCallback(u.Path) {
++			return errors.New("invalid webmail callback")
 +		}
 +		host = u.Host
-+		delete(paths, u.Path)
 +	}
 +	return nil
 +}
 +
-+func (m MailAdministration) AllowsScopes(scopes []string) bool {
-+	required := map[string]bool{ScopeOpenID: true, ScopeEmail: true, MailAdministrationScope: true}
++func isWebmailCallback(path string) bool {
++	locale, ok := strings.CutSuffix(strings.TrimPrefix(path, "/"), "/auth/callback")
++	if !ok || locale == "" {
++		return false
++	}
++	for _, c := range locale {
++		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && c != '-' {
++			return false
++		}
++	}
++	return true
++}
++
++func (m MailAdministration) AllowsScopes(clientID string, scopes []string) bool {
++	required := map[string]bool{ScopeOpenID: true, ScopeEmail: true}
++	switch clientID {
++	case MailAdministrationClientID:
++		required[MailAdministrationScope] = true
++	case MailWebmailClientID:
++		required[ScopeOfflineAccess] = true
++		required[MailWebmailMailScope] = true
++		required[MailWebmailContactsScope] = true
++		required[MailWebmailCalendarsScope] = true
++		required[MailWebmailFilesScope] = true
++	default:
++		return false
++	}
 +	for _, scope := range scopes {
 +		if scope == ScopeProfile {
 +			continue
@@ -300,7 +406,7 @@ index 0000000000000000000000000000000000000000..77258f438f27864ebde34b069a11c45d
 +		return "", time.Time{}, err
 +	}
 +	if auth.ConnectorID != profile.ConnectorID || auth.Claims.UserID != profile.Subject ||
-+		!auth.Claims.EmailVerified || auth.Claims.Email != profile.Mailbox || !profile.AllowsScopes(auth.Scopes) {
++		!auth.Claims.EmailVerified || auth.Claims.Email != profile.Mailbox || !profile.AllowsScopes(auth.Client.ID, auth.Scopes) {
 +		return "", time.Time{}, ErrMailAdministrationDenied
 +	}
 +	typed, ok := i.signer.(signer.JWTAccessTokenSigner)
@@ -326,10 +432,10 @@ index 0000000000000000000000000000000000000000..77258f438f27864ebde34b069a11c45d
 +}
 diff --git a/server/tokens/mail_administration_test.go b/server/tokens/mail_administration_test.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..086a1a7fd4094273be311691339303f83e517872
+index 0000000000000000000000000000000000000000..19b782fabc8aa2d6d628944ef53fc827c932a864
 --- /dev/null
 +++ b/server/tokens/mail_administration_test.go
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,156 @@
 +package tokens
 +
 +import (
@@ -419,4 +525,70 @@ index 0000000000000000000000000000000000000000..086a1a7fd4094273be311691339303f8
 +	require.NotEqual(t, "at+jwt", ordinaryType.ExtraHeaders[jose.HeaderKey("typ")])
 +	require.Contains(t, ordinaryClaims, "at_hash")
 +	require.NotContains(t, ordinaryClaims, "client_id")
++}
++
++func TestWebmailTokensStayScopedForTheRegisteredMailbox(t *testing.T) {
++	ctx := t.Context()
++	logger := slog.New(slog.DiscardHandler)
++	store := memory.New(logger)
++	local := signer.LocalConfig{KeysRotationPeriod: "2h"}
++	signing, err := local.Open(ctx, store, time.Hour, time.Now, logger)
++	require.NoError(t, err)
++	signing.Start(ctx)
++	issuerURL, err := url.Parse("https://issuer.example.test")
++	require.NoError(t, err)
++	issuer := NewIssuer(store, signing, *issuerURL, time.Hour, time.Now, logger)
++	issuer.MailAdministration = &MailAdministration{ConnectorID: "mock", Subject: "known-subject", Mailbox: "operator@example.test"}
++
++	auth := testAuthorization()
++	auth.Client = storage.Client{
++		ID: "company-mail-webmail", Public: true, AllowedConnectors: []string{"mock"},
++		RedirectURIs: []string{"https://webmail.example.test/en/auth/callback", "https://webmail.example.test/da/auth/callback"},
++	}
++	auth.Claims.UserID = "known-subject"
++	auth.Claims.Email = "operator@example.test"
++	auth.Claims.EmailVerified = true
++	auth.Scopes = []string{ScopeOpenID, ScopeEmail, ScopeOfflineAccess,
++		"urn:ietf:params:oauth:scope:mail", "urn:ietf:params:oauth:scope:contacts",
++		"urn:ietf:params:oauth:scope:calendars", "urn:ietf:params:oauth:scope:files"}
++	issued, err := issuer.Issue(ctx, auth, "authorized-code", true)
++	require.NoError(t, err)
++	require.NotEmpty(t, issued.RefreshToken)
++	keys, err := signing.ValidationKeys(ctx)
++	require.NoError(t, err)
++	token, err := jose.ParseSigned(issued.AccessToken, []jose.SignatureAlgorithm{jose.RS256})
++	require.NoError(t, err)
++	require.Equal(t, "at+jwt", token.Signatures[0].Protected.ExtraHeaders[jose.HeaderKey("typ")])
++	data, err := token.Verify(keys[0])
++	require.NoError(t, err)
++	var claims map[string]any
++	require.NoError(t, json.Unmarshal(data, &claims))
++	require.Equal(t, auth.Client.ID, claims["aud"])
++	require.Equal(t, auth.Client.ID, claims["client_id"])
++	require.Equal(t, auth.Claims.Email, claims["email"])
++	require.NotContains(t, claims["scope"], MailAdministrationScope)
++	refreshed, _, err := issuer.SignRefreshedAccessToken(ctx, auth)
++	require.NoError(t, err)
++	refreshToken, err := jose.ParseSigned(refreshed, []jose.SignatureAlgorithm{jose.RS256})
++	require.NoError(t, err)
++	require.Equal(t, "at+jwt", refreshToken.Signatures[0].Protected.ExtraHeaders[jose.HeaderKey("typ")])
++	data, err = refreshToken.Verify(keys[0])
++	require.NoError(t, err)
++	var refreshedClaims map[string]any
++	require.NoError(t, json.Unmarshal(data, &refreshedClaims))
++	require.Equal(t, claims["aud"], refreshedClaims["aud"])
++	require.Equal(t, claims["scope"], refreshedClaims["scope"])
++	_, _, err = issuer.SignAccessToken(ctx, auth)
++	require.Error(t, err)
++
++	wrong := auth
++	wrong.Claims.UserID = "not-the-mailbox-owner"
++	_, err = issuer.Issue(ctx, wrong, "authorized-code", true)
++	require.ErrorIs(t, err, ErrMailAdministrationDenied)
++	_, _, err = issuer.SignRefreshedAccessToken(ctx, wrong)
++	require.ErrorIs(t, err, ErrMailAdministrationDenied)
++	wrong = auth
++	wrong.Scopes = append(append([]string(nil), auth.Scopes...), MailAdministrationScope)
++	_, err = issuer.Issue(ctx, wrong, "authorized-code", true)
++	require.ErrorIs(t, err, ErrMailAdministrationDenied)
 +}

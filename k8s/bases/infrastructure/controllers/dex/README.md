@@ -53,16 +53,20 @@ upstream multi-architecture image.
 The infrastructure broker and any customer broker retain independent
 configuration, clients, credentials and storage.
 
-## Native mail administration
+## Company mail sign-in
 
 The optional `oauth2.mailAdministration` profile binds one connector, stable
-subject and verified mailbox to `company-mail-admin`. The client is public and
-uses authorization code with S256 PKCE. Register the `/admin/oauth/callback`
-and `/account/oauth/callback` paths on the same HTTPS mail administration host
-and allow that origin for browser token requests. The profile admits Stalwart's
-administration scope for this client and issues a distinct access token with
-this audience. Configure the profile only after confirming the deployed
-connector reports the expected subject and mailbox.
+subject and verified mailbox to `company-mail-admin` and `company-mail-webmail`.
+Both clients are public and use authorization code with S256 PKCE. Register
+the administration and account callbacks on the same HTTPS Stalwart host and
+the locale-specific webmail callbacks on the HTTPS Bulwark host. Allow the
+Stalwart origin for its browser token requests.
+
+Each client receives an access token for its own audience. Administration
+receives Stalwart's full scope. Webmail receives the standard mail, contact,
+calendar and file scopes and can refresh its access token. Refresh validates
+the webmail client's identity binding and allowed scopes again. Configure the
+profile after confirming the connector reports the expected subject and mailbox.
 
 ## Sign-in pages
 
