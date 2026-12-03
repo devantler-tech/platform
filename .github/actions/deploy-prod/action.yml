@@ -346,6 +346,12 @@ runs:
         PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
       run: ./scripts/wait-for-platform-flux-revision.sh "${PLATFORM_MANIFEST_DIGEST}"
 
+    - name: 🧪 Verify Longhorn CSI registration for the signed runtime
+      # The CSI DaemonSet is created by the driver's deployment, outside the
+      # Helm release inventory. Helm Ready cannot prove its kubelet sockets.
+      shell: bash
+      run: bash scripts/verify-longhorn-csi-registration.sh
+
     - name: 🧹 Fail when Flux could not prune a removed resource
       # Flux reports a refused delete as a PruneFailed event and still
       # reports the layer reconciled, so the two steps above pass while the
