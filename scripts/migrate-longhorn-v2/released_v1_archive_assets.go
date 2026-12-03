@@ -123,7 +123,8 @@ func (a releasedV1ArchiveAssets) pod(name string, volumes, mounts []any, command
 		"command": []any{"/bin/bash", "-c", command, name, a.owner()}, "volumeMounts": mounts,
 		"securityContext": object{
 			"runAsNonRoot": true, "allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true,
-			"capabilities": object{"drop": []any{"ALL"}}, "seccompProfile": object{"type": "RuntimeDefault"},
+			"seLinuxOptions": object{}, "capabilities": object{"drop": []any{"ALL"}},
+			"seccompProfile": object{"type": "RuntimeDefault"},
 		},
 		"resources": object{"requests": object{"cpu": "100m", "memory": "64Mi"}, "limits": object{"cpu": "1", "memory": "256Mi"}},
 	}
