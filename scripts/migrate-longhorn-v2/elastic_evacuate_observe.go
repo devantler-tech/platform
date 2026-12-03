@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -11,11 +12,15 @@ import (
 const observeElasticEvacuationOperation = "observe-elastic-v2-evacuation"
 
 func authorizeElasticEvacuationObservation(getenv func(string) string) (elasticEvacuationTarget, error) {
-	refused := errors.New("the exact fenced elastic worker and evacuation owner must be confirmed")
+	return authorizeElasticStorageObservation(getenv, observeElasticEvacuationOperation)
+}
+
+func authorizeElasticStorageObservation(getenv func(string) string, operation string) (elasticEvacuationTarget, error) {
+	refused := errors.New("the exact fenced elastic worker and storage owner must be confirmed")
 	raw := getenv("LONGHORN_V2_CONFIRM")
 	fields := strings.Split(raw, ":")
-	if len(fields) != 8 || fields[0] != observeElasticEvacuationOperation ||
-		getenv("LONGHORN_V2_OPERATION") != observeElasticEvacuationOperation ||
+	if (operation != observeElasticEvacuationOperation && operation != observeElasticEnrollmentOperation) ||
+		len(fields) != 8 || fields[0] != operation || getenv("LONGHORN_V2_OPERATION") != operation ||
 		getenv("LONGHORN_V2_NODE") != "" || getenv("LONGHORN_V2_DATABASE") != "" ||
 		!elasticNodeName.MatchString(fields[1]) || !isolationUID.MatchString(fields[2]) ||
 		!isolationUID.MatchString(fields[3]) || !providerStatsHost.MatchString("hcloud://"+fields[4]) ||
@@ -27,6 +32,40 @@ func authorizeElasticEvacuationObservation(getenv func(string) string) (elasticE
 	}
 	return elasticEvacuationTarget{Node: fields[1], NodeUID: fields[2], BootID: fields[3],
 		ProviderID: "hcloud://" + fields[4], StorageUID: fields[5], Ownership: fields[6] + ":" + fields[7]}, nil
+}
+
+func elasticEnrollmentReadCommand(ctx context.Context, input []byte, program string, args ...string) ([]byte, error) {
+	if input != nil || !elasticEnrollmentReadAllowed(program, args...) || !commandContextActive(ctx) {
+		return nil, errElasticEnrollment
+	}
+	return inventoryExecuteCommand(ctx, program, args...)
+}
+
+func elasticEnrollmentReadAllowed(program string, args ...string) bool {
+	switch program {
+	case "git":
+		return inventoryReadAllowed(program, args...)
+	case "kubectl":
+		if len(args) < 5 {
+			return false
+		}
+		if slices.Contains([]string{"nodes", "nodes.longhorn.io", "volumes.longhorn.io", "replicas.longhorn.io", "engines.longhorn.io", "orphans.longhorn.io", "pods"}, args[3]) {
+			return args[4] == "--output=json" && elasticEvacuationReadAllowed(program, args...)
+		}
+		return len(args) == 7 && slices.Equal(args[:4], []string{"--context=admin@prod", "--request-timeout=20s", "get", "settings.longhorn.io"}) &&
+			(args[4] == "v1-data-engine" || args[4] == "v2-data-engine") && slices.Equal(args[5:], []string{"--output=json", "--namespace=longhorn-system"})
+	case "talosctl":
+		if inventoryReadAllowed(program, args...) {
+			return true
+		}
+		if len(args) != 5 || args[1] != "get" || args[2] != "volumestatus" || args[4] != "--output=json" ||
+			(args[3] != "r-longhorn" && args[3] != "EPHEMERAL") {
+			return false
+		}
+		address, err := netip.ParseAddr(strings.TrimPrefix(args[0], "--nodes="))
+		return err == nil && strings.HasPrefix(args[0], "--nodes=") && netip.MustParsePrefix("10.0.0.0/16").Contains(address)
+	}
+	return false
 }
 
 func elasticEvacuationReadCommand(ctx context.Context, input []byte, program string, args ...string) ([]byte, error) {
