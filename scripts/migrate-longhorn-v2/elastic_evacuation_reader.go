@@ -70,5 +70,9 @@ func observeElasticEvacuation(ctx context.Context, c client, target elasticEvacu
 	if err != nil || !slices.Equal(fences, currentFences) {
 		return errElasticPlacementFence
 	}
-	return nil
+	e.Servers, err = readServers(ctx, storage.nodes)
+	if err != nil {
+		return unverified
+	}
+	return verifyElasticEvacuation(e)
 }

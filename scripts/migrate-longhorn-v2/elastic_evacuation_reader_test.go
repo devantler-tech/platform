@@ -15,6 +15,7 @@ func TestElasticEvacuationReaderHoldsIncompleteOrMovingInventory(t *testing.T) {
 		missingKind string
 		changeNode  bool
 		changeFence bool
+		changeCloud bool
 		warnOnly    bool
 		want        bool
 	}{
@@ -26,6 +27,7 @@ func TestElasticEvacuationReaderHoldsIncompleteOrMovingInventory(t *testing.T) {
 		{name: "missing admission binding", missingKind: "validatingadmissionpolicybinding"},
 		{name: "warning-only admission binding", warnOnly: true},
 		{name: "admission policy changes during the read", changeFence: true},
+		{name: "provider protection changes during the read", changeCloud: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			e := elasticEvacuationFixture()
@@ -105,7 +107,16 @@ func TestElasticEvacuationReaderHoldsIncompleteOrMovingInventory(t *testing.T) {
 				}
 				return nil, errors.New("unexpected fixture object")
 			}}
+			cloudReads := 0
 			err = observeElasticEvacuation(t.Context(), c, e.Target, func(context.Context, []object) ([]object, error) {
+				cloudReads++
+				if tt.changeCloud && cloudReads > 1 {
+					for _, server := range e.Servers {
+						if text(server, "name") == e.Target.Node {
+							valueObject(server, "protection")["delete"] = false
+						}
+					}
+				}
 				return e.Servers, nil
 			})
 			if (err == nil) != tt.want {

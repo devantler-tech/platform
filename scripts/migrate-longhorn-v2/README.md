@@ -7,6 +7,15 @@ All boundary tests still run before production credentials
 are restored. The original dispatch source must remain current: the production
 lock does not lock Git refs, and a stale source still refuses the operation.
 
+## Elastic worker evacuation
+
+Select `observe-elastic-v2-evacuation` with
+`observe-elastic-v2-evacuation:<node>:<node UID>:<boot ID>:<numeric provider ID>:<Longhorn node UID>:<owner run>:<owner source>`.
+The protected workflow verifies an already-fenced worker's native provider
+identity, empty storage, healthy replicas on surviving workers, and service
+endpoints. It verifies the placement fences and provider protections while
+they are still active. The observation leaves both protections in place.
+
 ## Codex sign-in copy
 
 Select `copy-codex-sign-in-v2` from reviewed main with

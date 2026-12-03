@@ -134,6 +134,8 @@ func main() {
 		authorization = authorizeProviderVolumeFootprint(os.Getenv)
 	case runtimeInventoryOperation:
 		authorization = authorizeRuntimeInventory(os.Getenv)
+	case observeElasticEvacuationOperation:
+		_, authorization = authorizeElasticEvacuationObservation(os.Getenv)
 	default:
 		authorization = authorizeRefresh(os.Getenv)
 	}
@@ -143,6 +145,18 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 110*time.Minute)
 	defer cancel()
+	if operation == observeElasticEvacuationOperation {
+		target, err := authorizeElasticEvacuationObservation(os.Getenv)
+		if err == nil {
+			err = runElasticEvacuationObservation(ctx, target, os.Getenv("GITHUB_SHA"), os.Getenv("HCLOUD_TOKEN"))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Elastic V2 evacuation observation held:", err)
+			os.Exit(1)
+		}
+		fmt.Println("ELASTIC_V2_EVACUATION=VERIFIED providerProtection=RETAINED writes=0")
+		return
+	}
 	if operation == detachedV1SourceOperation {
 		c := client{run: detachedV1SourceReadCommand, context: "admin@prod"}
 		receipt, err := c.observeDetachedV1Source(ctx, os.Getenv("GITHUB_SHA"), detachedVolume)

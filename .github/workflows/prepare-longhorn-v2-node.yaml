@@ -87,6 +87,7 @@ name: Prepare Longhorn V2 Migration
             retain-v1-source,
             retain-provider-source,
             copy-codex-sign-in-v2,
+            observe-elastic-v2-evacuation,
           ]
       node:
         description: Permanent worker or fixed temporary-worker selection for the chosen operation
@@ -379,6 +380,12 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^observe-detached-v1-source:pvc-${uid_re}$ ]]
               ;;
+            observe-elastic-v2-evacuation)
+              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+              run_re='[1-9][0-9]{0,18}'
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-elastic-v2-evacuation:autoscale-(cx43|cx53)-[0-9a-f]{1,16}:${uid_re}:${uid_re}:[1-9][0-9]{0,18}:${uid_re}:${run_re}:[0-9a-f]{40}$ ]]
+              ;;
             retain-v1-source)
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_CONFIRM}" =~ ^retain-longhorn-v1-source:[a-z0-9][-a-z0-9]*/[a-z0-9][-a-z0-9.]*:[0-9a-f]{64}$ ]]
               ;;
@@ -486,7 +493,8 @@ jobs:
               inputs.operation != 'replace-provider-cnpg-v2-standby' && inputs.operation != 'resume-retained-provider-cnpg-v2-standby' &&
               inputs.operation != 'recover-provider-cnpg-standby-name' && inputs.operation != 'switch-provider-cnpg-primary-to-v2' &&
               inputs.operation != 'migrate-openbao-v2-pair' && inputs.operation != 'resume-openbao-v2-pair' &&
-              inputs.operation != 'retire-openbao-stage' && inputs.operation != 'copy-codex-sign-in-v2' }}
+              inputs.operation != 'retire-openbao-stage' && inputs.operation != 'copy-codex-sign-in-v2' &&
+              inputs.operation != 'observe-elastic-v2-evacuation' }}
         env:
           GH_TOKEN: ${{ github.token }}
           LONGHORN_RUNTIME_INVENTORY_SOURCE: ${{ steps.recovery-source.outputs.sha }}
@@ -499,6 +507,12 @@ jobs:
         run: go run ./scripts/migrate-longhorn-v2
       - name: Copy the retained Codex sign-in to Longhorn V2
         if: ${{ inputs.operation == 'copy-codex-sign-in-v2' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Verify the confirmed elastic worker evacuation
+        if: ${{ inputs.operation == 'observe-elastic-v2-evacuation' }}
         env:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
