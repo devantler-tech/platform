@@ -328,8 +328,15 @@ func TestElasticEvacuationKeepsAReadyEndpointForServicesOnTheTarget(t *testing.T
 				foreign.Target.Ownership = "other-evacuation"
 				setElasticServiceBaseline(foreign, []elasticServiceRoute{})
 			case "only replacement", "replacement pending", "all endpoints removed", "service replaced", "unrelated idle service":
-				route := elasticServiceRoute{Service: benchmarkIdentity(svc), Family: "IPv4", Ports: "TCP:metrics"}
-				setElasticServiceBaseline(e, []elasticServiceRoute{route})
+				nodes, err := indexed(e.Storage.nodes)
+				if err != nil {
+					t.Fatal(err)
+				}
+				baseline, err := captureElasticServiceBaseline(e, nodes)
+				if err != nil {
+					t.Fatal(err)
+				}
+				valueObject(e.Storage.nodes[0], "metadata", "annotations")[elasticServiceBaselineAnnotation] = baseline
 				e.Storage.pods, e.EndpointSlices = []object{peer}, []object{second}
 				switch fault {
 				case "replacement pending":

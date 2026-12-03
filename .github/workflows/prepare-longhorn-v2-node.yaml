@@ -92,6 +92,7 @@ name: Prepare Longhorn V2 Migration
             copy-codex-sign-in-v2,
             observe-elastic-v2-evacuation,
             observe-elastic-v2-enrollment,
+            record-elastic-v2-service-baseline,
           ]
       node:
         description: Permanent worker or fixed temporary-worker selection for the chosen operation
@@ -392,7 +393,7 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^observe-detached-v1-source:pvc-${uid_re}$ ]]
               ;;
-            observe-elastic-v2-evacuation|observe-elastic-v2-enrollment)
+            observe-elastic-v2-evacuation|observe-elastic-v2-enrollment|record-elastic-v2-service-baseline)
               uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
               run_re='[1-9][0-9]{0,18}'
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
@@ -507,7 +508,8 @@ jobs:
               inputs.operation != 'recover-provider-cnpg-standby-name' && inputs.operation != 'switch-provider-cnpg-primary-to-v2' &&
               inputs.operation != 'migrate-openbao-v2-pair' && inputs.operation != 'resume-openbao-v2-pair' &&
               inputs.operation != 'retire-openbao-stage' && inputs.operation != 'copy-codex-sign-in-v2' &&
-              inputs.operation != 'observe-elastic-v2-evacuation' && inputs.operation != 'observe-elastic-v2-enrollment' }}
+              inputs.operation != 'observe-elastic-v2-evacuation' && inputs.operation != 'observe-elastic-v2-enrollment' &&
+              inputs.operation != 'record-elastic-v2-service-baseline' }}
         env:
           GH_TOKEN: ${{ github.token }}
           LONGHORN_RUNTIME_INVENTORY_SOURCE: ${{ steps.recovery-source.outputs.sha }}
@@ -532,6 +534,12 @@ jobs:
         run: go run ./scripts/migrate-longhorn-v2
       - name: Verify the confirmed elastic worker storage state
         if: ${{ inputs.operation == 'observe-elastic-v2-evacuation' || inputs.operation == 'observe-elastic-v2-enrollment' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Record service continuity before draining the confirmed elastic worker
+        if: ${{ inputs.operation == 'record-elastic-v2-service-baseline' }}
         env:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}

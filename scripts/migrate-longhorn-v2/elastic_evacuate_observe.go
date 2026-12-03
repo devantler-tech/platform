@@ -19,7 +19,8 @@ func authorizeElasticStorageObservation(getenv func(string) string, operation st
 	refused := errors.New("the exact fenced elastic worker and storage owner must be confirmed")
 	raw := getenv("LONGHORN_V2_CONFIRM")
 	fields := strings.Split(raw, ":")
-	if (operation != observeElasticEvacuationOperation && operation != observeElasticEnrollmentOperation) ||
+	if (operation != observeElasticEvacuationOperation && operation != observeElasticEnrollmentOperation &&
+		operation != recordElasticServiceBaselineOperation) ||
 		len(fields) != 8 || fields[0] != operation || getenv("LONGHORN_V2_OPERATION") != operation ||
 		getenv("LONGHORN_V2_NODE") != "" || getenv("LONGHORN_V2_DATABASE") != "" ||
 		!elasticNodeName.MatchString(fields[1]) || !isolationUID.MatchString(fields[2]) ||

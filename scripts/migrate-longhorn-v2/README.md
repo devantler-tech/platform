@@ -16,11 +16,18 @@ deletion protection, and empty Longhorn disk before any replica can be placed
 there. The volume inventory must contain only V2 and have healthy redundancy.
 The observation leaves storage scheduling disabled for the worker.
 
+After blocking new Pod placements and before evicting any workloads, select
+`record-elastic-v2-service-baseline` with
+`record-elastic-v2-service-baseline:<node>:<node UID>:<boot ID>:<numeric provider ID>:<Longhorn node UID>:<owner run>:<owner source>`.
+The protected workflow confirms that each affected Service has a ready backend
+on a surviving worker and records those routes on the fenced Node. A retry
+checks the original record and the surviving backends.
+
 Select `observe-elastic-v2-evacuation` with
 `observe-elastic-v2-evacuation:<node>:<node UID>:<boot ID>:<numeric provider ID>:<Longhorn node UID>:<owner run>:<owner source>`.
 The protected workflow verifies an already-fenced worker's native provider
-identity, empty storage, healthy replicas on surviving workers, and service
-endpoints. It verifies the placement fences and provider protections while
+identity, empty storage, healthy replicas on surviving workers, and backends
+for every route recorded before drain. It verifies the placement fences and provider protections while
 they are still active. The observation leaves both protections in place.
 
 ## Codex sign-in copy

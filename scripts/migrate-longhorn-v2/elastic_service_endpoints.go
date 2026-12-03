@@ -1,13 +1,17 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 )
 
 const elasticServiceBaselineAnnotation = "storage.platform.devantler.tech/elastic-service-baseline"
+
+var errElasticServiceContinuity = errors.New("service continuity outside the elastic worker is unproven")
 
 type elasticEndpointGroup struct {
 	service       [2]string
@@ -28,22 +32,79 @@ type elasticServiceRoute struct {
 // and before eviction. The current EndpointSlices alone lose that evidence
 // when an evicted Pod's endpoint is removed.
 func verifyElasticServiceEndpoints(e elasticEvacuation, nodes map[string]object) error {
-	held := errors.New("service continuity outside the elastic worker is unproven")
-	if e.Services == nil || e.EndpointSlices == nil {
-		return held
-	}
 	target := e.Target
 	raw := text(nodes[target.Node], "metadata", "annotations", elasticServiceBaselineAnnotation)
+	baseline, err := decodeElasticServiceBaseline(raw, target)
+	if err != nil {
+		return err
+	}
+	affected, remaining, err := readElasticServiceRoutes(e, nodes)
+	if err != nil {
+		return err
+	}
+	for _, route := range baseline.Routes {
+		affected[route] = true
+	}
+	return verifyElasticServiceRoutes(affected, remaining)
+}
+
+func decodeElasticServiceBaseline(raw string, target elasticEvacuationTarget) (elasticServiceBaseline, error) {
 	var baseline elasticServiceBaseline
 	if len(raw) > 65536 || json.Unmarshal([]byte(raw), &baseline) != nil || baseline.Routes == nil ||
 		baseline.NodeUID != target.NodeUID || baseline.BootID != target.BootID || baseline.Owner != target.Ownership {
-		return held
+		return elasticServiceBaseline{}, errElasticServiceContinuity
+	}
+	canonical, err := json.Marshal(baseline)
+	if err != nil || string(canonical) != raw || !slices.IsSortedFunc(baseline.Routes, compareElasticServiceRoutes) ||
+		len(slices.Compact(slices.Clone(baseline.Routes))) != len(baseline.Routes) {
+		return elasticServiceBaseline{}, errElasticServiceContinuity
+	}
+	return baseline, nil
+}
+
+func captureElasticServiceBaseline(e elasticEvacuation, nodes map[string]object) (string, error) {
+	affected, remaining, err := readElasticServiceRoutes(e, nodes)
+	if err != nil {
+		return "", err
+	}
+	if err := verifyElasticServiceRoutes(affected, remaining); err != nil {
+		return "", err
+	}
+	target := e.Target
+	routes := slices.SortedFunc(maps.Keys(affected), compareElasticServiceRoutes)
+	if routes == nil {
+		routes = []elasticServiceRoute{}
+	}
+	raw, err := json.Marshal(elasticServiceBaseline{NodeUID: target.NodeUID, BootID: target.BootID, Owner: target.Ownership, Routes: routes})
+	if err != nil || len(raw) > 65536 {
+		return "", errElasticServiceContinuity
+	}
+	return string(raw), nil
+}
+
+func compareElasticServiceRoutes(a, b elasticServiceRoute) int {
+	return cmp.Or(cmp.Compare(a.Service.Namespace, b.Service.Namespace), cmp.Compare(a.Service.Name, b.Service.Name),
+		cmp.Compare(a.Service.UID, b.Service.UID), cmp.Compare(a.Family, b.Family), cmp.Compare(a.Ports, b.Ports))
+}
+
+func verifyElasticServiceRoutes(required, remaining map[elasticServiceRoute]bool) error {
+	for route := range required {
+		if !remaining[route] {
+			return errElasticServiceContinuity
+		}
+	}
+	return nil
+}
+
+func readElasticServiceRoutes(e elasticEvacuation, nodes map[string]object) (affected, remaining map[elasticServiceRoute]bool, err error) {
+	if e.Services == nil || e.EndpointSlices == nil || e.Storage.pods == nil {
+		return nil, nil, errElasticServiceContinuity
 	}
 	services := make(map[[2]string]object, len(e.Services))
 	for _, service := range e.Services {
 		key := [2]string{text(service, "metadata", "namespace"), text(service, "metadata", "name")}
 		if key[0] == "" || key[1] == "" || text(service, "metadata", "uid") == "" || services[key] != nil {
-			return held
+			return nil, nil, errElasticServiceContinuity
 		}
 		services[key] = service
 	}
@@ -51,32 +112,23 @@ func verifyElasticServiceEndpoints(e elasticEvacuation, nodes map[string]object)
 	for _, pod := range e.Storage.pods {
 		uid := text(pod, "metadata", "uid")
 		if uid == "" || pods[uid] != nil {
-			return held
+			return nil, nil, errElasticServiceContinuity
 		}
 		pods[uid] = pod
 	}
 	targetAddresses := elasticWorkerAddresses(nodes[e.Target.Node], e.Storage.pods, e.Target.Node)
-	affected, remaining := map[elasticEndpointGroup]bool{}, map[elasticEndpointGroup]bool{}
-	for _, route := range baseline.Routes {
-		key := [2]string{route.Service.Namespace, route.Service.Name}
-		group := elasticEndpointGroup{service: key, family: route.Family, ports: route.Ports}
-		service := services[key]
-		if route.Service.UID == "" || benchmarkIdentity(service) != route.Service || affected[group] ||
-			text(service, "spec", "externalTrafficPolicy") == "Local" {
-			return held
-		}
-		affected[group] = true
-	}
+	affected, remaining = map[elasticServiceRoute]bool{}, map[elasticServiceRoute]bool{}
 	for _, slice := range e.EndpointSlices {
 		group, err := elasticServiceEndpointGroup(slice)
 		if err != nil {
-			return held
+			return nil, nil, err
 		}
 		endpoints, ok := slice["endpoints"].([]any)
 		if !ok {
-			return held
+			return nil, nil, errElasticServiceContinuity
 		}
 		service, owner := services[group.service], elasticController(slice)
+		route := elasticServiceRoute{Service: benchmarkIdentity(service), Family: group.family, Ports: group.ports}
 		owned := service != nil && value(service, "metadata", "deletionTimestamp") == nil &&
 			value(slice, "metadata", "deletionTimestamp") == nil && text(owner, "apiVersion") == "v1" &&
 			text(slice, "metadata", "labels", "endpointslice.kubernetes.io/managed-by") == "endpointslice-controller.k8s.io" &&
@@ -84,14 +136,14 @@ func verifyElasticServiceEndpoints(e elasticEvacuation, nodes map[string]object)
 		for _, raw := range endpoints {
 			endpoint, ok := raw.(object)
 			if !ok {
-				return held
+				return nil, nil, errElasticServiceContinuity
 			}
 			pod := pods[text(endpoint, "targetRef", "uid")]
 			node := text(endpoint, "nodeName")
 			addresses, _ := endpoint["addresses"].([]any)
 			if node == e.Target.Node || text(pod, "spec", "nodeName") == e.Target.Node || elasticContainsAddress(addresses, targetAddresses) {
 				if !owned || text(service, "spec", "externalTrafficPolicy") == "Local" {
-					return held
+					return nil, nil, errElasticServiceContinuity
 				}
 				// A purely node-local ClusterIP, such as Hubble's peer
 				// service, never uses a departing node's endpoint for
@@ -100,20 +152,16 @@ func verifyElasticServiceEndpoints(e elasticEvacuation, nodes map[string]object)
 				if elasticInternalNodeLocalService(service) {
 					continue
 				}
-				affected[group] = true
+				affected[route] = true
 				continue
 			}
-			if owned && elasticReadyPeerEndpoint(endpoint, pod, nodes[node], group.service[0], addresses) {
-				remaining[group] = true
+			if owned && text(service, "spec", "externalTrafficPolicy") != "Local" &&
+				elasticReadyPeerEndpoint(endpoint, pod, nodes[node], group.service[0], addresses) {
+				remaining[route] = true
 			}
 		}
 	}
-	for group := range affected {
-		if !remaining[group] {
-			return held
-		}
-	}
-	return nil
+	return affected, remaining, nil
 }
 
 func elasticInternalNodeLocalService(service object) bool {

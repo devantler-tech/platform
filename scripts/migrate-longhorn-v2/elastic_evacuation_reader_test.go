@@ -47,25 +47,8 @@ func TestElasticEvacuationReaderHoldsIncompleteOrMovingInventory(t *testing.T) {
 					valueObject(item, "metadata")["resourceVersion"] = "9"
 				}
 			}
-			placement, err := elasticPlacementFences(e.Target)
-			if err != nil {
-				t.Fatal(err)
-			}
-			fences, fenceReads := map[string]object{}, map[string]int{}
-			for i, pair := range placement {
-				for j, item := range []object{pair.Policy, pair.Binding} {
-					meta := valueObject(item, "metadata")
-					meta["uid"] = fmt.Sprintf("aaaaaaaa-aaaa-4aaa-8aaa-%012d", 2*i+j+1)
-					meta["resourceVersion"] = "9"
-					if j == 0 {
-						meta["generation"] = 1
-						item["status"] = object{"observedGeneration": 1, "typeChecking": object{}}
-						constraints := valueObject(item, "spec", "matchConstraints")
-						constraints["namespaceSelector"], constraints["objectSelector"] = object{}, object{}
-					}
-					fences[strings.ToLower(text(item, "kind"))+"/"+text(item, "metadata", "name")] = item
-				}
-			}
+			placement, fences := elasticPlacementFixture(t, e.Target)
+			fenceReads := map[string]int{}
 			if tt.warnOnly {
 				valueObject(placement[0].Binding, "spec")["validationActions"] = []any{"Warn"}
 			}
@@ -108,7 +91,7 @@ func TestElasticEvacuationReaderHoldsIncompleteOrMovingInventory(t *testing.T) {
 				return nil, errors.New("unexpected fixture object")
 			}}
 			cloudReads := 0
-			err = observeElasticEvacuation(t.Context(), c, e.Target, func(context.Context, []object) ([]object, error) {
+			err := observeElasticEvacuation(t.Context(), c, e.Target, func(context.Context, []object) ([]object, error) {
 				cloudReads++
 				if tt.changeCloud && cloudReads > 1 {
 					for _, server := range e.Servers {
@@ -124,4 +107,28 @@ func TestElasticEvacuationReaderHoldsIncompleteOrMovingInventory(t *testing.T) {
 			}
 		})
 	}
+}
+
+func elasticPlacementFixture(t *testing.T, target elasticEvacuationTarget) ([]elasticPlacementFence, map[string]object) {
+	t.Helper()
+	placement, err := elasticPlacementFences(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fences := map[string]object{}
+	for i, pair := range placement {
+		for j, item := range []object{pair.Policy, pair.Binding} {
+			meta := valueObject(item, "metadata")
+			meta["uid"] = fmt.Sprintf("aaaaaaaa-aaaa-4aaa-8aaa-%012d", 2*i+j+1)
+			meta["resourceVersion"] = "9"
+			if j == 0 {
+				meta["generation"] = 1
+				item["status"] = object{"observedGeneration": 1, "typeChecking": object{}}
+				constraints := valueObject(item, "spec", "matchConstraints")
+				constraints["namespaceSelector"], constraints["objectSelector"] = object{}, object{}
+			}
+			fences[strings.ToLower(text(item, "kind"))+"/"+text(item, "metadata", "name")] = item
+		}
+	}
+	return placement, fences
 }

@@ -142,7 +142,7 @@ func main() {
 		authorization = authorizeRuntimeInventory(os.Getenv)
 	case observeElasticEvacuationOperation:
 		_, authorization = authorizeElasticEvacuationObservation(os.Getenv)
-	case observeElasticEnrollmentOperation:
+	case observeElasticEnrollmentOperation, recordElasticServiceBaselineOperation:
 		_, authorization = authorizeElasticStorageObservation(os.Getenv, operation)
 	default:
 		authorization = authorizeRefresh(os.Getenv)
@@ -153,6 +153,19 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 110*time.Minute)
 	defer cancel()
+	if operation == recordElasticServiceBaselineOperation {
+		target, err := authorizeElasticStorageObservation(os.Getenv, operation)
+		var recorded bool
+		if err == nil {
+			recorded, err = runElasticServiceBaseline(ctx, target, os.Getenv("GITHUB_SHA"), os.Getenv("HCLOUD_TOKEN"))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Elastic service baseline held:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("ELASTIC_V2_SERVICE_BASELINE=VERIFIED updated=%t providerProtection=RETAINED\n", recorded)
+		return
+	}
 	if operation == observeElasticEnrollmentOperation {
 		target, err := authorizeElasticStorageObservation(os.Getenv, operation)
 		if err == nil {

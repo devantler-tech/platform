@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"strings"
 )
 
 type elasticPlacementFence struct {
@@ -21,6 +22,10 @@ type elasticPlacementFenceReadback struct {
 var errElasticPlacementFence = errors.New("the owned elastic placement admission is missing, inactive or changed")
 
 func readElasticPlacementFences(ctx context.Context, c client, target elasticEvacuationTarget) ([]elasticPlacementFenceReadback, error) {
+	return readElasticPlacementFenceSet(ctx, c, target, true)
+}
+
+func readElasticPlacementFenceSet(ctx context.Context, c client, target elasticEvacuationTarget, includeStorage bool) ([]elasticPlacementFenceReadback, error) {
 	expected, err := elasticPlacementFences(target)
 	if err != nil {
 		return nil, err
@@ -28,6 +33,9 @@ func readElasticPlacementFences(ctx context.Context, c client, target elasticEva
 	var result []elasticPlacementFenceReadback
 	for _, pair := range expected {
 		name := text(pair.Policy, "metadata", "name")
+		if !includeStorage && strings.HasSuffix(name, "-storage") {
+			continue
+		}
 		policy, err := c.get(ctx, "validatingadmissionpolicy", "", name, false)
 		if err != nil || !matchesElasticPlacementAdmission(policy, pair.Policy, target.Ownership) {
 			return nil, errElasticPlacementFence
@@ -79,10 +87,10 @@ func elasticPlacementPolicyCompiled(policy object) bool {
 		checked && (!hasWarnings || valid && len(warningList) == 0)
 }
 
-// Close new Pod placements after draining, including a scheduler binding
-// already in flight before cordon. These objects remain owned by the same
+// Close new Pod placements before the Service baseline and drain, including a
+// scheduler binding already in flight before cordon. The policies stay with the
 // evacuation until provider absence or confirmed safe cancellation. The
-// Longhorn fence also closes placements from a controller's stale cache.
+// final Longhorn fence also closes placements from a controller's stale cache.
 func elasticPlacementFences(target elasticEvacuationTarget) ([]elasticPlacementFence, error) {
 	if !elasticNodeName.MatchString(target.Node) || target.NodeUID == "" || target.Ownership == "" {
 		return nil, errors.New("the final placement fence needs one owned elastic worker")
