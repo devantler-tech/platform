@@ -153,23 +153,30 @@ func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		"LANE_MEMORY_DIR="+workspace,
 		"CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=0",
 	)
-	command.Stdin, command.Stderr = stdin, stderr
-	stream, err := command.StdoutPipe()
-	if err != nil {
-		return nil, false, err
-	}
+	command.Stdin = stdin
+	// Let os/exec own both output pipes so WaitDelay covers inherited
+	// descriptors after an ordinary exit as well as after cancellation.
+	stream, writer := io.Pipe()
+	defer func() { _ = stream.Close() }()
+	command.Stdout = writer
+	command.Stderr = io.MultiWriter(stderr)
 	if err := command.Start(); err != nil {
+		_ = writer.Close()
 		return nil, false, err
 	}
-	// Cancel the read even when a descendant still holds the write end.
-	// The native harness owns the process group and stops remaining children.
-	stopReading := context.AfterFunc(ctx, func() { _ = stream.Close() })
-	defer stopReading()
+	waited := make(chan error, 1)
+	go func() {
+		err := command.Wait()
+		_ = writer.Close()
+		waited <- err
+	}()
 	terminal, success, readErr := readTurn(stream, stdout)
-	if readErr != nil && ctx.Err() == nil {
+	if readErr != nil {
+		// Unblock the copier when the parser stopped before the child.
+		_ = stream.Close()
 		_ = command.Process.Kill()
 	}
-	waitErr := command.Wait()
+	waitErr := <-waited
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}

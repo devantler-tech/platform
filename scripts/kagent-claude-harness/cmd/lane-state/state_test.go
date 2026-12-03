@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -86,6 +87,42 @@ func TestCancelledRunDoesNotWaitForInheritedOutputPipes(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("cancellation waited for an inherited output descriptor")
+	}
+}
+
+func TestExitedRunFailsClosedWhenDescendantKeepsOutputOpen(t *testing.T) {
+	tests := []struct {
+		name       string
+		descendant string
+	}{
+		{name: "stdout", descendant: "sleep 5 2>/dev/null &"},
+		{name: "stderr", descendant: "sleep 5 >/dev/null &"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newTestStore(t)
+			var output bytes.Buffer
+			stderr, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = stderr.Close() }()
+			command := tt.descendant + `
+				printf change >"$LANE_MEMORY_DIR/cursor"
+				printf '%s\n' '{"type":"assistant"}' '{"type":"result","subtype":"success"}'
+			`
+			start := time.Now()
+			err = run(t.Context(), store.url, []string{"sh", "-ec", command}, nil, &output, stderr)
+			if elapsed := time.Since(start); elapsed >= 4*time.Second {
+				t.Errorf("run waited %v for the descendant to exit", elapsed)
+			}
+			if !errors.Is(err, exec.ErrWaitDelay) {
+				t.Errorf("got %v, want the inherited pipe timeout", err)
+			}
+			if output.String() != "{\"type\":\"assistant\"}\n" || store.writes != 0 || store.releases != 1 {
+				t.Errorf("stdout=%q writes=%d releases=%d, want only assistant output and one lease release", output.String(), store.writes, store.releases)
+			}
+		})
 	}
 }
 
