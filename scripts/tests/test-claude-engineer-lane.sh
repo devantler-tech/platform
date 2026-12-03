@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Prove the Claude subscription binding's limits (devantler-tech/monorepo#4940).
 #
-# 1. Its rendered manifests: the subscription wrapper is switched on, the effort is set, only the
-#    canary uses the pinned OCI plugin, and no sandbox destination bills per token or serves another lane.
+# 1. Its rendered manifests: the subscription wrapper is switched on, the effort is set, the Claude
+#    lanes share a pinned harness and OCI plugin, and each lane keeps its own provider and destinations.
 # 2. The sign-in store, in its own image: it hands out nothing but the sign-in, takes no change, and is
 #    up before the sign-in exists, when it answers that there is none.
 set -euo pipefail
@@ -68,17 +68,30 @@ object AgentTemplate claude-engineer | holds 'the canary template uses a differe
   and .spec.plugins == [{\"source\": {\"oci\": \$image, \"path\": \"opt/agent-plugins/agentic-engineering\"}}]
 " --arg image "${canary_image}"
 
-# The aggregate build can resolve names differently from an individual
-# binding. The production API agent must still select its own harness and model.
+# The aggregate build can resolve names differently from an individual binding.
+# The API lane uses the shared OCI image with its own model, state and environment.
 kubectl kustomize "${lane}/.." >"${work}/catalog.yaml"
 yq -N -o=json -I=0 '
-  select(.metadata.namespace == "agentic-engineer" and .metadata.name == "agentic-engineer")
-  | select(.kind == "Agent" or .kind == "AgentTemplate")
+  select(.metadata.namespace == "agentic-engineer")
+  | select((.metadata.name == "agentic-engineer" and (.kind == "Agent" or .kind == "AgentTemplate"))
+    or (.kind == "Harness" and .metadata.name == "claude"))
 ' "${work}/catalog.yaml" |
-  jq -se 'length == 2 and
-    any(.[]; .kind == "Agent" and .spec.template.ref.name == "agentic-engineer" and .spec.harnessRef.name == "claude") and
-    any(.[]; .kind == "AgentTemplate" and .spec.modelConfig.name == "claude-opus")' >/dev/null ||
-  fail 'the full catalog cross-wires the Claude API agent'
+  jq -se --arg image "${canary_image}" '
+    length == 3 and
+    any(.[]; .kind == "Agent" and .spec.template.ref.name == "agentic-engineer" and .spec.harnessRef.name == "claude"
+      and ([.spec.egressPolicyRefs[].name] | sort) == ["cluster-reader", "github", "lane-store"]) and
+    any(.[]; .kind == "AgentTemplate" and .spec.modelConfig.name == "claude-opus"
+      and .spec.plugins == [{"source": {"oci": $image, "path": "opt/agent-plugins/agentic-engineering"}}]) and
+    any(.[]; .kind == "Harness" and .spec.workload == {"image": $image}
+      and .spec.substrate.workerPoolRef.name == "agentic-engineer"
+      and .spec.substrate.snapshotPolicy.location == "gs://ate-snapshots/agentic-engineer/"
+      and (.spec.env | length) == 3
+      and (.spec.env | map({(.name): .value}) | add) == {
+        "GH_TOKEN": "kagent-credential-injected",
+        "KUBECONFIG": "/opt/kagent-lane/kubeconfig",
+        "LANE_PLUGIN_OCI": $image
+      })' >/dev/null ||
+  fail 'the full catalog does not bind the shared plugin and isolated Claude API configuration'
 object Agent claude-engineer | holds 'the agent names other egress policies or another harness' \
   '(.spec.egressPolicyRefs == [{"name": "claude-sign-in"}, {"name": "claude-engineer-github"}]) and .spec.harnessRef.name == "claude-subscription"'
 origins="$(yq -o=json -I=0 '[select(.kind == "EgressPolicy").spec.destinations[].origin]' "${work}/rendered.yaml" | jq -sc 'add | sort')"

@@ -90,7 +90,7 @@ manager="$(jq -c '[.customManagers[] | select(.depNameTemplate == "devantler-tec
 # The lane's Harness runs this image, pinned by digest as kagent requires; the built-in image has
 # neither the tools nor the whole plugin.
 command -v yq >/dev/null || fail 'yq is required'
-harness_image="$(yq '.spec.workload.image' "${root}/k8s/providers/hetzner/infrastructure/agents/claude-api/harness.yaml")"
+harness_image="$(yq '.spec.workload.image' "${root}/k8s/bases/infrastructure/agents/claude/harness.yaml")"
 [[ "${harness_image}" =~ ^ghcr\.io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}$ ]] ||
   fail "the lane's Harness does not run this image by digest: ${harness_image}"
 grep -Fq 'IMAGE: ghcr.io/devantler-tech/platform-kagent-claude-harness' "${root}/.github/workflows/publish-kagent-claude-harness.yaml" ||
