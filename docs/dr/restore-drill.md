@@ -221,7 +221,8 @@ The namespace baseline also allows TCP and UDP port 53 to cluster DNS.
 Each probe requires a matching Cilium ingress-denial event. The event
 window allows up to two seconds of clock offset in either direction
 between the runner and receiving node. The probe carries no customer
-credentials.
+credentials. After observing the denials, the fixture removes that exact probe
+by UID and confirms its absence before the same check can run again.
 Require successful cleanup of the namespace, backing volumes, and runner files
 before accepting the fixture result.
 

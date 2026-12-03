@@ -498,12 +498,19 @@ func cleanup(k client, run, expectedUID string) error {
 }
 
 func (k client) deleteRestoreNamespace(namespace, uid string) error {
-	// Raw DELETE carries the recorded UID precondition, even if the name was reused.
-	body, _ := json.Marshal(object{"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": object{"uid": uid}, "propagationPolicy": "Foreground"})
-	if _, err := k.call("", body, "delete", "--raw=/api/v1/namespaces/"+namespace, "-f", "-"); err != nil {
-		return errRefused
+	if err := k.deleteRestoreObject("/api/v1/namespaces/"+namespace, uid); err != nil {
+		return err
 	}
 	if _, err := k.call("", nil, "wait", "--for=delete", "namespace/"+namespace, "--timeout=10m"); err != nil {
+		return errRefused
+	}
+	return nil
+}
+
+func (k client) deleteRestoreObject(apiPath, uid string) error {
+	// Raw DELETE carries the recorded UID precondition, even if the name was reused.
+	body, _ := json.Marshal(object{"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": object{"uid": uid}, "propagationPolicy": "Foreground"})
+	if _, err := k.call("", body, "delete", "--raw="+apiPath, "-f", "-"); err != nil {
 		return errRefused
 	}
 	return nil

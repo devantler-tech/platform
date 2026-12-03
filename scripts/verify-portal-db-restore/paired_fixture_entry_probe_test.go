@@ -81,6 +81,65 @@ func TestHeldEntryProbeBindsTheAdmittedPortlessPod(t *testing.T) {
 	}
 }
 
+func TestRetireHeldEntryProbeChecksUIDAndAbsenceBeforeReusingTheName(t *testing.T) {
+	tests := []struct {
+		name        string
+		podName     string
+		replacement bool
+		deleteRace  bool
+		wantCalls   int
+	}{
+		{name: "both fresh observations", podName: "fixture-post-replay-entry-probe", wantCalls: 6},
+		{name: "foreign probe name", podName: "foreign-pod"},
+		{name: "replacement before delete", podName: "fixture-post-replay-entry-probe", deleteRace: true, wantCalls: 1},
+		{name: "replacement after delete", podName: "fixture-post-replay-entry-probe", replacement: true, wantCalls: 3},
+	}
+	for _, trial := range tests {
+		t.Run(trial.name, func(t *testing.T) {
+			binding := pairedRestoreBinding{Run: fixturePairedRun, NamespaceUID: brokerTestUID(1)}
+			probe := pairedEntryProbePod{name: trial.podName, uid: brokerTestUID(92)}
+			calls := 0
+			k := client{ctx: t.Context(), command: func(_ context.Context, args []string, input []byte) ([]byte, error) {
+				calls++
+				switch (calls - 1) % 3 {
+				case 0:
+					if !slices.Equal(args[3:], []string{"delete", "--raw=/api/v1/namespaces/" + fixturePairedNamespace + "/pods/" + probe.name, "-f", "-"}) {
+						t.Fatalf("unexpected probe deletion resource: %q", args[3:])
+					}
+					var options object
+					if err := json.Unmarshal(input, &options); err != nil || str(options, "kind") != "DeleteOptions" ||
+						str(options, "preconditions", "uid") != probe.uid || str(options, "propagationPolicy") != "Foreground" {
+						t.Fatal("probe deletion was missing its exact UID precondition")
+					}
+					if trial.deleteRace {
+						return nil, errRefused
+					}
+				case 1:
+					if !slices.Equal(args[3:], []string{"--namespace", fixturePairedNamespace, "wait", "--for=delete", "pod/" + probe.name, "--timeout=45s"}) {
+						t.Fatalf("unexpected probe wait: %q", args[3:])
+					}
+				case 2:
+					if !slices.Equal(args[3:], []string{"--namespace", fixturePairedNamespace, "get", "pods", probe.name, "--ignore-not-found=true", "-o", "json"}) {
+						t.Fatalf("unexpected probe absence check: %q", args[3:])
+					}
+					if trial.replacement {
+						return json.Marshal(object{"metadata": object{"uid": brokerTestUID(93), "name": probe.name}})
+					}
+				}
+				return nil, nil
+			}}
+			err := k.retireHeldFixtureEntryProbe(binding, probe)
+			if trial.name == "both fresh observations" && err == nil {
+				probe.uid = brokerTestUID(93)
+				err = k.retireHeldFixtureEntryProbe(binding, probe)
+			}
+			if (err == nil) != (trial.name == "both fresh observations") || calls != trial.wantCalls {
+				t.Fatalf("unexpected probe cleanup outcome: %v, %d calls", err, calls)
+			}
+		})
+	}
+}
+
 func TestHeldEntryDenialRequiresTheExactDestinationEvent(t *testing.T) {
 	started := time.Date(2026, 12, 2, 20, 1, 0, 0, time.UTC)
 	from := pairedEntryProbePod{name: "fixture-held-entry-probe", address: "10.1.1.10", node: "source-node"}
