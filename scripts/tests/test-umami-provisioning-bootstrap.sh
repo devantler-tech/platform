@@ -122,10 +122,10 @@ kubectl kustomize "${root_dir}/k8s/clusters/prod" |
 kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure" |
   yq eval-all -o=json -I=0 'select(.kind == "Lease" and .metadata.namespace == "umami" and .metadata.name == "umami-provision-tenants")' - |
   jq -se 'length == 1 and (.[0].metadata |
-    .annotations["kustomize.toolkit.fluxcd.io/ssa"] == "Merge" and
+    .annotations["kustomize.toolkit.fluxcd.io/ssa"] == "IfNotPresent" and
     (.annotations["kustomize.toolkit.fluxcd.io/prune"] | not) and
     (.labels["kustomize.toolkit.fluxcd.io/prune"] | not))' >/dev/null ||
-  fail 'infrastructure must adopt the provisioning Lease while leaving it prunable'
+  fail 'infrastructure must create the provisioning Lease once and keep it prunable'
 
 bootstrap_jobs='[. | select(.kind == "Job" and .metadata.namespace == "umami" and .metadata.name == "umami-provision-tenants-bootstrap")] | length'
 for stage in infrastructure apps; do

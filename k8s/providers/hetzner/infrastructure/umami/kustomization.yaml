@@ -8,20 +8,6 @@ resources:
   - password-coroot-monitor.yaml
   - external-secret-coroot-monitor.yaml
 patches:
-  # With Merge, infrastructure can adopt the Lease before apps prunes its
-  # inventory. The Lease stays prunable on rollback and its workers retain
-  # ownership of the holder fields.
-  # Restore the base's IfNotPresent policy after the handoff (#7000).
-  - target:
-      group: coordination.k8s.io
-      version: v1
-      kind: Lease
-      name: umami-provision-tenants
-      namespace: umami
-    patch: |
-      - op: replace
-        path: /metadata/annotations/kustomize.toolkit.fluxcd.io~1ssa
-        value: Merge
   # Pod priority is immutable. Use a stable marker to roll old CNPG templates
   # because CNPG compares container environments during reconciliation.
   - target:
