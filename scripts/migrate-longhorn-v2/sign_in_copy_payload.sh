@@ -1,7 +1,10 @@
 #!/bin/sh
 set -eu
 umask 077
-fail() { printf '%s\n' 'CODEX_SIGN_IN_COPY=REFUSED' >&2; exit 1; }
+fail() {
+  printf '%s\n' 'CODEX_SIGN_IN_COPY=REFUSED' >&2
+  exit 1
+}
 
 test "$#" -eq 3 || fail
 source_root=$1
