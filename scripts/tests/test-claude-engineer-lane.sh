@@ -45,6 +45,7 @@ switch=https://api.github.com/repos/devantler-tech/monorepo/issues/5270
 
 object Harness claude-subscription | holds 'the harness is another runtime' '(.spec | keys == ["claude", "env", "substrate", "workload"]) and .spec.claude == {}'
 canary_image="$(object Harness claude-subscription | jq -er '.spec.workload.image')"
+canary_env="$(object Harness claude-subscription | jq -ec '.spec.env')"
 object Harness claude-subscription | holds 'the canary harness does not use the pinned image and subscription settings' "
   .spec.workload == {\"image\": \$image}
   and (\$image | test(\"^ghcr[.]io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}$\"))
@@ -108,13 +109,17 @@ for role in agentic-engineer agent-improver; do
       ".spec.template.ref.name == \"${binding}\" and .spec.harnessRef.name == \"${binding}\" and
        .spec.egressPolicyRefs == [{\"name\": \"claude-sign-in\"}, {\"name\": \"claude-engineer-github\"}]"
   object AgentTemplate "${binding}" |
-    holds "${role} uses another model binding or enables native plugins" \
-      '.spec.modelConfig.name == "claude-subscription" and (.spec | has("plugins") | not)'
+    holds "${role} uses another model binding or plugin" "
+      (.spec | keys == [\"modelConfig\", \"plugins\", \"systemPrompt\"])
+      and .spec.modelConfig.name == \"claude-subscription\"
+      and .spec.plugins == [{\"source\": {\"oci\": \$image, \"path\": \"opt/agent-plugins/agentic-engineering\"}}]
+    " --arg image "${canary_image}"
   object Harness "${binding}" |
-    holds "${role} does not select the reviewed role and snapshot in its existing plugin mode" \
-      ".spec.substrate.snapshotPolicy.location == \"gs://ate-snapshots/${binding}/\" and
-       [.spec.env[] | select(.name == \"LANE_AGENT_ROLE\") | .value] == [\"${role}\"] and
-       [.spec.env[] | select(.name == \"LANE_PLUGIN_OCI\")] == []"
+    holds "${role} does not select its own role and snapshot on the shared harness image" "
+      .spec.substrate.snapshotPolicy.location == \"gs://ate-snapshots/${binding}/\"
+      and .spec.workload == {\"image\": \$image}
+      and .spec.env == (\$env + [{\"name\": \"LANE_AGENT_ROLE\", \"value\": \$role}])
+    " --arg image "${canary_image}" --argjson env "${canary_env}" --arg role "${role}"
 done
 # What production applies: the lane is in its layer, the gateway may reach the store, and no other egress
 # policy covers it. An origin is a whole host, or starts with one wildcard label.
