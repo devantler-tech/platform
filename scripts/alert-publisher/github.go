@@ -2,120 +2,69 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/bradleyfalzon/ghinstallation/v2"
 	"github.com/google/go-github/v88/github"
 )
 
-// These are reviewed public repository/App identities, not input from alerts.
 const (
-	repositoryOwner        = "devantler-tech"
-	repositoryName         = "platform"
-	repositoryID     int64 = 494599576
-	publisherAppID   int64 = 4085939
-	publisherAppSlug       = "provider-upjet-github"
+	repositoryOwner       = "devantler-tech"
+	repositoryName        = "platform"
+	repositoryID    int64 = 494599576
+	repositoryAPI         = "/repos/" + repositoryOwner + "/" + repositoryName
+	maxTokenBytes         = 1024
 )
 
-type installationScope struct {
-	appID        int64
-	repositories []github.Repository
-	permissions  github.InstallationPermissions
-}
+var installationTokenPattern = regexp.MustCompile(`\Aghs_[A-Za-z0-9._-]{20,}\z`)
+var issueEndpoint = regexp.MustCompile(`\A` + repositoryAPI + `/issues(/[1-9][0-9]*(/comments)?)?\z`)
 
-func validateScope(scope installationScope) error {
-	if scope.appID != publisherAppID || len(scope.repositories) != 1 {
-		return errQuarantined
-	}
-	r := scope.repositories[0]
-	if r.GetID() != repositoryID || r.GetFullName() != repositoryOwner+"/"+repositoryName || r.Private == nil || r.GetPrivate() || r.GetOwner().GetLogin() != repositoryOwner {
-		return errQuarantined
-	}
-	b, err := json.Marshal(scope.permissions)
-	if err != nil {
-		return errQuarantined
-	}
-	var grants map[string]string
-	if json.Unmarshal(b, &grants) != nil || len(grants) != 2 || grants["issues"] != "write" || grants["metadata"] != "read" {
-		return errQuarantined
-	}
-	return nil
+func validInstallationToken(token string) bool {
+	return len(token) <= maxTokenBytes && installationTokenPattern.MatchString(token)
 }
 
 type scopedTransport struct {
-	installation *ghinstallation.Transport
-	base         http.RoundTripper
-	mu           sync.Mutex
-}
-
-type tokenMintFailure struct{ headers http.Header }
-
-func (*tokenMintFailure) Error() string { return "alert token mint is unavailable" }
-
-func (t *scopedTransport) token(ctx context.Context) (string, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	token, err := t.installation.Token(ctx)
-	if err != nil {
-		headers := http.Header{}
-		var failure *ghinstallation.HTTPError
-		if errors.As(err, &failure) && failure.Response != nil {
-			for _, name := range []string{"Retry-After", "X-RateLimit-Reset"} {
-				headers.Set(name, failure.Response.Header.Get(name))
-			}
-			if failure.Response.Body != nil {
-				_ = failure.Response.Body.Close()
-			}
-			if failure.Response.StatusCode == 400 || failure.Response.StatusCode == 404 || failure.Response.StatusCode == 422 {
-				return "", errQuarantined
-			}
-		}
-		return "", &tokenMintFailure{headers: headers}
-	}
-	permissions, err := t.installation.Permissions()
-	if err != nil {
-		return "", errQuarantined
-	}
-	repos, err := t.installation.Repositories()
-	if err != nil {
-		return "", errQuarantined
-	}
-	if err = validateScope(installationScope{t.installation.AppID(), repos, permissions}); err != nil {
-		return "", err
-	}
-	return token, nil
+	token string
+	base  http.RoundTripper
 }
 
 func (t *scopedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Scheme != "https" || req.URL.Host != "api.github.com" || req.URL.User != nil || t.base == nil {
+	if !allowsPublisherRequest(req) {
 		if req.Body != nil {
 			_ = req.Body.Close()
 		}
 		return nil, errQuarantined
 	}
-	token, err := t.token(req.Context())
-	if err != nil {
-		if req.Body != nil {
-			_ = req.Body.Close()
-		}
-		return nil, err
-	}
-	// Send the same validated token, avoiding a second implicit refresh between
-	// grant validation and the API request.
+	// Scope verification and writes must use the same token for this invocation.
 	request := req.Clone(req.Context())
-	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("Authorization", "Bearer "+t.token)
 	resp, err := t.base.RoundTrip(request)
 	if resp != nil && resp.Body != nil {
 		resp.Body = &boundedBody{Reader: io.LimitReader(resp.Body, 8*1024*1024), closer: resp.Body}
 	}
 	return resp, err
+}
+
+func allowsPublisherRequest(req *http.Request) bool {
+	u := req.URL
+	if u.Scheme != "https" || u.Host != "api.github.com" || u.User != nil || u.Opaque != "" ||
+		u.RawPath != "" || (req.Host != "" && req.Host != "api.github.com") {
+		return false
+	}
+	switch req.Method {
+	case http.MethodGet:
+		return u.Path == "/installation/repositories" || u.Path == repositoryAPI || issueEndpoint.MatchString(u.Path)
+	case http.MethodPost:
+		return u.Path == repositoryAPI+"/issues" ||
+			(issueEndpoint.MatchString(u.Path) && strings.HasSuffix(u.Path, "/comments"))
+	default:
+		return false
+	}
 }
 
 type boundedBody struct {
@@ -131,25 +80,22 @@ type githubRemote struct {
 	verified bool
 }
 
-func newGitHubRemote(installationID int64, key []byte) (*githubRemote, error) {
-	if installationID <= 0 || len(key) == 0 || len(key) > 64*1024 {
+func newGitHubRemote(token string, base http.RoundTripper) (*githubRemote, error) {
+	if !validInstallationToken(token) {
 		return nil, errQuarantined
 	}
-	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return nil, errQuarantined
+	if base == nil {
+		defaultTransport, ok := http.DefaultTransport.(*http.Transport)
+		if !ok {
+			return nil, errQuarantined
+		}
+		direct := defaultTransport.Clone()
+		direct.Proxy = nil
+		base = direct
 	}
-	base := defaultTransport.Clone()
-	transport, err := ghinstallation.New(base, publisherAppID, installationID, key)
-	if err != nil {
-		return nil, errQuarantined
-	}
-	transport.InstallationTokenOptions = &github.InstallationTokenOptions{
-		RepositoryIDs: []int64{repositoryID},
-		Permissions:   &github.InstallationPermissions{Issues: github.Ptr("write")},
-	}
-	transport.Client = &http.Client{Transport: base, Timeout: 10 * time.Second, CheckRedirect: noRedirect}
-	client, err := github.NewClient(github.WithHTTPClient(&http.Client{Transport: &scopedTransport{installation: transport, base: base}, Timeout: 15 * time.Second, CheckRedirect: noRedirect}))
+	client, err := github.NewClient(github.WithHTTPClient(&http.Client{
+		Transport: &scopedTransport{token: token, base: base}, Timeout: 15 * time.Second, CheckRedirect: noRedirect,
+	}))
 	if err != nil {
 		return nil, errQuarantined
 	}
@@ -159,28 +105,38 @@ func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 
 func (a *githubRemote) verify(ctx context.Context) error {
 	a.verified = false
-	app, _, err := a.client.Apps.Get(ctx, publisherAppSlug)
+	repos, response, err := a.client.Apps.ListRepos(ctx, &github.ListOptions{PerPage: 2})
 	if err != nil {
 		return a.apiError(err, false)
 	}
-	if app.GetID() != publisherAppID || app.GetSlug() != publisherAppSlug || app.GetOwner().GetLogin() != repositoryOwner {
+	if repos == nil || repos.GetTotalCount() != 1 || len(repos.Repositories) != 1 || response == nil || response.NextPage != 0 ||
+		!isPublisherRepository(repos.Repositories[0]) {
 		return errQuarantined
 	}
 	r, _, err := a.client.Repositories.Get(ctx, repositoryOwner, repositoryName)
 	if err != nil {
 		return a.apiError(err, false)
 	}
-	if r.GetID() != repositoryID || r.GetFullName() != repositoryOwner+"/"+repositoryName || r.Private == nil || r.Archived == nil || r.HasIssues == nil || r.GetPrivate() || r.GetArchived() || !r.GetHasIssues() || r.GetOwner().GetLogin() != repositoryOwner {
+	if !isPublisherRepository(r) || r.Archived == nil || r.HasIssues == nil || r.GetArchived() || !r.GetHasIssues() {
 		return errQuarantined
 	}
 	a.verified = true
 	return nil
 }
+func isPublisherRepository(r *github.Repository) bool {
+	return r != nil && r.GetID() == repositoryID && r.GetFullName() == repositoryOwner+"/"+repositoryName &&
+		r.GetOwner().GetLogin() == repositoryOwner && r.Private != nil && !r.GetPrivate()
+}
+func trustedPublisher(user *github.User) bool {
+	return user.GetType() == "Bot" &&
+		((user.GetID() == 185060876 && user.GetLogin() == "botantler-1[bot]") ||
+			(user.GetID() == 296234498 && user.GetLogin() == "botantler-2[bot]"))
+}
 func trustedIssue(i *github.Issue) bool {
-	return i != nil && !i.IsPullRequest() && i.GetNumber() > 0 && i.GetUser().GetID() > 0 && i.GetUser().GetLogin() == publisherAppSlug+"[bot]" && i.GetUser().GetType() == "Bot"
+	return i != nil && !i.IsPullRequest() && i.GetNumber() > 0 && trustedPublisher(i.GetUser())
 }
 func trustedComment(c *github.IssueComment) bool {
-	return c != nil && c.GetID() > 0 && c.GetUser().GetID() > 0 && c.GetUser().GetLogin() == publisherAppSlug+"[bot]" && c.GetUser().GetType() == "Bot"
+	return c != nil && c.GetID() > 0 && trustedPublisher(c.GetUser())
 }
 func (a *githubRemote) isOpen(ctx context.Context, number int) (bool, error) {
 	i, _, err := a.client.Issues.Get(ctx, repositoryOwner, repositoryName, number)
@@ -267,10 +223,6 @@ func (a *githubRemote) write(ctx context.Context, op operation) error {
 func (a *githubRemote) apiError(err error, writing bool) error {
 	if errors.Is(err, errQuarantined) {
 		return errQuarantined
-	}
-	var mint *tokenMintFailure
-	if errors.As(err, &mint) {
-		return &retryError{after: retryDeadline(mint.headers, a.now())}
 	}
 	var response *github.ErrorResponse
 	var rate *github.RateLimitError
