@@ -37,7 +37,8 @@ spec:
               type: RuntimeDefault
           initContainers:
             - name: observe
-              image: &cli docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
+              image: docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
+              imagePullPolicy: IfNotPresent
               command: ["/bin/sh", "/scripts/read-mail-alert-observation.sh"]
               env:
                 - name: OBSERVATION_WORK
@@ -68,7 +69,8 @@ spec:
                 - name: observation
                   mountPath: /observation
             - name: exchange
-              image: *cli
+              image: docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
+              imagePullPolicy: IfNotPresent
               command: ["/bin/sh", "/scripts/exchange.sh"]
               env:
                 - name: PUBLISHER_WORK
@@ -88,7 +90,6 @@ spec:
                   mountPath: /credentials
           containers:
             - name: publish
-              # Local rendering fixture. Replace this digest with the verified release before opening a PR.
               image: ghcr.io/devantler-tech/platform-alert-publisher@sha256:0fe3a44d67aaecb8fb914dc9a3bbb95aa8ed1987f2ba19b6ef68472f78e32489
               args:
                 - --enabled

@@ -10,10 +10,159 @@ resources:
 configMapGenerator:
   - name: mail-alert-publisher-scripts
     namespace: observability
-    files:
-      - exchange.sh=scripts/exchange-mail-publisher-token.sh
-      - scripts/observe-mail-alert.jq
-      - scripts/read-mail-alert-observation.sh
+    # Keep the scripts in the YAML published by KSail and hash the ConfigMap data.
+    literals:
+      - |
+          exchange.sh=#!/bin/sh
+          set +x
+          set -eu
+          umask 077
+
+          : "$PUBLISHER_WORK" "$BROKER_IDENTITY_FILE"
+
+          stage=identity
+          failed() {
+            printf 'MAIL_ALERT_EXCHANGE=UNVERIFIED stage=%s\n' "$stage" >&2
+            exit 2
+          }
+          work=$(mktemp -d "$PUBLISHER_WORK/exchange.XXXXXXXX") || failed
+          trap 'rm -r -- "$work"' EXIT
+          trap 'exit 2' HUP INT TERM
+
+          assertion=$(head -c 8193 "$BROKER_IDENTITY_FILE" 2>"$work/error") || failed
+          case "$assertion" in '' | *[!A-Za-z0-9._-]*) failed ;; esac
+          [ "${#assertion}" -le 8192 ] || failed
+          printf 'oauth2-bearer = "%s"\n' "$assertion" >"$work/curl"
+          unset assertion
+
+          stage=exchange
+          code=$(curl --disable --silent --show-error --noproxy '*' --proto '=https' \
+            --connect-timeout 5 --max-time 20 --max-filesize 8192 \
+            --get --data-urlencode scope=devantler-tech --data-urlencode identity=platform-alert-publisher \
+            --config "$work/curl" --output "$work/response" --write-out '%{http_code}' \
+            https://sts.platform.devantler.tech/sts/exchange 2>"$work/error") || failed
+          [ "$code" = 200 ] || failed
+
+          stage=credential
+          jq -ers '
+            if length == 1
+            then .[0].token | select(type=="string" and length<=1024 and test("\\Aghs_[A-Za-z0-9._-]{20,}\\z"))
+            else empty end
+          ' "$work/response" >"$work/token" 2>"$work/error" || failed
+          mv -f "$work/token" "$PUBLISHER_WORK/token" || failed
+          printf '%s\n' 'MAIL_ALERT_EXCHANGE=PASS'
+      - |
+          observe-mail-alert.jq=# Input is one bounded API observation from the mail-check reader.
+          def instant:
+            if type == "string" then try (sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) catch null
+            else null end;
+          def nonempty_string: type == "string" and length > 0;
+          def terminal: (.type == "Complete" or .type == "Failed") and .status == "True";
+          def mail_signal($signal):
+            {route:"mail-drift-check",state:$signal,observedAt:$observed_at,complete:($signal == "healthy")};
+          def bound_job($owner):
+            any(.metadata.ownerReferences[]?;
+                .apiVersion == "batch/v1" and .kind == "CronJob" and .controller == true
+                and .name == "private-mail-drift-check" and .uid == $owner);
+          def terminal_readback:
+            if (.status.conditions | type) != "array" and .status.conditions != null then
+              [{valid:false}]
+            else
+              [.status.conditions[]? | select(terminal)] as $terminal
+              | if ($terminal | length) == 0 then []
+                elif ($terminal | length) != 1 then [{valid:false}]
+                else
+                  ($terminal[0].lastTransitionTime | instant) as $finished
+                  | ((.metadata.annotations["batch.kubernetes.io/cronjob-scheduled-timestamp"] // .metadata.creationTimestamp) | instant) as $scheduled
+                  | [{valid:($finished != null and $scheduled != null and $scheduled <= $finished),
+                      scheduled:$scheduled,finished:$finished,failed:($terminal[0].type == "Failed")}]
+                end
+            end;
+          def classify($now):
+            if .cronHTTP == 404 then mail_signal("firing")
+            elif .cronHTTP != 200 or .jobsHTTP != 200
+                 or (.cron | .apiVersion != "batch/v1" or .kind != "CronJob"
+                     or .metadata.namespace != "private-mail" or .metadata.name != "private-mail-drift-check"
+                     or (.metadata.uid | nonempty_string | not)
+                     or ((.spec.failedJobsHistoryLimit // 1) | type != "number" or floor != . or . < 1))
+                 or (.jobs | .apiVersion != "batch/v1" or .kind != "JobList" or
+                     ((.metadata.continue // "") != "") or (.items | type != "array"))
+            then mail_signal("unknown")
+            else
+              .cron.metadata.uid as $owner
+              | (.cron.metadata.creationTimestamp | instant) as $created
+              | [.jobs.items[] | select(bound_job($owner)) | terminal_readback[]] as $runs
+              | if $created == null or $created > $now
+                   or any($runs[]; (.valid | not) or .scheduled < $created or .finished > $now)
+                then mail_signal("unknown")
+                elif ($runs | length) == 0 then
+                  if ($now - $created) >= 9000 then mail_signal("firing") else mail_signal("unknown") end
+                else
+                  ($runs | sort_by(.scheduled) | reverse) as $ordered
+                  | $ordered[0] as $latest
+                  | if $ordered[1].scheduled == $latest.scheduled then mail_signal("unknown")
+                    elif ($now - $latest.finished) >= 9000 or $latest.failed then mail_signal("firing")
+                    else mail_signal("healthy")
+                    end
+                end
+            end
+          ;
+          ($observed_at | instant) as $now
+          | if $now == null then error("invalid observation time")
+            else try classify($now) catch mail_signal("unknown")
+            end
+      - |
+          read-mail-alert-observation.sh=#!/bin/sh
+          set +x
+          set -eu
+          umask 077
+
+          : "$OBSERVATION_WORK" "$MAIL_API_IDENTITY" "$MAIL_OBSERVATION_RULES"
+          work=$(mktemp -d "$OBSERVATION_WORK/read.XXXXXXXX")
+          trap 'rm -r -- "$work"' EXIT
+          trap 'exit 2' HUP INT TERM
+
+          token=$(head -c 8193 "$MAIL_API_IDENTITY/token" 2>/dev/null)
+          case "$token" in '' | *[!A-Za-z0-9._-]*) exit 2 ;; esac
+          [ "${#token}" -le 8192 ] || exit 2
+          printf 'oauth2-bearer = "%s"\n' "$token" >"$work/curl"
+          unset token
+
+          read_api() {
+            path=$1
+            target=$2
+            status=$(curl --disable --silent --show-error --noproxy '*' --proto '=https' \
+              --connect-timeout 5 --max-time 12 --max-filesize 1048576 \
+              --cacert "$MAIL_API_IDENTITY/ca.crt" --config "$work/curl" \
+              --output "$target" --write-out '%{http_code}' \
+              "https://kubernetes.default.svc/apis/batch/v1/namespaces/private-mail/$path" 2>"$work/error") || status=000
+            case "$status" in
+              200 | 404) printf '%s\n' "$status" ;;
+              *)
+                printf 'null\n' >"$target"
+                printf '0\n'
+                ;;
+            esac
+          }
+
+          cron_status=$(read_api cronjobs/private-mail-drift-check "$work/cron")
+          jobs_status=0
+          printf 'null\n' >"$work/jobs"
+          if [ "$cron_status" = 200 ]; then
+            jobs_status=$(read_api jobs "$work/jobs")
+          fi
+
+          observed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          if ! jq -cn --argjson cron_status "$cron_status" --argjson jobs_status "$jobs_status" \
+            --slurpfile cron "$work/cron" --slurpfile jobs "$work/jobs" \
+            'def one: if length == 1 then .[0] else null end;
+                {cronHTTP:$cron_status,jobsHTTP:$jobs_status,cron:($cron|one),jobs:($jobs|one)}' \
+            >"$work/envelope" 2>"$work/error"; then
+            printf '{}\n' >"$work/envelope"
+          fi
+          jq -ce --arg observed_at "$observed_at" -f "$MAIL_OBSERVATION_RULES" "$work/envelope" >"$work/observation" 2>"$work/error"
+          mv -f "$work/observation" "$OBSERVATION_WORK/observation.json"
+          jq -er '"MAIL_ALERT_OBSERVATION=" + .state' "$OBSERVATION_WORK/observation.json"
 generatorOptions:
   annotations:
     kustomize.toolkit.fluxcd.io/substitute: disabled
