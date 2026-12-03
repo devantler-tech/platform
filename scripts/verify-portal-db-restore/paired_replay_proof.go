@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
-	"reflect"
 	"regexp"
 )
 
@@ -24,6 +23,7 @@ type pairedReplayProof struct {
 	Job          pairedRestoreRevision `json:"job"`
 	Image        string                `json:"image"`
 	JournalScope string                `json:"journalScopeSha256"`
+	Inputs       pairedReplayInputs    `json:"inputs"`
 }
 
 func readPairedReplayProof(input io.Reader) (pairedReplayProof, error) {
@@ -36,7 +36,7 @@ func readPairedReplayProof(input io.Reader) (pairedReplayProof, error) {
 
 func (p pairedReplayProof) valid(run string) bool {
 	return digits.MatchString(run) && p.Binding.Run == run && p.Job.valid() &&
-		uuid.MatchString(p.Job.UID) && pairedReplayImage.MatchString(p.Image) &&
+		uuid.MatchString(p.Job.UID) && p.Job.UID != p.Inputs.UID && p.Inputs.valid(p.Binding) && pairedReplayImage.MatchString(p.Image) &&
 		pairedReplaySHA256.MatchString(p.JournalScope) && pairedReplaySHA256.MatchString(p.Binding.PolicySHA256)
 }
 
@@ -44,7 +44,7 @@ func (p pairedReplayProof) valid(run string) bool {
 // derived from the exact held restore and its independently registered journal.
 // Check the Job, pod and held resources again before returning clearance.
 func (k client) verifyPairedReplay(run string, proof pairedReplayProof) (string, error) {
-	if !proof.valid(run) || !k.matchesPairedRestoreBinding(proof.Binding) {
+	if !proof.valid(run) || !k.matchesPairedRestoreBinding(proof.Binding) || !k.matchesPairedReplayInputs(proof.Binding, proof.Inputs) {
 		return "", errRefused
 	}
 	ns := pairedRestoreNamespace + run
@@ -71,7 +71,8 @@ func (k client) verifyPairedReplay(run string, proof pairedReplayProof) (string,
 	}
 	current, err := k.get(ns, "pods", name)
 	if err != nil || str(current, "metadata", "uid") != uid || !pairedReplayPodCompleted(current, run, ns, proof) ||
-		!k.pairedReplayJobCompleted(run, ns, proof) || !k.matchesPairedRestoreBinding(proof.Binding) {
+		!k.pairedReplayJobCompleted(run, ns, proof) || !k.matchesPairedRestoreBinding(proof.Binding) ||
+		!k.matchesPairedReplayInputs(proof.Binding, proof.Inputs) {
 		return "", errRefused
 	}
 	return receipt, nil
@@ -87,13 +88,18 @@ func (k client) matchesPairedRestoreBinding(binding pairedRestoreBinding) bool {
 
 func (k client) pairedReplayJobCompleted(run, namespace string, proof pairedReplayProof) bool {
 	job, err := k.get(namespace, "jobs.batch", pairedReplayJobName)
+	return err == nil && pairedReplayJobMatches(job, run, namespace, proof) && ready(job, "Complete") && !ready(job, "Failed") &&
+		number(job, "status", "succeeded") == 1 && number(job, "status", "active") == 0 && number(job, "status", "failed") == 0
+}
+
+func pairedReplayJobMatches(job object, run, namespace string, proof pairedReplayProof) bool {
 	spec, _ := value(job, "spec", "template", "spec").(object)
-	return err == nil && matchesPairedResource(job, "batch/v1", "Job", run, namespace, pairedReplayJobName) &&
-		proof.Job.matches(job) && ready(job, "Complete") && !ready(job, "Failed") &&
+	labels, _ := value(job, "spec", "template", "metadata", "labels").(object)
+	return matchesPairedResource(job, "batch/v1", "Job", run, namespace, pairedReplayJobName) && proof.Job.matches(job) &&
+		matchesPairedReplayLabels(labels, run) &&
 		number(job, "spec", "parallelism") == 1 && number(job, "spec", "completions") == 1 &&
-		value(job, "spec", "backoffLimit") == float64(0) && number(job, "status", "succeeded") == 1 &&
-		number(job, "status", "active") == 0 && number(job, "status", "failed") == 0 &&
-		pairedReplayInstructions(spec, proof.Image)
+		number(job, "spec", "activeDeadlineSeconds") == pairedReplayDeadline && value(job, "spec", "backoffLimit") == float64(0) &&
+		pairedReplayInstructions(spec, run, proof.Image)
 }
 
 func (k client) completedPairedReplayPod(run, namespace string, proof pairedReplayProof) (object, error) {
@@ -111,11 +117,12 @@ func pairedReplayPodCompleted(pod object, run, namespace string, proof pairedRep
 	name := str(pod, "metadata", "name")
 	podSpec, _ := pod["spec"].(object)
 	statuses, _ := value(pod, "status", "containerStatuses").([]any)
+	labels, _ := value(pod, "metadata", "labels").(object)
 	if !matchesPairedResource(pod, "v1", "Pod", run, namespace, name) || !pairedReplayPodName.MatchString(name) ||
 		!uuid.MatchString(str(pod, "metadata", "uid")) || str(pod, "metadata", "labels", replayControllerUID) != proof.Job.UID ||
-		str(pod, "metadata", "labels", "app.kubernetes.io/component") != "customer-removal-replay" ||
+		!matchesPairedReplayLabels(labels, run) ||
 		str(pod, "status", "phase") != "Succeeded" || len(statuses) != 1 ||
-		!pairedReplayInstructions(podSpec, proof.Image) || !pairedReplayOwnsPod(pod, proof.Job.UID) {
+		!pairedReplayInstructions(podSpec, run, proof.Image) || !pairedReplayOwnsPod(pod, proof.Job.UID) {
 		return false
 	}
 	status, _ := statuses[0].(object)
@@ -124,15 +131,26 @@ func pairedReplayPodCompleted(pod object, run, namespace string, proof pairedRep
 		str(status, "state", "terminated", "reason") == "Completed"
 }
 
-func pairedReplayInstructions(spec object, image string) bool {
-	containers, _ := spec["containers"].([]any)
-	if str(spec, "serviceAccountName") != pairedRestoreReader || str(spec, "restartPolicy") != "Never" ||
-		len(containers) != 1 || value(spec, "initContainers") != nil {
+func matchesPairedReplayLabels(labels object, run string) bool {
+	for key, expected := range pairedReplayLabels(run) {
+		if labels[key] != expected {
+			return false
+		}
+	}
+	return true
+}
+
+func pairedReplayInstructions(spec object, run, image string) bool {
+	if str(spec, "serviceAccountName") != pairedRestoreReader || str(spec, "restartPolicy") != "Never" {
 		return false
 	}
-	replay, _ := containers[0].(object)
-	return str(replay, "name") == "replay" && str(replay, "image") == image &&
-		replay["command"] == nil && reflect.DeepEqual(replay["args"], []any{"--replay-customer-removals-projection", pairedReplayInputDir + "/" + pairedReplayInput})
+	plan, err := pairedReplayJobPlan(run, image)
+	if err != nil {
+		return false
+	}
+	data, err := json.Marshal(value(plan, "spec", "template", "spec"))
+	var expected object
+	return err == nil && json.Unmarshal(data, &expected) == nil && matchesHeldFixturePod(spec, expected)
 }
 
 func pairedReplayOwnsPod(pod object, jobUID string) bool {

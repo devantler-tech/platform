@@ -44,28 +44,66 @@ func TestPairedCleanupRefusesForeignOrIncompleteResources(t *testing.T) {
 	}
 }
 
+func TestPairedCleanupRecoversOnlyTheRecordedCreationMarker(t *testing.T) {
+	for _, trial := range []struct {
+		name, foundMarker, wantMarker, recordedUID string
+		deletions                                  int
+		late                                       bool
+	}{
+		{name: "lost creation response", foundMarker: cleanupFixtureMark, wantMarker: cleanupFixtureMark, deletions: 1},
+		{name: "late creation", foundMarker: cleanupFixtureMark, wantMarker: cleanupFixtureMark, deletions: 1, late: true},
+		{name: "foreign marker", foundMarker: strings.Repeat("b", 64), wantMarker: cleanupFixtureMark},
+		{name: "no marker on existing namespace", wantMarker: cleanupFixtureMark},
+		{name: "missing marker from workflow", foundMarker: cleanupFixtureMark},
+		{name: "recorded UID disagrees", foundMarker: cleanupFixtureMark, wantMarker: cleanupFixtureMark,
+			recordedUID: "10000000-0000-4000-8000-000000000009"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			f := &pairedCleanupFixture{hasNamespace: !trial.late, marker: trial.foundMarker}
+			if trial.late {
+				f.fault = "late creation"
+			}
+			err := f.client(t).cleanupPairedCreation("5678", trial.recordedUID, trial.wantMarker)
+			if (err == nil) != (trial.deletions > 0) || f.deletions != trial.deletions {
+				t.Fatalf("unexpected setup recovery: %v, %d deletions", err, f.deletions)
+			}
+		})
+	}
+}
+
 const cleanupFixtureUID = "10000000-0000-4000-8000-000000000001"
 const cleanupFixtureNamespace = "portal-recovery-5678"
+const cleanupFixtureMark = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 type pairedCleanupFixture struct {
-	hasNamespace bool
-	fault        string
-	deletions    int
-	volumeReads  int
-	readerReads  int
+	hasNamespace   bool
+	fault          string
+	marker         string
+	namespaceReads int
+	deletions      int
+	volumeReads    int
+	readerReads    int
 }
 
 func (f *pairedCleanupFixture) client(t *testing.T) client {
 	return client{ctx: t.Context(), command: func(_ context.Context, args []string, input []byte) ([]byte, error) {
 		switch strings.Join(args[3:], " ") {
 		case "get namespaces " + cleanupFixtureNamespace + " --ignore-not-found=true -o json":
+			f.namespaceReads++
+			if f.fault == "late creation" && f.namespaceReads == 2 {
+				f.hasNamespace = true
+			}
 			if !f.hasNamespace {
 				if f.fault == "replacement" && f.volumeReads == 2 {
 					return json.Marshal(cleanupFixtureNamespaceObject("10000000-0000-4000-8000-000000000009"))
 				}
 				return nil, nil
 			}
-			return json.Marshal(cleanupFixtureNamespaceObject(cleanupFixtureUID))
+			namespace := cleanupFixtureNamespaceObject(cleanupFixtureUID)
+			if f.marker != "" {
+				namespace["metadata"].(object)["annotations"] = object{pairedCreationMarkAnnotation: f.marker}
+			}
+			return json.Marshal(namespace)
 		case "get clusterroles.rbac.authorization.k8s.io " + cleanupFixtureNamespace + " --ignore-not-found=true -o json":
 			return f.reader("ClusterRole")
 		case "get clusterrolebindings.rbac.authorization.k8s.io " + cleanupFixtureNamespace + " --ignore-not-found=true -o json":

@@ -401,8 +401,7 @@ hostnames *and* its dashboard annotations) as the reference.
 > `ksail workload validate`. If removing a patch leaves the file empty, **delete the file and
 > its `- path:` entry** in
 > [`k8s/providers/hetzner/apps/kustomization.yaml`](../k8s/providers/hetzner/apps/kustomization.yaml)
-> — a partial `Kustomization` (no `spec.interval`) fails validation on its own (the same reason
-> the disabled `fleetdm` patch was deleted, not just unreferenced).
+> — a partial `Kustomization` (no `spec.interval`) fails validation on its own.
 
 ## 7. Staying current
 

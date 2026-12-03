@@ -144,7 +144,7 @@ func observeUmamiOriginalDetached(ctx context.Context, journal *umamiStandbyRepl
 	}
 	if witness.Provider != nil {
 		for _, pod := range pods {
-			if text(pod, "metadata", "name") == witness.Consumer.Name || podUsesUmamiClaim(pod, witness.Claim.Name) {
+			if text(pod, "metadata", "name") == witness.Consumer.Name || podReferencesClaim(pod, witness.Claim.Name) {
 				return errProviderCNPGStandby
 			}
 		}

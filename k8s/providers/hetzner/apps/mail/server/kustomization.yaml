@@ -18,9 +18,13 @@ resources:
   - http-route-autoconfig.yaml
   - http-route-mta-sts.yaml
   - dns-endpoint-mail-discovery.yaml
+  - dns-endpoint-mail-tls-reports.yaml
   # The hourly comparison of the serving configuration with the declared one
   # (#6802), its path to the management port, and the alert's read of its runs.
   - cron-job-drift-check.yaml
+  - service-account-drift-key-reader.yaml
+  - secret-store-drift-key.yaml
+  - external-secret-drift-key.yaml
   - service-management.yaml
   - cilium-network-policy-drift-check.yaml
   - role-cronjob-failure-alert.yaml

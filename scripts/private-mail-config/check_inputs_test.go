@@ -224,6 +224,48 @@ func TestCheckNeedsOnlyItsFourInputs(t *testing.T) {
 	}
 }
 
+func TestCheckUsesOnlyTheMountedAPIKey(t *testing.T) {
+	dir := checkInputs(t)
+	key := "API_" + strings.Repeat("a", 48)
+	if err := os.Remove(filepath.Join(dir, "administrator-password")); err != nil {
+		t.Fatal(err)
+	}
+	writeCheckInput(t, dir, "drift-api-key", key)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.URL.Path != "/jmap" || r.Header.Get("Authorization") != "Bearer "+key {
+			t.Error("inventory request did not use the mounted API key")
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+
+	var log bytes.Buffer
+	args := []string{"check", "--input-dir", dir, "--url", server.URL, "--api-key"}
+	want := "Email configuration check could not run: inventory read (HTTP 503)\n"
+	if status := command(args, &log); status != checkUnknown || log.String() != want || requests.Load() != 1 {
+		t.Fatalf("status %d after %d requests: %s", status, requests.Load(), log.String())
+	}
+
+	// A stale password on the mount is no fallback for a missing or invalid key.
+	writeCheckInput(t, dir, "administrator-password", strings.Repeat("A", 40))
+	for _, invalid := range []string{"", "API_a\nInjected: header"} {
+		if invalid == "" {
+			if err := os.Remove(filepath.Join(dir, "drift-api-key")); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			writeCheckInput(t, dir, "drift-api-key", invalid)
+		}
+		log.Reset()
+		if status := command(args, &log); status != checkUnknown ||
+			log.String() != "Email configuration check could not run: private inputs\n" || requests.Load() != 1 {
+			t.Fatalf("status %d after %d requests: %s", status, requests.Load(), log.String())
+		}
+	}
+}
+
 // TestCheckNeverReadsTheOtherCredentials mounts them anyway: malformed,
 // unreadable, or not even a file, none of them may be opened.
 func TestCheckNeverReadsTheOtherCredentials(t *testing.T) {
@@ -241,7 +283,7 @@ func TestCheckNeverReadsTheOtherCredentials(t *testing.T) {
 				if err := mount(filepath.Join(dir, name)); err != nil {
 					t.Fatal(err)
 				}
-				v, err := loadCheckInputs(dir)
+				v, err := loadCheckInputs(dir, false)
 				if err != nil {
 					t.Fatal("the check read a credential it does not need")
 				}
