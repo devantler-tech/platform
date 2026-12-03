@@ -224,8 +224,9 @@ V2 activation requires completed preparation on the temporary workers.
 
 ## Temporary V2 activation
 
-The activation manifests retain V1 and the existing default StorageClass, enable
-V2, and add the opt-in `longhorn-v2` Retain class. Eight-CPU workers reserve two
+The activation manifests run both engines and default new unqualified claims
+to the `longhorn-v2` Retain class. Existing claims retain their storage class.
+Eight-CPU workers reserve two
 cores for polling SPDK reactors with mask `0x3`, CPU isolation, and 2048 MiB of
 huge pages. The CPU-only LimitRange rises to four cores so management and network
 work have headroom above those reactors; it adds no memory limit. The reviewed
