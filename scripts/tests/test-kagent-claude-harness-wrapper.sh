@@ -16,11 +16,9 @@ context="${root}/scripts/kagent-claude-harness"
 dockerfile="${context}/Dockerfile"
 wrapper="${context}/claude"
 work="$(mktemp -d)"
-native_plugin=""
 completed=0
 # Remove the work directory on exit, and fail any exit that did not reach the final PASS.
 cleanup() {
-  if [[ -d "${native_plugin}" ]]; then chmod u+w "${native_plugin}"; fi
   rm -rf "${work}"
   if [[ "${completed}" != 1 ]]; then
     printf 'FAIL: kagent Claude harness wrapper: aborted before completion\n' >&2
@@ -126,12 +124,12 @@ plugin="${work}/plugin"
 native_mount="$(cd "${work}" && pwd -P)/artifacts"
 native_image="ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 native_hash="$(printf '%s' "${native_image}" | sha256sum)"
-native_plugin="${native_mount}/${native_hash%% *}/opt/agent-plugins/agentic-engineering"
+native_volume="${native_mount}/${native_hash%% *}"
+native_plugin="${native_volume}/opt/agent-plugins/agentic-engineering"
+printf '31 29 0:30 / %s ro - overlay overlay ro\n' "${native_volume}" >"${work}/mountinfo"
 mkdir -p "${native_plugin}/.claude-plugin" "${native_plugin}/agents"
 printf '{"name":"agentic-engineering","version":"10.0.0"}\n' >"${native_plugin}/.claude-plugin/plugin.json"
 cp "${plugin}/agents/agentic-engineer.agent.md" "${native_plugin}/agents/"
-chmod a-w "${native_plugin}"
-chmod a-w "${native_plugin}/.claude-plugin/plugin.json"
 checkout=/data/workspace/monorepo
 repo_url=https://github.com/devantler-tech/monorepo.git
 grep -Fxq "  checkout=${checkout}" "${wrapper}" || fail "the wrapper does not use the fixed checkout ${checkout}"
@@ -143,6 +141,7 @@ make_wrapper() {
   sed -e "s|${real}|${work}/real-claude|g" -e "s|^  checkout=${checkout}\$|  checkout=$2|" \
     -e "s|^  repo_url=${repo_url}\$|  repo_url=$3|" \
     -e "s|^plugin=.*$|plugin=${plugin}|" -e "s|/run/kagent/artifacts|${native_mount}|" \
+    -e "s|/proc/self/mountinfo|${work}/mountinfo|" \
     -e "s|/opt/kagent-lane/signed-in-settings.json|${context}/signed-in-settings.json|" \
     -e 's#^    sleep 5 ||#    sleep 0.1 ||#' -e 's|ticks % 12|ticks % 2|' -e 's|^    sleep 10 |    sleep 1 |' \
     "${wrapper}" >"$1"
@@ -210,6 +209,11 @@ jq -e --arg path "${native_plugin}" '.plugins["agentic-engineering@devantler-plu
 [[ "$(LANE_PLUGIN_OCI="${native_image}" run duplicate-native-path '' -p --plugin-dir "${native_plugin}" --plugin-dir "${native_plugin}")" != 0 &&
 ! -e "${work}/duplicate-native-path/args" ]] ||
   fail 'the native wrapper accepted two copies of the plugin'
+printf '31 29 0:30 / %s rw - overlay overlay rw\n' "${native_volume}" >"${work}/mountinfo"
+[[ "$(LANE_PLUGIN_OCI="${native_image}" run writable-native-volume '' -p --plugin-dir "${native_plugin}")" != 0 &&
+! -e "${work}/writable-native-volume/args" ]] ||
+  fail 'a writable volume was accepted as the immutable plugin'
+printf '31 29 0:30 / %s ro - overlay overlay ro\n' "${native_volume}" >"${work}/mountinfo"
 # An empty registry, as Claude Code writes one, gets the record; one it cannot parse stops the run.
 printf '{"version":2,"plugins":{}}\n' >"${registry}"
 [[ "$(run empty '' -p)" == 0 ]] || fail 'a prompt run failed on an empty registry'

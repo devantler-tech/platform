@@ -90,10 +90,11 @@ cp /work/stub /work/steps.json /work/start.sh "${root}/t/"
 plugin_image=ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 artifact_id="$(printf '%s' "${plugin_image}" | sha256sum)"
 plugin_subpath=opt/agent-plugins/agentic-engineering
-plugin_path="/run/kagent/artifacts/${artifact_id%% *}/${plugin_subpath}"
+plugin_mount="/run/kagent/artifacts/${artifact_id%% *}"
+plugin_path="${plugin_mount}/${plugin_subpath}"
 plugin_source="/b/${name}/plugin"
-mv "${root}/${plugin_subpath}" "${plugin_source}"
-mkdir -p "${root}${plugin_path}"
+mkdir -p "${plugin_source}/$(dirname "${plugin_subpath}")" "${root}${plugin_mount}"
+mv "${root}/${plugin_subpath}" "${plugin_source}/${plugin_subpath}"
 printf '%s\n' "${plugin_image}" >"${root}/t/plugin-image"
 printf '%s\n' "${plugin_path}" >"${root}/t/plugin-path"
 [ "$2" = as-built ] || cp "$2" "${root}/opt/kagent-lane/signed-in-settings.json"
@@ -109,15 +110,21 @@ ip netns add "${name}"; ip -n "${name}" link set lo up
 cd "/b/${name}"
 /opt/gvisor/runsc spec -- /t/stub /t
 jq --arg net "/var/run/netns/${name}" --arg token sk-ant-oat01-MARKER-0123456789 \
-  --arg plugin_source "${plugin_source}" --arg plugin_path "${plugin_path}" '
+  --arg plugin_source "${plugin_source}" --arg plugin_mount "${plugin_mount}" '
   .root.readonly = false | .process.terminal = false | .process.env += ["STUB_SIGN_IN=" + $token]
   | (.linux.namespaces[] | select(.type == "network")).path = $net
-  | .mounts += [{source:$plugin_source, destination:$plugin_path, type:"bind", options:["ro","rbind"]}]
+  | .mounts += [{source:$plugin_source, destination:$plugin_mount, type:"bind", options:["rbind","ro"]}]
   ' config.json >c && mv c config.json
 # Without an overlay, what the run writes is in the folder searched below.
 runsc() { /opt/gvisor/runsc --network=sandbox --ignore-cgroups --overlay2=none "$@"; }
 runsc run --detach "${name}" >"/work/out/${name}/stub" 2>&1 </dev/null
 sleep 2
+runsc exec --user 65532:65532 "${name}" /bin/sh -c '
+  awk -v mount="$1" '"'"'$5 == mount { print "volume:", $5, $6 }'"'"' /proc/self/mountinfo
+  printf "plugin path: "
+  realpath -- "$2"
+  jq -r '"'"'.name'"'"' "$2/.claude-plugin/plugin.json"
+' probe "${plugin_mount}" "${plugin_path}" >"/work/out/${name}/mount" 2>&1 </dev/null || true
 status=0
 runsc exec --user 65532:65532 "${name}" /bin/sh /t/start.sh >"/work/out/${name}/exec" 2>&1 </dev/null || status=$?
 echo "${status}" >"/work/out/${name}/status"
@@ -192,7 +199,7 @@ results() {
 results protected >"${work}/protected"
 results open >"${work}/unprotected"
 [[ -z "${VERBOSE:-}" ]] || cat "${work}/protected" "${work}/out/protected/stub" "${work}/out/protected/network"
-[[ "$(cat "${work}/out/protected/status")" == 0 ]] || fail "the run failed: $(cat "${work}"/out/protected/{stub,exec,stderr})"
+[[ "$(cat "${work}/out/protected/status")" == 0 ]] || fail "the run failed: $(cat "${work}"/out/protected/{mount,stub,exec,stderr})"
 grep -qx true "${work}/out/protected/native-plugin" || fail 'the real run did not record the mounted plugin'
 [[ "$(cat "${work}/out/protected/status2")" == 0 ]] || fail "a second turn failed: $(cat "${work}"/out/protected/{exec2,stderr2})"
 grep -Eq '^before [1-9]' "${work}/out/protected/killed" || fail "the third turn did not hold the sign-in, so its end proves nothing: $(cat "${work}/out/protected/killed")"

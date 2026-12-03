@@ -123,7 +123,8 @@ if [ "${lane_prompt}" = 1 ] && [ "${LANE_PLUGIN_OCI+x}" = x ]; then
     exit 1
   fi
   lane_artifact_hash="$(printf '%s' "${LANE_PLUGIN_OCI}" | sha256sum)"
-  plugin="/run/kagent/artifacts/${lane_artifact_hash%% *}/${lane_plugin_subpath}"
+  lane_artifact_mount="/run/kagent/artifacts/${lane_artifact_hash%% *}"
+  plugin="${lane_artifact_mount}/${lane_plugin_subpath}"
   lane_previous=""
   lane_plugin_args=0
   for lane_arg in "$@"; do
@@ -132,11 +133,23 @@ if [ "${lane_prompt}" = 1 ] && [ "${LANE_PLUGIN_OCI+x}" = x ]; then
     fi
     lane_previous="${lane_arg}"
   done
-  if [ "${lane_plugin_args}" -ne 1 ] ||
-    [ "$(realpath -- "${plugin}" 2>/dev/null)" != "${plugin}" ] ||
-    [ -w "${plugin}" ] || [ -w "${plugin}/.claude-plugin/plugin.json" ] || [ -e "${plugin}/plugin.json" ] ||
+  if [ "${lane_plugin_args}" -ne 1 ]; then
+    echo 'claude: kagent must supply the pinned native plugin exactly once' >&2
+    exit 1
+  fi
+  # W_OK answers the caller's permissions. Check the actual OCI volume's
+  # mount flags, which apply to every file in the plugin.
+  if ! awk -v mount="${lane_artifact_mount}" '
+      $5 == mount { count++; readonly = ($6 ~ /(^|,)ro(,|$)/) }
+      END { exit !(count == 1 && readonly) }
+    ' /proc/self/mountinfo; then
+    echo 'claude: the native plugin volume is missing or writable' >&2
+    exit 1
+  fi
+  if [ "$(realpath -- "${plugin}" 2>/dev/null)" != "${plugin}" ] ||
+    [ -e "${plugin}/plugin.json" ] ||
     ! jq -e '.name == "agentic-engineering"' "${plugin}/.claude-plugin/plugin.json" >/dev/null 2>&1; then
-    echo 'claude: the reviewed native plugin was not mounted exactly once' >&2
+    echo 'claude: the native volume does not contain the complete Claude plugin' >&2
     exit 1
   fi
   lane_native_plugin=1
