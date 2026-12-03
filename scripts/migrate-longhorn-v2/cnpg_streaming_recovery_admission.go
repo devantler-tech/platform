@@ -77,14 +77,14 @@ func cnpgStreamingRecoveryFence(record cnpgStreamingRecoveryRecord, assets cnpgS
 	if err != nil {
 		return nil, err
 	}
-	copy := nameEquals(copyName) + " && " + copyCommand +
+	copyAdmission := nameEquals(copyName) + " && " + copyCommand +
 		" && size(object.spec.volumes) == 5 && object.spec.volumes.exists_one(v, " + backup + ") && !object.spec.volumes.exists(v, " + replay + ")"
 	proof := nameEquals(proofName) + " && " + replayCommand +
 		" && size(object.spec.volumes) == 4 && object.spec.volumes.exists_one(v, " + backup + " && has(v.persistentVolumeClaim.readOnly) && v.persistentVolumeClaim.readOnly)" +
 		" && object.spec.volumes.exists_one(v, " + replay + ") && !object.spec.volumes.exists(v, has(v.secret) || has(v.projected))"
 	ownerValue := record.Run + ":" + record.Source
 	fence := corootKeeperAdmissionFence("lh-cnpg-stream-pod-"+record.Run, ownerValue, "pods",
-		"!("+affected+") || (("+caller+") && (("+copy+") || ("+proof+")))", cnpgStreamingRecoveryFenceDenial)
+		"!("+affected+") || (("+caller+") && (("+copyAdmission+") || ("+proof+")))", cnpgStreamingRecoveryFenceDenial)
 	valueObject(fence, "metadata")["annotations"] = object{cnpgStreamingRecoveryOwner: ownerValue}
 	spec := valueObject(fence, "spec")
 	spec["matchConditions"] = []any{object{"name": "database-stream-source-namespace", "expression": "request.namespace == " + strconv.Quote(namespace)}}
