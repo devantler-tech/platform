@@ -219,7 +219,7 @@ func (c client) readCorootClickHouseEmptyLogs(ctx context.Context, member coroot
 		}
 		for _, log := range observed {
 			if _, duplicate := logs[log.KeeperPath]; duplicate || !slices.Contains(batch, log.KeeperPath) ||
-				log.Children == nil || *log.Children < 0 || !log.corootClickHouseEmptyLog.valid() {
+				log.Children == nil || *log.Children < 0 || !log.valid() {
 				return fmt.Errorf("unverified Keeper log node: %w", errCorootClickHouseStorage)
 			}
 			logs[log.KeeperPath] = corootClickHouseEmptyLog{}
