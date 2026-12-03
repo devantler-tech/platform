@@ -124,6 +124,11 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 			return none, fmt.Errorf("invalid replica response for member %d: %w", i, err)
 		}
 	}
+	summary, classificationErr := classifyCorootClickHouseStorage(names, tables, replicas)
+	var queueDiagnostics []string
+	if classificationErr != nil {
+		queueDiagnostics = c.corootClickHouseQueueDiagnostics(ctx, before, replicas)
+	}
 	after, err := readCorootClickHouseSources(ctx, c)
 	if err != nil || before != after {
 		return none, fmt.Errorf("could not verify unchanged provider-backed members after the read: %w", errCorootClickHouseStorage)
@@ -131,12 +136,14 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 	if sourceCurrent(ctx, c.run, source) != nil || !commandContextActive(ctx) {
 		return none, fmt.Errorf("could not verify current main after the read: %w", errCorootClickHouseStorage)
 	}
-	summary, err := classifyCorootClickHouseStorage(names, tables, replicas)
-	if err != nil {
+	if classificationErr != nil {
 		if holds := quietClickHouseHoldSummary(replicas); holds != "" {
-			return none, fmt.Errorf("%w. Quiet Keeper checks failed on %s", err, holds)
+			classificationErr = fmt.Errorf("%w. Quiet Keeper checks failed on %s", classificationErr, holds)
 		}
-		return none, err
+		if len(queueDiagnostics) > 0 {
+			classificationErr = fmt.Errorf("%w. Queue details %s", classificationErr, strings.Join(queueDiagnostics, ". "))
+		}
+		return none, classificationErr
 	}
 	for ordinal := range summary.CopyConfirmation {
 		confirmation, err := corootClickHouseCopyConfirmation(before, ordinal)
@@ -260,7 +267,7 @@ func (c client) readCorootClickHouseCatalog(ctx context.Context, member corootCl
 		"--container=" + corootClickHouseContainer, "--", "/usr/bin/clickhouse", "client",
 		"--host=127.0.0.1", "--port=9000", "--user=default", "--readonly=1"}
 	switch query {
-	case corootClickHouseTablesQuery, corootClickHouseReplicasQuery, corootClickHouseKeeperErrorQuery:
+	case corootClickHouseTablesQuery, corootClickHouseReplicasQuery, corootClickHouseKeeperErrorQuery, corootClickHouseQueueQuery:
 		if len(roots) != 0 {
 			return nil, errCorootClickHouseStorage
 		}
