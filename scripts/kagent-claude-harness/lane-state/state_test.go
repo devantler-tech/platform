@@ -19,8 +19,15 @@ import (
 
 func TestStateSurvivesFreshProcess(t *testing.T) {
 	store := newTestStore(t)
-	first := `test ! -e "$LANE_MEMORY_DIR/cursor"; printf first >"$LANE_MEMORY_DIR/cursor"; printf '%s\n' '{"type":"result","subtype":"success"}'`
-	if err := run(context.Background(), store.url, []string{"sh", "-ec", first}, nil, io.Discard, io.Discard); err != nil {
+	t.Setenv("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD", "1")
+	first := `
+		test "$#" = 2 && test "$1" = --add-dir && test "$2" = "$LANE_MEMORY_DIR" || exit 12
+		test "$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD" = 0 || exit 13
+		test ! -e "$LANE_MEMORY_DIR/cursor"
+		printf first >"$LANE_MEMORY_DIR/cursor"
+		printf '%s\n' '{"type":"result","subtype":"success"}'
+	`
+	if err := run(context.Background(), store.url, []string{"sh", "-ec", first, "lane-state-test"}, nil, io.Discard, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	second := `test "$(cat "$LANE_MEMORY_DIR/cursor")" = first; printf second >"$LANE_MEMORY_DIR/cursor"; printf '%s\n' '{"type":"result","subtype":"success"}'`

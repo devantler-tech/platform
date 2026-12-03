@@ -141,7 +141,13 @@ func keepLease(ctx context.Context, lease *stateLease) error {
 
 func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, workspace string) ([]byte, bool, error) {
 	command := exec.CommandContext(ctx, args[0], args[1:]...)
-	command.Env = append(os.Environ(), "LANE_MEMORY_DIR="+workspace)
+	// Give sandboxed Bash access to this turn's workspace. The restored files
+	// are role data, so Claude must not load instruction files from this path.
+	command.Args = append(command.Args, "--add-dir", workspace)
+	command.Env = append(os.Environ(),
+		"LANE_MEMORY_DIR="+workspace,
+		"CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=0",
+	)
 	command.Stdin, command.Stderr = stdin, stderr
 	stream, err := command.StdoutPipe()
 	if err != nil {
