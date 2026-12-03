@@ -2,7 +2,7 @@
 # The setup restores every setting at the server's next start, so until then
 # nothing else notices a change made in the web interface.
 #
-# The check signs in as the administrator, reads, compares and never writes. A
+# The check signs in with a scoped API key, reads, compares and never writes. A
 # drift or a check that could not run fails the Job. cronjob-failure-alert
 # watches it, and reports a failed run, no finished run, and a missing CronJob.
 apiVersion: batch/v1
@@ -53,6 +53,7 @@ spec:
                 - /usr/local/bin/private-mail-bootstrap
                 - check
                 - --url=http://$(PRIVATE_MAIL_MANAGEMENT_SERVICE_HOST):8080
+                - --api-key
               # The setup's own flags, copied from its container by the
               # kustomization's replacement. Any other flag would report drift.
               args: []
@@ -77,7 +78,7 @@ spec:
                   mountPath: /etc/private-mail
                   readOnly: true
           volumes:
-            # Only what the check reads: no mailbox password and no relay password.
+            # Only the check's key and the settings it compares.
             - name: check-inputs
               projected:
                 defaultMode: 0440
@@ -88,10 +89,10 @@ spec:
                         - key: settings.json
                           path: settings.json
                   - secret:
-                      name: private-mail-admin
+                      name: private-mail-drift-key
                       items:
-                        - key: password
-                          path: administrator-password
+                        - key: api-key
+                          path: drift-api-key
                   - secret:
                       name: private-mail-relay
                       items:

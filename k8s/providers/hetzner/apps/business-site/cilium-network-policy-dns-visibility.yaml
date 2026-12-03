@@ -4,8 +4,7 @@
 # refuses a tenant selector naming kube-system, so the tenant cannot add this
 # rule itself. It opens nothing new: `allow-dns` already allows the same port
 # to the same peer, and matchPattern "*" leaves resolution unrestricted. The
-# tenant's own toFQDNs rules (api.numina.app, api.stripe.com) still decide
-# where traffic may go (platform#6337).
+# tenant-owned workload policies still decide where HTTPS traffic may go.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -13,8 +12,12 @@ metadata:
   namespace: business-site
 spec:
   endpointSelector:
-    matchLabels:
-      app.kubernetes.io/name: business-site
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - business-site
+          - bookkeeper
   egress:
     - toEndpoints:
         - matchLabels:
