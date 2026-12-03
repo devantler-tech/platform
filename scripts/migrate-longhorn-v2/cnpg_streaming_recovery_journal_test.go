@@ -8,6 +8,24 @@ import (
 	"testing"
 )
 
+func TestStreamingRecoveryJournalRequiresAValidStandbyReplayBarrier(t *testing.T) {
+	record := cnpgStreamingRecoveryRecord{Version: 1, Run: "123", Source: strings.Repeat("a", 40), Node: "prod-worker-1",
+		Database: "substrate-db", Phase: "qualified",
+		Cluster:  benchmarkResource{Name: "substrate-db", Namespace: "ate-system", UID: "d827f800-8471-40c6-815a-7e59617ee620"},
+		Standby:  benchmarkResource{UID: "a4f66240-e801-4624-a98a-af06d7fbfb2f"},
+		SourcePV: benchmarkResource{UID: "7860ea13-bc1d-4e4c-9a12-ed34c67dbbed"},
+		SourceLH: benchmarkResource{UID: "fc234cb1-e992-4d08-9eb3-06c0882afc90"},
+		Barrier:  postgresState{SystemID: "12345", Timeline: "3", InRecovery: true, ReplayLSN: "invalid"},
+	}
+	c := client{context: "admin@prod", run: func(context.Context, []byte, string, ...string) ([]byte, error) {
+		t.Fatal("an unverifiable replay barrier reached the API")
+		return nil, nil
+	}}
+	if _, err := newCNPGStreamingRecoveryJournal(t.Context(), c, record); !errors.Is(err, errCNPGStreamingRecoveryJournal) {
+		t.Fatalf("invalid replay barrier returned %v", err)
+	}
+}
+
 func TestStreamingRecoveryJournalKeepsAnUncertainCreateFencedOnRetry(t *testing.T) {
 	record := cnpgStreamingRecoveryRecord{Version: 1, Run: "123", Source: strings.Repeat("a", 40), Node: "prod-worker-1",
 		Database: "substrate-db", Phase: "qualified", Cluster: benchmarkResource{Name: "substrate-db", Namespace: "ate-system"}}

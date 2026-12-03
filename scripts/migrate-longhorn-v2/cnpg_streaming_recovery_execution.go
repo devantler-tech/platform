@@ -69,7 +69,7 @@ func runCNPGStreamingRecovery(ctx context.Context, c client, binding cnpgStreamS
 		return err
 	}
 	record := cnpgStreamingRecoveryRecord{Version: 1, Run: run, Source: source, Node: node, Database: binding.Cluster.Name,
-		Phase: "qualified", Cluster: binding.Cluster, Standby: binding.Member, SourcePV: binding.PV, SourceLH: binding.Volume}
+		Phase: "qualified", Cluster: binding.Cluster, Standby: binding.Member, SourcePV: binding.PV, SourceLH: binding.Volume, Barrier: binding.State}
 	policy, err := cnpgStreamingRecoveryFence(record, assets, executor)
 	if err != nil {
 		return err

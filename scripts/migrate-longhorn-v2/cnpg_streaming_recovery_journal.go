@@ -18,6 +18,7 @@ type cnpgStreamingRecoveryRecord struct {
 	Database, Phase    string
 	Cluster, Standby   benchmarkResource
 	SourcePV, SourceLH benchmarkResource
+	Barrier            postgresState
 	PendingResource    string
 	Resources          map[string]benchmarkResource
 }
@@ -35,7 +36,7 @@ func newCNPGStreamingRecoveryJournal(ctx context.Context, c client, record cnpgS
 		record.PendingResource != "" || len(record.Resources) != 0 || !kubeName.MatchString(record.Node) ||
 		record.Cluster.Name != record.Database || !isolationUID.MatchString(record.Cluster.UID) ||
 		!isolationUID.MatchString(record.Standby.UID) || !isolationUID.MatchString(record.SourcePV.UID) ||
-		!isolationUID.MatchString(record.SourceLH.UID) {
+		!isolationUID.MatchString(record.SourceLH.UID) || !record.Barrier.InRecovery || validPostgresState(record.Barrier) != nil {
 		return none, errCNPGStreamingRecoveryJournal
 	}
 	raw, err := json.Marshal(record)
