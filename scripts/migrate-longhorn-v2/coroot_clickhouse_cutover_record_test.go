@@ -35,6 +35,62 @@ func TestClickHouseCutoverRecordPinsTheDetachedStageAndOriginalProcess(t *testin
 	}
 }
 
+func TestClickHouseResumeCanRefreshOnlyTheSameServingPeerStorage(t *testing.T) {
+	record := clickHouseCutoverFixture(t)
+	peer := record.Stage.Before.Members[1]
+	peer.Process.StartedAt = "2026-12-03T02:00:00Z"
+	peer.Process.Restarts++
+	peer.Volume.PVVersion = "40"
+	if _, err := record.withRecoveredPeer(peer); err == nil {
+		t.Fatal("the initial attempt must preserve the staged process")
+	}
+	record.AttemptRun = "12345678903"
+	changed, err := record.withRecoveredPeer(peer)
+	if err != nil || changed.servingPeer() != peer || !changed.validate() || changed.Stage != record.Stage {
+		t.Fatalf("the recovered serving peer was not bound to the preserved stage: %v", err)
+	}
+	for _, trial := range []struct {
+		name string
+		edit func(*corootClickHouseSource)
+	}{
+		{"different provider disk", func(p *corootClickHouseSource) { p.Volume.Handle = "42" }},
+		{"replacement source claim", func(p *corootClickHouseSource) { p.Volume.ClaimUID = p.Pod.UID }},
+		{"same host as source", func(p *corootClickHouseSource) { p.Node = record.Stage.Before.Members[0].Node }},
+		{"different ordinal", func(p *corootClickHouseSource) { p.Pod.Name = record.Stage.Before.Members[0].Pod.Name }},
+		{"missing running process", func(p *corootClickHouseSource) { p.Process.Container = "" }},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			invalid := peer
+			trial.edit(&invalid)
+			if _, err := record.withRecoveredPeer(invalid); err == nil {
+				t.Fatal("a changed storage or process boundary was accepted")
+			}
+		})
+	}
+}
+
+func TestClickHouseResumeCanRefreshVerifiedReplacementIdentity(t *testing.T) {
+	record := clickHouseCutoverFixture(t)
+	original := record.Stage.Before.Members[0].Pod
+	recreated := original
+	recreated.UID = "88888888-8888-4888-8888-888888888888"
+	if _, err := record.withRecoveredReplacementPod(recreated); err == nil {
+		t.Fatal("a replacement cannot be recorded before storage acceptance")
+	}
+	record.Phase = "replacement-verified"
+	if _, err := record.withRecoveredReplacementPod(recreated); err == nil {
+		t.Fatal("an initial attempt cannot refresh the accepted replacement")
+	}
+	record.AttemptRun = "12345678903"
+	changed, err := record.withRecoveredReplacementPod(recreated)
+	if err != nil || changed.Serving != recreated || changed.Phase != record.Phase || changed.Rebind != record.Rebind {
+		t.Fatalf("recovery must store only the new serving identity: %v", err)
+	}
+	if _, err := record.withRecoveredReplacementPod(original); err == nil {
+		t.Fatal("the original pod must never count as a verified V2 replacement")
+	}
+}
+
 func TestClickHouseCutoverJournalRejectsPhaseSkipsAndIdentityChanges(t *testing.T) {
 	planned := clickHouseCutoverFixture(t)
 	installed := planned

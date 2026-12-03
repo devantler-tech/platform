@@ -62,8 +62,22 @@ func (j *corootClickHouseCutoverJournal) activateReplacement(ctx context.Context
 		return errCorootClickHouseCutover
 	}
 	serving, err := j.verifyReplacementStorageAndSQL(ctx, disks)
-	if err != nil || serving != r.Serving {
-		return errors.Join(err, errCorootClickHouseCutover)
+	if err != nil {
+		return err
+	}
+	if serving != r.Serving {
+		next, err := r.withRecoveredReplacementPod(serving)
+		if err != nil {
+			return err
+		}
+		if err := j.write(ctx, next); err != nil {
+			return err
+		}
+		r = j.record
+		confirmed, err := j.verifyReplacementStorageAndSQL(ctx, disks)
+		if err != nil || confirmed != r.Serving {
+			return errors.Join(err, errCorootClickHouseCutover)
+		}
 	}
 	if err := removeCorootFence(ctx, j.client, r.AttemptSource, claimFence, r.ClaimFence, corootClickHouseCopyOwner); err != nil {
 		return err
@@ -109,7 +123,7 @@ func (j corootClickHouseCutoverJournal) readServingReplacement(ctx context.Conte
 	r := j.record
 	before := r.Stage.Before
 	original := before.Members[r.Stage.Ordinal]
-	peer := before.Members[1-r.Stage.Ordinal]
+	peer := r.servingPeer()
 	pod, err := j.client.get(ctx, "pod", corootClickHouseNamespace, original.Pod.Name, false)
 	if err != nil || !corootClickHousePodUsesSource(pod, before.Controller, before.Revision, original.Pod.Name, r.Replacement.Name) {
 		return none, errors.Join(err, errCorootClickHouseCutover)
@@ -143,6 +157,7 @@ func (j corootClickHouseCutoverJournal) verifyReplacementStorageAndSQL(ctx conte
 	}
 	before := r.Stage.Before
 	before.Members[r.Stage.Ordinal] = replacement
+	before.Members[1-r.Stage.Ordinal] = r.servingPeer()
 	budget, err := readCorootClickHouseBudget(ctx, j.client, before)
 	if err != nil || budget != r.Stage.Budget {
 		return none, errors.Join(err, errCorootClickHouseCutover)

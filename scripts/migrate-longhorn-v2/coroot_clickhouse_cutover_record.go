@@ -23,6 +23,7 @@ type corootClickHouseCutoverRecord struct {
 	CopyPod, CopyGate, CopyIsolation benchmarkResource
 	Isolation                        corootClickHouseIsolationReceipt
 	Replacement, Serving             benchmarkResource
+	RecoveredPeer                    corootClickHouseSource `json:",omitzero"`
 }
 
 func newCorootClickHouseCutoverRecord(run, source, fenceUser string, stage corootClickHouseStageRecord, controller benchmarkResource) (corootClickHouseCutoverRecord, error) {
@@ -58,6 +59,10 @@ func (r corootClickHouseCutoverRecord) validate() bool {
 	if err != nil || phase < 0 || r.Rebind != initial.Rebind || !validBenchmarkOwner(r.AttemptRun, r.AttemptSource) ||
 		(r.AttemptRun == r.Run && r.AttemptSource != r.Source) ||
 		r.AttemptRun == r.Stage.Run || r.AttemptRun == r.Stage.AttemptRun {
+		return false
+	}
+	if r.RecoveredPeer != (corootClickHouseSource{}) &&
+		(r.AttemptRun == r.Run || !r.matchesStagedPeerStorage(r.RecoveredPeer)) {
 		return false
 	}
 	if r.Rollback != "" && (!r.canReopenOriginal() || (r.Rollback != "requested" && r.Rollback != "source-ready")) {
@@ -126,6 +131,40 @@ func (r corootClickHouseCutoverRecord) validate() bool {
 	}
 	member := r.Stage.Before.Members[r.Stage.Ordinal].Pod
 	return stageResourceMatches(r.Serving, member.Name, corootClickHouseNamespace) && r.Serving.UID != member.UID
+}
+
+func (r corootClickHouseCutoverRecord) servingPeer() corootClickHouseSource {
+	if r.RecoveredPeer != (corootClickHouseSource{}) {
+		return r.RecoveredPeer
+	}
+	return r.Stage.Before.Members[1-r.Stage.Ordinal]
+}
+
+func (r corootClickHouseCutoverRecord) matchesStagedPeerStorage(peer corootClickHouseSource) bool {
+	staged := r.Stage.Before.Members[1-r.Stage.Ordinal]
+	started, err := time.Parse(time.RFC3339Nano, peer.Process.StartedAt)
+	return stageResourceMatches(peer.Pod, staged.Pod.Name, corootClickHouseNamespace) &&
+		kubeNamespace.MatchString(peer.Node) && peer.Node != r.Stage.Before.Members[r.Stage.Ordinal].Node &&
+		postgresContainerID.MatchString(peer.Process.Container) && err == nil && !started.IsZero() &&
+		providerRetentionDigest(peer.Volume) == providerRetentionDigest(staged.Volume)
+}
+
+func (r corootClickHouseCutoverRecord) withRecoveredPeer(peer corootClickHouseSource) (corootClickHouseCutoverRecord, error) {
+	if r.AttemptRun == r.Run || r.Phase == "complete" || r.Rollback != "" || !r.matchesStagedPeerStorage(peer) {
+		return r, errCorootClickHouseCutover
+	}
+	r.RecoveredPeer = peer
+	return r, nil
+}
+
+func (r corootClickHouseCutoverRecord) withRecoveredReplacementPod(pod benchmarkResource) (corootClickHouseCutoverRecord, error) {
+	original := r.Stage.Before.Members[r.Stage.Ordinal].Pod
+	if r.AttemptRun == r.Run || r.Phase != "replacement-verified" || r.Rollback != "" ||
+		!stageResourceMatches(pod, original.Name, corootClickHouseNamespace) || pod.UID == original.UID {
+		return r, errCorootClickHouseCutover
+	}
+	r.Serving = pod
+	return r, nil
 }
 
 // Later phases may have served writes from V2. They cannot safely reopen the

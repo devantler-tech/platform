@@ -77,8 +77,8 @@ func (j *corootClickHouseCutoverJournal) reopenOriginal(ctx context.Context) err
 			return err
 		}
 		if current.Controller != r.Stage.Before.Controller || current.Revision != r.Stage.Before.Revision ||
-			current.Members[0].Volume != r.Stage.Before.Members[0].Volume ||
-			current.Members[1].Volume != r.Stage.Before.Members[1].Volume {
+			providerRetentionDigest(current.Members[0].Volume) != providerRetentionDigest(r.Stage.Before.Members[0].Volume) ||
+			providerRetentionDigest(current.Members[1].Volume) != providerRetentionDigest(r.Stage.Before.Members[1].Volume) {
 			return errors.Join(errReadinessTerminal, errCorootClickHouseCutover)
 		}
 		_, err = observeCorootClickHouse(ctx, j.client, r.AttemptSource)

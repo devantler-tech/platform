@@ -25,6 +25,9 @@ func resumeCorootClickHouseCutover(ctx context.Context, c client, run, source, p
 	if err != nil {
 		return journal.record, err
 	}
+	if err := journal.refreshServingPeer(ctx); err != nil {
+		return journal.record, err
+	}
 	return journal.execute(ctx, disks)
 }
 

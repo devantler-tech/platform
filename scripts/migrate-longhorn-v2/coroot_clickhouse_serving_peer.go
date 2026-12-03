@@ -8,13 +8,30 @@ import (
 )
 
 func (j corootClickHouseCutoverJournal) verifyServingPeer(ctx context.Context) error {
+	_, err := j.readVerifiedServingPeer(ctx, false)
+	return err
+}
+
+func (j *corootClickHouseCutoverJournal) refreshServingPeer(ctx context.Context) error {
+	peer, err := j.readVerifiedServingPeer(ctx, true)
+	if err != nil || peer == j.record.servingPeer() {
+		return err
+	}
+	next, err := j.record.withRecoveredPeer(peer)
+	if err != nil {
+		return err
+	}
+	return j.write(ctx, next)
+}
+
+func (j corootClickHouseCutoverJournal) readVerifiedServingPeer(ctx context.Context, recovering bool) (corootClickHouseSource, error) {
+	var none corootClickHouseSource
 	r := j.record
 	if j.client.context != "admin@prod" || !r.validate() {
-		return errCorootClickHouseCutover
+		return none, errCorootClickHouseCutover
 	}
 	cohort := r.Stage.Before
 	ordinal := 1 - r.Stage.Ordinal
-	expected := cohort.Members[ordinal]
 	read := func() (corootClickHouseSource, error) {
 		controller, err := j.client.get(ctx, "statefulset", corootClickHouseNamespace, cohort.Controller.Name, false)
 		if err != nil || !recoveredNativeObject(controller, "apps/v1", "StatefulSet", corootClickHouseNamespace) ||
@@ -31,26 +48,34 @@ func (j corootClickHouseCutoverJournal) verifyServingPeer(ctx context.Context) e
 		return readCorootClickHouseSource(ctx, j.client, cohort.Controller, cohort.Revision, ordinal, attachments)
 	}
 	before, err := read()
-	if err != nil || before != expected {
-		return errors.Join(err, errCorootClickHouseCutover)
-	}
-	rawTables, err := j.client.readCorootClickHouseCatalog(ctx, expected, corootClickHouseTablesQuery)
 	if err != nil {
-		return err
+		return none, err
+	}
+	if before != r.servingPeer() {
+		if !recovering {
+			return none, errCorootClickHouseCutover
+		}
+		if _, err := r.withRecoveredPeer(before); err != nil {
+			return none, err
+		}
+	}
+	rawTables, err := j.client.readCorootClickHouseCatalog(ctx, before, corootClickHouseTablesQuery)
+	if err != nil {
+		return none, err
 	}
 	tables, err := readClickHouseStorageRows[corootClickHouseTable](rawTables)
 	if err != nil {
-		return err
+		return none, err
 	}
-	replicas, err := readCorootClickHouseReplicas(ctx, j.client, expected)
-	if err != nil || !corootClickHousePeerReplicasWritable(expected.Pod.Name, tables, replicas) {
-		return errors.Join(err, errCorootClickHouseCutover)
+	replicas, err := readCorootClickHouseReplicas(ctx, j.client, before)
+	if err != nil || !corootClickHousePeerReplicasWritable(before.Pod.Name, tables, replicas) {
+		return none, errors.Join(err, errCorootClickHouseCutover)
 	}
 	after, err := read()
-	if err != nil || after != expected {
-		return errors.Join(err, errCorootClickHouseCutover)
+	if err != nil || after != before {
+		return none, errors.Join(err, errCorootClickHouseCutover)
 	}
-	return nil
+	return after, nil
 }
 
 func corootClickHousePeerReplicasWritable(member string, tables []corootClickHouseTable, replicas []corootClickHouseReplica) bool {
