@@ -74,6 +74,8 @@ func main() {
 		authorization = authorizeCorootClickHouseObservation(os.Getenv)
 	case corootClickHouseStageOperation:
 		_, _, authorization = authorizeCorootClickHouseStage(os.Getenv)
+	case corootClickHouseExpandOperation:
+		_, authorization = authorizeCorootClickHouseExpansion(os.Getenv)
 	case signInCopyOperation:
 		_, _, authorization = authorizeSignInCopy(os.Getenv)
 	case corootKeeperCutoverOperation:
@@ -378,6 +380,24 @@ func main() {
 		for ordinal, confirmation := range receipt.CopyConfirmation {
 			fmt.Printf("COROOT_CLICKHOUSE_COPY_SCOPE ordinal=%d confirmation=%s\n", ordinal, confirmation)
 		}
+		return
+	}
+	if operation == corootClickHouseExpandOperation {
+		scope, err := authorizeCorootClickHouseExpansion(os.Getenv)
+		var capacity uint64
+		if err == nil {
+			token := os.Getenv("HCLOUD_TOKEN")
+			c := client{run: execute, context: "admin@prod"}
+			c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
+				return readOpenBaoProviderVolume(ctx, nil, token, handle)
+			}
+			capacity, err = runCorootClickHouseExpansion(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), scope)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Coroot ClickHouse source expansion held:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("COROOT_CLICKHOUSE_SOURCE_EXPANSION=VERIFIED ordinal=0 sizeGiB=%d filesystem=EXPANDED servingProcesses=UNCHANGED\n", capacity)
 		return
 	}
 	if operation == corootClickHouseStageOperation {
