@@ -137,20 +137,20 @@ for role in agentic-engineer agent-improver; do
        .spec.egressPolicyRefs == [{\"name\": \"claude-sign-in\"}, {\"name\": \"claude-engineer-github\"}, {\"name\": \$state}]" \
       --arg state "${state_store}"
   object EgressPolicy "${state_store}" |
-    holds "${role} has another store's origin or credential" '
-      .metadata.namespace == "agentic-engineer" and .spec.destinations == [{
-        origin:("http://" + $state + ".agentic-engineer.svc.cluster.local:8080"),
-        authentication:{header:"Authorization", prefix:"Basic ", secretKeyRef:{name:$state,key:"basic"}}}]
-    ' --arg state "${state_store}"
+    holds "${role} has another store's origin or credential" "
+      .metadata.namespace == \"agentic-engineer\" and .spec.destinations == [{
+        origin:(\"http://\" + \$state + \".agentic-engineer.svc.cluster.local:8080\"),
+        authentication:{header:\"Authorization\", prefix:\"Basic \", secretKeyRef:{name:\$state,key:\"basic\"}}}]
+    " --arg state "${state_store}"
   object Deployment "${state_store}" |
-    holds "${role} shares a selector, claim, or credential" '
-      .spec.selector.matchLabels == {"app.kubernetes.io/name":$state} and
-      .spec.template.metadata.labels["app.kubernetes.io/name"] == $state and
-      ([.spec.template.spec.volumes[] | .persistentVolumeClaim.claimName? | select(.!=null)] == [$state]) and
-      ([.spec.template.spec.volumes[] | .secret.secretName? | select(.!=null)] == [$state])
-    ' --arg state "${state_store}"
+    holds "${role} shares a selector, claim, or credential" "
+      .spec.selector.matchLabels == {\"app.kubernetes.io/name\":\$state} and
+      .spec.template.metadata.labels[\"app.kubernetes.io/name\"] == \$state and
+      ([.spec.template.spec.volumes[] | .persistentVolumeClaim.claimName? | select(.!=null)] == [\$state]) and
+      ([.spec.template.spec.volumes[] | .secret.secretName? | select(.!=null)] == [\$state])
+    " --arg state "${state_store}"
   object Service "${state_store}" |
-    holds "${role} exposes another role's pods" '.spec.selector == {"app.kubernetes.io/name":$state}' --arg state "${state_store}"
+    holds "${role} exposes another role's pods" ".spec.selector == {\"app.kubernetes.io/name\":\$state}" --arg state "${state_store}"
   object CiliumNetworkPolicy "${state_store}" |
     jq -se --arg state "${state_store}" '
       {"app.kubernetes.io/name":$state} as $labels |
