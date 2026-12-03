@@ -17,13 +17,15 @@ var errAttachedRawDisk = errors.New("the new Hetzner backing disk and blank Talo
 type attachedRawDiskPlan struct {
 	VolumeID, ServerID, SizeGB int64
 	Run, Source                string
+	Temporary                  *temporaryV2Binding
 }
 
 type attachedRawDiskProof struct {
-	Node         benchmarkResource
-	BootID       string
-	Path, Device string
-	Size         int64
+	Node               benchmarkResource
+	BootID             string
+	Path, Device       string
+	Size               int64
+	TemporarySelection string
 }
 
 // Bind a new, workflow-owned provider volume to a blank Talos block device.
@@ -34,7 +36,7 @@ func qualifyAttachedRawDisk(plan attachedRawDiskPlan, node, provider object, dis
 		plan.SizeGB < 10 || plan.SizeGB > 10000 || !validBenchmarkOwner(plan.Run, plan.Source) {
 		return zero, errAttachedRawDisk
 	}
-	if !recoveredNativeObject(node, "v1", "Node", "") || !inventoryTarget.MatchString(text(node, "metadata", "name")) ||
+	if !recoveredNativeObject(node, "v1", "Node", "") || !recoveryAttachedNodeMatches(plan, node) ||
 		!ready(valueObject(node, "status")) || value(node, "spec", "unschedulable") == true {
 		return zero, errAttachedRawDisk
 	}
@@ -71,7 +73,42 @@ func qualifyAttachedRawDisk(plan attachedRawDiskPlan, node, provider object, dis
 		bytes > plan.SizeGB<<30 || !blankAttachedDevice(device, discovered) {
 		return zero, errAttachedRawDisk
 	}
-	return attachedRawDiskProof{Node: benchmarkIdentity(node), BootID: boot, Path: path, Device: device, Size: bytes}, nil
+	proof := attachedRawDiskProof{Node: benchmarkIdentity(node), BootID: boot, Path: path, Device: device, Size: bytes}
+	if plan.Temporary != nil {
+		proof.TemporarySelection = plan.Temporary.Selection
+	}
+	return proof, nil
+}
+
+func recoveryAttachedNodeMatches(plan attachedRawDiskPlan, node object) bool {
+	name := text(node, "metadata", "name")
+	b := plan.Temporary
+	if b == nil {
+		return inventoryTarget.MatchString(name)
+	}
+	// A temporary actor passes a fresh activation binding from the protected
+	// read of the complete enrolled pool. No unregistered autoscaled node can
+	// qualify using its hostname or a provider label alone.
+	role := attachedTemporaryPoolRole(b.Selection)
+	return role != "" && strings.HasPrefix(name, "autoscale-longhorn-"+role+"-") &&
+		text(node, "metadata", "labels", migrationPoolLabel) == role &&
+		b.Name == name && b.NodeUID == text(node, "metadata", "uid") &&
+		b.ProviderID == text(node, "spec", "providerID") &&
+		b.BootID == text(node, "status", "nodeInfo", "bootID") &&
+		isolationUID.MatchString(b.MachineUUID) && strings.EqualFold(b.MachineUUID, text(node, "status", "nodeInfo", "systemUUID")) &&
+		isolationUID.MatchString(b.LonghornUID) && isolationUID.MatchString(b.EphemeralUUID) &&
+		isolationUID.MatchString(b.RawPartitionUUID) && isolationUID.MatchString(b.PreparationUID)
+}
+
+func attachedTemporaryPoolRole(selection string) string {
+	switch selection {
+	case "temporary-v1-1", "temporary-v1-2":
+		return "v1"
+	case "temporary-v2-1":
+		return "v2"
+	default:
+		return ""
+	}
 }
 
 func blankAttachedDevice(device string, discovered []object) bool {
@@ -100,8 +137,14 @@ func attachedRawVolumeConfig(proof attachedRawDiskProof) (object, error) {
 	rawID, validPrefix := strings.CutPrefix(proof.Path, pathPrefix)
 	id, parseErr := strconv.ParseInt(rawID, 10, 64)
 	sizeGiB := (proof.Size >> 30) - 2
+	validNode := inventoryTarget.MatchString(proof.Node.Name)
+	if proof.TemporarySelection != "" {
+		role := attachedTemporaryPoolRole(proof.TemporarySelection)
+		validNode = role != "" && kubeName.MatchString(proof.Node.Name) &&
+			strings.HasPrefix(proof.Node.Name, "autoscale-longhorn-"+role+"-")
+	}
 	if !validPrefix || parseErr != nil || id < 1 || strconv.FormatInt(id, 10) != rawID ||
-		!inventoryTarget.MatchString(proof.Node.Name) || !isolationUID.MatchString(proof.Node.UID) ||
+		!validNode || proof.Node.Namespace != "" || !isolationUID.MatchString(proof.Node.UID) ||
 		!isolationUID.MatchString(proof.BootID) || sizeGiB < 7 {
 		return nil, errAttachedRawDisk
 	}

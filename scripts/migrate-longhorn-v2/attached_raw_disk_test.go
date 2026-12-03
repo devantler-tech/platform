@@ -9,11 +9,13 @@ func TestAttachedRawDiskUsesTheExactProviderAliasAndRejectsDiscoveredData(t *tes
 	const path = "/dev/disk/by-id/scsi-0HC_Volume_121"
 	plan := attachedRawDiskPlan{VolumeID: 121, ServerID: 321, SizeGB: 160, Run: "123", Source: source}
 	for _, fault := range []string{
-		"", "wrong host", "missing native assignee", "wrong assignee type", "conflicting legacy projection",
+		"", "temporary target", "unregistered autoscale", "changed temporary boot", "wrong temporary pool",
+		"wrong host", "missing native assignee", "wrong assignee type", "conflicting legacy projection",
 		"old allocation", "mismatched alias", "duplicate alias", "missing native read",
 		"filesystem signature", "partition", "read-only device", "undersized backend", "boot identity missing",
 	} {
 		t.Run(fault, func(t *testing.T) {
+			plan := plan
 			node := object{
 				"apiVersion": "v1", "kind": "Node",
 				"metadata": object{"name": "prod-worker-1", "uid": uid, "resourceVersion": "10"},
@@ -30,6 +32,26 @@ func TestAttachedRawDiskUsesTheExactProviderAliasAndRejectsDiscoveredData(t *tes
 				"spec": object{"type": "disk", "dev_path": "/dev/vdf"}}
 			disks, discovered := []object{disk}, []object{blank}
 			switch fault {
+			case "temporary target", "unregistered autoscale", "changed temporary boot", "wrong temporary pool":
+				const name = "autoscale-longhorn-v1-048dc1527c4fba90"
+				const machine = "f1b3a5cc-85f6-4f2c-9e90-0c8b3ab3d2c1"
+				valueObject(node, "metadata")["name"] = name
+				valueObject(node, "metadata")["labels"] = object{migrationPoolLabel: "v1"}
+				valueObject(node, "status", "nodeInfo")["systemUUID"] = machine
+				if fault != "unregistered autoscale" {
+					plan.Temporary = &temporaryV2Binding{
+						Selection: "temporary-v1-2", Name: name, NodeUID: uid, ProviderID: "hcloud://321",
+						BootID: boot, MachineUUID: machine, RawPartitionUUID: "2f44d4f5-c55c-43f8-94a9-4fd4411717ca",
+						PreparationUID: "62136f91-2439-4c20-99e9-c91ece6cd9de",
+						EphemeralUUID:  "fa6169df-f8e1-4e31-bdb6-1c3fb7c3d973", LonghornUID: "cdd6b902-67bb-4026-bd5c-17dab3f08182",
+					}
+				}
+				if fault == "changed temporary boot" {
+					valueObject(node, "status", "nodeInfo")["bootID"] = "303f5144-509c-4caf-bb76-7f6d63ade82a"
+				}
+				if fault == "wrong temporary pool" {
+					plan.Temporary.Selection = "temporary-v2-1"
+				}
 			case "wrong host":
 				valueObject(provider, "assignee")["id"] = float64(123)
 			case "missing native assignee":
@@ -60,7 +82,7 @@ func TestAttachedRawDiskUsesTheExactProviderAliasAndRejectsDiscoveredData(t *tes
 				valueObject(node, "status", "nodeInfo")["bootID"] = ""
 			}
 			proof, err := qualifyAttachedRawDisk(plan, node, provider, disks, discovered)
-			if fault != "" {
+			if fault != "" && fault != "temporary target" {
 				if err == nil {
 					t.Fatal("an ambiguous, existing, or differently attached device was accepted")
 				}
