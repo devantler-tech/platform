@@ -998,10 +998,11 @@ jobs:
       - name: ⚙️ Set up KSail for the GitOps preview
         timeout-minutes: 5
         env:
+          # Only the offline comparison uses this version.
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.217.0"
+          KSAIL_PREVIEW_VERSION: "7.217.0"
           GITHUB_TOKEN: ${{ github.token }}
-        run: .github/scripts/setup-ksail.sh
+        run: KSAIL_VERSION="$KSAIL_PREVIEW_VERSION" .github/scripts/setup-ksail.sh
 
       - name: 🔎 Validate the rendered GitOps preview
         run: |
