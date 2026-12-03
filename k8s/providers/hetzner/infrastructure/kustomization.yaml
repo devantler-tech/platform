@@ -3,6 +3,8 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../../bases/infrastructure/
+  # Production-only controller and routes reconcile alongside the Gateway.
+  - ../../../bases/infrastructure/controllers/khoist/
   # Apply the OIDC-dependent release with the Gateway. Its namespace, signed
   # source, policy and route remain in controllers, which must finish first.
   - ../../../bases/infrastructure/ksail-operator/
@@ -177,6 +179,8 @@ components:
   - ../../../bases/components/helmrelease-drift-detection
   - ../../../bases/components/helmrelease-flux-defaults
   - ../../../bases/components/longhorn-v1-workload-headroom
+  # Remove after the temporary migration placement retires (#6432).
+  - ../../../bases/components/longhorn-v2-client-probe-headroom
 patches:
   # Temporary rollout headroom for the storage migration (#6073). This
   # single-writer metrics collector keeps its existing Recreate strategy.

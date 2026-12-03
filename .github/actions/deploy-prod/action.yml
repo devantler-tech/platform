@@ -613,8 +613,8 @@ runs:
       run: |
         export KUBECONFIG="${HOME}/.kube/config"
         umask 077
-        apps_verify_file="$(mktemp "${RUNNER_TEMP}/dpc-apps-verify.XXXXXX")"
-        trap 'rm -f "${apps_verify_file}"' EXIT
+        root_verify_file="$(mktemp "${RUNNER_TEMP}/dpc-root-verify.XXXXXX")"
+        trap 'rm -f "${root_verify_file}"' EXIT
         # Read the exact declared root-source policy, including its immutable
         # approved signers, rather than maintaining a second signer list.
         yq -o=json '[.spec.kustomize.patches[] |
@@ -627,10 +627,10 @@ runs:
               ($p | startswith("/spec/verify/")) or ("/spec/verify" | startswith($p + "/")))] |
             if length == 1 and .[0].path == "/spec/verify" and
               (.[0].op == "add" or .[0].op == "replace") and (.[0].value | type) == "object"
-            then .[0].value else error("ambiguous root verification policy") end' >"${apps_verify_file}"
+            then .[0].value else error("ambiguous root verification policy") end' >"${root_verify_file}"
         domain="$(yq -er '.data.domain' k8s/clusters/prod/bootstrap/config-map.yaml)"
-        image_digest="$(yq -er '.spec.values.image.digest' k8s/bases/apps/data-product-controller/helm-release.yaml)"
-        chart_digest="$(yq -er '.spec.ref.digest' k8s/bases/apps/data-product-controller/oci-repository.yaml)"
+        image_digest="$(yq -er '.spec.values.image.digest' k8s/bases/infrastructure/controllers/khoist/helm-release.yaml)"
+        chart_digest="$(yq -er '.spec.ref.digest' k8s/bases/infrastructure/controllers/khoist/oci-repository.yaml)"
         # CRI image IDs can report the index or its selected platform manifest.
         # Admit the immutable index only after validating its supported platform
         # children. Resolve only this release; attestations are not runtimes.
@@ -653,7 +653,7 @@ runs:
         }
         runtime_digests="$(resolve_runtime_digests "ghcr.io/devantler-tech/khoist@${image_digest}")"
         probe_image="$(yq -o=json '.spec.template.spec.containers' \
-          k8s/bases/apps/data-product-controller/deployment-contract-probe.yaml |
+          k8s/bases/infrastructure/controllers/khoist/deployment-contract-probe.yaml |
           jq -ers 'if length==1 and (.[0]|type=="array" and length==1) and .[0][0].name=="contract-probe" and
             (.[0][0].image|type=="string" and test("^ghcr.io/devantler-tech/(data-product-controller|khoist)(:[0-9]+\\.[0-9]+\\.[0-9]+)?@sha256:[0-9a-f]{64}$"))
             then .[0][0].image else error("invalid probe declaration") end')"
@@ -668,5 +668,5 @@ runs:
         ./scripts/verify-data-product-rollout.sh \
           --context admin@prod --domain "${domain}" \
           --image-digest "${image_digest}" "${runtime_args[@]}" \
-          --chart-digest "${chart_digest}" --apps-digest "${PLATFORM_MANIFEST_DIGEST}" \
-          --apps-verify-file "${apps_verify_file}"
+          --chart-digest "${chart_digest}" --root-digest "${PLATFORM_MANIFEST_DIGEST}" \
+          --root-verify-file "${root_verify_file}"
