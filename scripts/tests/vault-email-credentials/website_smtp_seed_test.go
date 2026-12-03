@@ -47,16 +47,17 @@ func TestWebsiteSMTPSeedKeepsRecoveredCredentials(t *testing.T) {
 	const sourcePair = "source-username|source-password"
 	const recoveredPair = "recovered-username|recovered-password"
 	for _, test := range []struct {
-		name        string
-		initial     string
-		conflict    bool
-		incomplete  bool
-		unreadable  bool
-		wantWrites  int32
-		wantReceipt string
-		verify      bool
-		refuseSMTP  bool
-		wantSMTP    bool
+		name          string
+		initial       string
+		conflict      bool
+		incomplete    bool
+		unreadable    bool
+		wantWrites    int32
+		wantReceipt   string
+		verify        bool
+		refuseSMTP    bool
+		wantSMTP      bool
+		policyReplies string
 	}{
 		{name: "retained", initial: recoveredPair, wantReceipt: "WEBSITE_SMTP_SEED=PASS state=RETAINED"},
 		{name: "seed", wantWrites: 1, wantReceipt: "WEBSITE_SMTP_SEED=PASS state=CREATED"},
@@ -68,6 +69,9 @@ func TestWebsiteSMTPSeedKeepsRecoveredCredentials(t *testing.T) {
 		{name: "simulator refusal", initial: recoveredPair, verify: true, wantSMTP: true, refuseSMTP: true, wantReceipt: "WEBSITE_SMTP_VERIFY=UNVERIFIED stage=simulator"},
 		{name: "verify does not seed a missing record", verify: true, wantReceipt: "WEBSITE_SMTP_VERIFY=UNVERIFIED stage=existing-record"},
 		{name: "verify refuses credential configuration injection", initial: "fixture-user|fixture-pass\nverbose", verify: true, wantReceipt: "WEBSITE_SMTP_VERIFY=UNVERIFIED stage=simulator"},
+		{name: "policy refuses anonymous and alternative senders", initial: recoveredPair, policyReplies: "250 530 554 554", wantReceipt: "WEBSITE_SMTP_POLICY=PASS anonymous=REFUSED envelope=REFUSED header=REFUSED"},
+		{name: "policy reports unexpected alternate envelope acceptance", initial: recoveredPair, policyReplies: "250 530 250", wantReceipt: "WEBSITE_SMTP_POLICY=UNVERIFIED stage=envelope"},
+		{name: "policy refuses to count a disconnect as an identity rejection", initial: recoveredPair, policyReplies: "250 530 000", wantReceipt: "WEBSITE_SMTP_POLICY=UNVERIFIED stage=envelope"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -97,6 +101,37 @@ func TestWebsiteSMTPSeedKeepsRecoveredCredentials(t *testing.T) {
 set -euo pipefail
 for arg in "$@"; do
   if [[ "$arg" == --mail-rcpt ]]; then
+    if [[ -n "$SMTP_TEST_POLICY_REPLIES" ]]; then
+      [[ "$1" == --disable && "$*" == *" --ssl-reqd "* && "$*" != *" --insecure "* &&
+         "$*" != *" --retry "* && "$*" != *"recovered-password"* ]] || exit 90
+      sender= kind= url= recipient= message= auth=no
+      while (( $# )); do
+        case "$1" in
+          --url) url=$2; shift ;;
+          --mail-from) sender=$2; shift ;;
+          --mail-rcpt) recipient=$2; shift ;;
+          --upload-file) message=$2; shift ;;
+          --write-out) kind=$2; shift ;;
+          --config)
+            [[ $(cat "$2") == 'user = "recovered-username:recovered-password"' ]] || exit 91
+            auth=yes; shift ;;
+        esac
+        shift
+      done
+      [[ "$kind" == '%{response_code}' ]] || exit 92
+      IFS= read -r header < "$message"
+      trace="$SMTP_TEST_DIR/smtp-requests"
+      touch "$trace"
+      count=$(wc -l < "$trace")
+      printf '%s|%s|%s|%s|%s\n' "$url" "$sender" "$recipient" "${header%$'\r'}" "$auth" >> "$trace"
+      read -r -a replies <<< "$SMTP_TEST_POLICY_REPLIES"
+      printf '%s' "${replies[$count]}"
+      case "${replies[$count]}" in
+        250) exit 0 ;;
+        000) exit 7 ;;
+        *) exit 55 ;;
+      esac
+    fi
     printf '%s\n' "$@" >"$SMTP_TEST_DIR/smtp-args"
     while (( $# )); do
       case "$1" in
@@ -183,6 +218,8 @@ exec "$SMTP_TEST_REAL_CURL" "$@"
 			args := []string{filepath.Join(repositoryRoot(), "scripts/seed-business-site-smtp.sh")}
 			if test.verify {
 				args = append(args, "--verify-simulator")
+			} else if test.policyReplies != "" {
+				args = append(args, "--verify-simulator-policy")
 			}
 			command := exec.Command("bash", append(args, server.URL, jwt, dir)...)
 			curlExit := "0"
@@ -191,7 +228,7 @@ exec "$SMTP_TEST_REAL_CURL" "$@"
 			}
 			command.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
 				"SMTP_TEST_SOURCE_ACCESSED="+sourceAccessed, "SMTP_TEST_REAL_CURL="+realCurl,
-				"SMTP_TEST_DIR="+dir, "SMTP_TEST_CURL_EXIT="+curlExit)
+				"SMTP_TEST_DIR="+dir, "SMTP_TEST_CURL_EXIT="+curlExit, "SMTP_TEST_POLICY_REPLIES="+test.policyReplies)
 			output, err := command.CombinedOutput()
 			wantPass := strings.Contains(test.wantReceipt, "=PASS")
 			if (err == nil) != wantPass || strings.TrimSpace(string(output)) != test.wantReceipt {
@@ -201,9 +238,26 @@ exec "$SMTP_TEST_REAL_CURL" "$@"
 				t.Fatalf("unexpected proof requests: %d writes and %d revocations", writes.Load(), revocations.Load())
 			}
 			_, err = os.Stat(sourceAccessed)
-			needsSource := test.initial == "" && !test.unreadable && !test.verify
+			needsSource := test.initial == "" && !test.unreadable && !test.verify && test.policyReplies == ""
 			if (needsSource && err != nil) || (!needsSource && !errors.Is(err, os.ErrNotExist)) {
 				t.Fatal("a retained record must take precedence over the Kubernetes source")
+			}
+			if test.policyReplies != "" {
+				const origin = "smtp://email-smtp.eu-central-1.amazonaws.com:587|"
+				const recipient = "|success@simulator.amazonses.com|"
+				const allowed = "no-reply@devantler.tech"
+				const alternate = "smtp-policy-probe@devantler.tech"
+				wantProbe := []string{
+					origin + allowed + recipient + "From: " + allowed + "|yes",
+					origin + allowed + recipient + "From: " + allowed + "|no",
+					origin + alternate + recipient + "From: " + allowed + "|yes",
+					origin + allowed + recipient + "From: " + alternate + "|yes",
+				}
+				got, err := os.ReadFile(filepath.Join(dir, "smtp-requests"))
+				if err != nil || strings.TrimSpace(string(got)) != strings.Join(wantProbe[:len(strings.Fields(test.policyReplies))], "\n") {
+					t.Fatal("the policy probe must exercise only its fixed sender cases against the simulator")
+				}
+				return
 			}
 			argsOutput, err := os.ReadFile(filepath.Join(dir, "smtp-args"))
 			if !test.wantSMTP {
