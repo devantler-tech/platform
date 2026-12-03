@@ -175,15 +175,19 @@ put="$(curl -sS -o /dev/null -w '%{http_code}' -X PUT -H "${A}" -H "If: (${token
 # cursor before it can return a successful native result.
 (cd "${root}" && go build -o "${work}/lane-state" ./scripts/kagent-claude-harness/lane-state)
 result='{"type":"result","subtype":"success"}'
-[[ "$("${work}/lane-state" "${url}" /bin/sh -eu -c '
-  test ! -e "$LANE_MEMORY_DIR/cursor"
-  printf %s checkpoint >"$LANE_MEMORY_DIR/cursor"
-  printf "%s\n" "$1"
-' lane-state "${result}")" == "${result}" ]] || fail 'the stateful turn did not save its cursor'
-[[ "$("${work}/lane-state" "${url}" /bin/sh -eu -c '
-  test "$(cat "$LANE_MEMORY_DIR/cursor")" = checkpoint
-  printf "%s\n" "$1"
-' lane-state "${result}")" == "${result}" ]] || fail 'the next stateful turn did not restore the cursor'
+cat >"${work}/save-cursor.sh" <<'TURN'
+test ! -e "$LANE_MEMORY_DIR/cursor"
+printf %s checkpoint >"$LANE_MEMORY_DIR/cursor"
+printf '%s\n' "$1"
+TURN
+cat >"${work}/restore-cursor.sh" <<'TURN'
+test "$(cat "$LANE_MEMORY_DIR/cursor")" = checkpoint
+printf '%s\n' "$1"
+TURN
+[[ "$("${work}/lane-state" "${url}" /bin/sh -eu "${work}/save-cursor.sh" "${result}")" == "${result}" ]] ||
+  fail 'the stateful turn did not save its cursor'
+[[ "$("${work}/lane-state" "${url}" /bin/sh -eu "${work}/restore-cursor.sh" "${result}")" == "${result}" ]] ||
+  fail 'the next stateful turn did not restore the cursor'
 
 grep -Fq 'bash scripts/tests/test-agentic-engineer-lane-store-gateway.sh' "${root}/.github/workflows/ci.yaml" ||
   fail 'CI does not run this test'
