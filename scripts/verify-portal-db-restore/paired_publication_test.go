@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -11,12 +12,16 @@ import (
 const publicationSource = "a62a6e701173890d92d2a5f0fd2e1d9aa19d6413"
 
 func TestPairedPublicationVerifiesBothExactSubjects(t *testing.T) {
-	api, verify, calls := pairedPublicationFixture(t, "")
-	result, err := verifyPairedPublication("3.47.0", publicationSource, api, verify)
-	if err != nil || result.SourceRevision != publicationSource ||
-		result.Image != "ghcr.io/devantler-tech/business-site@sha256:"+strings.Repeat("a", 64) ||
-		!slices.Equal(*calls, []string{"tag", "image", "manifests"}) {
-		t.Fatalf("unexpected verified publication: %+v, %v, %v", result, err, *calls)
+	for _, attempt := range []int{1, 2} {
+		t.Run(strconv.Itoa(attempt), func(t *testing.T) {
+			api, verify, calls := pairedPublicationFixture(t, attempt, "")
+			result, err := verifyPairedPublication("3.47.0", publicationSource, api, verify)
+			if err != nil || result.SourceRevision != publicationSource ||
+				result.Image != "ghcr.io/devantler-tech/business-site@sha256:"+strings.Repeat("a", 64) ||
+				!slices.Equal(*calls, []string{"tag", "image", "manifests"}) {
+				t.Fatalf("unexpected verified publication: %+v, %v, %v", result, err, *calls)
+			}
+		})
 	}
 }
 
@@ -27,10 +32,12 @@ func TestPairedPublicationRefusesInconsistentEvidence(t *testing.T) {
 	}{
 		{"unsigned tag", 0}, {"wrong signed source", 0}, {"duplicate release run", 0}, {"rerelease attempt", 0},
 		{"foreign manifests digest", 1}, {"ambiguous OCI tag", 1}, {"tag image digest drift", 1}, {"failed CI", 1},
+		{"missing CI attempt", 1}, {"noncanonical CI attempt", 1}, {"ambiguous CI attempt", 1},
+		{"mismatched latest CI attempt", 1}, {"mismatched exact CI attempt", 1}, {"mismatched manifests attempt", 3},
 		{"signature denied", 1}, {"different signed image", 2}, {"different signed manifests", 3},
 	} {
 		t.Run(test.fault, func(t *testing.T) {
-			api, verify, calls := pairedPublicationFixture(t, test.fault)
+			api, verify, calls := pairedPublicationFixture(t, 2, test.fault)
 			result, err := verifyPairedPublication("3.47.0", publicationSource, api, verify)
 			var rejected refusal
 			if !errors.As(err, &rejected) || rejected.phase == "" || result.Image != "" || len(*calls) != test.count {
@@ -40,7 +47,7 @@ func TestPairedPublicationRefusesInconsistentEvidence(t *testing.T) {
 	}
 }
 
-func pairedPublicationFixture(t *testing.T, fault string) (func(string) ([]byte, error), func(...string) ([]byte, error), *[]string) {
+func pairedPublicationFixture(t *testing.T, ciAttempt int, fault string) (func(string) ([]byte, error), func(...string) ([]byte, error), *[]string) {
 	t.Helper()
 	const repo = "devantler-tech/business-site"
 	const signer = "https://github.com/" + repo + "/.github/workflows/publish-runtime.yaml@refs/tags/v3.47.0"
@@ -48,6 +55,7 @@ func pairedPublicationFixture(t *testing.T, fault string) (func(string) ([]byte,
 	manifests := "sha256:" + strings.Repeat("b", 64)
 	public := strings.Repeat("c", 64)
 	altered := "sha256:" + strings.Repeat("d", 64)
+	attempt := strconv.Itoa(ciAttempt)
 	api := func(endpoint string) ([]byte, error) {
 		switch endpoint {
 		case "commits/tags/v3.47.0":
@@ -66,10 +74,15 @@ func pairedPublicationFixture(t *testing.T, fault string) (func(string) ([]byte,
 				total = 2
 			}
 			return json.Marshal(object{"total_count": total, "workflow_runs": []object{run}})
-		case "actions/runs/1234":
+		case "actions/runs/1234", "actions/runs/1234/attempts/" + attempt:
 			run := publicationRun(1234, "push", "main", "ci.yaml")
+			run["run_attempt"] = ciAttempt
 			if fault == "failed CI" {
 				run["conclusion"] = "failure"
+			}
+			if fault == "mismatched latest CI attempt" && endpoint == "actions/runs/1234" ||
+				fault == "mismatched exact CI attempt" && strings.Contains(endpoint, "/attempts/") {
+				run["run_attempt"] = ciAttempt + 1
 			}
 			return json.Marshal(run)
 		default:
@@ -94,13 +107,19 @@ func pairedPublicationFixture(t *testing.T, fault string) (func(string) ([]byte,
 		}
 		verified = append(verified, subject)
 		if !slices.Contains(args, signer) || !slices.Contains(args, "devantler.source-sha="+publicationSource) ||
-			!slices.Contains(args, "devantler.run-id=5678") || !slices.Contains(args, "devantler.ci-run-attempt=1") {
+			!slices.Contains(args, "devantler.run-id=5678") || !slices.Contains(args, "devantler.run-attempt=1") {
 			t.Fatal("signature check did not bind the exact release and original workflow")
 		}
-		if subject != "tag" && !slices.Contains(args, "devantler.manifests-digest="+manifests) {
-			t.Fatal("immutable signature check did not bind the publication pair")
+		attemptConstraint := "devantler.ci-run-attempt=" + attempt
+		if subject != "tag" && (!slices.Contains(args, "devantler.manifests-digest="+manifests) || !slices.Contains(args, attemptConstraint)) {
+			t.Fatal("immutable signature check did not bind the publication pair and CI attempt")
 		}
-		if fault == "signature denied" {
+		for _, arg := range args {
+			if strings.HasPrefix(arg, "devantler.ci-run-attempt=") && arg != attemptConstraint {
+				return nil, errRefused
+			}
+		}
+		if fault == "signature denied" || fault == "mismatched manifests attempt" && subject == "manifests" {
 			return nil, errRefused
 		}
 		if fault == "different signed "+subject || fault == "tag image digest drift" && subject == "tag" {
@@ -108,7 +127,13 @@ func pairedPublicationFixture(t *testing.T, fault string) (func(string) ([]byte,
 		}
 		claims := object{
 			"devantler.image-digest": image, "devantler.manifests-digest": manifests,
-			"devantler.ci-run-id": "1234", "devantler.public-digest": public,
+			"devantler.ci-run-id": "1234", "devantler.ci-run-attempt": attempt, "devantler.public-digest": public,
+		}
+		if fault == "missing CI attempt" {
+			delete(claims, "devantler.ci-run-attempt")
+		}
+		if fault == "noncanonical CI attempt" {
+			claims["devantler.ci-run-attempt"] = "0" + attempt
 		}
 		if fault == "foreign manifests digest" {
 			claims["devantler.manifests-digest"] = "ghcr.io/untrusted/manifests@" + manifests
@@ -118,10 +143,16 @@ func pairedPublicationFixture(t *testing.T, fault string) (func(string) ([]byte,
 			"optional": claims,
 		}
 		results := []object{signature}
-		if fault == "ambiguous OCI tag" {
+		if fault == "ambiguous OCI tag" || fault == "ambiguous CI attempt" {
+			otherManifests, otherAttempt := manifests, attempt
+			if fault == "ambiguous OCI tag" {
+				otherManifests = altered
+			} else {
+				otherAttempt = strconv.Itoa(ciAttempt + 1)
+			}
 			results = append(results, object{"critical": signature["critical"], "optional": object{
-				"devantler.image-digest": image, "devantler.manifests-digest": altered,
-				"devantler.ci-run-id": "1234", "devantler.public-digest": public,
+				"devantler.image-digest": image, "devantler.manifests-digest": otherManifests,
+				"devantler.ci-run-id": "1234", "devantler.ci-run-attempt": otherAttempt, "devantler.public-digest": public,
 			}})
 		}
 		return json.Marshal(results)
