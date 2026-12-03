@@ -26,6 +26,11 @@ FROM docker.io/alpine/k8s:1.37.2@sha256:7a82aeefea3d554a43a8676b137f2b88bae6c1fe
 # the highest `go` line of devantler-tech/monorepo's Go guards (1.26.11 today).
 FROM docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS go
 
+WORKDIR /src
+COPY cmd/lane-state/ ./lane-state/
+RUN CGO_ENABLED=0 go build -trimpath -o /lane-state \
+    ./lane-state/archive.go ./lane-state/main.go ./lane-state/store.go
+
 # ksail and the Flux CLI from their own release images, pinned by digest;
 # Renovate moves them. Both binaries are static, so they run on Alpine.
 FROM ghcr.io/devantler-tech/ksail:v7.216.91@sha256:c87b976dc60ed91511fd34c9ce483fe76d33e5739f7191fd4af938d0dfc20f29 AS ksail
@@ -36,14 +41,22 @@ FROM ghcr.io/fluxcd/flux-cli:v2.10.1@sha256:0253c5c82a8d98858f33dfe722afdfde83aa
 # requests reach.
 FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2 AS plugin
 ARG AGENT_PLUGINS_COMMIT=c814a8bb2db540e8d94105bdb0cbde0334dffdc9
+COPY --chmod=0444 agent-plugin.json /tmp/agent-plugin.json
 # The base image's unprivileged user fetches into /tmp, which it can write.
+# The two package roots use the same reviewed files. Claude loads its original
+# manifest. The other kagent harnesses load the Agent Plugins manifest and select
+# the skills listed by their AgentTemplate.
 RUN git init -q /tmp/src && \
     git -C /tmp/src fetch -q --depth 1 https://github.com/devantler-tech/agent-plugins.git "${AGENT_PLUGINS_COMMIT}" && \
     git -C /tmp/src checkout -q FETCH_HEAD && \
     test "$(git -C /tmp/src rev-parse HEAD)" = "${AGENT_PLUGINS_COMMIT}" && \
-    test -f /tmp/src/plugins/agentic-engineering/.claude-plugin/plugin.json && \
-    test -d /tmp/src/plugins/agentic-engineering/agents && \
-    test -d /tmp/src/plugins/agentic-engineering/skills
+    source=/tmp/src/plugins/agentic-engineering && \
+    native=/tmp/agent-plugins/agentic-engineering-native && \
+    test -f "${source}/.claude-plugin/plugin.json" && \
+    mkdir -p "${native}" && \
+    cp -al "${source}" /tmp/agent-plugins/agentic-engineering && \
+    cp -al "${source}/agents" "${source}/scripts" "${source}/skills" "${native}/" && \
+    cp /tmp/agent-plugin.json "${native}/plugin.json"
 
 # util-linux's unshare for lane-bwrap, alone: its package would also replace other BusyBox tools that
 # the engineer's scripts use. It needs nothing but the C library.
@@ -93,11 +106,24 @@ ENV KUBECONFIG=/opt/kagent-lane/kubeconfig
 RUN kubectl version --client && \
     test "$(kubectl config view -o jsonpath='{.contexts[0].context.cluster}')" = prod
 
-COPY --from=plugin /tmp/src/plugins/agentic-engineering /opt/agent-plugins/agentic-engineering
+COPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/
+# Codex schedules can invoke the reviewed role by its skill name. Keep the
+# role instructions intact and project only the standard skill metadata.
+RUN native=/opt/agent-plugins/agentic-engineering-native && \
+    for role in agentic-engineer agent-improver; do \
+        skill="${native}/skills/${role}" && \
+        mkdir "${skill}" && \
+        yq --front-matter=process 'pick(["name", "description"])' \
+            "${native}/agents/${role}.agent.md" > "${skill}/SKILL.md" && \
+        SKILL_ROLE="${role}" yq --front-matter=extract -e \
+            '(.name == strenv(SKILL_ROLE)) and ((.description | length) >= 1) and ((.description | length) <= 1024)' \
+            "${skill}/SKILL.md" >/dev/null || exit 1; \
+    done
 # The wrapper takes Claude Code's place on PATH, where the harness looks for it.
 RUN mkdir -p /usr/local/libexec/claude-code && \
     mv /usr/local/bin/claude /usr/local/libexec/claude-code/claude
 COPY --chmod=0755 claude /usr/local/bin/claude
+COPY --from=go /lane-state /usr/local/bin/lane-state
 COPY --chmod=0755 lane-redact /usr/local/bin/lane-redact
 # What the signed-in lane's wrapper needs: Claude Code's own command sandbox, with the shim that makes
 # it work in gVisor in front of Alpine's bubblewrap, and the network report (devantler-tech/monorepo#4940).
@@ -107,7 +133,9 @@ COPY --chmod=0755 lane-network-check /usr/local/bin/lane-network-check
 COPY --chmod=0644 signed-in-settings.json /opt/kagent-lane/signed-in-settings.json
 # The wrapper clones the monorepo with git and edits the plugin registry with jq.
 RUN claude --version && git --version && jq --version && \
-    test -f /opt/agent-plugins/agentic-engineering/.claude-plugin/plugin.json
+    test -f /opt/agent-plugins/agentic-engineering/.claude-plugin/plugin.json && \
+    jq -e '."$schema" == "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json" and .name == "agentic-engineering"' \
+        /opt/agent-plugins/agentic-engineering-native/plugin.json
 
 # The base image's kagent user, home and entrypoint.
 USER 65532:65532

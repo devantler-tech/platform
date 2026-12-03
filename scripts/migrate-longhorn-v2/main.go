@@ -68,6 +68,8 @@ func main() {
 		authorization = authorizeCNPGObservation(os.Getenv)
 	case observeCNPGStreamOperation:
 		authorization = authorizeCNPGStreamObservation(os.Getenv)
+	case observeCNPGStreamingRecoveryOperation:
+		authorization = authorizeCNPGStreamingRecoveryObservation(os.Getenv)
 	case observeCorootKeeperOperation:
 		authorization = authorizeCorootKeeperObservation(os.Getenv)
 	case observeCorootClickHouseOperation:
@@ -76,6 +78,12 @@ func main() {
 		_, _, authorization = authorizeCorootClickHouseStage(os.Getenv)
 	case corootClickHouseCutoverOperation, corootClickHouseResumeOperation, corootClickHouseRollbackOperation:
 		_, authorization = authorizeCorootClickHouseCutover(os.Getenv)
+	case corootClickHouseExpandOperation:
+		_, authorization = authorizeCorootClickHouseExpansion(os.Getenv)
+	case corootClickHouseExpansionObservation:
+		authorization = authorizeCorootClickHouseExpansionObservation(os.Getenv)
+	case signInCopyOperation:
+		_, _, authorization = authorizeSignInCopy(os.Getenv)
 	case corootKeeperCutoverOperation:
 		_, authorization = authorizeCorootKeeperCutover(os.Getenv)
 	case transferCorootKeeperOperation:
@@ -207,7 +215,7 @@ func main() {
 	if operation == "observe-database" {
 		observationContext, stop := context.WithTimeout(ctx, 5*time.Minute)
 		defer stop()
-		observation, err := observeCNPGMigration(observationContext, client{run: execute, context: "admin@prod"}, os.Getenv("LONGHORN_V2_DATABASE"), os.Getenv("GITHUB_SHA"))
+		observation, err := observeServingCNPGMigration(observationContext, client{run: execute, context: "admin@prod"}, os.Getenv("LONGHORN_V2_DATABASE"), os.Getenv("GITHUB_SHA"))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Database migration observation held:", err)
 			os.Exit(1)
@@ -351,6 +359,21 @@ func main() {
 		fmt.Printf("CNPG_STREAM_SOURCE=VERIFIED role=%s tlsRefs=BOUND tlsHandshake=VERIFIED walSenders=AVAILABLE storage=BOUND writes=0\n", role)
 		return
 	}
+	if operation == observeCNPGStreamingRecoveryOperation {
+		c := client{run: execute, context: "admin@prod"}
+		binding, err := readCNPGStreamingRecoverySource(ctx, c, os.Getenv("LONGHORN_V2_DATABASE"), os.Getenv("GITHUB_SHA"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		confirmation, err := cnpgStreamingRecoveryScope(binding)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "the current streaming source scope could not be encoded")
+			os.Exit(1)
+		}
+		fmt.Printf("CNPG_STREAM_RECOVERY_SOURCE=VERIFIED engine=v2 role=standby tls=VERIFIED prerequisites=VERIFIED confirmation=%s writes=0\n", confirmation)
+		return
+	}
 	if operation == observeCorootKeeperOperation {
 		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
 		receipt, err := observeCorootKeeperQuorum(ctx, c, os.Getenv("GITHUB_SHA"), os.Getenv("GITHUB_RUN_ID"))
@@ -380,6 +403,36 @@ func main() {
 		}
 		return
 	}
+	if operation == corootClickHouseExpandOperation || operation == corootClickHouseExpansionObservation {
+		token := os.Getenv("HCLOUD_TOKEN")
+		c := client{run: execute, context: "admin@prod"}
+		c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
+			return readOpenBaoProviderVolume(ctx, nil, token, handle)
+		}
+		if operation == corootClickHouseExpansionObservation {
+			observationContext, cancel := context.WithTimeout(ctx, 4*time.Minute)
+			defer cancel()
+			qualified, err := qualifyCorootClickHouseExpansion(observationContext, c, os.Getenv("GITHUB_SHA"))
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "Coroot ClickHouse source expansion observation held:", err)
+				os.Exit(1)
+			}
+			fmt.Printf("COROOT_CLICKHOUSE_SOURCE_EXPANSION_SCOPE=VERIFIED ordinal=0 sizeGiB=%d confirmation=%s writes=0\n",
+				qualified.SizeGiB, qualified.Confirmation)
+			return
+		}
+		scope, err := authorizeCorootClickHouseExpansion(os.Getenv)
+		var capacity uint64
+		if err == nil {
+			capacity, err = runCorootClickHouseExpansion(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), scope)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Coroot ClickHouse source expansion held:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("COROOT_CLICKHOUSE_SOURCE_EXPANSION=VERIFIED ordinal=0 sizeGiB=%d filesystem=EXPANDED servingProcesses=UNCHANGED\n", capacity)
+		return
+	}
 	if operation == corootClickHouseStageOperation {
 		ordinal, confirmation, err := authorizeCorootClickHouseStage(os.Getenv)
 		if err == nil {
@@ -404,6 +457,20 @@ func main() {
 			fmt.Printf("COROOT_CLICKHOUSE_ORIGINAL=RESTORED ordinal=%d engine=provider sql=VERIFIED\n", receipt.Stage.Ordinal)
 		} else {
 			fmt.Printf("COROOT_CLICKHOUSE_REPLACEMENT=VERIFIED ordinal=%d engine=v2 replicas=3 originalStorage=RETAINED sql=VERIFIED\n", receipt.Stage.Ordinal)
+		}
+		return
+	}
+	if operation == signInCopyOperation {
+		digest, node, err := authorizeSignInCopy(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = runSignInCopy(ctx, c, signInCopyRecord{
+				Run: os.Getenv("GITHUB_RUN_ID"), Source: os.Getenv("GITHUB_SHA"), Confirmation: digest, Node: node,
+			})
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
 		}
 		return
 	}

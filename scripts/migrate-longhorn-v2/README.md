@@ -7,6 +7,23 @@ All boundary tests still run before production credentials
 are restored. The original dispatch source must remain current: the production
 lock does not lock Git refs, and a stale source still refuses the operation.
 
+## Codex sign-in copy
+
+Select `copy-codex-sign-in-v2` from reviewed main with
+`copy-codex-sign-in-v2:<source claim digest>:<worker>`. Keep the Codex subscription
+CronJob suspended. The operation verifies the retained V1 source and copies the
+two sign-in files through an isolated pod to the owned `sign-in-v2` claim. The
+source is mounted read-only. The target becomes available only after the copy
+verifies both files and both volumes detach.
+
+After a failure, a new first-attempt dispatch with the same confirmation
+checks the prior workflow's terminal status and reuses the recorded source,
+fence, and target identities. It reads back interrupted fence creation or
+cleans up the owned transient copy resources before repeating verification.
+It preserves both volumes. A verified copy resumes at detachment and fence
+readback. A different source, credential generation, or resource owner blocks
+recovery.
+
 ## Actual Budget backup restore
 
 `restore-actual-budget-v2` restores the independently uploaded backup to an isolated
@@ -85,6 +102,15 @@ prints only a success summary, with no application rows, credentials or physical
 identities. Changed source, cluster, process or replication evidence holds the
 operation. This observation neither proves backup recovery nor authorizes
 replacement, promotion, storage retirement or application cutover.
+
+`observe-v2-database-stream-recovery` accepts only `substrate-db` and
+`kagent-db`. Leave `node` empty and confirm with
+`observe-v2-database-stream-recovery:<database>`. The protected reader requires
+three healthy members and binds the sole V2 standby to its exact 5 GiB
+claim, retained process identity and TLS replication connection. It checks
+primary full-page writes, the absence of alternate tablespaces, and available
+WAL senders and replication slots on the standby. The result qualifies only the
+backup source. A completed backup and independent replay are separate checks.
 
 `repair-v1-reservation` selects the fixed original worker and requires
 `repair-longhorn-v1-reservation` on a first-attempt main dispatch. It admits the
@@ -207,8 +233,9 @@ V2 activation requires completed preparation on the temporary workers.
 
 ## Temporary V2 activation
 
-The activation manifests retain V1 and the existing default StorageClass, enable
-V2, and add the opt-in `longhorn-v2` Retain class. Eight-CPU workers reserve two
+The activation manifests run both engines and default new unqualified claims
+to the `longhorn-v2` Retain class. Existing claims retain their storage class.
+Eight-CPU workers reserve two
 cores for polling SPDK reactors with mask `0x3`, CPU isolation, and 2048 MiB of
 huge pages. The CPU-only LimitRange rises to four cores so management and network
 work have headroom above those reactors; it adds no memory limit. The reviewed

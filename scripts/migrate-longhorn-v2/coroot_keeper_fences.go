@@ -28,8 +28,12 @@ func corootAdmissionFence(name, ownerAnnotation, owner, resource, expression, me
 }
 
 func corootKeeperPodFence(name, owner, pod, claim, copyPod, executor string) object {
-	return corootAdmissionFence(name, corootKeeperFenceOwner, owner, "pods",
+	return corootKeeperAdmissionFence(name, owner, "pods",
 		corootPodFenceExpression(pod, claim, copyPod, executor), corootKeeperPodFenceMessage)
+}
+
+func corootKeeperAdmissionFence(name, owner, resource, expression, message string) object {
+	return corootAdmissionFence(name, corootKeeperFenceOwner, owner, resource, expression, message)
 }
 
 func corootPodFenceExpression(pod, claim, copyPod, executor string) string {
@@ -45,7 +49,7 @@ func corootPodFenceExpression(pod, claim, copyPod, executor string) string {
 }
 
 func corootKeeperClaimFence(name, owner, claim, targetPV string) object {
-	return corootAdmissionFence(name, corootKeeperFenceOwner, owner, "persistentvolumeclaims",
+	return corootKeeperAdmissionFence(name, owner, "persistentvolumeclaims",
 		corootClaimFenceExpression(claim, corootClaimBindingExpression(targetPV)), corootKeeperClaimFenceMessage)
 }
 

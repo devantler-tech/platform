@@ -477,7 +477,7 @@
       "enabled": false
     },
     {
-      "description": "The alert publisher (scripts/alert-publisher) passes go-github types to github.com/bradleyfalzon/ghinstallation/v2, whose installation-token options, permissions and repositories are go-github types of the major ghinstallation itself requires. A go-github major that ghinstallation has not adopted cannot compile against it, and a go.mod-only proposal leaves the imports on the old path. Keep major proposals on the Dependency Dashboard for approval, and adopt one only alongside a ghinstallation release on that major, with the imports moved in the same change. Patch and minor updates of the current major stay enabled.",
+      "description": "A go-github major changes its module path. Keep major proposals on the Dependency Dashboard so the import paths and the publisher's SDK tests can move with the dependency. Patch and minor updates stay enabled.",
       "matchManagers": ["gomod"],
       "matchPackageNames": ["/^github\\.com/google/go-github/"],
       "matchUpdateTypes": ["major"],

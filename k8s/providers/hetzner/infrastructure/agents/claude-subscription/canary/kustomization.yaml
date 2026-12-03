@@ -24,33 +24,10 @@ patches:
       - op: replace
         path: /spec/harnessRef/name
         value: claude-subscription
-  - path: harness.yaml
-    target:
-      kind: Harness
-      name: claude
-    options:
-      allowNameChange: true
   - target:
       kind: Harness
-      name: claude-subscription
+      name: claude
     patch: |-
-      - op: add
-        path: /spec/env/-
-        value:
-          name: LANE_PLUGIN_OCI
-          value: ""
-replacements:
-  # Use the same signed image for the canary workload and the native plugin.
-  - source:
-      kind: Harness
-      name: claude-subscription
-      fieldPath: spec.workload.image
-    targets:
-      - select:
-          kind: Harness
-          name: claude-subscription
-        fieldPaths: ["spec.env.[name=LANE_PLUGIN_OCI].value"]
-      - select:
-          kind: AgentTemplate
-          name: claude-engineer
-        fieldPaths: [spec.plugins.0.source.oci]
+      - op: replace
+        path: /metadata/name
+        value: claude-subscription

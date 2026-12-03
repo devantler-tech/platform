@@ -12,6 +12,7 @@ import (
 
 const (
 	pairedEntryProbeName      = "fixture-held-entry-probe"
+	pairedPostReplayProbeName = "fixture-post-replay-entry-probe"
 	pairedEntryProbeImage     = "docker.io/curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777"
 	pairedEntryClockTolerance = 2 * time.Second
 	pairedEntryCurl           = `status=0
@@ -129,9 +130,34 @@ func (k client) probePairedFixtureEntryListeners(input pairedFixtureHeldEntryInp
 		}
 	}
 	currentProbe, err := k.boundFixtureEntryProbe(run, uid, plan)
-	currentTargets, targetErr := k.fixtureEntryTargets(input)
-	if err != nil || targetErr != nil || currentProbe != probe || currentTargets != targets || !held() {
+	if err != nil || currentProbe != probe || !held() {
 		return refusal{"fixture-entry-hold-after-probe"}
+	}
+	if err := k.retireHeldFixtureEntryProbe(binding, currentProbe); err != nil {
+		return err
+	}
+	currentTargets, err := k.fixtureEntryTargets(input)
+	if err != nil || currentTargets != targets || !held() {
+		return refusal{"fixture-entry-hold-after-cleanup"}
+	}
+	return nil
+}
+
+func (k client) retireHeldFixtureEntryProbe(binding pairedRestoreBinding, probe pairedEntryProbePod) error {
+	if !digits.MatchString(binding.Run) || !distinctPairedResourceUIDs(binding.NamespaceUID, probe.uid) ||
+		probe.name != pairedEntryProbeName && probe.name != pairedPostReplayProbeName {
+		return refusal{"fixture-entry-probe-cleanup-binding"}
+	}
+	namespace := pairedRestoreNamespace + binding.Run
+	if err := k.deleteRestoreObject("/api/v1/namespaces/"+namespace+"/pods/"+probe.name, probe.uid); err != nil {
+		return refusal{"fixture-entry-probe-delete"}
+	}
+	if _, err := k.call(namespace, nil, "wait", "--for=delete", "pod/"+probe.name, "--timeout=45s"); err != nil {
+		return refusal{"fixture-entry-probe-delete-timeout"}
+	}
+	current, err := k.get(namespace, "pods", probe.name)
+	if err != nil || current != nil {
+		return refusal{"fixture-entry-probe-not-removed"}
 	}
 	return nil
 }
