@@ -27,7 +27,7 @@ FROM docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6
 WORKDIR /src
 COPY cmd/lane-state/ ./lane-state/
 RUN CGO_ENABLED=0 go build -trimpath -o /lane-state \
-    ./lane-state/archive.go ./lane-state/main.go ./lane-state/store.go
+    ./lane-state/archive.go ./lane-state/codex.go ./lane-state/main.go ./lane-state/store.go
 
 # ksail and the Flux CLI from their own release images, pinned by digest;
 # Renovate moves them. Both binaries are static, so they run on Alpine.

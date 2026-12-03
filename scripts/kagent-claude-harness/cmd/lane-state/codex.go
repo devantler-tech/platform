@@ -1,0 +1,187 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+type codexFrame struct {
+	ID     json.RawMessage
+	Method string
+	Result json.RawMessage
+	Params json.RawMessage
+}
+
+type codexTurn struct {
+	ID     string
+	Status string
+}
+
+// Each app-server process belongs to one kagent turn. Record the request
+// before forwarding it so its reply and notifications can arrive in any order.
+type codexInvocation struct {
+	mu       sync.Mutex
+	threadID string
+	startID  string
+}
+
+func (i *codexInvocation) send(in io.Reader, out io.Writer) error {
+	frames := codexFrames(in)
+	for frames.Scan() {
+		var frame codexFrame
+		if err := json.Unmarshal(frames.Bytes(), &frame); err != nil {
+			return errors.New("invalid app-server request")
+		}
+		if frame.Method == "turn/start" {
+			var start struct{ ThreadID string }
+			if err := json.Unmarshal(frame.Params, &start); err != nil || start.ThreadID == "" || len(frame.ID) == 0 || string(frame.ID) == "null" {
+				return errors.New("invalid app-server turn start")
+			}
+			i.mu.Lock()
+			if i.startID != "" {
+				i.mu.Unlock()
+				return errors.New("app-server received a second turn start")
+			}
+			i.threadID, i.startID = start.ThreadID, string(frame.ID)
+			i.mu.Unlock()
+		}
+		if _, err := out.Write(append(frames.Bytes(), '\n')); err != nil {
+			return err
+		}
+	}
+	return frames.Err()
+}
+
+func (i *codexInvocation) identity() (string, string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.threadID, i.startID
+}
+
+func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, workspace string) ([]byte, bool, error) {
+	command := exec.CommandContext(ctx, args[0], args[1:]...)
+	command.WaitDelay = time.Second
+	command.Env = append(os.Environ(), "LANE_MEMORY_DIR="+workspace)
+	input, err := command.StdinPipe()
+	if err != nil {
+		return nil, false, err
+	}
+	defer input.Close()
+	stream, writer := io.Pipe()
+	defer stream.Close()
+	command.Stdout = writer
+	command.Stderr = io.MultiWriter(stderr)
+	if err := command.Start(); err != nil {
+		_ = writer.Close()
+		return nil, false, err
+	}
+	invocation := &codexInvocation{}
+	if stdin == nil {
+		_ = input.Close()
+	} else {
+		go func() {
+			err := invocation.send(stdin, input)
+			_ = input.Close()
+			if err != nil && !errors.Is(err, os.ErrClosed) && !errors.Is(err, syscall.EPIPE) {
+				_ = writer.CloseWithError(err)
+				_ = command.Process.Kill()
+			}
+		}()
+	}
+	waited := make(chan error, 1)
+	go func() {
+		err := command.Wait()
+		_ = writer.Close()
+		waited <- err
+	}()
+	terminal, success, readErr := readCodex(stream, stdout, invocation, func() { _ = input.Close() })
+	if readErr != nil {
+		_ = stream.Close()
+		_ = command.Process.Kill()
+	}
+	waitErr := <-waited
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	return terminal, success, errors.Join(readErr, waitErr)
+}
+
+func codexFrames(in io.Reader) *bufio.Scanner {
+	frames := bufio.NewScanner(in)
+	frames.Buffer(make([]byte, 64<<10), 16<<20)
+	return frames
+}
+
+func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop func()) ([]byte, bool, error) {
+	var acknowledgedTurn string
+	var completed codexTurn
+	var terminal []byte
+	frames := codexFrames(in)
+	for frames.Scan() {
+		var frame codexFrame
+		if err := json.Unmarshal(frames.Bytes(), &frame); err != nil {
+			return nil, false, errors.New("invalid app-server frame")
+		}
+		rootThread, startID := invocation.identity()
+		if frame.Method == "" && startID != "" && string(frame.ID) == startID && len(frame.Result) != 0 {
+			var result struct{ Turn codexTurn }
+			if err := json.Unmarshal(frame.Result, &result); err != nil || result.Turn.ID == "" || acknowledgedTurn != "" {
+				return nil, false, errors.New("invalid app-server turn response")
+			}
+			acknowledgedTurn = result.Turn.ID
+			if completed.ID != "" {
+				if completed.ID != acknowledgedTurn {
+					return nil, false, errors.New("app-server completed a different turn")
+				}
+				stop()
+			}
+		}
+		if strings.HasPrefix(frame.Method, "turn/") || strings.HasPrefix(frame.Method, "item/") {
+			var params struct {
+				ThreadID string
+				Turn     codexTurn
+			}
+			if err := json.Unmarshal(frame.Params, &params); err != nil {
+				return nil, false, errors.New("invalid app-server notification")
+			}
+			if terminal != nil && params.ThreadID == rootThread {
+				return nil, false, errors.New("activity after app-server completion")
+			}
+			if frame.Method == "turn/completed" {
+				if rootThread == "" || params.ThreadID == "" || params.Turn.ID == "" {
+					return nil, false, errors.New("unbound app-server completion")
+				}
+				if params.ThreadID == rootThread {
+					if acknowledgedTurn != "" && params.Turn.ID != acknowledgedTurn {
+						return nil, false, errors.New("app-server completed a different turn")
+					}
+					terminal = append(append([]byte(nil), frames.Bytes()...), '\n')
+					completed = params.Turn
+					if acknowledgedTurn != "" {
+						stop()
+					}
+					continue
+				}
+			}
+		}
+		if _, err := out.Write(append(frames.Bytes(), '\n')); err != nil {
+			return nil, false, err
+		}
+	}
+	if err := frames.Err(); err != nil {
+		return nil, false, err
+	}
+	if terminal == nil || acknowledgedTurn == "" {
+		return nil, false, errors.New("app-server ended without root turn completion")
+	}
+	return terminal, completed.Status == "completed", nil
+}
