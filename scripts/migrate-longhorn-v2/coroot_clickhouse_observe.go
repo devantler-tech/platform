@@ -35,6 +35,7 @@ SELECT database AS Database, table AS Name, engine AS Engine,
        active_replicas AS ActiveReplicas, total_replicas AS TotalReplicas,
        empty(last_queue_update_exception) AS QueueErrorAbsent,
        toUInt32OrZero(extract(last_queue_update_exception, '^Code: ([0-9]+)[. ]')) AS QueueErrorCode,
+       toUInt8(position(last_queue_update_exception, 'cannot update queue') > 0) AS QueueReadOnlyUpdate,
        toUnixTimestamp(last_queue_update) AS LastQueueUpdateUnix,
        toUnixTimestamp(now()) AS KeeperReadAtUnix,
        arraySort(mapKeys(mapFilter((name, active) -> active = 1, replica_is_active))) AS ActiveReplicaNames,
@@ -53,6 +54,13 @@ SELECT toUnixTimestamp(max(last_error_time)) AS LastErrorUnix,
        toUnixTimestamp(now()) AS ReadAtUnix
 FROM system.errors
 WHERE code = 999 AND remote = 0 AND value > 0
+FORMAT JSONEachRow`
+
+const corootClickHouseReadOnlyErrorQuery = `
+SELECT toUnixTimestamp(max(last_error_time)) AS LastErrorUnix,
+       toUnixTimestamp(now()) AS ReadAtUnix, toString(sum(value)) AS Count
+FROM system.errors
+WHERE code = 242 AND remote = 0 AND value > 0
 FORMAT JSONEachRow`
 
 const corootClickHouseKeeperLogQuery = `
@@ -181,7 +189,7 @@ func (c client) readCorootClickHouseReplicaSnapshot(ctx context.Context, member 
 		return nil, err
 	}
 	rows, err := readClickHouseStorageRows[corootClickHouseReplica](raw)
-	if err != nil || !slices.ContainsFunc(rows, corootClickHouseReplica.hasKeeperQueueError) {
+	if err != nil || !slices.ContainsFunc(rows, corootClickHouseReplica.hasRecoverableQueueError) {
 		return rows, err
 	}
 	if err := c.readCorootClickHouseEmptyLogs(ctx, member, rows); err != nil {
@@ -189,16 +197,32 @@ func (c client) readCorootClickHouseReplicaSnapshot(ctx context.Context, member 
 	}
 	// Read the local error ledger after the queue snapshot to catch errors
 	// raised while that snapshot was being collected.
-	raw, err = c.readCorootClickHouseCatalog(ctx, member, corootClickHouseKeeperErrorQuery)
-	if err != nil {
-		return nil, err
-	}
-	times, err := readClickHouseStorageRows[corootClickHouseKeeperError](raw)
-	if err != nil || len(times) != 1 {
-		return nil, errCorootClickHouseStorage
-	}
-	for i := range rows {
-		rows[i].keeperError = times[0]
+	for _, ledger := range []struct {
+		code  uint32
+		query string
+	}{
+		{clickHouseKeeperExceptionCode, corootClickHouseKeeperErrorQuery},
+		{clickHouseReadOnlyExceptionCode, corootClickHouseReadOnlyErrorQuery},
+	} {
+		hasCode := func(row corootClickHouseReplica) bool {
+			return row.QueueErrorCode == ledger.code && row.hasRecoverableQueueError()
+		}
+		if !slices.ContainsFunc(rows, hasCode) {
+			continue
+		}
+		raw, err := c.readCorootClickHouseCatalog(ctx, member, ledger.query)
+		if err != nil {
+			return nil, err
+		}
+		times, err := readClickHouseStorageRows[corootClickHouseKeeperError](raw)
+		if err != nil || len(times) != 1 {
+			return nil, errCorootClickHouseStorage
+		}
+		for i := range rows {
+			if hasCode(rows[i]) {
+				rows[i].keeperError = times[0]
+			}
+		}
 	}
 	return rows, nil
 }
@@ -206,7 +230,7 @@ func (c client) readCorootClickHouseReplicaSnapshot(ctx context.Context, member 
 func (c client) readCorootClickHouseEmptyLogs(ctx context.Context, member corootClickHouseSource, replicas []corootClickHouseReplica) error {
 	allowed := make(map[string]bool)
 	for _, row := range replicas {
-		if row.hasKeeperQueueError() && row.zeroKeeperCursor() {
+		if row.hasRecoverableQueueError() && row.zeroKeeperCursor() {
 			allowed[row.KeeperPath] = true
 		}
 	}
@@ -237,7 +261,7 @@ func (c client) readCorootClickHouseEmptyLogs(ctx context.Context, member coroot
 		}
 	}
 	for i := range replicas {
-		if replicas[i].hasKeeperQueueError() && replicas[i].zeroKeeperCursor() {
+		if replicas[i].hasRecoverableQueueError() && replicas[i].zeroKeeperCursor() {
 			replicas[i].emptyKeeperLog = logs[replicas[i].KeeperPath]
 		}
 	}
