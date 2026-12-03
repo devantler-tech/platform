@@ -90,6 +90,28 @@ bash "$script_dir/preview-gitops.sh" local >local.yaml
 yq -o=json local.yaml | jq -e '(.stages | keys) == ["flux-system/apps"] and
   .stages["flux-system/apps"][0].data.environment == "local"' >/dev/null
 
+# Removing or adding a Flux stage passes an empty Kubernetes List to KSail
+# for the missing side of the comparison. Assert the resource and redaction.
+baseline="$(git rev-parse HEAD)"
+sed 's/resources: \[apps.yaml, health.yaml\]/resources: [apps.yaml]/' \
+  k8s/clusters/prod/kustomization.yaml >updated.yaml
+mv updated.yaml k8s/clusters/prod/kustomization.yaml
+git add -- k8s/clusters/prod/kustomization.yaml
+git -c user.name=Fixture -c user.email=fixture@example.test -c commit.gpgSign=false \
+  commit -qm remove-health-stage
+no_health="$(git rev-parse HEAD)"
+git switch --detach --quiet "$baseline"
+
+status=0
+bash "$script_dir/preview-gitops.sh" prod "$baseline" "$no_health" >removed-stage.diff || status=$?
+test "$status" -eq 1
+grep -qxF '## Secret system/probe (removed) [flux-system/health]' removed-stage.diff
+status=0
+bash "$script_dir/preview-gitops.sh" prod "$no_health" "$baseline" >added-stage.diff || status=$?
+test "$status" -eq 1
+grep -qxF '## Secret system/probe (added) [flux-system/health]' added-stage.diff
+! grep -qE 'secret-before|annotation-secret' removed-stage.diff added-stage.diff || exit 1
+
 sed 's/common: first/common: second/' k8s/bases/shared/config-map.yaml >updated.yaml
 mv updated.yaml k8s/bases/shared/config-map.yaml
 sed 's/common: east-first/common: east-second/' k8s/bases/shared/config-map-east.yaml >updated.yaml
