@@ -41,13 +41,13 @@ Use the provider overlay for a difference specific to that environment.
 | Sign-in (Dex) | [Dex](../k8s/bases/infrastructure/controllers/dex) | [Dex patches](../k8s/providers/hetzner/infrastructure/controllers/dex) | `infrastructure-controllers`. [Cluster access](oidc-kubectl.md) |
 | Block storage (Longhorn) | | [Longhorn](../k8s/providers/hetzner/infrastructure/controllers/longhorn) | `infrastructure-controllers`. [Storage and retention](deletion-and-data-retention.md) |
 | Homepage | [Homepage](../k8s/bases/apps/homepage) | [Homepage patches](../k8s/providers/hetzner/apps/homepage) | `apps`. The [base configuration](../k8s/bases/apps/homepage/config-map.yaml) defines the dashboard. |
+| Device management (FleetDM) | [Fleet server](../k8s/bases/infrastructure/fleetdm) | [Storage and operator access](../k8s/providers/hetzner/infrastructure/fleetdm) | `infrastructure`. [Server setup](../k8s/bases/infrastructure/fleetdm/README.md) |
 | Tenant apps | [Shared app registrations](../k8s/bases/apps) | [Production apps](../k8s/providers/hetzner/apps) | `apps` registers the tenant. The tenant repository owns its application manifests. [Tenant onboarding](TENANTS.md) |
 
 The [Docker app assembly](../k8s/providers/docker/apps/kustomization.yaml)
 documents local opt-ins. The [Hetzner app assembly](../k8s/providers/hetzner/apps/kustomization.yaml)
 lists production apps and marks opt-in fixtures such as the user namespace
-storage smoke test. [FleetDM](../k8s/bases/apps/fleetdm) is retained and excluded
-from the shared app assembly.
+storage smoke test.
 
 ## Platform components
 

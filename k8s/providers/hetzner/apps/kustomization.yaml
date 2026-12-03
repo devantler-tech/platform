@@ -38,11 +38,7 @@ resources:
   - aws/
   # Owner-only scripted zone trial; public packages need no registry credential fanout.
   - world-at-ruin/
-  - agentic-engineer/
-  # The Claude engineer lane on the subscription, without a schedule (devantler-tech/monorepo#4940).
-  - claude-engineer/
-  # The Codex engineer lane, suspended (devantler-tech/monorepo#4941, ADR 0015).
-  - codex-engineer/
+  - agent-schedules/
   # Default-off disposable proof for user namespaces + Longhorn idmapped mounts
   # (platform#2599). Activate in a short-lived PR by uncommenting this resource,
   # capture the completed Job's logs, then remove it again so its generic
@@ -60,12 +56,6 @@ components:
 # they need only a path — no redundant `target:` selector. JSON6902 patches have
 # no embedded identity and keep an explicit target.
 patches:
-  # fleetdm disabled 2026-06-03 (see bases/apps/kustomization.yaml). Its
-  # prod-only HelmRelease patch (timeout + MySQL primary service address +
-  # hcloud storageClass) and the providers/hetzner/apps/fleetdm/ dir were
-  # removed with the app: an unreferenced patch fragment is schema-validated
-  # standalone by `ksail workload validate`, and a partial HelmRelease (no
-  # spec.interval) fails. Restore the patch from git history if re-enabling.
   - path: wedding-app/patches/flux-kustomization-protect-wedding-db.yaml
   # User namespaces (hostUsers: false) — enabled for the proven prod apps. These
   # namespace-label patches opt proven-stateless workloads into the

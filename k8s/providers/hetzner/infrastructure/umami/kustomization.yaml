@@ -8,8 +8,9 @@ resources:
   - password-coroot-monitor.yaml
   - external-secret-coroot-monitor.yaml
 patches:
-  # With Merge, Flux replaces the owner label and drops the former owner's
-  # prune label in one apply. Provisioners still own the holder fields.
+  # With Merge, infrastructure can adopt the Lease before apps prunes its
+  # inventory. The Lease stays prunable on rollback and its workers retain
+  # ownership of the holder fields.
   # Restore the base's IfNotPresent policy after the handoff (#7000).
   - target:
       group: coordination.k8s.io

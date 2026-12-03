@@ -15,7 +15,7 @@ import (
 
 func TestReconciledSecretRolesCannotCrossEnvironments(t *testing.T) {
 	directory := captureBookkeeperReconciliation(t, collectorSecretFunction(t))
-	for environment, namespace := range map[string]string{"prod": "bookkeeper", "dev": "bookkeeper-dev"} {
+	for environment, namespace := range map[string]string{"prod": "business-site", "dev": "business-site-dev"} {
 		var policy struct {
 			Paths map[string]struct {
 				Capabilities []string `json:"capabilities"`

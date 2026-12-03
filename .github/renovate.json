@@ -162,7 +162,7 @@
       "customType": "regex",
       "description": "Track the Codex release the Codex engineer lane installs, together with the checksum of its archive (devantler-tech/monorepo#4941). Stable releases only: their tags are rust-vX.Y.Z, and the pre-releases carry a suffix the versioning does not match.",
       "managerFilePatterns": [
-        "/^k8s/providers/hetzner/apps/codex-engineer/cron-job\\.yaml$/"
+        "/^k8s/providers/hetzner/infrastructure/agents/codex-subscription/cron-job\\.yaml$/"
       ],
       "matchStrings": [
         "- name: CODEX_RELEASE\\n\\s+value: (?<currentValue>rust-v[0-9.]+)\\n\\s+- name: CODEX_SHA256\\n\\s+value: (?<currentDigest>[0-9a-f]{64})"

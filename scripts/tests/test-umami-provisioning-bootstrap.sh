@@ -99,8 +99,33 @@ jq -e '
 ' <<<"${job_json}" >/dev/null ||
   fail 'bootstrap Job must keep controller-level startup failures retryable instead of retaining Failed'
 kubectl kustomize "${root_dir}/k8s/clusters/prod" |
-  yq eval-all -e 'select(.apiVersion == "kustomize.toolkit.fluxcd.io/v1" and .kind == "Kustomization" and .metadata.name == "infrastructure") | .spec.timeout == "30m"' - >/dev/null ||
-  fail 'production infrastructure must reserve a 30-minute recovery window for the bootstrap Job'
+  yq eval-all -o=json -I=0 'select(.apiVersion == "kustomize.toolkit.fluxcd.io/v1" and .kind == "Kustomization")' - |
+  jq -se '
+    def source: [.spec.sourceRef.kind, (.spec.sourceRef.namespace // .metadata.namespace), .spec.sourceRef.name];
+    def waits_for($stages; $target; $seen):
+      . as $current |
+      any(.spec.dependsOn[]?;
+        . as $dependency | $stages[$dependency.name] as $next |
+        ($dependency.readyExpr // "") == "" and
+        ($dependency.namespace // $current.metadata.namespace) == $next.metadata.namespace and
+        ($next | source) == ($current | source) and
+        ($seen | index($dependency.name)) == null and
+        ($dependency.name == $target or ($next | waits_for($stages; $target; $seen + [$dependency.name]))));
+    INDEX(.[]; .metadata.name) as $stages |
+    $stages.infrastructure.spec.timeout == "30m" and
+    $stages.infrastructure.spec.wait == true and
+    $stages.apps.spec.prune == true and
+    ($stages.apps | waits_for($stages; "infrastructure"; ["apps"]))
+  ' >/dev/null ||
+  fail 'apps must wait for infrastructure on the same revision before pruning its Umami inventory'
+
+kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure" |
+  yq eval-all -o=json -I=0 'select(.kind == "Lease" and .metadata.namespace == "umami" and .metadata.name == "umami-provision-tenants")' - |
+  jq -se 'length == 1 and (.[0].metadata |
+    .annotations["kustomize.toolkit.fluxcd.io/ssa"] == "Merge" and
+    (.annotations["kustomize.toolkit.fluxcd.io/prune"] | not) and
+    (.labels["kustomize.toolkit.fluxcd.io/prune"] | not))' >/dev/null ||
+  fail 'infrastructure must adopt the provisioning Lease while leaving it prunable'
 
 bootstrap_jobs='[. | select(.kind == "Job" and .metadata.namespace == "umami" and .metadata.name == "umami-provision-tenants-bootstrap")] | length'
 for stage in infrastructure apps; do
