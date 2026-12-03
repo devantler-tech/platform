@@ -1,4 +1,4 @@
-# The agents' GitHub token (providers/hetzner/apps/agentic-engineer/github-token).
+# The agents' GitHub token (providers/hetzner/infrastructure/agents/claude-api/github-token).
 ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization

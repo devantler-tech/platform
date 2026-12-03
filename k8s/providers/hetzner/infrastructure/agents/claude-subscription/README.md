@@ -2,8 +2,9 @@
 
 Claude Code in kagent, signed in with the subscription and never billed per token
 ([devantler-tech/monorepo#4940](https://github.com/devantler-tech/monorepo/issues/4940), ADR 0015). It
-has no schedule. For now it is an agent in kagent's UI that a person starts by hand for a bounded test,
-with read access to one repository and no client work or client data.
+has paused schedules for Agentic Engineer and Agent Improver. The original canary can be started by
+hand in kagent's UI for a bounded test. The subscription binding has read access to one repository
+and handles no client work or client data.
 
 ## Stop it
 

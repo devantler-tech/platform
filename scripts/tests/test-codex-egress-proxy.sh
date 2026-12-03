@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prove what the Codex lane's egress proxy lets through (k8s/providers/hetzner/apps/codex-engineer).
+# Prove what the Codex subscription binding's egress proxy lets through.
 #
 # 1. Its rendered manifests: it takes connections only from the lane's runs, connects only to the listed
 #    hosts, and the hosts are one list in the proxy, its network policy and the runs' hosts file.
@@ -9,7 +9,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-lane="${root}/k8s/providers/hetzner/apps/codex-engineer"
+lane="${root}/k8s/providers/hetzner/infrastructure/agents/codex-subscription"
 work="$(mktemp -d)"
 name="codex-egress-test-$$"
 completed=0

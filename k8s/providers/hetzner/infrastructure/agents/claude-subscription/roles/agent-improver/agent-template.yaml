@@ -2,7 +2,7 @@
 apiVersion: api.kagent.dev/v1alpha3
 kind: AgentTemplate
 metadata:
-  name: agent-improver-claude
+  name: claude
   namespace: agentic-engineer
 spec:
   modelConfig:
