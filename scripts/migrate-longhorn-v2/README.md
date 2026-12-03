@@ -103,6 +103,15 @@ identities. Changed source, cluster, process or replication evidence holds the
 operation. This observation neither proves backup recovery nor authorizes
 replacement, promotion, storage retirement or application cutover.
 
+`observe-v2-database-stream-recovery` accepts only `substrate-db` and
+`kagent-db`. Leave `node` empty and confirm with
+`observe-v2-database-stream-recovery:<database>`. The protected reader requires
+three healthy members and binds the sole V2 standby to its exact 5 GiB
+claim, retained process identity and TLS replication connection. It checks
+primary full-page writes, the absence of alternate tablespaces, and available
+WAL senders and replication slots on the standby. The result qualifies only the
+backup source. A completed backup and independent replay are separate checks.
+
 `repair-v1-reservation` selects the fixed original worker and requires
 `repair-longhorn-v1-reservation` on a first-attempt main dispatch. It admits the
 two identified missing V1 copies only when both surviving copies, the complete
