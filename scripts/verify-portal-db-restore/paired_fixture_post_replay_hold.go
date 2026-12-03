@@ -46,7 +46,7 @@ func (k client) verifyPairedFixturePostReplayHold(run string, input pairedFixtur
 		return err
 	}
 	plan := pairedFixtureEntryProbePlan(run)[0]
-	plan["metadata"].(object)["name"] = "fixture-post-replay-entry-probe"
+	plan["metadata"].(object)["name"] = pairedPostReplayProbeName
 	if err := k.probePairedFixtureEntryListeners(input.Entry, targets, plan, input.ProbePolicyUID, policies); err != nil {
 		return err
 	}

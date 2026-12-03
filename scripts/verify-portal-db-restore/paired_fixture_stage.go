@@ -40,6 +40,19 @@ func openBoundPairedFixtureArchives(run string, imported pairedFixtureImportRece
 	return os.OpenRoot(filepath.Join(directory, pairedFixtureArchiveDirectory))
 }
 
+func openBoundPairedFixtureReplayRoots(run string, imported pairedFixtureImportReceipt) (*os.Root, *os.Root, error) {
+	archives, err := openBoundPairedFixtureArchives(run, imported)
+	if err != nil {
+		return nil, nil, refusal{"fixture-replay-source"}
+	}
+	runner, err := os.OpenRoot(os.Getenv("RUNNER_TEMP"))
+	if err != nil {
+		_ = archives.Close()
+		return nil, nil, refusal{"fixture-replay-journal-root"}
+	}
+	return archives, runner, nil
+}
+
 func readPairedFixtureStage(directory, run, source, version string) (pairedFixtureSourceReceipt, error) {
 	if !filepath.IsAbs(directory) || !digits.MatchString(run) ||
 		!pairedReleaseVersion.MatchString(version) || !commit.MatchString(source) {
