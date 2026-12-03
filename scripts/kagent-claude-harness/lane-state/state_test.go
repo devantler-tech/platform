@@ -1,0 +1,216 @@
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestStateSurvivesFreshProcess(t *testing.T) {
+	store := newTestStore(t)
+	first := `test ! -e "$LANE_MEMORY_DIR/cursor"; printf first >"$LANE_MEMORY_DIR/cursor"; printf '%s\n' '{"type":"result","subtype":"success"}'`
+	if err := run(context.Background(), store.url, []string{"sh", "-ec", first}, nil, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	second := `test "$(cat "$LANE_MEMORY_DIR/cursor")" = first; printf second >"$LANE_MEMORY_DIR/cursor"; printf '%s\n' '{"type":"result","subtype":"success"}'`
+	if err := run(context.Background(), store.url, []string{"sh", "-ec", second}, nil, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	third := `test "$(cat "$LANE_MEMORY_DIR/cursor")" = second; printf '%s\n' '{"type":"result","subtype":"success"}'`
+	if err := run(context.Background(), store.url, []string{"sh", "-ec", third}, nil, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if store.writes != 2 || store.releases != 3 {
+		t.Fatalf("got %d writes and %d releases, want 2 writes and 3 releases", store.writes, store.releases)
+	}
+}
+
+func TestFailedSaveWithholdsSuccessAndKeepsLease(t *testing.T) {
+	store := newTestStore(t)
+	store.failWrite = true
+	var output bytes.Buffer
+	script := `printf '%s\n' '{"type":"assistant"}'; printf change >"$LANE_MEMORY_DIR/cursor"; printf '%s\n' '{"type":"result","subtype":"success"}'`
+	err := run(context.Background(), store.url, []string{"sh", "-ec", script}, nil, &output, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "save state") {
+		t.Fatalf("got %v, want the save failure", err)
+	}
+	if output.String() != "{\"type\":\"assistant\"}\n" || store.releases != 0 || !store.endless {
+		t.Fatalf("stdout=%q releases=%d endless=%v", output.String(), store.releases, store.endless)
+	}
+}
+
+func TestBusyStorePreventsAgentStart(t *testing.T) {
+	store := newTestStore(t)
+	store.locked = true
+	marker := filepath.Join(t.TempDir(), "started")
+	err := run(context.Background(), store.url,
+		[]string{"sh", "-ec", `printf started >"$1"`, "lane-state-test", marker}, nil, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "lease") {
+		t.Fatalf("got %v, want a lease refusal", err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) || store.releases != 0 {
+		t.Fatalf("agent started or the helper unlocked someone else's lease: %v", err)
+	}
+}
+
+func TestTruncatedArchivePreventsAgentStart(t *testing.T) {
+	store := newTestStore(t)
+	store.archive = []byte{}
+	marker := filepath.Join(t.TempDir(), "started")
+	err := run(context.Background(), store.url,
+		[]string{"sh", "-ec", `printf started >"$1"`, "lane-state-test", marker}, nil, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "restore state") {
+		t.Fatalf("got %v, want the archive restore to fail", err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) || store.writes != 0 {
+		t.Fatalf("agent started or the helper wrote to the damaged archive: %v", err)
+	}
+}
+
+func TestArchiveCannotReadOrWriteOutsideState(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "workspace")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []*tar.Header{
+		{Name: "../outside", Typeflag: tar.TypeReg, Size: 4, Mode: 0600},
+		{Name: "outside", Typeflag: tar.TypeSymlink, Linkname: "../outside", Mode: 0600},
+	} {
+		var archive bytes.Buffer
+		writer := tar.NewWriter(&archive)
+		if err := writer.WriteHeader(entry); err != nil {
+			t.Fatal(err)
+		}
+		if entry.Typeflag == tar.TypeReg {
+			if _, err := io.WriteString(writer, "fake"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := restoreArchive(root, &archive); err == nil {
+			t.Fatal("accepted a link or a path outside the state directory")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(parent, "outside")); !os.IsNotExist(err) {
+		t.Fatalf("archive escaped the workspace: %v", err)
+	}
+}
+
+type testStore struct {
+	url       string
+	archive   []byte
+	owner     string
+	token     string
+	locked    bool
+	endless   bool
+	failWrite bool
+	writes    int
+	releases  int
+	mu        sync.Mutex
+}
+
+func newTestStore(t *testing.T) *testStore {
+	t.Helper()
+	store := &testStore{token: fmt.Sprintf("<%d>", time.Now().Add(-2*time.Minute).Unix())}
+	server := httptest.NewServer(http.HandlerFunc(store.serve))
+	t.Cleanup(server.Close)
+	store.url = server.URL
+	return store
+}
+
+func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r.Header.Get("Authorization") != "Basic kagent-credential-injected" {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	switch r.Method {
+	case http.MethodOptions:
+		w.WriteHeader(http.StatusOK)
+	case "PROPFIND":
+		w.WriteHeader(http.StatusMultiStatus)
+	case "LOCK":
+		s.lock(w, r)
+	case "UNLOCK":
+		if !s.locked || r.Header.Get("Lock-Token") != s.token {
+			w.WriteHeader(http.StatusLocked)
+			return
+		}
+		s.locked, s.endless = false, false
+		s.releases++
+		w.WriteHeader(http.StatusNoContent)
+	case http.MethodGet:
+		if r.URL.Path != "/memory/state.tar" || !s.locked {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if s.archive == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write(s.archive)
+	case http.MethodPut:
+		if !s.endless || r.URL.Path != "/memory/state.tar" || r.Header.Get("If") != "("+s.token+")" {
+			w.WriteHeader(http.StatusLocked)
+			return
+		}
+		if s.failWrite {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		s.archive = data
+		s.writes++
+		w.WriteHeader(http.StatusCreated)
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *testStore) lock(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/memory/" {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if precondition := r.Header.Get("If"); precondition != "" {
+		if !s.locked || precondition != "("+s.token+")" {
+			w.WriteHeader(http.StatusLocked)
+			return
+		}
+	} else {
+		var payload struct {
+			Owner string `xml:"owner"`
+		}
+		if s.locked || xml.NewDecoder(r.Body).Decode(&payload) != nil || payload.Owner == "" {
+			w.WriteHeader(http.StatusLocked)
+			return
+		}
+		s.locked, s.owner = true, payload.Owner
+	}
+	timeout := r.Header.Get("Timeout")
+	s.endless = timeout == "Infinite"
+	if s.endless {
+		timeout = "Second-0"
+	}
+	w.Header().Set("Lock-Token", s.token)
+	_, _ = fmt.Fprintf(w, "<prop><lockdiscovery><activelock><owner>%s</owner><timeout>%s</timeout></activelock></lockdiscovery></prop>", s.owner, timeout)
+}

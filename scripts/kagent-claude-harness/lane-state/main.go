@@ -1,0 +1,195 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+)
+
+func main() {
+	if len(os.Args) < 3 {
+		fmt.Fprintln(os.Stderr, "lane-state: expected a state origin and the Claude command")
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1], os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "lane-state:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, address string, args []string, stdin io.Reader, stdout, stderr io.Writer) (err error) {
+	store, err := newStore(address)
+	if err != nil {
+		return err
+	}
+	defer store.client.CloseIdleConnections()
+
+	lease, err := store.acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("take state lease: %w", err)
+	}
+	release := true
+	defer func() {
+		if release {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			if unlockErr := lease.unlock(cleanup); unlockErr != nil {
+				err = errors.Join(err, fmt.Errorf("release state lease: %w", unlockErr))
+			}
+		}
+	}()
+
+	scratch, err := os.MkdirTemp("", "lane-memory.")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(scratch)
+	workspace := filepath.Join(scratch, "memory")
+	if err := os.Mkdir(workspace, 0700); err != nil {
+		return err
+	}
+	if err := store.restore(ctx, workspace); err != nil {
+		return fmt.Errorf("restore state: %w", err)
+	}
+	archive := filepath.Join(scratch, "state.tar")
+	original, err := writeArchive(workspace, archive)
+	if err != nil {
+		return fmt.Errorf("read restored state: %w", err)
+	}
+
+	processCtx, cancelProcess := context.WithCancel(ctx)
+	defer cancelProcess()
+	keepCtx, stopKeeping := context.WithCancel(ctx)
+	leaseResult := make(chan error, 1)
+	go func() {
+		err := keepLease(keepCtx, lease)
+		leaseResult <- err
+		if err != nil {
+			cancelProcess()
+		}
+	}()
+	terminal, success, processErr := runClaude(processCtx, args, stdin, stdout, stderr, workspace)
+	stopKeeping()
+	if err := <-leaseResult; err != nil {
+		release = false
+		return fmt.Errorf("keep state lease: %w", err)
+	}
+	if !success {
+		if len(terminal) != 0 {
+			_, writeErr := stdout.Write(terminal)
+			return errors.Join(processErr, writeErr)
+		}
+		return processErr
+	}
+	if processErr != nil {
+		return processErr
+	}
+
+	updated, err := writeArchive(workspace, archive)
+	if err != nil {
+		return fmt.Errorf("archive state: %w", err)
+	}
+	if original != updated {
+		// Once this refresh may have taken effect, an interrupted save leaves
+		// an endless lease. Release it only after the whole archive is saved.
+		release = false
+		if _, err := lease.refresh(ctx, "Infinite"); err != nil {
+			return fmt.Errorf("fence state save: %w", err)
+		}
+		if err := lease.save(ctx, archive); err != nil {
+			return fmt.Errorf("save state: %w", err)
+		}
+	}
+
+	release = false
+	if err := lease.unlock(ctx); err != nil {
+		return fmt.Errorf("release state lease: %w", err)
+	}
+	_, err = stdout.Write(terminal)
+	return err
+}
+
+func keepLease(ctx context.Context, lease *stateLease) error {
+	renew := time.NewTicker(2 * time.Hour)
+	defer renew.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-renew.C:
+			if _, err := lease.refresh(ctx, leaseTime); err != nil {
+				// The owning turn's cleanup cancels this tick as it ends.
+				if ctx.Err() != nil {
+					return nil
+				}
+				return err
+			}
+		}
+	}
+}
+
+func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, workspace string) ([]byte, bool, error) {
+	command := exec.CommandContext(ctx, args[0], args[1:]...)
+	command.Env = append(os.Environ(), "LANE_MEMORY_DIR="+workspace)
+	command.Stdin, command.Stderr = stdin, stderr
+	stream, err := command.StdoutPipe()
+	if err != nil {
+		return nil, false, err
+	}
+	if err := command.Start(); err != nil {
+		return nil, false, err
+	}
+	terminal, success, err := readTurn(stream, stdout)
+	if err != nil {
+		_ = command.Process.Kill()
+	}
+	return terminal, success, errors.Join(err, command.Wait())
+}
+
+func readTurn(stream io.Reader, stdout io.Writer) ([]byte, bool, error) {
+	var terminal []byte
+	var success bool
+	lines := bufio.NewScanner(stream)
+	lines.Buffer(make([]byte, 0, 64<<10), 64<<20)
+	for lines.Scan() {
+		line := lines.Bytes()
+		var result struct {
+			Type    string `json:"type"`
+			Subtype string `json:"subtype"`
+			IsError bool   `json:"is_error"`
+			Origin  struct {
+				Kind string `json:"kind"`
+			} `json:"origin"`
+		}
+		if json.Unmarshal(line, &result) == nil && result.Type == "result" && result.Origin.Kind != "task-notification" {
+			if terminal != nil {
+				return nil, false, errors.New("Claude sent more than one terminal result")
+			}
+			terminal = append([]byte(nil), line...)
+			terminal = append(terminal, '\n')
+			success = result.Subtype == "success" && !result.IsError
+			continue
+		}
+		if _, err := stdout.Write(append(line, '\n')); err != nil {
+			return nil, false, err
+		}
+	}
+	if err := lines.Err(); err != nil {
+		return nil, false, err
+	}
+	if terminal == nil {
+		return nil, false, errors.New("Claude exited without a terminal result")
+	}
+	return terminal, success, nil
+}

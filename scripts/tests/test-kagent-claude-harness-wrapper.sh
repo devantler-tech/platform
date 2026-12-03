@@ -140,6 +140,7 @@ grep -Fq '"${plugin}/.claude-plugin/plugin.json"' "${wrapper}" || fail "the wrap
 make_wrapper() {
   sed -e "s|${real}|${work}/real-claude|g" -e "s|^  checkout=${checkout}\$|  checkout=$2|" \
     -e "s|^  repo_url=${repo_url}\$|  repo_url=$3|" \
+    -e "s|/usr/local/bin/lane-state|${work}/lane-state|g" \
     -e "s|^plugin=.*$|plugin=${plugin}|" -e "s|/run/kagent/artifacts|${native_mount}|" \
     -e "s|/proc/self/mountinfo|${work}/mountinfo|" \
     -e "s|/opt/kagent-lane/signed-in-settings.json|${context}/signed-in-settings.json|" \
@@ -451,6 +452,24 @@ for role in agentic-engineer agent-improver; do
   [[ "$(args "bound-${role}")" == "-p|--agent|agentic-engineering:${role}|--plugin-dir|${plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|${bound_settings}|" ]] ||
     fail "the signed-in wrapper did not bind the reviewed ${role} role"
 done
+
+cat >"${work}/lane-state" <<'SH'
+#!/bin/sh
+printf '%s\n' "$1" >"${STUB_DIR}/state-origin"
+shift
+exec "$@"
+SH
+chmod +x "${work}/lane-state"
+state_origin="http://agentic-engineer-claude-lane-store.agentic-engineer.svc.cluster.local:8080"
+LANE_AGENT_ROLE=agentic-engineer LANE_MEMORY_STORE_ORIGIN="${state_origin}" call durable-role "${sign_in}" -p --output-format stream-json
+[[ "${status}" == 0 && "$(cat "${work}/durable-role/state-origin")" == "${state_origin}" && -s "${work}/durable-role/args" ]] ||
+  fail 'a streaming bound role did not run through its state store'
+LANE_MEMORY_STORE_ORIGIN="${state_origin}" call state-without-role "${sign_in}" -p --output-format stream-json
+[[ "${status}" != 0 && ! -e "${work}/state-without-role/curl" ]] ||
+  fail 'an unbound run reached sign-in with a state store'
+LANE_AGENT_ROLE=agentic-engineer LANE_MEMORY_STORE_ORIGIN="${state_origin}" call state-without-json "${sign_in}" -p --output-format text
+[[ "${status}" != 0 && ! -e "${work}/state-without-json/curl" ]] ||
+  fail 'a non-streaming run reached sign-in with a state store'
 
 LANE_AGENT_ROLE=agentic-engineer LANE_PLUGIN_OCI="${native_image}" call native-subscription "${sign_in}" -p \
   --plugin-dir /data/generated/plugin --plugin-dir "${native_plugin}" --mcp-config /data/extra

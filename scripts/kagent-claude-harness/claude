@@ -172,6 +172,12 @@ if [ "${lane_prompt}" = 1 ]; then
 fi
 
 lane_role="${LANE_AGENT_ROLE:-}"
+lane_state_origin="${LANE_MEMORY_STORE_ORIGIN:-}"
+if [ "${lane_prompt}" = 1 ] && [ "${LANE_MEMORY_STORE_ORIGIN+x}" = x ] &&
+  { [ -z "${lane_role}" ] || [ -z "${lane_state_origin}" ]; }; then
+  echo 'claude: a state store requires a bound role and a configured origin' >&2
+  exit 1
+fi
 if [ "${lane_prompt}" = 1 ] && [ -n "${lane_role}" ]; then
   # A bound deployment selects a role from the reviewed plugin before sign-in.
   case "${lane_role}" in
@@ -244,6 +250,7 @@ lane_must_be_on
 # bring other tools, other servers, or an end of the arguments set below.
 lane_given=""
 lane_resumed=0
+lane_state_stream=0
 lane_left=$#
 while [ "${lane_left}" -gt 0 ]; do
   lane_arg="$1"
@@ -302,6 +309,14 @@ while [ "${lane_left}" -gt 0 ]; do
       set -- "$@" "${lane_arg}" "${lane_value}"
       ;;
     --setting-sources) ;;
+    --output-format)
+      if [ -n "${lane_state_origin}" ] && { [ "${lane_state_stream}" = 1 ] || [ "${lane_value}" != stream-json ]; }; then
+        echo 'claude: a stateful run requires exactly one stream-json output format' >&2
+        exit 1
+      fi
+      lane_state_stream=1
+      set -- "$@" "${lane_arg}" "${lane_value}"
+      ;;
     --settings)
       if [ -n "${lane_given}" ] || [ -z "${lane_value}" ]; then
         echo "claude: not exactly one file of settings; nothing was run" >&2
@@ -312,6 +327,10 @@ while [ "${lane_left}" -gt 0 ]; do
     *) set -- "$@" "${lane_arg}" "${lane_value}" ;;
   esac
 done
+if [ -n "${lane_state_origin}" ] && [ "${lane_state_stream}" != 1 ]; then
+  echo 'claude: a stateful run requires stream-json output' >&2
+  exit 1
+fi
 if [ -n "${lane_role}" ]; then
   set -- "$@" --agent "agentic-engineering:${lane_role}"
 fi
@@ -370,7 +389,7 @@ lane_watch() {
 lane-network-check >"${TMPDIR:-/tmp}/lane-network-check" 2>/dev/null || true
 lane_must_be_on
 
-# Claude Code replaces this shell, so a cancel still reaches it. The redactors
+# The runtime replaces this shell, so a cancel still reaches it. The redactors
 # start first, without the sign-in, and end when Claude Code closes its output;
 # a stop of the whole group must not end them before they have passed it on.
 lane_pipes="$(mktemp -d "${TMPDIR:-/tmp}/lane.XXXXXX")"
@@ -396,5 +415,9 @@ fi
 export npm_config_logs_max=0
 export LANE_RUN="${lane_mark}"
 export CLAUDE_CODE_OAUTH_TOKEN
-exec /usr/local/libexec/claude-code/claude "$@" --plugin-dir "${plugin}" \
-  --strict-mcp-config --tools Bash,Read --setting-sources "" --settings "${lane_settings}" >&3 2>&4 3>&- 4>&-
+set -- /usr/local/libexec/claude-code/claude "$@" --plugin-dir "${plugin}" \
+  --strict-mcp-config --tools Bash,Read --setting-sources "" --settings "${lane_settings}"
+if [ -n "${lane_state_origin}" ]; then
+  set -- /usr/local/bin/lane-state "${lane_state_origin}" "$@"
+fi
+exec "$@" >&3 2>&4 3>&- 4>&-

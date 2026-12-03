@@ -61,7 +61,7 @@ jobs:
             set -eu
             test "$(command -v claude)" = /usr/local/bin/claude
             claude --version
-            for tool in gh jq yq curl git go kubectl node npm perl ksail flux; do command -v "${tool}"; done
+            for tool in gh jq yq curl git go kubectl node npm perl ksail flux lane-state; do command -v "${tool}"; done
             ksail --version
             flux --version
             go version
