@@ -26,6 +26,11 @@ FROM docker.io/alpine/k8s:1.37.2@sha256:7a82aeefea3d554a43a8676b137f2b88bae6c1fe
 # the highest `go` line of devantler-tech/monorepo's Go guards (1.26.11 today).
 FROM docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS go
 
+WORKDIR /src
+COPY cmd/lane-state/ ./lane-state/
+RUN CGO_ENABLED=0 go build -trimpath -o /lane-state \
+    ./lane-state/archive.go ./lane-state/main.go ./lane-state/store.go
+
 # ksail and the Flux CLI from their own release images, pinned by digest;
 # Renovate moves them. Both binaries are static, so they run on Alpine.
 FROM ghcr.io/devantler-tech/ksail:v7.216.91@sha256:c87b976dc60ed91511fd34c9ce483fe76d33e5739f7191fd4af938d0dfc20f29 AS ksail
@@ -118,6 +123,7 @@ RUN native=/opt/agent-plugins/agentic-engineering-native && \
 RUN mkdir -p /usr/local/libexec/claude-code && \
     mv /usr/local/bin/claude /usr/local/libexec/claude-code/claude
 COPY --chmod=0755 claude /usr/local/bin/claude
+COPY --from=go /lane-state /usr/local/bin/lane-state
 COPY --chmod=0755 lane-redact /usr/local/bin/lane-redact
 # What the signed-in lane's wrapper needs: Claude Code's own command sandbox, with the shim that makes
 # it work in gVisor in front of Alpine's bubblewrap, and the network report (devantler-tech/monorepo#4940).

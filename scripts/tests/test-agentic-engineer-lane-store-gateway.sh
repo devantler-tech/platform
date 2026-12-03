@@ -24,7 +24,8 @@ dir="${root}/k8s/bases/infrastructure/lane-store"
 # this test until the pin follows it.
 gateway_image='cr.agentgateway.dev/agentgateway:v1.7.0@sha256:60216aafb03d37f94e952ff3d51d2f630a65b10ecaebdc0a864882f92610c45b'
 gateway_chart='1.0.0'
-work="$(mktemp -d)"
+# An explicit template also makes BSD mktemp honor a Docker-visible TMPDIR.
+work="$(mktemp -d "${TMPDIR:-/tmp}/lane-store-gateway.XXXXXX")"
 network=''
 containers=()
 completed=0
@@ -50,7 +51,7 @@ fail() {
   printf 'FAIL: agentic-engineer lane store gateway: %s\n' "$1" >&2
   exit 1
 }
-for tool in curl docker yq; do
+for tool in curl docker go yq; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
 
@@ -168,6 +169,25 @@ put="$(curl -sS -o /dev/null -w '%{http_code}' -X PUT -H "${A}" -H "If: (${token
 [[ "${put}" == 201 ]] || fail "a PUT with the lease's token did not land: ${put}"
 [[ "$(reply folder MKCOL memory/archive/ -H "If: (${token})")" == 201 ]] || fail 'MKCOL with the lease token did not create a folder'
 [[ "$(reply released UNLOCK memory/ -H "Lock-Token: ${token}")" == 204 ]] || fail "UNLOCK did not release the lease: $(head -c 300 "${work}/released")"
+
+# Exercise the role harness's own client through the same pinned gateway and
+# store. A later process starts with an empty workspace and must recover the
+# cursor before it can return a successful native result.
+(cd "${root}" && go build -o "${work}/lane-state" ./scripts/kagent-claude-harness/cmd/lane-state)
+result='{"type":"result","subtype":"success"}'
+cat >"${work}/save-cursor.sh" <<'TURN'
+test ! -e "$LANE_MEMORY_DIR/cursor"
+printf %s checkpoint >"$LANE_MEMORY_DIR/cursor"
+printf '%s\n' "$1"
+TURN
+cat >"${work}/restore-cursor.sh" <<'TURN'
+test "$(cat "$LANE_MEMORY_DIR/cursor")" = checkpoint
+printf '%s\n' "$1"
+TURN
+[[ "$("${work}/lane-state" "${url}" /bin/sh -eu "${work}/save-cursor.sh" "${result}")" == "${result}" ]] ||
+  fail 'the stateful turn did not save its cursor'
+[[ "$("${work}/lane-state" "${url}" /bin/sh -eu "${work}/restore-cursor.sh" "${result}")" == "${result}" ]] ||
+  fail 'the next stateful turn did not restore the cursor'
 
 grep -Fq 'bash scripts/tests/test-agentic-engineer-lane-store-gateway.sh' "${root}/.github/workflows/ci.yaml" ||
   fail 'CI does not run this test'
