@@ -124,6 +124,9 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 	}
 	summary, err := classifyCorootClickHouseStorage(names, tables, replicas)
 	if err != nil {
+		if holds := quietClickHouseHoldSummary(replicas); holds != "" {
+			return none, fmt.Errorf("%w. Quiet Keeper checks failed on %s", err, holds)
+		}
 		return none, err
 	}
 	for ordinal := range summary.CopyConfirmation {
@@ -146,7 +149,11 @@ func (c client) readCorootClickHouseReplicas(ctx context.Context, member corootC
 		return nil, fmt.Errorf("could not confirm current Keeper state: %w", errCorootClickHouseStorage)
 	}
 	for i := range confirmed {
-		confirmed[i].quietKeeperRead = proveQuietClickHouseKeeperRead(rows[i], confirmed[i], members)
+		if confirmed[i].needsQuietKeeperRead() {
+			hold := quietClickHouseKeeperHold(rows[i], confirmed[i], members)
+			confirmed[i].quietKeeperHold = hold
+			confirmed[i].quietKeeperRead = hold == ""
+		}
 	}
 	return confirmed, nil
 }

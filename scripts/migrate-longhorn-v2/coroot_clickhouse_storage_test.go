@@ -183,7 +183,8 @@ func TestCorootClickHouseQuietQueueRequiresTwoCurrentKeeperReads(t *testing.T) {
 			if after.queueHoldReason() == "" {
 				t.Fatal("one observation must not qualify stale queue state")
 			}
-			after.quietKeeperRead = proveQuietClickHouseKeeperRead(first, after, members)
+			after.quietKeeperHold = quietClickHouseKeeperHold(first, after, members)
+			after.quietKeeperRead = after.quietKeeperHold == ""
 			if (after.queueHoldReason() == "") != tt.pass {
 				t.Fatalf("unexpected quiet Keeper proof: %q", after.queueHoldReason())
 			}
@@ -237,6 +238,17 @@ func TestCorootClickHouseQuietQueueRechecksTheErrorLedger(t *testing.T) {
 		}
 		if (rows[0].queueHoldReason() != "") != newerError {
 			t.Fatal("the last error ledger must decide whether the quiet proof qualifies")
+		}
+		if newerError && !strings.Contains(rows[0].queueHoldReason(), "local Keeper error changed between samples") {
+			t.Fatal("the refusal must identify the changed local error ledger")
+		}
+		report := quietClickHouseHoldSummary([2][]corootClickHouseReplica{rows, rows})
+		if newerError && (!strings.Contains(report, "member 0, 1 tables") || !strings.Contains(report, "member 1, 1 tables") ||
+			strings.Contains(report, replica.Name) || strings.Contains(report, replica.KeeperPath)) {
+			t.Fatalf("the refusal should count both members without exposing database details: %q", report)
+		}
+		if !newerError && report != "" {
+			t.Fatalf("a successful proof produced a refusal: %q", report)
 		}
 	}
 }
