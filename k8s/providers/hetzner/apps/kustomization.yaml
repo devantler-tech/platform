@@ -99,19 +99,6 @@ patches:
       name: umami-db
       namespace: umami
     path: umami/patches/grant-pg-monitor.yaml
-  # Umami's provisioners preserve labels and remove the legacy prune
-  # annotation from the Lease. Let Flux set the protection label on the
-  # existing Lease without claiming any holder fields (#7000).
-  - patch: |
-      apiVersion: coordination.k8s.io/v1
-      kind: Lease
-      metadata:
-        name: umami-provision-tenants
-        namespace: umami
-        labels:
-          kustomize.toolkit.fluxcd.io/prune: disabled
-        annotations:
-          kustomize.toolkit.fluxcd.io/ssa: Merge
   # User namespaces (hostUsers: false) — enabled for the proven prod apps. These
   # namespace-label patches opt proven-stateless workloads into the
   # add-security-context Kyverno rule. Local/CI stays out, and so do stateful
