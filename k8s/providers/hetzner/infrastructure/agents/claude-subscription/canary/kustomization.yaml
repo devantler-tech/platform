@@ -1,0 +1,32 @@
+---
+# The manual canary keeps the image, identity and snapshots it was proved on.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../binding/
+patches:
+  - path: agent-template.yaml
+    target:
+      kind: AgentTemplate
+      name: claude
+    options:
+      allowNameChange: true
+  - target:
+      kind: Agent
+      name: claude
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: claude-engineer
+      - op: replace
+        path: /spec/template/ref/name
+        value: claude-engineer
+      - op: replace
+        path: /spec/harnessRef/name
+        value: claude-subscription
+  - path: harness.yaml
+    target:
+      kind: Harness
+      name: claude
+    options:
+      allowNameChange: true

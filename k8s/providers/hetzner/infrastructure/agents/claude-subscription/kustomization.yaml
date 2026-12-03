@@ -11,11 +11,9 @@ resources:
   - cilium-network-policy.yaml
   - worker-pool.yaml
   - model-config.yaml
-  - harness.yaml
   - egress-policy-sign-in.yaml
   - egress-policy-github.yaml
-  - agent-template.yaml
-  - agent.yaml
   - external-secret-sign-in.yaml
+  - canary/
   - roles/agentic-engineer/
   - roles/agent-improver/

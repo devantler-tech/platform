@@ -20,7 +20,7 @@
 # the plugin appears. The project's surveyor hook finds the plugin through the
 # runtime's plugin registry, which --plugin-dir does not write, and refuses every
 # surveyor command without a record; so the registry gets a user-scope record
-# naming the baked-in copy. The hook still checks every file it runs against the
+# naming the selected copy. The hook still checks every file it runs against the
 # pinned digests, and Claude Code does not load a plugin from that record. The
 # guard also requires GH_TELEMETRY=0 before any gh read.
 #
@@ -51,7 +51,6 @@
 set -eu
 lane_provider_names='(ANTHROPIC|AWS|AZURE|CLAUDE_CODE_USE|CLAUDE_CODE_SKIP|CLOUD_ML|GOOGLE|GCLOUD|OPENAI|VERTEX)_[A-Za-z0-9_]*|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_API_[A-Za-z0-9_]*'
 lane_prepare_prompt_run() {
-  plugin=/opt/agent-plugins/agentic-engineering
   plugin_id=agentic-engineering@devantler-plugins
   checkout=/data/workspace/monorepo
   repo_url=https://github.com/devantler-tech/monorepo.git
@@ -83,7 +82,10 @@ lane_prepare_prompt_run() {
   registry="${CLAUDE_CONFIG_DIR:-${HOME:?}/.claude}/plugins/installed_plugins.json"
   mkdir -p "$(dirname "${registry}")"
   [ -s "${registry}" ] || printf '{"version":2,"plugins":{}}\n' >"${registry}"
-  jq -e --arg id "${plugin_id}" '(.plugins[$id] // []) | length > 0' "${registry}" >/dev/null 2>&1 ||
+  jq -e --arg id "${plugin_id}" --arg path "${plugin}" --argjson native "${lane_native_plugin}" '
+    (.plugins[$id] // []) |
+    if $native == 1 then length == 1 and .[0].installPath == $path else length > 0 end
+  ' "${registry}" >/dev/null 2>&1 ||
     jq --arg id "${plugin_id}" --arg path "${plugin}" \
       --arg version "$(jq -r .version "${plugin}/.claude-plugin/plugin.json")" \
       '.plugins[$id] = [{scope: "user", installPath: $path, version: $version}]' \
@@ -107,6 +109,38 @@ for lane_arg in "$@"; do
     -p | --print) lane_prompt=1 ;;
   esac
 done
+lane_plugin_subpath=opt/agent-plugins/agentic-engineering
+plugin=/${lane_plugin_subpath}
+lane_native_plugin=0
+if [ "${lane_prompt}" = 1 ] && [ "${LANE_PLUGIN_OCI+x}" = x ]; then
+  # kagent binds digest-pinned plugin images read-only under the SHA-256 of
+  # the image reference. Require the exact directory the controller passed.
+  lane_plugin_prefix=ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:
+  if [ "${#LANE_PLUGIN_OCI}" -ne "$((${#lane_plugin_prefix} + 64))" ] ||
+    ! printf '%s\n' "${LANE_PLUGIN_OCI}" |
+      grep -Eq '^ghcr\.io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}$'; then
+    echo 'claude: invalid native plugin image reference' >&2
+    exit 1
+  fi
+  lane_artifact_hash="$(printf '%s' "${LANE_PLUGIN_OCI}" | sha256sum)"
+  plugin="/run/kagent/artifacts/${lane_artifact_hash%% *}/${lane_plugin_subpath}"
+  lane_previous=""
+  lane_plugin_args=0
+  for lane_arg in "$@"; do
+    if [ "${lane_previous}" = --plugin-dir ] && [ "${lane_arg}" = "${plugin}" ]; then
+      lane_plugin_args=$((lane_plugin_args + 1))
+    fi
+    lane_previous="${lane_arg}"
+  done
+  if [ "${lane_plugin_args}" -ne 1 ] ||
+    [ "$(realpath -- "${plugin}" 2>/dev/null)" != "${plugin}" ] ||
+    [ -w "${plugin}" ] || [ -w "${plugin}/.claude-plugin/plugin.json" ] || [ -e "${plugin}/plugin.json" ] ||
+    ! jq -e '.name == "agentic-engineering"' "${plugin}/.claude-plugin/plugin.json" >/dev/null 2>&1; then
+    echo 'claude: the reviewed native plugin was not mounted exactly once' >&2
+    exit 1
+  fi
+  lane_native_plugin=1
+fi
 if [ "${lane_prompt}" = 1 ]; then
   lane_value=0
   for lane_arg in "$@"; do
@@ -126,7 +160,7 @@ fi
 
 lane_role="${LANE_AGENT_ROLE:-}"
 if [ "${lane_prompt}" = 1 ] && [ -n "${lane_role}" ]; then
-  # A bound deployment selects a role from the reviewed image before sign-in.
+  # A bound deployment selects a role from the reviewed plugin before sign-in.
   case "${lane_role}" in
     agentic-engineer | agent-improver) ;;
     *)
@@ -138,8 +172,8 @@ if [ "${lane_prompt}" = 1 ] && [ -n "${lane_role}" ]; then
     echo "claude: a scheduled role requires subscription sign-in; nothing was run" >&2
     exit 1
   fi
-  if [ ! -f "/opt/agent-plugins/agentic-engineering/agents/${lane_role}.agent.md" ]; then
-    echo "claude: the reviewed role is missing from the image; nothing was run" >&2
+  if [ ! -f "${plugin}/agents/${lane_role}.agent.md" ]; then
+    echo "claude: the reviewed role is missing from the plugin; nothing was run" >&2
     exit 1
   fi
 fi
@@ -147,7 +181,9 @@ fi
 if [ -z "${LANE_SIGN_IN_URL+set}" ]; then
   if [ "${lane_prompt}" = 1 ]; then
     lane_prepare_prompt_run
-    exec /usr/local/libexec/claude-code/claude "$@" --plugin-dir /opt/agent-plugins/agentic-engineering
+    if [ "${lane_native_plugin}" = 0 ]; then
+      set -- "$@" --plugin-dir "${plugin}"
+    fi
   fi
   exec /usr/local/libexec/claude-code/claude "$@"
 fi
@@ -232,8 +268,15 @@ while [ "${lane_left}" -gt 0 ]; do
       ;;
   esac
   case "${lane_arg}" in
-    --agents | --plugin-dir | --mcp-config)
-      # For a bound role, only the baked plugin and the restricted tools below
+    --plugin-dir)
+      # The checked native path is added once below. The unbound legacy canary
+      # retains the controller's default paths.
+      if [ "${lane_native_plugin}" = 0 ] && [ -z "${lane_role}" ]; then
+        set -- "$@" "${lane_arg}" "${lane_value}"
+      fi
+      ;;
+    --agents | --mcp-config)
+      # For a bound role, only the reviewed plugin and the restricted tools below
       # are loaded. The controller's default paths still serve the canary.
       if [ -z "${lane_role}" ]; then set -- "$@" "${lane_arg}" "${lane_value}"; fi
       ;;
@@ -340,5 +383,5 @@ fi
 export npm_config_logs_max=0
 export LANE_RUN="${lane_mark}"
 export CLAUDE_CODE_OAUTH_TOKEN
-exec /usr/local/libexec/claude-code/claude "$@" --plugin-dir /opt/agent-plugins/agentic-engineering \
+exec /usr/local/libexec/claude-code/claude "$@" --plugin-dir "${plugin}" \
   --strict-mcp-config --tools Bash,Read --setting-sources "" --settings "${lane_settings}" >&3 2>&4 3>&- 4>&-
