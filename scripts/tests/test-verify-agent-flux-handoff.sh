@@ -2,6 +2,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+REAL_KUBECTL="$(command -v kubectl)"
+export REAL_KUBECTL
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 mkdir "${work}/bin"
@@ -58,7 +60,15 @@ case "${1}" in
             if [[ "${ADOPTION_PHASE}" == after-reconcile || "${ADOPTION_CASE}" == already-released-protection ]]; then
               harness_uid=harness-uid
               if [[ "${ADOPTION_CASE}" == replaced-protection ]]; then harness_uid=changed-uid; fi
-              printf '%s|flux-system|infrastructure|<no value>\n' "${harness_uid}"
+              jq -n --arg uid "${harness_uid}" --arg test "${ADOPTION_CASE}" '
+                {apiVersion:"api.kagent.dev/v1alpha3", kind:"Harness",
+                 metadata:{name:"claude", uid:$uid, labels:{"kustomize.toolkit.fluxcd.io/namespace":"flux-system",
+                                                            "kustomize.toolkit.fluxcd.io/name":"infrastructure"}}} |
+                if $test=="unowned-protection" then del(.metadata.labels)
+                elif $test=="still-protected-protection" then
+                  .metadata.annotations={"kustomize.toolkit.fluxcd.io/prune":"disabled"}
+                else . end' |
+                "${REAL_KUBECTL}" patch --local --type=merge -p '{}' -f - -o "${@: -1}"
             else
               printf 'harness-uid|flux-system|infrastructure|disabled\n'
             fi
@@ -173,10 +183,12 @@ done
 
 verify before-publish release-protection
 verify after-reconcile release-protection
-if verify after-reconcile replaced-protection; then
-  printf 'Accepted a changed UID while restoring normal pruning\n' >&2
-  exit 1
-fi
+for bad in replaced-protection unowned-protection still-protected-protection; do
+  if verify after-reconcile "${bad}"; then
+    printf 'Accepted invalid pruning readback: %s\n' "${bad}" >&2
+    exit 1
+  fi
+done
 verify before-publish already-released-protection
 if verify before-publish previous-owner-protection; then
   printf 'Released prune protection while the prior owner still recorded the object\n' >&2

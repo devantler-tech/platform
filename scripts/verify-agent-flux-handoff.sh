@@ -13,7 +13,10 @@ snapshot="$2"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
-metadata='{{.metadata.uid}}|{{index .metadata.labels "kustomize.toolkit.fluxcd.io/namespace"}}|{{index .metadata.labels "kustomize.toolkit.fluxcd.io/name"}}|{{index .metadata.annotations "kustomize.toolkit.fluxcd.io/prune"}}'
+# A live object can omit the entire map when Flux clears its last annotation.
+metadata='{{.metadata.uid}}|'
+metadata+='{{with .metadata.labels}}{{index . "kustomize.toolkit.fluxcd.io/namespace"}}|{{index . "kustomize.toolkit.fluxcd.io/name"}}{{else}}<no value>|<no value>{{end}}|'
+metadata+='{{with .metadata.annotations}}{{index . "kustomize.toolkit.fluxcd.io/prune"}}{{else}}<no value>{{end}}'
 
 # A live NotFound alone cannot distinguish a new object from one that has
 # disappeared. Use the complete inventories of the currently verified source.
@@ -152,7 +155,7 @@ for cohort in kagent-crds substrate-crds agents; do
     fi
     IFS='|' read -r uid owner_namespace owner protection <<<"${result}"
     if [[ "${protection}" == '<no value>' ]]; then protection=-; fi
-    if [[ -z "${uid}" ]]; then
+    if [[ -z "${uid}" || "${uid}" == '<no value>' ]]; then
       printf 'Missing live identity for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
       exit 1
     fi
