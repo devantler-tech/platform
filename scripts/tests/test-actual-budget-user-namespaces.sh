@@ -158,10 +158,13 @@ diff -u "${scratch_dir}/off-workload.json" "${scratch_dir}/normalized-workload.j
 jq -e '[.[] | select(.kind == "Deployment") |
   .spec.strategy.type == "Recreate" and .spec.replicas == 1 and
   (.spec.template.spec.containers | length) == 2 and
+  .spec.template.spec.volumes[0].name == "data" and
   (.spec.template.spec.volumes | map(select(has("persistentVolumeClaim")) |
       {(.name): .persistentVolumeClaim}) | add) == {
     "data": {"claimName": "actual-budget-data-v2"}} and
   (.spec.template.spec | has("initContainers") | not)] == [true]' \
   "${scratch_dir}/on-workload.json" >/dev/null || fail 'one writer must serve only the V2 claim'
+jq -e 'all(.[]; .kind != "PersistentVolumeClaim")' "${scratch_dir}/on-workload.json" >/dev/null ||
+  fail 'the production chart must use its existing V2 claim without provisioning a claim'
 
 printf 'PASS: Actual Budget runs in its own user namespace in production; the setting changes only hostUsers and enforcement, and rollback preserves storage\n'
