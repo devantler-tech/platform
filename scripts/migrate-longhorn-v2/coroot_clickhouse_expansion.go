@@ -16,6 +16,7 @@ const (
 	corootClickHouseMaximumGiB           = 43
 	corootClickHouseResizeMargin         = 256 << 20
 	corootClickHouseExpandOperation      = "expand-coroot-v2-clickhouse-source"
+	corootClickHouseExpansionObservation = "observe-coroot-v2-clickhouse-expansion"
 	corootClickHouseExpandAnnotation     = "storage.platform.devantler.tech/coroot-clickhouse-source-expansion"
 	corootClickHouseExpandAnnotationPath = "/metadata/annotations/storage.platform.devantler.tech~1coroot-clickhouse-source-expansion"
 )
@@ -80,6 +81,14 @@ func authorizeCorootClickHouseExpansion(getenv func(string) string) (string, err
 	return input.Digest, nil
 }
 
+func authorizeCorootClickHouseExpansionObservation(getenv func(string) string) error {
+	if getenv("LONGHORN_V2_OPERATION") != corootClickHouseExpansionObservation ||
+		getenv("LONGHORN_V2_NODE") != "" || getenv("LONGHORN_V2_DATABASE") != "" {
+		return errCorootClickHouseExpansion
+	}
+	return authorizeWorkflow(getenv, corootClickHouseExpansionObservation)
+}
+
 func readCorootClickHouseExpansionPlan(ctx context.Context, c client, sources corootClickHouseSourceSet) (uint64, uint64, error) {
 	target, peer := sources.Members[0], sources.Members[1]
 	raw, err := c.readCorootClickHouseCatalog(ctx, peer, corootClickHouseQueueQuery)
@@ -138,75 +147,96 @@ FROM system.disks
 WHERE name = 'default' AND path = '/var/lib/clickhouse/'
 LIMIT 2 FORMAT JSONEachRow`
 
-func runCorootClickHouseExpansion(ctx context.Context, c client, run, source, scope string) (uint64, error) {
-	if c.context != "admin@prod" || !validBenchmarkOwner(run, source) || !retentionDigest.MatchString(scope) ||
-		sourceCurrent(ctx, c.run, source) != nil {
-		return 0, errCorootClickHouseExpansion
+type corootClickHouseExpansionQualification struct {
+	Sources               corootClickHouseSourceSet
+	Claim                 object
+	Confirmation          string
+	SizeGiB, OriginalDisk uint64
+}
+
+func qualifyCorootClickHouseExpansion(ctx context.Context, c client, source string) (corootClickHouseExpansionQualification, error) {
+	var none corootClickHouseExpansionQualification
+	if c.context != "admin@prod" || sourceCurrent(ctx, c.run, source) != nil {
+		return none, errCorootClickHouseExpansion
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-	defer cancel()
 	before, err := readCorootClickHouseSources(ctx, c)
 	if err != nil || before.Members[0].ExpandedGiB != 0 || before.Members[1].ExpandedGiB != 0 {
-		return 0, errCorootClickHouseExpansion
+		return none, errCorootClickHouseExpansion
 	}
 	confirmation, err := corootClickHouseCopyConfirmation(before, 0)
-	if err != nil || confirmation != scope {
-		return 0, errCorootClickHouseExpansion
+	if err != nil {
+		return none, err
 	}
 	budget, err := readCorootClickHouseBudget(ctx, c, before)
 	if err != nil {
-		return 0, err
+		return none, err
 	}
 	storageClass, err := c.get(ctx, "storageclass", "", "hcloud", false)
 	if err != nil || !recoveredNativeObject(storageClass, "storage.k8s.io/v1", "StorageClass", "") ||
 		text(storageClass, "metadata", "name") != "hcloud" || text(storageClass, "provisioner") != hetznerCSIDriver ||
 		value(storageClass, "allowVolumeExpansion") != true {
-		return 0, errCorootClickHouseExpansion
+		return none, errCorootClickHouseExpansion
 	}
 	target := before.Members[0]
 	if err := verifyCorootClickHouseNativeCapacity(ctx, c, target, corootClickHouseSourceGiB); err != nil {
-		return 0, err
+		return none, err
 	}
 	claim, err := c.get(ctx, "persistentvolumeclaim", corootClickHouseNamespace, target.Volume.Claim, false)
 	if err != nil || !recoveredNativeObject(claim, "v1", "PersistentVolumeClaim", corootClickHouseNamespace) ||
 		text(claim, "metadata", "uid") != target.Volume.ClaimUID || text(claim, "metadata", "resourceVersion") != target.Volume.ClaimVersion ||
 		text(claim, "spec", "storageClassName") != "hcloud" || text(claim, "spec", "resources", "requests", "storage") != "35Gi" ||
 		value(claim, "metadata", "annotations", corootClickHouseExpandAnnotation) != nil {
-		return 0, errCorootClickHouseExpansion
+		return none, errCorootClickHouseExpansion
 	}
 	pv, err := c.get(ctx, "persistentvolume", "", target.Volume.PV, false)
 	if err != nil || text(pv, "metadata", "uid") != target.Volume.PVUID ||
 		text(pv, "metadata", "resourceVersion") != target.Volume.PVVersion || text(pv, "spec", "csi", "fsType") != "ext4" {
-		return 0, errCorootClickHouseExpansion
+		return none, errCorootClickHouseExpansion
 	}
 	next, diskBytes, err := readCorootClickHouseExpansionPlan(ctx, c, before)
 	if err != nil {
-		return 0, err
+		return none, err
 	}
 	current, err := readCorootClickHouseSources(ctx, c)
 	if err != nil || current != before {
-		return 0, errCorootClickHouseExpansion
+		return none, errCorootClickHouseExpansion
 	}
 	currentBudget, err := readCorootClickHouseBudget(ctx, c, current)
-	if err != nil || currentBudget != budget {
+	if err != nil || currentBudget != budget || sourceCurrent(ctx, c.run, source) != nil {
+		return none, errCorootClickHouseExpansion
+	}
+	return corootClickHouseExpansionQualification{
+		Sources: before, Claim: claim, Confirmation: confirmation, SizeGiB: next, OriginalDisk: diskBytes,
+	}, nil
+}
+
+func runCorootClickHouseExpansion(ctx context.Context, c client, run, source, scope string) (uint64, error) {
+	if !validBenchmarkOwner(run, source) || !retentionDigest.MatchString(scope) {
 		return 0, errCorootClickHouseExpansion
 	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	qualified, err := qualifyCorootClickHouseExpansion(ctx, c, source)
+	if err != nil || qualified.Confirmation != scope {
+		return 0, errors.Join(err, errCorootClickHouseExpansion)
+	}
+	target := qualified.Sources.Members[0]
 	record := corootClickHouseExpansionRecord{
 		Run: run, Source: source, Scope: scope, ClaimUID: target.Volume.ClaimUID,
-		PVUID: target.Volume.PVUID, Handle: target.Volume.Handle, SizeGiB: next,
+		PVUID: target.Volume.PVUID, Handle: target.Volume.Handle, SizeGiB: qualified.SizeGiB,
 	}
-	if err := requestCorootClickHouseExpansion(ctx, c, source, claim, record); err != nil {
+	if err := requestCorootClickHouseExpansion(ctx, c, source, qualified.Claim, record); err != nil {
 		return 0, err
 	}
 	if err := waitReadyWithin(ctx, 7*time.Minute, func(ctx context.Context) error {
-		return verifyCorootClickHouseExpansion(ctx, c, before, next, diskBytes)
+		return verifyCorootClickHouseExpansion(ctx, c, qualified.Sources, qualified.SizeGiB, qualified.OriginalDisk)
 	}); err != nil {
 		return 0, err
 	}
 	if err := sourceCurrent(ctx, c.run, source); err != nil {
 		return 0, err
 	}
-	return next, nil
+	return qualified.SizeGiB, nil
 }
 
 func requestCorootClickHouseExpansion(ctx context.Context, c client, source string, claim object, record corootClickHouseExpansionRecord) error {
@@ -240,6 +270,10 @@ func verifyCorootClickHouseExpansion(ctx context.Context, c client, before coroo
 		rows[0].TotalBytes < diskBytes+(next-corootClickHouseSourceGiB)*recoveryGiB-corootClickHouseResizeMargin ||
 		rows[0].TotalBytes > next*recoveryGiB {
 		return fmt.Errorf("the original ClickHouse process has yet to see the expanded filesystem: %w", errCorootClickHouseExpansion)
+	}
+	current, err := readCorootClickHouseSources(ctx, c)
+	if err != nil || current != after {
+		return fmt.Errorf("a ClickHouse process or storage identity changed during the filesystem read: %w", errCorootClickHouseExpansion)
 	}
 	return nil
 }
