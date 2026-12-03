@@ -5,4 +5,4 @@ metadata:
   name: claude-subscription
 spec:
   workload:
-    image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:2f2d9fa42dca425856b5062a45db694fada9d11e692b12089034fa329508ee13
+    image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:00dc0097b7be8909c03c570e9254edf67aff61fa1248ec818ac1ab5acdf2266f
