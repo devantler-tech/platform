@@ -12,12 +12,12 @@ spec:
         header: Authorization
         prefix: "Bearer "
         secretKeyRef:
-          name: brokered-github-token
+          name: github-token
           key: token
     - origin: https://github.com
       authentication:
         header: Authorization
         prefix: "Basic "
         secretKeyRef:
-          name: brokered-github-token
+          name: github-token
           key: basic
