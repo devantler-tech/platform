@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
@@ -117,11 +118,18 @@ func probeSignInCopyFence(ctx context.Context, c *http.Client, endpoint *url.URL
 	}
 	if authorizedPod != nil {
 		status, raw, err := benchmarkAdmissionRequest(ctx, c, endpoint, resource, http.MethodPost, "application/json", authorizedPod)
+		if err != nil {
+			return errors.New("the exact Codex sign-in Pod dry-run request failed")
+		}
+		if status != http.StatusCreated {
+			return fmt.Errorf("the serving API refused the exact Codex sign-in Pod dry-run (HTTP %d)", status)
+		}
 		var admitted object
-		if err != nil || status != http.StatusCreated || strictjson.Validate(raw, nil) != nil ||
-			json.Unmarshal(raw, &admitted) != nil ||
-			!matchStorageCopyVolumePodShape(admitted, authorizedPod, signInCopyNamespace, signInCopyOwner) {
-			return errors.New("the serving API did not admit the exact Codex sign-in copy pod in dry-run")
+		if strictjson.Validate(raw, nil) != nil || json.Unmarshal(raw, &admitted) != nil {
+			return errors.New("the serving API returned an invalid Codex sign-in Pod dry-run response")
+		}
+		if field := storageCopyVolumePodShapeMismatch(admitted, authorizedPod, signInCopyNamespace, signInCopyOwner); field != "" {
+			return fmt.Errorf("the Codex sign-in Pod dry-run changed %s", field)
 		}
 	}
 	return nil

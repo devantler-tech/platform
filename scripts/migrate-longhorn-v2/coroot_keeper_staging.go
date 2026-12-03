@@ -101,6 +101,10 @@ func matchStorageCopyVolumePod(observed, created, desired object, namespace, own
 
 // A CREATE dry-run can prove admission defaults but has no persisted version.
 func matchStorageCopyVolumePodShape(observed, desired object, namespace, ownershipAnnotation string) bool {
+	return storageCopyVolumePodShapeMismatch(observed, desired, namespace, ownershipAnnotation) == ""
+}
+
+func storageCopyVolumePodShapeMismatch(observed, desired object, namespace, ownershipAnnotation string) string {
 	if text(observed, "apiVersion") != "v1" || text(observed, "kind") != "Pod" ||
 		text(observed, "metadata", "namespace") != namespace || value(observed, "metadata", "deletionTimestamp") != nil ||
 		text(observed, "metadata", "name") != text(desired, "metadata", "name") ||
@@ -109,30 +113,30 @@ func matchStorageCopyVolumePodShape(observed, desired object, namespace, ownersh
 		text(observed, "metadata", "annotations", ownershipAnnotation) != text(desired, "metadata", "annotations", ownershipAnnotation) ||
 		value(observed, "spec", "hostNetwork") == true || value(observed, "spec", "hostPID") == true ||
 		value(observed, "spec", "hostIPC") == true || value(observed, "spec", "ephemeralContainers") != nil {
-		return false
+		return "Pod identity, ownership, or host isolation"
 	}
 	for _, key := range []string{"affinity", "securityContext", "volumes", "automountServiceAccountToken", "enableServiceLinks", "hostUsers", "restartPolicy", "activeDeadlineSeconds"} {
 		if !reflect.DeepEqual(value(observed, "spec", key), value(desired, "spec", key)) {
-			return false
+			return "spec." + key
 		}
 	}
 	for _, key := range []string{"containers", "initContainers"} {
 		got, _ := value(observed, "spec", key).([]any)
 		want, _ := value(desired, "spec", key).([]any)
 		if len(got) != len(want) {
-			return false
+			return "spec." + key + " count"
 		}
 		for i, expected := range want {
 			have, _ := got[i].(object)
 			spec, _ := expected.(object)
 			for _, field := range []string{"name", "image", "command", "args", "env", "envFrom", "volumeMounts", "volumeDevices", "securityContext", "lifecycle"} {
 				if !reflect.DeepEqual(have[field], spec[field]) {
-					return false
+					return "spec." + key + "." + field
 				}
 			}
 		}
 	}
-	return true
+	return ""
 }
 
 func readCorootKeeperV2Attachment(ctx context.Context, c client, claim object, node string, disks []cnpgRecoveryDiskBinding) (benchmarkResource, benchmarkResource, error) {
