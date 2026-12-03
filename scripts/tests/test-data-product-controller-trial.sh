@@ -26,7 +26,7 @@ yq ea -o=json '[.]' "${scratch}/controllers.yaml" >"${scratch}/controllers.json"
 # The publisher host follows the Helm runtime. The independently released probe must
 # render the exact checked-out immutable declaration, without overlay drift.
 probe_image="$(yq -o=json '.spec.template.spec.containers' \
-  "${root_dir}/k8s/bases/infrastructure/controllers/data-product-controller/deployment-contract-probe.yaml" |
+  "${root_dir}/k8s/bases/infrastructure/controllers/khoist/deployment-contract-probe.yaml" |
   jq -ers 'if length==1 and (.[0]|type=="array" and length==1) and .[0][0].name=="contract-probe" and
     (.[0][0].image|type=="string" and test("^ghcr.io/devantler-tech/(data-product-controller|khoist)(:[0-9]+\\.[0-9]+\\.[0-9]+)?@sha256:[0-9a-f]{64}$"))
     then .[0][0].image else error("invalid probe declaration") end')"
@@ -218,7 +218,7 @@ for ownership in apps infrastructure; do
       ;;
     infrastructure)
       active_file="${legacy_infrastructure}"
-      component_path=../../../bases/infrastructure/controllers/data-product-controller/
+      component_path=../../../bases/infrastructure/controllers/khoist/
       ;;
   esac
   COMPONENT_PATH="${component_path}" yq -i '.resources += [strenv(COMPONENT_PATH)]' "${active_file}"

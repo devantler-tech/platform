@@ -4729,7 +4729,7 @@ jobs:
         run: |
           apps_trial="$(yq -er '[.resources[] | select(. == "data-product-controller/")] | length' k8s/bases/apps/kustomization.yaml)"
           infrastructure_trial="$(yq -er '[.resources[] | select(
-            . == "../../../bases/infrastructure/controllers/data-product-controller/")] | length' k8s/providers/hetzner/infrastructure/kustomization.yaml)"
+            . == "../../../bases/infrastructure/controllers/khoist/")] | length' k8s/providers/hetzner/infrastructure/kustomization.yaml)"
           trial_active="$((apps_trial + infrastructure_trial))"
           case "$trial_active" in
             1)

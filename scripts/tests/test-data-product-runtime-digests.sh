@@ -7,12 +7,12 @@ root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 scratch="$(mktemp -d)"
 trap 'rm -rf "${scratch}"' EXIT
 mkdir -p "${scratch}/bin" "${scratch}/scripts" "${scratch}/k8s/clusters/prod/bootstrap" \
-  "${scratch}/k8s/bases/infrastructure/controllers/data-product-controller" \
+  "${scratch}/k8s/bases/infrastructure/controllers/khoist" \
   "${scratch}/k8s/providers/hetzner/infrastructure/controllers/flux-instance"
 for file in k8s/clusters/prod/bootstrap/config-map.yaml \
-  k8s/bases/infrastructure/controllers/data-product-controller/helm-release.yaml \
-  k8s/bases/infrastructure/controllers/data-product-controller/deployment-contract-probe.yaml \
-  k8s/bases/infrastructure/controllers/data-product-controller/oci-repository.yaml \
+  k8s/bases/infrastructure/controllers/khoist/helm-release.yaml \
+  k8s/bases/infrastructure/controllers/khoist/deployment-contract-probe.yaml \
+  k8s/bases/infrastructure/controllers/khoist/oci-repository.yaml \
   k8s/providers/hetzner/infrastructure/controllers/flux-instance/flux-instance.yaml; do
   cp "${root_dir}/${file}" "${scratch}/${file}"
 done
@@ -24,9 +24,9 @@ probe_index="sha256:$(printf 'e%.0s' {1..64})"
 probe_child="sha256:$(printf 'f%.0s' {1..64})"
 probe_image="ghcr.io/devantler-tech/khoist:9.0.5@${probe_index}"
 export probe_index probe_child probe_image
-probe_manifest="${scratch}/k8s/bases/infrastructure/controllers/data-product-controller/deployment-contract-probe.yaml"
+probe_manifest="${scratch}/k8s/bases/infrastructure/controllers/khoist/deployment-contract-probe.yaml"
 probe_image="$probe_image" yq -i '.spec.template.spec.containers[0].image = strenv(probe_image)' "$probe_manifest"
-image_manifest="${scratch}/k8s/bases/infrastructure/controllers/data-product-controller/helm-release.yaml"
+image_manifest="${scratch}/k8s/bases/infrastructure/controllers/khoist/helm-release.yaml"
 index="$index" yq -i '.spec.values.image.digest = strenv(index)' "$image_manifest"
 yq -r '.runs.steps[] | select(.name == "Verify the deployed data product UI release") | .run' \
   "${root_dir}/.github/actions/deploy-prod/action.yml" >"${scratch}/verify.sh"
