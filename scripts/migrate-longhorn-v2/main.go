@@ -76,6 +76,8 @@ func main() {
 		authorization = authorizeCorootApplicationObservation(os.Getenv)
 	case corootClickHouseStageOperation:
 		_, _, authorization = authorizeCorootClickHouseStage(os.Getenv)
+	case corootApplicationStageOperation:
+		_, _, authorization = authorizeCorootApplicationStage(os.Getenv)
 	case signInCopyOperation:
 		_, _, authorization = authorizeSignInCopy(os.Getenv)
 	case corootKeeperCutoverOperation:
@@ -402,6 +404,26 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("COROOT_CLICKHOUSE_STAGE=VERIFIED ordinal=%d replicas=3 source=UNCHANGED\n", ordinal)
+		return
+	}
+	if operation == corootApplicationStageOperation {
+		ordinal, confirmation, err := authorizeCorootApplicationStage(os.Getenv)
+		token := os.Getenv("HCLOUD_TOKEN")
+		if err == nil && token == "" {
+			err = errCorootApplicationStage
+		}
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
+				return readOpenBaoProviderVolume(ctx, nil, token, handle)
+			}
+			_, err = runCorootApplicationStage(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), ordinal, confirmation)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("COROOT_APPLICATION_V2_STAGE=VERIFIED ordinal=%d replicas=3 source=UNCHANGED\n", ordinal)
 		return
 	}
 	if operation == signInCopyOperation {

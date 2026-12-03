@@ -91,11 +91,15 @@ func runCorootApplicationObservation(ctx context.Context, source, token string) 
 	if err := sourceCurrent(ctx, c.run, source); err != nil {
 		return "", err
 	}
+	return corootApplicationScope(after)
+}
+
+func corootApplicationScope(sources corootApplicationSources) (string, error) {
 	scope, err := json.Marshal(struct {
 		Version     int
 		Sources     corootApplicationSources
 		Destination string
-	}{1, after, corootApplicationVolumeSize})
+	}{1, sources, corootApplicationVolumeSize})
 	if err != nil {
 		return "", err
 	}
