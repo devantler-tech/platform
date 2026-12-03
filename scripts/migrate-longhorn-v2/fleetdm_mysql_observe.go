@@ -29,7 +29,7 @@ SELECT @@server_uuid, SUBSTRING_INDEX(@@version, '-', 1),
        SUBSTRING_INDEX(CURRENT_USER(), '@', 1) = 'fleet_server',
        (SELECT COUNT(*) FROM information_schema.tables
         WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'
-          AND table_name IN ('hosts', 'users'));`
+          AND CONCAT(table_schema, '.', table_name) IN ('fleet.hosts', 'fleet.users'));`
 )
 
 var errFleetDMMySQLSource = errors.New("the running Fleet MySQL source cannot be verified")
