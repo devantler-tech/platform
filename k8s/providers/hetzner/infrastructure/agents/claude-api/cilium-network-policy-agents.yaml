@@ -1,7 +1,6 @@
 # Worker pods talk only to Substrate (its egress gateway carries the agent's
 # traffic; its router and API server reach the workers). The schedule Job and
-# the lane store are excluded: their paths are cilium-network-policy-schedule.yaml
-# and cilium-network-policy-lane-store.yaml.
+# all state stores are excluded so their dedicated policies govern their traffic.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -16,6 +15,9 @@ spec:
       - key: app.kubernetes.io/name
         operator: NotIn
         values: [lane-store]
+      - key: app.kubernetes.io/component
+        operator: NotIn
+        values: [role-state-store]
   ingress:
     - fromEndpoints:
         - matchLabels:

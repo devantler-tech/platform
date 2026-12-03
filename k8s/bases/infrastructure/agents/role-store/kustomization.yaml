@@ -8,3 +8,11 @@ resources:
   - egress-policy.yaml
   - cilium-network-policy-store.yaml
   - cilium-network-policy-gateway.yaml
+patches:
+  - target:
+      kind: Deployment
+      name: lane-store
+    patch: |-
+      - op: add
+        path: /spec/template/metadata/labels/app.kubernetes.io~1component
+        value: role-state-store

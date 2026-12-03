@@ -202,6 +202,15 @@ done
   printf '\n---\n'
   cat "${work}/infrastructure.yaml"
 } >"${work}/consumers.yaml"
+# Worker allows are additive with store policies, so the production worker must exclude all role stores.
+yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "allow-agentic-engineer" and .metadata.namespace == "agentic-engineer")' "${work}/infrastructure.yaml" |
+  jq -se 'length == 1 and any(.[0].spec.endpointSelector.matchExpressions[];
+    . == {key:"app.kubernetes.io/component",operator:"NotIn",values:["role-state-store"]})' >/dev/null ||
+  fail 'the worker network policy does not exclude role stores'
+yq -o=json -I=0 'select(.kind == "Deployment" and .metadata.namespace == "agentic-engineer")' "${work}/infrastructure.yaml" |
+  jq -se --argjson role_stores "${role_stores}" '
+    [ .[] | select(.spec.template.metadata.labels["app.kubernetes.io/component"] == "role-state-store") | .metadata.name ]
+    | sort == $role_stores' >/dev/null || fail 'the rendered role store pods lack the worker exclusion label'
 yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "allow-egress-gateway")' "${work}/infrastructure.yaml" |
   holds 'the gateway may not reach the store' '[.spec.egress[] | select(has("toPorts") | not) | .toEndpoints[]?.matchLabels] | any(. == {"k8s:io.kubernetes.pod.namespace": "kagent-credentials"})'
 yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/consumers.yaml" >"${work}/egress.json"
