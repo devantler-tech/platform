@@ -1,0 +1,8 @@
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Harness
+metadata:
+  name: claude
+  namespace: agentic-engineer
+spec:
+  claude: {}

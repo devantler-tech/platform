@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -562,23 +563,36 @@ func TestCleanupRefusesForeignNamespace(t *testing.T) {
 	}
 }
 
+func TestRawNamespaceDeleteCarriesUID(t *testing.T) {
+	testRawRestoreDeleteCarriesUID(t, "/api/v1/namespaces/portal-db-restore-12345")
+}
+
+func TestRawProbeDeleteCarriesUID(t *testing.T) {
+	testRawRestoreDeleteCarriesUID(t, "/api/v1/namespaces/portal-recovery-5678/pods/fixture-post-replay-entry-probe")
+}
+
 // Characterize kubectl's raw DELETE transport against a real HTTP server: a
 // UID in a manifest is ignored by normal delete, so exercise the actual command.
-func TestRawNamespaceDeleteCarriesUID(t *testing.T) {
+func testRawRestoreDeleteCarriesUID(t *testing.T, path string) {
+	t.Helper()
 	if _, err := exec.LookPath("kubectl"); err != nil {
 		t.Skip("kubectl not installed")
 	}
-	seen := false
+	const uid = "00000000-0000-0000-0000-000000000003"
+	seen := make(chan struct{}, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "DELETE" || r.URL.Path != "/api/v1/namespaces/portal-db-restore-12345" {
+		if r.Method != "DELETE" || r.URL.Path != path {
 			t.Error("wrong raw request")
 		}
 		var options object
-		_ = json.NewDecoder(r.Body).Decode(&options)
-		if str(options, "preconditions", "uid") != "00000000-0000-0000-0000-000000000003" {
+		if err := json.NewDecoder(r.Body).Decode(&options); err != nil || str(options, "preconditions", "uid") != uid {
 			t.Error("UID precondition missing")
 		}
-		seen = true
+		select {
+		case seen <- struct{}{}:
+		default:
+			t.Error("raw DELETE sent more than once")
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"apiVersion":"v1","kind":"Status","status":"Success"}`))
 	}))
@@ -588,12 +602,17 @@ func TestRawNamespaceDeleteCarriesUID(t *testing.T) {
 	if err := os.WriteFile(config, []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("kubectl", "--kubeconfig", config, "--context", "admin@prod", "delete", "--raw=/api/v1/namespaces/portal-db-restore-12345", "-f", "-")
-	cmd.Stdin = strings.NewReader(`{"apiVersion":"v1","kind":"DeleteOptions","preconditions":{"uid":"00000000-0000-0000-0000-000000000003"}}`)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("kubectl raw DELETE failed: %s", out)
+	k := client{ctx: t.Context(), command: func(ctx context.Context, args []string, input []byte) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, "kubectl", append([]string{"--kubeconfig", config}, args...)...)
+		cmd.Stdin = bytes.NewReader(input)
+		return cmd.Output()
+	}}
+	if err := k.deleteRestoreObject(path, uid); err != nil {
+		t.Fatal("kubectl raw DELETE failed")
 	}
-	if !seen {
+	select {
+	case <-seen:
+	default:
 		t.Fatal("raw request did not reach server")
 	}
 }

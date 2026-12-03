@@ -26,13 +26,17 @@ func (k client) planPairedFixtureDatabases(run, image string, hold pairedFixture
 	if !k.pairedFixtureHoldActive(run, namespace, hold) || k.ctx.Err() != nil {
 		return nil, errRefused
 	}
-	egress := []any{object{"toEntities": []any{"kube-apiserver"}}}
 	items := []object{
-		pairedNetworkPolicy("fixture-database-api", namespace, run, pairedFixtureDatabaseLabels(run), "egress", egress),
+		pairedFixtureDatabaseConnectivity(run, namespace),
 		pairedFixtureDatabase(run, namespace, image, "portal-restore", databaseName, databaseOwner),
 		pairedFixtureDatabase(run, namespace, image, "identity-restore", "zitadel", "zitadel"),
 	}
 	return object{"apiVersion": "v1", "kind": "List", "items": items}, nil
+}
+
+func pairedFixtureDatabaseConnectivity(run, namespace string) object {
+	egress := []any{object{"toEntities": []any{"kube-apiserver"}}}
+	return pairedNetworkPolicy("fixture-database-api", namespace, run, pairedFixtureDatabaseLabels(run), "egress", egress)
 }
 
 func (k client) pairedFixtureHoldActive(run, namespace string, hold pairedFixtureHold) bool {
