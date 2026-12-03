@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 )
 
 const fleetDMCutoverJournalName = "longhorn-v2-fleetdm-mysql-cutover"
@@ -16,6 +17,8 @@ type fleetDMCutoverRecord struct {
 	Phase                                  string
 	Witness                                fleetDMMySQLCutoverSource
 	ExplicitHelmSuspend                    bool
+	ShutdownRequested                      string `json:",omitempty"`
+	ShutdownVerified                       string `json:",omitempty"`
 }
 
 func (r fleetDMCutoverRecord) valid() bool {
@@ -31,8 +34,19 @@ func (r fleetDMCutoverRecord) valid() bool {
 		return false
 	}
 	switch r.Phase {
-	case "qualified", "pause-requested", "paused":
-		return true
+	case "qualified", "pause-requested", "paused", "pod-hold-requested":
+		return r.ShutdownRequested == "" && r.ShutdownVerified == ""
+	case "stop-requested", "stop-verified":
+		requested, err := time.Parse(time.RFC3339Nano, r.ShutdownRequested)
+		started, startErr := time.Parse(time.RFC3339Nano, witness.Original.StartedAt)
+		if err != nil || startErr != nil || !requested.After(started) || requested.UTC().Format(time.RFC3339Nano) != r.ShutdownRequested {
+			return false
+		}
+		if r.Phase == "stop-requested" {
+			return r.ShutdownVerified == ""
+		}
+		verified, err := time.Parse(time.RFC3339Nano, r.ShutdownVerified)
+		return err == nil && verified.After(requested) && verified.UTC().Format(time.RFC3339Nano) == r.ShutdownVerified
 	default:
 		return false
 	}
@@ -82,6 +96,14 @@ func (r fleetDMCutoverRecord) accepts(next fleetDMCutoverRecord) bool {
 		r.Phase = "pause-requested"
 	case "pause-requested":
 		r.Phase = "paused"
+	case "paused":
+		r.Phase = "pod-hold-requested"
+	case "pod-hold-requested":
+		r.Phase = "stop-requested"
+		r.ShutdownRequested = next.ShutdownRequested
+	case "stop-requested":
+		r.Phase = "stop-verified"
+		r.ShutdownVerified = next.ShutdownVerified
 	default:
 		return false
 	}

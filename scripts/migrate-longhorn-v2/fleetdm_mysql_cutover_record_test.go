@@ -7,6 +7,7 @@ import (
 
 func TestFleetDMCutoverCheckpointKeepsTheOriginalAndStageAcrossRecovery(t *testing.T) {
 	stage, original := fleetDMStageCutoverFixture()
+	original.StartedAt = "2026-12-03T20:00:00Z"
 	record := fleetDMCutoverRecord{
 		Run: "7100002", Source: strings.Repeat("a", 40), AttemptRun: "7100002", AttemptSource: strings.Repeat("a", 40),
 		Phase: "qualified", Witness: fleetDMMySQLCutoverSource{Original: original, Stage: stage,
@@ -19,6 +20,23 @@ func TestFleetDMCutoverCheckpointKeepsTheOriginalAndStageAcrossRecovery(t *testi
 	paused.Phase = "paused"
 	if !record.accepts(requested) || !requested.accepts(paused) || record.accepts(paused) || paused.accepts(record) {
 		t.Fatal("cutover advanced without recording the exact pause request")
+	}
+	hold := paused
+	hold.Phase = "pod-hold-requested"
+	stop := hold
+	stop.Phase, stop.ShutdownRequested = "stop-requested", "2026-12-03T21:00:00Z"
+	if !paused.accepts(hold) || !hold.accepts(stop) || paused.accepts(stop) {
+		t.Fatal("the stop request did not require a separate Pod hold")
+	}
+	badTime := stop
+	badTime.ShutdownRequested = "2026-12-03T19:00:00Z"
+	if hold.accepts(badTime) {
+		t.Fatal("an old stop timestamp was accepted for the current process")
+	}
+	verified := stop
+	verified.Phase, verified.ShutdownVerified = "stop-verified", "2026-12-03T21:00:02Z"
+	if !stop.accepts(verified) || hold.accepts(verified) {
+		t.Fatal("the shutdown proof was accepted without the exact request")
 	}
 	retry := requested
 	retry.AttemptRun, retry.AttemptSource = "7100003", strings.Repeat("b", 40)
