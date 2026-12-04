@@ -1,0 +1,145 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mail-alert-publisher
+  namespace: observability
+spec:
+  schedule: "*/15 * * * *"
+  timeZone: Etc/UTC
+  suspend: true
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 60
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 180
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: mail-alert-publisher
+            app.kubernetes.io/component: publisher
+        spec:
+          restartPolicy: Never
+          serviceAccountName: github-token-refresher
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          nodeSelector:
+            kubernetes.io/arch: amd64
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: observe
+              image: docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
+              imagePullPolicy: IfNotPresent
+              command: ["/bin/sh", "/scripts/read-mail-alert-observation.sh"]
+              env:
+                - name: OBSERVATION_WORK
+                  value: /observation
+                - name: MAIL_API_IDENTITY
+                  value: /identity
+                - name: MAIL_OBSERVATION_RULES
+                  value: /scripts/observe-mail-alert.jq
+              securityContext: &locked
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources: &small
+                requests:
+                  cpu: 20m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 64Mi
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: api-identity
+                  mountPath: /identity
+                  readOnly: true
+                - name: observation
+                  mountPath: /observation
+            - name: exchange
+              image: docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
+              imagePullPolicy: IfNotPresent
+              command: ["/bin/sh", "/scripts/exchange.sh"]
+              env:
+                - name: PUBLISHER_WORK
+                  value: /credentials
+                - name: BROKER_IDENTITY_FILE
+                  value: /identity/token
+              securityContext: *locked
+              resources: *small
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: broker-identity
+                  mountPath: /identity
+                  readOnly: true
+                - name: credentials
+                  mountPath: /credentials
+          containers:
+            - name: publish
+              image: ghcr.io/devantler-tech/platform-alert-publisher@sha256:0fe3a44d67aaecb8fb914dc9a3bbb95aa8ed1987f2ba19b6ef68472f78e32489
+              args:
+                - --enabled
+                - --state-dir
+                - /journal/private
+                - --observation-file
+                - /observation/observation.json
+                - --token-file
+                - /credentials/token
+              securityContext: *locked
+              resources: *small
+              volumeMounts:
+                - name: journal
+                  mountPath: /journal
+                - name: observation
+                  mountPath: /observation
+                  readOnly: true
+                - name: credentials
+                  mountPath: /credentials
+                  readOnly: true
+          volumes:
+            - name: scripts
+              configMap:
+                name: mail-alert-publisher-scripts
+            - name: api-identity
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      path: token
+                      expirationSeconds: 600
+                  - configMap:
+                      name: kube-root-ca.crt
+                      items:
+                        - key: ca.crt
+                          path: ca.crt
+            - name: broker-identity
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      audience: sts.platform.devantler.tech
+                      path: token
+                      expirationSeconds: 600
+            - name: observation
+              emptyDir:
+                medium: Memory
+                sizeLimit: 8Mi
+            - name: credentials
+              emptyDir:
+                medium: Memory
+                sizeLimit: 1Mi
+            - name: journal
+              persistentVolumeClaim:
+                claimName: mail-alert-journal
