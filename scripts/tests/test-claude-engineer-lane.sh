@@ -226,7 +226,8 @@ yq -N -o=json -I=0 '
   any(.[]; .kind == "CiliumNetworkPolicy" and
     .spec.endpointSelector.matchLabels == {"app.kubernetes.io/name":$store} and
     .spec.egressDeny == [{toEntities:["all"]}]) and
-  any(.[]; .kind == "Harness" and .spec.workload == {image:$image} and (
+  any(.[]; .kind == "Harness" and .spec.workload == {image:$image} and
+    .spec.substrate.snapshotPolicy.location == "gs://ate-snapshots/agent-improver-claude-api/" and (
     (.spec.env | map({(.name):.value}) | add) as $env |
     ($env | keys) == ["LANE_CLAUDE_API_CANARY_STARTS","LANE_MEMORY_STORE_BINDINGS"] and
     $env.LANE_CLAUDE_API_CANARY_STARTS == "" and

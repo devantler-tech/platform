@@ -9,7 +9,7 @@ spec:
     workerPoolRef:
       name: agentic-engineer
     snapshotPolicy:
-      location: gs://ate-snapshots/agentic-engineer/
+      location: gs://ate-snapshots/agent-improver-claude-api/
   env:
     # Leave disabled until the signed canary launcher is deployed and the
     # two approved UTC entries can be bound to the scheduled executions.
