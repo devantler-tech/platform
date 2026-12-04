@@ -34,6 +34,56 @@ extract_payload() {
   ' <<<"${config_script}"
 }
 
+stalwart_role="$(extract_payload "bao write auth/kubernetes/role/business-site-stalwart-calendar - <<'BUSINESS_SITE_STALWART_ROLE'" BUSINESS_SITE_STALWART_ROLE)" ||
+  fail 'missing or duplicate Stalwart calendar reader role'
+stalwart_policy="$(extract_payload "bao policy write app-business-site-stalwart-calendar-readonly - <<'BUSINESS_SITE_STALWART_POLICY'" BUSINESS_SITE_STALWART_POLICY)" ||
+  fail 'missing or duplicate Stalwart calendar reader policy'
+"${binary_dir}/check" stalwart-role <<<"${stalwart_role}" || fail 'incorrect Stalwart calendar role'
+"${binary_dir}/check" stalwart-policy <<<"${stalwart_policy}" || fail 'incorrect Stalwart calendar policy'
+
+for change in \
+  '.bound_service_account_names = ["business-site"]' \
+  '.bound_service_account_namespaces = ["*"]' \
+  '.token_policies += ["app-business-site-disclosure-readonly"]' \
+  '.token_no_default_policy = false' \
+  'del(.audience)' \
+  '.token_max_ttl = 3600'; do
+  if "${binary_dir}/check" stalwart-role >/dev/null 2>&1 <<<"$(jq "${change}" <<<"${stalwart_role}")"; then
+    fail 'widened Stalwart calendar role was accepted'
+  fi
+done
+for change in \
+  '.path["secret/data/apps/business-site/portal-calendar-stalwart"].capabilities += ["update"]' \
+  '.path["secret/metadata/apps/business-site/portal-calendar-stalwart"] = {"capabilities": ["list"]}' \
+  '.path["secret/data/apps/business-site/portal-calendar-icloud"] = {"capabilities": ["read"]}' \
+  '.path["secret/data/apps/business-site/portal-calendar-google"] = {"capabilities": ["read"]}' \
+  'del(.path["secret/data/apps/business-site/portal-calendar-stalwart"])'; do
+  if "${binary_dir}/check" stalwart-policy >/dev/null 2>&1 <<<"$(jq "${change}" <<<"${stalwart_policy}")"; then
+    fail 'invalid Stalwart calendar policy was accepted'
+  fi
+done
+
+kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps/business-site" |
+  yq -o=json -I=0 '.' |
+  jq -es --arg account business-site-stalwart-calendar '
+    def resource($kind; $name):
+      [.[]|select(.kind==$kind and .metadata.name==$name and .metadata.namespace=="business-site")] |
+      if length==1 then .[0] else error("expected one Stalwart reader or booking resource") end;
+    (resource("ServiceAccount"; $account).automountServiceAccountToken == false) and
+    (resource("SecretStore"; $account).spec == {
+      "provider": {"vault": {
+        "server": "http://openbao-active.openbao.svc.cluster.local:8200",
+        "path": "secret", "version": "v2",
+        "auth": {"kubernetes": {
+          "mountPath": "kubernetes", "role": $account,
+          "serviceAccountRef": {"name": $account, "audiences": ["vault"]}
+        }}
+      }}
+    }) and
+    (resource("ExternalSecret"; "business-site-runtime").spec.target.template.data["portal-stalwart-booking"] == "{}")
+  ' >/dev/null || fail 'incorrect Stalwart reader wiring or nonempty production booking input'
+printf 'PASS: scoped Stalwart reader and 11 invalid role or policy controls\n'
+
 role="$(extract_payload "bao write auth/kubernetes/role/business-site - <<'BUSINESS_SITE_ROLE'" BUSINESS_SITE_ROLE)" ||
   fail 'missing or duplicate dedicated typed role write'
 policy="$(extract_payload "bao policy write app-business-site-disclosure-readonly - <<'BUSINESS_SITE_POLICY'" BUSINESS_SITE_POLICY)" ||

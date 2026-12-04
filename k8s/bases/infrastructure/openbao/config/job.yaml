@@ -914,6 +914,17 @@ spec:
               }
               POLICY
 
+              # Only the Stalwart booking check uses this credential reader.
+              bao policy write app-business-site-stalwart-calendar-readonly - <<'BUSINESS_SITE_STALWART_POLICY'
+              {
+                "path": {
+                  "secret/data/apps/business-site/portal-calendar-stalwart": {"capabilities": ["read"]},
+                  "auth/token/lookup-self": {"capabilities": ["read"]},
+                  "auth/token/revoke-self": {"capabilities": ["update"]}
+                }
+              }
+              BUSINESS_SITE_STALWART_POLICY
+
               # The umami-db-rotation CronJob (openbao namespace) reads each
               # colour's static-role METADATA (last_vault_rotation, never the
               # password) and rotates the idle colour. No static-creds read.
@@ -1555,6 +1566,18 @@ spec:
                 "token_max_ttl": 3600
               }
               EMAIL_DRIFT_ROLE
+
+              bao write auth/kubernetes/role/business-site-stalwart-calendar - <<'BUSINESS_SITE_STALWART_ROLE'
+              {
+                "audience": "vault",
+                "bound_service_account_names": ["business-site-stalwart-calendar"],
+                "bound_service_account_namespaces": ["business-site"],
+                "token_policies": ["app-business-site-stalwart-calendar-readonly"],
+                "token_no_default_policy": true,
+                "token_ttl": 600,
+                "token_max_ttl": 600
+              }
+              BUSINESS_SITE_STALWART_ROLE
 
               # The source-owned SecretStore uses only this namespaced identity.
               # Explicit JSON preserves array/boolean types; no default policy is

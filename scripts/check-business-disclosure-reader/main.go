@@ -14,6 +14,18 @@ import (
 
 func expectedPayload(kind string) string {
 	switch kind {
+	case "stalwart-role":
+		return `{
+"audience":"vault",
+"bound_service_account_names":["business-site-stalwart-calendar"],
+"bound_service_account_namespaces":["business-site"],
+"token_policies":["app-business-site-stalwart-calendar-readonly"],
+"token_no_default_policy":true,"token_ttl":600,"token_max_ttl":600}`
+	case "stalwart-policy":
+		return `{"path":{
+"secret/data/apps/business-site/portal-calendar-stalwart":{"capabilities":["read"]},
+"auth/token/lookup-self":{"capabilities":["read"]},
+"auth/token/revoke-self":{"capabilities":["update"]}}}`
 	case "role":
 		return `{
 "bound_service_account_names":["business-site"],
