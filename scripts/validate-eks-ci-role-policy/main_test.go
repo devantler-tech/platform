@@ -2060,22 +2060,45 @@ func TestValidateRendererVersionPinsKubectlAndKustomize(t *testing.T) {
 
 // TestWorkflowRunsValidatorForAuthorizationChanges pins CI path coverage.
 func TestWorkflowRunsValidatorForAuthorizationChanges(t *testing.T) {
-	workflow, err := os.ReadFile(filepath.Join("..", "..", ".github/workflows/ci.yaml"))
+	ci, err := os.ReadFile(filepath.Join("..", "..", ".github/workflows/ci.yaml"))
 	if err != nil {
 		t.Fatalf("read CI workflow: %v", err)
 	}
-	contract := string(workflow)
+	contract := string(ci)
 	for _, required := range []string{
 		"- 'scripts/validate-eks-ci-role-policy/**'",
 		"KUBECTL_VERSION: \"v1.36.2\"",
 		"go test ./scripts/validate-eks-ci-role-policy",
 		"go run ./scripts/validate-eks-ci-role-policy .",
-		"ksail workload validate",
 		"ksail --config ksail.prod.yaml workload validate",
 		"ksail workload scan --framework nsa",
 	} {
 		if !strings.Contains(contract, required) {
 			t.Errorf("CI workflow is missing %q", required)
+		}
+	}
+
+	var parsed workflow
+	if err := yaml.Unmarshal(ci, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	var routes int
+	for _, step := range parsed.Jobs["validate-talos"].Steps {
+		if step.Run == "bash tests/testkube/run-overlay-suite.sh" &&
+			step.If == "env.RUN_MANIFEST_OVERLAYS == 'true'" && step.ContinueOnError == nil {
+			routes++
+		}
+	}
+	if routes != 1 {
+		t.Fatal("CI must run the Testkube overlay suite once when manifest validation is selected")
+	}
+	suite, err := os.ReadFile(filepath.Join("..", "..", "tests/manifests/validate-overlays.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"ksail workload validate", "ksail --config ksail.prod.yaml workload validate"} {
+		if !strings.Contains(string(suite), "\n"+command+"\n") {
+			t.Errorf("Testkube overlay suite is missing %q", command)
 		}
 	}
 }
