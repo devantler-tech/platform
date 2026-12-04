@@ -107,7 +107,7 @@ func (c client) restartFleetDMOriginalStoppedWriter(ctx context.Context, cm obje
 		return errFleetDMClaimRebind
 	}
 	if r.Phase == "stop-verified" {
-		if err := c.verifyFleetDMCutoverStop(ctx, cm, time.Now); err != nil {
+		if err := c.verifyFleetDMCutoverStop(ctx, cm, time.Now, nil); err != nil {
 			return err
 		}
 	}
@@ -201,7 +201,7 @@ func (c client) releaseFleetDMEarlyOriginalHold(ctx context.Context, r fleetDMCu
 	if fleetDMOriginalHoldReleased(pod, r) {
 		return nil
 	}
-	changes, err := fleetDMEarlyOriginalHoldChanges(pod, originalPod, r.Run, r.Source, requested, time.Now().UTC())
+	changes, err := fleetDMExitedOriginalHoldChanges(pod, originalPod, r.Run, r.Source, requested, time.Now().UTC())
 	if err != nil {
 		return err
 	}

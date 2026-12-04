@@ -37,6 +37,18 @@ The stage record preserves the exact PVC, PV and Longhorn volume for the
 later cold copy. A terminal attempt can be resumed with the same verified
 source digest. Retain the original provider volume throughout the migration.
 
+FleetDM requires readable MySQL logs before starting the cutover. It opens
+another bounded stream for the exact MySQL process before scaling down. The
+offline copy requires both the MySQL shutdown message and the matching
+successful container exit. The journal preserves that proof before the held
+Pod is released.
+
+If a protected original-volume recovery completed before any copy started,
+use `resume-fleetdm-mysql-v2:<successful-original-recovery-run>`. The new run
+verifies the same serving database, original provider volume and detached V2
+stage. It preserves the recovered journal in an immutable snapshot before
+starting a new attempt.
+
 ## Actual Budget backup restore
 
 `restore-actual-budget-v2` restores the independently uploaded backup to an isolated

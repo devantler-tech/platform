@@ -55,7 +55,7 @@ func fleetDMShutdownFinalizerChanges(pod object, original fleetDMMySQLSource, ow
 
 // Recovery restarts the same retained writer. The copy path still requires
 // the original MySQL shutdown log before releasing the held Pod.
-func fleetDMEarlyOriginalHoldChanges(pod object, original fleetDMMySQLSource, run, source string, requested, observed time.Time) ([]object, error) {
+func fleetDMExitedOriginalHoldChanges(pod object, original fleetDMMySQLSource, run, source string, requested, observed time.Time) ([]object, error) {
 	raw, _ := value(pod, "metadata", "finalizers").([]any)
 	index, err := fleetDMOwnedFinalizer(raw)
 	owner := run + ":" + source

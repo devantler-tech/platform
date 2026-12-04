@@ -121,6 +121,9 @@ func (c client) openFleetDMCutover(ctx context.Context, run, source string, inpu
 	if err := c.verifyFleetDMOriginalProviderSource(ctx, initial); err != nil {
 		return err
 	}
+	if err := c.verifyFleetDMLogChannel(ctx, witness.Original); err != nil {
+		return err
+	}
 	desired, err := initial.object()
 	if err != nil {
 		return err
@@ -138,6 +141,14 @@ func (c client) resumeFleetDMCutover(ctx context.Context, cm object, run, source
 	record, err := readFleetDMCutoverRecord(cm)
 	if err != nil || record.AttemptRun != previous || run == previous || record.Phase == "cutover-completed" {
 		return errors.Join(err, errFleetDMCutoverJournal)
+	}
+	if !restoreOriginal && record.Recovery == fleetDMOriginalRecoveryComplete {
+		finished, err := readFinishedMigrationRun(ctx, c, previous, record.AttemptSource)
+		if err != nil || finished.Attempt != 1 || finished.Conclusion != "success" ||
+			finished.Path != ".github/workflows/prepare-longhorn-v2-node.yaml" {
+			return errors.Join(err, errFleetDMCutoverJournal)
+		}
+		return c.rearmFleetDMCutover(ctx, cm, record, run, source)
 	}
 	if restoreOriginal {
 		proposed := record
@@ -205,12 +216,9 @@ func (c client) continueFleetDMCutover(ctx context.Context, cm object, record fl
 	case "pod-hold-requested":
 		return c.holdFleetDMCutoverPod(ctx, cm, time.Now)
 	case "stop-requested":
-		if err := c.requestFleetDMCutoverStop(ctx, cm); err != nil {
-			return err
-		}
-		return c.verifyFleetDMCutoverStop(ctx, cm, time.Now)
+		return c.stopFleetDMCutover(ctx, cm, record)
 	case "stop-verified":
-		if err := c.verifyFleetDMCutoverStop(ctx, cm, time.Now); err != nil {
+		if err := c.verifyFleetDMCutoverStop(ctx, cm, time.Now, nil); err != nil {
 			return err
 		}
 		return c.requestFleetDMCopy(ctx, cm)
