@@ -61,6 +61,10 @@ func TestCorootPrometheusStageOwnsOnlyTheEmptyDestination(t *testing.T) {
 		value(pod, "spec", "automountServiceAccountToken") != false {
 		t.Fatal("the probe must mount only its V2 destination and have no API token")
 	}
+	required := value(pod, "spec", "affinity", "nodeAffinity", "requiredDuringSchedulingIgnoredDuringExecution")
+	if required == nil {
+		t.Fatal("the probe must declare node affinity before production admission can add a preference")
+	}
 }
 
 func TestCorootPrometheusStageRecordKeepsIdentityAcrossAttempts(t *testing.T) {

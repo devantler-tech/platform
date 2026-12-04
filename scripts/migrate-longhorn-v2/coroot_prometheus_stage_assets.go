@@ -53,7 +53,13 @@ sleep 180
 		"apiVersion": "v1", "kind": "Pod",
 		"metadata": corootPrometheusStageMetadata(corootPrometheusStageProbeStem+run, run, source),
 		"spec": object{
-			"nodeSelector":  object{"kubernetes.io/hostname": node},
+			// A declared node affinity keeps the exact hostname placement
+			// without the policy injecting a second scheduling preference.
+			"affinity": object{"nodeAffinity": object{"requiredDuringSchedulingIgnoredDuringExecution": object{
+				"nodeSelectorTerms": []any{object{
+					"matchExpressions": []any{object{"key": "kubernetes.io/hostname", "operator": "In", "values": []any{node}}},
+				}},
+			}}},
 			"restartPolicy": "Never", "automountServiceAccountToken": false, "enableServiceLinks": false,
 			"activeDeadlineSeconds": float64(720), "hostUsers": false,
 			"securityContext": object{
