@@ -41,15 +41,16 @@ cat >"${work}/partition.jq" <<'JQ'
       ([$suites[] | select($step.if == ("matrix.suite == \u0027" + . + "\u0027"))] | length) == 1) and
     all($suites[]; . as $suite |
       ([$checks[] | select(.if == ("matrix.suite == \u0027" + $suite + "\u0027"))] | length) > 0);
-  partition(.jobs["validate-cluster-policies"];
+  .jobs["validate-cluster-policies"] as $policy |
+  partition($policy;
     ["fixtures", "tenant", "services", "placement", "storage", "observability"];
     ["📑 Checkout", "⚙️ Setup Go", "📌 Install the reviewed YAML parser",
      "⚖️ Read Kyverno CLI version", "⚖️ Install Kyverno CLI"]; 3) and
-  (.jobs["validate-cluster-policies"] | .strategy["max-parallel"] == 3 and
-    . as $policy | all(.strategy.matrix.suite[]; . as $suite |
-      ([$policy.steps[] |
-        select(.run == ("bash tests/cluster-policies/" + $suite + ".sh")) |
-        .if] == ["matrix.suite == \u0027" + $suite + "\u0027"]))) and
+  ($policy.strategy["max-parallel"] == 3) and
+  all($policy.strategy.matrix.suite[]; . as $suite |
+    ([$policy.steps[] |
+      select(.run == ("bash tests/cluster-policies/" + $suite + ".sh")) |
+      .if] == ["matrix.suite == \u0027" + $suite + "\u0027"])) and
   partition(.jobs["validate-manifest-regressions"];
     ["contracts", "native"];
     ["📑 Checkout", "⚙️ Setup Go", "📌 Install the reviewed YAML parser",
