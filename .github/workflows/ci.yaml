@@ -837,6 +837,7 @@ jobs:
               - 'tests/testkube/run-talos-suite.sh'
               - 'tests/testkube/install-jq.sh'
               - 'tests/testkube/start-runner.sh'
+              - 'tests/testkube/stop-runner.sh'
               - '.github/workflows/testkube.yaml'
               - 'scripts/reconcile-talos-kernel-args/**'
               - 'scripts/tests/test-talos-render-kernel-args.sh'
@@ -3901,11 +3902,7 @@ jobs:
 
       - name: Delete the isolated cluster
         if: always()
-        run: |
-          if [[ -s "${KSAIL_CONFIG:-}" ]]; then
-            ksail --config "$KSAIL_CONFIG" cluster delete --name platform-testkube --force --kubeconfig "$KUBECONFIG"
-          fi
-
+        run: bash tests/testkube/stop-runner.sh
 
   validate-root-verify-merge-group:
     name: 🛡️ Validate Root Source Repair (merge group)

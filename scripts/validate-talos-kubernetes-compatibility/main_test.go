@@ -100,6 +100,7 @@ func TestProductionPinChangesSelectTalosValidation(t *testing.T) {
 		"scripts/validate-talos-kubernetes-compatibility/main.go", "tests/talos/validate.sh",
 		"tests/talos/render-overlays.sh", "tests/testkube/workflows/talos.yaml",
 		".github/workflows/testkube.yaml", "tests/testkube/install-jq.sh",
+		"tests/testkube/start-runner.sh", "tests/testkube/stop-runner.sh",
 		"scripts/tests/test-talos-drain-budget.sh",
 	} {
 		matched := false
