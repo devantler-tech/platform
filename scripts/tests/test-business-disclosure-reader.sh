@@ -108,6 +108,52 @@ check_preview_payload preview-dex-role 'bao write auth/kubernetes/role/business-
 check_preview_payload preview-policy 'bao policy write app-business-site-preview-readonly' BUSINESS_SITE_PREVIEW_POLICY
 check_preview_payload preview-dex-policy 'bao policy write app-business-site-preview-dex-readonly' BUSINESS_SITE_PREVIEW_DEX_POLICY
 
+icloud_role="$(extract_payload "bao write auth/kubernetes/role/business-site-icloud-calendar - <<'BUSINESS_SITE_ICLOUD_ROLE'" BUSINESS_SITE_ICLOUD_ROLE)" ||
+  fail 'missing or duplicate iCloud reader role'
+icloud_policy="$(extract_payload "bao policy write app-business-site-icloud-calendar-readonly - <<'BUSINESS_SITE_ICLOUD_POLICY'" BUSINESS_SITE_ICLOUD_POLICY)" ||
+  fail 'missing or duplicate iCloud reader policy'
+"${binary_dir}/check" icloud-role <<<"${icloud_role}" || fail 'iCloud reader must use its dedicated identity and short-lived token'
+"${binary_dir}/check" icloud-policy <<<"${icloud_policy}" || fail 'iCloud reader may read only its selected calendar record'
+
+for change in \
+  '.bound_service_account_names = ["business-site"]' \
+  '.bound_service_account_namespaces = ["*"]' \
+  'del(.audience)' \
+  '.token_max_ttl = 3600' \
+  '.token_policies += ["app-business-site-disclosure-readonly"]'; do
+  if "${binary_dir}/check" icloud-role >/dev/null 2>&1 <<<"$(jq "${change}" <<<"${icloud_role}")"; then
+    fail 'widened iCloud role was accepted'
+  fi
+done
+for change in \
+  '.path["secret/data/apps/business-site/portal-calendar-icloud"].capabilities += ["update"]' \
+  '.path["secret/metadata/apps/business-site/portal-calendar-icloud"] = {"capabilities": ["list"]}' \
+  '.path["secret/data/apps/business-site/portal-calendar-google"] = {"capabilities": ["read"]}' \
+  'del(.path["secret/data/apps/business-site/portal-calendar-icloud"])'; do
+  if "${binary_dir}/check" icloud-policy >/dev/null 2>&1 <<<"$(jq "${change}" <<<"${icloud_policy}")"; then
+    fail 'invalid iCloud policy was accepted'
+  fi
+done
+
+kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps/business-site" |
+  yq -o=json -I=0 '.' |
+  jq -es '
+    def resource($kind; $name):
+      [.[]|select(.kind==$kind and .metadata.name==$name and .metadata.namespace=="business-site")] |
+      if length==1 then .[0] else error("expected exactly one calendar reader resource") end;
+    (resource("ServiceAccount"; "business-site-icloud-calendar").automountServiceAccountToken == false) and
+    (resource("SecretStore"; "business-site-icloud-calendar").spec == {
+      "provider": {"vault": {
+        "server": "http://openbao-active.openbao.svc.cluster.local:8200",
+        "path": "secret", "version": "v2",
+        "auth": {"kubernetes": {
+          "mountPath": "kubernetes", "role": "business-site-icloud-calendar",
+          "serviceAccountRef": {"name": "business-site-icloud-calendar", "audiences": ["vault"]}
+        }}
+      }}
+    })
+  ' >/dev/null || fail 'iCloud store differs from its single namespaced account and provider contract'
+
 preview_seeds="$(kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure/openbao/seed")"
 check_preview_seed() {
   local name="$1" key="$2" property="$3"
@@ -239,3 +285,4 @@ grep -Fq 'bash scripts/tests/test-business-disclosure-reader.sh' "${root_dir}/.g
 
 printf 'PASS: rendered business disclosure identity and 29 invalid-payload controls\n'
 printf 'PASS: isolated preview readers, create-only credential seeds, and verified-TLS database projections\n'
+printf 'PASS: scoped iCloud reader and 9 invalid role or policy controls\n'
