@@ -364,12 +364,12 @@ func (j *corootKeeperJournal) verifyNewClaimBound(ctx context.Context, r corootK
 }
 
 func removeCorootKeeperFence(ctx context.Context, c client, source string, desired object, owned benchmarkFenceReceipt) error {
-	return removeCorootFence(ctx, c, source, desired, owned, corootKeeperFenceOwner)
+	return removeOwnedStorageFence(ctx, c, source, desired, owned, corootKeeperFenceOwner)
 }
 
-func removeCorootFence(ctx context.Context, c client, source string, desired object, owned benchmarkFenceReceipt, ownerAnnotation string) error {
+func removeOwnedStorageFence(ctx context.Context, c client, source string, desired object, owned benchmarkFenceReceipt, annotation string) error {
 	name := text(desired, "metadata", "name")
-	owner := text(desired, "metadata", "annotations", ownerAnnotation)
+	owner := text(desired, "metadata", "annotations", annotation)
 	if name == "" || owner == "" || !isolationUID.MatchString(owned.PolicyUID) {
 		return errCorootKeeperReceipt
 	}
@@ -385,14 +385,14 @@ func removeCorootFence(ctx context.Context, c client, source string, desired obj
 		return nil
 	}
 	if !matchesOwnedBenchmarkPolicy(policy, desired, owned.PolicyUID) ||
-		text(policy, "metadata", "annotations", ownerAnnotation) != owner {
+		text(policy, "metadata", "annotations", annotation) != owner {
 		return errCorootKeeperReceipt
 	}
 	if binding == nil {
 		return removeScratch(ctx, c, source, keeperPolicyKind, "", keeperPolicyAPI+"validatingadmissionpolicies/"+name, policy)
 	}
 	if !matchesOwnedBenchmarkFence(policy, binding, desired, owned) ||
-		text(binding, "metadata", "annotations", ownerAnnotation) != owner {
+		text(binding, "metadata", "annotations", annotation) != owner {
 		return errCorootKeeperReceipt
 	}
 	if err := removeScratch(ctx, c, source, keeperBindingKind, "", keeperPolicyAPI+"validatingadmissionpolicybindings/"+name, binding); err != nil {

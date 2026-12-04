@@ -1,5 +1,5 @@
 // Command verify-email-data-recovery proves that Email mailbox data restores
-// from a fresh backup into an isolated server, without moving the serving claim.
+// from a fresh backup into an isolated server. It can also capture a new backup on its own.
 package main
 
 import (
@@ -49,6 +49,20 @@ func runRecovery(ctx context.Context, env func(string) string, k kubernetes, out
 	}
 	runCtx, cancel := context.WithTimeout(ctx, recoveryRunLimit)
 	defer cancel()
+	if i.backupOnly {
+		if err := d.backupServingMailbox(runCtx); err != nil {
+			cleanup := "NOT_STARTED"
+			if d.uncertain || len(d.refs) != 0 {
+				cleanup = "RETAINED"
+			}
+			_, _ = fmt.Fprintf(output, "EMAIL_DATA_BACKUP=UNVERIFIED stage=%s cleanup=%s\n", d.stage, cleanup)
+			return 2
+		}
+		if _, err := fmt.Fprintln(output, "EMAIL_DATA_BACKUP=PASS source=RETAINED data=CAPTURED backup=RETAINED_24H"); err != nil {
+			return 2
+		}
+		return 0
+	}
 	if err = d.execute(runCtx); err != nil {
 		cleanup := "NOT_STARTED"
 		if d.started || d.uncertain || len(d.refs) != 0 {

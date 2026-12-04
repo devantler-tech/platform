@@ -130,7 +130,7 @@ func (j corootClickHouseCutoverJournal) verifyOriginalClaimForRollback(ctx conte
 
 func (j corootClickHouseCutoverJournal) removeRollbackFence(ctx context.Context, desired object, receipt benchmarkFenceReceipt) error {
 	if receipt.PolicyUID != "" {
-		return removeCorootFence(ctx, j.client, j.record.AttemptSource, desired, receipt, corootClickHouseCopyOwner)
+		return removeOwnedStorageFence(ctx, j.client, j.record.AttemptSource, desired, receipt, corootClickHouseCopyOwner)
 	}
 	name := text(desired, "metadata", "name")
 	for _, kind := range []string{keeperBindingKind, keeperPolicyKind} {

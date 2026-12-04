@@ -1,0 +1,14 @@
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: agent-improver-claude-api
+  namespace: agentic-engineer
+spec:
+  template:
+    ref:
+      name: agent-improver-claude-api
+  harnessRef:
+    name: claude-api-improver
+  egressPolicyRefs:
+    - name: agent-improver-claude-api-lane-store

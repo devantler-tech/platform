@@ -35,7 +35,7 @@ func (j *corootClickHouseCutoverJournal) activateReplacement(ctx context.Context
 		if _, err := j.readBoundReplacement(ctx); err != nil {
 			return err
 		}
-		if err := removeCorootFence(ctx, j.client, r.AttemptSource, podFence, r.PodFence, corootClickHouseCopyOwner); err != nil {
+		if err := removeOwnedStorageFence(ctx, j.client, r.AttemptSource, podFence, r.PodFence, corootClickHouseCopyOwner); err != nil {
 			return err
 		}
 		r.Phase = "member-released"
@@ -79,7 +79,7 @@ func (j *corootClickHouseCutoverJournal) activateReplacement(ctx context.Context
 			return errors.Join(err, errCorootClickHouseCutover)
 		}
 	}
-	if err := removeCorootFence(ctx, j.client, r.AttemptSource, claimFence, r.ClaimFence, corootClickHouseCopyOwner); err != nil {
+	if err := removeOwnedStorageFence(ctx, j.client, r.AttemptSource, claimFence, r.ClaimFence, corootClickHouseCopyOwner); err != nil {
 		return err
 	}
 	r.Phase = "complete"
