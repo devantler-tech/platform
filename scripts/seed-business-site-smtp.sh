@@ -96,12 +96,15 @@ if [[ "$operation" != WEBSITE_SMTP_SEED ]]; then
 
   # A nonzero curl exit alone could be a transport or credential failure.
   smtp_refuses() {
-    local expected=$1 reply
+    local expected=$1 reply status=0
     shift
-    if reply=$(smtp_submit "$@" --write-out '%{response_code}'); then
-      fail
+    reply=$(smtp_submit "$@" --write-out '%{response_code}') || status=$?
+    if ((status != 0)) && [[ "$reply" == "$expected" ]]; then
+      return 0
     fi
-    [[ "$reply" == "$expected" ]] || fail
+    [[ "$reply" =~ ^[0-9]{3}$ ]] || reply=unavailable
+    printf 'WEBSITE_SMTP_POLICY=UNVERIFIED stage=%s smtp=%s curl_exit=%s\n' "$stage" "$reply" "$status" >&2
+    exit 2
   }
   readonly alternate=smtp-policy-probe@devantler.tech
   stage=authorized-sender

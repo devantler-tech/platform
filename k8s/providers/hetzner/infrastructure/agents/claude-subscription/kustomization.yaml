@@ -4,6 +4,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
+  - ../../../../../bases/infrastructure/agents/github-egress/
   - namespace-credentials.yaml
   - github-token
   - deployment.yaml
@@ -12,8 +13,38 @@ resources:
   - worker-pool.yaml
   - model-config.yaml
   - egress-policy-sign-in.yaml
-  - egress-policy-github.yaml
   - external-secret-sign-in.yaml
   - canary/
   - roles/agentic-engineer/
   - roles/agent-improver/
+  - role-stores/agentic-engineer/
+  - role-stores/agent-improver/
+patches:
+  - target:
+      kind: EgressPolicy
+      name: github
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: claude-engineer-github
+      - op: replace
+        path: /spec/destinations/0/authentication/secretKeyRef/name
+        value: brokered-claude-github-token
+      - op: replace
+        path: /spec/destinations/1/authentication/secretKeyRef/name
+        value: brokered-claude-github-token
+replacements:
+  - source:
+      kind: EgressPolicy
+      name: agentic-engineer-claude-lane-store
+      fieldPath: spec.destinations.0.origin
+    targets:
+      - select: {kind: Harness, name: agentic-engineer-claude}
+        fieldPaths: ["spec.env.[name=LANE_MEMORY_STORE_ORIGIN].value"]
+  - source:
+      kind: EgressPolicy
+      name: agent-improver-claude-lane-store
+      fieldPath: spec.destinations.0.origin
+    targets:
+      - select: {kind: Harness, name: agent-improver-claude}
+        fieldPaths: ["spec.env.[name=LANE_MEMORY_STORE_ORIGIN].value"]

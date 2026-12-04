@@ -78,6 +78,8 @@ func main() {
 		authorization = authorizeCorootApplicationObservation(os.Getenv)
 	case fleetDMMySQLObservationOperation:
 		authorization = authorizeFleetDMMySQLObservation(os.Getenv)
+	case fleetDMStageOperation:
+		_, authorization = authorizeFleetDMStage(os.Getenv)
 	case corootClickHouseStageOperation:
 		_, _, authorization = authorizeCorootClickHouseStage(os.Getenv)
 	case corootApplicationStageOperation:
@@ -454,6 +456,19 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("COROOT_CLICKHOUSE_SOURCE_EXPANSION=VERIFIED ordinal=0 sizeGiB=%d filesystem=EXPANDED servingProcesses=UNCHANGED\n", capacity)
+		return
+	}
+	if operation == fleetDMStageOperation {
+		digest, err := authorizeFleetDMStage(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = runFleetDMStage(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), digest)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("FLEETDM_MYSQL_V2_STAGE=VERIFIED size=20Gi replicaDomains=3 original=UNCHANGED")
 		return
 	}
 	if operation == corootClickHouseStageOperation {

@@ -51,8 +51,9 @@ name: Prepare Longhorn V2 Migration
             observe-coroot-v2-clickhouse,
             observe-coroot-v2-clickhouse-expansion,
             expand-coroot-v2-clickhouse-source,
-            observe-coroot-v2-application,
+            stage-fleetdm-mysql-v2,
             stage-coroot-clickhouse-v2,
+            observe-coroot-v2-application,
             stage-coroot-v2-application,
             migrate-coroot-keeper-v2,
             transfer-coroot-keeper-leadership-to-v2,
@@ -233,13 +234,21 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^expand-coroot-v2-clickhouse-source:0:[a-f0-9]{64}$ ]]
               ;;
-            stage-coroot-clickhouse-v2|stage-coroot-v2-application)
+            stage-fleetdm-mysql-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
-                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:[01]:[a-f0-9]{64}$ ]]
+                 "${LONGHORN_V2_CONFIRM}" =~ ^stage-fleetdm-mysql-v2:[0-9a-f]{64}$ ]]
+              ;;
+            stage-coroot-clickhouse-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^stage-coroot-clickhouse-v2:[01]:[a-f0-9]{64}$ ]]
               ;;
             copy-codex-sign-in-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^copy-codex-sign-in-v2:[a-f0-9]{64}:prod-worker-[123]$ ]]
+              ;;
+            stage-coroot-v2-application)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^stage-coroot-v2-application:[01]:[a-f0-9]{64}$ ]]
               ;;
             migrate-coroot-keeper-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&

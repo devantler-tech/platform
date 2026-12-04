@@ -70,8 +70,9 @@ func TestWebsiteSMTPSeedKeepsRecoveredCredentials(t *testing.T) {
 		{name: "verify does not seed a missing record", verify: true, wantReceipt: "WEBSITE_SMTP_VERIFY=UNVERIFIED stage=existing-record"},
 		{name: "verify refuses credential configuration injection", initial: "fixture-user|fixture-pass\nverbose", verify: true, wantReceipt: "WEBSITE_SMTP_VERIFY=UNVERIFIED stage=simulator"},
 		{name: "policy refuses anonymous and alternative senders", initial: recoveredPair, policyReplies: "250 530 554 554", wantReceipt: "WEBSITE_SMTP_POLICY=PASS anonymous=REFUSED envelope=REFUSED header=REFUSED"},
-		{name: "policy reports unexpected alternate envelope acceptance", initial: recoveredPair, policyReplies: "250 530 250", wantReceipt: "WEBSITE_SMTP_POLICY=UNVERIFIED stage=envelope"},
-		{name: "policy refuses to count a disconnect as an identity rejection", initial: recoveredPair, policyReplies: "250 530 000", wantReceipt: "WEBSITE_SMTP_POLICY=UNVERIFIED stage=envelope"},
+		{name: "policy reports unexpected alternate envelope acceptance", initial: recoveredPair, policyReplies: "250 530 250", wantReceipt: "WEBSITE_SMTP_POLICY=UNVERIFIED stage=envelope smtp=250 curl_exit=0"},
+		{name: "policy distinguishes a disconnect from an identity rejection", initial: recoveredPair, policyReplies: "250 530 000", wantReceipt: "WEBSITE_SMTP_POLICY=UNVERIFIED stage=envelope smtp=000 curl_exit=7"},
+		{name: "policy keeps unrecognized SMTP output private", initial: recoveredPair, policyReplies: "250 530 private-response-data", wantReceipt: "WEBSITE_SMTP_POLICY=UNVERIFIED stage=envelope smtp=unavailable curl_exit=55"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir := t.TempDir()
