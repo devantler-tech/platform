@@ -112,12 +112,74 @@ version() { docker run --rm --network none "${isolated[@]}" --entrypoint "/usr/l
 webui=$(jq -er .sha256 "$root/scripts/private-mail-config/webui-v1-pins.json")
 [ "$(run --entrypoint /bin/cat "$image" "/usr/local/share/stalwart/webui-$webui.zip" | shasum -a 256 | cut -d ' ' -f 1)" = "$webui" ] || fail 'the image carries another Web Interface'
 
+# Migrate a serving local store. Keep the agent's existing mail permissions
+# while giving the SMTP and JMAP callers a credential Stalwart can check even
+# when the external directory is unavailable.
+store=native-clients
+mkdir "$scratch/$store"
+native_args=(--web-hostname=stalwart.example.test --webmail-hostname=webmail.example.test)
+setup "${native_args[@]}" || fail 'local setup for native clients failed'
+serve
+agent_id=$(jmap '[["x:Account/query",{},"ids"],["x:Account/get",{"#ids":{"resultOf":"ids","name":"x:Account/query","path":"/ids"},"properties":["name"]},"accounts"]]' |
+  jq -er '.methodResponses[1][1].list[] | select(.name == "agents").id')
+agent_credential=$(jq -nc --arg id "$agent_id" \
+  '[["x:AppPassword/set",{accountId:$id,create:{app:{description:"Agent mail fixture",permissions:{"@type":"Inherit"}}}},"app"]]')
+jmap "$agent_credential" |
+  jq -erj '.methodResponses[0][1].created.app.secret | select(startswith("app_"))' >"$scratch/tmp/agent-app-password"
+jmap_as maintainer maintainer '[["x:AppPassword/set",{"create":{"app":{"description":"Native mail fixture"}}},"app"]]' |
+  jq -erj '.methodResponses[0][1].created.app.secret | select(startswith("app_"))' >"$scratch/tmp/maintainer-app-password"
+stop
+setup "${native_args[@]}" --oidc-issuer=https://dex.example.test || fail 'OIDC cutover for native clients failed'
+serve
+
+client_curl() {
+  local account=$1 password_file=$2
+  shift 2
+  printf 'user = "%s@example.test:%s"\n' "$account" "$(cat "$password_file")" |
+    docker exec -i "$name" curl --disable --noproxy '*' --silent --max-time 10 --config - "$@"
+}
+local_mail_session() {
+  client_curl "$1" "$2" --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8080/jmap/session
+}
+[ "$(local_mail_session agents "$scratch/tmp/agent-app-password")" = 200 ] || fail 'agent app password denied by JMAP'
+[ "$(local_mail_session maintainer "$scratch/tmp/maintainer-app-password")" = 200 ] || fail 'maintainer app password denied by JMAP'
+[ "$(local_mail_session maintainer "$scratch/tmp/agent-app-password")" = 401 ] || fail 'another account accepted the agent app password'
+local_password_status=$(local_mail_session agents "$scratch/inputs/agent-password")
+case "$local_password_status" in
+  # In this network-isolated fixture, the external issuer may fail discovery.
+  401|403|500) ;;
+  *) fail "ordinary agent password unexpectedly got HTTP $local_password_status" ;;
+esac
+agent_access=$(jq -nc --arg id "$agent_id" \
+  '{using:["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail","urn:stalwart:jmap"],methodCalls:[
+    ["Mailbox/query",{accountId:$id},"read"],["x:Account/query",{},"admin"],["Email/set",{accountId:$id},"write"]]}')
+client_curl agents "$scratch/tmp/agent-app-password" --header 'Content-Type: application/json' \
+  --data "$agent_access" http://127.0.0.1:8080/jmap |
+  jq -e '(.methodResponses[0][0] == "Mailbox/query") and
+    ([.methodResponses[1:][] | .[0] == "error" and .[1].type == "forbidden"] | length == 2 and all)' >/dev/null
+client_curl maintainer "$scratch/tmp/maintainer-app-password" --fail \
+  --cacert /etc/stalwart/tls/tls.crt --resolve mail.example.test:1993:127.0.0.1 \
+  --url imaps://mail.example.test:1993 --request 'LIST "" INBOX' >"$scratch/native-inbox"
+grep -q 'INBOX' "$scratch/native-inbox" || fail 'maintainer app password did not reach the IMAP inbox'
+printf 'From: agents@example.test\r\nTo: maintainer@example.test\r\nSubject: Native SMTP fixture\r\n\r\nFixture.\r\n' >"$scratch/tmp/agent.eml"
+agent_submission_status() {
+  client_curl agents "$scratch/tmp/agent-app-password" \
+    --cacert /etc/stalwart/tls/tls.crt --resolve mail.example.test:1465:127.0.0.1 \
+    --url smtps://mail.example.test:1465 --login-options AUTH=PLAIN \
+    --mail-from "$1" --mail-rcpt "$2" --upload-file /tmp/agent.eml \
+    --output /dev/null --write-out '%{response_code}' || true
+}
+[ "$(agent_submission_status agents@example.test maintainer@example.test)" = 250 ] || fail 'SMTP rejected the agent submission'
+[ "$(agent_submission_status agents@example.test outside@example.invalid)" = 550 ] || fail 'SMTP did not refuse another recipient'
+[ "$(agent_submission_status maintainer@example.test maintainer@example.test)" = 501 ] || fail 'SMTP did not refuse another sender'
+stop
+echo 'PASS: app passwords preserve native mail and agent restrictions across OIDC activation'
+
 # A fresh store starts with GitHub sign-in configured before Stalwart creates
 # its default roles. Recovery reads those roles and returns to local sign-in
 # without reaching Dex.
 store=native-oidc
 mkdir "$scratch/$store"
-native_args=(--web-hostname=stalwart.example.test --webmail-hostname=webmail.example.test)
 admin_request='[["x:Authentication/get",{"ids":["singleton"],"properties":["directoryId","defaultAdminRoleIds"]},"0"],["x:Account/query",{},"1"]]'
 assert_admin_after_start() {
   local oidc_enabled=$1 account=$2
