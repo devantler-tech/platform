@@ -15,7 +15,6 @@ type regressionWorkflow struct {
 	Jobs map[string]struct {
 		If          string            `yaml:"if"`
 		Needs       []string          `yaml:"needs"`
-		Uses        string            `yaml:"uses"`
 		Continue    any               `yaml:"continue-on-error"`
 		Permissions map[string]string `yaml:"permissions"`
 		Strategy    struct {
@@ -90,36 +89,38 @@ func TestFullGoRegressionsRunIndependently(t *testing.T) {
 	if !unpartitionedGoSuite(workflow) {
 		t.Fatal("complete Go coverage requires one unpartitioned job")
 	}
-	if job.Uses != "$/.github/workflows/testkube.yaml" || len(job.Steps) != 0 {
-		t.Fatal("full Go regressions must use the single repository Testkube workflow")
-	}
-	testkube := readNamedRegressionWorkflow(t, "testkube.yaml")
-	if _, ok := testkube.On["workflow_call"]; !ok {
-		t.Fatal("Testkube must accept calls from required CI")
-	}
-	if _, duplicate := testkube.On["pull_request"]; duplicate {
+	manual := readNamedRegressionWorkflow(t, "testkube.yaml")
+	if _, duplicate := manual.On["pull_request"]; duplicate {
 		t.Fatal("required Go regressions must run once on pull requests")
 	}
-	runner, exists := testkube.Jobs["smtp"]
-	if !exists || runner.If != "" || runner.Continue != nil || len(runner.Strategy.Matrix) != 0 {
-		t.Fatal("the Testkube Go runner must run unconditionally as one job")
+	for _, entry := range []struct {
+		name string
+		key  string
+		spec regressionWorkflow
+	}{
+		{"required CI", "validate-go-regressions", workflow},
+		{"manual dispatch", "smtp", manual},
+	} {
+		var runs int
+		for _, step := range entry.spec.Jobs[entry.key].Steps {
+			if step.If == "" && step.Continue == nil && step.Run == "bash tests/testkube/run-go-suites.sh" {
+				runs++
+			}
+		}
+		if runs != 1 {
+			t.Fatalf("%s must run the shared Testkube suite script once", entry.name)
+		}
 	}
-	var smtp, complete int
-	for _, step := range runner.Steps {
-		if step.If != "" || step.Continue != nil {
-			continue
-		}
-		if strings.Contains(step.Run, "testkube run testworkflow platform-smtp-regressions --watch") &&
-			strings.Contains(step.Run, `--config "expectedRevision=$GITHUB_SHA"`) {
-			smtp++
-		}
-		if strings.Contains(step.Run, "for suite in platform-go-module-guards platform-go-regressions;") &&
-			strings.Contains(step.Run, `testkube run testworkflow "$suite" --watch`) &&
-			strings.Contains(step.Run, `--config "expectedRevision=$GITHUB_SHA"`) {
-			complete++
-		}
+	suiteScript, err := os.ReadFile("../../tests/testkube/run-go-suites.sh")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if smtp != 1 || complete != 1 {
+	script := string(suiteScript)
+	if !strings.HasPrefix(script, "#!/usr/bin/env bash\nset -euo pipefail\n") ||
+		strings.Count(script, "testkube run testworkflow platform-smtp-regressions --watch") != 2 ||
+		strings.Count(script, "for suite in platform-go-module-guards platform-go-regressions;") != 1 ||
+		strings.Count(script, `testkube run testworkflow "$suite" --watch`) != 1 ||
+		strings.Count(script, `--config "expectedRevision=$GITHUB_SHA"`) != 2 {
 		t.Fatal("the Testkube runner must wait on each revision-bound regression suite once")
 	}
 	for _, name := range []string{"deploy-prod", "ci-required-checks"} {

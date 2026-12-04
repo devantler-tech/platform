@@ -1,10 +1,10 @@
 # Platform tests in Testkube
 
-[Required CI](../../.github/workflows/ci.yaml) calls the
-[Testkube workflow](../../.github/workflows/testkube.yaml) on pull requests and
-merge groups. It runs the SMTP race tests, module guards, and the complete Go
-regressions. Use **Actions → Testkube → Run workflow** to run the same suites
-on a selected branch. The job starts a standalone Testkube runner in a
+[Required CI](../../.github/workflows/ci.yaml) runs the SMTP race tests, module
+guards, and complete Go regressions in Testkube on pull requests and merge
+groups. The [manual Testkube workflow](../../.github/workflows/testkube.yaml)
+uses the same runner setup and suite scripts. Use **Actions → Testkube → Run
+workflow** to run the same suites on a selected branch. The job starts a standalone Testkube runner in a
 disposable KSail cluster on a GitHub-hosted runner.
 
 Open the Testkube job log to see the revision checks and Go test results. Download
