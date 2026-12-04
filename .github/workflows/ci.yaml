@@ -199,6 +199,7 @@ jobs:
       manifest_overlays: ${{ steps.filter.outputs.manifest_overlays }}
       rgd_testkube: ${{ steps.filter.outputs.rgd_testkube }}
       webapp_compiler_testkube: ${{ steps.filter.outputs.webapp_compiler_testkube }}
+      helm_postrender_testkube: ${{ steps.filter.outputs.helm_postrender_testkube }}
       queue_receipt: ${{ steps.queue-receipt.outputs.receipt }}
       # Whether a queued change alters anything a production deploy can read; empty
       # on pull requests. The deploy job publishes unless this is an explicit
@@ -857,6 +858,12 @@ jobs:
               - 'tests/testkube/install-trivy-tools.sh'
               - 'tests/testkube/run-webapp-compiler-suite.sh'
               - 'tests/testkube/workflows/webapp-compiler.yaml'
+            helm_postrender_testkube:
+              - 'tests/manifests/validate-helm-postrender.sh'
+              - 'tests/testkube/install-helm.sh'
+              - 'tests/testkube/install-kubectl.sh'
+              - 'tests/testkube/run-helm-postrender-suite.sh'
+              - 'tests/testkube/workflows/helm-postrender.yaml'
             talos:
               - 'talos/**'
               - 'talos-local/**'
@@ -3787,7 +3794,8 @@ jobs:
         (needs.changes.outputs.talos == 'true' || needs.changes.outputs.k8s == 'true' ||
           needs.changes.outputs.manifest_naming == 'true' || needs.changes.outputs.bridge_validation == 'true' ||
           needs.changes.outputs.manifest_overlays == 'true' || needs.changes.outputs.rgd_testkube == 'true' ||
-          needs.changes.outputs.webapp_compiler_testkube == 'true'))
+          needs.changes.outputs.webapp_compiler_testkube == 'true' ||
+          needs.changes.outputs.helm_postrender_testkube == 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     permissions:
@@ -3878,6 +3886,12 @@ jobs:
           PR_BASE_REF: ${{ github.base_ref }}
           MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: bash tests/testkube/run-webapp-compiler-suite.sh
+
+      - name: Compare the Helm post-renderer guard in Testkube
+        if: github.event_name == 'merge_group' || needs.changes.outputs.k8s == 'true' || needs.changes.outputs.helm_postrender_testkube == 'true'
+        env:
+          HELM_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: bash tests/testkube/run-helm-postrender-suite.sh
 
       - name: Retain Testkube execution evidence
         if: always()

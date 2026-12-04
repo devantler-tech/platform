@@ -93,6 +93,9 @@ jobs:
       - name: Run the WebApp compiler and compiled scan suite
         run: bash tests/testkube/run-webapp-compiler-suite.sh
 
+      - name: Run the Helm post-renderer suite
+        run: bash tests/testkube/run-helm-postrender-suite.sh
+
       - name: Retain Testkube execution evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
