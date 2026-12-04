@@ -10,6 +10,14 @@ import (
 var errFleetDMMySQLShutdown = errors.New("the original Fleet MySQL process has no verified clean shutdown")
 
 func proveFleetDMMySQLShutdown(pod object, original fleetDMMySQLSource, requestedAt, observedAt time.Time, logs []byte) error {
+	finished, err := fleetDMMySQLExitTime(pod, original, requestedAt, observedAt)
+	if err != nil || !fleetDMMySQLHasShutdownLog(logs, requestedAt, finished, observedAt) {
+		return errFleetDMMySQLShutdown
+	}
+	return nil
+}
+
+func fleetDMMySQLExitTime(pod object, original fleetDMMySQLSource, requestedAt, observedAt time.Time) (time.Time, error) {
 	if requestedAt.IsZero() || !observedAt.After(requestedAt) ||
 		original.Pod.Name != fleetDMMySQLPod || original.Pod.Namespace != fleetDMNamespace ||
 		!isolationUID.MatchString(original.Pod.UID) || original.Controller.Name != fleetDMMySQLController ||
@@ -18,39 +26,36 @@ func proveFleetDMMySQLShutdown(pod object, original fleetDMMySQLSource, requeste
 		text(pod, "apiVersion") != "v1" || text(pod, "kind") != "Pod" || benchmarkIdentity(pod) != original.Pod ||
 		!fleetDMMySQLPodOwnedBy(pod, original.Controller) || text(pod, "spec", "nodeName") != original.Node ||
 		text(pod, "metadata", "labels", "controller-revision-hash") != original.Revision {
-		return errFleetDMMySQLShutdown
+		return time.Time{}, errFleetDMMySQLShutdown
 	}
 	if _, err := time.Parse(time.RFC3339Nano, text(pod, "metadata", "deletionTimestamp")); err != nil {
-		return errFleetDMMySQLShutdown
+		return time.Time{}, errFleetDMMySQLShutdown
 	}
 	statuses, _ := value(pod, "status", "containerStatuses").([]any)
 	if len(statuses) != 1 {
-		return errFleetDMMySQLShutdown
+		return time.Time{}, errFleetDMMySQLShutdown
 	}
 	status, _ := statuses[0].(object)
 	restarts, known := nativeObservationUint(value(status, "restartCount"))
 	if !known || restarts != original.Restarts || text(status, "name") != "mysql" ||
 		text(status, "imageID") != fleetDMMySQLImage || text(status, "containerID") != original.Container {
-		return errFleetDMMySQLShutdown
+		return time.Time{}, errFleetDMMySQLShutdown
 	}
 	terminated := valueObject(status, "state", "terminated")
 	if text(terminated, "containerID") != original.Container || text(terminated, "startedAt") != original.StartedAt ||
 		text(terminated, "reason") != "Completed" || value(terminated, "exitCode") != float64(0) {
-		return errFleetDMMySQLShutdown
+		return time.Time{}, errFleetDMMySQLShutdown
 	}
 	if signal := value(terminated, "signal"); signal != nil && signal != float64(0) {
-		return errFleetDMMySQLShutdown
+		return time.Time{}, errFleetDMMySQLShutdown
 	}
 	started, startErr := time.Parse(time.RFC3339Nano, original.StartedAt)
 	finished, finishErr := time.Parse(time.RFC3339Nano, text(terminated, "finishedAt"))
 	if startErr != nil || finishErr != nil || !started.Before(requestedAt) ||
 		finished.Before(requestedAt.Truncate(time.Second)) || finished.After(observedAt) {
-		return errFleetDMMySQLShutdown
+		return time.Time{}, errFleetDMMySQLShutdown
 	}
-	if !fleetDMMySQLHasShutdownLog(logs, requestedAt, finished, observedAt) {
-		return errFleetDMMySQLShutdown
-	}
-	return nil
+	return finished, nil
 }
 
 func fleetDMMySQLHasShutdownLog(logs []byte, requestedAt, finished, observedAt time.Time) bool {

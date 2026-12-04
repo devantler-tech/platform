@@ -6,7 +6,7 @@ import (
 )
 
 func TestFleetDMClaimRebindPreservesTheOriginalAndPrebindsTheDestination(t *testing.T) {
-	for _, drift := range []string{"", "working controller", "stale controller", "live Helm reconciliation", "wrong original claim",
+	for _, drift := range []string{"", "working controller", "stale controller", "held terminated replica", "live Helm reconciliation", "wrong original claim",
 		"deleted original disk", "different stage", "mounted destination", "wrong replacement volume", "foreign replacement UID"} {
 		t.Run(drift, func(t *testing.T) {
 			originalID := benchmarkResource{Name: fleetDMMySQLClaim, Namespace: fleetDMNamespace, UID: "10000000-0000-0000-0000-000000000001"}
@@ -55,6 +55,12 @@ func TestFleetDMClaimRebindPreservesTheOriginalAndPrebindsTheDestination(t *test
 				valueObject(sts, "spec")["replicas"] = float64(1)
 			case "stale controller":
 				valueObject(sts, "status")["observedGeneration"] = float64(9)
+			case "held terminated replica":
+				valueObject(sts, "status")["replicas"] = float64(1)
+				if !fleetDMOriginalRestartControllerReady(fleetDMCutoverRecord{Phase: "stop-requested"}, binding, helm, sts) ||
+					binding.controllerStopped(helm, sts) {
+					t.Fatal("only early original recovery may proceed while the terminated Pod is held")
+				}
 			case "live Helm reconciliation":
 				valueObject(helm, "spec")["suspend"] = false
 			case "wrong original claim":

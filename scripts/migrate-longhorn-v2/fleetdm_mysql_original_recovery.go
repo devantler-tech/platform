@@ -35,6 +35,8 @@ func validFleetDMOriginalRecovery(r fleetDMCutoverRecord) bool {
 		return false
 	}
 	switch r.Phase {
+	case "stop-requested":
+		return r.Copy == (fleetDMCopyCheckpoint{}) && r.Rebind == (fleetDMRebindCheckpoint{})
 	case "stop-verified", "copy-requested", "copy-release-requested", "copy-verified", "copy-detached", "rebind-requested":
 		return r.Copy.Pending == "" && r.Rebind.Pending == ""
 	default:
@@ -101,11 +103,16 @@ func (c client) restoreFleetDMOriginalWriter(ctx context.Context, cm object, r f
 
 func (c client) restartFleetDMOriginalStoppedWriter(ctx context.Context, cm object, r fleetDMCutoverRecord, helm, sts object) error {
 	plan := fleetDMClaimRebind{Source: r.Witness.Original, Stage: r.Witness.Stage}
-	if !plan.controllerStopped(helm, sts) {
+	if !fleetDMOriginalRestartControllerReady(r, plan, helm, sts) {
 		return errFleetDMClaimRebind
 	}
 	if r.Phase == "stop-verified" {
 		if err := c.verifyFleetDMCutoverStop(ctx, cm, time.Now); err != nil {
+			return err
+		}
+	}
+	if r.Phase == "stop-requested" {
+		if err := c.releaseFleetDMEarlyOriginalHold(ctx, r); err != nil {
 			return err
 		}
 	}
@@ -126,6 +133,10 @@ func (c client) restartFleetDMOriginalStoppedWriter(ctx context.Context, cm obje
 	if err := sourceCurrent(ctx, c.run, r.AttemptSource); err != nil {
 		return err
 	}
+	sts, err := c.get(ctx, "statefulset", fleetDMNamespace, fleetDMMySQLController, false)
+	if err != nil || !plan.controllerStopped(helm, sts) {
+		return errors.Join(err, errFleetDMClaimRebind)
+	}
 	writeErr := c.patch(ctx, "statefulset", fleetDMNamespace, sts,
 		object{"op": "test", "path": "/spec/replicas", "value": 0},
 		object{"op": "replace", "path": "/spec/replicas", "value": 1})
@@ -134,6 +145,86 @@ func (c client) restartFleetDMOriginalStoppedWriter(ctx context.Context, cm obje
 		return errors.Join(err, writeErr, errFleetDMMySQLSource)
 	}
 	return nil
+}
+
+func fleetDMOriginalRestartControllerReady(r fleetDMCutoverRecord, plan fleetDMClaimRebind, helm, sts object) bool {
+	if r.Phase != "stop-requested" {
+		return plan.controllerStopped(helm, sts)
+	}
+	replicas := value(sts, "status", "replicas")
+	return plan.controllerScaledToZero(helm, sts) && (replicas == float64(1) || absentOrZero(replicas))
+}
+
+func (c client) releaseFleetDMEarlyOriginalHold(ctx context.Context, r fleetDMCutoverRecord) error {
+	if c.context != "admin@prod" || r.Phase != "stop-requested" || r.Recovery != fleetDMOriginalRecoveryRequested || !r.valid() {
+		return errFleetDMCutoverJournal
+	}
+	if err := c.releaseFleetDMRecoveryFences(ctx, r); err != nil {
+		return err
+	}
+	original, stage := fleetDMRetainedClaims(r)
+	for _, expected := range []fleetDMRetainedClaim{original, stage} {
+		pv, err := c.get(ctx, "persistentvolume", "", expected.pv.Name, false)
+		if err != nil {
+			return err
+		}
+		claim, err := c.get(ctx, "persistentvolumeclaim", fleetDMNamespace, expected.identity.Name, false)
+		if err != nil || !expected.matchesBoundClaim(claim, pv) {
+			return errors.Join(err, errFleetDMClaimRebind)
+		}
+	}
+	if _, err := c.readFleetDMStageIdleBackend(ctx, r.Witness.Stage); err != nil {
+		return err
+	}
+	pods, err := c.list(ctx, "pods", fleetDMNamespace)
+	if err != nil {
+		return err
+	}
+	for _, pod := range pods {
+		if benchmarkIdentity(pod) != r.Witness.Original.Pod &&
+			(podReferencesClaim(pod, original.identity.Name) || podReferencesClaim(pod, stage.identity.Name)) {
+			return errFleetDMClaimRebind
+		}
+	}
+	requested, err := time.Parse(time.RFC3339Nano, r.ShutdownRequested)
+	if err != nil {
+		return errFleetDMMySQLShutdown
+	}
+	if err := sourceCurrent(ctx, c.run, r.AttemptSource); err != nil {
+		return err
+	}
+	pod, err := c.get(ctx, "pod", fleetDMNamespace, fleetDMMySQLPod, true)
+	if err != nil || pod == nil {
+		return err
+	}
+	originalPod := r.Witness.Original
+	if fleetDMOriginalHoldReleased(pod, r) {
+		return nil
+	}
+	changes, err := fleetDMEarlyOriginalHoldChanges(pod, originalPod, r.Run, r.Source, requested, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	writeErr := c.patch(ctx, "pod", fleetDMNamespace, pod, changes...)
+	current, err := c.get(ctx, "pod", fleetDMNamespace, fleetDMMySQLPod, true)
+	if err != nil || !fleetDMOriginalHoldReleased(current, r) {
+		return errors.Join(err, writeErr, errFleetDMMySQLShutdown)
+	}
+	return nil
+}
+
+func fleetDMOriginalHoldReleased(pod object, r fleetDMCutoverRecord) bool {
+	if pod == nil {
+		return true
+	}
+	raw := value(pod, "metadata", "finalizers")
+	finalizers, known := raw.([]any)
+	if !known && raw != nil {
+		return false
+	}
+	index, err := fleetDMOwnedFinalizer(finalizers)
+	return err == nil && index < 0 && benchmarkIdentity(pod) == r.Witness.Original.Pod &&
+		value(pod, "metadata", "deletionTimestamp") != nil && value(pod, "metadata", "annotations", fleetDMPauseOwner) == nil
 }
 
 func (c client) verifyFleetDMRecoverySources(ctx context.Context, r fleetDMCutoverRecord) error {
