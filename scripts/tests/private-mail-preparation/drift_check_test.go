@@ -15,6 +15,17 @@ import (
 
 const driftCheck = "private-mail-drift-check"
 
+func TestMailAlertJournalPreflightAllowsVolumeProvisioning(t *testing.T) {
+	objects := render(t, "k8s/providers/hetzner/infrastructure/controllers")
+	spec := mapping(t, object(t, objects, "Job", "mail-alert-journal-preflight")["spec"])
+	if spec["activeDeadlineSeconds"] != nil {
+		t.Error("the journal preflight must remain eligible to run while its volume is provisioning")
+	}
+	if spec["backoffLimit"] != 3 {
+		t.Errorf("the journal preflight must retry failed probes with backoffLimit 3, got %v", spec["backoffLimit"])
+	}
+}
+
 // mailContainer returns one container of the rendered production mail server.
 func mailContainer(t *testing.T, objects []map[string]any, group, name string) map[string]any {
 	t.Helper()
