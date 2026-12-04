@@ -24,7 +24,7 @@ fi
 cat >"${work}/partition.jq" <<'JQ'
   def partition($job; $groups; $setup; $limit):
     ($job.strategy.matrix.suite // []) as $suites |
-    [$job.steps[] | select(.name as $name | ($setup | index($name)) == null)] as $checks |
+    [$job.steps[] | select(.name as $name | ($setup | has($name) | not))] as $checks |
     ($job["runs-on"] == "ubuntu-latest") and
     ($job.permissions == {contents: "read"}) and
     (($job["continue-on-error"] // false) == false) and
@@ -34,8 +34,8 @@ cat >"${work}/partition.jq" <<'JQ'
     (($job.strategy.matrix // {} | keys) == ["suite"]) and
     (($suites | sort) == ($groups | sort)) and
     (($suites | unique | length) == ($suites | length)) and
-    all($setup[]; . as $name |
-      ([$job.steps[] | select(.name == $name and .if == null)] | length) == 1) and
+    all($setup | to_entries[]; . as $step |
+      ([$job.steps[] | select(.name == $step.key and .if == $step.value)] | length) == 1) and
     all($job.steps[]; ((.["continue-on-error"] // false) == false)) and
     all($checks[]; . as $step |
       ([$suites[] | select($step.if == ("matrix.suite == \u0027" + . + "\u0027"))] | length) == 1) and
@@ -43,14 +43,19 @@ cat >"${work}/partition.jq" <<'JQ'
       ([$checks[] | select(.if == ("matrix.suite == \u0027" + $suite + "\u0027"))] | length) > 0);
   partition(.jobs["validate-cluster-policies"];
     ["fixtures", "tenant", "services", "placement", "storage", "observability"];
-    ["📑 Checkout", "⚙️ Setup Go", "📌 Install the reviewed YAML parser",
-     "⚖️ Read Kyverno CLI version", "⚖️ Install Kyverno CLI"]; 3) and
+    (["📑 Checkout", "⚙️ Setup Go", "📌 Install the reviewed YAML parser",
+     "⚖️ Read Kyverno CLI version", "⚖️ Install Kyverno CLI"] | map({key: ., value: null}) | from_entries); 3) and
   (.jobs["validate-cluster-policies"].strategy["max-parallel"] == 3) and
-  partition(.jobs["validate-manifest-regressions"];
+  .jobs["validate-manifest-regressions"] as $manifests |
+  partition($manifests;
     ["contracts", "native"];
-    ["📑 Checkout", "⚙️ Setup Go", "📌 Install the reviewed YAML parser",
+    ((["📑 Checkout", "⚙️ Setup Go", "📌 Install the reviewed YAML parser",
      "⚖️ Read Kyverno CLI version", "⚖️ Install Kyverno CLI", "⚙️ Setup KSail",
-     "📥 Restore kubeconform schema cache"]; 2)
+     "📥 Restore kubeconform schema cache"] | map({key: ., value: null}) | from_entries) +
+     {"Retain Testkube manifest contract evidence": "always() && matrix.suite == \u0027contracts\u0027",
+      "Delete the isolated cluster for the contract comparison": "always() && matrix.suite == \u0027contracts\u0027"}); 2) and
+  ([$manifests.steps[] | select(.run == "bash tests/testkube/run-manifest-contracts-suite.sh") | .if] ==
+    ["matrix.suite == \u0027contracts\u0027"])
 JQ
 
 # partition_result distinguishes a rejected matrix from an unreadable routing observation.
@@ -120,7 +125,11 @@ reject_partition "unselected manifest regression" \
   "(.jobs[\"$job\"].steps[] | select(.if != null) | .if) = \"matrix.suite == 'unknown'\""
 reject_partition "repeated manifest regression" \
   "(.jobs[\"$job\"].steps[] | select(.if != null)) |= del(.if)"
-echo 'PASS: both manifest worker limits retain complete routing; 9 broken routings refused'
+reject_partition "missing manifest comparison" \
+  "del(.jobs[\"$job\"].steps[] | select(.run == \"bash tests/testkube/run-manifest-contracts-suite.sh\"))"
+reject_partition "manifest test cluster cleanup only after success" \
+  "(.jobs[\"$job\"].steps[] | select(.run == \"bash tests/testkube/stop-runner.sh\")).if = \"matrix.suite == 'contracts'\""
+echo 'PASS: both manifest worker limits retain complete routing; 11 broken routings refused'
 
 # The two fixed guard jobs use separate checkouts and remain required for every
 # event. A serial diagnostic dependency may order them, but no path selection,

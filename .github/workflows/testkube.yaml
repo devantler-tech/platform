@@ -75,6 +75,9 @@ jobs:
       - name: Run the revision-bound manifest overlay suite
         run: bash tests/testkube/run-overlay-suite.sh
 
+      - name: Run the revision-bound manifest contracts suite
+        run: bash tests/testkube/run-manifest-contracts-suite.sh
+
       - name: Collect schemas fetched by Testkube
         if: "!cancelled() && steps.overlay-stage.outcome == 'success'"
         id: overlay-collect
