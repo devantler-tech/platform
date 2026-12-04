@@ -71,6 +71,21 @@ copy still runs on the original staging node. The workflow rechecks that
 its V2 runtime, CSI registrations, and original volume topology before
 pausing MySQL.
 
+## Coroot Prometheus staging
+
+Use the evaluation timestamp and confirmation from a protected
+`observe-coroot-v2-prometheus` run to confirm
+`stage-coroot-prometheus-v2:<timestamp>:<confirmation>`. Leave the node and
+database inputs empty. The stage operation rereads the same sample matrix and
+serving storage identity, then qualifies an empty 20 GiB V2 volume across three
+replica domains. Only its probe mounts the destination. The operation retains
+the original serving claim and verifies the destination is detached before
+reporting success.
+
+The stage record preserves the exact PVC, PV and Longhorn volume. A new
+first-attempt dispatch with the same timestamp and confirmation can continue
+a terminal attempt. A changed source, claim or volume holds the operation.
+
 ## Actual Budget backup restore
 
 `restore-actual-budget-v2` restores the independently uploaded backup to an isolated

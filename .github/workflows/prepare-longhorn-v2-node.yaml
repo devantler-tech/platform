@@ -59,6 +59,7 @@ name: Prepare Longhorn V2 Migration
             migrate-fleetdm-mysql-v2,
             resume-fleetdm-mysql-v2,
             restore-fleetdm-mysql-original,
+            stage-coroot-prometheus-v2,
             stage-coroot-clickhouse-v2,
             migrate-coroot-keeper-v2,
             transfer-coroot-keeper-leadership-to-v2,
@@ -263,6 +264,10 @@ jobs:
             resume-fleetdm-mysql-v2|restore-fleetdm-mysql-original)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:[1-9][0-9]{0,18}$ ]]
+              ;;
+            stage-coroot-prometheus-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^stage-coroot-prometheus-v2:[1-9][0-9]{2,12}:[0-9a-f]{64}$ ]]
               ;;
             stage-coroot-clickhouse-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
