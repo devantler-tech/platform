@@ -109,7 +109,13 @@ case "${method}" in
   ListScheduledRuns) reply="${dir}/list-$(grep -c '^ListScheduledRuns$' "${dir}/calls").json" ;;
   CreateScheduledRun) reply="${dir}/create.json" ;;
   UpdateScheduledRun) reply="${dir}/update.json" ;;
-  GetTask) reply="${dir}/task.json" ;;
+  GetTask)
+    [[ " $* " == *' -H a2a-version:1.0 '* ]] || {
+      printf 'missing A2A 1.0 protocol version\n' >&2
+      exit 1
+    }
+    reply="${dir}/task.json"
+    ;;
   ListScheduledRunExecutions)
     reply="${dir}/executions.json"
     [[ -f "${reply}" ]] || { printf '%s\n' '{"executions":[]}'; exit 0; }
