@@ -22,7 +22,7 @@ patches:
   - path: patches/isolate-administration.yaml
 images:
   - name: ghcr.io/devantler-tech/platform-private-mail-bootstrap
-    # Stalwart 1.2.1 bootstrap signed from aee661ed (#7077) in publication run 47211185275.
-    # Startup can read the stored GitHub sign-in configuration and restore local sign-in.
+    # Stalwart 1.2.1 bootstrap signed from b02b12e3 in publication run 47337691472.
+    # This version manages the agent's mail aliases and declares the MTA-STS policy.
     newName: ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate
-    digest: sha256:114b4b9c8bd31d985cf86ba4835bc1528f74f90d2a635724348da55487cb9588
+    digest: sha256:6f39eb84735067410912a5b4871552ce24fcd8533e22f64ce1b27ebc4de8f0c8
