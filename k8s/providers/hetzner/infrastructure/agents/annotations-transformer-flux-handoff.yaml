@@ -6,12 +6,6 @@ metadata:
 annotations:
   kustomize.toolkit.fluxcd.io/prune: disabled
 fieldSpecs:
-  - kind: Agent
-    path: metadata/annotations
-    create: true
-  - kind: AgentTemplate
-    path: metadata/annotations
-    create: true
   - kind: CiliumNetworkPolicy
     path: metadata/annotations
     create: true
@@ -30,19 +24,10 @@ fieldSpecs:
   - kind: Deployment
     path: metadata/annotations
     create: true
-  - kind: EgressPolicy
-    path: metadata/annotations
-    create: true
   - kind: ExternalSecret
     path: metadata/annotations
     create: true
-  - kind: Harness
-    path: metadata/annotations
-    create: true
   - kind: Job
-    path: metadata/annotations
-    create: true
-  - kind: ModelConfig
     path: metadata/annotations
     create: true
   - kind: Namespace

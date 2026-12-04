@@ -1011,8 +1011,8 @@ func TestRehearsalWorkflowGuards(t *testing.T) {
 		}
 	}
 	last := job.Steps[len(job.Steps)-1]
-	if last.Env["EMAIL_RECOVERY_APP_PASSWORD"] != "${{ inputs.confirm != '"+rehearsalConfirm+"' && secrets.EMAIL_RECOVERY_APP_PASSWORD || '' }}" {
-		t.Fatal("the rehearsal is given the app password")
+	if last.Env["EMAIL_RECOVERY_APP_PASSWORD"] != mailboxRecoverySecretScope {
+		t.Fatal("the app password is available outside the restore proof and its preflight")
 	}
 	run := func(script string, env map[string]string) (string, error) {
 		command := exec.CommandContext(t.Context(), "bash", "-c", script) // #nosec G204 -- the workflow's own step.
@@ -1023,7 +1023,7 @@ func TestRehearsalWorkflowGuards(t *testing.T) {
 		return string(output), err
 	}
 	guard := scripts["Require the confirmed first-attempt main dispatch"]
-	for confirm, want := range map[string]bool{rehearsalConfirm: true, "verify-email-data-recovery": true, recoveryPreflightConfirm: true, rehearsalConfirm + "x": false, "": false} {
+	for confirm, want := range map[string]bool{rehearsalConfirm: true, "verify-email-data-recovery": true, recoveryPreflightConfirm: true, mailboxBackupConfirm: true, rehearsalConfirm + "x": false, "": false} {
 		env := confirmedInvocation()
 		env["CONFIRM"], env["PATH"] = confirm, os.Getenv("PATH")
 		if _, err := run(guard, env); (err == nil) != want {

@@ -109,16 +109,36 @@ for lane_arg in "$@"; do
     -p | --print) lane_prompt=1 ;;
   esac
 done
+if [ "${lane_prompt}" = 1 ] && [ "${LANE_CLAUDE_API_CANARY_STARTS+x}" = x ]; then
+  # This proof uses only the existing capped Anthropic proxy. It needs no
+  # checkout, tools, MCP servers, or subscription credential.
+  if [ "${ANTHROPIC_BASE_URL:-}" != http://anthropic-proxy.kagent-credentials.svc.cluster.local:8080 ] ||
+    [ -n "${LANE_SIGN_IN_URL+x}${CLAUDE_CODE_OAUTH_TOKEN+x}${CLAUDE_CODE_USE_BEDROCK+x}${CLAUDE_CODE_USE_VERTEX+x}${ANTHROPIC_AUTH_TOKEN+x}" ]; then
+    echo 'claude: the approved Claude API canary route is unavailable' >&2
+    exit 1
+  fi
+  lane_binding="$(/usr/local/bin/lane-state --resolve-binding)"
+  if [ "${lane_binding%% *}" != agent-improver ]; then
+    echo 'claude: the approved Claude API canary belongs to the Agent Improver' >&2
+    exit 1
+  fi
+  export CLAUDE_CODE_MAX_RETRIES=0
+  exec /usr/local/bin/lane-state "${lane_binding#* }" --claude-api-canary /usr/local/libexec/claude-code/claude \
+    --print --input-format stream-json --output-format stream-json --verbose --include-partial-messages \
+    --model claude-opus-5-5 --max-turns 1 --tools '' --strict-mcp-config --setting-sources ''
+fi
 lane_plugin_subpath=opt/agent-plugins/agentic-engineering
 plugin=/${lane_plugin_subpath}
 lane_native_plugin=0
 if [ "${lane_prompt}" = 1 ] && [ "${LANE_PLUGIN_OCI+x}" = x ]; then
   # kagent binds digest-pinned plugin images read-only under the SHA-256 of
   # the image reference. Require the exact directory the controller passed.
-  lane_plugin_prefix=ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:
-  if [ "${#LANE_PLUGIN_OCI}" -ne "$((${#lane_plugin_prefix} + 64))" ] ||
-    ! printf '%s\n' "${LANE_PLUGIN_OCI}" |
-      grep -Eq '^ghcr\.io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}$'; then
+  lane_plugin_image="${LANE_PLUGIN_OCI%@sha256:*}"
+  lane_plugin_digest="${LANE_PLUGIN_OCI##*@sha256:}"
+  if { [ "${lane_plugin_image}" != ghcr.io/devantler-tech/platform-kagent-agentic-engineering-plugin ] &&
+    [ "${lane_plugin_image}" != ghcr.io/devantler-tech/platform-kagent-claude-harness ]; } ||
+    [ "${#lane_plugin_digest}" -ne 64 ] ||
+    ! printf '%s' "${lane_plugin_digest}" | grep -Eq '^[0-9a-f]{64}$'; then
     echo 'claude: invalid native plugin image reference' >&2
     exit 1
   fi
@@ -173,6 +193,11 @@ fi
 
 lane_role="${LANE_AGENT_ROLE:-}"
 lane_state_origin="${LANE_MEMORY_STORE_ORIGIN:-}"
+if [ "${lane_prompt}" = 1 ] && [ "${LANE_MEMORY_STORE_BINDINGS+x}" = x ]; then
+  lane_binding="$(/usr/local/bin/lane-state --resolve-binding)"
+  lane_role="${lane_binding%% *}"
+  lane_state_origin="${lane_binding#* }"
+fi
 if [ "${lane_prompt}" = 1 ] && [ "${LANE_MEMORY_STORE_ORIGIN+x}" = x ] &&
   { [ -z "${lane_role}" ] || [ -z "${lane_state_origin}" ]; }; then
   echo 'claude: a state store requires a bound role and a configured origin' >&2

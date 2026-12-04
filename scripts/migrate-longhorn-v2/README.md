@@ -47,6 +47,19 @@ It preserves both volumes. A verified copy resumes at detachment and fence
 readback. A different source, credential generation, or resource owner blocks
 recovery.
 
+## FleetDM MySQL staging
+
+Run `observe-fleetdm-mysql-v2` on protected main after the original provider
+PV is Retain. Use its confirmation for `stage-fleetdm-mysql-v2:<digest>` and
+leave the node and database inputs empty. The stage operation rechecks the
+running application schema and source binding, reserves an independent empty
+20 GiB V2 volume, and verifies three replica domains. It retires its own
+destination-only probe and proves the volume is detached.
+
+The stage record preserves the exact PVC, PV and Longhorn volume for the
+later cold copy. A terminal attempt can be resumed with the same verified
+source digest. Retain the original provider volume throughout the migration.
+
 ## Actual Budget backup restore
 
 `restore-actual-budget-v2` restores the independently uploaded backup to an isolated

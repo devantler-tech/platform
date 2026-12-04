@@ -33,6 +33,7 @@ func commandWithJournal(args []string, input io.Reader, output io.Writer, factor
 	flags.SetOutput(io.Discard)
 	enabled := flags.Bool("enabled", false, "enable the prepared publisher")
 	drain := flags.Bool("drain", false, "process pending journal entries only")
+	observationPath := flags.String("observation-file", "", "read one observation from an absolute file path")
 	dir := flags.String("state-dir", "", "private durable state directory")
 	backend := flags.String("journal-backend", "local", "explicit journal backend")
 	r2Config := flags.String("r2-config-file", "", "private R2 journal configuration file")
@@ -44,6 +45,9 @@ func commandWithJournal(args []string, input io.Reader, output io.Writer, factor
 	}
 	if !*enabled {
 		return report(0, "Publisher is disabled.")
+	}
+	if *observationPath != "" && (*drain || *initialize || !filepath.IsAbs(*observationPath)) {
+		return report(2, "Publisher deployment facts are incomplete.")
 	}
 	switch *backend {
 	case "local":
@@ -78,7 +82,7 @@ func commandWithJournal(args []string, input io.Reader, output io.Writer, factor
 	}
 	var event *observation
 	if !*drain {
-		value, err := decodeObservation(input)
+		value, err := readObservation(input, *observationPath)
 		if err != nil {
 			return report(2, errInput)
 		}
@@ -115,6 +119,24 @@ func commandWithJournal(args []string, input io.Reader, output io.Writer, factor
 	}
 	return report(0, "Observation processed; confirmed receipts are recorded in the journal.")
 }
+
+func readObservation(input io.Reader, path string) (observation, error) {
+	if path == "" {
+		return decodeObservation(input)
+	}
+	// The init container writes a regular file before the publisher starts.
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return observation{}, errInput
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return observation{}, errInput
+	}
+	return decodeObservation(file)
+}
+
 func loadPublisherToken(path string) (string, error) {
 	// Kubernetes projects Secrets through symlinks. Check the opened target,
 	// and never wait for a token written through a FIFO.

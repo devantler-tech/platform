@@ -51,6 +51,10 @@ name: Prepare Longhorn V2 Migration
             observe-coroot-v2-clickhouse,
             observe-coroot-v2-clickhouse-expansion,
             expand-coroot-v2-clickhouse-source,
+            stage-fleetdm-mysql-v2,
+            migrate-fleetdm-mysql-v2,
+            resume-fleetdm-mysql-v2,
+            restore-fleetdm-mysql-original,
             stage-coroot-clickhouse-v2,
             migrate-coroot-keeper-v2,
             transfer-coroot-keeper-leadership-to-v2,
@@ -89,6 +93,7 @@ name: Prepare Longhorn V2 Migration
             observe-detached-v1-source,
             retain-v1-source,
             retain-provider-source,
+            observe-fleetdm-mysql-v2,
             copy-codex-sign-in-v2,
             observe-elastic-v2-evacuation,
             observe-elastic-v2-enrollment,
@@ -232,6 +237,18 @@ jobs:
             expand-coroot-v2-clickhouse-source)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^expand-coroot-v2-clickhouse-source:0:[a-f0-9]{64}$ ]]
+              ;;
+            stage-fleetdm-mysql-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^stage-fleetdm-mysql-v2:[0-9a-f]{64}$ ]]
+              ;;
+            migrate-fleetdm-mysql-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^migrate-fleetdm-mysql-v2:[1-9][0-9]{0,18}:[a-f0-9]{40}:[a-f0-9]{64}$ ]]
+              ;;
+            resume-fleetdm-mysql-v2|restore-fleetdm-mysql-original)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:[1-9][0-9]{0,18}$ ]]
               ;;
             stage-coroot-clickhouse-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
@@ -402,6 +419,9 @@ jobs:
             retain-v1-source)
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_CONFIRM}" =~ ^retain-longhorn-v1-source:[a-z0-9][-a-z0-9]*/[a-z0-9][-a-z0-9.]*:[0-9a-f]{64}$ ]]
               ;;
+            observe-fleetdm-mysql-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
+              ;;
             retain-provider-source)
               existing_targets='(observability|openbao|kube-system|customer-identity|business-site)/[a-z0-9][-a-z0-9.]*'
               provider_targets="(${existing_targets}|fleetdm/data-fleetdm-mysql-0)"
@@ -508,11 +528,21 @@ jobs:
               inputs.operation != 'recover-provider-cnpg-standby-name' && inputs.operation != 'switch-provider-cnpg-primary-to-v2' &&
               inputs.operation != 'migrate-openbao-v2-pair' && inputs.operation != 'resume-openbao-v2-pair' &&
               inputs.operation != 'retire-openbao-stage' && inputs.operation != 'copy-codex-sign-in-v2' &&
+              inputs.operation != 'migrate-fleetdm-mysql-v2' && inputs.operation != 'resume-fleetdm-mysql-v2' &&
+              inputs.operation != 'restore-fleetdm-mysql-original' &&
               inputs.operation != 'observe-elastic-v2-evacuation' && inputs.operation != 'observe-elastic-v2-enrollment' &&
               inputs.operation != 'record-elastic-v2-service-baseline' }}
         env:
           GH_TOKEN: ${{ github.token }}
           LONGHORN_RUNTIME_INVENTORY_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Run the confirmed Fleet MySQL migration or recovery
+        if: >-
+          ${{ inputs.operation == 'migrate-fleetdm-mysql-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' ||
+              inputs.operation == 'restore-fleetdm-mysql-original' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Stage storage for the confirmed Coroot ClickHouse member
         if: ${{ inputs.operation == 'stage-coroot-clickhouse-v2' }}

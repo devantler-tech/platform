@@ -5,7 +5,7 @@ name: Seed Website Mail Credential
   workflow_dispatch:
     inputs:
       confirm:
-        description: Type seed-business-site-smtp or verify-business-site-smtp
+        description: Type seed-business-site-smtp, verify-business-site-smtp, or verify-business-site-smtp-policy
         required: true
         type: string
 
@@ -33,7 +33,8 @@ jobs:
                 "$GITHUB_REPOSITORY" != devantler-tech/platform || "$GITHUB_ACTOR" != devantler ||
                 "$GITHUB_WORKFLOW_REF" != devantler-tech/platform/.github/workflows/seed-business-site-smtp.yaml@refs/heads/main ||
                 "$GITHUB_RUN_ATTEMPT" != 1 || "$RUNNER_ENVIRONMENT" != github-hosted ||
-                ( "$CONFIRM" != seed-business-site-smtp && "$CONFIRM" != verify-business-site-smtp ) ]]; then
+                ( "$CONFIRM" != seed-business-site-smtp && "$CONFIRM" != verify-business-site-smtp &&
+                  "$CONFIRM" != verify-business-site-smtp-policy ) ]]; then
             printf '%s\n' 'WEBSITE_SMTP_SEED=UNVERIFIED stage=dispatch' >&2
             exit 2
           fi
@@ -78,10 +79,16 @@ jobs:
           umask 077
           operation=WEBSITE_SMTP_SEED
           args=()
-          if [[ "$CONFIRM" == verify-business-site-smtp ]]; then
-            operation=WEBSITE_SMTP_VERIFY
-            args=(--verify-simulator)
-          fi
+          case "$CONFIRM" in
+            verify-business-site-smtp)
+              operation=WEBSITE_SMTP_VERIFY
+              args=(--verify-simulator)
+              ;;
+            verify-business-site-smtp-policy)
+              operation=WEBSITE_SMTP_POLICY
+              args=(--verify-simulator-policy)
+              ;;
+          esac
           stage=private-workspace
           fail() { printf '%s=UNVERIFIED stage=%s\n' "$operation" "$stage" >&2; exit 2; }
           [[ "$(findmnt -n -o FSTYPE --target /dev/shm)" == tmpfs ]] || fail

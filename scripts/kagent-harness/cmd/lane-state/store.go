@@ -33,11 +33,19 @@ type stateLease struct {
 	token string
 }
 
-func newStore(address string) (*stateStore, error) {
+func parseStoreOrigin(address string) (*url.URL, error) {
 	base, err := url.Parse(address)
 	if err != nil || base.Scheme != "http" || base.Hostname() == "" || base.User != nil ||
 		(base.Path != "" && base.Path != "/") || base.RawQuery != "" || base.Fragment != "" {
 		return nil, errors.New("the state store must be a plain HTTP origin")
+	}
+	return base, nil
+}
+
+func newStore(address string) (*stateStore, error) {
+	base, err := parseStoreOrigin(address)
+	if err != nil {
+		return nil, err
 	}
 	// The Agent Substrate gateway injects the real credential for this origin.
 	// Keep redirects and explicit HTTP proxies out of the request path.
