@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -119,10 +120,25 @@ func TestAPICanaryReservesEachSlotAndRequiresPriorReceipt(t *testing.T) {
 }
 
 func TestAPICanaryRequiresItsFixedReply(t *testing.T) {
-	if err := checkAPICanaryReply([]byte(`{"type":"result","subtype":"success","result":"CLAUDE_API_STATE_CANARY_OK"}`)); err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name   string
+		reply  string
+		usage  string
+		isOkay bool
+	}{
+		{name: "approved model with output", reply: "CLAUDE_API_STATE_CANARY_OK", usage: `{"claude-opus-5-5":{"outputTokens":5}}`, isOkay: true},
+		{name: "wrong reply", reply: "something else", usage: `{"claude-opus-5-5":{"outputTokens":5}}`},
+		{name: "missing usage", reply: "CLAUDE_API_STATE_CANARY_OK", usage: `null`},
+		{name: "wrong model", reply: "CLAUDE_API_STATE_CANARY_OK", usage: `{"claude-sonnet-5-5":{"outputTokens":5}}`},
+		{name: "mixed models", reply: "CLAUDE_API_STATE_CANARY_OK", usage: `{"claude-opus-5-5":{"outputTokens":5},"claude-sonnet-5-5":{"outputTokens":1}}`},
+		{name: "no output tokens", reply: "CLAUDE_API_STATE_CANARY_OK", usage: `{"claude-opus-5-5":{"inputTokens":1,"outputTokens":0}}`},
 	}
-	if err := checkAPICanaryReply([]byte(`{"type":"result","subtype":"success","result":"something else"}`)); err == nil {
-		t.Fatal("an arbitrary successful response was accepted as the approved check")
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			terminal := []byte(fmt.Sprintf(`{"type":"result","subtype":"success","result":%q,"modelUsage":%s}`, test.reply, test.usage))
+			if err := checkAPICanaryReply(terminal); (err == nil) != test.isOkay {
+				t.Fatalf("checkAPICanaryReply returned %v, want success %t", err, test.isOkay)
+			}
+		})
 	}
 }
