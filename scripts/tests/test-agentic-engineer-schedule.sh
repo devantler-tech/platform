@@ -242,6 +242,43 @@ grep -q '^Scheduler task failure native-1: claude-client-version$' "${dir}/out" 
   fail 'the native failure did not have the expected classification'
 ! grep -q 'private-task-result' "${dir}/out" || fail 'the job logged private task content'
 
+# The runtime can replace a verbose failure message with a generic status
+# while retaining the provider error in its last streamed artifact.
+dir="$(scenario task-provider-artifact)"
+cp "${work}/task-error/list-1.json" "${work}/task-error/executions.json" "${dir}/"
+cat >"${dir}/task.json" <<'JSON'
+{
+  "id":"task-1",
+  "contextId":"session-1",
+  "status":{"state":"TASK_STATE_FAILED","message":{"parts":[{"text":"Harness runtime execution failed"}]}},
+  "artifacts":[
+    {"parts":[{"text":"API Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"credit balance is too low\"}}"}]},
+    {"parts":[{"text":"API Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"details\":{\"error_code\":\"claude_code_key_creator_not_member\"},\"message\":\"private-provider-response\"}}"}]}
+  ]
+}
+JSON
+[[ "$(run task-provider-artifact)" == 0 ]] || fail 'the provider artifact invalidated reconciliation'
+grep -q '^Scheduler task failure native-1: claude-key-membership$' "${dir}/out" ||
+  fail 'the final provider artifact did not classify the generic task failure'
+! grep -q 'private-provider-response' "${dir}/out" || fail 'the job logged the provider response'
+
+dir="$(scenario task-provider-message)"
+cp "${work}/task-error/list-1.json" "${work}/task-error/executions.json" "${dir}/"
+jq '.artifacts[-1].parts[0].text = "API Error: 400 Your credit balance is too low. private-provider-message"' \
+  "${work}/task-provider-artifact/task.json" >"${dir}/task.json"
+[[ "$(run task-provider-message)" == 0 ]] || fail 'the provider message invalidated reconciliation'
+grep -q '^Scheduler task failure native-1: credit-or-spend-limit$' "${dir}/out" ||
+  fail 'the final provider message did not classify the generic task failure'
+! grep -q 'private-provider-message' "${dir}/out" || fail 'the job logged provider message text'
+
+dir="$(scenario task-ordinary-artifact)"
+cp "${work}/task-error/list-1.json" "${work}/task-error/executions.json" "${dir}/"
+jq '.artifacts[-1].parts[0].text = "Troubleshooting notes: claude_code_version_too_old"' \
+  "${work}/task-provider-artifact/task.json" >"${dir}/task.json"
+[[ "$(run task-ordinary-artifact)" == 0 ]] || fail 'the ordinary artifact invalidated reconciliation'
+grep -q '^Scheduler task failure native-1: unclassified$' "${dir}/out" ||
+  fail 'the job classified ordinary text or an earlier artifact as the provider failure'
+
 # A response from a different conversation cannot classify the scheduled failure.
 dir="$(scenario task-foreign)"
 cp "${work}/task-error/list-1.json" "${work}/task-error/executions.json" "${dir}/"
