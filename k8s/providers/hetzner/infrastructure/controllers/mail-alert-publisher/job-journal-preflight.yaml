@@ -4,8 +4,9 @@ metadata:
   name: mail-alert-journal-preflight
   namespace: observability
 spec:
-  backoffLimit: 0
-  activeDeadlineSeconds: 180
+  # On a fresh cluster, Flux applies this Job alongside its storage provider.
+  # Bound retries of failed probes while allowing the volume to provision.
+  backoffLimit: 3
   template:
     metadata:
       labels:
