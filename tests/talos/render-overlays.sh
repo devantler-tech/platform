@@ -26,7 +26,8 @@ validate_overlay() {
     fmt="${fmt}\${${v}} "
   done
 
-  local out; out=$(mktemp -d)
+  local out
+  out=$(mktemp -d)
   talosctl gen config ci-validate https://192.0.2.1:6443 --output-dir "${out}" >/dev/null
 
   # Mirror ksail's patch layering: cluster/ applies to every node,
@@ -46,7 +47,7 @@ validate_overlay() {
       # expanded, so an unexpected placeholder shape survives for the
       # post-check below instead of being silently cleared.
       if [ -n "${fmt}" ]; then
-        envsubst "${fmt}" < "${f}" > "${expanded}"
+        envsubst "${fmt}" <"${f}" >"${expanded}"
       else
         cp "${f}" "${expanded}"
       fi
