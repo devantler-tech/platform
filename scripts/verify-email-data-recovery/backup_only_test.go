@@ -30,7 +30,13 @@ func (a *mailboxBackupAPI) call(ctx context.Context, input []byte, args ...strin
 		return nil, errors.New("unexpected resource")
 	}
 	child(manifest, "metadata")["uid"] = "owned-backup-uid"
-	manifest["status"] = object{"phase": "Completed", "completionTimestamp": time.Now().UTC().Format(time.RFC3339)}
+	completedAt := time.Now().UTC().Format(time.RFC3339)
+	manifest["status"] = object{"phase": "Completed", "completionTimestamp": completedAt}
+	// The receipt belongs to this backup. Complete it after the driver has
+	// captured its freshness cutoff, even if preflight crossed a second.
+	for _, receipt := range items(a.objects["list podvolumebackups.velero.io"], "items") {
+		child(receipt, "status")["completionTimestamp"] = completedAt
+	}
 	a.objects["backups.velero.io"] = manifest
 	return json.Marshal(manifest)
 }
@@ -53,7 +59,6 @@ func TestMailboxBackupOnlyUsesLiveVolumeWithoutMailboxCredential(t *testing.T) {
 			child(child(receipt, "spec"), "pod")["uid"] = text(child(pod, "metadata"), "uid")
 			child(receipt, "spec")["volume"] = text(mailVolume, "name")
 			child(child(receipt, "metadata"), "labels")["velero.io/pvc-uid"] = text(child(claim, "metadata"), "uid")
-			child(receipt, "status")["completionTimestamp"] = time.Now().UTC().Format(time.RFC3339)
 			if test.wrongClaim {
 				child(child(receipt, "metadata"), "labels")["velero.io/pvc-uid"] = "another-claim"
 			}
