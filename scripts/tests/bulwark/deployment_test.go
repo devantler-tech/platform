@@ -575,7 +575,7 @@ func TestBulwarkReachesOnlyStalwartAndDexAndAdmitsOnlyTheAuthProxy(t *testing.T)
 		map[string]any{
 			"toFQDNs": []any{map[string]any{"matchName": stalwart}, map[string]any{"matchName": dex}},
 			"toPorts": []any{map[string]any{
-				"ports": []any{map[string]any{"port": "443", "protocol": "TCP"}}, "serverNames": []any{stalwart, dex},
+				"ports": []any{map[string]any{"port": "443", "protocol": "TCP"}},
 			}},
 		},
 		map[string]any{

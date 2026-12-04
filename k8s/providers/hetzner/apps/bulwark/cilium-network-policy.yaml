@@ -1,5 +1,5 @@
 # Bulwark reaches Stalwart for readiness and JMAP, and Dex for OAuth.
-# Both use TLS on 443. Browsers reach these services through their own routes.
+# Bulwark validates TLS on both routes. Browsers reach them through their own routes.
 # Telemetry, update checks, and other outside destinations stay blocked.
 #
 # Ingress is admitted from the oauth2-proxy namespace's auth-proxy pods only, on
@@ -38,9 +38,6 @@ spec:
         - ports:
             - port: "443"
               protocol: TCP
-          serverNames:
-            - stalwart.${domain}
-            - dex.${domain}
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: kube-system
