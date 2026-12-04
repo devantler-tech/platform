@@ -256,6 +256,12 @@ jobs:
           filters: |
             k8s:
               - 'k8s/**'
+              - 'tests/cluster-policies/**'
+              - 'tests/testkube/workflows/policy-*.yaml'
+              - 'tests/testkube/run-policy-*.sh'
+              - 'tests/testkube/install-jq.sh'
+              - 'tests/testkube/install-helm.sh'
+              - 'tests/testkube/run-checked-workflow.sh'
               # The k8s-gated database monitoring gate, so a change to the
               # test alone still runs it.
               - 'scripts/tests/test-coroot-postgres-scrape-policy.sh'
