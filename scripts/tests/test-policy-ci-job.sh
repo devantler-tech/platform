@@ -41,8 +41,10 @@ cat >"${work}/partition.jq" <<'JQ'
       ([$suites[] | select($step.if == ("matrix.suite == \u0027" + . + "\u0027"))] | length) == 1) and
     all($suites[]; . as $suite |
       ([$checks[] | select(.if == ("matrix.suite == \u0027" + $suite + "\u0027"))] | length) > 0);
-  "matrix.suite == \u0027fixtures\u0027 || matrix.suite == \u0027storage\u0027" as $testkube |
+  "env.RUN_POLICY_TESTKUBE == \u0027true\u0027" as $testkube |
   .jobs["validate-cluster-policies"] as $policy |
+  ($policy.env.RUN_POLICY_TESTKUBE ==
+    "\u0024{{ contains(fromJSON(\u0027[\"fixtures\", \"storage\", \"tenant\"]\u0027), matrix.suite) }}") and
   partition($policy;
     ["fixtures", "tenant", "services", "placement", "storage", "observability"];
     {"📑 Checkout": null,
@@ -54,8 +56,8 @@ cat >"${work}/partition.jq" <<'JQ'
      "Install KSail": $testkube,
      "Start the isolated Kubernetes cluster": $testkube,
      "Set up the Testkube CLI": $testkube,
-     "Retain Testkube execution evidence": ("always() && (" + $testkube + ")"),
-     "Delete the isolated cluster": ("always() && (" + $testkube + ")")}; 3) and
+     "Retain Testkube execution evidence": ("always() && " + $testkube),
+     "Delete the isolated cluster": ("always() && " + $testkube)}; 3) and
   ($policy.strategy["max-parallel"] == 3) and
   all($policy.strategy.matrix.suite[]; . as $suite |
     (if $suite == "fixtures" then "bash tests/testkube/run-policy-fixtures.sh"
@@ -65,6 +67,8 @@ cat >"${work}/partition.jq" <<'JQ'
       .if] == ["matrix.suite == \u0027" + $suite + "\u0027"])) and
   ([$policy.steps[] | select(.run == "bash tests/testkube/run-policy-storage.sh") | .if] ==
     ["matrix.suite == \u0027storage\u0027"]) and
+  ([$policy.steps[] | select(.run == "bash tests/testkube/run-policy-tenant.sh") | .if] ==
+    ["matrix.suite == \u0027tenant\u0027"]) and
   partition(.jobs["validate-manifest-regressions"];
     ["contracts", "native"];
     (["📑 Checkout", "⚙️ Setup Go", "📌 Install the reviewed YAML parser",
@@ -117,12 +121,18 @@ reject_partition "suite runs the wrong test script" \
   "(.jobs[\"$job\"].steps[] | select(.run == \"bash tests/testkube/run-policy-fixtures.sh\")).run = \"bash tests/cluster-policies/tenant.sh\""
 reject_partition "missing Testkube storage comparison" \
   "del(.jobs[\"$job\"].steps[] | select(.run == \"bash tests/testkube/run-policy-storage.sh\"))"
+reject_partition "missing Testkube tenant comparison" \
+  "del(.jobs[\"$job\"].steps[] | select(.run == \"bash tests/testkube/run-policy-tenant.sh\"))"
+reject_partition "missing Testkube setup selector" "del(.jobs[\"$job\"].env.RUN_POLICY_TESTKUBE)"
 
 yq -o=json '.' "$root/tests/testkube/workflows/policy-fixtures.yaml" |
   jq -e '(.metadata.name == "platform-policy-fixtures") and
     ([.spec.steps[].run.args[]? | contains("bash tests/cluster-policies/fixtures.sh")] | any)' >/dev/null
+yq -o=json '.' "$root/tests/testkube/workflows/policy-tenant.yaml" |
+  jq -e '(.metadata.name == "platform-policy-tenant") and
+    ([.spec.steps[].run.args[]? | contains("bash tests/cluster-policies/tenant.sh")] | any)' >/dev/null
 
-echo 'PASS: the policy matrix preserves scheduled regressions and the storage comparison; 9 broken routings refused'
+echo 'PASS: the policy matrix preserves scheduled regressions and both comparisons; 11 broken routings refused'
 
 # Both isolated manifest groups must remain present even when a sibling fails.
 # One worker is the equivalent serial control; neither mode may omit a check.
