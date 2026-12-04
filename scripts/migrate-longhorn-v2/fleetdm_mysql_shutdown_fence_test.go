@@ -65,3 +65,43 @@ func TestFleetDMShutdownFinalizerBindsTheExactMySQLProcess(t *testing.T) {
 		})
 	}
 }
+
+func TestFleetDMEarlyRecoveryReleasesOnlyTheExitedOriginalPod(t *testing.T) {
+	run, source := "7100001", strings.Repeat("a", 40)
+	requested := time.Date(2026, 12, 3, 21, 28, 0, 0, time.UTC)
+	observed := requested.Add(3 * time.Second)
+	for _, drift := range []string{"", "changed pod", "other workflow", "still running", "failed exit", "exit before request"} {
+		t.Run(drift, func(t *testing.T) {
+			pod, binding, container := fleetDMMySQLShutdownFixture(requested)
+			metadata := valueObject(pod, "metadata")
+			metadata["resourceVersion"] = "27"
+			metadata["finalizers"] = []any{"external.test/protection", fleetDMShutdownFinalizer}
+			metadata["annotations"] = object{fleetDMPauseOwner: run + ":" + source}
+			switch drift {
+			case "changed pod":
+				metadata["uid"] = "10000000-0000-0000-0000-000000000001"
+			case "other workflow":
+				valueObject(pod, "metadata", "annotations")[fleetDMPauseOwner] = "foreign"
+			case "still running":
+				container["state"] = object{"running": object{"startedAt": binding.StartedAt}}
+			case "failed exit":
+				valueObject(container, "state", "terminated")["exitCode"] = float64(1)
+			case "exit before request":
+				valueObject(container, "state", "terminated")["finishedAt"] = requested.Add(-time.Second).Format(time.RFC3339)
+			}
+			drop, err := fleetDMEarlyOriginalHoldChanges(pod, binding, run, source, requested, observed)
+			if (err == nil) != (drift == "") {
+				t.Fatalf("unexpected recovery result: %v", err)
+			}
+			if drift != "" {
+				return
+			}
+			if len(drop) != 4 || len(value(drop[2], "value").([]any)) != 1 || value(drop[2], "value").([]any)[0] != "external.test/protection" {
+				t.Fatal("the recovery changed a foreign finalizer")
+			}
+			if err := proveFleetDMMySQLShutdown(pod, binding, requested, observed, nil); err == nil {
+				t.Fatal("a stopped process was accepted as proof for a copy")
+			}
+		})
+	}
+}
