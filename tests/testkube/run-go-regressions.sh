@@ -12,8 +12,6 @@ bash tests/testkube/install-jq.sh
 # Preserve the verified kubectl used by Platform's native CI regressions.
 kubectl_version=v1.36.2
 kubectl_checksum=1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82
-helm_version=v4.3.1
-helm_checksum=0403a88ae20913d11b10a2467b50087721fea7581736da6b9d3992f5357fe54b
 tools_dir=$(mktemp -d)
 trap 'rm -rf -- "$tools_dir"' EXIT
 
@@ -24,12 +22,7 @@ install "$tools_dir/kubectl" /usr/local/bin/kubectl
 export PATH="/usr/local/bin:$PATH"
 kubectl version --client
 
-curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 \
-  "https://get.helm.sh/helm-$helm_version-linux-amd64.tar.gz" -o "$tools_dir/helm.tar.gz"
-printf '%s  %s\n' "$helm_checksum" "$tools_dir/helm.tar.gz" | sha256sum --check
-tar -xzf "$tools_dir/helm.tar.gz" -C "$tools_dir" linux-amd64/helm
-install "$tools_dir/linux-amd64/helm" /usr/local/bin/helm
-helm version --short
+bash tests/testkube/install-helm.sh
 
 GOBIN=/usr/local/bin go install github.com/mikefarah/yq/v4@v4.54.1
 yq --version

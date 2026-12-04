@@ -1935,7 +1935,7 @@ jobs:
           release: ${{ steps.kyverno-version.outputs.release }}
 
       - name: Select a job-owned Kubernetes config
-        if: matrix.suite == 'fixtures'
+        if: matrix.suite == 'fixtures' || matrix.suite == 'storage'
         run: |
           {
             printf 'KUBECONFIG=%s/platform-testkube/kubeconfig\n' "$RUNNER_TEMP"
@@ -1943,18 +1943,18 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Install KSail
-        if: matrix.suite == 'fixtures'
+        if: matrix.suite == 'fixtures' || matrix.suite == 'storage'
         env:
           KSAIL_VERSION: "7.216.59"
           GITHUB_TOKEN: ${{ github.token }}
         run: bash .github/scripts/setup-ksail.sh
 
       - name: Start the isolated Kubernetes cluster
-        if: matrix.suite == 'fixtures'
+        if: matrix.suite == 'fixtures' || matrix.suite == 'storage'
         run: bash tests/testkube/start-runner.sh
 
       - name: Set up the Testkube CLI
-        if: matrix.suite == 'fixtures'
+        if: matrix.suite == 'fixtures' || matrix.suite == 'storage'
         uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1
         with:
           version: ${{ env.TESTKUBE_VERSION }}
@@ -1963,18 +1963,6 @@ jobs:
       - name: Run the revision-bound Kyverno fixture suite
         if: matrix.suite == 'fixtures'
         run: bash tests/testkube/run-policy-fixtures.sh
-
-      - name: Retain Testkube execution evidence
-        if: always() && matrix.suite == 'fixtures'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: testkube-results-policy-fixtures-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/testkube-results/
-          retention-days: 7
-
-      - name: Delete the isolated cluster
-        if: always() && matrix.suite == 'fixtures'
-        run: bash tests/testkube/stop-runner.sh
 
       - name: ⚖️ Validate cluster policies (tenant)
         if: matrix.suite == 'tenant'
@@ -2014,6 +2002,10 @@ jobs:
         if: matrix.suite == 'storage'
         run: bash tests/cluster-policies/storage.sh
 
+      - name: Compare the storage policy suite in Testkube
+        if: matrix.suite == 'storage'
+        run: bash tests/testkube/run-policy-storage.sh
+
       - name: ⚖️ Validate cluster policies (observability)
         if: matrix.suite == 'observability'
         run: bash tests/cluster-policies/observability.sh
@@ -2022,6 +2014,18 @@ jobs:
         run: |
           shellcheck scripts/tests/test-tenant-kro-pull-secret.sh
           bash scripts/tests/test-tenant-kro-pull-secret.sh
+
+      - name: Retain Testkube execution evidence
+        if: always() && (matrix.suite == 'fixtures' || matrix.suite == 'storage')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: testkube-results-policy-${{ matrix.suite }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/testkube-results/
+          retention-days: 7
+
+      - name: Delete the isolated cluster
+        if: always() && (matrix.suite == 'fixtures' || matrix.suite == 'storage')
+        run: bash tests/testkube/stop-runner.sh
 
   validate-rgd-templates:
     name: 🔬 Validate Nested RGD Templates
