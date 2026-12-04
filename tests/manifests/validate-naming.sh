@@ -12,10 +12,10 @@ go -C "$validator_source" build -mod=readonly -trimpath -o "$workspace/validate-
 "$workspace/validate-naming" --root . --config .github/manifest-naming.yaml
 
 mkdir "$workspace/k8s"
-printf 'version: 1\nresource-roots: [k8s]\n' > "$workspace/naming.yaml"
-printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: proof\n' > "$workspace/k8s/BadName.yaml"
+printf 'version: 1\nresource-roots: [k8s]\n' >"$workspace/naming.yaml"
+printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: proof\n' >"$workspace/k8s/BadName.yaml"
 rejection_status=0
-"$workspace/validate-naming" --root "$workspace" --config naming.yaml > "$workspace/rejection.log" 2>&1 ||
+"$workspace/validate-naming" --root "$workspace" --config naming.yaml >"$workspace/rejection.log" 2>&1 ||
   rejection_status=$?
 cat "$workspace/rejection.log"
 test "$rejection_status" = 1

@@ -187,14 +187,17 @@ manifest_reachable=1
 
 # --- Case 5: every call site routes through the script, and none installs raw.
 #
-# Scoped to the "⚙️ Setup talosctl" STEP, not the whole file. A whole-file grep
-# is vacuous in ci.yaml, which also names the installer in its path filter and
-# in the step that runs this very suite — so reverting the real step to a raw
-# download still matched, and the check passed over exactly the regression it
-# exists to catch.
+# Inspect the named step in each caller. The CI path filter and the step that
+# runs these tests also reference the installer, so a whole-file match cannot
+# establish which code actually installs talosctl.
 extract_setup_step() {
-  awk '
-    /^[[:space:]]*-[[:space:]]*name:[[:space:]]*⚙️ Setup talosctl[[:space:]]*$/ { in_step = 1; next }
+  awk -v step_name="$2" '
+    /^[[:space:]]*-[[:space:]]*name:/ {
+      label = $0
+      sub(/^[[:space:]]*-[[:space:]]*name:[[:space:]]*/, "", label)
+      sub(/[[:space:]]*$/, "", label)
+      if (label == step_name) { in_step = 1; next }
+    }
     in_step && /^[[:space:]]*-[[:space:]]*name:/ { in_step = 0 }
     in_step { print }
   ' "$1"
@@ -202,10 +205,7 @@ extract_setup_step() {
 
 # The two assertions answer DIFFERENT questions and both are needed.
 #
-#   1. Step-scoped: "the ⚙️ Setup talosctl step invokes the installer, and does
-#      not download talosctl itself". Scoping is what makes this one real --
-#      ci.yaml names the installer a second time in the step that lints it, so a
-#      whole-file grep passed even with the real setup step deleted.
+#   1. Step-scoped: the actual setup or validation step invokes the installer.
 #   2. Whole-file: "no call site downloads talosctl directly, ANYWHERE". Scoping
 #      this one narrows it: a raw install added as its OWN step, alongside an
 #      untouched setup step, satisfies every step-scoped check -- and that is
@@ -220,34 +220,40 @@ extract_setup_step() {
 assert_callsite() {
   callsite_path="$1"
   callsite_label="$2"
-  step=$(extract_setup_step "${callsite_path}")
+  step_name="${3:-⚙️ Setup talosctl}"
+  step=$(extract_setup_step "${callsite_path}" "${step_name}")
   # Assert the extraction fired: an empty block would make the checks below
   # pass without reading anything.
   if [ -z "${step}" ]; then
-    printf 'no "Setup talosctl" step found in %s\n' "${callsite_label}" >&2
+    printf 'no "%s" step found in %s\n' "${step_name}" "${callsite_label}" >&2
     return 1
   fi
-  case "${step}" in
-    *".github/scripts/setup-talosctl.sh"*) ;;
-    *)
-      printf 'Setup talosctl step does not invoke the installer: %s\n' "${callsite_label}" >&2
-      return 1
-      ;;
-  esac
+  if ! grep -Eq '^[[:space:]]*(bash )?(\./)?\.github/scripts/setup-talosctl\.sh([[:space:]]+&&)?[[:space:]]*$' <<<"${step}"; then
+    printf 'Step "%s" does not invoke the installer: %s\n' "${step_name}" "${callsite_label}" >&2
+    return 1
+  fi
   case "${step}" in
     *"curl"* | *"talosctl-linux-amd64"*)
       printf 'Setup talosctl step still downloads talosctl directly: %s\n' "${callsite_label}" >&2
       return 1
       ;;
   esac
-  if grep -q 'talosctl-linux-amd64' "${callsite_path}"; then
-    printf 'call site downloads talosctl directly outside its setup step: %s\n' "${callsite_label}" >&2
+  assert_no_raw_download "${callsite_path}" "${callsite_label}"
+}
+
+assert_no_raw_download() {
+  if grep -q 'talosctl-linux-amd64' "$1"; then
+    printf 'call site downloads talosctl directly outside its setup step: %s\n' "$2" >&2
     return 1
   fi
 }
 
+assert_callsite \
+  "${repo_root}/tests/testkube/workflows/talos.yaml" \
+  tests/testkube/workflows/talos.yaml 'Validate Talos machine configurations'
+assert_no_raw_download "${repo_root}/.github/workflows/ci.yaml" .github/workflows/ci.yaml
+
 for callsite in \
-  .github/workflows/ci.yaml \
   .github/workflows/probe-image-signature-enforcement.yaml \
   .github/workflows/validate-image-verifier-liveness.yaml; do
   assert_callsite "${repo_root}/${callsite}" "${callsite}" || exit 1
