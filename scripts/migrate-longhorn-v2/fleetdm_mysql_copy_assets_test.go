@@ -1,6 +1,11 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -22,6 +27,12 @@ func TestFleetDMCopyResourcesFreezeBothClaimsAndTheSourceMount(t *testing.T) {
 	if !matchStorageCopyVolumePodShape(pod, pod, fleetDMNamespace, fleetDMCopyOwner) {
 		t.Fatal("the planned copy Pod does not match the reviewed storage Pod boundary")
 	}
+	required := object{"nodeSelectorTerms": []any{object{
+		"matchExpressions": []any{object{"key": "kubernetes.io/hostname", "operator": "In", "values": []any{stage.Node}}},
+	}}}
+	if !reflect.DeepEqual(value(pod, "spec", "affinity", "nodeAffinity", "requiredDuringSchedulingIgnoredDuringExecution"), required) {
+		t.Fatal("the hcloud source mount must use the exact required baseline hostname at admission")
+	}
 	volumes := value(pod, "spec", "volumes").([]any)
 	originalVolume, destination, gateVolume := volumes[0].(object), volumes[1].(object), volumes[2].(object)
 	if text(originalVolume, "persistentVolumeClaim", "claimName") != fleetDMMySQLClaim ||
@@ -39,6 +50,46 @@ func TestFleetDMCopyResourcesFreezeBothClaimsAndTheSourceMount(t *testing.T) {
 	early.Phase, early.ShutdownVerified = "stop-requested", ""
 	if _, err := fleetDMMySQLCopyFence(early, "verified-executor"); err == nil {
 		t.Fatal("the copy fence opened before original shutdown was verified")
+	}
+}
+
+func TestFleetDMCopyAdmissionHoldsBeforePausingMySQL(t *testing.T) {
+	stage, _ := fleetDMStageCutoverFixture()
+	record := fleetDMCutoverRecord{Run: "7100002", Source: strings.Repeat("a", 40), Phase: "pause-requested",
+		Witness: fleetDMMySQLCutoverSource{Stage: stage}}
+	for _, mode := range []string{"admitted", "denied", "changed placement"} {
+		t.Run(mode, func(t *testing.T) {
+			requests := 0
+			c := client{context: "admin@prod", run: func(_ context.Context, body []byte, program string, args ...string) ([]byte, error) {
+				requests++
+				if program != "kubectl" || !slices.Equal(args, []string{
+					"--context=admin@prod", "--request-timeout=20s", "create", "--filename=/dev/stdin", "--dry-run=server", "--output=json",
+				}) {
+					t.Fatal("the admission check made a request other than the exact server dry-run")
+				}
+				if mode == "denied" {
+					return nil, errors.New("test admission denial")
+				}
+				var pod object
+				if json.Unmarshal(body, &pod) != nil || text(pod, "metadata", "name") != fleetDMCopyPodStem+record.Run {
+					t.Fatal("the admission check did not use the exact future copy pod")
+				}
+				if mode == "changed placement" {
+					valueObject(pod, "spec")["nodeName"] = "different-worker"
+				}
+				return json.Marshal(pod)
+			}}
+			if mode == "admitted" {
+				if err := c.verifyFleetDMCopyAdmission(t.Context(), record); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := c.continueFleetDMCutover(t.Context(), nil, record); err == nil {
+				t.Fatal("an unverified copy pod did not hold the cutover")
+			}
+			if requests != 1 {
+				t.Fatal("admission refusal reached a later request")
+			}
+		})
 	}
 }
 

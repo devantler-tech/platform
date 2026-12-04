@@ -1,6 +1,12 @@
 package main
 
-import _ "embed"
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+)
 
 const (
 	fleetDMCopyOwner   = "storage.platform.devantler.tech/fleetdm-mysql-copy"
@@ -39,6 +45,12 @@ done
 		"annotations": object{fleetDMCopyOwner: run + ":" + source},
 	}
 	spec := valueObject(pod, "spec")
+	delete(spec, "nodeSelector")
+	spec["affinity"] = object{"nodeAffinity": object{"requiredDuringSchedulingIgnoredDuringExecution": object{
+		"nodeSelectorTerms": []any{object{
+			"matchExpressions": []any{object{"key": "kubernetes.io/hostname", "operator": "In", "values": []any{node}}},
+		}},
+	}}}
 	spec["activeDeadlineSeconds"] = float64(1800)
 	spec["volumes"] = []any{
 		object{"name": "original", "persistentVolumeClaim": object{"claimName": fleetDMMySQLClaim, "readOnly": true}},
@@ -64,4 +76,26 @@ done
 	}}
 	verify["command"] = []any{"/bin/sleep", "900"}
 	return pod
+}
+
+func (c client) verifyFleetDMCopyAdmission(ctx context.Context, record fleetDMCutoverRecord) error {
+	stage := record.Witness.Stage
+	desired := fleetDMMySQLCopyPod(record.Run, record.Source, stage.Node, stage.Claim.Name)
+	body, err := json.Marshal(desired)
+	if err != nil {
+		return errFleetDMCutoverJournal
+	}
+	raw, err := c.kubectl(ctx, body, "create", "--filename=/dev/stdin", "--dry-run=server", "--output=json")
+	if err != nil {
+		return errors.New("the API refused the FleetDM copy pod dry-run")
+	}
+	var admitted object
+	if len(raw) > 65536 || json.Unmarshal(raw, &admitted) != nil || value(admitted, "spec", "nodeSelector") != nil ||
+		value(admitted, "spec", "nodeName") != nil {
+		return errors.New("the FleetDM copy pod dry-run returned an unexpected placement")
+	}
+	if mismatch := storageCopyVolumePodShapeMismatch(admitted, desired, fleetDMNamespace, fleetDMCopyOwner); mismatch != "" {
+		return fmt.Errorf("the FleetDM copy pod dry-run changed %s", mismatch)
+	}
+	return nil
 }
