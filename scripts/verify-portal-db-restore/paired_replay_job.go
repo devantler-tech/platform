@@ -6,9 +6,16 @@ const (
 	pairedReplayJobName  = "replay-customer-removals"
 	pairedReplayInputDir = "/run/customer-removal"
 	pairedReplayInput    = "replay.json"
+	pairedReplaySecret   = "customer-removal-replay"
+	pairedReplayDeadline = 540
 )
 
 var pairedReplayImage = regexp.MustCompile(`^ghcr\.io/devantler-tech/business-site@sha256:[a-f0-9]{64}$`)
+
+var pairedReplayInputFiles = [...]string{
+	pairedReplayInput, "database.dsn", "database-ca.crt", "provider-ca.crt",
+	"provider-guard.json", "provider-writer.json", "journal.json",
+}
 
 // The protected caller supplies the image from its verified runtime publication
 // and creates the run's input Secret separately. Rendering grants nothing.
@@ -38,16 +45,15 @@ func pairedReplayJobPlan(run, image string) (object, error) {
 	return object{
 		"apiVersion": "batch/v1", "kind": "Job", "metadata": metadata(pairedReplayJobName, namespace, run),
 		"spec": object{
-			"backoffLimit": 0, "activeDeadlineSeconds": 540, "parallelism": 1, "completions": 1,
+			"backoffLimit": 0, "activeDeadlineSeconds": pairedReplayDeadline, "parallelism": 1, "completions": 1,
 			"template": object{"metadata": podMetadata, "spec": podSpec},
 		},
 	}, nil
 }
 
 func pairedReplayVolumes() []any {
-	files := []string{pairedReplayInput, "database.dsn", "database-ca.crt", "provider-ca.crt", "provider-guard.json", "provider-writer.json", "journal.json"}
-	items := make([]any, 0, len(files))
-	for _, file := range files {
+	items := make([]any, 0, len(pairedReplayInputFiles))
+	for _, file := range pairedReplayInputFiles {
 		items = append(items, object{"key": file, "path": file})
 	}
 	return []any{
@@ -57,12 +63,12 @@ func pairedReplayVolumes() []any {
 				object{"serviceAccountToken": object{"path": "token", "expirationSeconds": 600}},
 				object{"configMap": object{"name": "kube-root-ca.crt", "items": []any{object{"key": "ca.crt", "path": "ca.crt"}}}},
 				object{"downwardAPI": object{"items": []any{
-					object{"path": "namespace", "fieldRef": object{"fieldPath": "metadata.namespace"}},
+					object{"path": "namespace", "fieldRef": object{"apiVersion": "v1", "fieldPath": "metadata.namespace"}},
 				}}},
 			},
 		}},
 		object{"name": "replay-input", "secret": object{
-			"secretName": "customer-removal-replay", "defaultMode": 0440, "items": items,
+			"secretName": pairedReplaySecret, "defaultMode": 0440, "items": items,
 		}},
 	}
 }

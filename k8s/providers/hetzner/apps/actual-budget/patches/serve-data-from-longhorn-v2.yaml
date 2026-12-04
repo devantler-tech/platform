@@ -1,8 +1,8 @@
-# Serve the budget from its Longhorn V2 claim (#5809). The chart's own V1 claim
-# still exists, unused: it is the rollback copy until its removal is approved.
-#
-# Removing this entry serves the V1 claim again, which holds the data as it was
-# on 2026-11-30. Anything saved since then stays on the V2 claim.
+- op: add
+  path: /spec/values/persistence/existingClaim
+  value: actual-budget-data-v2
+# Preserve the running pod template's volume order. The chart renders the
+# same mounts in a different order without this post-renderer.
 - op: add
   path: /spec/postRenderers/-
   value:

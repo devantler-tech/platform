@@ -177,3 +177,47 @@ func TestCNPGObservationCoversFourInstancesDuringUmamiV2Transition(t *testing.T)
 		t.Fatal("a fourth instance outside the V2 transition was accepted")
 	}
 }
+
+func cnpgStreamingStandbyStageFixture(t *testing.T) cnpgObservation {
+	t.Helper()
+	before := cnpgObservationFixture(t)
+	meta, spec, status := valueObject(before.Cluster, "metadata"), valueObject(before.Cluster, "spec"), valueObject(before.Cluster, "status")
+	meta["name"], meta["namespace"] = "substrate-db", "ate-system"
+	spec["imageName"] = "ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie"
+	spec["storage"] = object{"storageClass": "longhorn-v2", "resizeInUseVolumes": false, "size": "5Gi"}
+	status["currentPrimary"], status["targetPrimary"] = "substrate-db-1", "substrate-db-1"
+	valueObject(status, "instancesStatus")["healthy"] = []any{"substrate-db-1", "substrate-db-2", "substrate-db-3"}
+	for _, pod := range before.Pods {
+		podMeta := valueObject(pod, "metadata")
+		previous := text(podMeta, "name")
+		name := "substrate-db-" + previous[len(previous)-1:]
+		podMeta["name"], podMeta["namespace"] = name, "ate-system"
+		valueObject(podMeta, "labels")["cnpg.io/cluster"] = "substrate-db"
+		podMeta["ownerReferences"].([]any)[0].(object)["name"] = "substrate-db"
+		value(pod, "spec", "containers").([]any)[0].(object)["image"] = spec["imageName"]
+		before.States[name] = before.States[previous]
+		delete(before.States, previous)
+	}
+	return before
+}
+
+func TestCNPGReadOnlyObservationCoversTheThreeServingStreamMembers(t *testing.T) {
+	before := cnpgStreamingStandbyStageFixture(t)
+	if validateCNPGObservation(before, before) == nil {
+		t.Fatal("the additional streaming member widened the default transition gate")
+	}
+	before.readOnlyStreamStage = true
+	if err := validateCNPGObservation(before, before); err != nil {
+		t.Fatal(err)
+	}
+	after := cloneCNPGObservation(t, before)
+	after.readOnlyStreamStage = true
+	delete(after.States, "substrate-db-3")
+	if validateCNPGObservation(before, after) == nil {
+		t.Fatal("the new standby was accepted without physical replay evidence")
+	}
+	valueObject(before.Cluster, "spec", "storage")["storageClass"] = "longhorn-wffc"
+	if validateCNPGObservation(before, before) == nil {
+		t.Fatal("a third member was accepted outside the reviewed storage transition")
+	}
+}

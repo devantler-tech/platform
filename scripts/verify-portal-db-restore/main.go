@@ -498,12 +498,19 @@ func cleanup(k client, run, expectedUID string) error {
 }
 
 func (k client) deleteRestoreNamespace(namespace, uid string) error {
-	// Raw DELETE carries the recorded UID precondition, even if the name was reused.
-	body, _ := json.Marshal(object{"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": object{"uid": uid}, "propagationPolicy": "Foreground"})
-	if _, err := k.call("", body, "delete", "--raw=/api/v1/namespaces/"+namespace, "-f", "-"); err != nil {
-		return errRefused
+	if err := k.deleteRestoreObject("/api/v1/namespaces/"+namespace, uid); err != nil {
+		return err
 	}
 	if _, err := k.call("", nil, "wait", "--for=delete", "namespace/"+namespace, "--timeout=10m"); err != nil {
+		return errRefused
+	}
+	return nil
+}
+
+func (k client) deleteRestoreObject(apiPath, uid string) error {
+	// Raw DELETE carries the recorded UID precondition, even if the name was reused.
+	body, _ := json.Marshal(object{"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": object{"uid": uid}, "propagationPolicy": "Foreground"})
+	if _, err := k.call("", body, "delete", "--raw="+apiPath, "-f", "-"); err != nil {
 		return errRefused
 	}
 	return nil
@@ -699,8 +706,8 @@ func main() {
 		switch {
 		case len(os.Args) == 2 && os.Args[1] == "--import-paired-fixture":
 			mode = "import-paired-fixture"
-		case len(os.Args) == 2 && os.Args[1] == "--run-paired-replay":
-			mode = "run-paired-replay"
+		case len(os.Args) == 2 && (os.Args[1] == "--run-paired-replay" || os.Args[1] == "--run-paired-fixture-replay"):
+			mode = os.Args[1][2:]
 		case len(os.Args) == 2 && (os.Args[1] == "--create-paired-namespace" || os.Args[1] == "--install-paired-hold"):
 			mode = os.Args[1][2:]
 		case len(os.Args) == 2 && (os.Args[1] == "--plan-paired-fixture-databases" || os.Args[1] == "--create-paired-fixture-databases"):
@@ -721,7 +728,8 @@ func main() {
 			case "--prepare-paired-fixture-dex-client":
 				mode = "prepare-paired-fixture-dex-client"
 			case "--prepare-paired-fixture-guard", "--plan-paired-fixture-guard-edge", "--plan-paired-fixture-guard-denylist",
-				"--verify-paired-fixture-entry-hold":
+				"--prepare-paired-fixture-replay", "--verify-paired-fixture-removal", "--verify-paired-fixture-entry-hold",
+				"--verify-paired-fixture-post-replay-hold", "--replay-paired-fixture-removal":
 				mode = os.Args[1][2:]
 			case "--retire-paired-fixture-bootstrap":
 				mode = "retire-paired-fixture-bootstrap"
@@ -772,10 +780,71 @@ func main() {
 			if archives.Close() != nil {
 				return refusal{"fixture-entry-source"}
 			}
-			if err := k.verifyPairedFixtureEntryHold(run, input); err != nil {
+			policyUID, err := k.verifyPairedFixtureEntryHold(run, input)
+			if err != nil {
 				return err
 			}
-			return json.NewEncoder(os.Stdout).Encode(object{"fixtureIngressDenied": true})
+			return json.NewEncoder(os.Stdout).Encode(object{"fixtureIngressDenied": true, "probePolicyUid": policyUID})
+		case "replay-paired-fixture-removal":
+			var input pairedFixtureReplaySequenceInput
+			if !readPairedRestoreInput(os.Stdin, &input) {
+				return errRefused
+			}
+			archives, runner, err := openBoundPairedFixtureReplayRoots(run, input.Entry.Import)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = archives.Close() }()
+			defer func() { _ = runner.Close() }()
+			result, err := k.replayPairedFixtureRemoval(run, input, archives, runner)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(result)
+		case "verify-paired-fixture-post-replay-hold":
+			var input pairedFixturePostReplayEntryInput
+			if !readPairedRestoreInput(os.Stdin, &input) {
+				return errRefused
+			}
+			archives, err := openBoundPairedFixtureArchives(run, input.Removal.Import)
+			if err != nil {
+				return refusal{"fixture-post-replay-source"}
+			}
+			defer func() { _ = archives.Close() }()
+			if err := k.verifyPairedFixturePostReplayHold(run, input, archives); err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(object{"receipt": input.Removal.Receipt, "fixtureIngressDenied": true})
+		case "verify-paired-fixture-removal":
+			var input pairedFixtureRemovalInput
+			if !readPairedRestoreInput(os.Stdin, &input) {
+				return errRefused
+			}
+			archives, err := openBoundPairedFixtureArchives(run, input.Import)
+			if err != nil {
+				return refusal{"fixture-removal-source"}
+			}
+			defer func() { _ = archives.Close() }()
+			if err := k.verifyPairedFixtureRemoval(run, input, archives); err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(object{"receipt": input.Receipt, "portalReadbackVerified": true})
+		case "prepare-paired-fixture-replay":
+			var input pairedFixtureReplayPrepareInput
+			if !readPairedRestoreInput(os.Stdin, &input) {
+				return errRefused
+			}
+			archives, runner, err := openBoundPairedFixtureReplayRoots(run, input.Import)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = archives.Close() }()
+			defer func() { _ = runner.Close() }()
+			launch, err := k.preparePairedFixtureReplay(run, input, archives, runner)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(launch)
 		case "start-paired-fixture-identity":
 			var imported pairedFixtureImportReceipt
 			if !readPairedRestoreInput(os.Stdin, &imported) {
@@ -970,6 +1039,16 @@ func main() {
 				return errRefused
 			}
 			result, err := k.runPairedReplay(run, launch)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(result)
+		case "run-paired-fixture-replay":
+			var launch pairedFixtureReplayLaunch
+			if !readPairedRestoreInput(os.Stdin, &launch) {
+				return errRefused
+			}
+			result, err := k.runPairedFixtureReplay(run, launch)
 			if err != nil {
 				return err
 			}

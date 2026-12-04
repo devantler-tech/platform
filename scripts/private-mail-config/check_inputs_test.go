@@ -68,7 +68,12 @@ func newStoredServer(t *testing.T, version string, change func(storedObjects), o
 	t.Helper()
 	v := fixture()
 	v.RuntimeVersion = version
-	request, err := inventoryRequestFor(version)
+	return newStoredServerWithInputs(t, v, change, others...)
+}
+
+func newStoredServerWithInputs(t *testing.T, v inputs, change func(storedObjects), others ...map[string]any) *checkServer {
+	t.Helper()
+	request, err := inventoryRequestFor(v.RuntimeVersion)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +87,7 @@ func newStoredServer(t *testing.T, version string, change func(storedObjects), o
 	if err != nil {
 		t.Fatal(err)
 	}
-	refs := map[string]string{"domain": "domain", "mail-tls": "mail-tls"}
+	refs := map[string]string{"domain": "domain", "mail-tls": "mail-tls", "mail-oidc-directory": "mail-oidc-directory"}
 	stored := storedObjects{}
 	store := func(object, id string, value any) {
 		if stored[object] == nil {
@@ -115,11 +120,18 @@ func newStoredServer(t *testing.T, version string, change func(storedObjects), o
 		receivingOwner("maintainer-id", "maintainer", map[string]any{"0": nativeAlias("former-a")}),
 		receivingOwner("agent-id", "agents", map[string]any{}),
 	}, others...), nil)
+	if v.oidcIssuer != "" {
+		app := applicationInventoryFixture()
+		app["resourceUrl"] = "https://github.com/stalwartlabs/webui/releases/download/v2/webui.zip"
+		app["oauthClientId"] = nativeOIDCClientID
+		apps := withApplicationInventory(inventoryFixture(), app)["methodResponses"].([]any)
+		copy(inventory["methodResponses"].([]any)[7:9], apps[7:9])
+	}
 	census, err := json.Marshal(inventory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version == "1.2.1" {
+	if v.RuntimeVersion == "1.2.1" {
 		census = bytes.ReplaceAll(census, []byte(`"tlsImplicit"`), []byte(`"implicitTls"`))
 		census = bytes.ReplaceAll(census, []byte(`"enabled"`), []byte(`"enable"`))
 	}
@@ -198,6 +210,55 @@ func runCheck(dir, url string) (int, string) {
 	var log bytes.Buffer
 	status := command([]string{"check", "--input-dir", dir, "--url", url}, &log)
 	return status, log.String()
+}
+
+func TestHourlyCheckVerifiesServingOIDCDiscovery(t *testing.T) {
+	const issuer = "https://dex.platform.example.test"
+	v, err := nativeOIDCInputs(t, issuer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := checkInputs(t)
+	stored := newStoredServerWithInputs(t, v, nil)
+	for _, tc := range []struct {
+		name, metadata string
+		httpStatus     int
+		want           int
+	}{
+		{"external directory loaded", `{"issuer":"https://dex.platform.example.test","authorization_endpoint":"https://dex.platform.example.test/auth"}`, 200, checkMatches},
+		{"local directory after a cold start", `{"issuer":"","authorization_endpoint":"/login"}`, 200, checkDrift},
+		{"foreign authorization endpoint", `{"issuer":"https://dex.platform.example.test","authorization_endpoint":"https://wrong.example.test/auth"}`, 200, checkDrift},
+		{"unavailable discovery", `{"private":"canary"}`, 503, checkUnknown},
+		{"unusable discovery", `{"private":"canary"}`, 200, checkUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var discoveries atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/jmap" {
+					stored.Config.Handler.ServeHTTP(w, r)
+					return
+				}
+				discoveries.Add(1)
+				if r.Method != http.MethodGet || r.URL.Path != "/api/discover/mail-sso-probe@example.test" ||
+					r.Header.Get("Authorization") != "" || r.ContentLength != 0 {
+					t.Errorf("expected anonymous browser discovery for the synthetic identity")
+				}
+				w.WriteHeader(tc.httpStatus)
+				_, _ = io.WriteString(w, tc.metadata)
+			}))
+			defer server.Close()
+			var log bytes.Buffer
+			status := command([]string{"check", "--input-dir", dir, "--url", server.URL,
+				"--runtime-version=1.2.1", "--web-hostname=" + v.webHostname,
+				"--webmail-hostname=" + v.webmailHostname, "--oidc-issuer=" + issuer}, &log)
+			if status != tc.want || discoveries.Load() != 1 {
+				t.Fatalf("status %d after %d discovery requests: %s", status, discoveries.Load(), log.String())
+			}
+			if strings.Contains(log.String(), "example.test") || strings.Contains(log.String(), "canary") {
+				t.Fatalf("the check printed private metadata: %s", log.String())
+			}
+		})
+	}
 }
 
 // TestCheckNeedsOnlyItsFourInputs runs the check with no other account's

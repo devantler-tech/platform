@@ -758,7 +758,7 @@ func TestManifests(t *testing.T) {
 	for _, w := range workloads {
 		allowed := map[string]int{filepath.Clean(w.destination): 2, filepath.Clean(w.refresher): 1}
 		if w.identity != "crossplane-github" {
-			allowed[filepath.Join(filepath.Dir(w.destination), "egress-policy-github.yaml")] = 1
+			allowed[filepath.Join(filepath.Dir(w.destination), "kustomization.yaml")] = 1
 		}
 		named := map[string]int{}
 		err = filepath.WalkDir(k8s, func(path string, d os.DirEntry, err error) error {

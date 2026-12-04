@@ -1,0 +1,49 @@
+# The API lane lets the maintainer and the Agent Improver read reports through
+# the Kubernetes service proxy. The reader Service and RBAC live in this lane.
+---
+- op: add
+  path: /spec/template/spec/containers/-
+  value:
+    name: reader
+    imagePullPolicy: IfNotPresent
+    args:
+      - serve
+      - http
+      - /data
+      - --addr=:8081
+      - --read-only
+      - --config=/tmp/rclone.conf
+      - --cache-dir=/tmp/cache
+    ports:
+      - name: reader
+        containerPort: 8081
+        protocol: TCP
+    readinessProbe:
+      httpGet:
+        path: /
+        port: reader
+      periodSeconds: 10
+    livenessProbe:
+      httpGet:
+        path: /
+        port: reader
+      periodSeconds: 30
+    resources:
+      requests:
+        cpu: 5m
+        memory: 32Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+    securityContext:
+      allowPrivilegeEscalation: false
+      runAsNonRoot: true
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: [ALL]
+    volumeMounts:
+      - name: data
+        mountPath: /data
+        readOnly: true
+      - name: tmp
+        mountPath: /tmp

@@ -36,13 +36,7 @@ fieldSpecs:
   - kind: ExternalSecret
     path: metadata/annotations
     create: true
-  - kind: Harness
-    path: metadata/annotations
-    create: true
   - kind: Job
-    path: metadata/annotations
-    create: true
-  - kind: ModelConfig
     path: metadata/annotations
     create: true
   - kind: Namespace

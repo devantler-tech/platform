@@ -12,6 +12,7 @@ import (
 
 const (
 	pairedEntryProbeName      = "fixture-held-entry-probe"
+	pairedPostReplayProbeName = "fixture-post-replay-entry-probe"
 	pairedEntryProbeImage     = "docker.io/curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777"
 	pairedEntryClockTolerance = 2 * time.Second
 	pairedEntryCurl           = `status=0
@@ -59,31 +60,53 @@ func pairedFixtureEntryProbePlan(run string) [2]object {
 	}
 }
 
-func (k client) verifyPairedFixtureEntryHold(run string, input pairedFixtureHeldEntryInput) error {
+func (input pairedFixtureHeldEntryInput) bound(run string) bool {
 	binding := input.Import.Binding
-	if !input.Import.Imported || input.Import.Source.Run != run || binding.Run != run ||
-		binding != input.Identity.Binding || binding != input.Broker.Binding || binding != input.Gateway.Binding ||
-		input.Import.Guard != input.Identity.Guard || !k.matchesPairedFixtureHeldNetwork(binding) {
-		return refusal{"fixture-entry-hold-binding"}
+	return digits.MatchString(run) && input.Import.Imported && input.Import.Source.Run == run && binding.Run == run &&
+		binding == input.Identity.Binding && binding == input.Broker.Binding && binding == input.Gateway.Binding &&
+		input.Import.Guard == input.Identity.Guard
+}
+
+func (k client) verifyPairedFixtureEntryHold(run string, input pairedFixtureHeldEntryInput) (string, error) {
+	binding := input.Import.Binding
+	if !input.bound(run) || !k.matchesPairedFixtureHeldNetwork(binding) {
+		return "", refusal{"fixture-entry-hold-binding"}
 	}
 	targets, err := k.fixtureEntryTargets(input)
 	if err != nil {
-		return err
+		return "", err
 	}
 	resources := pairedFixtureEntryProbePlan(run)
-	plan, policy := resources[0], resources[1]
 	workload := pairedFixtureWorkload{phase: "entry-probe"}
-	policyUID, err := k.installHeldFixturePolicy(binding, workload, policy)
-	if err != nil || !k.matchesPairedFixtureHeldNetwork(binding, policy) {
-		return refusal{"fixture-entry-probe-policy"}
+	policyUID, err := k.installHeldFixturePolicy(binding, workload, resources[1])
+	if err != nil {
+		return "", refusal{"fixture-entry-probe-policy"}
+	}
+	if err := k.probePairedFixtureEntryListeners(input, targets, resources[0], policyUID, []object{resources[1]}); err != nil {
+		return "", err
+	}
+	return policyUID, nil
+}
+
+func (k client) probePairedFixtureEntryListeners(input pairedFixtureHeldEntryInput, targets [3]pairedEntryProbePod,
+	plan object, policyUID string, policies []object,
+) error {
+	binding := input.Import.Binding
+	run, ns := binding.Run, pairedRestoreNamespace+binding.Run
+	probePolicy := policies[0]
+	held := func() bool {
+		return k.matchHeldFixturePolicy(binding, probePolicy, policyUID) && k.matchesPairedFixtureHeldNetwork(binding, policies...)
+	}
+	if !held() {
+		return refusal{"fixture-entry-hold-before-probe"}
 	}
 	created, err := k.create(plan)
 	uid := str(created, "metadata", "uid")
 	if err != nil || !distinctPairedResourceUIDs(binding.NamespaceUID, binding.Policy.UID, policyUID, uid) {
 		return refusal{"fixture-entry-probe-create"}
 	}
-	ns := pairedRestoreNamespace + run
-	if _, err := k.call(ns, nil, "wait", "--for=condition=Ready", "pod/"+pairedEntryProbeName, "--timeout=2m"); err != nil {
+	name := str(plan, "metadata", "name")
+	if _, err := k.call(ns, nil, "wait", "--for=condition=Ready", "pod/"+name, "--timeout=2m"); err != nil {
 		return refusal{"fixture-entry-probe-ready"}
 	}
 	probe, err := k.boundFixtureEntryProbe(run, uid, plan)
@@ -91,7 +114,7 @@ func (k client) verifyPairedFixtureEntryHold(run string, input pairedFixtureHeld
 		return err
 	}
 	for index, target := range targets {
-		if !k.matchHeldFixturePolicy(binding, policy, policyUID) || !k.matchesPairedFixtureHeldNetwork(binding, policy) {
+		if !held() {
 			return refusal{"fixture-entry-hold-before-probe"}
 		}
 		agent, node, err := k.fixtureEntryObserver(target.node)
@@ -107,10 +130,34 @@ func (k client) verifyPairedFixtureEntryHold(run string, input pairedFixtureHeld
 		}
 	}
 	currentProbe, err := k.boundFixtureEntryProbe(run, uid, plan)
-	currentTargets, targetErr := k.fixtureEntryTargets(input)
-	if err != nil || targetErr != nil || currentProbe != probe || currentTargets != targets ||
-		!k.matchHeldFixturePolicy(binding, policy, policyUID) || !k.matchesPairedFixtureHeldNetwork(binding, policy) {
+	if err != nil || currentProbe != probe || !held() {
 		return refusal{"fixture-entry-hold-after-probe"}
+	}
+	if err := k.retireHeldFixtureEntryProbe(binding, currentProbe); err != nil {
+		return err
+	}
+	currentTargets, err := k.fixtureEntryTargets(input)
+	if err != nil || currentTargets != targets || !held() {
+		return refusal{"fixture-entry-hold-after-cleanup"}
+	}
+	return nil
+}
+
+func (k client) retireHeldFixtureEntryProbe(binding pairedRestoreBinding, probe pairedEntryProbePod) error {
+	if !digits.MatchString(binding.Run) || !distinctPairedResourceUIDs(binding.NamespaceUID, probe.uid) ||
+		probe.name != pairedEntryProbeName && probe.name != pairedPostReplayProbeName {
+		return refusal{"fixture-entry-probe-cleanup-binding"}
+	}
+	namespace := pairedRestoreNamespace + binding.Run
+	if err := k.deleteRestoreObject("/api/v1/namespaces/"+namespace+"/pods/"+probe.name, probe.uid); err != nil {
+		return refusal{"fixture-entry-probe-delete"}
+	}
+	if _, err := k.call(namespace, nil, "wait", "--for=delete", "pod/"+probe.name, "--timeout=45s"); err != nil {
+		return refusal{"fixture-entry-probe-delete-timeout"}
+	}
+	current, err := k.get(namespace, "pods", probe.name)
+	if err != nil || current != nil {
+		return refusal{"fixture-entry-probe-not-removed"}
 	}
 	return nil
 }
@@ -164,6 +211,7 @@ func addressedPairedEntryPod(pod object, namespace, run, uid string) pairedEntry
 
 func (k client) boundFixtureEntryProbe(run, uid string, plan object) (pairedEntryProbePod, error) {
 	namespace := pairedRestoreNamespace + run
+	name := str(plan, "metadata", "name")
 	raw, err := json.Marshal(plan["spec"])
 	if err != nil {
 		return pairedEntryProbePod{}, refusal{"fixture-entry-probe-plan"}
@@ -173,10 +221,10 @@ func (k client) boundFixtureEntryProbe(run, uid string, plan object) (pairedEntr
 	if json.Unmarshal(raw, &expected) != nil {
 		return pairedEntryProbePod{}, refusal{"fixture-entry-probe-plan"}
 	}
-	live, err := k.get(namespace, "pods", pairedEntryProbeName)
+	live, err := k.get(namespace, "pods", name)
 	endpoint := addressedPairedEntryPod(live, namespace, run, uid)
 	spec, _ := live["spec"].(object)
-	if err != nil || endpoint.name != pairedEntryProbeName || str(live, "metadata", "labels", "app.kubernetes.io/component") != pairedEntryProbeName ||
+	if err != nil || endpoint.name != name || str(live, "metadata", "labels", "app.kubernetes.io/component") != pairedEntryProbeName ||
 		spec["restartPolicy"] != "Never" || spec["activeDeadlineSeconds"] != expected["activeDeadlineSeconds"] ||
 		!matchesHeldFixturePod(spec, expected) || !fixtureContainersReady(live, expected, "probe") {
 		return pairedEntryProbePod{}, refusal{"fixture-entry-probe-binding"}

@@ -247,7 +247,7 @@ func matchesHeldFixturePod(pod, expected object) bool {
 		!reflect.DeepEqual(pod["volumes"], expected["volumes"]) {
 		return false
 	}
-	for _, name := range []string{"initContainers", "ephemeralContainers"} {
+	for _, name := range []string{"hostAliases", "initContainers", "ephemeralContainers"} {
 		if other, _ := pod[name].([]any); len(other) != 0 {
 			return false
 		}

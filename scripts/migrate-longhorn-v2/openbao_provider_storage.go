@@ -100,7 +100,7 @@ func bindOpenBaoProviderStorage(target string, stateful object, pods, claims, pv
 			providerVolumeBytes(text(claim, "spec", "resources", "requests", "storage")) != mount.size {
 			return zero, errOpenBaoProviderStorage
 		}
-		attachment, err := bindOpenBaoProviderAttachment(attachments, rows[0].PV, node)
+		attachment, err := bindProviderVolumeAttachment(attachments, rows[0].PV, node)
 		if err != nil || !openBaoExactStorageMount(pod, mount.name) {
 			return zero, errOpenBaoProviderStorage
 		}
@@ -269,23 +269,4 @@ func openBaoExactStorageMount(pod object, name string) bool {
 		}
 	}
 	return matches == 1
-}
-
-func bindOpenBaoProviderAttachment(attachments []object, pv, node string) (benchmarkResource, error) {
-	var identity benchmarkResource
-	for _, attachment := range attachments {
-		if text(attachment, "spec", "source", "persistentVolumeName") != pv {
-			continue
-		}
-		if identity.UID != "" || !recoveredNativeObject(attachment, "storage.k8s.io/v1", "VolumeAttachment", "") ||
-			text(attachment, "spec", "attacher") != hetznerCSIDriver || text(attachment, "spec", "nodeName") != node ||
-			value(attachment, "status", "attached") != true {
-			return benchmarkResource{}, errOpenBaoProviderStorage
-		}
-		identity = benchmarkIdentity(attachment)
-	}
-	if identity.UID == "" {
-		return benchmarkResource{}, errOpenBaoProviderStorage
-	}
-	return identity, nil
 }

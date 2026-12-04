@@ -335,7 +335,7 @@ func container(t *testing.T, pod map[string]any) map[string]any {
 func TestBulwarkSignsInOnlyThroughStalwartAndSendsNothingElsewhere(t *testing.T) {
 	objects := production(t)
 	c := container(t, podSpec(t, objects))
-	if c["image"] != "ghcr.io/bulwarkmail/webmail:1.22.0@sha256:d02b77b4dea0607dafcd2592a6d89d481b8dd400e4b2b72f5a4466972dc4c5a8" {
+	if c["image"] != "ghcr.io/bulwarkmail/webmail:1.22.1@sha256:fa3f75716ebce58fdea0fe31d0202b5d42c5396ad943c774ff311556c433c307" {
 		t.Fatalf("Bulwark must run the reviewed, digest-pinned release, got %v", c["image"])
 	}
 	if c["envFrom"] != nil || c["command"] != nil || c["args"] != nil {
@@ -438,7 +438,7 @@ func TestBulwarkSecretAndConfigAreReadOnlyFiles(t *testing.T) {
 // The session limits the maintainer chose: signed out after 15 minutes
 // without activity and 12 hours after signing in. Bulwark reads them from
 // organisation.session in policy.json (lib/admin/organisation-policy.ts at
-// 1.22.0); a misspelled key is silently ignored there, so the keys are pinned.
+// 1.22.1); a misspelled key is silently ignored there, so the keys are pinned.
 func TestBulwarkSessionLimits(t *testing.T) {
 	data := mapping(t, object(t, production(t), "ConfigMap", "bulwark-admin-config")["data"])
 	if len(data) != 2 {

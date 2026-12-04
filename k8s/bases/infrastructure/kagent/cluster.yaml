@@ -17,7 +17,8 @@ metadata:
 spec:
   # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
   imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie
-  instances: 2
+  # Keep both serving members while a third member joins on V2.
+  instances: 3
   # The platform's storage tier for database pods (as every production
   # database declares). CNPG ignores a priorityClassName change, so the
   # matching env var is what rolls the instances when it changes.
@@ -27,7 +28,8 @@ spec:
       value: hcloud-volume-workload
   storage:
     size: 5Gi
-    storageClass: longhorn-wffc
+    storageClass: longhorn-v2
+    resizeInUseVolumes: false
   # Coroot's Postgres integration, as every platform database has. CNPG
   # copies these annotations onto the instance pods, where Coroot's
   # cluster-agent discovers them; it logs in as the coroot_monitor role below

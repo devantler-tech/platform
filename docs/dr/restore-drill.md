@@ -221,9 +221,22 @@ The namespace baseline also allows TCP and UDP port 53 to cluster DNS.
 Each probe requires a matching Cilium ingress-denial event. The event
 window allows up to two seconds of clock offset in either direction
 between the runner and receiving node. The probe carries no customer
-credentials.
+credentials. After observing the denials, the fixture removes that exact probe
+by UID and confirms its absence before the same check can run again.
 Require successful cleanup of the namespace, backing volumes, and runner files
 before accepting the fixture result.
+
+`--replay-paired-fixture-removal` takes the held entry and guard verification
+results, the original ingress probe policy UID, and the independently registered
+journal scope digest. It checks the complete held policy inventory before
+projecting credentials. The replay job binds the immutable input Secret's UID and
+exact file contents and rechecks the hold before network setup, before starting
+the job, while it runs, and after receipt verification.
+
+The command returns bound replay evidence only after reading the exact archived
+subject's confirmed removal and the control customer's surviving membership under
+the runtime role, observing fresh ingress denials at all three listeners, and
+verifying the replay receipt again. Both sign-in paths stay closed.
 
 Account removal activation requires the protected replay, registered deletion
 journal and verified sign-in after the hold is lifted.

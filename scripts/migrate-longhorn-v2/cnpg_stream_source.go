@@ -219,6 +219,13 @@ func bindCNPGStreamSource(observation cnpgObservation) (cnpgStreamSource, error)
 		text(cluster, "spec", "storage", "size") != size || (instance == 2 && suffix != "-ro") {
 		return binding, errCNPGStreamSource
 	}
+	return bindCNPGStreamMember(observation, member, suffix, size)
+}
+
+func bindCNPGStreamMember(observation cnpgObservation, member object, suffix, size string) (cnpgStreamSource, error) {
+	var binding cnpgStreamSource
+	cluster := observation.Cluster
+	name, namespace := text(cluster, "metadata", "name"), text(cluster, "metadata", "namespace")
 	process, err := postgresExecutable(member)
 	state, found := observation.States[text(member, "metadata", "name")]
 	endpoint, addressErr := netip.ParseAddr(text(member, "status", "podIP"))

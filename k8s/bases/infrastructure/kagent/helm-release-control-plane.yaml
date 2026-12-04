@@ -13,9 +13,8 @@ spec:
   chart:
     spec:
       chart: kagent
-      # kagent 1.0.0, its first general-availability release; its two charts
-      # share a version.
-      version: 1.0.0
+      # Use the same release as the CRD chart and signed controller.
+      version: 1.0.1
       sourceRef:
         kind: HelmRepository
         name: kagent
@@ -75,7 +74,7 @@ spec:
           # The signed controller reclaims failed scheduled starts (#6463).
           - name: ghcr.io/kagent-dev/kagent/controller
             newName: ghcr.io/devantler-tech/platform-kagent-controller
-            digest: sha256:9b46df5be1a7afc29ca621f7b88ea0e5fcb5a85b68aec7d4c2f311e673caf29a
+            digest: sha256:432d39cbb8f3cd4afa49799087eb150b3a770d8cdc340fec9d859acc13e66ef6
         patches:
           # One agent run at a time is the only user: a short gap while a node
           # drains only delays the next call.

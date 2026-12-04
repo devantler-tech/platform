@@ -75,9 +75,31 @@ spec:
             - |
               while IFS='|' read -r entry role schedule paused; do
                 [ -n "$entry" ] || continue
+                prompt="$(cat <<PROMPT
+              This is a bounded Claude subscription check for $entry. Run the following command
+              once with Bash and repeat its output exactly. Change only the check file, then stop.
+
+              \`\`\`sh
+              set -eu
+              [ -n "\$LANE_MEMORY_DIR" ]
+              file="\$LANE_MEMORY_DIR/.kagent-schedule-check"
+              if [ -f "\$file" ]; then
+                previous=\$(cat "\$file")
+                printf 'previous: %s\n' "\$previous"
+              else
+                printf 'previous: none\n'
+              fi
+              nonce=\$(od -An -v -N16 -tx1 /dev/urandom | tr -d '[:space:]')
+              [ "\$(printf '%s' "\$nonce" | wc -c)" -eq 32 ]
+              current="$entry \$nonce"
+              printf '%s\n' "\$current" > "\$file"
+              printf 'current: %s\n' "\$current"
+              \`\`\`
+              PROMPT
+                )"
                 NAME="claude-$entry" AGENT_NAME="$role-claude" \
                   SCHEDULE="$schedule" PAUSED="$paused" REQUEST_ID="$JOB_UID-$entry" \
-                  PROMPT="Bounded schedule check for $entry on the Claude subscription. Report the active role and stop. Change nothing." \
+                  PROMPT="$prompt" \
                   /bin/sh /schedule/reconcile-schedule.sh
               done <<EOF
               $SCHEDULE_ENTRIES

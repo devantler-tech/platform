@@ -131,6 +131,11 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		if fields == nil || fields[1] != originalRun || originalRun == getenv("GITHUB_RUN_ID") {
 			return nil, nil, errors.New("protected OpenBao stage retirement admission dispatch is unverified")
 		}
+	case getenv("LONGHORN_V2_OPERATION") == "copy-codex-sign-in-v2":
+		operation, confirmation = "copy-codex-sign-in-v2", getenv("LONGHORN_V2_CONFIRM")
+		if originalRun != "" || !codexSignInCopyConfirm.MatchString(confirmation) {
+			return nil, nil, errors.New("protected Codex sign-in admission dispatch is unverified")
+		}
 	case originalRun != "":
 		if !runPattern.MatchString(originalRun) || originalRun == getenv("GITHUB_RUN_ID") {
 			return nil, nil, errors.New("protected benchmark admission dispatch is unverified")
@@ -216,6 +221,8 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		scope = directOpenBaoCreate
 	case "retire-openbao-stage":
 		scope = directOpenBaoStageRetirement
+	case "copy-codex-sign-in-v2":
+		scope = directCodexSignInCopy
 	}
 	return newProductionClientAt(config, directIP, scope)
 }
@@ -272,6 +279,7 @@ const (
 	directPortalCreate           directCreateScope = "business-site"
 	directOpenBaoCreate          directCreateScope = "openbao"
 	directOpenBaoStageRetirement directCreateScope = "openbao-stage-retirement"
+	directCodexSignInCopy        directCreateScope = "codex-sign-in"
 )
 
 var corootKeeperCutoverConfirm = regexp.MustCompile(`^migrate-coroot-keeper-v2:[0-2]:[a-f0-9]{64}$`)
@@ -279,6 +287,7 @@ var openBaoPairCutoverConfirm = regexp.MustCompile(`^migrate-openbao-v2-pair:ope
 var openBaoPairResumeConfirm = regexp.MustCompile(`^resume-openbao-v2-pair:openbao-[0-2]:[a-f0-9]{64}:([1-9][0-9]{0,18})$`)
 var openBaoStageRetirementConfirm = regexp.MustCompile(`^retire-openbao-stage:openbao-[0-2]:([1-9][0-9]{0,18}):(data|audit)$`)
 var openBaoStageReclaimPV = regexp.MustCompile(`^/api/v1/persistentvolumes/pvc-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
+var codexSignInCopyConfirm = regexp.MustCompile(`^copy-codex-sign-in-v2:[a-f0-9]{64}:prod-worker-[123]$`)
 
 func newProductionClientAt(raw *clientcmdapi.Config, directIP netip.Addr, scope directCreateScope) (*http.Client, *url.URL, error) {
 	if raw == nil || raw.Contexts["admin@prod"] == nil {
@@ -365,6 +374,8 @@ func (scope directCreateScope) permits(path string) bool {
 		return path == "/api/v1/namespaces/openbao/pods" || path == "/api/v1/namespaces/openbao/persistentvolumeclaims"
 	case directOpenBaoStageRetirement:
 		return path == "/api/v1/persistentvolumes" || directOpenBaoCreate.permits(path)
+	case directCodexSignInCopy:
+		return path == "/api/v1/namespaces/codex-engineer/pods"
 	default:
 		return false
 	}

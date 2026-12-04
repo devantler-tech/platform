@@ -9,9 +9,11 @@ A federated OpenID Connect provider for Kubernetes.
 
 [`publish-dex-security-image.yaml`](../../../../../.github/workflows/publish-dex-security-image.yaml)
 builds a reviewed Dex release with the narrow dependency corrections in
-[`dex-v2.46.1-network.patch`](dex-v2.46.1-network.patch). It verifies the exact
-upstream commit and patched tree, runs the upstream command, server, memory-store
-and OIDC connector tests, then compiles a static executable with SQLite support.
+[`dex-v2.46.1-network.patch`](dex-v2.46.1-network.patch) and the dedicated mail
+client profile in [`dex-v2.46.1-mail-administration.patch`](dex-v2.46.1-mail-administration.patch).
+It verifies the exact upstream commit and patched tree, runs the authentication,
+signing, command, server, memory-store and OIDC connector tests, then compiles a
+static executable with SQLite support.
 The runtime contains that musl-linked executable, upstream web files, CA
 certificates, license notices and a passive source archive covering the patched
 upstream and vendored dependencies. It accepts native Dex configuration and launches directly;
@@ -50,6 +52,22 @@ amd64 only, so the local Docker cluster, which may run on arm64 hosts, keeps the
 upstream multi-architecture image.
 The infrastructure broker and any customer broker retain independent
 configuration, clients, credentials and storage.
+
+## Company mail sign-in
+
+The optional `oauth2.mailAdministration` profile binds one connector, stable
+subject and verified mailbox to `company-mail-admin` and `company-mail-webmail`.
+Both clients are public and use authorization code with S256 PKCE. Register
+the administration and account callbacks on the same HTTPS Stalwart host and
+the locale-specific webmail callbacks on the HTTPS Bulwark host. Allow the
+Stalwart origin for its browser token requests.
+
+Each client receives an access token for its own audience. Administration
+receives Stalwart's full scope. Webmail receives the standard mail, contact,
+calendar and file scopes and can refresh its access token. Refresh validates
+the webmail client's identity binding and allowed scopes again. Webmail sign-out
+revokes its refresh token at Dex. Configure the profile after confirming the
+connector reports the expected subject and mailbox.
 
 ## Sign-in pages
 

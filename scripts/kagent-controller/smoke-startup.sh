@@ -12,7 +12,7 @@ database:
     urlFile: database-url
     role: kagent_readwrite
 harnessImages:
-  release: "1.0.0"
+  release: "1.0.1"
 YAML
 
 /app --config "$workdir/controller.yaml" --check-config

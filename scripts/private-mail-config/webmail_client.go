@@ -4,7 +4,7 @@ package main
 // deployment).
 const webmailClientID = "bulwark"
 
-// webmailLanguages are those of Bulwark 1.22.0 (i18n/routing.ts). A test fails when the
+// webmailLanguages are those of Bulwark 1.22.1 (i18n/routing.ts). A test fails when the
 // deployed version is another one.
 var webmailLanguages = []string{"ar", "ca", "cs", "da", "de", "el", "en", "es", "et", "fa", "fr", "he", "hu", "it", "ja", "ko", "lv", "mn", "nb", "nl", "nn", "pl", "pt", "ro", "ru", "sk", "sv", "th", "tr", "uk", "vi", "zh", "zh-TW"}
 
@@ -18,14 +18,18 @@ func webmailRegistration(host string) []map[string]any {
 	if host == "" {
 		return nil
 	}
+	return []map[string]any{{"@type": "upsert", "object": "OAuthClient", "matchOn": []string{"clientId"}, "value": map[string]any{"webmail": webmailOAuthClient(host)}}}
+}
+
+func webmailOAuthClient(host string) map[string]any {
 	redirects := map[string]bool{}
 	for _, language := range webmailLanguages {
 		redirects["https://"+host+"/"+language+"/auth/callback"] = true
 	}
-	return []map[string]any{{"@type": "upsert", "object": "OAuthClient", "matchOn": []string{"clientId"}, "value": map[string]any{"webmail": map[string]any{
+	return map[string]any{
 		"clientId": webmailClientID, "description": "Webmail", "redirectUris": redirects, "postLogoutRedirectUris": map[string]bool{},
 		"secret": nil, "expiresAt": nil,
 		"scopes":     map[string]bool{"mail": true, "contacts": true, "calendars": true, "files": true},
 		"grantTypes": map[string]bool{"authorizationCode": true, "refreshToken": true},
-	}}}}
+	}
 }

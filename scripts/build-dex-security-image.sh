@@ -15,11 +15,17 @@ git -C "$source_dir" apply --unidiff-zero "$root/k8s/bases/infrastructure/contro
 git -C "$source_dir" diff --check
 git -C "$source_dir" add -- go.mod go.sum
 [[ $(git -C "$source_dir" write-tree) == 072d81808a1d5f63e257d1574aacfcffcceff3b6 ]]
+mail_profile_patch="$root/k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-mail-administration.patch"
+git -C "$source_dir" apply --index --check --unidiff-zero "$mail_profile_patch"
+git -C "$source_dir" apply --index --unidiff-zero "$mail_profile_patch"
+git -C "$source_dir" diff --cached --check
+[[ $(git -C "$source_dir" write-tree) == 1af802f9f035dc2f737659f1afb52b22c163798b ]]
 
 export GOTOOLCHAIN=local GOWORK=off
 export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOVCS='*:off'
 export GOPRIVATE='' GONOPROXY='' GONOSUMDB=''
-CGO_ENABLED=1 go -C "$source_dir" test -mod=readonly -timeout=5m ./cmd/dex ./server ./storage/memory ./connector/oidc
+CGO_ENABLED=1 go -C "$source_dir" test -mod=readonly -timeout=5m \
+  ./cmd/dex ./server ./server/authflow ./server/grants ./server/signer ./server/tokens ./storage/memory ./connector/oidc
 git -C "$source_dir" diff --exit-code
 [[ -z $(git -C "$source_dir" ls-files --others --exclude-standard) ]]
 # A controlled non-shipping executable keeps serving its original certificate.

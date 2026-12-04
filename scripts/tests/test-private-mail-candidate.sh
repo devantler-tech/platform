@@ -44,7 +44,7 @@ run() {
 }
 setup() { run "$image" --hostname=mail.example.test "$@" >"$scratch/setup.log" 2>&1; }
 serve() {
-  run --detach --name "$name" --entrypoint /usr/local/bin/stalwart "$image" --config /etc/stalwart/config.json >/dev/null
+  run --detach --name "$name" --entrypoint /usr/local/bin/stalwart "$@" "$image" --config /etc/stalwart/config.json >/dev/null
   ready
 }
 ready() {
@@ -111,6 +111,48 @@ version() { docker run --rm --network none "${isolated[@]}" --entrypoint "/usr/l
 [ "$(version stalwart-cli)" = 'stalwart-cli 2.0.1' ] || fail 'the image carries another CLI'
 webui=$(jq -er .sha256 "$root/scripts/private-mail-config/webui-v1-pins.json")
 [ "$(run --entrypoint /bin/cat "$image" "/usr/local/share/stalwart/webui-$webui.zip" | shasum -a 256 | cut -d ' ' -f 1)" = "$webui" ] || fail 'the image carries another Web Interface'
+
+# A fresh store starts with GitHub sign-in configured before Stalwart creates
+# its default roles. Recovery reads those roles and returns to local sign-in
+# without reaching Dex.
+store=native-oidc
+mkdir "$scratch/$store"
+native_args=(--web-hostname=stalwart.example.test --webmail-hostname=webmail.example.test)
+admin_request='[["x:Authentication/get",{"ids":["singleton"],"properties":["directoryId","defaultAdminRoleIds"]},"0"],["x:Account/query",{},"1"]]'
+assert_admin_after_start() {
+  local oidc_enabled=$1 account=$2
+  jmap_as "$account" administrator "$admin_request" >"$scratch/admin.json" ||
+    fail "the independent administrator could not authenticate with OIDC enabled=$oidc_enabled"
+  if ! jq -e --argjson enabled "$oidc_enabled" '
+      .methodResponses[0] as $authentication |
+      .methodResponses[1] as $accounts |
+      $authentication[0] == "x:Authentication/get" and
+      ($authentication[1].list | length == 1) and
+      ($authentication[1].list[0] |
+        (has("directoryId") and ((.directoryId != null) == $enabled)) and
+        (.defaultAdminRoleIds | type == "object" and length > 0)) and
+      $accounts[0] == "x:Account/query" and ($accounts[1].ids | length == 3)
+    ' "$scratch/admin.json" >/dev/null; then
+    jq -c '[.methodResponses[] | {method:.[0], error:.[1].type, directoryStored:(.[1].list[0].directoryId != null), roles:(.[1].list[0].defaultAdminRoleIds | length), accounts:(.[1].ids | length)}]' "$scratch/admin.json" >&2
+    fail "the independent administrator lost authority after starting with OIDC enabled=$oidc_enabled"
+  fi
+}
+setup "${native_args[@]}" --oidc-issuer=https://dex.example.test || fail "the fresh native OIDC setup failed: $(cat "$scratch/setup.log")"
+serve
+if jmap "$admin_request" >/dev/null; then fail 'the active external directory accepted the normal local password'; fi
+stop
+setup "${native_args[@]}" --oidc-issuer=https://dex.example.test || fail "the native OIDC setup could not replay: $(cat "$scratch/setup.log")"
+serve --env STALWART_RECOVERY_MODE=1 --env STALWART_RECOVERY_MODE_PORT=8080 \
+  --env "STALWART_RECOVERY_ADMIN=recovery@example.test:$(cat "$scratch/inputs/administrator-password")"
+assert_admin_after_start true recovery
+stop
+openssl rand -hex 32 | tr -d '\n' >"$scratch/inputs/administrator-password"
+setup "${native_args[@]}" || fail "the fresh native OIDC store could not return to local sign-in: $(cat "$scratch/setup.log")"
+serve
+assert_admin_after_start false operator
+stop
+unset store
+echo 'PASS: fresh native OIDC setup seeds the default administrative roles and rollback restores local administration'
 
 setup || fail "the setup of an empty volume failed: $(cat "$scratch/setup.log")"
 [ "$(cat "$scratch/data/.private-mail-store-generation")" = 1 ] || fail 'the store is not marked as made by 1.x'

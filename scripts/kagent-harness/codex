@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+
+if [ "${1:-}" = app-server ] && [ "${LANE_MEMORY_STORE_BINDINGS+x}" = x ]; then
+  lane_binding="$(/usr/local/bin/lane-state --resolve-binding)"
+  exec /usr/local/bin/lane-state "${lane_binding#* }" --codex-stdio /usr/local/bin/codex "$@"
+fi
+if [ "${1:-}" = app-server ] && [ "${LANE_MEMORY_STORE_ORIGIN+x}" = x ]; then
+  if [ -z "${LANE_AGENT_ROLE:-}" ] || [ -z "${LANE_MEMORY_STORE_ORIGIN}" ]; then
+    echo 'codex: a state store requires a bound role and a configured origin' >&2
+    exit 1
+  fi
+  exec /usr/local/bin/lane-state "${LANE_MEMORY_STORE_ORIGIN}" --codex-stdio /usr/local/bin/codex "$@"
+fi
+
+exec /usr/local/bin/codex "$@"

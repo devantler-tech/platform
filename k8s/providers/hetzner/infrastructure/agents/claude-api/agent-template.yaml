@@ -6,7 +6,6 @@ apiVersion: api.kagent.dev/v1alpha3
 kind: AgentTemplate
 metadata:
   name: agentic-engineer
-  namespace: agentic-engineer
 spec:
   modelConfig:
     name: claude-opus

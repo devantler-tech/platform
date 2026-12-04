@@ -135,7 +135,7 @@ spec:
                 sizeLimit: 1Gi
             - name: sign-in
               persistentVolumeClaim:
-                claimName: sign-in
+                claimName: sign-in-v2
             # A run's output before it is redacted: in memory, gone with the pod.
             - name: private
               emptyDir:

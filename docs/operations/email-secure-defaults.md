@@ -96,6 +96,30 @@ kubectl --context admin@prod -n private-mail port-forward pod/private-mail-0 808
 # then open http://localhost:8080/admin
 ```
 
+### GitHub sign-in for webmail and administration
+
+Stalwart 1.2.1 setup takes `--oidc-issuer` for the reviewed HTTPS Dex issuer.
+Use the same argument for the drift check. Set `--web-hostname` to the Stalwart
+host and `--webmail-hostname` to the separate Bulwark host. The administration
+client uses the `/admin/oauth/callback` and `/account/oauth/callback` URLs on the
+Stalwart host. The webmail client uses the locale-specific callback URLs on the
+Bulwark host. Dex issues a typed access token for each client with its own
+audience and the verified mailbox identity. Stalwart checks the configured
+issuer and audience before it maps the token to the account.
+
+While GitHub sign-in is enabled, Stalwart sends normal password authentication
+to the external directory. For independent local administration, run setup with
+`--oidc-issuer` omitted. Setup selects the local directory and clears the
+managed external client and scopes from the administration application. On a
+fresh store, Stalwart 1.2.1 assigns the default roles on its first normal start
+and preserves them when setup switches directories. Use the recovery path above
+to sign in after startup.
+
+If Dex was unavailable at mail server startup, an authenticated settings
+reload reopens the directory once Dex is reachable. If no administrator session
+is available, use the protected GitOps deployment to restart the mail server.
+Verify both GitHub sign-ins after the directory reopens.
+
 ## Drift check
 
 `private-mail-bootstrap check --api-key --url http://<host>:8080` reads the serving

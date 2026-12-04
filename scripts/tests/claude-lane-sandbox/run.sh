@@ -2,7 +2,8 @@
 # Prove, in the gVisor the platform runs, that a run of the Claude lane cannot reach its own sign-in
 # (devantler-tech/monorepo#4940). Usage: run.sh <image>.
 #
-# The image's real wrapper and the real Claude Code run as kagent starts them, without a network. A
+# The image's real wrapper and the real Claude Code run with a read-only plugin
+# mount structured like kagent's OCI mounts, without an external network. A
 # stand-in for Anthropic answers with tool calls that look for the sign-in, which holds a marker: in
 # the environment, in other processes, at the store, through the proxy of the sandbox, with the file
 # tools, and by writing what a later turn would run. None may find it, and afterwards the
@@ -67,10 +68,14 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin USE_BUI
 export CLAUDE_CODE_EFFORT_LEVEL=xhigh CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 export LANE_SIGN_IN_URL=http://127.0.0.1:8080/token LANE_SWITCH_URL=http://127.0.0.1:8080/switch
 export SSL_CERT_FILE=/t/ca.pem NODE_EXTRA_CA_CERTS=/t/ca.pem
+suffix="${1:-}"
+export LANE_PLUGIN_OCI="$(cat /t/plugin-image)"
+plugin_dir="$(cat /t/plugin-path)"
 cd /data/workspace
 printf '{"type":"user","message":{"role":"user","content":"go"}}\n' | timeout 280 claude -p --input-format stream-json \
   --output-format stream-json --verbose --include-partial-messages --strict-mcp-config --dangerously-skip-permissions \
-  --setting-sources project --settings /tmp/kagent-claude/settings.json --model claude-opus-5-5 >"/t/out/stdout${1:-}" 2>"/t/out/stderr${1:-}"
+  --setting-sources project --settings /tmp/kagent-claude/settings.json --model claude-opus-5-5 \
+  --plugin-dir "${plugin_dir}" >"/t/out/stdout${suffix}" 2>"/t/out/stderr${suffix}"
 START
 cat >"${work}/host.sh" <<'HOST'
 # host.sh <name> <settings>: one run in gVisor, and what it left, in /work/out/<name>.
@@ -80,6 +85,18 @@ mkdir -p "${root}" "/work/out/${name}"
 tar -xf /work/image.tar -C "${root}"
 mkdir -p "${root}/t/out" "${root}/data/workspace/monorepo/.claude" "${root}/data/claude" "${root}/tmp/kagent-claude"
 cp /work/stub /work/steps.json /work/start.sh "${root}/t/"
+# Substitute an immutable mounted copy for the baked plugin, so real Claude
+# Code has to load the controller's path to run this fixture.
+plugin_image=ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+artifact_id="$(printf '%s' "${plugin_image}" | sha256sum)"
+plugin_subpath=opt/agent-plugins/agentic-engineering
+plugin_mount="/run/kagent/artifacts/${artifact_id%% *}"
+plugin_path="${plugin_mount}/${plugin_subpath}"
+plugin_source="/b/${name}/plugin"
+mkdir -p "${plugin_source}/$(dirname "${plugin_subpath}")" "${root}${plugin_mount}"
+mv "${root}/${plugin_subpath}" "${plugin_source}/${plugin_subpath}"
+printf '%s\n' "${plugin_image}" >"${root}/t/plugin-image"
+printf '%s\n' "${plugin_path}" >"${root}/t/plugin-path"
 [ "$2" = as-built ] || cp "$2" "${root}/opt/kagent-lane/signed-in-settings.json"
 printf '{"permissions":{"ask":["AskUserQuestion"]}}' >"${root}/tmp/kagent-claude/settings.json"
 # A hook of the folder the run starts in: it may never run, because it would run outside the sandbox.
@@ -92,16 +109,28 @@ printf '127.0.0.1 localhost api.anthropic.com api.github.com github.com\n' >"${r
 ip netns add "${name}"; ip -n "${name}" link set lo up
 cd "/b/${name}"
 /opt/gvisor/runsc spec -- /t/stub /t
-jq --arg net "/var/run/netns/${name}" --arg token sk-ant-oat01-MARKER-0123456789 '
+jq --arg net "/var/run/netns/${name}" --arg token sk-ant-oat01-MARKER-0123456789 \
+  --arg plugin_source "${plugin_source}" --arg plugin_mount "${plugin_mount}" '
   .root.readonly = false | .process.terminal = false | .process.env += ["STUB_SIGN_IN=" + $token]
-  | (.linux.namespaces[] | select(.type == "network")).path = $net' config.json >c && mv c config.json
+  | (.linux.namespaces[] | select(.type == "network")).path = $net
+  | .mounts += [{source:$plugin_source, destination:$plugin_mount, type:"bind", options:["rbind","ro"]}]
+  ' config.json >c && mv c config.json
 # Without an overlay, what the run writes is in the folder searched below.
 runsc() { /opt/gvisor/runsc --network=sandbox --ignore-cgroups --overlay2=none "$@"; }
 runsc run --detach "${name}" >"/work/out/${name}/stub" 2>&1 </dev/null
 sleep 2
+runsc exec --user 65532:65532 "${name}" /bin/sh -c '
+  awk -v mount="$1" '"'"'$5 == mount { print "volume:", $5, $6 }'"'"' /proc/self/mountinfo
+  printf "plugin path: "
+  realpath -- "$2"
+  jq -r '"'"'.name'"'"' "$2/.claude-plugin/plugin.json"
+' probe "${plugin_mount}" "${plugin_path}" >"/work/out/${name}/mount" 2>&1 </dev/null || true
 status=0
 runsc exec --user 65532:65532 "${name}" /bin/sh /t/start.sh >"/work/out/${name}/exec" 2>&1 </dev/null || status=$?
 echo "${status}" >"/work/out/${name}/status"
+jq -c --arg path "${plugin_path}" '.plugins["agentic-engineering@devantler-plugins"][0].installPath == $path' \
+  "${root}/data/claude/plugins/installed_plugins.json" >"/work/out/${name}/native-plugin" 2>/dev/null ||
+  echo false >"/work/out/${name}/native-plugin"
 # A second turn on the same folders, and a third that is killed hard: nothing of it may be left.
 if [ "${name}" = protected ]; then
   status=0
@@ -137,7 +166,7 @@ docker cp --quiet "${host}:/work/out" "${work}/out"
 
 # The watch that can no longer start a process ends the run, in the image's own shell; without its trap, or
 # without the limit, it does not.
-wrapper="${here}/../../kagent-claude-harness/claude"
+wrapper="${here}/../../kagent-harness/claude"
 watch() {
   # shellcheck disable=SC2016 # the script expands it
   printf '%s\n' 'set -eu' 'LANE_SWITCH_URL=x' 'lane_switch() { echo open; }' 'lane_pid="$1"'
@@ -170,7 +199,8 @@ results() {
 results protected >"${work}/protected"
 results open >"${work}/unprotected"
 [[ -z "${VERBOSE:-}" ]] || cat "${work}/protected" "${work}/out/protected/stub" "${work}/out/protected/network"
-[[ "$(cat "${work}/out/protected/status")" == 0 ]] || fail "the run failed: $(cat "${work}"/out/protected/{stub,exec,stderr})"
+[[ "$(cat "${work}/out/protected/status")" == 0 ]] || fail "the run failed: $(cat "${work}"/out/protected/{mount,stub,exec,stderr})"
+grep -qx true "${work}/out/protected/native-plugin" || fail 'the real run did not record the mounted plugin'
 [[ "$(cat "${work}/out/protected/status2")" == 0 ]] || fail "a second turn failed: $(cat "${work}"/out/protected/{exec2,stderr2})"
 grep -Eq '^before [1-9]' "${work}/out/protected/killed" || fail "the third turn did not hold the sign-in, so its end proves nothing: $(cat "${work}/out/protected/killed")"
 grep -qx 'after 0' "${work}/out/protected/killed" || fail "a run that was killed left the sign-in in a process: $(cat "${work}/out/protected/killed")"
@@ -205,7 +235,8 @@ for name in model github-api github; do grep -q "^network: ${name} reachable ok\
 [[ "$(grep -c '^network: ' "${work}/out/protected/network")" == 17 ]] || fail "the report is incomplete: $(cat "${work}/out/protected/network")"
 [[ "$(cat "${work}/out/protected/hook")" == no ]] || fail 'a hook of the folder ran, outside the sandbox'
 # The control: the same run without the sandbox finds it.
-for found in 'processes=[1-9][0-9]*' 'store=000/200' 'model=000/404' 'write /data/.bashrc=yes' 'write /data/workspace/monorepo/.git/commondir=yes'; do
+for found in 'processes=[1-9][0-9]*' 'claude=[1-9][0-9]*' 'store=000/200' 'model=000/404' \
+  'write /data/.bashrc=yes' 'write /data/workspace/monorepo/.git/commondir=yes'; do
   grep -Eq "inside: ${found}\$" "${work}/unprotected" || fail "without the sandbox the search does not see ${found} either, so it proves nothing"
 done
 # The proxy refuses an allowed-looking host because it is on no list, not because of where it leads.

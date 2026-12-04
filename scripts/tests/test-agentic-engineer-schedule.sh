@@ -296,5 +296,28 @@ jq -es '
     (.request == ("claude-job-1-" + $entry)) and (.prompt | contains($entry)))
 ' <<<"${claude_entries}" >/dev/null || fail 'the Claude Job changed a schedule, enabled a dispatch, or lost its task identity'
 
+run_claude_probe() {
+  local entry="$1" directory="$2" command
+  # shellcheck disable=SC2016 # The Markdown code fences must stay literal.
+  command="$(jq -er --arg name "claude-${entry}" 'select(.name == $name).prompt' <<<"${claude_entries}" |
+    sed -n '/^```sh$/,/^```$/{ /^```/d; p; }')"
+  [[ -n "${command}" ]] || fail "${entry} is missing the state check"
+  LANE_MEMORY_DIR="${directory}" sh -ec "${command}"
+}
+
+mkdir "${work}/engineer-memory" "${work}/improver-memory"
+first="$(run_claude_probe daily-ai-assistant "${work}/engineer-memory")"
+grep -qx 'previous: none' <<<"${first}" || fail 'a new Engineer store reported an earlier run'
+witness="$(sed -n 's/^current: //p' <<<"${first}")"
+[[ "${witness}" =~ ^daily-ai-assistant\ [a-f0-9]{32}$ ]] || fail 'the first Engineer entry did not write its witness'
+second="$(run_claude_probe agentic-engineer-2 "${work}/engineer-memory")"
+grep -Fqx "previous: ${witness}" <<<"${second}" || fail 'the other Engineer entry did not read the previous witness'
+improver="$(run_claude_probe agent-improver "${work}/improver-memory")"
+grep -qx 'previous: none' <<<"${improver}" || fail 'the Improver reported the Engineer witness'
+improver_witness="$(sed -n 's/^current: //p' <<<"${improver}")"
+[[ "${improver_witness}" =~ ^agent-improver\ [a-f0-9]{32}$ ]] || fail 'the Improver did not write its witness'
+improver_next="$(run_claude_probe agent-improver "${work}/improver-memory")"
+grep -Fqx "previous: ${improver_witness}" <<<"${improver_next}" || fail 'the Improver did not read its own witness'
+
 completed=1
 printf 'agentic-engineer schedule: PASS\n'

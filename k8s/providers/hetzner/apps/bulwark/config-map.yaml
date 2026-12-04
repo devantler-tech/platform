@@ -5,7 +5,7 @@
 # config.json: the setup wizard counts as done, so it never opens.
 #
 # policy.json: the maintainer's session limits (#6662), in the schema of
-# Bulwark 1.22.0 (lib/admin/organisation-policy.ts; bulwarkmail.org
+# Bulwark 1.22.1 (lib/admin/organisation-policy.ts; bulwarkmail.org
 # docs/guides/organisation/sessions): signed out after 15 minutes without
 # activity and 12 hours after signing in, with the default 60-second warning.
 # The browser enforces both; the server also refuses to restore or renew a

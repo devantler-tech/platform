@@ -38,13 +38,21 @@ func TestHeldEntryProbeOnlyPermitsEgressToTheRestoredEntryListeners(t *testing.T
 func TestHeldEntryProbeBindsTheAdmittedPortlessPod(t *testing.T) {
 	run := fixturePairedRun
 	uid := brokerTestUID(92)
-	plan := pairedFixtureEntryProbePlan(run)[0]
-	for _, withListener := range []bool{false, true} {
+	for _, trial := range []struct {
+		name         string
+		withListener bool
+	}{
+		{name: pairedEntryProbeName},
+		{name: pairedEntryProbeName, withListener: true},
+		{name: "fixture-post-replay-entry-probe"},
+	} {
+		plan := pairedFixtureEntryProbePlan(run)[0]
+		plan["metadata"].(object)["name"] = trial.name
 		live := normalizePairedFixture(t, plan)
 		live["metadata"].(object)["uid"] = uid
 		spec := live["spec"].(object)
 		spec["nodeName"] = "fixture-test-node"
-		if withListener {
+		if trial.withListener {
 			spec["containers"].([]any)[0].(object)["ports"] = []any{object{"containerPort": 8443}}
 		}
 		live["status"] = object{
@@ -57,19 +65,78 @@ func TestHeldEntryProbeBindsTheAdmittedPortlessPod(t *testing.T) {
 			t.Fatal(err)
 		}
 		k := client{ctx: t.Context(), command: func(_ context.Context, args []string, input []byte) ([]byte, error) {
-			if len(input) != 0 || !slices.Contains(args, "get") || !slices.Contains(args, pairedEntryProbeName) {
+			if len(input) != 0 || !slices.Contains(args, "get") || !slices.Contains(args, trial.name) {
 				t.Fatal("expected a read of the held entry probe")
 			}
 			return response, nil
 		}}
 		got, err := k.boundFixtureEntryProbe(run, uid, plan)
-		if withListener {
+		if trial.withListener {
 			if err == nil {
 				t.Fatal("accepted a probe with an unplanned listener")
 			}
 		} else if err != nil || got.uid != uid || got.node != "fixture-test-node" {
 			t.Fatalf("rejected the admitted credential-free probe: %v", err)
 		}
+	}
+}
+
+func TestRetireHeldEntryProbeChecksUIDAndAbsenceBeforeReusingTheName(t *testing.T) {
+	tests := []struct {
+		name        string
+		podName     string
+		replacement bool
+		deleteRace  bool
+		wantCalls   int
+	}{
+		{name: "both fresh observations", podName: "fixture-post-replay-entry-probe", wantCalls: 6},
+		{name: "foreign probe name", podName: "foreign-pod"},
+		{name: "replacement before delete", podName: "fixture-post-replay-entry-probe", deleteRace: true, wantCalls: 1},
+		{name: "replacement after delete", podName: "fixture-post-replay-entry-probe", replacement: true, wantCalls: 3},
+	}
+	for _, trial := range tests {
+		t.Run(trial.name, func(t *testing.T) {
+			binding := pairedRestoreBinding{Run: fixturePairedRun, NamespaceUID: brokerTestUID(1)}
+			probe := pairedEntryProbePod{name: trial.podName, uid: brokerTestUID(92)}
+			calls := 0
+			k := client{ctx: t.Context(), command: func(_ context.Context, args []string, input []byte) ([]byte, error) {
+				calls++
+				switch (calls - 1) % 3 {
+				case 0:
+					if !slices.Equal(args[3:], []string{"delete", "--raw=/api/v1/namespaces/" + fixturePairedNamespace + "/pods/" + probe.name, "-f", "-"}) {
+						t.Fatalf("unexpected probe deletion resource: %q", args[3:])
+					}
+					var options object
+					if err := json.Unmarshal(input, &options); err != nil || str(options, "kind") != "DeleteOptions" ||
+						str(options, "preconditions", "uid") != probe.uid || str(options, "propagationPolicy") != "Foreground" {
+						t.Fatal("probe deletion was missing its exact UID precondition")
+					}
+					if trial.deleteRace {
+						return nil, errRefused
+					}
+				case 1:
+					if !slices.Equal(args[3:], []string{"--namespace", fixturePairedNamespace, "wait", "--for=delete", "pod/" + probe.name, "--timeout=45s"}) {
+						t.Fatalf("unexpected probe wait: %q", args[3:])
+					}
+				case 2:
+					if !slices.Equal(args[3:], []string{"--namespace", fixturePairedNamespace, "get", "pods", probe.name, "--ignore-not-found=true", "-o", "json"}) {
+						t.Fatalf("unexpected probe absence check: %q", args[3:])
+					}
+					if trial.replacement {
+						return json.Marshal(object{"metadata": object{"uid": brokerTestUID(93), "name": probe.name}})
+					}
+				}
+				return nil, nil
+			}}
+			err := k.retireHeldFixtureEntryProbe(binding, probe)
+			if trial.name == "both fresh observations" && err == nil {
+				probe.uid = brokerTestUID(93)
+				err = k.retireHeldFixtureEntryProbe(binding, probe)
+			}
+			if (err == nil) != (trial.name == "both fresh observations") || calls != trial.wantCalls {
+				t.Fatalf("unexpected probe cleanup outcome: %v, %d calls", err, calls)
+			}
+		})
 	}
 }
 
@@ -162,7 +229,7 @@ func TestEntryHoldRefusesARouteFromAnotherRestoreBeforeAnyCommand(t *testing.T) 
 		t.Fatal("foreign fixture entered the cluster command path")
 		return nil, nil
 	}}
-	if err := k.verifyPairedFixtureEntryHold(binding.Run, input); err == nil {
+	if _, err := k.verifyPairedFixtureEntryHold(binding.Run, input); err == nil {
 		t.Fatal("unexpected proof for an unbound broker")
 	}
 }

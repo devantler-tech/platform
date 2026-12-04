@@ -96,7 +96,7 @@ func policyMatches(want, actual any, key string) bool {
 	// must not accept a trust that an earlier plan left in place. So are the
 	// advertised services, and the MTA-STS hosts: a stored POP3 entry or a host that
 	// is not declared must not survive.
-	case "match", "enabledPermissions", "disabledPermissions", "bind", "urlPrefix", "events", "roleIds", "defaultUserRoleIds", "defaultAdminRoleIds", "redirectUris", "postLogoutRedirectUris", "scopes", "grantTypes", "requireScopes", "key", "overrideProxyTrustedNetworks", "services", "mxHosts":
+	case "match", "enabledPermissions", "disabledPermissions", "bind", "urlPrefix", "events", "roleIds", "defaultUserRoleIds", "defaultAdminRoleIds", "redirectUris", "postLogoutRedirectUris", "scopes", "grantTypes", "requireScopes", "key", "overrideProxyTrustedNetworks", "services", "mxHosts", "acceptedAudiences", "oauthScopes":
 		return reflect.DeepEqual(want, actual)
 	}
 	if wm, ok := want.(map[string]any); ok {
@@ -344,7 +344,7 @@ func (m management) verifyOperation(ctx context.Context, op operation, ids map[s
 				if op.Object == "Certificate" {
 					identity = policyMatches(fields["certificate"], actual["certificate"], "")
 				}
-				if op.Object == "Application" || op.Object == "Role" || op.Object == "MtaInboundThrottle" {
+				if op.Object == "Application" || op.Object == "Role" || op.Object == "MtaInboundThrottle" || op.Object == "Directory" {
 					identity = fields["description"] != nil && reflect.DeepEqual(fields["description"], actual["description"])
 				}
 				if op.Object == "OAuthClient" {
