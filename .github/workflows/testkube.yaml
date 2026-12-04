@@ -20,9 +20,9 @@ concurrency:
 
 jobs:
   smtp:
-    name: SMTP regressions in Testkube
+    name: Go and SMTP regressions in Testkube
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 55
     defaults:
       run:
         shell: bash
@@ -70,10 +70,10 @@ jobs:
           version: ${{ env.TESTKUBE_VERSION }}
           namespace: testkube
 
-      - name: Register the SMTP suite
+      - name: Register the Go and SMTP suites
         run: |
           kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" --namespace testkube \
-            apply -f tests/testkube/workflows/smtp.yaml
+            apply -f tests/testkube/workflows/
 
       - name: Verify that a failing test fails the Testkube command
         run: |
@@ -102,6 +102,26 @@ jobs:
           test -n "$report"
           test "$(cat "$revision")" = "$GITHUB_SHA"
           jq -se 'any(.[]; .Action == "pass" and .Package == "github.com/emersion/go-smtp" and (.Test | not))' "$report"
+
+      - name: Compare module guards and full Go regressions in Testkube
+        run: |
+          for suite in platform-go-module-guards platform-go-regressions; do
+            results="$RUNNER_TEMP/testkube-results/$suite"
+            mkdir -p "$results"
+            testkube run testworkflow "$suite" --watch --tag "git-sha=$GITHUB_SHA" \
+              --config "revision=$GITHUB_SHA" --config "expectedRevision=$GITHUB_SHA" \
+              --download-artifacts --download-dir "$results" | tee "$results/console.log"
+            revision="$(find "$results" -name revision.txt -type f -print -quit)"
+            test -n "$revision"
+            test "$(cat "$revision")" = "$GITHUB_SHA"
+          done
+          module_log="$(find "$RUNNER_TEMP/testkube-results/platform-go-module-guards" -name module-guards.log -type f -print -quit)"
+          test -n "$module_log"
+          grep -E '^CHECKED [0-9]+ tidy Go modules$' "$module_log"
+          grep -F 'PASS: root pin/replacement, exact upstream identity' "$module_log"
+          go_report="$(find "$RUNNER_TEMP/testkube-results/platform-go-regressions" -name go.jsonl -type f -print -quit)"
+          test -n "$go_report"
+          jq -se 'any(.[]; .Action == "pass" and .Test == "TestPinnedImageProbe" and .Package == "github.com/devantler-tech/platform/scripts/prove-longhorn-ui-readonly")' "$go_report"
 
       - name: Retain Testkube execution evidence
         if: always()
