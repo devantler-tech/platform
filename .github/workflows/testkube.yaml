@@ -70,7 +70,4 @@ jobs:
 
       - name: Delete the isolated cluster
         if: always()
-        run: |
-          if [[ -s "${KSAIL_CONFIG:-}" ]]; then
-            ksail --config "$KSAIL_CONFIG" cluster delete --name platform-testkube --force --kubeconfig "$KUBECONFIG"
-          fi
+        run: bash tests/testkube/stop-runner.sh
