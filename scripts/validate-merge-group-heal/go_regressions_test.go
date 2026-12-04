@@ -90,7 +90,7 @@ func TestFullGoRegressionsRunIndependently(t *testing.T) {
 	if !unpartitionedGoSuite(workflow) {
 		t.Fatal("complete Go coverage requires one unpartitioned job")
 	}
-	if job.Uses != "./.github/workflows/testkube.yaml" || len(job.Steps) != 0 {
+	if job.Uses != "$/.github/workflows/testkube.yaml" || len(job.Steps) != 0 {
 		t.Fatal("full Go regressions must use the single repository Testkube workflow")
 	}
 	testkube := readNamedRegressionWorkflow(t, "testkube.yaml")

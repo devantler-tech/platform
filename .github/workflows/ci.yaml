@@ -99,7 +99,7 @@ jobs:
   # The suite runs on both pull requests and merge groups. Its result guards
   # the aggregate verdict and production deployment.
   validate-go-regressions:
-    uses: ./.github/workflows/testkube.yaml
+    uses: $/.github/workflows/testkube.yaml
     permissions:
       contents: read
 
