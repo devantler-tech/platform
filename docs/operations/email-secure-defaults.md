@@ -133,6 +133,10 @@ An account that is not declared, such as a person's second mailbox, does not sto
 setup, and a start does not remove it. The check reports it, without its name, when
 nothing else differs.
 
+Declare the agent's mail aliases in `agentAliases` in the encrypted settings. Each
+alias belongs to the existing agent mailbox. SMTP still limits the agent to the
+maintainer when it signs in with the primary address or an alias.
+
 It requires `settings.json`, `drift-api-key`, `relay-username` and
 `maintainer-aliases`. A dedicated namespaced store projects the key from OpenBao.
 Create and verify a replacement key before retiring the old one. The check waits
