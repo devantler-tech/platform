@@ -154,10 +154,36 @@ stop
 unset store
 echo 'PASS: fresh native OIDC setup seeds the default administrative roles and rollback restores local administration'
 
+legacy_settings='"domain":"example.test","hostname":"mail.example.test","maintainer":"maintainer","agent":"agentic-engineer","agentAliases":["agents"],"administrator":"operator"}'
+printf '{"runtimeVersion":"1.2.1",%s' "$legacy_settings" >"$scratch/inputs/settings.json"
 setup || fail "the setup of an empty volume failed: $(cat "$scratch/setup.log")"
 [ "$(cat "$scratch/data/.private-mail-store-generation")" = 1 ] || fail 'the store is not marked as made by 1.x'
 setup --webmail-hostname=webmail.example.test || fail 'the setup of its own store failed'
 serve
+account_request='[["x:Account/query",{},"ids"],["x:Account/get",{"#ids":{"resultOf":"ids","name":"x:Account/query","path":"/ids"},"properties":["name","aliases"]},"accounts"]]'
+agent_id=$(jmap "$account_request" | jq -er '
+  .methodResponses[1][1].list | select(length == 3) | .[] |
+  select(.name == "agentic-engineer" and any(.aliases[]?; .name == "agents")) | .id')
+inbox_request=$(jq -nc --arg id "$agent_id" '[["Mailbox/query",{accountId:$id,filter:{role:"inbox"}},"inbox"]]')
+agent_inbox=$(jmap_as agentic-engineer agent "$inbox_request" | jq -er '.methodResponses[0][1].ids[0]')
+app_request=$(jq -nc --arg id "$agent_id" '[["x:AppPassword/set",{accountId:$id,create:{app:{description:"Rename proof"}}},"app"]]')
+jmap "$app_request" | jq -erj '.methodResponses[0][1].created.app.secret | select(startswith("app_"))' >"$scratch/tmp/rename-app-password"
+stop
+printf '{"runtimeVersion":"1.2.1","agentPreviousName":"agentic-engineer",%s' "$settings" >"$scratch/inputs/settings.json"
+setup --webmail-hostname=webmail.example.test || fail "the agent rename failed: $(cat "$scratch/setup.log")"
+serve
+jmap "$account_request" | jq -e --arg id "$agent_id" '
+  .methodResponses[1][1].list | length == 3 and
+    any(.[]; .id == $id and .name == "agents" and (.aliases | length == 0)) and
+    all(.[]; .name != "agentic-engineer")' >/dev/null || fail 'the agent rename changed account identity or retained an extra address'
+[ "$(jmap_as agents agent "$inbox_request" | jq -er '.methodResponses[0][1].ids[0]')" = "$agent_inbox" ] ||
+  fail 'the renamed agent lost its inbox or credentials'
+if jmap_as agentic-engineer agent "$inbox_request" >/dev/null; then fail 'the retired agent address still authenticates'; fi
+printf 'user = "agents@example.test:%s"\n' "$(cat "$scratch/tmp/rename-app-password")" |
+  docker exec -i "$name" curl --fail --silent --max-time 10 --config - http://127.0.0.1:8080/jmap/session |
+  jq -e --arg id "$agent_id" '(.primaryAccounts["urn:ietf:params:jmap:mail"] == $id) and (.accounts[$id].isPersonal == true)' >/dev/null ||
+  fail 'the renamed agent lost its app password'
+echo 'PASS: the agent primary address changes once, preserving its account, inbox and credentials'
 expect_check 0 'matches the declared configuration'
 echo 'PASS: the candidate sets up an empty volume, sets it up again and reads it back'
 
