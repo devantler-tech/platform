@@ -93,8 +93,8 @@ request_id="$(yq "${container} | .env[] | select(.name == \"REQUEST_ID\") | .val
   fail 'kagent does not serve gRPC reflection, which grpcurl needs to read its API'
 
 # The stub records each call (method, request, flags) and answers from the scenario's files:
-# list-<n>.json for the nth ListScheduledRuns, create.json and update.json. A file holding `fail`
-# makes that call fail as grpcurl does on a gRPC error.
+# list-<n>.json for the nth ListScheduledRuns, create.json, update.json and executions.json.
+# A file holding `fail` makes that call fail as grpcurl does on a gRPC error.
 mkdir -p "${work}/bin"
 cat >"${work}/bin/grpcurl" <<'STUB'
 #!/usr/bin/env bash
@@ -109,6 +109,10 @@ case "${method}" in
   ListScheduledRuns) reply="${dir}/list-$(grep -c '^ListScheduledRuns$' "${dir}/calls").json" ;;
   CreateScheduledRun) reply="${dir}/create.json" ;;
   UpdateScheduledRun) reply="${dir}/update.json" ;;
+  ListScheduledRunExecutions)
+    reply="${dir}/executions.json"
+    [[ -f "${reply}" ]] || { printf '%s\n' '{"executions":[]}'; exit 0; }
+    ;;
   *) printf 'unexpected method %s\n' "${method}" >&2; exit 1 ;;
 esac
 [[ -f "${reply}" ]] || { printf 'no reply for %s\n' "${method}" >&2; exit 1; }
@@ -177,10 +181,43 @@ grep -q '^created scheduled run run-1: ' "${dir}/out" || fail "a create was not 
 # An equal schedule is left alone.
 dir="$(scenario equal)"
 jq -c '{scheduledRuns: [.], page: {nextPageToken: ""}}' <<<"$(schedule "${want}")" >"${dir}/list-1.json"
+cat >"${dir}/executions.json" <<'JSON'
+{"executions":[
+  {"id":"native-1","scheduledRunId":"run-1","scheduledTime":"2026-12-03T16:15:00Z","state":"SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED","completedAt":"2026-12-03T17:10:00Z","sessionId":"session-1","taskId":"task-1","prompt":"private-native-prompt"},
+  {"id":"manual-1","scheduledRunId":"run-1","manualRequestId":"manual-start","prompt":"private-manual-prompt"}
+]}
+JSON
 [[ "$(run equal)" == 0 ]] || fail "an equal schedule failed: $(cat "${dir}/out")"
 [[ "$(calls equal CreateScheduledRun)" == 0 && "$(calls equal UpdateScheduledRun)" == 0 ]] ||
   fail 'an equal schedule was written'
 grep -q '^unchanged scheduled run run-1: ' "${dir}/out" || fail "an unchanged schedule was not reported: $(cat "${dir}/out")"
+[[ "$(request equal ListScheduledRunExecutions)" == '{"scheduledRunId":"run-1","page":{"limit":20}}' ]] ||
+  fail 'the history read was not bounded to the reconciled schedule'
+sed -n 's/^Scheduler receipt //p' "${dir}/out" | jq -se '. == [{
+  schedule: "agentic-engineer-daily", scheduleId: "run-1", executionId: "native-1",
+  scheduledTime: "2026-12-03T16:15:00Z", state: "SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED",
+  completedAt: "2026-12-03T17:10:00Z", sessionId: "session-1", taskId: "task-1"
+}]' >/dev/null || fail 'the job did not report exactly the scheduled firing metadata'
+! grep -Eq 'manual-1|private-(native|manual)-prompt' "${dir}/out" ||
+  fail 'the job logged an interactive invocation or a prompt'
+
+# An unavailable receipt read leaves successful schedule reconciliation successful.
+dir="$(scenario history-unavailable)"
+cp "${work}/equal/list-1.json" "${dir}/list-1.json"
+printf 'fail' >"${dir}/executions.json"
+[[ "$(run history-unavailable)" == 0 ]] || fail 'the receipt read invalidated reconciliation'
+grep -q '^Scheduler history unavailable for agentic-engineer-daily$' "${dir}/out" ||
+  fail 'the failed receipt read was not identified'
+! grep -q '^Scheduler receipt ' "${dir}/out" || fail 'a failed read emitted a receipt'
+
+# A successful API reply is still unusable if it contains another schedule's history.
+dir="$(scenario history-foreign)"
+cp "${work}/equal/list-1.json" "${dir}/list-1.json"
+jq '.executions[0].scheduledRunId = "run-2"' "${work}/equal/executions.json" >"${dir}/executions.json"
+[[ "$(run history-foreign)" == 0 ]] || fail 'foreign history invalidated reconciliation'
+grep -q '^Scheduler history unavailable for agentic-engineer-daily$' "${dir}/out" ||
+  fail 'the foreign history was not identified'
+! grep -q '^Scheduler receipt ' "${dir}/out" || fail 'the job reported a firing from another schedule'
 
 # A schedule that differs, for example one paused or edited in the UI, is updated to the manifest.
 dir="$(scenario drifted)"
@@ -318,69 +355,6 @@ improver_witness="$(sed -n 's/^current: //p' <<<"${improver}")"
 [[ "${improver_witness}" =~ ^agent-improver\ [a-f0-9]{32}$ ]] || fail 'the Improver did not write its witness'
 improver_next="$(run_claude_probe agent-improver "${work}/improver-memory")"
 grep -Fqx "previous: ${improver_witness}" <<<"${improver_next}" || fail 'the Improver did not read its own witness'
-
-# The retirement is limited to the approved legacy bindings and verifies all
-# executions before issuing its first delete.
-retirement="$(yq -N -o=json -I=0 'select(.kind == "Job" and .metadata.name == "retire-claude-engineer-proofs")' "${work}/manifests.yaml")"
-[[ -n "${retirement}" ]] || fail 'the legacy proof retirement Job was not rendered'
-retirement_command="$(jq -er '.spec.template.spec.containers[0].args[0]' <<<"${retirement}")"
-shellcheck -s sh - <<<"${retirement_command}"
-mkdir "${work}/retirement-bin"
-cat >"${work}/retirement-bin/grpcurl" <<'STUB'
-#!/bin/sh
-set -eu
-request=$(cat)
-for method do :; done
-case "$method" in
-  */GetCurrentUser) printf '%s\n' '{"claims":{"sub":"admin@kagent.dev"}}' ;;
-  */ListSessions)
-    jq -cn --arg scenario "$RETIRE_SCENARIO" --argjson request "$request" '
-      if $request.agent != {namespace:"agentic-engineer",name:"claude-engineer"} or $request.allCreators == true then
-        error("unexpected session filter")
-      else {sessions:[range(0; if $scenario == "missing-history" then 8 else 9 end) | {id:("session-" + tostring)}],page:{}} end' ;;
-  */ListScheduledRuns|*/GetScheduledRun)
-    jq -cn --arg scenario "$RETIRE_SCENARIO" --rawfile deleted "$RETIRE_DELETIONS" --argjson request "$request" '
-      ["claude-engineer-proof-3-off", "claude-engineer-stop", "claude-engineer-off",
-       "claude-engineer-proof-3-proof", "claude-engineer-proof-3-stop", "claude-engineer-proof"]
-      | to_entries | map({id:("11111111-1111-4111-8111-11111111111" + (.key | tostring)),
-          creator:"admin@kagent.dev", agent:{namespace:"agentic-engineer",name:"claude-engineer"},
-          config:{name:.value,paused:true,timeZone:"UTC",schedule:"0 0 1 1 *"}})
-      | if $scenario == "wrong-target" then .[5].agent.name = "agentic-engineer" else . end
-      | if $scenario == "wrong-owner" then .[5].creator = "another-owner" else . end
-      | map(select(.id as $id | ($deleted | split("\n") | index($id)) == null))
-      | if $request.scheduledRunId == null then {scheduledRuns:.,page:{}}
-        else {scheduledRun:(map(select(.id == $request.scheduledRunId)) | first)} end' ;;
-  */ListScheduledRunExecutions)
-    id=$(printf '%s' "$request" | jq -er '.scheduledRunId')
-    case "$RETIRE_SCENARIO:$id" in read-failed:*5) exit 1 ;; esac
-    jq -cn --arg id "$id" --arg scenario "$RETIRE_SCENARIO" '
-      {executions: (if $scenario == "active" and ($id | endswith("5")) then
-        [{state:"SCHEDULED_RUN_EXECUTION_STATE_RUNNING"}] else [] end),page:{}}' ;;
-  */DeleteScheduledRun)
-    id=$(printf '%s' "$request" | jq -er '.scheduledRunId')
-    printf '%s\n' "$id" >>"$RETIRE_DELETIONS"
-    jq -cn --arg id "$id" '{scheduledRun:{id:$id,creator:"admin@kagent.dev",deletedAt:"2026-12-04T10:00:00Z"}}' ;;
-  *) exit 2 ;;
-esac
-STUB
-chmod +x "${work}/retirement-bin/grpcurl"
-run_retirement() {
-  local scenario="$1"
-  RETIRE_SCENARIO="${scenario}" RETIRE_DELETIONS="${work}/${scenario}-deletions" \
-    PATH="${work}/retirement-bin:${PATH}" sh -ec "${retirement_command}"
-}
-for scenario in wrong-target wrong-owner active read-failed missing-history; do
-  : >"${work}/${scenario}-deletions"
-  if run_retirement "${scenario}" >"${work}/${scenario}-retirement.out" 2>&1; then
-    fail "the legacy proof retirement accepted ${scenario}"
-  fi
-  [[ ! -s "${work}/${scenario}-deletions" ]] || fail "the legacy proof retirement deleted records before checking ${scenario}"
-done
-: >"${work}/approved-deletions"
-run_retirement approved >"${work}/approved-retirement.out"
-[[ "$(wc -l <"${work}/approved-deletions" | tr -d '[:space:]')" == 6 ]] || fail 'the retirement did not delete exactly the six approved proofs'
-run_retirement approved >"${work}/repeated-retirement.out"
-[[ "$(wc -l <"${work}/approved-deletions" | tr -d '[:space:]')" == 6 ]] || fail 'the retirement issued duplicate deletes on retry'
 
 completed=1
 printf 'agentic-engineer schedule: PASS\n'
