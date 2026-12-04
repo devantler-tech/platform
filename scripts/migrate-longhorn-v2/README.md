@@ -111,6 +111,21 @@ copy still runs on the original staging node. The workflow rechecks that
 its V2 runtime, CSI registrations, and original volume topology before
 pausing MySQL.
 
+After the protected cutover has verified Fleet on its V2 volume, use
+`adopt-fleetdm-mysql-v2-template:<cutover-run>` to change the immutable
+StatefulSet claim template. The operation retains the same serving MySQL Pod,
+controller revision and V2 claim binding while replacing the StatefulSet.
+It restores the normal rollout strategy after the replacement has adopted
+the running Pod.
+
+Use `resume-fleetdm-mysql-v2-template:<failed-adoption-run>` after a terminal
+adoption failure. The resume reads the journal and rechecks the exact running
+objects before continuing from the recorded phase.
+
+The operation resumes Helm with the V2 class and keeps the Flux reconciliation
+hold in place. Release that hold through a reviewed follow-up after the
+published GitOps source and serving Helm release agree on the V2 class.
+
 ## Actual Budget backup restore
 
 `restore-actual-budget-v2` restores the independently uploaded backup to an isolated
