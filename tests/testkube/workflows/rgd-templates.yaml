@@ -47,7 +47,7 @@ spec:
           set -eu
           mkdir -p /data/artifacts
           actual_revision="$(git rev-parse --verify HEAD)"
-          printf '%s\n' "$actual_revision" > /data/artifacts/revision.txt"
+          printf '%s\n' "$actual_revision" > "/data/artifacts/revision.txt"
           test "$actual_revision" = "$EXPECTED_REVISION"
     - name: Verify nested workload templates and refusal controls
       run:
