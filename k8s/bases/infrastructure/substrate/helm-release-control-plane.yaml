@@ -101,6 +101,20 @@ spec:
                         env:
                           - name: RUST_LOG
                             value: info
+          # Keep the original sandbox cache through a claim switch or Helm rollback.
+          # Retirement follows a verified V2 recovery copy.
+          - target:
+              version: v1
+              kind: PersistentVolumeClaim
+              name: rustfs-data
+              namespace: ate-system
+            patch: |
+              apiVersion: v1
+              kind: PersistentVolumeClaim
+              metadata:
+                name: any
+                annotations:
+                  helm.sh/resource-policy: keep
           # The chart renders its bucket-init Job as an ordinary release
           # object, and the Job's pod template carries the RustFS keys and
           # the aws-cli image. A Job's template is immutable, so an upgrade
