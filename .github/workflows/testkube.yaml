@@ -7,7 +7,7 @@ name: Testkube
         description: Go test suite
         type: choice
         default: comparison
-        options: [comparison, regressions, race-coverage]
+        options: [comparison, regressions, race-coverage, shared-comparison]
 
 permissions:
   contents: read
@@ -19,6 +19,7 @@ concurrency:
 jobs:
   smtp:
     name: Go and SMTP regressions in Testkube
+    if: ${{ inputs.mode != 'shared-comparison' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     defaults:
@@ -95,3 +96,16 @@ jobs:
       - name: Delete the isolated cluster
         if: always()
         run: bash tests/testkube/stop-runner.sh
+
+  shared-go:
+    if: ${{ inputs.mode == 'shared-comparison' }}
+    name: Compare native and Testkube Go in the shared workflow
+    uses: devantler-tech/.github/.github/workflows/validate-go-project-readonly.yaml@0b2faa1da89d158c6d261ab3aaef70eeb5516ff6
+    with:
+      compare-platform-testkube: true
+      enable-test-parallelism: true
+      test-parallelism: 8
+    permissions:
+      contents: read
+      pull-requests: read
+      code-quality: write
