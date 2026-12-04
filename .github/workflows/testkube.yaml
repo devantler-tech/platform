@@ -64,6 +64,9 @@ jobs:
       - name: Run the revision-bound observability and controller policy suite
         run: bash tests/testkube/run-policy-observability.sh
 
+      - name: Run the revision-bound placement and workload admission policy suite
+        run: bash tests/testkube/run-policy-placement.sh
+
       - name: Retain Testkube execution evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

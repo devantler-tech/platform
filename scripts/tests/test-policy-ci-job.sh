@@ -43,8 +43,7 @@ cat >"${work}/partition.jq" <<'JQ'
       ([$checks[] | select(.if == ("matrix.suite == \u0027" + $suite + "\u0027"))] | length) > 0);
   "env.RUN_POLICY_TESTKUBE == \u0027true\u0027" as $testkube |
   .jobs["validate-cluster-policies"] as $policy |
-  ($policy.env.RUN_POLICY_TESTKUBE ==
-    "\u0024{{ contains(fromJSON(\u0027[\"fixtures\", \"storage\", \"tenant\", \"observability\"]\u0027), matrix.suite) }}") and
+  ($policy.env.RUN_POLICY_TESTKUBE == "\u0024{{ matrix.suite != \u0027services\u0027 }}") and
   partition($policy;
     ["fixtures", "tenant", "services", "placement", "storage", "observability"];
     {"📑 Checkout": null,
@@ -71,6 +70,8 @@ cat >"${work}/partition.jq" <<'JQ'
     ["matrix.suite == \u0027tenant\u0027"]) and
   ([$policy.steps[] | select(.run == "bash tests/testkube/run-policy-observability.sh") | .if] ==
     ["matrix.suite == \u0027observability\u0027"]) and
+  ([$policy.steps[] | select(.run == "bash tests/testkube/run-policy-placement.sh") | .if] ==
+    ["matrix.suite == \u0027placement\u0027"]) and
   partition(.jobs["validate-manifest-regressions"];
     ["contracts", "native"];
     (["📑 Checkout", "⚙️ Setup Go", "📌 Install the reviewed YAML parser",
@@ -127,6 +128,8 @@ reject_partition "missing Testkube tenant comparison" \
   "del(.jobs[\"$job\"].steps[] | select(.run == \"bash tests/testkube/run-policy-tenant.sh\"))"
 reject_partition "missing Testkube observability comparison" \
   "del(.jobs[\"$job\"].steps[] | select(.run == \"bash tests/testkube/run-policy-observability.sh\"))"
+reject_partition "missing Testkube placement comparison" \
+  "del(.jobs[\"$job\"].steps[] | select(.run == \"bash tests/testkube/run-policy-placement.sh\"))"
 reject_partition "missing Testkube setup selector" "del(.jobs[\"$job\"].env.RUN_POLICY_TESTKUBE)"
 
 yq -o=json '.' "$root/tests/testkube/workflows/policy-fixtures.yaml" |
@@ -136,7 +139,7 @@ yq -o=json '.' "$root/tests/testkube/workflows/policy-tenant.yaml" |
   jq -e '(.metadata.name == "platform-policy-tenant") and
     ([.spec.steps[].run.args[]? | contains("bash tests/cluster-policies/tenant.sh")] | any)' >/dev/null
 
-echo 'PASS: the policy matrix preserves scheduled regressions and Testkube comparisons; 12 broken routings refused'
+echo 'PASS: the policy matrix preserves scheduled regressions and Testkube comparisons; 13 broken routings refused'
 
 # Both isolated manifest groups must remain present even when a sibling fails.
 # One worker is the equivalent serial control; neither mode may omit a check.

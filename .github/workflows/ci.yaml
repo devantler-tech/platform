@@ -1901,7 +1901,7 @@ jobs:
     env:
       KUBE_CONTEXT: kind-platform-testkube
       TESTKUBE_VERSION: "2.16.0"
-      RUN_POLICY_TESTKUBE: ${{ contains(fromJSON('["fixtures", "storage", "tenant", "observability"]'), matrix.suite) }}
+      RUN_POLICY_TESTKUBE: ${{ matrix.suite != 'services' }}
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2002,6 +2002,10 @@ jobs:
       - name: ⚖️ Validate cluster policies (placement)
         if: matrix.suite == 'placement'
         run: bash tests/cluster-policies/placement.sh
+
+      - name: Compare placement and workload admission policies in Testkube
+        if: matrix.suite == 'placement'
+        run: bash tests/testkube/run-policy-placement.sh
 
       - name: ⚖️ Validate cluster policies (storage)
         if: matrix.suite == 'storage'

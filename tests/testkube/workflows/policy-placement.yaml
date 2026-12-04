@@ -1,0 +1,70 @@
+---
+apiVersion: testworkflows.testkube.io/v1
+kind: TestWorkflow
+metadata:
+  name: platform-policy-placement
+  labels:
+    team: platform
+    category: policy
+spec:
+  config:
+    revision:
+      type: string
+      description: Git revision to fetch
+    expectedRevision:
+      type: string
+      description: Commit SHA required by the caller
+      pattern: "^[0-9a-f]{40}$"
+  content:
+    git:
+      uri: https://github.com/devantler-tech/platform.git
+      revision: "{{ config.revision }}"
+      verbosity: normal
+  container:
+    image: docker.io/library/golang:1.26.11-bookworm@sha256:66c04b389c4b0a2e0f0d51f3a37de0109650887a321b2a3b8cd9f573d7490a01
+    workingDir: /data/repo
+    env:
+      - name: EXPECTED_REVISION
+        value: "{{ config.expectedRevision }}"
+      - name: GIT_CONFIG_COUNT
+        value: "1"
+      - name: GIT_CONFIG_KEY_0
+        value: safe.directory
+      - name: GIT_CONFIG_VALUE_0
+        value: /data/repo
+      - name: DEBIAN_FRONTEND
+        value: noninteractive
+    resources:
+      requests:
+        cpu: "2"
+        memory: 2Gi
+  job:
+    activeDeadlineSeconds: 1200
+  steps:
+    - name: Verify the tested commit
+      run:
+        shell: |
+          set -eu
+          mkdir -p /data/artifacts
+          actual_revision="$(git rev-parse --verify HEAD)"
+          test "$actual_revision" = "$EXPECTED_REVISION"
+          printf '%s\n' "$actual_revision" > /data/artifacts/revision.txt
+    - name: Exercise placement and workload admission policy controls
+      run:
+        command: [bash, -e, -u, -o, pipefail, -c]
+        args:
+          - |
+            compiler_go=$(awk '$1 == "go" {print $2; exit}' scripts/tests/webapp-compiler/go.mod)
+            [[ "$compiler_go" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            {
+              bash tests/cluster-policies/setup-testkube-tools.sh &&
+              GOTOOLCHAIN="go$compiler_go" bash tests/cluster-policies/placement.sh &&
+              echo 'PASS: all placement and workload admission policy assertions completed'
+            } 2>&1 | tee /data/artifacts/policy-placement.log
+    - name: Collect source revision and placement policy output
+      condition: always
+      workingDir: /data/artifacts
+      artifacts:
+        paths:
+          - revision.txt
+          - policy-placement.log
