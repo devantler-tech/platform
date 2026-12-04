@@ -102,6 +102,8 @@ rbac.authorization.k8s.io/v1|ClusterRoleBinding||crossplane-sync-alerter b60f656
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||crossplane-sync-exporter b040463b7649ecfc52fc44f550a08f8c529147d1c3d3f38cd54d58c696ffddc6
 
+rbac.authorization.k8s.io/v1|ClusterRoleBinding||kagent-controller-tokenreview cbb310ee65e2f6bae3af6af787ff9b9a4682aa99c1e3017dd0d1cb923a251c3f
+
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||kubelet-serving-cert-approver a3f65ba643a8ad7f3e8021d77b8812251f0da3afafd76a0ad8ea966fcee6b46d
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||kubescape-hostdata-cleanup afc89df0bc3583119b84b11893e14f1ae7c24f3fcae9b00edf53866f9b97cf07
@@ -155,6 +157,8 @@ rbac.authorization.k8s.io/v1|ClusterRole||events:kubelet-serving-cert-approver c
 rbac.authorization.k8s.io/v1|ClusterRole||external-secrets-tenant-edit 4a07e6040754066d4b39e8437204e3ffff24b9f920012440f14f09c0dc4f4dd7
 
 rbac.authorization.k8s.io/v1|ClusterRole||gateway-tenant-edit a0e15194da1c43a248423e2ed13a3ffde1a3f00b59493e7280bde6249a75b7df
+
+rbac.authorization.k8s.io/v1|ClusterRole||kagent-controller-tokenreview 4948ba69489b8d7ac3fa5e11cf39ae211e0245b6159cde44236876cb9a7c24e3
 
 rbac.authorization.k8s.io/v1|ClusterRole||kro-tenant-rgd 619d047d0a7a68c6ab4ad563d9adbb446769b15b3acb9a16763f9d3eef176e84
 
