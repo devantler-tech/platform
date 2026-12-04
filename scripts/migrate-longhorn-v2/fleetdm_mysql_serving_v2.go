@@ -5,7 +5,7 @@ import (
 	"errors"
 )
 
-var errFleetDMServingV2 = errors.New("Fleet MySQL has not proven that it is serving the copied database from the exact V2 volume")
+var errFleetDMServingV2 = errors.New("the Fleet MySQL server has not proven that it is serving the copied database from the exact V2 volume")
 
 func proveFleetDMServingV2(ctx context.Context, c client, record fleetDMCutoverRecord, replacement benchmarkResource, disks []cnpgRecoveryDiskBinding) error {
 	if c.context != "admin@prod" || !record.valid() ||

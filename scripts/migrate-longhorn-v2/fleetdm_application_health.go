@@ -12,8 +12,8 @@ import (
 )
 
 var (
-	errFleetDMApplicationHealth = errors.New("Fleet's internal service did not verify application and MySQL health")
-	fleetDMForwardPort          = regexp.MustCompile("^Forwarding from 127\\.0\\.0\\.1:([1-9][0-9]{0,4}) -> 8080$")
+	errFleetDMApplicationHealth = errors.New("the Fleet service did not verify application and MySQL health")
+	fleetDMForwardPort          = regexp.MustCompile(`^Forwarding from 127\.0\.0\.1:([1-9][0-9]{0,4}) -> 8080$`)
 )
 
 func probeFleetDMApplication(ctx context.Context) error {

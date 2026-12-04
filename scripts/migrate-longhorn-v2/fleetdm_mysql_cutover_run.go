@@ -74,7 +74,7 @@ func runFleetDMCutover(ctx context.Context, c client, run, source string, input 
 				return nil
 			}
 			if err := c.continueFleetDMOriginalRestore(ctx, cm, record); err != nil {
-				return fmt.Errorf("Fleet MySQL original recovery held in phase %s: %w", record.Phase, err)
+				return fmt.Errorf("the Fleet MySQL original recovery stopped in phase %s: %w", record.Phase, err)
 			}
 			continue
 		}
@@ -85,7 +85,7 @@ func runFleetDMCutover(ctx context.Context, c client, run, source string, input 
 			return nil
 		}
 		if err := c.continueFleetDMCutover(ctx, cm, record); err != nil {
-			return fmt.Errorf("Fleet MySQL migration held in phase %s: %w", record.Phase, err)
+			return fmt.Errorf("the Fleet MySQL migration stopped in phase %s: %w", record.Phase, err)
 		}
 	}
 	return errFleetDMCutoverJournal
