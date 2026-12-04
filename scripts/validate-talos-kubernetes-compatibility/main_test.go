@@ -121,6 +121,7 @@ type workflowJob struct {
 	If    string   `yaml:"if"`
 	Needs []string `yaml:"needs"`
 	Steps []struct {
+		If   string            `yaml:"if"`
 		Uses string            `yaml:"uses"`
 		With map[string]string `yaml:"with"`
 		Run  string            `yaml:"run"`
@@ -163,8 +164,45 @@ func jobNeeds(job workflowJob, dependency string) bool {
 func TestMergeGroupDeployRequiresCompatibilityValidation(t *testing.T) {
 	jobs := repositoryWorkflow(t, "ci.yaml")
 	validator, ok := jobs["validate-talos"]
-	if !ok || !jobRunsCompatibilityValidator(validator) {
-		t.Fatal("merge-queue workflow does not run the production Kubernetes/Talos compatibility validator")
+	if !ok {
+		t.Fatal("merge-queue workflow does not have a dedicated Talos validator")
+	}
+	var routes int
+	for _, step := range validator.Steps {
+		if step.If == "" && step.Run == "bash tests/testkube/run-talos-suite.sh" {
+			routes++
+		}
+	}
+	if routes != 1 {
+		t.Fatal("the dedicated Talos validator must wait on the Testkube suite once")
+	}
+	manifest, err := os.ReadFile(filepath.Join("..", "..", "tests", "testkube", "workflows", "talos.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var testWorkflow struct {
+		Spec struct {
+			Steps []struct {
+				Run struct {
+					Args []string `yaml:"args"`
+				} `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"spec"`
+	}
+	if err := yaml.Unmarshal(manifest, &testWorkflow); err != nil {
+		t.Fatal(err)
+	}
+	var commands int
+	for _, step := range testWorkflow.Spec.Steps {
+		for _, command := range step.Run.Args {
+			if strings.Contains(command, "go run ./scripts/validate-talos-kubernetes-compatibility ksail.prod.yaml") &&
+				strings.Contains(command, "bash tests/talos/validate.sh") {
+				commands++
+			}
+		}
+	}
+	if commands != 1 {
+		t.Fatal("the Talos TestWorkflow must run the compatibility and rendering suites")
 	}
 	if !strings.Contains(validator.If, "github.event_name == 'merge_group'") {
 		t.Errorf("compatibility validator does not run on merge_group: if=%q", validator.If)
