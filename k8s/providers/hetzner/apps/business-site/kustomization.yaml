@@ -29,6 +29,7 @@ resources:
   - cilium-network-policy-portal-db.yaml
   - cilium-network-policy-portal-db-coroot.yaml
   - cilium-network-policy-portal-egress.yaml
+  - cilium-network-policy-icloud-calendar-verifier.yaml
   - cilium-network-policy-portal-migration.yaml
   # The signed site release migrates the isolated practice database with its
   # own projection and network policy.
