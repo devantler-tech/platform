@@ -106,6 +106,91 @@ func TestConfiguredAliasesBecomeOnlyTheMaintainerReceivingSet(t *testing.T) {
 }
 
 const agentAliasSettings = `{"domain":"example.test","hostname":"mail.example.test","maintainer":"maintainer","agent":"agentic-engineer","administrator":"operator","agentAliases":["agents"]}`
+const agentRenameSettings = `{"domain":"example.test","hostname":"mail.example.test","maintainer":"maintainer","agent":"agents","agentPreviousName":"agentic-engineer","administrator":"operator"}`
+
+func TestAgentRenameKeepsOneAccountAndOneAddress(t *testing.T) {
+	for _, owner := range []map[string]any{
+		receivingOwner("existing-agent", "agentic-engineer", map[string]any{"0": nativeAlias("agents")}),
+		receivingOwner("existing-agent", "agents", map[string]any{}),
+	} {
+		input, output := aliasInputs(t, agentRenameSettings, receivingInventory([]map[string]any{owner}, nil))
+		var log bytes.Buffer
+		if command([]string{"--input-dir", input, "--output-file", output}, &log) != 0 {
+			t.Fatalf("could not plan or replay the agent rename: %s", &log)
+		}
+		raw, err := os.ReadFile(output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ops, err := planOperations(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, op := range ops {
+			if op.Object == "Account" && op.Type == "create" && op.Value["agents"] != nil {
+				t.Fatal("renaming created a second mailbox")
+			}
+			if op.Object == "Account" && op.Type == "update" && op.ID == "existing-agent" && op.Value["name"] != nil {
+				found = op.Value["name"] == "agents" && reflect.DeepEqual(op.Value["aliases"], map[string]any{})
+			}
+		}
+		if !found || !bytes.Contains(raw, []byte("authenticated_as == 'agents@example.test'")) ||
+			!bytes.Contains(raw, []byte("rcpt == 'maintainer@example.test'")) ||
+			bytes.Contains(raw, []byte("authenticated_as == 'agentic-engineer@example.test'")) {
+			t.Fatal("the plan did not rename the same agent account, clear aliases, and preserve the recipient restriction")
+		}
+	}
+}
+
+func TestAgentRenameRejectsAmbiguousOwnership(t *testing.T) {
+	previous := receivingOwner("existing-agent", "agentic-engineer", map[string]any{})
+	for _, owners := range [][]map[string]any{
+		{previous, receivingOwner("other-agent", "agents", map[string]any{})},
+		{previous, receivingOwner("other", "other", map[string]any{"0": nativeAlias("agents")})},
+		{receivingOwner("existing-agent", "agentic-engineer", map[string]any{"0": nativeAlias("unrelated")})},
+	} {
+		input, output := aliasInputs(t, agentRenameSettings, receivingInventory(owners, nil))
+		if command([]string{"--input-dir", input, "--output-file", output}, &bytes.Buffer{}) == 0 {
+			t.Fatal("the agent rename accepted conflicting addresses")
+		}
+	}
+}
+
+func TestAgentRenameCanRestoreThePreviousPrimaryAndAlias(t *testing.T) {
+	const rollbackSettings = `{"domain":"example.test","hostname":"mail.example.test","maintainer":"maintainer","agent":"agentic-engineer","agentPreviousName":"agents","agentAliases":["agents"],"administrator":"operator"}`
+	for _, owner := range []map[string]any{
+		receivingOwner("existing-agent", "agents", map[string]any{}),
+		receivingOwner("existing-agent", "agentic-engineer", map[string]any{"0": nativeAlias("agents")}),
+	} {
+		input, output := aliasInputs(t, rollbackSettings, receivingInventory([]map[string]any{owner}, nil))
+		var log bytes.Buffer
+		if command([]string{"--input-dir", input, "--output-file", output}, &log) != 0 {
+			t.Fatalf("could not restore or replay the previous agent configuration: %s", &log)
+		}
+		raw, err := os.ReadFile(output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ops, err := planOperations(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var restored bool
+		for _, op := range ops {
+			if op.Object == "Account" && op.Type == "create" && op.Value["agents"] != nil {
+				t.Fatal("restoring created a second mailbox")
+			}
+			if op.Object == "Account" && op.Type == "update" && op.ID == "existing-agent" && op.Value["name"] != nil {
+				want := map[string]any{"0": map[string]any{"name": "agents", "domainId": "#domain", "enabled": true, "description": nil}}
+				restored = op.Value["name"] == "agentic-engineer" && reflect.DeepEqual(op.Value["aliases"], want)
+			}
+		}
+		if !restored || !bytes.Contains(raw, []byte("authenticated_as == 'agentic-engineer@example.test'")) {
+			t.Fatal("the plan did not restore the primary address, alias and recipient restriction on the existing mailbox")
+		}
+	}
+}
 
 func TestAgentAliasUpdatesExistingAccountWithoutChangingRecipientScope(t *testing.T) {
 	inventory := receivingInventory([]map[string]any{

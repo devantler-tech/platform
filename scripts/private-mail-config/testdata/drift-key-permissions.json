@@ -9,6 +9,8 @@
   "sysCertificateGet": true,
   "sysCertificateQuery": true,
   "sysDataRetentionGet": true,
+  "sysDirectoryGet": true,
+  "sysDirectoryQuery": true,
   "sysDkimReportSettingsGet": true,
   "sysDkimSignatureGet": true,
   "sysDkimSignatureQuery": true,
