@@ -26,6 +26,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Manual compiler validation compares the selected commit with its first parent.
+          fetch-depth: 2
 
       - name: Select a job-owned Kubernetes config
         run: |
@@ -87,6 +89,9 @@ jobs:
 
       - name: Run the revision-bound nested template suite
         run: bash tests/testkube/run-rgd-suite.sh
+
+      - name: Run the WebApp compiler and compiled scan suite
+        run: bash tests/testkube/run-webapp-compiler-suite.sh
 
       - name: Retain Testkube execution evidence
         if: always()

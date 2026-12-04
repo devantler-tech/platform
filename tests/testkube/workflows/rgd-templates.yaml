@@ -55,7 +55,7 @@ spec:
         args:
           - |
             {
-              bash tests/testkube/install-rgd-tools.sh &&
+              bash tests/testkube/install-trivy-tools.sh &&
               bash tests/manifests/validate-rgd-templates.sh
             } 2>&1 | tee /data/artifacts/rgd-templates.log
     - name: Collect source revision and scan output
