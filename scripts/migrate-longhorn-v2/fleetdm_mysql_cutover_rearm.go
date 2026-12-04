@@ -25,7 +25,7 @@ func fleetDMRearmEvidenceMatches(prior fleetDMCutoverRecord, witness fleetDMMySQ
 	started, err := time.Parse(time.RFC3339Nano, restored.StartedAt)
 	stopped, _ := time.Parse(time.RFC3339Nano, prior.ShutdownRequested)
 	return err == nil && started.After(stopped) &&
-		witness.Stage.matchesCutoverSource(restored, witness.Stage.Confirmation)
+		witness.Stage.matchesCutoverVolume(restored.Volume)
 }
 
 func (c client) rearmFleetDMCutover(ctx context.Context, cm object, prior fleetDMCutoverRecord, run, source string) error {
@@ -34,9 +34,16 @@ func (c client) rearmFleetDMCutover(ctx context.Context, cm object, prior fleetD
 		return errFleetDMCutoverJournal
 	}
 	stage := prior.Witness.Stage
-	witness, err := bindFleetDMMySQLCutoverSource(ctx, c, run, source, stage.AttemptRun, stage.AttemptSource)
+	witness, observation, err := readFleetDMMySQLCutoverScope(ctx, c, run, source, stage.AttemptRun, stage.AttemptSource)
 	if err != nil || !fleetDMRearmEvidenceMatches(prior, witness) {
 		return errors.Join(err, errFleetDMMySQLCutoverSource)
+	}
+	witness.RestoredObservation = observation
+	if witness.Original.Node != stage.Node {
+		witness.QualifiedCopyNode, err = c.qualifyFleetDMCopyNode(ctx, witness, run, source)
+		if err != nil {
+			return err
+		}
 	}
 	helm, err := c.get(ctx, "helmrelease", fleetDMNamespace, fleetDMNamespace, false)
 	if err != nil {

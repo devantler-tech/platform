@@ -28,6 +28,23 @@ func TestFleetDMRearmRequiresTheSameRestoredOriginalAndUntouchedStage(t *testing
 	restored.Original.StartedAt = "2026-12-03T21:00:09Z"
 	restored.Original.Generation += 2
 	restored.Original.Volume.ClaimVersion, restored.Original.Volume.PVVersion = "3", "4"
+	moved := restored
+	moved.Original.Node = "prod-worker-2"
+	if !fleetDMRearmEvidenceMatches(prior, moved) {
+		t.Fatal("the same source volume could not be recognized after recovery on another worker")
+	}
+	moved.RestoredObservation = strings.Repeat("f", 64)
+	if moved.matchesStagedVolume() {
+		t.Fatal("a moved writer was allowed to reuse the stage without current copy placement")
+	}
+	moved.QualifiedCopyNode = benchmarkResource{Name: stage.Node, UID: "10000000-0000-0000-0000-000000000026"}
+	if !moved.matchesStagedVolume() {
+		t.Fatal("the historical stage and qualified copy placement could not be bound together")
+	}
+	moved.RestoredObservation = ""
+	if moved.matchesStagedVolume() {
+		t.Fatal("the journal accepted a requalified copy node without a fresh restored source observation")
+	}
 	for _, test := range []struct {
 		name  string
 		drift func(*fleetDMCutoverRecord, *fleetDMMySQLCutoverSource)

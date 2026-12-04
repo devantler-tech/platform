@@ -47,7 +47,10 @@ If a protected original-volume recovery completed before any copy started,
 use `resume-fleetdm-mysql-v2:<successful-original-recovery-run>`. The new run
 verifies the same serving database, original provider volume and detached V2
 stage. It preserves the recovered journal in an immutable snapshot before
-starting a new attempt.
+starting a new attempt. When MySQL recovered on a different node, the
+copy still runs on the original staging node. The workflow rechecks that
+its V2 runtime, CSI registrations, and original volume topology before
+pausing MySQL.
 
 ## Actual Budget backup restore
 
