@@ -15,6 +15,7 @@ import (
 const (
 	apiCanaryWindow  = 3 * time.Minute
 	apiCanaryReceipt = "claude-api-canary.txt"
+	apiCanaryModel   = "claude-opus-5-5"
 )
 
 type apiCanary struct {
@@ -96,10 +97,16 @@ func (c *apiCanary) saveReceipt(workspace string) error {
 
 func checkAPICanaryReply(terminal []byte) error {
 	var response struct {
-		Result string `json:"result"`
+		Result     string `json:"result"`
+		ModelUsage map[string]struct {
+			OutputTokens int `json:"outputTokens"`
+		} `json:"modelUsage"`
 	}
 	if err := json.Unmarshal(terminal, &response); err != nil || strings.TrimSpace(response.Result) != "CLAUDE_API_STATE_CANARY_OK" {
 		return errors.New("unexpected Claude API canary result")
+	}
+	if len(response.ModelUsage) != 1 || response.ModelUsage[apiCanaryModel].OutputTokens <= 0 {
+		return fmt.Errorf("canary requires Claude API output tokens from %s alone", apiCanaryModel)
 	}
 	return nil
 }

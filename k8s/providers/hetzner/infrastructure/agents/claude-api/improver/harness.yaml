@@ -5,6 +5,8 @@ metadata:
   name: claude-api-improver
   namespace: agentic-engineer
 spec:
+  workload:
+    image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:fda2af18eebe09565126177e5bddce7fb047d4c778187bc086238e2a892250fc
   substrate:
     workerPoolRef:
       name: agentic-engineer

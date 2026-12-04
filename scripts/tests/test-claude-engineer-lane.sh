@@ -209,12 +209,15 @@ yq -N -o=json -I=0 '
     ["Harness","claude-api"], ["Harness","claude-subscription"], ["Harness","claude-api-improver"]
   ] | sort)
 ' >/dev/null || fail 'the infrastructure stage has an incomplete or duplicate catalog'
+api_canary_image="$(yq -er '.spec.workload.image' "${lane}/../claude-api/improver/harness.yaml")"
+[[ "${api_canary_image}" =~ ^ghcr\.io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}$ ]] ||
+  fail 'the API Improver canary needs its own pinned harness image'
 yq -N -o=json -I=0 '
   select(.metadata.namespace == "agentic-engineer")
   | select(.metadata.name == "agent-improver-claude-api" or .metadata.name == "claude-api-improver"
     or ((.kind == "EgressPolicy" or .kind == "CiliumNetworkPolicy") and
       .metadata.name == "agent-improver-claude-api-lane-store"))
-' "${work}/infrastructure.yaml" | jq -se --arg image "${image}" '
+' "${work}/infrastructure.yaml" | jq -se --arg image "${api_canary_image}" '
   "agent-improver-claude-api-lane-store" as $store |
   ([.[] | select(.kind == "EgressPolicy") | .spec.destinations[]] | first) as $destination |
   length == 5 and
