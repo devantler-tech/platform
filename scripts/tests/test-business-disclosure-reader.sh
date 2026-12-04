@@ -48,7 +48,7 @@ valid_policy() {
 }
 
 valid_role "${role}" || fail 'role must bind one exact identity and one read-only policy with a bounded lifetime'
-valid_policy "${policy}" || fail 'policy must read only the selected disclosure, SMTP credential and billing key entries'
+valid_policy "${policy}" || fail 'policy must read only the selected disclosure, mail, billing and Google calendar entries'
 
 for kind in role policy; do
   if [ "${kind}" = role ]; then value="${role}"; else value="${policy}"; fi
@@ -87,6 +87,9 @@ for change in \
   '.path["secret/data/apps/business-site/numina"].capabilities += ["update"]' \
   '.path["secret/data/apps/business-site/stripe"].capabilities += ["create"]' \
   '.path["secret/metadata/apps/business-site/stripe"] = {"capabilities": ["read", "list"]}' \
+  '.path["secret/data/apps/business-site/portal-calendar-google"].capabilities += ["update"]' \
+  '.path["secret/metadata/apps/business-site/portal-calendar-google"] = {"capabilities": ["list"]}' \
+  'del(.path["secret/data/apps/business-site/portal-calendar-google"])' \
   'del(.path["secret/data/apps/business-site/numina"])' \
   'del(.path["secret/data/apps/business-site/stripe"])' \
   '.path["auth/token/*"] = {"capabilities": ["read", "update"]}' \
@@ -215,6 +218,9 @@ kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps" |
       ]) and
     (resource("business-site";"CiliumNetworkPolicy";"business-site-portal-egress")|.spec|
       .endpointSelector.matchLabels=={"app.kubernetes.io/name":"business-site"} and
+      [.egress[]|select(any(.toFQDNs[]?;((.matchName // .matchPattern // "")|endswith("googleapis.com"))))]==[
+        {toFQDNs:[{matchName:"oauth2.googleapis.com"},{matchName:"www.googleapis.com"}],
+         toPorts:[{ports:[{port:"443",protocol:"TCP"}]}]}] and
       [.egress[]|select(any(.toEndpoints[]?;.matchLabels["k8s:io.kubernetes.pod.namespace"]=="business-site-dev"))]==[
         {toEndpoints:[{matchLabels:{"k8s:io.kubernetes.pod.namespace":"business-site-dev","cnpg.io/cluster":"portal-preview-db"}}],
          toPorts:[{ports:[{port:"5432",protocol:"TCP"}]}]}
