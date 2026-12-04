@@ -1,7 +1,7 @@
-# Bulwark 1.22.1, the webmail for the company mailbox (#6662), at
+# Bulwark, the webmail for the company mailbox (#6662), at
 # mail.${domain} behind GitHub SSO. See docs/operations/bulwark.md.
 #
-# Settings, verified against the Bulwark source at 1.22.1 (lib/admin/types.ts,
+# Settings, verified against the pinned Bulwark release (lib/admin/types.ts,
 # lib/admin/paths.ts, lib/admin/stalwart-admin-access.ts):
 # - JMAP_SERVER_URL: Stalwart's web side. Browsers call it directly; the
 #   route there allows Bulwark's origin.
@@ -80,7 +80,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: bulwark
-          image: ghcr.io/bulwarkmail/webmail:1.22.1@sha256:fa3f75716ebce58fdea0fe31d0202b5d42c5396ad943c774ff311556c433c307
+          image: ghcr.io/bulwarkmail/webmail:1.22.2@sha256:707097284fdb66163c6fc4a6349fb0b82029054097063eb257b017eee2832e83
           imagePullPolicy: IfNotPresent
           env:
             - name: HOSTNAME
