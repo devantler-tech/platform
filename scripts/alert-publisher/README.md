@@ -1,8 +1,8 @@
 # Prepared alert publisher
 
 This command prepares the publisher required by Platform #5291 and #4683. It is
-disabled by default. Its first reviewed route is one aggregate CNPG health
-observation owned by the public Platform repository. Further detector routes
+disabled by default. It accepts aggregate CNPG health and company mail check
+observations owned by the public Platform repository. Further detector routes
 require explicit ownership and public-message review.
 
 The caller supplies one JSON observation on standard input:
@@ -17,6 +17,10 @@ authenticate its source and establish that scan before invoking the command.
 An expired signal or failed scan uses `unknown`. Unknown fields, routes and
 states are refused without echoing their contents. The input contains no public
 body, repository, resource identity, diagnostic, URL or destination.
+
+An init container can write the same observation to a regular file. Give the
+publisher the absolute path with `--observation-file` and mount it read-only.
+Each invocation reads at most one observation.
 
 ## Publication boundary
 
@@ -46,6 +50,11 @@ alert-publisher --enabled --state-dir /state/alert-publisher \
 `--enabled`, the command accesses neither credentials nor the network. No
 deployment, route, scheduler or existing notification consumer invokes this
 prepared command yet.
+
+GoReleaser builds the Linux executable and the local snapshot image. The
+package workflow tests the image, archives it, and publishes those same bytes
+from reviewed main. It signs the resulting digest and records the source
+revision and tested archive in the build attestation.
 
 ## Durable handling
 

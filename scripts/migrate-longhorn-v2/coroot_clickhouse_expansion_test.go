@@ -30,6 +30,14 @@ func TestClickHouseExpansionUsesObservedDiskHeadroom(t *testing.T) {
 			t.Fatalf("a smaller increase should use 40 GiB, got %d: %v", next, err)
 		}
 	})
+	t.Run("the fresh production measurement requires 46 GiB", func(t *testing.T) {
+		row := fixture()
+		*row.LimitBytes, *row.UnreservedBytes, *row.PoolTasks = 2534030705, 5070815232, 0
+		next, err := corootClickHouseExpansionSize(row)
+		if err != nil || next != 46 {
+			t.Fatalf("the observed production minimum is 46 GiB, got %d: %v", next, err)
+		}
+	})
 	for name, alter := range map[string]func(*corootClickHouseMergeHeadroom){
 		"wrong capacity":        func(row *corootClickHouseMergeHeadroom) { *row.DiskBytes = 43 * gib },
 		"unknown disk headroom": func(row *corootClickHouseMergeHeadroom) { row.UnreservedBytes = nil },
@@ -49,38 +57,79 @@ func TestClickHouseExpansionUsesObservedDiskHeadroom(t *testing.T) {
 	}
 }
 
+func TestClickHouseExpansionPeerWaitAllowsOnlyOneYoungSuccessfulFetch(t *testing.T) {
+	const fetch = `{"Kind":"GET_PART","Pending":"1","Executing":"1","Failed":"0","Tries":1,"Postponed":0,"OldestUnix":10,"ObservedUnix":11,"ErrorCodes":[0],"PostponeReasons":["NONE"]}`
+	rows, err := readClickHouseStorageRows[corootClickHouseQueueTask]([]byte(fetch))
+	if err != nil || len(rows) != 1 {
+		t.Fatal("the native task did not decode")
+	}
+	if !corootClickHousePeerFetchIsTransient(rows[0], 45) {
+		t.Fatal("the normal peer fetch did not qualify for a bounded empty-queue recheck")
+	}
+	for _, tt := range []struct {
+		name   string
+		change func(*corootClickHouseQueueTask)
+	}{
+		{name: "more than one task", change: func(row *corootClickHouseQueueTask) { row.Pending++ }},
+		{name: "failed fetch", change: func(row *corootClickHouseQueueTask) { failed := uint64(1); row.Failed = &failed }},
+		{name: "outside the window", change: func(row *corootClickHouseQueueTask) { row.ObservedUnix = 56 }},
+		{name: "postponed", change: func(row *corootClickHouseQueueTask) { row.PostponeReasons = []string{"RETRY_BACKOFF"} }},
+		{name: "different work", change: func(row *corootClickHouseQueueTask) { row.Kind = "MERGE_PARTS" }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			row := rows[0]
+			tt.change(&row)
+			if corootClickHousePeerFetchIsTransient(row, 45) {
+				t.Fatal("unqualified peer work was accepted as a transient fetch")
+			}
+		})
+	}
+}
+
 func TestClickHouseExpansionPlanReadsOnlyThePostponedMember(t *testing.T) {
 	const member = "coroot-clickhouse-shard-0-0"
 	const peer = "coroot-clickhouse-shard-0-1"
 	const queue = `{"Kind":"MERGE_PARTS","Pending":"1","Executing":"0","Failed":"0","Tries":0,"Postponed":41742,"OldestUnix":10,"ObservedUnix":60,"ErrorCodes":[0],"PostponeReasons":["PART_SIZE_LIMIT"]}`
+	const fetch = `{"Kind":"GET_PART","Pending":"1","Executing":"1","Failed":"0","Tries":1,"Postponed":0,"OldestUnix":60,"ObservedUnix":60,"ErrorCodes":[0],"PostponeReasons":["NONE"]}`
 	const headroom = `{"SourceBytes":"7816840479","LimitBytes":"3811783476","UnreservedBytes":"7621330804","DiskBytes":"36873879552","PoolTasks":"1","PoolSize":"32","PostponedUnix":60,"ObservedUnix":60}`
 	sources := corootClickHouseSourceSet{Members: [2]corootClickHouseSource{
 		{Pod: benchmarkResource{Name: member, Namespace: corootClickHouseNamespace, UID: "a0000000-0000-0000-0000-000000000001"}},
 		{Pod: benchmarkResource{Name: peer, Namespace: corootClickHouseNamespace, UID: "a0000000-0000-0000-0000-000000000002"}},
 	}}
-	for _, busyPeer := range []bool{false, true} {
+	for _, peerState := range []string{"empty", "one brief fetch", "unexpected peer work"} {
 		var measured bool
+		var peerReads int
 		c := client{context: "admin@prod", run: func(_ context.Context, input []byte, program string, args ...string) ([]byte, error) {
 			if input != nil || program != "kubectl" || len(args) < 6 || args[2] != "exec" || args[len(args)-2] != "--query" {
 				t.Fatal("the plan attempted an unexpected command")
 			}
 			switch query := args[len(args)-1]; {
-			case query == corootClickHouseQueueQuery && args[3] == peer && !busyPeer:
+			case query == corootClickHouseQueueQuery && args[3] == peer:
+				peerReads++
+				if peerState == "unexpected peer work" {
+					return []byte(queue), nil
+				}
+				if peerState == "one brief fetch" && peerReads == 1 {
+					return []byte(fetch), nil
+				}
 				return nil, nil
 			case query == corootClickHouseQueueQuery:
 				return []byte(queue), nil
 			case query == corootClickHouseMergeHeadroomQuery && args[3] == member:
 				measured = true
+				if peerState == "one brief fetch" && peerReads != 2 {
+					t.Fatal("the plan measured the source before reading the cleared peer queue")
+				}
 				return []byte(headroom), nil
 			}
 			t.Fatal("the plan attempted an unrelated SQL query")
 			return nil, nil
 		}}
 		size, _, err := readCorootClickHouseExpansionPlan(t.Context(), c, sources)
-		if busyPeer && (err == nil || measured) {
+		if peerState == "unexpected peer work" && (err == nil || measured) {
 			t.Fatal("the plan advanced with queued work on the peer")
 		}
-		if !busyPeer && (err != nil || size != 43 || !measured) {
+		if peerState != "unexpected peer work" && (err != nil || size != 43 || !measured) {
 			t.Fatalf("the exact numeric queue payload was rejected: %d, %v", size, err)
 		}
 	}

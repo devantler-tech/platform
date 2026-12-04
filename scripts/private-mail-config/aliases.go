@@ -171,7 +171,14 @@ func validateRecipientOwnership(raw []byte, v inputs) error {
 	if err != nil {
 		return err
 	}
-	if v.MaintainerAliases == nil {
+	managed := map[string][]string{}
+	if v.MaintainerAliases != nil {
+		managed[v.Maintainer] = v.MaintainerAliases
+	}
+	if v.AgentAliases != nil {
+		managed[v.Agent] = v.AgentAliases
+	}
+	if len(managed) == 0 {
 		return nil
 	}
 	var response struct {
@@ -206,11 +213,14 @@ func validateRecipientOwnership(raw []byte, v inputs) error {
 			}
 		}
 	}
-	wanted := map[string]bool{v.Maintainer: true}
-	for _, name := range v.MaintainerAliases {
+	wanted := map[string]bool{}
+	for name, aliases := range managed {
 		wanted[name] = true
+		for _, alias := range aliases {
+			wanted[alias] = true
+		}
 	}
-	maintainerSeen := false
+	retainedAccounts := map[string]bool{}
 	for i, object := range []string{"Account", "MailingList"} {
 		objects, err := receivingObjects(response.Methods[9+i*2:11+i*2], object, []string{"accounts", "mailing-lists"}[i])
 		if err != nil {
@@ -233,11 +243,13 @@ func validateRecipientOwnership(raw []byte, v inputs) error {
 					return errConfiguration
 				}
 			}
-			retained := target != "" && domain == target && strings.EqualFold(name, v.Maintainer)
-			if retained && (object != "Account" || name != v.Maintainer || owner["@type"] != "User" || maintainerSeen) {
+			canonicalName := strings.ToLower(name)
+			desiredAliases, configured := managed[canonicalName]
+			retained := target != "" && domain == target && configured
+			if retained && (object != "Account" || name != canonicalName || owner["@type"] != "User" || retainedAccounts[name]) {
 				return errConfiguration
 			}
-			if target != "" && domain == target && wanted[strings.ToLower(name)] && !retained {
+			if target != "" && domain == target && wanted[canonicalName] && !retained {
 				return errConfiguration
 			}
 			aliases, err := canonicalReceivingAliasesFor(owner["aliases"], profile.aliasEnabled)
@@ -245,8 +257,8 @@ func validateRecipientOwnership(raw []byte, v inputs) error {
 				return errConfiguration
 			}
 			if retained {
-				maintainerSeen = true
-				if len(aliases) > 0 && !receivingAliasesWithin(aliases, v.MaintainerAliases, target, profile.aliasEnabled) {
+				retainedAccounts[name] = true
+				if len(aliases) > 0 && !receivingAliasesWithin(aliases, desiredAliases, target, profile.aliasEnabled) {
 					return errConfiguration
 				}
 			} else {

@@ -46,6 +46,47 @@ func TestInvocationAndInputErrorsNeverEchoCanaries(t *testing.T) {
 	}
 }
 
+func TestCommandReadsObservationFromInitContainerFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "observation.json")
+	payload := `{"route":"mail-drift-check","state":"firing","observedAt":"2026-10-24T20:00:00Z","complete":true}`
+	if err := os.WriteFile(path, []byte(payload), 0600); err != nil {
+		t.Fatal(err)
+	}
+	pipe := filepath.Join(dir, "pipe")
+	if err := syscall.Mkfifo(pipe, 0600); err != nil {
+		t.Fatal(err)
+	}
+	symlink := filepath.Join(dir, "symlink")
+	if err := os.Symlink(path, symlink); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name string
+		path string
+		want string
+	}{
+		{"regular file", path, "Publisher credential is unavailable.\n"},
+		{"absent file", filepath.Join(dir, "private-canary"), "invalid alert observation\n"},
+		{"directory", dir, "invalid alert observation\n"},
+		{"named pipe", pipe, "invalid alert observation\n"},
+		{"symlink", symlink, "invalid alert observation\n"},
+		{"relative file", "observation.json", "Publisher deployment facts are incomplete.\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			args := []string{"--enabled", "--state-dir", dir, "--token-file", filepath.Join(dir, "missing-token"), "--observation-file", test.path}
+			var output bytes.Buffer
+			code := command(args, forbiddenReader{}, &output, func(string) (githubAPI, error) {
+				t.Fatal("invalid credentials reached the remote factory")
+				return nil, errQuarantined
+			})
+			if code != 2 || output.String() != test.want {
+				t.Fatalf("code=%d output=%q", code, output.String())
+			}
+		})
+	}
+}
+
 func TestPublisherTokenCredentials(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "token")

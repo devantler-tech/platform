@@ -28,6 +28,7 @@ resources:
   - service-management.yaml
   - cilium-network-policy-drift-check.yaml
   - role-cronjob-failure-alert.yaml
+  - role-binding-mail-alert-publisher.yaml
   - role-binding-cronjob-failure-alert.yaml
 patches:
   # Production has retained credential custody. Never infer a fresh installation
