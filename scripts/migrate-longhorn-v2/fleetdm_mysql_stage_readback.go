@@ -38,16 +38,7 @@ func (c client) proveFleetDMStageProbe(ctx context.Context, r fleetDMStageRecord
 }
 
 func (c client) verifyFleetDMStageConsumers(ctx context.Context, r fleetDMStageRecord, expected benchmarkResource) error {
-	pods, err := c.list(ctx, "pods", fleetDMNamespace)
-	if err != nil {
-		return err
-	}
-	for _, pod := range pods {
-		if podReferencesClaim(pod, r.Claim.Name) && benchmarkIdentity(pod) != expected {
-			return errFleetDMStage
-		}
-	}
-	return nil
+	return c.verifyV2StageConsumers(ctx, fleetDMNamespace, r.Claim.Name, expected, errFleetDMStage)
 }
 
 func (c client) proveFleetDMStaged(ctx context.Context, r fleetDMStageRecord) error {
@@ -84,32 +75,9 @@ func (c client) verifyFleetDMStageDetached(ctx context.Context, r fleetDMStageRe
 	if _, err := c.readFleetDMStageIdleBackend(ctx, r); err != nil {
 		return err
 	}
-	attachments, err := c.list(ctx, "volumeattachments.storage.k8s.io", "")
-	if err != nil {
-		return err
-	}
-	for _, attachment := range attachments {
-		if text(attachment, "spec", "source", "persistentVolumeName") == r.PV.Name ||
-			text(attachment, "spec", "source", "inlineVolumeSpec", "csi", "volumeHandle") == r.Volume.Name {
-			return errFleetDMStage
-		}
-	}
-	return nil
+	return c.verifyV2StageHasNoCSIAttachment(ctx, r.PV.Name, r.Volume.Name, errFleetDMStage)
 }
 
 func (c client) readFleetDMStageIdleBackend(ctx context.Context, r fleetDMStageRecord) (object, error) {
-	backend, err := c.get(ctx, "volumes.longhorn.io", "longhorn-system", r.Volume.Name, false)
-	if err != nil || !recoveredNativeObject(backend, "longhorn.io/v1beta2", "Volume", "longhorn-system") ||
-		benchmarkIdentity(backend) != r.Volume || text(backend, "spec", "dataEngine") != "v2" ||
-		text(backend, "spec", "size") != fleetDMStageBytes || verifyBenchmarkDetachedBackendState(backend) != nil {
-		return nil, errors.Join(err, errFleetDMStage)
-	}
-	native, err := c.get(ctx, "volumeattachments.longhorn.io", "longhorn-system", r.Volume.Name, false)
-	if err != nil || !recoveredNativeObject(native, "longhorn.io/v1beta2", "VolumeAttachment", "longhorn-system") ||
-		!recoveredVolumeOwner(native, backend) || text(native, "spec", "volume") != r.Volume.Name ||
-		!absentOrEmptyMap(value(native, "spec", "attachmentTickets")) ||
-		!absentOrEmptyMap(value(native, "status", "attachmentTicketStatuses")) {
-		return nil, errors.Join(err, errFleetDMStage)
-	}
-	return backend, nil
+	return c.readIdleV2StageBackend(ctx, r.Volume, fleetDMStageBytes, errFleetDMStage)
 }

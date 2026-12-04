@@ -193,7 +193,7 @@ func rustFSServingPod(pods []object) (object, error) {
 	var found object
 	for _, pod := range pods {
 		spec := valueObject(pod, "spec")
-		if !mountsSignInCopyClaim(spec, rustFSClaim) && !mountsSignInCopyClaim(spec, rustFSTarget) {
+		if !podReferencesClaim(pod, rustFSClaim) {
 			continue
 		}
 		node := text(pod, "spec", "nodeName")

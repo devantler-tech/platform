@@ -80,6 +80,8 @@ func main() {
 		authorization = authorizeFleetDMMySQLObservation(os.Getenv)
 	case rustFSObserveOperation:
 		authorization = authorizeRustFSObservation(os.Getenv)
+	case rustFSStageOperation:
+		_, authorization = authorizeRustFSStage(os.Getenv)
 	case fleetDMStageOperation:
 		_, authorization = authorizeFleetDMStage(os.Getenv)
 	case fleetDMCutoverOperation, fleetDMResumeOperation, fleetDMRestoreOperation:
@@ -440,6 +442,19 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("RUSTFS_SOURCE=VERIFIED storage=RETAINED readyServingEndpoint=VERIFIED writes=0 confirmation=%s\n", confirmation)
+		return
+	}
+	if operation == rustFSStageOperation {
+		confirmation, err := authorizeRustFSStage(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = runRustFSStage(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), confirmation)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("RUSTFS_V2_STAGE=VERIFIED size=10Gi replicaDomains=3 target=DETACHED original=UNCHANGED")
 		return
 	}
 	if operation == corootClickHouseExpandOperation || operation == corootClickHouseExpansionObservation {

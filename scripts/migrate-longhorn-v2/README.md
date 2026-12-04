@@ -31,8 +31,16 @@ inputs empty. The running RustFS Deployment must use its single retained
 10 GiB V1 claim, and the Helm release must preserve that claim. The
 confirmation binds the current controller, RustFS process and API endpoint
 to the native Longhorn volume and CSI attachment. It uses Kubernetes reads
-only. Storage staging, data copy and the independent restore have their
-own checks.
+only.
+
+Use the confirmation in `stage-rustfs-v2:<digest>`. The staging job
+checks the same retained source and current three-domain capacity, then
+mounts only the empty 10 GiB V2 claim in a short-lived probe. It verifies
+the application UID can use the filesystem, removes the probe and reads
+back the detached destination. The journal binds the stage identities
+through interrupted attempts. After a RustFS restart, obtain a fresh
+observation of the same original claim, PV and Longhorn volume before
+resuming the stage.
 
 ## FleetDM MySQL staging
 

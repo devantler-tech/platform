@@ -96,6 +96,7 @@ name: Prepare Longhorn V2 Migration
             retain-provider-source,
             observe-fleetdm-mysql-v2,
             observe-rustfs-v2,
+            stage-rustfs-v2,
             copy-codex-sign-in-v2,
           ]
       node:
@@ -414,6 +415,10 @@ jobs:
               ;;
             observe-fleetdm-mysql-v2|observe-rustfs-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
+              ;;
+            stage-rustfs-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^stage-rustfs-v2:[0-9a-f]{64}$ ]]
               ;;
             retain-provider-source)
               existing_targets='(observability|openbao|kube-system|customer-identity|business-site)/[a-z0-9][-a-z0-9.]*'
