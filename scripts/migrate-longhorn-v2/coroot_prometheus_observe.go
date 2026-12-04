@@ -32,7 +32,7 @@ func observeCorootPrometheus(ctx context.Context, c client, source string, now t
 	if err != nil {
 		return 0, "", err
 	}
-	history, err := readCorootPrometheusHistory(ctx, now.Add(-2*time.Minute).Unix())
+	history, err := readCorootPrometheusHistory(ctx, before.Pod, now.Add(-2*time.Minute).Unix())
 	if err != nil {
 		return 0, "", err
 	}

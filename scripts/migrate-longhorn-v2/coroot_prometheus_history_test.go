@@ -4,8 +4,32 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 )
+
+func TestCorootPrometheusHistoryTargetsTheVerifiedPod(t *testing.T) {
+	pod := benchmarkResource{
+		Name: "coroot-prometheus-79596644c9-hvcqr", Namespace: corootPrometheusNamespace,
+		UID: "4ee1fb7e-9981-44b7-8e11-8cb77f2ae852",
+	}
+	cmd, err := corootPrometheusPortForward(t.Context(), pod)
+	want := []string{"kubectl", "--context=admin@prod", "--request-timeout=12s",
+		"--namespace=observability", "port-forward", "--address=127.0.0.1",
+		"pod/coroot-prometheus-79596644c9-hvcqr", ":9090"}
+	if err != nil || !slices.Equal(cmd.Args, want) {
+		t.Fatalf("the historical query is not bound to the exact verified Pod: %v", err)
+	}
+	for _, invalid := range []benchmarkResource{
+		{Name: "coroot-prometheus", Namespace: corootPrometheusNamespace},
+		{Name: "service/coroot-prometheus", Namespace: pod.Namespace, UID: pod.UID},
+		{Name: pod.Name, Namespace: "default", UID: pod.UID},
+	} {
+		if cmd, err := corootPrometheusPortForward(t.Context(), invalid); err == nil || cmd != nil {
+			t.Fatal("an unbound historical query acquired a port-forward")
+		}
+	}
+}
 
 func TestCorootPrometheusHistoryBindsTheExactEvaluationTime(t *testing.T) {
 	const at = int64(1796345000)

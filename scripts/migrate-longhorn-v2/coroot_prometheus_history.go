@@ -26,10 +26,21 @@ type corootPrometheusHistory struct {
 	Series uint64
 }
 
-func readCorootPrometheusHistory(ctx context.Context, at int64) (corootPrometheusHistory, error) {
+func corootPrometheusPortForward(ctx context.Context, pod benchmarkResource) (*exec.Cmd, error) {
+	if pod.Namespace != corootPrometheusNamespace || !kubeName.MatchString(pod.Name) || !isolationUID.MatchString(pod.UID) {
+		return nil, errCorootPrometheusHistory
+	}
+	return exec.CommandContext(ctx, "kubectl", "--context=admin@prod", "--request-timeout=12s",
+		"--namespace="+pod.Namespace, "port-forward", "--address=127.0.0.1", "pod/"+pod.Name, ":9090"), nil
+}
+
+func readCorootPrometheusHistory(ctx context.Context, pod benchmarkResource, at int64) (corootPrometheusHistory, error) {
 	ctx, cancel := context.WithTimeout(ctx, 22*time.Second)
-	cmd := exec.CommandContext(ctx, "kubectl", "--context=admin@prod", "--request-timeout=12s",
-		"--namespace="+corootPrometheusNamespace, "port-forward", "--address=127.0.0.1", "service/coroot-prometheus", ":9090")
+	cmd, err := corootPrometheusPortForward(ctx, pod)
+	if err != nil {
+		cancel()
+		return corootPrometheusHistory{}, err
+	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		cancel()
