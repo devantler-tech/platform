@@ -49,6 +49,7 @@ name: Prepare Longhorn V2 Migration
             observe-v2-database-stream-recovery,
             observe-coroot-v2-keeper,
             observe-coroot-v2-clickhouse,
+            observe-coroot-v2-prometheus,
             observe-coroot-v2-clickhouse-expansion,
             expand-coroot-v2-clickhouse-source,
             stage-fleetdm-mysql-v2,
@@ -228,7 +229,7 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db)$ &&
                  "${LONGHORN_V2_CONFIRM}" == "observe-v2-database-stream-recovery:${LONGHORN_V2_DATABASE}" ]]
               ;;
-            observe-coroot-v2-keeper|observe-coroot-v2-clickhouse|observe-coroot-v2-clickhouse-expansion)
+            observe-coroot-v2-keeper|observe-coroot-v2-clickhouse|observe-coroot-v2-prometheus|observe-coroot-v2-clickhouse-expansion)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
               ;;
             expand-coroot-v2-clickhouse-source)
