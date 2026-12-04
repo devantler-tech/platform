@@ -175,8 +175,12 @@ func validateRecipientOwnership(raw []byte, v inputs) error {
 	if v.MaintainerAliases != nil {
 		managed[v.Maintainer] = v.MaintainerAliases
 	}
-	if v.AgentAliases != nil {
+	if v.AgentAliases != nil || v.AgentPreviousName != "" {
 		managed[v.Agent] = v.AgentAliases
+	}
+	if v.AgentPreviousName != "" {
+		// The previous account may already own the new primary address as an alias.
+		managed[v.AgentPreviousName] = []string{v.Agent}
 	}
 	if len(managed) == 0 {
 		return nil
@@ -269,6 +273,9 @@ func validateRecipientOwnership(raw []byte, v inputs) error {
 				}
 			}
 		}
+	}
+	if retainedAccounts[v.Agent] && retainedAccounts[v.AgentPreviousName] {
+		return errConfiguration
 	}
 	return nil
 }
