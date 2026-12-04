@@ -209,17 +209,18 @@ func (c client) pauseFleetDMCutover(ctx context.Context, cm object) error {
 		return err
 	}
 	original, stage := record.Witness.Original, record.Witness.Stage
-	var writeErr error
 	if !fleetDMOwnedPause(release, original.HelmRelease, record.Run, record.Source) {
 		witness, err := bindFleetDMMySQLCutoverSource(ctx, c, record.AttemptRun, record.AttemptSource, stage.AttemptRun, stage.AttemptSource)
 		if err != nil || witness != record.Witness {
 			return errors.Join(err, errFleetDMMySQLCutoverSource)
 		}
-		writeErr = c.pauseCurrentFleetDMRelease(ctx, record)
+		if err := c.pauseCurrentFleetDMRelease(ctx, record, release); err != nil {
+			return err
+		}
 	}
 	observed, err := readFleetDMMySQLSourceWithPause(ctx, c, &record)
 	if err != nil || observed != original {
-		return errors.Join(err, writeErr, errFleetDMMySQLPause)
+		return errors.Join(err, errFleetDMMySQLPause)
 	}
 	record.Phase = "paused"
 	return c.advanceFleetDMCutover(ctx, cm, record)

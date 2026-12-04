@@ -14,11 +14,14 @@ const (
 
 var errFleetDMMySQLPause = errors.New("the exact FleetDM Helm release reconciliation fence is unverified")
 
-func (c client) pauseCurrentFleetDMRelease(ctx context.Context, record fleetDMCutoverRecord) error {
+func (c client) pauseCurrentFleetDMRelease(ctx context.Context, record fleetDMCutoverRecord, preflight object) error {
 	expected := record.Witness.Original.HelmRelease
 	release, err := c.get(ctx, "helmrelease", fleetDMNamespace, fleetDMNamespace, false)
 	if err != nil {
 		return err
+	}
+	if !fleetDMPauseBasisUnchanged(preflight, release) {
+		return errFleetDMMySQLPause
 	}
 	for range 3 {
 		if fleetDMOwnedPause(release, expected, record.Run, record.Source) {
@@ -45,7 +48,8 @@ func (c client) pauseCurrentFleetDMRelease(ctx context.Context, record fleetDMCu
 		if fleetDMOwnedPause(current, expected, record.Run, record.Source) {
 			return nil
 		}
-		if !fleetDMPauseBasisUnchanged(release, current) {
+		if text(release, "metadata", "resourceVersion") == text(current, "metadata", "resourceVersion") ||
+			!fleetDMPauseBasisUnchanged(release, current) {
 			return err
 		}
 		release = current
@@ -53,11 +57,10 @@ func (c client) pauseCurrentFleetDMRelease(ctx context.Context, record fleetDMCu
 	return errFleetDMMySQLPause
 }
 
-// Helm can refresh status after the source preflight. Retry a refused patch
-// only on a fresh version of the same declarative release and custody fields.
+// Helm can refresh status during source preflight or a pause retry. The
+// declarative release and its custody must remain unchanged across either read.
 func fleetDMPauseBasisUnchanged(previous, current object) bool {
 	if benchmarkIdentity(previous) != benchmarkIdentity(current) ||
-		text(previous, "metadata", "resourceVersion") == text(current, "metadata", "resourceVersion") ||
 		!reflect.DeepEqual(value(previous, "spec"), value(current, "spec")) {
 		return false
 	}

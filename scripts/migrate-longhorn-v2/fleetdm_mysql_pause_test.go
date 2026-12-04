@@ -67,16 +67,32 @@ func TestFleetDMRetriesPauseOnlyAfterAStatusOnlyReleaseUpdate(t *testing.T) {
 		Witness: fleetDMMySQLCutoverSource{Original: fleetDMMySQLSource{HelmRelease: identity}}}
 	for _, trial := range []struct {
 		name        string
+		drift       func(object)
 		wantPatches int
 		wantPaused  bool
 	}{
-		{"status-only update", 2, true},
-		{"changed spec", 1, false},
-		{"added annotation", 1, false},
-		{"foreign pause", 1, false},
-		{"restarted reconciliation", 1, false},
-		{"stable refusal", 1, false},
-		{"lost success response", 1, true},
+		{"status-only update", nil, 2, true},
+		{"changed spec", nil, 1, false},
+		{"added annotation", nil, 1, false},
+		{"foreign pause", nil, 1, false},
+		{"restarted reconciliation", nil, 1, false},
+		{"stable refusal", nil, 1, false},
+		{"lost success response", nil, 1, true},
+		{"initial status-only update", func(release object) {
+			valueObject(release, "status")["lastHandledReconcileAt"] = "new-observation"
+		}, 1, true},
+		{"initial annotation drift", func(release object) {
+			valueObject(release, "metadata", "annotations")["example.test/new"] = "new-owner-trail"
+		}, 0, false},
+		{"initial label drift", func(release object) {
+			valueObject(release, "metadata")["labels"] = object{"example.test/writer": "changed"}
+		}, 0, false},
+		{"initial owner drift", func(release object) {
+			valueObject(release, "metadata")["ownerReferences"] = []any{object{"name": "another-owner"}}
+		}, 0, false},
+		{"initial spec drift", func(release object) {
+			valueObject(release, "spec")["interval"] = "2m"
+		}, 0, false},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
 			release := object{"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease", "metadata": object{
@@ -85,6 +101,15 @@ func TestFleetDMRetriesPauseOnlyAfterAStatusOnlyReleaseUpdate(t *testing.T) {
 			}, "spec": object{"chart": object{"spec": object{"version": fleetDMMySQLChartVersion}}},
 				"status": object{"observedGeneration": float64(8), "lastAttemptedRevision": fleetDMMySQLChartVersion,
 					"conditions": readyConditions()},
+			}
+			preflightBytes, err := json.Marshal(release)
+			var preflight object
+			if err != nil || json.Unmarshal(preflightBytes, &preflight) != nil {
+				t.Fatal("could not capture the preflight release")
+			}
+			if trial.drift != nil {
+				trial.drift(release)
+				valueObject(release, "metadata")["resourceVersion"] = "94"
 			}
 			patches := 0
 			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
@@ -105,10 +130,10 @@ func TestFleetDMRetriesPauseOnlyAfterAStatusOnlyReleaseUpdate(t *testing.T) {
 						text(changes[1], "value") != text(release, "metadata", "resourceVersion") {
 						t.Fatal("the patch used a stale release or omitted its atomic identity checks")
 					}
-					if patches == 2 || trial.name == "lost success response" {
+					if patches == 2 || trial.name == "lost success response" || trial.name == "initial status-only update" {
 						valueObject(release, "metadata")["annotations"] = value(changes[2], "value")
 						valueObject(release, "spec")["suspend"] = true
-						if patches == 2 {
+						if trial.name != "lost success response" {
 							return nil, nil
 						}
 					}
@@ -134,7 +159,7 @@ func TestFleetDMRetriesPauseOnlyAfterAStatusOnlyReleaseUpdate(t *testing.T) {
 					return nil, nil
 				}
 			}}
-			err := c.pauseCurrentFleetDMRelease(t.Context(), record)
+			err = c.pauseCurrentFleetDMRelease(t.Context(), record, preflight)
 			if (err == nil) != trial.wantPaused || patches != trial.wantPatches ||
 				fleetDMOwnedPause(release, identity, run, source) != trial.wantPaused {
 				t.Fatalf("unexpected pause result %v and %d patches", err, patches)
