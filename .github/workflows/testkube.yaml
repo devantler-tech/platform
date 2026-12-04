@@ -73,17 +73,28 @@ jobs:
 
       - name: Verify that a failing test fails the Testkube command
         run: |
-          mkdir -p "$RUNNER_TEMP/testkube-results/rejected"
-          log="$RUNNER_TEMP/testkube-results/rejected/console.log"
-          if testkube run testworkflow platform-smtp-regressions --watch --tag "git-sha=$GITHUB_SHA" \
-            --config "revision=$GITHUB_SHA" --config "expectedRevision=0000000000000000000000000000000000000000" \
-            --download-artifacts --download-dir "$RUNNER_TEMP/testkube-results/rejected" >"$log" 2>&1; then
+          for attempt in 1 2 3; do
+            results="$RUNNER_TEMP/testkube-results/rejected/$attempt"
+            mkdir -p "$results"
+            log="$results/console.log"
+            if testkube run testworkflow platform-smtp-regressions --watch --tag "git-sha=$GITHUB_SHA" \
+              --config "revision=$GITHUB_SHA" --config "expectedRevision=0000000000000000000000000000000000000000" \
+              --download-artifacts --download-dir "$results" >"$log" 2>&1; then
+              cat "$log"
+              echo "::error::Testkube accepted the wrong revision"
+              exit 1
+            fi
             cat "$log"
-            echo "::error::Testkube accepted the wrong revision"
-            exit 1
-          fi
-          cat "$log"
-          grep -F 'Testkube checked out a different Platform revision than requested' "$log"
+            if grep -Fq 'Testkube checked out a different Platform revision than requested' "$log"; then
+              exit 0
+            fi
+            # The API can become ready before the execution queue accepts jobs.
+            if [[ "$attempt" == 3 ]] || ! grep -Fq 'cannot enqueue execution' "$log" ||
+              ! grep -Fq 'HTTP status 500' "$log"; then
+              exit 1
+            fi
+            sleep "$((attempt * 5))"
+          done
 
       - name: Run the SMTP suite against the checked-out commit
         run: |
