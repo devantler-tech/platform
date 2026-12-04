@@ -199,6 +199,7 @@ jobs:
       talos: ${{ steps.filter.outputs.talos }}
       manifest_naming: ${{ steps.filter.outputs.manifest_naming }}
       manifest_overlays: ${{ steps.filter.outputs.manifest_overlays }}
+      rgd_testkube: ${{ steps.filter.outputs.rgd_testkube }}
       queue_receipt: ${{ steps.queue-receipt.outputs.receipt }}
       # Whether a queued change alters anything a production deploy can read; empty
       # on pull requests. The deploy job publishes unless this is an explicit
@@ -847,6 +848,11 @@ jobs:
               - 'tests/testkube/run-overlay-suite.sh'
               - 'tests/testkube/run-checked-workflow.sh'
               - 'tests/testkube/workflows/manifest-overlays.yaml'
+            rgd_testkube:
+              - 'tests/manifests/validate-rgd-templates.sh'
+              - 'tests/testkube/install-rgd-tools.sh'
+              - 'tests/testkube/run-rgd-suite.sh'
+              - 'tests/testkube/workflows/rgd-templates.yaml'
             talos:
               - 'talos/**'
               - 'talos-local/**'
@@ -3864,9 +3870,9 @@ jobs:
       (github.event_name == 'pull_request' &&
         (needs.changes.outputs.talos == 'true' || needs.changes.outputs.k8s == 'true' ||
           needs.changes.outputs.manifest_naming == 'true' || needs.changes.outputs.bridge_validation == 'true' ||
-          needs.changes.outputs.manifest_overlays == 'true'))
+          needs.changes.outputs.manifest_overlays == 'true' || needs.changes.outputs.rgd_testkube == 'true'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 50
     permissions:
       contents: read
     defaults:
@@ -3878,6 +3884,7 @@ jobs:
       RUN_TALOS: ${{ github.event_name == 'merge_group' || needs.changes.outputs.talos == 'true' }}
       RUN_MANIFEST_NAMING: ${{ github.event_name == 'pull_request' && (needs.changes.outputs.k8s == 'true' || needs.changes.outputs.manifest_naming == 'true') }}
       RUN_MANIFEST_OVERLAYS: ${{ github.event_name == 'pull_request' && (needs.changes.outputs.k8s == 'true' || needs.changes.outputs.bridge_validation == 'true' || needs.changes.outputs.manifest_overlays == 'true') }}
+      RUN_RGD_TEMPLATES: ${{ needs.changes.outputs.k8s == 'true' || needs.changes.outputs.rgd_testkube == 'true' }}
     steps:
       - name: Check out the tested revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -3943,6 +3950,10 @@ jobs:
         with:
           path: ~/.cache/ksail/kubeconform
           key: ${{ steps.overlay-cache.outputs.cache-primary-key }}
+
+      - name: Run the revision-bound nested template suite
+        if: env.RUN_RGD_TEMPLATES == 'true'
+        run: bash tests/testkube/run-rgd-suite.sh
 
       - name: Retain Testkube execution evidence
         if: always()

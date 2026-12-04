@@ -6,7 +6,7 @@ name: Testkube
       suite:
         type: choice
         description: Suite to execute
-        options: [go, talos, naming, overlays]
+        options: [go, talos, naming, overlays, rgd-templates]
         default: go
 
 permissions:
@@ -32,7 +32,7 @@ jobs:
       - name: Validate the requested suite
         run: |
           case "$TESTKUBE_SUITE" in
-            go|talos|naming|overlays) ;;
+            go|talos|naming|overlays|rgd-templates) ;;
             *) echo "::error::Unsupported Testkube suite"; exit 1 ;;
           esac
 
@@ -104,6 +104,10 @@ jobs:
         with:
           path: ~/.cache/ksail/kubeconform
           key: ${{ steps.overlay-cache.outputs.cache-primary-key }}
+
+      - name: Run the revision-bound nested template suite
+        if: env.TESTKUBE_SUITE == 'rgd-templates'
+        run: bash tests/testkube/run-rgd-suite.sh
 
       - name: Retain Testkube execution evidence
         if: always()
