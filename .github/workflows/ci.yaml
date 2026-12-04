@@ -831,8 +831,7 @@ jobs:
               - '.github/workflows/**'
             manifest_naming:
               - '.github/manifest-naming.yaml'
-              - 'talos/**'
-              - 'talos-local/**'
+              - 'talos*/**'
               - 'tests/manifests/validate-naming.sh'
               - 'tests/testkube/run-naming-suite.sh'
               - 'tests/testkube/run-checked-workflow.sh'

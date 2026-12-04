@@ -20,13 +20,6 @@ spec:
       uri: https://github.com/devantler-tech/platform.git
       revision: "{{ config.revision }}"
       verbosity: normal
-      paths:
-        - .github/manifest-naming.yaml
-        - k8s
-        - talos
-        - talos-local
-        - tests/manifests/validate-naming.sh
-      cone: false
   container:
     image: docker.io/library/golang:1.26.11-bookworm@sha256:66c04b389c4b0a2e0f0d51f3a37de0109650887a321b2a3b8cd9f573d7490a01
     workingDir: /data/repo
