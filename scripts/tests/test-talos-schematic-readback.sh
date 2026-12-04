@@ -13,7 +13,7 @@ ci_workflow="$root_dir/.github/workflows/ci.yaml"
 
 if ! grep -Fq 'scripts/verify-talos-schematic-readback.sh' "$deploy_action" ||
   ! grep -Fq "'scripts/tests/test-talos-schematic-readback.sh'" "$ci_workflow" ||
-  ! grep -Fq 'bash scripts/tests/test-talos-schematic-readback.sh' "$ci_workflow"; then
+  ! grep -Fxq 'bash scripts/tests/test-talos-schematic-readback.sh' "$root_dir/tests/talos/validate.sh"; then
   printf 'CI and deployment must execute the Talos schematic readback contract\n' >&2
   exit 1
 fi

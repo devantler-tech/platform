@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Execute CI's actual render step with the installed, pinned talosctl. This
+# Execute the suite's render script with the installed, pinned talosctl. This
 # generates and validates files offline; it starts no cluster and has no secrets.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-workflow=${1:-"$root/.github/workflows/ci.yaml"}
 talos_bin=$(command -v "${TALOSCTL_BIN:-talosctl}")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -14,11 +13,7 @@ cp "$root/.github/workflows/ci.yaml" "$root/.github/workflows/cd.yaml" \
 cp "$root/.github/actions/deploy-prod/action.yml" "$work/base/.github/actions/deploy-prod/"
 cp "$root/ksail.prod.yaml" "$root/ksail.yaml" "$work/base/"
 cp -R "$root/talos" "$root/talos-local" "$work/base/"
-yq -r '.jobs.validate-talos.steps[] | select(.name == "✅ Render + validate patched machine configs") | .run' "$workflow" >"$work/render.sh"
-[[ -s "$work/render.sh" ]] || {
-  echo 'FAIL: actual CI render step absent'
-  exit 1
-}
+cp "$root/tests/talos/render-overlays.sh" "$work/render.sh"
 go build -o "$work/fold" "$root/scripts/reconcile-talos-kernel-args"
 export FOLD_BINARY="$work/fold" REAL_TALOSCTL="$talos_bin"
 cat >"$work/bin/go" <<'SH'

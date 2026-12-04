@@ -13,7 +13,7 @@ expected_modules='apparmor,bpf,integrity,landlock,loadpin,lockdown,safesetid,sel
 
 if ! grep -Fq "'scripts/tests/test-talos-apparmor-lsm.sh'" "$ci_workflow" ||
   ! grep -Fq "'scripts/tests/test-talos-apparmor-lsm-regressions.sh'" "$ci_workflow" ||
-  ! grep -Fq 'bash scripts/tests/test-talos-apparmor-lsm-regressions.sh' "$ci_workflow"; then
+  ! grep -Fxq 'bash scripts/tests/test-talos-apparmor-lsm-regressions.sh' "$root_dir/tests/talos/validate.sh"; then
   printf 'CI must detect and execute the Talos AppArmor LSM contract\n' >&2
   exit 1
 fi

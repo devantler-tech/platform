@@ -13,7 +13,7 @@ ci_workflow="$root_dir/.github/workflows/ci.yaml"
 
 if ! grep -Fq 'scripts/verify-kubelet-config-readback.sh' "$deploy_action" ||
   ! grep -Fq "'scripts/tests/test-kubelet-config-readback.sh'" "$ci_workflow" ||
-  ! grep -Fq 'bash scripts/tests/test-kubelet-config-readback.sh' "$ci_workflow"; then
+  ! grep -Fxq 'bash scripts/tests/test-kubelet-config-readback.sh' "$root_dir/tests/talos/validate.sh"; then
   printf 'CI and deployment must execute the kubelet settings readback contract\n' >&2
   exit 1
 fi

@@ -22,7 +22,7 @@ ci_workflow="$root_dir/.github/workflows/ci.yaml"
 if ! grep -Fq "'scripts/register-talos-factory-schematic.sh'" "$ci_workflow" ||
   ! grep -Fq "'talos/**'" "$ci_workflow" ||
   ! grep -Fq "'scripts/tests/test-talos-factory-schematic-registration.sh'" "$ci_workflow" ||
-  ! grep -Fq 'bash scripts/tests/test-talos-factory-schematic-registration.sh' "$ci_workflow"; then
+  ! grep -Fxq 'bash scripts/tests/test-talos-factory-schematic-registration.sh' "$root_dir/tests/talos/validate.sh"; then
   printf 'CI must detect and execute the Talos factory schematic registration contract\n' >&2
   exit 1
 fi
