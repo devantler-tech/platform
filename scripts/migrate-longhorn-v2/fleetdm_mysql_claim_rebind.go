@@ -48,6 +48,10 @@ func fleetDMReplacementClaimAsset(pv string) object {
 }
 
 func (r fleetDMClaimRebind) controllerStopped(helm, sts object) bool {
+	return r.controllerScaledToZero(helm, sts) && absentOrZero(value(sts, "status", "replicas"))
+}
+
+func (r fleetDMClaimRebind) controllerScaledToZero(helm, sts object) bool {
 	generation, known := value(sts, "metadata", "generation").(float64)
 	return recoveredNativeObject(helm, "helm.toolkit.fluxcd.io/v2", "HelmRelease", fleetDMNamespace) &&
 		benchmarkIdentity(helm) == r.Source.HelmRelease && r.Source.HelmRelease.Name == fleetDMNamespace &&
@@ -56,7 +60,7 @@ func (r fleetDMClaimRebind) controllerStopped(helm, sts object) bool {
 		benchmarkIdentity(sts) == r.Source.Controller && r.Source.Controller.Name == fleetDMMySQLController &&
 		known && r.Source.Generation > 0 && generation == r.Source.Generation+1 &&
 		value(sts, "status", "observedGeneration") == generation && value(sts, "spec", "replicas") == float64(0) &&
-		absentOrZero(value(sts, "status", "replicas")) && absentOrZero(value(sts, "status", "readyReplicas")) &&
+		absentOrZero(value(sts, "status", "readyReplicas")) &&
 		r.Source.Revision != "" && text(sts, "status", "currentRevision") == r.Source.Revision &&
 		text(sts, "status", "updateRevision") == r.Source.Revision &&
 		text(sts, "spec", "persistentVolumeClaimRetentionPolicy", "whenDeleted") == "Retain" &&
