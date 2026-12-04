@@ -41,7 +41,7 @@ test -z "$foreign"
 need=$(du --apparent-size --one-file-system --summarize --block-size=1 --exclude=lost+found -- "$original" | cut -f1)
 free=$(df -PB1 -- "$destination" | awk 'NR==2 {print $4}')
 [[ "$need" =~ ^[0-9]+$ && "$free" =~ ^[0-9]+$ && "$need" -gt 0 &&
-   "$need" -le "$size_limit" && "$free" -le "$size_limit" && "$free" -ge "$((need + headroom))" ]]
+  "$need" -le "$size_limit" && "$free" -le "$size_limit" && "$free" -ge "$((need + headroom))" ]]
 
 archive() {
   local root=$1
