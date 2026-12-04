@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Runs in a disposable Testkube pod in a GitHub-hosted CI job.
+set -euo pipefail
+
+apt-get update
+apt-get install -y --no-install-recommends age docker.io jq shellcheck zip
+
+# Preserve the verified kubectl used by Platform's native CI regressions.
+kubectl_version=v1.36.2
+kubectl_checksum=1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82
+helm_version=v4.3.1
+helm_checksum=0403a88ae20913d11b10a2467b50087721fea7581736da6b9d3992f5357fe54b
+tools_dir=$(mktemp -d)
+trap 'rm -rf -- "$tools_dir"' EXIT
+
+curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 \
+  "https://dl.k8s.io/release/$kubectl_version/bin/linux/amd64/kubectl" -o "$tools_dir/kubectl"
+printf '%s  %s\n' "$kubectl_checksum" "$tools_dir/kubectl" | sha256sum --check
+install "$tools_dir/kubectl" /usr/local/bin/kubectl
+kubectl version --client
+
+curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 \
+  "https://get.helm.sh/helm-$helm_version-linux-amd64.tar.gz" -o "$tools_dir/helm.tar.gz"
+printf '%s  %s\n' "$helm_checksum" "$tools_dir/helm.tar.gz" | sha256sum --check
+tar -xzf "$tools_dir/helm.tar.gz" -C "$tools_dir" linux-amd64/helm
+install "$tools_dir/linux-amd64/helm" /usr/local/bin/helm
+helm version --short
+
+GOBIN=/usr/local/bin go install github.com/mikefarah/yq/v4@v4.54.1
+yq --version
+
+# Keep fixture tests running as a normal user, as they do on GitHub Actions.
+useradd --create-home --groups docker platform-test
+chown -R platform-test:platform-test /data/repo /data/artifacts
+dockerd --host=unix:///var/run/docker.sock --iptables=false --bridge=none --storage-driver=vfs \
+  >/data/artifacts/docker.log 2>&1 &
+daemon_pid=$!
+stop_fixture_daemon() {
+  kill "$daemon_pid" 2>/dev/null || true
+  wait "$daemon_pid" 2>/dev/null || true
+  rm -rf -- "$tools_dir"
+}
+trap stop_fixture_daemon EXIT
+
+for ((attempt = 0; attempt < 30; attempt++)); do
+  if runuser --user platform-test -- docker info >/dev/null 2>&1; then
+    break
+  fi
+  kill -0 "$daemon_pid"
+  sleep 1
+done
+runuser --user platform-test -- docker info --format '{{.ServerVersion}}'
+runuser --user platform-test -- env GOPATH=/home/platform-test/go \
+  go test -count=1 -json -parallel 8 -timeout 20m ./... 2>&1 | tee /data/artifacts/go.jsonl

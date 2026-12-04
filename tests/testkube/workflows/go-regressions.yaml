@@ -1,0 +1,62 @@
+---
+apiVersion: testworkflows.testkube.io/v1
+kind: TestWorkflow
+metadata:
+  name: platform-go-regressions
+  labels:
+    team: platform
+    category: regression
+spec:
+  config:
+    revision:
+      type: string
+      description: Git revision to fetch
+    expectedRevision:
+      type: string
+      description: Commit SHA required by the caller
+      pattern: "^[0-9a-f]{40}$"
+  content:
+    git:
+      uri: https://github.com/devantler-tech/platform.git
+      revision: "{{ config.revision }}"
+  container:
+    image: docker.io/library/golang:1.26.11-bookworm@sha256:66c04b389c4b0a2e0f0d51f3a37de0109650887a321b2a3b8cd9f573d7490a01
+    workingDir: /data/repo
+    env:
+      - name: EXPECTED_REVISION
+        value: "{{ config.expectedRevision }}"
+      - name: GITHUB_ACTIONS
+        value: "true"
+      - name: DEBIAN_FRONTEND
+        value: noninteractive
+    resources:
+      requests:
+        cpu: "2"
+        memory: 4Gi
+  job:
+    activeDeadlineSeconds: 2400
+  steps:
+    - name: Verify the tested commit
+      run:
+        shell: |
+          set -eu
+          mkdir -p /data/artifacts
+          actual_revision="$(git rev-parse --verify HEAD)"
+          printf '%s\n' "$actual_revision" > /data/artifacts/revision.txt
+          test "$actual_revision" = "$EXPECTED_REVISION"
+    - name: Run the complete Go suite and its native container fixtures
+      container:
+        securityContext:
+          # The daemon and the tests share a container so fixture bind mounts
+          # and local ports resolve in the same filesystem and network.
+          privileged: true
+      run:
+        command: [bash, tests/testkube/run-go-regressions.sh]
+    - name: Collect source revision, Go results, and fixture logs
+      condition: always
+      workingDir: /data/artifacts
+      artifacts:
+        paths:
+          - revision.txt
+          - go.jsonl
+          - docker.log
