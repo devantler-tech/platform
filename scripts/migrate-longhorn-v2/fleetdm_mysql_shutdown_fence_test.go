@@ -89,7 +89,7 @@ func TestFleetDMEarlyRecoveryReleasesOnlyTheExitedOriginalPod(t *testing.T) {
 			case "exit before request":
 				valueObject(container, "state", "terminated")["finishedAt"] = requested.Add(-time.Second).Format(time.RFC3339)
 			}
-			drop, err := fleetDMEarlyOriginalHoldChanges(pod, binding, run, source, requested, observed)
+			drop, err := fleetDMExitedOriginalHoldChanges(pod, binding, run, source, requested, observed)
 			if (err == nil) != (drift == "") {
 				t.Fatalf("unexpected recovery result: %v", err)
 			}
