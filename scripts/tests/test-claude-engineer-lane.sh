@@ -211,7 +211,24 @@ yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "al
 yq -o=json -I=0 'select(.kind == "Deployment" and .metadata.namespace == "agentic-engineer")' "${work}/infrastructure.yaml" |
   jq -se --argjson role_stores "${role_stores}" '
     [ .[] | select(.spec.template.metadata.labels["app.kubernetes.io/component"] == "role-state-store") | .metadata.name ]
-    | sort == $role_stores' >/dev/null || fail 'the rendered role store pods lack the worker exclusion label'
+    | sort == ($role_stores + ["agent-improver-claude-api-lane-store"] | sort)' >/dev/null ||
+  fail 'the rendered role store pods lack the worker exclusion label'
+# The credit-funded state check gets a separate writer and remains disabled
+# until the approved schedule windows are configured.
+yq -o=json -I=0 'select(.kind == "Agent" and .metadata.name == "agent-improver-claude-api")' "${work}/infrastructure.yaml" |
+  holds 'the API Improver can reach something other than its dedicated state store through an explicit policy' '
+    .metadata.namespace == "agentic-engineer" and
+    .spec.egressPolicyRefs == [{name:"agent-improver-claude-api-lane-store"}] and
+    .spec.harnessRef.name == "claude-api-improver" and .spec.template.ref.name == "agent-improver-claude-api"'
+yq -o=json -I=0 'select(.kind == "Harness" and .metadata.name == "claude-api-improver")' "${work}/infrastructure.yaml" |
+  holds 'the API Improver state check can run before its windows are configured' '
+    .spec.env | map({key:.name,value:.value}) | from_entries |
+    keys == ["LANE_CLAUDE_API_CANARY_STARTS","LANE_MEMORY_STORE_BINDINGS"] and
+    .LANE_CLAUDE_API_CANARY_STARTS == "" and
+    (.LANE_MEMORY_STORE_BINDINGS | fromjson) == [{
+      agent:"agentic-engineer/agent-improver-claude-api",
+      role:"agent-improver",
+      origin:"http://agent-improver-claude-api-lane-store.agentic-engineer.svc.cluster.local:8080"}]'
 yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "allow-egress-gateway")' "${work}/infrastructure.yaml" |
   holds 'the gateway may not reach the store' '[.spec.egress[] | select(has("toPorts") | not) | .toEndpoints[]?.matchLabels] | any(. == {"k8s:io.kubernetes.pod.namespace": "kagent-credentials"})'
 yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/consumers.yaml" >"${work}/egress.json"
