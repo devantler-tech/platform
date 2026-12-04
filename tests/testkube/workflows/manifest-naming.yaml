@@ -1,0 +1,81 @@
+---
+apiVersion: testworkflows.testkube.io/v1
+kind: TestWorkflow
+metadata:
+  name: platform-manifest-naming
+  labels:
+    team: platform
+    category: regression
+spec:
+  config:
+    revision:
+      type: string
+      description: Git revision to fetch
+    expectedRevision:
+      type: string
+      description: Commit SHA required by the caller
+      pattern: "^[0-9a-f]{40}$"
+  content:
+    git:
+      uri: https://github.com/devantler-tech/platform.git
+      revision: "{{ config.revision }}"
+      verbosity: normal
+      paths:
+        - .github/manifest-naming.yaml
+        - k8s
+        - talos
+        - talos-local
+        - tests/manifests/validate-naming.sh
+      cone: false
+  container:
+    image: docker.io/library/golang:1.26.11-bookworm@sha256:66c04b389c4b0a2e0f0d51f3a37de0109650887a321b2a3b8cd9f573d7490a01
+    workingDir: /data/repo
+    env:
+      - name: EXPECTED_REVISION
+        value: "{{ config.expectedRevision }}"
+      - name: GIT_CONFIG_COUNT
+        value: "2"
+      - name: GIT_CONFIG_KEY_0
+        value: safe.directory
+      - name: GIT_CONFIG_VALUE_0
+        value: /data/repo
+      - name: GIT_CONFIG_KEY_1
+        value: safe.directory
+      - name: GIT_CONFIG_VALUE_1
+        value: /data/validator
+    resources:
+      requests:
+        cpu: "500m"
+        memory: 512Mi
+  job:
+    activeDeadlineSeconds: 600
+  steps:
+    - name: Verify the tested commit
+      run:
+        shell: |
+          set -eu
+          mkdir -p /data/artifacts
+          actual_revision="$(git rev-parse --verify HEAD)"
+          printf '%s\n' "$actual_revision" > /data/artifacts/revision.txt
+          test "$actual_revision" = "$EXPECTED_REVISION"
+    - name: Apply the shared manifest-naming rules and reject an invalid fixture
+      content:
+        git:
+          uri: https://github.com/devantler-tech/.github.git
+          revision: 73d720d85264c473fdbeb5881910b092d336d757
+          mountPath: /data/validator
+          paths:
+            - /.scripts/retry.sh
+            - /actions/validate-naming/
+          cone: false
+      run:
+        command: [bash, -e, -u, -o, pipefail, -c]
+        args:
+          - bash tests/manifests/validate-naming.sh /data/validator 2>&1 | tee /data/artifacts/naming.log
+    - name: Collect source revision and validation output
+      condition: always
+      workingDir: /data/artifacts
+      artifacts:
+        paths:
+          - revision.txt
+          - naming.log

@@ -6,7 +6,7 @@ name: Testkube
       suite:
         type: choice
         description: Suite to execute
-        options: [go, talos]
+        options: [go, talos, naming]
         default: go
 
 permissions:
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   smtp:
-    name: ${{ inputs.suite == 'talos' && 'Talos configuration in Testkube' || 'Go and SMTP regressions in Testkube' }}
+    name: Testkube suite (${{ inputs.suite }})
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     defaults:
@@ -32,7 +32,7 @@ jobs:
       - name: Validate the requested suite
         run: |
           case "$TESTKUBE_SUITE" in
-            go|talos) ;;
+            go|talos|naming) ;;
             *) echo "::error::Unsupported Testkube suite"; exit 1 ;;
           esac
 
@@ -70,6 +70,10 @@ jobs:
       - name: Run the revision-bound Talos suite
         if: env.TESTKUBE_SUITE == 'talos'
         run: bash tests/testkube/run-talos-suite.sh
+
+      - name: Run the revision-bound manifest naming suite
+        if: env.TESTKUBE_SUITE == 'naming'
+        run: bash tests/testkube/run-naming-suite.sh
 
       - name: Retain Testkube execution evidence
         if: always()
