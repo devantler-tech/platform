@@ -67,4 +67,5 @@ spec:
         paths:
           - revision.txt
           - go.jsonl
+          - go-stderr.log
           - docker.log

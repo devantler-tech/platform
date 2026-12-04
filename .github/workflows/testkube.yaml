@@ -1,14 +1,7 @@
 ---
 name: Testkube
 "on":
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/testkube.yaml"
-      - ".github/scripts/setup-ksail.sh"
-      - ".github/scripts/release-asset-download.sh"
-      - "tests/testkube/**"
-      - "third_party/go-smtp/**"
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -106,7 +99,7 @@ jobs:
           test "$(cat "$revision")" = "$GITHUB_SHA"
           jq -se 'any(.[]; .Action == "pass" and .Package == "github.com/emersion/go-smtp" and (.Test | not))' "$report"
 
-      - name: Compare module guards and full Go regressions in Testkube
+      - name: Run module guards and full Go regressions
         run: |
           for suite in platform-go-module-guards platform-go-regressions; do
             results="$RUNNER_TEMP/testkube-results/$suite"
@@ -124,13 +117,15 @@ jobs:
           grep -F 'PASS: root pin/replacement, exact upstream identity' "$module_log"
           go_report="$(find "$RUNNER_TEMP/testkube-results/platform-go-regressions" -name go.jsonl -type f -print -quit)"
           test -n "$go_report"
-          jq -se 'any(.[]; .Action == "pass" and .Test == "TestPinnedImageProbe" and .Package == "github.com/devantler-tech/platform/scripts/prove-longhorn-ui-readonly")' "$go_report"
+          jq -Rne 'any(inputs; (try fromjson catch null) |
+            .Action == "pass" and .Test == "TestPinnedImageProbe" and
+            .Package == "github.com/devantler-tech/platform/scripts/prove-longhorn-ui-readonly")' "$go_report"
 
       - name: Retain Testkube execution evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: testkube-smtp-${{ github.run_attempt }}
+          name: testkube-results-${{ github.run_attempt }}
           path: ${{ runner.temp }}/testkube-results/
           retention-days: 7
 

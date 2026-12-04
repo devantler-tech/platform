@@ -2,6 +2,8 @@
 # Runs in a disposable Testkube pod in a GitHub-hosted CI job.
 set -euo pipefail
 
+test "$(git rev-parse --show-toplevel)" = "$PWD"
+
 apt-get update
 # The snapshot selection fixture uses POSIX awk interval expressions.
 apt-get install -y --no-install-recommends age docker.io gawk shellcheck zip
@@ -19,6 +21,7 @@ curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 \
   "https://dl.k8s.io/release/$kubectl_version/bin/linux/amd64/kubectl" -o "$tools_dir/kubectl"
 printf '%s  %s\n' "$kubectl_checksum" "$tools_dir/kubectl" | sha256sum --check
 install "$tools_dir/kubectl" /usr/local/bin/kubectl
+export PATH="/usr/local/bin:$PATH"
 kubectl version --client
 
 curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 \
@@ -53,6 +56,7 @@ done
 runuser --user platform-test -- docker info --format '{{.ServerVersion}}'
 result=0
 runuser --user platform-test -- env GOPATH=/home/platform-test/go \
-  go test -count=1 -json -parallel 8 -timeout 20m ./... >/data/artifacts/go.jsonl 2>&1 || result=$?
+  go test -count=1 -json -parallel 8 -timeout 20m ./... \
+  >/data/artifacts/go.jsonl 2>/data/artifacts/go-stderr.log || result=$?
 jq -Rr 'fromjson? | select(.Action == "fail") | [.Package, .Test] | @tsv' /data/artifacts/go.jsonl
 exit "$result"

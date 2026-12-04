@@ -1,14 +1,14 @@
 # Platform tests in Testkube
 
-The [Testkube workflow in GitHub Actions](../../.github/workflows/testkube.yaml)
-runs the [SMTP regression suite](workflows/smtp.yaml) when a pull request
-changes the suite, its runner setup, or the SMTP module. Use **Actions → Testkube
-→ Run workflow** to run it on a selected branch once the workflow is on main.
-The job starts a standalone Testkube runner in a disposable KSail cluster on a
-GitHub-hosted runner.
+[Required CI](../../.github/workflows/ci.yaml) calls the
+[Testkube workflow](../../.github/workflows/testkube.yaml) on pull requests and
+merge groups. It runs the SMTP race tests, module guards, and the complete Go
+regressions. Use **Actions → Testkube → Run workflow** to run the same suites
+on a selected branch. The job starts a standalone Testkube runner in a
+disposable KSail cluster on a GitHub-hosted runner.
 
-Open the SMTP job log to see the revision check and Go test results. Download
-the `testkube-smtp-*` artifact to inspect the console output, tested commit,
+Open the Testkube job log to see the revision checks and Go test results. Download
+the `testkube-results-*` artifact to inspect the console output, tested commit,
 and Go JSON events. The job deliberately feeds the suite an incorrect expected
 commit once to verify that Actions receives a failed command. It then runs the
 suite on the event's checked-out commit and requires the passing test report.
@@ -21,8 +21,8 @@ that selects a suite and the source it tests.
 
 | Suite | Test sources | GitHub Actions trigger |
 | --- | --- | --- |
-| SMTP protocol regressions | [SMTP Go module](../../third_party/go-smtp) | [Testkube](../../.github/workflows/testkube.yaml) path-filtered PR and manual runs. The required [CI](../../.github/workflows/ci.yaml) Go job also runs it on PRs and merge groups pending cutover. |
-| Go tools and module checks | Root Go module, [internal packages](../../internal), and [scripts](../../scripts) | [CI](../../.github/workflows/ci.yaml) full Go job on PRs and merge groups. Nested modules also run in their associated validation jobs. |
+| SMTP protocol regressions | [SMTP Go module](../../third_party/go-smtp) | The [SMTP TestWorkflow](workflows/smtp.yaml) runs the full race suite as part of required CI and manual runs. |
+| Go tools and module checks | Root Go module, [internal packages](../../internal), and [scripts](../../scripts) | The [module guards](workflows/go-module-guards.yaml) and [full Go TestWorkflow](workflows/go-regressions.yaml) run in required CI and manual runs. The organization Go workflow runs its independent test and coverage checks. Nested modules also run in their associated validation jobs. |
 | Repository, supply-chain and deployment contract regressions | [Shell regressions](../../scripts/tests), [scripts](../../scripts), and [workflow fixtures](../../.github/workflows) | [CI](../../.github/workflows/ci.yaml) guard, publication, matcher, release-recovery, and deployment-control jobs. |
 | Cluster policies and rendered manifests | [Policy fixtures](..), [shell regressions](../../scripts/tests), [Kubernetes manifests](../../k8s), and [Talos patches](../../talos) | [CI](../../.github/workflows/ci.yaml) path-selected manifest, policy, naming, and Talos jobs. The PR policy matrix covers fixtures, tenant, services, placement, storage, and observability. [Validate Main](../../.github/workflows/validate-main.yaml) also runs selected checks after a push to main. |
 | Native integration proofs | [Shell and tool-specific suites](../../scripts/tests) | [CI](../../.github/workflows/ci.yaml) WebApp compiler, native manifest regression, and render-validation jobs. Their container or tool setup is part of the proof. |
