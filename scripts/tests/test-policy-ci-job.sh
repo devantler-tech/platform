@@ -45,7 +45,11 @@ cat >"${work}/partition.jq" <<'JQ'
     ["fixtures", "tenant", "services", "placement", "storage", "observability"];
     ["📑 Checkout", "⚙️ Setup Go", "📌 Install the reviewed YAML parser",
      "⚖️ Read Kyverno CLI version", "⚖️ Install Kyverno CLI"]; 3) and
-  (.jobs["validate-cluster-policies"].strategy["max-parallel"] == 3) and
+  (.jobs["validate-cluster-policies"] | .strategy["max-parallel"] == 3 and
+    . as $policy | all(.strategy.matrix.suite[]; . as $suite |
+      ([$policy.steps[] |
+        select(.run == ("bash tests/cluster-policies/" + $suite + ".sh")) |
+        .if] == ["matrix.suite == \u0027" + $suite + "\u0027"]))) and
   partition(.jobs["validate-manifest-regressions"];
     ["contracts", "native"];
     ["📑 Checkout", "⚙️ Setup Go", "📌 Install the reviewed YAML parser",
@@ -94,8 +98,10 @@ reject_partition "unselected regression" \
   "(.jobs[\"$job\"].steps[] | select(.if != null) | .if) = \"matrix.suite == 'unknown'\""
 reject_partition "repeated regression" \
   "(.jobs[\"$job\"].steps[] | select(.if != null)) |= del(.if)"
+reject_partition "suite runs the wrong test script" \
+  "(.jobs[\"$job\"].steps[] | select(.run == \"bash tests/cluster-policies/fixtures.sh\")).run = \"bash tests/cluster-policies/tenant.sh\""
 
-echo 'PASS: the policy matrix preserves one scheduled copy of every regression; 7 broken routings refused'
+echo 'PASS: the policy matrix preserves one scheduled copy of every regression; 8 broken routings refused'
 
 # Both isolated manifest groups must remain present even when a sibling fails.
 # One worker is the equivalent serial control; neither mode may omit a check.

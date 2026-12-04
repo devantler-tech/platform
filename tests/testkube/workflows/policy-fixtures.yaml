@@ -1,0 +1,70 @@
+---
+apiVersion: testworkflows.testkube.io/v1
+kind: TestWorkflow
+metadata:
+  name: platform-policy-fixtures
+  labels:
+    team: platform
+    category: policy
+spec:
+  config:
+    revision:
+      type: string
+      description: Git revision to fetch
+    expectedRevision:
+      type: string
+      description: Commit SHA required by the caller
+      pattern: "^[0-9a-f]{40}$"
+  content:
+    git:
+      uri: https://github.com/devantler-tech/platform.git
+      revision: "{{ config.revision }}"
+      verbosity: normal
+      paths:
+        - .github/scripts/kyverno-version.sh
+        - k8s
+        - scripts
+        - tests
+  container:
+    image: docker.io/library/golang:1.26.11-bookworm@sha256:66c04b389c4b0a2e0f0d51f3a37de0109650887a321b2a3b8cd9f573d7490a01
+    workingDir: /data/repo
+    env:
+      - name: EXPECTED_REVISION
+        value: "{{ config.expectedRevision }}"
+      - name: GIT_CONFIG_COUNT
+        value: "1"
+      - name: GIT_CONFIG_KEY_0
+        value: safe.directory
+      - name: GIT_CONFIG_VALUE_0
+        value: /data/repo
+      - name: DEBIAN_FRONTEND
+        value: noninteractive
+    resources:
+      requests:
+        cpu: "1"
+        memory: 1Gi
+  job:
+    activeDeadlineSeconds: 1200
+  steps:
+    - name: Verify the tested commit
+      run:
+        shell: |
+          set -eu
+          mkdir -p /data/artifacts
+          actual_revision="$(git rev-parse --verify HEAD)"
+          printf '%s\n' "$actual_revision" > /data/artifacts/revision.txt
+          test "$actual_revision" = "$EXPECTED_REVISION"
+    - name: Validate the Kyverno fixtures and refusal controls
+      run:
+        command: [bash, -e, -u, -o, pipefail, -c]
+        args:
+          - |
+            bash tests/cluster-policies/setup-testkube-tools.sh
+            bash tests/cluster-policies/fixtures.sh 2>&1 | tee /data/artifacts/policy-fixtures.log
+    - name: Collect source revision and Kyverno test output
+      condition: always
+      workingDir: /data/artifacts
+      artifacts:
+        paths:
+          - revision.txt
+          - policy-fixtures.log

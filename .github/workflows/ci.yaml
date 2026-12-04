@@ -1929,68 +1929,15 @@ jobs:
 
       - name: ⚖️ Validate cluster policies (fixtures)
         if: matrix.suite == 'fixtures'
-        run: |
-          kyverno test ./tests
-          shellcheck scripts/validate-kyverno-fixture-evaluation.sh scripts/tests/test-validate-kyverno-fixture-evaluation.sh
-          bash scripts/tests/test-validate-kyverno-fixture-evaluation.sh
-          bash scripts/validate-kyverno-fixture-evaluation.sh tests
-          # platform#6270: the CI-identity binding policy over every rendered prod layer.
-          shellcheck scripts/guard-ci-identity-bindings.sh scripts/tests/test-guard-ci-identity-bindings.sh
-          bash scripts/tests/test-guard-ci-identity-bindings.sh
-          shellcheck scripts/tests/test-helm-release-mutation-scope.sh
-          bash scripts/tests/test-helm-release-mutation-scope.sh
+        run: bash tests/cluster-policies/fixtures.sh
 
       - name: ⚖️ Validate cluster policies (tenant)
         if: matrix.suite == 'tenant'
-        run: |
-          shellcheck scripts/tests/test-tenant-webapp-boundary.sh
-          bash scripts/tests/test-tenant-webapp-boundary.sh
-          # Reuse the same pinned native compiler build within this job.
-          shellcheck scripts/tests/test-arc-listener-admission.sh
-          bash scripts/tests/test-arc-listener-admission.sh
-          shellcheck scripts/tests/test-github-team-identity-admission.sh
-          bash scripts/tests/test-github-team-identity-admission.sh
-          shellcheck scripts/tests/test-restrict-tenant-secret-stores.sh
-          bash scripts/tests/test-restrict-tenant-secret-stores.sh
-          shellcheck scripts/tests/test-github-team-management-checks.sh
-          bash scripts/tests/test-github-team-management-checks.sh
-          shellcheck scripts/tests/test-tenant-controller-namespace-coverage.sh
-          bash scripts/tests/test-tenant-controller-namespace-coverage.sh
-          shellcheck scripts/tests/test-restrict-tenant-network-policies.sh
-          bash scripts/tests/test-restrict-tenant-network-policies.sh
-          shellcheck .github/scripts/fetch-cilium-deny-candidate.sh scripts/prove-cilium-default-deny.sh scripts/tests/test-fetch-cilium-deny-candidate.sh scripts/tests/test-prove-cilium-default-deny.sh
-          bash scripts/tests/test-fetch-cilium-deny-candidate.sh
-          bash scripts/tests/test-prove-cilium-default-deny.sh
-          shellcheck scripts/tests/test-add-default-deny-shape.sh
-          bash scripts/tests/test-add-default-deny-shape.sh
-          shellcheck scripts/tests/test-restrict-homepage-service-groups.sh
-          bash scripts/tests/test-restrict-homepage-service-groups.sh
-          shellcheck scripts/tests/test-tenant-route-hostname-boundary.sh
-          bash scripts/tests/test-tenant-route-hostname-boundary.sh
+        run: bash tests/cluster-policies/tenant.sh
 
       - name: ⚖️ Validate cluster policies (services)
         if: matrix.suite == 'services'
-        run: |
-          shellcheck scripts/tests/test-actual-budget-auth-route.sh
-          bash scripts/tests/test-actual-budget-auth-route.sh
-          shellcheck scripts/tests/test-umami-sso-dashboard-route.sh
-          bash scripts/tests/test-umami-sso-dashboard-route.sh
-          shellcheck scripts/tests/test-data-product-controller-trial.sh
-          bash scripts/tests/test-data-product-controller-trial.sh
-          shellcheck scripts/tests/test-data-product-publisher-host.sh
-          bash scripts/tests/test-data-product-publisher-host.sh
-          shellcheck -x scripts/verify-data-product-rollout.sh scripts/tests/test-data-product-rollout.sh scripts/tests/lib/fixture-workers.lib.sh scripts/tests/test-fixture-workers.sh
-          bash scripts/tests/test-fixture-workers.sh
-          bash scripts/tests/test-data-product-rollout.sh
-          shellcheck scripts/tests/test-data-product-runtime-digests.sh
-          bash scripts/tests/test-data-product-runtime-digests.sh
-          shellcheck scripts/tests/test-oauth2-proxy-sso-redirects.sh
-          bash scripts/tests/test-oauth2-proxy-sso-redirects.sh
-          shellcheck scripts/tests/test-customer-login-navigation.sh
-          bash scripts/tests/test-customer-login-navigation.sh
-          shellcheck scripts/tests/test-umami-tracking-probe.sh
-          bash scripts/tests/test-umami-tracking-probe.sh
-          shellcheck scripts/verify-umami-tracking.sh
+        run: bash tests/cluster-policies/services.sh
 
       - name: 🧪 Prove the published contract-probe diagnostics
         if: matrix.suite == 'services'
@@ -2016,62 +1963,15 @@ jobs:
 
       - name: ⚖️ Validate cluster policies (placement)
         if: matrix.suite == 'placement'
-        run: |
-          shellcheck scripts/tests/test-webapp-container-security.sh
-          bash scripts/tests/test-webapp-container-security.sh
-          shellcheck scripts/tests/test-hcloud-volume-priority.sh
-          bash scripts/tests/test-hcloud-volume-priority.sh
-          shellcheck scripts/tests/test-tetragon-agent-priority.sh
-          bash scripts/tests/test-tetragon-agent-priority.sh
-          shellcheck scripts/tests/test-auto-vpa-generating-policy-exclusion.sh
-          bash scripts/tests/test-auto-vpa-generating-policy-exclusion.sh
-          shellcheck scripts/tests/test-auto-vpa-generating-policy-ownership.sh
-          bash scripts/tests/test-auto-vpa-generating-policy-ownership.sh
-          shellcheck scripts/tests/test-arc-controller-availability.sh
-          bash scripts/tests/test-arc-controller-availability.sh
-          shellcheck scripts/tests/test-provider-drc-pod-seccomp.sh
-          bash scripts/tests/test-provider-drc-pod-seccomp.sh
-          shellcheck scripts/tests/test-label-baseline-workers.sh
-          bash scripts/tests/test-label-baseline-workers.sh
-          shellcheck scripts/tests/test-longhorn-migration-replica-exclusion.sh
-          bash scripts/tests/test-longhorn-migration-replica-exclusion.sh
-          shellcheck scripts/tests/test-hcloud-baseline-worker-affinity.sh
-          bash scripts/tests/test-hcloud-baseline-worker-affinity.sh
+        run: bash tests/cluster-policies/placement.sh
 
       - name: ⚖️ Validate cluster policies (storage)
         if: matrix.suite == 'storage'
-        run: |
-          shellcheck scripts/tests/test-add-baseline-context.sh
-          bash scripts/tests/test-add-baseline-context.sh
-          shellcheck scripts/tests/test-longhorn-registrar-prestop-policy.sh
-          bash scripts/tests/test-longhorn-registrar-prestop-policy.sh
-          shellcheck scripts/tests/test-csi-sidecar-baseline-context.sh
-          bash scripts/tests/test-csi-sidecar-baseline-context.sh
-          shellcheck scripts/tests/test-longhorn-csi-plugin-baseline-context.sh
-          bash scripts/tests/test-longhorn-csi-plugin-baseline-context.sh
-          shellcheck scripts/tests/test-longhorn-engine-image-baseline-context.sh
-          bash scripts/tests/test-longhorn-engine-image-baseline-context.sh
-          shellcheck scripts/tests/test-longhorn-elastic-eviction-guard.sh
-          bash scripts/tests/test-longhorn-elastic-eviction-guard.sh
-          shellcheck scripts/guard-longhorn-ui-baseline-context.sh scripts/tests/test-guard-longhorn-ui-baseline-context.sh scripts/tests/test-longhorn-ui-baseline-context.sh
-          bash scripts/tests/test-guard-longhorn-ui-baseline-context.sh
-          bash scripts/tests/test-longhorn-ui-baseline-context.sh
+        run: bash tests/cluster-policies/storage.sh
 
       - name: ⚖️ Validate cluster policies (observability)
         if: matrix.suite == 'observability'
-        run: |
-          shellcheck scripts/tests/test-audit-privileged-rbac.sh
-          bash scripts/tests/test-audit-privileged-rbac.sh
-          shellcheck scripts/tests/test-kyverno-umami-mutation-rbac.sh
-          bash scripts/tests/test-kyverno-umami-mutation-rbac.sh
-          shellcheck scripts/tests/test-kyverno-github-team-report-rbac.sh
-          bash scripts/tests/test-kyverno-github-team-report-rbac.sh
-          shellcheck scripts/tests/test-cilium-hubble-baseline-context.sh
-          bash scripts/tests/test-cilium-hubble-baseline-context.sh
-          shellcheck scripts/guard-coroot-baseline-context.sh scripts/tests/test-guard-coroot-baseline-context.sh
-          bash scripts/tests/test-guard-coroot-baseline-context.sh
-          shellcheck scripts/admit-coroot-baseline-context.sh scripts/tests/test-admit-coroot-baseline-context.sh
-          bash scripts/tests/test-admit-coroot-baseline-context.sh
+        run: bash tests/cluster-policies/observability.sh
       - name: 🔐 Verify the controller-owned tenant pull secret
         if: matrix.suite == 'observability'
         run: |
