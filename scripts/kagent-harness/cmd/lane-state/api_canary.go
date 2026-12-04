@@ -106,7 +106,7 @@ func checkAPICanaryReply(terminal []byte) error {
 		return errors.New("unexpected Claude API canary result")
 	}
 	if len(response.ModelUsage) != 1 || response.ModelUsage[apiCanaryModel].OutputTokens <= 0 {
-		return fmt.Errorf("Claude API canary requires output tokens from %s alone", apiCanaryModel)
+		return fmt.Errorf("canary requires Claude API output tokens from %s alone", apiCanaryModel)
 	}
 	return nil
 }
