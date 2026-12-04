@@ -56,6 +56,8 @@ inventory_owners() {
         # A failed dry-run never updates the inventory. The dependent roots
         # have not attempted the rejected revision. Use their shared last
         # successful inventory only to confirm an already unprotected owner.
+        # Ready observes the failed generation; status.observedGeneration
+        # can still describe their last successful reconciliation.
         def prior_inventories_after_failed_apply:
           (map(.status.lastAppliedRevision) | unique) as $previous |
           $allow_apps_health_failure and $verified_production_source and ($previous | length) == 1 and
@@ -67,7 +69,7 @@ inventory_owners() {
             .metadata.namespace == "flux-system" and .metadata.deletionTimestamp == null and (.spec.suspend // false) == false and
             .spec.sourceRef.kind == "OCIRepository" and .spec.sourceRef.name == "flux-system" and
             (.spec.sourceRef.namespace // "flux-system") == "flux-system" and $generation != null and
-            .status.observedGeneration == $generation and ($ready_conditions | length) == 1 and
+            ($ready_conditions | length) == 1 and
             $ready.observedGeneration == $generation and $ready.status == "False" and
             if .metadata.name == "infrastructure-controllers" then
               .status.lastAttemptedRevision == $revision and $ready.reason == "ReconciliationFailed" and

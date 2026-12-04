@@ -128,6 +128,7 @@ case "${1}" in
               .status.lastAppliedRevision=(if $test=="blocked-mixed-protection" and $stage=="infrastructure"
                 then $revision else $prior end) |
               .status.lastAttemptedRevision=(if $stage=="infrastructure-controllers" then $revision else $prior end) |
+              .status.observedGeneration=1 |
               .status.conditions=[{type:"Ready",status:"False",
                 observedGeneration:(if $test=="blocked-stale-protection" and $stage=="apps" then 1 else 2 end),
                 reason:(if $stage=="infrastructure-controllers" then "ReconciliationFailed" else "DependencyNotReady" end),
