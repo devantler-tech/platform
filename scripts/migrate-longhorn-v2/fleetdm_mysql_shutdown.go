@@ -63,7 +63,7 @@ func fleetDMMySQLHasShutdownLog(logs []byte, requestedAt, finished, observedAt t
 		fields := strings.Fields(string(line))
 		if len(fields) < 11 || fields[2] != "0" || fields[3] != "[System]" ||
 			fields[4] != "[MY-010910]" || fields[5] != "[Server]" ||
-			fields[7] != "Shutdown" || fields[8] != "complete" || fields[9] != "(mysqld" || fields[10] != "8.4.10)." {
+			fields[7] != "Shutdown" || fields[8] != "complete" || fields[9] != "(mysqld" || fields[10] != "8.4.10)" {
 			continue
 		}
 		emitted, runtimeErr := time.Parse(time.RFC3339Nano, fields[0])

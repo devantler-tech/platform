@@ -7,7 +7,7 @@ import (
 
 func TestFleetDMMySQLShutdownBindsTheOriginalProcess(t *testing.T) {
 	requested := time.Date(2026, 12, 3, 21, 28, 0, 0, time.UTC)
-	const log = "2026-12-03T21:28:01.100000000Z 2026-12-03T21:28:01.000000Z 0 [System] [MY-010910] [Server] /usr/sbin/mysqld: Shutdown complete (mysqld 8.4.10). MySQL Community Server - GPL."
+	const log = "2026-12-03T21:28:01.100000000Z 2026-12-03T21:28:01.000000Z 0 [System] [MY-010910] [Server] /usr/sbin/mysqld: Shutdown complete (mysqld 8.4.10) MySQL Community Server - GPL."
 	for _, trial := range []struct {
 		name      string
 		container func(object)
@@ -15,7 +15,8 @@ func TestFleetDMMySQLShutdownBindsTheOriginalProcess(t *testing.T) {
 	}{
 		{name: "clean original", log: log},
 		{name: "missing application shutdown", log: ""},
-		{name: "stale log", log: "2026-12-03T21:27:59.100000000Z 2026-12-03T21:27:59.000000Z 0 [System] [MY-010910] [Server] /usr/sbin/mysqld: Shutdown complete (mysqld 8.4.10). MySQL Community Server - GPL."},
+		{name: "stale log", log: "2026-12-03T21:27:59.100000000Z 2026-12-03T21:27:59.000000Z 0 [System] [MY-010910] [Server] /usr/sbin/mysqld: Shutdown complete (mysqld 8.4.10) MySQL Community Server - GPL."},
+		{name: "wrong server version", log: "2026-12-03T21:28:01.100000000Z 2026-12-03T21:28:01.000000Z 0 [System] [MY-010910] [Server] /usr/sbin/mysqld: Shutdown complete (mysqld 8.4.9) MySQL Community Server - GPL."},
 		{name: "termination by signal", log: log, container: func(status object) {
 			valueObject(status, "state", "terminated")["signal"] = float64(9)
 		}},

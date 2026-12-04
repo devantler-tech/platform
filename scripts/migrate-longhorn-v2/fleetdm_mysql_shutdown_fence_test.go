@@ -10,7 +10,7 @@ func TestFleetDMShutdownFinalizerBindsTheExactMySQLProcess(t *testing.T) {
 	run, source := "7100001", strings.Repeat("a", 40)
 	requested := time.Date(2026, 12, 3, 21, 28, 0, 0, time.UTC)
 	proof := &fleetDMShutdownReadback{requested: requested, observed: requested.Add(3 * time.Second),
-		log: []byte("2026-12-03T21:28:01.100000000Z 2026-12-03T21:28:01.000000Z 0 [System] [MY-010910] [Server] /usr/sbin/mysqld: Shutdown complete (mysqld 8.4.10).")}
+		log: []byte("2026-12-03T21:28:01.100000000Z 2026-12-03T21:28:01.000000Z 0 [System] [MY-010910] [Server] /usr/sbin/mysqld: Shutdown complete (mysqld 8.4.10) MySQL Community Server - GPL.")}
 	for _, drift := range []string{"", "changed pod", "restarted container", "other workflow", "origin already terminating"} {
 		t.Run(drift, func(t *testing.T) {
 			pod, binding, container := fleetDMMySQLShutdownFixture(requested)
