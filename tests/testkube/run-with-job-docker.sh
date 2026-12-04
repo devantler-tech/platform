@@ -12,7 +12,14 @@ if [[ "$PWD" != /data/repo || ! -d /data/artifacts ]]; then
   exit 2
 fi
 
-daemon_options=(--host=unix:///var/run/docker.sock --storage-driver=vfs)
+# Use the containerd image store for OCI fixtures and its copying snapshotter
+# inside the nested container's filesystem.
+daemon_options=(
+  --host=unix:///var/run/docker.sock
+  --feature containerd-snapshotter=true
+  --storage-driver=native
+  --userland-proxy-path=/usr/local/bin/docker-proxy
+)
 case "${TESTKUBE_DOCKER_NETWORK_MODE:-disabled}" in
   disabled) daemon_options+=(--iptables=false --bridge=none) ;;
   # The mail fixtures create their own internal Docker networks in this pod.
@@ -23,6 +30,7 @@ case "${TESTKUBE_DOCKER_NETWORK_MODE:-disabled}" in
     ;;
 esac
 
+groupadd --force docker
 useradd --create-home --groups docker platform-test
 chown -R platform-test:platform-test /data/repo /data/artifacts
 dockerd "${daemon_options[@]}" >/data/artifacts/docker.log 2>&1 &

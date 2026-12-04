@@ -68,7 +68,8 @@ spec:
           - |
             {
               apt-get update &&
-              apt-get install -y --no-install-recommends age docker.io iptables openssl shellcheck &&
+              apt-get install -y --no-install-recommends age iptables openssl shellcheck &&
+              bash tests/testkube/install-docker.sh &&
               bash tests/testkube/install-jq.sh &&
               bash tests/testkube/install-kubectl.sh &&
               GOBIN=/usr/local/bin go install github.com/mikefarah/yq/v4@v4.54.1 &&
