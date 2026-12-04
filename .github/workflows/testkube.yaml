@@ -2,23 +2,17 @@
 name: Testkube
 "on":
   workflow_dispatch:
-    inputs:
-      suite:
-        type: choice
-        description: Suite to execute
-        options: [go, talos, naming, overlays, rgd-templates]
-        default: go
 
 permissions:
   contents: read
 
 concurrency:
-  group: testkube-${{ github.ref }}-${{ inputs.suite }}
+  group: testkube-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   smtp:
-    name: Testkube suite (${{ inputs.suite }})
+    name: Platform tests in Testkube
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     defaults:
@@ -27,15 +21,7 @@ jobs:
     env:
       KUBE_CONTEXT: kind-platform-testkube
       TESTKUBE_VERSION: "2.16.0"
-      TESTKUBE_SUITE: ${{ inputs.suite }}
     steps:
-      - name: Validate the requested suite
-        run: |
-          case "$TESTKUBE_SUITE" in
-            go|talos|naming|overlays|rgd-templates) ;;
-            *) echo "::error::Unsupported Testkube suite"; exit 1 ;;
-          esac
-
       - name: Check out the tested revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,19 +50,15 @@ jobs:
           namespace: testkube
 
       - name: Run revision-bound Go and SMTP suites
-        if: env.TESTKUBE_SUITE == 'go'
         run: bash tests/testkube/run-go-suites.sh
 
       - name: Run the revision-bound Talos suite
-        if: env.TESTKUBE_SUITE == 'talos'
         run: bash tests/testkube/run-talos-suite.sh
 
       - name: Run the revision-bound manifest naming suite
-        if: env.TESTKUBE_SUITE == 'naming'
         run: bash tests/testkube/run-naming-suite.sh
 
       - name: Restore the kubeconform schema cache
-        if: env.TESTKUBE_SUITE == 'overlays'
         id: overlay-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -85,12 +67,10 @@ jobs:
           restore-keys: kubeconform-schema-cache-v1-
 
       - name: Stage verified KSail and cached schemas in the disposable node
-        if: env.TESTKUBE_SUITE == 'overlays'
         id: overlay-stage
         run: bash tests/testkube/manifest-cache.sh stage
 
       - name: Run the revision-bound manifest overlay suite
-        if: env.TESTKUBE_SUITE == 'overlays'
         run: bash tests/testkube/run-overlay-suite.sh
 
       - name: Collect schemas fetched by Testkube
@@ -106,14 +86,13 @@ jobs:
           key: ${{ steps.overlay-cache.outputs.cache-primary-key }}
 
       - name: Run the revision-bound nested template suite
-        if: env.TESTKUBE_SUITE == 'rgd-templates'
         run: bash tests/testkube/run-rgd-suite.sh
 
       - name: Retain Testkube execution evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: testkube-results-${{ env.TESTKUBE_SUITE }}-${{ github.run_attempt }}
+          name: testkube-results-${{ github.run_attempt }}
           path: ${{ runner.temp }}/testkube-results/
           retention-days: 7
 
