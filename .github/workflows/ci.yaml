@@ -198,6 +198,7 @@ jobs:
       bridge_validation: ${{ steps.filter.outputs.bridge_validation }}
       talos: ${{ steps.filter.outputs.talos }}
       manifest_naming: ${{ steps.filter.outputs.manifest_naming }}
+      manifest_overlays: ${{ steps.filter.outputs.manifest_overlays }}
       queue_receipt: ${{ steps.queue-receipt.outputs.receipt }}
       # Whether a queued change alters anything a production deploy can read; empty
       # on pull requests. The deploy job publishes unless this is an explicit
@@ -838,6 +839,14 @@ jobs:
               - 'tests/testkube/run-naming-suite.sh'
               - 'tests/testkube/run-checked-workflow.sh'
               - 'tests/testkube/workflows/manifest-naming.yaml'
+            manifest_overlays:
+              - 'ksail.yaml'
+              - 'ksail.prod.yaml'
+              - 'tests/manifests/validate-overlays.sh'
+              - 'tests/testkube/manifest-cache.sh'
+              - 'tests/testkube/run-overlay-suite.sh'
+              - 'tests/testkube/run-checked-workflow.sh'
+              - 'tests/testkube/workflows/manifest-overlays.yaml'
             talos:
               - 'talos/**'
               - 'talos-local/**'
@@ -3848,13 +3857,14 @@ jobs:
         run: bash tests/talos/validate.sh
 
   validate-talos-testkube:
-    name: Talos and manifest naming in Testkube
+    name: Talos and manifest checks in Testkube
     needs: [changes]
     if: >-
       github.event_name == 'merge_group' ||
       (github.event_name == 'pull_request' &&
         (needs.changes.outputs.talos == 'true' || needs.changes.outputs.k8s == 'true' ||
-          needs.changes.outputs.manifest_naming == 'true'))
+          needs.changes.outputs.manifest_naming == 'true' || needs.changes.outputs.bridge_validation == 'true' ||
+          needs.changes.outputs.manifest_overlays == 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -3867,6 +3877,7 @@ jobs:
       TESTKUBE_VERSION: "2.16.0"
       RUN_TALOS: ${{ github.event_name == 'merge_group' || needs.changes.outputs.talos == 'true' }}
       RUN_MANIFEST_NAMING: ${{ github.event_name == 'pull_request' && (needs.changes.outputs.k8s == 'true' || needs.changes.outputs.manifest_naming == 'true') }}
+      RUN_MANIFEST_OVERLAYS: ${{ github.event_name == 'pull_request' && (needs.changes.outputs.k8s == 'true' || needs.changes.outputs.bridge_validation == 'true' || needs.changes.outputs.manifest_overlays == 'true') }}
     steps:
       - name: Check out the tested revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -3902,6 +3913,36 @@ jobs:
       - name: Run the revision-bound manifest naming suite
         if: env.RUN_MANIFEST_NAMING == 'true'
         run: bash tests/testkube/run-naming-suite.sh
+
+      - name: Restore the kubeconform schema cache
+        if: env.RUN_MANIFEST_OVERLAYS == 'true'
+        id: overlay-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ksail/kubeconform
+          key: kubeconform-schema-cache-v1-testkube-${{ github.run_id }}
+          restore-keys: kubeconform-schema-cache-v1-
+
+      - name: Stage verified KSail and cached schemas in the disposable node
+        if: env.RUN_MANIFEST_OVERLAYS == 'true'
+        id: overlay-stage
+        run: bash tests/testkube/manifest-cache.sh stage
+
+      - name: Run the revision-bound manifest overlay suite
+        if: env.RUN_MANIFEST_OVERLAYS == 'true'
+        run: bash tests/testkube/run-overlay-suite.sh
+
+      - name: Collect schemas fetched by Testkube
+        if: "!cancelled() && steps.overlay-stage.outcome == 'success'"
+        id: overlay-collect
+        run: bash tests/testkube/manifest-cache.sh collect
+
+      - name: Save the kubeconform schema cache
+        if: "!cancelled() && steps.overlay-collect.outcome == 'success' && steps.overlay-cache.outputs.cache-hit != 'true'"
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ksail/kubeconform
+          key: ${{ steps.overlay-cache.outputs.cache-primary-key }}
 
       - name: Retain Testkube execution evidence
         if: always()

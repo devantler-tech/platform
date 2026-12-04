@@ -6,7 +6,7 @@ name: Testkube
       suite:
         type: choice
         description: Suite to execute
-        options: [go, talos, naming]
+        options: [go, talos, naming, overlays]
         default: go
 
 permissions:
@@ -32,7 +32,7 @@ jobs:
       - name: Validate the requested suite
         run: |
           case "$TESTKUBE_SUITE" in
-            go|talos|naming) ;;
+            go|talos|naming|overlays) ;;
             *) echo "::error::Unsupported Testkube suite"; exit 1 ;;
           esac
 
@@ -74,6 +74,36 @@ jobs:
       - name: Run the revision-bound manifest naming suite
         if: env.TESTKUBE_SUITE == 'naming'
         run: bash tests/testkube/run-naming-suite.sh
+
+      - name: Restore the kubeconform schema cache
+        if: env.TESTKUBE_SUITE == 'overlays'
+        id: overlay-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ksail/kubeconform
+          key: kubeconform-schema-cache-v1-testkube-${{ github.run_id }}
+          restore-keys: kubeconform-schema-cache-v1-
+
+      - name: Stage verified KSail and cached schemas in the disposable node
+        if: env.TESTKUBE_SUITE == 'overlays'
+        id: overlay-stage
+        run: bash tests/testkube/manifest-cache.sh stage
+
+      - name: Run the revision-bound manifest overlay suite
+        if: env.TESTKUBE_SUITE == 'overlays'
+        run: bash tests/testkube/run-overlay-suite.sh
+
+      - name: Collect schemas fetched by Testkube
+        if: "!cancelled() && steps.overlay-stage.outcome == 'success'"
+        id: overlay-collect
+        run: bash tests/testkube/manifest-cache.sh collect
+
+      - name: Save the kubeconform schema cache
+        if: "!cancelled() && steps.overlay-collect.outcome == 'success' && steps.overlay-cache.outputs.cache-hit != 'true'"
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ksail/kubeconform
+          key: ${{ steps.overlay-cache.outputs.cache-primary-key }}
 
       - name: Retain Testkube execution evidence
         if: always()
