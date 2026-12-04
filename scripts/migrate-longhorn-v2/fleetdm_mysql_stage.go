@@ -104,8 +104,30 @@ func (c client) openFleetDMStage(ctx context.Context, initial fleetDMStageRecord
 	default:
 		return errFleetDMStage
 	}
+	if r.Phase == "probe-requested" {
+		pod, err := c.findFleetDMStageProbe(ctx, r)
+		if err != nil {
+			return err
+		}
+		if pod != nil {
+			if !fleetDMStageProbeCreatedDuring(pod, previous) {
+				return errFleetDMStage
+			}
+			// The prior attempt may have created its probe before the
+			// journal advanced. Retain its identity and original attempt.
+			r.Probe, r.ProbeRun, r.Phase = benchmarkIdentity(pod), r.AttemptRun, "probe-started"
+		}
+	}
 	r.AttemptRun, r.AttemptSource = initial.Run, initial.Source
 	return c.advanceFleetDMStage(ctx, initial.Source, cm, r)
+}
+
+func fleetDMStageProbeCreatedDuring(pod, attempt object) bool {
+	created, err := time.Parse(time.RFC3339, text(pod, "metadata", "creationTimestamp"))
+	started, startErr := time.Parse(time.RFC3339, text(attempt, "run_started_at"))
+	finished, finishErr := time.Parse(time.RFC3339, text(attempt, "updated_at"))
+	return err == nil && startErr == nil && finishErr == nil && started.Before(finished) &&
+		!created.Before(started) && !created.After(finished)
 }
 
 func (c client) continueFleetDMStage(ctx context.Context, cm object, r fleetDMStageRecord) error {
