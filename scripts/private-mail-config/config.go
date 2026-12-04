@@ -52,6 +52,7 @@ type inputs struct {
 	// deployment's --hostname flag sets it; without it a stored listener is
 	// removed (implicitSubmissionRemoval).
 	implicitSubmission bool
+	enforceMTASTS      bool
 }
 
 // senderAuth declares the inbound sender checks. SPF and reverse-IP judge the
@@ -308,6 +309,10 @@ func render(v inputs) ([]byte, error) {
 		webAdmin["oauthClientId"] = nativeOIDCClientID
 		webAdmin["oauthScopes"] = map[string]bool{"urn:stalwart:oauth:scope:full": true}
 	}
+	mtaStsMode := "testing"
+	if v.enforceMTASTS {
+		mtaStsMode = "enforce"
+	}
 	operations = append(operations, []map[string]any{
 		// Address the exact ID returned by the upsert and replace the whole
 		// tagged permission object; a second upsert can reuse a stale lookup.
@@ -317,10 +322,9 @@ func render(v inputs) ([]byte, error) {
 			"privateKey":  map[string]any{"@type": "File", "filePath": "/etc/stalwart/tls/tls.key"},
 		}}),
 		update("SystemSettings", map[string]any{"defaultHostname": v.Hostname, "defaultDomainId": "#domain", "defaultCertificateId": "#mail-tls", "proxyTrustedNetworks": map[string]bool{}, "services": advertisedServices(v.webHostname)}),
-		// The MTA-STS policy senders fetch. Testing mode refuses nothing: a sender that
-		// cannot meet it still delivers. Upstream builds the hosts from its MX list,
-		// so they are named here, and a changed policy needs a new record id.
-		update("MtaSts", map[string]any{"mode": "testing", "maxAge": 7 * day, "mxHosts": map[string]bool{v.Hostname: true}}),
+		// Senders fetch this policy for the mail host. A deployment that changes
+		// the policy also changes the published record id.
+		update("MtaSts", map[string]any{"mode": mtaStsMode, "maxAge": 7 * day, "mxHosts": map[string]bool{v.Hostname: true}}),
 		// Named listeners are prepared while the recovery-only process ignores them.
 		// Public activation separately removes recovery mode and supplies TLS files.
 		upsert("NetworkListener", []string{"name"}, listeners),

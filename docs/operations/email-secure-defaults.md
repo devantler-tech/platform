@@ -35,6 +35,14 @@ was checked against the Stalwart v0.16.27 source. Production runs 1.2.1 since
 | Advertised services | MTA-STS policy for other mail servers | mode `testing`, lifetime seven days, the mail host only | Testing refuses nothing: a sender that cannot meet the policy still delivers. Upstream takes the hosts from its own MX list and lets the web interface change all three, so a drift would go unseen and no longer match the published record id. Read back exactly. A changed policy needs a new `_mta-sts` record id. |
 | HTTP | Upload endpoint | refused except at the maintainer's own upload URL | The endpoint ignores the JMAP permission list, and the access rule runs before sign-in, so it can only name the maintainer's account in the path. Another signed-in account can still store an unusable temporary upload there, counted against the maintainer's upload quota. On the first start of an empty store, before the account exists, uploads stay refused for everyone. |
 
+## MTA-STS enforcement
+
+After an external TLS report reaches the domain's report address, use
+`--mta-sts-enforce` for both setup and the drift check. Pair the new policy
+with a new `_mta-sts` record ID in the DNS endpoint, its admission rule and
+the rendered policy test. Use a fresh ID when rolling back to testing mode
+so senders refresh their cached policy.
+
 ## Web pages behind the GitHub sign-on
 
 People sign in with GitHub before they reach the mail server's own sign-in,
