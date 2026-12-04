@@ -9,7 +9,9 @@ readonly CI_WORKFLOW="${RGD_WIRING_CI_WORKFLOW:-${REPO_ROOT}/.github/workflows/c
 readonly MAIN_WORKFLOW="${RGD_WIRING_MAIN_WORKFLOW:-${REPO_ROOT}/.github/workflows/validate-main.yaml}"
 readonly CD_WORKFLOW="${RGD_WIRING_CD_WORKFLOW:-${REPO_ROOT}/.github/workflows/cd.yaml}"
 readonly DR_WORKFLOW="${RGD_WIRING_DR_WORKFLOW:-${REPO_ROOT}/.github/workflows/dr-rebuild.yaml}"
+readonly TESTKUBE_WORKFLOW="${RGD_WIRING_TESTKUBE_WORKFLOW:-${REPO_ROOT}/tests/testkube/workflows/rgd-templates.yaml}"
 readonly SETUP_TRIVY="aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567"
+readonly SETUP_TESTKUBE="kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0"
 readonly BEHAVIORAL_RUN=$'shellcheck scripts/scan-rgd-templates.sh scripts/tests/test-rgd-template-static-scan.sh\nbash scripts/tests/test-rgd-template-static-scan.sh\n'
 readonly WIRING_RUN=$'shellcheck scripts/tests/test-rgd-template-static-scan-wiring.sh\nbash scripts/tests/test-rgd-template-static-scan-wiring.sh\n'
 YAML_PARSER_INSTALL="$(
@@ -32,6 +34,7 @@ ci_workflow_json="$(yq -o=json -I=0 '.' "$CI_WORKFLOW")"
 main_workflow_json="$(yq -o=json -I=0 '.' "$MAIN_WORKFLOW")"
 cd_workflow_json="$(yq -o=json -I=0 '.' "$CD_WORKFLOW")"
 dr_workflow_json="$(yq -o=json -I=0 '.' "$DR_WORKFLOW")"
+testkube_workflow_json="$(yq -o=json -I=0 '.' "$TESTKUBE_WORKFLOW")"
 k8s_filter_json="$(yq -o=json -I=0 '
   (.jobs.changes.steps[] | select(.id == "filter").with.filters) |
   from_yaml | .k8s
@@ -63,7 +66,6 @@ check_scanner_go() {
       and $setups[0] < $scans[0]
   ' <<<"$workflow" >/dev/null || fail "$label scanner lacks unconditional checkout-bound Go setup before execution"
 }
-check_scanner_go "$ci_workflow_json" validate-rgd-templates go.mod PR
 check_scanner_go "$ci_workflow_json" validate-rgd-templates-merge-group scripts/tests/webapp-compiler/go.mod merge-group
 check_scanner_go "$ci_workflow_json" heal-prod-on-failure go.mod heal
 check_scanner_go "$main_workflow_json" validate-rgd-templates go.mod main
@@ -92,7 +94,6 @@ check_scanner_parser() {
       and $compilers[0] < $parsers[0] and $parsers[0] < $scans[0]
   ' <<<"$workflow" >/dev/null || fail "$label scanner lacks the reviewed YAML parser before execution"
 }
-check_scanner_parser "$ci_workflow_json" validate-rgd-templates PR
 check_scanner_parser "$ci_workflow_json" validate-rgd-templates-merge-group merge-group
 check_scanner_parser "$ci_workflow_json" heal-prod-on-failure heal
 check_scanner_parser "$main_workflow_json" validate-rgd-templates main
@@ -125,29 +126,54 @@ jq -e --argjson required_inputs '[
 ' <<<"$k8s_filter_json" >/dev/null ||
   fail "ci.yaml does not route every RGD gate input through k8s validation"
 
-jq -e --arg setup "$SETUP_TRIVY" --arg behavior_run "$BEHAVIORAL_RUN" '
+jq -e --arg setup "$SETUP_TESTKUBE" '
+  def unconditional:
+    ((.["continue-on-error"] // false) == false) and (has("if") | not);
   .jobs["validate-rgd-templates"] as $gate
+  | ["actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+     "bash .github/scripts/setup-ksail.sh", "bash tests/testkube/start-runner.sh", $setup,
+     "bash tests/testkube/run-rgd-suite.sh"] as $required_steps
+  | ($gate.steps | map(.run // .uses // "")) as $route
   | (($gate.if // "") ==
-      "github.event_name == '\''pull_request'\'' && needs.changes.outputs.k8s == '\''true'\''")
+      "github.event_name == '\''pull_request'\'' && (needs.changes.outputs.k8s == '\''true'\'' || needs.changes.outputs.rgd_testkube == '\''true'\'')")
   and (($gate["continue-on-error"] // false) == false)
   and ($gate.needs == ["changes"])
   and ($gate.permissions == {"contents": "read"})
-  and any($gate.steps[];
-      (.uses // "") == $setup and .with.version == "v0.74.0"
-      and .with.cache == true
-      and ((.["continue-on-error"] // false) == false)
-      and (has("if") | not))
-  and any($gate.steps[];
-      (.run // "") == $behavior_run
-      and ((.["continue-on-error"] // false) == false)
-      and (has("if") | not))
+  and all($required_steps[]; . as $required |
+    ([$gate.steps[] | select((.run // .uses // "") == $required and unconditional)] | length) == 1)
+  and ($required_steps | map(. as $required | $route | index($required)) | . == sort)
+  and any($gate.steps[]; .uses == $required_steps[0] and .with["persist-credentials"] == false)
+  and any($gate.steps[]; .uses == $setup and .with == {version: "2.16.0", namespace: "testkube"})
   and (.jobs.validate.needs | index("validate-rgd-templates") == null)
   and (.jobs["deploy-prod"].needs | index("validate-rgd-templates") == null)
   and (.jobs["ci-required-checks"].needs | index("validate-rgd-templates") != null)
   and any(.jobs["ci-required-checks"].steps[];
     (.with["job-results"] // "") | contains("${{ needs.validate-rgd-templates.result }}"))
 ' <<<"$ci_workflow_json" >/dev/null ||
-  fail "the independent pull-request job does not retain the required pinned RGD behavioral gate"
+  fail "the independent pull-request job does not retain the required pinned Testkube route"
+
+go_version="$(awk '$1 == "go" {print $2; exit}' "$REPO_ROOT/go.mod")"
+jq -e --arg image_prefix "docker.io/library/golang:$go_version-bookworm@sha256:" '
+  .kind == "TestWorkflow"
+  and .metadata.name == "platform-rgd-templates"
+  and .spec.content.git.revision == "{{ config.revision }}"
+  and .spec.container.workingDir == "/data/repo"
+  and (.spec.container.image | startswith($image_prefix) and
+    (ltrimstr($image_prefix) | test("^[a-f0-9]{64}$")))
+  and any(.spec.steps[];
+    (.run.shell // "" | contains("test \"$actual_revision\" = \"$EXPECTED_REVISION\""))
+    and (has("condition") | not))
+  and any(.spec.steps[];
+    .run.command == ["bash", "-e", "-u", "-o", "pipefail", "-c"]
+    and any(.run.args[]?; contains("bash tests/testkube/install-rgd-tools.sh &&\n") and
+      contains("bash tests/manifests/validate-rgd-templates.sh"))
+    and (has("condition") | not))
+' <<<"$testkube_workflow_json" >/dev/null ||
+  fail "the pull-request Testkube definition does not retain the revision-bound pinned scanner"
+grep -Fxq 'GOBIN=/usr/local/bin go install github.com/mikefarah/yq/v4@v4.54.1' "$REPO_ROOT/tests/testkube/install-rgd-tools.sh" ||
+  fail "the Testkube scanner does not install the reviewed YAML parser"
+grep -Fxq 'bash scripts/tests/test-rgd-template-static-scan.sh' "$REPO_ROOT/tests/manifests/validate-rgd-templates.sh" ||
+  fail "the Testkube scanner does not exercise the behavioral controls"
 
 jq -e --arg setup "$SETUP_TRIVY" --arg behavior_run "$BEHAVIORAL_RUN" '
   .jobs["validate-rgd-templates-merge-group"] as $gate
@@ -270,7 +296,6 @@ if [ "${RGD_WIRING_SKIP_ABLATIONS:-false}" != "true" ]; then
   # Each real route must reject a missing, late, skipped, suppressed or unrelated
   # compiler setup. Run the complete wiring validator against each mutated file.
   for route in \
-    'ci|validate-rgd-templates|PR' \
     'ci|validate-rgd-templates-merge-group|merge-group' \
     'ci|heal-prod-on-failure|heal' \
     'main|validate-rgd-templates|main' \
@@ -358,8 +383,9 @@ if [ "${RGD_WIRING_SKIP_ABLATIONS:-false}" != "true" ]; then
     '.jobs."validate-rgd-templates".needs += ["validate"]' \
     '.jobs."validate-rgd-templates".permissions.contents = "write"' \
     '.jobs."validate-rgd-templates".if = false' \
-    '(.jobs."validate-rgd-templates".steps[] | select(.uses == "aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567")).if = false' \
-    '(.jobs."validate-rgd-templates".steps[] | select((.run // "") | contains("bash scripts/tests/test-rgd-template-static-scan.sh"))).continue-on-error = true' \
+    '(.jobs."validate-rgd-templates".steps[] | select((.uses // "") | test("^kubeshop/setup-testkube@"))).if = false' \
+    '(.jobs."validate-rgd-templates".steps[] | select(.run == "bash tests/testkube/run-rgd-suite.sh")).continue-on-error = true' \
+    '.jobs."validate-rgd-templates".steps |= reverse' \
     '.jobs."ci-required-checks".needs |= map(select(. != "validate-rgd-templates"))' \
     '(.jobs."ci-required-checks".steps[] | select(has("with"))).with."job-results" = "${{ needs.validate.result }}"'; do
     pr_ablation_index=$((pr_ablation_index + 1))
@@ -370,6 +396,24 @@ if [ "${RGD_WIRING_SKIP_ABLATIONS:-false}" != "true" ]; then
       RGD_WIRING_SKIP_ABLATIONS=true "$0" >"${ablation_work}/pr-${pr_ablation_index}.log" 2>&1; then
       fail "the wiring validator accepted unsafe PR scan mutation ${pr_ablation_index}"
     fi
+  done
+
+  testkube_ablation_index=0
+  for mutation in \
+    '.spec.container.image = "golang:latest"' \
+    '.spec.content.git.revision = "main"' \
+    '.spec.steps[0].run.shell = "exit 0"' \
+    '.spec.steps[1].run.args = ["exit 0"]'; do
+    testkube_ablation_index=$((testkube_ablation_index + 1))
+    testkube_fixture="${ablation_work}/testkube-${testkube_ablation_index}.yaml"
+    cp "$TESTKUBE_WORKFLOW" "$testkube_fixture"
+    yq -i "$mutation" "$testkube_fixture"
+    if RGD_WIRING_TESTKUBE_WORKFLOW="$testkube_fixture" \
+      RGD_WIRING_SKIP_ABLATIONS=true "$0" >"${ablation_work}/testkube-refused.log" 2>&1; then
+      fail "the wiring validator accepted unsafe Testkube mutation ${testkube_ablation_index}"
+    fi
+    grep -Fq 'the pull-request Testkube definition does not retain' "${ablation_work}/testkube-refused.log" ||
+      fail "the Testkube mutation failed for an unrelated reason"
   done
 
   suppressed_wiring_step_workflow="${ablation_work}/ci-wiring-step-continue-on-error.yaml"

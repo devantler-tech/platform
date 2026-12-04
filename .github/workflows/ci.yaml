@@ -2114,42 +2114,57 @@ jobs:
   validate-rgd-templates:
     name: 🔬 Validate Nested RGD Templates
     needs: [changes]
-    if: github.event_name == 'pull_request' && needs.changes.outputs.k8s == 'true'
+    if: >-
+      github.event_name == 'pull_request' &&
+      (needs.changes.outputs.k8s == 'true' || needs.changes.outputs.rgd_testkube == 'true')
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
+    env:
+      KUBE_CONTEXT: kind-platform-testkube
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: ⚙️ Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
+      - name: Select a job-owned Kubernetes config
+        run: |
+          {
+            printf 'KUBECONFIG=%s/platform-testkube/kubeconfig\n' "$RUNNER_TEMP"
+            printf 'KSAIL_CONFIG=%s/platform-testkube/ksail.yaml\n' "$RUNNER_TEMP"
+          } >> "$GITHUB_ENV"
 
-      - name: 📌 Install the reviewed YAML parser
+      - name: Install KSail
         env:
-          GOBIN: ${{ runner.temp }}/platform-validation-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
-          PATH="$GOBIN:$PATH" yq --version
+          KSAIL_VERSION: "7.216.59"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-ksail.sh
 
-      - name: ⚙️ Setup Trivy for nested RGD templates
-        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+      - name: Start the isolated Kubernetes cluster
+        run: bash tests/testkube/start-runner.sh
+
+      - name: Set up the Testkube CLI
+        uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1
         with:
-          version: v0.74.0
-          cache: true
+          version: "2.16.0"
+          namespace: testkube
 
-      - name: 🔬 Validate nested RGD workload templates
-        # Extract every nested template, scan without the repository ignorefile,
-        # and retain the complete findings ratchet and behavioral controls.
-        run: |
-          shellcheck scripts/scan-rgd-templates.sh scripts/tests/test-rgd-template-static-scan.sh
-          bash scripts/tests/test-rgd-template-static-scan.sh
+      - name: Run the revision-bound nested template suite
+        run: bash tests/testkube/run-rgd-suite.sh
+
+      - name: Retain Testkube execution evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: testkube-results-rgd-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/testkube-results/
+          retention-days: 7
+
+      - name: Delete the isolated cluster
+        if: always()
+        run: bash tests/testkube/stop-runner.sh
 
   validate:
     name: 🧪 Validate Manifests
@@ -3780,7 +3795,7 @@ jobs:
       (github.event_name == 'pull_request' &&
         (needs.changes.outputs.talos == 'true' || needs.changes.outputs.k8s == 'true' ||
           needs.changes.outputs.manifest_naming == 'true' || needs.changes.outputs.bridge_validation == 'true' ||
-          needs.changes.outputs.manifest_overlays == 'true' || needs.changes.outputs.rgd_testkube == 'true'))
+          needs.changes.outputs.manifest_overlays == 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     permissions:
@@ -3794,7 +3809,7 @@ jobs:
       RUN_TALOS: ${{ github.event_name == 'merge_group' || needs.changes.outputs.talos == 'true' }}
       RUN_MANIFEST_NAMING: ${{ github.event_name == 'pull_request' && (needs.changes.outputs.k8s == 'true' || needs.changes.outputs.manifest_naming == 'true') }}
       RUN_MANIFEST_OVERLAYS: ${{ github.event_name == 'pull_request' && (needs.changes.outputs.k8s == 'true' || needs.changes.outputs.bridge_validation == 'true' || needs.changes.outputs.manifest_overlays == 'true') }}
-      RUN_RGD_TEMPLATES: ${{ needs.changes.outputs.k8s == 'true' || needs.changes.outputs.rgd_testkube == 'true' }}
+      RUN_RGD_TEMPLATES: ${{ github.event_name == 'merge_group' && (needs.changes.outputs.k8s == 'true' || needs.changes.outputs.rgd_testkube == 'true') }}
     steps:
       - name: Check out the tested revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -4812,13 +4827,14 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           K8S_CHANGED: ${{ needs.changes.outputs.k8s }}
+          RGD_SUITE_CHANGED: ${{ needs.changes.outputs.rgd_testkube }}
           RGD_RESULT: ${{ needs.validate-rgd-templates.result }}
         run: |
           case "$EVENT_NAME" in
             pull_request)
-              case "$K8S_CHANGED" in
-                true) expected=success ;;
-                false) expected=skipped ;;
+              case "$K8S_CHANGED:$RGD_SUITE_CHANGED" in
+                true:true | true:false | false:true) expected=success ;;
+                false:false) expected=skipped ;;
                 *) echo '::error::Cannot determine nested-template validation selection'; exit 1 ;;
               esac
               ;;

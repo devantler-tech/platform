@@ -15,7 +15,7 @@ func rgdJobBoundary(jobs map[string]fluxBridgeJob) error {
 	if !exists {
 		return fmt.Errorf("missing independent PR nested-template validation")
 	}
-	if strings.Join(strings.Fields(job.If), " ") != "github.event_name == 'pull_request' && needs.changes.outputs.k8s == 'true'" ||
+	if strings.Join(strings.Fields(job.If), " ") != "github.event_name == 'pull_request' && (needs.changes.outputs.k8s == 'true' || needs.changes.outputs.rgd_testkube == 'true')" ||
 		!slices.Equal(job.Needs, []string{"changes"}) || job.Continue != nil {
 		return fmt.Errorf("nested-template selection or independence changed")
 	}
@@ -102,20 +102,23 @@ func TestRGDJobRequiredResult(t *testing.T) {
 	}
 	if guard == nil || guard.If != "" || guard.Continue != nil ||
 		guard.Env["EVENT_NAME"] != "${{ github.event_name }}" ||
-		guard.Env["K8S_CHANGED"] != "${{ needs.changes.outputs.k8s }}" {
+		guard.Env["K8S_CHANGED"] != "${{ needs.changes.outputs.k8s }}" ||
+		guard.Env["RGD_SUITE_CHANGED"] != "${{ needs.changes.outputs.rgd_testkube }}" {
 		t.Fatal("missing unconditional nested-template guard or real selection bindings")
 	}
-	for _, selection := range []struct{ event, k8s, want string }{
-		{"pull_request", "true", "success"}, {"pull_request", "false", "skipped"},
-		{"pull_request", "", ""}, {"pull_request", "unknown", ""},
-		{"merge_group", "true", "skipped"}, {"merge_group", "", "skipped"},
-		{"push", "true", ""}, {"", "true", ""},
+	for _, selection := range []struct{ event, k8s, suite, want string }{
+		{"pull_request", "true", "true", "success"}, {"pull_request", "true", "false", "success"},
+		{"pull_request", "false", "true", "success"}, {"pull_request", "false", "false", "skipped"},
+		{"pull_request", "", "true", ""}, {"pull_request", "unknown", "false", ""},
+		{"pull_request", "true", "", ""}, {"pull_request", "false", "unknown", ""},
+		{"merge_group", "true", "true", "skipped"}, {"merge_group", "", "", "skipped"},
+		{"push", "true", "false", ""}, {"", "true", "false", ""},
 	} {
 		for _, result := range []string{"success", "failure", "cancelled", "skipped", "", "unknown"} {
-			t.Run(selection.event+"/"+selection.k8s+"/"+result, func(t *testing.T) {
+			t.Run(selection.event+"/"+selection.k8s+"/"+selection.suite+"/"+result, func(t *testing.T) {
 				command := exec.Command("bash", "-e", "-o", "pipefail", "-c", guard.Run)
 				command.Env = append(os.Environ(), "EVENT_NAME="+selection.event,
-					"K8S_CHANGED="+selection.k8s, "RGD_RESULT="+result)
+					"K8S_CHANGED="+selection.k8s, "RGD_SUITE_CHANGED="+selection.suite, "RGD_RESULT="+result)
 				output, err := command.CombinedOutput()
 				wantPass := selection.want != "" && result == selection.want
 				if (err == nil) != wantPass {
