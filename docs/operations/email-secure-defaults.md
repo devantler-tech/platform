@@ -145,6 +145,16 @@ Declare the agent's mail aliases in `agentAliases` in the encrypted settings. Ea
 alias belongs to the existing agent mailbox. SMTP still limits the agent to the
 maintainer when it signs in with the primary address or an alias.
 
+To make a new address the agent's sole primary address, set `agent` to the new
+local part and `agentPreviousName` to the previous primary local part. Leave
+`agentAliases` empty. Setup reuses the existing account ID, removes the promoted
+alias and binds the recipient restriction to the new address. Update the account
+name in the agent's Keychain item and verify SMTP and JMAP with the new address.
+For a protected rollback, install the rollback settings with the same bootstrap
+image before activation. Set `agent` to the original primary and
+`agentPreviousName` to the rollout primary. If the rollout primary was an alias
+before the rename, list it as the sole `agentAliases` entry in the rollback settings.
+
 It requires `settings.json`, `drift-api-key`, `relay-username` and
 `maintainer-aliases`. A dedicated namespaced store projects the key from OpenBao.
 Create and verify a replacement key before retiring the old one. The check waits
