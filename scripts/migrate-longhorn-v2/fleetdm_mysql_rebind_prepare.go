@@ -24,17 +24,11 @@ func (c client) createNextFleetDMRebindFenceAsset(ctx context.Context, cm object
 		record.Rebind.Binding != (benchmarkResource{}) || c.context != "admin@prod" {
 		return errors.Join(err, errFleetDMCutoverJournal)
 	}
-	desired, err := fleetDMMySQLClaimFence(record.Run, record.Source, record.Witness.Stage.PV.Name)
+	kind, key, desired, err := fleetDMRebindFenceAsset(record)
 	if err != nil {
 		return err
 	}
 	owner, name := record.Run+":"+record.Source, text(desired, "metadata", "name")
-	kind, key := keeperPolicyKind, "policy"
-	if record.Rebind.Policy != (benchmarkResource{}) {
-		kind, key = keeperBindingKind, "binding"
-		desired = benchmarkDenyBinding(name, record.Rebind.Policy.UID)
-		valueObject(desired, "metadata")["annotations"] = object{fleetDMCopyOwner: owner}
-	}
 	current, err := c.get(ctx, kind, "", name, true)
 	if err != nil || current != nil {
 		return errors.Join(err, errFleetDMCutoverJournal)
@@ -60,13 +54,31 @@ func (c client) createNextFleetDMRebindFenceAsset(ctx context.Context, cm object
 	if err != nil || decoded != record {
 		return errors.Join(err, errFleetDMCutoverJournal)
 	}
-	record.Rebind.Pending = ""
-	if key == "policy" {
-		record.Rebind.Policy = benchmarkIdentity(created)
-	} else {
-		record.Rebind.Binding = benchmarkIdentity(created)
-	}
+	record.Rebind = record.Rebind.withFenceAsset(key, benchmarkIdentity(created))
 	return c.advanceFleetDMCutover(ctx, pending, record)
+}
+
+func fleetDMRebindFenceAsset(record fleetDMCutoverRecord) (string, string, object, error) {
+	desired, err := fleetDMMySQLClaimFence(record.Run, record.Source, record.Witness.Stage.PV.Name)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if record.Rebind.Policy == (benchmarkResource{}) {
+		return keeperPolicyKind, "policy", desired, nil
+	}
+	desired = benchmarkDenyBinding(text(desired, "metadata", "name"), record.Rebind.Policy.UID)
+	valueObject(desired, "metadata")["annotations"] = object{fleetDMCopyOwner: record.Run + ":" + record.Source}
+	return keeperBindingKind, "binding", desired, nil
+}
+
+func (r fleetDMRebindCheckpoint) withFenceAsset(key string, identity benchmarkResource) fleetDMRebindCheckpoint {
+	r.Pending = ""
+	if key == "policy" {
+		r.Policy = identity
+	} else {
+		r.Binding = identity
+	}
+	return r
 }
 
 func (c client) verifyFleetDMRebindFence(ctx context.Context, record fleetDMCutoverRecord) error {

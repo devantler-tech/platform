@@ -89,21 +89,25 @@ func (c client) createNextFleetDMCopyAsset(ctx context.Context, cm object) error
 	if err != nil || checkpoint != record {
 		return errors.Join(err, errFleetDMCutoverJournal)
 	}
-	identity := benchmarkIdentity(created)
-	record.Copy.Pending = ""
+	record.Copy = record.Copy.withAsset(key, benchmarkIdentity(created))
+	return c.advanceFleetDMCutover(ctx, pending, record)
+}
+
+func (r fleetDMCopyCheckpoint) withAsset(key string, identity benchmarkResource) fleetDMCopyCheckpoint {
+	r.Pending = ""
 	switch key {
 	case "policy":
-		record.Copy.Policy = identity
+		r.Policy = identity
 	case "binding":
-		record.Copy.Binding = identity
+		r.Binding = identity
 	case "isolation":
-		record.Copy.Isolation = identity
+		r.Isolation = identity
 	case "gate":
-		record.Copy.Gate = identity
+		r.Gate = identity
 	case "pod":
-		record.Copy.Pod = identity
+		r.Pod = identity
 	}
-	return c.advanceFleetDMCutover(ctx, pending, record)
+	return r
 }
 
 func (c client) readAndProveFleetDMCopyFence(ctx context.Context, record fleetDMCutoverRecord, roster []benchmarkAPIServer) (benchmarkAdmissionEpoch, error) {

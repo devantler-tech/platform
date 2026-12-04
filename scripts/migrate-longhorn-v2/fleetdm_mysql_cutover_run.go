@@ -143,6 +143,7 @@ func (c client) resumeFleetDMCutover(ctx context.Context, cm object, run, source
 		proposed := record
 		if proposed.Recovery == "" {
 			proposed.Recovery = fleetDMOriginalRecoveryRequested
+			proposed.Copy.Pending, proposed.Rebind.Pending = "", ""
 		}
 		if !proposed.valid() || proposed.Recovery == fleetDMOriginalRecoveryComplete {
 			return errFleetDMCutoverJournal
@@ -165,8 +166,27 @@ func (c client) resumeFleetDMCutover(ctx context.Context, cm object, run, source
 			return errors.Join(err, errFleetDMCutoverJournal)
 		}
 	}
+	recovered, err := c.reconcileFleetDMPendingAsset(ctx, record, restoreOriginal)
+	if err != nil {
+		return err
+	}
 	record.AttemptRun, record.AttemptSource = run, source
-	return c.advanceFleetDMCutover(ctx, cm, record)
+	if err := c.advanceFleetDMCutover(ctx, cm, record); err != nil {
+		return err
+	}
+	recovered.AttemptRun, recovered.AttemptSource = run, source
+	if recovered == record {
+		return nil
+	}
+	current, err := c.get(ctx, "configmap", fleetDMCutoverJournalNamespace, fleetDMCutoverJournalName, false)
+	if err != nil || benchmarkIdentity(current) != benchmarkIdentity(cm) {
+		return errors.Join(err, errFleetDMCutoverJournal)
+	}
+	bound, err := readFleetDMCutoverRecord(current)
+	if err != nil || bound != record {
+		return errors.Join(err, errFleetDMCutoverJournal)
+	}
+	return c.advanceFleetDMCutover(ctx, current, recovered)
 }
 
 func (c client) continueFleetDMCutover(ctx context.Context, cm object, record fleetDMCutoverRecord) error {

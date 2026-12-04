@@ -48,6 +48,9 @@ func (r fleetDMCutoverRecord) acceptsOriginalRecovery(next fleetDMCutoverRecord)
 	switch r.Recovery {
 	case "":
 		r.Recovery = fleetDMOriginalRecoveryRequested
+		// A terminal retry may close an unfulfilled request after reading back
+		// the named asset as absent. Already-recorded asset identities stay put.
+		r.Copy.Pending, r.Rebind.Pending = "", ""
 	case fleetDMOriginalRecoveryRequested:
 		r.Recovery = fleetDMOriginalRecoveryStarted
 	case fleetDMOriginalRecoveryStarted:
