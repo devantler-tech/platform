@@ -20,25 +20,17 @@ jobs:
         shell: bash
     env:
       KUBE_CONTEXT: kind-platform-testkube
-      TESTKUBE_VERSION: "2.16.0"
     steps:
       - name: Check out the tested revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Select a job-owned Kubernetes config
-        run: |
-          {
-            printf 'KUBECONFIG=%s/platform-testkube/kubeconfig\n' "$RUNNER_TEMP"
-            printf 'KSAIL_CONFIG=%s/platform-testkube/ksail.yaml\n' "$RUNNER_TEMP"
-          } >> "$GITHUB_ENV"
-
-      - name: Install KSail
+      - name: Prepare the isolated runner environment
         env:
           KSAIL_VERSION: "7.216.59"
           GITHUB_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/setup-ksail.sh
+        run: bash tests/testkube/prepare-runner-environment.sh
 
       - name: Start the isolated Kubernetes cluster
         run: bash tests/testkube/start-runner.sh
@@ -46,7 +38,7 @@ jobs:
       - name: Set up the Testkube CLI
         uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1
         with:
-          version: ${{ env.TESTKUBE_VERSION }}
+          version: "2.16.0"
           namespace: testkube
 
       - name: Run revision-bound Go and SMTP suites
@@ -54,6 +46,9 @@ jobs:
 
       - name: Run the revision-bound Talos suite
         run: bash tests/testkube/run-talos-suite.sh
+
+      - name: Run the revision-bound Kubernetes and Talos compatibility suite
+        run: bash tests/testkube/run-talos-compatibility-suite.sh
 
       - name: Run the revision-bound manifest naming suite
         run: bash tests/testkube/run-naming-suite.sh
