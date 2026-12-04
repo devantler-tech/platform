@@ -42,7 +42,7 @@ iam.aws.m.upbound.io/v1beta1|AccessKey|aws|business-site-smtp bd2f3c05c077842bef
 
 iam.aws.m.upbound.io/v1beta1|AccessKey|aws|email-smtp 22ff8010a4298f2b19a2829a65c383f27fd737b2aed7b096f22814ad73a2f240
 
-iam.aws.m.upbound.io/v1beta1|Policy|aws|business-site-smtp-send c18118edf62d1b5536b9d5b72c4e5cbcff8a03b3e79dc65cf1a3c3160e548c8d
+iam.aws.m.upbound.io/v1beta1|Policy|aws|business-site-smtp-send cf336c5f48020662589232d0ded88073bc9df7d2df82e14e98146694e42f67aa
 
 iam.aws.m.upbound.io/v1beta1|Policy|aws|eks-ci-smoke-boundary 019210611429956763cab81a883bc6cf1faf53caf89b5e9274e8ec69cad01b66
 
