@@ -35,10 +35,12 @@ inventory_owners() {
       get kustomizations.kustomize.toolkit.fluxcd.io apps infrastructure infrastructure-controllers -o json |
       jq -e --arg revision "${revision}" --argjson allow_apps_health_failure "${allow_apps_health_failure}" '
         # Flux records the inventory after apply and prune, before health checks.
+        # The conditions observe the failed generation even when status keeps
+        # the last successful generation.
         def apps_inventory_applied:
           .metadata.generation as $generation |
           $allow_apps_health_failure and .metadata.name == "apps" and $generation != null and
-          .status.observedGeneration == $generation and .status.lastAttemptedRevision == $revision and
+          .status.lastAttemptedRevision == $revision and
           ([.status.conditions[] | select(.observedGeneration == $generation and .status == "False" and
             .reason == "HealthCheckFailed") | .type] | sort) == ["Healthy", "Ready"];
         .items |

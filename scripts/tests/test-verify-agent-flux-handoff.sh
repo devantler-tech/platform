@@ -99,7 +99,9 @@ case "${1}" in
             (if $test=="apps-apply-failed-existing-protection" then "ReconciliationFailed"
              else "HealthCheckFailed" end) as $reason |
             (if $test=="apps-unobserved-existing-protection" then 1 else 2 end) as $observed |
-            {metadata:{name:$stage,generation:2}, status:{observedGeneration:$observed, lastAppliedRevision:
+            {metadata:{name:$stage,generation:2}, status:{observedGeneration:
+                (if $unready and $test=="apps-new-generation-existing-protection" then 1 else $observed end),
+              lastAppliedRevision:
                 (if $unready or ($test=="stale-store" and $stage=="apps") then "stale" else $revision end),
               lastAttemptedRevision:$attempt,
               conditions:(if $unready then [
@@ -210,6 +212,8 @@ if verify before-publish previous-owner-protection; then
 fi
 
 verify before-publish apps-health-failed-existing-protection
+verify after-reconcile already-released-protection
+verify before-publish apps-new-generation-existing-protection
 verify after-reconcile already-released-protection
 for bad in apps-health-failed-release-protection apps-health-failed-new-store apps-stale-existing-protection \
   apps-unobserved-existing-protection apps-apply-failed-existing-protection apps-duplicate-existing-protection \
