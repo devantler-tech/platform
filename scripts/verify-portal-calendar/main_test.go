@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -12,7 +13,10 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
+	clientconfig "k8s.io/client-go/tools/clientcmd/api"
 )
 
 const (
@@ -24,19 +28,59 @@ const (
 	secretURL      = "/api/v1/namespaces/business-site/secrets/" + fixtureName
 )
 
+func TestProbeSelectsTheExplicitProductionContext(t *testing.T) {
+	for _, trial := range []struct {
+		name       string
+		production *clientconfig.Cluster
+		wantError  bool
+	}{
+		{name: "production when another default is selected", production: &clientconfig.Cluster{Server: "https://production.example.test"}},
+		{name: "missing production context", wantError: true},
+		{name: "unencrypted production endpoint", production: &clientconfig.Cluster{Server: "http://production.example.test"}, wantError: true},
+		{name: "unverified production TLS", production: &clientconfig.Cluster{Server: "https://production.example.test", InsecureSkipTLSVerify: true}, wantError: true},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			fixture := clientconfig.NewConfig()
+			fixture.CurrentContext = "admin@other"
+			fixture.Contexts[fixture.CurrentContext] = &clientconfig.Context{Cluster: "other"}
+			fixture.Clusters["other"] = &clientconfig.Cluster{Server: "https://other.example.test"}
+			if trial.production != nil {
+				fixture.Contexts["admin@prod"] = &clientconfig.Context{Cluster: "production"}
+				fixture.Clusters["production"] = trial.production
+			}
+			path := filepath.Join(t.TempDir(), "kubeconfig")
+			if err := clientcmd.WriteToFile(*fixture, path); err != nil {
+				t.Fatal(err)
+			}
+			config, err := productionConfig(path)
+			if trial.wantError {
+				if err == nil {
+					t.Fatal("an unsafe production configuration was accepted")
+				}
+				return
+			}
+			if err != nil || config.Host != trial.production.Server {
+				t.Fatalf("the production context was not selected: %v", err)
+			}
+		})
+	}
+}
+
 func TestProbeUsesOnlyOwnedResources(t *testing.T) {
 	for _, trial := range []struct {
-		name         string
-		jobState     string
-		jobUID       string
-		preexisting  bool
-		policyDenied bool
-		wantError    string
+		name           string
+		jobState       string
+		jobUID         string
+		preexisting    bool
+		metadataDenied bool
+		policyDenied   bool
+		wantError      string
 	}{
 		{name: "verified", jobState: "Complete", jobUID: fixtureJobUID},
 		{name: "provider failure", jobState: "Failed", jobUID: fixtureJobUID, wantError: "calendar check failed"},
 		{name: "replaced job", jobState: "Complete", jobUID: "replacement", wantError: "calendar check Job identity changed"},
 		{name: "preexisting credential", preexisting: true, wantError: "calendar check credential already exists"},
+		{name: "metadata not available", metadataDenied: true, wantError: "calendar check credential metadata unavailable"},
 		{name: "network policy refused before projection", jobUID: fixtureJobUID, policyDenied: true, wantError: "could not create the calendar check CiliumNetworkPolicy"},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
@@ -94,6 +138,10 @@ func TestProbeUsesOnlyOwnedResources(t *testing.T) {
 						_, _ = fmt.Fprint(w, `{"apiVersion":"meta.k8s.io/v1","kind":"PartialObjectMetadata"}`)
 						return
 					}
+					if trial.metadataDenied {
+						http.Error(w, "the requested representation is unavailable", http.StatusNotAcceptable)
+						return
+					}
 					fixtureNotFound(w)
 				case req.Method == http.MethodGet && (path == jobsURL+"/"+fixtureName ||
 					path == projectionsURL+"/"+fixtureName || path == policiesURL+"/"+fixtureName):
@@ -104,16 +152,21 @@ func TestProbeUsesOnlyOwnedResources(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			client, err := dynamic.NewForConfig(&rest.Config{Host: server.URL})
+			config := &rest.Config{Host: server.URL}
+			client, err := dynamic.NewForConfigAndClient(config, server.Client())
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = verifyCalendar(t.Context(), client, strictSecretMetadata(server.Client(), server.URL), "108")
+			metadataClient, err := rest.UnversionedRESTClientForConfigAndClient(metadata.ConfigFor(config), server.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = verifyCalendar(t.Context(), client, strictSecretMetadata(metadataClient), "108")
 			if trial.wantError == "" && err != nil || trial.wantError != "" && (err == nil || !strings.Contains(err.Error(), trial.wantError)) {
 				t.Fatalf("check returned %v, want %q", err, trial.wantError)
 			}
 			want := []string{"GET " + secretURL}
-			if !trial.preexisting {
+			if !trial.preexisting && !trial.metadataDenied {
 				want = append(want, "POST "+jobsURL, "POST "+policiesURL)
 				if !trial.policyDenied {
 					want = append(want, "POST "+projectionsURL, "GET "+jobsURL+"/"+fixtureName)

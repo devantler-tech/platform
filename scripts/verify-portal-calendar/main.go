@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"regexp"
@@ -24,11 +23,16 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
-const namespace = "business-site"
+const (
+	namespace            = "business-site"
+	productionContext    = "admin@prod"
+	secretMetadataAccept = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1"
+)
 
 //go:embed resources.yaml
 var resourcesYAML string
@@ -54,11 +58,9 @@ func run() error {
 		os.Getenv("GITHUB_RUN_ATTEMPT") != "1" || os.Getenv("KUBECONFIG") == "" {
 		return errors.New("calendar check requires a protected first-attempt dispatch")
 	}
-	config, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
-		clientcmd.NewDefaultClientConfigLoadingRules(), &clientcmd.ConfigOverrides{},
-	).ClientConfig()
-	if err != nil || config.Insecure || !strings.HasPrefix(config.Host, "https://") {
-		return errors.New("calendar check Kubernetes configuration unavailable")
+	config, err := productionConfig(os.Getenv("KUBECONFIG"))
+	if err != nil {
+		return err
 	}
 	config.Timeout = 15 * time.Second
 	client, err := rest.HTTPClientFor(config)
@@ -70,40 +72,42 @@ func run() error {
 	if err != nil {
 		return errors.New("calendar check Kubernetes client unavailable")
 	}
+	metadataClient, err := rest.UnversionedRESTClientForConfigAndClient(metadata.ConfigFor(config), client)
+	if err != nil {
+		return errors.New("calendar check Kubernetes metadata client unavailable")
+	}
 	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ctx, cancel := context.WithTimeout(signalCtx, 5*time.Minute)
 	defer cancel()
-	return verifyCalendar(ctx, kube, strictSecretMetadata(client, config.Host), os.Getenv("GITHUB_RUN_ID"))
+	return verifyCalendar(ctx, kube, strictSecretMetadata(metadataClient), os.Getenv("GITHUB_RUN_ID"))
+}
+
+func productionConfig(path string) (*rest.Config, error) {
+	config, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
+		&clientcmd.ClientConfigLoadingRules{ExplicitPath: path}, &clientcmd.ConfigOverrides{CurrentContext: productionContext},
+	).ClientConfig()
+	if err != nil || config.Insecure || !strings.HasPrefix(config.Host, "https://") {
+		return nil, errors.New("calendar check Kubernetes configuration unavailable")
+	}
+	return config, nil
 }
 
 type secretPresence func(context.Context, string) (bool, error)
 
-// This request accepts only metadata. The runner never reads a Secret's data.
-func strictSecretMetadata(client *http.Client, host string) secretPresence {
+// Request only the metadata representation and close the response without reading it.
+func strictSecretMetadata(client *rest.RESTClient) secretPresence {
 	return func(ctx context.Context, name string) (bool, error) {
-		endpoint, err := url.JoinPath(host, "api", "v1", "namespaces", namespace, "secrets", name)
-		if err != nil {
-			return false, errors.New("calendar check credential metadata unavailable")
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-		if err != nil {
-			return false, errors.New("calendar check credential metadata unavailable")
-		}
-		req.Header.Set("Accept", "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1")
-		response, err := client.Do(req)
-		if err != nil {
-			return false, errors.New("calendar check credential metadata unavailable")
-		}
-		defer func() { _ = response.Body.Close() }()
-		switch response.StatusCode {
-		case http.StatusNotFound:
+		body, err := client.Get().AbsPath("/api/v1").Namespace(namespace).Resource("secrets").Name(name).
+			SetHeader("Accept", secretMetadataAccept).MaxRetries(0).WarningHandlerWithContext(rest.NoWarnings{}).Stream(ctx)
+		if apierrors.IsNotFound(err) {
 			return false, nil
-		case http.StatusOK:
-			return true, nil
-		default:
+		}
+		if err != nil {
 			return false, errors.New("calendar check credential metadata unavailable")
 		}
+		_ = body.Close()
+		return true, nil
 	}
 }
 
@@ -130,7 +134,7 @@ func verifyCalendar(ctx context.Context, kube dynamic.Interface, secretExists se
 		return errors.New("could not create the calendar check Job")
 	}
 	uid := job.GetUID()
-	defer func() { result = errors.Join(result, removeProbe(kube, secretExists, name, uid)) }()
+	defer func() { result = errors.Join(result, removeProbe(ctx, kube, secretExists, name, uid)) }()
 
 	// Install the network boundary before projecting the credential. The
 	// Job waits for its required secret and cannot start before this point.
@@ -204,10 +208,10 @@ func jobComplete(job *unstructured.Unstructured) (bool, error) {
 	return true, nil
 }
 
-func removeProbe(kube dynamic.Interface, secretExists secretPresence, name string, uid types.UID) error {
+func removeProbe(parent context.Context, kube dynamic.Interface, secretExists secretPresence, name string, uid types.UID) error {
 	// Cleanup must still run if the verification context was cancelled. The
 	// Job's TTL and owner references are a fallback if the runner is lost.
-	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 75*time.Second)
 	defer cancel()
 	policy := metav1.DeletePropagationForeground
 	if err := kube.Resource(jobResource).Namespace(namespace).Delete(ctx, name, metav1.DeleteOptions{
