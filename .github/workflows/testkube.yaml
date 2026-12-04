@@ -61,7 +61,8 @@ jobs:
             oci://us-east1-docker.pkg.dev/testkube-cloud-372110/testkube/testkube@sha256:f514a88d4bdc157871912e36df300f080cd4587175d51382f111f6973acb7e7d \
             --kubeconfig "$KUBECONFIG" --kube-context "$KUBE_CONTEXT" \
             --namespace testkube --create-namespace --wait --timeout 5m \
-            --set installCRDs=true --set mongodb.enabled=false --set postgresql.enabled=true
+            --set installCRDs=true --set mongodb.enabled=false --set postgresql.enabled=true \
+            --set global.testWorkflows.createOfficialTemplates=false
 
       - name: Set up the Testkube CLI
         uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1
@@ -109,6 +110,14 @@ jobs:
           name: testkube-smtp-${{ github.run_attempt }}
           path: ${{ runner.temp }}/testkube-results/
           retention-days: 7
+
+      - name: Record Kubernetes status after failure
+        if: failure()
+        run: |
+          if [[ -s "${KUBECONFIG:-}" ]]; then
+            kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" --namespace testkube \
+              get deployments,statefulsets,pods,jobs,persistentvolumeclaims,events -o wide
+          fi
 
       - name: Delete the isolated cluster
         if: always()
