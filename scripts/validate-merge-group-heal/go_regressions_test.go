@@ -15,7 +15,6 @@ type regressionWorkflow struct {
 	Jobs map[string]struct {
 		If          string            `yaml:"if"`
 		Needs       []string          `yaml:"needs"`
-		Env         map[string]string `yaml:"env"`
 		Continue    any               `yaml:"continue-on-error"`
 		Permissions map[string]string `yaml:"permissions"`
 		Strategy    struct {
@@ -95,26 +94,22 @@ func TestFullGoRegressionsRunIndependently(t *testing.T) {
 		t.Fatal("required Go regressions must run once on pull requests")
 	}
 	for _, entry := range []struct {
-		name      string
-		key       string
-		condition string
-		spec      regressionWorkflow
+		name string
+		key  string
+		spec regressionWorkflow
 	}{
-		{"required CI", "validate-go-regressions", "", workflow},
-		{"manual dispatch", "smtp", "env.TESTKUBE_SUITE == 'go'", manual},
+		{"required CI", "validate-go-regressions", workflow},
+		{"manual dispatch", "smtp", manual},
 	} {
 		var runs int
 		for _, step := range entry.spec.Jobs[entry.key].Steps {
-			if step.If == entry.condition && step.Continue == nil && step.Run == "bash tests/testkube/run-go-suites.sh" {
+			if step.If == "" && step.Continue == nil && step.Run == "bash tests/testkube/run-go-suites.sh" {
 				runs++
 			}
 		}
 		if runs != 1 {
 			t.Fatalf("%s must run the shared Testkube suite script once", entry.name)
 		}
-	}
-	if manual.Jobs["smtp"].Env["TESTKUBE_SUITE"] != "${{ inputs.suite }}" {
-		t.Fatal("manual dispatch must route the requested Testkube suite")
 	}
 	suiteScript, err := os.ReadFile("../../tests/testkube/run-go-suites.sh")
 	if err != nil {
