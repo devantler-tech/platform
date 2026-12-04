@@ -3,18 +3,26 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os/exec"
 	"regexp"
+	"sort"
 	"strconv"
 	"time"
 )
 
-const corootPrometheusHistoryQuery = "count(count_over_time(up[2m]))"
+const (
+	corootPrometheusHistoryQuery  = "up[2m]"
+	corootPrometheusHistoryWindow = 2 * time.Minute
+	corootPrometheusHistoryLimit  = 1 << 20
+)
 
 var (
 	errCorootPrometheusHistory = errors.New("the Prometheus historical read returned no exact sample")
@@ -22,8 +30,20 @@ var (
 )
 
 type corootPrometheusHistory struct {
-	Time   int64
-	Series uint64
+	Time    int64
+	Series  int
+	Samples int
+	Digest  string
+}
+
+type corootPrometheusSample struct {
+	Millis int64
+	Value  string
+}
+
+type corootPrometheusSeries struct {
+	Labels  json.RawMessage
+	Samples []corootPrometheusSample
 }
 
 func corootPrometheusPortForward(ctx context.Context, pod benchmarkResource) (*exec.Cmd, error) {
@@ -89,38 +109,85 @@ func queryCorootPrometheusHistory(ctx context.Context, address string, at int64)
 	if err != nil {
 		return none, errCorootPrometheusHistory
 	}
-	body, readErr := io.ReadAll(io.LimitReader(response.Body, 8193))
+	body, readErr := io.ReadAll(io.LimitReader(response.Body, corootPrometheusHistoryLimit+1))
 	closeErr := response.Body.Close()
-	if response.StatusCode != http.StatusOK || readErr != nil || closeErr != nil || len(body) > 8192 {
+	if response.StatusCode != http.StatusOK || readErr != nil || closeErr != nil || len(body) > corootPrometheusHistoryLimit {
 		return none, errCorootPrometheusHistory
 	}
 	return parseCorootPrometheusHistory(body, at)
 }
 
 func parseCorootPrometheusHistory(body []byte, at int64) (corootPrometheusHistory, error) {
+	var none corootPrometheusHistory
 	var result struct {
 		Status   string
 		Warnings []string
 		Data     struct {
 			ResultType string
 			Result     []struct {
-				Metric map[string]string
-				Value  []any
+				Metric     map[string]string
+				Values     [][]json.RawMessage
+				Histograms []json.RawMessage
 			}
 		}
 	}
-	if json.Unmarshal(body, &result) != nil || result.Status != "success" || result.Data.ResultType != "vector" ||
-		len(result.Warnings) != 0 || len(result.Data.Result) != 1 {
-		return corootPrometheusHistory{}, errCorootPrometheusHistory
+	if at <= int64(corootPrometheusHistoryWindow/time.Second) || at >= 1<<41 ||
+		json.Unmarshal(body, &result) != nil || result.Status != "success" || result.Data.ResultType != "matrix" ||
+		len(result.Warnings) != 0 || len(result.Data.Result) == 0 {
+		return none, errCorootPrometheusHistory
 	}
-	sample := result.Data.Result[0]
-	if sample.Metric == nil || len(sample.Metric) != 0 || len(sample.Value) != 2 || sample.Value[0] != float64(at) {
-		return corootPrometheusHistory{}, errCorootPrometheusHistory
+
+	endMillis := at * 1000
+	startMillis := endMillis - corootPrometheusHistoryWindow.Milliseconds()
+	matrix := make([]corootPrometheusSeries, 0, len(result.Data.Result))
+	seenLabels := make(map[string]bool, len(result.Data.Result))
+	sampleCount := 0
+	for _, row := range result.Data.Result {
+		if row.Metric["__name__"] != "up" || len(row.Values) == 0 || len(row.Histograms) != 0 {
+			return none, errCorootPrometheusHistory
+		}
+		labels, err := json.Marshal(row.Metric)
+		if err != nil || seenLabels[string(labels)] {
+			return none, errCorootPrometheusHistory
+		}
+		seenLabels[string(labels)] = true
+		series := corootPrometheusSeries{Labels: labels, Samples: make([]corootPrometheusSample, 0, len(row.Values))}
+		// Prometheus 2.55 includes the sample at either boundary when present.
+		previous := startMillis - 1
+		for _, raw := range row.Values {
+			sample, err := parseCorootPrometheusSample(raw, startMillis, endMillis)
+			if err != nil || sample.Millis <= previous {
+				return none, errCorootPrometheusHistory
+			}
+			series.Samples = append(series.Samples, sample)
+			previous = sample.Millis
+		}
+		sampleCount += len(series.Samples)
+		matrix = append(matrix, series)
 	}
-	raw, _ := sample.Value[1].(string)
-	series, err := strconv.ParseUint(raw, 10, 64)
-	if err != nil || series == 0 || strconv.FormatUint(series, 10) != raw {
-		return corootPrometheusHistory{}, errCorootPrometheusHistory
+	sort.Slice(matrix, func(i, j int) bool { return string(matrix[i].Labels) < string(matrix[j].Labels) })
+	encoded, err := json.Marshal(struct {
+		Time   int64
+		Matrix []corootPrometheusSeries
+	}{at, matrix})
+	if err != nil {
+		return none, errCorootPrometheusHistory
 	}
-	return corootPrometheusHistory{Time: at, Series: series}, nil
+	return corootPrometheusHistory{
+		Time: at, Series: len(matrix), Samples: sampleCount, Digest: fmt.Sprintf("%x", sha256.Sum256(encoded)),
+	}, nil
+}
+
+func parseCorootPrometheusSample(raw []json.RawMessage, start, end int64) (corootPrometheusSample, error) {
+	var at float64
+	var value string
+	if len(raw) != 2 || json.Unmarshal(raw[0], &at) != nil || json.Unmarshal(raw[1], &value) != nil ||
+		at < float64(start)/1000 || at > float64(end)/1000 || (value != "0" && value != "1") {
+		return corootPrometheusSample{}, errCorootPrometheusHistory
+	}
+	millis := int64(math.Round(at * 1000))
+	if float64(millis)/1000 != at {
+		return corootPrometheusSample{}, errCorootPrometheusHistory
+	}
+	return corootPrometheusSample{Millis: millis, Value: value}, nil
 }

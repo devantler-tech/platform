@@ -409,12 +409,13 @@ func main() {
 	}
 	if operation == observeCorootPrometheusOperation {
 		c := client{run: execute, context: "admin@prod"}
-		at, confirmation, err := observeCorootPrometheus(ctx, c, os.Getenv("GITHUB_SHA"), time.Now())
+		history, confirmation, err := observeCorootPrometheus(ctx, c, os.Getenv("GITHUB_SHA"), time.Now())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		fmt.Printf("COROOT_PROMETHEUS_SOURCE=VERIFIED storage=RETAINED history=READ at=%d writes=0 confirmation=%s\n", at, confirmation)
+		fmt.Printf("COROOT_PROMETHEUS_SOURCE=VERIFIED storage=RETAINED history=READ at=%d historyDigest=%s writes=0 confirmation=%s\n",
+			history.Time, history.Digest, confirmation)
 		return
 	}
 	if operation == fleetDMMySQLObservationOperation {
