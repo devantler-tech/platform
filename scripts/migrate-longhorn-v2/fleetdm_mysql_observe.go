@@ -60,26 +60,31 @@ func observeFleetDMMySQL(ctx context.Context, c client, source string) (string, 
 }
 
 func bindFleetDMMySQLObservation(ctx context.Context, c client, source string) (fleetDMMySQLSource, string, error) {
+	before, confirmation, _, err := readFleetDMMySQLObservationScope(ctx, c, source)
+	return before, confirmation, err
+}
+
+func readFleetDMMySQLObservationScope(ctx context.Context, c client, source string) (fleetDMMySQLSource, string, string, error) {
 	var none fleetDMMySQLSource
 	if c.context != "admin@prod" || !commandContextActive(ctx) {
-		return none, "", errFleetDMMySQLSource
+		return none, "", "", errFleetDMMySQLSource
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	if err := sourceCurrent(ctx, c.run, source); err != nil {
-		return none, "", err
+		return none, "", "", err
 	}
 	before, err := readFleetDMMySQLSource(ctx, c)
 	if err != nil {
-		return none, "", err
+		return none, "", "", err
 	}
 	server, err := readFleetDMMySQLIdentity(ctx, c)
 	if err != nil {
-		return none, "", err
+		return none, "", "", err
 	}
 	after, err := readFleetDMMySQLSource(ctx, c)
 	if err != nil || after != before || sourceCurrent(ctx, c.run, source) != nil || !commandContextActive(ctx) {
-		return none, "", errFleetDMMySQLSource
+		return none, "", "", errFleetDMMySQLSource
 	}
 	encoded, err := json.Marshal(struct {
 		Version int
@@ -87,9 +92,9 @@ func bindFleetDMMySQLObservation(ctx context.Context, c client, source string) (
 		Server  string
 	}{Version: 1, Source: before, Server: server})
 	if err != nil {
-		return none, "", err
+		return none, "", "", err
 	}
-	return before, fmt.Sprintf("%x", sha256.Sum256(encoded)), nil
+	return before, fmt.Sprintf("%x", sha256.Sum256(encoded)), server, nil
 }
 
 func readFleetDMMySQLIdentity(ctx context.Context, c client) (string, error) {
@@ -121,14 +126,25 @@ func parseFleetDMMySQLIdentity(raw []byte) (string, error) {
 }
 
 func readFleetDMMySQLSource(ctx context.Context, c client) (fleetDMMySQLSource, error) {
+	return readFleetDMMySQLSourceWithPause(ctx, c, nil)
+}
+
+func readFleetDMMySQLSourceWithPause(ctx context.Context, c client, cutover *fleetDMCutoverRecord) (fleetDMMySQLSource, error) {
 	var none, current fleetDMMySQLSource
 	release, err := c.get(ctx, "helmrelease", fleetDMNamespace, fleetDMNamespace, false)
 	if err != nil || !recoveredNativeObject(release, "helm.toolkit.fluxcd.io/v2", "HelmRelease", fleetDMNamespace) ||
-		text(release, "metadata", "name") != fleetDMNamespace || value(release, "spec", "suspend") == true ||
+		text(release, "metadata", "name") != fleetDMNamespace ||
 		text(release, "spec", "chart", "spec", "version") != fleetDMMySQLChartVersion ||
-		text(release, "status", "lastAttemptedRevision") != fleetDMMySQLChartVersion ||
-		value(release, "metadata", "generation") != value(release, "status", "observedGeneration") ||
-		!conditionsTrue(valueObject(release, "status"), "Ready") {
+		text(release, "status", "lastAttemptedRevision") != fleetDMMySQLChartVersion {
+		return none, errFleetDMMySQLSource
+	}
+	if cutover == nil {
+		if value(release, "spec", "suspend") == true ||
+			value(release, "metadata", "generation") != value(release, "status", "observedGeneration") ||
+			!conditionsTrue(valueObject(release, "status"), "Ready") {
+			return none, errFleetDMMySQLSource
+		}
+	} else if !fleetDMOwnedPause(release, cutover.Witness.Original.HelmRelease, cutover.Run, cutover.Source) {
 		return none, errFleetDMMySQLSource
 	}
 	sts, err := c.get(ctx, "statefulset", fleetDMNamespace, fleetDMMySQLController, false)
