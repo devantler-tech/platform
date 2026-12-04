@@ -57,7 +57,8 @@ case "${1}" in
             fi
             ;;
           *' claude '*)
-            if [[ "${ADOPTION_PHASE}" == after-reconcile || "${ADOPTION_CASE}" == already-released-protection ]]; then
+            if [[ "${ADOPTION_PHASE}" == after-reconcile || "${ADOPTION_CASE}" == already-released-protection ||
+              "${ADOPTION_CASE}" == apps-*-existing-protection ]]; then
               harness_uid=harness-uid
               if [[ "${ADOPTION_CASE}" == replaced-protection ]]; then harness_uid=changed-uid; fi
               jq -n --arg uid "${harness_uid}" --arg test "${ADOPTION_CASE}" '
@@ -81,21 +82,38 @@ case "${1}" in
         ;;
       *' get ocirepositories.source.toolkit.fluxcd.io '*)
         signature=True
+        signature_generation=1
         if [[ "${ADOPTION_CASE}" == unverified-store ]]; then signature=False; fi
-        jq -n --arg revision "${revision}" --arg signature "${signature}" '
-          {status:{artifact:{revision:$revision}, conditions:[{type:"SourceVerified",status:$signature}]}}'
+        if [[ "${ADOPTION_CASE}" == apps-stale-source-existing-protection ]]; then signature_generation=0; fi
+        jq -n --arg revision "${revision}" --arg signature "${signature}" \
+          --argjson signature_generation "${signature_generation}" '
+          {metadata:{generation:1}, status:{observedGeneration:1, artifact:{revision:$revision},
+            conditions:[{type:"SourceVerified",status:$signature,observedGeneration:$signature_generation}]}}'
         ;;
       *' get kustomizations.kustomize.toolkit.fluxcd.io '*)
         jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" '
           {items: (["infrastructure-controllers", "infrastructure", "apps"] | map(
             . as $stage |
-            {metadata:{name:$stage}, status:{lastAppliedRevision:
-                (if $test=="stale-store" and $stage=="apps" then "stale" else $revision end),
-              conditions:[{type:"Ready",status:"True"}], inventory:{entries:[
+            ($stage=="apps" and ($test|startswith("apps-"))) as $unready |
+            (if $test=="apps-stale-existing-protection" then "stale" else $revision end) as $attempt |
+            (if $test=="apps-apply-failed-existing-protection" then "ReconciliationFailed"
+             else "HealthCheckFailed" end) as $reason |
+            (if ($unready and $test=="apps-unobserved-existing-protection") or
+              ($stage=="infrastructure" and $test=="apps-stale-infrastructure-existing-protection")
+             then 1 else 2 end) as $observed |
+            {metadata:{name:$stage,generation:2}, status:{observedGeneration:
+                (if $unready and $test=="apps-new-generation-existing-protection" then 1 else $observed end),
+              lastAppliedRevision:
+                (if $unready or ($test=="stale-store" and $stage=="apps") then "stale" else $revision end),
+              lastAttemptedRevision:$attempt,
+              conditions:(if $unready then [
+                {type:"Ready",status:"False",reason:$reason,observedGeneration:$observed},
+                {type:"Healthy",status:"False",reason:$reason,observedGeneration:$observed}
+              ] else [{type:"Ready",status:"True",observedGeneration:$observed}] end), inventory:{entries:[
                 {id:"baseline"},
                 (if $test=="missing-store" and $stage=="infrastructure" then
                   {id:"agentic-engineer_role-store__Service"}
-                elif $test=="previous-owner-protection" and $stage=="apps" then
+                elif ($test=="previous-owner-protection" or $test=="apps-duplicate-existing-protection") and $stage=="apps" then
                   {id:"agentic-engineer_claude_api.kagent.dev_Harness"}
                 elif ($test|endswith("protection")) and $stage=="infrastructure" then
                   {id:"agentic-engineer_claude_api.kagent.dev_Harness"}
@@ -194,3 +212,16 @@ if verify before-publish previous-owner-protection; then
   printf 'Released prune protection while the prior owner still recorded the object\n' >&2
   exit 1
 fi
+
+verify before-publish apps-health-failed-existing-protection
+verify after-reconcile already-released-protection
+verify before-publish apps-new-generation-existing-protection
+verify after-reconcile already-released-protection
+for bad in apps-health-failed-release-protection apps-health-failed-new-store apps-stale-existing-protection \
+  apps-unobserved-existing-protection apps-apply-failed-existing-protection apps-duplicate-existing-protection \
+  apps-stale-source-existing-protection apps-stale-infrastructure-existing-protection; do
+  if verify before-publish "${bad}"; then
+    printf 'Accepted invalid ownership evidence while Apps was unhealthy: %s\n' "${bad}" >&2
+    exit 1
+  fi
+done
