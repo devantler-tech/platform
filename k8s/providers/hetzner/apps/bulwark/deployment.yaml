@@ -58,6 +58,9 @@ spec:
       app.kubernetes.io/instance: bulwark
   template:
     metadata:
+      annotations:
+        # Start a new Bulwark rollout with the Stalwart bootstrap it waits for.
+        platform.devantler.tech/stalwart-bootstrap-revision: aee661ed2ce99b861e1654d1d46564629b931f5c
       labels:
         app.kubernetes.io/name: bulwark
         app.kubernetes.io/instance: bulwark
