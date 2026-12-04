@@ -57,6 +57,11 @@ spec:
         # without authentication, and only this namespace, Substrate's egress
         # gateway and that Job reach the port (cilium-network-policy.yaml).
         grpcReflection: true
+        auth:
+          # The chart grants TokenReview to the controller. Kagent requires
+          # the kagent-invocation audience when verifying these tokens.
+          serviceAccount:
+            authority: platform-prod
       runtimeDefaults:
         # Every agent runtime needs CPU and memory limits. Claude Code working
         # a Git checkout needs more than the 1 CPU / 1 GiB default.
