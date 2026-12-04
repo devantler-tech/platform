@@ -198,7 +198,7 @@ jobs:
             and any(.[0].status.conditions[]?; .type == "Ready" and .status == "True")' <<<"$holder" >/dev/null || fail holder
           pod="$(jq -er '.[0].metadata.name' <<<"$holder")"
           pod_uid="$(jq -er '.[0].metadata.uid' <<<"$holder")"
-          echo "ENCRYPTED_VOLUME_HOLDER_RELEASE=OBSERVED volume=$volume node=$node attachment=$attachment_uid holder=$pod/$pod_uid"
+          echo "ENCRYPTED_VOLUME_HOLDER_RELEASE=OBSERVED engine=$data_engine"
 
           # Read-only evidence of what holds the device (#6327), recorded here
           # and again after the detach wait. Two facts:
@@ -329,7 +329,7 @@ jobs:
 
           jq -n --arg uid "$pod_uid" '{apiVersion:"v1",kind:"DeleteOptions",preconditions:{uid:$uid}}' >"$private_dir/delete-options.json"
           k delete --raw="/api/v1/namespaces/kubescape/pods/$pod" -f "$private_dir/delete-options.json" >"$private_dir/delete-result" || fail delete
-          echo "ENCRYPTED_VOLUME_HOLDER_RELEASE=DELETED pod=$pod uid=$pod_uid"
+          echo "ENCRYPTED_VOLUME_HOLDER_RELEASE=DELETED"
 
           # The DaemonSet replaces it on the same node from the same template.
           replacement=""
@@ -349,7 +349,7 @@ jobs:
             sleep 5
           done
           [[ -n "$replacement" ]] || fail replacement-timeout
-          echo "ENCRYPTED_VOLUME_HOLDER_RELEASE=REPLACED replacement=$replacement"
+          echo "ENCRYPTED_VOLUME_HOLDER_RELEASE=REPLACED"
 
           # The ordinary CSI detach: the attachment on that node goes on its
           # own. Not following is a finding, not something to retry.
@@ -362,7 +362,7 @@ jobs:
           done
           evidence after
           if (( ! detached )); then
-            echo "ENCRYPTED_VOLUME_HOLDER_RELEASE=DETACH_NOT_OBSERVED volume=$volume node=$node" >&2
+            echo "ENCRYPTED_VOLUME_HOLDER_RELEASE=DETACH_NOT_OBSERVED" >&2
             exit 3
           fi
-          echo "ENCRYPTED_VOLUME_HOLDER_RELEASE=COMPLETE volume=$volume node=$node detached=ORDINARY"
+          echo "ENCRYPTED_VOLUME_HOLDER_RELEASE=COMPLETE detached=ORDINARY"

@@ -297,8 +297,13 @@ func refusedBeforeDeleting(t *testing.T, a *apiFixture, stage string) {
 func TestReleasesTheOneHolderAndObservesTheOrdinaryMove(t *testing.T) {
 	a := newAPI()
 	output, err := runRelease(t, a, volume, sha)
-	if err != nil || !strings.Contains(output, "=OBSERVED volume="+volume+" node=prod-worker-2") || !strings.Contains(output, "=DELETED pod=node-agent-holder") || !strings.Contains(output, "=REPLACED replacement=node-agent-new/uid-new") || !strings.Contains(output, "=COMPLETE") {
+	if err != nil || !strings.Contains(output, "=OBSERVED engine=v1") || !strings.Contains(output, "=DELETED\n") || !strings.Contains(output, "=REPLACED\n") || !strings.Contains(output, "=COMPLETE detached=ORDINARY") {
 		t.Fatalf("release did not complete: err=%v output=%s", err, output)
+	}
+	for _, private := range []string{volume, "prod-worker-2", "node-agent-holder", "uid-holder", "uid-attachment-old", "node-agent-new", "uid-new"} {
+		if strings.Contains(output, private) {
+			t.Fatalf("release reported private identity %q", private)
+		}
 	}
 	if len(a.deleted) != 1 || a.deleted[0] != holderPath {
 		t.Fatalf("only the holder may be deleted, deleted %v", a.deleted)
