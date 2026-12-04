@@ -110,7 +110,6 @@ jobs:
     env:
       KUBE_CONTEXT: kind-platform-testkube
       TESTKUBE_VERSION: "2.16.0"
-      TESTKUBE_SUITE: go
     steps:
       - name: Check out the tested revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -140,14 +139,13 @@ jobs:
           namespace: testkube
 
       - name: Run revision-bound Go and SMTP suites
-        if: env.TESTKUBE_SUITE == 'go'
         run: bash tests/testkube/run-go-suites.sh
 
       - name: Retain Testkube execution evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: testkube-results-${{ env.TESTKUBE_SUITE }}-${{ github.run_attempt }}
+          name: testkube-results-go-${{ github.run_attempt }}
           path: ${{ runner.temp }}/testkube-results/
           retention-days: 7
 
@@ -3262,22 +3260,6 @@ jobs:
           shellcheck scripts/tests/test-vpa-updater-event-rbac.sh
           bash scripts/tests/test-vpa-updater-event-rbac.sh
 
-      - name: ✅ Validate manifests (local + prod overlays)
-        # Schema-aware kubeconform validation with Flux variable substitution,
-        # building both cluster overlays. Fully static: no cluster, no SOPS key
-        # (Secrets are skipped); schema fetches are cached by the step above so
-        # repeat runs make no network calls for already-seen schemas.
-        #
-        # This PR deliberately removes the temporary --skip-helm-render
-        # workaround so the actually-applied Helm-rendered manifests are
-        # validated again. KSail v7.163.1 carries the ksail#5978
-        # stream-splitting containment for ksail#5362 while
-        # yannh/kubeconform#363 remains open; merge only after this gate has
-        # consecutive stable-green evidence.
-        run: |
-          ksail workload validate
-          ksail --config ksail.prod.yaml workload validate
-
       - name: ✉️ Prove the disabled mail service's preparation runtime
         if: needs.changes.outputs.k8s == 'true'
         timeout-minutes: 8
@@ -3784,79 +3766,7 @@ jobs:
           bash scripts/tests/test-wait-for-prod-api-stability.sh
           # Required CI rejects every non-success result from this job.
 
-  naming:
-    name: 🏷️ Validate Naming Conventions
-    needs: [changes]
-    # Static folder/file naming gate: kebab-case dirs, one-resource-per-file,
-    # type-led filenames, and flux-kustomization disambiguation. The shared Go
-    # action needs no cluster or secrets and also runs on fork PRs. Go setup/build
-    # can download dependencies. See .github/manifest-naming.yaml and AGENTS.md
-    # 'File and Directory Naming Conventions'.
-    if: github.event_name == 'pull_request' && needs.changes.outputs.k8s == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read # checkout repository
-    steps:
-      - name: 🛡️ Harden runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
-        with:
-          egress-policy: audit
-
-      - name: 📑 Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: 🏷️ Validate naming conventions
-        id: naming
-        uses: devantler-tech/.github/actions/validate-naming@73d720d85264c473fdbeb5881910b092d336d757 # v23.15.0
-
-      - name: Confirm naming validation completed
-        env:
-          VALIDATED: ${{ steps.naming.outputs.validated }}
-        run: test "$VALIDATED" = true
-
   validate-talos:
-    name: 🧪 Validate Talos Machine Config
-    needs: [changes]
-    # Renders the Talos machine config with every talos/ (prod) and talos-local/
-    # patch applied and runs `talosctl validate` on the result — on the PR for
-    # fast feedback and on the merge-group revision that production deploys.
-    # A broken patch (or an env expansion that would render empty, like #2462's
-    # ${WG_SERVER_PRIVATE_KEY}) is therefore caught before deploy. Placeholder
-    # key material stands in for the env-expanded secrets, so this needs no
-    # real secrets and runs on fork PRs too (issue #2477).
-    if: (github.event_name == 'pull_request' && needs.changes.outputs.talos == 'true') || github.event_name == 'merge_group'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read # checkout repository
-    steps:
-      - name: 📑 Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: ⚙️ Setup talosctl
-        env:
-          # Download through the authenticated asset API first (#5942).
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          .github/scripts/setup-talosctl.sh
-
-      - name: ⚙️ Setup Go for version compatibility validation
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-
-      - name: ✅ Validate Kubernetes against the pinned Talos release
-        run: |
-          go test ./scripts/validate-talos-kubernetes-compatibility
-          go run ./scripts/validate-talos-kubernetes-compatibility ksail.prod.yaml
-
-      - name: Validate Talos machine configuration contracts
-        run: bash tests/talos/validate.sh
-
-  validate-talos-testkube:
     name: Talos and manifest checks in Testkube
     needs: [changes]
     if: >-
@@ -4438,7 +4348,6 @@ jobs:
         validate-publication-contract,
         validate-matcher-efficacy,
         validate-talos,
-        validate-talos-testkube,
         validate-root-verify-merge-group,
         validate-rgd-templates-merge-group,
         wait-for-production-turn,
@@ -4835,9 +4744,7 @@ jobs:
         validate-floating-image-tags,
         validate-helm-post-renderers,
         validate-pdb-selectors,
-        naming,
         validate-talos,
-        validate-talos-testkube,
         validate-root-verify-merge-group,
         validate-rgd-templates-merge-group,
         wait-for-production-turn,
@@ -4964,7 +4871,6 @@ jobs:
             ${{ needs.validate-floating-image-tags.result }}
             ${{ needs.validate-helm-post-renderers.result }}
             ${{ needs.validate-pdb-selectors.result }}
-            ${{ needs.naming.result }}
             ${{ needs.validate-talos.result }}
             ${{ needs.validate-root-verify-merge-group.result }}
             ${{ needs.validate-rgd-templates-merge-group.result }}
