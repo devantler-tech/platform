@@ -3,7 +3,8 @@
 set -euo pipefail
 
 apt-get update
-apt-get install -y --no-install-recommends age docker.io jq shellcheck zip
+apt-get install -y --no-install-recommends age docker.io shellcheck zip
+bash tests/testkube/install-jq.sh
 
 # Preserve the verified kubectl used by Platform's native CI regressions.
 kubectl_version=v1.36.2

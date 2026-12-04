@@ -56,7 +56,8 @@ spec:
         args:
           - |
             apt-get update
-            apt-get install -y --no-install-recommends jq shellcheck zip
+            apt-get install -y --no-install-recommends shellcheck zip
+            bash tests/testkube/install-jq.sh
             {
               shellcheck scripts/check-go-modules-tidy.sh scripts/tests/test-go-modules-tidy.sh &&
               bash scripts/tests/test-go-modules-tidy.sh &&
