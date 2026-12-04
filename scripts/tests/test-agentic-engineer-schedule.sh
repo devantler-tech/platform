@@ -93,8 +93,8 @@ request_id="$(yq "${container} | .env[] | select(.name == \"REQUEST_ID\") | .val
   fail 'kagent does not serve gRPC reflection, which grpcurl needs to read its API'
 
 # The stub records each call (method, request, flags) and answers from the scenario's files:
-# list-<n>.json for the nth ListScheduledRuns, create.json and update.json. A file holding `fail`
-# makes that call fail as grpcurl does on a gRPC error.
+# list-<n>.json for the nth ListScheduledRuns, create.json, update.json and executions.json.
+# A file holding `fail` makes that call fail as grpcurl does on a gRPC error.
 mkdir -p "${work}/bin"
 cat >"${work}/bin/grpcurl" <<'STUB'
 #!/usr/bin/env bash
@@ -109,6 +109,10 @@ case "${method}" in
   ListScheduledRuns) reply="${dir}/list-$(grep -c '^ListScheduledRuns$' "${dir}/calls").json" ;;
   CreateScheduledRun) reply="${dir}/create.json" ;;
   UpdateScheduledRun) reply="${dir}/update.json" ;;
+  ListScheduledRunExecutions)
+    reply="${dir}/executions.json"
+    [[ -f "${reply}" ]] || { printf '%s\n' '{"executions":[]}'; exit 0; }
+    ;;
   *) printf 'unexpected method %s\n' "${method}" >&2; exit 1 ;;
 esac
 [[ -f "${reply}" ]] || { printf 'no reply for %s\n' "${method}" >&2; exit 1; }
@@ -177,10 +181,43 @@ grep -q '^created scheduled run run-1: ' "${dir}/out" || fail "a create was not 
 # An equal schedule is left alone.
 dir="$(scenario equal)"
 jq -c '{scheduledRuns: [.], page: {nextPageToken: ""}}' <<<"$(schedule "${want}")" >"${dir}/list-1.json"
+cat >"${dir}/executions.json" <<'JSON'
+{"executions":[
+  {"id":"native-1","scheduledRunId":"run-1","scheduledTime":"2026-12-03T16:15:00Z","state":"SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED","completedAt":"2026-12-03T17:10:00Z","sessionId":"session-1","taskId":"task-1","prompt":"private-native-prompt"},
+  {"id":"manual-1","scheduledRunId":"run-1","manualRequestId":"manual-start","prompt":"private-manual-prompt"}
+]}
+JSON
 [[ "$(run equal)" == 0 ]] || fail "an equal schedule failed: $(cat "${dir}/out")"
 [[ "$(calls equal CreateScheduledRun)" == 0 && "$(calls equal UpdateScheduledRun)" == 0 ]] ||
   fail 'an equal schedule was written'
 grep -q '^unchanged scheduled run run-1: ' "${dir}/out" || fail "an unchanged schedule was not reported: $(cat "${dir}/out")"
+[[ "$(request equal ListScheduledRunExecutions)" == '{"scheduledRunId":"run-1","page":{"limit":20}}' ]] ||
+  fail 'the history read was not bounded to the reconciled schedule'
+sed -n 's/^Scheduler receipt //p' "${dir}/out" | jq -se '. == [{
+  schedule: "agentic-engineer-daily", scheduleId: "run-1", executionId: "native-1",
+  scheduledTime: "2026-12-03T16:15:00Z", state: "SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED",
+  completedAt: "2026-12-03T17:10:00Z", sessionId: "session-1", taskId: "task-1"
+}]' >/dev/null || fail 'the job did not report exactly the scheduled firing metadata'
+! grep -Eq 'manual-1|private-(native|manual)-prompt' "${dir}/out" ||
+  fail 'the job logged an interactive invocation or a prompt'
+
+# An unavailable receipt read leaves successful schedule reconciliation successful.
+dir="$(scenario history-unavailable)"
+cp "${work}/equal/list-1.json" "${dir}/list-1.json"
+printf 'fail' >"${dir}/executions.json"
+[[ "$(run history-unavailable)" == 0 ]] || fail 'the receipt read invalidated reconciliation'
+grep -q '^Scheduler history unavailable for agentic-engineer-daily$' "${dir}/out" ||
+  fail 'the failed receipt read was not identified'
+! grep -q '^Scheduler receipt ' "${dir}/out" || fail 'a failed read emitted a receipt'
+
+# A successful API reply is still unusable if it contains another schedule's history.
+dir="$(scenario history-foreign)"
+cp "${work}/equal/list-1.json" "${dir}/list-1.json"
+jq '.executions[0].scheduledRunId = "run-2"' "${work}/equal/executions.json" >"${dir}/executions.json"
+[[ "$(run history-foreign)" == 0 ]] || fail 'foreign history invalidated reconciliation'
+grep -q '^Scheduler history unavailable for agentic-engineer-daily$' "${dir}/out" ||
+  fail 'the foreign history was not identified'
+! grep -q '^Scheduler receipt ' "${dir}/out" || fail 'the job reported a firing from another schedule'
 
 # A schedule that differs, for example one paused or edited in the UI, is updated to the manifest.
 dir="$(scenario drifted)"

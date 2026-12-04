@@ -23,11 +23,29 @@ configMapGenerator:
             grpcurl -plaintext -emit-defaults -max-time 30 -d @ \
               "$api" "kagent.api.v1.ScheduledRunService/$1"
           }
-          # Print what a create or update returned, or fail if it is not a schedule.
+          # Kagent lists executions in descending time-ordered ID order.
+          # One page is enough for recent verification. Only record metadata.
+          report_receipts() {
+            if history=$(jq -cn --arg id "$1" '{scheduledRunId: $id, page: {limit: 20}}' |
+              call ListScheduledRunExecutions 2>/dev/null) &&
+              receipt_rows=$(printf '%s\n' "$history" | jq -r --arg id "$1" --arg name "$NAME" '
+                .executions as $rows |
+                if ($rows | type) != "array" or any($rows[]; .scheduledRunId != $id)
+                then error("invalid execution history") else $rows[] end |
+                select((.scheduledTime | type) == "string" and (.manualRequestId // "") == "") |
+                "Scheduler receipt " + ({schedule: $name, scheduleId: .scheduledRunId, executionId: .id,
+                  scheduledTime, state, completedAt, sessionId, taskId} | tojson)' 2>/dev/null); then
+              [ -z "$receipt_rows" ] || printf '%s\n' "$receipt_rows"
+            else
+              printf 'Scheduler history unavailable for %s\n' "$NAME" >&2
+            fi
+          }
+          # Report the reconciled schedule and read recent native firings.
           show() {
-            printf '%s' "$2" | jq -er --arg verb "$1" '.scheduledRun |
-              select(.id != null and .id != "") |
+            schedule_id=$(printf '%s' "$2" | jq -er '.scheduledRun.id | strings | select(length > 0)')
+            printf '%s' "$2" | jq -r --arg verb "$1" '.scheduledRun |
               "\($verb) scheduled run \(.id): \(.config.schedule) \(.config.timeZone), paused \(.config.paused), next \(.nextExecutionTime // "none")"'
+            report_receipts "$schedule_id"
           }
           want=$(jq -n --arg name "$NAME" --arg schedule "$SCHEDULE" \
             --arg timeZone "$TIME_ZONE" --arg prompt "$PROMPT" \
