@@ -23,6 +23,10 @@ func TestPolicyJobRegressionRejectsSchedulingBypasses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	testWorkflow, err := os.ReadFile("../../tests/testkube/workflows/policy-fixtures.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name   string
 		mutate func(map[string]any)
@@ -63,7 +67,10 @@ func TestPolicyJobRegressionRejectsSchedulingBypasses(t *testing.T) {
 			root := t.TempDir()
 			scriptPath := filepath.Join(root, "scripts", "tests", "test-policy-ci-job.sh")
 			workflowPath := filepath.Join(root, ".github", "workflows", "ci.yaml")
-			for path, content := range map[string][]byte{scriptPath: script, workflowPath: data} {
+			testWorkflowPath := filepath.Join(root, "tests", "testkube", "workflows", "policy-fixtures.yaml")
+			for path, content := range map[string][]byte{
+				scriptPath: script, workflowPath: data, testWorkflowPath: testWorkflow,
+			} {
 				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 					t.Fatal(err)
 				}

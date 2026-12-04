@@ -2,17 +2,23 @@
 name: Testkube
 "on":
   workflow_dispatch:
+    inputs:
+      suite:
+        type: choice
+        description: Suite to execute
+        options: [go, policy-fixtures]
+        default: go
 
 permissions:
   contents: read
 
 concurrency:
-  group: testkube-${{ github.ref }}
+  group: testkube-${{ github.ref }}-${{ inputs.suite }}
   cancel-in-progress: true
 
 jobs:
   smtp:
-    name: Go and SMTP regressions in Testkube
+    name: Testkube suite (${{ inputs.suite }})
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     defaults:
@@ -21,7 +27,15 @@ jobs:
     env:
       KUBE_CONTEXT: kind-platform-testkube
       TESTKUBE_VERSION: "2.16.0"
+      TESTKUBE_SUITE: ${{ inputs.suite }}
     steps:
+      - name: Validate the requested suite
+        run: |
+          case "$TESTKUBE_SUITE" in
+            go|policy-fixtures) ;;
+            *) echo "::error::Unsupported Testkube suite"; exit 1 ;;
+          esac
+
       - name: Check out the tested revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,7 +64,12 @@ jobs:
           namespace: testkube
 
       - name: Run revision-bound Go and SMTP suites
+        if: env.TESTKUBE_SUITE == 'go'
         run: bash tests/testkube/run-go-suites.sh
+
+      - name: Run the revision-bound Kyverno fixture suite
+        if: env.TESTKUBE_SUITE == 'policy-fixtures'
+        run: bash tests/testkube/run-policy-fixtures.sh
 
       - name: Retain Testkube execution evidence
         if: always()

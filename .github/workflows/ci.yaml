@@ -1898,6 +1898,9 @@ jobs:
         suite: [fixtures, tenant, services, placement, storage, observability]
     permissions:
       contents: read
+    env:
+      KUBE_CONTEXT: kind-platform-testkube
+      TESTKUBE_VERSION: "2.16.0"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1905,12 +1908,14 @@ jobs:
           persist-credentials: false
 
       - name: ⚙️ Setup Go
+        if: matrix.suite != 'fixtures'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
 
       - name: 📌 Install the reviewed YAML parser
+        if: matrix.suite != 'fixtures'
         env:
           GOBIN: ${{ runner.temp }}/platform-validation-tools
         run: |
@@ -1920,16 +1925,56 @@ jobs:
 
       - name: ⚖️ Read Kyverno CLI version
         id: kyverno-version
+        if: matrix.suite != 'fixtures'
         run: bash .github/scripts/kyverno-version.sh
 
       - name: ⚖️ Install Kyverno CLI
+        if: matrix.suite != 'fixtures'
         uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
         with:
           release: ${{ steps.kyverno-version.outputs.release }}
 
-      - name: ⚖️ Validate cluster policies (fixtures)
+      - name: Select a job-owned Kubernetes config
         if: matrix.suite == 'fixtures'
-        run: bash tests/cluster-policies/fixtures.sh
+        run: |
+          {
+            printf 'KUBECONFIG=%s/platform-testkube/kubeconfig\n' "$RUNNER_TEMP"
+            printf 'KSAIL_CONFIG=%s/platform-testkube/ksail.yaml\n' "$RUNNER_TEMP"
+          } >> "$GITHUB_ENV"
+
+      - name: Install KSail
+        if: matrix.suite == 'fixtures'
+        env:
+          KSAIL_VERSION: "7.216.59"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-ksail.sh
+
+      - name: Start the isolated Kubernetes cluster
+        if: matrix.suite == 'fixtures'
+        run: bash tests/testkube/start-runner.sh
+
+      - name: Set up the Testkube CLI
+        if: matrix.suite == 'fixtures'
+        uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1
+        with:
+          version: ${{ env.TESTKUBE_VERSION }}
+          namespace: testkube
+
+      - name: Run the revision-bound Kyverno fixture suite
+        if: matrix.suite == 'fixtures'
+        run: bash tests/testkube/run-policy-fixtures.sh
+
+      - name: Retain Testkube execution evidence
+        if: always() && matrix.suite == 'fixtures'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: testkube-results-policy-fixtures-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/testkube-results/
+          retention-days: 7
+
+      - name: Delete the isolated cluster
+        if: always() && matrix.suite == 'fixtures'
+        run: bash tests/testkube/stop-runner.sh
 
       - name: ⚖️ Validate cluster policies (tenant)
         if: matrix.suite == 'tenant'

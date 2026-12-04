@@ -24,7 +24,7 @@ fi
 cat >"${work}/partition.jq" <<'JQ'
   def partition($job; $groups; $setup; $limit):
     ($job.strategy.matrix.suite // []) as $suites |
-    [$job.steps[] | select(.name as $name | ($setup | index($name)) == null)] as $checks |
+    [$job.steps[] | select(.name as $name | ($setup | has($name) | not))] as $checks |
     ($job["runs-on"] == "ubuntu-latest") and
     ($job.permissions == {contents: "read"}) and
     (($job["continue-on-error"] // false) == false) and
@@ -34,8 +34,8 @@ cat >"${work}/partition.jq" <<'JQ'
     (($job.strategy.matrix // {} | keys) == ["suite"]) and
     (($suites | sort) == ($groups | sort)) and
     (($suites | unique | length) == ($suites | length)) and
-    all($setup[]; . as $name |
-      ([$job.steps[] | select(.name == $name and .if == null)] | length) == 1) and
+    all($setup | to_entries[]; . as $step |
+      ([$job.steps[] | select(.name == $step.key and .if == $step.value)] | length) == 1) and
     all($job.steps[]; ((.["continue-on-error"] // false) == false)) and
     all($checks[]; . as $step |
       ([$suites[] | select($step.if == ("matrix.suite == \u0027" + . + "\u0027"))] | length) == 1) and
@@ -44,18 +44,25 @@ cat >"${work}/partition.jq" <<'JQ'
   .jobs["validate-cluster-policies"] as $policy |
   partition($policy;
     ["fixtures", "tenant", "services", "placement", "storage", "observability"];
-    ["📑 Checkout", "⚙️ Setup Go", "📌 Install the reviewed YAML parser",
-     "⚖️ Read Kyverno CLI version", "⚖️ Install Kyverno CLI"]; 3) and
+    {"📑 Checkout": null,
+     "⚙️ Setup Go": "matrix.suite != \u0027fixtures\u0027",
+     "📌 Install the reviewed YAML parser": "matrix.suite != \u0027fixtures\u0027",
+     "⚖️ Read Kyverno CLI version": "matrix.suite != \u0027fixtures\u0027",
+     "⚖️ Install Kyverno CLI": "matrix.suite != \u0027fixtures\u0027",
+     "Retain Testkube execution evidence": "always() && matrix.suite == \u0027fixtures\u0027",
+     "Delete the isolated cluster": "always() && matrix.suite == \u0027fixtures\u0027"}; 3) and
   ($policy.strategy["max-parallel"] == 3) and
   all($policy.strategy.matrix.suite[]; . as $suite |
+    (if $suite == "fixtures" then "bash tests/testkube/run-policy-fixtures.sh"
+      else "bash tests/cluster-policies/" + $suite + ".sh" end) as $command |
     ([$policy.steps[] |
-      select(.run == ("bash tests/cluster-policies/" + $suite + ".sh")) |
+      select(.run == $command) |
       .if] == ["matrix.suite == \u0027" + $suite + "\u0027"])) and
   partition(.jobs["validate-manifest-regressions"];
     ["contracts", "native"];
-    ["📑 Checkout", "⚙️ Setup Go", "📌 Install the reviewed YAML parser",
+    (["📑 Checkout", "⚙️ Setup Go", "📌 Install the reviewed YAML parser",
      "⚖️ Read Kyverno CLI version", "⚖️ Install Kyverno CLI", "⚙️ Setup KSail",
-     "📥 Restore kubeconform schema cache"]; 2)
+     "📥 Restore kubeconform schema cache"] | map({key: ., value: null}) | from_entries); 2)
 JQ
 
 # partition_result distinguishes a rejected matrix from an unreadable routing observation.
@@ -100,7 +107,11 @@ reject_partition "unselected regression" \
 reject_partition "repeated regression" \
   "(.jobs[\"$job\"].steps[] | select(.if != null)) |= del(.if)"
 reject_partition "suite runs the wrong test script" \
-  "(.jobs[\"$job\"].steps[] | select(.run == \"bash tests/cluster-policies/fixtures.sh\")).run = \"bash tests/cluster-policies/tenant.sh\""
+  "(.jobs[\"$job\"].steps[] | select(.run == \"bash tests/testkube/run-policy-fixtures.sh\")).run = \"bash tests/cluster-policies/tenant.sh\""
+
+yq -o=json '.' "$root/tests/testkube/workflows/policy-fixtures.yaml" |
+  jq -e '(.metadata.name == "platform-policy-fixtures") and
+    ([.spec.steps[].run.args[]? | contains("bash tests/cluster-policies/fixtures.sh")] | any)' >/dev/null
 
 echo 'PASS: the policy matrix preserves one scheduled copy of every regression; 8 broken routings refused'
 
