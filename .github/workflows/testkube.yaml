@@ -2,6 +2,12 @@
 name: Testkube
 "on":
   workflow_dispatch:
+    inputs:
+      suite:
+        description: Testkube suites to run
+        type: choice
+        default: platform
+        options: [platform, supply-chain]
 
 permissions:
   contents: read
@@ -13,6 +19,7 @@ concurrency:
 jobs:
   smtp:
     name: Platform tests in Testkube
+    if: ${{ inputs.suite == 'platform' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     defaults:
@@ -98,6 +105,55 @@ jobs:
             kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" --namespace testkube \
               get deployments,statefulsets,pods,jobs,persistentvolumeclaims,events -o wide
           fi
+
+      - name: Delete the isolated cluster
+        if: always()
+        run: bash tests/testkube/stop-runner.sh
+
+  supply-chain:
+    name: Repository supply-chain contracts in Testkube
+    if: ${{ inputs.suite == 'supply-chain' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      KUBE_CONTEXT: kind-platform-testkube
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare the isolated runner environment
+        env:
+          KSAIL_VERSION: "7.216.59"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash tests/testkube/prepare-runner-environment.sh
+
+      - name: Start the isolated Kubernetes cluster
+        run: bash tests/testkube/start-runner.sh
+
+      - name: Set up the Testkube CLI
+        uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1
+        with:
+          version: "2.16.0"
+          namespace: testkube
+
+      - name: Run the revision-bound supply-chain suite
+        run: bash tests/testkube/run-supply-chain-contracts-suite.sh
+
+      - name: Retain Testkube supply-chain results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: testkube-results-supply-chain-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/testkube-results/
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Delete the isolated cluster
         if: always()
