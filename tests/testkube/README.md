@@ -4,14 +4,14 @@
 guards, and complete Go regressions in Testkube on pull requests and merge
 groups. The [manual Testkube workflow](../../.github/workflows/testkube.yaml)
 uses the same runner setup and suite scripts. Use **Actions → Testkube → Run
-workflow** to run the same suites on a selected branch. The job starts a standalone Testkube runner in a
-disposable KSail cluster on a GitHub-hosted runner.
+workflow** to select a suite and branch. Each job starts a standalone Testkube
+runner in a disposable KSail cluster on a GitHub-hosted runner.
 
 Open the Testkube job log to see the revision checks and Go test results. Download
 the `testkube-results-*` artifact to inspect the console output, tested commit,
-and Go JSON events. The job deliberately feeds the suite an incorrect expected
-commit once to verify that Actions receives a failed command. It then runs the
-suite on the event's checked-out commit and requires the passing test report.
+and suite reports. The Go job deliberately feeds the SMTP suite an incorrect
+expected commit once to verify that Actions receives a failed command. Each
+suite runs on the event's checked-out commit and requires a passing test report.
 
 ## Suite locations and triggers
 
@@ -23,6 +23,7 @@ that selects a suite and the source it tests.
 | --- | --- | --- |
 | SMTP protocol regressions | [SMTP Go module](../../third_party/go-smtp) | The [SMTP TestWorkflow](workflows/smtp.yaml) runs the full race suite as part of required CI and manual runs. |
 | Go tools and module checks | Root Go module, [internal packages](../../internal), and [scripts](../../scripts) | The [module guards](workflows/go-module-guards.yaml) and [full Go TestWorkflow](workflows/go-regressions.yaml) run in required CI and manual runs. The organization Go workflow runs its independent test and coverage checks. Nested modules also run in their associated validation jobs. |
+| Talos machine configuration | [Talos suite](../talos), [production patches](../../talos), and [local patches](../../talos-local) | The [Talos TestWorkflow](workflows/talos.yaml) runs alongside the direct validator for Talos changes and merge groups, and on manual runs with the Talos selection. |
 | Repository, supply-chain and deployment contract regressions | [Shell regressions](../../scripts/tests), [scripts](../../scripts), and [workflow fixtures](../../.github/workflows) | [CI](../../.github/workflows/ci.yaml) guard, publication, matcher, release-recovery, and deployment-control jobs. |
 | Cluster policies and rendered manifests | [Policy fixtures](..), [shell regressions](../../scripts/tests), [Kubernetes manifests](../../k8s), and [Talos patches](../../talos) | [CI](../../.github/workflows/ci.yaml) path-selected manifest, policy, naming, and Talos jobs. The PR policy matrix covers fixtures, tenant, services, placement, storage, and observability. [Validate Main](../../.github/workflows/validate-main.yaml) also runs selected checks after a push to main. |
 | Native integration proofs | [Shell and tool-specific suites](../../scripts/tests) | [CI](../../.github/workflows/ci.yaml) WebApp compiler, native manifest regression, and render-validation jobs. Their container or tool setup is part of the proof. |

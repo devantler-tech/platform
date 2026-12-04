@@ -110,7 +110,8 @@ jobs:
     env:
       KUBE_CONTEXT: kind-platform-testkube
       TESTKUBE_VERSION: "2.16.0"
-    steps:
+      TESTKUBE_SUITE: go
+    steps: &testkube-steps
       - name: Check out the tested revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -139,13 +140,18 @@ jobs:
           namespace: testkube
 
       - name: Run revision-bound Go and SMTP suites
+        if: env.TESTKUBE_SUITE == 'go'
         run: bash tests/testkube/run-go-suites.sh
+
+      - name: Run the revision-bound Talos suite
+        if: env.TESTKUBE_SUITE == 'talos'
+        run: bash tests/testkube/run-talos-suite.sh
 
       - name: Retain Testkube execution evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: testkube-results-${{ github.run_attempt }}
+          name: testkube-results-${{ env.TESTKUBE_SUITE }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/testkube-results/
           retention-days: 7
 
@@ -834,6 +840,11 @@ jobs:
               - 'talos/**'
               - 'talos-local/**'
               - 'tests/talos/**'
+              - 'tests/testkube/workflows/talos.yaml'
+              - 'tests/testkube/run-talos-suite.sh'
+              - 'tests/testkube/install-jq.sh'
+              - 'tests/testkube/start-runner.sh'
+              - '.github/workflows/testkube.yaml'
               - 'scripts/reconcile-talos-kernel-args/**'
               - 'scripts/tests/test-talos-render-kernel-args.sh'
               - 'scripts/tests/test-talos-drain-budget.sh'
@@ -3832,6 +3843,23 @@ jobs:
       - name: Validate Talos machine configuration contracts
         run: bash tests/talos/validate.sh
 
+  validate-talos-testkube:
+    name: Talos configuration in Testkube
+    needs: [changes]
+    if: (github.event_name == 'pull_request' && needs.changes.outputs.talos == 'true') || github.event_name == 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      KUBE_CONTEXT: kind-platform-testkube
+      TESTKUBE_VERSION: "2.16.0"
+      TESTKUBE_SUITE: talos
+    steps: *testkube-steps
+
   validate-root-verify-merge-group:
     name: 🛡️ Validate Root Source Repair (merge group)
     needs: [changes]
@@ -4704,6 +4732,7 @@ jobs:
         validate-pdb-selectors,
         naming,
         validate-talos,
+        validate-talos-testkube,
         validate-root-verify-merge-group,
         validate-rgd-templates-merge-group,
         wait-for-production-turn,

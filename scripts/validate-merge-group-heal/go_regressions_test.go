@@ -15,6 +15,7 @@ type regressionWorkflow struct {
 	Jobs map[string]struct {
 		If          string            `yaml:"if"`
 		Needs       []string          `yaml:"needs"`
+		Env         map[string]string `yaml:"env"`
 		Continue    any               `yaml:"continue-on-error"`
 		Permissions map[string]string `yaml:"permissions"`
 		Strategy    struct {
@@ -94,16 +95,21 @@ func TestFullGoRegressionsRunIndependently(t *testing.T) {
 		t.Fatal("required Go regressions must run once on pull requests")
 	}
 	for _, entry := range []struct {
-		name string
-		key  string
-		spec regressionWorkflow
+		name     string
+		key      string
+		selected string
+		spec     regressionWorkflow
 	}{
-		{"required CI", "validate-go-regressions", workflow},
-		{"manual dispatch", "smtp", manual},
+		{"required CI", "validate-go-regressions", "go", workflow},
+		{"manual dispatch", "smtp", "${{ inputs.suite }}", manual},
 	} {
+		job := entry.spec.Jobs[entry.key]
+		if job.Env["TESTKUBE_SUITE"] != entry.selected {
+			t.Fatalf("%s must select the required Go and SMTP suites", entry.name)
+		}
 		var runs int
-		for _, step := range entry.spec.Jobs[entry.key].Steps {
-			if step.If == "" && step.Continue == nil && step.Run == "bash tests/testkube/run-go-suites.sh" {
+		for _, step := range job.Steps {
+			if step.If == "env.TESTKUBE_SUITE == 'go'" && step.Continue == nil && step.Run == "bash tests/testkube/run-go-suites.sh" {
 				runs++
 			}
 		}

@@ -95,7 +95,13 @@ func TestProductionPinChangesSelectTalosValidation(t *testing.T) {
 			}
 		}
 	}
-	for _, changed := range []string{"ksail.prod.yaml", "go.mod", "go.sum", ".github/scripts/setup-talosctl.sh", "scripts/validate-talos-kubernetes-compatibility/main.go"} {
+	for _, changed := range []string{
+		"ksail.prod.yaml", "go.mod", "go.sum", ".github/scripts/setup-talosctl.sh",
+		"scripts/validate-talos-kubernetes-compatibility/main.go", "tests/talos/validate.sh",
+		"tests/talos/render-overlays.sh", "tests/testkube/workflows/talos.yaml",
+		".github/workflows/testkube.yaml", "tests/testkube/install-jq.sh",
+		"scripts/tests/test-talos-drain-budget.sh",
+	} {
 		matched := false
 		for _, pattern := range filters["talos"] {
 			ok, err := filepath.Match(pattern, changed)

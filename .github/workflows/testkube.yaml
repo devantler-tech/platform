@@ -2,17 +2,23 @@
 name: Testkube
 "on":
   workflow_dispatch:
+    inputs:
+      suite:
+        type: choice
+        description: Suite to execute
+        options: [go, talos]
+        default: go
 
 permissions:
   contents: read
 
 concurrency:
-  group: testkube-${{ github.ref }}
+  group: testkube-${{ github.ref }}-${{ inputs.suite }}
   cancel-in-progress: true
 
 jobs:
   smtp:
-    name: Go and SMTP regressions in Testkube
+    name: ${{ inputs.suite == 'talos' && 'Talos configuration in Testkube' || 'Go and SMTP regressions in Testkube' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     defaults:
@@ -21,7 +27,15 @@ jobs:
     env:
       KUBE_CONTEXT: kind-platform-testkube
       TESTKUBE_VERSION: "2.16.0"
+      TESTKUBE_SUITE: ${{ inputs.suite }}
     steps:
+      - name: Validate the requested suite
+        run: |
+          case "$TESTKUBE_SUITE" in
+            go|talos) ;;
+            *) echo "::error::Unsupported Testkube suite"; exit 1 ;;
+          esac
+
       - name: Check out the tested revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,13 +64,18 @@ jobs:
           namespace: testkube
 
       - name: Run revision-bound Go and SMTP suites
+        if: env.TESTKUBE_SUITE == 'go'
         run: bash tests/testkube/run-go-suites.sh
+
+      - name: Run the revision-bound Talos suite
+        if: env.TESTKUBE_SUITE == 'talos'
+        run: bash tests/testkube/run-talos-suite.sh
 
       - name: Retain Testkube execution evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: testkube-results-${{ github.run_attempt }}
+          name: testkube-results-${{ env.TESTKUBE_SUITE }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/testkube-results/
           retention-days: 7
 

@@ -1,0 +1,78 @@
+---
+apiVersion: testworkflows.testkube.io/v1
+kind: TestWorkflow
+metadata:
+  name: platform-talos-configuration
+  labels:
+    team: platform
+    category: regression
+spec:
+  config:
+    revision:
+      type: string
+      description: Git revision to fetch
+    expectedRevision:
+      type: string
+      description: Commit SHA required by the caller
+      pattern: "^[0-9a-f]{40}$"
+  content:
+    git:
+      uri: https://github.com/devantler-tech/platform.git
+      revision: "{{ config.revision }}"
+      verbosity: normal
+  container:
+    image: docker.io/library/golang:1.26.11-bookworm@sha256:66c04b389c4b0a2e0f0d51f3a37de0109650887a321b2a3b8cd9f573d7490a01
+    workingDir: /data/repo
+    env:
+      - name: EXPECTED_REVISION
+        value: "{{ config.expectedRevision }}"
+      - name: GIT_CONFIG_COUNT
+        value: "1"
+      - name: GIT_CONFIG_KEY_0
+        value: safe.directory
+      - name: GIT_CONFIG_VALUE_0
+        value: /data/repo
+      - name: DEBIAN_FRONTEND
+        value: noninteractive
+    resources:
+      requests:
+        cpu: "1"
+        memory: 1Gi
+  job:
+    activeDeadlineSeconds: 900
+  steps:
+    - name: Verify the tested commit
+      run:
+        shell: |
+          set -eu
+          mkdir -p /data/artifacts
+          actual_revision="$(git rev-parse --verify HEAD)"
+          printf '%s\n' "$actual_revision" > /data/artifacts/revision.txt
+          test "$actual_revision" = "$EXPECTED_REVISION"
+    - name: Install validation tools
+      run:
+        command: [bash, -e, -u, -o, pipefail, -c]
+        args:
+          - |
+            apt-get update
+            apt-get install -y --no-install-recommends gettext-base openssl shellcheck sudo
+            bash tests/testkube/install-jq.sh
+            GOBIN=/usr/local/bin go install github.com/mikefarah/yq/v4@v4.54.1
+            bash .github/scripts/setup-talosctl.sh
+    - name: Validate Talos machine configurations
+      run:
+        command: [bash, -e, -u, -o, pipefail, -c]
+        args:
+          - |
+            {
+              go test ./scripts/validate-talos-kubernetes-compatibility &&
+              go run ./scripts/validate-talos-kubernetes-compatibility ksail.prod.yaml &&
+              bash tests/talos/validate.sh
+            } 2>&1 | tee /data/artifacts/talos-configuration.log
+    - name: Collect source revision and validation output
+      condition: always
+      workingDir: /data/artifacts
+      artifacts:
+        paths:
+          - revision.txt
+          - talos-configuration.log
