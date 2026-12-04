@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" --namespace testkube \
+  apply -f tests/testkube/workflows/go-regressions.yaml
+
 results="$RUNNER_TEMP/testkube-results/platform-go-race-coverage"
 mkdir -p "$results"
 testkube run testworkflow platform-go-regressions --watch --tag "git-sha=$GITHUB_SHA" \
@@ -21,3 +24,6 @@ grep -Fq '<coverage ' "$cobertura"
 grep -Eq '^total:[[:space:]]+\(statements\)[[:space:]]+[1-9][0-9]*(\.[0-9]+)?%$' "$summary"
 jq -se 'any(.[]; .Action == "pass" and .Package != null and .Test == null) and
   all(.[]; .Action != "fail")' "$report"
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  printf 'coverage-file=%s\n' "$cobertura" >>"$GITHUB_OUTPUT"
+fi

@@ -1,0 +1,84 @@
+---
+name: Run Platform Go tests in Testkube
+description: Run the checked-out Platform revision in a disposable Testkube runner.
+inputs:
+  mode:
+    description: Run regressions or race-coverage.
+    required: true
+outputs:
+  coverage-file:
+    description: The local Cobertura report produced in a coverage run.
+    value: ${{ steps.run.outputs.coverage-file }}
+runs:
+  using: composite
+  steps:
+    - name: Verify the runner input and checkout
+      id: verify
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+      run: |
+        set -euo pipefail
+        case "$MODE" in
+          regressions | race-coverage) ;;
+          *) echo "::error::Unsupported Platform Go test mode"; exit 2 ;;
+        esac
+        test "$GITHUB_REPOSITORY" = devantler-tech/platform
+        test "$(git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD)" = "$GITHUB_SHA"
+        {
+          printf 'KUBECONFIG=%s/platform-testkube/kubeconfig\n' "$RUNNER_TEMP"
+          printf 'KSAIL_CONFIG=%s/platform-testkube/ksail.yaml\n' "$RUNNER_TEMP"
+          printf 'KUBE_CONTEXT=kind-platform-testkube\n'
+        } >> "$GITHUB_ENV"
+
+    - name: Install KSail
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        KSAIL_VERSION: "7.216.59"
+        GITHUB_TOKEN: ${{ github.token }}
+        PLATFORM_ACTION_PATH: ${{ github.action_path }}
+      run: bash "$PLATFORM_ACTION_PATH/../../../../.github/scripts/setup-ksail.sh"
+
+    - name: Start the isolated Kubernetes cluster
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        PLATFORM_ACTION_PATH: ${{ github.action_path }}
+      run: bash "$PLATFORM_ACTION_PATH/../../start-runner.sh"
+
+    - name: Set up the Testkube CLI
+      uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1
+      with:
+        version: "2.16.0"
+        namespace: testkube
+
+    - name: Run the revision-bound Go suite
+      id: run
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        MODE: ${{ inputs.mode }}
+        PLATFORM_ACTION_PATH: ${{ github.action_path }}
+      run: |
+        case "$MODE" in
+          regressions) bash "$PLATFORM_ACTION_PATH/../../run-go-ci.sh" ;;
+          race-coverage) bash "$PLATFORM_ACTION_PATH/../../run-go-coverage.sh" ;;
+        esac
+
+    - name: Record Kubernetes status after failure
+      if: ${{ failure() && steps.verify.outcome == 'success' }}
+      shell: bash
+      run: |
+        if [[ -s "${KUBECONFIG:-}" ]]; then
+          kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" --namespace testkube \
+            get deployments,statefulsets,pods,jobs,persistentvolumeclaims,events -o wide
+        fi
+
+    - name: Delete the isolated cluster
+      if: ${{ always() && steps.verify.outcome == 'success' }}
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        PLATFORM_ACTION_PATH: ${{ github.action_path }}
+      run: bash "$PLATFORM_ACTION_PATH/../../stop-runner.sh"
