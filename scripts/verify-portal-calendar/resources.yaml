@@ -1,0 +1,116 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: RUN_RESOURCE_NAME
+  namespace: business-site
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 240
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: RUN_RESOURCE_NAME
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: verify
+          # Verified Business Site v3.66.0 runtime.
+          image: ghcr.io/devantler-tech/business-site@sha256:4be08773120bf666e3deb503ccfa83057dd5d60be7454abcd63554d2dada30d6
+          args:
+            - --verify-google-calendar-projection
+            - /run/calendar-check/google-calendar.json
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: calendar-credential
+              mountPath: /run/calendar-check
+              readOnly: true
+      volumes:
+        - name: calendar-credential
+          secret:
+            secretName: RUN_RESOURCE_NAME
+            defaultMode: 0400
+            items:
+              - key: google-calendar.json
+                path: google-calendar.json
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: RUN_RESOURCE_NAME
+  namespace: business-site
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: RUN_RESOURCE_NAME
+  egress:
+    - toFQDNs:
+        - matchName: oauth2.googleapis.com
+        - matchName: www.googleapis.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchName: oauth2.googleapis.com
+              - matchName: www.googleapis.com
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: RUN_RESOURCE_NAME
+  namespace: business-site
+spec:
+  refreshPolicy: CreatedOnce
+  secretStoreRef:
+    name: openbao
+    kind: SecretStore
+  target:
+    name: RUN_RESOURCE_NAME
+    creationPolicy: Owner
+    template:
+      engineVersion: v2
+      data:
+        google-calendar.json: '{{ dict "calendarId" .calendar_id "serviceAccount" (mustFromJson .service_account_json) | mustToJson }}'
+  data:
+    - secretKey: calendar_id
+      remoteRef:
+        key: apps/business-site/portal-calendar-google
+        property: calendar-id
+    - secretKey: service_account_json
+      remoteRef:
+        key: apps/business-site/portal-calendar-google
+        property: service-account-json

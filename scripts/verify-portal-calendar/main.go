@@ -1,0 +1,235 @@
+// Command verify-portal-calendar runs the protected, one-shot production check.
+package main
+
+import (
+	"context"
+	_ "embed"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
+)
+
+const namespace = "business-site"
+
+//go:embed resources.yaml
+var resourcesYAML string
+
+var (
+	jobResource        = schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "jobs"}
+	policyResource     = schema.GroupVersionResource{Group: "cilium.io", Version: "v2", Resource: "ciliumnetworkpolicies"}
+	projectionResource = schema.GroupVersionResource{Group: "external-secrets.io", Version: "v1", Resource: "externalsecrets"}
+	runIDPattern       = regexp.MustCompile(`^[1-9][0-9]{0,14}$`)
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fmt.Println("Google Calendar free/busy verified and temporary resources removed")
+}
+
+func run() error {
+	if len(os.Args) != 1 || os.Getenv("GITHUB_REPOSITORY") != "devantler-tech/platform" ||
+		os.Getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" || os.Getenv("GITHUB_REF") != "refs/heads/main" ||
+		os.Getenv("GITHUB_RUN_ATTEMPT") != "1" || os.Getenv("KUBECONFIG") == "" {
+		return errors.New("calendar check requires a protected first-attempt dispatch")
+	}
+	config, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
+		clientcmd.NewDefaultClientConfigLoadingRules(), &clientcmd.ConfigOverrides{},
+	).ClientConfig()
+	if err != nil || config.Insecure || !strings.HasPrefix(config.Host, "https://") {
+		return errors.New("calendar check Kubernetes configuration unavailable")
+	}
+	config.Timeout = 15 * time.Second
+	client, err := rest.HTTPClientFor(config)
+	if err != nil {
+		return errors.New("calendar check Kubernetes transport unavailable")
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	kube, err := dynamic.NewForConfigAndClient(config, client)
+	if err != nil {
+		return errors.New("calendar check Kubernetes client unavailable")
+	}
+	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(signalCtx, 5*time.Minute)
+	defer cancel()
+	return verifyCalendar(ctx, kube, strictSecretMetadata(client, config.Host), os.Getenv("GITHUB_RUN_ID"))
+}
+
+type secretPresence func(context.Context, string) (bool, error)
+
+// This request accepts only metadata. The runner never reads a Secret's data.
+func strictSecretMetadata(client *http.Client, host string) secretPresence {
+	return func(ctx context.Context, name string) (bool, error) {
+		endpoint, err := url.JoinPath(host, "api", "v1", "namespaces", namespace, "secrets", name)
+		if err != nil {
+			return false, errors.New("calendar check credential metadata unavailable")
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return false, errors.New("calendar check credential metadata unavailable")
+		}
+		req.Header.Set("Accept", "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1")
+		response, err := client.Do(req)
+		if err != nil {
+			return false, errors.New("calendar check credential metadata unavailable")
+		}
+		defer func() { _ = response.Body.Close() }()
+		switch response.StatusCode {
+		case http.StatusNotFound:
+			return false, nil
+		case http.StatusOK:
+			return true, nil
+		default:
+			return false, errors.New("calendar check credential metadata unavailable")
+		}
+	}
+}
+
+func verifyCalendar(ctx context.Context, kube dynamic.Interface, secretExists secretPresence, runID string) (result error) {
+	if !runIDPattern.MatchString(runID) {
+		return errors.New("invalid calendar check run ID")
+	}
+	name := "google-calendar-check-" + runID
+	bundle, err := decodeResources(name)
+	if err != nil {
+		return err
+	}
+	present, err := secretExists(ctx, name)
+	if err != nil {
+		return err
+	}
+	if present {
+		return errors.New("calendar check credential already exists")
+	}
+
+	jobs := kube.Resource(jobResource).Namespace(namespace)
+	job, err := jobs.Create(ctx, bundle[0], metav1.CreateOptions{})
+	if err != nil || job.GetName() != name || job.GetUID() == "" {
+		return errors.New("could not create the calendar check Job")
+	}
+	uid := job.GetUID()
+	defer func() { result = errors.Join(result, removeProbe(kube, secretExists, name, uid)) }()
+
+	// Install the network boundary before projecting the credential. The
+	// Job waits for its required secret and cannot start before this point.
+	blockDeletion := true
+	owner := metav1.OwnerReference{APIVersion: "batch/v1", Kind: "Job", Name: name, UID: uid, BlockOwnerDeletion: &blockDeletion}
+	for index, resource := range []schema.GroupVersionResource{policyResource, projectionResource} {
+		obj := bundle[index+1]
+		obj.SetOwnerReferences([]metav1.OwnerReference{owner})
+		if _, createErr := kube.Resource(resource).Namespace(namespace).Create(ctx, obj, metav1.CreateOptions{}); createErr != nil {
+			return fmt.Errorf("could not create the calendar check %s", obj.GetKind())
+		}
+	}
+	return wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
+		current, err := jobs.Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return false, errors.New("calendar check Job status unavailable")
+		}
+		if current.GetUID() != uid {
+			return false, errors.New("calendar check Job identity changed")
+		}
+		return jobComplete(current)
+	})
+}
+
+func decodeResources(name string) ([]*unstructured.Unstructured, error) {
+	source := strings.NewReader(strings.ReplaceAll(resourcesYAML, "RUN_RESOURCE_NAME", name))
+	decoder := yaml.NewYAMLOrJSONDecoder(source, 4096)
+	var resources []*unstructured.Unstructured
+	for _, kind := range []string{"Job", "CiliumNetworkPolicy", "ExternalSecret"} {
+		var resource unstructured.Unstructured
+		if err := decoder.Decode(&resource); err != nil || resource.GetKind() != kind ||
+			resource.GetNamespace() != namespace || resource.GetName() != name {
+			return nil, errors.New("invalid calendar check manifest")
+		}
+		resources = append(resources, &resource)
+	}
+	if err := decoder.Decode(&unstructured.Unstructured{}); !errors.Is(err, io.EOF) {
+		return nil, errors.New("unexpected calendar check manifest")
+	}
+	return resources, nil
+}
+
+func jobComplete(job *unstructured.Unstructured) (bool, error) {
+	conditions, _, err := unstructured.NestedSlice(job.Object, "status", "conditions")
+	if err != nil {
+		return false, errors.New("calendar check Job status invalid")
+	}
+	complete := false
+	for _, value := range conditions {
+		condition, ok := value.(map[string]any)
+		if !ok {
+			return false, errors.New("calendar check Job status invalid")
+		}
+		if condition["status"] != "True" {
+			continue
+		}
+		switch condition["type"] {
+		case "Failed":
+			return false, errors.New("calendar check failed")
+		case "Complete":
+			complete = true
+		}
+	}
+	if !complete {
+		return false, nil
+	}
+	succeeded, _, err := unstructured.NestedInt64(job.Object, "status", "succeeded")
+	if err != nil || succeeded != 1 {
+		return false, errors.New("calendar check Job success count invalid")
+	}
+	return true, nil
+}
+
+func removeProbe(kube dynamic.Interface, secretExists secretPresence, name string, uid types.UID) error {
+	// Cleanup must still run if the verification context was cancelled. The
+	// Job's TTL and owner references are a fallback if the runner is lost.
+	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
+	defer cancel()
+	policy := metav1.DeletePropagationForeground
+	if err := kube.Resource(jobResource).Namespace(namespace).Delete(ctx, name, metav1.DeleteOptions{
+		Preconditions: &metav1.Preconditions{UID: &uid}, PropagationPolicy: &policy,
+	}); err != nil && !apierrors.IsNotFound(err) {
+		return errors.New("could not remove the owned calendar check Job")
+	}
+	err := wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
+		for _, resource := range []schema.GroupVersionResource{jobResource, policyResource, projectionResource} {
+			_, err := kube.Resource(resource).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
+			if err == nil {
+				return false, nil
+			}
+			if !apierrors.IsNotFound(err) {
+				return false, err
+			}
+		}
+		present, err := secretExists(ctx, name)
+		return !present, err
+	})
+	if err != nil {
+		return errors.New("calendar check cleanup could not be verified")
+	}
+	return nil
+}

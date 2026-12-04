@@ -1,0 +1,79 @@
+---
+name: Verify Portal Google Calendar
+
+"on":
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type verify-portal-google-calendar"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  verify:
+    name: Verify the staged calendar credential
+    if: ${{ github.repository == 'devantler-tech/platform' && github.ref == 'refs/heads/main' && github.run_attempt == 1 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: prod
+    permissions:
+      contents: read
+    concurrency:
+      group: prod-deploy
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - name: Require an authorized dispatch
+        shell: bash
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_ACTOR" == devantler &&
+             "$CONFIRM" == verify-portal-google-calendar && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+
+      - name: Check out the selected immutable source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up the repository Go version
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build and test the verifier without production credentials
+        shell: bash
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          set -euo pipefail
+          go test ./scripts/verify-portal-calendar -count=1 -timeout=90s
+          go build -trimpath -o "$RUNNER_TEMP/verify-portal-google-calendar" ./scripts/verify-portal-calendar
+
+      - name: Recheck the current signed main source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/commits/main" |
+            jq -e --arg sha "$GITHUB_SHA" '.sha == $sha and .commit.verification.verified == true' >/dev/null
+
+      - name: Check Google free/busy and remove the temporary resources
+        shell: bash
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          set -euo pipefail
+          umask 077
+          kubeconfig=$(mktemp "$RUNNER_TEMP/portal-calendar.XXXXXXXX")
+          trap 'rm -f "$kubeconfig"' EXIT
+          test -n "$KUBE_CONFIG"
+          printf '%s' "$KUBE_CONFIG" > "$kubeconfig"
+          unset KUBE_CONFIG
+          KUBECONFIG="$kubeconfig" "$RUNNER_TEMP/verify-portal-google-calendar"
