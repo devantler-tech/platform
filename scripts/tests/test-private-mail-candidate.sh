@@ -150,9 +150,26 @@ openssl rand -hex 32 | tr -d '\n' >"$scratch/inputs/administrator-password"
 setup "${native_args[@]}" || fail "the fresh native OIDC store could not return to local sign-in: $(cat "$scratch/setup.log")"
 serve
 assert_admin_after_start false operator
+
+# Exercise scoped readback with the external directory configured. The
+# isolated server cannot discover Dex, so the complete check must reach and
+# report sign-in discovery after reading the stored directory.
+for scope in native-drift legacy-drift; do
+  mkdir "$scratch/$scope"
+  cp "$scratch/inputs/"{settings.json,maintainer-aliases,relay-username} "$scratch/$scope/"
+  key_request=$(jq -nc --arg scope "$scope" --slurpfile permissions "$root/scripts/private-mail-config/testdata/drift-key-permissions.json" '
+    ($permissions[0] | if $scope == "legacy-drift" then del(.sysDirectoryGet, .sysDirectoryQuery) else . end) as $read |
+    [["x:ApiKey/set", {create:{drift:{description:$scope, permissions:{"@type":"Replace", permissions:$read}}}}, "0"]]')
+  jmap "$key_request" | jq -erj '.methodResponses[0][1].created.drift.secret' >"$scratch/$scope/drift-api-key"
+done
+stop
+setup "${native_args[@]}" --oidc-issuer=https://dex.example.test || fail 'the native directory could not be configured for scoped readback'
+serve
+check_inputs=legacy-drift expect_check 1 'drift in Directory:' --api-key "${native_args[@]}" --oidc-issuer=https://dex.example.test
+check_inputs=native-drift expect_check 1 'Email sign-in drift:' --api-key "${native_args[@]}" --oidc-issuer=https://dex.example.test
 stop
 unset store
-echo 'PASS: fresh native OIDC setup seeds the default administrative roles and rollback restores local administration'
+echo 'PASS: native OIDC setup preserves local recovery and scoped directory readback'
 
 setup || fail "the setup of an empty volume failed: $(cat "$scratch/setup.log")"
 [ "$(cat "$scratch/data/.private-mail-store-generation")" = 1 ] || fail 'the store is not marked as made by 1.x'
