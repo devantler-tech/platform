@@ -91,7 +91,10 @@ func managedAccountIDs(raw []byte, v inputs) (map[string]string, string, error) 
 		}
 		for _, alias := range aliases {
 			promoted := v.AgentPreviousName != "" && managed && name == v.AgentPreviousName && alias.Name == v.Agent
-			if !knownDomains[alias.Domain] || alias.Domain == target && wanted[alias.Name] && (!managed || alias.Name != name) && !promoted {
+			retained := v.AgentPreviousName != "" && managed && name == v.Agent && alias.Name == v.AgentPreviousName &&
+				len(v.AgentAliases) == 1 && v.AgentAliases[0] == alias.Name
+			if !knownDomains[alias.Domain] || (alias.Domain == target && wanted[alias.Name] &&
+				(!managed || alias.Name != name) && !promoted && !retained) {
 				return nil, "", errConfiguration
 			}
 		}

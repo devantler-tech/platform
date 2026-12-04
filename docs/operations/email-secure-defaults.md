@@ -150,6 +150,10 @@ local part and `agentPreviousName` to the previous primary local part. Leave
 `agentAliases` empty. Setup reuses the existing account ID, removes the promoted
 alias and binds the recipient restriction to the new address. Update the account
 name in the agent's Keychain item and verify SMTP and JMAP with the new address.
+For a protected rollback, install the rollback settings with the same bootstrap
+image before activation. Set `agent` to the original primary and
+`agentPreviousName` to the rollout primary. If the rollout primary was an alias
+before the rename, list it as the sole `agentAliases` entry in the rollback settings.
 
 It requires `settings.json`, `drift-api-key`, `relay-username` and
 `maintainer-aliases`. A dedicated namespaced store projects the key from OpenBao.

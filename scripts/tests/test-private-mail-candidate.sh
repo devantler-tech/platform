@@ -179,11 +179,27 @@ jmap "$account_request" | jq -e --arg id "$agent_id" '
 [ "$(jmap_as agents agent "$inbox_request" | jq -er '.methodResponses[0][1].ids[0]')" = "$agent_inbox" ] ||
   fail 'the renamed agent lost its inbox or credentials'
 if jmap_as agentic-engineer agent "$inbox_request" >/dev/null; then fail 'the retired agent address still authenticates'; fi
-printf 'user = "agents@example.test:%s"\n' "$(cat "$scratch/tmp/rename-app-password")" |
-  docker exec -i "$name" curl --fail --silent --max-time 10 --config - http://127.0.0.1:8080/jmap/session |
-  jq -e --arg id "$agent_id" '(.primaryAccounts["urn:ietf:params:jmap:mail"] == $id) and (.accounts[$id].isPersonal == true)' >/dev/null ||
-  fail 'the renamed agent lost its app password'
+expect_agent_app_password() {
+  printf 'user = "%s@example.test:%s"\n' "$1" "$(cat "$scratch/tmp/rename-app-password")" |
+    docker exec -i "$name" curl --fail --silent --max-time 10 --config - http://127.0.0.1:8080/jmap/session |
+    jq -e --arg id "$agent_id" '(.primaryAccounts["urn:ietf:params:jmap:mail"] == $id) and (.accounts[$id].isPersonal == true)' >/dev/null ||
+    fail 'the existing agent app password did not authenticate the expected mailbox'
+}
+expect_agent_app_password agents
 echo 'PASS: the agent primary address changes once, preserving its account, inbox and credentials'
+stop
+printf '{"runtimeVersion":"1.2.1","agentPreviousName":"agents",%s' "$legacy_settings" >"$scratch/inputs/settings.json"
+setup --webmail-hostname=webmail.example.test || fail "the agent rollback failed: $(cat "$scratch/setup.log")"
+serve
+jmap "$account_request" | jq -e --arg id "$agent_id" '
+  .methodResponses[1][1].list | length == 3 and
+    any(.[]; .id == $id and .name == "agentic-engineer" and
+      (.aliases | length == 1) and any(.aliases[]; .name == "agents"))' >/dev/null ||
+  fail 'the rollback did not restore the original primary address and alias on the existing mailbox'
+[ "$(jmap_as agentic-engineer agent "$inbox_request" | jq -er '.methodResponses[0][1].ids[0]')" = "$agent_inbox" ] ||
+  fail 'the rollback did not preserve the agent inbox'
+expect_agent_app_password agentic-engineer
+echo 'PASS: the protected rollback preserves the mailbox and restores the former primary and alias'
 expect_check 0 'matches the declared configuration'
 echo 'PASS: the candidate sets up an empty volume, sets it up again and reads it back'
 

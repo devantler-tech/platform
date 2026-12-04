@@ -129,10 +129,13 @@ func render(v inputs) ([]byte, error) {
 		return nil, errConfiguration
 	}
 	accountNames := []string{v.Maintainer, v.Agent, v.Administrator}
+	agentAliases := v.AgentAliases
 	if v.AgentPreviousName != "" {
-		if len(v.AgentAliases) != 0 {
+		if len(agentAliases) > 1 || (len(agentAliases) == 1 && agentAliases[0] != v.AgentPreviousName) {
 			return nil, errConfiguration
 		}
+		// When retained as an alias, the previous primary is already validated and reserved below.
+		agentAliases = nil
 		accountNames = append(accountNames, v.AgentPreviousName)
 	}
 	seen := map[string]bool{}
@@ -142,7 +145,7 @@ func render(v inputs) ([]byte, error) {
 		}
 		seen[name] = true
 	}
-	for _, aliases := range [][]string{v.MaintainerAliases, v.AgentAliases} {
+	for _, aliases := range [][]string{v.MaintainerAliases, agentAliases} {
 		if len(aliases) > 16 {
 			return nil, errConfiguration
 		}
