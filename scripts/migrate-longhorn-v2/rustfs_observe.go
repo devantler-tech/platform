@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 	"time"
 )
@@ -31,7 +32,7 @@ type rustFSObjects struct {
 
 type rustFSSource struct {
 	Release, Deployment, ReplicaSet, Pod, Claim, PV, Volume, Attachment, Endpoint benchmarkResource
-	Node, Container, StartedAt                                                    string
+	Node, Container, StartedAt, EndpointAddress                                   string
 	Generation, Restarts                                                          uint64
 }
 
@@ -140,7 +141,7 @@ func rustFSSourceIdentity(o rustFSObjects) (rustFSSource, error) {
 	if err != nil {
 		return zero, err
 	}
-	endpoint, err := rustFSAPIEndpoint(o.endpointSlices, pod)
+	endpoint, endpointAddress, err := rustFSAPIEndpoint(o.endpointSlices, pod)
 	if err != nil {
 		return zero, err
 	}
@@ -162,7 +163,7 @@ func rustFSSourceIdentity(o rustFSObjects) (rustFSSource, error) {
 		Release: benchmarkIdentity(o.release), Deployment: benchmarkIdentity(o.deployment),
 		ReplicaSet: benchmarkIdentity(o.replicaSet), Pod: benchmarkIdentity(pod),
 		Claim: benchmarkIdentity(o.claim), PV: benchmarkIdentity(o.pv), Volume: benchmarkIdentity(o.volume),
-		Attachment: benchmarkIdentity(attachment), Endpoint: benchmarkIdentity(endpoint),
+		Attachment: benchmarkIdentity(attachment), Endpoint: benchmarkIdentity(endpoint), EndpointAddress: endpointAddress.String(),
 		Node: node, Container: container, StartedAt: started, Generation: generation, Restarts: restarts,
 	}, nil
 }
@@ -310,14 +311,15 @@ func rustFSBoundStorage(o rustFSObjects, node string) (object, error) {
 	return found, nil
 }
 
-func rustFSAPIEndpoint(slices []object, pod object) (object, error) {
+func rustFSAPIEndpoint(slices []object, pod object) (object, netip.Addr, error) {
 	var found object
+	var address netip.Addr
 	for _, slice := range slices {
 		if text(slice, "metadata", "labels", "kubernetes.io/service-name") != rustFSWorkload {
 			continue
 		}
 		if !recoveredNativeObject(slice, "discovery.k8s.io/v1", "EndpointSlice", rustFSNamespace) {
-			return nil, errRustFSSource
+			return nil, netip.Addr{}, errRustFSSource
 		}
 		ports, _ := value(slice, "ports").([]any)
 		port := 0
@@ -330,19 +332,49 @@ func rustFSAPIEndpoint(slices []object, pod object) (object, error) {
 		endpoints, _ := value(slice, "endpoints").([]any)
 		for _, raw := range endpoints {
 			entry, _ := raw.(object)
-			if found != nil || port != 1 ||
+			ip := rustFSEndpointAddress(slice, entry, pod)
+			if found != nil || port != 1 || !ip.IsValid() ||
 				text(entry, "targetRef", "kind") != "Pod" || text(entry, "targetRef", "namespace") != rustFSNamespace ||
 				text(entry, "targetRef", "name") != text(pod, "metadata", "name") ||
 				text(entry, "targetRef", "uid") != text(pod, "metadata", "uid") ||
 				value(entry, "conditions", "ready") != true || value(entry, "conditions", "serving") != true ||
 				value(entry, "conditions", "terminating") != false {
-				return nil, errRustFSSource
+				return nil, netip.Addr{}, errRustFSSource
 			}
-			found = slice
+			found, address = slice, ip
 		}
 	}
 	if found == nil {
-		return nil, errRustFSSource
+		return nil, netip.Addr{}, errRustFSSource
 	}
-	return found, nil
+	return found, address, nil
+}
+
+func rustFSEndpointAddress(slice, endpoint, pod object) netip.Addr {
+	var zero netip.Addr
+	addresses, _ := value(endpoint, "addresses").([]any)
+	if len(addresses) != 1 {
+		return zero
+	}
+	raw, _ := addresses[0].(string)
+	ip, err := netip.ParseAddr(raw)
+	if err != nil || ip.Zone() != "" || ip.Is4In6() {
+		return zero
+	}
+	family := text(slice, "addressType")
+	if ip.Is4() && family != "IPv4" || ip.Is6() && family != "IPv6" {
+		return zero
+	}
+	if primary, _ := netip.ParseAddr(text(pod, "status", "podIP")); primary == ip {
+		return ip
+	}
+	ips, _ := value(pod, "status", "podIPs").([]any)
+	for _, entry := range ips {
+		if object, ok := entry.(object); ok {
+			if podIP, _ := netip.ParseAddr(text(object, "ip")); podIP == ip {
+				return ip
+			}
+		}
+	}
+	return zero
 }

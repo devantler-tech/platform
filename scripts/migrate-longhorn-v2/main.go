@@ -454,7 +454,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		fmt.Println("RUSTFS_V2_STAGE=VERIFIED size=10Gi replicaDomains=3 target=DETACHED original=UNCHANGED")
+		fmt.Println("RUSTFS_V2_STAGE=VERIFIED size=10Gi target=DETACHED original=UNCHANGED")
 		return
 	}
 	if operation == corootClickHouseExpandOperation || operation == corootClickHouseExpansionObservation {

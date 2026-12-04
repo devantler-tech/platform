@@ -231,7 +231,14 @@ func (c client) advanceRustFSStage(ctx context.Context, cm object, record rustFS
 		} else {
 			next.PV, next.Volume, err = c.proveRustFSStageProbe(ctx, record, capacity.Disks)
 			if err != nil {
-				return err
+				if record.ProbeRun == record.AttemptRun || !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+					return err
+				}
+				if resetErr := c.resetRustFSUnscheduledProbe(ctx, record); resetErr != nil {
+					return errors.Join(err, resetErr)
+				}
+				next.Probe, next.ProbeRun = zero, ""
+				next.PV, next.Volume = zero, zero
 			}
 		}
 	default:
@@ -281,9 +288,15 @@ func (c client) readRustFSStageProbe(ctx context.Context, record rustFSStageReco
 	}
 	desired := rustFSStageProbe(record)
 	expected, err := c.expectedCopyPodTopology(ctx, pod, desired, record.Node)
-	if err != nil || !matchStorageCopyVolumePod(pod, pod, expected, rustFSNamespace, rustFSStageOwner) ||
-		!reflect.DeepEqual(value(pod, "spec", "nodeSelector"), value(desired, "spec", "nodeSelector")) {
+	if errors.Is(err, errCopyPodTopology) {
 		return nil, errors.Join(err, errRustFSStage)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !matchStorageCopyVolumePod(pod, pod, expected, rustFSNamespace, rustFSStageOwner) ||
+		!reflect.DeepEqual(value(pod, "spec", "nodeSelector"), value(desired, "spec", "nodeSelector")) {
+		return nil, errRustFSStage
 	}
 	return pod, nil
 }
@@ -294,16 +307,47 @@ func (c client) removeRustFSStageProbe(ctx context.Context, record rustFSStageRe
 		return err
 	}
 	if value(pod, "metadata", "deletionTimestamp") != nil {
-		return waitReadyWithin(ctx, time.Minute, func(ctx context.Context) error {
-			current, err := c.readRustFSStageProbe(ctx, record)
-			if current == nil || err != nil {
-				return err
-			}
-			return errRustFSStage
-		})
+		return c.waitRustFSStageProbeGone(ctx, record)
 	}
 	path := "/api/v1/namespaces/" + rustFSNamespace + "/pods/" + record.Probe.Name
 	return removeScratch(ctx, c, record.AttemptSource, "pod", rustFSNamespace, path, pod)
+}
+
+// Never use the general scratch-delete retry after a scheduling timeout. A
+// fresh resource version can belong to a Pod the scheduler has just bound.
+func (c client) resetRustFSUnscheduledProbe(ctx context.Context, record rustFSStageRecord) error {
+	if record.Probe == (benchmarkResource{}) || record.ProbeRun == record.AttemptRun {
+		return errRustFSStage
+	}
+	pod, err := c.readRustFSStageProbe(ctx, record)
+	if err != nil || pod == nil {
+		return err
+	}
+	if value(pod, "metadata", "deletionTimestamp") != nil {
+		return c.waitRustFSStageProbeGone(ctx, record)
+	}
+	if text(pod, "status", "phase") != "Pending" || text(pod, "spec", "nodeName") != "" ||
+		value(pod, "status", "startTime") != nil {
+		return errRustFSStage
+	}
+	path := "/api/v1/namespaces/" + rustFSNamespace + "/pods/" + record.Probe.Name
+	if err := c.deleteObserved(ctx, record.AttemptSource, path, pod); err != nil {
+		return err
+	}
+	return c.waitRustFSStageProbeGone(ctx, record)
+}
+
+func (c client) waitRustFSStageProbeGone(ctx context.Context, record rustFSStageRecord) error {
+	return waitReadyWithin(ctx, time.Minute, func(ctx context.Context) error {
+		current, err := c.readRustFSStageProbe(ctx, record)
+		if errors.Is(err, errRustFSStage) {
+			return errors.Join(errReadinessTerminal, err)
+		}
+		if current == nil || err != nil {
+			return err
+		}
+		return errRustFSStage
+	})
 }
 
 func (c client) verifyRustFSStageConsumers(ctx context.Context, expected benchmarkResource) error {

@@ -164,6 +164,12 @@ test "$(stat -c '%g' /destination)" = 10001
 test -w /destination
 entry=$(find /destination -mindepth 1 -maxdepth 1 ! -name lost+found -printf x -quit)
 test -z "$entry"
+test ! -L /destination/lost+found
+if test -e /destination/lost+found; then
+  test -d /destination/lost+found
+  recovered=$(find /destination/lost+found -mindepth 1 -maxdepth 1 -printf x -quit)
+  test -z "$recovered"
+fi
 printf 'RUSTFS_V2_DESTINATION=READY\n'
 sleep 180
 `

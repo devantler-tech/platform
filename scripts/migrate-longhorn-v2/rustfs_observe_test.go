@@ -76,6 +76,9 @@ func TestRustFSSourceObservation(t *testing.T) {
 		{name: "endpoint still points at prior process", mutate: func(o *rustFSObjects) {
 			valueObject(o.endpointSlices[0]["endpoints"].([]any)[0].(object), "targetRef")["uid"] = rustFSFixtureUID(9)
 		}},
+		{name: "endpoint address belongs to another Pod", mutate: func(o *rustFSObjects) {
+			o.endpointSlices[0]["endpoints"].([]any)[0].(object)["addresses"] = []any{"10.42.0.13"}
+		}},
 		{name: "PV points at another claim UID", mutate: func(o *rustFSObjects) {
 			valueObject(o.pv, "spec", "claimRef")["uid"] = rustFSFixtureUID(9)
 		}},
@@ -164,7 +167,7 @@ func rustFSServingFixture() rustFSObjects {
 		object{"replicas": float64(1), "template": object{"spec": podSpec()}}, oneReadyReplica())
 	valueObject(replicaSet, "metadata")["ownerReferences"] = rustFSFixtureOwner("Deployment", deployment)
 	pod := rustFSObject("v1", "Pod", namespace, "rustfs-6d98-abc1", 3, podSpec(),
-		object{"phase": "Running", "conditions": ready, "containerStatuses": []any{
+		object{"phase": "Running", "podIP": "10.42.0.12", "conditions": ready, "containerStatuses": []any{
 			object{"name": "rustfs", "ready": true, "containerID": "containerd://c0", "restartCount": float64(0),
 				"state": object{"running": object{"startedAt": "2026-12-04T20:00:00Z"}}},
 		}})
@@ -187,9 +190,10 @@ func rustFSServingFixture() rustFSObjects {
 		object{"source": object{"persistentVolumeName": pvName}, "nodeName": node, "attacher": "driver.longhorn.io"},
 		object{"attached": true})
 	endpointSlice := rustFSObject("discovery.k8s.io/v1", "EndpointSlice", namespace, "rustfs-ef37", 9, nil, nil)
+	endpointSlice["addressType"] = "IPv4"
 	valueObject(endpointSlice, "metadata")["labels"] = object{"kubernetes.io/service-name": "rustfs"}
 	endpointSlice["ports"] = []any{object{"name": "api", "port": float64(9000), "protocol": "TCP"}}
-	endpointSlice["endpoints"] = []any{object{"targetRef": object{"kind": "Pod", "namespace": namespace,
+	endpointSlice["endpoints"] = []any{object{"addresses": []any{"10.42.0.12"}, "targetRef": object{"kind": "Pod", "namespace": namespace,
 		"name": text(pod, "metadata", "name"), "uid": rustFSFixtureUID(3)},
 		"conditions": object{"ready": true, "serving": true, "terminating": false}}}
 	return rustFSObjects{release: release, deployment: deployment, replicaSet: replicaSet,

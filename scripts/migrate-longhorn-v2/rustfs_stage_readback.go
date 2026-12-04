@@ -11,8 +11,11 @@ func (c client) proveRustFSStageProbe(ctx context.Context, record rustFSStageRec
 	disks []cnpgRecoveryDiskBinding) (pv, volume benchmarkResource, err error) {
 	err = waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
 		pod, err := c.readRustFSStageProbe(ctx, record)
-		if err != nil {
+		if errors.Is(err, errRustFSStage) {
 			return errors.Join(errReadinessTerminal, err)
+		}
+		if err != nil {
+			return err
 		}
 		if pod == nil || text(pod, "status", "phase") != "Running" || text(pod, "spec", "nodeName") != record.Node ||
 			!ready(valueObject(pod, "status")) {

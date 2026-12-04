@@ -30,8 +30,9 @@ Run `observe-rustfs-v2` on protected main with the node and database
 inputs empty. The running RustFS Deployment must use its single retained
 10 GiB V1 claim, and the Helm release must preserve that claim. The
 confirmation binds the current controller, RustFS process and API endpoint
-to the native Longhorn volume and CSI attachment. It uses Kubernetes reads
-only.
+to the native Longhorn volume and CSI attachment. Observation makes no
+Kubernetes writes. The workflow needs GitHub access to verify its revision
+against main before and after the cluster reads.
 
 Use the confirmation in `stage-rustfs-v2:<digest>`. The staging job
 checks the same retained source and current three-domain capacity, then
