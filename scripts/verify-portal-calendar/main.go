@@ -31,6 +31,7 @@ import (
 const (
 	namespace            = "business-site"
 	productionContext    = "admin@prod"
+	verifierPolicy       = "business-site-google-calendar-verifier"
 	secretMetadataAccept = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1"
 )
 
@@ -120,6 +121,16 @@ func verifyCalendar(ctx context.Context, kube dynamic.Interface, secretExists se
 	if err != nil {
 		return err
 	}
+	// Flux installs the DNS policy through the platform's normal admission
+	// path. This runner only observes it before making any credential changes.
+	policy, err := kube.Resource(policyResource).Namespace(namespace).Get(ctx, verifierPolicy, metav1.GetOptions{})
+	if err != nil {
+		return errors.New("calendar check network policy unavailable")
+	}
+	label, found, err := unstructured.NestedString(policy.Object, "spec", "endpointSelector", "matchLabels", "app.kubernetes.io/name")
+	if err != nil || !found || label != verifierPolicy {
+		return errors.New("calendar check network policy unavailable")
+	}
 	present, err := secretExists(ctx, name)
 	if err != nil {
 		return err
@@ -136,16 +147,13 @@ func verifyCalendar(ctx context.Context, kube dynamic.Interface, secretExists se
 	uid := job.GetUID()
 	defer func() { result = errors.Join(result, removeProbe(ctx, kube, secretExists, name, uid)) }()
 
-	// Install the network boundary before projecting the credential. The
-	// Job waits for its required secret and cannot start before this point.
+	// Keep the credential projection tied to the exact Job's lifetime.
 	blockDeletion := true
 	owner := metav1.OwnerReference{APIVersion: "batch/v1", Kind: "Job", Name: name, UID: uid, BlockOwnerDeletion: &blockDeletion}
-	for index, resource := range []schema.GroupVersionResource{policyResource, projectionResource} {
-		obj := bundle[index+1]
-		obj.SetOwnerReferences([]metav1.OwnerReference{owner})
-		if _, createErr := kube.Resource(resource).Namespace(namespace).Create(ctx, obj, metav1.CreateOptions{}); createErr != nil {
-			return fmt.Errorf("could not create the calendar check %s", obj.GetKind())
-		}
+	projection := bundle[1]
+	projection.SetOwnerReferences([]metav1.OwnerReference{owner})
+	if _, err := kube.Resource(projectionResource).Namespace(namespace).Create(ctx, projection, metav1.CreateOptions{}); err != nil {
+		return errors.New("could not create the calendar check ExternalSecret")
 	}
 	return wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
 		current, err := jobs.Get(ctx, name, metav1.GetOptions{})
@@ -163,7 +171,7 @@ func decodeResources(name string) ([]*unstructured.Unstructured, error) {
 	source := strings.NewReader(strings.ReplaceAll(resourcesYAML, "RUN_RESOURCE_NAME", name))
 	decoder := yaml.NewYAMLOrJSONDecoder(source, 4096)
 	var resources []*unstructured.Unstructured
-	for _, kind := range []string{"Job", "CiliumNetworkPolicy", "ExternalSecret"} {
+	for _, kind := range []string{"Job", "ExternalSecret"} {
 		var resource unstructured.Unstructured
 		if err := decoder.Decode(&resource); err != nil || resource.GetKind() != kind ||
 			resource.GetNamespace() != namespace || resource.GetName() != name {
@@ -220,7 +228,7 @@ func removeProbe(parent context.Context, kube dynamic.Interface, secretExists se
 		return errors.New("could not remove the owned calendar check Job")
 	}
 	err := wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
-		for _, resource := range []schema.GroupVersionResource{jobResource, policyResource, projectionResource} {
+		for _, resource := range []schema.GroupVersionResource{jobResource, projectionResource} {
 			_, err := kube.Resource(resource).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
 			if err == nil {
 				return false, nil

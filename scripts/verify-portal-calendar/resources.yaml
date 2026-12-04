@@ -10,7 +10,7 @@ spec:
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: RUN_RESOURCE_NAME
+        app.kubernetes.io/name: business-site-google-calendar-verifier
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
@@ -55,38 +55,6 @@ spec:
             items:
               - key: google-calendar.json
                 path: google-calendar.json
----
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata:
-  name: RUN_RESOURCE_NAME
-  namespace: business-site
-spec:
-  endpointSelector:
-    matchLabels:
-      app.kubernetes.io/name: RUN_RESOURCE_NAME
-  egress:
-    - toFQDNs:
-        - matchName: oauth2.googleapis.com
-        - matchName: www.googleapis.com
-      toPorts:
-        - ports:
-            - port: "443"
-              protocol: TCP
-    - toEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: kube-system
-            k8s-app: kube-dns
-      toPorts:
-        - ports:
-            - port: "53"
-              protocol: UDP
-            - port: "53"
-              protocol: TCP
-          rules:
-            dns:
-              - matchName: oauth2.googleapis.com
-              - matchName: www.googleapis.com
 ---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret

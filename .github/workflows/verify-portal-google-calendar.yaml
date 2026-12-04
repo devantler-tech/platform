@@ -68,6 +68,7 @@ jobs:
         shell: bash
         env:
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
         run: |
           set -euo pipefail
           umask 077
@@ -76,4 +77,9 @@ jobs:
           test -n "$KUBE_CONFIG"
           printf '%s' "$KUBE_CONFIG" > "$kubeconfig"
           unset KUBE_CONFIG
-          KUBECONFIG="$kubeconfig" "$RUNNER_TEMP/verify-portal-google-calendar"
+          export KUBECONFIG="$kubeconfig"
+          if ! ./scripts/use-prod-stable-api-endpoint.sh >/dev/null; then
+            exit 1
+          fi
+          unset HCLOUD_TOKEN
+          "$RUNNER_TEMP/verify-portal-google-calendar"

@@ -23,7 +23,7 @@ const (
 	fixtureName    = "google-calendar-check-108"
 	fixtureJobUID  = "4a453fd0-7445-4c63-ab48-584db2797e28"
 	jobsURL        = "/apis/batch/v1/namespaces/business-site/jobs"
-	policiesURL    = "/apis/cilium.io/v2/namespaces/business-site/ciliumnetworkpolicies"
+	policyURL      = "/apis/cilium.io/v2/namespaces/business-site/ciliumnetworkpolicies/business-site-google-calendar-verifier"
 	projectionsURL = "/apis/external-secrets.io/v1/namespaces/business-site/externalsecrets"
 	secretURL      = "/api/v1/namespaces/business-site/secrets/" + fixtureName
 )
@@ -73,7 +73,8 @@ func TestProbeUsesOnlyOwnedResources(t *testing.T) {
 		jobUID         string
 		preexisting    bool
 		metadataDenied bool
-		policyDenied   bool
+		policyMissing  bool
+		wrongSelector  bool
 		wantError      string
 	}{
 		{name: "verified", jobState: "Complete", jobUID: fixtureJobUID},
@@ -81,7 +82,8 @@ func TestProbeUsesOnlyOwnedResources(t *testing.T) {
 		{name: "replaced job", jobState: "Complete", jobUID: "replacement", wantError: "calendar check Job identity changed"},
 		{name: "preexisting credential", preexisting: true, wantError: "calendar check credential already exists"},
 		{name: "metadata not available", metadataDenied: true, wantError: "calendar check credential metadata unavailable"},
-		{name: "network policy refused before projection", jobUID: fixtureJobUID, policyDenied: true, wantError: "could not create the calendar check CiliumNetworkPolicy"},
+		{name: "missing platform network policy", policyMissing: true, wantError: "calendar check network policy unavailable"},
+		{name: "wrong policy selector", wrongSelector: true, wantError: "calendar check network policy unavailable"},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
 			var mutex sync.Mutex
@@ -94,23 +96,28 @@ func TestProbeUsesOnlyOwnedResources(t *testing.T) {
 				calls = append(calls, req.Method+" "+path)
 				w.Header().Set("Content-Type", "application/json")
 				switch {
+				case req.Method == http.MethodGet && path == policyURL:
+					if trial.policyMissing {
+						fixtureNotFound(w)
+						return
+					}
+					selector := "business-site-google-calendar-verifier"
+					if trial.wrongSelector {
+						selector = "business-site"
+					}
+					_, _ = fmt.Fprintf(w, `{"apiVersion":"cilium.io/v2","kind":"CiliumNetworkPolicy","metadata":{"name":"business-site-google-calendar-verifier","namespace":"business-site"},"spec":{"endpointSelector":{"matchLabels":{"app.kubernetes.io/name":%q}}}}`, selector)
 				case req.Method == http.MethodPost && path == jobsURL:
 					obj := readFixtureObject(t, req)
 					assertFixtureJob(t, obj)
 					obj.SetUID(fixtureJobUID)
 					_ = json.NewEncoder(w).Encode(obj)
-				case req.Method == http.MethodPost && (path == projectionsURL || path == policiesURL):
+				case req.Method == http.MethodPost && path == projectionsURL:
 					obj := readFixtureObject(t, req)
 					owners := obj.GetOwnerReferences()
 					if obj.GetName() != fixtureName || obj.GetNamespace() != "business-site" ||
 						len(owners) != 1 || string(owners[0].UID) != fixtureJobUID || owners[0].Name != fixtureName ||
 						owners[0].Kind != "Job" || owners[0].BlockOwnerDeletion == nil || !*owners[0].BlockOwnerDeletion {
 						t.Error("dependent is missing the exact Job's foreground ownership")
-					}
-					if path == policiesURL && trial.policyDenied {
-						w.WriteHeader(http.StatusForbidden)
-						_, _ = fmt.Fprint(w, `{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Forbidden","code":403}`)
-						return
 					}
 					_ = json.NewEncoder(w).Encode(obj)
 				case req.Method == http.MethodGet && path == jobsURL+"/"+fixtureName && !deleted:
@@ -143,8 +150,7 @@ func TestProbeUsesOnlyOwnedResources(t *testing.T) {
 						return
 					}
 					fixtureNotFound(w)
-				case req.Method == http.MethodGet && (path == jobsURL+"/"+fixtureName ||
-					path == projectionsURL+"/"+fixtureName || path == policiesURL+"/"+fixtureName):
+				case req.Method == http.MethodGet && (path == jobsURL+"/"+fixtureName || path == projectionsURL+"/"+fixtureName):
 					fixtureNotFound(w)
 				default:
 					t.Errorf("unexpected request %s %s", req.Method, path)
@@ -165,16 +171,14 @@ func TestProbeUsesOnlyOwnedResources(t *testing.T) {
 			if trial.wantError == "" && err != nil || trial.wantError != "" && (err == nil || !strings.Contains(err.Error(), trial.wantError)) {
 				t.Fatalf("check returned %v, want %q", err, trial.wantError)
 			}
-			want := []string{"GET " + secretURL}
-			if !trial.preexisting && !trial.metadataDenied {
-				want = append(want, "POST "+jobsURL, "POST "+policiesURL)
-				if !trial.policyDenied {
-					want = append(want, "POST "+projectionsURL, "GET "+jobsURL+"/"+fixtureName)
-				}
-				want = append(want, "DELETE "+jobsURL+"/"+fixtureName)
+			want := []string{"GET " + policyURL}
+			if !trial.policyMissing && !trial.wrongSelector {
+				want = append(want, "GET "+secretURL)
+			}
+			if !trial.policyMissing && !trial.wrongSelector && !trial.preexisting && !trial.metadataDenied {
+				want = append(want, "POST "+jobsURL, "POST "+projectionsURL, "GET "+jobsURL+"/"+fixtureName, "DELETE "+jobsURL+"/"+fixtureName)
 				if trial.jobUID == fixtureJobUID {
-					want = append(want, "GET "+jobsURL+"/"+fixtureName, "GET "+policiesURL+"/"+fixtureName,
-						"GET "+projectionsURL+"/"+fixtureName, "GET "+secretURL)
+					want = append(want, "GET "+jobsURL+"/"+fixtureName, "GET "+projectionsURL+"/"+fixtureName, "GET "+secretURL)
 				}
 			}
 			mutex.Lock()
@@ -198,9 +202,13 @@ func assertFixtureJob(t *testing.T, obj *unstructured.Unstructured) {
 	pod := []string{"spec", "template", "spec"}
 	token, _, _ := unstructured.NestedBool(obj.Object, append(pod, "automountServiceAccountToken")...)
 	containers, _, _ := unstructured.NestedSlice(obj.Object, append(pod, "containers")...)
+	podLabel, _, _ := unstructured.NestedString(obj.Object, "spec", "template", "metadata", "labels", "app.kubernetes.io/name")
 	if token || len(containers) != 1 || obj.GetName() != fixtureName || obj.GetNamespace() != "business-site" {
 		t.Error("unexpected Job identity, token or container count")
 		return
+	}
+	if podLabel != "business-site-google-calendar-verifier" {
+		t.Error("the Job is not selected by the platform network policy")
 	}
 	container, ok := containers[0].(map[string]any)
 	if !ok {
