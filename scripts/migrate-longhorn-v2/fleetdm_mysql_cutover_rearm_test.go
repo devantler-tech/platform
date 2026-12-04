@@ -28,6 +28,29 @@ func TestFleetDMRearmRequiresTheSameRestoredOriginalAndUntouchedStage(t *testing
 	restored.Original.StartedAt = "2026-12-03T21:00:09Z"
 	restored.Original.Generation += 2
 	restored.Original.Volume.ClaimVersion, restored.Original.Volume.PVVersion = "3", "4"
+	interruptedCopy := prior
+	interruptedCopy.Phase = "copy-requested"
+	interruptedCopy.ShutdownVerified = "2026-12-03T21:00:02Z"
+	interruptedCopy.Copy = fleetDMCopyCheckpoint{
+		Executor: "system:admin",
+		Policy:   benchmarkResource{Name: "lh-fleetdm-copy-" + prior.Run, UID: "10000000-0000-0000-0000-000000000030"},
+		Binding:  benchmarkResource{Name: "lh-fleetdm-copy-" + prior.Run, UID: "10000000-0000-0000-0000-000000000031"},
+		Isolation: benchmarkResource{Name: fleetDMCopyIsolation.Prefix + prior.Run, Namespace: fleetDMNamespace,
+			UID: "10000000-0000-0000-0000-000000000032"},
+		Gate: benchmarkResource{Name: fleetDMCopyGate + prior.Run, Namespace: fleetDMNamespace,
+			UID: "10000000-0000-0000-0000-000000000033"},
+	}
+	if !interruptedCopy.valid() || interruptedCopy.Copy.nextAsset() != "pod" {
+		t.Fatal("the recovered copy fixture does not match the pre-Pod journal")
+	}
+	if !fleetDMRearmEvidenceMatches(interruptedCopy, restored) {
+		t.Error("rearm rejected the same original after recovering a copy that created no Pod")
+	}
+	interruptedCopy.Copy.Pod = benchmarkResource{Name: fleetDMCopyPodStem + prior.Run, Namespace: fleetDMNamespace,
+		UID: "10000000-0000-0000-0000-000000000034"}
+	if !interruptedCopy.valid() || fleetDMRearmEvidenceMatches(interruptedCopy, restored) {
+		t.Error("a prior copy Pod must prevent an automatic rearm")
+	}
 	moved := restored
 	moved.Original.Node = "prod-worker-2"
 	if !fleetDMRearmEvidenceMatches(prior, moved) {
