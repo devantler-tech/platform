@@ -3,7 +3,8 @@
 set -euo pipefail
 
 apt-get update
-apt-get install -y --no-install-recommends jq shellcheck
+apt-get install -y --no-install-recommends shellcheck
+bash tests/testkube/install-jq.sh
 GOBIN=/usr/local/bin go install github.com/mikefarah/yq/v4@v4.54.1
 yq --version
 

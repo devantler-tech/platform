@@ -132,12 +132,13 @@ reject_partition "missing Testkube placement comparison" \
   "del(.jobs[\"$job\"].steps[] | select(.run == \"bash tests/testkube/run-policy-placement.sh\"))"
 reject_partition "missing Testkube setup selector" "del(.jobs[\"$job\"].env.RUN_POLICY_TESTKUBE)"
 
-yq -o=json '.' "$root/tests/testkube/workflows/policy-fixtures.yaml" |
-  jq -e '(.metadata.name == "platform-policy-fixtures") and
-    ([.spec.steps[].run.args[]? | contains("bash tests/cluster-policies/fixtures.sh")] | any)' >/dev/null
-yq -o=json '.' "$root/tests/testkube/workflows/policy-tenant.yaml" |
-  jq -e '(.metadata.name == "platform-policy-tenant") and
-    ([.spec.steps[].run.args[]? | contains("bash tests/cluster-policies/tenant.sh")] | any)' >/dev/null
+for suite in fixtures storage tenant observability placement; do
+  yq -o=json '.' "$root/tests/testkube/workflows/policy-$suite.yaml" |
+    jq -e --arg name "platform-policy-$suite" --arg command "bash tests/cluster-policies/$suite.sh" '
+      .metadata.name == $name and
+      any(.spec.steps[].run.args[]?; contains($command))
+    ' >/dev/null
+done
 
 echo 'PASS: the policy matrix preserves scheduled regressions and Testkube comparisons; 13 broken routings refused'
 

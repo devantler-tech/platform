@@ -23,9 +23,20 @@ func TestPolicyJobRegressionRejectsSchedulingBypasses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	testWorkflow, err := os.ReadFile("../../tests/testkube/workflows/policy-fixtures.yaml")
+	testWorkflowPaths, err := filepath.Glob("../../tests/testkube/workflows/policy-*.yaml")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(testWorkflowPaths) == 0 {
+		t.Fatal("missing policy TestWorkflows")
+	}
+	testWorkflows := make(map[string][]byte, len(testWorkflowPaths))
+	for _, path := range testWorkflowPaths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		testWorkflows[filepath.Base(path)] = data
 	}
 	for _, tc := range []struct {
 		name   string
@@ -67,10 +78,11 @@ func TestPolicyJobRegressionRejectsSchedulingBypasses(t *testing.T) {
 			root := t.TempDir()
 			scriptPath := filepath.Join(root, "scripts", "tests", "test-policy-ci-job.sh")
 			workflowPath := filepath.Join(root, ".github", "workflows", "ci.yaml")
-			testWorkflowPath := filepath.Join(root, "tests", "testkube", "workflows", "policy-fixtures.yaml")
-			for path, content := range map[string][]byte{
-				scriptPath: script, workflowPath: data, testWorkflowPath: testWorkflow,
-			} {
+			files := map[string][]byte{scriptPath: script, workflowPath: data}
+			for name, content := range testWorkflows {
+				files[filepath.Join(root, "tests", "testkube", "workflows", name)] = content
+			}
+			for path, content := range files {
 				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 					t.Fatal(err)
 				}

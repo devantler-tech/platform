@@ -65,7 +65,6 @@ spec:
           - |
             {
               bash tests/cluster-policies/setup-testkube-tools.sh &&
-              bash tests/testkube/install-jq.sh &&
               bash tests/testkube/install-helm.sh &&
               bash tests/cluster-policies/storage.sh &&
               echo 'PASS: all storage policy assertions completed'
