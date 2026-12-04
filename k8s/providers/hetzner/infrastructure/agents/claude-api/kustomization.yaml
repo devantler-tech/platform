@@ -4,7 +4,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - ../../../../../bases/infrastructure/agents/claude/
+  - engineer/
   - ../../../../../bases/infrastructure/agents/github-egress/
   - namespace-credentials.yaml
   - service-account-anthropic-federation.yaml
@@ -37,6 +37,7 @@ resources:
   - cilium-network-policy-credentials.yaml
   - cilium-network-policy-lane-store.yaml
   - cilium-network-policy-cluster-reader.yaml
+  - improver/
 patches:
   # This lane can upload releases. The subscription's read-only policy
   # renders only the GitHub API and Git HTTPS origins from the base.
@@ -72,30 +73,3 @@ patches:
       - op: add
         path: /spec/destinations/-
         value: {origin: https://release-assets.githubusercontent.com}
-  - path: agent.yaml
-    target:
-      kind: Agent
-      name: claude
-    options:
-      allowNameChange: true
-  - path: agent-template.yaml
-    target:
-      kind: AgentTemplate
-      name: claude
-    options:
-      allowNameChange: true
-  - path: harness.yaml
-  - target:
-      kind: Harness
-      name: claude
-    patch: |-
-      - op: add
-        path: /spec/env/0
-        value:
-          name: GH_TOKEN
-          value: kagent-credential-injected
-      - op: add
-        path: /spec/env/1
-        value:
-          name: KUBECONFIG
-          value: /opt/kagent-lane/kubeconfig

@@ -41,7 +41,11 @@ var benchmarkRunPattern = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 var benchmarkSourcePattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 func validBenchmarkOwner(run, source string) bool {
-	if !benchmarkRunPattern.MatchString(run) || !benchmarkSourcePattern.MatchString(source) {
+	return benchmarkSourcePattern.MatchString(source) && validCanonicalRunID(run)
+}
+
+func validCanonicalRunID(run string) bool {
+	if !benchmarkRunPattern.MatchString(run) {
 		return false
 	}
 	_, err := strconv.ParseInt(run, 10, 64)

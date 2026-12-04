@@ -76,6 +76,7 @@ resources:
   # chaos-daemon is a permanently-privileged DaemonSet, so it ships only while
   # experiments are actually running, not as always-on prod attack surface.
   # - ../../../../bases/infrastructure/controllers/chaos-mesh/
+  - mail-alert-publisher/
 components:
   - ../../../../bases/components/annotations-transformers
   # Cross-controller alert (#3437): Coroot delivers the alert and Velero owns
@@ -224,6 +225,24 @@ patches:
       version: v2
       kind: HelmRelease
       name: kubescape
-  # NB: the Coroot CR moved to the `infrastructure` layer (so the operator's
+    # The publisher has its own egress policy and must not inherit Coroot's.
+  - target:
+      group: cilium.io
+      version: v2
+      kind: CiliumNetworkPolicy
+      name: allow-coroot
+      namespace: observability
+    patch: |-
+      - op: test
+        path: /spec/endpointSelector
+        value: {}
+      - op: add
+        path: /spec/endpointSelector/matchExpressions
+        value:
+          - key: k8s:app.kubernetes.io/name
+            operator: NotIn
+            values:
+              - mail-alert-publisher
+# NB: the Coroot CR moved to the `infrastructure` layer (so the operator's
   # CRD is installed first), so its hetzner patch now lives in
   # ../coroot/patches/ and is applied by ../kustomization.yaml, not here.

@@ -74,12 +74,16 @@ func main() {
 		authorization = authorizeCorootKeeperObservation(os.Getenv)
 	case observeCorootClickHouseOperation:
 		authorization = authorizeCorootClickHouseObservation(os.Getenv)
+	case observeCorootPrometheusOperation:
+		authorization = authorizeCorootPrometheusObservation(os.Getenv)
 	case observeCorootApplicationOperation:
 		authorization = authorizeCorootApplicationObservation(os.Getenv)
 	case fleetDMMySQLObservationOperation:
 		authorization = authorizeFleetDMMySQLObservation(os.Getenv)
 	case fleetDMStageOperation:
 		_, authorization = authorizeFleetDMStage(os.Getenv)
+	case fleetDMCutoverOperation, fleetDMResumeOperation, fleetDMRestoreOperation:
+		_, authorization = authorizeFleetDMCutover(os.Getenv, operation)
 	case corootClickHouseStageOperation:
 		_, _, authorization = authorizeCorootClickHouseStage(os.Getenv)
 	case corootApplicationStageOperation:
@@ -418,6 +422,17 @@ func main() {
 		}
 		return
 	}
+	if operation == observeCorootPrometheusOperation {
+		c := client{run: execute, context: "admin@prod"}
+		history, confirmation, err := observeCorootPrometheus(ctx, c, os.Getenv("GITHUB_SHA"), time.Now())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("COROOT_PROMETHEUS_SOURCE=VERIFIED storage=RETAINED history=READ at=%d historyDigest=%s writes=0 confirmation=%s\n",
+			history.Time, history.Digest, confirmation)
+		return
+	}
 	if operation == fleetDMMySQLObservationOperation {
 		c := client{run: execute, context: "admin@prod"}
 		digest, err := observeFleetDMMySQL(ctx, c, os.Getenv("GITHUB_SHA"))
@@ -469,6 +484,27 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("FLEETDM_MYSQL_V2_STAGE=VERIFIED size=20Gi replicaDomains=3 original=UNCHANGED")
+		return
+	}
+	if operation == fleetDMCutoverOperation || operation == fleetDMResumeOperation || operation == fleetDMRestoreOperation {
+		input, err := authorizeFleetDMCutover(os.Getenv, operation)
+		if err == nil {
+			token := os.Getenv("HCLOUD_TOKEN")
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
+				return readOpenBaoProviderVolume(ctx, nil, token, handle)
+			}
+			err = runFleetDMCutover(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), input)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if input.RestoreOriginal {
+			fmt.Println("FLEETDM_MYSQL_ORIGINAL=RESTORED application=HEALTHY originalProvider=BOUND")
+		} else {
+			fmt.Println("FLEETDM_MYSQL_V2=VERIFIED application=HEALTHY originalProvider=DETACHED_RETAINED")
+		}
 		return
 	}
 	if operation == corootClickHouseStageOperation {

@@ -5,7 +5,7 @@ name: Verify Email Mailbox Data Recovery
   workflow_dispatch:
     inputs:
       confirm:
-        description: "Type verify-email-data-recovery, verify-email-data-recovery-preflight or rehearse-email-store-migration"
+        description: "Type verify-email-data-recovery, verify-email-data-recovery-preflight, verify-email-data-backup or rehearse-email-store-migration"
         required: true
         type: string
 
@@ -30,7 +30,7 @@ jobs:
           CONFIRM: ${{ inputs.confirm }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main || "$GITHUB_REPOSITORY" != devantler-tech/platform || "$GITHUB_WORKFLOW_REF" != devantler-tech/platform/.github/workflows/verify-email-data-recovery.yaml@refs/heads/main || "$GITHUB_ACTOR" != devantler || "$GITHUB_RUN_ATTEMPT" != 1 || "$RUNNER_ENVIRONMENT" != github-hosted ||
-            ( "$CONFIRM" != verify-email-data-recovery && "$CONFIRM" != verify-email-data-recovery-preflight && "$CONFIRM" != rehearse-email-store-migration ) ]]; then
+            ( "$CONFIRM" != verify-email-data-recovery && "$CONFIRM" != verify-email-data-recovery-preflight && "$CONFIRM" != verify-email-data-backup && "$CONFIRM" != rehearse-email-store-migration ) ]]; then
             printf '%s\n' 'EMAIL_DATA_RECOVERY=UNVERIFIED stage=dispatch cleanup=NOT_STARTED' >&2
             exit 2
           fi
@@ -89,9 +89,8 @@ jobs:
         env:
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
-          # An app password the maintainer makes for this proof and deletes after it.
-          # A rehearsal never signs in to the serving server, so it does not get it.
-          EMAIL_RECOVERY_APP_PASSWORD: ${{ inputs.confirm != 'rehearse-email-store-migration' && secrets.EMAIL_RECOVERY_APP_PASSWORD || '' }}
+          # An app password is required only for a recovery proof and its preflight.
+          EMAIL_RECOVERY_APP_PASSWORD: ${{ (inputs.confirm == 'verify-email-data-recovery' || inputs.confirm == 'verify-email-data-recovery-preflight') && secrets.EMAIL_RECOVERY_APP_PASSWORD || '' }}
           EMAIL_DATA_RECOVERY_CONFIRM: ${{ inputs.confirm }}
         run: |
           set +x
@@ -99,6 +98,12 @@ jobs:
           umask 077
           stage=private-workspace
           fail() { printf 'EMAIL_DATA_RECOVERY=UNVERIFIED stage=%s cleanup=NOT_STARTED\n' "$stage" >&2; exit 2; }
+          if [[ "$EMAIL_DATA_RECOVERY_CONFIRM" == verify-email-data-backup ]]; then
+            stage=current-source
+            latest=$(git ls-remote --exit-code https://github.com/devantler-tech/platform.git refs/heads/main) || fail
+            [[ "$latest" == "$GITHUB_SHA"$'\trefs/heads/main' ]] || fail
+            stage=private-workspace
+          fi
           [[ $(findmnt -n -o FSTYPE --target /dev/shm) == tmpfs ]] || fail
           private_dir="$(mktemp -d /dev/shm/email-data-recovery.XXXXXXXX)"
           trap 'rm -rf "$private_dir"' EXIT
@@ -106,7 +111,7 @@ jobs:
           export KUBECONFIG="$private_dir/kubeconfig"
           printf '%s' "$KUBE_CONFIG" > "$KUBECONFIG"
           unset KUBE_CONFIG
-          if [[ "$EMAIL_DATA_RECOVERY_CONFIRM" != rehearse-email-store-migration ]]; then
+          if [[ "$EMAIL_DATA_RECOVERY_CONFIRM" == verify-email-data-recovery || "$EMAIL_DATA_RECOVERY_CONFIRM" == verify-email-data-recovery-preflight ]]; then
             stage=mailbox-credential
             [[ -n "$EMAIL_RECOVERY_APP_PASSWORD" && ${#EMAIL_RECOVERY_APP_PASSWORD} -le 512 ]] || fail
             export EMAIL_RECOVERY_APP_PASSWORD_FILE="$private_dir/app-password"
