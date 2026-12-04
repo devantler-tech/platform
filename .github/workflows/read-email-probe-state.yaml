@@ -5,7 +5,7 @@ name: Read Email Probe State
   workflow_dispatch:
     inputs:
       confirm:
-        description: "Type exactly: read-email-probe-state"
+        description: "Type read-email-probe-state or read-email-oidc-provider"
         required: true
         type: string
 
@@ -34,7 +34,8 @@ jobs:
              "${GITHUB_EVENT_NAME}" == workflow_dispatch &&
              "${GITHUB_REF}" == refs/heads/main &&
              "${GITHUB_RUN_ATTEMPT}" == 1 &&
-             "${MAIL_ACCESS_CONFIRM}" == read-email-probe-state ]]
+             ( "${MAIL_ACCESS_CONFIRM}" == read-email-probe-state ||
+               "${MAIL_ACCESS_CONFIRM}" == read-email-oidc-provider ) ]]
 
       - name: Checkout the reviewed dispatch revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
