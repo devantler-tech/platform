@@ -78,6 +78,8 @@ func main() {
 		authorization = authorizeCorootPrometheusObservation(os.Getenv)
 	case fleetDMMySQLObservationOperation:
 		authorization = authorizeFleetDMMySQLObservation(os.Getenv)
+	case rustFSObserveOperation:
+		authorization = authorizeRustFSObservation(os.Getenv)
 	case fleetDMStageOperation:
 		_, authorization = authorizeFleetDMStage(os.Getenv)
 	case fleetDMCutoverOperation, fleetDMResumeOperation, fleetDMRestoreOperation:
@@ -428,6 +430,16 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("FLEETDM_MYSQL_SOURCE=VERIFIED storage=RETAINED applicationSchema=VERIFIED writes=0 confirmation=%s\n", digest)
+		return
+	}
+	if operation == rustFSObserveOperation {
+		c := client{run: execute, context: "admin@prod"}
+		_, confirmation, err := observeRustFS(ctx, c, os.Getenv("GITHUB_SHA"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("RUSTFS_SOURCE=VERIFIED storage=RETAINED readyServingEndpoint=VERIFIED writes=0 confirmation=%s\n", confirmation)
 		return
 	}
 	if operation == corootClickHouseExpandOperation || operation == corootClickHouseExpansionObservation {

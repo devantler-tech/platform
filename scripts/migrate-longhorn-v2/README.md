@@ -24,6 +24,16 @@ It preserves both volumes. A verified copy resumes at detachment and fence
 readback. A different source, credential generation, or resource owner blocks
 recovery.
 
+## RustFS source observation
+
+Run `observe-rustfs-v2` on protected main with the node and database
+inputs empty. The running RustFS Deployment must use its single retained
+10 GiB V1 claim, and the Helm release must preserve that claim. The
+confirmation binds the current controller, RustFS process and API endpoint
+to the native Longhorn volume and CSI attachment. It uses Kubernetes reads
+only. Storage staging, data copy and the independent restore have their
+own checks.
+
 ## FleetDM MySQL staging
 
 Run `observe-fleetdm-mysql-v2` on protected main after the original provider
