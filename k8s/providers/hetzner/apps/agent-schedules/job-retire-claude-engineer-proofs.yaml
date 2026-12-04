@@ -61,14 +61,13 @@ spec:
               }
 
               list_rows() {
-                method=$1 key=$2 schedule_id=$3
+                method=$1 key=$2 selector=$3
                 rows='[]' token='' pages=0
                 while :; do
                   pages=$((pages + 1))
-                  request=$(jq -cn --arg id "$schedule_id" --arg token "$token" '
-                    {page:{limit:100,pageToken:$token}} +
-                    if $id == "" then {} else {scheduledRunId:$id} end') || return 1
-                  reply=$(printf '%s\n' "$request" | call "ScheduledRunService/$method") || return 1
+                  request=$(jq -cn --argjson selector "$selector" --arg token "$token" '
+                    $selector + {page:{limit:100,pageToken:$token}}') || return 1
+                  reply=$(printf '%s\n' "$request" | call "$method") || return 1
                   rows=$(printf '%s\n' "$rows" | jq -ce --argjson reply "$reply" --arg key "$key" '
                     if ($reply[$key] | type) == "array" then . + $reply[$key]
                     else error("schedule listing is incomplete") end') || return 1
@@ -82,16 +81,26 @@ spec:
               }
 
               require_terminal_executions() {
-                executions=$(list_rows ListScheduledRunExecutions executions "$1") || return 1
+                query=$(jq -cn --arg id "$1" '{scheduledRunId:$id}') || return 1
+                executions=$(list_rows ScheduledRunService/ListScheduledRunExecutions executions "$query") || return 1
                 printf '%s\n' "$executions" | jq -e 'all(.[]; .state | IN(
                   "SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED", "SCHEDULED_RUN_EXECUTION_STATE_FAILED",
                   "SCHEDULED_RUN_EXECUTION_STATE_TIMED_OUT"))' >/dev/null
               }
 
+              legacy_sessions() {
+                session_filter=$(jq -cn --argjson agent "$legacy_agent" '{agent:$agent}') || return 1
+                sessions=$(list_rows SessionService/ListSessions sessions "$session_filter") || return 1
+                printf '%s\n' "$sessions" | jq -ce 'map(.id) |
+                  if length >= 9 and all(.[]; type == "string" and length > 0) and (unique | length) == length
+                  then sort else error("the legacy conversation index is incomplete") end'
+              }
+
               # Resolve the current owner without overriding kagent's identity.
               identity=$(printf '{}\n' | call SystemService/GetCurrentUser)
               owner=$(printf '%s\n' "$identity" | jq -er --arg expected "$expected_owner" '.claims.sub | select(. == $expected)')
-              runs=$(list_rows ListScheduledRuns scheduledRuns '')
+              sessions_before=$(legacy_sessions)
+              runs=$(list_rows ScheduledRunService/ListScheduledRuns scheduledRuns '{}')
               targets=$(printf '%s\n' "$runs" | jq -ce --argjson names "$approved_names" --argjson agent "$legacy_agent" --arg owner "$owner" '
                 [ .[] | select(.config.name as $name | $names | index($name)) ] |
                 if (group_by(.config.name) | all(.[]; length == 1)) and
@@ -117,11 +126,15 @@ spec:
                   .scheduledRun | select(.id == $id and .creator == $owner and (.deletedAt | type) == "string" and .deletedAt != "") |
                   "Retired schedule \(.id)"'
               done
-              remaining=$(list_rows ListScheduledRuns scheduledRuns '')
+              remaining=$(list_rows ScheduledRunService/ListScheduledRuns scheduledRuns '{}')
               printf '%s\n' "$remaining" | jq -er --argjson agent "$legacy_agent" --argjson approved "$approved_names" '
                 if any(.[]; .config.name as $name | $approved | index($name))
                 then error("an approved proof schedule is still visible")
                 else "Remaining schedules for the legacy agent: \([.[]|select(.agent == $agent)]|length)" end'
+              sessions_after=$(legacy_sessions)
+              printf '%s\n' "$sessions_after" | jq -er --argjson before "$sessions_before" '
+                if ($before - .) == [] then "Verified \($before|length) retained legacy conversations"
+                else error("the legacy conversation index lost a session") end'
           resources:
             requests:
               cpu: 5m

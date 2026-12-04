@@ -333,6 +333,11 @@ request=$(cat)
 for method do :; done
 case "$method" in
   */GetCurrentUser) printf '%s\n' '{"claims":{"sub":"admin@kagent.dev"}}' ;;
+  */ListSessions)
+    jq -cn --arg scenario "$RETIRE_SCENARIO" --argjson request "$request" '
+      if $request.agent != {namespace:"agentic-engineer",name:"claude-engineer"} or $request.allCreators == true then
+        error("unexpected session filter")
+      else {sessions:[range(0; if $scenario == "missing-history" then 8 else 9 end) | {id:("session-" + tostring)}],page:{}} end' ;;
   */ListScheduledRuns|*/GetScheduledRun)
     jq -cn --arg scenario "$RETIRE_SCENARIO" --rawfile deleted "$RETIRE_DELETIONS" --argjson request "$request" '
       ["claude-engineer-proof-3-off", "claude-engineer-stop", "claude-engineer-off",
@@ -364,7 +369,7 @@ run_retirement() {
   RETIRE_SCENARIO="${scenario}" RETIRE_DELETIONS="${work}/${scenario}-deletions" \
     PATH="${work}/retirement-bin:${PATH}" sh -ec "${retirement_command}"
 }
-for scenario in wrong-target wrong-owner active read-failed; do
+for scenario in wrong-target wrong-owner active read-failed missing-history; do
   : >"${work}/${scenario}-deletions"
   if run_retirement "${scenario}" >"${work}/${scenario}-retirement.out" 2>&1; then
     fail "the legacy proof retirement accepted ${scenario}"
