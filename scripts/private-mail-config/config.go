@@ -21,6 +21,7 @@ type settings struct {
 	Agent                string   `json:"agent"`
 	Administrator        string   `json:"administrator"`
 	MaintainerAliases    []string `json:"maintainerAliases,omitempty"`
+	AgentAliases         []string `json:"agentAliases,omitempty"`
 	UseForwardedClientIP bool     `json:"useForwardedClientIP,omitempty"`
 	UseProxyClientIP     bool     `json:"useProxyClientIP,omitempty"`
 }
@@ -132,14 +133,16 @@ func render(v inputs) ([]byte, error) {
 		}
 		seen[name] = true
 	}
-	if len(v.MaintainerAliases) > 16 {
-		return nil, errConfiguration
-	}
-	for _, name := range v.MaintainerAliases {
-		if !localPattern.MatchString(name) || strings.Contains(name, "..") || strings.HasSuffix(name, ".") || seen[name] {
+	for _, aliases := range [][]string{v.MaintainerAliases, v.AgentAliases} {
+		if len(aliases) > 16 {
 			return nil, errConfiguration
 		}
-		seen[name] = true
+		for _, name := range aliases {
+			if !localPattern.MatchString(name) || strings.Contains(name, "..") || strings.HasSuffix(name, ".") || seen[name] {
+				return nil, errConfiguration
+			}
+			seen[name] = true
+		}
 	}
 	seen = map[string]bool{}
 	for _, password := range []string{v.administratorPassword, v.maintainerPassword, v.agentPassword} {
@@ -182,6 +185,9 @@ func render(v inputs) ([]byte, error) {
 		maintainer["aliases"] = receivingAliasesFor(v.MaintainerAliases, "#domain", profile.aliasEnabled)
 	}
 	agents := account(v.Agent, v.agentPassword, "User")
+	if v.AgentAliases != nil {
+		agents["aliases"] = receivingAliasesFor(v.AgentAliases, "#domain", profile.aliasEnabled)
+	}
 	newAccounts := map[string]any{}
 	var accountUpdates []map[string]any
 	for _, item := range []struct {
