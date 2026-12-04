@@ -57,7 +57,8 @@ case "${1}" in
             fi
             ;;
           *' claude '*)
-            if [[ "${ADOPTION_PHASE}" == after-reconcile || "${ADOPTION_CASE}" == already-released-protection ]]; then
+            if [[ "${ADOPTION_PHASE}" == after-reconcile || "${ADOPTION_CASE}" == already-released-protection ||
+              "${ADOPTION_CASE}" == apps-*-existing-protection || "${ADOPTION_CASE}" == blocked-*-protection ]]; then
               harness_uid=harness-uid
               if [[ "${ADOPTION_CASE}" == replaced-protection ]]; then harness_uid=changed-uid; fi
               jq -n --arg uid "${harness_uid}" --arg test "${ADOPTION_CASE}" '
@@ -65,7 +66,7 @@ case "${1}" in
                  metadata:{name:"claude", uid:$uid, labels:{"kustomize.toolkit.fluxcd.io/namespace":"flux-system",
                                                             "kustomize.toolkit.fluxcd.io/name":"infrastructure"}}} |
                 if $test=="unowned-protection" then del(.metadata.labels)
-                elif $test=="still-protected-protection" then
+                elif $test=="still-protected-protection" or $test=="blocked-still-protected-protection" then
                   .metadata.annotations={"kustomize.toolkit.fluxcd.io/prune":"disabled"}
                 else . end' |
                 "${REAL_KUBECTL}" patch --local --type=merge -p '{}' -f - -o "${@: -1}"
@@ -81,25 +82,59 @@ case "${1}" in
         ;;
       *' get ocirepositories.source.toolkit.fluxcd.io '*)
         signature=True
+        signature_generation=1
         if [[ "${ADOPTION_CASE}" == unverified-store ]]; then signature=False; fi
-        jq -n --arg revision "${revision}" --arg signature "${signature}" '
-          {status:{artifact:{revision:$revision}, conditions:[{type:"SourceVerified",status:$signature}]}}'
+        if [[ "${ADOPTION_CASE}" == apps-stale-source-existing-protection ]]; then signature_generation=0; fi
+        jq -n --arg revision "${revision}" --arg signature "${signature}" --arg test "${ADOPTION_CASE}" \
+          --argjson signature_generation "${signature_generation}" '
+          {metadata:{generation:1}, spec:{url:"oci://ghcr.io/devantler-tech/platform/manifests",
+            verify:{provider:(if $test=="blocked-unverified-protection" then "generic" else "cosign" end)}},
+            status:{observedGeneration:1, artifact:{revision:$revision},
+            conditions:[{type:"SourceVerified",status:$signature,observedGeneration:$signature_generation},
+                        {type:"Ready",status:"True",observedGeneration:1}]}}'
         ;;
       *' get kustomizations.kustomize.toolkit.fluxcd.io '*)
         jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" '
           {items: (["infrastructure-controllers", "infrastructure", "apps"] | map(
             . as $stage |
-            {metadata:{name:$stage}, status:{lastAppliedRevision:
-                (if $test=="stale-store" and $stage=="apps" then "stale" else $revision end),
-              conditions:[{type:"Ready",status:"True"}], inventory:{entries:[
+            ($stage=="apps" and ($test|startswith("apps-"))) as $unready |
+            (if $test=="apps-stale-existing-protection" then "stale" else $revision end) as $attempt |
+            (if $test=="apps-apply-failed-existing-protection" then "ReconciliationFailed"
+             else "HealthCheckFailed" end) as $reason |
+            (if ($unready and $test=="apps-unobserved-existing-protection") or
+              ($stage=="infrastructure" and $test=="apps-stale-infrastructure-existing-protection")
+             then 1 else 2 end) as $observed |
+            {metadata:{name:$stage,namespace:"flux-system",generation:2},
+              spec:{sourceRef:{kind:"OCIRepository",name:"flux-system"}}, status:{observedGeneration:
+                (if $unready and $test=="apps-new-generation-existing-protection" then 1 else $observed end),
+              lastAppliedRevision:
+                (if $unready or ($test=="stale-store" and $stage=="apps") then "stale" else $revision end),
+              lastAttemptedRevision:$attempt,
+              conditions:(if $unready then [
+                {type:"Ready",status:"False",reason:$reason,observedGeneration:$observed},
+                {type:"Healthy",status:"False",reason:$reason,observedGeneration:$observed}
+              ] else [{type:"Ready",status:"True",observedGeneration:$observed}] end), inventory:{entries:[
                 {id:"baseline"},
                 (if $test=="missing-store" and $stage=="infrastructure" then
                   {id:"agentic-engineer_role-store__Service"}
-                elif $test=="previous-owner-protection" and $stage=="apps" then
+                elif ($test=="previous-owner-protection" or $test=="apps-duplicate-existing-protection" or
+                  $test=="blocked-duplicate-protection") and $stage=="apps" then
                   {id:"agentic-engineer_claude_api.kagent.dev_Harness"}
                 elif ($test|endswith("protection")) and $stage=="infrastructure" then
                   {id:"agentic-engineer_claude_api.kagent.dev_Harness"}
-                else empty end)]}}}))}'
+                else empty end)]}}} |
+            if ($test|startswith("blocked-")) then
+              "latest@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as $prior |
+              .status.lastAppliedRevision=(if $test=="blocked-mixed-protection" and $stage=="infrastructure"
+                then $revision else $prior end) |
+              .status.lastAttemptedRevision=(if $stage=="infrastructure-controllers" then $revision else $prior end) |
+              .status.observedGeneration=1 |
+              .status.conditions=[{type:"Ready",status:"False",
+                observedGeneration:(if $test=="blocked-stale-protection" and $stage=="apps" then 1 else 2 end),
+                reason:(if $stage=="infrastructure-controllers" then "ReconciliationFailed" else "DependencyNotReady" end),
+                message:(if $stage=="infrastructure-controllers" and $test!="blocked-non-dry-run-protection"
+                  then "CronJob/test/example dry-run failed: admission denied" else "dependency is not ready" end)}]
+            else . end))}'
         ;;
       *' get configmap longhorn-v2-codex-sign-in '*)
         [[ "${ADOPTION_CASE}" != no-journal ]]
@@ -161,6 +196,17 @@ for bad in no-journal unfinished different-copy not-retained wrong-engine; do
     exit 1
   fi
 done
+
+verify before-publish blocked-apply-failed-protection
+verify after-reconcile already-released-protection
+for bad in blocked-mixed-protection blocked-duplicate-protection blocked-stale-protection \
+  blocked-unverified-protection blocked-non-dry-run-protection blocked-still-protected-protection \
+  blocked-missing-store; do
+  if verify before-publish "${bad}"; then
+    printf 'Accepted invalid ownership evidence after a failed apply: %s\n' "${bad}" >&2
+    exit 1
+  fi
+done
 for bad in no-final-owner new-uid; do
   if verify after-reconcile "${bad}"; then
     printf 'Accepted invalid adoption readback: %s\n' "${bad}" >&2
@@ -194,3 +240,16 @@ if verify before-publish previous-owner-protection; then
   printf 'Released prune protection while the prior owner still recorded the object\n' >&2
   exit 1
 fi
+
+verify before-publish apps-health-failed-existing-protection
+verify after-reconcile already-released-protection
+verify before-publish apps-new-generation-existing-protection
+verify after-reconcile already-released-protection
+for bad in apps-health-failed-release-protection apps-health-failed-new-store apps-stale-existing-protection \
+  apps-unobserved-existing-protection apps-apply-failed-existing-protection apps-duplicate-existing-protection \
+  apps-stale-source-existing-protection apps-stale-infrastructure-existing-protection; do
+  if verify before-publish "${bad}"; then
+    printf 'Accepted invalid ownership evidence while Apps was unhealthy: %s\n' "${bad}" >&2
+    exit 1
+  fi
+done

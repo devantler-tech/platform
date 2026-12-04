@@ -21,26 +21,72 @@ metadata+='{{with .metadata.annotations}}{{index . "kustomize.toolkit.fluxcd.io/
 # A live NotFound alone cannot distinguish a new object from one that has
 # disappeared. Use the complete inventories of the currently verified source.
 inventory_owners() {
-  local id="$1" revision
-  if [[ ! -s "${work}/inventories" ]]; then
-    revision="$(kubectl --context admin@prod --request-timeout=10s -n flux-system \
-      get ocirepositories.source.toolkit.fluxcd.io flux-system -o json | jq -er '
-        select(any(.status.conditions[]; .type=="SourceVerified" and .status=="True")) |
-        .status.artifact.revision | select(test("^latest@sha256:[0-9a-f]{64}$"))')" || return 1
+  local id="$1" allow_apps_health_failure="${2:-false}" revision inventories source_info verified_production_source
+  inventories="${work}/inventories-${allow_apps_health_failure}"
+  if [[ ! -s "${inventories}" ]]; then
+    source_info="$(kubectl --context admin@prod --request-timeout=10s -n flux-system \
+      get ocirepositories.source.toolkit.fluxcd.io flux-system -o json |
+      jq -er --argjson allow_apps_health_failure "${allow_apps_health_failure}" '
+        .metadata.generation as $generation |
+        select(any(.status.conditions[]; .type=="SourceVerified" and .status=="True" and
+          (($allow_apps_health_failure|not) or ($generation != null and .observedGeneration == $generation)))) |
+        (.status.artifact.revision | select(test("^latest@sha256:[0-9a-f]{64}$"))) as $revision |
+        [$revision, (.spec.url == "oci://ghcr.io/devantler-tech/platform/manifests" and .spec.verify.provider == "cosign" and
+          .status.observedGeneration == $generation and any(.status.conditions[]; .type == "Ready" and .status == "True" and
+            .observedGeneration == $generation))] | @tsv')" || return 1
+    IFS=$'\t' read -r revision verified_production_source <<<"${source_info}"
     kubectl --context admin@prod --request-timeout=10s -n flux-system \
       get kustomizations.kustomize.toolkit.fluxcd.io apps infrastructure infrastructure-controllers -o json |
-      jq -e --arg revision "${revision}" '
+      jq -e --arg revision "${revision}" --argjson allow_apps_health_failure "${allow_apps_health_failure}" \
+        --argjson verified_production_source "${verified_production_source}" '
+        def ready_inventory:
+          .metadata.generation as $generation |
+          .status.lastAppliedRevision == $revision and
+          any(.status.conditions[]; .type == "Ready" and .status == "True" and
+            (($allow_apps_health_failure|not) or ($generation != null and .observedGeneration == $generation)));
+        # Flux records the inventory after apply and prune, before health checks.
+        # The conditions observe the failed generation even when status keeps
+        # the last successful generation.
+        def apps_inventory_applied:
+          .metadata.generation as $generation |
+          $allow_apps_health_failure and .metadata.name == "apps" and $generation != null and
+          .status.lastAttemptedRevision == $revision and
+          ([.status.conditions[] | select(.observedGeneration == $generation and .status == "False" and
+            .reason == "HealthCheckFailed") | .type] | sort) == ["Healthy", "Ready"];
+        # A failed dry-run never updates the inventory. The dependent roots
+        # have not attempted the rejected revision. Use their shared last
+        # successful inventory only to confirm an already unprotected owner.
+        # Ready observes the failed generation; status.observedGeneration
+        # can still describe their last successful reconciliation.
+        def prior_inventories_after_failed_apply:
+          (map(.status.lastAppliedRevision) | unique) as $previous |
+          $allow_apps_health_failure and $verified_production_source and ($previous | length) == 1 and
+          ($previous[0] | type == "string" and test("^latest@sha256:[0-9a-f]{64}$")) and $previous[0] != $revision and
+          all(.[];
+            .metadata.generation as $generation |
+            [.status.conditions[] | select(.type == "Ready")] as $ready_conditions |
+            $ready_conditions[0] as $ready |
+            .metadata.namespace == "flux-system" and .metadata.deletionTimestamp == null and (.spec.suspend // false) == false and
+            .spec.sourceRef.kind == "OCIRepository" and .spec.sourceRef.name == "flux-system" and
+            (.spec.sourceRef.namespace // "flux-system") == "flux-system" and $generation != null and
+            ($ready_conditions | length) == 1 and
+            $ready.observedGeneration == $generation and $ready.status == "False" and
+            if .metadata.name == "infrastructure-controllers" then
+              .status.lastAttemptedRevision == $revision and $ready.reason == "ReconciliationFailed" and
+              ($ready.message | type == "string" and test("^[A-Za-z][A-Za-z0-9]*/[^[:space:]]+ dry-run failed:"))
+            else
+              .status.lastAttemptedRevision == $previous[0] and $ready.reason == "DependencyNotReady"
+            end);
         .items |
         if (map(.metadata.name) | sort) == ["apps", "infrastructure", "infrastructure-controllers"] and
-          all(.[]; .status.lastAppliedRevision == $revision and
-            any(.status.conditions[]; .type=="Ready" and .status=="True") and
-            (.status.inventory.entries | type == "array" and length > 0 and
-              all(.[]; .id | type == "string" and length > 0))) then
+          all(.[]; (.status.inventory.entries | type == "array" and length > 0 and
+            all(.[]; .id | type == "string" and length > 0))) and
+          (all(.[]; ready_inventory or apps_inventory_applied) or prior_inventories_after_failed_apply) then
           map({key:.metadata.name, value:[.status.inventory.entries[].id]}) | from_entries
         else error("agent handoff requires current Flux inventories") end
-      ' >"${work}/inventories" || return 1
+      ' >"${inventories}" || return 1
   fi
-  jq -r --arg id "${id}" 'to_entries[] | select(.value | index($id)) | .key' "${work}/inventories"
+  jq -r --arg id "${id}" 'to_entries[] | select(.value | index($id)) | .key' "${inventories}"
 }
 
 # The guarded copy creates this claim before GitOps adopts it. Accept its
@@ -171,7 +217,11 @@ for cohort in kagent-crds substrate-crds agents; do
       exit 1
     fi
     if [[ "${phase}" == before-publish && "${desired_protection}" == - ]]; then
-      owners="$(inventory_owners "${inventory_id}")"
+      allow_apps_health_failure=false
+      if [[ "${protection}" == - && "${owner}" == "${stage}" ]]; then
+        allow_apps_health_failure=true
+      fi
+      owners="$(inventory_owners "${inventory_id}" "${allow_apps_health_failure}")"
       if [[ "${owners}" != "${stage}" || "${owner}" != "${stage}" ||
         ("${protection}" != disabled && "${protection}" != -) ]]; then
         printf 'The Flux owner has not settled for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2

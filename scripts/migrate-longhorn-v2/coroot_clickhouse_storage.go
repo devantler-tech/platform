@@ -60,6 +60,12 @@ type corootClickHouseKeeperError struct {
 	Count                     uint64 `json:",string"`
 }
 
+const (
+	clickHouseKeeperProgressUnconfirmed = "the Keeper cursor or queue time lacks verified forward progress"
+	clickHouseKeeperLogPending          = "the replica has unread Keeper log entries"
+	clickHouseKeeperWorkQueued          = "the replica still has queued work or future parts"
+)
+
 func (r corootClickHouseReplica) hasRecoverableQueueError() bool {
 	return r.QueueErrorAbsent == 0 &&
 		(r.QueueErrorCode == clickHouseKeeperExceptionCode ||
@@ -120,9 +126,9 @@ func (r corootClickHouseReplica) keeperLogConsumed() bool {
 }
 
 func quietClickHouseKeeperHold(before, after corootClickHouseReplica, members [2]string) string {
-	// On the pinned server, last_queue_update changes only when entries are
-	// copied into the queue. These independent system.replicas reads both
-	// fetched the same log cursor and active identities from Keeper.
+	// On the pinned server, last_queue_update changes when entries are
+	// copied into the queue. A settled cursor can advance between samples
+	// if the replica processed new entries after the recorded failure.
 	expected := slices.Clone(members[:])
 	slices.Sort(expected)
 	switch {
@@ -137,12 +143,13 @@ func quietClickHouseKeeperHold(before, after corootClickHouseReplica, members [2
 		return "the local Keeper error changed between samples"
 	case after.KeeperReadAtUnix < before.keeperError.ReadAtUnix:
 		return "the second Keeper sample preceded the first error ledger"
-	case before.LogMaximum != after.LogMaximum || before.LogPointer != after.LogPointer:
-		return "the Keeper log cursor changed between samples"
 	case before.emptyKeeperLog != after.emptyKeeperLog:
 		return "the empty Keeper log changed between samples"
-	case before.LastQueueUpdateUnix != after.LastQueueUpdateUnix:
-		return "the queue timestamp changed between samples"
+	case after.LogMaximum < before.LogMaximum || after.LogPointer < before.LogPointer ||
+		after.LastQueueUpdateUnix < before.LastQueueUpdateUnix:
+		return "the Keeper cursor or queue time regressed"
+	case !keeperSamplesConfirmCurrentProgress(before, after):
+		return clickHouseKeeperProgressUnconfirmed
 	}
 	for _, row := range [2]corootClickHouseReplica{before, after} {
 		switch {
@@ -157,9 +164,9 @@ func quietClickHouseKeeperHold(before, after corootClickHouseReplica, members [2
 		case row.zeroKeeperCursor() && !row.emptyKeeperLog.valid():
 			return "Keeper has not verified an empty zero-pointer log"
 		case !row.keeperLogConsumed():
-			return "the replica has unread Keeper log entries"
+			return clickHouseKeeperLogPending
 		case row.QueueDepth != "0" || row.FutureParts != "0":
-			return "the replica still has queued work or future parts"
+			return clickHouseKeeperWorkQueued
 		case row.LostParts != "0" || row.DelaySeconds != "0":
 			return "the replica has lag or lost parts"
 		case row.keeperError.LastErrorUnix == 0 || row.keeperError.LastErrorUnix >= row.KeeperReadAtUnix:
@@ -169,6 +176,15 @@ func quietClickHouseKeeperHold(before, after corootClickHouseReplica, members [2
 		}
 	}
 	return ""
+}
+
+func keeperSamplesConfirmCurrentProgress(before, after corootClickHouseReplica) bool {
+	if before.LogMaximum == after.LogMaximum && before.LogPointer == after.LogPointer {
+		return before.LastQueueUpdateUnix == after.LastQueueUpdateUnix
+	}
+	return before.LogPointer > 0 && after.LogMaximum > before.LogMaximum && after.LogPointer > before.LogPointer &&
+		after.LastQueueUpdateUnix >= before.LastQueueUpdateUnix && after.LastQueueUpdateUnix > after.keeperError.LastErrorUnix &&
+		after.LastQueueUpdateUnix <= after.KeeperReadAtUnix
 }
 
 func quietClickHouseHoldSummary(replicas [2][]corootClickHouseReplica) string {
