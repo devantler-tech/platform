@@ -15,6 +15,11 @@ spec:
       type: string
       description: Commit SHA required by the caller
       pattern: "^[0-9a-f]{40}$"
+    mode:
+      type: string
+      description: Run the full Go regressions or the organization race and coverage comparison
+      pattern: "^(regressions|race-coverage)$"
+      default: regressions
   content:
     git:
       uri: https://github.com/devantler-tech/platform.git
@@ -60,6 +65,7 @@ spec:
           privileged: true
       run:
         command: [bash, tests/testkube/run-go-regressions.sh]
+        args: ["{{ config.mode }}"]
     - name: Collect source revision, Go results, and fixture logs
       condition: always
       workingDir: /data/artifacts
@@ -69,3 +75,5 @@ spec:
           - go.jsonl
           - go-stderr.log
           - docker.log
+          - coverage*.txt
+          - coverage*.xml

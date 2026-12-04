@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+results="$RUNNER_TEMP/testkube-results/platform-go-race-coverage"
+mkdir -p "$results"
+testkube run testworkflow platform-go-regressions --watch --tag "git-sha=$GITHUB_SHA" \
+  --config "revision=$GITHUB_SHA" --config "expectedRevision=$GITHUB_SHA" \
+  --config "mode=race-coverage" --download-artifacts --download-dir "$results" |
+  tee "$results/console.log"
+revision="$(find "$results" -name revision.txt -type f -print -quit)"
+profile="$(find "$results" -name coverage.txt -type f -print -quit)"
+cobertura="$(find "$results" -name coverage.cobertura.xml -type f -print -quit)"
+test -n "$revision"
+test "$(cat "$revision")" = "$GITHUB_SHA"
+test -s "$profile"
+test "$(head -n 1 "$profile")" = 'mode: atomic'
+test -s "$cobertura"
+grep -Fq '<coverage ' "$cobertura"

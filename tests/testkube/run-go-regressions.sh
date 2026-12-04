@@ -3,6 +3,11 @@
 set -euo pipefail
 
 test "$(git rev-parse --show-toplevel)" = "$PWD"
+mode=${1:-regressions}
+case "$mode" in
+  regressions|race-coverage) ;;
+  *) echo 'Unknown Go test execution mode' >&2; exit 2 ;;
+esac
 
 apt-get update
 # The snapshot selection fixture uses POSIX awk interval expressions.
@@ -55,8 +60,23 @@ for ((attempt = 0; attempt < 30; attempt++)); do
 done
 runuser --user platform-test -- docker info --format '{{.ServerVersion}}'
 result=0
-runuser --user platform-test -- env GOPATH=/home/platform-test/go \
-  go test -count=1 -json -parallel 8 -timeout 20m ./... \
-  >/data/artifacts/go.jsonl 2>/data/artifacts/go-stderr.log || result=$?
+case "$mode" in
+  regressions)
+    runuser --user platform-test -- env GOPATH=/home/platform-test/go \
+      go test -count=1 -json -parallel 8 -timeout 20m ./... \
+      >/data/artifacts/go.jsonl 2>/data/artifacts/go-stderr.log || result=$?
+    ;;
+  race-coverage)
+    runuser --user platform-test -- env GOPATH=/home/platform-test/go \
+      go test -json -parallel 8 -race -coverprofile=/data/artifacts/coverage.txt -covermode=atomic ./... \
+      >/data/artifacts/go.jsonl 2>/data/artifacts/go-stderr.log || result=$?
+    ;;
+esac
 jq -Rr 'fromjson? | select(.Action == "fail") | [.Package, .Test] | @tsv' /data/artifacts/go.jsonl
+if [[ "$result" == 0 && "$mode" == race-coverage ]]; then
+  test "$(head -n 1 /data/artifacts/coverage.txt)" = 'mode: atomic'
+  runuser --user platform-test -- env GOPATH=/home/platform-test/go \
+    go run github.com/boumenot/gocover-cobertura@v1.5.0 \
+    </data/artifacts/coverage.txt >/data/artifacts/coverage.cobertura.xml
+fi
 exit "$result"
