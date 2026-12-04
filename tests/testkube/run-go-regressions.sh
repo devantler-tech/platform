@@ -5,8 +5,11 @@ set -euo pipefail
 test "$(git rev-parse --show-toplevel)" = "$PWD"
 mode=${1:-regressions}
 case "$mode" in
-  regressions|race-coverage) ;;
-  *) echo 'Unknown Go test execution mode' >&2; exit 2 ;;
+  regressions | race-coverage) ;;
+  *)
+    echo 'Unknown Go test execution mode' >&2
+    exit 2
+    ;;
 esac
 
 apt-get update
@@ -78,5 +81,7 @@ if [[ "$result" == 0 && "$mode" == race-coverage ]]; then
   runuser --user platform-test -- env GOPATH=/home/platform-test/go \
     go run github.com/boumenot/gocover-cobertura@v1.5.0 \
     </data/artifacts/coverage.txt >/data/artifacts/coverage.cobertura.xml
+  runuser --user platform-test -- env GOPATH=/home/platform-test/go \
+    go tool cover -func=/data/artifacts/coverage.txt >/data/artifacts/coverage-summary.txt
 fi
 exit "$result"
