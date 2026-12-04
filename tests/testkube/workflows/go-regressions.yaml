@@ -19,12 +19,20 @@ spec:
     git:
       uri: https://github.com/devantler-tech/platform.git
       revision: "{{ config.revision }}"
+      verbosity: normal
   container:
     image: docker.io/library/golang:1.26.11-bookworm@sha256:66c04b389c4b0a2e0f0d51f3a37de0109650887a321b2a3b8cd9f573d7490a01
     workingDir: /data/repo
     env:
       - name: EXPECTED_REVISION
         value: "{{ config.expectedRevision }}"
+      # Testkube's checkout toolkit and the Go image use different UIDs.
+      - name: GIT_CONFIG_COUNT
+        value: "1"
+      - name: GIT_CONFIG_KEY_0
+        value: safe.directory
+      - name: GIT_CONFIG_VALUE_0
+        value: /data/repo
       - name: GITHUB_ACTIONS
         value: "true"
       - name: DEBIAN_FRONTEND
