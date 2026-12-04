@@ -319,5 +319,63 @@ improver_witness="$(sed -n 's/^current: //p' <<<"${improver}")"
 improver_next="$(run_claude_probe agent-improver "${work}/improver-memory")"
 grep -Fqx "previous: ${improver_witness}" <<<"${improver_next}" || fail 'the Improver did not read its own witness'
 
+# The retirement is limited to the approved legacy bindings and verifies all
+# executions before issuing its first delete.
+retirement="$(yq -N -o=json -I=0 'select(.kind == "Job" and .metadata.name == "retire-claude-engineer-proofs")' "${work}/manifests.yaml")"
+[[ -n "${retirement}" ]] || fail 'the legacy proof retirement Job was not rendered'
+retirement_command="$(jq -er '.spec.template.spec.containers[0].args[0]' <<<"${retirement}")"
+shellcheck -s sh - <<<"${retirement_command}"
+mkdir "${work}/retirement-bin"
+cat >"${work}/retirement-bin/grpcurl" <<'STUB'
+#!/bin/sh
+set -eu
+request=$(cat)
+for method do :; done
+case "$method" in
+  */GetCurrentUser) printf '%s\n' '{"claims":{"sub":"admin@kagent.dev"}}' ;;
+  */ListScheduledRuns|*/GetScheduledRun)
+    jq -cn --arg scenario "$RETIRE_SCENARIO" --rawfile deleted "$RETIRE_DELETIONS" --argjson request "$request" '
+      ["claude-engineer-proof-3-off", "claude-engineer-stop", "claude-engineer-off",
+       "claude-engineer-proof-3-proof", "claude-engineer-proof-3-stop", "claude-engineer-proof"]
+      | to_entries | map({id:("11111111-1111-4111-8111-11111111111" + (.key | tostring)),
+          creator:"admin@kagent.dev", agent:{namespace:"agentic-engineer",name:"claude-engineer"},
+          config:{name:.value,paused:true,timeZone:"UTC",schedule:"0 0 1 1 *"}})
+      | if $scenario == "wrong-target" then .[5].agent.name = "agentic-engineer" else . end
+      | if $scenario == "wrong-owner" then .[5].creator = "another-owner" else . end
+      | map(select(.id as $id | ($deleted | split("\n") | index($id)) == null))
+      | if $request.scheduledRunId == null then {scheduledRuns:.,page:{}}
+        else {scheduledRun:(map(select(.id == $request.scheduledRunId)) | first)} end' ;;
+  */ListScheduledRunExecutions)
+    id=$(printf '%s' "$request" | jq -er '.scheduledRunId')
+    case "$RETIRE_SCENARIO:$id" in read-failed:*5) exit 1 ;; esac
+    jq -cn --arg id "$id" --arg scenario "$RETIRE_SCENARIO" '
+      {executions: (if $scenario == "active" and ($id | endswith("5")) then
+        [{state:"SCHEDULED_RUN_EXECUTION_STATE_RUNNING"}] else [] end),page:{}}' ;;
+  */DeleteScheduledRun)
+    id=$(printf '%s' "$request" | jq -er '.scheduledRunId')
+    printf '%s\n' "$id" >>"$RETIRE_DELETIONS"
+    jq -cn --arg id "$id" '{scheduledRun:{id:$id,creator:"admin@kagent.dev",deletedAt:"2026-12-04T10:00:00Z"}}' ;;
+  *) exit 2 ;;
+esac
+STUB
+chmod +x "${work}/retirement-bin/grpcurl"
+run_retirement() {
+  local scenario="$1"
+  RETIRE_SCENARIO="${scenario}" RETIRE_DELETIONS="${work}/${scenario}-deletions" \
+    PATH="${work}/retirement-bin:${PATH}" sh -ec "${retirement_command}"
+}
+for scenario in wrong-target wrong-owner active read-failed; do
+  : >"${work}/${scenario}-deletions"
+  if run_retirement "${scenario}" >"${work}/${scenario}-retirement.out" 2>&1; then
+    fail "the legacy proof retirement accepted ${scenario}"
+  fi
+  [[ ! -s "${work}/${scenario}-deletions" ]] || fail "the legacy proof retirement deleted records before checking ${scenario}"
+done
+: >"${work}/approved-deletions"
+run_retirement approved >"${work}/approved-retirement.out"
+[[ "$(wc -l <"${work}/approved-deletions" | tr -d '[:space:]')" == 6 ]] || fail 'the retirement did not delete exactly the six approved proofs'
+run_retirement approved >"${work}/repeated-retirement.out"
+[[ "$(wc -l <"${work}/approved-deletions" | tr -d '[:space:]')" == 6 ]] || fail 'the retirement issued duplicate deletes on retry'
+
 completed=1
 printf 'agentic-engineer schedule: PASS\n'
