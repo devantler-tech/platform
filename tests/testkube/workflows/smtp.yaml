@@ -19,6 +19,7 @@ spec:
     git:
       uri: https://github.com/devantler-tech/platform.git
       revision: "{{ config.revision }}"
+      verbosity: normal
       paths:
         - third_party/go-smtp
   container:
@@ -27,6 +28,13 @@ spec:
     env:
       - name: EXPECTED_REVISION
         value: "{{ config.expectedRevision }}"
+      # Testkube's checkout toolkit and the Go image use different UIDs.
+      - name: GIT_CONFIG_COUNT
+        value: "1"
+      - name: GIT_CONFIG_KEY_0
+        value: safe.directory
+      - name: GIT_CONFIG_VALUE_0
+        value: /data/repo
       - name: GOTOOLCHAIN
         value: local
     resources:
