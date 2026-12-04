@@ -147,7 +147,7 @@ local_mail_session() {
 local_password_status=$(local_mail_session agents "$scratch/inputs/agent-password")
 case "$local_password_status" in
   # In this network-isolated fixture, the external issuer may fail discovery.
-  401|403|500) ;;
+  401 | 403 | 500) ;;
   *) fail "ordinary agent password unexpectedly got HTTP $local_password_status" ;;
 esac
 agent_access=$(jq -nc --arg id "$agent_id" \
