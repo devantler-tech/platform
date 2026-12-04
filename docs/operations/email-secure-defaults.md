@@ -153,13 +153,12 @@ kubectl -n private-mail create job --from=cronjob/private-mail-drift-check "$job
 kubectl -n private-mail logs --follow --pod-running-timeout=5m "job/$job"
 ```
 
-A failed run is not retried. The `cronjob-failure-alert` detector
-([alerting](../dr/alerting.md)) reports a failed run within 15 minutes, no
-finished run for two and a half hours, and a CronJob that no longer exists. It
-posts them to the platform's alert webhook, which is Slack. Slack is no longer a
-channel to the maintainer, so until
-[#4683](https://github.com/devantler-tech/platform/issues/4683) moves the alerts
-to GitHub issues a drift is visible in the Job and in that channel only.
+A failed run is not retried. The mail alert publisher checks every 15 minutes
+for a failed run, two and a half hours without a finished run, or a missing
+CronJob. It opens or updates an issue in the Platform repository and records
+recovery on the same issue when a later scheduled run finishes successfully.
+Use the Job log to distinguish configuration drift from a check that could
+not run. The issue contains the alert state and no mail configuration details.
 
 ## Other outgoing mail
 
