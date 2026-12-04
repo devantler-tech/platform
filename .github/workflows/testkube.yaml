@@ -45,6 +45,7 @@ jobs:
       - name: Install KSail
         env:
           KSAIL_VERSION: "7.216.59"
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash .github/scripts/setup-ksail.sh
 
       - name: Start the isolated Kubernetes cluster
