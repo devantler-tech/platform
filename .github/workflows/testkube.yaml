@@ -1,21 +1,6 @@
 ---
 name: Testkube
 "on":
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/testkube.yaml"
-      - ".github/scripts/setup-ksail.sh"
-      - ".github/scripts/release-asset-download.sh"
-      - ".github/scripts/kyverno-version.sh"
-      - "k8s/bases/infrastructure/cluster-policies/**"
-      - "scripts/guard-ci-identity-bindings.sh"
-      - "scripts/validate-kyverno-fixture-evaluation.sh"
-      - "scripts/tests/test-guard-ci-identity-bindings.sh"
-      - "scripts/tests/test-helm-release-mutation-scope.sh"
-      - "scripts/tests/test-validate-kyverno-fixture-evaluation.sh"
-      - "tests/**"
-      - "third_party/go-smtp/**"
   workflow_dispatch:
 
 permissions:
@@ -27,9 +12,9 @@ concurrency:
 
 jobs:
   smtp:
-    name: SMTP and policy fixtures in Testkube
+    name: Go and SMTP regressions in Testkube
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 55
     defaults:
       run:
         shell: bash
@@ -56,23 +41,7 @@ jobs:
         run: bash .github/scripts/setup-ksail.sh
 
       - name: Start the isolated Kubernetes cluster
-        run: |
-          ksail project init --distribution Vanilla --provider Docker --gitops-engine None \
-            --name platform-testkube --context "$KUBE_CONTEXT" --kubeconfig "$KUBECONFIG" \
-            --no-devcontainer --output "$(dirname "$KSAIL_CONFIG")"
-          ksail --config "$KSAIL_CONFIG" cluster create --context "$KUBE_CONTEXT" --kubeconfig "$KUBECONFIG"
-
-      - name: Install the standalone Testkube runner
-        run: |
-          # Enable PostgreSQL in both the chart dependencies and the API's
-          # client configuration.
-          helm upgrade --install testkube \
-            oci://us-east1-docker.pkg.dev/testkube-cloud-372110/testkube/testkube@sha256:f514a88d4bdc157871912e36df300f080cd4587175d51382f111f6973acb7e7d \
-            --kubeconfig "$KUBECONFIG" --kube-context "$KUBE_CONTEXT" \
-            --namespace testkube --create-namespace --wait --timeout 5m \
-            --set installCRDs=true --set mongodb.enabled=false --set postgresql.enabled=true \
-            --set testkube-api.mongodb.enabled=false --set testkube-api.postgresql.enabled=true \
-            --set global.testWorkflows.createOfficialTemplates=false
+        run: bash tests/testkube/start-runner.sh
 
       - name: Set up the Testkube CLI
         uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1
@@ -80,53 +49,8 @@ jobs:
           version: ${{ env.TESTKUBE_VERSION }}
           namespace: testkube
 
-      - name: Register the SMTP and policy suites
-        run: |
-          kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" --namespace testkube \
-            apply -f tests/testkube/workflows/
-
-      - name: Verify that a failing test fails the Testkube command
-        run: |
-          mkdir -p "$RUNNER_TEMP/testkube-results/rejected"
-          log="$RUNNER_TEMP/testkube-results/rejected/console.log"
-          if testkube run testworkflow platform-smtp-regressions --watch --tag "git-sha=$GITHUB_SHA" \
-            --config "revision=$GITHUB_SHA" --config "expectedRevision=0000000000000000000000000000000000000000" \
-            --download-artifacts --download-dir "$RUNNER_TEMP/testkube-results/rejected" >"$log" 2>&1; then
-            cat "$log"
-            echo "::error::Testkube accepted the wrong revision"
-            exit 1
-          fi
-          cat "$log"
-          grep -F 'Testkube checked out a different Platform revision than requested' "$log"
-
-      - name: Run the SMTP suite against the checked-out commit
-        run: |
-          results="$RUNNER_TEMP/testkube-results/accepted"
-          mkdir -p "$results"
-          testkube run testworkflow platform-smtp-regressions --watch --tag "git-sha=$GITHUB_SHA" \
-            --config "revision=$GITHUB_SHA" --config "expectedRevision=$GITHUB_SHA" \
-            --download-artifacts --download-dir "$results" | tee "$results/console.log"
-          revision="$(find "$results" -name revision.txt -type f -print -quit)"
-          report="$(find "$results" -name smtp.jsonl -type f -print -quit)"
-          test -n "$revision"
-          test -n "$report"
-          test "$(cat "$revision")" = "$GITHUB_SHA"
-          jq -se 'any(.[]; .Action == "pass" and .Package == "github.com/emersion/go-smtp" and (.Test | not))' "$report"
-
-      - name: Compare Kyverno fixture results in Testkube
-        run: |
-          results="$RUNNER_TEMP/testkube-results/policy-fixtures"
-          mkdir -p "$results"
-          testkube run testworkflow platform-policy-fixtures --watch --tag "git-sha=$GITHUB_SHA" \
-            --config "revision=$GITHUB_SHA" --config "expectedRevision=$GITHUB_SHA" \
-            --download-artifacts --download-dir "$results" | tee "$results/console.log"
-          revision="$(find "$results" -name revision.txt -type f -print -quit)"
-          report="$(find "$results" -name policy-fixtures.log -type f -print -quit)"
-          test -n "$revision"
-          test -n "$report"
-          test "$(cat "$revision")" = "$GITHUB_SHA"
-          grep -E '^Test Summary: [1-9][0-9]* tests passed and 0 tests failed' "$report"
-          grep -E '^All [1-9][0-9]* kyverno test files evaluate every rule they name\.$' "$report"
+      - name: Run revision-bound Go and SMTP suites
+        run: bash tests/testkube/run-go-suites.sh
 
       - name: Retain Testkube execution evidence
         if: always()
@@ -146,7 +70,4 @@ jobs:
 
       - name: Delete the isolated cluster
         if: always()
-        run: |
-          if [[ -s "${KSAIL_CONFIG:-}" ]]; then
-            ksail --config "$KSAIL_CONFIG" cluster delete --name platform-testkube --force --kubeconfig "$KUBECONFIG"
-          fi
+        run: bash tests/testkube/stop-runner.sh

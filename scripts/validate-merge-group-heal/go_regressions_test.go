@@ -10,32 +10,24 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-type regressionRunDefaults struct {
-	Run struct {
-		WorkingDirectory string `yaml:"working-directory"`
-	} `yaml:"run"`
-}
-
 type regressionWorkflow struct {
-	Defaults regressionRunDefaults `yaml:"defaults"`
-	Jobs     map[string]struct {
-		Defaults    regressionRunDefaults `yaml:"defaults"`
-		If          string                `yaml:"if"`
-		Needs       []string              `yaml:"needs"`
-		Continue    any                   `yaml:"continue-on-error"`
-		Permissions map[string]string     `yaml:"permissions"`
+	On   map[string]any `yaml:"on"`
+	Jobs map[string]struct {
+		If          string            `yaml:"if"`
+		Needs       []string          `yaml:"needs"`
+		Continue    any               `yaml:"continue-on-error"`
+		Permissions map[string]string `yaml:"permissions"`
 		Strategy    struct {
 			FailFast    *bool               `yaml:"fail-fast"`
 			MaxParallel int                 `yaml:"max-parallel"`
 			Matrix      map[string][]string `yaml:"matrix"`
 		} `yaml:"strategy"`
 		Steps []struct {
-			Name             string            `yaml:"name"`
-			If               string            `yaml:"if"`
-			Run              string            `yaml:"run"`
-			Continue         any               `yaml:"continue-on-error"`
-			Env              map[string]string `yaml:"env"`
-			WorkingDirectory string            `yaml:"working-directory"`
+			Name     string            `yaml:"name"`
+			If       string            `yaml:"if"`
+			Run      string            `yaml:"run"`
+			Continue any               `yaml:"continue-on-error"`
+			Env      map[string]string `yaml:"env"`
 		} `yaml:"steps"`
 	} `yaml:"jobs"`
 }
@@ -64,7 +56,12 @@ func TestFullGoSuiteIsUnpartitioned(t *testing.T) {
 // readRegressionWorkflow loads the actual CI workflow rather than a separate fixture.
 func readRegressionWorkflow(t *testing.T) regressionWorkflow {
 	t.Helper()
-	data, err := os.ReadFile("../../.github/workflows/ci.yaml")
+	return readNamedRegressionWorkflow(t, "ci.yaml")
+}
+
+func readNamedRegressionWorkflow(t *testing.T, name string) regressionWorkflow {
+	t.Helper()
+	data, err := os.ReadFile("../../.github/workflows/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,47 +89,39 @@ func TestFullGoRegressionsRunIndependently(t *testing.T) {
 	if !unpartitionedGoSuite(workflow) {
 		t.Fatal("complete Go coverage requires one unpartitioned job")
 	}
-	// Keep the bounded test concurrency and explicit per-package timeout in
-	// the pinned command without allowing package filters or skipped results.
-	positions := make(map[string]int)
-	for command, condition := range map[string]string{
-		"shellcheck scripts/check-go-modules-tidy.sh scripts/tests/test-go-modules-tidy.sh": "",
-		"bash scripts/tests/test-go-modules-tidy.sh":                                        "",
-		"bash scripts/check-go-modules-tidy.sh":                                             "",
-		"go test -parallel 8 -timeout 20m ./...":                                            "",
+	manual := readNamedRegressionWorkflow(t, "testkube.yaml")
+	if _, duplicate := manual.On["pull_request"]; duplicate {
+		t.Fatal("required Go regressions must run once on pull requests")
+	}
+	for _, entry := range []struct {
+		name string
+		key  string
+		spec regressionWorkflow
+	}{
+		{"required CI", "validate-go-regressions", workflow},
+		{"manual dispatch", "smtp", manual},
 	} {
-		found := false
-		for name, candidate := range workflow.Jobs {
-			for index, step := range candidate.Steps {
-				if strings.TrimSpace(step.Run) != command {
-					continue
-				}
-				if name != "validate-go-regressions" || step.If != condition || step.Continue != nil {
-					t.Fatalf("regression command %q must run with condition %q and propagate failures", command, condition)
-				}
-				for _, directory := range []string{
-					workflow.Defaults.Run.WorkingDirectory,
-					candidate.Defaults.Run.WorkingDirectory,
-					step.WorkingDirectory,
-				} {
-					if directory != "" && directory != "." && directory != "./" {
-						t.Fatalf("complete suite must run from repository root, not %q: %s", directory, command)
-					}
-				}
-				if found {
-					t.Fatalf("duplicate complete-suite invocation: %s", command)
-				}
-				found = true
-				positions[command] = index
+		var runs int
+		for _, step := range entry.spec.Jobs[entry.key].Steps {
+			if step.If == "" && step.Continue == nil && step.Run == "bash tests/testkube/run-go-suites.sh" {
+				runs++
 			}
 		}
-		if !found {
-			t.Fatalf("complete suite was removed or narrowed: %s", command)
+		if runs != 1 {
+			t.Fatalf("%s must run the shared Testkube suite script once", entry.name)
 		}
 	}
-	if positions["bash scripts/tests/test-go-modules-tidy.sh"] >= positions["bash scripts/check-go-modules-tidy.sh"] ||
-		positions["bash scripts/check-go-modules-tidy.sh"] >= positions["go test -parallel 8 -timeout 20m ./..."] {
-		t.Fatal("module refusal controls and all-module guard must pass before the full Go suite")
+	suiteScript, err := os.ReadFile("../../tests/testkube/run-go-suites.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(suiteScript)
+	if !strings.HasPrefix(script, "#!/usr/bin/env bash\nset -euo pipefail\n") ||
+		strings.Count(script, "testkube run testworkflow platform-smtp-regressions --watch") != 2 ||
+		strings.Count(script, "for suite in platform-go-module-guards platform-go-regressions;") != 1 ||
+		strings.Count(script, `testkube run testworkflow "$suite" --watch`) != 1 ||
+		strings.Count(script, `--config "expectedRevision=$GITHUB_SHA"`) != 2 {
+		t.Fatal("the Testkube runner must wait on each revision-bound regression suite once")
 	}
 	for _, name := range []string{"deploy-prod", "ci-required-checks"} {
 		if !slices.Contains(workflow.Jobs[name].Needs, "validate-go-regressions") {

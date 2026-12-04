@@ -12,12 +12,11 @@ import (
 
 type nativeCIStep struct {
 	Env map[string]string `yaml:"env"`
-	Run string            `yaml:"run"`
 }
 
 // The real proxy test must exercise the same verified binary as production
 // authorization, after its installation and client-only startup check.
-func nativeKubectlDependency(steps, authorization []nativeCIStep) error {
+func nativeKubectlDependency(script string, authorization []nativeCIStep) error {
 	var approved map[string]string
 	for _, step := range authorization {
 		if step.Env["KUBECTL_VERSION"] != "" && step.Env["KUBECTL_SHA256"] != "" {
@@ -28,23 +27,23 @@ func nativeKubectlDependency(steps, authorization []nativeCIStep) error {
 	if approved == nil {
 		return errors.New("production authorization declares no verified kubectl")
 	}
-	installed, native := -1, -1
-	for index, step := range steps {
-		if strings.TrimSpace(step.Run) == `go test -parallel 8 -timeout 20m ./...` {
-			native = index
-		}
-		if step.Env["KUBECTL_VERSION"] != approved["KUBECTL_VERSION"] || step.Env["KUBECTL_SHA256"] != approved["KUBECTL_SHA256"] {
-			continue
-		}
-		verify, install := strings.Index(step.Run, "sha256sum --check"), strings.Index(step.Run, "sudo install")
-		startup := strings.Index(step.Run, "kubectl version --client")
-		path := strings.Index(step.Run, `echo /usr/local/bin >> "$GITHUB_PATH"`)
-		if strings.Contains(step.Run, "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl") && verify >= 0 && install > verify && path > install && startup > path && strings.Contains(step.Run, `export PATH="/usr/local/bin:$PATH"`) {
-			installed = index
-		}
+	order := []string{
+		"\nkubectl_version=" + approved["KUBECTL_VERSION"] + "\n",
+		"\nkubectl_checksum=" + approved["KUBECTL_SHA256"] + "\n",
+		"https://dl.k8s.io/release/$kubectl_version/bin/linux/amd64/kubectl",
+		"| sha256sum --check\n",
+		"\ninstall \"$tools_dir/kubectl\" /usr/local/bin/kubectl\n",
+		"\nexport PATH=\"/usr/local/bin:$PATH\"\n",
+		"\nkubectl version --client\n",
+		"go test -count=1 -json -parallel 8 -timeout 20m ./...",
 	}
-	if installed < 0 || native <= installed {
-		return errors.New("native suite needs the verified kubectl and client startup check first")
+	start := 0
+	for _, line := range order {
+		index := strings.Index(script, line)
+		if index < start {
+			return errors.New("native suite needs the verified kubectl and client startup check first")
+		}
+		start = index + 1
 	}
 	return nil
 }
@@ -60,31 +59,29 @@ func TestNativeSuiteInstallsTheApprovedKubectlFirst(t *testing.T) {
 	if err := yaml.Unmarshal(data, &workflow); err != nil {
 		t.Fatal(err)
 	}
-	steps := workflow.Jobs["validate-go-regressions"].Steps
 	authorization := workflow.Jobs["validate-eks-authorization"].Steps
-	if err := nativeKubectlDependency(steps, authorization); err != nil {
+	script, err := os.ReadFile(filepath.Join("..", "..", "tests", "testkube", "run-go-regressions.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(script)
+	if err := nativeKubectlDependency(source, authorization); err != nil {
 		t.Fatal(err)
 	}
 	for _, mutation := range []string{"remove", "late", "checksum", "no startup", "no path"} {
 		t.Run(mutation, func(t *testing.T) {
-			changed := append([]nativeCIStep(nil), steps...)
-			for index, step := range changed {
-				if step.Env["KUBECTL_VERSION"] == "" {
-					continue
-				}
-				switch mutation {
-				case "remove":
-					changed = append(changed[:index], changed[index+1:]...)
-				case "late":
-					changed = append(append(changed[:index], changed[index+1:]...), step)
-				case "checksum":
-					changed[index].Env = map[string]string{"KUBECTL_VERSION": step.Env["KUBECTL_VERSION"], "KUBECTL_SHA256": "unapproved"}
-				case "no startup":
-					changed[index].Run = strings.ReplaceAll(step.Run, "kubectl version --client", "echo untested")
-				case "no path":
-					changed[index].Run = strings.ReplaceAll(step.Run, `"$GITHUB_PATH"`, `"/dev/null"`)
-				}
-				break
+			changed := source
+			switch mutation {
+			case "remove":
+				changed = strings.ReplaceAll(source, "| sha256sum --check", "")
+			case "late":
+				changed = "go test -count=1 -json -parallel 8 -timeout 20m ./...\n" + source
+			case "checksum":
+				changed = strings.ReplaceAll(source, "kubectl_checksum=", "kubectl_checksum=unapproved")
+			case "no startup":
+				changed = strings.ReplaceAll(source, "kubectl version --client", "echo untested")
+			case "no path":
+				changed = strings.ReplaceAll(source, `export PATH="/usr/local/bin:$PATH"`, "")
 			}
 			if err := nativeKubectlDependency(changed, authorization); err == nil {
 				t.Fatal("accepted an absent, late, unverified or uninitialized native dependency")
