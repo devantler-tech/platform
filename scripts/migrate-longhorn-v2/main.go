@@ -74,6 +74,8 @@ func main() {
 		authorization = authorizeCorootKeeperObservation(os.Getenv)
 	case observeCorootClickHouseOperation:
 		authorization = authorizeCorootClickHouseObservation(os.Getenv)
+	case observeCorootPrometheusOperation:
+		authorization = authorizeCorootPrometheusObservation(os.Getenv)
 	case fleetDMMySQLObservationOperation:
 		authorization = authorizeFleetDMMySQLObservation(os.Getenv)
 	case fleetDMStageOperation:
@@ -403,6 +405,16 @@ func main() {
 		for ordinal, confirmation := range receipt.CopyConfirmation {
 			fmt.Printf("COROOT_CLICKHOUSE_COPY_SCOPE ordinal=%d confirmation=%s\n", ordinal, confirmation)
 		}
+		return
+	}
+	if operation == observeCorootPrometheusOperation {
+		c := client{run: execute, context: "admin@prod"}
+		at, confirmation, err := observeCorootPrometheus(ctx, c, os.Getenv("GITHUB_SHA"), time.Now())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("COROOT_PROMETHEUS_SOURCE=VERIFIED storage=RETAINED history=READ at=%d writes=0 confirmation=%s\n", at, confirmation)
 		return
 	}
 	if operation == fleetDMMySQLObservationOperation {
