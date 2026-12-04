@@ -5,4 +5,5 @@ resources:
   - namespace.yaml
   - oci-repository-crds.yaml
   - helm-release-crds.yaml
-  - rbac-controller-tokenreview.yaml
+  - cluster-role-controller-tokenreview.yaml
+  - cluster-role-binding-controller-tokenreview.yaml
