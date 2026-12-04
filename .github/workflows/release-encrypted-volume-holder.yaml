@@ -131,6 +131,13 @@ jobs:
           jq -e '.spec.csi.driver == "driver.longhorn.io"' "$private_dir/volume.json" >/dev/null || fail volume
           read_object backend.json volumes.longhorn.io "$volume" -n longhorn-system
           jq -e --arg volume "$volume" '.metadata.name == $volume and .spec.encrypted == true' "$private_dir/backend.json" >/dev/null || fail backend
+          # V2 reserves the bare name for its unencrypted I/O device.
+          data_engine="$(jq -er '.spec.dataEngine' "$private_dir/backend.json")" || fail data-engine
+          case "$data_engine" in
+            v1) mapper="$volume" ;;
+            v2) mapper="$volume-encrypted" ;;
+            *) fail data-engine ;;
+          esac
 
           # Attached through exactly one attachment, on one node.
           held="$(attachments)"
@@ -152,9 +159,11 @@ jobs:
           k -n longhorn-system get pods -l app=longhorn-csi-plugin -o json >"$private_dir/plugins.json" || fail read
           plugin="$(jq -er --arg node "$node" '[.items[] | select(.spec.nodeName == $node) | .metadata.name] | if length == 1 then .[0] else error("plugins") end' "$private_dir/plugins.json")" || fail csi-plugin
           k -n longhorn-system logs "$plugin" -c longhorn-csi-plugin --since=15m >"$private_dir/plugin.log" || fail read
-          # The second grep reads all input, so a long log cannot end the first
-          # with SIGPIPE under pipefail.
-          grep -F "cryptsetup luksClose $volume" "$private_dir/plugin.log" | grep -F "Device $volume is still in use" >/dev/null || fail no-stuck-close
+          awk -v mapper="$mapper" '
+            index($0, "NodeUnstageVolume: err:") &&
+            index($0, " cryptsetup luksClose " mapper "],") &&
+            index($0, "stderr Device " mapper " is still in use.") { stuck = 1; exit }
+            END { exit !stuck }' "$private_dir/plugin.log" || fail no-stuck-close
 
           # The holder: the one node-agent pod on that node, at its
           # DaemonSet's current template, while the DaemonSet is fully available.
@@ -208,7 +217,7 @@ jobs:
           if k get node "$node" -o json >"$private_dir/node.json"; then
             node_ip="$(jq -r '[.status.addresses[]? | select(.type == "InternalIP") | .address] | if length == 1 then .[0] else "" end' "$private_dir/node.json")" || node_ip=""
           fi
-          export EVIDENCE_TALOSCONFIG="$private_dir/talosconfig" EVIDENCE_NODE="$node_ip" EVIDENCE_VOLUME="$volume" EVIDENCE_DIR="$private_dir"
+          export EVIDENCE_TALOSCONFIG="$private_dir/talosconfig" EVIDENCE_NODE="$node_ip" EVIDENCE_MAPPER="$mapper" EVIDENCE_DIR="$private_dir"
           # One read per process, run eight at a time: its namespaces, or for
           # `mountinfo`, a count of its mount namespace's mounts of the device by
           # propagation type (shared, slave, private). A failed read prints
@@ -236,7 +245,7 @@ jobs:
           # so a run that the timeout ends leaves no partial evidence.
           cat >"$private_dir/evidence" <<'EVIDENCE'
           set -uo pipefail
-          phase="$1" dir="$EVIDENCE_DIR/evidence-$1" volume="$EVIDENCE_VOLUME"
+          phase="$1" dir="$EVIDENCE_DIR/evidence-$1" mapper="$EVIDENCE_MAPPER"
           unavailable() { echo "ENCRYPTED_VOLUME_HOLDER_EVIDENCE=UNAVAILABLE phase=$phase stage=$1"; exit 0; }
           talos() { talosctl --talosconfig "$EVIDENCE_TALOSCONFIG" -n "$EVIDENCE_NODE" "$@" 2>>"$EVIDENCE_DIR/talos-errors"; }
           # PID and full command, cut at the COMMAND column, because the LABEL
@@ -277,8 +286,8 @@ jobs:
           # that names the volume in an unexpected form is not proof that the
           # device is gone.
           talos list -l /dev/mapper >"$dir/mapper" || unavailable device
-          dm="$({ grep -E " $volume -> \.\./dm-[0-9]+$" "$dir/mapper" || true; } | grep -o -E 'dm-[0-9]+$' | head -n 1)"
-          if [[ -z "$dm" ]] && grep -q -F " $volume" "$dir/mapper"; then unavailable device; fi
+          dm="$({ grep -E " $mapper -> \.\./dm-[0-9]+$" "$dir/mapper" || true; } | grep -o -E 'dm-[0-9]+$' | head -n 1)"
+          if [[ -z "$dm" ]] && grep -q -F " $mapper" "$dir/mapper"; then unavailable device; fi
           devno=absent with_device=0 agent_has=no
           : >"$dir/report"
           if [[ -n "$dm" ]]; then
