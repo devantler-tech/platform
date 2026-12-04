@@ -49,22 +49,19 @@ spec:
           actual_revision="$(git rev-parse --verify HEAD)"
           printf '%s\n' "$actual_revision" > /data/artifacts/revision.txt
           test "$actual_revision" = "$EXPECTED_REVISION"
-    - name: Install validation tools
-      run:
-        command: [bash, -e, -u, -o, pipefail, -c]
-        args:
-          - |
-            apt-get update
-            apt-get install -y --no-install-recommends gettext-base openssl shellcheck sudo
-            bash tests/testkube/install-jq.sh
-            GOBIN=/usr/local/bin go install github.com/mikefarah/yq/v4@v4.54.1
-            bash .github/scripts/setup-talosctl.sh
     - name: Validate Talos machine configurations
       run:
         command: [bash, -e, -u, -o, pipefail, -c]
         args:
           - |
+            # Testkube steps share /data. Install into this step's container
+            # before using tools from its system directories.
             {
+              apt-get update &&
+              apt-get install -y --no-install-recommends gettext-base openssl shellcheck sudo &&
+              bash tests/testkube/install-jq.sh &&
+              GOBIN=/usr/local/bin go install github.com/mikefarah/yq/v4@v4.54.1 &&
+              bash .github/scripts/setup-talosctl.sh &&
               go test ./scripts/validate-talos-kubernetes-compatibility &&
               go run ./scripts/validate-talos-kubernetes-compatibility ksail.prod.yaml &&
               bash tests/talos/validate.sh
