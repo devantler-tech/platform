@@ -19,6 +19,7 @@ type settings struct {
 	Hostname             string   `json:"hostname"`
 	Maintainer           string   `json:"maintainer"`
 	Agent                string   `json:"agent"`
+	AgentPreviousName    string   `json:"agentPreviousName,omitempty"`
 	Administrator        string   `json:"administrator"`
 	MaintainerAliases    []string `json:"maintainerAliases,omitempty"`
 	AgentAliases         []string `json:"agentAliases,omitempty"`
@@ -127,14 +128,24 @@ func render(v inputs) ([]byte, error) {
 		v.webHostname == "" || v.webmailHostname == "" || v.webHostname == v.webmailHostname) {
 		return nil, errConfiguration
 	}
+	accountNames := []string{v.Maintainer, v.Agent, v.Administrator}
+	agentAliases := v.AgentAliases
+	if v.AgentPreviousName != "" {
+		if len(agentAliases) > 1 || (len(agentAliases) == 1 && agentAliases[0] != v.AgentPreviousName) {
+			return nil, errConfiguration
+		}
+		// When retained as an alias, the previous primary is already validated and reserved below.
+		agentAliases = nil
+		accountNames = append(accountNames, v.AgentPreviousName)
+	}
 	seen := map[string]bool{}
-	for _, name := range []string{v.Maintainer, v.Agent, v.Administrator} {
+	for _, name := range accountNames {
 		if !localPattern.MatchString(name) || strings.Contains(name, "..") || strings.HasSuffix(name, ".") || seen[name] {
 			return nil, errConfiguration
 		}
 		seen[name] = true
 	}
-	for _, aliases := range [][]string{v.MaintainerAliases, v.AgentAliases} {
+	for _, aliases := range [][]string{v.MaintainerAliases, agentAliases} {
 		if len(aliases) > 16 {
 			return nil, errConfiguration
 		}
@@ -186,7 +197,7 @@ func render(v inputs) ([]byte, error) {
 		maintainer["aliases"] = receivingAliasesFor(v.MaintainerAliases, "#domain", profile.aliasEnabled)
 	}
 	agents := account(v.Agent, v.agentPassword, "User")
-	if v.AgentAliases != nil {
+	if v.AgentAliases != nil || v.AgentPreviousName != "" {
 		agents["aliases"] = receivingAliasesFor(v.AgentAliases, "#domain", profile.aliasEnabled)
 	}
 	newAccounts := map[string]any{}
