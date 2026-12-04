@@ -98,7 +98,9 @@ case "${1}" in
             (if $test=="apps-stale-existing-protection" then "stale" else $revision end) as $attempt |
             (if $test=="apps-apply-failed-existing-protection" then "ReconciliationFailed"
              else "HealthCheckFailed" end) as $reason |
-            (if $test=="apps-unobserved-existing-protection" then 1 else 2 end) as $observed |
+            (if ($unready and $test=="apps-unobserved-existing-protection") or
+              ($stage=="infrastructure" and $test=="apps-stale-infrastructure-existing-protection")
+             then 1 else 2 end) as $observed |
             {metadata:{name:$stage,generation:2}, status:{observedGeneration:
                 (if $unready and $test=="apps-new-generation-existing-protection" then 1 else $observed end),
               lastAppliedRevision:
@@ -107,7 +109,7 @@ case "${1}" in
               conditions:(if $unready then [
                 {type:"Ready",status:"False",reason:$reason,observedGeneration:$observed},
                 {type:"Healthy",status:"False",reason:$reason,observedGeneration:$observed}
-              ] else [{type:"Ready",status:"True",observedGeneration:2}] end), inventory:{entries:[
+              ] else [{type:"Ready",status:"True",observedGeneration:$observed}] end), inventory:{entries:[
                 {id:"baseline"},
                 (if $test=="missing-store" and $stage=="infrastructure" then
                   {id:"agentic-engineer_role-store__Service"}
@@ -217,7 +219,7 @@ verify before-publish apps-new-generation-existing-protection
 verify after-reconcile already-released-protection
 for bad in apps-health-failed-release-protection apps-health-failed-new-store apps-stale-existing-protection \
   apps-unobserved-existing-protection apps-apply-failed-existing-protection apps-duplicate-existing-protection \
-  apps-stale-source-existing-protection; do
+  apps-stale-source-existing-protection apps-stale-infrastructure-existing-protection; do
   if verify before-publish "${bad}"; then
     printf 'Accepted invalid ownership evidence while Apps was unhealthy: %s\n' "${bad}" >&2
     exit 1

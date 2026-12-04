@@ -34,6 +34,11 @@ inventory_owners() {
     kubectl --context admin@prod --request-timeout=10s -n flux-system \
       get kustomizations.kustomize.toolkit.fluxcd.io apps infrastructure infrastructure-controllers -o json |
       jq -e --arg revision "${revision}" --argjson allow_apps_health_failure "${allow_apps_health_failure}" '
+        def ready_inventory:
+          .metadata.generation as $generation |
+          .status.lastAppliedRevision == $revision and
+          any(.status.conditions[]; .type == "Ready" and .status == "True" and
+            (($allow_apps_health_failure|not) or ($generation != null and .observedGeneration == $generation)));
         # Flux records the inventory after apply and prune, before health checks.
         # The conditions observe the failed generation even when status keeps
         # the last successful generation.
@@ -45,8 +50,7 @@ inventory_owners() {
             .reason == "HealthCheckFailed") | .type] | sort) == ["Healthy", "Ready"];
         .items |
         if (map(.metadata.name) | sort) == ["apps", "infrastructure", "infrastructure-controllers"] and
-          all(.[]; ((.status.lastAppliedRevision == $revision and
-            any(.status.conditions[]; .type=="Ready" and .status=="True")) or apps_inventory_applied) and
+          all(.[]; (ready_inventory or apps_inventory_applied) and
             (.status.inventory.entries | type == "array" and length > 0 and
               all(.[]; .id | type == "string" and length > 0))) then
           map({key:.metadata.name, value:[.status.inventory.entries[].id]}) | from_entries
