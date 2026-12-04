@@ -34,7 +34,7 @@ configMapGenerator:
                 category=$(
                   request=$(jq -cn --arg tenant "$AGENT_NAMESPACE/$AGENT_NAME" --arg id "$task_id" \
                     '{tenant: $tenant, id: $id, historyLength: 0}') || exit 1
-                  task=$(printf '%s\n' "$request" | grpcurl -plaintext -max-time 10 -d @ \
+                  task=$(printf '%s\n' "$request" | grpcurl -plaintext -max-time 10 -H a2a-version:1.0 -d @ \
                     "$api" lf.a2a.v1.A2AService/GetTask 2>/dev/null) || exit 1
                   printf '%s\n' "$task" | jq -er --arg task "$task_id" --arg session "$session_id" '
                     select(.id == $task and .contextId == $session and .status.state == "TASK_STATE_FAILED") |
