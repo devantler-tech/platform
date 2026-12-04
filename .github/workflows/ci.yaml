@@ -665,7 +665,7 @@ jobs:
               - 'scripts/tests/test-codex-egress-proxy.sh'
               - 'scripts/tests/test-kagent-gateway-paths.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
-              - 'scripts/kagent-claude-harness/**'
+              - 'scripts/kagent-harness/**'
               - 'scripts/tests/claude-lane-sandbox/**'
               - 'scripts/tests/test-anthropic-proxy-envoy-config.sh'
               - 'scripts/tests/test-github-broker-gate.sh'
@@ -2803,7 +2803,7 @@ jobs:
         # prompt run gets the whole agentic-engineering plugin once, every other
         # call passes through, and the plugin is pinned by commit.
         run: |
-          shellcheck scripts/tests/test-kagent-claude-harness-wrapper.sh scripts/kagent-claude-harness/claude scripts/kagent-claude-harness/lane-* scripts/tests/claude-lane-sandbox/*.sh
+          shellcheck scripts/tests/test-kagent-claude-harness-wrapper.sh scripts/kagent-harness/claude scripts/kagent-harness/lane-* scripts/tests/claude-lane-sandbox/*.sh
           bash scripts/tests/test-kagent-claude-harness-wrapper.sh
 
       - name: 🤖 Validate the Claude engineer lane
