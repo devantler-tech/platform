@@ -105,6 +105,71 @@ func TestConfiguredAliasesBecomeOnlyTheMaintainerReceivingSet(t *testing.T) {
 	}
 }
 
+const agentAliasSettings = `{"domain":"example.test","hostname":"mail.example.test","maintainer":"maintainer","agent":"agentic-engineer","administrator":"operator","agentAliases":["agents"]}`
+
+func TestAgentAliasUpdatesExistingAccountWithoutChangingRecipientScope(t *testing.T) {
+	inventory := receivingInventory([]map[string]any{
+		receivingOwner("existing-agent", "agentic-engineer", map[string]any{}),
+	}, nil)
+	input, output := aliasInputs(t, agentAliasSettings, inventory)
+	var log bytes.Buffer
+	if command([]string{"--input-dir", input, "--output-file", output}, &log) != 0 {
+		t.Fatalf("approved agent alias refused: %s", &log)
+	}
+	raw, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops, err := planOperations(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliasFound := false
+	for _, op := range ops {
+		if op.Object == "Account" && op.Type == "create" && op.Value["agents"] != nil {
+			t.Fatal("an alias created a second agent account")
+		}
+		if op.Object == "Account" && op.ID == "existing-agent" && op.Value["aliases"] != nil {
+			want := map[string]any{"0": map[string]any{"name": "agents", "domainId": "#domain", "enabled": true, "description": nil}}
+			aliasFound = reflect.DeepEqual(op.Value["aliases"], want) && op.Value["name"] == "agentic-engineer"
+		}
+		if op.Object == "Account" && op.ID == "existing-agent" && op.Value["permissions"] != nil {
+			permissions := op.Value["permissions"].(map[string]any)["enabledPermissions"].(map[string]any)
+			if permissions["authenticateWithAlias"] != nil {
+				t.Fatal("the alias added a permission to the agent role")
+			}
+		}
+	}
+	if !aliasFound {
+		t.Fatal("the alias was not added to the existing agent account")
+	}
+	for _, want := range []string{"authenticated_as == 'agentic-engineer@example.test'", "rcpt == 'maintainer@example.test'", "'denied@example.invalid'"} {
+		if !bytes.Contains(raw, []byte(want)) {
+			t.Fatalf("missing agent recipient guard %q", want)
+		}
+	}
+}
+
+func TestAgentAliasRejectsAnExistingOwner(t *testing.T) {
+	for _, owner := range []map[string]any{
+		receivingOwner("occupied", "agents", map[string]any{}),
+		receivingOwner("occupied", "other", map[string]any{"0": nativeAlias("agents")}),
+	} {
+		for _, inMailingList := range []bool{false, true} {
+			var accounts, lists []map[string]any
+			if inMailingList {
+				lists = []map[string]any{owner}
+			} else {
+				accounts = []map[string]any{owner}
+			}
+			input, output := aliasInputs(t, agentAliasSettings, receivingInventory(accounts, lists))
+			if command([]string{"--input-dir", input, "--output-file", output}, &bytes.Buffer{}) == 0 {
+				t.Fatal("configured agent alias replaced an existing recipient")
+			}
+		}
+	}
+}
+
 func TestAliasConfigurationRejectsInvalidOrAmbiguousIdentities(t *testing.T) {
 	for _, value := range []string{`null`, `"former-a"`, `[1]`, `["former-a","former-a"]`, `["Former-a"]`, `["agents"]`, `["operator"]`, `["maintainer"]`, `["other@example.test"]`, `[""]`, `["trailing."]`, `["a..b"]`, `["a","b","c","d","e","f","g","h","i","j","k","l","m","n","o","p","q"]`} {
 		t.Run(value, func(t *testing.T) {
