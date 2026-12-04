@@ -109,6 +109,7 @@ case "${method}" in
   ListScheduledRuns) reply="${dir}/list-$(grep -c '^ListScheduledRuns$' "${dir}/calls").json" ;;
   CreateScheduledRun) reply="${dir}/create.json" ;;
   UpdateScheduledRun) reply="${dir}/update.json" ;;
+  GetTask) reply="${dir}/task.json" ;;
   ListScheduledRunExecutions)
     reply="${dir}/executions.json"
     [[ -f "${reply}" ]] || { printf '%s\n' '{"executions":[]}'; exit 0; }
@@ -200,6 +201,7 @@ sed -n 's/^Scheduler receipt //p' "${dir}/out" | jq -se '. == [{
 }]' >/dev/null || fail 'the job did not report exactly the scheduled firing metadata'
 ! grep -Eq 'manual-1|private-(native|manual)-prompt' "${dir}/out" ||
   fail 'the job logged an interactive invocation or a prompt'
+[[ "$(calls equal GetTask)" == 0 ]] || fail 'the job read the task body for a successful or manual run'
 
 # An unavailable receipt read leaves successful schedule reconciliation successful.
 dir="$(scenario history-unavailable)"
@@ -218,6 +220,39 @@ jq '.executions[0].scheduledRunId = "run-2"' "${work}/equal/executions.json" >"$
 grep -q '^Scheduler history unavailable for agentic-engineer-daily$' "${dir}/out" ||
   fail 'the foreign history was not identified'
 ! grep -q '^Scheduler receipt ' "${dir}/out" || fail 'the job reported a firing from another schedule'
+
+# A terminal native failure should link the exact task and report a category only.
+dir="$(scenario task-error)"
+cp "${work}/equal/list-1.json" "${dir}/list-1.json"
+jq '.executions[0].state = "SCHEDULED_RUN_EXECUTION_STATE_FAILED"' \
+  "${work}/equal/executions.json" >"${dir}/executions.json"
+cat >"${dir}/task.json" <<'JSON'
+{"id":"task-1","contextId":"session-1","status":{"state":"TASK_STATE_FAILED","message":{"parts":[{"text":"API Error: 400 {\"error\":{\"details\":{\"error_code\":\"claude_code_version_too_old\"}}} private-task-result"}]}}}
+JSON
+[[ "$(run task-error)" == 0 ]] || fail 'the error read invalidated reconciliation'
+[[ "$(request task-error GetTask)" == '{"tenant":"agentic-engineer/agentic-engineer","id":"task-1","historyLength":0}' ]] ||
+  fail 'the task read did not request exactly the linked task without its history'
+grep -q '^Scheduler task failure native-1: claude-client-version$' "${dir}/out" ||
+  fail 'the native failure did not have the expected classification'
+! grep -q 'private-task-result' "${dir}/out" || fail 'the job logged private task content'
+
+# A response from a different conversation cannot classify the scheduled failure.
+dir="$(scenario task-foreign)"
+cp "${work}/task-error/list-1.json" "${work}/task-error/executions.json" "${dir}/"
+jq '.contextId = "another-session"' "${work}/task-error/task.json" >"${dir}/task.json"
+[[ "$(run task-foreign)" == 0 ]] || fail 'the rejected task read invalidated reconciliation'
+grep -q '^Scheduler task failure native-1: unavailable$' "${dir}/out" ||
+  fail 'the response was not bound to the scheduled session'
+
+# A long history must not cause an unbounded number of task reads.
+dir="$(scenario task-bounded)"
+cp "${work}/task-error/list-1.json" "${work}/task-error/task.json" "${dir}/"
+jq '.executions[0] as $entry | .executions = [$entry,
+  ($entry | .id = "native-2" | .taskId = "task-2"),
+  ($entry | .id = "native-3" | .taskId = "task-3")]' \
+  "${work}/task-error/executions.json" >"${dir}/executions.json"
+[[ "$(run task-bounded)" == 0 && "$(calls task-bounded GetTask)" == 2 ]] ||
+  fail 'the scheduler read more than two recent failed tasks'
 
 # A schedule that differs, for example one paused or edited in the UI, is updated to the manifest.
 dir="$(scenario drifted)"
