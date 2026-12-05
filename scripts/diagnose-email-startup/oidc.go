@@ -13,6 +13,7 @@ import (
 
 const mailOIDCConfirm = "read-email-oidc-provider"
 const mailOIDCIssuer = "https://dex.platform.devantler.tech"
+const mailOIDCPublicURL = "https://stalwart.platform.devantler.tech"
 const mailOIDCImage = "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:6f39eb84735067410912a5b4871552ce24fcd8533e22f64ce1b27ebc4de8f0c8"
 const mailOIDCRenameImage = "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:f9993032c9be2a246e5bca4259b3ba2a9e3b09282d824429161b9622be865daf"
 
@@ -82,7 +83,11 @@ func bindMailOIDCPod(raw []byte) (binding, error) {
 	if (c.Image != mailOIDCImage && c.Image != mailOIDCRenameImage) ||
 		!slices.Equal(c.Command, []string{"/usr/local/bin/stalwart"}) ||
 		!slices.Equal(c.Args, []string{"--config", "/etc/stalwart/config.json"}) ||
-		len(c.Env) != 0 || len(c.EnvFrom) != 0 {
+		len(c.Env) != 1 || len(c.EnvFrom) != 0 {
+		return binding{}, invalid
+	}
+	var publicURL struct{ Name, Value string }
+	if strictJSON(c.Env[0], &publicURL) != nil || publicURL.Name != "STALWART_PUBLIC_URL" || publicURL.Value != mailOIDCPublicURL {
 		return binding{}, invalid
 	}
 	oidcConfigured := false
@@ -118,7 +123,10 @@ func mailOIDCClassification(value string) bool {
 }
 
 func observeMailOIDC(ctx context.Context, run executor, out io.Writer) int {
-	unknown := func() int { _, _ = io.WriteString(out, "MAIL_OIDC_PROVIDER=INCONCLUSIVE\n"); return 3 }
+	unknown := func(stage string) int {
+		_, _ = fmt.Fprintf(out, "MAIL_OIDC_PROVIDER=INCONCLUSIVE stage=%s\n", stage)
+		return 3
+	}
 	readPod := func() (binding, error) {
 		raw, err := request(ctx, run, "get", "pod", "private-mail-0", "-n", "private-mail", "-o", "json")
 		if err != nil {
@@ -128,18 +136,21 @@ func observeMailOIDC(ctx context.Context, run executor, out io.Writer) int {
 	}
 	before, err := readPod()
 	if err != nil {
-		return unknown()
+		return unknown("pod-before-probe")
 	}
 	raw, err := request(ctx, run, "exec", "-n", "private-mail", "private-mail-0", "-c", "private-mail",
 		"--", "/bin/bash", "--noprofile", "--norc", "-euo", "pipefail", "-c", mailOIDCProbe)
+	if err != nil {
+		return unknown("probe-execution")
+	}
 	var report struct{ OAuth, OpenID, IPv4, Keys string }
-	if err != nil || strictJSON(raw, &report) != nil || !mailOIDCClassification(report.OAuth) ||
+	if strictJSON(raw, &report) != nil || !mailOIDCClassification(report.OAuth) ||
 		!mailOIDCClassification(report.OpenID) || !mailOIDCClassification(report.IPv4) || !mailOIDCClassification(report.Keys) {
-		return unknown()
+		return unknown("probe-receipt")
 	}
 	after, err := readPod()
 	if err != nil || before != after {
-		return unknown()
+		return unknown("pod-after-probe")
 	}
 	verdict, code := "UNREACHABLE", 1
 	if (report.OAuth == "HTTP_200" || report.OAuth == "HTTP_404") &&

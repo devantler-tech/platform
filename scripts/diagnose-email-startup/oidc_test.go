@@ -7,6 +7,8 @@ import (
 	"testing"
 )
 
+const oidcPodPublicEnvironment = `[{"name": "STALWART_PUBLIC_URL", "value": "https://stalwart.platform.devantler.tech"}]`
+
 const oidcPodFixture = `{
   "metadata": {
     "name": "private-mail-0", "namespace": "private-mail",
@@ -18,7 +20,8 @@ const oidcPodFixture = `{
     "containers": [{
       "name": "private-mail",
       "image": "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:6f39eb84735067410912a5b4871552ce24fcd8533e22f64ce1b27ebc4de8f0c8",
-      "command": ["/usr/local/bin/stalwart"], "args": ["--config", "/etc/stalwart/config.json"]
+      "command": ["/usr/local/bin/stalwart"], "args": ["--config", "/etc/stalwart/config.json"],
+      "env": ` + oidcPodPublicEnvironment + `
     }],
     "initContainers": [{"name": "configure", "args": ["--oidc-issuer=https://dex.platform.devantler.tech"]}]
   },
@@ -64,16 +67,28 @@ func TestOIDCObservationReportsServingPodNetworkFailure(t *testing.T) {
 }
 
 func TestOIDCObservationRejectsAnUnreviewedContainerBeforeExec(t *testing.T) {
-	raw := strings.ReplaceAll(oidcPodFixture, "6f39eb84735067410912a5b4871552ce24fcd8533e22f64ce1b27ebc4de8f0c8",
-		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-	run := func(_ context.Context, args ...string) ([]byte, error) {
-		if args[3] != "get" {
-			t.Fatalf("execution against the unreviewed container: %v", args[:7])
-		}
-		return []byte(raw), nil
+	fixtures := map[string]string{
+		"different image": strings.ReplaceAll(oidcPodFixture, "6f39eb84735067410912a5b4871552ce24fcd8533e22f64ce1b27ebc4de8f0c8",
+			"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+		"absent URL": strings.Replace(oidcPodFixture, oidcPodPublicEnvironment, `[]`, 1),
+		"wrong URL":  strings.Replace(oidcPodFixture, "https://stalwart.platform.devantler.tech", "https://unreviewed.example.test", 1),
+		"source reference": strings.Replace(oidcPodFixture, oidcPodPublicEnvironment,
+			`[{"name":"STALWART_PUBLIC_URL","valueFrom":{"secretKeyRef":{"name":"unreviewed","key":"url"}}}]`, 1),
+		"additional variable": strings.Replace(oidcPodFixture, oidcPodPublicEnvironment,
+			strings.TrimSuffix(oidcPodPublicEnvironment, "]")+`,{"name":"UNREVIEWED","value":"sentinel"}]`, 1),
 	}
-	var log bytes.Buffer
-	if code := observeMailOIDC(t.Context(), run, &log); code != 3 || log.String() != "MAIL_OIDC_PROVIDER=INCONCLUSIVE\n" {
-		t.Fatalf("unreviewed container produced %d %q", code, log.String())
+	for name, raw := range fixtures {
+		t.Run(name, func(t *testing.T) {
+			run := func(_ context.Context, args ...string) ([]byte, error) {
+				if args[3] != "get" {
+					t.Fatalf("execution against the unreviewed container: %v", args[:7])
+				}
+				return []byte(raw), nil
+			}
+			var log bytes.Buffer
+			if code := observeMailOIDC(t.Context(), run, &log); code != 3 || log.String() != "MAIL_OIDC_PROVIDER=INCONCLUSIVE stage=pod-before-probe\n" {
+				t.Fatalf("unreviewed container produced %d %q", code, log.String())
+			}
+		})
 	}
 }
