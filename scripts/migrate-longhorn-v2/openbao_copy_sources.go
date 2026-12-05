@@ -34,7 +34,7 @@ func verifyOpenBaoCopySources(plan openBaoPairPlan, copyPod, node object, pods, 
 			return errOpenBaoProviderStorage
 		}
 		rows, err := selectProviderVolumeClaims([]object{pv}, []object{claim})
-		ticket, bindErr := bindOpenBaoProviderAttachment(attachments, disk.PV.Name, plan.Original.Node)
+		ticket, bindErr := bindProviderVolumeAttachment(attachments, disk.PV.Name, plan.Original.Node)
 		if err != nil || len(rows) != 1 || rows[0].RequestedBytes != disk.Bytes || bindErr != nil || ticket.UID == disk.Attachment.UID ||
 			!openBaoProviderAssignedToServer(provider, disk, serverID) {
 			return errOpenBaoProviderStorage

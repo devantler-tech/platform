@@ -191,6 +191,10 @@ production store has been tried this way. Such a plan must respect these facts:
 
 ### Prove a restore on 1.2.1
 
+If the nightly backup misses the serving volume, dispatch **Verify Email Mailbox Data Recovery**
+on `main` with `verify-email-data-backup`, outside the 02:17 UTC backup window. A pass records
+a completed capture of the serving encrypted mailbox volume. Velero retains that backup for 24 hours.
+
 The restore proof reads the 1.2.1 store: it selects the claim, its size and the reader
 from the declared image. It has not run in production on 1.2.1 yet. It needs an app
 password, which the maintainer makes for it and deletes afterwards:

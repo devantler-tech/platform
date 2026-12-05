@@ -115,5 +115,7 @@ and longer explanations in the relevant guide rather than expanding the README.
 
 Address review findings and wait for required CI and review before the PR is
 marked ready. Maintainers use the merge queue; for Kubernetes changes, its
-production deployment gate must also pass before the change merges. CI on a
-pull request validates and scans configuration but does not boot a test cluster.
+production deployment gate must also pass before the change merges. Pull
+requests run the static manifest checks and matching regression suites. See
+the [Platform end-to-end suite index](tests/testkube/README.md) for the running
+application journeys exercised by Testkube.

@@ -19,6 +19,9 @@ fieldSpecs:
   - kind: CronJob
     path: metadata/annotations
     create: true
+  - kind: Deployment
+    path: metadata/annotations
+    create: true
   - kind: DNSEndpoint
     path: metadata/annotations
     create: true

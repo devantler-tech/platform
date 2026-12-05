@@ -173,9 +173,11 @@ func TestMailDiscoveryCertificateIsTheOnlyOneTheGatewayReads(t *testing.T) {
 // fails here until it comes with a new id.
 func TestTheMTASTSRecordBelongsToTheDeclaredPolicy(t *testing.T) {
 	const (
-		id     = "2026112901"
-		policy = `update("MtaSts", map[string]any{"mode": "testing", "maxAge": 7 * day, "mxHosts": map[string]bool{v.Hostname: true}}),`
-		host   = "--hostname=mail.devantler.tech"
+		id          = "2026112901"
+		policy      = `update("MtaSts", map[string]any{"mode": mtaStsMode, "maxAge": 7 * day, "mxHosts": map[string]bool{v.Hostname: true}}),`
+		host        = "--hostname=mail.devantler.tech"
+		enforceFlag = "--mta-sts-enforce"
+		enforcing   = false
 	)
 	infrastructure := render(t, productionInfrastructure)
 	want := []any{map[string]any{
@@ -216,19 +218,31 @@ func TestTheMTASTSRecordBelongsToTheDeclaredPolicy(t *testing.T) {
 	}
 	pod := mapping(t, mapping(t, mapping(t, object(t, infrastructure, "StatefulSet", "private-mail")["spec"])["template"])["spec"])
 	named := 0
+	enforcementFlags := 0
 	for _, value := range sequence(t, pod["initContainers"]) {
 		container := mapping(t, value)
 		if container["name"] != "configure" {
 			continue
 		}
-		for _, arg := range sequence(t, container["args"]) {
+		for _, raw := range sequence(t, container["args"]) {
+			arg := raw.(string)
 			if arg == host {
 				named++
+			}
+			name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+			if name == "mta-sts-enforce" {
+				if arg != enforceFlag {
+					t.Fatalf("use %s to select enforcement, got %s", enforceFlag, arg)
+				}
+				enforcementFlags++
 			}
 		}
 	}
 	if named != 1 {
 		t.Fatalf("the host the MTA-STS policy names changed: %s", rule)
+	}
+	if enforcementFlags > 1 || (enforcementFlags == 1) != enforcing {
+		t.Fatalf("the MTA-STS mode changed: %s", rule)
 	}
 }
 

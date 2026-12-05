@@ -1,0 +1,84 @@
+---
+name: Public Data Product End-to-End Tests
+"on":
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-data-product-e2e-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  data-product-e2e:
+    name: Public data product user journey in Testkube
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      KUBE_CONTEXT: kind-platform-testkube
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the repository Go toolchain
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Install the pinned YAML parser for suite inputs
+        env:
+          GOBIN: ${{ runner.temp }}/data-product-e2e-tools
+        run: |
+          go install github.com/mikefarah/yq/v4@v4.54.1
+          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
+
+      - name: Prepare the disposable runner environment
+        env:
+          KSAIL_VERSION: "7.216.59"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash tests/testkube/prepare-runner-environment.sh
+
+      - name: Start the disposable Kubernetes cluster
+        run: |
+          ksail project init --distribution Vanilla --provider Docker --gitops-engine None \
+            --name platform-testkube --context "$KUBE_CONTEXT" --kubeconfig "$KUBECONFIG" \
+            --no-devcontainer --output "$(dirname "$KSAIL_CONFIG")"
+          ksail --config "$KSAIL_CONFIG" cluster create --context "$KUBE_CONTEXT" --kubeconfig "$KUBECONFIG"
+
+      - name: Set up the Testkube CLI
+        uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1
+        with:
+          version: "2.16.0"
+          namespace: testkube
+
+      - name: Exercise the deployed public data products
+        run: bash tests/testkube/run-data-product-e2e.sh
+
+      - name: Record disposable Testkube diagnostics
+        if: failure()
+        run: |
+          if [[ -s "${KUBECONFIG:-}" ]]; then
+            kubectl --context "$KUBE_CONTEXT" --namespace testkube --request-timeout=10s \
+              get pods,jobs
+            kubectl --context "$KUBE_CONTEXT" --namespace testkube --request-timeout=10s \
+              logs deployment/testkube-api-server --tail=100 |
+              awk '/cannot enqueue execution|failed to apply Postgres migrations/' |
+              sed -E 's#postgres(ql)?://[^[:space:]"]+#<redacted>#g'
+          fi
+
+      - name: Retain the data product end-to-end results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: testkube-data-product-e2e-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/testkube-results/data-product-e2e/
+          retention-days: 7
+
+      - name: Delete the disposable Kubernetes cluster
+        if: always()
+        run: bash tests/testkube/stop-runner.sh
