@@ -17,6 +17,7 @@ const mailOIDCIssuer = "https://" + mailOIDCDexHost
 const mailOIDCPublicURL = "https://stalwart.platform.devantler.tech"
 const mailOIDCImage = "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:6f39eb84735067410912a5b4871552ce24fcd8533e22f64ce1b27ebc4de8f0c8"
 const mailOIDCRenameImage = "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:f9993032c9be2a246e5bca4259b3ba2a9e3b09282d824429161b9622be865daf"
+const mailOIDCAdministrationImage = "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:87ec7817e05d4f658daf0a60a77d653181fcbb1ac4c724830a3e0077fcd92cd9"
 
 // Keep the target and arguments fixed. The serving container makes anonymous
 // GETs with its ordinary trust store. Neither response bodies nor URLs go to
@@ -81,7 +82,7 @@ func bindMailOIDCPod(raw []byte) (binding, error) {
 		return binding{}, invalid
 	}
 	c := main[0]
-	if (c.Image != mailOIDCImage && c.Image != mailOIDCRenameImage) ||
+	if !slices.Contains([]string{mailOIDCImage, mailOIDCRenameImage, mailOIDCAdministrationImage}, c.Image) ||
 		!slices.Equal(c.Command, []string{"/usr/local/bin/stalwart"}) ||
 		!slices.Equal(c.Args, []string{"--config", "/etc/stalwart/config.json"}) ||
 		len(c.Env) != 1 || len(c.EnvFrom) != 0 {
