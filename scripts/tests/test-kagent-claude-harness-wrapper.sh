@@ -64,8 +64,8 @@ done <<<"${froms}"
 grep -Fxq 'FROM go AS native-claude' "${dockerfile}" ||
   fail 'the native Claude build does not use the pinned Go stage'
 scratch_stages="$(grep '^FROM scratch ' "${dockerfile}" | LC_ALL=C sort)"
-[[ "${scratch_stages}" == $'FROM scratch AS agent-plugin\nFROM scratch AS canary-gate\nFROM scratch AS tools' ]] ||
-  fail 'the plugin, canary gate and shared tools stages must start from scratch'
+[[ "${scratch_stages}" == $'FROM scratch AS agent-plugin\nFROM scratch AS canary-gate\nFROM scratch AS portfolio-memory\nFROM scratch AS tools' ]] ||
+  fail 'the plugin, canary gate, memory service and shared tools stages must start from scratch'
 plugin_stage="$(awk '/^FROM / { active = ($NF == "agent-plugin") } active && NF && $1 !~ /^#/' "${dockerfile}")"
 [[ "${plugin_stage}" == $'FROM scratch AS agent-plugin\nCOPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/' ]] ||
   fail 'the shared OCI plugin image contains more than the plugin files'
@@ -132,9 +132,9 @@ native_artifacts="$(yq '.jobs.publish.strategy.matrix.include[] | select(.target
   fail 'the shared native harness must build in PRs and publish under its own artifact'
 publish_targets="$(yq '.jobs.publish.strategy.matrix.include[] | select(.target != "native") | [.target, .artifact] | join(":")' "${publisher}")"
 [[ "$(yq '.jobs.publish.env.IMAGE' "${publisher}")" == "${image_pattern}" &&
-"${publish_targets}" == $'claude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin\ncanary-gate:claude-api-canary-gate' &&
+"${publish_targets}" == $'claude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin\ncanary-gate:claude-api-canary-gate\nportfolio-memory:portfolio-memory' &&
 "$(yq '.jobs.publish.steps[] | select(.id == "build").with.target' "${publisher}")" == "${target_expression}" ]] ||
-  fail 'the signed publisher does not match the harness, plugin and canary images to their build targets'
+  fail 'the signed publisher does not match the harness, plugin, canary and memory images to their build targets'
 
 # The stub Claude Code records its arguments one per line, then its input, the folder it runs in and
 # GH_TELEMETRY, and exits with $STUB_EXIT.

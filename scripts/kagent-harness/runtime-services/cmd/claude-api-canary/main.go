@@ -9,16 +9,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/devantler-tech/platform/kagent-runtime-services/internal/actorauth"
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"google.golang.org/grpc"
 )
@@ -71,13 +70,10 @@ func run(ctx context.Context, args []string) (runErr error) {
 		return err
 	}
 
-	transport, err := projectedControllerCredentials(cfg.Controller, ControllerIdentityFiles{
+	transport, err := actorauth.ProjectedControllerCredentials(cfg.Controller, actorauth.ControllerIdentityFiles{
 		TrustBundle: cfg.ControllerTrust, CredentialBundle: cfg.ControllerIdentity,
 	})
 	if err != nil {
-		return err
-	}
-	if _, err := transport.load(); err != nil {
 		return err
 	}
 	target := "passthrough:///" + cfg.Controller
@@ -95,9 +91,9 @@ func run(ctx context.Context, args []string) (runErr error) {
 	}
 	defer func() { runErr = errors.Join(runErr, scheduler.Close()) }()
 
-	issuerClient := newIssuerClient(cfg.ControllerTrust)
+	issuerClient := actorauth.NewIssuerClient(cfg.ControllerTrust)
 	defer issuerClient.CloseIdleConnections()
-	verify, err := newActorTokenVerifier(ctx, substrateActorIssuer, issuerClient)
+	verify, err := actorauth.NewVerifier(ctx, actorauth.SubstrateIssuer, claudeCanaryAudience, issuerClient)
 	if err != nil {
 		return err
 	}
@@ -179,9 +175,9 @@ func readConfig(path string) (serviceConfig, error) {
 	if err := decoder.Decode(&cfg); err != nil || decoder.Decode(new(json.RawMessage)) != io.EOF || limited.N == 0 {
 		return cfg, errors.New("canary configuration must contain one known JSON record")
 	}
-	host, err := controllerHostname(cfg.Controller)
+	_, err = actorauth.PrivateControllerHost(cfg.Controller)
 	digest, hexErr := hex.DecodeString(cfg.RuntimeRevision)
-	if err != nil || !strings.HasSuffix(host, ".svc.cluster.local") ||
+	if err != nil ||
 		!validExecutionID(cfg.AgentUID) || !validExecutionID(cfg.ScheduleID) ||
 		hexErr != nil || len(digest) != sha256.Size || cfg.ScheduleOwner == "" {
 		return cfg, errors.New("canary configuration is missing an exact private controller or execution binding")
@@ -194,16 +190,6 @@ func readConfig(path string) (serviceConfig, error) {
 		}
 	}
 	return cfg, nil
-}
-
-func controllerHostname(controller string) (string, error) {
-	host, port, err := net.SplitHostPort(controller)
-	portNumber, portErr := strconv.Atoi(port)
-	if err != nil || portErr != nil || portNumber < 1 || portNumber > 65535 ||
-		host == "" || strings.ContainsAny(host, "/?#@ \t\r\n") {
-		return "", errors.New("expected a private controller hostname and port")
-	}
-	return host, nil
 }
 
 type readerCredential struct{ path string }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/devantler-tech/platform/kagent-runtime-services/internal/actorauth"
 	jose "github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
@@ -34,10 +35,10 @@ func actorTokenFixture(t *testing.T, audiences ...string) string {
 	return token
 }
 
-func fixtureIdentity(binding actorBinding, session string) *apiv1.ResolveAgentIdentityResponse {
+func fixtureIdentity(binding actorauth.Binding, session string) *apiv1.ResolveAgentIdentityResponse {
 	return &apiv1.ResolveAgentIdentityResponse{
-		Agent:     &apiv1.AgentIdentity{Namespace: binding.namespace, Name: binding.agent, Uid: binding.uid},
-		SessionId: session, RuntimeRevision: binding.revision,
+		Agent:     &apiv1.AgentIdentity{Namespace: binding.Namespace, Name: binding.Agent, Uid: binding.UID},
+		SessionId: session, RuntimeRevision: binding.Revision,
 	}
 }
 

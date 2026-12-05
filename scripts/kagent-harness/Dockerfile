@@ -128,17 +128,25 @@ USER 65532:65532
 RUN codex --version
 HEALTHCHECK NONE
 
-FROM docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS canary-gate-build
+FROM docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS runtime-services-build
 WORKDIR /src
-COPY canary-gate/go.mod canary-gate/go.sum ./
+COPY runtime-services/go.mod runtime-services/go.sum ./
 RUN go mod download
-COPY canary-gate/*.go ./
-RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /kagent-canary-gate .
+COPY runtime-services/internal/ ./internal/
+COPY runtime-services/cmd/ ./cmd/
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /kagent-canary-gate ./cmd/claude-api-canary \
+    && CGO_ENABLED=0 go build -mod=readonly -trimpath -o /kagent-portfolio-memory ./cmd/portfolio-memory
 
 FROM scratch AS canary-gate
-COPY --from=canary-gate-build /kagent-canary-gate /usr/local/bin/kagent-canary-gate
+COPY --from=runtime-services-build /kagent-canary-gate /usr/local/bin/kagent-canary-gate
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/kagent-canary-gate"]
+HEALTHCHECK NONE
+
+FROM scratch AS portfolio-memory
+COPY --from=runtime-services-build /kagent-portfolio-memory /usr/local/bin/kagent-portfolio-memory
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/kagent-portfolio-memory"]
 HEALTHCHECK NONE
 
 FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2 AS claude

@@ -3,8 +3,8 @@ name: Publish kagent harnesses and plugins
 
 # Agentic Engineer and Agent Improver share tools and a reviewed role plugin.
 # Pull requests build the artifacts. Main publishes and signs the images
-# for the native Claude and Codex harnesses, the common OCI plugin, and the
-# bounded Claude API canary gate.
+# for the native Claude and Codex harnesses, the common OCI plugin, the
+# bounded Claude API canary gate and the shared memory service.
 "on":
   pull_request:
     branches: [main]
@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        target: [claude, codex, agent-plugin, canary-gate, native]
+        target: [claude, codex, agent-plugin, canary-gate, portfolio-memory, native]
     env:
       BUILD_TARGET: ${{ matrix.target }}
     permissions:
@@ -151,18 +151,27 @@ jobs:
         if: matrix.target == 'claude' || matrix.target == 'canary-gate'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: ${{ matrix.target == 'canary-gate' && 'scripts/kagent-harness/canary-gate/go.mod' || 'go.mod' }}
+          go-version-file: ${{ matrix.target == 'canary-gate' && 'scripts/kagent-harness/runtime-services/go.mod' || 'go.mod' }}
           cache: false
 
       - name: Verify the native Claude API canary gate
         if: matrix.target == 'canary-gate'
         run: |
           set -euo pipefail
-          go -C scripts/kagent-harness/canary-gate test -race ./...
+          go -C scripts/kagent-harness/runtime-services test -race ./...
           if refusal=$(docker run --rm --network none --read-only kagent-canary-gate:pr 2>&1); then
             exit 1
           fi
           test "${refusal}" = "usage: kagent-canary-gate /path/to/config.json"
+
+      - name: Smoke-test the shared memory service
+        if: matrix.target == 'portfolio-memory'
+        run: |
+          set -euo pipefail
+          if refusal=$(docker run --rm --network none --read-only kagent-portfolio-memory:pr 2>&1); then
+            exit 1
+          fi
+          test "${refusal}" = "usage: kagent-portfolio-memory /path/to/config.json"
 
       # The signed-in lane: the real Claude Code, in the gVisor the platform runs, cannot
       # reach its own sign-in (devantler-tech/monorepo#4940).
@@ -191,6 +200,9 @@ jobs:
             version: 1.0.0
           - target: canary-gate
             artifact: claude-api-canary-gate
+            version: 1.0.0
+          - target: portfolio-memory
+            artifact: portfolio-memory
             version: 1.0.0
     env:
       IMAGE: ghcr.io/devantler-tech/platform-kagent-${{ matrix.artifact }}
