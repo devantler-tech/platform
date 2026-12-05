@@ -15,9 +15,12 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: cnpg-system
             k8s:app.kubernetes.io/name: cloudnative-pg
+            k8s:app.kubernetes.io/instance: cloudnative-pg
       toPorts:
         - ports:
             - port: "8000"
+              protocol: TCP
+            - port: "5432"
               protocol: TCP
   egress:
     - toEndpoints:
