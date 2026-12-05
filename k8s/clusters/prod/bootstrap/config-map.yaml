@@ -13,6 +13,13 @@ data:
   issuer_name: letsencrypt-prod
   # Per-env prefixes inside the shared R2 bucket.
   r2_prefix_velero: velero/prod
+  # The bucket for recovery data, with a credential of its own. It holds the
+  # locked copies of OpenBao's unseal key (scripts/lock-openbao-unseal-key.sh).
+  r2_recovery_bucket: platform-recovery
+  # The public half of the recovery key. Its private half is held only in the
+  # GitHub prod environment (OPENBAO_RECOVERY_AGE_KEY) and the maintainer's own
+  # safe copy, so only a prod workflow can open a locked copy.
+  openbao_recovery_recipient: age16gxzls0c56t5ekv383qj4kcxgrx526yv0mu4qnj03yjz669rzaqq8wlcec
   # Exercise the disposable single-copy class for the immediate V1 snapshot
   # uploads in #6320. The WFFC uploads retain their existing staging class.
   velero_backup_pvc_storage_class: longhorn-backup
