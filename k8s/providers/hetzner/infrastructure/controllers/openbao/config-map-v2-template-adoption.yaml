@@ -17,6 +17,45 @@ data:
       exit 1
     }
 
+    configure_client() {
+      api_host=${KUBERNETES_SERVICE_HOST:-}
+      api_port=${KUBERNETES_SERVICE_PORT_HTTPS:-${KUBERNETES_SERVICE_PORT:-}}
+      case "$api_host" in
+        "" | *[!0-9A-Fa-f:.]*) fail client-endpoint ;;
+        *:*) api_host="[$api_host]" ;;
+      esac
+      case "$api_port" in
+        "" | *[!0-9]*) fail client-endpoint ;;
+      esac
+      [ "$api_port" -ge 1 ] && [ "$api_port" -le 65535 ] || fail client-endpoint
+      credentials=/var/run/secrets/kubernetes.io/serviceaccount
+      [ -r "$credentials/token" ] && [ -s "$credentials/token" ] &&
+        [ -r "$credentials/ca.crt" ] && [ -s "$credentials/ca.crt" ] || fail client-credentials
+      umask 077
+      export HOME=/tmp
+      export KUBECONFIG=/tmp/openbao-adoption-kubeconfig.yaml
+      cat > "$KUBECONFIG" <<EOF || fail client-config
+    apiVersion: v1
+    kind: Config
+    clusters:
+      - name: in-cluster
+        cluster:
+          server: https://$api_host:$api_port
+          certificate-authority: $credentials/ca.crt
+    users:
+      - name: adoption
+        user:
+          tokenFile: $credentials/token
+    contexts:
+      - name: adoption
+        context:
+          cluster: in-cluster
+          user: adoption
+          namespace: openbao
+    current-context: adoption
+    EOF
+    }
+
     k() {
       kubectl --namespace=openbao --cache-dir=/tmp/kubectl --request-timeout=8s "$@"
     }
@@ -78,6 +117,7 @@ data:
       esac
     }
 
+    configure_client
     old=$(statefulset) || fail statefulset
     if [ -z "$old" ]; then
       observed=$(cohort "") || fail prior-orphan
