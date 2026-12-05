@@ -63,8 +63,11 @@ the locale-specific webmail callbacks on the HTTPS Bulwark host. Allow the
 Stalwart origin for its browser token requests.
 
 Each client receives an access token for its own audience. Administration
-receives Stalwart's full scope. Webmail receives the standard mail, contact,
-calendar and file scopes and can refresh its access token. Refresh validates
+receives Stalwart's full scope. With `administratorMailbox` configured, the
+administration token names the existing local administrator in its
+`mail_account` claim and keeps the verified GitHub mailbox in `email`.
+Webmail names the verified mailbox in both claims and receives only the
+standard mail, contact, calendar and file scopes. Refresh validates
 the webmail client's identity binding and allowed scopes again. Webmail sign-out
 revokes its refresh token at Dex. Configure the profile after confirming the
 connector reports the expected subject and mailbox.

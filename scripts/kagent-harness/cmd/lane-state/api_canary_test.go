@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -42,6 +43,63 @@ func TestAPICanaryWindow(t *testing.T) {
 			}
 			if err != nil || got.slot != test.slot {
 				t.Fatalf("got %+v (%v), want slot %d", got, err, test.slot)
+			}
+		})
+	}
+}
+
+func TestAPICanaryRejectsUnprovenInvocationBeforeAccessingState(t *testing.T) {
+	first := time.Now().UTC().Truncate(time.Minute)
+	t.Setenv("LANE_CLAUDE_API_CANARY_STARTS", first.Format(time.RFC3339)+" "+first.Add(20*time.Minute).Format(time.RFC3339))
+	t.Setenv("LANE_CLAUDE_API_CANARY_SCHEDULE_ID", "fixture-schedule")
+	t.Setenv("KAGENT_SCHEDULED_INVOCATION", "")
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		http.Error(w, "unexpected access", http.StatusBadRequest)
+	}))
+	defer server.Close()
+	err := run(context.Background(), server.URL, []string{"--claude-api-canary", "not-started"}, nil, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "verified scheduler invocation") {
+		t.Errorf("run returned %v, want a scheduler admission failure", err)
+	}
+	if count := requests.Load(); count != 0 {
+		t.Errorf("unproven invocation made %d state requests", count)
+	}
+}
+
+func TestAPICanaryBindsProofToApprovedScheduleAndSlot(t *testing.T) {
+	first := time.Date(2026, 12, 4, 1, 0, 0, 0, time.UTC)
+	now := first.Add(time.Minute)
+	const scheduleID = "fixture-schedule"
+	const executionID = "fixture-execution"
+	second := first.Add(20 * time.Minute)
+	canary, err := newAPICanary(first.Format(time.RFC3339)+" "+second.Format(time.RFC3339), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := func(id, execID string, slot, deadline time.Time) string {
+		return fmt.Sprintf(`{"scheduledRunId":%q,"executionId":%q,"scheduledTime":%q,"deadline":%q}`,
+			id, execID, slot.Format(time.RFC3339Nano), deadline.Format(time.RFC3339Nano))
+	}
+	for _, test := range []struct {
+		name       string
+		configured string
+		proof      string
+		deadline   time.Time
+	}{
+		{"caps a later controller deadline at the approved window", scheduleID, proof(scheduleID, executionID, first, second), first.Add(apiCanaryWindow)},
+		{"uses an earlier controller deadline", scheduleID, proof(scheduleID, executionID, first, first.Add(2*time.Minute)), first.Add(2 * time.Minute)},
+		{"rejects the other occurrence", scheduleID, proof(scheduleID, executionID, second, second.Add(apiCanaryWindow)), time.Time{}},
+		{"rejects the wrong schedule", scheduleID, proof("other", executionID, first, second), time.Time{}},
+		{"rejects an unbound schedule", "", proof(scheduleID, executionID, first, second), time.Time{}},
+		{"rejects expired execution", scheduleID, proof(scheduleID, executionID, first, now), time.Time{}},
+		{"rejects missing execution ID", scheduleID, proof(scheduleID, "", first, second), time.Time{}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := canary.invocationDeadline(test.proof, test.configured, now)
+			if (err != nil) != test.deadline.IsZero() || !got.Equal(test.deadline) {
+				t.Fatalf("got deadline %v and error %v, want deadline %v", got, err, test.deadline)
 			}
 		})
 	}

@@ -23,6 +23,9 @@ var fleetDMCopyIsolation = storageCopyIsolationScope{
 	Namespace: fleetDMNamespace, Label: fleetDMCopyLabel, Prefix: "fleetdm-mysql-copy-deny-",
 }
 
+//go:embed fleetdm_mysql_copy_source_checks.sh
+var fleetDMCopySourceChecks string
+
 //go:embed fleetdm_mysql_copy_payload.sh
 var fleetDMCopyPayload string
 
@@ -34,14 +37,6 @@ func fleetDMMySQLCopyGate(run, source string) object {
 }
 
 func fleetDMMySQLCopyPod(run, source, node, claim string) object {
-	const wait = `set -euo pipefail
-printf '%s\n' '` + fleetDMCopyWaiting + `'
-for ((n=0; n<420; n++)); do
-    if [[ $(< /gate/state) == "$1" ]]; then break; fi
-    sleep 1
-done
-[[ $(< /gate/state) == "$1" ]]
-`
 	pod := fleetDMStageProbe(run, source, node, claim)
 	pod["metadata"] = object{
 		"name": fleetDMCopyPodStem + run, "namespace": fleetDMNamespace,
@@ -66,7 +61,7 @@ done
 	security := valueObject(verify, "securityContext")
 	spec["initContainers"] = []any{object{
 		"name": "copy", "image": fleetDMMySQLImage, "imagePullPolicy": "IfNotPresent",
-		"command": []any{"/bin/bash", "-c", wait + fleetDMCopyPayload, "fleetdm-mysql-copy", run + ":" + source},
+		"command": []any{"/bin/bash", "-c", fleetDMCopySourceChecks + fleetDMCopyPayload, "fleetdm-mysql-copy", run + ":" + source},
 		"volumeMounts": []any{
 			object{"name": "original", "mountPath": "/original", "readOnly": true},
 			object{"name": "destination", "mountPath": "/destination"},

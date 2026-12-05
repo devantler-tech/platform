@@ -12,7 +12,8 @@ import (
 )
 
 const mailOIDCConfirm = "read-email-oidc-provider"
-const mailOIDCIssuer = "https://dex.platform.devantler.tech"
+const mailOIDCDexHost = "dex.platform.devantler.tech"
+const mailOIDCIssuer = "https://" + mailOIDCDexHost
 const mailOIDCPublicURL = "https://stalwart.platform.devantler.tech"
 const mailOIDCImage = "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:6f39eb84735067410912a5b4871552ce24fcd8533e22f64ce1b27ebc4de8f0c8"
 const mailOIDCRenameImage = "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:f9993032c9be2a246e5bca4259b3ba2a9e3b09282d824429161b9622be865daf"

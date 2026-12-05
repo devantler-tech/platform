@@ -92,3 +92,37 @@ func TestFleetDMMySQLSourceRejectsShadowedDataMounts(t *testing.T) {
 		})
 	}
 }
+
+func TestFleetDMMySQLCopySourceObservationOnlyReportsKnownChecks(t *testing.T) {
+	for _, trial := range []struct {
+		reply, want string
+	}{
+		{"qualified\n", ""},
+		{"source-layout\n", "source-layout"},
+		{"source-ownership\n", "source-ownership"},
+		{"source-capacity\n", "unverified"},
+		{"private-database-path\n", "unverified"},
+		{"source-layout\nqualified\n", "unverified"},
+	} {
+		t.Run(trial.reply, func(t *testing.T) {
+			c := client{context: "admin@prod", run: func(_ context.Context, input []byte, program string, args ...string) ([]byte, error) {
+				if input != nil || program != "kubectl" || !slices.Equal(args, []string{
+					"--context=admin@prod", "--request-timeout=20s", "exec", fleetDMMySQLPod, "--namespace=" + fleetDMNamespace,
+					"--container=mysql", "--pod-running-timeout=10s", "--", "/bin/bash", "-euc",
+					fleetDMCopySourceChecks + fleetDMCopySourceObservation, "mysql-copy-read", fleetDMMySQLDataDirectory,
+				}) {
+					t.Fatal("copy-source qualification must only read metadata from the fixed MySQL datadir")
+				}
+				return []byte(trial.reply), nil
+			}}
+			err := readFleetDMMySQLCopySource(t.Context(), c)
+			if trial.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), trial.want) || strings.Contains(err.Error(), "private-database-path") {
+				t.Fatalf("unexpected result for the copy-source observation: %v", err)
+			}
+		})
+	}
+}
