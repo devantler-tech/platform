@@ -702,6 +702,9 @@ func runAccessEntry(ctx context.Context, env func(string) string, run executor, 
 	if confirm == mailOIDCConfirm && run != nil {
 		return observeMailOIDC(ctx, run, out)
 	}
+	if confirm == mailOIDCEgressConfirm && run != nil {
+		return observeMailOIDCEgress(ctx, run, out)
+	}
 	if confirm != "read-email-probe-state" || send == nil {
 		return unknown()
 	}
