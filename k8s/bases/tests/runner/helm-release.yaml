@@ -92,6 +92,7 @@ spec:
           requests:
             cpu: 50m
             memory: 128Mi
+  postRenderStrategy: nohooks
   postRenderers:
     - kustomize:
         patches:
