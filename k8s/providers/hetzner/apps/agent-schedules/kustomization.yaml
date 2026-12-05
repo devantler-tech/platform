@@ -103,6 +103,28 @@ configMapGenerator:
           # Report the reconciled schedule and read recent native firings.
           show() {
             schedule_id=$(printf '%s' "$2" | jq -er '.scheduledRun.id | strings | select(length > 0)')
+            if [ "$bounded" = true ]; then
+              if ! verified=$(jq -cn --arg id "$schedule_id" '{scheduledRunId: $id}' |
+                call GetScheduledRun |
+                jq -ce --arg id "$schedule_id" --arg bound "$required_id" --arg owner "$required_creator" \
+                  --arg first "$first" --arg second "$second" \
+                  --argjson expected "$2" --argjson agent "$agent" --argjson intent "$want" --arg verb "$1" '
+                  ($intent | if $verb == "skipped" then .paused = true | .schedule = "0 0 1 1 *" else . end) as $config |
+                  .scheduledRun |
+                  select(.id == $id and .agent == $agent and .deletedAt == null and
+                    ($bound == "" or .id == $bound) and ($owner == "" or .creator == $owner) and
+                    .creator == $expected.scheduledRun.creator and
+                    (.creator | strings | test("^[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+$")) and
+                    (.etag | strings | length > 0) and .config == $expected.scheduledRun.config and .config == $config and
+                    (if .config.paused then .nextExecutionTime == null
+                    else .nextExecutionTime == $first or .nextExecutionTime == $second end)) |
+                  {scheduleId: .id, creator, agent, schedule: .config.name, paused: .config.paused, nextExecutionTime}
+                '); then
+                printf '%s\n' 'Kagent could not verify the persisted canary binding' >&2
+                exit 1
+              fi
+              printf 'Scheduler binding %s\n' "$verified"
+            fi
             printf '%s' "$2" | jq -r --arg verb "$1" '.scheduledRun |
               "\($verb) scheduled run \(.id): \(.config.schedule) \(.config.timeZone), paused \(.config.paused), next \(.nextExecutionTime // "none")"'
             report_receipts "$schedule_id"
@@ -126,6 +148,37 @@ configMapGenerator:
             [ -n "$token" ] || break
           done
           matches=$(printf '%s' "$runs" | jq -c --arg name "$NAME" '[.[] | select(.config.name == $name)]')
+          bounded=$(printenv KAGENT_REQUIRE_BOUND_ACTIVATION || true)
+          required_id=$(printenv KAGENT_REQUIRED_SCHEDULE_ID || true)
+          required_creator=$(printenv KAGENT_REQUIRED_SCHEDULE_CREATOR || true)
+          first=$(printenv KAGENT_FIRST_FIRING_UTC || true)
+          second=$(printenv KAGENT_SECOND_FIRING_UTC || true)
+          if [ "$bounded" = true ] && [ "$PAUSED" = false ]; then
+            if ! jq -en --arg id "$required_id" --arg creator "$required_creator" \
+              --arg first "$first" --arg second "$second" --arg zone "$TIME_ZONE" \
+              --arg cron "$SCHEDULE" --arg timeout "$EXECUTION_TIMEOUT" '
+                def canonical: . as $input | fromdateiso8601 | select(todateiso8601 == $input);
+                ($first | canonical) as $start | ($second | canonical) as $end |
+                ($start | gmtime) as $a | ($end | gmtime) as $b |
+                ($id | test("^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$")) and
+                ($creator | test("^[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+$")) and
+                $zone == "UTC" and $timeout == "180s" and $a[5] == 0 and $b[5] == 0 and
+                ($start / 3600 | floor) == ($end / 3600 | floor) and $end - $start >= 180 and
+                $cron == "\($a[4]),\($b[4]) \($a[3]) \($a[2]) \($a[1] + 1) *"
+              ' >/dev/null 2>&1; then
+              printf '%s\n' 'Kagent could not verify the two approved canary firings and owner' >&2
+              exit 1
+            fi
+          fi
+          if [ -n "$required_id" ] || [ -n "$required_creator" ]; then
+            if ! printf '%s\n' "$matches" | jq -e --arg id "$required_id" --arg creator "$required_creator" '
+              length == 1 and (.[0] |
+                .id == $id and .creator == $creator and (.etag | strings | length > 0) and .deletedAt == null)
+            ' >/dev/null; then
+              printf 'Kagent could not verify the bound schedule for %s\n' "$NAME" >&2
+              exit 1
+            fi
+          fi
           count=$(printf '%s' "$matches" | jq length)
           case "$count" in
             0)
@@ -142,6 +195,22 @@ configMapGenerator:
               if printf '%s' "$have" | jq -e --argjson want "$want" '.config == $want' >/dev/null; then
                 show unchanged "$(printf '%s' "$have" | jq '{scheduledRun: .}')"
               else
+                if [ "$bounded" = true ] && [ "$PAUSED" = false ]; then
+                  if ! printf '%s' "$have" | jq -e --argjson want "$want" '
+                    .nextExecutionTime == null and
+                    .config == ($want | .paused = true | .schedule = "0 0 1 1 *")
+                  ' >/dev/null; then
+                    printf '%s\n' 'Kagent could not verify the original paused canary configuration' >&2
+                    exit 1
+                  fi
+                  # Leave the update RPC's full 30-second budget before the first firing.
+                  too_late=$(jq -rn --arg start "$first" 'now + 30 >= ($start | fromdateiso8601)')
+                  if [ "$too_late" = true ]; then
+                    printf '%s\n' 'Kagent skipped activation because the first approved firing is too close or has passed'
+                    show skipped "$(printf '%s' "$have" | jq '{scheduledRun: .}')"
+                    exit 0
+                  fi
+                fi
                 updated=$(printf '%s' "$have" | jq --argjson config "$want" \
                   '{scheduledRunId: .id, etag: .etag, config: $config}' | call UpdateScheduledRun)
                 show updated "$updated"
@@ -157,3 +226,4 @@ resources:
   - cilium-network-policy-schedule.yaml
   - job-schedule.yaml
   - job-schedule-claude.yaml
+  - job-schedule-claude-api-canary.yaml

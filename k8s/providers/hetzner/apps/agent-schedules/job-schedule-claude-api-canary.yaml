@@ -1,0 +1,115 @@
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: claude-api-improver-native-canary
+  namespace: agentic-engineer
+  annotations:
+    kustomize.toolkit.fluxcd.io/force: enabled
+spec:
+  # Match the existing schedule Jobs so an interruption at the controller is retryable.
+  backoffLimit: 2147483647
+  template:
+    metadata:
+      labels:
+        app: agentic-engineer-schedule
+    spec:
+      serviceAccountName: claude-api-canary
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: grpcurl
+          image: docker.io/fullstorydev/grpcurl:v1.9.3-alpine@sha256:4614424ed58e9b9837c48b6b8eadb9ef40491d5af3499bcc8b378e9c64a9e4a9
+          imagePullPolicy: IfNotPresent
+          command: ["cp", "/bin/grpcurl", "/tools/grpcurl"]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tools
+              mountPath: /tools
+      containers:
+        - name: schedule
+          image: docker.io/badouralix/curl-jq:latest@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh"]
+          args: ["/schedule/reconcile-schedule.sh"]
+          env:
+            - name: NAME
+              value: claude-api-improver-native-canary
+            - name: AGENT_NAMESPACE
+              value: agentic-engineer
+            - name: AGENT_NAME
+              value: agent-improver-claude-api
+            - name: SCHEDULE
+              value: "0 0 1 1 *"
+            - name: TIME_ZONE
+              value: UTC
+            - name: PAUSED
+              value: "true"
+            - name: EXECUTION_TIMEOUT
+              value: 180s
+            - name: PROMPT
+              value: "Reply with CLAUDE_API_STATE_CANARY_OK exactly. Do not use any tools."
+            - name: KAGENT_TOKEN_FILE
+              value: /invocation/token
+            - name: KAGENT_SCHEDULER_USER
+              value: system:serviceaccount:agentic-engineer:claude-api-canary
+            - name: KAGENT_REQUIRE_BOUND_ACTIVATION
+              value: "true"
+            # Keep the create idempotent when Flux replaces the Job.
+            - name: REQUEST_ID
+              value: claude-api-improver-native-canary-v1
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tools
+              mountPath: /tools
+              readOnly: true
+            - name: schedule
+              mountPath: /schedule
+              readOnly: true
+            - name: invocation-token
+              mountPath: /invocation
+              readOnly: true
+      volumes:
+        - name: tools
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: schedule
+          configMap:
+            name: kagent-schedule-reconciler
+        - name: invocation-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: kagent-invocation
+                  expirationSeconds: 600
+                  path: token

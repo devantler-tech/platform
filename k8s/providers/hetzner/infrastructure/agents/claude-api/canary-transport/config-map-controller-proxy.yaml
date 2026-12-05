@@ -1,0 +1,90 @@
+apiVersion: v1
+data:
+  controller-clients-sds.yaml: |
+    version_info: "1"
+    resources:
+      - "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret
+        name: controller-clients
+        validation_context:
+          trusted_ca: {filename: /client-trust/trust-bundle.pem}
+          watched_directory: {path: /client-trust}
+          match_typed_subject_alt_names:
+            - san_type: URI
+              matcher: {exact: "spiffe://cluster.local/ns/agentic-engineer/sa/claude-api-canary"}
+  controller-proxy.yaml: |
+    node:
+      id: claude-api-canary-controller-proxy
+      cluster: claude-api-canary
+    static_resources:
+      listeners:
+        - name: private_controller_reads
+          address:
+            socket_address: {address: 0.0.0.0, port_value: 18443}
+          filter_chains:
+            - transport_socket:
+                name: envoy.transport_sockets.tls
+                typed_config:
+                  "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+                  require_client_certificate: true
+                  disable_stateless_session_resumption: true
+                  disable_stateful_session_resumption: true
+                  common_tls_context:
+                    tls_params: {tls_minimum_protocol_version: TLSv1_2}
+                    alpn_protocols: [h2]
+                    tls_certificate_sds_secret_configs:
+                      - name: controller-serving
+                        sds_config:
+                          path_config_source: {path: /etc/controller-proxy/controller-serving-sds.yaml}
+                          resource_api_version: V3
+                    validation_context_sds_secret_config:
+                      name: controller-clients
+                      sds_config:
+                        path_config_source: {path: /etc/controller-proxy/controller-clients-sds.yaml}
+                        resource_api_version: V3
+              filters:
+                - name: envoy.filters.network.http_connection_manager
+                  typed_config:
+                    "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                    stat_prefix: kagent_controller_reads
+                    codec_type: HTTP2
+                    common_http_protocol_options:
+                      max_connection_duration: 60s
+                    route_config:
+                      name: scheduler_proof
+                      virtual_hosts:
+                        - name: kagent_controller
+                          domains: ["*"]
+                          routes:
+                            - match:
+                                path: /kagent.api.v1.AgentIdentityService/ResolveAgentIdentity
+                                grpc: {}
+                                headers: [{name: ":method", string_match: {exact: POST}}]
+                              route: {cluster: kagent_controller, timeout: 5s}
+                            - match:
+                                path: /kagent.api.v1.ScheduledRunService/ListScheduledRunExecutions
+                                grpc: {}
+                                headers: [{name: ":method", string_match: {exact: POST}}]
+                              route: {cluster: kagent_controller, timeout: 5s}
+                    http_filters:
+                      - name: envoy.filters.http.router
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+      clusters:
+        - name: kagent_controller
+          type: STRICT_DNS
+          connect_timeout: 2s
+          typed_extension_protocol_options:
+            envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+              "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+              explicit_http_config: {http2_protocol_options: {}}
+          load_assignment:
+            cluster_name: kagent_controller
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address: {address: kagent-controller.kagent.svc.cluster.local, port_value: 8083}
+kind: ConfigMap
+metadata:
+  name: claude-api-canary-controller-proxy
+  namespace: agentic-engineer

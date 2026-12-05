@@ -10,3 +10,25 @@ resources:
   - cilium-network-policy-provider-messages.yaml
   - cilium-network-policy-actor-keys.yaml
   - cilium-network-policy-substrate-egress.yaml
+  - config-map-controller-proxy.yaml
+  - deployment-gate.yaml
+  - persistent-volume-claim-receipts.yaml
+configMapGenerator:
+  - name: claude-api-canary
+    namespace: agentic-engineer
+    files: [config.json]
+secretGenerator:
+  # This is the Envoy serving-key configuration. The key itself comes from
+  # the PodCertificate projection and is never part of this generated Secret.
+  - name: claude-api-canary-controller-proxy-serving
+    namespace: agentic-engineer
+    literals:
+      - |
+        controller-serving-sds.yaml=version_info: "1"
+        resources:
+          - "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret
+            name: controller-serving
+            tls_certificate:
+              certificate_chain: {filename: /serving-identity/credential-bundle.pem}
+              private_key: {filename: /serving-identity/credential-bundle.pem}
+              watched_directory: {path: /serving-identity}
