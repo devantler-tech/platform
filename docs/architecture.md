@@ -67,7 +67,7 @@ ships only core controllers by default and makes additional components opt-in.
 - **GitOps & config** — Flux Operator, Reloader
 - **Networking** — Cilium (CNI + Gateway API), CoreDNS, external-dns
   (Cloudflare), Hetzner CCM (prod)
-- **Certificates** — cert-manager, trust-manager, Cloudflare Origin CA issuer
+- **Certificates** — cert-manager and trust-manager
 - **Secrets** — OpenBao + External Secrets Operator (runtime), SOPS + Age
   (at-rest seeds)
 - **Identity / SSO** — Dex (OIDC) with oauth2-proxy / auth-proxy; see
