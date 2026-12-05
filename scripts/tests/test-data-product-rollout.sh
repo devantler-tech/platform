@@ -582,7 +582,9 @@ run_case() {
           initialReadiness: (.phase == "initial_readiness"),
           publicContract: (.phase == "public_contract"),
           expectedRole: (.role == $role),
-          expectedReason: (.reason == $reason)
+          observedReason: (.reason | if IN(null, "http_status", "dns_failed", "tls_failed", "transport_failed", "request_timeout", "body_invalid", "asset_invalid", "security_headers") then . else "unrecognized" end),
+          httpStatus: (.httpStatus | numbers // null),
+          curlExit: (.curlExit | numbers // null)
         }' "$fixture/stdout" >&2
         fail "$name: refusal omitted the safe public phase, role or reason"
       fi
