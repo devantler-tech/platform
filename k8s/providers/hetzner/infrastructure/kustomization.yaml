@@ -4,14 +4,14 @@ kind: Kustomization
 resources:
   - ../../../bases/infrastructure/
   - fleetdm/
-  # Production-only controller and routes reconcile alongside the Gateway.
-  - ../../../bases/infrastructure/controllers/khoist/
   # Apply the OIDC-dependent release with the Gateway. Its namespace, signed
   # source, policy and route remain in controllers, which must finish first.
   - ../../../bases/infrastructure/ksail-operator/
   # The releases depend on the databases, certificates and secrets in this stage.
   - ../../../bases/infrastructure/substrate/
   - ../../../bases/infrastructure/kagent/
+  # Production-only controller and routes reconcile alongside the Gateway.
+  - ../../../bases/infrastructure/controllers/khoist/
   - agents/
   # Verify the copied sign-in with a separate Job that Flux can prune on rollback.
   - agents/codex-subscription/probe-v2/
