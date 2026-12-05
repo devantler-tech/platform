@@ -227,16 +227,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: ⚙️ Setup Go for version compatibility validation
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-
-      - name: ✅ Validate Kubernetes against the pinned Talos release
-        run: |
-          go test ./scripts/validate-talos-kubernetes-compatibility
-          go run ./scripts/validate-talos-kubernetes-compatibility ksail.prod.yaml
-
       - name: Prepare the isolated runner environment
         env:
           KSAIL_VERSION: "7.216.59"
@@ -252,7 +242,7 @@ jobs:
           version: "2.16.0"
           namespace: testkube
 
-      - name: Compare the Talos version compatibility check in Testkube
+      - name: Validate Kubernetes and Talos compatibility in Testkube
         run: bash tests/testkube/run-talos-compatibility-suite.sh
 
       - name: Retain Testkube execution evidence
@@ -261,6 +251,7 @@ jobs:
         with:
           name: testkube-results-main-talos-${{ github.run_attempt }}
           path: ${{ runner.temp }}/testkube-results/
+          if-no-files-found: error
           retention-days: 7
 
       - name: Delete the isolated cluster
@@ -284,31 +275,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: ⚙️ Setup Go for WebApp input validation
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
-
-      - name: ⚙️ Setup Trivy for nested RGD templates
-        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
-        with:
-          version: v0.74.0
-          cache: true
-
-      - name: 📌 Install reviewed YAML parser for nested RGD templates
-        env:
-          GOBIN: ${{ runner.temp }}/rgd-validation-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
-          PATH="$GOBIN:$PATH" yq --version
-
-      - name: 🔬 Validate nested RGD workload templates
-        run: |
-          shellcheck scripts/scan-rgd-templates.sh scripts/tests/test-rgd-template-static-scan.sh
-          bash scripts/tests/test-rgd-template-static-scan.sh
-
       - name: Prepare the isolated runner environment
         env:
           KSAIL_VERSION: "7.216.59"
@@ -324,7 +290,7 @@ jobs:
           version: "2.16.0"
           namespace: testkube
 
-      - name: Compare the nested workload scan in Testkube
+      - name: Validate nested workload templates in Testkube
         run: bash tests/testkube/run-rgd-suite.sh
 
       - name: Retain Testkube execution evidence
@@ -333,6 +299,7 @@ jobs:
         with:
           name: testkube-results-main-rgd-${{ github.run_attempt }}
           path: ${{ runner.temp }}/testkube-results/
+          if-no-files-found: error
           retention-days: 7
 
       - name: Delete the isolated cluster
