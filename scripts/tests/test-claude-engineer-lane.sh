@@ -223,7 +223,8 @@ canary_schedule="$(yq -o=json -I=0 'select(.kind == "Job" and .metadata.name == 
   | .spec.template.spec.containers[] | select(.name == "api-state-canary").env' "${work}/apps.yaml" |
   jq -se 'select(length == 1) | .[0] | map({key:.name,value:.value}) | from_entries')" ||
   fail 'the API Improver canary schedule was not rendered exactly once'
-canary_harness_check="$(cat <<'JQ'
+canary_harness_check="$(
+  cat <<'JQ'
     .spec.env | map({key:.name,value:.value}) | from_entries |
     keys == ["LANE_CLAUDE_API_CANARY_SCHEDULE_ID","LANE_CLAUDE_API_CANARY_STARTS","LANE_MEMORY_STORE_BINDINGS"] and
     (.LANE_CLAUDE_API_CANARY_SCHEDULE_ID | test("^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$")) and
