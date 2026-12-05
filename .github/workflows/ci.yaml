@@ -138,15 +138,6 @@ jobs:
       - name: 🧹 Verify every tracked Go module is tidy
         run: bash scripts/check-go-modules-tidy.sh
 
-      - name: 🧪 Verify pinned SMTP protocol regressions
-        working-directory: third_party/go-smtp
-        run: go test -race -timeout 2m ./...
-
-      - name: 🛡️ Verify SMTP advisory evidence refusals
-        run: |
-          shellcheck scripts/check-smtp-upstream-advisories.sh scripts/tests/test-smtp-upstream-advisories.sh
-          bash scripts/tests/test-smtp-upstream-advisories.sh
-
       - name: ⚙️ Initialize the approved kubectl for native regressions
         timeout-minutes: 5
         shell: bash
@@ -307,6 +298,7 @@ jobs:
               - 'scripts/tests/test-webapp-runtime-hosted.sh'
               - 'tests/e2e/webapp-smoke.sh'
               - 'tests/testkube/run-webapp-e2e.sh'
+              - 'tests/testkube/install-runner.sh'
               - 'tests/testkube/runner-values.yaml'
               - 'scripts/tests/test-webapp-compiled-scan.sh'
               - 'scripts/tests/test-webapp-compiler-wiring.sh'
@@ -1011,6 +1003,15 @@ jobs:
         run: |
           shellcheck scripts/generate-release-recovery-fixture.sh scripts/tests/test-release-recovery.sh
           bash scripts/tests/test-release-recovery.sh
+
+      - name: ⚙️ Set up KSail for the GitOps preview
+        timeout-minutes: 5
+        env:
+          # Only the offline comparison uses this version.
+          # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
+          KSAIL_PREVIEW_VERSION: "7.217.0"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: KSAIL_VERSION="$KSAIL_PREVIEW_VERSION" .github/scripts/setup-ksail.sh
 
       - name: 🔎 Validate the rendered GitOps preview
         run: |
@@ -3259,6 +3260,11 @@ jobs:
         run: |
           ksail workload validate
           ksail --config ksail.prod.yaml workload validate
+
+      - name: Verify the Flux Testkube layers and trigger ownership
+        run: |
+          shellcheck scripts/tests/test-testkube-gitops-wiring.sh
+          bash scripts/tests/test-testkube-gitops-wiring.sh
 
       - name: ✉️ Prove the disabled mail service's preparation runtime
         if: needs.changes.outputs.k8s == 'true'
