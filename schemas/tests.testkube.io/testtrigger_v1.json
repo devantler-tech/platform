@@ -1,0 +1,1171 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "metadata": {
+      "type": "object"
+    },
+    "spec": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "run"
+          ],
+          "type": "string"
+        },
+        "actionParameters": {
+          "additionalProperties": false,
+          "properties": {
+            "config": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "tags": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "target": {
+              "additionalProperties": false,
+              "properties": {
+                "match": {
+                  "additionalProperties": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "type": "object"
+                },
+                "not": {
+                  "additionalProperties": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "type": "object"
+                },
+                "replicate": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "schedulerPolicy": {
+                  "enum": [
+                    "OnlyWhenMatches"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object"
+        },
+        "concurrencyPolicy": {
+          "enum": [
+            "allow",
+            "forbid",
+            "replace"
+          ],
+          "type": "string"
+        },
+        "conditionSpec": {
+          "additionalProperties": false,
+          "properties": {
+            "conditions": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "reason": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "True",
+                      "False",
+                      "Unknown"
+                    ],
+                    "type": "string"
+                  },
+                  "ttl": {
+                    "format": "int32",
+                    "type": "integer"
+                  },
+                  "type": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "status",
+                  "type"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "delay": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "timeout": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "contentSelector": {
+          "additionalProperties": false,
+          "properties": {
+            "git": {
+              "additionalProperties": false,
+              "properties": {
+                "authType": {
+                  "enum": [
+                    "basic",
+                    "header",
+                    "github",
+                    "gitlab"
+                  ],
+                  "type": "string"
+                },
+                "branches": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "branchesIgnore": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "paths": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "pathsIgnore": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "pullRequest": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "branches": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "branchesIgnore": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "types": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                },
+                "sshKey": {
+                  "type": "string"
+                },
+                "sshKeyFrom": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "configMapKeyRef": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "default": "",
+                          "type": "string"
+                        },
+                        "optional": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "key"
+                      ],
+                      "type": "object",
+                      "x-kubernetes-map-type": "atomic"
+                    },
+                    "fieldRef": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "apiVersion": {
+                          "type": "string"
+                        },
+                        "fieldPath": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "fieldPath"
+                      ],
+                      "type": "object",
+                      "x-kubernetes-map-type": "atomic"
+                    },
+                    "fileKeyRef": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "optional": {
+                          "default": false,
+                          "type": "boolean"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "volumeName": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "path",
+                        "volumeName"
+                      ],
+                      "type": "object",
+                      "x-kubernetes-map-type": "atomic"
+                    },
+                    "resourceFieldRef": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "containerName": {
+                          "type": "string"
+                        },
+                        "divisor": {
+                          "anyOf": [
+                            {
+                              "type": "integer"
+                            },
+                            {
+                              "type": "string"
+                            }
+                          ],
+                          "pattern": "^(\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))))?$",
+                          "x-kubernetes-int-or-string": true
+                        },
+                        "resource": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "resource"
+                      ],
+                      "type": "object",
+                      "x-kubernetes-map-type": "atomic"
+                    },
+                    "secretKeyRef": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "default": "",
+                          "type": "string"
+                        },
+                        "optional": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "key"
+                      ],
+                      "type": "object",
+                      "x-kubernetes-map-type": "atomic"
+                    }
+                  },
+                  "type": "object"
+                },
+                "tags": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "tagsIgnore": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "token": {
+                  "type": "string"
+                },
+                "tokenFrom": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "configMapKeyRef": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "default": "",
+                          "type": "string"
+                        },
+                        "optional": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "key"
+                      ],
+                      "type": "object",
+                      "x-kubernetes-map-type": "atomic"
+                    },
+                    "fieldRef": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "apiVersion": {
+                          "type": "string"
+                        },
+                        "fieldPath": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "fieldPath"
+                      ],
+                      "type": "object",
+                      "x-kubernetes-map-type": "atomic"
+                    },
+                    "fileKeyRef": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "optional": {
+                          "default": false,
+                          "type": "boolean"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "volumeName": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "path",
+                        "volumeName"
+                      ],
+                      "type": "object",
+                      "x-kubernetes-map-type": "atomic"
+                    },
+                    "resourceFieldRef": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "containerName": {
+                          "type": "string"
+                        },
+                        "divisor": {
+                          "anyOf": [
+                            {
+                              "type": "integer"
+                            },
+                            {
+                              "type": "string"
+                            }
+                          ],
+                          "pattern": "^(\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))))?$",
+                          "x-kubernetes-int-or-string": true
+                        },
+                        "resource": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "resource"
+                      ],
+                      "type": "object",
+                      "x-kubernetes-map-type": "atomic"
+                    },
+                    "secretKeyRef": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "default": "",
+                          "type": "string"
+                        },
+                        "optional": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "key"
+                      ],
+                      "type": "object",
+                      "x-kubernetes-map-type": "atomic"
+                    }
+                  },
+                  "type": "object"
+                },
+                "uri": {
+                  "type": "string"
+                },
+                "username": {
+                  "type": "string"
+                },
+                "usernameFrom": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "configMapKeyRef": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "default": "",
+                          "type": "string"
+                        },
+                        "optional": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "key"
+                      ],
+                      "type": "object",
+                      "x-kubernetes-map-type": "atomic"
+                    },
+                    "fieldRef": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "apiVersion": {
+                          "type": "string"
+                        },
+                        "fieldPath": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "fieldPath"
+                      ],
+                      "type": "object",
+                      "x-kubernetes-map-type": "atomic"
+                    },
+                    "fileKeyRef": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "optional": {
+                          "default": false,
+                          "type": "boolean"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "volumeName": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "path",
+                        "volumeName"
+                      ],
+                      "type": "object",
+                      "x-kubernetes-map-type": "atomic"
+                    },
+                    "resourceFieldRef": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "containerName": {
+                          "type": "string"
+                        },
+                        "divisor": {
+                          "anyOf": [
+                            {
+                              "type": "integer"
+                            },
+                            {
+                              "type": "string"
+                            }
+                          ],
+                          "pattern": "^(\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))))?$",
+                          "x-kubernetes-int-or-string": true
+                        },
+                        "resource": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "resource"
+                      ],
+                      "type": "object",
+                      "x-kubernetes-map-type": "atomic"
+                    },
+                    "secretKeyRef": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "default": "",
+                          "type": "string"
+                        },
+                        "optional": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "key"
+                      ],
+                      "type": "object",
+                      "x-kubernetes-map-type": "atomic"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "uri"
+              ],
+              "type": "object"
+            },
+            "http": {
+              "additionalProperties": false,
+              "properties": {
+                "body": {
+                  "type": "string"
+                },
+                "expectedStatus": {
+                  "items": {
+                    "format": "int32",
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "fireOnFirstObservation": {
+                  "type": "boolean"
+                },
+                "headers": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "headersFrom": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "valueFrom": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "configMapKeyRef": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "key": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "default": "",
+                                "type": "string"
+                              },
+                              "optional": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "key"
+                            ],
+                            "type": "object",
+                            "x-kubernetes-map-type": "atomic"
+                          },
+                          "fieldRef": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "apiVersion": {
+                                "type": "string"
+                              },
+                              "fieldPath": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "fieldPath"
+                            ],
+                            "type": "object",
+                            "x-kubernetes-map-type": "atomic"
+                          },
+                          "fileKeyRef": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "key": {
+                                "type": "string"
+                              },
+                              "optional": {
+                                "default": false,
+                                "type": "boolean"
+                              },
+                              "path": {
+                                "type": "string"
+                              },
+                              "volumeName": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "key",
+                              "path",
+                              "volumeName"
+                            ],
+                            "type": "object",
+                            "x-kubernetes-map-type": "atomic"
+                          },
+                          "resourceFieldRef": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "containerName": {
+                                "type": "string"
+                              },
+                              "divisor": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "string"
+                                  }
+                                ],
+                                "pattern": "^(\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))))?$",
+                                "x-kubernetes-int-or-string": true
+                              },
+                              "resource": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "resource"
+                            ],
+                            "type": "object",
+                            "x-kubernetes-map-type": "atomic"
+                          },
+                          "secretKeyRef": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "key": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "default": "",
+                                "type": "string"
+                              },
+                              "optional": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "key"
+                            ],
+                            "type": "object",
+                            "x-kubernetes-map-type": "atomic"
+                          }
+                        },
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "valueFrom"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "insecureSkipVerify": {
+                  "type": "boolean"
+                },
+                "interval": {
+                  "format": "duration",
+                  "type": "string"
+                },
+                "method": {
+                  "enum": [
+                    "GET",
+                    "HEAD",
+                    "POST",
+                    "PUT",
+                    "PATCH",
+                    "DELETE",
+                    "OPTIONS"
+                  ],
+                  "type": "string"
+                },
+                "select": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "header": {
+                      "type": "string"
+                    },
+                    "jsonPath": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "timeout": {
+                  "format": "duration",
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "url"
+              ],
+              "type": "object"
+            }
+          },
+          "type": "object"
+        },
+        "delay": {
+          "format": "duration",
+          "type": "string"
+        },
+        "disabled": {
+          "type": "boolean"
+        },
+        "event": {
+          "enum": [
+            "created",
+            "modified",
+            "deleted",
+            "git-push",
+            "git-tag-push",
+            "git-pull-request",
+            "http-changed",
+            "deployment-scale-update",
+            "deployment-image-update",
+            "deployment-env-update",
+            "deployment-containers-modified",
+            "deployment-generation-modified",
+            "deployment-resource-modified",
+            "event-start-test",
+            "event-end-test-success",
+            "event-end-test-failed",
+            "event-end-test-aborted",
+            "event-end-test-timeout",
+            "event-start-testsuite",
+            "event-end-testsuite-success",
+            "event-end-testsuite-failed",
+            "event-end-testsuite-aborted",
+            "event-end-testsuite-timeout",
+            "event-queue-testworkflow",
+            "event-start-testworkflow",
+            "event-end-testworkflow-success",
+            "event-end-testworkflow-failed",
+            "event-end-testworkflow-aborted",
+            "event-end-testworkflow-canceled",
+            "event-end-testworkflow-not-passed",
+            "event-created",
+            "event-updated",
+            "event-deleted"
+          ],
+          "type": "string"
+        },
+        "events": {
+          "items": {
+            "enum": [
+              "created",
+              "modified",
+              "deleted",
+              "git-push",
+              "git-tag-push",
+              "git-pull-request",
+              "http-changed",
+              "deployment-scale-update",
+              "deployment-image-update",
+              "deployment-env-update",
+              "deployment-containers-modified",
+              "deployment-generation-modified",
+              "deployment-resource-modified",
+              "event-start-test",
+              "event-end-test-success",
+              "event-end-test-failed",
+              "event-end-test-aborted",
+              "event-end-test-timeout",
+              "event-start-testsuite",
+              "event-end-testsuite-success",
+              "event-end-testsuite-failed",
+              "event-end-testsuite-aborted",
+              "event-end-testsuite-timeout",
+              "event-queue-testworkflow",
+              "event-start-testworkflow",
+              "event-end-testworkflow-success",
+              "event-end-testworkflow-failed",
+              "event-end-testworkflow-aborted",
+              "event-end-testworkflow-canceled",
+              "event-end-testworkflow-not-passed",
+              "event-created",
+              "event-updated",
+              "event-deleted"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "execution": {
+          "enum": [
+            "test",
+            "testsuite",
+            "testworkflow"
+          ],
+          "type": "string"
+        },
+        "listener": {
+          "additionalProperties": false,
+          "properties": {
+            "match": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "not": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "replicate": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "schedulerPolicy": {
+              "enum": [
+                "OnlyWhenMatches"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "match": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "operator": {
+                "enum": [
+                  "equals",
+                  "not_equals",
+                  "exists",
+                  "not_exists",
+                  "changed",
+                  "changed_to",
+                  "changed_from"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "operator",
+              "path"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "probeSpec": {
+          "additionalProperties": false,
+          "properties": {
+            "delay": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "probes": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "headers": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "host": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "port": {
+                    "format": "int32",
+                    "type": "integer"
+                  },
+                  "scheme": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "timeout": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "resource": {
+          "enum": [
+            "pod",
+            "deployment",
+            "statefulset",
+            "daemonset",
+            "service",
+            "ingress",
+            "event",
+            "configmap",
+            "content"
+          ],
+          "type": "string"
+        },
+        "resourceRef": {
+          "additionalProperties": false,
+          "properties": {
+            "group": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        "resourceSelector": {
+          "additionalProperties": false,
+          "properties": {
+            "labelSelector": {
+              "additionalProperties": false,
+              "properties": {
+                "matchExpressions": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      },
+                      "operator": {
+                        "type": "string"
+                      },
+                      "values": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array",
+                        "x-kubernetes-list-type": "atomic"
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "operator"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "x-kubernetes-list-type": "atomic"
+                },
+                "matchLabels": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                }
+              },
+              "type": "object",
+              "x-kubernetes-map-type": "atomic"
+            },
+            "name": {
+              "type": "string"
+            },
+            "nameRegex": {
+              "type": "string"
+            },
+            "namespace": {
+              "type": "string"
+            },
+            "namespaceRegex": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "selector": {
+          "additionalProperties": false,
+          "properties": {
+            "matchExpressions": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "operator": {
+                    "type": "string"
+                  },
+                  "values": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array",
+                    "x-kubernetes-list-type": "atomic"
+                  }
+                },
+                "required": [
+                  "key",
+                  "operator"
+                ],
+                "type": "object"
+              },
+              "type": "array",
+              "x-kubernetes-list-type": "atomic"
+            },
+            "matchLabels": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            }
+          },
+          "type": "object",
+          "x-kubernetes-map-type": "atomic"
+        },
+        "testSelector": {
+          "additionalProperties": false,
+          "properties": {
+            "labelSelector": {
+              "additionalProperties": false,
+              "properties": {
+                "matchExpressions": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      },
+                      "operator": {
+                        "type": "string"
+                      },
+                      "values": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array",
+                        "x-kubernetes-list-type": "atomic"
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "operator"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "x-kubernetes-list-type": "atomic"
+                },
+                "matchLabels": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                }
+              },
+              "type": "object",
+              "x-kubernetes-map-type": "atomic"
+            },
+            "name": {
+              "type": "string"
+            },
+            "nameRegex": {
+              "type": "string"
+            },
+            "namespace": {
+              "type": "string"
+            },
+            "namespaceRegex": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "action",
+        "execution",
+        "testSelector"
+      ],
+      "type": "object"
+    },
+    "status": {
+      "type": "object"
+    }
+  },
+  "type": "object"
+}

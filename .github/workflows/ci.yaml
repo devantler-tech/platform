@@ -371,7 +371,6 @@ jobs:
               - 'scripts/tests/lib/helm-pull.lib.sh'
               - 'scripts/tests/test-data-product-runtime-digests.sh'
               - 'scripts/verify-data-product-rollout.sh'
-              - 'tests/e2e/data-product-http.sh'
               - 'scripts/tests/test-oauth2-proxy-sso-redirects.sh'
               - 'scripts/tests/test-customer-login-navigation.sh'
               - 'scripts/tests/longhorn-ui-readonly/**'
@@ -3262,6 +3261,11 @@ jobs:
           ksail workload validate
           ksail --config ksail.prod.yaml workload validate
 
+      - name: Verify the Flux Testkube layers and trigger ownership
+        run: |
+          shellcheck scripts/tests/test-testkube-gitops-wiring.sh
+          bash scripts/tests/test-testkube-gitops-wiring.sh
+
       - name: ✉️ Prove the disabled mail service's preparation runtime
         if: needs.changes.outputs.k8s == 'true'
         timeout-minutes: 8
@@ -4556,17 +4560,6 @@ jobs:
           EVICTED_HEAD_REF: ${{ github.event.merge_group.head_ref }}
           EVICTED_GROUP_CREATED_AT: ${{ github.event.merge_group.head_commit.timestamp }}
         run: scripts/merge-group-evicted.sh
-
-  data-product-e2e:
-    name: Verify the deployed public data products
-    needs: [deploy-prod, merge-group-queue-membership]
-    if: needs.merge-group-queue-membership.outputs.evicted == 'false'
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/testkube.yaml # zizmor: ignore[self-repository]
-    with:
-      deployment-job: "🚀 Deploy to Prod"
 
   heal-prod-on-failure:
     name: 🩹 Heal Prod (restore main after an unsuccessful or evicted merge-group deploy)

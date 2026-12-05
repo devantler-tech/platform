@@ -17,60 +17,16 @@ publisher=$(yq -o=json '.spec.template.spec.containers[0].env' "$declaration/dep
 results="$RUNNER_TEMP/testkube-results/data-product-e2e"
 mkdir -p "$results"
 
-manifest_digest() {
-  local digest
-  digest=$(timeout --kill-after=5s 20s docker buildx imagetools inspect \
-    "ghcr.io/devantler-tech/platform/manifests:$1" --format '{{.Manifest.Digest}}') || return
-  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
-  printf '%s\n' "$digest"
-}
-
-deployment_digest=
-if [[ -n "${DATA_PRODUCT_DEPLOY_JOB:-}" ]]; then
-  [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]]
-  # A retry of just the E2E job can reuse a successful deploy from an earlier
-  # attempt. Use the attempt of the deploy job that published the staging tag.
-  deploy_attempt=$(timeout --kill-after=5s 20s gh api --paginate --slurp \
-    "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" |
-    jq -er --arg name "$DATA_PRODUCT_DEPLOY_JOB" --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" '
-      [.[] | .jobs[] |
-        select(.name == $name and .head_sha == $sha and (.run_id | tostring) == $run and
-          .status == "completed" and .conclusion == "success" and
-          any(.steps[]; .name == "🚀 Deploy to Production" and .conclusion == "success")) |
-        .run_attempt] |
-      if length == 1 and (.[0] | type == "number" and . >= 1 and . == floor) then .[0]
-      else error("no unique successful production deployment for the tested revision") end')
-  deployment_digest=$(manifest_digest "staging-$GITHUB_SHA-$GITHUB_RUN_ID-$deploy_attempt")
-fi
-unset GH_TOKEN
-
-# A later deployment can publish while this separate runner is being prepared
-# or while it is probing. Preserve both observations with the execution.
-check_current_deployment() {
-  [[ -n "$deployment_digest" ]] || return 0
-  local current_digest
-  current_digest=$(manifest_digest latest)
-  printf '%s: expected %s, published %s\n' "$1" "$deployment_digest" "$current_digest" >>"$results/deployment.txt"
-  if [[ "$current_digest" != "$deployment_digest" ]]; then
-    printf 'A newer production publication superseded this end-to-end run (%s).\n' "$1" |
-      tee -a "$results/deployment.txt" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
-    echo "::notice title=Testkube result superseded::The verified deployment was no longer current $1."
-    exit 0
-  fi
-}
-
 bash tests/testkube/install-runner.sh "$KUBE_CONTEXT" 2>&1 | tee "$results/runner.log"
+kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" label namespace testkube \
+  pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=latest --overwrite
 kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" --namespace testkube \
-  apply -k k8s/clusters/prod/tests
+  apply -k k8s/bases/tests/data-product
 
-check_current_deployment before-testing
-result=0
 testkube run testworkflow platform-data-product-e2e --namespace testkube --watch --tag "git-sha=$GITHUB_SHA" \
   --config "revision=$GITHUB_SHA" --config "domain=$domain" \
   --config "ksailReleases=$releases" --config "publisherReview=$publisher" \
-  --download-artifacts --download-dir "$results" 2>&1 | tee "$results/console.log" || result=$?
-check_current_deployment after-testing
-((result == 0)) || exit "$result"
+  --download-artifacts --download-dir "$results" 2>&1 | tee "$results/console.log"
 
 revision=$(find "$results" -name revision.txt -type f -print -quit)
 report=$(find "$results" -name data-product-http.log -type f -print -quit)

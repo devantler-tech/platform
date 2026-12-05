@@ -2,4 +2,8 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - ../../../providers/hetzner/tests
+  - flux-kustomization-testkube.yaml
+  - flux-kustomization-bootstrap.yaml
+  - flux-kustomization-infrastructure-controllers.yaml
+  - flux-kustomization-infrastructure.yaml
+  - flux-kustomization-apps.yaml

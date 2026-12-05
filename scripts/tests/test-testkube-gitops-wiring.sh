@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+
+kubectl kustomize k8s/clusters/prod >"$scratch/prod.yaml"
+for layer in bootstrap infrastructure-controllers infrastructure apps; do
+  LAYER="$layer" yq -N -o=json '
+    select(.apiVersion == "kustomize.toolkit.fluxcd.io/v1" and .metadata.name == (strenv(LAYER) + "-tests"))
+  ' "$scratch/prod.yaml" | jq -es --arg layer "$layer" '
+    length == 1 and
+    (.[0].spec | .sourceRef == {"kind":"OCIRepository","name":"flux-system"}
+      and .path == ("clusters/prod/tests/" + $layer)
+      and ([.dependsOn[].name] | sort) == ([$layer, "testkube"] | sort))' >/dev/null
+  kubectl kustomize "k8s/clusters/prod/tests/$layer" >"$scratch/$layer.yaml"
+done
+
+yq -N -o=json 'select(.kind == "TestTrigger")' "$scratch/apps.yaml" |
+  jq -es '
+    length == 1 and
+    (.[0].spec | .resourceRef == {"group":"kustomize.toolkit.fluxcd.io","version":"v1","kind":"Kustomization"}
+      and .resourceSelector == {"name":"apps-tests","namespace":"flux-system"}
+      and .event == "modified"
+      and .match == [{"path":".status.lastAppliedRevision","operator":"changed"}]
+      and .testSelector.name == "platform-data-product-e2e"
+      and .actionParameters.config.revision == "jsonpath={.status.lastAppliedRevision}")' >/dev/null
+
+trigger_flags=$(yq -N -o=json 'select(.kind == "TestTrigger") | .spec.actionParameters.config' "$scratch/apps.yaml")
+declaration=k8s/bases/apps/data-product-controller
+domain=$(yq -er '.data.domain' k8s/clusters/prod/bootstrap/config-map.yaml)
+releases=$(yq -r '.spec.values.demoProduct.ksailReleases.enabled // false' "$declaration/helm-release.yaml")
+publisher=$(yq -r '([.spec.template.spec.containers[0].env[] | select(.name == "PUBLISHER_PREFLIGHT_ENABLED") | .value] | .[0]) // "false"' \
+  "$declaration/deployment-publisher-review.yaml")
+jq -e --arg domain "$domain" --arg releases "$releases" --arg publisher "$publisher" '
+  .domain == $domain and .ksailReleases == $releases and .publisherReview == $publisher
+' <<<"$trigger_flags" >/dev/null
+
+kubectl kustomize k8s/bases/tests/data-product >"$scratch/manual.yaml"
+test "$(yq -N 'select(.kind == "TestWorkflow") | .metadata.name' "$scratch/manual.yaml")" = platform-data-product-e2e
+test -z "$(yq -N 'select(.kind == "TestTrigger") | .metadata.name' "$scratch/manual.yaml")"
+for pipeline in ci cd; do
+  test -z "$(yq -N '.jobs[] | select(.uses == "./.github/workflows/testkube.yaml") | .uses' ".github/workflows/$pipeline.yaml")"
+done
+
+yq -N -er '.data["data-product-http.sh"] | select(tag == "!!str" and length > 0)' \
+  k8s/bases/tests/data-product/config-map.yaml >"$scratch/data-product-http.sh"
+# This also validates the executable form of the ConfigMap mounted by Testkube.
+bash -n "$scratch/data-product-http.sh"
+shellcheck "$scratch/data-product-http.sh"
+printf 'PASS: four Flux test layers, one automatic production trigger, and an isolated Actions entry point\n'

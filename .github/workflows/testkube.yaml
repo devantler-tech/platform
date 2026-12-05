@@ -3,15 +3,9 @@ name: Public Data Product End-to-End Tests
 "on":
   workflow_dispatch:
   workflow_call:
-    inputs:
-      deployment-job:
-        description: Successful production job that verified the rollout
-        type: string
-        required: true
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
   group: platform-data-product-e2e-${{ github.run_id }}
@@ -63,9 +57,6 @@ jobs:
           namespace: testkube
 
       - name: Exercise the deployed public data products
-        env:
-          DATA_PRODUCT_DEPLOY_JOB: ${{ inputs.deployment-job }}
-          GH_TOKEN: ${{ github.token }}
         run: bash tests/testkube/run-data-product-e2e.sh
 
       - name: Record disposable Testkube diagnostics

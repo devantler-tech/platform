@@ -10,8 +10,8 @@ spec:
   config:
     revision:
       type: string
-      description: Git revision that defines the public product routes and flags
-      pattern: "^[0-9a-f]{40}$"
+      description: Published Flux revision or GitHub Actions checkout
+      pattern: "^([0-9a-f]{40}|latest@sha256:[0-9a-f]{64})$"
     domain:
       type: string
       description: Public Platform domain
@@ -25,16 +25,21 @@ spec:
       description: Whether the deployed publisher exposes the review interface
       pattern: "^(true|false)$"
   content:
-    git:
-      uri: https://github.com/devantler-tech/platform.git
-      revision: "{{ config.revision }}"
-      paths: [tests/e2e/data-product-http.sh]
-      cone: false
+    files:
+      - path: /data/data-product-http.sh
+        contentFrom:
+          configMapKeyRef:
+            name: platform-data-product-http
+            key: data-product-http.sh
   container:
-    image: docker.io/library/golang:1.26.11-bookworm@sha256:66c04b389c4b0a2e0f0d51f3a37de0109650887a321b2a3b8cd9f573d7490a01
-    workingDir: /data/repo
+    image: docker.io/alpine/k8s:1.37.2@sha256:7a82aeefea3d554a43a8676b137f2b88bae6c1fe11c13862b191b3a086cc28c0
+    workingDir: /data
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: [ALL]
     env:
-      - name: EXPECTED_REVISION
+      - name: TESTED_REVISION
         value: "{{ config.revision }}"
       - name: PLATFORM_DOMAIN
         value: "{{ config.domain }}"
@@ -46,26 +51,28 @@ spec:
       requests:
         cpu: "100m"
         memory: 96Mi
+  pod:
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 10001
+      fsGroup: 10001
+      seccompProfile:
+        type: RuntimeDefault
   job:
     activeDeadlineSeconds: 240
   steps:
-    - name: Verify the tested commit
+    - name: Record the submitted revision
       run:
         shell: |
           set -eu
           mkdir -p /data/artifacts
-          revision=$(git -c safe.directory=/data/repo rev-parse --verify HEAD)
-          test "$revision" = "$EXPECTED_REVISION"
-          printf '%s\n' "$revision" > /data/artifacts/revision.txt
+          printf '%s\n' "$TESTED_REVISION" > /data/artifacts/revision.txt
     - name: Use the public data product routes
       run:
         command: [bash, -e, -u, -o, pipefail, -c]
         args:
-          - |
-            apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update
-            apt-get -o Acquire::Retries=3 install -y --no-install-recommends jq
-            bash tests/e2e/data-product-http.sh "$PLATFORM_DOMAIN" "$KSAIL_RELEASES" "$PUBLISHER_REVIEW" 2>&1 | tee /data/artifacts/data-product-http.log
-    - name: Collect source and public HTTP evidence
+          - bash /data/data-product-http.sh "$PLATFORM_DOMAIN" "$KSAIL_RELEASES" "$PUBLISHER_REVIEW" 2>&1 | tee /data/artifacts/data-product-http.log
+    - name: Collect the revision and public HTTP evidence
       condition: always
       workingDir: /data/artifacts
       artifacts:

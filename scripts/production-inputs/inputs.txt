@@ -99,4 +99,3 @@ scripts/wait-for-platform-flux-revision.sh
 scripts/wait-for-prod-api-stability.sh
 scripts/wedding-backup-io.mjs
 scripts/wedding-backup-projection.mjs
-tests/e2e/data-product-http.sh

@@ -696,8 +696,12 @@ check() {
   return "$result"
 }
 
-# shellcheck source=tests/e2e/data-product-http.sh
-source "$root/tests/e2e/data-product-http.sh"
+# Read the same probe that Flux supplies to Testkube.
+probe_config="$root/k8s/bases/tests/data-product/config-map.yaml"
+yq -er '.data["data-product-http.sh"] | select(tag == "!!str" and length > 0)' "$probe_config" \
+  >"$scratch/data-product-http.sh" 2>/dev/null || fail invalid_public_probe
+# shellcheck source=/dev/null
+source "$scratch/data-product-http.sh"
 # quiet_public_checks prevents response details from reaching the rollout receipt.
 quiet_public_checks() { public_checks >/dev/null 2>&1; }
 # name_changes: which parts of the rollout differ between the two snapshots, as
