@@ -1,0 +1,27 @@
+---
+name: Observe kagent Agent Identities Read Only
+
+# Read only. The reusable workflow encrypts the identity report.
+"on":
+  # checkov:skip=CKV_GHA_7:The fixed operation requires a typed confirmation.
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly: observe-kagent-identities"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  observe:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+    with:
+      operation: observe-kagent-identities
+      confirm: ${{ inputs.confirm }}
+      program: scripts/observe-kagent-identities
+      timeout-minutes: 10
