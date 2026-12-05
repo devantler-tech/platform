@@ -4,7 +4,7 @@ name: Testkube
   workflow_dispatch:
     inputs:
       shared-comparison:
-        description: Compare Go and race coverage through the shared workflow
+        description: Run Go and race coverage through the shared workflow
         type: boolean
         default: false
 
@@ -89,10 +89,10 @@ jobs:
 
   shared-go:
     if: ${{ inputs.shared-comparison }}
-    name: Compare native and Testkube Go in the shared workflow
-    uses: devantler-tech/.github/.github/workflows/validate-go-project-readonly.yaml@942b444cb71f18c19d58f859d41dcc176e1684b9
+    name: Run Platform Go and publish coverage through the shared workflow
+    uses: devantler-tech/.github/.github/workflows/validate-go-project-readonly.yaml@0a44551585481edae7efd00b1aaa41633af7bb5f
     with:
-      compare-platform-testkube: true
+      run-platform-testkube: true
       enable-test-parallelism: true
       test-parallelism: 8
     permissions:
