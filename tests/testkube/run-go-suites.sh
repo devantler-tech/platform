@@ -39,16 +39,22 @@ test -n "$report"
 test "$(cat "$revision")" = "$GITHUB_SHA"
 jq -se 'any(.[]; .Action == "pass" and .Package == "github.com/emersion/go-smtp" and (.Test | not))' "$report"
 
-results="$RUNNER_TEMP/testkube-results/platform-go-module-guards"
-mkdir -p "$results"
-testkube run testworkflow platform-go-module-guards --watch --tag "git-sha=$GITHUB_SHA" \
-  --config "revision=$GITHUB_SHA" --config "expectedRevision=$GITHUB_SHA" \
-  --download-artifacts --download-dir "$results" | tee "$results/console.log"
-revision="$(find "$results" -name revision.txt -type f -print -quit)"
-test -n "$revision"
-test "$(cat "$revision")" = "$GITHUB_SHA"
-module_log="$(find "$results" -name module-guards.log -type f -print -quit)"
+for suite in platform-go-module-guards platform-go-regressions; do
+  results="$RUNNER_TEMP/testkube-results/$suite"
+  mkdir -p "$results"
+  testkube run testworkflow "$suite" --watch --tag "git-sha=$GITHUB_SHA" \
+    --config "revision=$GITHUB_SHA" --config "expectedRevision=$GITHUB_SHA" \
+    --download-artifacts --download-dir "$results" | tee "$results/console.log"
+  revision="$(find "$results" -name revision.txt -type f -print -quit)"
+  test -n "$revision"
+  test "$(cat "$revision")" = "$GITHUB_SHA"
+done
+module_log="$(find "$RUNNER_TEMP/testkube-results/platform-go-module-guards" -name module-guards.log -type f -print -quit)"
 test -n "$module_log"
 grep -E '^CHECKED [0-9]+ tidy Go modules$' "$module_log"
 grep -F 'PASS: root pin/replacement, exact upstream identity' "$module_log"
-bash tests/testkube/run-go-ci.sh
+go_report="$(find "$RUNNER_TEMP/testkube-results/platform-go-regressions" -name go.jsonl -type f -print -quit)"
+test -n "$go_report"
+jq -Rne 'any(inputs; (try fromjson catch null) |
+  .Action == "pass" and .Test == "TestPinnedImageProbe" and
+  .Package == "github.com/devantler-tech/platform/scripts/prove-longhorn-ui-readonly")' "$go_report"

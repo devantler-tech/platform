@@ -4,13 +4,13 @@
 guards, and complete Go regressions in Testkube on pull requests and merge
 groups. The [manual Testkube workflow](../../.github/workflows/testkube.yaml)
 uses the same runner setup and suite scripts. Use **Actions → Testkube → Run
-workflow** to select a branch and run the complete comparison, the Go
-regressions, or Go race coverage. The job starts a standalone Testkube runner
-in a disposable KSail cluster on a GitHub-hosted runner.
+workflow** to run the Go and SMTP regressions and collect a Go race coverage
+report for a selected branch. The job starts a standalone Testkube runner in
+a disposable KSail cluster on a GitHub-hosted runner.
 
 Open the Testkube job log to see the revision checks and Go test results. Download
 the `testkube-results-*` artifact to inspect the console output, tested commit,
-and Go JSON events. The complete comparison supplies an incorrect expected
+and Go JSON events. The workflow supplies an incorrect expected
 commit to the SMTP suite and verifies that Actions receives a failed command.
 It then runs the suite on the event's checked-out commit and requires the
 passing test report.

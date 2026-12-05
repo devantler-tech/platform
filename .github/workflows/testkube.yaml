@@ -2,12 +2,6 @@
 name: Testkube
 "on":
   workflow_dispatch:
-    inputs:
-      mode:
-        description: Go test suite
-        type: choice
-        default: comparison
-        options: [comparison, regressions, race-coverage]
 
 permissions:
   contents: read
@@ -55,23 +49,14 @@ jobs:
           version: ${{ env.TESTKUBE_VERSION }}
           namespace: testkube
 
-      - name: Run the selected Testkube Go suite
+      - name: Run revision-bound Go and SMTP suites
+        run: bash tests/testkube/run-go-suites.sh
+
+      - name: Run Go race coverage in Testkube
         id: testkube
-        env:
-          MODE: ${{ inputs.mode }}
-        run: |
-          case "$MODE" in
-            regressions) bash tests/testkube/run-go-ci.sh ;;
-            race-coverage) bash tests/testkube/run-go-coverage.sh ;;
-            comparison)
-              bash tests/testkube/run-go-suites.sh
-              bash tests/testkube/run-go-coverage.sh
-              ;;
-            *) exit 2 ;;
-          esac
+        run: bash tests/testkube/run-go-coverage.sh
 
       - name: Verify the report is available to GitHub Actions
-        if: ${{ inputs.mode != 'regressions' }}
         env:
           COVERAGE_FILE: ${{ steps.testkube.outputs.coverage-file }}
         run: test -s "$COVERAGE_FILE"
