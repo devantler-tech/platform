@@ -80,6 +80,8 @@ func main() {
 		authorization = authorizeCorootPrometheusObservation(os.Getenv)
 	case observeCorootApplicationOperation:
 		authorization = authorizeCorootApplicationObservation(os.Getenv)
+	case observeSPIREOrphan, retireSPIREOrphan:
+		_, authorization = authorizeSPIREOrphan(os.Getenv, operation)
 	case fleetDMMySQLObservationOperation:
 		authorization = authorizeFleetDMMySQLObservation(os.Getenv)
 	case rustFSObserveOperation:
@@ -422,6 +424,21 @@ func main() {
 			if !member.Leader && receipt.Disks[i].Digest != "" {
 				fmt.Printf("COROOT_KEEPER_FOLLOWER=QUALIFIED ordinal=%d digest=%s\n", i, receipt.Disks[i].Digest)
 			}
+		}
+		return
+	}
+	if operation == observeSPIREOrphan || operation == retireSPIREOrphan {
+		confirmation, _ := authorizeSPIREOrphan(os.Getenv, operation)
+		c := client{run: execute, context: "admin@prod"}
+		digest, retired, err := runSPIREOrphan(ctx, c, nil, os.Getenv("HCLOUD_TOKEN"), os.Getenv("GITHUB_SHA"), operation, confirmation)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Orphaned SPIRE storage verification held")
+			os.Exit(1)
+		}
+		if operation == observeSPIREOrphan {
+			fmt.Printf("SPIRE_ORPHAN=VERIFIED provider=ABSENT retainedPV=VERIFIED claimAbsent=%t writes=0 confirmation=%s\n", retired, digest)
+		} else {
+			fmt.Printf("SPIRE_ORPHAN=RETIRED provider=ABSENT retainedPV=VERIFIED claimAbsent=%t\n", retired)
 		}
 		return
 	}
