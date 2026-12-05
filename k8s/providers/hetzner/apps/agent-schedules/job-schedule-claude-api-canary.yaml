@@ -71,6 +71,8 @@ spec:
               value: /invocation/token
             - name: KAGENT_SCHEDULER_USER
               value: system:serviceaccount:agentic-engineer:claude-api-canary
+            - name: KAGENT_REQUIRE_BOUND_ACTIVATION
+              value: "true"
             # Keep the create idempotent when Flux replaces the Job.
             - name: REQUEST_ID
               value: claude-api-improver-native-canary-v1
