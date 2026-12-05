@@ -9,6 +9,7 @@ import (
 
 const (
 	fixtureWriterJournalFile    = "paired-fixture-journal-writer.json"
+	fixtureJournalControlFile   = "paired-fixture-journal-control.json"
 	fixtureJournalCustodySecret = "portal-removal-fixture-journal-custody"
 )
 
@@ -18,12 +19,13 @@ type pairedFixtureJournalCredential struct {
 }
 
 type pairedFixtureJournalCustody struct {
-	Account     string                         `json:"account"`
-	Bucket      string                         `json:"bucket"`
-	IndexKey    string                         `json:"indexKey"`
-	EnvelopeKey string                         `json:"envelopeKey"`
-	Writer      pairedFixtureJournalCredential `json:"writer"`
-	Reader      pairedFixtureJournalCredential `json:"reader"`
+	Account       string                         `json:"account"`
+	Bucket        string                         `json:"bucket"`
+	ControlBucket string                         `json:"controlBucket"`
+	IndexKey      string                         `json:"indexKey"`
+	EnvelopeKey   string                         `json:"envelopeKey"`
+	Writer        pairedFixtureJournalCredential `json:"writer"`
+	Reader        pairedFixtureJournalCredential `json:"reader"`
 }
 
 type pairedFixtureJournalWriteInput struct {
@@ -36,8 +38,8 @@ type pairedFixtureJournalWriteInput struct {
 	RemovedCreated time.Time            `json:"removedCreatedAt"`
 }
 
-func (k client) readPairedFixtureJournalCustody(bucketScope string) (pairedFixtureJournalCustody, error) {
-	if !pairedReplaySHA256.MatchString(bucketScope) {
+func (k client) readPairedFixtureJournalCustody(bucketScope, controlScope string) (pairedFixtureJournalCustody, error) {
+	if !pairedReplaySHA256.MatchString(bucketScope) || !pairedReplaySHA256.MatchString(controlScope) || bucketScope == controlScope {
 		return pairedFixtureJournalCustody{}, refusal{"fixture-journal-bucket-scope"}
 	}
 	secret, err := k.get(sourceNamespace, "secrets", fixtureJournalCustodySecret)
@@ -50,7 +52,8 @@ func (k client) readPairedFixtureJournalCustody(bucketScope string) (pairedFixtu
 	}
 	var custody pairedFixtureJournalCustody
 	if !readPairedRestoreInput(strings.NewReader(decodedFixtureSecret(secret, "custody.json")), &custody) ||
-		!custody.valid() || pairedPolicyDigest([]byte(custody.Account+"/"+custody.Bucket)) != bucketScope {
+		!custody.valid() || pairedPolicyDigest([]byte(custody.Account+"/"+custody.Bucket)) != bucketScope ||
+		pairedPolicyDigest([]byte(custody.Account+"/"+custody.ControlBucket)) != controlScope {
 		return pairedFixtureJournalCustody{}, refusal{"fixture-journal-custody"}
 	}
 	return custody, nil
@@ -58,6 +61,7 @@ func (k client) readPairedFixtureJournalCustody(bucketScope string) (pairedFixtu
 
 func (custody pairedFixtureJournalCustody) valid() bool {
 	return pairedJournalAccount.MatchString(custody.Account) && fixtureJournalBucket.MatchString(custody.Bucket) &&
+		fixtureJournalBucket.MatchString(custody.ControlBucket) && custody.ControlBucket != custody.Bucket &&
 		validFixtureJournalCredential(custody.Writer.Access) && validFixtureJournalCredential(custody.Writer.Secret) &&
 		validFixtureJournalCredential(custody.Reader.Access) && validFixtureJournalCredential(custody.Reader.Secret) &&
 		custody.Writer.Access != custody.Reader.Access && custody.Writer.Secret != custody.Reader.Secret &&
@@ -93,6 +97,11 @@ func writePairedFixtureJournalInputs(archives, runner *os.Root, receipt pairedFi
 		return err
 	}
 	if err := writePrivateFixtureJournal(runner, fixtureReplayJournalFile, reader); err != nil {
+		_ = runner.Remove(fixtureWriterJournalFile)
+		return err
+	}
+	if err := writePrivateFixtureJournal(runner, fixtureJournalControlFile, custody.ControlBucket); err != nil {
+		_ = runner.Remove(fixtureReplayJournalFile)
 		_ = runner.Remove(fixtureWriterJournalFile)
 		return err
 	}

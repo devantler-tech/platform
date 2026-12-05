@@ -69,7 +69,7 @@ func TestPairedFixtureJournalRefusesUnboundInputsWithoutWritingFiles(t *testing.
 			if err := writePairedFixtureJournalInputs(archives, runner, receipt, custody, scope); err == nil {
 				t.Fatal("unbound journal inputs were accepted")
 			}
-			for _, name := range []string{fixtureWriterJournalFile, fixtureReplayJournalFile} {
+			for _, name := range []string{fixtureWriterJournalFile, fixtureReplayJournalFile, fixtureJournalControlFile} {
 				if _, err := runner.Stat(name); !errors.Is(err, os.ErrNotExist) {
 					t.Fatal("unbound inputs changed the runner projection files")
 				}
@@ -98,14 +98,18 @@ func TestPairedFixtureJournalDoesNotReplaceAnExistingReaderProjection(t *testing
 func TestPairedFixtureJournalCustodyRequiresTheApprovedBucketAndNamedSecret(t *testing.T) {
 	_, _, _, custody, _ := fixtureJournalProjectionInputs(t)
 	wantScope := pairedPolicyDigest([]byte(custody.Account + "/" + custody.Bucket))
+	controlScope := pairedPolicyDigest([]byte(custody.Account + "/" + custody.ControlBucket))
 	for _, trial := range []struct {
-		name, namespace, scope string
-		want                   bool
+		name, namespace, scope, control string
+		want                            bool
 	}{
-		{"registered journal", sourceNamespace, wantScope, true},
-		{"foreign namespace", "customer-fixture", wantScope, false},
-		{"foreign bucket", sourceNamespace, strings.Repeat("3", 64), false},
-		{"missing registered scope", sourceNamespace, "", false},
+		{"registered journal", sourceNamespace, wantScope, controlScope, true},
+		{"foreign namespace", "customer-fixture", wantScope, controlScope, false},
+		{"foreign bucket", sourceNamespace, strings.Repeat("3", 64), controlScope, false},
+		{"wrong control", sourceNamespace, wantScope, strings.Repeat("4", 64), false},
+		{"missing registered scope", sourceNamespace, "", controlScope, false},
+		{"missing control scope", sourceNamespace, wantScope, "", false},
+		{"duplicate scope", sourceNamespace, wantScope, wantScope, false},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
 			config, err := json.Marshal(custody)
@@ -122,13 +126,13 @@ func TestPairedFixtureJournalCustodyRequiresTheApprovedBucketAndNamedSecret(t *t
 				t.Fatal(err)
 			}
 			k := client{ctx: t.Context(), command: func(_ context.Context, args []string, _ []byte) ([]byte, error) {
-				if trial.scope == "" || !slices.Contains(args, sourceNamespace) ||
+				if trial.scope == "" || trial.control == "" || trial.scope == trial.control || !slices.Contains(args, sourceNamespace) ||
 					!slices.Contains(args, "secrets") || !slices.Contains(args, fixtureJournalCustodySecret) {
 					t.Fatal("looked up a credential outside the bound journal scope")
 				}
 				return returnedSecret, nil
 			}}
-			got, err := k.readPairedFixtureJournalCustody(trial.scope)
+			got, err := k.readPairedFixtureJournalCustody(trial.scope, trial.control)
 			if (err == nil) != trial.want || (trial.want && got != custody) {
 				t.Fatal("the credential was not confined to the registered journal")
 			}
@@ -153,7 +157,7 @@ func fixtureJournalProjectionInputs(t *testing.T) (*os.Root, *os.Root, pairedFix
 	}
 	receipt := pairedFixtureSourceReceipt{Run: "5678", UsersSHA256: pairedPolicyDigest([]byte(pairedPortalFixtureUsers))}
 	custody := pairedFixtureJournalCustody{
-		Account: "0123456789abcdef0123456789abcdef", Bucket: "journal-fixture",
+		Account: "0123456789abcdef0123456789abcdef", Bucket: "journal-fixture", ControlBucket: "control-fixture",
 		IndexKey: strings.Repeat("1", 64), EnvelopeKey: strings.Repeat("2", 64),
 		Writer: pairedFixtureJournalCredential{Access: "write-fixture", Secret: "write-secret"},
 		Reader: pairedFixtureJournalCredential{Access: "read-fixture", Secret: "read-secret"},
