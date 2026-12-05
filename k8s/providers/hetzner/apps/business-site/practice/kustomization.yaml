@@ -1,6 +1,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
+  - tenant.yaml
   - service-account-secrets.yaml
   - secret-store.yaml
   - external-secret-db-migrator.yaml
@@ -12,3 +13,6 @@ resources:
   - cilium-network-policy-db.yaml
   - cilium-network-policy-db-coroot.yaml
   - cilium-network-policy-bookkeeper-dns-visibility.yaml
+  # The signed site release migrates this database with its own inputs.
+  - external-secret-practice-migration.yaml
+  - cilium-network-policy-practice-migration.yaml
