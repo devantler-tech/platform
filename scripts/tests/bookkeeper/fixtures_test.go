@@ -25,7 +25,7 @@ func render(t *testing.T, paths ...string) []map[string]any {
 	}
 	out, err := exec.Command("kubectl", "kustomize", filepath.Join(root(), path)).CombinedOutput()
 	if err != nil {
-		t.Fatalf("render production apps: %v: %s", err, out)
+		t.Fatalf("render %s: %v: %s", path, err, out)
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(out))
 	var objects []map[string]any

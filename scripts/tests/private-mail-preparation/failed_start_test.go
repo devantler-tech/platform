@@ -6,7 +6,7 @@ import "testing"
 // replace a failed one, and only an init container that may not restart fails its Pod.
 // The server itself restarts in place.
 func TestAFailedStartIsReplacedByTheDeployedTemplate(t *testing.T) {
-	for _, path := range []string{"k8s/providers/hetzner/apps"} {
+	for _, path := range []string{productionInfrastructure} {
 		spec := mapping(t, object(t, render(t, path), "StatefulSet", "private-mail")["spec"])
 		if policy := spec["podManagementPolicy"]; policy != nil && policy != "OrderedReady" {
 			t.Fatalf("%s: the policy cannot change on the live object", path)

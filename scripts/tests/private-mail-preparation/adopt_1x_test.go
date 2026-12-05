@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	servingOverlay = "k8s/providers/hetzner/apps/mail/server"
-	overlay1x      = "k8s/providers/hetzner/apps/mail"
+	servingOverlay = "k8s/providers/hetzner/infrastructure/stalwart/server"
+	overlay1x      = "k8s/providers/hetzner/infrastructure/stalwart"
 	image1x        = "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:"
 )
 
@@ -115,8 +115,8 @@ func TestTheEarlierClaimsAreRetainedWithoutAPod(t *testing.T) {
 	}
 }
 
-// The overlay changes the server's Pod, the earlier claims' health and backup markers and the check's
-// arguments. Everything else, the claims included, stays what it is today.
+// The overlay changes the server's Pod, the earlier claims' health and backup markers,
+// the check's arguments, and top-level prune protection during the Flux handoff.
 func TestThe1xOverlayChangesNothingElse(t *testing.T) {
 	today, overlay := render(t, servingOverlay), render(t, overlay1x)
 	if len(today) != len(overlay) {
@@ -124,7 +124,18 @@ func TestThe1xOverlayChangesNothingElse(t *testing.T) {
 	}
 	for i, want := range today {
 		got := overlay[i]
-		name := fmt.Sprint(want["kind"], "/", mapping(t, want["metadata"])["name"])
+		wantMetadata := mapping(t, want["metadata"])
+		gotMetadata := mapping(t, got["metadata"])
+		const pruneAnnotation = "kustomize.toolkit.fluxcd.io/prune"
+		gotAnnotations, _ := gotMetadata["annotations"].(map[string]any)
+		wantAnnotations, _ := wantMetadata["annotations"].(map[string]any)
+		if gotAnnotations[pruneAnnotation] == "disabled" && wantAnnotations[pruneAnnotation] == nil {
+			delete(gotAnnotations, pruneAnnotation)
+			if len(gotAnnotations) == 0 && wantAnnotations == nil {
+				delete(gotMetadata, "annotations")
+			}
+		}
+		name := fmt.Sprint(want["kind"], "/", wantMetadata["name"])
 		switch name {
 		case "StatefulSet/private-mail":
 			mailPod(t, today)["initContainers"], mailPod(t, overlay)["initContainers"] = nil, nil
@@ -149,7 +160,7 @@ func TestThe1xOverlayChangesNothingElse(t *testing.T) {
 
 // The server's version, its Pod and its image change together, in one revision.
 func TestProductionSelectsOneServerGeneration(t *testing.T) {
-	objects := render(t, "k8s/providers/hetzner/apps")
+	objects := render(t, productionInfrastructure)
 	arguments, _ := mailContainer(t, objects, "initContainers", "configure")["args"].([]any)
 	adopts := slices.Contains(arguments, any("--runtime-version=1.2.1"))
 	if adopts != slices.Contains(arguments, any("--migrated-store")) {
@@ -206,7 +217,7 @@ func removesTheMarkOf(t *testing.T) string {
 // While 1.2.1 serves, the 0.16.27 Pod that a revert would start must refuse the old store.
 // The way back unmarks it in the change that stops 1.2.1, and nowhere else.
 func TestThe016PodRefusesTheOldStoreWhile1xServes(t *testing.T) {
-	arguments, _ := mailContainer(t, render(t, "k8s/providers/hetzner/apps"), "initContainers", "configure")["args"].([]any)
+	arguments, _ := mailContainer(t, render(t, productionInfrastructure), "initContainers", "configure")["args"].([]any)
 	if removed := removesTheMarkOf(t); removed != "" && slices.Contains(arguments, any("--runtime-version=1.2.1")) {
 		t.Fatalf("a revert would start 0.16.27 on the store that %s retired", removed)
 	}

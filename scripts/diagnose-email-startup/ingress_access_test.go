@@ -18,7 +18,7 @@ type ingressRoundTrip func(*http.Request) (*http.Response, error)
 func (f ingressRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestIngressPublicProbeHasFixedTargetAndRefusesRedirectsOrLargeBodies(t *testing.T) {
-	raw, err := os.ReadFile("../../k8s/bases/apps/mail/server/stateful-set.yaml")
+	raw, err := os.ReadFile("../../k8s/bases/infrastructure/stalwart/server/stateful-set.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

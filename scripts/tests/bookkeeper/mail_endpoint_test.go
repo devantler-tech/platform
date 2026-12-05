@@ -19,8 +19,9 @@ import (
 // JMAP clients must use the pinned host even when the route also serves
 // another name.
 func TestJMAPRemainsReachableThroughTheGateway(t *testing.T) {
-	apps := render(t)
-	route := object(t, apps, "HTTPRoute", "private-mail", "private-mail")
+	infrastructure := render(t, "k8s/providers/hetzner/infrastructure")
+	production := append(render(t), infrastructure...)
+	route := object(t, infrastructure, "HTTPRoute", "private-mail", "private-mail")
 	hostnames, _ := field(t, route, "spec", "hostnames").([]any)
 	const jmapHost = "stalwart.platform.devantler.tech"
 	domain := productionDomain(t)
@@ -36,7 +37,7 @@ func TestJMAPRemainsReachableThroughTheGateway(t *testing.T) {
 		t.Fatalf("the mail route must serve the pinned JMAP host %s, got %v", jmapHost, hostnames)
 	}
 	// The session names Stalwart's public URL, so that URL must be this host.
-	stalwart := object(t, apps, "StatefulSet", "private-mail", "private-mail")
+	stalwart := object(t, infrastructure, "StatefulSet", "private-mail", "private-mail")
 	publicURL := ""
 	containers, _ := field(t, stalwart, "spec", "template", "spec", "containers").([]any)
 	for _, item := range containers {
@@ -77,7 +78,7 @@ func TestJMAPRemainsReachableThroughTheGateway(t *testing.T) {
 		}
 	}
 
-	for _, item := range apps {
+	for _, item := range production {
 		if item["kind"] != "DNSEndpoint" {
 			continue
 		}
@@ -93,7 +94,7 @@ func TestJMAPRemainsReachableThroughTheGateway(t *testing.T) {
 	// The Gateway reaches the mail server's client adapter as Cilium's ingress
 	// identity. The collector's traffic arrives that way, so it needs no grant of
 	// its own into private-mail.
-	server := object(t, apps, "CiliumNetworkPolicy", "private-mail", "private-mail")
+	server := object(t, infrastructure, "CiliumNetworkPolicy", "private-mail", "private-mail")
 	ingress, _ := field(t, server, "spec", "ingress").([]any)
 	admitsGateway := false
 	for _, entry := range ingress {
@@ -105,7 +106,7 @@ func TestJMAPRemainsReachableThroughTheGateway(t *testing.T) {
 	if !admitsGateway {
 		t.Fatal("the mail server must admit the Gateway, the collector's only path to JMAP")
 	}
-	for _, item := range apps {
+	for _, item := range production {
 		metadata, _ := item["metadata"].(map[string]any)
 		if item["kind"] != "CiliumNetworkPolicy" || metadata["namespace"] != "private-mail" {
 			continue
