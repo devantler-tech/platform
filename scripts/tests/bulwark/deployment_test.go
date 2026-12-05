@@ -52,7 +52,12 @@ func productionLayers(t *testing.T) []layer {
 	for i := 0; i < len(paths); i++ {
 		objects := render(t, "k8s/"+paths[i])
 		if len(objects) == 0 {
-			t.Fatalf("layer %s renders nothing", paths[i])
+			switch paths[i] {
+			case "clusters/prod/tests/bootstrap", "clusters/prod/tests/infrastructure-controllers", "clusters/prod/tests/infrastructure":
+				// These test layers are valid empty inventories until a suite is added.
+			default:
+				t.Fatalf("layer %s renders nothing", paths[i])
+			}
 		}
 		layers = append(layers, layer{paths[i], objects})
 		for _, item := range objects {

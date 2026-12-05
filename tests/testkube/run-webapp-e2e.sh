@@ -9,11 +9,7 @@ test "$(git -C "$root" rev-parse --verify HEAD)" = "$GITHUB_SHA"
 
 results="$RUNNER_TEMP/testkube-results/webapp-e2e"
 mkdir -p "$results"
-helm upgrade --install testkube \
-  oci://us-east1-docker.pkg.dev/testkube-cloud-372110/testkube/testkube@sha256:f514a88d4bdc157871912e36df300f080cd4587175d51382f111f6973acb7e7d \
-  --kubeconfig "$KUBECONFIG" --kube-context "$context" \
-  --namespace testkube --create-namespace --wait --timeout 5m \
-  --values "$root/tests/testkube/runner-values.yaml" 2>&1 | tee "$results/runner.log"
+bash "$root/tests/testkube/install-runner.sh" "$context" 2>&1 | tee "$results/runner.log"
 kubectl --kubeconfig "$KUBECONFIG" --context "$context" --namespace testkube \
   apply -k "$root/k8s/bases/tests/webapp"
 testkube run testworkflow platform-webapp-e2e --namespace testkube --watch --tag "git-sha=$GITHUB_SHA" \
