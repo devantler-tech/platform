@@ -868,11 +868,11 @@ func TestRehearsalReportsRefusedRowsInReviewedWordsOnly(t *testing.T) {
 	}
 }
 
-// What the rehearsal runs is what production's activation runs: the arguments, in order,
-// where each step sees the two volumes, and the migration's memory.
+// The rehearsal's setup and server are still production's: the arguments, where the setup
+// sees its volume, and the resources.
 func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 	i := rehearsalInvocation(t)
-	output, err := exec.CommandContext(t.Context(), "kubectl", "kustomize", "../../k8s/providers/hetzner/apps/private-mail-1x").Output()
+	output, err := exec.CommandContext(t.Context(), "kubectl", "kustomize", "../../k8s/providers/hetzner/apps/mail").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -893,7 +893,8 @@ func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 		}
 	}
 	names := map[string]string{"data": "v2-data", migratedClaim: "data-1x"}
-	steps := []object{rehearsalMigrate(i, fixtureV1Image), rehearsalSetup(i, fixtureV1Image), rehearsalRetire(i, fixtureV1Image)}
+	// The migration and the retirement are done and gone from production.
+	steps := []object{rehearsalSetup(i, fixtureV1Image)}
 	if len(overlay) != len(steps) {
 		t.Fatalf("the overlay has %d steps before its server", len(overlay))
 	}
@@ -918,15 +919,14 @@ func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 			want = declared
 		}
 		arguments, _ := overlay[n]["args"].([]any)
-		line := fmt.Sprint(append(slices.Clone(want), arguments...)...)
-		ran := fmt.Sprint(command...)
-		if n == 0 {
-			ran, line = fmt.Sprint(command[2]), strings.Join(strings.Fields(fmt.Sprintln(append(slices.Clone(want), arguments...)...)), " ")
-			if !strings.Contains(ran, line+" ||") || fmt.Sprint(arguments) != fmt.Sprint(migrateArguments) {
-				t.Errorf("the rehearsal does not run %s", line)
-			}
-		} else if ran != line {
-			t.Errorf("the rehearsal runs %s, and production %s", ran, line)
+		// The independent rehearsal uses local authentication without Dex.
+		issuer := slices.Index(arguments, any("--oidc-issuer=https://dex.platform.devantler.tech"))
+		if issuer < 0 {
+			t.Fatal("the serving overlay must declare the reviewed Dex issuer")
+		}
+		localArgs := slices.Delete(slices.Clone(arguments), issuer, issuer+1)
+		if expected := append(slices.Clone(want), localArgs...); !reflect.DeepEqual(command, expected) {
+			t.Errorf("the rehearsal runs %q, want %q", command, expected)
 		}
 		if got, want := volumes(step), volumes(overlay[n]); !reflect.DeepEqual(got, want) {
 			t.Errorf("step %d sees %v, and production %v", n, got, want)
@@ -937,6 +937,9 @@ func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 	}
 	if got, want := child(items(child(rehearsalServer(i, fixtureV1Image), "spec"), "containers")[0], "resources"), child(servers[0], "resources"); text(servers[0], "name") != "private-mail" || !reflect.DeepEqual(got, want) {
 		t.Errorf("the server has %v, and production %v", got, want)
+	}
+	if line := strings.TrimSpace(fmt.Sprintln(append([]any{"/usr/local/bin/private-mail-bootstrap", "migrate"}, migrateArguments...)...)); !strings.Contains(migrateScript, line+" ||") {
+		t.Errorf("the migration does not run %s", line)
 	}
 	// Nothing but the arguments selects the version, as in production.
 	secret, err := setupSecret(i, mailAccounts{})
@@ -949,7 +952,7 @@ func TestRehearsalTakesTheDeclaredNamesFromTheCopy(t *testing.T) {
 	domains := []object{{"id": "b", "name": "devantler.tech"}}
 	accounts := func() []object { return items(object{"list": copiedAccountsFixture()}, "list") }
 	found, err := declaredAccounts(accounts(), domains)
-	if err != nil || !reflect.DeepEqual(found, mailAccounts{"devantler.tech", "ned", "synthetic-agent", "synthetic-operator", []string{"former@devantler.tech"}}) {
+	if err != nil || !reflect.DeepEqual(found, mailAccounts{domain: "devantler.tech", maintainer: "ned", agent: "synthetic-agent", administrator: "synthetic-operator", aliases: []string{"former@devantler.tech"}}) {
 		t.Fatalf("%+v: %v", found, err)
 	}
 	for name, change := range map[string]func([]object) []object{
@@ -976,6 +979,42 @@ func TestRehearsalTakesTheDeclaredNamesFromTheCopy(t *testing.T) {
 }
 
 // Each guard of the workflow is run as it is written.
+func TestRehearsalPreservesTheAgentAlias(t *testing.T) {
+	for _, enabledField := range []string{"enable", "enabled"} {
+		t.Run(enabledField, func(t *testing.T) {
+			domains := []object{{"id": "b", "name": "devantler.tech"}}
+			accounts := items(object{"list": copiedAccountsFixture()}, "list")
+			alias := object{enabledField: true, "name": "agents", "domainId": "b", "description": nil}
+			child(accounts[1], "aliases")["0"] = alias
+			copied, err := declaredAccounts(accounts, domains)
+			if err != nil {
+				t.Fatalf("restored agent alias was refused: %v", err)
+			}
+			inputs, err := setupSecret(rehearsalInvocation(t), copied)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var settings struct {
+				Agent        string   `json:"agent"`
+				AgentAliases []string `json:"agentAliases"`
+			}
+			err = json.Unmarshal([]byte(text(child(inputs, "stringData"), "settings.json")), &settings)
+			if err != nil || settings.Agent != "synthetic-agent" || !reflect.DeepEqual(settings.AgentAliases, []string{"agents"}) {
+				t.Fatal("the recovery settings lost the alias or changed the agent's identity")
+			}
+			alias[enabledField] = false
+			if _, err := declaredAccounts(accounts, domains); err == nil {
+				t.Fatal("the rehearsal would re-enable a disabled agent alias")
+			}
+			alias[enabledField] = true
+			alias["domainId"] = "foreign"
+			if _, err := declaredAccounts(accounts, domains); err == nil {
+				t.Fatal("the rehearsal accepted an alias on another domain")
+			}
+		})
+	}
+}
+
 func TestRehearsalWorkflowGuards(t *testing.T) {
 	raw, err := os.ReadFile("../../.github/workflows/verify-email-data-recovery.yaml")
 	if err != nil {
@@ -1012,8 +1051,8 @@ func TestRehearsalWorkflowGuards(t *testing.T) {
 		}
 	}
 	last := job.Steps[len(job.Steps)-1]
-	if last.Env["EMAIL_RECOVERY_APP_PASSWORD"] != "${{ inputs.confirm != '"+rehearsalConfirm+"' && secrets.EMAIL_RECOVERY_APP_PASSWORD || '' }}" {
-		t.Fatal("the rehearsal is given the app password")
+	if last.Env["EMAIL_RECOVERY_APP_PASSWORD"] != mailboxRecoverySecretScope {
+		t.Fatal("the app password is available outside the restore proof and its preflight")
 	}
 	run := func(script string, env map[string]string) (string, error) {
 		command := exec.CommandContext(t.Context(), "bash", "-c", script) // #nosec G204 -- the workflow's own step.
@@ -1024,7 +1063,7 @@ func TestRehearsalWorkflowGuards(t *testing.T) {
 		return string(output), err
 	}
 	guard := scripts["Require the confirmed first-attempt main dispatch"]
-	for confirm, want := range map[string]bool{rehearsalConfirm: true, "verify-email-data-recovery": true, recoveryPreflightConfirm: true, rehearsalConfirm + "x": false, "": false} {
+	for confirm, want := range map[string]bool{rehearsalConfirm: true, "verify-email-data-recovery": true, recoveryPreflightConfirm: true, mailboxBackupConfirm: true, rehearsalConfirm + "x": false, "": false} {
 		env := confirmedInvocation()
 		env["CONFIRM"], env["PATH"] = confirm, os.Getenv("PATH")
 		if _, err := run(guard, env); (err == nil) != want {

@@ -87,10 +87,23 @@ jobs:
       - name: Validate the hosted runtime script
         run: |
           shellcheck scripts/tests/test-webapp-runtime-hosted.sh
+      - name: Set up the Testkube CLI
+        uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1
+        with:
+          version: "2.16.0"
+          namespace: testkube
       - name: 🧪 Exercise the real controller and restricted public application
+        id: webapp-runtime
         env:
           PREBUILT_CI_READ_TOKEN: ${{ github.token }}
         run: bash scripts/tests/test-webapp-runtime-hosted.sh
+      - name: Retain the WebApp end-to-end results
+        if: always() && steps.webapp-runtime.conclusion != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: testkube-webapp-e2e-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/testkube-results/webapp-e2e/
+          retention-days: 7
 
   validate-eks-authorization:
     name: 🔐 Validate Production Authorization
@@ -392,7 +405,7 @@ jobs:
         if: >-
           !cancelled() &&
           steps.normalize-sarif.outputs.sarif == 'ready'
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: ${{ runner.temp }}/kubescape.sarif
           # MUST match ci.yaml's category: Code Scanning dedupes and closes per

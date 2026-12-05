@@ -7,11 +7,13 @@ on:
     paths:
       - .github/workflows/publish-kagent-controller.yaml
       - scripts/kagent-controller/**
+      - scripts/kagent-harness/scheduled-invocation.patch
   push:
     branches: [main]
     paths:
       - .github/workflows/publish-kagent-controller.yaml
       - scripts/kagent-controller/**
+      - scripts/kagent-harness/scheduled-invocation.patch
   workflow_dispatch:
 
 permissions: {}
@@ -22,7 +24,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/devantler-tech/platform-kagent-controller
-  IMAGE_TAG: 1.0.0-startup-${{ github.sha }}
+  IMAGE_TAG: 1.0.1-startup-${{ github.sha }}
 
 jobs:
   verify:
@@ -47,7 +49,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: kagent-dev/kagent
-          ref: a08cde76ad6482dd758a4220b14213d79185ac30
+          ref: 558e3d761d8ed2b0d23bfef1867a9d1915210121
           path: upstream
           persist-credentials: false
       - name: Set up Go
@@ -57,6 +59,8 @@ jobs:
           cache: false
       - name: Apply reviewed startup patch
         run: git -C upstream apply --index --unidiff-zero --whitespace=error-all "${GITHUB_WORKSPACE}/scripts/kagent-controller/scheduled-startup.patch"
+      - name: Apply reviewed scheduled invocation patch
+        run: git -C upstream apply --index --unidiff-zero --whitespace=error-all "${GITHUB_WORKSPACE}/scripts/kagent-harness/scheduled-invocation.patch"
       - name: Test dispatch, storage and lifecycle
         working-directory: upstream/go
         run: |
@@ -67,7 +71,8 @@ jobs:
           test -d "${KUBEBUILDER_ASSETS}"
           go test -p 3 -timeout 8m \
             ./core/internal/controller/scheduledrun ./core/internal/database \
-            ./core/internal/service/session ./core/internal/grpcserver ./core/internal/substrate
+            ./core/internal/service/session ./core/internal/grpcserver ./core/internal/substrate \
+            ./core/internal/service/taskstore ./harness/runtime/a2a ./harness/claude/... ./adk/pkg/controllerclient
       - name: Build and smoke-test the image
         run: |
           set -euo pipefail
@@ -77,7 +82,7 @@ jobs:
             cd upstream/go
             # kagent's chart checks that the binary reports the release of its harness catalog.
             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
-              -ldflags '-X github.com/kagent-dev/kagent/go/core/internal/version.Version=1.0.0 -X github.com/kagent-dev/kagent/go/core/internal/version.GitCommit=a08cde76ad6482dd758a4220b14213d79185ac30 -X github.com/kagent-dev/kagent/go/core/internal/version.SubstrateVersion=1.0.0' \
+              -ldflags '-X github.com/kagent-dev/kagent/go/core/internal/version.Version=1.0.1 -X github.com/kagent-dev/kagent/go/core/internal/version.GitCommit=558e3d761d8ed2b0d23bfef1867a9d1915210121 -X github.com/kagent-dev/kagent/go/core/internal/version.SubstrateVersion=1.0.0' \
               -o "${context}/app" ./core/cmd/controller
           )
           docker build --platform linux/amd64 --tag "${IMAGE}:${IMAGE_TAG}" \
@@ -138,7 +143,7 @@ jobs:
           docker load --input "${file}"
           test "$(docker image inspect --format '{{.Id}}' "${IMAGE}:${IMAGE_TAG}")" = "${IMAGE_ID}"
       - name: Set up Cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:

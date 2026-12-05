@@ -91,6 +91,10 @@ func (j openBaoPairJournal) matchOpenBaoStageAsset(ctx context.Context, index in
 }
 
 func verifyOpenBaoDestinationsDetached(ctx context.Context, c client, destinations [2]openBaoStorageRebind) error {
+	return verifyOpenBaoDestinationSetDetached(ctx, c, destinations[:])
+}
+
+func verifyOpenBaoDestinationSetDetached(ctx context.Context, c client, destinations []openBaoStorageRebind) error {
 	attachments, err := c.list(ctx, "volumeattachments.storage.k8s.io", "")
 	if err != nil {
 		return err

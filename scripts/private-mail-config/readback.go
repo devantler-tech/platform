@@ -6,6 +6,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
@@ -95,7 +96,7 @@ func policyMatches(want, actual any, key string) bool {
 	// must not accept a trust that an earlier plan left in place. So are the
 	// advertised services, and the MTA-STS hosts: a stored POP3 entry or a host that
 	// is not declared must not survive.
-	case "match", "enabledPermissions", "disabledPermissions", "bind", "urlPrefix", "events", "roleIds", "defaultUserRoleIds", "defaultAdminRoleIds", "redirectUris", "postLogoutRedirectUris", "scopes", "grantTypes", "requireScopes", "key", "overrideProxyTrustedNetworks", "services", "mxHosts":
+	case "match", "enabledPermissions", "disabledPermissions", "bind", "urlPrefix", "events", "roleIds", "defaultUserRoleIds", "defaultAdminRoleIds", "redirectUris", "postLogoutRedirectUris", "scopes", "grantTypes", "requireScopes", "key", "overrideProxyTrustedNetworks", "services", "mxHosts", "acceptedAudiences", "oauthScopes":
 		return reflect.DeepEqual(want, actual)
 	}
 	if wm, ok := want.(map[string]any); ok {
@@ -117,8 +118,15 @@ func policyMatches(want, actual any, key string) bool {
 type management struct {
 	client *http.Client
 	// user defaults to the recovery administrator the bootstrap starts.
-	url, user, password string
+	url, user, password, apiKey string
 }
+
+// managementRequestError carries only a fixed diagnostic or an HTTP status.
+// The response body, endpoint and underlying transport error stay private.
+type managementRequestError string
+
+func (e managementRequestError) Error() string { return string(e) }
+func (e managementRequestError) Unwrap() error { return errConfiguration }
 
 func (m management) request(ctx context.Context, path string, body []byte) ([]byte, error) {
 	method := http.MethodGet
@@ -129,20 +137,27 @@ func (m management) request(ctx context.Context, path string, body []byte) ([]by
 	if err != nil {
 		return nil, errConfiguration
 	}
-	user := m.user
-	if user == "" {
-		user = "bootstrap"
+	if m.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+m.apiKey)
+	} else {
+		user := m.user
+		if user == "" {
+			user = "bootstrap"
+		}
+		req.SetBasicAuth(user, m.password)
 	}
-	req.SetBasicAuth(user, m.password)
 	req.Header.Set("Content-Type", "application/json")
 	response, err := m.client.Do(req)
 	if err != nil {
-		return nil, errConfiguration
+		return nil, managementRequestError("request failed")
 	}
 	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		return nil, managementRequestError(fmt.Sprintf("HTTP %d", response.StatusCode))
+	}
 	b, err := io.ReadAll(io.LimitReader(response.Body, 262145))
-	if err != nil || len(b) > 262144 || response.StatusCode != http.StatusOK {
-		return nil, errConfiguration
+	if err != nil || len(b) > 262144 {
+		return nil, managementRequestError("invalid response body")
 	}
 	return b, nil
 }
@@ -329,7 +344,7 @@ func (m management) verifyOperation(ctx context.Context, op operation, ids map[s
 				if op.Object == "Certificate" {
 					identity = policyMatches(fields["certificate"], actual["certificate"], "")
 				}
-				if op.Object == "Application" || op.Object == "Role" || op.Object == "MtaInboundThrottle" {
+				if op.Object == "Application" || op.Object == "Role" || op.Object == "MtaInboundThrottle" || op.Object == "Directory" {
 					identity = fields["description"] != nil && reflect.DeepEqual(fields["description"], actual["description"])
 				}
 				if op.Object == "OAuthClient" {

@@ -15,7 +15,7 @@ func podTemplateAnnotations(t *testing.T, objects []map[string]any) map[string]a
 // the base adds to that pod template must therefore still be present in
 // production, or the patch has started dropping it.
 func TestProductionRecoveryPatchKeepsBasePodTemplateAnnotations(t *testing.T) {
-	base := podTemplateAnnotations(t, render(t, "k8s/bases/infrastructure/vault-backup"))
+	base := podTemplateAnnotations(t, render(t, "k8s/bases/infrastructure/openbao/backup"))
 	production := podTemplateAnnotations(t, render(t, "k8s/providers/hetzner/infrastructure"))
 	for key, value := range base {
 		if production[key] != value {

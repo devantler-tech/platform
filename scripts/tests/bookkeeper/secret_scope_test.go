@@ -15,7 +15,7 @@ import (
 
 func TestReconciledSecretRolesCannotCrossEnvironments(t *testing.T) {
 	directory := captureBookkeeperReconciliation(t, collectorSecretFunction(t))
-	for environment, namespace := range map[string]string{"prod": "bookkeeper", "dev": "bookkeeper-dev"} {
+	for environment, namespace := range map[string]string{"prod": "business-site", "dev": "business-site-dev"} {
 		var policy struct {
 			Paths map[string]struct {
 				Capabilities []string `json:"capabilities"`
@@ -47,7 +47,7 @@ func TestReconciledSecretRolesCannotCrossEnvironments(t *testing.T) {
 
 func collectorSecretFunction(t *testing.T) []byte {
 	t.Helper()
-	objects := render(t, "k8s/bases/infrastructure/vault-config")
+	objects := render(t, "k8s/bases/infrastructure/openbao/config")
 	job := object(t, objects, "Job", "openbao", "vault-config")
 	containers := field(t, job, "spec", "template", "spec", "containers").([]any)
 	var script string

@@ -14,8 +14,8 @@ resources:
   - ../../../bases/infrastructure/cluster-secret-stores/ # ESO ↔ OpenBao
   - ../../../bases/infrastructure/external-secrets/ # ExternalSecrets (velero one is pruned below)
   - ../../../bases/infrastructure/gateway/ # central Gateway + HTTP→HTTPS redirect
-  - ../../../bases/infrastructure/vault-config/ # OpenBao configuration Job
-  - ../../../bases/infrastructure/vault-seed/ # OpenBao secret seeding
+  - ../../../bases/infrastructure/openbao/config/ # OpenBao configuration Job
+  - ../../../bases/infrastructure/openbao/seed/ # OpenBao secret seeding
   - cluster-issuers/
   #
   # --- Opt-in (enable together with the matching controller) --------------
@@ -29,7 +29,7 @@ resources:
   #   - ../../../bases/infrastructure/cluster-security-exceptions/  # Kubescape exceptions — needs controllers/kubescape
   #   - ../../../bases/infrastructure/tracing-policies/     # Tetragon TracingPolicy — needs controllers/tetragon
   # OpenBao raft-snapshot backups (needs controllers/velero + minio):
-  #   - ../../../bases/infrastructure/vault-backup/
+  #   - ../../../bases/infrastructure/openbao/backup/
   # KRO RGDs — Tenant (#1932) / WebApp (#1933) (needs controllers/kro):
   #   - ../../../bases/infrastructure/resource-graph-definitions/
 components:

@@ -22,7 +22,7 @@ a separate decision if direct outbound delivery cannot be established.
 
 ## Shared preparation resources
 
-The `k8s/bases/apps/private-mail` bundle supplies the shared storage and
+The `k8s/bases/apps/mail/server` bundle supplies the shared storage and
 initialization resources. The shared and local application layers omit mail;
 production includes this base through the administration bundle below. Rendering
 the base directly tests preparation, while the provider renders verify that only
@@ -48,7 +48,7 @@ messages, and must not be used as evidence that an existing volume is empty.
 
 ## Administration opt-in
 
-The separate `k8s/bases/apps/private-mail-administration` bundle inherits the
+The separate `k8s/bases/apps/mail/administration` bundle inherits the
 preparation resources. Production includes it with encrypted settings; the
 shared and local application layers keep mail disabled.
 Its initializer must finish and stop recovery before Kubernetes starts the
@@ -571,7 +571,7 @@ normal protected deployment and the exact declared rules on every node before a
 separate revision enables administration.
 
 That prerequisite also owns the namespace and claim through the storage-only
-`k8s/bases/apps/private-mail-storage` bundle. It starts no process and exposes no
+`k8s/bases/apps/mail/storage` bundle. It starts no process and exposes no
 service. Preparation and administration inherit those same persistent identities.
 When activation replaces the production storage-only reference, remove that direct
 reference so the inherited resources are declared only once. A failed activation

@@ -16,9 +16,9 @@ import (
 // its STALWART_PUBLIC_URL host in every session, whichever route host the
 // request used (#6662). The mail server's own load balancer
 // (private-mail/mail-server) carries SMTP, submission and IMAPS, never HTTPS.
-// The collector's URL and egress grant must name the pinned JMAP host even
-// when the route also serves another name.
-func TestCollectorReadsMailThroughTheGatewayRoute(t *testing.T) {
+// JMAP clients must use the pinned host even when the route also serves
+// another name.
+func TestJMAPRemainsReachableThroughTheGateway(t *testing.T) {
 	apps := render(t)
 	route := object(t, apps, "HTTPRoute", "private-mail", "private-mail")
 	hostnames, _ := field(t, route, "spec", "hostnames").([]any)
@@ -90,18 +90,6 @@ func TestCollectorReadsMailThroughTheGatewayRoute(t *testing.T) {
 		}
 	}
 
-	for _, namespace := range []string{"bookkeeper", "bookkeeper-dev"} {
-		objects := render(t, "k8s/providers/hetzner/apps/"+namespace)
-		release := object(t, objects, "HelmRelease", namespace, "bookkeeper")
-		if got := field(t, release, "spec", "values", "mail", "url"); got != "https://"+host {
-			t.Fatalf("%s: the collector must read JMAP at https://%s, got %v", namespace, host, got)
-		}
-		policy := object(t, objects, "CiliumNetworkPolicy", namespace, "bookkeeper")
-		if !egressNamesHostOnHTTPS(policy, host) {
-			t.Fatalf("%s: the collector's egress must admit %s on 443", namespace, host)
-		}
-	}
-
 	// The Gateway reaches the mail server's client adapter as Cilium's ingress
 	// identity. The collector's traffic arrives that way, so it needs no grant of
 	// its own into private-mail.
@@ -128,7 +116,7 @@ func TestCollectorReadsMailThroughTheGatewayRoute(t *testing.T) {
 			sources, _ := rule["fromEndpoints"].([]any)
 			for _, source := range sources {
 				labels, _ := field(t, source.(map[string]any), "matchLabels").(map[string]any)
-				if value, _ := labels["k8s:io.kubernetes.pod.namespace"].(string); strings.HasPrefix(value, "bookkeeper") {
+				if value, _ := labels["k8s:io.kubernetes.pod.namespace"].(string); value == "business-site" || value == "business-site-dev" {
 					t.Fatalf("%v admits the collector directly; it must use the Gateway", metadata["name"])
 				}
 			}
@@ -152,6 +140,13 @@ func ruleServing(t *testing.T, rules []any, path string) map[string]any {
 		for _, entry := range matches {
 			match, _ := entry.(map[string]any)
 			matcher, _ := match["path"].(map[string]any)
+			// The collector sends no Origin header. Its calls must work via
+			// the unconditional paths, without entering the browser's rule.
+			if len(match) == 2 && matcher != nil && reflect.DeepEqual(match["headers"], []any{map[string]any{
+				"name": "Origin", "value": "https://mail.${domain}",
+			}}) {
+				continue
+			}
 			kind, _ := matcher["type"].(string)
 			value, _ := matcher["value"].(string)
 			prefix := strings.TrimSuffix(value, "/")
@@ -173,25 +168,6 @@ func ruleServing(t *testing.T, rules []any, path string) map[string]any {
 		t.Fatalf("the mail route serves no %s", path)
 	}
 	return found
-}
-
-func egressNamesHostOnHTTPS(policy map[string]any, host string) bool {
-	spec, _ := policy["spec"].(map[string]any)
-	rules, _ := spec["egress"].([]any)
-	for _, entry := range rules {
-		rule, _ := entry.(map[string]any)
-		names, _ := rule["toFQDNs"].([]any)
-		named := false
-		for _, name := range names {
-			if reflect.DeepEqual(name, map[string]any{"matchName": host}) {
-				named = true
-			}
-		}
-		if named && reflect.DeepEqual(rule["toPorts"], []any{map[string]any{"ports": []any{map[string]any{"port": "443", "protocol": "TCP"}}}}) {
-			return true
-		}
-	}
-	return false
 }
 
 // productionDomain is the value Flux substitutes for ${domain} in production:

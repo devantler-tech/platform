@@ -25,33 +25,34 @@ trap cleanup EXIT
 # Scan preparation and administration explicitly with the same reviewed
 # exceptions as the platform gate, including the shared bundle in isolation.
 go -C "$root" run ./scripts/generate-kubescape-exceptions -o "$scratch/exceptions.json"
-for bundle in private-mail private-mail-administration private-mail-proxy-identity; do
-  ksail workload validate "$root/k8s/bases/apps/$bundle" --strict --ignore-missing-schemas=false
-  kubectl kustomize "$root/k8s/bases/apps/$bundle" >"$scratch/$bundle.yaml"
-  ksail workload scan "$scratch/$bundle.yaml" --no-render --framework nsa,mitre \
+for bundle in server administration client-identity/proxy; do
+  bundle_name=${bundle##*/}
+  ksail workload validate "$root/k8s/bases/apps/mail/$bundle" --strict --ignore-missing-schemas=false
+  kubectl kustomize "$root/k8s/bases/apps/mail/$bundle" >"$scratch/$bundle_name.yaml"
+  ksail workload scan "$scratch/$bundle_name.yaml" --no-render --framework nsa,mitre \
     --exceptions "$scratch/exceptions.json" --compliance-threshold 100 \
-    --format json -o "$scratch/$bundle-scan.json"
+    --format json -o "$scratch/$bundle_name-scan.json"
   jq -e '.summaryDetails.complianceScore == 100 and
-    (.summaryDetails.frameworks | length == 2)' "$scratch/$bundle-scan.json" >/dev/null
+    (.summaryDetails.frameworks | length == 2)' "$scratch/$bundle_name-scan.json" >/dev/null
 
   # Prove each enabled render rejects a real privileged-container regression.
   yq '(select(.kind == "StatefulSet").spec.template.spec.containers[0].securityContext.privileged) = true' \
-    "$scratch/$bundle.yaml" >"$scratch/$bundle-unsafe.yaml"
-  if ksail workload scan "$scratch/$bundle-unsafe.yaml" --no-render --framework nsa,mitre \
+    "$scratch/$bundle_name.yaml" >"$scratch/$bundle_name-unsafe.yaml"
+  if ksail workload scan "$scratch/$bundle_name-unsafe.yaml" --no-render --framework nsa,mitre \
     --exceptions "$scratch/exceptions.json" --compliance-threshold 100 \
-    --format json -o "$scratch/$bundle-unsafe.json" >"$scratch/$bundle-unsafe.log" 2>&1; then
+    --format json -o "$scratch/$bundle_name-unsafe.json" >"$scratch/$bundle_name-unsafe.log" 2>&1; then
     echo "FAIL: the enabled $bundle security scan accepted a privileged container" >&2
     exit 1
   fi
   jq -e '[.summaryDetails.frameworks[].controls["C-0057"].ResourceCounters.failedResources // 0] | any(. > 0)' \
-    "$scratch/$bundle-unsafe.json" >/dev/null
+    "$scratch/$bundle_name-unsafe.json" >/dev/null
 done
 
 # An opt-in route is rendered separately from infrastructure's admission rules.
 # Evaluate them together: schema validity alone missed an undeclared tile group.
 admission="$scratch/administration-admission"
 mkdir "$admission"
-cp "$scratch/private-mail-administration.yaml" "$admission/mail.yaml"
+cp "$scratch/administration.yaml" "$admission/mail.yaml"
 cp "$root/k8s/bases/infrastructure/cluster-policies/best-practices/restrict-homepage-service-groups.yaml" "$admission/policy.yaml"
 cat >"$admission/kustomization.yaml" <<'KUSTOMIZATION'
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -71,7 +72,7 @@ if ksail workload validate "$admission" --strict --ignore-missing-schemas=false 
 fi
 grep -Fq 'policy "restrict-homepage-service-groups" failed for HTTPRoute/private-mail/private-mail' \
   "$scratch/unlisted-group.log"
-cp "$scratch/private-mail.yaml" "$scratch/render.yaml"
+cp "$scratch/server.yaml" "$scratch/render.yaml"
 
 yq -er 'select(.kind == "ConfigMap" and .metadata.name == "private-mail-datastore").data."config.json"' \
   "$scratch/render.yaml" >"$scratch/config.json"
@@ -84,7 +85,7 @@ docker pull "$image" >/dev/null
 # and OCI runtime before any production rollout. A directory-only host runtime
 # cannot reproduce ConfigMap subPath file mounts, so this runs in the existing
 # Linux Docker proof alongside the server checks below.
-administration_image="$(yq -er 'select(.kind == "StatefulSet").spec.template.spec.containers[0].image' "$scratch/private-mail-administration.yaml")"
+administration_image="$(yq -er 'select(.kind == "StatefulSet").spec.template.spec.containers[0].image' "$scratch/administration.yaml")"
 mkdir "$scratch/tls"
 chmod 755 "$scratch/tls"
 printf 'disposable mount fixture\n' >"$scratch/tls/tls.crt"
@@ -92,9 +93,9 @@ printf 'disposable mount fixture\n' >"$scratch/tls/tls.key"
 chmod 644 "$scratch/tls/"*
 docker pull "$administration_image" >/dev/null
 for group in initContainers containers; do
-  datastore_path="$(GROUP="$group" yq -er 'select(.kind == "StatefulSet").spec.template.spec[strenv(GROUP)][0].volumeMounts[] | select(.name == "datastore").mountPath' "$scratch/private-mail-administration.yaml")"
-  datastore_key="$(GROUP="$group" yq -er 'select(.kind == "StatefulSet").spec.template.spec[strenv(GROUP)][0].volumeMounts[] | select(.name == "datastore").subPath' "$scratch/private-mail-administration.yaml")"
-  tls_path="$(GROUP="$group" yq -er 'select(.kind == "StatefulSet").spec.template.spec[strenv(GROUP)][0].volumeMounts[] | select(.name == "tls").mountPath' "$scratch/private-mail-administration.yaml")"
+  datastore_path="$(GROUP="$group" yq -er 'select(.kind == "StatefulSet").spec.template.spec[strenv(GROUP)][0].volumeMounts[] | select(.name == "datastore").mountPath' "$scratch/administration.yaml")"
+  datastore_key="$(GROUP="$group" yq -er 'select(.kind == "StatefulSet").spec.template.spec[strenv(GROUP)][0].volumeMounts[] | select(.name == "datastore").subPath' "$scratch/administration.yaml")"
+  tls_path="$(GROUP="$group" yq -er 'select(.kind == "StatefulSet").spec.template.spec[strenv(GROUP)][0].volumeMounts[] | select(.name == "tls").mountPath' "$scratch/administration.yaml")"
   [[ "$datastore_key" == config.json ]] || {
     echo 'FAIL: the projected datastore key is unavailable' >&2
     exit 1

@@ -1,0 +1,159 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+configMapGenerator:
+  - name: kagent-schedule-reconciler
+    namespace: agentic-engineer
+    # KSail publishes the YAML overlay. Keep the shared script in a literal so
+    # the generated ConfigMap and its Job reference survive publication.
+    literals:
+      - |
+          reconcile-schedule.sh=#!/bin/sh
+          set -eu
+          # Flux substitutes braced variables in this manifest, so the
+          # script uses none. Each reply is kept before it is formatted: a
+          # pipeline's status is its last command's, which would hide a
+          # failed call.
+          PATH="/tools:$PATH"
+          api=kagent-controller.kagent.svc.cluster.local:8083
+          # Existing schedules keep their original owner. The canary uses
+          # the projected Kubernetes workload identity for its own schedule.
+          token_file=$(printenv KAGENT_TOKEN_FILE || true)
+          scheduler_user=$(printenv KAGENT_SCHEDULER_USER || true)
+          header=$(printf 'Authorization: Bearer $%s' '{KAGENT_INVOCATION_TOKEN}')
+          rpc() {
+            if [ -z "$token_file" ]; then
+              grpcurl "$@"
+              return
+            fi
+            token=$(cat "$token_file") || return 1
+            case "$token" in
+              ''|*[!A-Za-z0-9._-]*) return 1 ;;
+            esac
+            # grpcurl expands the placeholder without exposing the token in argv.
+            KAGENT_INVOCATION_TOKEN=$token grpcurl -expand-headers -rpc-header "$header" "$@"
+          }
+          if [ -n "$token_file$scheduler_user" ]; then
+            if [ -z "$token_file" ] || [ -z "$scheduler_user" ] ||
+              ! caller=$(printf '{}\n' | rpc -plaintext -max-time 10 -d @ \
+                "$api" kagent.api.v1.SystemService/GetCurrentUser 2>/dev/null) ||
+              ! printf '%s\n' "$caller" | jq -e --arg user "$scheduler_user" \
+                '.claims.username == $user' >/dev/null; then
+              printf '%s\n' 'Kagent could not verify the configured scheduler identity' >&2
+              exit 1
+            fi
+          fi
+          call() {
+            rpc -plaintext -emit-defaults -max-time 30 -d @ \
+              "$api" "kagent.api.v1.ScheduledRunService/$1"
+          }
+          # Read the terminal status of at most two recent failed tasks. Keep
+          # the raw task response out of logs even when parsing fails.
+          report_failures() {
+            printf '%s\n' "$1" | jq -sr '
+              [ .[] | select(.state == "SCHEDULED_RUN_EXECUTION_STATE_FAILED" and
+                all(.executionId, .taskId, .sessionId; type == "string" and test("^[A-Za-z0-9-]+$"))) ] |
+              .[:2][] | [.executionId, .taskId, .sessionId] | @tsv' |
+              while read -r execution_id task_id session_id; do
+                category=$(
+                  request=$(jq -cn --arg tenant "$AGENT_NAMESPACE/$AGENT_NAME" --arg id "$task_id" \
+                    '{tenant: $tenant, id: $id, historyLength: 0}') || exit 1
+                  task=$(printf '%s\n' "$request" | rpc -plaintext -max-time 10 -H a2a-version:1.0 -d @ \
+                    "$api" lf.a2a.v1.A2AService/GetTask 2>/dev/null) || exit 1
+                  printf '%s\n' "$task" | jq -er --arg task "$task_id" --arg session "$session_id" '
+                    def classify:
+                      if test("claude_code_version_too_old") then "claude-client-version"
+                      elif test("claude_code_key_creator_not_member") then "claude-key-membership"
+                      elif test("credit balance is too low|spend limit|spending limit"; "i") then "credit-or-spend-limit"
+                      elif test("invalid_request_error") then "provider-invalid-request"
+                      else "unclassified" end;
+                    select(.id == $task and .contextId == $session and .status.state == "TASK_STATE_FAILED") |
+                    ([.status.message.parts[]?.text | strings] | join("\n") | classify) as $terminal |
+                    if $terminal != "unclassified" then $terminal
+                    else (
+                      # Claude Code also streams the error as assistant text. The
+                      # runtime may replace a long terminal message with a generic one.
+                      [.artifacts[-1]?.parts[]?.text | strings] | join("") |
+                      select(startswith("API Error: 400 ")) | classify
+                    ) // "unclassified" end' 2>/dev/null
+                ) || category=unavailable
+                printf 'Scheduler task failure %s: %s\n' "$execution_id" "$category"
+              done
+          }
+          # Kagent lists executions in descending time-ordered ID order.
+          # One page is enough for recent verification. Only record metadata.
+          report_receipts() {
+            if history=$(jq -cn --arg id "$1" '{scheduledRunId: $id, page: {limit: 20}}' |
+              call ListScheduledRunExecutions 2>/dev/null) &&
+              receipt_rows=$(printf '%s\n' "$history" | jq -c --arg id "$1" --arg name "$NAME" '
+                .executions as $rows |
+                if ($rows | type) != "array" or any($rows[]; .scheduledRunId != $id)
+                then error("invalid execution history") else $rows[] end |
+                select((.scheduledTime | type) == "string" and (.manualRequestId // "") == "") |
+                {schedule: $name, scheduleId: .scheduledRunId, executionId: .id,
+                  scheduledTime, state, completedAt, sessionId, taskId}' 2>/dev/null); then
+              if [ -n "$receipt_rows" ]; then
+                printf '%s\n' "$receipt_rows" | sed 's/^/Scheduler receipt /'
+                report_failures "$receipt_rows"
+              fi
+            else
+              printf 'Scheduler history unavailable for %s\n' "$NAME" >&2
+            fi
+          }
+          # Report the reconciled schedule and read recent native firings.
+          show() {
+            schedule_id=$(printf '%s' "$2" | jq -er '.scheduledRun.id | strings | select(length > 0)')
+            printf '%s' "$2" | jq -r --arg verb "$1" '.scheduledRun |
+              "\($verb) scheduled run \(.id): \(.config.schedule) \(.config.timeZone), paused \(.config.paused), next \(.nextExecutionTime // "none")"'
+            report_receipts "$schedule_id"
+          }
+          want=$(jq -n --arg name "$NAME" --arg schedule "$SCHEDULE" \
+            --arg timeZone "$TIME_ZONE" --arg prompt "$PROMPT" \
+            --argjson paused "$PAUSED" --arg timeout "$EXECUTION_TIMEOUT" \
+            '{name: $name, schedule: $schedule, timeZone: $timeZone,
+              prompt: $prompt, paused: $paused, executionTimeout: $timeout}')
+          agent=$(jq -n --arg namespace "$AGENT_NAMESPACE" --arg name "$AGENT_NAME" \
+            '{namespace: $namespace, name: $name}')
+          # Every schedule of that user, across pages.
+          runs='[]'
+          token=''
+          while :; do
+            page=$(jq -n --arg token "$token" '{page: {limit: 100, pageToken: $token}}' |
+              call ListScheduledRuns)
+            runs=$(printf '%s' "$runs" |
+              jq --argjson page "$page" '. + ($page.scheduledRuns // [])')
+            token=$(printf '%s' "$page" | jq -r '.page.nextPageToken // ""')
+            [ -n "$token" ] || break
+          done
+          matches=$(printf '%s' "$runs" | jq -c --arg name "$NAME" '[.[] | select(.config.name == $name)]')
+          count=$(printf '%s' "$matches" | jq length)
+          case "$count" in
+            0)
+              created=$(jq -n --argjson agent "$agent" --arg id "$REQUEST_ID" --argjson config "$want" \
+                '{agent: $agent, requestId: $id, config: $config}' | call CreateScheduledRun)
+              show created "$created"
+              ;;
+            1)
+              have=$(printf '%s' "$matches" | jq -c '.[0]')
+              if ! printf '%s' "$have" | jq -e --argjson agent "$agent" '.agent == $agent' >/dev/null; then
+                echo "scheduled run $NAME targets $(printf '%s' "$have" | jq -c .agent), not $agent" >&2
+                exit 1
+              fi
+              if printf '%s' "$have" | jq -e --argjson want "$want" '.config == $want' >/dev/null; then
+                show unchanged "$(printf '%s' "$have" | jq '{scheduledRun: .}')"
+              else
+                updated=$(printf '%s' "$have" | jq --argjson config "$want" \
+                  '{scheduledRunId: .id, etag: .etag, config: $config}' | call UpdateScheduledRun)
+                show updated "$updated"
+              fi
+              ;;
+            *)
+              echo "found $count scheduled runs named $NAME: delete all but one in the kagent UI" >&2
+              exit 1
+              ;;
+          esac
+resources:
+  - service-account-schedule.yaml
+  - cilium-network-policy-schedule.yaml
+  - job-schedule.yaml
+  - job-schedule-claude.yaml

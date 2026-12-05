@@ -149,7 +149,7 @@
     {
       "customType": "regex",
       "description": "Track the agent-plugins commit the kagent lane's harness image bakes the agentic-engineering plugin in at, as a digest of the main branch: only reviewed pull requests reach it, and the lane must not run an old brain (devantler-tech/monorepo#4868). The datasource is github-digest, NOT git-refs, for the same release-date reason as the origin-ca-issuer commit above; the matching packageRule below sets its cooldown.",
-      "managerFilePatterns": ["/^scripts/kagent-claude-harness/Dockerfile$/"],
+      "managerFilePatterns": ["/^scripts/kagent-harness/Dockerfile$/"],
       "matchStrings": [
         "ARG AGENT_PLUGINS_COMMIT=(?<currentDigest>[0-9a-f]{40})"
       ],
@@ -162,7 +162,7 @@
       "customType": "regex",
       "description": "Track the Codex release the Codex engineer lane installs, together with the checksum of its archive (devantler-tech/monorepo#4941). Stable releases only: their tags are rust-vX.Y.Z, and the pre-releases carry a suffix the versioning does not match.",
       "managerFilePatterns": [
-        "/^k8s/providers/hetzner/apps/codex-engineer/cron-job\\.yaml$/"
+        "/^k8s/providers/hetzner/infrastructure/agents/codex-subscription/cron-job\\.yaml$/"
       ],
       "matchStrings": [
         "- name: CODEX_RELEASE\\n\\s+value: (?<currentValue>rust-v[0-9.]+)\\n\\s+- name: CODEX_SHA256\\n\\s+value: (?<currentDigest>[0-9a-f]{64})"
@@ -326,7 +326,7 @@
       "automerge": false
     },
     {
-      "description": "Eight more ghcr.io dependencies get no release date from Renovate, the same cause as the flux-operator chart above: the Homepage and origin-ca-issuer charts (flux manager, read from their OCIRepository), the PostgreSQL operand image (the CloudNativePG custom manager), the Coroot server and cluster-agent upstream runtime bases (Dockerfile manager while compatibility builds are used) and the Umami image (kubernetes manager, in its CronJob). Every one had newer releases, yet none was proposed after the repository-wide wait began on 2026-05-04 (#5008). The ksail and Flux CLI images the kagent lane's harness image copies its binaries from (Dockerfile manager, scripts/kagent-claude-harness/Dockerfile, devantler-tech/monorepo#4867) are ghcr.io images too, so the wait would hold them the same way. The curl-jq image the scheduled jobs and the Coroot security-progress workflow pin by digest alone is undated for a different reason: a digest with no version tag has no release to age against, so Renovate holds every digest update of it indefinitely under the wait (#5982). minimumReleaseAge is therefore 0 days. Raising the PR adopts nothing: automerge is off for every ordinary update, whatever its type, because with no wait nothing soaks an update before it merges, and several of these are minor or major versions behind, so each update is read against its release notes before merge. A vulnerability-fix PR is the one exception and keeps the repository-wide vulnerabilityAlerts policy above (no wait, automerge): Renovate applies that block after package rules, and this rule deliberately leaves the security fast path unchanged. Placed after the broad automerge rules so none of them can turn automerge back on; scripts/tests/oci-chart-sources checks each dependency's manager (all but the ksail and Flux CLI images, whose v-prefixed tags its Dockerfile extraction model does not read) and that every update of it resolves to both settings.",
+      "description": "Eight more ghcr.io dependencies get no release date from Renovate, the same cause as the flux-operator chart above: the Homepage and origin-ca-issuer charts (flux manager, read from their OCIRepository), the PostgreSQL operand image (the CloudNativePG custom manager), the Coroot server and cluster-agent upstream runtime bases (Dockerfile manager while compatibility builds are used) and the Umami image (kubernetes manager, in its CronJob). Every one had newer releases, yet none was proposed after the repository-wide wait began on 2026-05-04 (#5008). The ksail and Flux CLI images the kagent lane's harness image copies its binaries from (Dockerfile manager, scripts/kagent-harness/Dockerfile, devantler-tech/monorepo#4867) are ghcr.io images too, so the wait would hold them the same way. The curl-jq image the scheduled jobs and the Coroot security-progress workflow pin by digest alone is undated for a different reason: a digest with no version tag has no release to age against, so Renovate holds every digest update of it indefinitely under the wait (#5982). minimumReleaseAge is therefore 0 days. Raising the PR adopts nothing: automerge is off for every ordinary update, whatever its type, because with no wait nothing soaks an update before it merges, and several of these are minor or major versions behind, so each update is read against its release notes before merge. A vulnerability-fix PR is the one exception and keeps the repository-wide vulnerabilityAlerts policy above (no wait, automerge): Renovate applies that block after package rules, and this rule deliberately leaves the security fast path unchanged. Placed after the broad automerge rules so none of them can turn automerge back on; scripts/tests/oci-chart-sources checks each dependency's manager (all but the ksail and Flux CLI images, whose v-prefixed tags its Dockerfile extraction model does not read) and that every update of it resolves to both settings.",
       "matchPackageNames": [
         "ghcr.io/m0nsterrr/helm-charts/homepage",
         "ghcr.io/cloudflare/origin-ca-issuer-charts/origin-ca-issuer",
@@ -477,7 +477,7 @@
       "enabled": false
     },
     {
-      "description": "The alert publisher (scripts/alert-publisher) passes go-github types to github.com/bradleyfalzon/ghinstallation/v2, whose installation-token options, permissions and repositories are go-github types of the major ghinstallation itself requires. A go-github major that ghinstallation has not adopted cannot compile against it, and a go.mod-only proposal leaves the imports on the old path. Keep major proposals on the Dependency Dashboard for approval, and adopt one only alongside a ghinstallation release on that major, with the imports moved in the same change. Patch and minor updates of the current major stay enabled.",
+      "description": "A go-github major changes its module path. Keep major proposals on the Dependency Dashboard so the import paths and the publisher's SDK tests can move with the dependency. Patch and minor updates stay enabled.",
       "matchManagers": ["gomod"],
       "matchPackageNames": ["/^github\\.com/google/go-github/"],
       "matchUpdateTypes": ["major"],

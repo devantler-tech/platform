@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prove what the Codex lane's egress proxy lets through (k8s/providers/hetzner/apps/codex-engineer).
+# Prove what the Codex subscription binding's egress proxy lets through.
 #
 # 1. Its rendered manifests: it takes connections only from the lane's runs, connects only to the listed
 #    hosts, and the hosts are one list in the proxy, its network policy and the runs' hosts file.
@@ -9,7 +9,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-lane="${root}/k8s/providers/hetzner/apps/codex-engineer"
+lane="${root}/k8s/providers/hetzner/infrastructure/agents/codex-subscription"
 work="$(mktemp -d)"
 name="codex-egress-test-$$"
 completed=0
@@ -39,7 +39,7 @@ object() { kind="$1" name="$2" yq -o=json -I=0 'select(.kind == strenv(kind) and
 # Fail unless a jq condition holds for the object on standard input.
 holds() { jq -e "$2" >/dev/null || fail "$1"; }
 hosts='["api.github.com","auth.openai.com","chatgpt.com","github.com","release-assets.githubusercontent.com"]'
-object CiliumNetworkPolicy codex-egress | holds 'the proxy takes connections from elsewhere, or connects elsewhere' "(has(\"specs\") | not) and (.spec | (keys == [\"egress\", \"endpointSelector\", \"ingress\"])
+object CiliumNetworkPolicy codex-egress | holds 'the proxy takes connections from elsewhere, or connects elsewhere' "(has(\"specs\") | not) and .metadata.namespace == \"codex-engineer\" and (.spec | (keys == [\"egress\", \"endpointSelector\", \"ingress\"])
   and .endpointSelector == {\"matchLabels\": {\"app.kubernetes.io/name\": \"codex-egress\"}}
   and .ingress == [{\"fromEndpoints\": [{\"matchLabels\": {\"k8s:io.kubernetes.pod.namespace\": \"codex-engineer\", \"app.kubernetes.io/name\": \"codex-engineer\"}}], \"toPorts\": [{\"ports\": [{\"port\": \"8443\", \"protocol\": \"TCP\"}]}]}]
   and (.egress | length == 2) and ([.egress[0].toFQDNs[].matchName] | sort) == ${hosts} and (.egress[0] | keys == [\"toFQDNs\", \"toPorts\"])
@@ -110,7 +110,11 @@ docker cp -q "${work}/server" "${name}-server:/conf"
 docker cp -q "${work}/server" "${name}-other:/conf"
 docker cp -q "${work}/proxy" "${name}-proxy:/etc/codex-egress"
 docker start "${name}-server" "${name}-other" "${name}-proxy" >/dev/null
-client="$(yq -o=json -I=0 'select(.kind == "Job").spec.template.spec.containers[0].image' "${work}/rendered.yaml" | jq -r .)"
+client="$(kubectl kustomize "${lane}/probe-v2" |
+  yq -o=json -I=0 'select(.kind == "Job" and .metadata.name == "codex-engineer-probe-v2").spec.template.spec.containers[0].image' |
+  jq -ser 'select(length == 1 and (.[0] | type) == "string") | .[0]')" ||
+  fail 'the V2 probe did not provide exactly one client image'
+[[ "${client}" =~ ^[^[:space:]]+@sha256:[0-9a-f]{64}$ ]] || fail 'the V2 probe client image is not pinned by digest'
 cat >"${work}/client.sh" <<'CLIENT'
 #!/bin/sh
 set -eu

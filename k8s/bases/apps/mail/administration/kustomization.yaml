@@ -1,0 +1,28 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Administration bundle; production opts in with encrypted settings.
+resources:
+  - ../server
+  - password-maintainer.yaml
+  - external-secret-generated-maintainer.yaml
+  - push-secret-maintainer.yaml
+  - external-secret-maintainer.yaml
+  - password-agent.yaml
+  - external-secret-generated-agent.yaml
+  - push-secret-agent.yaml
+  - external-secret-agent.yaml
+  - external-secret-relay.yaml
+  # The receiving aliases, from their single OpenBao source (#5481).
+  - external-secret-aliases.yaml
+  - certificate.yaml
+  - http-route.yaml
+patches:
+  - path: patches/serve-after-initialization.yaml
+  - path: patches/read-back-admin-password.yaml
+  - path: patches/isolate-administration.yaml
+images:
+  - name: ghcr.io/devantler-tech/platform-private-mail-bootstrap
+    # Stalwart 1.2.1 bootstrap signed from 39489278 in publication run 47432062495.
+    # This version prepares rollback for the agent mailbox address change.
+    newName: ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate
+    digest: sha256:f9993032c9be2a246e5bca4259b3ba2a9e3b09282d824429161b9622be865daf

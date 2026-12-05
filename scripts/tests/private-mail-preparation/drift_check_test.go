@@ -15,6 +15,17 @@ import (
 
 const driftCheck = "private-mail-drift-check"
 
+func TestMailAlertJournalPreflightAllowsVolumeProvisioning(t *testing.T) {
+	objects := render(t, "k8s/providers/hetzner/infrastructure/controllers")
+	spec := mapping(t, object(t, objects, "Job", "mail-alert-journal-preflight")["spec"])
+	if spec["activeDeadlineSeconds"] != nil {
+		t.Error("the journal preflight must remain eligible to run while its volume is provisioning")
+	}
+	if spec["backoffLimit"] != 3 {
+		t.Errorf("the journal preflight must retry failed probes with backoffLimit 3, got %v", spec["backoffLimit"])
+	}
+}
+
 // mailContainer returns one container of the rendered production mail server.
 func mailContainer(t *testing.T, objects []map[string]any, group, name string) map[string]any {
 	t.Helper()
@@ -77,7 +88,7 @@ func TestDriftCheckRunsHourlyAndShowsEveryFailure(t *testing.T) {
 	}
 }
 
-// The check signs in as the administrator, so its pod gets nothing it does not need.
+// The check pod has no host or Kubernetes API authority.
 func TestDriftCheckPodIsRestricted(t *testing.T) {
 	pod, check := driftCheckPod(t, render(t, "k8s/providers/hetzner/apps"))
 	if pod["automountServiceAccountToken"] != false || pod["serviceAccountName"] != nil || pod["hostNetwork"] != nil || pod["hostPID"] != nil || pod["hostIPC"] != nil {
@@ -126,7 +137,7 @@ func TestDriftCheckDeclaresWhatTheSetupDeclares(t *testing.T) {
 		t.Fatalf("the management Service must lead to the server's management port, and only there: %v", service["spec"])
 	}
 	if !reflect.DeepEqual(check["command"], []any{
-		"/usr/local/bin/private-mail-bootstrap", "check", "--url=http://$(PRIVATE_MAIL_MANAGEMENT_SERVICE_HOST):8080",
+		"/usr/local/bin/private-mail-bootstrap", "check", "--url=http://$(PRIVATE_MAIL_MANAGEMENT_SERVICE_HOST):8080", "--api-key",
 	}) || pod["enableServiceLinks"] != true {
 		t.Fatalf("the check must run the read-only subcommand against the management Service, got %v", check["command"])
 	}
@@ -153,8 +164,7 @@ func TestDriftCheckRunsTheServersImage(t *testing.T) {
 	}
 }
 
-// The check compares no password and no relay secret, so it is not given any
-// but the one it signs in with. Each input is the setup's own.
+// The check gets its own credential and shares only the inputs it compares.
 func TestDriftCheckHoldsOnlyItsFourInputs(t *testing.T) {
 	objects := render(t, "k8s/providers/hetzner/apps")
 	pod, check := driftCheckPod(t, objects)
@@ -165,7 +175,7 @@ func TestDriftCheckHoldsOnlyItsFourInputs(t *testing.T) {
 		"defaultMode": 0o440,
 		"sources": []any{
 			input("private-mail-settings", "settings.json", "settings.json"),
-			input("private-mail-admin", "password", "administrator-password"),
+			input("private-mail-drift-key", "api-key", "drift-api-key"),
 			input("private-mail-relay", "username", "relay-username"),
 			input("private-mail-aliases", "aliases", "maintainer-aliases"),
 		},
@@ -179,7 +189,7 @@ func TestDriftCheckHoldsOnlyItsFourInputs(t *testing.T) {
 		t.Fatal("the check takes no input from its environment")
 	}
 
-	// The setup reads the same key of the same Secret for each of them.
+	// Both commands read the same Secret entries for the inputs they compare.
 	setup := map[string]string{}
 	server := mapping(t, mapping(t, mapping(t, object(t, objects, "StatefulSet", "private-mail")["spec"])["template"])["spec"])
 	for _, item := range sequence(t, server["volumes"]) {
@@ -196,12 +206,44 @@ func TestDriftCheckHoldsOnlyItsFourInputs(t *testing.T) {
 		}
 	}
 	for path, want := range map[string]string{
-		"settings.json": "private-mail-settings/settings.json", "administrator-password": "private-mail-admin/password",
+		"settings.json":  "private-mail-settings/settings.json",
 		"relay-username": "private-mail-relay/username", "maintainer-aliases": "private-mail-aliases/aliases",
 	} {
 		if setup[path] != want {
 			t.Fatalf("the setup reads %s from %q and the check from %q", path, setup[path], want)
 		}
+	}
+	for path, source := range setup {
+		if path == "drift-api-key" || strings.HasPrefix(source, "private-mail-drift-key/") {
+			t.Fatal("the server setup must not mount the drift check's key")
+		}
+	}
+}
+
+func TestDriftCheckKeyUsesOneNamespacedStore(t *testing.T) {
+	objects := render(t, "k8s/providers/hetzner/apps")
+	secret := object(t, objects, "ExternalSecret", "private-mail-drift-key")
+	identity := object(t, objects, "ServiceAccount", driftCheck)
+	store := object(t, objects, "SecretStore", driftCheck)
+	for _, resource := range []map[string]any{secret, identity, store} {
+		if mapping(t, resource["metadata"])["namespace"] != "private-mail" {
+			t.Fatal("the drift check's key reader must stay in the mail namespace")
+		}
+	}
+	spec := mapping(t, secret["spec"])
+	if !reflect.DeepEqual(spec["secretStoreRef"], map[string]any{"kind": "SecretStore", "name": driftCheck}) ||
+		!reflect.DeepEqual(spec["target"], map[string]any{"name": "private-mail-drift-key", "creationPolicy": "Owner"}) ||
+		!reflect.DeepEqual(spec["data"], []any{map[string]any{"secretKey": "api-key", "remoteRef": map[string]any{
+			"key": "infrastructure/email/drift-check", "property": "api-key",
+		}}}) {
+		t.Fatal("the drift check must use its own exact key record")
+	}
+	vault := mapping(t, mapping(t, mapping(t, store["spec"])["provider"])["vault"])
+	auth := mapping(t, mapping(t, vault["auth"])["kubernetes"])
+	if !reflect.DeepEqual(auth, map[string]any{
+		"mountPath": "kubernetes", "role": "email-drift-check", "serviceAccountRef": map[string]any{"name": driftCheck},
+	}) || identity["automountServiceAccountToken"] != false {
+		t.Fatal("only External Secrets should request a token for the drift check's key reader")
 	}
 }
 
@@ -209,6 +251,7 @@ func TestDriftCheckHoldsOnlyItsFourInputs(t *testing.T) {
 // else. The expected rules are whole, so that an added peer, port or rule, or a
 // dropped deny, is a failure.
 func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
+	const oidcEgress = "private-mail-oidc-egress"
 	objects := render(t, "k8s/providers/hetzner/apps")
 	policies := map[string]map[string]any{}
 	for _, item := range objects {
@@ -217,8 +260,9 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 			policies[stringField(t, metadata, "name")] = mapping(t, item["spec"])
 		}
 	}
-	if len(policies) != 2 || policies["private-mail"] == nil || policies[driftCheck] == nil {
-		t.Fatalf("only the server's and the check's policies may grant traffic in the mail namespace, got %d", len(policies))
+	if len(policies) != 4 || policies["private-mail"] == nil || policies[driftCheck] == nil ||
+		policies[oidcEgress] == nil || policies["private-mail-dex-relay"] == nil {
+		t.Fatalf("the mail namespace needs the server, drift check, Dex egress and Dex relay policies, got %d", len(policies))
 	}
 
 	tcp := func(ports ...string) any {
@@ -236,6 +280,19 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 	}
 	notPods := []any{"world", "host", "remote-node", "kube-apiserver", "ingress", "health", "init", "unmanaged"}
 	otherNamespaces := map[string]any{"matchExpressions": notIn("k8s:io.kubernetes.pod.namespace", "private-mail")}
+	if want := map[string]any{
+		"endpointSelector": map[string]any{"matchLabels": map[string]any{"app": "private-mail"}},
+		"egress": []any{
+			map[string]any{
+				"toEndpoints": []any{map[string]any{"matchLabels": map[string]any{
+					"k8s:io.kubernetes.pod.namespace": "private-mail", "app.kubernetes.io/name": "private-mail-dex-relay",
+				}}},
+				"toPorts": tcp("8443"),
+			},
+		},
+	}; !reflect.DeepEqual(policies[oidcEgress], want) {
+		t.Fatalf("the mail server's Dex policy must admit only the relay listener\n got: %v\nwant: %v", policies[oidcEgress], want)
+	}
 
 	if want := map[string]any{
 		"endpointSelector": map[string]any{"matchLabels": map[string]any{"app": driftCheck}},

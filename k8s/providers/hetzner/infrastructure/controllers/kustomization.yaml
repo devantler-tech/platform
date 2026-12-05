@@ -2,6 +2,9 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
+  # Install the API kinds before infrastructure applies the shared agents.
+  - ../../../../bases/infrastructure/controllers/kagent/
+  - ../../../../bases/infrastructure/controllers/substrate/
   # Full base controller aggregate — prod tracks every base controller
   # automatically. The VM stack (cdi + kubevirt) is the only base-level
   # exclusion and is no longer in the aggregate (it lives in the docker provider,
@@ -18,6 +21,7 @@ resources:
   # reintroduces one, fed by the node-agent (kubescape/patches/ below) and
   # routing to Slack. See its helm-release.yaml header. Prod-only (runtimeDetection is off on docker/local).
   - alertmanager/
+  - dex/secret-company-mail-identity.enc.yaml
   # Kubescape's scan store on Longhorn V2 (#5582).
   - kubescape/persistent-volume-claim-storage-v2.yaml
   # Cilium is supplied by the base controller aggregate. Authentication must
@@ -68,11 +72,13 @@ resources:
   # prod-only ConfigMap, and the patch below rewires the HelmRelease.
   - velero/
   - openbao/transport/
+  - openbao/config-map-v2-template-adoption.yaml
   # Opt-in game-day chaos engineering — uncomment to enable, re-comment when the
   # game day ends (see docs/chaos-engineering.md). Left off by default: the
   # chaos-daemon is a permanently-privileged DaemonSet, so it ships only while
   # experiments are actually running, not as always-on prod attack surface.
   # - ../../../../bases/infrastructure/controllers/chaos-mesh/
+  - mail-alert-publisher/
 components:
   - ../../../../bases/components/annotations-transformers
   # Cross-controller alert (#3437): Coroot delivers the alert and Velero owns
@@ -130,6 +136,13 @@ components:
   # CI then also needs scripts/tests/test-cilium-ebpf-host-routing-activation.sh
   # reverted. The HelmRelease has no authorization ledger entry (#6270).
   - cilium/components/ebpf-host-routing/
+configMapGenerator:
+  - name: openbao-v2-template-adoption-receipt
+    namespace: openbao
+    literals:
+      - purpose=openbao-v2-template-adoption
+    options:
+      disableNameSuffixHash: true
 patches:
   - path: cilium/patches/keep-hubble-ready-during-drains.yaml
   # Keep the two stateless canary-test endpoints on qualified workers during
@@ -155,6 +168,7 @@ patches:
                     operator: In
                     values: [v2]
   - path: openbao/patches/store-data-on-hcloud.yaml
+  - path: openbao/patches/protect-claim-template-transition.yaml
   # Prod-only: HARD-pin OpenBao to the static baseline workers so its hcloud
   # block volumes never ride a node the autoscaler can reclaim (#2363) — see file.
   - path: openbao/patches/keep-off-autoscale-nodes.yaml
@@ -168,6 +182,14 @@ patches:
   - path: kyverno/patches/allow-sigstore-cache-eviction.yaml
   # Prod-only: run Dex on the source-built, signed distribution — see file.
   - path: dex/patches/run-source-built-image.yaml
+  - path: dex/patches/company-mail-identity-values.yaml
+  - path: dex/patches/enable-company-mail-clients.yaml
+    target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: dex
+      namespace: dex
   # Prod-only: let ZITADEL's administrator sign in through Dex — see file.
   - path: dex/patches/allow-zitadel-sign-in.yaml
     target:
@@ -221,6 +243,24 @@ patches:
       version: v2
       kind: HelmRelease
       name: kubescape
-  # NB: the Coroot CR moved to the `infrastructure` layer (so the operator's
+    # The publisher has its own egress policy and must not inherit Coroot's.
+  - target:
+      group: cilium.io
+      version: v2
+      kind: CiliumNetworkPolicy
+      name: allow-coroot
+      namespace: observability
+    patch: |-
+      - op: test
+        path: /spec/endpointSelector
+        value: {}
+      - op: add
+        path: /spec/endpointSelector/matchExpressions
+        value:
+          - key: k8s:app.kubernetes.io/name
+            operator: NotIn
+            values:
+              - mail-alert-publisher
+# NB: the Coroot CR moved to the `infrastructure` layer (so the operator's
   # CRD is installed first), so its hetzner patch now lives in
   # ../coroot/patches/ and is applied by ../kustomization.yaml, not here.

@@ -1,7 +1,8 @@
-This image uses the kagent 1.0.0 controller distribution.
-Upstream source is https://github.com/kagent-dev/kagent/tree/a08cde76ad6482dd758a4220b14213d79185ac30
+This image uses the kagent 1.0.1 controller distribution.
+Upstream source is https://github.com/kagent-dev/kagent/tree/558e3d761d8ed2b0d23bfef1867a9d1915210121
 and the upstream Apache License 2.0 is included alongside this notice.
 
-Devantler Tech rebuilt the controller with scheduled startup recovery.
-The source patch and regression tests are in scripts/kagent-controller/scheduled-startup.patch
-in https://github.com/devantler-tech/platform.
+Devantler Tech rebuilt the controller with scheduled startup recovery and
+verification of scheduler-triggered invocations. The patches and regression
+tests are in scripts/kagent-controller/scheduled-startup.patch and
+scripts/kagent-harness/scheduled-invocation.patch in https://github.com/devantler-tech/platform.

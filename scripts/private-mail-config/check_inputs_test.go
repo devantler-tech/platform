@@ -68,7 +68,12 @@ func newStoredServer(t *testing.T, version string, change func(storedObjects), o
 	t.Helper()
 	v := fixture()
 	v.RuntimeVersion = version
-	request, err := inventoryRequestFor(version)
+	return newStoredServerWithInputs(t, v, change, others...)
+}
+
+func newStoredServerWithInputs(t *testing.T, v inputs, change func(storedObjects), others ...map[string]any) *checkServer {
+	t.Helper()
+	request, err := inventoryRequestFor(v.RuntimeVersion)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +87,7 @@ func newStoredServer(t *testing.T, version string, change func(storedObjects), o
 	if err != nil {
 		t.Fatal(err)
 	}
-	refs := map[string]string{"domain": "domain", "mail-tls": "mail-tls"}
+	refs := map[string]string{"domain": "domain", "mail-tls": "mail-tls", "mail-oidc-directory": "mail-oidc-directory"}
 	stored := storedObjects{}
 	store := func(object, id string, value any) {
 		if stored[object] == nil {
@@ -115,11 +120,18 @@ func newStoredServer(t *testing.T, version string, change func(storedObjects), o
 		receivingOwner("maintainer-id", "maintainer", map[string]any{"0": nativeAlias("former-a")}),
 		receivingOwner("agent-id", "agents", map[string]any{}),
 	}, others...), nil)
+	if v.oidcIssuer != "" {
+		app := applicationInventoryFixture()
+		app["resourceUrl"] = "https://github.com/stalwartlabs/webui/releases/download/v2/webui.zip"
+		app["oauthClientId"] = nativeOIDCClientID
+		apps := withApplicationInventory(inventoryFixture(), app)["methodResponses"].([]any)
+		copy(inventory["methodResponses"].([]any)[7:9], apps[7:9])
+	}
 	census, err := json.Marshal(inventory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version == "1.2.1" {
+	if v.RuntimeVersion == "1.2.1" {
 		census = bytes.ReplaceAll(census, []byte(`"tlsImplicit"`), []byte(`"implicitTls"`))
 		census = bytes.ReplaceAll(census, []byte(`"enabled"`), []byte(`"enable"`))
 	}
@@ -200,6 +212,55 @@ func runCheck(dir, url string) (int, string) {
 	return status, log.String()
 }
 
+func TestHourlyCheckVerifiesServingOIDCDiscovery(t *testing.T) {
+	const issuer = "https://dex.platform.example.test"
+	v, err := nativeOIDCInputs(t, issuer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := checkInputs(t)
+	stored := newStoredServerWithInputs(t, v, nil)
+	for _, tc := range []struct {
+		name, metadata string
+		httpStatus     int
+		want           int
+	}{
+		{"external directory loaded", `{"issuer":"https://dex.platform.example.test","authorization_endpoint":"https://dex.platform.example.test/auth"}`, 200, checkMatches},
+		{"local directory after a cold start", `{"issuer":"","authorization_endpoint":"/login"}`, 200, checkDrift},
+		{"foreign authorization endpoint", `{"issuer":"https://dex.platform.example.test","authorization_endpoint":"https://wrong.example.test/auth"}`, 200, checkDrift},
+		{"unavailable discovery", `{"private":"canary"}`, 503, checkUnknown},
+		{"unusable discovery", `{"private":"canary"}`, 200, checkUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var discoveries atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/jmap" {
+					stored.Config.Handler.ServeHTTP(w, r)
+					return
+				}
+				discoveries.Add(1)
+				if r.Method != http.MethodGet || r.URL.Path != "/api/discover/mail-sso-probe@example.test" ||
+					r.Header.Get("Authorization") != "" || r.ContentLength != 0 {
+					t.Errorf("expected anonymous browser discovery for the synthetic identity")
+				}
+				w.WriteHeader(tc.httpStatus)
+				_, _ = io.WriteString(w, tc.metadata)
+			}))
+			defer server.Close()
+			var log bytes.Buffer
+			status := command([]string{"check", "--input-dir", dir, "--url", server.URL,
+				"--runtime-version=1.2.1", "--web-hostname=" + v.webHostname,
+				"--webmail-hostname=" + v.webmailHostname, "--oidc-issuer=" + issuer}, &log)
+			if status != tc.want || discoveries.Load() != 1 {
+				t.Fatalf("status %d after %d discovery requests: %s", status, discoveries.Load(), log.String())
+			}
+			if strings.Contains(log.String(), "example.test") || strings.Contains(log.String(), "canary") {
+				t.Fatalf("the check printed private metadata: %s", log.String())
+			}
+		})
+	}
+}
+
 // TestCheckNeedsOnlyItsFourInputs runs the check with no other account's
 // password and no relay password, against a server set up with real ones. The
 // setup still needs all of them.
@@ -224,6 +285,48 @@ func TestCheckNeedsOnlyItsFourInputs(t *testing.T) {
 	}
 }
 
+func TestCheckUsesOnlyTheMountedAPIKey(t *testing.T) {
+	dir := checkInputs(t)
+	key := "API_" + strings.Repeat("a", 48)
+	if err := os.Remove(filepath.Join(dir, "administrator-password")); err != nil {
+		t.Fatal(err)
+	}
+	writeCheckInput(t, dir, "drift-api-key", key)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.URL.Path != "/jmap" || r.Header.Get("Authorization") != "Bearer "+key {
+			t.Error("inventory request did not use the mounted API key")
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+
+	var log bytes.Buffer
+	args := []string{"check", "--input-dir", dir, "--url", server.URL, "--api-key"}
+	want := "Email configuration check could not run: inventory read (HTTP 503)\n"
+	if status := command(args, &log); status != checkUnknown || log.String() != want || requests.Load() != 1 {
+		t.Fatalf("status %d after %d requests: %s", status, requests.Load(), log.String())
+	}
+
+	// A stale password on the mount is no fallback for a missing or invalid key.
+	writeCheckInput(t, dir, "administrator-password", strings.Repeat("A", 40))
+	for _, invalid := range []string{"", "API_a\nInjected: header"} {
+		if invalid == "" {
+			if err := os.Remove(filepath.Join(dir, "drift-api-key")); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			writeCheckInput(t, dir, "drift-api-key", invalid)
+		}
+		log.Reset()
+		if status := command(args, &log); status != checkUnknown ||
+			log.String() != "Email configuration check could not run: private inputs\n" || requests.Load() != 1 {
+			t.Fatalf("status %d after %d requests: %s", status, requests.Load(), log.String())
+		}
+	}
+}
+
 // TestCheckNeverReadsTheOtherCredentials mounts them anyway: malformed,
 // unreadable, or not even a file, none of them may be opened.
 func TestCheckNeverReadsTheOtherCredentials(t *testing.T) {
@@ -241,7 +344,7 @@ func TestCheckNeverReadsTheOtherCredentials(t *testing.T) {
 				if err := mount(filepath.Join(dir, name)); err != nil {
 					t.Fatal(err)
 				}
-				v, err := loadCheckInputs(dir)
+				v, err := loadCheckInputs(dir, false)
 				if err != nil {
 					t.Fatal("the check read a credential it does not need")
 				}
@@ -350,13 +453,40 @@ func TestCheckWaitsUntilTheServerAcceptsAConnection(t *testing.T) {
 	})
 	t.Cleanup(func() { late.Stop(); _ = server.Close() })
 	status, log := runCheck(checkInputs(t), "http://"+address)
-	if status != checkUnknown || log != "Email configuration check could not run: inventory read\n" || answers.Load() != 1 {
+	if status != checkUnknown || log != "Email configuration check could not run: inventory read (HTTP 401)\n" || answers.Load() != 1 {
 		t.Fatalf("status %d after %d answers: %s", status, answers.Load(), log)
 	}
 	shortConnectWait(t, 50*time.Millisecond)
 	status, log = runCheck(checkInputs(t), "http://127.0.0.1:9")
 	if status != checkUnknown || log != "Email configuration check could not run: server unreachable\n" {
 		t.Fatalf("status %d: %s", status, log)
+	}
+}
+
+func TestCheckReportsSanitizedInventoryReadFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason string
+		handler      http.HandlerFunc
+	}{
+		{"HTTP failure", "HTTP 503", func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "private response details", http.StatusServiceUnavailable)
+		}},
+		{"request failure", "request failed", func(http.ResponseWriter, *http.Request) {
+			panic(http.ErrAbortHandler)
+		}},
+		{"invalid response", "invalid response body", func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, strings.Repeat("x", 262145))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(tc.handler)
+			defer server.Close()
+			status, log := runCheck(checkInputs(t), server.URL)
+			want := "Email configuration check could not run: inventory read (" + tc.reason + ")\n"
+			if status != checkUnknown || log != want {
+				t.Fatalf("status %d: %s", status, log)
+			}
+		})
 	}
 }
 

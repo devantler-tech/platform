@@ -65,6 +65,11 @@ func podManifest(ns, phase, run string) object {
 		operation = `umask 077; printf '%s' email-storage-canary-v1 > /data/probe; sync; ` + operation
 	}
 	operation += fmt.Sprintf("; printf 'EMAIL_VOLUME_PROBE=PASS phase=%s\\n'", phase)
+	if phase == "write" || phase == "read" || phase == "recovery" {
+		// Keep the successful probe mounted while the driver verifies the native
+		// replica quorum. The driver deletes the probe before checking detach.
+		operation += "; exec sleep 300"
+	}
 	o["spec"] = object{
 		"restartPolicy": "Never", "automountServiceAccountToken": false, "terminationGracePeriodSeconds": float64(30),
 		"securityContext": object{"runAsNonRoot": true, "runAsUser": float64(2000), "runAsGroup": float64(2000), "fsGroup": float64(2000), "seccompProfile": object{"type": "RuntimeDefault"}},
