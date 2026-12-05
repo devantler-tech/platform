@@ -19,8 +19,10 @@ type settings struct {
 	Hostname             string   `json:"hostname"`
 	Maintainer           string   `json:"maintainer"`
 	Agent                string   `json:"agent"`
+	AgentPreviousName    string   `json:"agentPreviousName,omitempty"`
 	Administrator        string   `json:"administrator"`
 	MaintainerAliases    []string `json:"maintainerAliases,omitempty"`
+	AgentAliases         []string `json:"agentAliases,omitempty"`
 	UseForwardedClientIP bool     `json:"useForwardedClientIP,omitempty"`
 	UseProxyClientIP     bool     `json:"useProxyClientIP,omitempty"`
 }
@@ -52,6 +54,7 @@ type inputs struct {
 	// deployment's --hostname flag sets it; without it a stored listener is
 	// removed (implicitSubmissionRemoval).
 	implicitSubmission bool
+	enforceMTASTS      bool
 }
 
 // senderAuth declares the inbound sender checks. SPF and reverse-IP judge the
@@ -125,21 +128,33 @@ func render(v inputs) ([]byte, error) {
 		v.webHostname == "" || v.webmailHostname == "" || v.webHostname == v.webmailHostname) {
 		return nil, errConfiguration
 	}
+	accountNames := []string{v.Maintainer, v.Agent, v.Administrator}
+	agentAliases := v.AgentAliases
+	if v.AgentPreviousName != "" {
+		if len(agentAliases) > 1 || (len(agentAliases) == 1 && agentAliases[0] != v.AgentPreviousName) {
+			return nil, errConfiguration
+		}
+		// When retained as an alias, the previous primary is already validated and reserved below.
+		agentAliases = nil
+		accountNames = append(accountNames, v.AgentPreviousName)
+	}
 	seen := map[string]bool{}
-	for _, name := range []string{v.Maintainer, v.Agent, v.Administrator} {
+	for _, name := range accountNames {
 		if !localPattern.MatchString(name) || strings.Contains(name, "..") || strings.HasSuffix(name, ".") || seen[name] {
 			return nil, errConfiguration
 		}
 		seen[name] = true
 	}
-	if len(v.MaintainerAliases) > 16 {
-		return nil, errConfiguration
-	}
-	for _, name := range v.MaintainerAliases {
-		if !localPattern.MatchString(name) || strings.Contains(name, "..") || strings.HasSuffix(name, ".") || seen[name] {
+	for _, aliases := range [][]string{v.MaintainerAliases, agentAliases} {
+		if len(aliases) > 16 {
 			return nil, errConfiguration
 		}
-		seen[name] = true
+		for _, name := range aliases {
+			if !localPattern.MatchString(name) || strings.Contains(name, "..") || strings.HasSuffix(name, ".") || seen[name] {
+				return nil, errConfiguration
+			}
+			seen[name] = true
+		}
 	}
 	seen = map[string]bool{}
 	for _, password := range []string{v.administratorPassword, v.maintainerPassword, v.agentPassword} {
@@ -182,6 +197,9 @@ func render(v inputs) ([]byte, error) {
 		maintainer["aliases"] = receivingAliasesFor(v.MaintainerAliases, "#domain", profile.aliasEnabled)
 	}
 	agents := account(v.Agent, v.agentPassword, "User")
+	if v.AgentAliases != nil || v.AgentPreviousName != "" {
+		agents["aliases"] = receivingAliasesFor(v.AgentAliases, "#domain", profile.aliasEnabled)
+	}
 	newAccounts := map[string]any{}
 	var accountUpdates []map[string]any
 	for _, item := range []struct {
@@ -308,6 +326,10 @@ func render(v inputs) ([]byte, error) {
 		webAdmin["oauthClientId"] = nativeOIDCClientID
 		webAdmin["oauthScopes"] = map[string]bool{"urn:stalwart:oauth:scope:full": true}
 	}
+	mtaStsMode := "testing"
+	if v.enforceMTASTS {
+		mtaStsMode = "enforce"
+	}
 	operations = append(operations, []map[string]any{
 		// Address the exact ID returned by the upsert and replace the whole
 		// tagged permission object; a second upsert can reuse a stale lookup.
@@ -317,10 +339,9 @@ func render(v inputs) ([]byte, error) {
 			"privateKey":  map[string]any{"@type": "File", "filePath": "/etc/stalwart/tls/tls.key"},
 		}}),
 		update("SystemSettings", map[string]any{"defaultHostname": v.Hostname, "defaultDomainId": "#domain", "defaultCertificateId": "#mail-tls", "proxyTrustedNetworks": map[string]bool{}, "services": advertisedServices(v.webHostname)}),
-		// The MTA-STS policy senders fetch. Testing mode refuses nothing: a sender that
-		// cannot meet it still delivers. Upstream builds the hosts from its MX list,
-		// so they are named here, and a changed policy needs a new record id.
-		update("MtaSts", map[string]any{"mode": "testing", "maxAge": 7 * day, "mxHosts": map[string]bool{v.Hostname: true}}),
+		// Senders fetch this policy for the mail host. A deployment that changes
+		// the policy also changes the published record id.
+		update("MtaSts", map[string]any{"mode": mtaStsMode, "maxAge": 7 * day, "mxHosts": map[string]bool{v.Hostname: true}}),
 		// Named listeners are prepared while the recovery-only process ignores them.
 		// Public activation separately removes recovery mode and supplies TLS files.
 		upsert("NetworkListener", []string{"name"}, listeners),

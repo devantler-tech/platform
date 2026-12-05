@@ -48,9 +48,14 @@ test -z "$entry"
 printf 'FLEETDM_V2_DESTINATION=READY\n'
 sleep 180
 `
+	return emptyV2FilesystemProbe(fleetDMStageMetadata(fleetDMStageProbeStem+run, run, source),
+		node, claim, fleetDMMySQLImage, 999, verify)
+}
+
+func emptyV2FilesystemProbe(metadata object, node, claim, image string, identity float64, verify string) object {
 	return object{
 		"apiVersion": "v1", "kind": "Pod",
-		"metadata": fleetDMStageMetadata(fleetDMStageProbeStem+run, run, source),
+		"metadata": metadata,
 		"spec": object{
 			"nodeSelector": object{"kubernetes.io/hostname": node},
 			// This is the exact preference installed by prefer-baseline-nodes
@@ -65,13 +70,13 @@ sleep 180
 			"restartPolicy": "Never", "automountServiceAccountToken": false, "enableServiceLinks": false,
 			"activeDeadlineSeconds": float64(720), "hostUsers": false,
 			"securityContext": object{
-				"runAsNonRoot": true, "runAsUser": float64(999), "runAsGroup": float64(999),
-				"fsGroup": float64(999), "fsGroupChangePolicy": "OnRootMismatch",
+				"runAsNonRoot": true, "runAsUser": identity, "runAsGroup": identity,
+				"fsGroup": identity, "fsGroupChangePolicy": "OnRootMismatch",
 				"seccompProfile": object{"type": "RuntimeDefault"},
 			},
 			"volumes": []any{object{"name": "destination", "persistentVolumeClaim": object{"claimName": claim}}},
 			"containers": []any{object{
-				"name": "verify", "image": fleetDMMySQLImage, "imagePullPolicy": "IfNotPresent",
+				"name": "verify", "image": image, "imagePullPolicy": "IfNotPresent",
 				"command":      []any{"/bin/sh", "-ec", verify},
 				"volumeMounts": []any{object{"name": "destination", "mountPath": "/destination"}},
 				"securityContext": object{

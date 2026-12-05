@@ -125,15 +125,22 @@ func (r corootClickHouseReplica) keeperLogConsumed() bool {
 		(r.zeroKeeperCursor() && r.emptyKeeperLog.valid())
 }
 
-func quietClickHouseKeeperHold(before, after corootClickHouseReplica, members [2]string) string {
+func quietClickHouseKeeperHold(before, after corootClickHouseReplica, members [2]string, servingOnly string) string {
 	// On the pinned server, last_queue_update changes when entries are
 	// copied into the queue. A settled cursor can advance between samples
 	// if the replica processed new entries after the recorded failure.
 	expected := slices.Clone(members[:])
 	slices.Sort(expected)
-	switch {
-	case expected[0] == "" || expected[0] == expected[1]:
+	if expected[0] == "" || expected[0] == expected[1] {
 		return "the expected replica identities are incomplete"
+	}
+	if servingOnly != "" && !slices.Contains(expected, servingOnly) {
+		return "the serving peer is outside the expected replica pair"
+	}
+	if servingOnly != "" && slices.Equal(before.ActiveReplicaNames, []string{servingOnly}) {
+		expected = []string{servingOnly}
+	}
+	switch {
 	case before.Database != after.Database || before.Name != after.Name || before.Engine != after.Engine ||
 		before.Replica != after.Replica || before.KeeperPath != after.KeeperPath:
 		return "the table binding changed between samples"
@@ -157,7 +164,7 @@ func quietClickHouseKeeperHold(before, after corootClickHouseReplica, members [2
 			return "the queue exception changed during the quiet proof"
 		case row.KeeperErrorAbsent != 1 || row.SessionExpired != "0":
 			return "a current Keeper exception or expired session was reported"
-		case row.ActiveReplicas != 2 || row.TotalReplicas != 2 || !slices.Equal(row.ActiveReplicaNames, expected):
+		case row.ActiveReplicas != len(expected) || row.TotalReplicas != 2 || !slices.Equal(row.ActiveReplicaNames, expected):
 			return "Keeper returned unexpected active replica identities"
 		case row.ReadOnly != "0" || row.PartsToCheck != "0":
 			return "the replica is read-only or has parts pending verification"

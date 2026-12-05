@@ -27,7 +27,14 @@ resources:
   - external-secret-drift-key.yaml
   - service-management.yaml
   - cilium-network-policy-drift-check.yaml
+  - cilium-network-policy-oidc.yaml
+  # Stage the restricted Dex relay before redirecting the serving mail pod.
+  - config-map-dex-relay.yaml
+  - deployment-dex-relay.yaml
+  - service-dex-relay.yaml
+  - cilium-network-policy-dex-relay.yaml
   - role-cronjob-failure-alert.yaml
+  - role-binding-mail-alert-publisher.yaml
   - role-binding-cronjob-failure-alert.yaml
 patches:
   # Production has retained credential custody. Never infer a fresh installation
@@ -85,6 +92,27 @@ patches:
       name: private-mail
       namespace: private-mail
     path: patches/name-mail-server.yaml
+  # Give setup and its hourly check the same expected provider.
+  - target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: private-mail
+      namespace: private-mail
+    path: patches/enable-native-oidc.yaml
+  # The initializer reads the mailbox settings once per Pod. Roll it when
+  # selecting the sole agent address and when reverting this change.
+  - patch: |-
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: private-mail
+        namespace: private-mail
+      spec:
+        template:
+          metadata:
+            annotations:
+              platform.devantler.tech/agent-mailbox: agents
   # SMTP, both submission ports and IMAPS are reachable from their own load
   # balancer only.
   - target:

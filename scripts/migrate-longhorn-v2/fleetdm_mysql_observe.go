@@ -34,6 +34,14 @@ SELECT @@server_uuid, SUBSTRING_INDEX(@@version, '-', 1),
         WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'
           AND CONCAT(table_schema, '.', table_name) IN ('fleet.hosts', 'fleet.users')),
        @@global.datadir;`
+	fleetDMCopySourceObservation = `export LC_ALL=C
+if ! fleet_copy_source_layout "$1"; then
+  printf '%s\n' source-layout
+elif ! fleet_copy_source_ownership "$1" 2>/dev/null; then
+  printf '%s\n' source-ownership
+else
+  printf '%s\n' qualified
+fi`
 )
 
 var errFleetDMMySQLSource = errors.New("the running Fleet MySQL source cannot be verified")
@@ -82,6 +90,9 @@ func readFleetDMMySQLObservationScope(ctx context.Context, c client, source stri
 	if err != nil {
 		return none, "", "", err
 	}
+	if err := readFleetDMMySQLCopySource(ctx, c); err != nil {
+		return none, "", "", err
+	}
 	after, err := readFleetDMMySQLSource(ctx, c)
 	if err != nil || after != before || sourceCurrent(ctx, c.run, source) != nil || !commandContextActive(ctx) {
 		return none, "", "", errFleetDMMySQLSource
@@ -95,6 +106,26 @@ func readFleetDMMySQLObservationScope(ctx context.Context, c client, source stri
 		return none, "", "", err
 	}
 	return before, fmt.Sprintf("%x", sha256.Sum256(encoded)), server, nil
+}
+
+func readFleetDMMySQLCopySource(ctx context.Context, c client) error {
+	if c.context != "admin@prod" {
+		return errFleetDMMySQLSource
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	raw, err := c.kubectl(ctx, nil, "exec", fleetDMMySQLPod, "--namespace="+fleetDMNamespace,
+		"--container=mysql", "--pod-running-timeout=10s", "--", "/bin/bash", "-euc",
+		fleetDMCopySourceChecks+fleetDMCopySourceObservation, "mysql-copy-read", fleetDMMySQLDataDirectory)
+	if err == nil {
+		switch string(raw) {
+		case "qualified\n":
+			return nil
+		case "source-layout\n", "source-ownership\n":
+			return fmt.Errorf("the Fleet MySQL copy source failed its %s check", strings.TrimSuffix(string(raw), "\n"))
+		}
+	}
+	return errors.New("the Fleet MySQL copy source metadata is unverified")
 }
 
 func readFleetDMMySQLIdentity(ctx context.Context, c client) (string, error) {

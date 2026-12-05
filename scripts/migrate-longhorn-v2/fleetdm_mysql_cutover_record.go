@@ -31,7 +31,7 @@ func (r fleetDMCutoverRecord) valid() bool {
 		r.AttemptRun == witness.Stage.AttemptRun ||
 		!retentionDigest.MatchString(witness.MySQLIdentity) ||
 		!stageResourceMatches(witness.Journal, fleetDMStageRecordName, fleetDMCutoverJournalNamespace) ||
-		!witness.Stage.matchesCutoverSource(witness.Original, witness.Stage.Confirmation) ||
+		!witness.matchesStagedVolume() ||
 		!stageResourceMatches(witness.Original.HelmRelease, fleetDMNamespace, fleetDMNamespace) ||
 		!stageResourceMatches(witness.Original.Controller, fleetDMMySQLController, fleetDMNamespace) ||
 		!stageResourceMatches(witness.Original.Pod, fleetDMMySQLPod, fleetDMNamespace) || !r.Rebind.valid(r) ||
@@ -208,26 +208,18 @@ func (c client) pauseFleetDMCutover(ctx context.Context, cm object) error {
 	if err != nil {
 		return err
 	}
-	original, stage := record.Witness.Original, record.Witness.Stage
-	var writeErr error
+	original := record.Witness.Original
 	if !fleetDMOwnedPause(release, original.HelmRelease, record.Run, record.Source) {
-		witness, err := bindFleetDMMySQLCutoverSource(ctx, c, record.AttemptRun, record.AttemptSource, stage.AttemptRun, stage.AttemptSource)
-		if err != nil || witness != record.Witness ||
-			(value(release, "spec", "suspend") != nil) != record.ExplicitHelmSuspend {
-			return errors.Join(err, errFleetDMMySQLCutoverSource)
-		}
-		changes, err := fleetDMPauseReleaseChanges(release, original.HelmRelease, record.Run, record.Source)
-		if err != nil {
+		if err := c.verifyFleetDMPrePauseSource(ctx, record); err != nil {
 			return err
 		}
-		if err := sourceCurrent(ctx, c.run, record.AttemptSource); err != nil {
+		if err := c.pauseCurrentFleetDMRelease(ctx, record, release); err != nil {
 			return err
 		}
-		writeErr = c.patch(ctx, "helmrelease", fleetDMNamespace, release, changes...)
 	}
 	observed, err := readFleetDMMySQLSourceWithPause(ctx, c, &record)
 	if err != nil || observed != original {
-		return errors.Join(err, writeErr, errFleetDMMySQLPause)
+		return errors.Join(err, errFleetDMMySQLPause)
 	}
 	record.Phase = "paused"
 	return c.advanceFleetDMCutover(ctx, cm, record)

@@ -6,7 +6,7 @@ metadata:
   namespace: agentic-engineer
 spec:
   workload:
-    image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:fda2af18eebe09565126177e5bddce7fb047d4c778187bc086238e2a892250fc
+    image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:7548e6aa764de8b76e7bbc28a4e5aa6c621c154314f6b41d8f847376ff1d002e
   substrate:
     workerPoolRef:
       name: agentic-engineer
@@ -17,6 +17,8 @@ spec:
     # two approved UTC entries can be bound to the scheduled executions.
     - name: LANE_CLAUDE_API_CANARY_STARTS
       value: ""
+    - name: LANE_CLAUDE_API_CANARY_SCHEDULE_ID
+      value: "b4727453-b19c-4e6c-aa14-e3bbcd388010"
     - name: LANE_MEMORY_STORE_BINDINGS
       value: >-
         [

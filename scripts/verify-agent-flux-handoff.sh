@@ -53,12 +53,11 @@ inventory_owners() {
           .status.lastAttemptedRevision == $revision and
           ([.status.conditions[] | select(.observedGeneration == $generation and .status == "False" and
             .reason == "HealthCheckFailed") | .type] | sort) == ["Healthy", "Ready"];
-        # A failed dry-run never updates the inventory. The dependent roots
-        # have not attempted the rejected revision. Use their shared last
-        # successful inventory only to confirm an already unprotected owner.
-        # Ready observes the failed generation; status.observedGeneration
-        # can still describe their last successful reconciliation.
-        def prior_inventories_after_failed_apply:
+        # A controller root can fail before apply or after apply during
+        # health checks. In either case, both dependent roots must still
+        # report their common prior revision. This evidence is only for
+        # an already unprotected object that still has its settled owner.
+        def prior_inventories_after_controller_failure:
           (map(.status.lastAppliedRevision) | unique) as $previous |
           $allow_apps_health_failure and $verified_production_source and ($previous | length) == 1 and
           ($previous[0] | type == "string" and test("^latest@sha256:[0-9a-f]{64}$")) and $previous[0] != $revision and
@@ -72,8 +71,12 @@ inventory_owners() {
             ($ready_conditions | length) == 1 and
             $ready.observedGeneration == $generation and $ready.status == "False" and
             if .metadata.name == "infrastructure-controllers" then
-              .status.lastAttemptedRevision == $revision and $ready.reason == "ReconciliationFailed" and
-              ($ready.message | type == "string" and test("^[A-Za-z][A-Za-z0-9]*/[^[:space:]]+ dry-run failed:"))
+              .status.lastAttemptedRevision == $revision and
+              (($ready.reason == "ReconciliationFailed" and
+                ($ready.message | type == "string" and test("^[A-Za-z][A-Za-z0-9]*/[^[:space:]]+ dry-run failed:"))) or
+              ($ready.reason == "HealthCheckFailed" and .status.observedGeneration == $generation and
+                ([.status.conditions[] | select(.observedGeneration == $generation and .status == "False" and
+                  .reason == "HealthCheckFailed") | .type] | sort) == ["Healthy", "Ready"]))
             else
               .status.lastAttemptedRevision == $previous[0] and $ready.reason == "DependencyNotReady"
             end);
@@ -81,7 +84,7 @@ inventory_owners() {
         if (map(.metadata.name) | sort) == ["apps", "infrastructure", "infrastructure-controllers"] and
           all(.[]; (.status.inventory.entries | type == "array" and length > 0 and
             all(.[]; .id | type == "string" and length > 0))) and
-          (all(.[]; ready_inventory or apps_inventory_applied) or prior_inventories_after_failed_apply) then
+          (all(.[]; ready_inventory or apps_inventory_applied) or prior_inventories_after_controller_failure) then
           map({key:.metadata.name, value:[.status.inventory.entries[].id]}) | from_entries
         else error("agent handoff requires current Flux inventories") end
       ' >"${inventories}" || return 1
