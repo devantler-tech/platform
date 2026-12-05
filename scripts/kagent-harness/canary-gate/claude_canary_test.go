@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,6 +22,11 @@ import (
 )
 
 func TestNativeClaudeCanaryBindsBothSlotsAndRestoresReceipt(t *testing.T) {
+	var logged bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+
 	const prompt = "Reply with CLAUDE_API_STATE_CANARY_OK exactly. Do not use any tools."
 	const secondID = "019a4620-b570-4f70-8ca9-c4f3e51a0ce2"
 	first := time.Date(2026, 12, 5, 11, 7, 0, 0, time.UTC)
@@ -204,6 +212,37 @@ func TestNativeClaudeCanaryBindsBothSlotsAndRestoresReceipt(t *testing.T) {
 	}
 	if res := call(expired, token1, body); res.Code != http.StatusGatewayTimeout || sent.Load() != 3 {
 		t.Fatal("admitted a provider request after the slot expired during its durable reservation")
+	}
+
+	type logReceipt struct {
+		Time                time.Time `json:"time"`
+		Level               string    `json:"level"`
+		Message             string    `json:"msg"`
+		Slot                int       `json:"slot"`
+		ScheduledFor        time.Time `json:"scheduled_for"`
+		ExecutionID         string    `json:"execution_id"`
+		Model               string    `json:"model"`
+		OutputTokens        int       `json:"output_tokens"`
+		RestoredExecutionID string    `json:"restored_execution_id"`
+	}
+	decoder := json.NewDecoder(&logged)
+	decoder.DisallowUnknownFields()
+	for _, want := range []logReceipt{
+		{Slot: 1, ScheduledFor: first, ExecutionID: fixtureExecutionID},
+		{Slot: 2, ScheduledFor: second, ExecutionID: secondID, RestoredExecutionID: fixtureExecutionID},
+	} {
+		var got logReceipt
+		if err := decoder.Decode(&got); err != nil {
+			t.Fatalf("read successful slot %d receipt log: %v", want.Slot, err)
+		}
+		if got.Message != "Claude API canary receipt" || got.Level != "INFO" || got.Slot != want.Slot ||
+			!got.ScheduledFor.Equal(want.ScheduledFor) || got.ExecutionID != want.ExecutionID ||
+			got.Model != claudeCanaryModel || got.OutputTokens != 8 || got.RestoredExecutionID != want.RestoredExecutionID {
+			t.Errorf("unexpected receipt log for slot %d: %+v", want.Slot, got)
+		}
+	}
+	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
+		t.Fatal("a rejected, expired, or failed request produced an extra receipt log")
 	}
 }
 

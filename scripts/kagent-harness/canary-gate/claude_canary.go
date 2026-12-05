@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -192,6 +193,13 @@ func (g gate) claudeCanaryHandler(approval *os.Root, clock func() time.Time, sen
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
+		slog.Info("Claude API canary receipt",
+			"slot", index,
+			"scheduled_for", slot.scheduledFor,
+			"execution_id", record.ExecutionID,
+			"model", record.Model,
+			"output_tokens", record.OutputTokens,
+			"restored_execution_id", record.RestoredExecutionID)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(reply)
 	}), nil

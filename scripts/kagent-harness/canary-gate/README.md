@@ -26,3 +26,9 @@ output cap, and Actor token audiences `claude-api-scheduled-canary` and
 issuer using the ServiceDNS trust bundle. Restrict its model egress to the
 existing Messages-only Workload Identity proxy. Keep the two-slot receipt
 directory for post-run readback.
+
+The gate logs a JSON `Claude API canary receipt` after saving each completed
+receipt. Match `execution_id` and `scheduled_for` to a successful native
+scheduler execution, and check that the second receipt's
+`restored_execution_id` matches the first execution. Use the provider's usage
+records to verify billing.
