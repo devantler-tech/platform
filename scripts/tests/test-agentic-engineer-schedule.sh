@@ -493,6 +493,8 @@ grep -Fqx "previous: ${improver_witness}" <<<"${improver_next}" || fail 'the Imp
 # The predecessor retirement runs while the existing Agents and their histories still exist.
 retirement="$(yq -N -o=json -I=0 'select(.kind == "Job" and .metadata.name == "retire-agent-schedule-predecessors")' "${work}/manifests.yaml")"
 [[ -n "${retirement}" ]] || fail 'the predecessor retirement Job was not rendered'
+jq -e '.spec.backoffLimit > 0 and .spec.activeDeadlineSeconds == 600' <<<"${retirement}" >/dev/null ||
+  fail 'retirement has no bounded retry window'
 retire_command="$(jq -er '.spec.template.spec.containers[0].args[0]' <<<"${retirement}")"
 shellcheck -s sh - <<<"${retire_command}"
 retire_bindings="$(jq -cer '.spec.template.spec.containers[0].env[] | select(.name == "PREDECESSORS").value | fromjson' <<<"${retirement}")"
@@ -556,7 +558,7 @@ chmod +x "${work}/retire-bin/grpcurl"
 
 retire_fixture="$(jq -c 'map(.id=("fixture-" + .name))' <<<"${retire_bindings}")"
 run_retirement() {
-  local mode="$1" dir="${work}/retirement-$1"
+  local mode="$1" dir="${work}/retirement-${2:-$1}"
   mkdir -p "${dir}"
   if [[ ! -f "${dir}/schedules.json" ]]; then
     jq -c --arg mode "${mode}" '
@@ -582,6 +584,11 @@ if run_retirement late-run >"${work}/retirement-late-run.out" 2>&1; then
 fi
 [[ "$(grep -c '^pause ' "${work}/retirement-late-run/writes")" == 1 ]] || fail 'the active predecessor was not paused'
 ! grep -q '^retire ' "${work}/retirement-late-run/writes" || fail 'a predecessor was retired while an execution was running'
+run_retirement approved late-run >"${work}/retirement-late-run-retry.out" ||
+  fail 'retirement did not resume once the run finished'
+[[ "$(grep -c '^pause ' "${work}/retirement-late-run/writes")" == 1 &&
+"$(grep -c '^retire ' "${work}/retirement-late-run/writes")" == 4 ]] ||
+  fail 'retry did not retire the four settled predecessors exactly once'
 run_retirement approved >"${work}/retirement-approved.out" || fail 'the four predecessors could not be retired'
 [[ "$(grep -c '^pause ' "${work}/retirement-approved/writes")" == 1 &&
 "$(grep -c '^retire ' "${work}/retirement-approved/writes")" == 4 ]] ||
