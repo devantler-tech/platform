@@ -90,6 +90,28 @@ bash "$script_dir/preview-gitops.sh" local >local.yaml
 yq -o=json local.yaml | jq -e '(.stages | keys) == ["flux-system/apps"] and
   .stages["flux-system/apps"][0].data.environment == "local"' >/dev/null
 
+# Removing or adding a Flux stage passes an empty Kubernetes List to KSail
+# for the missing side of the comparison. Assert the resource and redaction.
+baseline="$(git rev-parse HEAD)"
+sed 's/resources: \[apps.yaml, health.yaml\]/resources: [apps.yaml]/' \
+  k8s/clusters/prod/kustomization.yaml >updated.yaml
+mv updated.yaml k8s/clusters/prod/kustomization.yaml
+git add -- k8s/clusters/prod/kustomization.yaml
+git -c user.name=Fixture -c user.email=fixture@example.test -c commit.gpgSign=false \
+  commit -qm remove-health-stage
+no_health="$(git rev-parse HEAD)"
+git switch --detach --quiet "$baseline"
+
+status=0
+bash "$script_dir/preview-gitops.sh" prod "$baseline" "$no_health" >removed-stage.diff || status=$?
+test "$status" -eq 1
+grep -qxF '## Secret system/probe (removed) [flux-system/health]' removed-stage.diff
+status=0
+bash "$script_dir/preview-gitops.sh" prod "$no_health" "$baseline" >added-stage.diff || status=$?
+test "$status" -eq 1
+grep -qxF '## Secret system/probe (added) [flux-system/health]' added-stage.diff
+! grep -qE 'secret-before|annotation-secret' removed-stage.diff added-stage.diff || exit 1
+
 sed 's/common: first/common: second/' k8s/bases/shared/config-map.yaml >updated.yaml
 mv updated.yaml k8s/bases/shared/config-map.yaml
 sed 's/common: east-first/common: east-second/' k8s/bases/shared/config-map-east.yaml >updated.yaml
@@ -100,9 +122,9 @@ status=0
 bash "$script_dir/preview-gitops.sh" prod HEAD >changes.diff || status=$?
 test "$status" -eq 1
 awk '/^## / { resource = $0 }
-  /^\+.*common: second$/ { west = resource == "## ConfigMap west/settings [flux-system/apps]" }
-  /^\+.*common: east-second$/ { east = resource == "## ConfigMap east/settings [flux-system/apps]" }
-  /^Secret content changed$/ { secret = resource == "## Secret system/probe [flux-system/health]" }
+  /^\+.*"common": "second"/ { west = resource == "## ConfigMap west/settings (modified) [flux-system/apps]" }
+  /^\+.*"common": "east-second"/ { east = resource == "## ConfigMap east/settings (modified) [flux-system/apps]" }
+  /^Secret contents redacted\.$/ { secret = resource == "## Secret system/probe (modified) [flux-system/health]" }
   END { exit !(west && east && secret) }' changes.diff
 ! grep -qE 'secret-before|secret-after|annotation-secret' changes.diff || exit 1
 
@@ -111,7 +133,7 @@ git show HEAD:k8s/bases/shared/config-map-east.yaml >k8s/bases/shared/config-map
 status=0
 bash "$script_dir/preview-gitops.sh" prod HEAD >secret-only.diff || status=$?
 test "$status" -eq 1
-test "$(cat secret-only.diff)" = "$(printf '%s\n' '## Secret system/probe [flux-system/health]' 'Secret content changed')"
+test "$(cat secret-only.diff)" = "$(printf '%s\n\n%s\n' '## Secret system/probe (modified) [flux-system/health]' 'Secret contents redacted.')"
 
 bash "$script_dir/preview-gitops.sh" prod HEAD HEAD >unchanged.diff
 test ! -s unchanged.diff
@@ -128,9 +150,50 @@ status=0
 bash "$script_dir/preview-gitops.sh" prod HEAD >add-remove.diff || status=$?
 test "$status" -eq 1
 awk '/^## / { resource = $0 }
-  /^-.*common: east-first$/ { removed = resource == "## ConfigMap east/settings [flux-system/apps]" }
-  /^\+.*name: preview-namespace$/ { added = resource == "## Namespace <unset>/preview-namespace [flux-system/apps]" }
+  /^-.*"common": "east-first"/ { removed = resource == "## ConfigMap east/settings (removed) [flux-system/apps]" }
+  /^\+.*"name": "preview-namespace"/ { added = resource == "## Namespace <unset>/preview-namespace (added) [flux-system/apps]" }
   END { exit !(removed && added) }' add-remove.diff
+
+cat >k8s/providers/hetzner/health/secret.yaml <<'YAML'
+apiVersion: example.test/v1
+kind: ManifestBundle
+metadata: {name: probe, namespace: system}
+spec:
+  object:
+    apiVersion: v1
+    kind: SecretList
+    items:
+      - metadata: {name: nested-probe, namespace: system}
+        stringData: {key: nested-secret-value}
+YAML
+bash "$script_dir/preview-gitops.sh" prod >nested.yaml
+yq -o=json nested.yaml | jq -e '.stages["flux-system/health"][0].spec.object.items[0].metadata.name == "nested-probe"' >/dev/null
+status=0
+bash "$script_dir/preview-gitops.sh" prod HEAD >nested.diff || status=$?
+test "$status" -eq 1
+grep -qF '## ManifestBundle system/probe [example.test] (added) [flux-system/health]' nested.diff
+! grep -qE 'secret-before|annotation-secret|nested-secret-value' nested.yaml nested.diff || exit 1
+
+# Fail the comparison after an earlier stage has produced changes.
+mkdir bin
+export PREVIEW_TEST_KSAIL
+PREVIEW_TEST_KSAIL="$(command -v ksail)"
+cat >bin/ksail <<'BASH'
+#!/usr/bin/env bash
+set -euo pipefail
+if jq -e '.items[] | select(.kind == "ManifestBundle")' "${!#}" >/dev/null; then
+  echo 'unexpected nested-secret-value' >&2
+  exit 1
+fi
+exec "$PREVIEW_TEST_KSAIL" "$@"
+BASH
+chmod +x bin/ksail
+status=0
+PATH="$scratch/bin:$PATH" bash "$script_dir/preview-gitops.sh" prod HEAD >failed.diff 2>failed.err || status=$?
+test "$status" -eq 2
+test ! -s failed.diff
+grep -qF "KSail could not compare stage 'flux-system/health'" failed.err
+! grep -qF 'nested-secret-value' failed.err || exit 1
 
 rm k8s/providers/hetzner/health/secret.yaml
 status=0

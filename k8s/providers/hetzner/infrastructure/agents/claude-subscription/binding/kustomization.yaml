@@ -2,7 +2,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - ../../claude/
+  - ../../../../../../bases/infrastructure/agents/claude/
 patches:
   - path: agent.yaml
   - path: harness.yaml
@@ -14,24 +14,27 @@ patches:
         path: /spec/modelConfig
         value:
           name: claude-subscription
-      - op: add
-        path: /spec/plugins
-        value:
-          - source:
-              oci: ""
-              path: opt/agent-plugins/agentic-engineering
-replacements:
-  # The subscription harness and its native plugin use one signed image pin.
-  - source:
+  - target:
       kind: Harness
       name: claude
-      fieldPath: spec.workload.image
-    targets:
-      - select:
-          kind: Harness
-          name: claude
-        fieldPaths: ["spec.env.[name=LANE_PLUGIN_OCI].value"]
-      - select:
-          kind: AgentTemplate
-          name: claude
-        fieldPaths: [spec.plugins.0.source.oci]
+    patch: |-
+      - op: add
+        path: /spec/env/0
+        value:
+          name: LANE_SIGN_IN_URL
+          value: http://claude-sign-in.kagent-credentials.svc.cluster.local:8080/token
+      - op: add
+        path: /spec/env/1
+        value:
+          name: LANE_SWITCH_URL
+          value: https://api.github.com/repos/devantler-tech/monorepo/issues/5270
+      - op: add
+        path: /spec/env/2
+        value:
+          name: CLAUDE_CODE_EFFORT_LEVEL
+          value: xhigh
+      - op: add
+        path: /spec/env/3
+        value:
+          name: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
+          value: "1"

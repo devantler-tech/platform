@@ -8,10 +8,9 @@ resources:
   - password-coroot-monitor.yaml
   - external-secret-coroot-monitor.yaml
 patches:
-  # With Merge, infrastructure can adopt the Lease before apps prunes its
-  # inventory. The Lease stays prunable on rollback and its workers retain
-  # ownership of the holder fields.
-  # Restore the base's IfNotPresent policy after the handoff (#7000).
+  # Merge lets Flux adopt the Lease without taking over its holder fields.
+  # Retain this lock through a rollback to the apps-owned revision.
+  # Resume pruning after the new owner is verified (#7000).
   - target:
       group: coordination.k8s.io
       version: v1
@@ -22,6 +21,9 @@ patches:
       - op: replace
         path: /metadata/annotations/kustomize.toolkit.fluxcd.io~1ssa
         value: Merge
+      - op: add
+        path: /metadata/annotations/kustomize.toolkit.fluxcd.io~1prune
+        value: disabled
   # Pod priority is immutable. Use a stable marker to roll old CNPG templates
   # because CNPG compares container environments during reconciliation.
   - target:

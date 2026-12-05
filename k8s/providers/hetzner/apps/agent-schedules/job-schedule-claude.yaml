@@ -75,9 +75,31 @@ spec:
             - |
               while IFS='|' read -r entry role schedule paused; do
                 [ -n "$entry" ] || continue
+                prompt="$(cat <<PROMPT
+              This is a bounded Claude subscription check for $entry. Run the following command
+              once with Bash and repeat its output exactly. Change only the check file, then stop.
+
+              \`\`\`sh
+              set -eu
+              [ -n "\$LANE_MEMORY_DIR" ]
+              file="\$LANE_MEMORY_DIR/.kagent-schedule-check"
+              if [ -f "\$file" ]; then
+                previous=\$(cat "\$file")
+                printf 'previous: %s\n' "\$previous"
+              else
+                printf 'previous: none\n'
+              fi
+              nonce=\$(od -An -v -N16 -tx1 /dev/urandom | tr -d '[:space:]')
+              [ "\$(printf '%s' "\$nonce" | wc -c)" -eq 32 ]
+              current="$entry \$nonce"
+              printf '%s\n' "\$current" > "\$file"
+              printf 'current: %s\n' "\$current"
+              \`\`\`
+              PROMPT
+                )"
                 NAME="claude-$entry" AGENT_NAME="$role-claude" \
                   SCHEDULE="$schedule" PAUSED="$paused" REQUEST_ID="$JOB_UID-$entry" \
-                  PROMPT="Bounded schedule check for $entry on the Claude subscription. Report the active role and stop. Change nothing." \
+                  PROMPT="$prompt" \
                   /bin/sh /schedule/reconcile-schedule.sh
               done <<EOF
               $SCHEDULE_ENTRIES
@@ -102,6 +124,58 @@ spec:
             - name: schedule
               mountPath: /schedule
               readOnly: true
+        - name: api-state-canary
+          image: docker.io/badouralix/curl-jq:latest@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "/schedule/reconcile-schedule.sh"]
+          env:
+            - name: NAME
+              value: claude-api-improver-state-canary
+            - name: AGENT_NAMESPACE
+              value: agentic-engineer
+            - name: AGENT_NAME
+              value: agent-improver-claude-api
+            - name: SCHEDULE
+              value: "0 0 1 1 *"
+            - name: TIME_ZONE
+              value: UTC
+            - name: PAUSED
+              value: "true"
+            - name: EXECUTION_TIMEOUT
+              value: 180s
+            - name: PROMPT
+              value: "Reply with CLAUDE_API_STATE_CANARY_OK exactly. Do not use any tools."
+            - name: KAGENT_TOKEN_FILE
+              value: /invocation/token
+            - name: KAGENT_SCHEDULER_USER
+              value: system:serviceaccount:agentic-engineer:schedule
+            - name: REQUEST_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['batch.kubernetes.io/controller-uid']
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tools
+              mountPath: /tools
+              readOnly: true
+            - name: schedule
+              mountPath: /schedule
+              readOnly: true
+            - name: invocation-token
+              mountPath: /invocation
+              readOnly: true
       volumes:
         - name: tools
           emptyDir:
@@ -109,3 +183,10 @@ spec:
         - name: schedule
           configMap:
             name: kagent-schedule-reconciler
+        - name: invocation-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: kagent-invocation
+                  expirationSeconds: 600
+                  path: token
