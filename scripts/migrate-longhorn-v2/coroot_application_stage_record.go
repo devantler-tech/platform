@@ -32,6 +32,14 @@ func (r corootApplicationStageRecord) name() string {
 	return "longhorn-v2-coroot-app-" + strconv.Itoa(r.Ordinal)
 }
 
+func (r corootApplicationStageRecord) matchesSourceLineage(current corootApplicationSources) bool {
+	for i := range current.Members {
+		current.Members[i].Source.ClaimVersion = r.Before.Members[i].Source.ClaimVersion
+		current.Members[i].Source.PVVersion = r.Before.Members[i].Source.PVVersion
+	}
+	return r.Before == current
+}
+
 func (r corootApplicationStageRecord) validate() bool {
 	digest, err := corootApplicationScope(r.Before)
 	if err != nil || digest != r.Confirmation || r.Ordinal < 0 || r.Ordinal > 1 ||

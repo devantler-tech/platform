@@ -52,10 +52,12 @@ func runCorootApplicationStage(ctx context.Context, c client, run, source string
 	}
 	if cm != nil {
 		record, err = readCorootApplicationStageRecord(cm, record.name())
-		if err != nil || record.Before != before || record.Confirmation != confirmation || record.Ordinal != ordinal ||
+		if err != nil || !record.matchesSourceLineage(before) || record.Ordinal != ordinal ||
 			record.AttemptRun == run || previousRunCompleted(ctx, c, record.AttemptRun, record.AttemptSource) != nil {
 			return none, errCorootApplicationStage
 		}
+	} else if err := verifyCorootStageAllocation(ctx, c, record.name()); err != nil {
+		return none, err
 	}
 	wanted := corootApplicationStageClaim(record.Run, record.Source)
 	claim, err := c.get(ctx, "persistentvolumeclaim", corootApplicationNamespace, text(wanted, "metadata", "name"), true)
@@ -97,7 +99,7 @@ func runCorootApplicationStage(ctx context.Context, c client, run, source string
 			return none, err
 		}
 	}
-	if err := stage.finish(ctx, wanted, capacity.Disks); err != nil {
+	if err := stage.finish(ctx, wanted, before, capacity.Disks); err != nil {
 		return none, err
 	}
 	return stage.record, nil
@@ -195,7 +197,7 @@ func (s *corootApplicationStage) verifyProbe(ctx context.Context, node string, w
 	return s.advance(ctx, next)
 }
 
-func (s *corootApplicationStage) finish(ctx context.Context, wanted object, disks []cnpgRecoveryDiskBinding) error {
+func (s *corootApplicationStage) finish(ctx context.Context, wanted object, before corootApplicationSources, disks []cnpgRecoveryDiskBinding) error {
 	r := s.record
 	if r.Phase == "reservation-verified" {
 		if err := s.retireProbe(ctx, r.Before.Members[r.Ordinal].Node.Name); err != nil {
@@ -208,8 +210,11 @@ func (s *corootApplicationStage) finish(ctx context.Context, wanted object, disk
 		return err
 	}
 	current, err := readCorootApplicationSources(ctx, s.c)
-	if err != nil || current != r.Before {
+	if err != nil || current != before {
 		return errors.Join(err, errCorootApplicationStage)
+	}
+	if err := verifyCorootStageDisks(ctx, s.c, disks); err != nil {
+		return err
 	}
 	if r.Phase == "staged-detached" {
 		return nil
@@ -291,7 +296,8 @@ func corootApplicationStagedCopies(backend object, replicas []object, disks []cn
 			continue
 		}
 		node := text(replica, "spec", "nodeID")
-		if !recoveredVolumeOwner(replica, backend) || text(replica, "spec", "volumeName") != name ||
+		if value(replica, "metadata", "deletionTimestamp") != nil ||
+			!recoveredVolumeOwner(replica, backend) || text(replica, "spec", "volumeName") != name ||
 			text(replica, "spec", "volumeSize") != size || text(replica, "spec", "dataEngine") != "v2" ||
 			node == "" || nodes[node] || nodesByDisk[text(replica, "spec", "diskID")] != node ||
 			value(replica, "spec", "active") != true || text(replica, "spec", "healthyAt") == "" ||

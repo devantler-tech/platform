@@ -1,9 +1,52 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 )
+
+func TestCorootApplicationEndpointsAllowBothAddressFamilies(t *testing.T) {
+	const serviceUID = "a0000000-0000-0000-0000-000000000001"
+	const podUID = "a0000000-0000-0000-0000-000000000002"
+	const ns = corootApplicationNamespace
+	pod := benchmarkResource{Name: "coroot-coroot-0", Namespace: ns, UID: podUID}
+	service := benchmarkResource{Name: corootApplication, Namespace: ns, UID: serviceUID}
+	endpointSlice := func(family, address, uid string) object {
+		return object{
+			"apiVersion": "discovery.k8s.io/v1", "kind": "EndpointSlice", "addressType": family,
+			"metadata": object{
+				"name": "coroot-" + strings.ToLower(family), "namespace": ns, "uid": serviceUID, "resourceVersion": "23",
+				"labels": object{"kubernetes.io/service-name": corootApplication},
+				"ownerReferences": []any{object{
+					"apiVersion": "v1", "kind": "Service", "name": corootApplication, "uid": serviceUID, "controller": true,
+				}},
+			},
+			"endpoints": []any{object{
+				"addresses":  []any{address},
+				"targetRef":  object{"name": pod.Name, "namespace": ns, "uid": uid, "kind": "Pod"},
+				"conditions": object{"ready": true, "serving": true, "terminating": false},
+			}},
+		}
+	}
+	verify := func(ipv6UID string) bool {
+		c := client{context: "admin@prod", run: func(_ context.Context, _ []byte, _ string, _ ...string) ([]byte, error) {
+			return json.Marshal(object{"items": []object{
+				endpointSlice("IPv4", "192.0.2.10", podUID),
+				endpointSlice("IPv6", "2001:db8::10", ipv6UID),
+			}})
+		}}
+		return verifyCorootApplicationEndpoints(t.Context(), c, service, pod)
+	}
+	if !verify(podUID) {
+		t.Fatal("a serving pod published in both address families was refused")
+	}
+	if verify(serviceUID) {
+		t.Fatal("a different pod UID was accepted in the second family")
+	}
+}
 
 func TestCorootApplicationStorageRequiresActualTenGiBProviderCapacity(t *testing.T) {
 	const pvcUID = "a0000000-0000-0000-0000-000000000001"

@@ -239,12 +239,13 @@ func verifyCorootApplicationEndpoints(ctx context.Context, c client, service ben
 	if err != nil {
 		return false
 	}
-	unseen := make(map[string]string, len(pods))
+	expected := make(map[string]string, len(pods))
+	observed := make(map[string]bool, len(pods))
 	for _, pod := range pods {
-		if !stageResourceMatches(pod, pod.Name, corootApplicationNamespace) || unseen[pod.Name] != "" {
+		if !stageResourceMatches(pod, pod.Name, corootApplicationNamespace) || expected[pod.Name] != "" {
 			return false
 		}
-		unseen[pod.Name] = pod.UID
+		expected[pod.Name] = pod.UID
 	}
 	for _, endpointSlice := range slices {
 		if text(endpointSlice, "metadata", "labels", "kubernetes.io/service-name") != corootApplication {
@@ -263,14 +264,14 @@ func verifyCorootApplicationEndpoints(ctx context.Context, c client, service ben
 		for _, raw := range endpoints {
 			endpoint, _ := raw.(object)
 			name := text(endpoint, "targetRef", "name")
-			if unseen[name] == "" || text(endpoint, "targetRef", "uid") != unseen[name] ||
+			if expected[name] == "" || text(endpoint, "targetRef", "uid") != expected[name] ||
 				text(endpoint, "targetRef", "kind") != "Pod" || text(endpoint, "targetRef", "namespace") != corootApplicationNamespace ||
 				value(endpoint, "conditions", "ready") != true || value(endpoint, "conditions", "serving") != true ||
 				value(endpoint, "conditions", "terminating") != false {
 				return false
 			}
-			delete(unseen, name)
+			observed[name] = true
 		}
 	}
-	return len(unseen) == 0
+	return len(observed) == len(expected)
 }

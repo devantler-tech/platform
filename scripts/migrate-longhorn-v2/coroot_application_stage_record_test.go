@@ -1,7 +1,10 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -91,6 +94,9 @@ func TestCorootApplicationDetachedCopiesRequireQualifiedPlacement(t *testing.T) 
 		"failed copy": func(r []object, _ []cnpgRecoveryDiskBinding) {
 			valueObject(r[0], "spec")["failedAt"] = "2026-12-03T14:01:00Z"
 		},
+		"deleting copy": func(r []object, _ []cnpgRecoveryDiskBinding) {
+			valueObject(r[0], "metadata")["deletionTimestamp"] = "2026-12-03T14:01:00Z"
+		},
 		"size mismatch": func(r []object, _ []cnpgRecoveryDiskBinding) {
 			valueObject(r[0], "spec")["volumeSize"] = "5368709120"
 		},
@@ -107,6 +113,124 @@ func TestCorootApplicationDetachedCopiesRequireQualifiedPlacement(t *testing.T) 
 			alter(replicas, disks)
 			if corootApplicationStagedCopies(volume, replicas, disks) {
 				t.Fatal("an unsafe detached placement was accepted")
+			}
+		})
+	}
+}
+
+func TestCorootApplicationResumeAllowsOnlySourceVersionChanges(t *testing.T) {
+	record := corootApplicationStageRecord{Before: corootApplicationSources{
+		Members: [2]corootApplicationMember{{Source: providerVolumeClaim{
+			ClaimUID: "a0000000-0000-0000-0000-000000000001", PVUID: "a0000000-0000-0000-0000-000000000002",
+			ClaimVersion: "11", PVVersion: "12", Handle: "12345",
+		}}},
+	}}
+	current := record.Before
+	current.Members[0].Source.ClaimVersion = "40"
+	current.Members[0].Source.PVVersion = "41"
+	if !record.matchesSourceLineage(current) {
+		t.Fatal("metadata-only source versions must not strand the prior reservation")
+	}
+	for name, replace := range map[string]func(*corootApplicationSources){
+		"claim": func(s *corootApplicationSources) {
+			s.Members[0].Source.ClaimUID = "a0000000-0000-0000-0000-000000000003"
+		},
+		"disk": func(s *corootApplicationSources) {
+			s.Members[0].Source.Handle = "67890"
+		},
+		"pod": func(s *corootApplicationSources) {
+			s.Members[1].Pod.UID = "a0000000-0000-0000-0000-000000000004"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := current
+			replace(&changed)
+			if record.matchesSourceLineage(changed) {
+				t.Fatal("a replacement may not inherit the original reservation")
+			}
+		})
+	}
+}
+
+func TestCorootStageAllocationHoldsOnOtherUnfinishedJournal(t *testing.T) {
+	const run = "71234567890"
+	const source = "c60e4d96307e31ac98acb5c4efaee46df1bcacbf"
+	const ns = corootApplicationNamespace
+	before := corootApplicationSources{
+		Controller: benchmarkResource{Name: corootApplication, Namespace: ns, UID: "a0000000-0000-0000-0000-000000000001"},
+		Budget:     benchmarkResource{Name: corootApplication, Namespace: ns, UID: "a0000000-0000-0000-0000-000000000002"},
+		Service:    benchmarkResource{Name: corootApplication, Namespace: ns, UID: "a0000000-0000-0000-0000-000000000003"},
+		Members:    [2]corootApplicationMember{{Node: benchmarkResource{Name: "prod-worker-1"}}},
+	}
+	confirmation, err := corootApplicationScope(before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := corootApplicationStageRecord{
+		Run: run, Source: source, AttemptRun: run, AttemptSource: source,
+		Phase: "claim-create-requested", Before: before, Confirmation: confirmation,
+	}
+	raw, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := client{context: "admin@prod", run: func(_ context.Context, _ []byte, program string, args ...string) ([]byte, error) {
+		if program != "kubectl" || !slices.Contains(args, "configmap") || !slices.Contains(args, "--ignore-not-found") {
+			t.Fatalf("unexpected stage read: %s %v", program, args)
+		}
+		if !slices.Contains(args, r.name()) {
+			return nil, nil
+		}
+		return json.Marshal(object{
+			"apiVersion": "v1", "kind": "ConfigMap",
+			"metadata": object{
+				"name": r.name(), "namespace": "longhorn-system", "resourceVersion": "10",
+				"uid":         "a0000000-0000-0000-0000-000000000010",
+				"annotations": object{corootApplicationCopyOwner: run + ":" + source},
+			},
+			"data": object{"record": string(raw)},
+		})
+	}}
+	if err := verifyCorootStageAllocation(t.Context(), c, "longhorn-v2-coroot-clickhouse-1"); err == nil {
+		t.Fatal("an unfinished application stage did not block a ClickHouse allocation")
+	}
+	if err := verifyCorootStageAllocation(t.Context(), c, r.name()); err != nil {
+		t.Fatal("the own reservation should be eligible to resume:", err)
+	}
+}
+
+func TestCorootStageDiskContinuityChecksRetainedReserve(t *testing.T) {
+	const uid = "a0000000-0000-0000-0000-000000000001"
+	disks := []cnpgRecoveryDiskBinding{
+		{Node: "worker", NodeUID: uid, DiskUUID: "disk1", InstanceManager: "manager1"},
+		{Node: "worker", NodeUID: uid, DiskName: "reserve", DiskUUID: "disk2", InstanceManager: "manager2"},
+	}
+	c := client{context: "admin@prod", run: func(_ context.Context, _ []byte, program string, args ...string) ([]byte, error) {
+		if program != "kubectl" || !slices.Contains(args, "nodes.longhorn.io") {
+			t.Fatalf("unexpected disk read: %s %v", program, args)
+		}
+		return json.Marshal(object{"items": []object{{
+			"apiVersion": "longhorn.io/v1beta2", "kind": "Node",
+			"metadata": object{"name": "worker", "namespace": "longhorn-system", "uid": uid, "resourceVersion": "12"},
+			"status": object{"diskStatus": object{
+				"longhorn-v2": object{"diskUUID": "disk1", "instanceManagerName": "manager1"},
+				"reserve":     object{"diskUUID": "disk2", "instanceManagerName": "manager2"},
+			}},
+		}}})
+	}}
+	if err := verifyCorootStageDisks(t.Context(), c, disks); err != nil {
+		t.Fatal("the captured primary and reserve identities failed readback:", err)
+	}
+	for _, field := range []string{"disk UUID", "instance manager"} {
+		t.Run(field, func(t *testing.T) {
+			changed := slices.Clone(disks)
+			if field == "disk UUID" {
+				changed[1].DiskUUID = "previous-disk"
+			} else {
+				changed[1].InstanceManager = "previous-manager"
+			}
+			if err := verifyCorootStageDisks(t.Context(), c, changed); err == nil {
+				t.Fatal("a changed reserve disk was accepted")
 			}
 		})
 	}
