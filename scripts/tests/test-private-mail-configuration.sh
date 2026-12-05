@@ -306,7 +306,9 @@ apply_plan() {
     echo 'FAIL: native CLI could not apply the fixture plan' >&2
     for diagnostic in 'Permission denied' 'Connection refused' 'Connection reset' 'timed out' 'certificate' 'not found' \
       'Error response from daemon' 'requires a TTY' 'Unauthorized' 'Forbidden' 'access denied' \
-      'invalid input' 'invalid argument' 'HTTP status' 'decode' 'could not resolve' 'unexpected EOF'; do
+      'invalid input' 'invalid argument' 'server returned HTTP' 'decode' 'could not resolve' 'unexpected EOF' \
+      'error sending request' 'authentication failed' 'apply completed with' 'could not parse' \
+      'unexpected server response' 'operation not permitted' 'invalid plan NDJSON' 'network is unreachable'; do
       if grep -Fqi -- "$diagnostic" "$scratch/apply.err" "$scratch/apply.jsonl"; then
         printf 'Native CLI diagnostic: %s\n' "$diagnostic" >&2
       fi

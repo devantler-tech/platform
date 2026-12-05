@@ -4,6 +4,9 @@ set -euo pipefail
 umask 077
 
 fail() {
+  if [[ ${fixture_mode:-false} == true && $# == 1 ]]; then
+    printf 'Synthetic sandbox prerequisite failed: %s\n' "$1" >&2
+  fi
   printf '%s\n' 'OPENBAO_BACKUP_RESTORE=FAIL stage=runtime' >&2
   exit 2
 }
@@ -20,12 +23,14 @@ case "$mode" in
 esac
 fixture_mode=false
 case "$mode" in fixture | fixture-email | fixture-email-storage | fixture-email-retained-inputs) fixture_mode=true ;; esac
-[[ $proof_dir == /* && -d $proof_dir && ! -L $proof_dir && $binary == /* && -f $binary && ! -L $binary && -x $binary ]] || fail
-[[ $(cd "$proof_dir" && pwd -P) == "$proof_dir" && $(stat -c %a "$proof_dir") == 700 && $(stat -c %u "$proof_dir") == "$(id -u)" ]] || fail
-image=$("$binary" image) || fail
-[[ $image =~ ^quay\.io/openbao/openbao:2\.7\.3@sha256:[a-f0-9]{64}$ ]] || fail
+[[ $proof_dir == /* && -d $proof_dir && ! -L $proof_dir ]] || fail fixture-directory
+[[ $binary == /* && -f $binary && ! -L $binary && -x $binary ]] || fail verifier-binary
+[[ $(cd "$proof_dir" && pwd -P) == "$proof_dir" ]] || fail fixture-canonical-path
+[[ $(stat -c %a "$proof_dir") == 700 && $(stat -c %u "$proof_dir") == "$(id -u)" ]] || fail fixture-mode-and-owner
+image=$("$binary" image) || fail inspect-verifier-image
+[[ $image =~ ^quay\.io/openbao/openbao:2\.7\.3@sha256:[a-f0-9]{64}$ ]] || fail pinned-verifier-image
 nonce=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-[[ $nonce =~ ^[a-f0-9]{32}$ ]] || fail
+[[ $nonce =~ ^[a-f0-9]{32}$ ]] || fail sandbox-nonce
 name="openbao-recovery-$nonce"
 validated_result=''
 

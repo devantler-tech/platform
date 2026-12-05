@@ -58,6 +58,10 @@ func testPinnedRecovery(t *testing.T, suffix string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(fixture) })
+	// Inherited set-group-ID on a pod volume must not loosen the sandbox mode.
+	if err := os.Chmod(fixture, 0o700); err != nil {
+		t.Fatal("could not set the sandbox fixture mode")
+	}
 	run := func(mode, dir string) (string, error) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 270*time.Second)
@@ -113,7 +117,7 @@ func testPinnedRecovery(t *testing.T, suffix string) {
 	}
 	for _, test := range scenarios {
 		t.Run(test, func(t *testing.T) {
-			dir, err := os.MkdirTemp("/dev/shm", "openbao-recovery-case-")
+			dir, err := os.MkdirTemp(fixture, "case-")
 			if err != nil {
 				t.Fatal(err)
 			}
