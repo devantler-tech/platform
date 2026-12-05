@@ -748,8 +748,6 @@ for mode in dns-failure tls-failure tls-handshake-failure; do
   run_case "$mode" fail "$mode" 15
   [[ $(wc -l <"${scratch}/${mode}/urls") -eq 1 ]] || fail "$mode: a non-retryable failure was retried"
 done
-# Spend the complete transfer budget, as a connected endpoint that never responds does.
-# The refusal must retain its sanitized transport cause even at the shared deadline.
 # An edge that keeps failing to reach the cluster is retried once, then refuses with its status.
 run_case edge-origin-error fail edge-origin-error 15
 [[ $(wc -l <"${scratch}/edge-origin-error/urls") -eq 2 ]] || fail 'edge-origin-error: an edge origin error was not retried exactly once'
@@ -759,8 +757,10 @@ jq -e '.reason == "http_status" and .httpStatus == 522 and .curlExit == 0' "${sc
 run_case request-timeout fail request-timeout 15
 [[ $(wc -l <"${scratch}/request-timeout/urls") -eq 2 ]] || fail 'request-timeout: a timed-out request was not retried exactly once'
 jq -e '.curlExit == 28' "${scratch}/request-timeout/stdout" >/dev/null || fail 'request-timeout: the refusal lost its curl exit'
-run_case transfer-timeout fail transfer-timeout 15
-jq -e '(.publicStartedAfterSeconds | type == "number" and . >= 0) and .attempt == 1' "${scratch}/transfer-timeout/stdout" >/dev/null ||
+# Allow enough time for the initial snapshot and the full transfer allowance on both tries.
+run_case transfer-timeout fail transfer-timeout 45
+[[ $(wc -l <"${scratch}/transfer-timeout/urls") -eq 2 ]] || fail 'transfer-timeout: a timed-out transfer was not retried exactly once'
+jq -e '(.publicStartedAfterSeconds | type == "number" and . >= 0) and .attempt == 1 and .curlExit == 28' "${scratch}/transfer-timeout/stdout" >/dev/null ||
   fail 'transfer-timeout: the refusal did not say when the public pass began'
 
 # A starved control spent its whole budget before any snapshot was judged: it has
