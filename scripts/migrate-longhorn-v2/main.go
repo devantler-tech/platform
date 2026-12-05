@@ -618,7 +618,11 @@ func main() {
 			c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
 				return readOpenBaoProviderVolume(ctx, nil, token, handle)
 			}
-			err = runFleetDMCutover(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), input)
+			source := os.Getenv("GITHUB_SHA")
+			if operation == fleetDMResumeOperation {
+				source = input.RuntimeSource
+			}
+			err = runFleetDMCutover(ctx, c, os.Getenv("GITHUB_RUN_ID"), source, input)
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
