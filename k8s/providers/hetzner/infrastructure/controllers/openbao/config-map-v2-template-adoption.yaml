@@ -1,0 +1,196 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openbao-v2-template-adoption
+  namespace: openbao
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+immutable: true
+data:
+  adopt-v2-claim-templates.sh: |
+    #!/bin/sh
+    set -eu
+
+    fail() {
+      printf 'OPENBAO_V2_TEMPLATE_ADOPTION=HELD check=%s\n' "$1" >&2
+      exit 1
+    }
+
+    configure_client() {
+      api_host=${KUBERNETES_SERVICE_HOST:-}
+      api_port=${KUBERNETES_SERVICE_PORT_HTTPS:-${KUBERNETES_SERVICE_PORT:-}}
+      case "$api_host" in
+        "" | *[!0-9A-Fa-f:.]*) fail client-endpoint ;;
+        *:*) api_host="[$api_host]" ;;
+      esac
+      case "$api_port" in
+        "" | *[!0-9]*) fail client-endpoint ;;
+      esac
+      [ "$api_port" -ge 1 ] && [ "$api_port" -le 65535 ] || fail client-endpoint
+      credentials=/var/run/secrets/kubernetes.io/serviceaccount
+      [ -r "$credentials/token" ] && [ -s "$credentials/token" ] &&
+        [ -r "$credentials/ca.crt" ] && [ -s "$credentials/ca.crt" ] || fail client-credentials
+      umask 077
+      export HOME=/tmp
+      export KUBECONFIG=/tmp/openbao-adoption-kubeconfig.yaml
+      cat > "$KUBECONFIG" <<EOF || fail client-config
+    apiVersion: v1
+    kind: Config
+    clusters:
+      - name: in-cluster
+        cluster:
+          server: https://$api_host:$api_port
+          certificate-authority: $credentials/ca.crt
+    users:
+      - name: adoption
+        user:
+          tokenFile: $credentials/token
+    contexts:
+      - name: adoption
+        context:
+          cluster: in-cluster
+          user: adoption
+          namespace: openbao
+    current-context: adoption
+    EOF
+    }
+
+    k() {
+      kubectl --namespace=openbao --cache-dir=/tmp/kubectl --request-timeout=8s "$@"
+    }
+
+    statefulset() {
+      k get statefulset openbao --ignore-not-found -o jsonpath='{.metadata.uid}|{.metadata.resourceVersion}|{.metadata.generation}|{.status.observedGeneration}|{.spec.replicas}|{.status.readyReplicas}|{.spec.persistentVolumeClaimRetentionPolicy.whenDeleted}|{.spec.persistentVolumeClaimRetentionPolicy.whenScaled}|{.spec.updateStrategy.type}|{.metadata.deletionTimestamp}|{range .spec.volumeClaimTemplates[*]}{.metadata.name}={.spec.storageClassName}:{.spec.resources.requests.storage},{end}' 2>/dev/null
+    }
+
+    identity() {
+      case "$1" in
+        *[!0-9a-f-]*) return 1 ;;
+        ????????-????-????-????-????????????) return 0 ;;
+        *) return 1 ;;
+      esac
+    }
+
+    cohort() {
+      expected_owner=$1
+      allow_unowned=${2:-0}
+      for ordinal in 0 1 2; do
+        pod=$(k get pod "openbao-$ordinal" -o jsonpath='{.metadata.uid}|{.status.phase}|{.status.conditions[?(@.type=="Ready")].status}|{.metadata.deletionTimestamp}|{.metadata.ownerReferences[*].uid}|{.spec.volumes[?(@.name=="data")].persistentVolumeClaim.claimName}|{.spec.volumes[?(@.name=="audit")].persistentVolumeClaim.claimName}' 2>/dev/null) || return 1
+        IFS='|' read -r pod_uid phase ready deleting owner data audit <<EOF
+    $pod
+    EOF
+        identity "$pod_uid" && [ "$phase" = Running ] && [ "$ready" = True ] &&
+          [ -z "$deleting" ] &&
+          { [ "$owner" = "$expected_owner" ] || { [ "$allow_unowned" = 1 ] && [ -z "$owner" ]; }; } &&
+          [ "$data" = "data-openbao-$ordinal" ] && [ "$audit" = "audit-openbao-$ordinal" ] || return 1
+        printf '%s\n' "$pod_uid"
+        for role in data audit; do
+          claim=$(k get pvc "$role-openbao-$ordinal" -o jsonpath='{.metadata.uid}|{.spec.storageClassName}|{.status.phase}|{.spec.resources.requests.storage}|{.status.capacity.storage}|{.spec.volumeName}|{.metadata.deletionTimestamp}' 2>/dev/null) || return 1
+          IFS='|' read -r claim_uid class bound request size pv deleting <<EOF
+    $claim
+    EOF
+          case "$role" in
+            data) expected_size=10Gi ;;
+            audit) expected_size=40Gi ;;
+          esac
+          case "$pv" in
+            pvc-*) identity "${pv#pvc-}" || return 1 ;;
+            *) return 1 ;;
+          esac
+          identity "$claim_uid" && [ "$class" = longhorn-v2 ] && [ "$bound" = Bound ] &&
+            [ "$request" = "$expected_size" ] && [ "$size" = "$expected_size" ] &&
+            [ -z "$deleting" ] || return 1
+          printf '%s|%s\n' "$claim_uid" "$pv"
+        done
+      done
+    }
+
+    receipt_name=openbao-v2-template-adoption-receipt
+
+    read_receipt() {
+      record=$(k get configmap "$receipt_name" -o jsonpath='{.metadata.uid}|{.metadata.resourceVersion}|{.data.purpose}|{.metadata.deletionTimestamp}|{.data.cohort}' 2>/dev/null) || return 1
+      IFS='|' read -r receipt_uid receipt_version purpose receipt_deleting receipt_cohort <<EOF
+    $record
+    EOF
+      identity "$receipt_uid" && [ "$purpose" = openbao-v2-template-adoption ] && [ -z "$receipt_deleting" ] || return 1
+      case "$receipt_version" in
+        "" | *[!0-9]*) return 1 ;;
+      esac
+    }
+
+    legacy_templates='data=hcloud:10Gi,audit=hcloud:1Gi,'
+    v2_templates='data=longhorn-v2:10Gi,audit=longhorn-v2:40Gi,'
+    case "${OPENBAO_TEMPLATE_TARGET:-}" in
+      legacy) desired_templates=$legacy_templates ;;
+      longhorn-v2) desired_templates=$v2_templates ;;
+      *) fail desired-templates ;;
+    esac
+
+    configure_client
+    old=$(statefulset) || fail statefulset
+    if [ -z "$old" ]; then
+      observed=$(cohort "") || fail prior-orphan
+      observed=$(printf '%s\n' "$observed" | tr '\n' ',')
+      read_receipt && [ "$receipt_cohort" = "$observed" ] || fail prior-orphan-receipt
+      printf '%s\n' 'OPENBAO_V2_TEMPLATE_ADOPTION=PREVIOUS_ORPHAN_VERIFIED'
+      exit
+    fi
+
+    IFS='|' read -r uid version generation observed replicas ready retain_delete retain_scale strategy deleting templates <<EOF
+    $old
+    EOF
+    identity "$uid" && [ "$replicas" = 3 ] &&
+      [ "$retain_delete" = Retain ] && [ "$retain_scale" = Retain ] &&
+      [ "$strategy" = OnDelete ] && [ -z "$deleting" ] || fail controller
+    case "$version" in
+      "" | *[!0-9]*) fail version ;;
+    esac
+
+    case "$templates" in
+      "$legacy_templates")
+        # Forward adoption starts only from the settled legacy controller.
+        [ "$generation" = "$observed" ] && [ "$ready" = 3 ] || fail legacy-controller
+        allow_unowned=0
+        ;;
+      "$v2_templates")
+        # Recovery may encounter a controller part-way through adoption.
+        # The durable receipt still has to name every preserved pod and claim.
+        allow_unowned=1
+        ;;
+      *) fail original-templates ;;
+    esac
+    before=$(cohort "$uid" "$allow_unowned") || fail current-cohort
+
+    saved=$(printf '%s\n' "$before" | tr '\n' ',')
+    if [ "$templates" = "$desired_templates" ]; then
+      if [ "$generation" != "$observed" ] || [ "$ready" != 3 ] || ! cohort "$uid" >/dev/null; then
+        [ "$templates" = "$v2_templates" ] && read_receipt && [ "$receipt_cohort" = "$saved" ] || fail current-controller
+      fi
+      printf '%s\n' 'OPENBAO_V2_TEMPLATE_ADOPTION=ALREADY_CURRENT'
+      exit
+    fi
+
+    read_receipt || fail receipt
+    if [ -z "$receipt_cohort" ]; then
+      [ "$templates" = "$legacy_templates" ] && [ "$desired_templates" = "$v2_templates" ] || fail recovery-receipt
+      change=$(printf '[{"op":"test","path":"/metadata/uid","value":"%s"},{"op":"test","path":"/metadata/resourceVersion","value":"%s"},{"op":"add","path":"/data/cohort","value":"%s"}]' "$receipt_uid" "$receipt_version" "$saved")
+      k patch configmap "$receipt_name" --type=json --patch "$change" >/dev/null 2>&1 || fail receipt-write
+    fi
+    read_receipt && [ "$receipt_cohort" = "$saved" ] || fail receipt-readback
+    recheck=$(cohort "$uid" "$allow_unowned") && [ "$before" = "$recheck" ] || fail cohort-before-orphan
+
+    printf '{"apiVersion":"v1","kind":"DeleteOptions","propagationPolicy":"Orphan","preconditions":{"uid":"%s","resourceVersion":"%s"}}\n' "$uid" "$version" |
+      k delete --raw /apis/apps/v1/namespaces/openbao/statefulsets/openbao -f - >/dev/null 2>&1 || fail orphan-request
+
+    attempt=0
+    while [ "$attempt" -lt 25 ]; do
+      live=$(statefulset) || fail deletion-readback
+      if [ -z "$live" ] && after=$(cohort "") && [ "$before" = "$after" ]; then
+        printf '%s\n' 'OPENBAO_V2_TEMPLATE_ADOPTION=ORPHANED pods=3 boundV2Claims=6'
+        exit
+      fi
+      attempt=$((attempt + 1))
+      sleep 2
+    done
+    fail orphan-readback

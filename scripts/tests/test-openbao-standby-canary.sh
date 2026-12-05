@@ -105,6 +105,27 @@ OPENBAO_STORAGE_PLACEHOLDER="\${openbao_storage_size:=1Gi}" \
 helm template openbao "${archive}" --namespace openbao --values "${scratch}/values.yaml" \
   >"${scratch}/rendered.yaml"
 
+claim_class="$(yq -er '.server.dataStorage.storageClass' "${scratch}/values.yaml")"
+case "${claim_class}" in
+  hcloud) adoption_target=legacy ;;
+  longhorn-v2) adoption_target=longhorn-v2 ;;
+  *) fail 'the OpenBao template transition has an unknown claim class' ;;
+esac
+yq ea -o=json -I=0 'select(.metadata.name == "openbao-v2-template-adoption")' "${scratch}/rendered.yaml" |
+  jq -se --arg target "${adoption_target}" '
+    (map(select(.kind=="Job"))|.[0].spec.template.spec) as $pod |
+    (map(.kind)|sort)==["Job","Role","RoleBinding","ServiceAccount"] and
+    all(.[]; .metadata.namespace=="openbao" and
+      .metadata.annotations["helm.sh/hook"]=="pre-upgrade,pre-rollback") and
+    all(.[]|select(.kind!="Job"); .metadata.annotations["helm.sh/hook-delete-policy"]=="before-hook-creation,hook-succeeded") and
+    $pod.serviceAccountName=="openbao-v2-template-adoption" and $pod.automountServiceAccountToken==true and
+    ($pod.containers|length)==1 and
+    any($pod.containers[0].env[]; .name=="OPENBAO_TEMPLATE_TARGET" and .value==$target) and
+    $pod.containers[0].securityContext.runAsNonRoot==true and
+    $pod.containers[0].securityContext.readOnlyRootFilesystem==true' >/dev/null ||
+  fail 'the prepared release must carry the restricted template hook for upgrade and rollback'
+bash "${root_dir}/scripts/tests/test-openbao-template-recovery.sh" "${root_dir}" "${scratch}"
+
 # Apply the actual Flux post-renderer patches, not just their declared values.
 yq -o=json '.spec.postRenderers' "${release}" | jq -e '
   length == 1 and
