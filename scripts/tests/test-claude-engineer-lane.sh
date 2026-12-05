@@ -248,7 +248,8 @@ kagent_policy="$(
       END { if (count != 1 || reading) exit 1 }
     '
 )" || fail 'could not read the deployed kagent credential policy'
-expected_kagent_policy="$(cat <<'POLICY'
+expected_kagent_policy="$(
+  cat <<'POLICY'
 path "secret/data/apps/kagent/anthropic-federation" {
   capabilities = ["read"]
 }
