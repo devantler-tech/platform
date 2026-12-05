@@ -58,6 +58,9 @@ shellcheck -s sh "${work}/schedule.sh"
 identity_job=$(yq -o=json -I=0 \
   'select(.kind == "Job" and .metadata.name == "kagent-scheduler-identity-check")' "${work}/manifests.yaml")
 [[ -n "${identity_job}" ]] || fail 'the scheduler identity verification Job is missing'
+jq -e '.spec | .backoffLimit == 2147483647 and (has("activeDeadlineSeconds") | not) and
+  .template.spec.activeDeadlineSeconds == 120' <<<"${identity_job}" >/dev/null ||
+  fail 'a transient identity check failure could permanently fail the shared apps health check'
 jq -e '
   .spec.template.spec |
   .serviceAccountName == "schedule" and .automountServiceAccountToken == false and

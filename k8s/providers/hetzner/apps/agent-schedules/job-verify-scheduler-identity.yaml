@@ -7,12 +7,14 @@ metadata:
   annotations:
     kustomize.toolkit.fluxcd.io/force: enabled
 spec:
-  activeDeadlineSeconds: 600
+  # Flux waits for Jobs in apps. Keep failures retryable across reconciliations.
+  backoffLimit: 2147483647
   template:
     metadata:
       labels:
         app: agentic-engineer-schedule
     spec:
+      activeDeadlineSeconds: 120
       restartPolicy: Never
       serviceAccountName: schedule
       automountServiceAccountToken: false
