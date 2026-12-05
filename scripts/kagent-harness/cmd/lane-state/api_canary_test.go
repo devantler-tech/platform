@@ -51,7 +51,7 @@ func TestAPICanaryWindow(t *testing.T) {
 func TestAPICanaryRejectsUnprovenInvocationBeforeAccessingState(t *testing.T) {
 	first := time.Now().UTC().Truncate(time.Minute)
 	t.Setenv("LANE_CLAUDE_API_CANARY_STARTS", first.Format(time.RFC3339)+" "+first.Add(20*time.Minute).Format(time.RFC3339))
-	t.Setenv("LANE_CLAUDE_API_CANARY_SCHEDULE_ID", "019a4620-b570-4f70-8ca9-c4f3e51a0ce2")
+	t.Setenv("LANE_CLAUDE_API_CANARY_SCHEDULE_ID", "fixture-schedule")
 	t.Setenv("KAGENT_SCHEDULED_INVOCATION", "")
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -71,8 +71,8 @@ func TestAPICanaryRejectsUnprovenInvocationBeforeAccessingState(t *testing.T) {
 func TestAPICanaryBindsProofToApprovedScheduleAndSlot(t *testing.T) {
 	first := time.Date(2026, 12, 4, 1, 0, 0, 0, time.UTC)
 	now := first.Add(time.Minute)
-	const scheduleID = "019a4620-b570-4f70-8ca9-c4f3e51a0ce2"
-	const executionID = "019a4620-b570-4f70-8ca9-c4f3e51a0ce1"
+	const scheduleID = "fixture-schedule"
+	const executionID = "fixture-execution"
 	second := first.Add(20 * time.Minute)
 	canary, err := newAPICanary(first.Format(time.RFC3339)+" "+second.Format(time.RFC3339), now)
 	if err != nil {
