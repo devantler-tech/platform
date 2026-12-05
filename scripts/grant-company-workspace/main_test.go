@@ -46,11 +46,11 @@ func TestGrantRequiresMatchingReadyAndVerifiedRelease(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c := newClusterFixture()
+			c := newClusterFixture(t)
 			if tt.change != nil {
 				tt.change(c)
 			}
-			err := grant(context.Background(), c.run, c.release, "1234")
+			err := grant(context.Background(), c.run, c.release.revision, "1234")
 			if (err != nil) != tt.wantError || c.created != tt.wantCreated {
 				t.Fatalf("grant error = %v, job created = %t", err, c.created)
 			}
@@ -76,10 +76,15 @@ type clusterFixture struct {
 	jobManifest              string
 }
 
-func newClusterFixture() *clusterFixture {
+func newClusterFixture(t *testing.T) *clusterFixture {
+	t.Helper()
+	image, err := grantJobImage()
+	if err != nil {
+		t.Fatal(err)
+	}
 	build := release{
 		revision: "3.72.0@sha256:" + strings.Repeat("a", 64),
-		image:    "ghcr.io/devantler-tech/business-site@sha256:" + strings.Repeat("b", 64),
+		image:    image,
 	}
 	return &clusterFixture{
 		release: build,

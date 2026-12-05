@@ -12,9 +12,12 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"sigs.k8s.io/yaml"
 )
 
 const namespace = "business-site"
+const grantJobName = "business-site-company-grant"
 
 //go:embed job.yaml
 var jobTemplate string
@@ -149,16 +152,43 @@ var (
 	imagePattern  = regexp.MustCompile(`^ghcr\.io/devantler-tech/business-site@sha256:[0-9a-f]{64}$`)
 )
 
-func grant(ctx context.Context, run kubectl, expected release, runID string) error {
-	if !runIDPattern.MatchString(runID) || !sourcePattern.MatchString(expected.revision) || !imagePattern.MatchString(expected.image) {
+func grantJobImage() (string, error) {
+	var manifest struct {
+		Spec struct {
+			Template struct {
+				Spec struct {
+					Containers []struct{ Name, Image string }
+				}
+			}
+		}
+	}
+	if err := yaml.Unmarshal([]byte(jobTemplate), &manifest); err != nil {
+		return "", fmt.Errorf("decode company grant Job: %w", err)
+	}
+	containers := manifest.Spec.Template.Spec.Containers
+	if len(containers) != 1 || containers[0].Name != "grant" || !imagePattern.MatchString(containers[0].Image) {
+		return "", errors.New("company grant Job requires one pinned application image")
+	}
+	return containers[0].Image, nil
+}
+
+func grant(ctx context.Context, run kubectl, revision, runID string) error {
+	if !runIDPattern.MatchString(runID) || !sourcePattern.MatchString(revision) {
 		return errors.New("invalid company grant run or release pin")
 	}
-	if err := verifyRelease(ctx, run, expected); err != nil {
+	image, err := grantJobImage()
+	if err != nil {
+		return err
+	}
+	if err := verifyRelease(ctx, run, release{revision: revision, image: image}); err != nil {
 		return err
 	}
 
-	name := "business-site-company-grant-" + runID
-	manifest := strings.NewReplacer("GRANT_JOB_NAME", name, "BUSINESS_SITE_IMAGE", expected.image).Replace(jobTemplate)
+	name := grantJobName + "-" + runID
+	manifest := strings.Replace(jobTemplate, "name: "+grantJobName+"\n", "name: "+name+"\n", 1)
+	if manifest == jobTemplate {
+		return errors.New("company grant Job name could not be bound to the workflow run")
+	}
 	raw, err := run(ctx, manifest, "create", "-f", "-", "-o", "json")
 	if err != nil {
 		return fmt.Errorf("create company grant Job: %w", err)
@@ -222,7 +252,7 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 240*time.Second)
 	defer cancel()
-	if err := grant(ctx, runKubectl, reviewedRelease, os.Getenv("GITHUB_RUN_ID")); err != nil {
+	if err := grant(ctx, runKubectl, reviewedRevision, os.Getenv("GITHUB_RUN_ID")); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
