@@ -19,6 +19,9 @@ type tenantBindRole struct {
 	} `yaml:"rules"`
 }
 
+const observabilitySuiteCommand = "bash tests/testkube/run-policy-observability.sh"
+const pullSecretAdmissionCommand = "bash scripts/tests/test-tenant-kro-pull-secret.sh"
+
 // tenantPullSecretCIContract requires all fixed policy suites and one enforced pull-secret check.
 func tenantPullSecretCIContract(wf workflow) error {
 	j, ok := wf.Jobs["validate-cluster-policies"]
@@ -58,11 +61,11 @@ func tenantPullSecretCIContract(wf workflow) error {
 		}
 		if s.Uses == "" && s.If == "matrix.suite == 'observability'" &&
 			!errorIsTolerated(s.ContinueOnError) && shellKeepsErrexit(shell) {
-			count += canonicalCommandCount(s.Run, "bash scripts/tests/test-tenant-kro-pull-secret.sh")
+			count += canonicalCommandCount(s.Run, observabilitySuiteCommand)
 		}
 	}
 	if count != 1 {
-		return fmt.Errorf("lost native pull-secret admission execution")
+		return fmt.Errorf("lost the Testkube observability suite")
 	}
 	return nil
 }
@@ -87,7 +90,7 @@ func TestTenantPullSecretAdmissionRemainsInCI(t *testing.T) {
 			found := 0
 			for i := range j.Steps {
 				s := &j.Steps[i]
-				if !strings.Contains(s.Run, "bash scripts/tests/test-tenant-kro-pull-secret.sh") {
+				if !strings.Contains(s.Run, observabilitySuiteCommand) {
 					continue
 				}
 				found++
@@ -99,7 +102,7 @@ func TestTenantPullSecretAdmissionRemainsInCI(t *testing.T) {
 				case "tolerate":
 					s.ContinueOnError = true
 				case "comment":
-					s.Run = "# bash scripts/tests/test-tenant-kro-pull-secret.sh"
+					s.Run = "# " + observabilitySuiteCommand
 				case "mask":
 					s.Run += " || true"
 				case "unsafe-shell":
@@ -131,13 +134,90 @@ func TestTenantPullSecretAdmissionRemainsInCI(t *testing.T) {
 				}
 			}
 			if found != 1 {
-				t.Fatal("native admission mutation did not select one actual step")
+				t.Fatal("admission mutation did not select one actual Testkube step")
 			}
 			w.Jobs["validate-cluster-policies"] = j
 			if tenantPullSecretCIContract(w) == nil {
-				t.Fatal("admitted lost or neutralized native admission controls")
+				t.Fatal("admitted lost or neutralized admission controls")
 			}
 		})
+	}
+}
+
+// pullSecretTestWorkflowContract requires an unconditional command in the
+// fail-fast chain that produces the result checked by the GitHub runner.
+func pullSecretTestWorkflowContract(body []byte) error {
+	var testWorkflow struct {
+		Metadata struct{ Name string } `yaml:"metadata"`
+		Spec     struct {
+			Steps []struct {
+				Condition string
+				Run       struct {
+					Command []string
+					Args    []string
+				}
+			}
+		} `yaml:"spec"`
+	}
+	if err := yaml.Unmarshal(body, &testWorkflow); err != nil {
+		return err
+	}
+	if testWorkflow.Metadata.Name != "platform-policy-observability" {
+		return fmt.Errorf("lost the selected TestWorkflow")
+	}
+
+	count := 0
+	for _, step := range testWorkflow.Spec.Steps {
+		if step.Condition != "" || !slices.Equal(step.Run.Command, []string{"bash", "-e", "-u", "-o", "pipefail", "-c"}) ||
+			len(step.Run.Args) != 1 {
+			continue
+		}
+		lines := strings.Split(strings.TrimSpace(step.Run.Args[0]), "\n")
+		if len(lines) < 4 || lines[0] != "{" ||
+			strings.TrimSpace(lines[len(lines)-2]) != "echo 'PASS: all observability and controller policy assertions completed'" ||
+			strings.TrimSpace(lines[len(lines)-1]) != "} 2>&1 | tee /data/artifacts/policy-observability.log" {
+			continue
+		}
+		for _, line := range lines[1 : len(lines)-2] {
+			command, chained := strings.CutSuffix(strings.TrimSpace(line), " &&")
+			if !chained || !isSimpleCommandLine(command) {
+				return fmt.Errorf("observability commands can hide a failure")
+			}
+			if command == pullSecretAdmissionCommand {
+				count++
+			}
+		}
+	}
+	if count != 1 {
+		return fmt.Errorf("lost pull-secret admission execution in Testkube")
+	}
+	return nil
+}
+
+func TestTenantPullSecretAdmissionRunsInTestkube(t *testing.T) {
+	body, err := os.ReadFile("../../tests/testkube/workflows/policy-observability.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pullSecretTestWorkflowContract(body); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, mutation := range []struct{ search, replacement string }{
+		{pullSecretAdmissionCommand + " &&\n", ""},
+		{pullSecretAdmissionCommand, "# " + pullSecretAdmissionCommand},
+		{pullSecretAdmissionCommand, pullSecretAdmissionCommand + " || true"},
+		{"pipefail, -c]", "-c]"},
+		{"- name: Exercise observability and controller policy controls\n",
+			"- name: Exercise observability and controller policy controls\n      condition: 'never'\n"},
+	} {
+		changed := strings.Replace(string(body), mutation.search, mutation.replacement, 1)
+		if changed == string(body) {
+			t.Fatalf("mutation did not change the TestWorkflow: %q", mutation.search)
+		}
+		if err := pullSecretTestWorkflowContract([]byte(changed)); err == nil {
+			t.Fatalf("accepted disabled or masked admission: %q", mutation.replacement)
+		}
 	}
 }
 
