@@ -59,7 +59,6 @@ rules:
       - batch
       - cdi.kubevirt.io
       - cert-manager.io
-      - cert-manager.k8s.cloudflare.com
       - certificates.k8s.io
       - cilium.io
       - clone.kubevirt.io
