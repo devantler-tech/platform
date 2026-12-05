@@ -109,7 +109,8 @@ method="${*: -1}"
 method="${method##*/}"
 printf '%s\n' "$*" >>"${dir}/flags"
 printf '%s\n' "${method}" >>"${dir}/calls"
-jq -c . >>"${dir}/requests"
+request="$(jq -c .)"
+printf '%s\n' "${request}" >>"${dir}/requests"
 if [[ "${STUB_REQUIRE_INVOCATION:-}" == 1 ]]; then
   [[ "${KAGENT_INVOCATION_TOKEN:-}" == projected.token.fixture &&
     " $* " == *' -expand-headers -rpc-header Authorization: Bearer ${KAGENT_INVOCATION_TOKEN} '* ]] ||
@@ -133,8 +134,14 @@ case "${method}" in
     reply="${dir}/task.json"
     ;;
   ListScheduledRunExecutions)
-    reply="${dir}/executions.json"
-    [[ -f "${reply}" ]] || { printf '%s\n' '{"executions":[]}'; exit 0; }
+    if [[ "$(jq -r '.scheduledRunId' <<<"${request}")" == run-legacy ]]; then
+      token="$(jq -r '.page.pageToken' <<<"${request}")"
+      [[ -n "${token}" ]] || token=first
+      reply="${dir}/predecessor-executions-${token}.json"
+    else
+      reply="${dir}/executions.json"
+      [[ -f "${reply}" ]] || { printf '%s\n' '{"executions":[]}'; exit 0; }
+    fi
     ;;
   *) printf 'unexpected method %s\n' "${method}" >&2; exit 1 ;;
 esac
@@ -207,28 +214,45 @@ expected="$(jq -cn --arg name "$(env_value NAME)" --arg schedule "$(env_value SC
 grep -q '^created scheduled run run-1: ' "${dir}/out" || fail "a create was not reported: $(cat "${dir}/out")"
 
 # An Agent change needs a successor schedule. Check the historical row by ID
-# before creating a record with its display name.
+# and check that all accepted executions have settled before publishing a schedule.
 predecessor="$(schedule "${want}" run-legacy | jq -c '
   .agent.name = "agentic-engineer" | .config.paused = true | .deletedAt = "2026-12-05T12:00:00Z"
 ')"
 replacement=(KAGENT_PREDECESSOR_ID=run-legacy KAGENT_PREDECESSOR_AGENT=agentic-engineer)
-for name in retired-predecessor unretired-predecessor wrong-predecessor; do
+for name in retired-predecessor unretired-predecessor wrong-predecessor running-predecessor incomplete-predecessor running-before-update; do
   dir="$(scenario "${name}")"
   printf '%s\n' '{"scheduledRuns":[]}' >"${dir}/list-1.json"
   reply "$(schedule "${want}" run-successor)" >"${dir}/create.json"
+  printf '%s\n' '{"executions":[{"scheduledRunId":"run-legacy","state":"SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED"}],"page":{"nextPageToken":"later"}}' \
+    >"${dir}/predecessor-executions-first.json"
+  printf '%s\n' '{"executions":[{"scheduledRunId":"run-legacy","state":"SCHEDULED_RUN_EXECUTION_STATE_FAILED"}]}' \
+    >"${dir}/predecessor-executions-later.json"
   case "${name}" in
     unretired-predecessor) reply "$(jq -c 'del(.deletedAt)' <<<"${predecessor}")" >"${dir}/predecessor.json" ;;
     wrong-predecessor) reply "$(jq -c '.agent.name = "other-agent"' <<<"${predecessor}")" >"${dir}/predecessor.json" ;;
-    retired-predecessor) reply "${predecessor}" >"${dir}/predecessor.json" ;;
+    *) reply "${predecessor}" >"${dir}/predecessor.json" ;;
   esac
+  case "${name}" in
+    running-predecessor | running-before-update)
+      printf '%s\n' '{"executions":[{"scheduledRunId":"run-legacy","state":"SCHEDULED_RUN_EXECUTION_STATE_RUNNING"}]}' \
+        >"${dir}/predecessor-executions-later.json"
+      ;;
+    incomplete-predecessor) printf '%s\n' '{}' >"${dir}/predecessor-executions-later.json" ;;
+  esac
+  if [[ "${name}" == running-before-update ]]; then
+    schedule "${want}" run-successor | jq '{scheduledRuns: [. | .config.paused = true]}' >"${dir}/list-1.json"
+    reply "$(schedule "${want}" run-successor)" >"${dir}/update.json"
+  fi
 done
-for name in unretired-predecessor wrong-predecessor; do
+for name in unretired-predecessor wrong-predecessor running-predecessor incomplete-predecessor running-before-update; do
   [[ "$(run "${name}" "${replacement[@]}")" != 0 &&
   "$(calls "${name}" GetScheduledRun)" == 1 && "$(calls "${name}" CreateScheduledRun)" == 0 &&
-  "$(calls "${name}" UpdateScheduledRun)" == 0 ]] || fail 'an unverified predecessor allowed a schedule write'
+  "$(calls "${name}" UpdateScheduledRun)" == 0 ]] || fail "an unverified predecessor allowed a schedule write: ${name}"
 done
 [[ "$(run retired-predecessor "${replacement[@]}")" == 0 &&
 "$(request retired-predecessor GetScheduledRun)" == '{"scheduledRunId":"run-legacy"}' &&
+"$(calls retired-predecessor ListScheduledRunExecutions)" == 3 &&
+"$(grep -Fxc '{"scheduledRunId":"run-legacy","page":{"limit":100,"pageToken":"later"}}' "${work}/retired-predecessor/requests")" == 1 &&
 "$(calls retired-predecessor CreateScheduledRun)" == 1 ]] || fail 'a verified retirement did not allow the successor'
 
 # A rebuild can lack the historical row even after the protected cutover.
