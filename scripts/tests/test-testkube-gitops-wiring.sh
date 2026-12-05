@@ -12,7 +12,17 @@ yq -N -o=json 'select(.kind == "HelmRelease" and .metadata.name == "testkube")' 
     length == 1 and
     (.[0].spec | .install.crds == "Create" and .install.remediation.retries == -1
       and .upgrade.crds == "CreateReplace" and .upgrade.remediation.retries == -1
-      and .upgrade.remediation.remediateLastFailure == true and .driftDetection.mode == "enabled")
+      and .upgrade.remediation.remediateLastFailure == true and .driftDetection.mode == "enabled"
+      and .values["testkube-api"].skipDBCreation == true)
+  ' >/dev/null
+yq -Nr 'select(.kind == "HelmRelease" and .metadata.name == "testkube")
+  | .spec.postRenderers[].kustomize.patches[] | select(.target.name == "testkube-api-server") | .patch' "$scratch/runner.yaml" |
+  yq -N -o=json '.spec.template.spec.initContainers[] | select(.name == "wait-for-postgres")' |
+  jq -es '
+    length == 1 and (.[0] | .image | contains("@sha256:")) and
+    (.[0] | (.args[0] | contains("SELECT 1")) and
+      ([.env[] | select(.name == "PGPASSWORD") | .valueFrom.secretKeyRef]
+        == [{"name":"testkube-db-app","key":"password"}]))
   ' >/dev/null
 
 for layer in bootstrap infrastructure-controllers infrastructure apps; do

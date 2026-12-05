@@ -16,6 +16,66 @@ spec:
     crds: Create
   upgrade:
     crds: CreateReplace
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              kind: Deployment
+              name: testkube-api-server
+            patch: |
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: testkube-api-server
+              spec:
+                template:
+                  spec:
+                    initContainers:
+                      - name: wait-for-postgres
+                        image: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:bd21f0fc02b23e32e05f17102d6facd6c55c5fcde38687b2c1ccbeebd306788f
+                        command: ["/bin/sh", "-ec"]
+                        args:
+                          - |
+                            # The Testkube API attempts its migrations once at startup.
+                            for attempt in $(seq 1 60); do
+                              if psql -X --no-password --set=ON_ERROR_STOP=1 --command='SELECT 1' >/dev/null 2>&1; then
+                                exit 0
+                              fi
+                              sleep 2
+                            done
+                            printf '%s\n' 'Testkube PostgreSQL is not ready for migrations' >&2
+                            exit 1
+                        env:
+                          - name: PGHOST
+                            value: testkube-db-rw
+                          - name: PGDATABASE
+                            value: testkube
+                          - name: PGUSER
+                            valueFrom:
+                              secretKeyRef:
+                                name: testkube-db-app
+                                key: username
+                          - name: PGPASSWORD
+                            valueFrom:
+                              secretKeyRef:
+                                name: testkube-db-app
+                                key: password
+                          - name: PGSSLMODE
+                            value: require
+                          - name: PGCONNECT_TIMEOUT
+                            value: "3"
+                        resources:
+                          requests:
+                            cpu: 20m
+                            memory: 32Mi
+                          limits:
+                            memory: 64Mi
+                        securityContext:
+                          runAsNonRoot: true
+                          allowPrivilegeEscalation: false
+                          readOnlyRootFilesystem: true
+                          capabilities:
+                            drop: [ALL]
   values:
     installCRDs: true
     mongodb:
@@ -52,6 +112,7 @@ spec:
           - apiGroups: [kustomize.toolkit.fluxcd.io]
             resources: [kustomizations]
       jobServiceAccountName: platform-test-execution
+      skipDBCreation: true
       mongodb:
         enabled: false
       postgresql:
