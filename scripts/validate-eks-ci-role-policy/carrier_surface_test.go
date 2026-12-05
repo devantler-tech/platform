@@ -135,15 +135,20 @@ func TestDependencyUpdatesToCarriersNeedNoApproval(t *testing.T) {
 		mutate    func(map[string]any)
 	}{
 		{
-			name: "Helm chart version and values", key: "helm.toolkit.fluxcd.io/v2|HelmRelease|longhorn-system|longhorn",
+			name: "Helm chart selection and values", key: "helm.toolkit.fluxcd.io/v2|HelmRelease|longhorn-system|longhorn",
 			mutate: func(document map[string]any) {
-				chart, _ := spec(document)["chart"].(map[string]any)
-				chartSpec, ok := chart["spec"].(map[string]any)
-				if !ok {
-					t.Fatal("longhorn HelmRelease has no chart spec")
+				release := spec(document)
+				if chartRef, ok := release["chartRef"].(map[string]any); ok {
+					chartRef["name"] = "updated-release-chart"
+				} else {
+					chart, _ := release["chart"].(map[string]any)
+					chartSpec, ok := chart["spec"].(map[string]any)
+					if !ok {
+						t.Fatal("longhorn HelmRelease has neither a chart reference nor a chart spec")
+					}
+					chartSpec["version"] = "9.8.7"
 				}
-				chartSpec["version"] = "9.8.7"
-				spec(document)["values"].(map[string]any)["renovateBump"] = true
+				release["values"].(map[string]any)["renovateBump"] = true
 			},
 		},
 		{

@@ -1,9 +1,10 @@
 # Platform Longhorn runtime
 
-These components select the signed Platform manager and chart needed for an
-iSCSI-free V2 installation. No production reconciliation root references them.
+These components select the signed Platform manager and chart for the staged
+transition to an iSCSI-free V2 installation. The production controllers
+composition selects the V1-capable package with both engines available.
 The chart and manager are pinned to the verified publication of
-`1.13.0-platform.8`. Flux accepts only the dedicated main-branch publisher.
+`1.13.0-platform.35`. Flux accepts only the dedicated main-branch publisher.
 They use public artifacts and require no additional registry credential.
 
 Choose exactly one component in the production controllers composition:

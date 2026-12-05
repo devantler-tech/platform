@@ -90,6 +90,7 @@ scripts/verify-agent-flux-handoff.sh
 scripts/verify-data-product-rollout.sh
 scripts/verify-gateway-routes-applied.sh
 scripts/verify-kubelet-config-readback.sh
+scripts/verify-longhorn-csi-registration.sh
 scripts/verify-matcher-accepts-digest.sh
 scripts/verify-prod-recovery-source.sh
 scripts/verify-published-evidence.sh

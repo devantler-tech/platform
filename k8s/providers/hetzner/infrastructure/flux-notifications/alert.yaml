@@ -246,6 +246,9 @@ spec:
       namespace: ksail-operator
     - kind: OCIRepository
       name: "*"
+      namespace: longhorn-system
+    - kind: OCIRepository
+      name: "*"
       namespace: unifi
     - kind: OCIRepository
       name: "*"
