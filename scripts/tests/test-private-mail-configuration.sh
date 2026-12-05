@@ -214,7 +214,10 @@ start_server() {
   return 1
 }
 native_cli() {
-  docker run --rm --interactive --user "$fixture_user" --network "$network" --cap-drop ALL --security-opt no-new-privileges:true \
+  local server_ip
+  server_ip=$(fixture_server_ip) || return 1
+  docker run --rm --interactive --user "$fixture_user" --network "$network" --add-host "$name:$server_ip" \
+    --cap-drop ALL --security-opt no-new-privileges:true \
     --workdir /proof/cli-home --env HOME=/proof/cli-home --env TMPDIR=/proof/cli-home \
     --env "STALWART_URL=http://$name:8080" --env STALWART_USER=fixture \
     --env STALWART_PASSWORD=private-mail-recovery-fixture-only \
@@ -224,11 +227,19 @@ administration_cli() (
   # Pass the disposable credential through the environment, never an argv value.
   STALWART_PASSWORD=$(cat "$scratch/inputs/administrator-password")
   export STALWART_PASSWORD
-  docker run --rm --interactive --user "$fixture_user" --network "$network" --cap-drop ALL --security-opt no-new-privileges:true \
+  server_ip=$(fixture_server_ip) || exit 1
+  docker run --rm --interactive --user "$fixture_user" --network "$network" --add-host "$name:$server_ip" \
+    --cap-drop ALL --security-opt no-new-privileges:true \
     --workdir /proof/cli-home --env HOME=/proof/cli-home --env TMPDIR=/proof/cli-home \
     --env "STALWART_URL=http://$name:8080" --env STALWART_USER=operator@example.test --env STALWART_PASSWORD \
     --mount "type=bind,source=$scratch,target=/proof" "$cli" "$@"
 )
+# Resolve the fixture's current address within its own internal network. A
+# nested runner may lack a working Docker DNS proxy for that network.
+fixture_server_ip() {
+  docker inspect --type container --format '{{json .NetworkSettings.Networks}}' "$name" |
+    jq -er --arg network "$network" '.[$network].IPAddress | strings | select(test("^[0-9]+(\\.[0-9]+){3}$"))'
+}
 # The server refuses the sixth connection from one address in a second (MtaInboundThrottle in
 # scripts/private-mail-config), and every client here can get the same address. A fast
 # runner sends more, so each SMTP client first waits long enough to stay below it (#6851).
