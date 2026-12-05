@@ -11,6 +11,7 @@ spec:
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: agentic-engineer
+            k8s:io.cilium.k8s.policy.serviceaccount: claude-api-canary
             app.kubernetes.io/name: claude-api-canary
             app.kubernetes.io/component: private-agent-endpoint
       toPorts:
