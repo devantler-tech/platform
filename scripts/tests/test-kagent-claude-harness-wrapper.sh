@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Prove the kagent lane's harness image loads the whole agentic-engineering plugin.
 #
-# kagent's Claude harness cannot load the plugin whole yet (kagent-dev/kagent#3388), so the image
-# bakes the plugin in at a pinned agent-plugins commit and puts a `claude` wrapper where the harness
-# finds Claude Code. This runs the real wrapper against a stub Claude Code: a prompt run (-p) gets
+# The image bakes in the plugin at a pinned commit and installs the `claude` wrapper. The wrapper can
+# also take the whole Claude-format plugin from kagent's immutable OCI mount. A stub Claude Code
+# proves that a prompt run (-p) gets
 # the plugin once and starts in a complete checkout of the monorepo, cloned once, with a registry
 # record for the surveyor hook; every other call passes through unchanged, and arguments, input and
 # exit status reach Claude Code intact. It also checks that the Dockerfile puts the plugin and
@@ -12,8 +12,10 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-context="${root}/scripts/kagent-claude-harness"
+context="${root}/scripts/kagent-harness"
 dockerfile="${context}/Dockerfile"
+installer="${context}/install-tools.sh"
+publisher="${root}/.github/workflows/publish-kagent-claude-harness.yaml"
 wrapper="${context}/claude"
 work="$(mktemp -d)"
 completed=0
@@ -31,7 +33,7 @@ fail() {
   printf 'FAIL: kagent Claude harness wrapper: %s\n' "$1" >&2
   exit 1
 }
-for tool in git jq sh; do
+for tool in git jq realpath sh sha256sum yq; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
 
@@ -39,23 +41,49 @@ real=/usr/local/libexec/claude-code/claude
 plugin=/opt/agent-plugins/agentic-engineering
 
 # The Dockerfile and the wrapper must agree on where Claude Code and the plugin live.
-grep -Fq "exec ${real} \"\$@\" --plugin-dir ${plugin}" "${wrapper}" ||
-  fail "the wrapper does not run ${real} with --plugin-dir ${plugin}"
+grep -Fxq "lane_plugin_subpath=${plugin#/}" "${wrapper}" ||
+  fail "the wrapper does not use ${plugin}"
 grep -Fq "mv /usr/local/bin/claude ${real}" "${dockerfile}" ||
   fail "the Dockerfile does not move Claude Code to ${real}"
 grep -Fq 'COPY --chmod=0755 claude /usr/local/bin/claude' "${dockerfile}" ||
   fail 'the Dockerfile does not put the wrapper where the harness finds Claude Code'
-grep -Fq "COPY --from=plugin /tmp/src/plugins/agentic-engineering ${plugin}" "${dockerfile}" ||
-  fail "the Dockerfile does not copy the plugin to ${plugin}"
-# Every stage pinned by digest, the plugin stage and the image on one kagent harness base, and the
-# plugin pinned by a full commit.
+grep -Fxq 'COPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/' "${dockerfile}" ||
+  fail 'the Dockerfile does not copy the packaged plugin roots into the image'
+grep -Fq "test -f ${plugin}/.claude-plugin/plugin.json" "${dockerfile}" ||
+  fail "the image build does not verify the Claude plugin at ${plugin}"
+grep -Fq '/opt/agent-plugins/agentic-engineering-native/plugin.json' "${dockerfile}" ||
+  fail 'the image build does not verify the Agent Plugins manifest'
+# External stages are digest-pinned. The native Claude build reuses the pinned Go stage.
 froms="$(sed -n 's/^FROM \([^ ]*\).*/\1/p' "${dockerfile}")"
 while IFS= read -r from; do
+  case "${from}" in
+    scratch | go) continue ;;
+  esac
   [[ "${from}" =~ @sha256:[0-9a-f]{64}$ ]] || fail "a stage is not pinned by digest: ${from}"
 done <<<"${froms}"
+grep -Fxq 'FROM go AS native-claude' "${dockerfile}" ||
+  fail 'the native Claude build does not use the pinned Go stage'
+if [[ "$(grep -c '^FROM scratch ' "${dockerfile}")" != 2 ]] ||
+  ! grep -Fxq 'FROM scratch AS tools' "${dockerfile}"; then
+  fail 'the shared tools stage is not empty at its base'
+fi
+plugin_stage="$(awk '/^FROM / { active = ($NF == "agent-plugin") } active && NF && $1 !~ /^#/' "${dockerfile}")"
+[[ "${plugin_stage}" == $'FROM scratch AS agent-plugin\nCOPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/' ]] ||
+  fail 'the shared OCI plugin image contains more than the plugin files'
 bases="$(grep -F 'ghcr.io/kagent-dev/kagent/claude-harness:' <<<"${froms}" | sort -u || true)"
 [[ "$(grep -c . <<<"${bases}")" -eq 1 ]] || fail "the plugin stage and the image do not share one base: ${bases}"
 [[ "$(tail -n 1 <<<"${froms}")" == "${bases}" ]] || fail 'the image is not built on the kagent Claude harness'
+grep -Fxq 'COPY --from=native-claude /kagent-claude /usr/local/bin/kagent-claude' "${dockerfile}" ||
+  fail 'the image does not install the rebuilt native Claude harness'
+grep -Eq '^FROM ghcr\.io/kagent-dev/kagent/codex-harness:[^@]+@sha256:[0-9a-f]{64} AS codex$' "${dockerfile}" ||
+  fail 'the Codex target is not built on the pinned native Codex harness'
+for target in codex claude; do
+  target_source="$(awk -v target="${target}" '/^FROM / { active = ($NF == target) } active' "${dockerfile}")"
+  grep -Fxq 'COPY --from=tools /usr/local/ /usr/local/' <<<"${target_source}" ||
+    fail "${target} does not copy the shared tools"
+  grep -Fxq 'RUN --mount=type=bind,source=install-tools.sh,target=/tmp/install-tools.sh sh /tmp/install-tools.sh' <<<"${target_source}" ||
+    fail "${target} does not use the shared installer"
+done
 # Go comes from Go's own pinned release and never downloads a toolchain: Alpine's package is too
 # old for the monorepo's Go guards, and a run cannot fetch a newer one. Neither may rest on the
 # image's ENV, which a run need not get: Go is linked onto the default PATH and GOTOOLCHAIN is set in
@@ -64,16 +92,16 @@ grep -Eq '^FROM docker\.io/library/golang:[0-9.]+-alpine@sha256:[0-9a-f]{64} AS 
   fail 'Go does not come from a pinned upstream release'
 grep -Fxq 'COPY --from=go /usr/local/go /usr/local/go' "${dockerfile}" ||
   fail 'the image does not copy the pinned Go release'
-grep -Fxq "RUN ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/ && \\" "${dockerfile}" ||
+grep -Fxq 'ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/' "${installer}" ||
   fail 'Go is not on the default PATH'
-grep -Fxq "    sed -i 's/^GOTOOLCHAIN=.*/GOTOOLCHAIN=local/' /usr/local/go/go.env && \\" "${dockerfile}" ||
+grep -Fxq "sed -i 's/^GOTOOLCHAIN=.*/GOTOOLCHAIN=local/' /usr/local/go/go.env" "${installer}" ||
   fail "Go's own go.env does not set GOTOOLCHAIN=local"
-grep -Fxq "    test \"\$(env -u GOTOOLCHAIN go env GOTOOLCHAIN)\" = local && \\" "${dockerfile}" ||
+grep -Fxq "test \"\$(env -u GOTOOLCHAIN go env GOTOOLCHAIN)\" = local" "${installer}" ||
   fail 'the build does not check GOTOOLCHAIN=local holds without the environment'
 if grep -Eq '^ENV (PATH|GO[A-Z]*)=' "${dockerfile}"; then
   fail "Go's setup rests on the image's ENV, which a run need not get"
 fi
-if grep -Eq '^RUN apk add .*[[:space:]]go([[:space:]]|$)' "${dockerfile}"; then
+if grep -Eq '^apk add .*[[:space:]]go([[:space:]]|$)' "${installer}"; then
   fail "Alpine's go package is back"
 fi
 grep -Eq '^ARG AGENT_PLUGINS_COMMIT=[0-9a-f]{40}$' "${dockerfile}" ||
@@ -83,18 +111,23 @@ grep -Fq 'test "$(git -C /tmp/src rev-parse HEAD)" = "${AGENT_PLUGINS_COMMIT}"' 
   fail 'the build does not check it fetched the pinned commit'
 manager="$(jq -c '[.customManagers[] | select(.depNameTemplate == "devantler-tech/agent-plugins")
   | select(.datasourceTemplate == "github-digest" and .currentValueTemplate == "main")
-  | select(any(.managerFilePatterns[]; . == "/^scripts/kagent-claude-harness/Dockerfile$/"))
+  | select(any(.managerFilePatterns[]; . == "/^scripts/kagent-harness/Dockerfile$/"))
   | select(any(.matchStrings[]; startswith("ARG AGENT_PLUGINS_COMMIT=")))] | length' \
   "${root}/.github/renovate.json")"
 [[ "${manager}" == 1 ]] || fail 'Renovate does not move the plugin commit'
 # The lane's Harness runs this image, pinned by digest as kagent requires; the built-in image has
 # neither the tools nor the whole plugin.
 command -v yq >/dev/null || fail 'yq is required'
-harness_image="$(yq '.spec.workload.image' "${root}/k8s/providers/hetzner/apps/agentic-engineer/harness.yaml")"
+harness_image="$(yq '.spec.workload.image' "${root}/k8s/bases/infrastructure/agents/claude/harness.yaml")"
 [[ "${harness_image}" =~ ^ghcr\.io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}$ ]] ||
   fail "the lane's Harness does not run this image by digest: ${harness_image}"
-grep -Fq 'IMAGE: ghcr.io/devantler-tech/platform-kagent-claude-harness' "${root}/.github/workflows/publish-kagent-claude-harness.yaml" ||
-  fail 'the Harness image is not the one the publish workflow builds'
+image_pattern="$(printf 'ghcr.io/devantler-tech/platform-kagent-$%s' '{{ matrix.artifact }}')"
+target_expression="$(printf '$%s' '{{ matrix.target }}')"
+publish_targets="$(yq '.jobs.publish.strategy.matrix.include[] | [.target, .artifact] | join(":")' "${publisher}")"
+[[ "$(yq '.jobs.publish.env.IMAGE' "${publisher}")" == "${image_pattern}" &&
+"${publish_targets}" == $'claude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin' &&
+"$(yq '.jobs.publish.steps[] | select(.id == "build").with.target' "${publisher}")" == "${target_expression}" ]] ||
+  fail 'the signed publisher does not match the harness and plugin images to their build targets'
 
 # The stub Claude Code records its arguments one per line, then its input, the folder it runs in and
 # GH_TELEMETRY, and exits with $STUB_EXIT.
@@ -120,6 +153,16 @@ for role in agentic-engineer agent-improver; do
   printf '# Fixture role\n' >"${work}/plugin/agents/${role}.agent.md"
 done
 printf '{"version":"9.9.9"}\n' >"${work}/plugin/.claude-plugin/plugin.json"
+plugin="${work}/plugin"
+native_mount="$(cd "${work}" && pwd -P)/artifacts"
+native_image="ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+native_hash="$(printf '%s' "${native_image}" | sha256sum)"
+native_volume="${native_mount}/${native_hash%% *}"
+native_plugin="${native_volume}/opt/agent-plugins/agentic-engineering"
+printf '31 29 0:30 / %s ro - overlay overlay ro\n' "${native_volume}" >"${work}/mountinfo"
+mkdir -p "${native_plugin}/.claude-plugin" "${native_plugin}/agents"
+printf '{"name":"agentic-engineering","version":"10.0.0"}\n' >"${native_plugin}/.claude-plugin/plugin.json"
+cp "${plugin}/agents/agentic-engineer.agent.md" "${native_plugin}/agents/"
 checkout=/data/workspace/monorepo
 repo_url=https://github.com/devantler-tech/monorepo.git
 grep -Fxq "  checkout=${checkout}" "${wrapper}" || fail "the wrapper does not use the fixed checkout ${checkout}"
@@ -130,8 +173,9 @@ grep -Fq '"${plugin}/.claude-plugin/plugin.json"' "${wrapper}" || fail "the wrap
 make_wrapper() {
   sed -e "s|${real}|${work}/real-claude|g" -e "s|^  checkout=${checkout}\$|  checkout=$2|" \
     -e "s|^  repo_url=${repo_url}\$|  repo_url=$3|" \
-    -e "s|\"\${plugin}/.claude-plugin/plugin.json\"|\"${work}/plugin/.claude-plugin/plugin.json\"|" \
-    -e "s|${plugin}/agents/|${work}/plugin/agents/|" \
+    -e "s|/usr/local/bin/lane-state|${work}/lane-state|g" \
+    -e "s|^plugin=.*$|plugin=${plugin}|" -e "s|/run/kagent/artifacts|${native_mount}|" \
+    -e "s|/proc/self/mountinfo|${work}/mountinfo|" \
     -e "s|/opt/kagent-lane/signed-in-settings.json|${context}/signed-in-settings.json|" \
     -e 's#^    sleep 5 ||#    sleep 0.1 ||#' -e 's|ticks % 12|ticks % 2|' -e 's|^    sleep 10 |    sleep 1 |' \
     "${wrapper}" >"$1"
@@ -184,6 +228,39 @@ mv "${work}/r" "${registry}"
 [[ "$(cat "${work}/resumed/cwd")" == "$(cd "${mon}" && pwd -P)" ]] || fail 'a later turn started in another folder'
 [[ "$(jq -c '[.plugins["agentic-engineering@devantler-plugins"][0].version, .plugins.other]' "${registry}")" == '["kept",[1]]' ]] ||
   fail "a later turn rewrote the registry: $(cat "${registry}")"
+
+# The mounted plugin travels through Claude's own arguments once. Its pin and
+# name select the same path for the registry even after a legacy turn.
+[[ "$(LANE_PLUGIN_OCI="${native_image}" run native-api '' -p --plugin-dir "${native_plugin}")" == 0 &&
+"$(args native-api)" == "-p|--plugin-dir|${native_plugin}|" ]] ||
+  fail 'the API lane did not pass the mounted plugin exactly once'
+jq -e --arg path "${native_plugin}" '.plugins["agentic-engineering@devantler-plugins"] ==
+  [{scope:"user", installPath:$path, version:"10.0.0"}] and .plugins.other == [1]' "${registry}" >/dev/null ||
+  fail 'the registry does not refer to the mounted revision'
+shared_image="${native_image/platform-kagent-claude-harness/platform-kagent-agentic-engineering-plugin}"
+shared_hash="$(printf '%s' "${shared_image}" | sha256sum)"
+shared_volume="${native_mount}/${shared_hash%% *}"
+shared_plugin="${shared_volume}/opt/agent-plugins/agentic-engineering"
+cp -R "${native_volume}" "${shared_volume}"
+printf '32 29 0:30 / %s ro - overlay overlay ro\n' "${shared_volume}" >>"${work}/mountinfo"
+[[ "$(LANE_PLUGIN_OCI="${shared_image}" run shared-native-api '' -p --plugin-dir "${shared_plugin}")" == 0 &&
+"$(args shared-native-api)" == "-p|--plugin-dir|${shared_plugin}|" ]] ||
+  fail 'the API lane did not load the shared plugin package'
+wrong_image="${shared_image/devantler-tech/other}"
+[[ "$(LANE_PLUGIN_OCI="${wrong_image}" run untrusted-native-api '' -p --plugin-dir "${shared_plugin}")" != 0 &&
+! -e "${work}/untrusted-native-api/args" ]] ||
+  fail 'a plugin from an unapproved image was accepted'
+[[ "$(LANE_PLUGIN_OCI="${native_image}" run wrong-native-path '' -p --plugin-dir "${plugin}")" != 0 &&
+! -e "${work}/wrong-native-path/args" ]] ||
+  fail 'a native run fell back to the baked plugin'
+[[ "$(LANE_PLUGIN_OCI="${native_image}" run duplicate-native-path '' -p --plugin-dir "${native_plugin}" --plugin-dir "${native_plugin}")" != 0 &&
+! -e "${work}/duplicate-native-path/args" ]] ||
+  fail 'the native wrapper accepted two copies of the plugin'
+printf '31 29 0:30 / %s rw - overlay overlay rw\n' "${native_volume}" >"${work}/mountinfo"
+[[ "$(LANE_PLUGIN_OCI="${native_image}" run writable-native-volume '' -p --plugin-dir "${native_plugin}")" != 0 &&
+! -e "${work}/writable-native-volume/args" ]] ||
+  fail 'a writable volume was accepted as the immutable plugin'
+printf '31 29 0:30 / %s ro - overlay overlay ro\n' "${native_volume}" >"${work}/mountinfo"
 # An empty registry, as Claude Code writes one, gets the record; one it cannot parse stops the run.
 printf '{"version":2,"plugins":{}}\n' >"${registry}"
 [[ "$(run empty '' -p)" == 0 ]] || fail 'a prompt run failed on an empty registry'
@@ -422,6 +499,36 @@ for role in agentic-engineer agent-improver; do
     fail "the signed-in wrapper did not bind the reviewed ${role} role"
 done
 
+cat >"${work}/lane-state" <<'SH'
+#!/bin/sh
+printf '%s\n' "$1" >"${STUB_DIR}/state-origin"
+shift
+exec "$@"
+SH
+chmod +x "${work}/lane-state"
+state_origin="http://agentic-engineer-claude-lane-store.agentic-engineer.svc.cluster.local:8080"
+LANE_AGENT_ROLE=agentic-engineer LANE_MEMORY_STORE_ORIGIN="${state_origin}" call durable-role "${sign_in}" -p --output-format stream-json
+[[ "${status}" == 0 && "$(cat "${work}/durable-role/state-origin")" == "${state_origin}" && -s "${work}/durable-role/args" ]] ||
+  fail 'a streaming bound role did not run through its state store'
+LANE_MEMORY_STORE_ORIGIN="${state_origin}" call state-without-role "${sign_in}" -p --output-format stream-json
+[[ "${status}" != 0 && ! -e "${work}/state-without-role/curl" ]] ||
+  fail 'an unbound run reached sign-in with a state store'
+LANE_AGENT_ROLE=agentic-engineer LANE_MEMORY_STORE_ORIGIN="${state_origin}" call state-without-json "${sign_in}" -p --output-format text
+[[ "${status}" != 0 && ! -e "${work}/state-without-json/curl" ]] ||
+  fail 'a non-streaming run reached sign-in with a state store'
+
+LANE_AGENT_ROLE=agentic-engineer LANE_PLUGIN_OCI="${native_image}" call native-subscription "${sign_in}" -p \
+  --plugin-dir /data/generated/plugin --plugin-dir "${native_plugin}" --mcp-config /data/extra
+native_settings="$(tail -n 1 "${work}/native-subscription/args")"
+[[ "${status}" == 0 &&
+  "$(args native-subscription)" == "-p|--agent|agentic-engineering:agentic-engineer|--plugin-dir|${native_plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|${native_settings}|" ]] ||
+  fail 'the subscription lane did not keep its tool sandbox and select the mounted plugin'
+clean_env native-subscription
+LANE_AGENT_ROLE=agent-improver LANE_PLUGIN_OCI="${native_image}" call missing-native-role "${sign_in}" -p \
+  --plugin-dir "${native_plugin}"
+[[ "${status}" != 0 && ! -e "${work}/missing-native-role/curl" && ! -e "${work}/missing-native-role/args" ]] ||
+  fail 'a missing native role reached sign-in or fell back to the baked plugin'
+
 LANE_AGENT_ROLE=unknown-role call unknown-role "${sign_in}" -p
 [[ "${status}" != 0 && ! -e "${work}/unknown-role/curl" && ! -e "${work}/unknown-role/args" ]] ||
   fail 'an unknown role reached sign-in or started Claude Code'
@@ -493,7 +600,7 @@ address='' call no-address "${sign_in}" -p
 grep -Fxq 'COPY --chmod=0755 lane-bwrap /usr/local/bin/bwrap' "${dockerfile}" || fail 'the shim does not stand in front of bubblewrap'
 grep -Fxq 'COPY --chmod=0755 lane-network-check /usr/local/bin/lane-network-check' "${dockerfile}" || fail 'the network report is not in the image'
 grep -Fxq 'COPY --chmod=0644 signed-in-settings.json /opt/kagent-lane/signed-in-settings.json' "${dockerfile}" || fail "the lane's settings are not in the image"
-grep -Eq '^RUN apk add --no-cache .*bubblewrap .*socat ' "${dockerfile}" || fail 'the image lacks what the sandbox needs'
+grep -Eq '^apk add --no-cache .*bubblewrap .*socat ' "${installer}" || fail 'the image lacks what the sandbox needs'
 grep -Fxq 'COPY --from=unshare /usr/bin/unshare /usr/local/libexec/claude-code/unshare' "${dockerfile}" || fail 'the image lacks unshare'
 jq -e '.sandbox == {
   enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, autoAllowBashIfSandboxed: true, excludedCommands: [],

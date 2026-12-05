@@ -22,8 +22,7 @@ patches:
   - path: patches/isolate-administration.yaml
 images:
   - name: ghcr.io/devantler-tech/platform-private-mail-bootstrap
-    # Stalwart 1.2.1 bootstrap signed from 33b03210 (#6943) in publication run 46910783904.
-    # It checks the current store at startup and gives the scheduled drift check a
-    # credential-safe failure reason when it cannot read the live configuration.
+    # Stalwart 1.2.1 bootstrap signed from 39489278 in publication run 47432062495.
+    # This version prepares rollback for the agent mailbox address change.
     newName: ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate
-    digest: sha256:612466dab7915c8353232bfd73076a513d547fee40201553af524f2ba8b8c5aa
+    digest: sha256:f9993032c9be2a246e5bca4259b3ba2a9e3b09282d824429161b9622be865daf

@@ -10,7 +10,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-work="$(mktemp -d)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/agentic-engineer-cluster-reader.XXXXXXXX")"
 container=''
 completed=0
 # Remove the proxy container and the work directory on exit, and fail any exit that did not reach
@@ -35,7 +35,7 @@ for tool in curl docker jq kubectl yq; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
 
-kubectl kustomize "${root}/k8s/providers/hetzner/apps/agentic-engineer" >"${work}/lane.yaml" ||
+kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents/claude-api" >"${work}/lane.yaml" ||
   fail 'the lane does not render'
 kubectl kustomize "${root}/k8s/bases/infrastructure/substrate" >"${work}/substrate.yaml" ||
   fail 'the Substrate base does not render'
@@ -142,14 +142,14 @@ origin="http://${host}:${port}"
 expect "$(q "${policy}" '[.spec.destinations[].origin] | join(" ")')" "${origin}" "the egress policy does not grant exactly ${origin}"
 expect "$(q "${policy}" '[.spec.destinations[] | select(has("authentication"))] | length')" 0 'the egress policy sends a credential'
 grep -qx cluster-reader <<<"$(q "${agent}" '.spec.egressPolicyRefs[].name')" || fail 'the Agent does not use the cluster-reader policy'
-kubeconfig="${root}/scripts/kagent-claude-harness/kubeconfig"
+kubeconfig="${root}/scripts/kagent-harness/kubeconfig"
 expect "$(yq '.contexts | length' "${kubeconfig}") $(yq '.contexts[0].context.cluster' "${kubeconfig}")" '1 prod' \
   'the harness kubeconfig does not have exactly one context, on the cluster named prod'
 expect "$(yq '.current-context' "${kubeconfig}")" "$(yq '.contexts[0].name' "${kubeconfig}")" 'the harness kubeconfig does not use its context'
 expect "$(yq '.clusters | length' "${kubeconfig}") $(yq '.clusters[0].cluster.server' "${kubeconfig}")" "1 ${origin}" \
   "the harness kubeconfig does not point at ${origin}"
 expect "$(yq -o=json -I=0 '.users' "${kubeconfig}")" '[{"name":"cluster-reader","user":{}}]' 'the harness kubeconfig carries a credential'
-dockerfile="${root}/scripts/kagent-claude-harness/Dockerfile"
+dockerfile="${root}/scripts/kagent-harness/Dockerfile"
 if ! grep -Fxq 'COPY --chmod=0644 kubeconfig /opt/kagent-lane/kubeconfig' "${dockerfile}" ||
   ! grep -Fxq 'ENV KUBECONFIG=/opt/kagent-lane/kubeconfig' "${dockerfile}"; then
   fail 'the harness image does not carry the kubeconfig as KUBECONFIG'

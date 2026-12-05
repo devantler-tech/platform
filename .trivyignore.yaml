@@ -118,7 +118,7 @@ misconfigurations:
       secrets in the key name, not secret material.
   - id: KSV-0109
     paths:
-      - k8s/providers/hetzner/apps/agentic-engineer/config-map-anthropic-proxy.yaml
+      - k8s/providers/hetzner/infrastructure/agents/claude-api/config-map-anthropic-proxy.yaml
     statement: >-
       The ConfigMap embeds the token-refresher script and Envoy configuration. Trivy matches the
       printf template that writes the fetched token to a file at runtime, not credential values.
@@ -554,7 +554,7 @@ misconfigurations:
       delete one.
   - id: KSV-0113
     paths:
-      - k8s/providers/hetzner/apps/agentic-engineer/github-token/role.yaml
+      - k8s/providers/hetzner/infrastructure/agents/claude-api/github-token/role.yaml
     statement: >-
       This is a namespaced Role in the agentic-engineer namespace, bound to the
       kagent-credentials/github-token-refresher ServiceAccount that keeps the agents' GitHub token
@@ -574,7 +574,7 @@ misconfigurations:
       because the answer to a patch is the whole object.
   - id: KSV-0113
     paths:
-      - k8s/providers/hetzner/apps/claude-engineer/github-token/role.yaml
+      - k8s/providers/hetzner/infrastructure/agents/claude-subscription/github-token/role.yaml
     statement: >-
       This is a namespaced Role in the agentic-engineer namespace, bound to the
       claude-credentials/github-token-refresher ServiceAccount that keeps the Claude lane's GitHub
@@ -847,7 +847,7 @@ misconfigurations:
       - k8s/bases/infrastructure/openbao/backup/job.yaml
       - k8s/bases/infrastructure/openbao/backup/cron-job.yaml
       - k8s/bases/infrastructure/coroot/components/security-progress/deployment.yaml
-      - k8s/providers/hetzner/apps/agentic-engineer/deployment-cluster-reader.yaml
+      - k8s/providers/hetzner/infrastructure/agents/claude-api/deployment-cluster-reader.yaml
       - k8s/providers/hetzner/apps/oidc-issuer/deployment.yaml
     statement: >-
       The pods disable token automounting and project a short-lived token only into the container
@@ -858,8 +858,8 @@ misconfigurations:
   # replace no real lookup: no resolver is reachable. The lane's test compares them with the proxy's list.
   - id: KSV-0007
     paths:
-      - k8s/providers/hetzner/apps/codex-engineer/cron-job.yaml
-      - k8s/providers/hetzner/apps/codex-engineer/job.yaml
+      - k8s/providers/hetzner/infrastructure/agents/codex-subscription/cron-job.yaml
+      - k8s/providers/hetzner/infrastructure/agents/codex-subscription/probe/job.yaml
     statement: >-
       The hosts file is the lane's only name resolution, by design, and leads to its egress proxy.
 

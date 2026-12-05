@@ -1,4 +1,4 @@
-# The Claude lane's GitHub token (providers/hetzner/apps/claude-engineer/github-token).
+# The Claude lane's GitHub token (providers/hetzner/infrastructure/agents/claude-subscription/github-token).
 # In a namespace of its own, because a name of its own in the agents' would not do:
 # kustomize would take the prefix for the agents' refresher as well.
 ---

@@ -332,10 +332,10 @@ func container(t *testing.T, pod map[string]any) map[string]any {
 // mailbox and what leaves the cluster, so the whole environment is pinned: a
 // changed value, a dropped setting or an added one (a custom JMAP endpoint, a
 // password fallback, an admin password, a plaintext secret) all fail here.
-func TestBulwarkSignsInOnlyThroughStalwartAndSendsNothingElsewhere(t *testing.T) {
+func TestBulwarkUsesOnlyTheDeclaredMailAndSignInSettings(t *testing.T) {
 	objects := production(t)
 	c := container(t, podSpec(t, objects))
-	if c["image"] != "ghcr.io/bulwarkmail/webmail:1.22.0@sha256:d02b77b4dea0607dafcd2592a6d89d481b8dd400e4b2b72f5a4466972dc4c5a8" {
+	if c["image"] != "ghcr.io/bulwarkmail/webmail:1.22.2@sha256:707097284fdb66163c6fc4a6349fb0b82029054097063eb257b017eee2832e83" {
 		t.Fatalf("Bulwark must run the reviewed, digest-pinned release, got %v", c["image"])
 	}
 	if c["envFrom"] != nil || c["command"] != nil || c["args"] != nil {
@@ -359,7 +359,9 @@ func TestBulwarkSignsInOnlyThroughStalwartAndSendsNothingElsewhere(t *testing.T)
 		"JMAP_SERVER_URL":         "https://stalwart.${domain}",
 		"OAUTH_ENABLED":           "true",
 		"OAUTH_ONLY":              "true",
-		"OAUTH_CLIENT_ID":         "bulwark",
+		"OAUTH_CLIENT_ID":         "company-mail-webmail",
+		"OAUTH_ISSUER_URL":        "https://dex.${domain}",
+		"OAUTH_SCOPES":            "openid email profile offline_access urn:ietf:params:oauth:scope:mail urn:ietf:params:oauth:scope:contacts urn:ietf:params:oauth:scope:calendars urn:ietf:params:oauth:scope:files",
 		"NO_THIRD_PARTY_TRAFFIC":  "true",
 		"STALWART_FEATURES":       "false",
 		"STALWART_ADMIN_ACCESS":   "off",
@@ -438,7 +440,7 @@ func TestBulwarkSecretAndConfigAreReadOnlyFiles(t *testing.T) {
 // The session limits the maintainer chose: signed out after 15 minutes
 // without activity and 12 hours after signing in. Bulwark reads them from
 // organisation.session in policy.json (lib/admin/organisation-policy.ts at
-// 1.22.0); a misspelled key is silently ignored there, so the keys are pinned.
+// 1.22.1); a misspelled key is silently ignored there, so the keys are pinned.
 func TestBulwarkSessionLimits(t *testing.T) {
 	data := mapping(t, object(t, production(t), "ConfigMap", "bulwark-admin-config")["data"])
 	if len(data) != 2 {
@@ -499,11 +501,11 @@ func TestBulwarkRunsRestricted(t *testing.T) {
 	}
 }
 
-// Bulwark's server may reach only Stalwart's web side on 443, and the names it
-// resolves on the way. Only the auth-proxy's pods may reach Bulwark, on the
+// Bulwark's server may reach Stalwart and Dex on port 443, and resolve their
+// names. Only the auth-proxy's pods may reach Bulwark, on the
 // port it serves: oauth2-proxy is the one thing in front of them, so a request
 // that did not pass the GitHub SSO gate has no path to it.
-func TestBulwarkReachesOnlyStalwartAndAdmitsOnlyTheAuthProxy(t *testing.T) {
+func TestBulwarkReachesOnlyStalwartAndDexAndAdmitsOnlyTheAuthProxy(t *testing.T) {
 	objects := production(t)
 	deny := mapping(t, object(t, objects, "NetworkPolicy", "default-deny")["spec"])
 	if !reflect.DeepEqual(deny, map[string]any{"podSelector": map[string]any{}, "policyTypes": []any{"Ingress", "Egress"}}) {
@@ -568,21 +570,24 @@ func TestBulwarkReachesOnlyStalwartAndAdmitsOnlyTheAuthProxy(t *testing.T) {
 		}
 	}
 	stalwart := "stalwart.${domain}"
+	dex := "dex.${domain}"
 	wantEgress := []any{
 		map[string]any{
-			"toFQDNs": []any{map[string]any{"matchName": stalwart}},
-			"toPorts": []any{map[string]any{"ports": []any{map[string]any{"port": "443", "protocol": "TCP"}}}},
+			"toFQDNs": []any{map[string]any{"matchName": stalwart}, map[string]any{"matchName": dex}},
+			"toPorts": []any{map[string]any{
+				"ports": []any{map[string]any{"port": "443", "protocol": "TCP"}},
+			}},
 		},
 		map[string]any{
 			"toEndpoints": []any{map[string]any{"matchLabels": map[string]any{"k8s:io.kubernetes.pod.namespace": "kube-system", "k8s-app": "kube-dns"}}},
 			"toPorts": []any{map[string]any{
 				"ports": []any{map[string]any{"port": "53", "protocol": "UDP"}, map[string]any{"port": "53", "protocol": "TCP"}},
-				"rules": map[string]any{"dns": []any{map[string]any{"matchName": stalwart}, map[string]any{"matchPattern": "*.cluster.local"}}},
+				"rules": map[string]any{"dns": []any{map[string]any{"matchName": stalwart}, map[string]any{"matchName": dex}, map[string]any{"matchPattern": "*.cluster.local"}}},
 			}},
 		},
 	}
 	if !reflect.DeepEqual(spec["egress"], wantEgress) {
-		t.Fatalf("egress must be exactly Stalwart's web side on 443 and its DNS lookup, got %v", spec["egress"])
+		t.Fatalf("egress must be limited to Stalwart and Dex on 443 and the declared DNS lookups, got %v", spec["egress"])
 	}
 }
 

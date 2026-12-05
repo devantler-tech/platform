@@ -46,4 +46,11 @@ func TestDatabaseDenialRequiresEgressFromTheRecoveredIdentity(t *testing.T) {
 	if !errors.As(err, &failure) || failure != "pod-identity" {
 		t.Fatalf("expected bounded evidence failure for the matching connection without its destination Pod: %v", err)
 	}
+	peer.RequireEgress, peer.RequireIngress = false, true
+	if err := VerifyTCPDenial(strings.NewReader(native("INGRESS", peer.Source.Namespace, peer.DestinationIP)), peer); err != nil {
+		t.Fatalf("expected denial at the destination ingress: %v", err)
+	}
+	if err := VerifyTCPDenial(strings.NewReader(correct), peer); !errors.Is(err, DenialFailure("traffic-direction")) {
+		t.Fatalf("source egress did not prove the destination hold: %v", err)
+	}
 }

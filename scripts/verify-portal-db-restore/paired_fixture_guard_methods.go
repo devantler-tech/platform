@@ -1,0 +1,36 @@
+package main
+
+// Matches the signed business-site v3.47.0 customer grant guard. Its verifier
+// independently checks every registered method before the source is archived.
+var pairedFixtureGuardedMethods = [...]string{
+	"/zitadel.management.v1.ManagementService/AddOrgMember",
+	"/zitadel.management.v1.ManagementService/UpdateOrgMember",
+	"/zitadel.management.v1.ManagementService/AddProjectMember",
+	"/zitadel.management.v1.ManagementService/UpdateProjectMember",
+	"/zitadel.management.v1.ManagementService/AddProjectGrantMember",
+	"/zitadel.management.v1.ManagementService/UpdateProjectGrantMember",
+	"/zitadel.management.v1.ManagementService/AddUserGrant",
+	"/zitadel.admin.v1.AdminService/AddIAMMember",
+	"/zitadel.admin.v1.AdminService/UpdateIAMMember",
+	"/zitadel.internal_permission.v2.InternalPermissionService/CreateAdministrator",
+	"/zitadel.internal_permission.v2.InternalPermissionService/UpdateAdministrator",
+	"/zitadel.internal_permission.v2beta.InternalPermissionService/CreateAdministrator",
+	"/zitadel.internal_permission.v2beta.InternalPermissionService/UpdateAdministrator",
+	"/zitadel.authorization.v2.AuthorizationService/CreateAuthorization",
+	"/zitadel.authorization.v2beta.AuthorizationService/CreateAuthorization",
+	"/zitadel.authorization.v2.AuthorizationService/UpdateAuthorization",
+	"/zitadel.authorization.v2.AuthorizationService/ActivateAuthorization",
+	"/zitadel.authorization.v2beta.AuthorizationService/UpdateAuthorization",
+	"/zitadel.authorization.v2beta.AuthorizationService/ActivateAuthorization",
+	"/zitadel.management.v1.ManagementService/UpdateUserGrant",
+	"/zitadel.management.v1.ManagementService/ReactivateUserGrant",
+	"/zitadel.management.v1.ManagementService/AddOrg",
+	"/zitadel.management.v1.ManagementService/AddMachineUser",
+	"/zitadel.org.v2.OrganizationService/AddOrganization",
+	"/zitadel.org.v2beta.OrganizationService/CreateOrganization",
+	"/zitadel.user.v2.UserService/AddHumanUser",
+	"/zitadel.user.v2beta.UserService/AddHumanUser",
+	"/zitadel.user.v2.UserService/CreateUser",
+	"/zitadel.resources.user.v3alpha.ZITADELUsers/CreateUser",
+	"/zitadel.admin.v1.AdminService/ImportData",
+}

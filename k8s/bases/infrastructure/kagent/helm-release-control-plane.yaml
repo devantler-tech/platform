@@ -13,9 +13,8 @@ spec:
   chart:
     spec:
       chart: kagent
-      # kagent 1.0.0, its first general-availability release; its two charts
-      # share a version.
-      version: 1.0.0
+      # Use the same release as the CRD chart and signed controller.
+      version: 1.0.1
       sourceRef:
         kind: HelmRepository
         name: kagent
@@ -54,10 +53,15 @@ spec:
       server:
         # The Agentic Engineer's schedule Job manages its kagent scheduled run
         # with grpcurl, which reads the API from gRPC reflection
-        # (apps/agentic-engineer/job-schedule.yaml). kagent serves reflection
+        # (apps/agent-schedules/job-schedule.yaml). kagent serves reflection
         # without authentication, and only this namespace, Substrate's egress
         # gateway and that Job reach the port (cilium-network-policy.yaml).
         grpcReflection: true
+        auth:
+          # The chart grants TokenReview to the controller. Kagent requires
+          # the kagent-invocation audience when verifying these tokens.
+          serviceAccount:
+            authority: platform-prod
       runtimeDefaults:
         # Every agent runtime needs CPU and memory limits. Claude Code working
         # a Git checkout needs more than the 1 CPU / 1 GiB default.
@@ -75,7 +79,7 @@ spec:
           # The signed controller reclaims failed scheduled starts (#6463).
           - name: ghcr.io/kagent-dev/kagent/controller
             newName: ghcr.io/devantler-tech/platform-kagent-controller
-            digest: sha256:9b46df5be1a7afc29ca621f7b88ea0e5fcb5a85b68aec7d4c2f311e673caf29a
+            digest: sha256:1fea6d53a76e7acb24a7475977bd2c702b8f8c8b9c0f9b4ecfc92758226cb6c4
         patches:
           # One agent run at a time is the only user: a short gap while a node
           # drains only delays the next call.

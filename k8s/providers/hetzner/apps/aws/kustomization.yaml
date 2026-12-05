@@ -20,7 +20,7 @@ resources:
   - policy-business-site-smtp-send.yaml
   - user-policy-attachment-business-site-smtp.yaml
   - access-key-business-site-smtp.yaml
-  - push-secret-business-site-smtp.yaml
+  - service-account-business-site-smtp-seed.yaml
   - role-ses-account-setup.yaml
   - dns-endpoint.yaml
   - external-secret.yaml

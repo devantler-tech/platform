@@ -35,6 +35,8 @@ The local environment includes only core infrastructure by default; applications
 and heavier components are opt-in. See the
 [architecture guide](docs/architecture.md) for the component inventory,
 environment differences, and how the layers fit together.
+When reviewing a GitOps change, start with the
+[rendered production preview](docs/validation.md#preview-the-effective-gitops-configuration).
 
 ## What does it cost?
 

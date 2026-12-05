@@ -8,7 +8,7 @@ set -euo pipefail
 # renovate: datasource=github-releases depName=sigstore/cosign extractVersion=^v(?<version>.+)$
 COSIGN_VERSION="3.1.6"
 # cosign_checksums.txt: cosign-linux-amd64
-COSIGN_SHA256="424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa"
+COSIGN_SHA256="318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6"
 # renovate: datasource=github-releases depName=anchore/syft extractVersion=^v(?<version>.+)$
 SYFT_VERSION="1.57.2"
 # syft_1.57.2_checksums.txt: syft_1.57.2_linux_amd64.tar.gz
