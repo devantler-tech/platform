@@ -6,7 +6,7 @@ package tests in their repository CI jobs.
 
 | Suite | Running system | Trigger |
 | --- | --- | --- |
-| [WebApp HTTP journey](workflows/webapp-e2e.yaml) | A signed WebApp deployed by the real KRO controller in a disposable Kind cluster. The [HTTP suite](../e2e/webapp-smoke.sh) reaches the generated Kubernetes Service and opens the English and Danish company pages. It also checks the health response and the public app's refusal of the private path. | The WebApp job in [required CI](../../.github/workflows/ci.yaml) and [Validate Main](../../.github/workflows/validate-main.yaml). Run it independently with **Actions → Platform End-to-End Tests → Run workflow**. |
+| [WebApp HTTP journey](../../k8s/bases/tests/webapp) | A signed WebApp deployed by the real KRO controller in a disposable Kind cluster. The [HTTP suite](../e2e/webapp-smoke.sh) reaches the generated Kubernetes Service and opens the English and Danish company pages. It also checks the health response and the public app's refusal of the private path. | The WebApp job in [required CI](../../.github/workflows/ci.yaml) and [Validate Main](../../.github/workflows/validate-main.yaml). Run it independently with **Actions → Platform End-to-End Tests → Run workflow**. |
 | [Public data product journey](../../k8s/clusters/prod/tests) | A client reads Harbour observations, the KSail release interface, and Publisher Review over the live public routes. The [public HTTP checks](../e2e/data-product-http.lib.sh) also run between the deployment verifier's readiness observations. | [Validate Main](../../.github/workflows/validate-main.yaml) after a push to main. Select `data-product` to run it independently from **Platform End-to-End Tests**. |
 
 GitHub Actions verifies the fixture image and starts the disposable cluster.
@@ -17,10 +17,15 @@ preparation step. The fixture deletes its cluster on exit.
 Download `testkube-webapp-e2e-*` for the tested commit, HTTP verdicts, and
 Testkube output. The report contains verdicts and fixed fixture path names.
 
+For live public tests, the [production test Kustomization](../../k8s/clusters/prod/tests)
+selects the [Hetzner suites](../../k8s/providers/hetzner/tests). Actions applies
+that Kustomization to the disposable runner's cluster. Download
+`testkube-data-product-e2e-*` for the public HTTP verdicts and tested commit.
+
 ## Add an end-to-end suite
 
-Keep the test under [`../e2e/`](../e2e) and its TestWorkflow under
-[`workflows/`](workflows). Use an immutable image, descriptive steps, resource
-requests, and a deadline. Verify the source revision, publish evidence on
-failure, and select the suite from the Actions event that already owns its
-environment and permissions. [Test Workflow best practices](https://docs.testkube.io/articles/test-workflows-best-practices)
+Keep the test under [`tests/e2e/`](../e2e) and its TestWorkflow in a suite
+Kustomization under [`k8s/bases/tests/`](../../k8s/bases/tests). Use an immutable
+image, descriptive steps, resource requests, and a deadline. Verify the source
+revision, publish evidence on failure, and select the suite from the Actions
+event that already owns its environment and permissions. [Test Workflow best practices](https://docs.testkube.io/articles/test-workflows-best-practices)

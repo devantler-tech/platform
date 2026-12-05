@@ -309,7 +309,6 @@ jobs:
               - 'tests/testkube/run-webapp-e2e.sh'
               - 'tests/testkube/install-runner.sh'
               - 'tests/testkube/runner-values.yaml'
-              - 'tests/testkube/workflows/webapp-e2e.yaml'
               - 'scripts/tests/test-webapp-compiled-scan.sh'
               - 'scripts/tests/test-webapp-compiler-wiring.sh'
               - 'scripts/tests/webapp-compiler/**'
