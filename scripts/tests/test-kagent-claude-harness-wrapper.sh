@@ -57,7 +57,7 @@ grep -Fq '/opt/agent-plugins/agentic-engineering-native/plugin.json' "${dockerfi
 froms="$(sed -n 's/^FROM \([^ ]*\).*/\1/p' "${dockerfile}")"
 while IFS= read -r from; do
   case "${from}" in
-    scratch|go) continue ;;
+    scratch | go) continue ;;
   esac
   [[ "${from}" =~ @sha256:[0-9a-f]{64}$ ]] || fail "a stage is not pinned by digest: ${from}"
 done <<<"${froms}"

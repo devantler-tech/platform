@@ -206,8 +206,8 @@ reply "$(schedule "${want}")" >"${dir}/create.json"
   "KAGENT_SCHEDULER_USER=${scheduler_user}")" == 0 ]] ||
   fail "a verified scheduler could not reconcile its schedule: $(cat "${dir}/out")"
 [[ "$(calls workload-owner GetCurrentUser)" == 1 &&
-  "$(head -n 1 "${dir}/calls")" == GetCurrentUser &&
-  "$(calls workload-owner CreateScheduledRun)" == 1 ]] || fail 'the workload did not verify its identity before creating'
+"$(head -n 1 "${dir}/calls")" == GetCurrentUser &&
+"$(calls workload-owner CreateScheduledRun)" == 1 ]] || fail 'the workload did not verify its identity before creating'
 ! grep -Fq 'projected.token.fixture' "${dir}/flags" "${dir}/out" ||
   fail 'the projected token reached the command arguments or output'
 
@@ -215,12 +215,12 @@ dir="$(scenario wrong-workload-owner)"
 printf '%s\n' '{"claims":{"username":"different"}}' >"${dir}/user.json"
 [[ "$(run wrong-workload-owner STUB_REQUIRE_INVOCATION=1 "KAGENT_TOKEN_FILE=${token_file}" \
   "KAGENT_SCHEDULER_USER=${scheduler_user}")" != 0 &&
-  "$(calls wrong-workload-owner GetCurrentUser)" == 1 &&
-  "$(calls wrong-workload-owner ListScheduledRuns)" == 0 ]] ||
+"$(calls wrong-workload-owner GetCurrentUser)" == 1 &&
+"$(calls wrong-workload-owner ListScheduledRuns)" == 0 ]] ||
   fail 'a different caller was allowed to reconcile schedules'
 
 [[ "$(run workload-owner-no-token "KAGENT_SCHEDULER_USER=${scheduler_user}")" != 0 &&
-  ! -s "${work}/workload-owner-no-token/calls" ]] ||
+! -s "${work}/workload-owner-no-token/calls" ]] ||
   fail 'the workload without a projected token fell back to the default caller'
 
 # An equal schedule is left alone.
