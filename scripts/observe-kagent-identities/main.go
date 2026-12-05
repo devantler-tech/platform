@@ -105,7 +105,7 @@ func verifiedDeployment(ctx context.Context, read readFunc) (deployment, error) 
 	var source resource
 	if err != nil || json.Unmarshal(raw, &source) != nil || !source.currentCondition("Ready") ||
 		!source.currentCondition("SourceVerified") || !artifactPattern.MatchString(source.Status.Artifact.Revision) {
-		return deployment{}, errors.New("Flux source is not current and verified")
+		return deployment{}, errors.New("the Flux source is not current and verified")
 	}
 	revision := source.Status.Artifact.Revision
 	raw, err = read(ctx, ownerPath)
@@ -149,7 +149,7 @@ func observe(ctx context.Context, read readFunc) (snapshot, error) {
 	}
 	if err != nil || json.Unmarshal(raw, &list) != nil || list.Kind != "AgentList" ||
 		list.APIVersion != "api.kagent.dev/v1alpha3" || list.Metadata.Continue != "" || len(list.Items) != len(before.agents) {
-		return result, errors.New("Agent inventory is absent or incomplete")
+		return result, errors.New("the Agent inventory is absent or incomplete")
 	}
 	bindings := make([]agentBinding, 0, len(list.Items))
 	names, ids := make(map[string]bool), make(map[string]bool)
@@ -161,14 +161,14 @@ func observe(ctx context.Context, read readFunc) (snapshot, error) {
 			meta.Labels["kustomize.toolkit.fluxcd.io/name"] != "infrastructure" ||
 			meta.Labels["kustomize.toolkit.fluxcd.io/namespace"] != "flux-system" || !agent.currentCondition("Ready") ||
 			!revisionPattern.MatchString(revision) || agent.Status.DesiredRevision != revision {
-			return result, errors.New("Agent identity is not unique, Flux-owned, and Ready at its desired revision")
+			return result, errors.New("the Agent identity is not unique, Flux-owned, and Ready at its desired revision")
 		}
 		names[meta.Name], ids[meta.UID] = true, true
 		bindings = append(bindings, agentBinding{Namespace: meta.Namespace, Agent: meta.Name, UID: meta.UID, Revision: revision})
 	}
 	after, err := verifiedDeployment(ctx, read)
 	if err != nil || before.revision != after.revision || !maps.Equal(before.agents, after.agents) {
-		return result, errors.New("Flux revision or Agent inventory changed during readback")
+		return result, errors.New("the Flux revision or Agent inventory changed during readback")
 	}
 	sort.Slice(bindings, func(i, j int) bool { return bindings[i].Agent < bindings[j].Agent })
 	return snapshot{Revision: before.revision, Agents: bindings}, nil
@@ -178,7 +178,7 @@ type boundedOutput struct{ buffer bytes.Buffer }
 
 func (b *boundedOutput) Write(p []byte) (int, error) {
 	if b.buffer.Len()+len(p) > 2<<20 {
-		return 0, errors.New("Kubernetes readback exceeds the observation limit")
+		return 0, errors.New("the Kubernetes readback exceeds the observation limit")
 	}
 	return b.buffer.Write(p)
 }
@@ -188,7 +188,7 @@ func kubectlRead(ctx context.Context, path string) ([]byte, error) {
 	var output boundedOutput
 	cmd.Stdout, cmd.Stderr = &output, io.Discard
 	if err := cmd.Run(); err != nil {
-		return nil, errors.New("Kubernetes readback failed")
+		return nil, errors.New("the Kubernetes readback failed")
 	}
 	return output.buffer.Bytes(), nil
 }
