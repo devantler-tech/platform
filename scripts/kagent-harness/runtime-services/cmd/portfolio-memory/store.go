@@ -184,7 +184,7 @@ func writeMemory(directory *os.Root, receipt memoryReceipt) (memoryReceipt, erro
 	if err != nil {
 		return memoryReceipt{}, errors.New("could not open a shared memory note")
 	}
-	defer directory.Remove(name)
+	defer func() { _ = directory.Remove(name) }()
 
 	encodeErr := json.NewEncoder(temp).Encode(receipt)
 	syncErr := temp.Sync()

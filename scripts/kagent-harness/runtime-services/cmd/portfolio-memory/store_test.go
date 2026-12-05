@@ -98,7 +98,11 @@ func TestSharedMemoryCrossesActorSessionsAndServerRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reader.Close()
+	defer func() {
+		if err := reader.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	discovery, err := reader.CallTool(ctx, &mcp.CallToolParams{
 		Name: "search_notes", Arguments: map[string]string{"prefix": "migration-proof-"},
 	})
@@ -167,7 +171,11 @@ func TestSharedMemoryCrossesActorSessionsAndServerRestart(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer other.Close()
+			defer func() {
+				if err := other.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
 			result, err := other.CallTool(ctx, &mcp.CallToolParams{
 				Name: "recall", Arguments: map[string]string{"key": discoveryReceipt.Keys[0]},
 			})
@@ -193,7 +201,9 @@ func TestSharedMemoryCrossesActorSessionsAndServerRestart(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			session, err := memoryFixtureConnect(ctx, readerServer, test.token)
 			if err == nil {
-				session.Close()
+				if err := session.Close(); err != nil {
+					t.Error(err)
+				}
 				t.Fatal("actor gained access to memory")
 			}
 		})
