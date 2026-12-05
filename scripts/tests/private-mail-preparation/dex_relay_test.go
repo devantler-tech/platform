@@ -2,6 +2,7 @@ package preparation_test
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -93,4 +94,24 @@ func TestMailDexRelayHasOnePrivateDestination(t *testing.T) {
 		!reflect.DeepEqual(socket["socket_address"], map[string]any{"address": hostname, "port_value": 443}) {
 		t.Fatal("relay must forward TLS unchanged to the single Dex origin")
 	}
+}
+
+func TestMailUsesPrivateRelayForThePublicIssuer(t *testing.T) {
+	const hostname = "dex.${domain}"
+	objects := render(t, "k8s/providers/hetzner/apps/mail")
+	service := mapping(t, object(t, objects, "Service", "private-mail-dex-relay")["spec"])
+	sts := object(t, objects, "StatefulSet", "private-mail")
+	pod := mapping(t, mapping(t, mapping(t, sts["spec"])["template"])["spec"])
+	want := []any{map[string]any{"ip": service["clusterIP"], "hostnames": []any{hostname}}}
+	if !reflect.DeepEqual(pod["hostAliases"], want) {
+		t.Fatal("only the mail pod must resolve the public issuer to the private relay")
+	}
+	for _, initializer := range sequence(t, pod["initContainers"]) {
+		container := mapping(t, initializer)
+		if container["name"] == "configure" &&
+			slices.Contains(sequence(t, container["args"]), any("--oidc-issuer=https://"+hostname)) {
+			return
+		}
+	}
+	t.Fatal("mail must continue to configure the original public issuer for TLS and token validation")
 }
