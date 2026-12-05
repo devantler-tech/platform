@@ -1,0 +1,80 @@
+---
+apiVersion: builtin
+kind: AnnotationsTransformer
+metadata:
+  name: umami-flux-handoff
+annotations:
+  # Remove after verifying the infrastructure ownership transfer (#7000).
+  kustomize.toolkit.fluxcd.io/prune: disabled
+fieldSpecs:
+  - kind: ObjectStore
+    group: barmancloud.cnpg.io
+    path: metadata/annotations
+    create: true
+  - kind: CronJob
+    group: batch
+    path: metadata/annotations
+    create: true
+  - kind: Job
+    group: batch
+    path: metadata/annotations
+    create: true
+  - kind: CiliumNetworkPolicy
+    group: cilium.io
+    path: metadata/annotations
+    create: true
+  - kind: ExternalSecret
+    group: external-secrets.io
+    path: metadata/annotations
+    create: true
+  - kind: PushSecret
+    group: external-secrets.io
+    path: metadata/annotations
+    create: true
+  - kind: Canary
+    group: flagger.app
+    path: metadata/annotations
+    create: true
+  - kind: HTTPRoute
+    group: gateway.networking.k8s.io
+    path: metadata/annotations
+    create: true
+  - kind: VaultDynamicSecret
+    group: generators.external-secrets.io
+    path: metadata/annotations
+    create: true
+  - kind: HelmRelease
+    group: helm.toolkit.fluxcd.io
+    path: metadata/annotations
+    create: true
+  - kind: ScaledObject
+    group: keda.sh
+    path: metadata/annotations
+    create: true
+  - kind: PodDisruptionBudget
+    group: policy
+    path: metadata/annotations
+    create: true
+  - kind: Cluster
+    group: postgresql.cnpg.io
+    path: metadata/annotations
+    create: true
+  - kind: ScheduledBackup
+    group: postgresql.cnpg.io
+    path: metadata/annotations
+    create: true
+  - kind: Role
+    group: rbac.authorization.k8s.io
+    path: metadata/annotations
+    create: true
+  - kind: RoleBinding
+    group: rbac.authorization.k8s.io
+    path: metadata/annotations
+    create: true
+  - kind: HelmRepository
+    group: source.toolkit.fluxcd.io
+    path: metadata/annotations
+    create: true
+  - kind: ServiceAccount
+    path: metadata/annotations
+    create: true

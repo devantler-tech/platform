@@ -22,8 +22,8 @@ resources:
   - external-secret-first-admin.yaml
   - external-secret-platform-dex-client.yaml
   - external-secret-github-oauth.yaml
-  - helm-repository.yaml
-  - helm-release.yaml
+  - helm-repository-zitadel.yaml
+  - helm-release-zitadel.yaml
   # The portal's customer Dex.
   - password-db-dex.yaml
   - external-secret-db-dex.yaml
@@ -36,7 +36,7 @@ resources:
   - cilium-network-policy.yaml
   - certificate.yaml
   - reference-grant.yaml
-  - http-route.yaml
+  - http-route-zitadel.yaml
   # The declarative setup: ZITADEL's system API user's key, the CronJob that
   # reconciles the customer Dex client, the SES login and ZITADEL's branding
   # (with the logo files it uploads), and the one Secret it writes.
@@ -47,7 +47,7 @@ resources:
   - role-binding.yaml
   - secret-dex-zitadel-client.yaml
   - secret-portal-zitadel-token.yaml
-  - config-map-branding.yaml
+  - config-map-zitadel-branding.yaml
   - push-secret-dex-zitadel-client.yaml
   - push-secret-portal-zitadel-token.yaml
   - cron-job-setup.yaml

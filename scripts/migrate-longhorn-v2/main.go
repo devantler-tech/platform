@@ -478,7 +478,7 @@ func main() {
 	}
 	if operation == fleetDMMySQLObservationOperation {
 		c := client{run: execute, context: "admin@prod"}
-		digest, err := observeFleetDMMySQL(ctx, c, os.Getenv("GITHUB_SHA"))
+		digest, err := observeFleetDMMySQL(ctx, c, os.Getenv("LONGHORN_FLEETDM_OBSERVATION_SOURCE"))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Fleet MySQL observation held:", err)
 			os.Exit(1)
