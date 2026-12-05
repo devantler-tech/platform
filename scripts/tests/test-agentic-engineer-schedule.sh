@@ -573,22 +573,21 @@ run_retirement() {
   env -i PATH="${work}/retire-bin:${PATH}" PREDECESSORS="${retire_fixture}" MODE="${mode}" \
     RETIRE_CASE="${dir}" sh -ec "${retire_command}"
 }
-for mode in wrong-owner wrong-agent extra-schedule pending; do
+for mode in wrong-owner wrong-agent extra-schedule; do
   if run_retirement "${mode}" >"${work}/retirement-$mode.out" 2>&1; then
     fail "the retirement accepted ${mode}"
   fi
   [[ ! -s "${work}/retirement-$mode/writes" ]] || fail "the retirement changed schedules on ${mode}"
 done
-if run_retirement late-run >"${work}/retirement-late-run.out" 2>&1; then
-  fail 'retirement accepted a run that started during the pause'
-fi
-[[ "$(grep -c '^pause ' "${work}/retirement-late-run/writes")" == 1 ]] || fail 'the active predecessor was not paused'
-! grep -q '^retire ' "${work}/retirement-late-run/writes" || fail 'a predecessor was retired while an execution was running'
-run_retirement approved late-run >"${work}/retirement-late-run-retry.out" ||
-  fail 'retirement did not resume once the run finished'
-[[ "$(grep -c '^pause ' "${work}/retirement-late-run/writes")" == 1 &&
-"$(grep -c '^retire ' "${work}/retirement-late-run/writes")" == 4 ]] ||
-  fail 'retry did not retire the four settled predecessors exactly once'
+for mode in pending late-run; do
+  run_retirement "${mode}" >"${work}/retirement-$mode.out" ||
+    fail "retirement did not close admission while accepted executions continued on ${mode}"
+  [[ "$(grep -c '^pause ' "${work}/retirement-$mode/writes")" == 1 &&
+    "$(grep -c '^retire ' "${work}/retirement-$mode/writes")" == 4 ]] ||
+    fail "retirement did not close the four schedules on ${mode}"
+  grep -q 'retained Sessions.*4 accepted executions still active' "${work}/retirement-$mode.out" ||
+    fail "retirement did not distinguish closed admission from settlement on ${mode}"
+done
 run_retirement approved >"${work}/retirement-approved.out" || fail 'the four predecessors could not be retired'
 [[ "$(grep -c '^pause ' "${work}/retirement-approved/writes")" == 1 &&
 "$(grep -c '^retire ' "${work}/retirement-approved/writes")" == 4 ]] ||
