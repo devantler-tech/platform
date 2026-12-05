@@ -29,13 +29,11 @@ Three independent blockers, each fatal to a blind change:
    PostgreSQL or to run >1 replica. HA therefore requires *changing how SPIRE is
    installed*, not changing values (see §3).
 2. **Layering inversion.** spire-server is created by the **Cilium HelmRelease in
-   the `infrastructure-controllers` Flux layer**. Every CloudNativePG **Cluster**
-   in this repo (`umami-db`, the wedding-app DB, …) lives in the **`apps`** layer
-   — *two* layers downstream
-   (`infrastructure-controllers` → `infrastructure` → `apps`, by `dependsOn`).
-   A datastore the identity controller depends on must come up **before** it, not
-   two layers after. CNPG-for-SPIRE would have to be a brand-new
-   `infrastructure-controllers`-tier Cluster, not a mirror of the apps-tier DBs.
+   the `infrastructure-controllers` Flux layer**. Existing CloudNativePG
+   **Clusters** live downstream. Umami's database is in `infrastructure` and
+   the wedding-app database is in `apps`.
+   A datastore the identity controller depends on must come up **before** it.
+   CNPG-for-SPIRE would need a dedicated `infrastructure-controllers`-tier Cluster.
 3. **Identity/datastore coupling.** A CNPG datastore's data path is ordinary
    pod-to-pod traffic (`cnpg-system` operator → instance pods :5432). If Cilium
    authentication is reintroduced narrowly in the future, SPIRE must still be

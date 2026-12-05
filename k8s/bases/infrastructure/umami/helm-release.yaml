@@ -24,7 +24,7 @@ spec:
     # (scaled-object.yaml) owns them through the Canary's autoscalerRef — the
     # primary scales 2-3 on request rate and Flagger pauses the source's scaler
     # at 0 between rollouts. Flux drift detection ignores /spec/replicas, so
-    # neither controller is fought. See k8s/bases/apps/umami/canary.yaml.
+    # neither controller is fought. See k8s/bases/infrastructure/umami/canary.yaml.
     - kustomize:
         patches:
           - target:
