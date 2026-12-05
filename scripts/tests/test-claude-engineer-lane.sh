@@ -229,13 +229,15 @@ canary_harness_check="$(
     keys == ["LANE_CLAUDE_API_CANARY_SCHEDULE_ID","LANE_CLAUDE_API_CANARY_STARTS","LANE_MEMORY_STORE_BINDINGS"] and
     (.LANE_CLAUDE_API_CANARY_SCHEDULE_ID | test("^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$")) and
     .LANE_CLAUDE_API_CANARY_SCHEDULE_ID == $schedule.KAGENT_REQUIRED_SCHEDULE_ID and $schedule.TIME_ZONE == "UTC" and
-    (if $schedule.PAUSED == "true" then .LANE_CLAUDE_API_CANARY_STARTS == "" else
+    (if $schedule.PAUSED == "true" then .LANE_CLAUDE_API_CANARY_STARTS == ""
+      and ($schedule.KAGENT_FIRST_FIRING_UTC // "") == "" else
       .LANE_CLAUDE_API_CANARY_STARTS as $windows |
       ($windows | split(" ") | map(fromdateiso8601)) as $starts |
       ($starts | map(gmtime)) as $slots |
       ($slots | map(.[3]) | unique) as $hours |
       ($slots | map(.[4]) | unique) as $minutes |
       $schedule.PAUSED == "false" and ($starts | length) == 2 and
+      $schedule.KAGENT_FIRST_FIRING_UTC == ($starts[0] | todateiso8601) and
       ($starts | map(todateiso8601) | join(" ")) == $windows and
       ($starts[1] - $starts[0]) >= 180 and all($slots[]; .[5] == 0) and
       $slots[0][:3] == $slots[1][:3] and ($hours | length) * ($minutes | length) == 2 and

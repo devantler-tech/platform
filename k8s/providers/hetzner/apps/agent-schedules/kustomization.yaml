@@ -148,6 +148,22 @@ configMapGenerator:
               if printf '%s' "$have" | jq -e --argjson want "$want" '.config == $want' >/dev/null; then
                 show unchanged "$(printf '%s' "$have" | jq '{scheduledRun: .}')"
               else
+                if [ -n "$required_schedule_id" ] && [ "$PAUSED" = false ]; then
+                  first_firing=$(printenv KAGENT_FIRST_FIRING_UTC || true)
+                  # Leave the update RPC's full 30-second budget before the first firing.
+                  if ! too_late=$(jq -rn --arg first "$first_firing" '
+                    ($first | fromdateiso8601) as $deadline |
+                    if ($deadline | todateiso8601) == $first then now + 30 >= $deadline
+                    else error("invalid first firing") end' 2>/dev/null); then
+                    printf '%s\n' 'Kagent could not verify the first approved UTC firing' >&2
+                    exit 1
+                  fi
+                  if [ "$too_late" = true ]; then
+                    printf '%s\n' 'Kagent skipped activation because the first approved firing is too close or has passed'
+                    show skipped "$(printf '%s' "$have" | jq '{scheduledRun: .}')"
+                    exit 0
+                  fi
+                fi
                 updated=$(printf '%s' "$have" | jq --argjson config "$want" \
                   '{scheduledRunId: .id, etag: .etag, config: $config}' | call UpdateScheduledRun)
                 show updated "$updated"

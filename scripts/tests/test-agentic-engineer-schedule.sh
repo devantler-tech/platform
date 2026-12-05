@@ -215,12 +215,43 @@ reply "$(schedule "${active_config}" run-replacement)" >"${dir}/update.json"
 dir="$(scenario matching-bound-schedule)"
 jq -c '{scheduledRuns:[.]}' <<<"$(schedule "${paused_config}" run-bound)" >"${dir}/list-1.json"
 reply "$(schedule "${active_config}" run-bound)" >"${dir}/update.json"
-[[ "$(run matching-bound-schedule KAGENT_REQUIRED_SCHEDULE_ID=run-bound PAUSED=false)" == 0 &&
+[[ "$(run matching-bound-schedule KAGENT_REQUIRED_SCHEDULE_ID=run-bound PAUSED=false \
+  KAGENT_FIRST_FIRING_UTC=2099-12-05T11:07:00Z)" == 0 &&
 "$(calls matching-bound-schedule CreateScheduledRun)" == 0 &&
 "$(calls matching-bound-schedule UpdateScheduledRun)" == 1 ]] || fail 'activation could not update the bound schedule'
 request matching-bound-schedule UpdateScheduledRun |
   jq -e --argjson config "${active_config}" '.scheduledRunId == "run-bound" and .etag == "etag-1" and .config == $config' >/dev/null ||
   fail 'activation updated the wrong schedule or dropped its ETag'
+
+dir="$(scenario expired-bound-schedule)"
+jq -c '{scheduledRuns:[.]}' <<<"$(schedule "${paused_config}" run-bound)" >"${dir}/list-1.json"
+reply "$(schedule "${active_config}" run-bound)" >"${dir}/update.json"
+[[ "$(run expired-bound-schedule KAGENT_REQUIRED_SCHEDULE_ID=run-bound PAUSED=false \
+  KAGENT_FIRST_FIRING_UTC=2000-12-05T11:07:00Z)" == 0 &&
+"$(calls expired-bound-schedule CreateScheduledRun)" == 0 &&
+"$(calls expired-bound-schedule UpdateScheduledRun)" == 0 ]] ||
+  fail 'activation changed a schedule after its first approved firing'
+grep -q '^skipped scheduled run run-bound: .*paused true' "${dir}/out" ||
+  fail 'a missed activation did not report the unchanged paused schedule'
+
+dir="$(scenario invalid-bound-schedule-deadline)"
+jq -c '{scheduledRuns:[.]}' <<<"$(schedule "${paused_config}" run-bound)" >"${dir}/list-1.json"
+reply "$(schedule "${active_config}" run-bound)" >"${dir}/update.json"
+for deadline in '' '2099-12-05T11:07:00+00:00'; do
+  [[ "$(run invalid-bound-schedule-deadline KAGENT_REQUIRED_SCHEDULE_ID=run-bound PAUSED=false \
+    "KAGENT_FIRST_FIRING_UTC=${deadline}")" != 0 &&
+  "$(calls invalid-bound-schedule-deadline UpdateScheduledRun)" == 0 ]] ||
+    fail 'activation accepted a missing or invalid first firing'
+done
+
+dir="$(scenario expired-bound-schedule-replay)"
+jq -c '{scheduledRuns:[.]}' <<<"$(schedule "${active_config}" run-bound)" >"${dir}/list-1.json"
+[[ "$(run expired-bound-schedule-replay KAGENT_REQUIRED_SCHEDULE_ID=run-bound PAUSED=false \
+  KAGENT_FIRST_FIRING_UTC=2000-12-05T11:07:00Z)" == 0 &&
+"$(calls expired-bound-schedule-replay UpdateScheduledRun)" == 0 ]] ||
+  fail 'retrying an already-applied schedule attempted to change it'
+grep -q '^unchanged scheduled run run-bound: .*paused false' "${dir}/out" ||
+  fail 'a retry did not report the already-applied schedule'
 
 token_file="${work}/scheduler-token"
 printf '%s\n' 'projected.token.fixture' >"${token_file}"

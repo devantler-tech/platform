@@ -141,6 +141,8 @@ spec:
               value: UTC
             - name: PAUSED
               value: "false"
+            - name: KAGENT_FIRST_FIRING_UTC
+              value: "2026-12-05T11:07:00Z"
             - name: EXECUTION_TIMEOUT
               value: 180s
             - name: PROMPT
