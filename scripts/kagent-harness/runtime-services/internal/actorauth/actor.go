@@ -1,4 +1,4 @@
-package main
+package actorauth
 
 import (
 	"context"
@@ -9,26 +9,29 @@ import (
 	"google.golang.org/grpc/metadata"
 )
 
-type actorResolver interface {
+type Resolver interface {
 	ResolveAgentIdentity(context.Context, *apiv1.ResolveAgentIdentityRequest, ...grpc.CallOption) (*apiv1.ResolveAgentIdentityResponse, error)
 }
 
-type actorBinding struct {
-	namespace, agent, uid, revision string
+type Binding struct {
+	Namespace string `json:"namespace"`
+	Agent     string `json:"agent"`
+	UID       string `json:"uid"`
+	Revision  string `json:"revision"`
 }
 
-func (b actorBinding) valid() bool {
-	return b.namespace != "" && b.agent != "" && b.uid != "" && b.revision != ""
+func (b Binding) Valid() bool {
+	return b.Namespace != "" && b.Agent != "" && b.UID != "" && b.Revision != ""
 }
 
-func (b actorBinding) matches(identity *apiv1.ResolveAgentIdentityResponse) bool {
+func (b Binding) Matches(identity *apiv1.ResolveAgentIdentityResponse) bool {
 	agent := identity.GetAgent()
-	return b.valid() && identity.GetSessionId() != "" &&
-		agent.GetNamespace() == b.namespace && agent.GetName() == b.agent &&
-		agent.GetUid() == b.uid && identity.GetRuntimeRevision() == b.revision
+	return b.Valid() && identity.GetSessionId() != "" &&
+		agent.GetNamespace() == b.Namespace && agent.GetName() == b.Agent &&
+		agent.GetUid() == b.UID && identity.GetRuntimeRevision() == b.Revision
 }
 
-func resolveActor(ctx context.Context, resolver actorResolver, verify actorTokenVerifier, token string) *apiv1.ResolveAgentIdentityResponse {
+func Resolve(ctx context.Context, resolver Resolver, verify Verifier, token string) *apiv1.ResolveAgentIdentityResponse {
 	if token == "" || len(token) > 128<<10 || strings.ContainsAny(token, " \t\r\n\x00") {
 		return nil
 	}

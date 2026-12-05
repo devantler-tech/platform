@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devantler-tech/platform/kagent-runtime-services/internal/actorauth"
 	jose "github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 )
@@ -49,10 +50,10 @@ func TestVerifiesSubstrateActorTokenIndependently(t *testing.T) {
 	if err := os.WriteFile(trustBundle, trusted, 0600); err != nil {
 		t.Fatal(err)
 	}
-	client := newIssuerClient(trustBundle)
+	client := actorauth.NewIssuerClient(trustBundle)
 	defer client.CloseIdleConnections()
 	issuer := server.URL
-	verify, err := newActorTokenVerifier(t.Context(), issuer, client)
+	verify, err := actorauth.NewVerifier(t.Context(), issuer, claudeCanaryAudience, client)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,6 +73,9 @@ func TestVerifiesSubstrateActorTokenIndependently(t *testing.T) {
 		{name: "signature from another key", key: otherKey},
 		{name: "controller audience only", key: key, change: func(c *jwt.Claims) {
 			c.Audience = jwt.Audience{"kagent-agent-info"}
+		}},
+		{name: "sibling service audience", key: key, change: func(c *jwt.Claims) {
+			c.Audience = jwt.Audience{"kagent-agent-info", "portfolio-schedule-memory"}
 		}},
 		{name: "expired", key: key, change: func(c *jwt.Claims) {
 			c.Expiry = jwt.NewNumericDate(now.Add(-time.Minute))
