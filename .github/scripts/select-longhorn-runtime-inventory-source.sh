@@ -15,7 +15,8 @@ refuse() {
   -n "${GITHUB_WORKSPACE:-}" && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]] ||
   refuse 'the confirmed first-attempt observation is required'
 case "${LONGHORN_V2_OPERATION:-}" in
-  inventory-v1-runtime | observe-fleetdm-mysql-v2) ;;
+  inventory-v1-runtime) capacity_config='' ;;
+  observe-fleetdm-mysql-v2) capacity_config=ksail.prod.yaml ;;
   *) refuse 'the operation cannot follow current main after dispatch' ;;
 esac
 
@@ -57,17 +58,12 @@ checkout_git merge-base --is-ancestor "$original" "$current" ||
   refuse 'current main does not extend the tested revision'
 
 # Execute only the same complete reader inputs that passed the dispatch tests.
-protected_inputs=(
-  .github/workflows/prepare-longhorn-v2-node.yaml
-  .github/scripts/select-longhorn-runtime-inventory-source.sh .github/scripts/setup-talosctl.sh .github/scripts/release-asset-download.sh
-  scripts/verify-prod-recovery-source.sh
-  scripts/use-prod-stable-api-endpoint.sh
-  scripts/migrate-longhorn-v2 internal vendor go.mod go.sum go.work go.work.sum
-)
-if [[ "$LONGHORN_V2_OPERATION" == observe-fleetdm-mysql-v2 ]]; then
-  protected_inputs+=(ksail.prod.yaml)
-fi
-checkout_git diff --quiet --no-ext-diff "$original" "$current" -- "${protected_inputs[@]}" ||
+checkout_git diff --quiet --no-ext-diff "$original" "$current" -- \
+  .github/workflows/prepare-longhorn-v2-node.yaml \
+  .github/scripts/select-longhorn-runtime-inventory-source.sh .github/scripts/setup-talosctl.sh .github/scripts/release-asset-download.sh \
+  scripts/verify-prod-recovery-source.sh \
+  scripts/use-prod-stable-api-endpoint.sh \
+  scripts/migrate-longhorn-v2 internal vendor go.mod go.sum go.work go.work.sum ${capacity_config:+"$capacity_config"} ||
   refuse 'the current reader or its protected workflow differs from the tested revision'
 checkout_git switch --quiet --detach "$current" || refuse 'cannot bind the runner checkout to current main'
 printf '%s\n' "$current"
