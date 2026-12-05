@@ -30,9 +30,9 @@ host that takes text. No other credential is there to leak.
 
 ## Check without a sign-in
 
-The Job `codex-engineer-probe` runs when it is deployed and prints what the pod can reach:
-`kubectl -n codex-engineer logs job/codex-engineer-probe`. It also binds the claim, which the apps
-layer waits for. Raise its `probe-revision` to run it again.
+The Job `codex-engineer-probe-v2` checks what the pod can reach and binds the Longhorn V2 sign-in
+claim. Read the result with `kubectl -n codex-engineer logs job/codex-engineer-probe-v2`.
+Raise its `probe-revision` to run it again.
 
 **Resume the lane only when its log ends in `every check holds`.** When an allowed host is not
 reachable, keep it suspended and find out why.
