@@ -4,7 +4,8 @@ go 1.27.4
 
 require (
 	github.com/anthropics/anthropic-sdk-go v1.84.0
-	github.com/go-jose/go-jose/v4 v4.1.6
+	github.com/coreos/go-oidc/v3 v3.22.0
+	github.com/go-jose/go-jose/v4 v4.1.8
 	github.com/google/uuid v1.6.0
 	github.com/kagent-dev/kagent/go v0.0.0-20261111150159-558e3d761d8e
 	google.golang.org/grpc v1.85.0
@@ -34,6 +35,7 @@ require (
 	go.yaml.in/yaml/v4 v4.0.0-rc.6 // indirect
 	golang.org/x/crypto v0.58.1-0.20261009181718-2f1f834330b2 // indirect
 	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/oauth2 v0.37.0 // indirect
 	golang.org/x/sync v0.24.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/text v0.43.0 // indirect

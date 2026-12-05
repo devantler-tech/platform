@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"io"
 	"net/http"
@@ -43,6 +44,9 @@ func TestNativeClaudeCanaryBindsBothSlotsAndRestoresReceipt(t *testing.T) {
 			token1:        fixtureIdentity(actor, "first-session"),
 			token2:        fixtureIdentity(actor, "second-session"),
 			otherAudience: fixtureIdentity(actor, "first-session"),
+		},
+		verifyActor: func(_ context.Context, token string) bool {
+			return token == token1 || token == token2
 		},
 		schedules: reader,
 		bindings: []scheduleBinding{

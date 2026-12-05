@@ -56,7 +56,7 @@ type claudeCanaryReceipt struct {
 // The sender only gets the fixed Messages request. The caller's token and
 // headers do not follow it to the workload-identity proxy.
 func (g gate) claudeCanaryHandler(approval *os.Root, clock func() time.Time, send func(context.Context, []byte) ([]byte, error)) (http.Handler, error) {
-	if approval == nil || clock == nil || send == nil || g.actors == nil || g.schedules == nil || len(g.bindings) != 2 {
+	if approval == nil || clock == nil || send == nil || g.actors == nil || g.verifyActor == nil || g.schedules == nil || len(g.bindings) != 2 {
 		return nil, errors.New("the Claude API canary requires two bindings and a private receipt store")
 	}
 	first, second := g.bindings[0], g.bindings[1]
@@ -107,7 +107,7 @@ func (g gate) claudeCanaryHandler(approval *os.Root, clock func() time.Time, sen
 		}
 
 		lookup, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-		identity := resolveActor(lookup, g.actors, keys[0], claudeCanaryAudience)
+		identity := resolveActor(lookup, g.actors, g.verifyActor, keys[0])
 		if !slot.actor().matches(identity) {
 			cancel()
 			w.WriteHeader(http.StatusForbidden)

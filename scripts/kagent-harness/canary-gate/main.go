@@ -95,6 +95,12 @@ func run(ctx context.Context, args []string) (runErr error) {
 	}
 	defer func() { runErr = errors.Join(runErr, scheduler.Close()) }()
 
+	issuerClient := newIssuerClient(cfg.ControllerTrust)
+	defer issuerClient.CloseIdleConnections()
+	verify, err := newActorTokenVerifier(ctx, substrateActorIssuer, issuerClient)
+	if err != nil {
+		return err
+	}
 	binding := scheduleBinding{
 		namespace: "agentic-engineer", agent: "agent-improver-claude-api",
 		agentUID: cfg.AgentUID, revision: cfg.RuntimeRevision, owner: cfg.ScheduleOwner,
@@ -104,7 +110,7 @@ func run(ctx context.Context, args []string) (runErr error) {
 	first.scheduledFor, second.scheduledFor = cfg.First, cfg.Second
 	service := gate{
 		actors: apiv1.NewAgentIdentityServiceClient(actor), schedules: apiv1.NewScheduledRunServiceClient(scheduler),
-		bindings: []scheduleBinding{first, second},
+		verifyActor: verify, bindings: []scheduleBinding{first, second},
 	}
 	send, err := newClaudeMessagesSender(workloadIdentityProxy)
 	if err != nil {

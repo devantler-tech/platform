@@ -22,9 +22,10 @@ type scheduleBinding struct {
 }
 
 type gate struct {
-	actors    actorResolver
-	schedules scheduleReader
-	bindings  []scheduleBinding
+	actors      actorResolver
+	verifyActor actorTokenVerifier
+	schedules   scheduleReader
+	bindings    []scheduleBinding
 }
 
 type permit struct {

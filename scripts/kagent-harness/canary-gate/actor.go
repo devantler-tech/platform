@@ -4,8 +4,6 @@ import (
 	"context"
 	"strings"
 
-	jose "github.com/go-jose/go-jose/v4"
-	"github.com/go-jose/go-jose/v4/jwt"
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
@@ -30,7 +28,7 @@ func (b actorBinding) matches(identity *apiv1.ResolveAgentIdentityResponse) bool
 		agent.GetUid() == b.uid && identity.GetRuntimeRevision() == b.revision
 }
 
-func resolveActor(ctx context.Context, resolver actorResolver, token, audience string) *apiv1.ResolveAgentIdentityResponse {
+func resolveActor(ctx context.Context, resolver actorResolver, verify actorTokenVerifier, token string) *apiv1.ResolveAgentIdentityResponse {
 	if token == "" || len(token) > 128<<10 || strings.ContainsAny(token, " \t\r\n\x00") {
 		return nil
 	}
@@ -39,11 +37,9 @@ func resolveActor(ctx context.Context, resolver actorResolver, token, audience s
 	if err != nil || identity.GetSessionId() == "" || identity.GetRuntimeRevision() == "" {
 		return nil
 	}
-	// The TLS-authenticated controller has verified this exact token's
-	// signature, issuer, lookup audience, and time claims.
-	parsed, err := jwt.ParseSigned(token, []jose.SignatureAlgorithm{jose.ES256})
-	var claims jwt.Claims
-	if err != nil || parsed.UnsafeClaimsWithoutVerification(&claims) != nil || !claims.Audience.Contains(audience) {
+	// Only tokens accepted by the controller reach the second verifier.
+	// It verifies the signature and the gate's audience independently.
+	if !verify(ctx, token) {
 		return nil
 	}
 	return identity

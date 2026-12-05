@@ -42,13 +42,9 @@ type projectedTLS struct {
 }
 
 func (c *projectedTLS) load() (*tls.Config, error) {
-	bundle, err := os.ReadFile(c.files.TrustBundle)
+	roots, err := readServiceDNSTrust(c.files.TrustBundle)
 	if err != nil {
-		return nil, errors.New("cannot read the controller trust bundle")
-	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(bundle) {
-		return nil, errors.New("the controller trust bundle has no CA certificate")
+		return nil, err
 	}
 	pem, err := os.ReadFile(c.files.CredentialBundle)
 	if err != nil {
@@ -62,6 +58,18 @@ func (c *projectedTLS) load() (*tls.Config, error) {
 		RootCAs: roots, Certificates: []tls.Certificate{identity},
 		ServerName: c.serverName, MinVersion: tls.VersionTLS12,
 	}, nil
+}
+
+func readServiceDNSTrust(path string) (*x509.CertPool, error) {
+	bundle, err := os.ReadFile(path)
+	if err != nil {
+		return nil, errors.New("cannot read the ServiceDNS trust bundle")
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(bundle) {
+		return nil, errors.New("the ServiceDNS trust bundle has no CA certificate")
+	}
+	return roots, nil
 }
 
 func (c *projectedTLS) ClientHandshake(ctx context.Context, authority string, raw net.Conn) (net.Conn, credentials.AuthInfo, error) {
