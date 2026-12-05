@@ -37,8 +37,9 @@ cat >"$bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 [[ -z ${FAKE_FAIL_KUBECTL:-} ]] || exit 1
 [[ "$*" == "-n openbao --request-timeout=25s get secret openbao-unseal -o json" ]] || exit 3
-printf '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"openbao-unseal","namespace":"openbao"},"data":{"unseal-key":"%s","root-token":"cm9vdA=="}}\n' \
-  "$(printf '%s' "$FAKE_UNSEAL" | base64 | tr -d '\n')"
+printf '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"openbao-unseal","namespace":"openbao"},"data":{"unseal-key":"%s","root-token":"%s"}}\n' \
+  "$(printf '%s' "$FAKE_UNSEAL" | base64 | tr -d '\n')" \
+  "$(printf '%s' "${FAKE_ROOT-s.RootTokenFixture0123}" | base64 | tr -d '\n')"
 EOF
 cat >"$bin/aws" <<'EOF'
 #!/usr/bin/env bash
@@ -107,7 +108,7 @@ run() {
     bash "$repo/scripts/lock-openbao-unseal-key.sh" "$work" >"$tmp/out" 2>&1
   status=$?
   set -e
-  if grep -Fq -e "$key_a" -e "$key_b" "$tmp/out"; then fail 'the output carries an unseal key'; fi
+  if grep -Fq -e "$key_a" -e "$key_b" -e RootToken "$tmp/out"; then fail 'the output carries a key'; fi
 }
 objects() { find "$fake/bucket/openbao-unseal" -type f | wc -l | tr -d ' '; }
 expect() {
@@ -124,15 +125,21 @@ expect 0 '^OPENBAO_UNSEAL_LOCK=VERIFIED object=openbao-unseal/[0-9]{8}-[0-9]{6}\
 stored=$(find "$fake/bucket/openbao-unseal" -type f)
 [[ $(head -n 1 "$stored") == "$recipient" ]] || fail 'the copy must be locked to the repository recipient'
 if grep -Fq "$key_a" "$stored"; then fail 'the stored copy must not hold the key in the clear'; fi
+if grep -Fq RootToken "$stored"; then fail 'the stored copy must not hold the root token in the clear'; fi
 
 run FAKE_UNSEAL="$key_a"
 expect 0 'state=unchanged$' 'an unchanged key must store nothing'
 [[ $(objects) == 1 ]] || fail 'an unchanged key must not add a copy'
 
 sleep 1
+run FAKE_UNSEAL="$key_a" FAKE_ROOT=s.RootTokenFixture4567
+expect 0 'state=stored$' 'a changed root token must store a new copy'
+[[ $(objects) == 2 ]] || fail 'a changed root token must keep the earlier copy'
+
+sleep 1
 run FAKE_UNSEAL="$key_b"
 expect 0 'state=stored$' 'a changed key must store a new copy'
-[[ $(objects) == 2 ]] || fail 'a changed key must keep the earlier copy'
+[[ $(objects) == 3 ]] || fail 'a changed key must keep the earlier copies'
 
 identity_recipient="$other_recipient" run FAKE_UNSEAL="$key_b"
 expect 2 '^OPENBAO_UNSEAL_LOCK=UNVERIFIED stage=recovery-key$' 'a GitHub key for another recipient must be refused'
@@ -143,7 +150,7 @@ sed -i.bak "1s/.*/$other_recipient/" "$newest" && rm -f "$newest.bak"
 sleep 1
 run FAKE_UNSEAL="$key_b"
 expect 0 'state=stored$' 'a copy the recovery key cannot open must be replaced by a new copy'
-[[ $(objects) == 3 ]] || fail 'the unopenable copy must be kept'
+[[ $(objects) == 4 ]] || fail 'the unopenable copy must be kept'
 
 run FAKE_UNSEAL="$key_b" FAKE_FAIL_GET=1
 expect 2 'stage=compare$' 'an unreadable newest copy must stop the run'
@@ -164,6 +171,10 @@ run FAKE_UNSEAL='not-a-valid-key-because-of-dashes!!'
 expect 2 'stage=unseal-key$' 'a key outside the base64 alphabet must stop the run'
 run FAKE_UNSEAL="$key_a"$'\n'
 expect 2 'stage=unseal-key$' 'a key with a line break must stop the run'
+run FAKE_UNSEAL="$key_a" FAKE_ROOT='short'
+expect 2 'stage=unseal-key$' 'a malformed root token must stop the run'
+run FAKE_UNSEAL="$key_a" FAKE_ROOT=
+expect 2 'stage=unseal-key$' 'a missing root token must stop the run'
 
 before=$(objects)
 write_config '' platform-recovery "$recipient"

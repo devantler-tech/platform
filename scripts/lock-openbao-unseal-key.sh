@@ -9,8 +9,8 @@
 # replaced: an older snapshot still finds the key that seals it.
 #
 # The run proves its own result: it reads the stored copy back, opens it with
-# the recovery key and compares it with the cluster's key. A run that finds the
-# newest stored copy already opens to the current key stores nothing.
+# the recovery key and compares it with the cluster's keys. A run that finds the
+# newest stored copy already opens to the current keys stores nothing.
 #
 # Usage: lock-openbao-unseal-key.sh <work dir>
 #   The work dir is a private tmpfs directory the caller removes. It reads:
@@ -53,16 +53,18 @@ printf '%s\n' "$OPENBAO_RECOVERY_AGE_KEY" >"$identity"
 unset OPENBAO_RECOVERY_AGE_KEY
 [[ $(age-keygen -y "$identity" 2>/dev/null) == "$recipient" ]] || fail
 
+# The copy holds the unseal key and the root token together, exactly as the
+# rebuild restores them. The root token adds nothing for whoever can open the
+# copy: the unseal key alone can make a new root token.
 stage=unseal-key
 kubectl -n openbao --request-timeout=25s get secret openbao-unseal -o json >"$work/secret.json" 2>/dev/null || fail
-jq -e '.apiVersion=="v1" and .kind=="Secret" and .metadata.name=="openbao-unseal" and
-  .metadata.namespace=="openbao" and .metadata.deletionTimestamp==null and
-  (.data["unseal-key"] | type=="string" and length>0 and length<=1024)' "$work/secret.json" >/dev/null || fail
-jq -j '.data["unseal-key"]' "$work/secret.json" | base64 -d >"$work/unseal" 2>/dev/null || fail
+jq -cjS 'select(.apiVersion=="v1" and .kind=="Secret" and .metadata.name=="openbao-unseal" and
+    .metadata.namespace=="openbao" and .metadata.deletionTimestamp==null) |
+  .data | {"unseal-key": (.["unseal-key"] | @base64d), "root-token": (.["root-token"] | @base64d)} |
+  select((.["unseal-key"] | test("\\A[A-Za-z0-9+/]{16,512}={0,2}\\z")) and
+    (.["root-token"] | test("\\A[A-Za-z0-9._-]{8,256}\\z")))' "$work/secret.json" >"$work/unseal" 2>/dev/null || fail
 rm -f "$work/secret.json"
-size=$(wc -c <"$work/unseal" | tr -d ' ')
-[[ $size -ge 16 && $size -le 512 && $(wc -l <"$work/unseal" | tr -d ' ') == 0 ]] || fail
-LC_ALL=C grep -Eqx '[A-Za-z0-9+/]+={0,2}' "$work/unseal" || fail
+[[ -s $work/unseal ]] || fail
 
 export AWS_ACCESS_KEY_ID=$RECOVERY_R2_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY=$RECOVERY_R2_SECRET_ACCESS_KEY
 unset RECOVERY_R2_ACCESS_KEY_ID RECOVERY_R2_SECRET_ACCESS_KEY
