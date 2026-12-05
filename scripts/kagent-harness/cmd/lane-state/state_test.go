@@ -1,0 +1,330 @@
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestStateSurvivesFreshProcess(t *testing.T) {
+	store := newTestStore(t)
+	t.Setenv("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD", "1")
+	first := `
+		test "$#" = 2 && test "$1" = --add-dir && test "$2" = "$LANE_MEMORY_DIR" || exit 12
+		test "$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD" = 0 || exit 13
+		test ! -e "$LANE_MEMORY_DIR/cursor"
+		printf first >"$LANE_MEMORY_DIR/cursor"
+		printf '%s\n' '{"type":"result","subtype":"success"}'
+	`
+	if err := run(context.Background(), store.url, []string{"sh", "-ec", first, "lane-state-test"}, nil, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	second := `test "$(cat "$LANE_MEMORY_DIR/cursor")" = first; printf second >"$LANE_MEMORY_DIR/cursor"; printf '%s\n' '{"type":"result","subtype":"success"}'`
+	if err := run(context.Background(), store.url, []string{"sh", "-ec", second}, nil, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	third := `test "$(cat "$LANE_MEMORY_DIR/cursor")" = second; printf '%s\n' '{"type":"result","subtype":"success"}'`
+	if err := run(context.Background(), store.url, []string{"sh", "-ec", third}, nil, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if store.writes != 2 || store.releases != 3 {
+		t.Fatalf("got %d writes and %d releases, want 2 writes and 3 releases", store.writes, store.releases)
+	}
+}
+
+func TestFailedSaveWithholdsSuccessAndKeepsLease(t *testing.T) {
+	store := newTestStore(t)
+	store.failWrite = true
+	var output bytes.Buffer
+	script := `printf '%s\n' '{"type":"assistant"}'; printf change >"$LANE_MEMORY_DIR/cursor"; printf '%s\n' '{"type":"result","subtype":"success"}'`
+	err := run(context.Background(), store.url, []string{"sh", "-ec", script}, nil, &output, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "save state") {
+		t.Fatalf("got %v, want the save failure", err)
+	}
+	if output.String() != "{\"type\":\"assistant\"}\n" || store.releases != 0 || !store.endless {
+		t.Fatalf("stdout=%q releases=%d endless=%v", output.String(), store.releases, store.endless)
+	}
+}
+
+func TestCancellationAfterSaveReleasesLeaseAndPreservesState(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	store := newTestStore(t)
+	store.afterSavedBeforeUnlock = cancel
+	var output bytes.Buffer
+	first := `printf saved >"$LANE_MEMORY_DIR/cursor"; printf '%s\n' '{"type":"result","subtype":"success"}'`
+	err := run(ctx, store.url, []string{"sh", "-ec", first}, nil, &output, io.Discard)
+	if !errors.Is(err, context.Canceled) || output.Len() != 0 {
+		t.Errorf("err=%v stdout=%q, want cancellation without success", err, output.String())
+	}
+	store.mu.Lock()
+	if store.writes != 1 || store.releases != 1 || store.locked || store.endless {
+		t.Errorf("writes=%d releases=%d locked=%v endless=%v, want saved state and a released lease",
+			store.writes, store.releases, store.locked, store.endless)
+	}
+	store.mu.Unlock()
+	next := `test "$(cat "$LANE_MEMORY_DIR/cursor")" = saved; printf '%s\n' '{"type":"result","subtype":"success"}'`
+	if err := run(t.Context(), store.url, []string{"sh", "-ec", next}, nil, io.Discard, io.Discard); err != nil {
+		t.Fatalf("the next turn could not restore the saved state: %v", err)
+	}
+}
+
+func TestCancelledRunDoesNotWaitForInheritedOutputPipes(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	started := make(chan struct{}, 1)
+	ended := make(chan error, 1)
+	workspace := t.TempDir()
+	go func() {
+		// A helper may inherit Claude's output descriptors and outlive Claude.
+		// It exits on its own after the test's cancellation deadline.
+		command := `sleep 5 & printf '%s\n' '{"type":"assistant"}'; wait`
+		_, _, err := runClaude(ctx, []string{"sh", "-ec", command}, nil, turnOutputSignal(started), io.Discard, workspace)
+		ended <- err
+	}()
+	select {
+	case <-started:
+	case err := <-ended:
+		t.Fatalf("Claude exited before starting the turn: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Claude did not start the turn")
+	}
+	cancel()
+	select {
+	case err := <-ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("got %v, want the cancellation cause", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("cancellation waited for an inherited output descriptor")
+	}
+}
+
+func TestExitedRunFailsClosedWhenDescendantKeepsOutputOpen(t *testing.T) {
+	tests := []struct {
+		name       string
+		descendant string
+	}{
+		{name: "stdout", descendant: "sleep 5 2>/dev/null &"},
+		{name: "stderr", descendant: "sleep 5 >/dev/null &"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newTestStore(t)
+			var output bytes.Buffer
+			stderr, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = stderr.Close() }()
+			command := tt.descendant + `
+				printf change >"$LANE_MEMORY_DIR/cursor"
+				printf '%s\n' '{"type":"assistant"}' '{"type":"result","subtype":"success"}'
+			`
+			start := time.Now()
+			err = run(t.Context(), store.url, []string{"sh", "-ec", command}, nil, &output, stderr)
+			if elapsed := time.Since(start); elapsed >= 4*time.Second {
+				t.Errorf("run waited %v for the descendant to exit", elapsed)
+			}
+			if !errors.Is(err, exec.ErrWaitDelay) {
+				t.Errorf("got %v, want the inherited pipe timeout", err)
+			}
+			if output.String() != "{\"type\":\"assistant\"}\n" || store.writes != 0 || store.releases != 1 {
+				t.Errorf("stdout=%q writes=%d releases=%d, want only assistant output and one lease release", output.String(), store.writes, store.releases)
+			}
+		})
+	}
+}
+
+type turnOutputSignal chan<- struct{}
+
+func (s turnOutputSignal) Write(data []byte) (int, error) {
+	select {
+	case s <- struct{}{}:
+	default:
+	}
+	return len(data), nil
+}
+
+func TestBusyStorePreventsAgentStart(t *testing.T) {
+	store := newTestStore(t)
+	store.locked = true
+	marker := filepath.Join(t.TempDir(), "started")
+	err := run(context.Background(), store.url,
+		[]string{"sh", "-ec", `printf started >"$1"`, "lane-state-test", marker}, nil, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "lease") {
+		t.Fatalf("got %v, want a lease refusal", err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) || store.releases != 0 {
+		t.Fatalf("agent started or the helper unlocked someone else's lease: %v", err)
+	}
+}
+
+func TestTruncatedArchivePreventsAgentStart(t *testing.T) {
+	store := newTestStore(t)
+	store.archive = []byte{}
+	marker := filepath.Join(t.TempDir(), "started")
+	err := run(context.Background(), store.url,
+		[]string{"sh", "-ec", `printf started >"$1"`, "lane-state-test", marker}, nil, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "restore state") {
+		t.Fatalf("got %v, want the archive restore to fail", err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) || store.writes != 0 {
+		t.Fatalf("agent started or the helper wrote to the damaged archive: %v", err)
+	}
+}
+
+func TestArchiveCannotReadOrWriteOutsideState(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "workspace")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []*tar.Header{
+		{Name: "../outside", Typeflag: tar.TypeReg, Size: 4, Mode: 0600},
+		{Name: "outside", Typeflag: tar.TypeSymlink, Linkname: "../outside", Mode: 0600},
+	} {
+		var archive bytes.Buffer
+		writer := tar.NewWriter(&archive)
+		if err := writer.WriteHeader(entry); err != nil {
+			t.Fatal(err)
+		}
+		if entry.Typeflag == tar.TypeReg {
+			if _, err := io.WriteString(writer, "fake"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := restoreArchive(root, &archive); err == nil {
+			t.Fatal("accepted a link or a path outside the state directory")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(parent, "outside")); !os.IsNotExist(err) {
+		t.Fatalf("archive escaped the workspace: %v", err)
+	}
+}
+
+type testStore struct {
+	url                    string
+	archive                []byte
+	owner                  string
+	token                  string
+	locked                 bool
+	endless                bool
+	failWrite              bool
+	afterSavedBeforeUnlock func()
+	writes                 int
+	releases               int
+	mu                     sync.Mutex
+}
+
+func newTestStore(t *testing.T) *testStore {
+	t.Helper()
+	store := &testStore{token: fmt.Sprintf("<%d>", time.Now().Add(-2*time.Minute).Unix())}
+	server := httptest.NewServer(http.HandlerFunc(store.serve))
+	t.Cleanup(server.Close)
+	store.url = server.URL
+	return store
+}
+
+func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r.Header.Get("Authorization") != "Basic kagent-credential-injected" {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	switch r.Method {
+	case http.MethodOptions:
+		if s.writes != 0 && s.afterSavedBeforeUnlock != nil {
+			s.afterSavedBeforeUnlock()
+			s.afterSavedBeforeUnlock = nil
+		}
+		w.WriteHeader(http.StatusOK)
+	case "PROPFIND":
+		w.WriteHeader(http.StatusMultiStatus)
+	case "LOCK":
+		s.lock(w, r)
+	case "UNLOCK":
+		if !s.locked || r.Header.Get("Lock-Token") != s.token {
+			w.WriteHeader(http.StatusLocked)
+			return
+		}
+		s.locked, s.endless = false, false
+		s.releases++
+		w.WriteHeader(http.StatusNoContent)
+	case http.MethodGet:
+		if r.URL.Path != "/memory/state.tar" || !s.locked {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if s.archive == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write(s.archive)
+	case http.MethodPut:
+		if !s.endless || r.URL.Path != "/memory/state.tar" || r.Header.Get("If") != "("+s.token+")" {
+			w.WriteHeader(http.StatusLocked)
+			return
+		}
+		if s.failWrite {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		s.archive = data
+		s.writes++
+		w.WriteHeader(http.StatusCreated)
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *testStore) lock(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/memory/" {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if precondition := r.Header.Get("If"); precondition != "" {
+		if !s.locked || precondition != "("+s.token+")" {
+			w.WriteHeader(http.StatusLocked)
+			return
+		}
+	} else {
+		var payload struct {
+			Owner string `xml:"owner"`
+		}
+		if s.locked || xml.NewDecoder(r.Body).Decode(&payload) != nil || payload.Owner == "" {
+			w.WriteHeader(http.StatusLocked)
+			return
+		}
+		s.locked, s.owner = true, payload.Owner
+	}
+	timeout := r.Header.Get("Timeout")
+	s.endless = timeout == "Infinite"
+	if s.endless {
+		timeout = "Second-0"
+	}
+	w.Header().Set("Lock-Token", s.token)
+	_, _ = fmt.Fprintf(w, "<prop><lockdiscovery><activelock><owner>%s</owner><timeout>%s</timeout></activelock></lockdiscovery></prop>", s.owner, timeout)
+}

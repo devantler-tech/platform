@@ -10,9 +10,8 @@ resources:
   # The product owns deploy/documentation; this production-only tenant registers
   # the signed source and an identity limited to its DNS endpoint resources.
   - khoist-documentation/
-  # Fetch/verify the exact reviewed publication only; no tenant application.
+  # Business-site tenant registration, platform inputs, and isolated practice database.
   - business-site/
-  - business-site-preview/
   # Customer sign-in for the business-site portal (ZITADEL, business-site#302).
   - customer-identity/
   # Actual Budget on Longhorn V2 (#5809).
@@ -20,8 +19,8 @@ resources:
   # The GitHub token broker (octo-sts, devantler-tech/monorepo ADR 0020): a
   # third-party app, so production only (ADR 0016).
   - github-broker/
-  # The Secret that Crossplane's GitHub token refresher fills (#6606).
-  - github-config-token/
+  # Hetzner credentials for the GitHub configuration tenant (#6606).
+  - github-config/
   # The public token issuer's documents (ADR 0020, #6606): dark, with no route yet.
   - oidc-issuer/
   # Prod-only tenant: the UniFi network managed declaratively through Crossplane
@@ -38,16 +37,7 @@ resources:
   - aws/
   # Owner-only scripted zone trial; public packages need no registry credential fanout.
   - world-at-ruin/
-  - agentic-engineer/
-  # The Claude engineer lane on the subscription, without a schedule (devantler-tech/monorepo#4940).
-  - claude-engineer/
-  # The Codex engineer lane, suspended (devantler-tech/monorepo#4941, ADR 0015).
-  - codex-engineer/
-  # Default-off disposable proof for user namespaces + Longhorn idmapped mounts
-  # (platform#2599). Activate in a short-lived PR by uncommenting this resource,
-  # capture the completed Job's logs, then remove it again so its generic
-  # ephemeral PVC and Longhorn volume are garbage-collected.
-  # - userns-longhorn-smoke/
+  - agent-schedules/
   # Prod-only Coroot Postgres integrations for platform-owned databases:
   # the Cluster patches below configure CNPG annotations, roles and extensions.
   # Additive CiliumNetworkPolicies let only the observability cluster-agent
@@ -86,12 +76,6 @@ patches:
         value:
           - name: PLATFORM_DATABASE_PRIORITY_CLASS
             value: hcloud-volume-workload
-  # fleetdm disabled 2026-06-03 (see bases/apps/kustomization.yaml). Its
-  # prod-only HelmRelease patch (timeout + MySQL primary service address +
-  # hcloud storageClass) and the providers/hetzner/apps/fleetdm/ dir were
-  # removed with the app: an unreferenced patch fragment is schema-validated
-  # standalone by `ksail workload validate`, and a partial HelmRelease (no
-  # spec.interval) fails. Restore the patch from git history if re-enabling.
   - path: wedding-app/patches/flux-kustomization-protect-wedding-db.yaml
   # Prod-only Coroot Postgres integration for the in-repo CNPG DBs (strategic
   # merge: inheritedMetadata scrape annotations + pg_stat_statements params).
@@ -115,9 +99,6 @@ patches:
   # CNPG database pods via their cnpg.io/cluster label.
   - path: whoami/patches/enable-user-namespaces.yaml
   - path: homepage/patches/enable-user-namespaces.yaml
-  - path: actual-budget/patches/keep-original-data-claim.yaml
-  # Serve the budget from Longhorn V2 (#5809). The hostUsers post-renderer below
-  # stays last.
   - target:
       group: helm.toolkit.fluxcd.io
       version: v2

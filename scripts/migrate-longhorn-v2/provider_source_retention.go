@@ -25,7 +25,8 @@ func parseProviderRetentionTarget(approval string) (retentionTarget, error) {
 	if err != nil {
 		return retentionTarget{}, err
 	}
-	if !providerMigrationNamespace(target.namespace) {
+	fleetDMMySQL := target.namespace == "fleetdm" && target.claim == "data-fleetdm-mysql-0"
+	if !providerMigrationNamespace(target.namespace) && !fleetDMMySQL {
 		return retentionTarget{}, errors.New("the approved claim is outside the provider migration namespaces")
 	}
 	return target, nil

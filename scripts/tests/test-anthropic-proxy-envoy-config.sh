@@ -9,7 +9,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-dir="${root}/k8s/providers/hetzner/apps/agentic-engineer"
+dir="${root}/k8s/providers/hetzner/infrastructure/agents/claude-api"
 work="$(mktemp -d)"
 completed=0
 # Remove the work directory on exit, and fail any exit that did not reach the final PASS.

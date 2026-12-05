@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -33,6 +35,7 @@ func checkCommand(args []string, log io.Writer) int {
 	f.SetOutput(io.Discard)
 	dir := f.String("input-dir", "/etc/private-mail", "mounted private inputs")
 	endpoint := f.String("url", "", "serving management endpoint, http://host:port")
+	useAPIKey := f.Bool("api-key", false, "authenticate with the mounted drift-api-key file")
 	var proxy proxyOption
 	f.Var(&proxy, "proxy-client-ip", "explicit deployment transport override")
 	var mailProxy mailProxySourceOption
@@ -50,9 +53,17 @@ func checkCommand(args []string, log io.Writer) int {
 	defer cancel()
 	ctx, timeout := context.WithTimeout(ctx, 2*time.Minute)
 	defer timeout()
-	v, err := loadCheckInputs(*dir)
+	v, err := loadCheckInputs(*dir, *useAPIKey)
 	if err != nil {
 		return unknown("private inputs")
+	}
+	var apiKey string
+	if *useAPIKey {
+		raw, err := privateInput(*dir, "drift-api-key", 256)
+		apiKey = strings.TrimSpace(string(raw))
+		if err != nil || !driftAPIKeyPattern.MatchString(apiKey) {
+			return unknown("private inputs")
+		}
 	}
 	if proxy.value != nil {
 		v.UseProxyClientIP = *proxy.value
@@ -63,7 +74,7 @@ func checkCommand(args []string, log io.Writer) int {
 	defer transport.CloseIdleConnections()
 	m := management{
 		client: &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		url:    *endpoint, user: v.Administrator + "@" + v.Domain, password: v.administratorPassword,
+		url:    *endpoint, user: v.Administrator + "@" + v.Domain, password: v.administratorPassword, apiKey: apiKey,
 	}
 	request, err := inventoryRequestFor(v.RuntimeVersion)
 	if err != nil {
@@ -85,6 +96,7 @@ func checkCommand(args []string, log io.Writer) int {
 		_, _ = fmt.Fprintln(log, "Email configuration drift: the serving inventory differs from the declared one.")
 		return checkDrift
 	}
+	v.nativeOIDCInstalled = observesNativeOIDC(inventory)
 	if v.accountIDs, v.domainID, err = managedAccountIDs(inventory, v); err != nil {
 		_, _ = fmt.Fprintln(log, "Email configuration drift: the managed accounts differ from the declared ones.")
 		return checkDrift
@@ -113,10 +125,49 @@ func checkCommand(args []string, log io.Writer) int {
 		_, _ = fmt.Fprintln(log, "Email configuration drift: the server holds an account that is not declared.")
 		return checkDrift
 	}
+	if v.oidcIssuer != "" {
+		matches, err := m.discoversMailIssuer(ctx, v.Domain, v.oidcIssuer)
+		if err != nil {
+			return unknown("browser sign-in discovery")
+		}
+		if !matches {
+			_, _ = fmt.Fprintln(log, "Email sign-in drift: Stalwart is not serving the declared identity provider. Reload settings after the provider is available.")
+			return checkDrift
+		}
+	}
 	if _, err := fmt.Fprintln(log, "Email configuration matches the declared configuration."); err != nil {
 		return checkUnknown
 	}
 	return checkMatches
+}
+
+// Browser discovery reads Stalwart's loaded directory. Reading the registry
+// alone can pass while discovery remains unavailable after a provider outage.
+func (m management) discoversMailIssuer(ctx context.Context, domain, issuer string) (bool, error) {
+	const maxMetadataBytes = 65536
+	// Discovery selects the directory by domain. The local part needs no account.
+	endpoint := m.url + "/api/discover/" + url.PathEscape("mail-sso-probe@"+domain)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return false, err
+	}
+	resp, err := m.client.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return false, errConfiguration
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxMetadataBytes+1))
+	var metadata struct {
+		Issuer                string `json:"issuer"`
+		AuthorizationEndpoint string `json:"authorization_endpoint"`
+	}
+	if err != nil || len(raw) > maxMetadataBytes || json.Unmarshal(raw, &metadata) != nil || metadata.AuthorizationEndpoint == "" {
+		return false, errConfiguration
+	}
+	return metadata.Issuer == issuer && metadata.AuthorizationEndpoint == issuer+"/auth", nil
 }
 
 // checkPlaceholders stand in for the credentials the check is not given. The
@@ -128,15 +179,20 @@ var checkPlaceholders = map[string]string{
 	"relay-password":      "B" + strings.Repeat("A", 43),
 }
 
-// loadCheckInputs reads only the inputs the check uses: the settings, the
-// administrator password it signs in with, and the relay user name and aliases
-// it compares. The list of aliases is required here: without it they would be
-// compared with the settings' own, or not at all.
-func loadCheckInputs(dir string) (inputs, error) {
+var driftAPIKeyPattern = regexp.MustCompile(`^API_[A-Za-z0-9_-]+$`)
+
+// loadCheckInputs requires the aliases and reads the administrator password
+// only for password authentication. Readback compares neither credential.
+func loadCheckInputs(dir string, useAPIKey bool) (inputs, error) {
 	if _, err := os.Lstat(filepath.Join(dir, "maintainer-aliases")); err != nil {
 		return inputs{}, errConfiguration
 	}
-	return readInputs(dir, checkPlaceholders)
+	placeholders := checkPlaceholders
+	if useAPIKey {
+		placeholders = maps.Clone(checkPlaceholders)
+		placeholders["administrator-password"] = strings.Repeat("administratorplaceholder", 2)
+	}
+	return readInputs(dir, placeholders)
 }
 
 // checkConnectWait is how long the check waits for the server to accept a

@@ -128,7 +128,7 @@ jobs:
         id: scan
         continue-on-error: true
         timeout-minutes: 30
-        uses: devantler-tech/.github/.github/actions/govulncheck@b01041dc9edca64991d6604e39f563e7a53c27c5 # v23.14.0
+        uses: devantler-tech/.github/.github/actions/govulncheck@73d720d85264c473fdbeb5881910b092d336d757 # v23.15.0
         with:
           work-dir: ${{ matrix.directory }}
           go-version-file: ${{ matrix.directory }}/go.mod
@@ -148,10 +148,3 @@ jobs:
         run: >-
           bash scripts/judge-go-vulnerability-scan.sh --module "$MODULE" --expect "$EXPECT"
           --outcome "$OUTCOME" --verdict "$VERDICT" --report "$REPORT"
-
-      - name: 🛡️ Verify the pinned SMTP upstream advisory identity
-        if: matrix.directory == '.'
-        env:
-          SCANNER: ${{ runner.temp }}/govulncheck-bin/govulncheck
-          GOTOOLCHAIN: local
-        run: bash scripts/check-smtp-upstream-advisories.sh "$SCANNER"

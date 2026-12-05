@@ -30,7 +30,7 @@ for tool in yq kubectl; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
 
-kubectl kustomize "${root}/k8s/providers/hetzner/apps/agentic-engineer" >"${work}/lane.yaml" ||
+kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents/claude-api" >"${work}/lane.yaml" ||
   fail 'the lane does not render'
 kubectl kustomize "${root}/k8s/bases/infrastructure/substrate" >"${work}/substrate.yaml" ||
   fail 'the Substrate base does not render'

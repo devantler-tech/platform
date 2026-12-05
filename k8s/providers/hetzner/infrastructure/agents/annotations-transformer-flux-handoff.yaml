@@ -1,0 +1,59 @@
+---
+apiVersion: builtin
+kind: AnnotationsTransformer
+metadata:
+  name: protect-agents-during-flux-handoff
+annotations:
+  kustomize.toolkit.fluxcd.io/prune: disabled
+fieldSpecs:
+  - kind: CiliumNetworkPolicy
+    path: metadata/annotations
+    create: true
+  - kind: ClusterRole
+    path: metadata/annotations
+    create: true
+  - kind: ClusterRoleBinding
+    path: metadata/annotations
+    create: true
+  - kind: ConfigMap
+    path: metadata/annotations
+    create: true
+  - kind: CronJob
+    path: metadata/annotations
+    create: true
+  - kind: Deployment
+    path: metadata/annotations
+    create: true
+  - kind: ExternalSecret
+    path: metadata/annotations
+    create: true
+  - kind: Job
+    path: metadata/annotations
+    create: true
+  - kind: Namespace
+    path: metadata/annotations
+    create: true
+  - kind: Password
+    path: metadata/annotations
+    create: true
+  - kind: PersistentVolumeClaim
+    path: metadata/annotations
+    create: true
+  - kind: Role
+    path: metadata/annotations
+    create: true
+  - kind: RoleBinding
+    path: metadata/annotations
+    create: true
+  - kind: Secret
+    path: metadata/annotations
+    create: true
+  - kind: Service
+    path: metadata/annotations
+    create: true
+  - kind: ServiceAccount
+    path: metadata/annotations
+    create: true
+  - kind: WorkerPool
+    path: metadata/annotations
+    create: true

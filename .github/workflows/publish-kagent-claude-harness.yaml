@@ -1,23 +1,22 @@
 ---
-name: Publish kagent Claude Harness
+name: Publish kagent harnesses and plugins
 
-# The Agentic Engineer's kagent lane runs on kagent's Claude Code harness
-# with gh, jq, yq, curl, GNU coreutils, Perl, Node.js, Go and kubectl added
-# (scripts/kagent-claude-harness/Dockerfile,
-# devantler-tech/monorepo#4867). Pull requests build it; main publishes and
-# signs one immutable image, which the lane's Harness pins by digest.
+# Agentic Engineer and Agent Improver share tools and a reviewed role plugin.
+# Pull requests build the artifacts. Main publishes and signs the images
+# for the native Claude and Codex harnesses, the common OCI plugin, and the
+# bounded Claude API canary gate.
 "on":
   pull_request:
     branches: [main]
     paths:
       - .github/workflows/publish-kagent-claude-harness.yaml
-      - scripts/kagent-claude-harness/**
+      - scripts/kagent-harness/**
       - scripts/tests/claude-lane-sandbox/**
   push:
     branches: [main]
     paths:
       - .github/workflows/publish-kagent-claude-harness.yaml
-      - scripts/kagent-claude-harness/**
+      - scripts/kagent-harness/**
   workflow_dispatch:
 
 permissions: {}
@@ -27,15 +26,18 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE: ghcr.io/devantler-tech/platform-kagent-claude-harness
-  IMAGE_TAG: 1.0.0-${{ github.sha }}
-  CONTEXT: scripts/kagent-claude-harness
+  CONTEXT: scripts/kagent-harness
 
 jobs:
   build:
-    name: Build without publishing
+    name: Build ${{ matrix.target }} without publishing
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [claude, codex, agent-plugin, canary-gate]
+    env:
+      BUILD_TARGET: ${{ matrix.target }}
     permissions:
       contents: read
     steps:
@@ -50,18 +52,38 @@ jobs:
           persist-credentials: false
 
       - name: Build image
-        run: docker buildx build --platform linux/amd64 --load --tag kagent-claude-harness:pr "${CONTEXT}"
+        run: >-
+          docker buildx build --platform linux/amd64 --load --target "${BUILD_TARGET}"
+          --tag "kagent-${BUILD_TARGET}:pr" "${CONTEXT}"
+
+      - name: Verify the shared plugin package
+        if: matrix.target == 'agent-plugin'
+        run: |
+          set -euo pipefail
+          package=$(mktemp -d)
+          container=$(docker create --entrypoint /unused kagent-agent-plugin:pr)
+          trap 'docker rm "${container}" >/dev/null; rm -rf "${package}"' EXIT
+          docker cp "${container}:/opt/agent-plugins/." "${package}"
+          claude="${package}/agentic-engineering"
+          native="${package}/agentic-engineering-native"
+          jq -e '.name == "agentic-engineering"' "${claude}/.claude-plugin/plugin.json"
+          jq -e '.name == "agentic-engineering"' "${native}/plugin.json"
+          for role in agentic-engineer agent-improver; do
+            test -s "${claude}/agents/${role}.agent.md"
+            test -s "${native}/skills/${role}/SKILL.md"
+          done
 
       # The image the harness runs: the wrapper is the `claude` on PATH, Claude
       # Code still answers through it, the tools are there, and the plugin carries
       # all of its agents and skills.
-      - name: Smoke-test the image
+      - name: Smoke-test the Claude harness
+        if: matrix.target == 'claude'
         run: |
-          docker run --rm --entrypoint /bin/sh kagent-claude-harness:pr -c '
+          docker run --rm --entrypoint /bin/sh kagent-claude:pr -c '
             set -eu
             test "$(command -v claude)" = /usr/local/bin/claude
             claude --version
-            for tool in gh jq yq curl git go kubectl node npm perl ksail flux; do command -v "${tool}"; done
+            for tool in gh jq yq curl git go kubectl node npm perl ksail flux lane-state; do command -v "${tool}"; done
             ksail --version
             flux --version
             go version
@@ -89,21 +111,72 @@ jobs:
             test "${skills}" -ge 80
             test "$(id -u)" = 65532'
 
+      - name: Smoke-test the Codex harness
+        if: matrix.target == 'codex'
+        run: |
+          docker run --rm --network none --read-only --entrypoint /bin/sh kagent-codex:pr -c '
+            set -eu
+            test "$(id -u)" = 65532
+            for tool in kagent-codex codex lane-state git gh jq yq curl kubectl go node ksail flux; do
+              command -v "${tool}" >/dev/null
+            done
+            test "$(command -v codex)" = /usr/local/sbin/codex
+            grep -Fxq "model_reasoning_effort = \"xhigh\"" /etc/codex/config.toml
+            test ! -w /etc/codex/config.toml
+            if refusal=$(LANE_MEMORY_STORE_ORIGIN= codex app-server --strict-config --stdio </dev/null 2>&1); then
+              exit 1
+            fi
+            test "${refusal}" = "codex: a state store requires a bound role and a configured origin"
+            test ! -e /opt/kagent-lane/kubeconfig
+            test ! -e /opt/agent-plugins
+            test -z "${OPENAI_API_KEY:-}"
+            test -z "${ANTHROPIC_API_KEY:-}"'
+
       - name: Set up the repository Go toolchain
+        if: matrix.target == 'claude' || matrix.target == 'canary-gate'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version-file: ${{ matrix.target == 'canary-gate' && 'scripts/kagent-harness/canary-gate/go.mod' || 'go.mod' }}
           cache: false
+
+      - name: Verify the native Claude API canary gate
+        if: matrix.target == 'canary-gate'
+        run: |
+          set -euo pipefail
+          go -C scripts/kagent-harness/canary-gate test -race ./...
+          if refusal=$(docker run --rm --network none --read-only kagent-canary-gate:pr 2>&1); then
+            exit 1
+          fi
+          test "${refusal}" = "usage: kagent-canary-gate /path/to/config.json"
 
       # The signed-in lane: the real Claude Code, in the gVisor the platform runs, cannot
       # reach its own sign-in (devantler-tech/monorepo#4940).
       - name: Prove that a run cannot reach its sign-in
-        run: ./scripts/tests/claude-lane-sandbox/run.sh kagent-claude-harness:pr
+        if: matrix.target == 'claude'
+        run: ./scripts/tests/claude-lane-sandbox/run.sh kagent-claude:pr
 
   publish:
-    name: Publish and sign immutable image
+    name: Publish and sign ${{ matrix.artifact }}
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - target: claude
+            artifact: claude-harness
+            version: 1.0.0
+          - target: codex
+            artifact: codex-harness
+            version: 1.0.1
+          - target: agent-plugin
+            artifact: agentic-engineering-plugin
+            version: 1.0.0
+          - target: canary-gate
+            artifact: claude-api-canary-gate
+            version: 1.0.0
+    env:
+      IMAGE: ghcr.io/devantler-tech/platform-kagent-${{ matrix.artifact }}
+      IMAGE_TAG: ${{ matrix.version }}-${{ github.sha }}
     permissions:
       contents: read
       packages: write
@@ -137,6 +210,7 @@ jobs:
         with:
           context: ./${{ env.CONTEXT }}
           platforms: linux/amd64
+          target: ${{ matrix.target }}
           push: true
           tags: ${{ env.IMAGE }}:${{ env.IMAGE_TAG }}
           provenance: mode=max

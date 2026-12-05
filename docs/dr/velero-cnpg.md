@@ -73,9 +73,8 @@ coverage, required the complete shared object set to stay unchanged, and removed
 listed zero shared objects. Existing Umami, Coroot and Velero backup records
 remained present, and all three consumers completed a fresh backup before the
 run succeeded. Independent readback found neither run-owned proof Pod nor
-ConfigMap in either namespace. These are runtime receipts, rather than a claim
-inferred from the workflow's source merge; the normal coverage workflow remains
-read-only.
+ConfigMap in either namespace. The completed deletion workflow has been retired.
+Use **Verify Wedding Shared Backup Coverage** to confirm the prefix is still empty.
 
 ## Velero
 
@@ -84,7 +83,9 @@ read-only.
 - Namespace: `velero`.
 - BackupStorageLocation: `default` → R2, prefix `velero/<env>`.
 - Daily schedule `daily-full` at 02:17, 14-day TTL, all namespaces except
-  `kube-system` and `velero`. Long-term retention is enforced by R2 object
+  `kube-system`, `velero`, `flux-system` and the disposable `longhorn-benchmark`.
+  A rebuild creates `flux-system` from Git and the cluster bootstrap, so no
+  restore uses an archived copy. Long-term retention is enforced by R2 object
   lock + lifecycle rules (configured on the bucket) so even a misconfigured
   Velero cannot delete history beyond the 30-day governance window.
 - HA: `velero_replicas` (prod = 1, leader-elected), hostname topologySpread,

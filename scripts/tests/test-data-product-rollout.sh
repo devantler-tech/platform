@@ -31,7 +31,8 @@ chart="sha256:$(printf 'c%.0s' {1..64})"
 root_digest="sha256:$(printf 'd%.0s' {1..64})"
 readonly index child chart root_digest
 real_jq="$(command -v jq)"
-readonly real_jq
+real_yq="$(command -v yq)"
+readonly real_jq real_yq
 
 # Exercise setup consuming the total deadline separately from cleanup of a
 # plugin that really started. A one-second whole-script budget can expire in
@@ -84,6 +85,9 @@ SH
 cat >"${scratch}/bin/yq" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ $# == 3 && "$1" == -er && "$3" == "$PUBLIC_PROBE_CONFIG" ]]; then
+  exec "$REAL_YQ" "$@"
+fi
 [[ $# == 3 && "$1" == -o=json ]] || exit 91
 if [[ "$3" == "$EXPECTED_PROBE_FILE" ]]; then
   [[ "$2" == '.spec.template.spec.containers' ]] || exit 91
@@ -468,7 +472,8 @@ run_case() {
   local probe_runtime="$child" shell_init=''
   if [[ "$mode" == dropped-at-deadline ]]; then shell_init="${scratch}/deadline-clock.sh"; fi
   if [[ -f "$fixture/expected-probe-runtime" ]]; then probe_runtime=$(cat "$fixture/expected-probe-runtime"); fi
-  PATH="${scratch}/bin:$PATH" REAL_JQ="$real_jq" FIXTURE="$fixture" MODE="$mode" KUBECONFIG="${scratch}/kubeconfig" \
+  PATH="${scratch}/bin:$PATH" REAL_JQ="$real_jq" REAL_YQ="$real_yq" FIXTURE="$fixture" MODE="$mode" KUBECONFIG="${scratch}/kubeconfig" \
+    PUBLIC_PROBE_CONFIG="${root_dir}/k8s/bases/tests/data-product/config-map.yaml" \
     BASH_ENV="$shell_init" ROLLOUT_FIXTURE_SCRIPT="$script" \
     EXPECTED_HELM_FILE="${root_dir}/k8s/bases/infrastructure/controllers/khoist/helm-release.yaml" \
     EXPECTED_CHART_FILE="${root_dir}/k8s/bases/infrastructure/controllers/khoist/oci-repository.yaml" \

@@ -11,6 +11,14 @@ func observeCNPGMigration(ctx context.Context, c client, target, source string) 
 }
 
 func observeCNPGMigrationWithRetention(ctx context.Context, c client, target, source, retainedStandby string) (cnpgObservation, error) {
+	return observeCNPGMigrationForMode(ctx, c, target, source, retainedStandby, false)
+}
+
+func observeServingCNPGMigration(ctx context.Context, c client, target, source string) (cnpgObservation, error) {
+	return observeCNPGMigrationForMode(ctx, c, target, source, "", true)
+}
+
+func observeCNPGMigrationForMode(ctx context.Context, c client, target, source, retainedStandby string, readOnlyStreamStage bool) (cnpgObservation, error) {
 	var selected cnpgSource
 	for _, candidate := range cnpgSources() {
 		if candidate.Name == target {
@@ -23,14 +31,14 @@ func observeCNPGMigrationWithRetention(ctx context.Context, c client, target, so
 	if err := sourceCurrent(ctx, c.run, source); err != nil {
 		return cnpgObservation{}, err
 	}
-	before, err := c.readCNPGObservationWithRetention(ctx, selected, retainedStandby)
+	before, err := c.readCNPGObservationForMode(ctx, selected, retainedStandby, readOnlyStreamStage)
 	if err != nil {
 		return cnpgObservation{}, err
 	}
 	if err = c.readCNPGPhysicalState(ctx, &before); err != nil {
 		return cnpgObservation{}, err
 	}
-	final, err := c.readCNPGPhysicalSnapshot(ctx, selected, retainedStandby)
+	final, err := c.readCNPGPhysicalSnapshotForMode(ctx, selected, retainedStandby, readOnlyStreamStage)
 	if err != nil {
 		return cnpgObservation{}, err
 	}
@@ -46,14 +54,18 @@ func observeCNPGMigrationWithRetention(ctx context.Context, c client, target, so
 // Read roles and pod identities after the last physical-state probe so a
 // promotion started during that probe is visible to snapshot validation.
 func (c client) readCNPGPhysicalSnapshot(ctx context.Context, selected cnpgSource, retainedStandby string) (cnpgObservation, error) {
-	observation, err := c.readCNPGObservationWithRetention(ctx, selected, retainedStandby)
+	return c.readCNPGPhysicalSnapshotForMode(ctx, selected, retainedStandby, false)
+}
+
+func (c client) readCNPGPhysicalSnapshotForMode(ctx context.Context, selected cnpgSource, retainedStandby string, readOnlyStreamStage bool) (cnpgObservation, error) {
+	observation, err := c.readCNPGObservationForMode(ctx, selected, retainedStandby, readOnlyStreamStage)
 	if err != nil {
 		return cnpgObservation{}, err
 	}
 	if err = c.readCNPGPhysicalState(ctx, &observation); err != nil {
 		return cnpgObservation{}, err
 	}
-	final, err := c.readCNPGObservationWithRetention(ctx, selected, retainedStandby)
+	final, err := c.readCNPGObservationForMode(ctx, selected, retainedStandby, readOnlyStreamStage)
 	if err != nil {
 		return cnpgObservation{}, err
 	}
@@ -67,6 +79,10 @@ func (c client) readCNPGObservation(ctx context.Context, selected cnpgSource) (c
 }
 
 func (c client) readCNPGObservationWithRetention(ctx context.Context, selected cnpgSource, retainedStandby string) (cnpgObservation, error) {
+	return c.readCNPGObservationForMode(ctx, selected, retainedStandby, false)
+}
+
+func (c client) readCNPGObservationForMode(ctx context.Context, selected cnpgSource, retainedStandby string, readOnlyStreamStage bool) (cnpgObservation, error) {
 	cluster, err := c.get(ctx, "cluster.postgresql.cnpg.io", selected.Namespace, selected.Name, false)
 	if err != nil {
 		return cnpgObservation{}, err
@@ -79,11 +95,11 @@ func (c client) readCNPGObservationWithRetention(ctx context.Context, selected c
 	if err != nil {
 		return cnpgObservation{}, err
 	}
-	owned, err := healthyCNPGPodsWithRetention(cluster, pods, retainedStandby)
+	owned, err := healthyCNPGPodsForObservation(cluster, pods, retainedStandby, readOnlyStreamStage)
 	if err != nil {
 		return cnpgObservation{}, err
 	}
-	return cnpgObservation{Cluster: cluster, Pods: owned, States: map[string]postgresState{}, retainedStandby: retainedStandby}, nil
+	return cnpgObservation{Cluster: cluster, Pods: owned, States: map[string]postgresState{}, retainedStandby: retainedStandby, readOnlyStreamStage: readOnlyStreamStage}, nil
 }
 
 // readCNPGPhysicalState captures the primary barrier before the standbys.

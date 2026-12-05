@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prove the Codex lane's limits (k8s/providers/hetzner/apps/codex-engineer, devantler-tech/monorepo#4941).
+# Prove the Codex subscription binding's limits (devantler-tech/monorepo#4941).
 #
 # 1. Its rendered manifests: suspended, one run at a time, no API key or other Secret, and a network
 #    policy that names the same hosts for addresses, TLS names and lookups, without the per-token API.
@@ -10,7 +10,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-lane="${root}/k8s/providers/hetzner/apps/codex-engineer"
+infrastructure="${root}/k8s/providers/hetzner/infrastructure"
+lane="${infrastructure}/agents/codex-subscription"
 work="$(mktemp -d)"
 container=""
 completed=0
@@ -53,24 +54,36 @@ holds 'a container is not hardened' 'all((.initContainers + .containers)[]; .sec
 holds 'the run can write to the program, the scripts or the settings' '[.containers[].volumeMounts[] | select(.mountPath == "/opt/codex" or .mountPath == "/opt/lane" or .mountPath == "/etc/codex") | .readOnly] == [true, true, true]' <<<"${pod}"
 holds 'the install step can read the sign-in' 'all(.initContainers[].volumeMounts[]; .name != "sign-in")' <<<"${pod}"
 holds 'the namespace does not enforce the restricted level' '.metadata.labels["pod-security.kubernetes.io/enforce"] == "restricted"' <<<"$(object Namespace codex-engineer)"
-holds 'something but the sign-in is on a claim, or the output is not in memory' '[.volumes[] | select(.name != "scripts" and .name != "config") | {(.name): (.persistentVolumeClaim.claimName // .emptyDir.medium // "pod")}] | add == {"program": "pod", "sign-in": "sign-in", "private": "Memory", "tmp": "pod"}' <<<"${pod}"
+holds 'something but the sign-in is on a claim, or the output is not in memory' '[.volumes[] | select(.name != "scripts" and .name != "config") | {(.name): (.persistentVolumeClaim.claimName // .emptyDir.medium // "pod")}] | add == {"program": "pod", "sign-in": "sign-in-v2", "private": "Memory", "tmp": "pod"}' <<<"${pod}"
 holds 'the settings are not where Codex reads them' '([.volumes[] | select(.name == "config").configMap.items[]] == [{"key": "config.toml", "path": "config.toml"}]) and ([.containers[].volumeMounts[] | select(.name == "config").mountPath] == ["/etc/codex"])' <<<"${pod}"
 holds 'the folders of the run are not on their volumes' '[.containers[].volumeMounts[] | {(.name): .mountPath}] | add == {"program": "/opt/codex", "sign-in": "/sign-in", "private": "/private-tmp", "tmp": "/tmp", "scripts": "/opt/lane", "config": "/etc/codex"}' <<<"${pod}"
 host_ip='[.[] | select(.name == "NODE_IP").valueFrom.fieldRef.fieldPath] == ["status.hostIP"]'
 jq -c '.containers[0].env' <<<"${pod}" | holds 'the run does not know its node' "${host_ip}"
 image="$(jq -r '[(.initContainers + .containers)[].image] | unique | join(" ")' <<<"${pod}")"
 [[ "${image}" =~ ^[^\ ]+@sha256:[0-9a-f]{64}$ ]] || fail "the containers do not share one image pinned by digest: ${image}"
-[[ "$(yq -o=json -I=0 'select(.kind == "PersistentVolumeClaim") | .metadata.name' "${work}/rendered.yaml")" == '"sign-in"' ]] || fail 'the lane has another claim than the sign-in'
-object PersistentVolumeClaim sign-in | holds 'the sign-in claim is in the backups' '.metadata.labels["velero.io/exclude-from-backup"] == "true"'
+yq -o=json -I=0 'select(.kind == "PersistentVolumeClaim")' "${work}/rendered.yaml" | jq -s '.' |
+  holds 'the only sign-in claim must use V2 and stay outside backups' '
+    length == 1 and
+    .[0].metadata.name == "sign-in-v2" and
+    .[0].metadata.labels["velero.io/exclude-from-backup"] == "true" and
+    .[0].spec.storageClassName == "longhorn-v2"
+  '
 # Velero copies files from the volumes of running pods and does not look at the claim's label there.
-excludes='.metadata.annotations["backup.velero.io/backup-volumes-excludes"] == "sign-in" and ([.spec.volumes[] | select(.name == "sign-in").persistentVolumeClaim.claimName] == ["sign-in"])'
+excludes='.metadata.annotations["backup.velero.io/backup-volumes-excludes"] == "sign-in" and ([.spec.volumes[] | select(.name == "sign-in").persistentVolumeClaim.claimName] == ["sign-in-v2"])'
 jq -c '.spec.jobTemplate.spec.template' <<<"${cron}" | holds "a run's sign-in is in the file backups" "${excludes}"
 
-# The claim binds when a pod first uses it, and the apps layer waits for it, so a suspended lane
-# needs the Job that uses it. It must succeed whatever the checks say, or it would hold up deploys.
-probe="$(object Job codex-engineer-probe)"
-[[ -n "${probe}" ]] || fail 'the Job that binds the claim is missing'
-holds 'the Job does not use the claim' '[.spec.template.spec.volumes[].persistentVolumeClaim.claimName // empty] == ["sign-in"]' <<<"${probe}"
+[[ -z "$(object Job codex-engineer-probe-v2)" ]] || fail 'the new probe is in the existing-agent handoff cohort'
+kubectl kustomize "${infrastructure}" >"${work}/infrastructure.yaml"
+[[ -z "$(yq -o=json -I=0 'select(.kind == "Job" and .metadata.name == "codex-engineer-probe")' "${work}/infrastructure.yaml")" ]] ||
+  fail 'the legacy V1 probe remains in the production declarations'
+probe="$(yq -o=json -I=0 'select(.kind == "Job" and .metadata.name == "codex-engineer-probe-v2")' "${work}/infrastructure.yaml")"
+[[ -n "${probe}" ]] || fail 'the separate Job that verifies the V2 claim is missing'
+holds 'the V2 probe has an unsafe rollback policy' '
+  .metadata.namespace == "codex-engineer" and
+  .metadata.annotations["kustomize.toolkit.fluxcd.io/prune"] != "disabled" and
+  .spec.template.metadata.annotations["platform.devantler.tech/probe-revision"] == "3"
+' <<<"${probe}"
+holds 'the Job does not use the V2 claim' '[.spec.template.spec.volumes[].persistentVolumeClaim.claimName // empty] == ["sign-in-v2"]' <<<"${probe}"
 jq -c '.spec.template' <<<"${probe}" | holds "the Job's sign-in is in the file backups" "${excludes}"
 # shellcheck disable=SC2016 # a jq variable, not an expansion
 holds 'the Job may wait for a run on another node, and the deploy with it' '.spec.template as $pod | $pod.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution == [{"labelSelector": {"matchLabels": $pod.metadata.labels}, "topologyKey": "kubernetes.io/hostname"}]' <<<"${probe}"

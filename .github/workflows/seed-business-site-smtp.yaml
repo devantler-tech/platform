@@ -1,0 +1,134 @@
+---
+name: Seed Website Mail Credential
+
+"on":
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type seed-business-site-smtp, verify-business-site-smtp, or verify-business-site-smtp-policy
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: prod-deploy
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  seed:
+    name: Seed or verify the website sender
+    environment: prod
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Require the confirmed first-attempt main dispatch
+        shell: bash
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ||
+                "$GITHUB_REPOSITORY" != devantler-tech/platform || "$GITHUB_ACTOR" != devantler ||
+                "$GITHUB_WORKFLOW_REF" != devantler-tech/platform/.github/workflows/seed-business-site-smtp.yaml@refs/heads/main ||
+                "$GITHUB_RUN_ATTEMPT" != 1 || "$RUNNER_ENVIRONMENT" != github-hosted ||
+                ( "$CONFIRM" != seed-business-site-smtp && "$CONFIRM" != verify-business-site-smtp &&
+                  "$CONFIRM" != verify-business-site-smtp-policy ) ]]; then
+            printf '%s\n' 'WEBSITE_SMTP_SEED=UNVERIFIED stage=dispatch' >&2
+            exit 2
+          fi
+
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Check out the confirmed immutable revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install the repository-approved Kubernetes client
+        shell: bash
+        env:
+          KUBECTL_VERSION: v1.36.2
+          KUBECTL_SHA256: 1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82
+        run: |
+          set -euo pipefail
+          kubectl_path="$RUNNER_TEMP/website-smtp-kubectl"
+          curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-redirs 3 --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 \
+            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" -o "$kubectl_path"
+          printf '%s  %s\n' "$KUBECTL_SHA256" "$kubectl_path" | sha256sum --check
+          tools_dir="$RUNNER_TEMP/website-smtp-tools"
+          mkdir -m 0700 "$tools_dir"
+          install -m 0700 "$kubectl_path" "$tools_dir/kubectl"
+          printf '%s\n' "$tools_dir" >>"$GITHUB_PATH"
+
+      - name: Preserve or seed the credential, or verify the sender
+        shell: bash
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          operation=WEBSITE_SMTP_SEED
+          args=()
+          case "$CONFIRM" in
+            verify-business-site-smtp)
+              operation=WEBSITE_SMTP_VERIFY
+              args=(--verify-simulator)
+              ;;
+            verify-business-site-smtp-policy)
+              operation=WEBSITE_SMTP_POLICY
+              args=(--verify-simulator-policy)
+              ;;
+          esac
+          stage=private-workspace
+          fail() { printf '%s=UNVERIFIED stage=%s\n' "$operation" "$stage" >&2; exit 2; }
+          [[ "$(findmnt -n -o FSTYPE --target /dev/shm)" == tmpfs ]] || fail
+          private_dir=$(mktemp -d /dev/shm/website-smtp.XXXXXXXX)
+          forward_pid=''
+          cleanup() {
+            if [[ -n "$forward_pid" ]]; then
+              kill "$forward_pid" 2>/dev/null || true
+              wait "$forward_pid" 2>/dev/null || true
+            fi
+            rm -r -- "$private_dir"
+          }
+          trap cleanup EXIT
+          [[ -n "$KUBE_CONFIG" && ${#KUBE_CONFIG} -le 1048576 ]] || fail
+          export KUBECONFIG="$private_dir/kubeconfig"
+          printf '%s' "$KUBE_CONFIG" >"$KUBECONFIG"
+          unset KUBE_CONFIG
+
+          stage=stable-api
+          if ! ./scripts/use-prod-stable-api-endpoint.sh >/dev/null; then
+            fail
+          fi
+          unset HCLOUD_TOKEN
+          stage=openbao-connection
+          kubectl --context=admin@prod -n openbao port-forward --address=127.0.0.1 service/openbao-active 38200:8200 \
+            >"$private_dir/forward.log" 2>&1 &
+          forward_pid=$!
+          ready=false
+          for ((attempt=0; attempt<20; attempt++)); do
+            kill -0 "$forward_pid" 2>/dev/null || fail
+            if curl --disable --silent --fail --noproxy '*' --connect-timeout 1 --max-time 2 \
+                http://127.0.0.1:38200/v1/sys/health >/dev/null 2>"$private_dir/health.log"; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          [[ "$ready" == true ]] || fail
+
+          stage=scoped-identity
+          kubectl --context=admin@prod -n aws create token business-site-smtp-seed --audience=vault --duration=10m \
+            >"$private_dir/seed-jwt" 2>"$private_dir/token.log" || fail
+          bash scripts/seed-business-site-smtp.sh "${args[@]}" http://127.0.0.1:38200 "$private_dir/seed-jwt" "$private_dir"

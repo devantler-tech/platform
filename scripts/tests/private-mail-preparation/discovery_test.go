@@ -172,9 +172,11 @@ func TestMailDiscoveryCertificateIsTheOnlyOneTheGatewayReads(t *testing.T) {
 // fails here until it comes with a new id.
 func TestTheMTASTSRecordBelongsToTheDeclaredPolicy(t *testing.T) {
 	const (
-		id     = "2026112901"
-		policy = `update("MtaSts", map[string]any{"mode": "testing", "maxAge": 7 * day, "mxHosts": map[string]bool{v.Hostname: true}}),`
-		host   = "--hostname=mail.devantler.tech"
+		id          = "2026112901"
+		policy      = `update("MtaSts", map[string]any{"mode": mtaStsMode, "maxAge": 7 * day, "mxHosts": map[string]bool{v.Hostname: true}}),`
+		host        = "--hostname=mail.devantler.tech"
+		enforceFlag = "--mta-sts-enforce"
+		enforcing   = false
 	)
 	apps := render(t, "k8s/providers/hetzner/apps")
 	want := []any{map[string]any{
@@ -215,18 +217,65 @@ func TestTheMTASTSRecordBelongsToTheDeclaredPolicy(t *testing.T) {
 	}
 	pod := mapping(t, mapping(t, mapping(t, object(t, apps, "StatefulSet", "private-mail")["spec"])["template"])["spec"])
 	named := 0
+	enforcementFlags := 0
 	for _, value := range sequence(t, pod["initContainers"]) {
 		container := mapping(t, value)
 		if container["name"] != "configure" {
 			continue
 		}
-		for _, arg := range sequence(t, container["args"]) {
+		for _, raw := range sequence(t, container["args"]) {
+			arg := raw.(string)
 			if arg == host {
 				named++
+			}
+			name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+			if name == "mta-sts-enforce" {
+				if arg != enforceFlag {
+					t.Fatalf("use %s to select enforcement, got %s", enforceFlag, arg)
+				}
+				enforcementFlags++
 			}
 		}
 	}
 	if named != 1 {
 		t.Fatalf("the host the MTA-STS policy names changed: %s", rule)
+	}
+	if enforcementFlags > 1 || (enforcementFlags == 1) != enforcing {
+		t.Fatalf("the MTA-STS mode changed: %s", rule)
+	}
+}
+
+func TestTLSReportsGoToTheApprovedAddress(t *testing.T) {
+	const recordName = "_smtp._tls.devantler.tech"
+	apps := render(t, "k8s/providers/hetzner/apps")
+	reporting := object(t, apps, "DNSEndpoint", "mail-tls-reports")
+	if namespace := mapping(t, reporting["metadata"])["namespace"]; namespace != "private-mail" {
+		t.Fatalf("TLS reporting must be owned by private-mail, got %v", namespace)
+	}
+	want := []any{map[string]any{
+		"dnsName":    recordName,
+		"recordTTL":  300,
+		"recordType": "TXT",
+		"targets":    []any{"v=TLSRPTv1;rua=mailto:postmaster@devantler.tech"},
+		"providerSpecific": []any{
+			map[string]any{"name": "cloudflare/proxied", "value": "false"},
+		},
+	}}
+	if endpoints := mapping(t, reporting["spec"])["endpoints"]; !reflect.DeepEqual(endpoints, want) {
+		t.Fatalf("TLS reporting record must use the approved address, got %v", endpoints)
+	}
+	records := 0
+	for _, item := range apps {
+		if item["kind"] != "DNSEndpoint" {
+			continue
+		}
+		for _, endpoint := range sequence(t, mapping(t, item["spec"])["endpoints"]) {
+			if mapping(t, endpoint)["dnsName"] == recordName {
+				records++
+			}
+		}
+	}
+	if records != 1 {
+		t.Fatalf("exactly one TLS reporting record may exist, got %d", records)
 	}
 }

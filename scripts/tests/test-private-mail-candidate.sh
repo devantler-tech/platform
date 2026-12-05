@@ -42,9 +42,9 @@ run() {
     --mount "type=bind,source=$scratch/${store:-data},target=/var/lib/stalwart" \
     --mount "type=bind,source=$scratch/tmp,target=/tmp" "$@"
 }
-setup() { run "$image" --hostname=mail.example.test >"$scratch/setup.log" 2>&1; }
+setup() { run "$image" --hostname=mail.example.test "$@" >"$scratch/setup.log" 2>&1; }
 serve() {
-  run --detach --name "$name" --entrypoint /usr/local/bin/stalwart "$image" --config /etc/stalwart/config.json >/dev/null
+  run --detach --name "$name" --entrypoint /usr/local/bin/stalwart "$@" "$image" --config /etc/stalwart/config.json >/dev/null
   ready
 }
 ready() {
@@ -92,12 +92,13 @@ reader() {
 }
 # The check runs beside the server, with nothing but the inputs.
 expect_check() {
-  local status=0
+  local expected=$1 message=$2 status=0
+  shift 2
   docker run --rm --network "container:$name" "${isolated[@]}" \
-    --mount "type=bind,source=$scratch/inputs,target=/etc/private-mail,readonly" \
-    --entrypoint /usr/local/bin/private-mail-bootstrap "$image" check --url http://127.0.0.1:8080 --hostname=mail.example.test >"$scratch/check.log" 2>&1 || status=$?
-  if [ "$status" != "$1" ] || ! grep -Fq "$2" "$scratch/check.log"; then
-    fail "the drift check ended with $status, want $1 and: $2"
+    --mount "type=bind,source=$scratch/${check_inputs:-inputs},target=/etc/private-mail,readonly" \
+    --entrypoint /usr/local/bin/private-mail-bootstrap "$image" check --url http://127.0.0.1:8080 --hostname=mail.example.test "$@" >"$scratch/check.log" 2>&1 || status=$?
+  if [ "$status" != "$expected" ] || ! grep -Fq "$message" "$scratch/check.log"; then
+    fail "the drift check ended with $status, want $expected and: $message"
   fi
 }
 expect_refusal() {
@@ -111,12 +112,195 @@ version() { docker run --rm --network none "${isolated[@]}" --entrypoint "/usr/l
 webui=$(jq -er .sha256 "$root/scripts/private-mail-config/webui-v1-pins.json")
 [ "$(run --entrypoint /bin/cat "$image" "/usr/local/share/stalwart/webui-$webui.zip" | shasum -a 256 | cut -d ' ' -f 1)" = "$webui" ] || fail 'the image carries another Web Interface'
 
+# Migrate a serving local store. Keep the agent's existing mail permissions
+# while giving the SMTP and JMAP callers a credential Stalwart can check even
+# when the external directory is unavailable.
+store=native-clients
+mkdir "$scratch/$store"
+native_args=(--web-hostname=stalwart.example.test --webmail-hostname=webmail.example.test)
+setup "${native_args[@]}" || fail 'local setup for native clients failed'
+serve
+agent_id=$(jmap '[["x:Account/query",{},"ids"],["x:Account/get",{"#ids":{"resultOf":"ids","name":"x:Account/query","path":"/ids"},"properties":["name"]},"accounts"]]' |
+  jq -er '.methodResponses[1][1].list[] | select(.name == "agents").id')
+agent_credential=$(jq -nc --arg id "$agent_id" \
+  '[["x:AppPassword/set",{accountId:$id,create:{app:{description:"Agent mail fixture",permissions:{"@type":"Inherit"}}}},"app"]]')
+jmap "$agent_credential" |
+  jq -erj '.methodResponses[0][1].created.app.secret | select(startswith("app_"))' >"$scratch/tmp/agent-app-password"
+jmap_as maintainer maintainer '[["x:AppPassword/set",{"create":{"app":{"description":"Native mail fixture"}}},"app"]]' |
+  jq -erj '.methodResponses[0][1].created.app.secret | select(startswith("app_"))' >"$scratch/tmp/maintainer-app-password"
+stop
+setup "${native_args[@]}" --oidc-issuer=https://dex.example.test || fail 'OIDC cutover for native clients failed'
+serve
+
+client_curl() {
+  local account=$1 password_file=$2
+  shift 2
+  printf 'user = "%s@example.test:%s"\n' "$account" "$(cat "$password_file")" |
+    docker exec -i "$name" curl --disable --noproxy '*' --silent --max-time 10 --config - "$@"
+}
+local_mail_session() {
+  client_curl "$1" "$2" --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8080/jmap/session
+}
+[ "$(local_mail_session agents "$scratch/tmp/agent-app-password")" = 200 ] || fail 'agent app password denied by JMAP'
+[ "$(local_mail_session maintainer "$scratch/tmp/maintainer-app-password")" = 200 ] || fail 'maintainer app password denied by JMAP'
+[ "$(local_mail_session maintainer "$scratch/tmp/agent-app-password")" = 401 ] || fail 'another account accepted the agent app password'
+local_password_status=$(local_mail_session agents "$scratch/inputs/agent-password")
+case "$local_password_status" in
+  # In this network-isolated fixture, the external issuer may fail discovery.
+  401 | 403 | 500) ;;
+  *) fail "ordinary agent password unexpectedly got HTTP $local_password_status" ;;
+esac
+agent_access=$(jq -nc --arg id "$agent_id" \
+  '{using:["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail","urn:stalwart:jmap"],methodCalls:[
+    ["Mailbox/query",{accountId:$id},"read"],["x:Account/query",{},"admin"],["Email/set",{accountId:$id},"write"]]}')
+client_curl agents "$scratch/tmp/agent-app-password" --header 'Content-Type: application/json' \
+  --data "$agent_access" http://127.0.0.1:8080/jmap |
+  jq -e '(.methodResponses[0][0] == "Mailbox/query") and
+    ([.methodResponses[1:][] | .[0] == "error" and .[1].type == "forbidden"] | length == 2 and all)' >/dev/null
+client_curl maintainer "$scratch/tmp/maintainer-app-password" --fail \
+  --cacert /etc/stalwart/tls/tls.crt --resolve mail.example.test:1993:127.0.0.1 \
+  --url imaps://mail.example.test:1993 --request 'LIST "" INBOX' >"$scratch/native-inbox"
+grep -q 'INBOX' "$scratch/native-inbox" || fail 'maintainer app password did not reach the IMAP inbox'
+printf 'From: agents@example.test\r\nTo: maintainer@example.test\r\nSubject: Native SMTP fixture\r\n\r\nFixture.\r\n' >"$scratch/tmp/agent.eml"
+agent_submission_status() {
+  client_curl agents "$scratch/tmp/agent-app-password" \
+    --cacert /etc/stalwart/tls/tls.crt --resolve mail.example.test:1465:127.0.0.1 \
+    --url smtps://mail.example.test:1465 --login-options AUTH=PLAIN \
+    --mail-from "$1" --mail-rcpt "$2" --upload-file /tmp/agent.eml \
+    --output /dev/null --write-out '%{response_code}' || true
+}
+[ "$(agent_submission_status agents@example.test maintainer@example.test)" = 250 ] || fail 'SMTP rejected the agent submission'
+[ "$(agent_submission_status agents@example.test outside@example.invalid)" = 550 ] || fail 'SMTP did not refuse another recipient'
+[ "$(agent_submission_status maintainer@example.test maintainer@example.test)" = 501 ] || fail 'SMTP did not refuse another sender'
+stop
+echo 'PASS: app passwords preserve native mail and agent restrictions across OIDC activation'
+
+# A fresh store starts with GitHub sign-in configured before Stalwart creates
+# its default roles. Recovery reads those roles and returns to local sign-in
+# without reaching Dex.
+store=native-oidc
+mkdir "$scratch/$store"
+admin_request='[["x:Authentication/get",{"ids":["singleton"],"properties":["directoryId","defaultAdminRoleIds"]},"0"],["x:Account/query",{},"1"]]'
+assert_admin_after_start() {
+  local oidc_enabled=$1 account=$2
+  jmap_as "$account" administrator "$admin_request" >"$scratch/admin.json" ||
+    fail "the independent administrator could not authenticate with OIDC enabled=$oidc_enabled"
+  if ! jq -e --argjson enabled "$oidc_enabled" '
+      .methodResponses[0] as $authentication |
+      .methodResponses[1] as $accounts |
+      $authentication[0] == "x:Authentication/get" and
+      ($authentication[1].list | length == 1) and
+      ($authentication[1].list[0] |
+        (has("directoryId") and ((.directoryId != null) == $enabled)) and
+        (.defaultAdminRoleIds | type == "object" and length > 0)) and
+      $accounts[0] == "x:Account/query" and ($accounts[1].ids | length == 3)
+    ' "$scratch/admin.json" >/dev/null; then
+    jq -c '[.methodResponses[] | {method:.[0], error:.[1].type, directoryStored:(.[1].list[0].directoryId != null), roles:(.[1].list[0].defaultAdminRoleIds | length), accounts:(.[1].ids | length)}]' "$scratch/admin.json" >&2
+    fail "the independent administrator lost authority after starting with OIDC enabled=$oidc_enabled"
+  fi
+}
+setup "${native_args[@]}" --oidc-issuer=https://dex.example.test || fail "the fresh native OIDC setup failed: $(cat "$scratch/setup.log")"
+serve
+if jmap "$admin_request" >/dev/null; then fail 'the active external directory accepted the normal local password'; fi
+stop
+setup "${native_args[@]}" --oidc-issuer=https://dex.example.test || fail "the native OIDC setup could not replay: $(cat "$scratch/setup.log")"
+serve --env STALWART_RECOVERY_MODE=1 --env STALWART_RECOVERY_MODE_PORT=8080 \
+  --env "STALWART_RECOVERY_ADMIN=recovery@example.test:$(cat "$scratch/inputs/administrator-password")"
+assert_admin_after_start true recovery
+stop
+openssl rand -hex 32 | tr -d '\n' >"$scratch/inputs/administrator-password"
+setup "${native_args[@]}" || fail "the fresh native OIDC store could not return to local sign-in: $(cat "$scratch/setup.log")"
+serve
+assert_admin_after_start false operator
+
+# Exercise scoped readback with the external directory configured. The
+# isolated server cannot discover Dex, so the complete check must reach and
+# report sign-in discovery after reading the stored directory.
+for scope in native-drift legacy-drift; do
+  mkdir "$scratch/$scope"
+  cp "$scratch/inputs/"{settings.json,maintainer-aliases,relay-username} "$scratch/$scope/"
+  key_request=$(jq -nc --arg scope "$scope" --slurpfile permissions "$root/scripts/private-mail-config/testdata/drift-key-permissions.json" '
+    ($permissions[0] | if $scope == "legacy-drift" then del(.sysDirectoryGet, .sysDirectoryQuery) else . end) as $read |
+    [["x:ApiKey/set", {create:{drift:{description:$scope, permissions:{"@type":"Replace", permissions:$read}}}}, "0"]]')
+  jmap "$key_request" | jq -erj '.methodResponses[0][1].created.drift.secret' >"$scratch/$scope/drift-api-key"
+done
+stop
+setup "${native_args[@]}" --oidc-issuer=https://dex.example.test || fail 'the native directory could not be configured for scoped readback'
+serve
+check_inputs=legacy-drift expect_check 1 'drift in Directory:' --api-key "${native_args[@]}" --oidc-issuer=https://dex.example.test
+check_inputs=native-drift expect_check 1 'Email sign-in drift:' --api-key "${native_args[@]}" --oidc-issuer=https://dex.example.test
+stop
+unset store
+echo 'PASS: native OIDC setup preserves local recovery and scoped directory readback'
+
+legacy_settings='"domain":"example.test","hostname":"mail.example.test","maintainer":"maintainer","agent":"agentic-engineer","agentAliases":["agents"],"administrator":"operator"}'
+printf '{"runtimeVersion":"1.2.1",%s' "$legacy_settings" >"$scratch/inputs/settings.json"
 setup || fail "the setup of an empty volume failed: $(cat "$scratch/setup.log")"
 [ "$(cat "$scratch/data/.private-mail-store-generation")" = 1 ] || fail 'the store is not marked as made by 1.x'
-setup || fail 'the setup of its own store failed'
+setup --webmail-hostname=webmail.example.test || fail 'the setup of its own store failed'
 serve
+account_request='[["x:Account/query",{},"ids"],["x:Account/get",{"#ids":{"resultOf":"ids","name":"x:Account/query","path":"/ids"},"properties":["name","aliases"]},"accounts"]]'
+agent_id=$(jmap "$account_request" | jq -er '
+  .methodResponses[1][1].list | select(length == 3) | .[] |
+  select(.name == "agentic-engineer" and any(.aliases[]?; .name == "agents")) | .id')
+inbox_request=$(jq -nc --arg id "$agent_id" '[["Mailbox/query",{accountId:$id,filter:{role:"inbox"}},"inbox"]]')
+agent_inbox=$(jmap_as agentic-engineer agent "$inbox_request" | jq -er '.methodResponses[0][1].ids[0]')
+app_request=$(jq -nc --arg id "$agent_id" '[["x:AppPassword/set",{accountId:$id,create:{app:{description:"Rename proof"}}},"app"]]')
+jmap "$app_request" | jq -erj '.methodResponses[0][1].created.app.secret | select(startswith("app_"))' >"$scratch/tmp/rename-app-password"
+stop
+printf '{"runtimeVersion":"1.2.1","agentPreviousName":"agentic-engineer",%s' "$settings" >"$scratch/inputs/settings.json"
+setup --webmail-hostname=webmail.example.test || fail "the agent rename failed: $(cat "$scratch/setup.log")"
+serve
+jmap "$account_request" | jq -e --arg id "$agent_id" '
+  .methodResponses[1][1].list | length == 3 and
+    any(.[]; .id == $id and .name == "agents" and (.aliases | length == 0)) and
+    all(.[]; .name != "agentic-engineer")' >/dev/null || fail 'the agent rename changed account identity or retained an extra address'
+[ "$(jmap_as agents agent "$inbox_request" | jq -er '.methodResponses[0][1].ids[0]')" = "$agent_inbox" ] ||
+  fail 'the renamed agent lost its inbox or credentials'
+if jmap_as agentic-engineer agent "$inbox_request" >/dev/null; then fail 'the retired agent address still authenticates'; fi
+expect_agent_app_password() {
+  printf 'user = "%s@example.test:%s"\n' "$1" "$(cat "$scratch/tmp/rename-app-password")" |
+    docker exec -i "$name" curl --fail --silent --max-time 10 --config - http://127.0.0.1:8080/jmap/session |
+    jq -e --arg id "$agent_id" '(.primaryAccounts["urn:ietf:params:jmap:mail"] == $id) and (.accounts[$id].isPersonal == true)' >/dev/null ||
+    fail 'the existing agent app password did not authenticate the expected mailbox'
+}
+expect_agent_app_password agents
+echo 'PASS: the agent primary address changes once, preserving its account, inbox and credentials'
+stop
+printf '{"runtimeVersion":"1.2.1","agentPreviousName":"agents",%s' "$legacy_settings" >"$scratch/inputs/settings.json"
+setup --webmail-hostname=webmail.example.test || fail "the agent rollback failed: $(cat "$scratch/setup.log")"
+serve
+jmap "$account_request" | jq -e --arg id "$agent_id" '
+  .methodResponses[1][1].list | length == 3 and
+    any(.[]; .id == $id and .name == "agentic-engineer" and
+      (.aliases | length == 1) and any(.aliases[]; .name == "agents"))' >/dev/null ||
+  fail 'the rollback did not restore the original primary address and alias on the existing mailbox'
+[ "$(jmap_as agentic-engineer agent "$inbox_request" | jq -er '.methodResponses[0][1].ids[0]')" = "$agent_inbox" ] ||
+  fail 'the rollback did not preserve the agent inbox'
+expect_agent_app_password agentic-engineer
+echo 'PASS: the protected rollback preserves the mailbox and restores the former primary and alias'
 expect_check 0 'matches the declared configuration'
 echo 'PASS: the candidate sets up an empty volume, sets it up again and reads it back'
+
+# A key with only the declared read permissions can check the same server
+# without the administrator's password. The secret stays in private files.
+mkdir "$scratch/drift"
+cp "$scratch/inputs/"{settings.json,maintainer-aliases,relay-username} "$scratch/drift/"
+key_permissions="$root/scripts/private-mail-config/testdata/drift-key-permissions.json"
+jq -e 'all(to_entries[]; .value == true and (.key == "authenticate" or (.key | test("^sys[A-Za-z]+(Get|Query)$"))))' "$key_permissions" >/dev/null
+key_request=$(jq -nc --slurpfile permissions "$key_permissions" '
+  [["x:ApiKey/set", {create:{drift:{description:"Drift proof", permissions:{"@type":"Replace", permissions:$permissions[0]}}}}, "0"]]')
+jmap "$key_request" | jq -erj '.methodResponses[0][1].created.drift.secret' >"$scratch/drift/drift-api-key"
+check_inputs=drift expect_check 0 'matches the declared configuration' --api-key --webmail-hostname=webmail.example.test
+printf 'header = "Authorization: Bearer %s"\n' "$(cat "$scratch/drift/drift-api-key")" |
+  docker exec -i "$name" curl --fail --silent --max-time 10 --config - --header 'Content-Type: application/json' \
+    --data-binary '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:Calendar/set",{"update":{"singleton":{"shareFreeBusy":false}}},"0"]]}' http://127.0.0.1:8080/jmap |
+  jq -e '.methodResponses[0] | .[0] == "error" and .[1].type == "forbidden"' >/dev/null
+change Calendar '{"update":{"singleton":{"shareFreeBusy":true}}}'
+check_inputs=drift expect_check 1 'drift in Calendar:' --api-key --webmail-hostname=webmail.example.test
+change Calendar '{"update":{"singleton":{"shareFreeBusy":false}}}'
+check_inputs=drift expect_check 0 'matches the declared configuration' --api-key --webmail-hostname=webmail.example.test
+echo 'PASS: the scoped key checks the declared configuration and reports drift'
 
 imported='[]'
 for ((attempt = 0; attempt < 30; attempt++)); do
