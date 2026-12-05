@@ -467,6 +467,66 @@ jq -e '
       .PROMPT == "Reply with CLAUDE_API_STATE_CANARY_OK exactly. Do not use any tools."))
 ' <<<"${claude_job}" >/dev/null || fail 'the API canary is missing or can start without its projected scheduler identity'
 
+native_canary_job="$(yq -o=json -I=0 'select(.kind == "Job" and .metadata.name == "claude-api-improver-native-canary")' "${work}/manifests.yaml")"
+[[ -n "${native_canary_job}" ]] || fail 'the native Claude API canary seed Job is missing'
+native_container="$(jq -cer '.spec.template.spec.containers[] | select(.name == "schedule")' <<<"${native_canary_job}")"
+jq -e --arg config "${config_map}" '
+  .spec.template.spec |
+  .serviceAccountName == "claude-api-canary" and .automountServiceAccountToken == false and
+  any(.volumes[]; .name == "schedule" and .configMap.name == $config) and
+  any(.volumes[]; .name == "invocation-token" and
+    .projected.sources == [{serviceAccountToken:{audience:"kagent-invocation",expirationSeconds:600,path:"token"}}]) and
+  all(.initContainers[] | .volumeMounts[]?; .name != "invocation-token") and
+  (.containers | length == 1)
+' <<<"${native_canary_job}" >/dev/null || fail 'the native canary Job lost its dedicated projected identity'
+jq -e '
+  .command == ["/bin/sh"] and .args == ["/schedule/reconcile-schedule.sh"] and
+  any(.volumeMounts[]; .name == "invocation-token" and .mountPath == "/invocation" and .readOnly == true) and
+  (.env | map({key:.name,value:.value}) | from_entries |
+    .NAME == "claude-api-improver-native-canary" and
+    .AGENT_NAMESPACE == "agentic-engineer" and .AGENT_NAME == "agent-improver-claude-api" and
+    .PAUSED == "true" and .SCHEDULE == "0 0 1 1 *" and
+    .TIME_ZONE == "UTC" and .EXECUTION_TIMEOUT == "180s" and
+    .KAGENT_TOKEN_FILE == "/invocation/token" and
+    .KAGENT_SCHEDULER_USER == "system:serviceaccount:agentic-engineer:claude-api-canary" and
+    .REQUEST_ID == "claude-api-improver-native-canary-v1" and
+    .PROMPT == "Reply with CLAUDE_API_STATE_CANARY_OK exactly. Do not use any tools.")
+' <<<"${native_container}" >/dev/null || fail 'the native canary seed is not paused or its role and request changed'
+native_env=()
+while IFS= read -r setting; do
+  native_env+=("${setting}")
+done < <(jq -r '.env[] | select(.name != "KAGENT_TOKEN_FILE") | .name + "=" + .value' <<<"${native_container}")
+native_env+=(STUB_REQUIRE_INVOCATION=1 "KAGENT_TOKEN_FILE=${token_file}")
+native_user="$(jq -er '.env[] | select(.name == "KAGENT_SCHEDULER_USER").value' <<<"${native_container}")"
+dir="$(scenario native-canary-seed)"
+jq -cn --arg user "${native_user}" '{claims:{username:$user}}' >"${dir}/user.json"
+printf '%s\n' '{"scheduledRuns":[]}' >"${dir}/list-1.json"
+jq -cn '{
+  scheduledRun: {
+    id: "native-canary-1", etag: "seed", nextExecutionTime: null,
+    creator: "a3ViZXJuZXRlczpwbGF0Zm9ybS1wcm9k.MTIzNDU2NzgtOWFiYy00ZGVmLTgxMjMtNDU2Nzg5YWJjZGVm",
+    agent: {namespace: "agentic-engineer", name: "agent-improver-claude-api"},
+    config: {
+      name: "claude-api-improver-native-canary", schedule: "0 0 1 1 *", timeZone: "UTC", paused: true,
+      prompt: "Reply with CLAUDE_API_STATE_CANARY_OK exactly. Do not use any tools.", executionTimeout: "180s"
+    }
+  }
+}' >"${dir}/create.json"
+[[ "$(run native-canary-seed "${native_env[@]}")" == 0 &&
+"$(head -n 1 "${dir}/calls")" == GetCurrentUser &&
+"$(calls native-canary-seed CreateScheduledRun)" == 1 ]] || fail 'the native identity could not seed its paused schedule'
+native_request="$(request native-canary-seed CreateScheduledRun)"
+jq -e --argjson sent "${native_request}" '
+  .scheduledRun | .config.paused and .config == $sent.config and .agent == $sent.agent and
+    $sent.requestId == "claude-api-improver-native-canary-v1"
+' "${dir}/create.json" >/dev/null || fail 'the seed changed the requested schedule or lost its retry key'
+dir="$(scenario native-canary-retry)"
+cp "${work}/native-canary-seed/user.json" "${dir}/user.json"
+jq -c '{scheduledRuns: [.scheduledRun]}' "${work}/native-canary-seed/create.json" >"${dir}/list-1.json"
+[[ "$(run native-canary-retry "${native_env[@]}")" == 0 &&
+"$(calls native-canary-retry CreateScheduledRun)" == 0 &&
+"$(calls native-canary-retry UpdateScheduledRun)" == 0 ]] || fail 'a repeated seed changed the paused native schedule'
+
 run_claude_probe() {
   local entry="$1" directory="$2" command
   # shellcheck disable=SC2016 # The Markdown code fences must stay literal.
