@@ -68,10 +68,10 @@ exec "$REAL_JQ" "$@"
 SH
 chmod +x "${scratch}/bin/jq"
 
-# Only the deadline-retry fixture uses a logical clock. Keep setup at time zero,
-# then leave exactly one second after the first failed public request. The real
-# fetch/remaining functions must refuse its retry; no production seam is added.
-# Other fixtures retain the real clock, including preflight and child cleanup.
+# The two fixtures that need precise progress use a logical clock. The
+# deadline-retry case leaves one second after its first failed public request.
+# The moving-pair case keeps enough time to judge all three observation pairs.
+# Deadline and cleanup fixtures continue to exercise the real clock.
 cat >"${scratch}/deadline-clock.sh" <<'SH'
 if [[ "$0" == "$ROLLOUT_FIXTURE_SCRIPT" ]]; then
   set -T
@@ -472,7 +472,9 @@ run_case() {
   }
   if [[ $# -lt 4 && "$expected" != pass && "$mode" != http-failure && "$mode" != redirect && "$mode" != *csp && "$mode" != wrong-body && "$mode" != wrong-asset && "$mode" != unsafe-storage ]]; then timeout_seconds=3; fi
   local probe_runtime="$child" shell_init=''
-  if [[ "$mode" == dropped-at-deadline ]]; then shell_init="${scratch}/deadline-clock.sh"; fi
+  if [[ "$mode" == dropped-at-deadline || "$mode" == flap-public-failure ]]; then
+    shell_init="${scratch}/deadline-clock.sh"
+  fi
   if [[ -f "$fixture/expected-probe-runtime" ]]; then probe_runtime=$(cat "$fixture/expected-probe-runtime"); fi
   PATH="${scratch}/bin:$PATH" REAL_JQ="$real_jq" FIXTURE="$fixture" MODE="$mode" KUBECONFIG="${scratch}/kubeconfig" \
     BASH_ENV="$shell_init" ROLLOUT_FIXTURE_SCRIPT="$script" \
@@ -725,8 +727,10 @@ mkdir -p "${scratch}/final-moving-public/after"
 cp "${scratch}/healthy/"*.json "${scratch}/final-moving-public/"
 jq '.metadata.labels.settled="yes"' "${scratch}/healthy/apps.json" >"${scratch}/final-moving-public/after/apps.json"
 run_case final-moving-public fail flap-public-failure 45
-[[ $(cat "${scratch}/final-moving-public/apps.count") == 6 && $(wc -l <"${scratch}/final-moving-public/urls") -eq 3 ]] ||
-  fail 'final-moving-public: did not reach three moving pairs with failed public checks'
+app_observations=$(cat "${scratch}/final-moving-public/apps.count")
+public_calls=$(wc -l <"${scratch}/final-moving-public/urls")
+[[ "$app_observations" == 6 && "$public_calls" -eq 3 ]] ||
+  fail "final-moving-public: did not reach three moving pairs with failed public checks ($app_observations observations, $public_calls calls)"
 jq -e '.failure == "rollout_changed" and .changed == ["apps.metadata.labels"] and (has("phase") or has("role") or has("reason")) == false' "${scratch}/final-moving-public/stdout" >/dev/null ||
   fail 'final-moving-public: final moving snapshot retained an unvalidated public failure'
 for mode in dns-failure tls-failure tls-handshake-failure; do
