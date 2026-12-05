@@ -126,6 +126,11 @@ echo 'PASS: both manifest worker limits retain complete routing; 9 broken routin
 # event. A serial diagnostic dependency may order them, but no path selection,
 # missing result or tolerated failure may turn either family into a green gate.
 cat >"${work}/guards.jq" <<'JQ'
+  def repository_reporting_step:
+    (.if == "failure()" and .name == "Record repository test runner diagnostics") or
+    (.if == "always()" and .run == "bash tests/testkube/stop-runner.sh") or
+    (.if == "always()" and .name == "Retain repository Testkube evidence" and
+      ((.uses // "") | startswith("actions/upload-artifact@")));
   . as $workflow |
   "go -C scripts/tests/gateway-receiver-admission test -timeout 8m ./..." as $native_command |
   [$workflow.jobs | to_entries[] | .key as $owner | .value.steps[]? |
@@ -143,7 +148,11 @@ cat >"${work}/guards.jq" <<'JQ'
     ($job | has("if") | not) and
     (($job["continue-on-error"] // false) == false) and
     (($job.steps | length) > 3) and
-    all(($job.steps // [])[]; .if == null and ((.["continue-on-error"] // false) == false))) and
+    all(($job.steps // [])[];
+      ((.["continue-on-error"] // false) == false) and
+      (.if == null or ($name == "validate-repository-guards" and repository_reporting_step)))) and
+  ([.jobs["validate-repository-guards"].steps[] |
+    select(.run == "bash tests/testkube/run-supply-chain-contracts-suite.sh" and .if == null)] | length) == 1 and
   (.jobs["validate-repository-guards"] | has("needs") | not) and
   (.jobs["validate-go-regressions"] | has("needs") | not) and
   ((.jobs["validate-independent-guards"].needs // []) as $needs |
@@ -161,6 +170,8 @@ jq '.jobs["validate-independent-guards"].needs = ["validate-repository-guards", 
 jq -e -f "${work}/guards.jq" "${work}/serial-guards.json" >/dev/null
 for mutation in \
   'del(.jobs["validate-independent-guards"])' \
+  'del(.jobs["validate-repository-guards"].steps[] | select(.run == "bash tests/testkube/run-supply-chain-contracts-suite.sh"))' \
+  '(.jobs["validate-repository-guards"].steps[] | select(.run == "bash tests/testkube/run-supply-chain-contracts-suite.sh")).if = "false"' \
   '.jobs["validate-independent-guards"].if = "false"' \
   '.jobs["validate-independent-guards"]["continue-on-error"] = true' \
   '.jobs["validate-independent-guards"].steps[3]["continue-on-error"] = true' \
@@ -199,7 +210,7 @@ for result in success failure cancelled skipped pending unknown ''; do
     exit 1
   fi
 done
-echo 'PASS: both guard families retain the native proof; 14 incomplete routes and every non-success result refused'
+echo 'PASS: both guard families retain the native proof; 16 incomplete routes and every non-success result refused'
 if ! jq -e '.needs | index("validate-cluster-policies") != null' <<<"${gate}" >/dev/null; then
   echo 'FAIL: required aggregate must wait for the independent policy job' >&2
   exit 1
