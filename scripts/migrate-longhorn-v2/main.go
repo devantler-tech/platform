@@ -94,8 +94,8 @@ func main() {
 		_, authorization = authorizeFleetDMCutover(os.Getenv, operation)
 	case corootClickHouseStageOperation:
 		_, _, authorization = authorizeCorootClickHouseStage(os.Getenv)
-	case corootApplicationStageOperation:
-		_, _, authorization = authorizeCorootApplicationStage(os.Getenv)
+	case corootApplicationStageOperation, corootApplicationRecoverStage:
+		_, _, authorization = authorizeCorootApplicationStage(os.Getenv, operation)
 	case corootClickHouseExpandOperation:
 		_, authorization = authorizeCorootClickHouseExpansion(os.Getenv)
 	case corootClickHouseExpansionObservation:
@@ -211,12 +211,17 @@ func main() {
 		return
 	}
 	if operation == observeCorootApplicationOperation {
-		digest, err := runCorootApplicationObservation(ctx, os.Getenv("GITHUB_SHA"), os.Getenv("HCLOUD_TOKEN"))
+		receipt, err := runCorootApplicationObservation(ctx, os.Getenv("GITHUB_SHA"), os.Getenv("HCLOUD_TOKEN"))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Coroot application storage observation held:", err)
 			os.Exit(1)
 		}
-		fmt.Printf("COROOT_APPLICATION_V2_SOURCE=VERIFIED members=2 providerDisks=2 destinationGiB=10 scope=%s writes=0\n", digest)
+		fmt.Printf("COROOT_APPLICATION_V2_SOURCE=VERIFIED members=2 providerDisks=2 destinationGiB=10 scope=%s writes=0\n", receipt.Source)
+		for ordinal, confirmation := range receipt.Recovery {
+			if confirmation != "" {
+				fmt.Printf("COROOT_APPLICATION_V2_PROBE_RECOVERY=AVAILABLE ordinal=%d confirmation=%s writes=0\n", ordinal, confirmation)
+			}
+		}
 		return
 	}
 	if operation == runtimeInventoryOperation {
@@ -577,8 +582,8 @@ func main() {
 		fmt.Printf("COROOT_CLICKHOUSE_STAGE=VERIFIED ordinal=%d replicas=3 source=UNCHANGED\n", ordinal)
 		return
 	}
-	if operation == corootApplicationStageOperation {
-		ordinal, confirmation, err := authorizeCorootApplicationStage(os.Getenv)
+	if operation == corootApplicationStageOperation || operation == corootApplicationRecoverStage {
+		ordinal, confirmation, err := authorizeCorootApplicationStage(os.Getenv, operation)
 		token := os.Getenv("HCLOUD_TOKEN")
 		if err == nil && token == "" {
 			err = errCorootApplicationStage
@@ -588,7 +593,7 @@ func main() {
 			c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
 				return readOpenBaoProviderVolume(ctx, nil, token, handle)
 			}
-			_, err = runCorootApplicationStage(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), ordinal, confirmation)
+			_, err = runCorootApplicationStage(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), ordinal, confirmation, operation == corootApplicationRecoverStage)
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)

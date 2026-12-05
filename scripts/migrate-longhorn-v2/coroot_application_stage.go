@@ -19,7 +19,7 @@ func matchesCorootApplicationStageClaim(current, desired object) bool {
 		value(current, "spec", "dataSource") == nil && value(current, "spec", "dataSourceRef") == nil
 }
 
-func runCorootApplicationStage(ctx context.Context, c client, run, source string, ordinal int, confirmation string) (corootApplicationStageRecord, error) {
+func runCorootApplicationStage(ctx context.Context, c client, run, source string, ordinal int, confirmation string, recoverProbe bool) (corootApplicationStageRecord, error) {
 	var none corootApplicationStageRecord
 	if c.context != "admin@prod" || !validBenchmarkOwner(run, source) || ordinal < 0 || ordinal > 1 || !retentionDigest.MatchString(confirmation) {
 		return none, errCorootApplicationStage
@@ -31,7 +31,7 @@ func runCorootApplicationStage(ctx context.Context, c client, run, source string
 		return none, err
 	}
 	digest, err := corootApplicationScope(before)
-	if err != nil || digest != confirmation {
+	if err != nil || (!recoverProbe && digest != confirmation) {
 		return none, errCorootApplicationStage
 	}
 	node := before.Members[ordinal].Node.Name
@@ -41,7 +41,7 @@ func runCorootApplicationStage(ctx context.Context, c client, run, source string
 	if err := verifyLonghornV2RetainClass(ctx, c); err != nil {
 		return none, err
 	}
-	record := corootApplicationStageRecord{Run: run, Source: source, Confirmation: confirmation, Phase: "claim-create-requested",
+	record := corootApplicationStageRecord{Run: run, Source: source, Confirmation: digest, Phase: "claim-create-requested",
 		AttemptRun: run, AttemptSource: source, Before: before, Ordinal: ordinal}
 	if !record.validate() {
 		return none, errCorootApplicationStage
@@ -52,12 +52,12 @@ func runCorootApplicationStage(ctx context.Context, c client, run, source string
 	}
 	if cm != nil {
 		record, err = readCorootApplicationStageRecord(cm, record.name())
-		if err != nil || !record.matchesSourceLineage(before) || record.Ordinal != ordinal ||
+		if err != nil || (!recoverProbe && !record.matchesSourceLineage(before)) || record.Ordinal != ordinal ||
 			record.AttemptRun == run || previousRunCompleted(ctx, c, record.AttemptRun, record.AttemptSource) != nil {
 			return none, errCorootApplicationStage
 		}
-	} else if err := verifyCorootStageAllocation(ctx, c, record.name()); err != nil {
-		return none, err
+	} else if recoverProbe {
+		return none, errCorootApplicationStage
 	}
 	wanted := corootApplicationStageClaim(record.Run, record.Source)
 	claim, err := c.get(ctx, "persistentvolumeclaim", corootApplicationNamespace, text(wanted, "metadata", "name"), true)
@@ -69,6 +69,11 @@ func runCorootApplicationStage(ctx context.Context, c client, run, source string
 	if claim == nil || text(claim, "spec", "volumeName") == "" {
 		size := corootApplicationVolumeSize
 		allocation = &size
+	}
+	if cm == nil || allocation != nil {
+		if err := verifyCorootStageAllocation(ctx, c, record.name()); err != nil {
+			return none, err
+		}
 	}
 	activation := temporaryV2Activation{c: c, source: source, owner: run, pools: c.inventoryPools}
 	capacity, err := activation.observeRecoveryStorage(ctx, allocation)
@@ -91,6 +96,12 @@ func runCorootApplicationStage(ctx context.Context, c client, run, source string
 		}
 	}
 	stage := corootApplicationStage{c: c, source: source, cm: cm, record: record}
+	if recoverProbe {
+		if err := stage.recoverProbe(ctx, confirmation, before, wanted); err != nil {
+			return none, err
+		}
+		fmt.Printf("COROOT_APPLICATION_V2_PROBE_RECOVERY=VERIFIED ordinal=%d confirmation=%s destination=RETAINED\n", ordinal, confirmation)
+	}
 	if record.Phase != "reservation-verified" && record.Phase != "staged-detached" {
 		if err := stage.prepareProbe(ctx, run, source, node, claim, wanted); err != nil {
 			return none, err
@@ -216,6 +227,9 @@ func (s *corootApplicationStage) finish(ctx context.Context, wanted object, befo
 	if err := verifyCorootStageDisks(ctx, s.c, disks); err != nil {
 		return err
 	}
+	if err := s.verifyDetachedReservation(ctx, wanted, disks); err != nil {
+		return err
+	}
 	if r.Phase == "staged-detached" {
 		return nil
 	}
@@ -253,11 +267,8 @@ func (s *corootApplicationStage) verifyDetachedReservation(ctx context.Context, 
 		!corootApplicationStagedCopies(backend, replicas, disks) {
 		return errCorootApplicationStage
 	}
-	ticket, err := s.c.get(ctx, "volumeattachments.longhorn.io", "longhorn-system", r.Volume.Name, false)
-	if err != nil || !recoveredNativeObject(ticket, "longhorn.io/v1beta2", "VolumeAttachment", "longhorn-system") ||
-		!recoveredVolumeOwner(ticket, backend) || text(ticket, "spec", "volume") != r.Volume.Name ||
-		!absentOrEmptyMap(value(ticket, "spec", "attachmentTickets")) || !absentOrEmptyMap(value(ticket, "status", "attachmentTicketStatuses")) {
-		return errCorootApplicationStage
+	if err := s.verifyNoLonghornTickets(ctx, backend); err != nil {
+		return err
 	}
 	pods, err := s.c.list(ctx, "pods", corootApplicationNamespace)
 	if err != nil {
@@ -268,13 +279,28 @@ func (s *corootApplicationStage) verifyDetachedReservation(ctx context.Context, 
 			return errCorootApplicationStage
 		}
 	}
+	return s.verifyNoCSIAttachments(ctx, r.PV.Name, r.Volume.Name)
+}
+
+func (s *corootApplicationStage) verifyNoLonghornTickets(ctx context.Context, backend object) error {
+	name := benchmarkIdentity(backend).Name
+	ticket, err := s.c.get(ctx, "volumeattachments.longhorn.io", "longhorn-system", name, false)
+	if err != nil || !recoveredNativeObject(ticket, "longhorn.io/v1beta2", "VolumeAttachment", "longhorn-system") ||
+		!recoveredVolumeOwner(ticket, backend) || text(ticket, "spec", "volume") != name ||
+		!absentOrEmptyMap(value(ticket, "spec", "attachmentTickets")) || !absentOrEmptyMap(value(ticket, "status", "attachmentTicketStatuses")) {
+		return errors.Join(err, errCorootApplicationStage)
+	}
+	return nil
+}
+
+func (s *corootApplicationStage) verifyNoCSIAttachments(ctx context.Context, pv, volume string) error {
 	attachments, err := s.c.list(ctx, "volumeattachments.storage.k8s.io", "")
 	if err != nil {
 		return err
 	}
 	for _, attachment := range attachments {
-		if text(attachment, "spec", "source", "persistentVolumeName") == r.PV.Name ||
-			text(attachment, "spec", "source", "inlineVolumeSpec", "csi", "volumeHandle") == r.Volume.Name {
+		if text(attachment, "spec", "source", "persistentVolumeName") == pv ||
+			text(attachment, "spec", "source", "inlineVolumeSpec", "csi", "volumeHandle") == volume {
 			return errCorootApplicationStage
 		}
 	}

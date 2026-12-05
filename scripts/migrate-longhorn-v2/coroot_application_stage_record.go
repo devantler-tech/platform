@@ -7,7 +7,10 @@ import (
 	"strconv"
 )
 
-const corootApplicationStageOperation = "stage-coroot-v2-application"
+const (
+	corootApplicationStageOperation = "stage-coroot-v2-application"
+	corootApplicationRecoverStage   = "recover-coroot-v2-application-stage"
+)
 
 var errCorootApplicationStage = errors.New("the Coroot application V2 destination reservation is unverified")
 
@@ -18,11 +21,13 @@ type corootApplicationStageRecord struct {
 	Ordinal                          int
 	Claim, Pod, PV, Volume           benchmarkResource
 	FreeBytes                        uint64
+	RecoveredFrom                    string `json:",omitempty"`
 }
 
-func authorizeCorootApplicationStage(getenv func(string) string) (int, string, error) {
-	input, err := authorizeCorootKeeperOperation(getenv, corootApplicationStageOperation)
-	if err != nil || input.Ordinal < 0 || input.Ordinal > 1 {
+func authorizeCorootApplicationStage(getenv func(string) string, operation string) (int, string, error) {
+	input, err := authorizeCorootKeeperOperation(getenv, operation)
+	if err != nil || input.Ordinal < 0 || input.Ordinal > 1 ||
+		operation != corootApplicationStageOperation && operation != corootApplicationRecoverStage {
 		return 0, "", errors.Join(err, errCorootApplicationStage)
 	}
 	return input.Ordinal, input.Digest, nil
@@ -44,7 +49,8 @@ func (r corootApplicationStageRecord) validate() bool {
 	digest, err := corootApplicationScope(r.Before)
 	if err != nil || digest != r.Confirmation || r.Ordinal < 0 || r.Ordinal > 1 ||
 		!validBenchmarkOwner(r.Run, r.Source) || !validBenchmarkOwner(r.AttemptRun, r.AttemptSource) ||
-		r.Run == r.AttemptRun && r.Source != r.AttemptSource {
+		r.Run == r.AttemptRun && r.Source != r.AttemptSource ||
+		r.RecoveredFrom != "" && !retentionDigest.MatchString(r.RecoveredFrom) {
 		return false
 	}
 	before := r.Before
@@ -62,7 +68,7 @@ func (r corootApplicationStageRecord) validate() bool {
 	}
 	switch r.Phase {
 	case "claim-create-requested":
-		return r.Claim == empty && r.Pod == empty && r.PV == empty && r.Volume == empty && r.FreeBytes == 0
+		return r.Claim == empty && r.Pod == empty && r.PV == empty && r.Volume == empty && r.FreeBytes == 0 && r.RecoveredFrom == ""
 	case "probe-create-requested":
 		return claim && r.Pod == empty && r.PV == empty && r.Volume == empty && r.FreeBytes == 0
 	case "probe-started":
@@ -99,7 +105,7 @@ type corootApplicationStage struct {
 
 func (r corootApplicationStageRecord) canAdvance(next corootApplicationStageRecord) bool {
 	if !next.validate() || next.name() != r.name() || next.Run != r.Run || next.Source != r.Source ||
-		next.Before != r.Before || next.Confirmation != r.Confirmation {
+		next.Before != r.Before || next.Confirmation != r.Confirmation || next.RecoveredFrom != r.RecoveredFrom {
 		return false
 	}
 	sameAttempt := next.AttemptRun == r.AttemptRun && next.AttemptSource == r.AttemptSource
@@ -124,6 +130,10 @@ func (s *corootApplicationStage) advance(ctx context.Context, next corootApplica
 	if !s.record.canAdvance(next) {
 		return errCorootApplicationStage
 	}
+	return s.writeRecord(ctx, next)
+}
+
+func (s *corootApplicationStage) writeRecord(ctx context.Context, next corootApplicationStageRecord) error {
 	current, err := s.c.get(ctx, "configmap", "longhorn-system", s.record.name(), false)
 	if err != nil || benchmarkIdentity(current) != benchmarkIdentity(s.cm) {
 		return errors.Join(err, errCorootApplicationStage)

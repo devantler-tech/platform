@@ -61,15 +61,24 @@ func corootApplicationReadAllowed(program string, args ...string) bool {
 		if name != "data-"+corootApplication+"-0" && name != "data-"+corootApplication+"-1" {
 			return false
 		}
+	case "configmap":
+		return (name == "longhorn-v2-coroot-app-0" || name == "longhorn-v2-coroot-app-1") &&
+			slices.Equal(tail, []string{"--output=json", "--namespace=longhorn-system", "--ignore-not-found"})
 	default:
 		return false
 	}
 	return slices.Equal(tail, []string{"--output=json", "--namespace=" + corootApplicationNamespace})
 }
 
-func runCorootApplicationObservation(ctx context.Context, source, token string) (string, error) {
+type corootApplicationObservation struct {
+	Source   string
+	Recovery [2]string
+}
+
+func runCorootApplicationObservation(ctx context.Context, source, token string) (corootApplicationObservation, error) {
+	var receipt corootApplicationObservation
 	if token == "" {
-		return "", errCorootApplicationStorage
+		return receipt, errCorootApplicationStorage
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
@@ -78,20 +87,38 @@ func runCorootApplicationObservation(ctx context.Context, source, token string) 
 		return readOpenBaoProviderVolume(ctx, nil, token, handle)
 	}
 	if err := sourceCurrent(ctx, c.run, source); err != nil {
-		return "", err
+		return receipt, err
 	}
 	before, err := readCorootApplicationSources(ctx, c)
 	if err != nil {
-		return "", err
+		return receipt, err
+	}
+	for ordinal := range receipt.Recovery {
+		name := corootApplicationStageRecord{Ordinal: ordinal}.name()
+		cm, err := c.get(ctx, "configmap", "longhorn-system", name, true)
+		if err != nil {
+			return receipt, err
+		}
+		if cm == nil {
+			continue
+		}
+		record, err := readCorootApplicationStageRecord(cm, name)
+		if err != nil {
+			return receipt, err
+		}
+		if _, confirmation, err := corootApplicationProbeRecovery(cm, record, before); err == nil {
+			receipt.Recovery[ordinal] = confirmation
+		}
 	}
 	after, err := readCorootApplicationSources(ctx, c)
 	if err != nil || before != after || !commandContextActive(ctx) {
-		return "", errCorootApplicationStorage
+		return receipt, errCorootApplicationStorage
 	}
 	if err := sourceCurrent(ctx, c.run, source); err != nil {
-		return "", err
+		return receipt, err
 	}
-	return corootApplicationScope(after)
+	receipt.Source, err = corootApplicationScope(after)
+	return receipt, err
 }
 
 func corootApplicationScope(sources corootApplicationSources) (string, error) {
