@@ -12,9 +12,17 @@ case "$mode" in
     ;;
 esac
 
-apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update
 # The snapshot selection fixture uses POSIX awk interval expressions.
-apt-get -o Acquire::Retries=3 install -y --no-install-recommends age docker.io gawk shellcheck zip
+packages=(age docker.io gawk shellcheck zip)
+if [[ "${TESTKUBE_STAGED_GO_PACKAGES:-false}" == true ]]; then
+  (cd /data/go-packages && sha256sum --strict --check SHA256SUMS)
+  cp -- /data/go-packages/archives/*.deb /var/cache/apt/archives/
+  cp -- /data/go-packages/lists/* /var/lib/apt/lists/
+  apt-get install --no-download -y --no-install-recommends "${packages[@]}"
+else
+  apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update
+  apt-get -o Acquire::Retries=3 install -y --no-install-recommends "${packages[@]}"
+fi
 bash tests/testkube/install-jq.sh
 
 # Preserve the verified kubectl used by Platform's native CI regressions.

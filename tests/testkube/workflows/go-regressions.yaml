@@ -20,11 +20,22 @@ spec:
       description: Run the full Go regressions or the organization race and coverage comparison
       pattern: "^(regressions|race-coverage)$"
       default: regressions
+    stagedPackages:
+      type: string
+      description: Install Debian packages staged by the GitHub runner
+      pattern: "^(false|true)$"
+      default: "false"
   content:
     git:
       uri: https://github.com/devantler-tech/platform.git
       revision: "{{ config.revision }}"
       verbosity: normal
+  pod:
+    volumes:
+      - name: runner-go-packages
+        hostPath:
+          path: /var/local/platform-testkube/go-packages
+          type: DirectoryOrCreate
   container:
     image: docker.io/library/golang:1.26.11-bookworm@sha256:66c04b389c4b0a2e0f0d51f3a37de0109650887a321b2a3b8cd9f573d7490a01
     workingDir: /data/repo
@@ -42,6 +53,8 @@ spec:
         value: "true"
       - name: DEBIAN_FRONTEND
         value: noninteractive
+      - name: TESTKUBE_STAGED_GO_PACKAGES
+        value: "{{ config.stagedPackages }}"
     resources:
       requests:
         cpu: "2"
@@ -63,6 +76,10 @@ spec:
           # The daemon and the tests share a container so fixture bind mounts
           # and local ports resolve in the same filesystem and network.
           privileged: true
+        volumeMounts:
+          - name: runner-go-packages
+            mountPath: /data/go-packages
+            readOnly: true
       run:
         command: [bash, tests/testkube/run-go-regressions.sh]
         args: ["{{ config.mode }}"]

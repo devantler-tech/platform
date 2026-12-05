@@ -8,6 +8,7 @@ results="$RUNNER_TEMP/testkube-results/platform-go-regressions"
 mkdir -p "$results"
 testkube run testworkflow platform-go-regressions --watch --tag "git-sha=$GITHUB_SHA" \
   --config "revision=$GITHUB_SHA" --config "expectedRevision=$GITHUB_SHA" \
+  --config "stagedPackages=${TESTKUBE_STAGED_GO_PACKAGES:-false}" \
   --download-artifacts --download-dir "$results" | tee "$results/console.log"
 revision="$(find "$results" -name revision.txt -type f -print -quit)"
 report="$(find "$results" -name go.jsonl -type f -print -quit)"

@@ -47,6 +47,12 @@ runs:
         PLATFORM_ACTION_PATH: ${{ github.action_path }}
       run: bash "$PLATFORM_ACTION_PATH/../../start-runner.sh"
 
+    - name: Stage verified Debian packages for the job cluster
+      shell: bash
+      env:
+        PLATFORM_ACTION_PATH: ${{ github.action_path }}
+      run: bash "$PLATFORM_ACTION_PATH/../../stage-go-packages.sh"
+
     - name: Set up the Testkube CLI
       uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1
       with:
@@ -60,6 +66,7 @@ runs:
       env:
         MODE: ${{ inputs.mode }}
         PLATFORM_ACTION_PATH: ${{ github.action_path }}
+        TESTKUBE_STAGED_GO_PACKAGES: "true"
       run: |
         case "$MODE" in
           regressions) bash "$PLATFORM_ACTION_PATH/../../run-go-ci.sh" ;;
