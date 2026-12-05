@@ -23,6 +23,7 @@ func TestNativeClaudeCanaryBindsBothSlotsAndRestoresReceipt(t *testing.T) {
 	first := time.Date(2026, 12, 5, 11, 7, 0, 0, time.UTC)
 	second := first.Add(12 * time.Minute)
 	now := second.Add(5 * time.Second)
+	clock := func() time.Time { return now }
 	actor := actorBinding{"agentic-engineer", "agent-improver-claude-api", "agent-uid", "native-revision"}
 	token1 := actorTokenFixture(t, "kagent-agent-info", "claude-api-scheduled-canary")
 	token2 := actorTokenFixture(t, "kagent-agent-info", "claude-api-scheduled-canary")
@@ -86,7 +87,7 @@ func TestNativeClaudeCanaryBindsBothSlotsAndRestoresReceipt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		h, err := g.claudeCanaryHandler(root, func() time.Time { return now }, upstream)
+		h, err := g.claudeCanaryHandler(root, func() time.Time { return clock() }, upstream)
 		if err != nil {
 			_ = root.Close()
 			t.Fatal(err)
@@ -186,6 +187,19 @@ func TestNativeClaudeCanaryBindsBothSlotsAndRestoresReceipt(t *testing.T) {
 	now = second.Add(5 * time.Second)
 	if res := call(failed, token2, body); res.Code != http.StatusConflict || sent.Load() != 3 {
 		t.Fatal("the second slot used an unproven first attempt")
+	}
+
+	expired, expiredRoot := open(t.TempDir())
+	now = first.Add(5 * time.Second)
+	wrongModel.Store(false)
+	clock = func() time.Time {
+		if _, err := expiredRoot.Stat("claude-canary-1-attempted"); err == nil {
+			return first.Add(claudeCanaryWindow)
+		}
+		return now
+	}
+	if res := call(expired, token1, body); res.Code != http.StatusGatewayTimeout || sent.Load() != 3 {
+		t.Fatal("admitted a provider request after the slot expired during its durable reservation")
 	}
 }
 

@@ -142,8 +142,7 @@ func (g gate) claudeCanaryHandler(approval *os.Root, clock func() time.Time, sen
 		if scheduledDeadline := firing.GetDeadline().AsTime(); scheduledDeadline.Before(limit) {
 			limit = scheduledDeadline
 		}
-		deadline := limit.Sub(clock())
-		if deadline <= 0 {
+		if !clock().Before(limit) {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -169,7 +168,14 @@ func (g gate) claudeCanaryHandler(approval *os.Root, clock func() time.Time, sen
 			}
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), deadline)
+		// The receipt sync can take time. Recalculate the allowed duration
+		// after it completes so the reservation cannot extend the window.
+		remaining := limit.Sub(clock())
+		if remaining <= 0 {
+			w.WriteHeader(http.StatusGatewayTimeout)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), remaining)
 		defer cancel()
 		reply, err := send(ctx, bytes.Clone(wire))
 		if err != nil || ctx.Err() != nil {
