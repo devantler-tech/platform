@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -65,7 +64,7 @@ func TestProbeSelectsTheExplicitProductionContext(t *testing.T) {
 }
 
 func TestProbeUsesOnlyOwnedResources(t *testing.T) {
-	for _, provider := range []string{"google", "icloud"} {
+	for _, provider := range []string{"google", "icloud", "stalwart"} {
 		t.Run(provider, func(t *testing.T) {
 			testProbeResources(t, provider)
 		})
@@ -242,11 +241,14 @@ func TestGoogleProbeKeepsTheOriginalConnection(t *testing.T) {
 func TestDedicatedCalendarProbesUseOnlyTheirOwnCredential(t *testing.T) {
 	for _, provider := range []string{"icloud", "stalwart"} {
 		t.Run(provider, func(t *testing.T) {
-			source, err := os.ReadFile(provider + "-projection.yaml")
+			check, err := selectCalendarCheck(provider)
 			if err != nil {
 				t.Fatal(err)
 			}
-			check := calendarCheck{provider: provider, image: fixtureImage(), projection: string(source)}
+			if !runtimeImage.MatchString(check.image) {
+				t.Fatal("calendar check must use an immutable Business Site image")
+			}
+			check.image = fixtureImage()
 			assertDedicatedProjection(t, check)
 		})
 	}
