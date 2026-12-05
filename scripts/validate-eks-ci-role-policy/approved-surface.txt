@@ -106,8 +106,6 @@ rbac.authorization.k8s.io/v1|ClusterRoleBinding||kubelet-serving-cert-approver a
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||kubescape-hostdata-cleanup afc89df0bc3583119b84b11893e14f1ae7c24f3fcae9b00edf53866f9b97cf07
 
-rbac.authorization.k8s.io/v1|ClusterRoleBinding||kubescape-security-exceptions-reader fd5e7b360bdbbb5991d50c0d63cb97f316c010f5a82b8210b7e7c62609e1aa32
-
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||kubescape-storage-scan-record-cleanup 5bcacfd76ffc85681279f9784eaf0ee49f27e60ac6249f26b20dc5d8324c78ff
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||longhorn-stale-node-cleanup 5f2ed9633f5399473ffa030d421aa2749bb4ab3fd50f6c3be67e69e0bd2d6bfc
@@ -159,8 +157,6 @@ rbac.authorization.k8s.io/v1|ClusterRole||gateway-tenant-edit a0e15194da1c43a248
 rbac.authorization.k8s.io/v1|ClusterRole||kro-tenant-rgd 619d047d0a7a68c6ab4ad563d9adbb446769b15b3acb9a16763f9d3eef176e84
 
 rbac.authorization.k8s.io/v1|ClusterRole||kubescape-hostdata-cleanup 250568f4c5cb71653cb5d3647b9e01fe37f4e93046c58c7b887a2b1917257275
-
-rbac.authorization.k8s.io/v1|ClusterRole||kubescape-security-exceptions-reader 0081b51ff3892d7cf158d3a1e13d36b5371719cd8d19fde73aed9e0ede49011f
 
 rbac.authorization.k8s.io/v1|ClusterRole||kubescape-storage-scan-record-cleanup a85cbfd76487e3608fe1556d13f21bd2c09afe1ed057725ab6889609272ebec9
 
@@ -322,7 +318,7 @@ v1|ConfigMap|flux-system|variables-base 3ad340acc55739177ebb22a26bf2c20116c66a81
 
 v1|ConfigMap|flux-system|variables-cluster 703ac52f9817815d285ff7a69b61719e0751a64bcb630090d43dd2a43c9a1e85
 
-v1|Secret|flux-system|variables-cluster 03c1c8eb598a7d2fe2a7c0670282d90139b91fb86e5bff534cd5d748976d19f5
+v1|Secret|flux-system|variables-cluster 8dd7ccd4f402743ccc1a3163cf46b0e8fc94ed8b692585329fd7f2139d7bb8b9
 
 v1|Secret|flux-system|variables-gateway-receiver b020f1466f1849694c2d15a9577e1923192a780f15eaac45c206d8495faa0deb
 

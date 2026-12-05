@@ -1054,11 +1054,13 @@ spec:
               }
               POLICY
 
-              # The kagent lane (devantler-tech/monorepo#4866) reads its Anthropic
-              # federation IDs (secret/apps/kagent/anthropic-federation) through
-              # the shared `external-secrets` ClusterSecretStore role.
+              # The shared External Secrets role projects the kagent federation
+              # and Claude subscription sign-in records.
               bao policy write app-kagent-readonly - <<'POLICY'
-              path "secret/data/apps/kagent/*" {
+              path "secret/data/apps/kagent/anthropic-federation" {
+                capabilities = ["read"]
+              }
+              path "secret/data/apps/kagent/claude-sign-in" {
                 capabilities = ["read"]
               }
               POLICY
@@ -1073,31 +1075,13 @@ spec:
               }
               POLICY
 
-              # actual-budget reads its Enable Banking bank-sync credential
-              # (application-id + secret-key) from OpenBao via the shared
-              # `external-secrets` ClusterSecretStore role (apps/actual-budget/
-              # enablebanking); the path is create-seeded with placeholders by
-              # the seed-actual-budget-enablebanking PushSecret in
-              # infrastructure/vault-seed and the operator types the real values
-              # in by hand. Read back by the actual-budget
-              # external-secret-enablebanking ExternalSecret.
-              bao policy write app-actual-budget-readonly - <<'POLICY'
-              path "secret/data/apps/actual-budget/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
               # Crossview was removed from the platform; drop its retired read
               # policy. Deleting an absent policy succeeds, so re-runs are no-ops.
               bao policy delete app-crossview-readonly
 
-              # actual-budget reads its Enable Banking bank-sync credentials from
-              # OpenBao via the shared `external-secrets` ClusterSecretStore role
-              # (apps/actual-budget/enablebanking). The value is seeded as a
-              # placeholder by infrastructure/vault-seed and overwritten with the
-              # real credentials out of band. (Its OIDC client secret is read from
-              # the shared infrastructure/oidc/dex path via infra-oidc-readonly,
-              # also on that role — no actual-budget-specific grant needed for it.)
+              # Actual Budget reads its bank-sync credentials through the shared
+              # External Secrets role. The seed creates placeholders for the
+              # operator to replace with the issued credentials.
               bao policy write app-actual-budget-readonly - <<'POLICY'
               path "secret/data/apps/actual-budget/*" {
                 capabilities = ["read"]

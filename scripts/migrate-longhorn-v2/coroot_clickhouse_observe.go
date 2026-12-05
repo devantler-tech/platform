@@ -166,7 +166,9 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 
 func (c client) readCorootClickHouseReplicas(ctx context.Context, member corootClickHouseSource, members [2]string, servingOnly string) ([]corootClickHouseReplica, error) {
 	rows, err := c.readCorootClickHouseReplicaSnapshot(ctx, member)
-	if err != nil || !slices.ContainsFunc(rows, corootClickHouseReplica.needsQuietKeeperRead) {
+	if err != nil || !slices.ContainsFunc(rows, func(row corootClickHouseReplica) bool {
+		return row.needsQuietKeeperRead() || row.hasKeeperWorkToRecheck()
+	}) {
 		return rows, err
 	}
 	for range 3 {
@@ -177,6 +179,7 @@ func (c client) readCorootClickHouseReplicas(ctx context.Context, member corootC
 		retry, hardHold := false, false
 		for i := range confirmed {
 			if !confirmed[i].needsQuietKeeperRead() {
+				retry = retry || confirmed[i].hasKeeperWorkToRecheck()
 				continue
 			}
 			hold := quietClickHouseKeeperHold(rows[i], confirmed[i], members, servingOnly)

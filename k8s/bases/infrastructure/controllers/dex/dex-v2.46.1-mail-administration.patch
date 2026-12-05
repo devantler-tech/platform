@@ -418,10 +418,10 @@ index bd212211bd3e963097445d668ad226a794d2132a..0909d248da079eeaa5fe7796b277af8d
 +	}
 diff --git a/server/tokens/mail_administration.go b/server/tokens/mail_administration.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..80d512d93b9d490d7e192a2744bb62a3ff02cef8
+index 0000000000000000000000000000000000000000..f0fa42280fbe420e125e9195f39238255d3be019
 --- /dev/null
 +++ b/server/tokens/mail_administration.go
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,163 @@
 +package tokens
 +
 +import (
@@ -453,9 +453,10 @@ index 0000000000000000000000000000000000000000..80d512d93b9d490d7e192a2744bb62a3
 +var ErrMailAdministrationDenied = errors.New("identity is not authorized for native mail administration")
 +
 +type MailAdministration struct {
-+	ConnectorID string `json:"connectorID"`
-+	Subject     string `json:"subject"`
-+	Mailbox     string `json:"mailbox"`
++	ConnectorID          string `json:"connectorID"`
++	Subject              string `json:"subject"`
++	Mailbox              string `json:"mailbox"`
++	AdministratorMailbox string `json:"administratorMailbox,omitempty"`
 +}
 +
 +func (i *Issuer) MailAdministrationFor(clientID string) *MailAdministration {
@@ -482,6 +483,14 @@ index 0000000000000000000000000000000000000000..80d512d93b9d490d7e192a2744bb62a3
 +		return errors.New("mail administration requires both local application callbacks")
 +	}
 +	_, domain, _ := strings.Cut(m.Mailbox, "@")
++	if m.AdministratorMailbox != "" {
++		admin, err := mail.ParseAddress(m.AdministratorMailbox)
++		_, adminDomain, _ := strings.Cut(m.AdministratorMailbox, "@")
++		if err != nil || admin.Address != m.AdministratorMailbox || m.AdministratorMailbox != strings.ToLower(m.AdministratorMailbox) ||
++			m.AdministratorMailbox == m.Mailbox || adminDomain != domain {
++			return errors.New("mail administration requires a distinct local administrator mailbox")
++		}
++	}
 +	paths := map[string]bool{"/admin/oauth/callback": true, "/account/oauth/callback": true}
 +	var host string
 +	for _, redirect := range client.RedirectURIs {
@@ -561,10 +570,14 @@ index 0000000000000000000000000000000000000000..80d512d93b9d490d7e192a2744bb62a3
 +	}
 +	issued := i.now()
 +	expiry := issued.Add(i.idTokensValidFor)
++	mailAccount := auth.Claims.Email
++	if auth.Client.ID == MailAdministrationClientID && profile.AdministratorMailbox != "" {
++		mailAccount = profile.AdministratorMailbox
++	}
 +	payload, err := json.Marshal(map[string]any{
 +		"iss": i.issuerURL.String(), "sub": subject, "aud": auth.Client.ID, "client_id": auth.Client.ID,
 +		"iat": issued.Unix(), "exp": expiry.Unix(), "jti": uuid.New().String(),
-+		"email": auth.Claims.Email, "email_verified": true, "scope": strings.Join(auth.Scopes, " "),
++		"email": auth.Claims.Email, "email_verified": true, "mail_account": mailAccount, "scope": strings.Join(auth.Scopes, " "),
 +	})
 +	if err != nil {
 +		return "", time.Time{}, err
@@ -574,10 +587,10 @@ index 0000000000000000000000000000000000000000..80d512d93b9d490d7e192a2744bb62a3
 +}
 diff --git a/server/tokens/mail_administration_test.go b/server/tokens/mail_administration_test.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..19b782fabc8aa2d6d628944ef53fc827c932a864
+index 0000000000000000000000000000000000000000..04127d35ec5020f7eecd14fafb640599ed9e97e6
 --- /dev/null
 +++ b/server/tokens/mail_administration_test.go
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,173 @@
 +package tokens
 +
 +import (
@@ -635,9 +648,22 @@ index 0000000000000000000000000000000000000000..19b782fabc8aa2d6d628944ef53fc827
 +	require.Equal(t, MailAdministrationClientID, access["aud"])
 +	require.Equal(t, MailAdministrationClientID, access["client_id"])
 +	require.Equal(t, profile.Mailbox, access["email"])
++	require.Equal(t, profile.Mailbox, access["mail_account"])
 +	require.Equal(t, true, access["email_verified"])
 +	require.NotContains(t, access, "nonce")
 +	require.NotContains(t, access, "at_hash")
++
++	profile.AdministratorMailbox = "admin@example.test"
++	delegated, err := issuer.Issue(ctx, auth, "authorized-code", false)
++	require.NoError(t, err)
++	_, delegatedAccess := verify(delegated.AccessToken)
++	require.Equal(t, profile.Mailbox, delegatedAccess["email"])
++	require.Equal(t, profile.AdministratorMailbox, delegatedAccess["mail_account"])
++	for _, invalid := range []string{"admin@outside.test", profile.Mailbox, "Admin <admin@example.test>"} {
++		misconfigured := *profile
++		misconfigured.AdministratorMailbox = invalid
++		require.Error(t, misconfigured.ValidateClient(auth.Client))
++	}
 +	identityType, identity := verify(issued.IDToken)
 +	require.NotEqual(t, "at+jwt", identityType.ExtraHeaders[jose.HeaderKey("typ")])
 +	require.Contains(t, identity, "nonce")
@@ -680,7 +706,9 @@ index 0000000000000000000000000000000000000000..19b782fabc8aa2d6d628944ef53fc827
 +	issuerURL, err := url.Parse("https://issuer.example.test")
 +	require.NoError(t, err)
 +	issuer := NewIssuer(store, signing, *issuerURL, time.Hour, time.Now, logger)
-+	issuer.MailAdministration = &MailAdministration{ConnectorID: "mock", Subject: "known-subject", Mailbox: "operator@example.test"}
++	issuer.MailAdministration = &MailAdministration{
++		ConnectorID: "mock", Subject: "known-subject", Mailbox: "operator@example.test", AdministratorMailbox: "admin@example.test",
++	}
 +
 +	auth := testAuthorization()
 +	auth.Client = storage.Client{
@@ -708,6 +736,7 @@ index 0000000000000000000000000000000000000000..19b782fabc8aa2d6d628944ef53fc827
 +	require.Equal(t, auth.Client.ID, claims["aud"])
 +	require.Equal(t, auth.Client.ID, claims["client_id"])
 +	require.Equal(t, auth.Claims.Email, claims["email"])
++	require.Equal(t, auth.Claims.Email, claims["mail_account"])
 +	require.NotContains(t, claims["scope"], MailAdministrationScope)
 +	refreshed, _, err := issuer.SignRefreshedAccessToken(ctx, auth)
 +	require.NoError(t, err)
@@ -719,6 +748,7 @@ index 0000000000000000000000000000000000000000..19b782fabc8aa2d6d628944ef53fc827
 +	var refreshedClaims map[string]any
 +	require.NoError(t, json.Unmarshal(data, &refreshedClaims))
 +	require.Equal(t, claims["aud"], refreshedClaims["aud"])
++	require.Equal(t, claims["mail_account"], refreshedClaims["mail_account"])
 +	require.Equal(t, claims["scope"], refreshedClaims["scope"])
 +	_, _, err = issuer.SignAccessToken(ctx, auth)
 +	require.Error(t, err)
