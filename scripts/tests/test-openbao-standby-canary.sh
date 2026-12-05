@@ -128,9 +128,15 @@ yq ea 'select(.kind == "Job" and .metadata.name == "openbao-v2-template-adoption
   "${scratch}/rendered.yaml" >"${scratch}/template-hook-job.yaml"
 kyverno apply "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/validate-pod-security.yaml" \
   --resource "${scratch}/template-hook-job.yaml" --detailed-results >"${scratch}/template-hook-admission.log" 2>&1 ||
-  { cat "${scratch}/template-hook-admission.log" >&2; fail 'the template hook Job violates production pod security'; }
+  {
+    cat "${scratch}/template-hook-admission.log" >&2
+    fail 'the template hook Job violates production pod security'
+  }
 grep -Fq 'pass: 1, fail: 0, warn: 0, error: 0, skip: 0' "${scratch}/template-hook-admission.log" ||
-  { cat "${scratch}/template-hook-admission.log" >&2; fail 'production pod security did not evaluate the template hook Job'; }
+  {
+    cat "${scratch}/template-hook-admission.log" >&2
+    fail 'production pod security did not evaluate the template hook Job'
+  }
 bash "${root_dir}/scripts/tests/test-openbao-template-recovery.sh" "${root_dir}" "${scratch}"
 
 # Apply the actual Flux post-renderer patches, not just their declared values.

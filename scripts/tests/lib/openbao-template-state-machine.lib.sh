@@ -48,7 +48,7 @@ kubectl() {
     'get|statefulset') [ "$3" = openbao ] && fixture_controller ;;
     'get|pod')
       ordinal=${3#openbao-}
-      case "$3" in openbao-0|openbao-1|openbao-2) ;; *) return 1 ;; esac
+      case "$3" in openbao-0 | openbao-1 | openbao-2) ;; *) return 1 ;; esac
       owner=11000000-0000-0000-0000-000000000001
       if [ "$(cat "$OPENBAO_FIXTURE/sts")" = absent ] ||
         { [ "$OPENBAO_FIXTURE_SHAPE" = partial ] && [ "$ordinal" != 0 ]; }; then
@@ -77,16 +77,16 @@ kubectl() {
       printf '%s' "$6" | jq -e --arg saved "$saved" '
         length==3 and .[0]=={op:"test",path:"/metadata/uid",value:"66000000-0000-0000-0000-000000000001"} and
         .[1]=={op:"test",path:"/metadata/resourceVersion",value:"90"} and .[2]=={op:"add",path:"/data/cohort",value:$saved}' >/dev/null || return 1
-      printf '%s' "$saved" > "$OPENBAO_FIXTURE/receipt"
-      printf 'patch\n' >> "$OPENBAO_FIXTURE/writes"
+      printf '%s' "$saved" >"$OPENBAO_FIXTURE/receipt"
+      printf 'patch\n' >>"$OPENBAO_FIXTURE/writes"
       ;;
     'delete|--raw')
       [ "$3|$4|$5" = '/apis/apps/v1/namespaces/openbao/statefulsets/openbao|-f|-' ] || return 1
       jq -e '. == {apiVersion:"v1",kind:"DeleteOptions",propagationPolicy:"Orphan",preconditions:{
         uid:"11000000-0000-0000-0000-000000000001",resourceVersion:"17"}}' >/dev/null || return 1
       [ "$(cat "$OPENBAO_FIXTURE/receipt")" = "$(fixture_saved)" ] || return 1
-      printf 'absent' > "$OPENBAO_FIXTURE/sts"
-      printf 'delete\n' >> "$OPENBAO_FIXTURE/writes"
+      printf 'absent' >"$OPENBAO_FIXTURE/sts"
+      printf 'delete\n' >>"$OPENBAO_FIXTURE/writes"
       ;;
     *) return 1 ;;
   esac

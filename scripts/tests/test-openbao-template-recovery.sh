@@ -8,27 +8,33 @@ fixture_lib="$checkout/scripts/tests/lib/openbao-template-state-machine.lib.sh"
 yq -r '.data."adopt-v2-claim-templates.sh"' \
   "$checkout/k8s/providers/hetzner/infrastructure/controllers/openbao/config-map-v2-template-adoption.yaml" |
   awk '/^configure_client$/{print "fixture_client"; replaced++; next}{print}
-    END{if(replaced!=1) exit 1}' > "$dir/script.sh"
+    END{if(replaced!=1) exit 1}' >"$dir/script.sh"
 # shellcheck source=/dev/null
 source "$fixture_lib"
 check() {
   local name=$1 start=$2 shape=$3 receipt=$4 target=$5 expected=$6 writes=$7
   local fixture="$dir/$name"
   mkdir "$fixture"
-  printf '%s' "$start" > "$fixture/sts"
+  printf '%s' "$start" >"$fixture/sts"
   touch "$fixture/receipt" "$fixture/writes"
   case "$receipt" in
-    exact) fixture_saved > "$fixture/receipt" ;;
-    stale) printf 'different-cohort' > "$fixture/receipt" ;;
+    exact) fixture_saved >"$fixture/receipt" ;;
+    stale) printf 'different-cohort' >"$fixture/receipt" ;;
   esac
   local status=0
   # shellcheck disable=SC2016 # The fixture shell receives these paths as arguments.
   env OPENBAO_FIXTURE="$fixture" OPENBAO_FIXTURE_SHAPE="$shape" OPENBAO_TEMPLATE_TARGET="$target" \
-    /bin/sh -ec '. "$1"; . "$2"' sh "$fixture_lib" "$dir/script.sh" > "$fixture/run.log" 2>&1 || status=$?
+    /bin/sh -ec '. "$1"; . "$2"' sh "$fixture_lib" "$dir/script.sh" >"$fixture/run.log" 2>&1 || status=$?
   if [[ "$expected" == pass ]]; then
-    [[ "$status" == 0 ]] || { cat "$fixture/run.log" >&2; return 1; }
+    [[ "$status" == 0 ]] || {
+      cat "$fixture/run.log" >&2
+      return 1
+    }
   else
-    [[ "$status" == 1 ]] || { cat "$fixture/run.log" >&2; return 1; }
+    [[ "$status" == 1 ]] || {
+      cat "$fixture/run.log" >&2
+      return 1
+    }
   fi
   local seen
   seen=$(paste -sd ',' "$fixture/writes")
