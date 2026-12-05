@@ -47,7 +47,8 @@ copy_phase='destination-empty'
 foreign=$(find "$destination" -xdev -mindepth 1 -maxdepth 1 ! -name lost+found -printf x -quit)
 test -z "$foreign"
 copy_phase='source-ownership'
-fleet_copy_source_ownership "$original"
+issue=$(fleet_copy_source_ownership_issue "$original")
+test -z "$issue"
 
 copy_phase='capacity'
 need=$(du --apparent-size --one-file-system --summarize --block-size=1 --exclude=lost+found -- "$original" | cut -f1)

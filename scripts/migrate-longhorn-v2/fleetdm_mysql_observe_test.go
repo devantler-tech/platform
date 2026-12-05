@@ -105,7 +105,12 @@ func TestFleetDMMySQLCopySourceObservationOnlyReportsKnownChecks(t *testing.T) {
 	}{
 		{"qualified\n", ""},
 		{"source-layout\n", "source-layout"},
-		{"source-ownership\n", "source-ownership"},
+		{"source-type\n", "source-type"},
+		{"source-owner\n", "source-owner"},
+		{"source-group\n", "source-group"},
+		{"source-hardlink\n", "source-hardlink"},
+		{"source-unreadable\n", "source-unreadable"},
+		{"source-ownership\n", "unverified"},
 		{"source-capacity\n", "unverified"},
 		{"private-database-path\n", "unverified"},
 		{"source-layout\nqualified\n", "unverified"},
