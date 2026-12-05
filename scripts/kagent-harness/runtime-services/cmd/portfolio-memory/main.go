@@ -54,9 +54,9 @@ func run(ctx context.Context, args []string) (runErr error) {
 	if err != nil {
 		return err
 	}
-	store, err := os.OpenRoot(cfg.MemoryDirectory)
+	store, err := openMemoryDirectory(cfg.MemoryDirectory)
 	if err != nil {
-		return errors.New("cannot open the configured memory directory")
+		return err
 	}
 	defer func() { runErr = errors.Join(runErr, store.Close()) }()
 	transport, err := actorauth.ProjectedControllerCredentials(cfg.Controller, actorauth.ControllerIdentityFiles{

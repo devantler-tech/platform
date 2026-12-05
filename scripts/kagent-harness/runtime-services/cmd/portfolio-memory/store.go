@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -50,13 +51,31 @@ type memoryReceipt struct {
 	SourceSession string `json:"sourceSession"`
 }
 
+func openMemoryDirectory(path string) (*os.Root, error) {
+	parent, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, errors.New("cannot open the shared memory volume")
+	}
+	defer func() { _ = parent.Close() }()
+	name := filepath.Base(path)
+	// The mounted volume grants group access. Keep the notes in a private child.
+	if err := parent.Mkdir(name, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, errors.New("cannot create the shared memory directory")
+	}
+	info, err := parent.Lstat(name)
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0o007 != 0 {
+		return nil, errors.New("the shared memory directory must deny access to other users")
+	}
+	directory, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, errors.New("cannot open the shared memory directory")
+	}
+	return directory, nil
+}
+
 func newPortfolioMemoryTool(resolver actorauth.Resolver, verify actorauth.Verifier, bindings []actorauth.Binding, directory *os.Root, audit *slog.Logger) (http.Handler, error) {
 	if directory == nil || audit == nil {
 		return nil, errors.New("shared memory requires a provisioned directory and proof logger")
-	}
-	info, err := directory.Stat(".")
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0o007 != 0 {
-		return nil, errors.New("the shared memory directory must deny access to other users")
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "portfolio-schedule-memory", Version: "1"}, nil)
 	mcp.AddTool(server, &mcp.Tool{
