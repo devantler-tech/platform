@@ -1054,11 +1054,13 @@ spec:
               }
               POLICY
 
-              # The kagent lane (devantler-tech/monorepo#4866) reads its Anthropic
-              # federation IDs (secret/apps/kagent/anthropic-federation) through
-              # the shared `external-secrets` ClusterSecretStore role.
+              # The shared External Secrets role projects the kagent federation
+              # and Claude subscription sign-in records.
               bao policy write app-kagent-readonly - <<'POLICY'
-              path "secret/data/apps/kagent/*" {
+              path "secret/data/apps/kagent/anthropic-federation" {
+                capabilities = ["read"]
+              }
+              path "secret/data/apps/kagent/claude-sign-in" {
                 capabilities = ["read"]
               }
               POLICY
