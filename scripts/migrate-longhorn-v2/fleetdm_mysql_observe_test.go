@@ -10,22 +10,28 @@ import (
 
 func TestFleetDMMySQLObservationRequiresConfirmedMainDispatch(t *testing.T) {
 	input := map[string]string{
-		"LONGHORN_V2_OPERATION": fleetDMMySQLObservationOperation,
-		"LONGHORN_V2_CONFIRM":   fleetDMMySQLObservationOperation,
-		"GITHUB_EVENT_NAME":     "workflow_dispatch",
-		"GITHUB_REF":            "refs/heads/main",
-		"GITHUB_RUN_ATTEMPT":    "1",
-		"GITHUB_ACTIONS":        "true",
-		"GITHUB_REPOSITORY":     "devantler-tech/platform",
-		"GITHUB_WORKFLOW_REF":   "devantler-tech/platform/.github/workflows/prepare-longhorn-v2-node.yaml@refs/heads/main",
-		"RUNNER_ENVIRONMENT":    "github-hosted",
-		"GITHUB_SHA":            strings.Repeat("a", 40),
-		"GITHUB_RUN_ID":         "12345678901",
+		"LONGHORN_V2_OPERATION":               fleetDMMySQLObservationOperation,
+		"LONGHORN_V2_CONFIRM":                 fleetDMMySQLObservationOperation,
+		"GITHUB_EVENT_NAME":                   "workflow_dispatch",
+		"GITHUB_REF":                          "refs/heads/main",
+		"GITHUB_RUN_ATTEMPT":                  "1",
+		"GITHUB_ACTIONS":                      "true",
+		"GITHUB_REPOSITORY":                   "devantler-tech/platform",
+		"GITHUB_WORKFLOW_REF":                 "devantler-tech/platform/.github/workflows/prepare-longhorn-v2-node.yaml@refs/heads/main",
+		"RUNNER_ENVIRONMENT":                  "github-hosted",
+		"GITHUB_SHA":                          strings.Repeat("a", 40),
+		"GITHUB_RUN_ID":                       "12345678901",
+		"LONGHORN_FLEETDM_OBSERVATION_SOURCE": strings.Repeat("b", 40),
 	}
 	get := func(key string) string { return input[key] }
 	if err := authorizeFleetDMMySQLObservation(get); err != nil {
 		t.Fatal(err)
 	}
+	input["LONGHORN_FLEETDM_OBSERVATION_SOURCE"] = ""
+	if err := authorizeFleetDMMySQLObservation(get); err == nil {
+		t.Fatal("the read requires a verified source from the production workflow")
+	}
+	input["LONGHORN_FLEETDM_OBSERVATION_SOURCE"] = strings.Repeat("b", 40)
 	input["LONGHORN_V2_DATABASE"] = "unrelated"
 	if err := authorizeFleetDMMySQLObservation(get); err == nil {
 		t.Fatal("an unrelated database selector must never be accepted")

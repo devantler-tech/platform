@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A queued read-only inventory may follow an unrelated main update after its tests.
+# A queued storage observation may follow an unrelated main update after its tests.
 set -euo pipefail
 
 refuse() {
@@ -9,10 +9,15 @@ refuse() {
 
 [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_EVENT_NAME:-}" == workflow_dispatch &&
   "${GITHUB_REF:-}" == refs/heads/main && "${GITHUB_REPOSITORY:-}" == devantler-tech/platform &&
-  "${GITHUB_RUN_ATTEMPT:-}" == 1 && "${LONGHORN_V2_OPERATION:-}" == inventory-v1-runtime &&
-  "${LONGHORN_V2_CONFIRM:-}" == inventory-v1-runtime && -n "${GH_TOKEN:-}" &&
+  "${GITHUB_RUN_ATTEMPT:-}" == 1 &&
+  "${LONGHORN_V2_CONFIRM:-}" == "${LONGHORN_V2_OPERATION:-}" &&
+  -z "${LONGHORN_V2_NODE:-}" && -z "${LONGHORN_V2_DATABASE:-}" && -n "${GH_TOKEN:-}" &&
   -n "${GITHUB_WORKSPACE:-}" && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]] ||
-  refuse 'the confirmed first-attempt inventory is required'
+  refuse 'the confirmed first-attempt observation is required'
+case "${LONGHORN_V2_OPERATION:-}" in
+  inventory-v1-runtime|observe-fleetdm-mysql-v2) ;;
+  *) refuse 'the operation cannot follow current main after dispatch' ;;
+esac
 
 checkout_git() {
   env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR \

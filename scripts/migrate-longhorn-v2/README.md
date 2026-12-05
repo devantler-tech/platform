@@ -65,6 +65,10 @@ running application schema and source binding, reserves an independent empty
 20 GiB V2 volume, and verifies three replica domains. It retires its own
 destination-only probe and proves the volume is detached.
 
+The queued source observation may use a newer signed main revision when every
+tested reader input and the protected workflow match the dispatch revision. Use
+the bound source reported by the workflow when checking the observation receipt.
+
 The stage record preserves the exact PVC, PV and Longhorn volume for the
 later cold copy. A terminal attempt can be resumed with the same verified
 source digest. Retain the original provider volume throughout the migration.

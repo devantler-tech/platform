@@ -56,7 +56,8 @@ type fleetDMMySQLSource struct {
 
 func authorizeFleetDMMySQLObservation(getenv func(string) string) error {
 	if getenv("LONGHORN_V2_OPERATION") != fleetDMMySQLObservationOperation ||
-		getenv("LONGHORN_V2_NODE") != "" || getenv("LONGHORN_V2_DATABASE") != "" {
+		getenv("LONGHORN_V2_NODE") != "" || getenv("LONGHORN_V2_DATABASE") != "" ||
+		!validBenchmarkOwner(getenv("GITHUB_RUN_ID"), getenv("LONGHORN_FLEETDM_OBSERVATION_SOURCE")) {
 		return errFleetDMMySQLSource
 	}
 	return authorizeWorkflow(getenv, fleetDMMySQLObservationOperation)
