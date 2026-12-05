@@ -177,7 +177,7 @@ jobs:
 
       - name: Inspect rendered disruption-budget selectors
         if: matrix.suite == 'pdb'
-        run: bash tests/testkube/run-pdb-suite.sh
+        run: BASE_SHA="$(git rev-parse --verify HEAD^)" bash tests/testkube/run-pdb-suite.sh
 
       - name: Verify repository workflow contracts
         if: matrix.suite == 'workflow-contracts'
