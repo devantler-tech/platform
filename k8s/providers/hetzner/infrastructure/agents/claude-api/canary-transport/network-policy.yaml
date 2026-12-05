@@ -1,0 +1,141 @@
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: claude-api-canary
+  namespace: agentic-engineer
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: claude-api-canary
+      app.kubernetes.io/component: private-agent-endpoint
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - {port: "8443", protocol: TCP}
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: claude-api-canary
+            app.kubernetes.io/component: private-agent-endpoint
+      toPorts:
+        - ports:
+            - {port: "18443", protocol: TCP}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: claude-api-canary
+            app.kubernetes.io/component: private-agent-endpoint
+      toPorts:
+        - ports:
+            - {port: "18443", protocol: TCP}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kagent
+            app.kubernetes.io/component: controller
+      toPorts:
+        - ports:
+            - {port: "8083", protocol: TCP}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kagent-credentials
+            app.kubernetes.io/name: anthropic-proxy
+      toPorts:
+        - ports:
+            - {port: "8080", protocol: TCP}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: ate-idp-server
+      toPorts:
+        - ports:
+            - {port: "8443", protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-claude-canary-controller-reads
+  namespace: kagent
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: controller
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: agentic-engineer
+            app.kubernetes.io/name: claude-api-canary
+            app.kubernetes.io/component: private-agent-endpoint
+      toPorts:
+        - ports:
+            - {port: "8083", protocol: TCP}
+          rules:
+            http:
+              - method: "^POST$"
+                path: '^/kagent[.]api[.]v1[.]AgentIdentityService/ResolveAgentIdentity$'
+              - method: "^POST$"
+                path: '^/kagent[.]api[.]v1[.]ScheduledRunService/ListScheduledRunExecutions$'
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-claude-canary-messages
+  namespace: kagent-credentials
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: anthropic-proxy
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: agentic-engineer
+            app.kubernetes.io/name: claude-api-canary
+            app.kubernetes.io/component: private-agent-endpoint
+      toPorts:
+        - ports:
+            - {port: "8080", protocol: TCP}
+          rules:
+            http:
+              - method: "^POST$"
+                path: '^/v1/messages$'
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-claude-canary-actor-keys
+  namespace: ate-system
+spec:
+  endpointSelector:
+    matchLabels:
+      app: ate-idp-server
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: agentic-engineer
+            app.kubernetes.io/name: claude-api-canary
+            app.kubernetes.io/component: private-agent-endpoint
+      toPorts:
+        - ports:
+            - {port: "8443", protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: claude-api-canary
+  namespace: ate-system
+spec:
+  endpointSelector:
+    matchLabels:
+      app: atenet-egress
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: agentic-engineer
+            app.kubernetes.io/name: claude-api-canary
+            app.kubernetes.io/component: private-agent-endpoint
+      toPorts:
+        - ports:
+            - {port: "8443", protocol: TCP}
