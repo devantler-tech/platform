@@ -1,4 +1,4 @@
-# Allow the mail server to discover and verify the configured OIDC provider.
+# The relay verifies the TLS server name before forwarding to Dex.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -9,24 +9,11 @@ spec:
     matchLabels:
       app: private-mail
   egress:
-    - toFQDNs:
-        - matchName: dex.${domain}
-      toPorts:
-        - ports:
-            - port: "443"
-              protocol: TCP
-          serverNames:
-            - dex.${domain}
     - toEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: kube-system
-            k8s-app: kube-dns
+            k8s:io.kubernetes.pod.namespace: private-mail
+            app.kubernetes.io/name: private-mail-dex-relay
       toPorts:
         - ports:
-            - port: "53"
-              protocol: UDP
-            - port: "53"
+            - port: "8443"
               protocol: TCP
-          rules:
-            dns:
-              - matchName: dex.${domain}
