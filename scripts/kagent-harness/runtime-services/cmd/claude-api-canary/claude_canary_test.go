@@ -14,6 +14,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/devantler-tech/platform/kagent-runtime-services/internal/actorauth"
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -25,7 +26,7 @@ func TestNativeClaudeCanaryBindsBothSlotsAndRestoresReceipt(t *testing.T) {
 	second := first.Add(12 * time.Minute)
 	now := second.Add(5 * time.Second)
 	clock := func() time.Time { return now }
-	actor := actorBinding{"agentic-engineer", "agent-improver-claude-api", "agent-uid", "native-revision"}
+	actor := actorauth.Binding{Namespace: "agentic-engineer", Agent: "agent-improver-claude-api", UID: "agent-uid", Revision: "native-revision"}
 	token1 := actorTokenFixture(t, "kagent-agent-info", "claude-api-scheduled-canary")
 	token2 := actorTokenFixture(t, "kagent-agent-info", "claude-api-scheduled-canary")
 	otherAudience := actorTokenFixture(t, "kagent-agent-info", "codex-scheduled-canary")
@@ -50,8 +51,8 @@ func TestNativeClaudeCanaryBindsBothSlotsAndRestoresReceipt(t *testing.T) {
 		},
 		schedules: reader,
 		bindings: []scheduleBinding{
-			{actor.namespace, actor.agent, actor.uid, actor.revision, "approved-owner", "scheduled-only", sha256.Sum256([]byte(prompt)), first},
-			{actor.namespace, actor.agent, actor.uid, actor.revision, "approved-owner", "scheduled-only", sha256.Sum256([]byte(prompt)), second},
+			{actor.Namespace, actor.Agent, actor.UID, actor.Revision, "approved-owner", "scheduled-only", sha256.Sum256([]byte(prompt)), first},
+			{actor.Namespace, actor.Agent, actor.UID, actor.Revision, "approved-owner", "scheduled-only", sha256.Sum256([]byte(prompt)), second},
 		},
 	}
 	var sent atomic.Int32

@@ -1,4 +1,4 @@
-package main
+package actorauth
 
 import (
 	"context"
@@ -13,14 +13,17 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 )
 
-const substrateActorIssuer = "https://idp.ate-system.svc"
+// SubstrateIssuer is the private OIDC issuer for Substrate Actor tokens.
+const SubstrateIssuer = "https://idp.ate-system.svc"
 
-type actorTokenVerifier func(context.Context, string) bool
+// Verifier checks an Actor token's signature, claims, and audience.
+type Verifier func(context.Context, string) bool
 
-func newActorTokenVerifier(ctx context.Context, issuer string, client *http.Client) (actorTokenVerifier, error) {
+// NewVerifier discovers the issuer's keys and creates a verifier for the required audience.
+func NewVerifier(ctx context.Context, issuer, audience string, client *http.Client) (Verifier, error) {
 	origin, err := url.Parse(issuer)
 	if err != nil || origin.Scheme != "https" || origin.Hostname() == "" || origin.User != nil ||
-		origin.Path != "" || origin.RawQuery != "" || origin.ForceQuery || origin.Fragment != "" || client == nil {
+		origin.Path != "" || origin.RawQuery != "" || origin.ForceQuery || origin.Fragment != "" || client == nil || audience == "" {
 		return nil, errors.New("expected the private HTTPS Actor issuer")
 	}
 	discovery, cancel := context.WithTimeout(oidc.ClientContext(ctx, client), 3*time.Second)
@@ -33,7 +36,7 @@ func newActorTokenVerifier(ctx context.Context, issuer string, client *http.Clie
 		return nil, errors.New("cannot establish the Substrate Actor issuer and key endpoint")
 	}
 	verifier := provider.VerifierContext(oidc.ClientContext(ctx, client), &oidc.Config{
-		ClientID: claudeCanaryAudience, SupportedSigningAlgs: []string{"ES256", "RS256"},
+		ClientID: audience, SupportedSigningAlgs: []string{"ES256", "RS256"},
 	})
 	return func(ctx context.Context, raw string) bool {
 		token, err := verifier.Verify(ctx, raw)
@@ -46,7 +49,8 @@ func newActorTokenVerifier(ctx context.Context, issuer string, client *http.Clie
 	}, nil
 }
 
-func newIssuerClient(trustBundle string) *http.Client {
+// NewIssuerClient uses the projected CA for direct HTTPS requests to the issuer.
+func NewIssuerClient(trustBundle string) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	transport.DialTLSContext = func(ctx context.Context, network, address string) (net.Conn, error) {
