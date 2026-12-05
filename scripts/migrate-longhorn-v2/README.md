@@ -43,6 +43,32 @@ through interrupted attempts. After a RustFS restart, obtain a fresh
 observation of the same original claim, PV and Longhorn volume before
 resuming the stage.
 
+## RustFS cutover and recovery
+
+Use `migrate-rustfs-v2:<successful-stage-run>` on protected main with the
+node and database fields empty. The workflow rebinds the exact source
+and detached destination, a completed Velero transfer, and an authenticated
+object read through the current RustFS Pod. It records the running
+process's shutdown marker before pausing Helm and records the successful
+container exit before releasing the old Pod. The rootless copier mounts
+the original read-only and verifies both filesystem copies.
+
+The workflow repoints the stopped Deployment only after the checksum is
+recorded and both volumes have detached. Admission permits only the
+expected ReplicaSet controller to start the destination writer. The
+serving check verifies the new process, three native V2 replica domains,
+the exact API endpoint, and the original authenticated object witness.
+The original claim remains retained. Helm stays paused until the reviewed
+desired configuration names the V2 claim.
+
+Use `resume-rustfs-v2:<stage-run>:<interrupted-run>` for a terminal,
+interrupted attempt with known custody. Use
+`restore-rustfs-original:<stage-run>:<interrupted-run>` after a proven
+original stop while the journal still precedes `v2-start-requested`. That
+recovery restores one writer on the original claim and leaves the V2
+destination detached. At and after `v2-start-requested`, recover the V2
+writer and keep the original retained for independent recovery.
+
 ## FleetDM MySQL staging
 
 Run `observe-fleetdm-mysql-v2` on protected main after the original provider
