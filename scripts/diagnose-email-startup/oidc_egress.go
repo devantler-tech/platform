@@ -61,7 +61,7 @@ func classifyOIDCEgress(data []byte, source netip.Addr, destinations []netip.Add
 			return oidcEgressCounts{}, errOIDCEgress
 		}
 		switch {
-		case flow.Verdict == "DROPPED" && flow.Reason == "POLICY_DENIED":
+		case flow.Verdict == "DROPPED" && (flow.Reason == "POLICY_DENIED" || flow.Reason == "POLICY_DENY"):
 			counts.PolicyDenied++
 		case flow.Verdict == "DROPPED":
 			counts.OtherDrop++

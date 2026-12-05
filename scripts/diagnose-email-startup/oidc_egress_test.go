@@ -17,8 +17,9 @@ func TestOIDCEgressCountsOnlyBoundSYNs(t *testing.T) {
 	destinations := []netip.Addr{netip.MustParseAddr("203.0.113.8")}
 	proxied := strings.Replace(oidcSYNFixture, `"verdict":"DROPPED","drop_reason_desc":"POLICY_DENIED"`, `"verdict":"FORWARDED","trace_observation_point":"TO_PROXY"`, 1)
 	onWire := strings.Replace(proxied, "TO_PROXY", "TO_NETWORK", 1)
-	got, err := classifyOIDCEgress([]byte(oidcSYNFixture+"\n"+proxied+"\n"+onWire), source, destinations, "worker-1", since, until)
-	if err != nil || got != (oidcEgressCounts{PolicyDenied: 1, Proxy: 1, Network: 1}) {
+	explicitDeny := strings.Replace(oidcSYNFixture, "POLICY_DENIED", "POLICY_DENY", 1)
+	got, err := classifyOIDCEgress([]byte(oidcSYNFixture+"\n"+explicitDeny+"\n"+proxied+"\n"+onWire), source, destinations, "worker-1", since, until)
+	if err != nil || got != (oidcEgressCounts{PolicyDenied: 2, Proxy: 1, Network: 1}) {
 		t.Fatalf("expected bounded counts, got %+v and %v", got, err)
 	}
 	for _, fixture := range []string{
