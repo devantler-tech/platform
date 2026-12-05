@@ -12,9 +12,9 @@ case "$mode" in
     ;;
 esac
 
-apt-get update
+apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update
 # The snapshot selection fixture uses POSIX awk interval expressions.
-apt-get install -y --no-install-recommends age docker.io gawk shellcheck zip
+apt-get -o Acquire::Retries=3 install -y --no-install-recommends age docker.io gawk shellcheck zip
 bash tests/testkube/install-jq.sh
 
 # Preserve the verified kubectl used by Platform's native CI regressions.
