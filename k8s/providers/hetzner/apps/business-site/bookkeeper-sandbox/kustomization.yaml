@@ -1,5 +1,8 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - oci-repository.yaml
-  - flux-kustomization.yaml
+  # Rendered from deploy/bookkeeper/dev at Business Site v3.75.0.
+  # Source: 75abe99e35033de5e11cf5622236adeeb2d29d26
+  # Published package: sha256:8ef6abc756086b24f417fbf675ddf5baa2ddc1bc1763968c9aa74afa8cd41e7c
+  # Refresh by rendering the reviewed release so Platform can validate every object.
+  - bookkeeper-dev.yaml
