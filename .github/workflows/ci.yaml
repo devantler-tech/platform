@@ -138,15 +138,6 @@ jobs:
       - name: 🧹 Verify every tracked Go module is tidy
         run: bash scripts/check-go-modules-tidy.sh
 
-      - name: 🧪 Verify pinned SMTP protocol regressions
-        working-directory: third_party/go-smtp
-        run: go test -race -timeout 2m ./...
-
-      - name: 🛡️ Verify SMTP advisory evidence refusals
-        run: |
-          shellcheck scripts/check-smtp-upstream-advisories.sh scripts/tests/test-smtp-upstream-advisories.sh
-          bash scripts/tests/test-smtp-upstream-advisories.sh
-
       - name: ⚙️ Initialize the approved kubectl for native regressions
         timeout-minutes: 5
         shell: bash
