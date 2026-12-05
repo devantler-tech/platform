@@ -583,7 +583,7 @@ for mode in pending late-run; do
   run_retirement "${mode}" >"${work}/retirement-$mode.out" ||
     fail "retirement did not close admission while accepted executions continued on ${mode}"
   [[ "$(grep -c '^pause ' "${work}/retirement-$mode/writes")" == 1 &&
-    "$(grep -c '^retire ' "${work}/retirement-$mode/writes")" == 4 ]] ||
+  "$(grep -c '^retire ' "${work}/retirement-$mode/writes")" == 4 ]] ||
     fail "retirement did not close the four schedules on ${mode}"
   grep -q 'retained Sessions.*4 accepted executions still active' "${work}/retirement-$mode.out" ||
     fail "retirement did not distinguish closed admission from settlement on ${mode}"
