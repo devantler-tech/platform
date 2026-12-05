@@ -281,6 +281,7 @@ lane_must_be_on
 # add arbitrary tools or servers, or end the arguments set below.
 lane_given=""
 lane_mcp_given=""
+lane_permission_prompt=""
 lane_resumed=0
 lane_state_stream=0
 lane_left=$#
@@ -342,6 +343,16 @@ while [ "${lane_left}" -gt 0 ]; do
         lane_mcp_given="${lane_value}"
       fi
       ;;
+    --permission-prompt-tool)
+      if [ -n "${lane_memory_mcp_url}" ]; then
+        if [ -n "${lane_permission_prompt}" ] || [ "${lane_value}" != mcp__kagent_hitl__approve ]; then
+          echo 'claude: shared memory requires the native kagent permission prompt tool' >&2
+          exit 1
+        fi
+        lane_permission_prompt="${lane_value}"
+      fi
+      set -- "$@" "${lane_arg}" "${lane_value}"
+      ;;
     --resume)
       if [ "${lane_resumed}" = 1 ] || [ -z "${lane_value}" ]; then
         echo "claude: not exactly one session to go on with; nothing was run" >&2
@@ -377,19 +388,31 @@ if [ -n "${lane_role}" ]; then
   set -- "$@" --agent "agentic-engineering:${lane_role}"
 fi
 if [ -n "${lane_memory_mcp_url}" ]; then
-  # Claude exposes every tool on a bound server. Forward only the dedicated
-  # memory server, with the credential placeholder that Substrate replaces.
+  # Claude exposes every tool on a bound server. Accept the dedicated memory
+  # server and the local broker kagent attaches to its permission tool. Keep
+  # the broker's ephemeral credential in the adapter's file, outside argv.
   if [ ! -f "${lane_mcp_given}" ] ||
-    ! lane_memory_json="$(jq -ces --arg url "${lane_memory_mcp_url}" --arg authorization "Bearer ${lane_placeholder}" '
+    ! lane_memory_config="$(jq -cser --arg url "${lane_memory_mcp_url}" --arg authorization "Bearer ${lane_placeholder}" \
+      --arg path "${lane_mcp_given}" --arg permission "${lane_permission_prompt}" '
       {type: "http", url: $url, headers: {Authorization: $authorization}} as $expected |
       select(length == 1 and ($url | test("^https://portfolio-memory\\.internal-agents\\.[a-z0-9.-]+/mcp$"))
         and .[0].mcpServers["portfolio-schedule-memory"] == $expected) |
-      {mcpServers: {"portfolio-schedule-memory": $expected}}
+      if $permission == "" then
+        {mcpServers: {"portfolio-schedule-memory": $expected}}
+      else
+        .[0] | select(($path | startswith("/")) and keys == ["mcpServers"]
+          and (.mcpServers | keys) == ["kagent_hitl", "portfolio-schedule-memory"]) |
+        .mcpServers.kagent_hitl |
+        select(keys == ["headers", "type", "url"] and .type == "http" and (.headers | keys) == ["Authorization"]
+          and (.headers.Authorization | test("^Bearer [a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"))) |
+        .url | capture("^http://127\\.0\\.0\\.1:(?<port>[1-9][0-9]{0,4})/mcp$") |
+        select((.port | tonumber) <= 65535) | $path
+      end
     ' "${lane_mcp_given}" 2>/dev/null)"; then
     echo 'claude: the controller did not supply the reviewed shared memory binding' >&2
     exit 1
   fi
-  set -- "$@" --mcp-config "${lane_memory_json}"
+  set -- "$@" --mcp-config "${lane_memory_config}"
 fi
 
 lane_prepare_prompt_run
