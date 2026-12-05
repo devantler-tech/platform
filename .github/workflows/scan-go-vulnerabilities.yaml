@@ -30,6 +30,15 @@ name: Scan Go Vulnerabilities
       - scripts/judge-go-vulnerability-scan.sh
       - scripts/tests/test-check-go-vulnerability-inventory.sh
       - scripts/tests/test-judge-go-vulnerability-scan.sh
+      - tests/repository/validate-go-vulnerability-inventory.sh
+      - tests/testkube/workflows/go-vulnerability-inventory.yaml
+      - tests/testkube/run-go-vulnerability-inventory-suite.sh
+      - tests/testkube/run-checked-workflow.sh
+      - tests/testkube/prepare-runner-environment.sh
+      - tests/testkube/start-runner.sh
+      - tests/testkube/runner-values.yaml
+      - tests/testkube/stop-runner.sh
+      - tests/testkube/record-runner-diagnostics.sh
       - .github/workflows/scan-go-vulnerabilities.yaml
   schedule:
     - cron: "37 5 * * *" # Daily at 05:37 UTC
@@ -46,10 +55,12 @@ concurrency:
 jobs:
   inventory:
     name: 🧾 Check the Go module inventory
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: read
+    env:
+      KUBE_CONTEXT: kind-platform-testkube
     outputs:
       modules: ${{ steps.matrix.outputs.modules }}
     steps:
@@ -58,30 +69,40 @@ jobs:
         with:
           persist-credentials: false
 
-      # The judge's regressions read their throwaway modules with go list.
-      - name: ⚙️ Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - name: Prepare the isolated runner environment
+        env:
+          KSAIL_VERSION: "7.216.59"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash tests/testkube/prepare-runner-environment.sh
+
+      - name: Start the isolated Kubernetes cluster
+        run: bash tests/testkube/start-runner.sh
+
+      - name: Set up the Testkube CLI
+        uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1
         with:
-          go-version-file: go.mod
-          cache: false
+          version: "2.16.0"
+          namespace: testkube
 
-      - name: 🧪 Test the inventory check and the scan judge
-        run: |
-          set -euo pipefail
-          shellcheck scripts/check-go-vulnerability-inventory.sh scripts/judge-go-vulnerability-scan.sh \
-            scripts/tests/test-check-go-vulnerability-inventory.sh scripts/tests/test-judge-go-vulnerability-scan.sh
-          bash scripts/tests/test-check-go-vulnerability-inventory.sh
-          bash scripts/tests/test-judge-go-vulnerability-scan.sh
-
-      - name: 🧾 Require a row for every tracked Go module
-        run: bash scripts/check-go-vulnerability-inventory.sh
-
-      - name: 🗂️ Build the scan matrix
+      - name: Verify the module inventory and scan judge in Testkube
         id: matrix
-        run: |
-          set -euo pipefail
-          modules="$(bash scripts/check-go-vulnerability-inventory.sh --matrix)"
-          printf 'modules=%s\n' "$modules" >>"$GITHUB_OUTPUT"
+        run: bash tests/testkube/run-go-vulnerability-inventory-suite.sh
+
+      - name: Record Kubernetes status after failure
+        if: failure()
+        run: bash tests/testkube/record-runner-diagnostics.sh
+
+      - name: Retain the module inventory and judge evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-vulnerability-inventory-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/testkube-results/
+          retention-days: 7
+
+      - name: Delete the isolated cluster
+        if: always()
+        run: bash tests/testkube/stop-runner.sh
 
   scan:
     name: 🛡️ Scan ${{ matrix.directory }}
