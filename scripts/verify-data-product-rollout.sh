@@ -696,8 +696,8 @@ check() {
   return "$result"
 }
 
-# shellcheck source=tests/e2e/data-product-http.lib.sh
-source "$root/tests/e2e/data-product-http.lib.sh"
+# shellcheck source=tests/e2e/data-product-http.sh
+source "$root/tests/e2e/data-product-http.sh"
 # quiet_public_checks prevents response details from reaching the rollout receipt.
 quiet_public_checks() { public_checks >/dev/null 2>&1; }
 # name_changes: which parts of the rollout differ between the two snapshots, as

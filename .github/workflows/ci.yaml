@@ -371,7 +371,7 @@ jobs:
               - 'scripts/tests/lib/helm-pull.lib.sh'
               - 'scripts/tests/test-data-product-runtime-digests.sh'
               - 'scripts/verify-data-product-rollout.sh'
-              - 'tests/e2e/data-product-http.lib.sh'
+              - 'tests/e2e/data-product-http.sh'
               - 'scripts/tests/test-oauth2-proxy-sso-redirects.sh'
               - 'scripts/tests/test-customer-login-navigation.sh'
               - 'scripts/tests/longhorn-ui-readonly/**'
