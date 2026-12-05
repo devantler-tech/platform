@@ -333,8 +333,6 @@ jobs:
       id-token: write # mint OIDC token for cosign keyless signing (Fulcio + Rekor)
       attestations: write # write SBOM + SLSA provenance attestations (see deploy-prod action)
       actions: read # read a prior run attempt status, to prove an interrupted ARC retirement owner is dead (deploy-prod retire-arc-pool.sh)
-    outputs:
-      data_product_digest: ${{ steps.production-deploy.outputs.data-product-digest }}
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -349,7 +347,6 @@ jobs:
           cache: false
 
       - name: 🚀 Deploy to Production
-        id: production-deploy
         # The deploy logic (push → sign → attest → reconcile → cluster update)
         # is shared with ci.yaml's merge-queue deploy via this composite action,
         # so the two paths can never drift. Secrets are passed as inputs because
@@ -371,9 +368,9 @@ jobs:
   data-product-e2e:
     name: Verify the deployed public data products
     needs: deploy-prod
-    if: needs.deploy-prod.outputs.data_product_digest != ''
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/testkube.yaml # zizmor: ignore[self-repository]
     with:
-      manifest-digest: ${{ needs.deploy-prod.outputs.data_product_digest }}
+      deployment-job: "🚀 Deploy to Production"

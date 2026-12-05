@@ -21,10 +21,10 @@ For live public tests, the [production test Kustomization](../../k8s/clusters/pr
 selects the [Hetzner suites](../../k8s/providers/hetzner/tests). Actions applies
 that Kustomization to the disposable runner's cluster. Download
 `testkube-data-product-e2e-*` for the public HTTP verdicts and tested commit.
-Automatic runs compare the digest from the protected rollout verification
-with the current publication before and after the probes. The run summary
-records when a newer deployment supersedes those results. Manual runs use
-the feature flags from the selected ref.
+Automatic runs resolve the staged manifest from the successful protected
+deployment attempt and compare it with the current publication before and
+after the probes. The run summary records when a newer deployment supersedes
+those results. Manual runs use the feature flags from the selected ref.
 
 ## Add an end-to-end suite
 

@@ -4460,7 +4460,6 @@ jobs:
     # Every other outcome leaves it empty, which keeps the heal's normal path.
     outputs:
       stopped_before_production: ${{ steps.production-outcome.outputs.stopped_before_production }}
-      data_product_digest: ${{ steps.production-deploy.outputs.data-product-digest }}
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -4566,14 +4565,13 @@ jobs:
   data-product-e2e:
     name: Verify the deployed public data products
     needs: [deploy-prod, merge-group-queue-membership]
-    if: >-
-      needs.merge-group-queue-membership.outputs.evicted == 'false' &&
-      needs.deploy-prod.outputs.data_product_digest != ''
+    if: needs.merge-group-queue-membership.outputs.evicted == 'false'
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/testkube.yaml # zizmor: ignore[self-repository]
     with:
-      manifest-digest: ${{ needs.deploy-prod.outputs.data_product_digest }}
+      deployment-job: "🚀 Deploy to Prod"
 
   heal-prod-on-failure:
     name: 🩹 Heal Prod (restore main after an unsuccessful or evicted merge-group deploy)
