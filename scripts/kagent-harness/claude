@@ -335,18 +335,18 @@ while [ "${lane_left}" -gt 0 ]; do
     --mcp-config)
       if [ -z "${lane_role}" ]; then
         set -- "$@" "${lane_arg}" "${lane_value}"
-      elif [ -n "${lane_memory_mcp_url}" ]; then
+      else
         if [ -n "${lane_mcp_given}" ] || [ -z "${lane_value}" ]; then
-          echo 'claude: shared memory requires one controller MCP configuration' >&2
+          echo 'claude: the bound role requires one controller MCP configuration' >&2
           exit 1
         fi
         lane_mcp_given="${lane_value}"
       fi
       ;;
     --permission-prompt-tool)
-      if [ -n "${lane_memory_mcp_url}" ]; then
+      if [ -n "${lane_role}" ]; then
         if [ -n "${lane_permission_prompt}" ] || [ "${lane_value}" != mcp__kagent_hitl__approve ]; then
-          echo 'claude: shared memory requires the native kagent permission prompt tool' >&2
+          echo 'claude: the bound role requires the native kagent permission prompt tool' >&2
           exit 1
         fi
         lane_permission_prompt="${lane_value}"
@@ -387,21 +387,23 @@ fi
 if [ -n "${lane_role}" ]; then
   set -- "$@" --agent "agentic-engineering:${lane_role}"
 fi
-if [ -n "${lane_memory_mcp_url}" ]; then
-  # Claude exposes every tool on a bound server. Accept the dedicated memory
-  # server and the local broker kagent attaches to its permission tool. Keep
-  # the broker's ephemeral credential in the adapter's file, outside argv.
+if [ -n "${lane_memory_mcp_url}${lane_permission_prompt}" ]; then
+  # Claude exposes every tool on a bound server. Accept only the configured
+  # memory server and the local approval broker. Keep the broker's ephemeral
+  # credential in the adapter's file, outside argv.
   if [ ! -f "${lane_mcp_given}" ] ||
-    ! lane_memory_config="$(jq -cser --arg url "${lane_memory_mcp_url}" --arg authorization "Bearer ${lane_placeholder}" \
+    ! lane_mcp_config="$(jq -cser --arg url "${lane_memory_mcp_url}" --arg authorization "Bearer ${lane_placeholder}" \
       --arg path "${lane_mcp_given}" --arg permission "${lane_permission_prompt}" '
       {type: "http", url: $url, headers: {Authorization: $authorization}} as $expected |
-      select(length == 1 and ($url | test("^https://portfolio-memory\\.internal-agents\\.[a-z0-9.-]+/mcp$"))
-        and .[0].mcpServers["portfolio-schedule-memory"] == $expected) |
+      select(length == 1) | .[0] |
+      select($url == "" or
+        (($url | test("^https://portfolio-memory\\.internal-agents\\.[a-z0-9.-]+/mcp$")) and
+          .mcpServers["portfolio-schedule-memory"] == $expected)) |
       if $permission == "" then
         {mcpServers: {"portfolio-schedule-memory": $expected}}
       else
-        .[0] | select(($path | startswith("/")) and keys == ["mcpServers"]
-          and (.mcpServers | keys) == ["kagent_hitl", "portfolio-schedule-memory"]) |
+        (if $url == "" then ["kagent_hitl"] else ["kagent_hitl", "portfolio-schedule-memory"] end) as $servers |
+        select(($path | startswith("/")) and keys == ["mcpServers"] and (.mcpServers | keys) == $servers) |
         .mcpServers.kagent_hitl |
         select(keys == ["headers", "type", "url"] and .type == "http" and (.headers | keys) == ["Authorization"]
           and (.headers.Authorization | test("^Bearer [a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"))) |
@@ -409,10 +411,10 @@ if [ -n "${lane_memory_mcp_url}" ]; then
         select((.port | tonumber) <= 65535) | $path
       end
     ' "${lane_mcp_given}" 2>/dev/null)"; then
-    echo 'claude: the controller did not supply the reviewed shared memory binding' >&2
+    echo 'claude: the controller did not supply the reviewed MCP bindings' >&2
     exit 1
   fi
-  set -- "$@" --mcp-config "${lane_memory_config}"
+  set -- "$@" --mcp-config "${lane_mcp_config}"
 fi
 
 lane_prepare_prompt_run

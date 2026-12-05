@@ -586,6 +586,27 @@ LANE_AGENT_ROLE=agent-improver LANE_MEMORY_MCP_URL="${memory_mcp}" STUB_CAPTURE_
   fail 'shared memory displaced the native approval broker or moved its token into the arguments'
 cmp "${broker_path}" "${work}/memory-native-broker/mcp.json" || fail 'the native approval configuration changed'
 
+broker_only_path="${work}/native-broker.json"
+jq 'del(.mcpServers["portfolio-schedule-memory"])' "${broker_path}" >"${broker_only_path}"
+for role in agentic-engineer agent-improver; do
+  run_name="approval-${role}"
+  LANE_AGENT_ROLE="${role}" STUB_CAPTURE_MCP=1 \
+    call "${run_name}" "${sign_in}" -p --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${broker_only_path}"
+  [[ "${status}" == 0 && "$(cat "${work}/${run_name}/mcp-arg" 2>/dev/null)" == "${broker_only_path}" ]] ||
+    fail "the ${role} dropped the native approval broker before shared memory was bound"
+  cmp "${broker_only_path}" "${work}/${run_name}/mcp.json" || fail 'the native approval configuration changed'
+done
+
+LANE_AGENT_ROLE=agent-improver call approval-unexpected-memory "${sign_in}" -p \
+  --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${broker_path}"
+[[ "${status}" != 0 && ! -e "${work}/approval-unexpected-memory/args" ]] ||
+  fail 'a role without shared memory accepted an additional MCP server'
+
+LANE_AGENT_ROLE=agent-improver call approval-wrong-tool "${sign_in}" -p \
+  --permission-prompt-tool mcp__other__approve --mcp-config "${broker_only_path}"
+[[ "${status}" != 0 && ! -e "${work}/approval-wrong-tool/args" ]] ||
+  fail 'a role without shared memory accepted a different approval tool'
+
 for invalid in wrong-host wrong-port other-server missing-broker; do
   case "${invalid}" in
     wrong-host) filter='.mcpServers.kagent_hitl.url = "http://example.invalid:8123/mcp"' ;;
