@@ -117,6 +117,19 @@ USER 65532:65532
 RUN codex --version
 HEALTHCHECK NONE
 
+FROM docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS canary-gate-build
+WORKDIR /src
+COPY canary-gate/go.mod canary-gate/go.sum ./
+RUN go mod download
+COPY canary-gate/*.go ./
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /kagent-canary-gate .
+
+FROM scratch AS canary-gate
+COPY --from=canary-gate-build /kagent-canary-gate /usr/local/bin/kagent-canary-gate
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/kagent-canary-gate"]
+HEALTHCHECK NONE
+
 FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2 AS claude
 
 USER 0

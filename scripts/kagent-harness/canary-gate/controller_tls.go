@@ -1,0 +1,96 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"google.golang.org/grpc/credentials"
+)
+
+type ControllerIdentityFiles struct {
+	TrustBundle      string
+	CredentialBundle string
+}
+
+func projectedControllerCredentials(controller string, files ControllerIdentityFiles) (*projectedTLS, error) {
+	host, err := controllerHostname(controller)
+	if err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(files.TrustBundle) || !filepath.IsAbs(files.CredentialBundle) {
+		return nil, errors.New("the projected controller trust and credential paths must be absolute")
+	}
+	// Substrate's ServiceDNS signer names the Service as name.namespace.svc.
+	// Dialing its FQDN avoids ambiguous DNS search paths.
+	serverName := host
+	if strings.HasSuffix(host, ".svc.cluster.local") {
+		serverName = strings.TrimSuffix(host, ".cluster.local")
+	}
+	return &projectedTLS{controller: controller, serverName: serverName, files: files}, nil
+}
+
+type projectedTLS struct {
+	controller string
+	serverName string
+	files      ControllerIdentityFiles
+}
+
+func (c *projectedTLS) load() (*tls.Config, error) {
+	bundle, err := os.ReadFile(c.files.TrustBundle)
+	if err != nil {
+		return nil, errors.New("cannot read the controller trust bundle")
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(bundle) {
+		return nil, errors.New("the controller trust bundle has no CA certificate")
+	}
+	pem, err := os.ReadFile(c.files.CredentialBundle)
+	if err != nil {
+		return nil, errors.New("cannot read the projected controller client identity")
+	}
+	identity, err := tls.X509KeyPair(pem, pem)
+	if err != nil {
+		return nil, errors.New("the projected controller client identity is invalid")
+	}
+	return &tls.Config{
+		RootCAs: roots, Certificates: []tls.Certificate{identity},
+		ServerName: c.serverName, MinVersion: tls.VersionTLS12,
+	}, nil
+}
+
+func (c *projectedTLS) ClientHandshake(ctx context.Context, authority string, raw net.Conn) (net.Conn, credentials.AuthInfo, error) {
+	if authority != c.serverName && authority != c.controller {
+		return nil, nil, errors.New("the controller transport authority does not match the configured Service")
+	}
+	config, err := c.load()
+	if err != nil {
+		return nil, nil, err
+	}
+	return credentials.NewTLS(config).ClientHandshake(ctx, c.serverName, raw)
+}
+
+func (c *projectedTLS) ServerHandshake(net.Conn) (net.Conn, credentials.AuthInfo, error) {
+	return nil, nil, errors.New("controller credentials only support outgoing connections")
+}
+
+func (c *projectedTLS) Info() credentials.ProtocolInfo {
+	return credentials.ProtocolInfo{SecurityProtocol: "tls"}
+}
+
+func (c *projectedTLS) Clone() credentials.TransportCredentials {
+	copy := *c
+	return &copy
+}
+
+func (c *projectedTLS) OverrideServerName(name string) error {
+	if name != c.serverName {
+		return errors.New("the configured controller TLS server name cannot be overridden")
+	}
+	return nil
+}

@@ -1,0 +1,26 @@
+# Claude API canary gate
+
+The native kagent Anthropic client sends its Actor token to this service. The gate
+verifies the Actor and the exact running schedule before admitting one fixed
+Messages request per approved slot. It records an attempt before forwarding
+inference. The second slot restores the first receipt and verifies the first
+scheduler execution succeeded.
+
+Run `kagent-canary-gate /path/to/config.json` with these fields.
+
+| Field | Value |
+| --- | --- |
+| `controller` | DNS name and port of the private, TLS-authenticated controller endpoint |
+| `controllerTrust`, `controllerIdentity` | Absolute paths to the trust PEM and combined client certificate and key PEM |
+| `schedulerToken` | Absolute path to the projected token for the schedule owner |
+| `agentUid`, `runtimeRevision` | UID and revision of the deployed native Claude API Improver |
+| `scheduleId`, `scheduleOwner` | Exact scheduler record ID and authenticated owner |
+| `first`, `second` | Two approved UTC firing times in RFC 3339 format |
+| `receiptDirectory` | Private persistent directory owned by the gate, mode `0700` |
+| `tlsCert`, `tlsKey` | Absolute paths to the gate's TLS certificate and key |
+
+Use the signed image from the existing kagent publisher. The gate listens over
+HTTPS on port 8443. The native ModelConfig uses `stream: false`, a 256-token
+output cap, and Actor token audiences `claude-api-scheduled-canary` and
+`kagent-agent-info`. Restrict access to the existing Messages-only Workload
+Identity proxy. Keep the two-slot receipt directory for post-run readback.
