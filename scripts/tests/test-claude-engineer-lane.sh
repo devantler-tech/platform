@@ -79,13 +79,12 @@ object AgentTemplate claude-subscription | holds 'the shared template uses a dif
 kubectl kustomize "${lane}/.." >"${work}/catalog.yaml"
 yq -N -o=json -I=0 '
   select(.metadata.namespace == "agentic-engineer")
-  | select((.metadata.name == "agentic-engineer" and (.kind == "Agent" or .kind == "AgentTemplate"))
-    or (.kind == "Harness" and .metadata.name == "claude-api")
-    or (.kind == "ModelConfig" and .metadata.name == "claude-api"))
+  | select((.kind == "Agent" and .metadata.name == "agentic-engineer-claude-api")
+    or ((.kind == "AgentTemplate" or .kind == "Harness" or .kind == "ModelConfig") and .metadata.name == "claude-api"))
 ' "${work}/catalog.yaml" |
   jq -se --arg image "${image}" --arg plugin "${plugin_image}" '
     length == 4 and
-    any(.[]; .kind == "Agent" and .spec.template.ref.name == "agentic-engineer" and .spec.harnessRef.name == "claude-api"
+    any(.[]; .kind == "Agent" and .spec.template.ref.name == "claude-api" and .spec.harnessRef.name == "claude-api"
       and ([.spec.egressPolicyRefs[].name] | sort) == ["claude-api-github", "cluster-reader", "lane-store"]) and
     any(.[]; .kind == "AgentTemplate" and .spec.modelConfig.name == "claude-api"
       and .spec.plugins == [{"source": {"oci": $plugin, "path": "opt/agent-plugins/agentic-engineering"}}]) and
@@ -137,9 +136,8 @@ yq -o=json -I=0 'select(.kind == "ExternalSecret" and (.spec | has("dataFrom")))
   ' >/dev/null || fail 'the lane generates credentials outside its two state stores'
 object EgressPolicy claude-subscription-sign-in | holds 'the store is reached another way' ".spec == {\"destinations\": [{\"origin\": \"${store}\"}]}"
 # The roles share the provider template and harness, and keep their own store policies.
-for role in agentic-engineer agent-improver; do
-  binding="${role}-claude"
-  state_store="${binding}-lane-store"
+while IFS='|' read -r role binding; do
+  state_store="${role}-claude-lane-store"
   object Agent "${binding}" |
     holds "${role} does not resolve the shared binding and its own state policy" "
       .spec == {
@@ -180,7 +178,10 @@ for role in agentic-engineer agent-improver; do
   holds "${role} does not select its own role and origin in the shared harness" "
     [.[] | select(.agent == \$agent)] == [{agent:\$agent,role:\$role,origin:\$origin}]
   " --arg agent "agentic-engineer/${binding}" --arg role "${role}" --arg origin "${origin}" <<<"${bindings}"
-done
+done <<'ROLES'
+agentic-engineer|agent-engineer-claude-subscription
+agent-improver|agent-improver-claude-subscription
+ROLES
 # What production applies: the lane is in its layer, the gateway may reach the store, and no other egress
 # policy covers it. An origin is a whole host, or starts with one wildcard label.
 # Production is built from an artifact that holds no other files than these, so the layer must not need any.
@@ -203,10 +204,10 @@ yq -N -o=json -I=0 '
   | select(.metadata.namespace == "agentic-engineer")
 ' "${work}/infrastructure.yaml" | jq -se '
   (map([.kind, .metadata.name]) | sort) == ([
-    ["Agent","agentic-engineer"], ["Agent","agentic-engineer-claude"], ["Agent","agent-improver-claude"],
-    ["Agent","agent-improver-claude-api"],
-    ["AgentTemplate","agentic-engineer"], ["AgentTemplate","claude-subscription"], ["AgentTemplate","agent-improver-claude-api"],
-    ["Harness","claude-api"], ["Harness","claude-subscription"], ["Harness","claude-api-improver"]
+    ["Agent","agentic-engineer-claude-api"], ["Agent","agent-engineer-claude-subscription"],
+    ["Agent","agent-improver-claude-subscription"], ["Agent","agent-improver-claude-api"],
+    ["AgentTemplate","claude-api"], ["AgentTemplate","claude-subscription"], ["AgentTemplate","claude-api-improver-canary"],
+    ["Harness","claude-api"], ["Harness","claude-subscription"], ["Harness","claude-api-improver-canary"]
   ] | sort)
 ' >/dev/null || fail 'the infrastructure stage has an incomplete or duplicate catalog'
 api_canary_image="$(yq -er '.spec.workload.image' "${lane}/../claude-api/improver/harness.yaml")"
@@ -214,7 +215,7 @@ api_canary_image="$(yq -er '.spec.workload.image' "${lane}/../claude-api/improve
   fail 'the API Improver canary needs its own pinned harness image'
 yq -N -o=json -I=0 '
   select(.metadata.namespace == "agentic-engineer")
-  | select(.metadata.name == "agent-improver-claude-api" or .metadata.name == "claude-api-improver"
+  | select(.metadata.name == "agent-improver-claude-api" or .metadata.name == "claude-api-improver-canary"
     or ((.kind == "EgressPolicy" or .kind == "CiliumNetworkPolicy") and
       .metadata.name == "agent-improver-claude-api-lane-store"))
 ' "${work}/infrastructure.yaml" | jq -se --arg image "${api_canary_image}" '
@@ -222,7 +223,7 @@ yq -N -o=json -I=0 '
   ([.[] | select(.kind == "EgressPolicy") | .spec.destinations[]]) as $destinations |
   length == 5 and
   any(.[]; .kind == "Agent" and .spec == {
-    template:{ref:{name:"agent-improver-claude-api"}}, harnessRef:{name:"claude-api-improver"}, egressPolicyRefs:[{name:$store}]
+    template:{ref:{name:"claude-api-improver-canary"}}, harnessRef:{name:"claude-api-improver-canary"}, egressPolicyRefs:[{name:$store}]
   }) and
   any(.[]; .kind == "AgentTemplate" and .spec.modelConfig.name == "claude-api" and
     (.spec | has("tools") or has("plugins") | not)) and
@@ -258,8 +259,8 @@ yq -o=json -I=0 'select(.kind == "Agent" and .metadata.name == "agent-improver-c
   holds 'the API Improver can reach something other than its dedicated state store through an explicit policy' '
     .metadata.namespace == "agentic-engineer" and
     .spec.egressPolicyRefs == [{name:"agent-improver-claude-api-lane-store"}] and
-    .spec.harnessRef.name == "claude-api-improver" and .spec.template.ref.name == "agent-improver-claude-api"'
-yq -o=json -I=0 'select(.kind == "Harness" and .metadata.name == "claude-api-improver")' "${work}/infrastructure.yaml" |
+    .spec.harnessRef.name == "claude-api-improver-canary" and .spec.template.ref.name == "claude-api-improver-canary"'
+yq -o=json -I=0 'select(.kind == "Harness" and .metadata.name == "claude-api-improver-canary")' "${work}/infrastructure.yaml" |
   holds 'the API Improver state check must bind a schedule and keep its run windows disabled' '
     .spec.env | map({key:.name,value:.value}) | from_entries |
     keys == ["LANE_CLAUDE_API_CANARY_SCHEDULE_ID","LANE_CLAUDE_API_CANARY_STARTS","LANE_MEMORY_STORE_BINDINGS"] and

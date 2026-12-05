@@ -68,6 +68,10 @@ spec:
             - name: AGENT_NAMESPACE
               value: agentic-engineer
             - name: AGENT_NAME
+              value: agentic-engineer-claude-api
+            - name: KAGENT_PREDECESSOR_ID
+              value: "019a4620-b570-4f70-8ca9-c4f3e51a0ce1"
+            - name: KAGENT_PREDECESSOR_AGENT
               value: agentic-engineer
             # The pace uses each month's credit up (maintainer direction,
             # 2026-11-29; the monorepo's cadence guide, The kagent lane). Two

@@ -84,6 +84,11 @@ timeout="$(env_value EXECUTION_TIMEOUT)"
 # monorepo's cadence guide, The kagent lane; #6834).
 [[ "$(env_value SCHEDULE)" == '15 5,17 * * *' ]] ||
   fail "the schedule $(env_value SCHEDULE) is not the reviewed pace"
+[[ "$(env_value AGENT_NAME)" == agentic-engineer-claude-api ]] ||
+  fail 'the API schedule does not target the provider-named Agent'
+[[ "$(env_value KAGENT_PREDECESSOR_ID)" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ &&
+"$(env_value KAGENT_PREDECESSOR_AGENT)" == agentic-engineer ]] ||
+  fail 'the API schedule does not bind its predecessor'
 [[ -n "$(env_value TIME_ZONE)" && "$(env_value TIME_ZONE)" != Local ]] ||
   fail 'the time zone is not a fixed IANA zone, which kagent requires'
 request_id="$(yq "${container} | .env[] | select(.name == \"REQUEST_ID\") | .valueFrom.fieldRef.fieldPath" "${job}")"
@@ -117,6 +122,7 @@ case "${method}" in
     reply="${dir}/user.json"
     ;;
   ListScheduledRuns) reply="${dir}/list-$(grep -c '^ListScheduledRuns$' "${dir}/calls").json" ;;
+  GetScheduledRun) reply="${dir}/predecessor.json" ;;
   CreateScheduledRun) reply="${dir}/create.json" ;;
   UpdateScheduledRun) reply="${dir}/update.json" ;;
   GetTask)
@@ -168,7 +174,7 @@ scenario() { mkdir -p "${work}/$1" && printf '%s' "${work}/$1"; }
 # schedule <config>: a ScheduledRun as the API returns it, for the lane's agent.
 schedule() {
   jq -cn --argjson config "$1" --arg id "${2:-run-1}" '{id: $id, creator: "admin@kagent.dev",
-    agent: {namespace: "agentic-engineer", name: "agentic-engineer"}, config: $config,
+    agent: {namespace: "agentic-engineer", name: "agentic-engineer-claude-api"}, config: $config,
     etag: "etag-1", nextExecutionTime: null}'
 }
 # reply <schedule>: a create or update reply carrying one schedule.
@@ -190,10 +196,35 @@ expected="$(jq -cn --arg name "$(env_value NAME)" --arg schedule "$(env_value SC
   '{name: $name, schedule: $schedule, timeZone: $timeZone, prompt: $prompt, paused: $paused,
     executionTimeout: $timeout}')"
 [[ "${want}" == "${expected}" ]] || fail "the created config is not the manifest's: ${want}"
-[[ "$(jq -c .agent <<<"${created}")" == '{"namespace":"agentic-engineer","name":"agentic-engineer"}' ]] ||
-  fail "the schedule does not target the lane's agent: ${created}"
+[[ "$(jq -c .agent <<<"${created}")" == '{"namespace":"agentic-engineer","name":"agentic-engineer-claude-api"}' ]] ||
+  fail 'the schedule does not target the API Engineer Agent'
 [[ "$(jq -r .requestId <<<"${created}")" == job-uid-1 ]] || fail 'the create did not carry the Job uid'
 grep -q '^created scheduled run run-1: ' "${dir}/out" || fail "a create was not reported: $(cat "${dir}/out")"
+
+# An Agent change needs a successor schedule. Check the historical row by ID
+# before creating a record with its display name.
+predecessor="$(schedule "${want}" run-legacy | jq -c '
+  .agent.name = "agentic-engineer" | .config.paused = true | .deletedAt = "2026-12-05T12:00:00Z"
+')"
+replacement=(KAGENT_PREDECESSOR_ID=run-legacy KAGENT_PREDECESSOR_AGENT=agentic-engineer)
+for name in retired-predecessor unretired-predecessor wrong-predecessor; do
+  dir="$(scenario "${name}")"
+  printf '%s\n' '{"scheduledRuns":[]}' >"${dir}/list-1.json"
+  reply "$(schedule "${want}" run-successor)" >"${dir}/create.json"
+  case "${name}" in
+    unretired-predecessor) reply "$(jq -c 'del(.deletedAt)' <<<"${predecessor}")" >"${dir}/predecessor.json" ;;
+    wrong-predecessor) reply "$(jq -c '.agent.name = "other-agent"' <<<"${predecessor}")" >"${dir}/predecessor.json" ;;
+    retired-predecessor) reply "${predecessor}" >"${dir}/predecessor.json" ;;
+  esac
+done
+for name in unretired-predecessor wrong-predecessor; do
+  [[ "$(run "${name}" "${replacement[@]}")" != 0 &&
+  "$(calls "${name}" GetScheduledRun)" == 1 && "$(calls "${name}" CreateScheduledRun)" == 0 &&
+  "$(calls "${name}" UpdateScheduledRun)" == 0 ]] || fail 'an unverified predecessor allowed a schedule write'
+done
+[[ "$(run retired-predecessor "${replacement[@]}")" == 0 &&
+"$(request retired-predecessor GetScheduledRun)" == '{"scheduledRunId":"run-legacy"}' &&
+"$(calls retired-predecessor CreateScheduledRun)" == 1 ]] || fail 'a verified retirement did not allow the successor'
 
 token_file="${work}/scheduler-token"
 printf '%s\n' 'projected.token.fixture' >"${token_file}"
@@ -274,7 +305,7 @@ cat >"${dir}/task.json" <<'JSON'
 {"id":"task-1","contextId":"session-1","status":{"state":"TASK_STATE_FAILED","message":{"parts":[{"text":"API Error: 400 {\"error\":{\"details\":{\"error_code\":\"claude_code_version_too_old\"}}} private-task-result"}]}}}
 JSON
 [[ "$(run task-error)" == 0 ]] || fail 'the error read invalidated reconciliation'
-[[ "$(request task-error GetTask)" == '{"tenant":"agentic-engineer/agentic-engineer","id":"task-1","historyLength":0}' ]] ||
+[[ "$(request task-error GetTask)" == '{"tenant":"agentic-engineer/agentic-engineer-claude-api","id":"task-1","historyLength":0}' ]] ||
   fail 'the task read did not request exactly the linked task without its history'
 grep -q '^Scheduler task failure native-1: claude-client-version$' "${dir}/out" ||
   fail 'the native failure did not have the expected classification'
@@ -425,8 +456,10 @@ cat >"${work}/record-claude-entry.sh" <<'STUB'
 set -eu
 jq -cn --arg name "$NAME" --arg agent "$AGENT_NAME" --arg namespace "$AGENT_NAMESPACE" \
   --arg schedule "$SCHEDULE" --argjson paused "$PAUSED" --arg zone "$TIME_ZONE" \
+  --arg predecessor "$KAGENT_PREDECESSOR_ID" --arg old_agent "$KAGENT_PREDECESSOR_AGENT" \
   --arg request "$REQUEST_ID" --arg prompt "$PROMPT" \
-  '{name:$name,agent:$agent,namespace:$namespace,schedule:$schedule,paused:$paused,zone:$zone,request:$request,prompt:$prompt}'
+  '{name:$name,agent:$agent,namespace:$namespace,schedule:$schedule,paused:$paused,zone:$zone,request:$request,
+    prompt:$prompt,predecessor:$predecessor,oldAgent:$old_agent}'
 STUB
 claude_entrypoint="$(jq -er '.args[0]' <<<"${claude_container}")"
 shellcheck -s sh - <<<"${claude_entrypoint}"
@@ -440,13 +473,15 @@ for name in AGENT_NAMESPACE TIME_ZONE SCHEDULE_ENTRIES; do
 done
 claude_entries="$(env "${claude_environment[@]}" sh -ec "${claude_entrypoint}")"
 jq -es '
-  map([.name,.agent,.schedule]) == [
-    ["claude-daily-ai-assistant","agentic-engineer-claude","50 * * * *"],
-    ["claude-agentic-engineer-2","agentic-engineer-claude","20 * * * *"],
-    ["claude-agent-improver","agent-improver-claude","0 0,6,12,18 * * *"]
+  map([.name,.agent,.schedule,.oldAgent]) == [
+    ["claude-daily-ai-assistant","agent-engineer-claude-subscription","50 * * * *","agentic-engineer-claude"],
+    ["claude-agentic-engineer-2","agent-engineer-claude-subscription","20 * * * *","agentic-engineer-claude"],
+    ["claude-agent-improver","agent-improver-claude-subscription","0 0,6,12,18 * * *","agent-improver-claude"]
   ] and all(.[]; (.name | sub("^claude-"; "")) as $entry |
     .paused and .zone == "Europe/Copenhagen" and .namespace == "agentic-engineer" and
-    (.request == ("claude-job-1-" + $entry)) and (.prompt | contains($entry)))
+    (.request == ("claude-job-1-" + $entry)) and (.prompt | contains($entry))) and
+    (map(.predecessor) | unique | length) == 3 and
+    all(.[]; .predecessor | test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"))
 ' <<<"${claude_entries}" >/dev/null || fail 'the Claude Job changed a schedule, enabled a dispatch, or lost its task identity'
 
 # The approved API state checks use a separate paused schedule with the projected workload token.

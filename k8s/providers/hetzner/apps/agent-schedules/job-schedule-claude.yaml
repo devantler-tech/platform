@@ -63,9 +63,9 @@ spec:
               value: 900s
             - name: SCHEDULE_ENTRIES
               value: |
-                daily-ai-assistant|agentic-engineer|50 * * * *|true
-                agentic-engineer-2|agentic-engineer|20 * * * *|true
-                agent-improver|agent-improver|0 0,6,12,18 * * *|true
+                daily-ai-assistant|agent-engineer-claude-subscription|50 * * * *|true|be680038-fecf-4579-a643-3ce665d6f404|agentic-engineer-claude
+                agentic-engineer-2|agent-engineer-claude-subscription|20 * * * *|true|5d63fe91-2d93-4e4a-8a19-478c503aa283|agentic-engineer-claude
+                agent-improver|agent-improver-claude-subscription|0 0,6,12,18 * * *|true|d9acbd8a-9259-4fe1-88ae-85846cc8b32b|agent-improver-claude
             - name: JOB_UID
               valueFrom:
                 fieldRef:
@@ -73,7 +73,7 @@ spec:
           command: ["/bin/sh", "-ec"]
           args:
             - |
-              while IFS='|' read -r entry role schedule paused; do
+              while IFS='|' read -r entry agent schedule paused predecessor_id predecessor_agent; do
                 [ -n "$entry" ] || continue
                 prompt="$(cat <<PROMPT
               This is a bounded Claude subscription check for $entry. Run the following command
@@ -97,8 +97,9 @@ spec:
               \`\`\`
               PROMPT
                 )"
-                NAME="claude-$entry" AGENT_NAME="$role-claude" \
+                NAME="claude-$entry" AGENT_NAME="$agent" \
                   SCHEDULE="$schedule" PAUSED="$paused" REQUEST_ID="$JOB_UID-$entry" \
+                  KAGENT_PREDECESSOR_ID="$predecessor_id" KAGENT_PREDECESSOR_AGENT="$predecessor_agent" \
                   PROMPT="$prompt" \
                   /bin/sh /schedule/reconcile-schedule.sh
               done <<EOF

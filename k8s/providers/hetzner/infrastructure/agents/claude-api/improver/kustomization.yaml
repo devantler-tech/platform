@@ -18,7 +18,7 @@ patches:
     patch: |-
       - op: replace
         path: /metadata/name
-        value: agent-improver-claude-api
+        value: claude-api-improver-canary
       - op: add
         path: /spec/modelConfig
         value:

@@ -26,29 +26,33 @@ subscription roles use the same read-only GitHub policy. The
 the store, credential generator, and policy definitions with each role's own
 volume, origin, and credential.
 
-| Provider | Current production configuration |
-| --- | --- |
-| [Claude API](claude-api/) | Agentic Engineer on the active kagent credit schedule. |
-| [Claude subscription](claude-subscription/) | Engineer and Improver share a subscription template and harness. Each role has a dedicated state store. |
-| [Codex subscription](codex-subscription/) | Suspended ChatGPT sign-in and execution canary. The shared roles still need a production Codex binding. |
+| Provider | Agentic Engineer | Agent Improver |
+| --- | --- | --- |
+| Claude API | `agentic-engineer-claude-api` | `agent-improver-claude-api` |
+| Claude subscription | `agent-engineer-claude-subscription` | `agent-improver-claude-subscription` |
+| OpenAI subscription, planned | `agent-engineer-openai-subscription` | `agent-improver-openai-subscription` |
+
+Claude subscription uses one template and one harness, both named
+`claude-subscription`. The API Engineer uses the `claude-api` template and
+harness. The API Improver has a temporary `claude-api-improver-canary`
+template and harness for its restricted state check.
 
 The [kagent](../../../../bases/infrastructure/controllers/kagent/) and
 [Substrate](../../../../bases/infrastructure/controllers/substrate/) CRD
 installers run in `infrastructure-controllers`. Their runtime releases,
 databases, credentials, and this catalog reconcile in `infrastructure`.
-The `apps` stage uses the existing agent names when it reconciles the
-portfolio schedules.
+The `apps` stage reconciles portfolio schedules against the Agent names.
+To change an Agent name, pause its predecessor schedule and wait for every
+accepted execution to finish. Retiring the schedule preserves its execution
+history and Sessions. The reconciler checks the exact retired record before
+creating its successor. [Kagent scheduled runs](https://kagent.dev/docs/kagent/latest/agents/scheduled-runs/)
 
 ## Plugin delivery
 
-The signed Claude harness image ships the reviewed plugin under
-`opt/agent-plugins/agentic-engineering`. It can also serve as the pinned OCI
-source for the native plugin loader.
-Set `AgentTemplate.spec.plugins[].source.oci` to the digest-pinned image reference
-and `source.path` to that relative directory. Set `LANE_PLUGIN_OCI` on the
-Harness to the same image reference. The wrapper verifies the mount and uses
-the whole Claude-format plugin once. Existing bindings load the complete
-plugin from their workload image.
+The signed role plugin OCI image supplies both providers. Claude templates
+attach the Claude manifest at `opt/agent-plugins/agentic-engineering` through
+`AgentTemplate.spec.plugins`. The harness uses the same digest in
+`LANE_PLUGIN_OCI` and verifies the read-only mount before loading the plugin.
 [Kagent plugin guide](https://kagent.dev/docs/kagent/latest/skills-and-mcp/plugins/)
 
 The deployed plugin revision has separate Claude and Codex manifests. Kagent

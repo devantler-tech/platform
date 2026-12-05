@@ -24,6 +24,6 @@ spec:
     - name: LANE_MEMORY_STORE_BINDINGS
       value: >-
         [
-          {"agent":"agentic-engineer/agentic-engineer-claude","role":"agentic-engineer","origin":"http://agentic-engineer-claude-lane-store.agentic-engineer.svc.cluster.local:8080"},
-          {"agent":"agentic-engineer/agent-improver-claude","role":"agent-improver","origin":"http://agent-improver-claude-lane-store.agentic-engineer.svc.cluster.local:8080"}
+          {"agent":"agentic-engineer/agent-engineer-claude-subscription","role":"agentic-engineer","origin":"http://agentic-engineer-claude-lane-store.agentic-engineer.svc.cluster.local:8080"},
+          {"agent":"agentic-engineer/agent-improver-claude-subscription","role":"agent-improver","origin":"http://agent-improver-claude-lane-store.agentic-engineer.svc.cluster.local:8080"}
         ]

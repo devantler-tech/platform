@@ -7,8 +7,8 @@ metadata:
 spec:
   template:
     ref:
-      name: agent-improver-claude-api
+      name: claude-api-improver-canary
   harnessRef:
-    name: claude-api-improver
+    name: claude-api-improver-canary
   egressPolicyRefs:
     - name: agent-improver-claude-api-lane-store
