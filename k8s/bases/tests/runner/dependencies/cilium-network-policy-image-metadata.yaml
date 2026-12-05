@@ -12,6 +12,7 @@ spec:
   egress:
     - toFQDNs:
         - matchName: auth.docker.io
+        - matchName: index.docker.io
         - matchName: registry-1.docker.io
         - matchName: production.cloudflare.docker.com
         - matchPattern: "*.r2.cloudflarestorage.com"

@@ -21,6 +21,18 @@ yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "testkube")
   jq -es 'length == 1 and (.[0].spec | .dependsOn == [{"name":"testkube-dependencies"}] and .wait == true)' >/dev/null
 yq -N -o=json 'select(.kind == "Cluster" and .metadata.name == "testkube-db")' "$scratch/dependencies.yaml" |
   jq -es 'length == 1 and .[0].spec.storage.storageClass == "longhorn-v2"' >/dev/null
+yq -N -o=json 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "testkube-image-metadata")' "$scratch/dependencies.yaml" |
+  jq -es '
+    length == 1 and
+    (.[0] | .metadata.namespace == "testkube"
+      and .spec.endpointSelector.matchLabels == {
+        "k8s:app.kubernetes.io/name":"api-server", "k8s:app.kubernetes.io/instance":"testkube"}
+      and any(.spec.egress[]; any(.toFQDNs[]?; .matchName == "index.docker.io")
+        and any(.toPorts[].ports[]; .port == "443" and .protocol == "TCP")))
+  ' >/dev/null || {
+    printf '%s\n' 'Testkube API image metadata egress must allow index.docker.io over HTTPS' >&2
+    exit 1
+  }
 test "$(yq -N 'select(.kind == "ExternalSecret" and .metadata.name == "testkube-storage") | .metadata.namespace' "$scratch/dependencies.yaml")" = testkube
 yq -N -o=json 'select(.kind == "Job" and .metadata.name == "testkube-postgres-ready")' "$scratch/dependencies.yaml" |
   jq -es '
