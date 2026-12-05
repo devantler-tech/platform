@@ -118,14 +118,16 @@ func TestProductionPinChangesSelectTalosValidation(t *testing.T) {
 }
 
 type workflowJob struct {
-	If    string            `yaml:"if"`
-	Needs []string          `yaml:"needs"`
-	Env   map[string]string `yaml:"env"`
-	Steps []struct {
-		If   string            `yaml:"if"`
-		Uses string            `yaml:"uses"`
-		With map[string]string `yaml:"with"`
-		Run  string            `yaml:"run"`
+	If      string            `yaml:"if"`
+	MayFail string            `yaml:"continue-on-error"`
+	Needs   []string          `yaml:"needs"`
+	Env     map[string]string `yaml:"env"`
+	Steps   []struct {
+		If      string            `yaml:"if"`
+		MayFail string            `yaml:"continue-on-error"`
+		Uses    string            `yaml:"uses"`
+		With    map[string]string `yaml:"with"`
+		Run     string            `yaml:"run"`
 	} `yaml:"steps"`
 }
 
@@ -224,6 +226,38 @@ func TestManualDeployRequiresCompatibilityValidation(t *testing.T) {
 	}
 	if !jobNeeds(jobs["deploy-prod"], "validate-talos-kubernetes-compatibility") {
 		t.Error("manual production deploy does not require compatibility validation")
+	}
+}
+
+func TestValidateMainRequiresTestkubeCompatibility(t *testing.T) {
+	job, exists := repositoryWorkflow(t, "validate-main.yaml")["validate-talos-kubernetes-compatibility"]
+	if !exists || job.If != "" || job.MayFail != "" || len(job.Needs) != 0 {
+		t.Fatal("main must run an independent, unconditional Kubernetes/Talos compatibility job")
+	}
+
+	var ordered []string
+	for _, step := range job.Steps {
+		switch {
+		case strings.HasPrefix(step.Uses, "actions/checkout@") && step.With["persist-credentials"] == "false":
+			ordered = append(ordered, "checkout")
+		case step.Run == "bash tests/testkube/prepare-runner-environment.sh":
+			ordered = append(ordered, "environment")
+		case step.Run == "bash tests/testkube/start-runner.sh":
+			ordered = append(ordered, "runner")
+		case step.Uses == "kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0" &&
+			step.With["version"] == "2.16.0" && step.With["namespace"] == "testkube":
+			ordered = append(ordered, "cli")
+		case step.Run == "bash tests/testkube/run-talos-compatibility-suite.sh":
+			ordered = append(ordered, "suite")
+		default:
+			continue
+		}
+		if step.If != "" || step.MayFail != "" {
+			t.Fatalf("main must require the %q step", ordered[len(ordered)-1])
+		}
+	}
+	if got := strings.Join(ordered, ","); got != "checkout,environment,runner,cli,suite" {
+		t.Fatalf("main must run the pinned Testkube compatibility suite after checkout and setup, got %q", got)
 	}
 }
 
