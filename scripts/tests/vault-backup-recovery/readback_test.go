@@ -122,11 +122,11 @@ esac
 	}
 	script := mirrorProgram(t, filename)
 	for original, replacement := range map[string]string{
-		"/snapshots/":    filepath.Join(dir, "snapshots") + "/",
-		"/r2/":           filepath.Join(dir, "r2") + "/",
-		"/tools/":        filepath.Join(dir, "tools") + "/",
-		"${r2_endpoint}": "https://fixture.invalid",
-		"${r2_bucket}":   "fixture-bucket",
+		"/snapshots/":           filepath.Join(dir, "snapshots") + "/",
+		"/r2/":                  filepath.Join(dir, "r2") + "/",
+		"/tools/":               filepath.Join(dir, "tools") + "/",
+		"${r2_endpoint}":        "https://fixture.invalid",
+		"${r2_recovery_bucket}": "fixture-bucket",
 	} {
 		script = strings.ReplaceAll(script, original, replacement)
 	}

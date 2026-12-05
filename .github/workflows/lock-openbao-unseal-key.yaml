@@ -1,0 +1,106 @@
+---
+# Lock OpenBao's current unseal key with the recovery key and keep the locked
+# copy beside OpenBao's snapshots in the recovery bucket
+# (scripts/lock-openbao-unseal-key.sh). Only this prod environment holds the
+# recovery key, so only a workflow here can open a copy. Run it after anything
+# that changes the unseal key; a run with nothing new to store changes nothing.
+name: Lock OpenBao Unseal Key
+
+"on":
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly: lock-openbao-unseal-key"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: openbao-unseal-key
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  lock:
+    name: Lock and store the current unseal key
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: prod
+    permissions:
+      contents: read
+    steps:
+      - name: Require the confirmed first-attempt main dispatch
+        shell: bash
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ||
+            "$GITHUB_REPOSITORY" != devantler-tech/platform || "$GITHUB_RUN_ATTEMPT" != 1 ||
+            "$RUNNER_ENVIRONMENT" != github-hosted || "$CONFIRM" != lock-openbao-unseal-key ]]; then
+            printf '%s\n' 'OPENBAO_UNSEAL_LOCK=UNVERIFIED stage=dispatch' >&2
+            exit 2
+          fi
+
+      - name: Check out the confirmed immutable revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install the repository-approved Kubernetes client and age
+        shell: bash
+        env:
+          AGE_VERSION: v1.3.2
+          AGE_SHA256: cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/openbao-unseal-lock-tools"
+          mkdir -p "$tools"
+          kubectl_path="$RUNNER_TEMP/openbao-unseal-lock-kubectl"
+          curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-redirs 3 \
+            --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 \
+            https://dl.k8s.io/release/v1.36.2/bin/linux/amd64/kubectl -o "$kubectl_path"
+          printf '%s  %s\n' 1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82 "$kubectl_path" | sha256sum --check
+          install -m 0755 "$kubectl_path" "$tools/kubectl"
+          age_archive="$RUNNER_TEMP/openbao-unseal-lock-age.tar.gz"
+          curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-redirs 3 \
+            --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 \
+            "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz" -o "$age_archive"
+          printf '%s  %s\n' "$AGE_SHA256" "$age_archive" | sha256sum --check
+          tar -xzf "$age_archive" -C "$RUNNER_TEMP" age/age age/age-keygen
+          install -m 0755 "$RUNNER_TEMP/age/age" "$tools/age"
+          install -m 0755 "$RUNNER_TEMP/age/age-keygen" "$tools/age-keygen"
+          printf '%s\n' "$tools" >> "$GITHUB_PATH"
+          aws --version >/dev/null
+
+      - name: Lock and store the unseal key
+        shell: bash
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+          RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
+          RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
+          OPENBAO_RECOVERY_AGE_KEY: ${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          ulimit -c 0
+          stage=workspace
+          fail() { printf 'OPENBAO_UNSEAL_LOCK=UNVERIFIED stage=%s\n' "$stage" >&2; exit 2; }
+          [[ $(id -u) != 0 && $(findmnt -n -o FSTYPE --target /dev/shm) == tmpfs ]] || fail
+          stage=current-source
+          latest=$(git ls-remote --exit-code https://github.com/devantler-tech/platform.git refs/heads/main) || fail
+          [[ "$latest" == "$GITHUB_SHA"$'\trefs/heads/main' ]] || fail
+          work=$(mktemp -d /dev/shm/openbao-unseal-lock.XXXXXXXX)
+          trap 'rm -rf "$work"' EXIT
+          stage=private-inputs
+          [[ -n "$KUBE_CONFIG" && ${#KUBE_CONFIG} -le 1048576 ]] || fail
+          export KUBECONFIG="$work/kubeconfig"
+          printf '%s' "$KUBE_CONFIG" > "$KUBECONFIG"
+          unset KUBE_CONFIG
+          stage=stable-api
+          if ! ./scripts/use-prod-stable-api-endpoint.sh >/dev/null 2>"$work/endpoint.log"; then
+            fail
+          fi
+          bash scripts/lock-openbao-unseal-key.sh "$work"
