@@ -116,7 +116,8 @@ func restoredSignInFormValues(form *html.Node, stage restoredSignInStage) (url.V
 				continue
 			}
 		case restoredSignInPassword:
-			if !(hidden && (name == requestID || name == csrfToken)) && name != "loginName" {
+			boundHiddenField := hidden && (name == requestID || name == csrfToken)
+			if name != "loginName" && !boundHiddenField {
 				continue
 			}
 		default:
