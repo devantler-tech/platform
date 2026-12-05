@@ -35,7 +35,8 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        target: [claude, codex, agent-plugin, canary-gate, portfolio-memory, native]
+        target:
+          [claude, codex, agent-plugin, canary-gate, portfolio-memory, native]
     env:
       BUILD_TARGET: ${{ matrix.target }}
     permissions:
