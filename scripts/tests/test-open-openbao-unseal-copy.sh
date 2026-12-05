@@ -112,7 +112,10 @@ chmod +x "$bin"/*
 # Store a copy by hand under a chosen name, locked like the lock locks it.
 craft() {
   local name=$1 plain=$2 to=${3:-$recipient}
-  { printf '%s\n' "$to"; printf '%s' "$plain" | base64; } >"$store/$name.age"
+  {
+    printf '%s\n' "$to"
+    printf '%s' "$plain" | base64
+  } >"$store/$name.age"
 }
 pair() { printf '{"root-token":"%s","unseal-key":"%s"}' "$1" "$2"; }
 empty_bucket() {
@@ -169,7 +172,10 @@ lock() {
   env PATH="$bin:$PATH" FAKE_DIR="$fake" FAKE_IDENTITY_RECIPIENT="$recipient" KUBECONFIG="$tmp/lock-work/kubeconfig" \
     FAKE_UNSEAL="$unseal" FAKE_ROOT="$token" RECOVERY_R2_ACCESS_KEY_ID=access RECOVERY_R2_SECRET_ACCESS_KEY=secret \
     OPENBAO_RECOVERY_AGE_KEY=AGE-SECRET-KEY-TEST bash "$repo/scripts/lock-openbao-unseal-key.sh" "$tmp/lock-work" >"$tmp/lock-out" 2>&1 ||
-    { cat "$tmp/lock-out" >&2; fail 'the lock script did not store a fixture copy'; }
+    {
+      cat "$tmp/lock-out" >&2
+      fail 'the lock script did not store a fixture copy'
+    }
   sed -n 's/^OPENBAO_UNSEAL_LOCK=VERIFIED object=openbao-unseal\/\([0-9]\{8\}-[0-9]\{6\}\)\.age state=stored$/\1/p' "$tmp/lock-out"
 }
 write_config
@@ -271,7 +277,7 @@ env PATH="$bin:$PATH" FAKE_DIR="$fake" FAKE_IDENTITY_RECIPIENT="$recipient" RECO
   RECOVERY_R2_SECRET_ACCESS_KEY=secret OPENBAO_RECOVERY_AGE_KEY=AGE-SECRET-KEY-TEST \
   bash "$repo/scripts/open-openbao-unseal-copy.sh" "$work" 20260101-000000 >"$tmp/out" 2>&1 || status=$?
 [[ $status == 2 && $(cat "$tmp/out") == 'OPENBAO_UNSEAL_COPY=UNVERIFIED stage=input' && $(cat "$work/root-token") == kept &&
-  ! -e $work/unseal-key ]] || fail 'an existing value must be kept and the run refused'
+! -e $work/unseal-key ]] || fail 'an existing value must be kept and the run refused'
 ok
 for cutoff in '' 2026-01-01 '20260101-000000 extra' '20260101-00000'; do
   run "$cutoff"
@@ -294,7 +300,7 @@ write_config
 run 20260101-000000
 opened 20260101-000000 "$key_a" "$root_a" 'the restored configuration must open the copy again'
 [[ $(stat -c %a "$work/unseal-key" 2>/dev/null || stat -f %Lp "$work/unseal-key") == 600 &&
-  $(stat -c %a "$work/root-token" 2>/dev/null || stat -f %Lp "$work/root-token") == 600 ]] ||
+$(stat -c %a "$work/root-token" 2>/dev/null || stat -f %Lp "$work/root-token") == 600 ]] ||
   fail 'the opened values must be readable by their owner only'
 ok
 
@@ -318,8 +324,8 @@ check_at=$(at '[[ "$unseal_digest" != "$(opened_digest unseal-key)" || "$root_di
 reset_at=$(at "grep '/data-openbao-'")
 [[ -n $cut_at && -n $open_at && -n $forget_at && -n $bind_at && -n $replace_at && -n $create_at && -n $check_at && -n $reset_at ]] ||
   fail 'dr-rebuild.yaml: a step of the locked-copy restore is missing'
-((cut_at < open_at && open_at < forget_at && forget_at < bind_at && bind_at < replace_at && replace_at < create_at &&
-  create_at < check_at && check_at < reset_at)) || fail 'dr-rebuild.yaml: the locked-copy restore runs out of order'
+((cut_at < open_at && open_at < forget_at && forget_at < bind_at && bind_at < replace_at && replace_at < create_at && \
+create_at < check_at && check_at < reset_at)) || fail 'dr-rebuild.yaml: the locked-copy restore runs out of order'
 ok
 if grep -Eq 'dr_full_backup_name|velero\.io/restore-name|dr-openbao-secrets' "$workflow"; then
   fail 'dr-rebuild.yaml still restores the keys from a Velero backup'
