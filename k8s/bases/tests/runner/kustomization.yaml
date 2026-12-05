@@ -6,8 +6,11 @@ resources:
   - service-account.yaml
   - oci-repository.yaml
   - cluster.yaml
+  - password-db-coroot-monitor.yaml
+  - external-secret-db-coroot-monitor.yaml
   - password-storage.yaml
   - external-secret-storage.yaml
   - helm-release.yaml
   - cilium-network-policy-namespace.yaml
   - cilium-network-policy-image-metadata.yaml
+  - cilium-network-policy-coroot.yaml
