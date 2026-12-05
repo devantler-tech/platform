@@ -58,6 +58,10 @@ func testPinnedRecovery(t *testing.T, suffix string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(fixture) })
+	// Inherited set-group-ID on a pod volume must not loosen the sandbox mode.
+	if err := os.Chmod(fixture, 0o700); err != nil {
+		t.Fatal("could not set the sandbox fixture mode")
+	}
 	run := func(mode, dir string) (string, error) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 270*time.Second)
@@ -67,6 +71,23 @@ func testPinnedRecovery(t *testing.T, suffix string) {
 		return string(out), err
 	}
 	if out, err := run("fixture"+suffix, fixture); err != nil || strings.TrimSpace(out) != "OPENBAO_BACKUP_FIXTURE=PASS" {
+		if diagnostic, readErr := os.ReadFile(filepath.Join(fixture, "sandbox-error.log")); readErr == nil {
+			// Publish only an error category. The sandbox writes its detailed output to its private directory.
+			t.Logf("synthetic sandbox captured %d stderr bytes", len(diagnostic))
+			for _, category := range []string{
+				"failed to extract layer", "failed to register layer", "pull access denied", "manifest unknown",
+				"Unable to find image", "OCI runtime create failed", "invalid mount config", "cgroup", "No such container",
+				"Error response from daemon", "invalid argument", "requested CPUs", "range of CPUs", "memory limit",
+				"no space left", "read-only file system", "permission denied", "exec format error", "executable file not found",
+				"context canceled", "unable to create", "cannot mount", "no such file or directory",
+			} {
+				if strings.Contains(strings.ToLower(string(diagnostic)), strings.ToLower(category)) {
+					t.Logf("synthetic sandbox Docker diagnostic: %s", category)
+				}
+			}
+		} else {
+			t.Log("synthetic sandbox returned before Docker started")
+		}
 		t.Fatalf("native synthetic snapshot creation failed: %v %s", err, out)
 	}
 	rootToken, err := privateInput(filepath.Join(fixture, "root-token"), 16384)
@@ -96,7 +117,7 @@ func testPinnedRecovery(t *testing.T, suffix string) {
 	}
 	for _, test := range scenarios {
 		t.Run(test, func(t *testing.T) {
-			dir, err := os.MkdirTemp("/dev/shm", "openbao-recovery-case-")
+			dir, err := os.MkdirTemp(fixture, "case-")
 			if err != nil {
 				t.Fatal(err)
 			}

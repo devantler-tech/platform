@@ -197,6 +197,7 @@ jobs:
       talos: ${{ steps.filter.outputs.talos }}
       manifest_naming: ${{ steps.filter.outputs.manifest_naming }}
       manifest_overlays: ${{ steps.filter.outputs.manifest_overlays }}
+      native_storage_testkube: ${{ steps.filter.outputs.native_storage_testkube }}
       rgd_testkube: ${{ steps.filter.outputs.rgd_testkube }}
       queue_receipt: ${{ steps.queue-receipt.outputs.receipt }}
       # Whether a queued change alters anything a production deploy can read; empty
@@ -846,6 +847,21 @@ jobs:
               - 'tests/testkube/run-overlay-suite.sh'
               - 'tests/testkube/run-checked-workflow.sh'
               - 'tests/testkube/workflows/manifest-overlays.yaml'
+            native_storage_testkube:
+              - 'scripts/openbao-backup-recovery/**'
+              - 'scripts/run-openbao-backup-sandbox.sh'
+              - 'scripts/tests/vault-backup-recovery/**'
+              - 'scripts/tests/longhorn-ui-readonly/**'
+              - 'tests/manifests/validate-native-storage.sh'
+              - 'tests/testkube/install-docker.sh'
+              - 'tests/testkube/install-jq.sh'
+              - 'tests/testkube/install-kubectl.sh'
+              - 'tests/testkube/run-checked-workflow.sh'
+              - 'tests/testkube/run-native-storage-suite.sh'
+              - 'tests/testkube/run-with-job-docker.sh'
+              - 'tests/testkube/start-runner.sh'
+              - 'tests/testkube/stop-runner.sh'
+              - 'tests/testkube/workflows/native-storage.yaml'
             rgd_testkube:
               - 'tests/manifests/validate-rgd-templates.sh'
               - 'tests/testkube/install-rgd-tools.sh'
@@ -3600,7 +3616,7 @@ jobs:
     name: 🧪 Validate Independent Manifest Regressions (${{ matrix.suite }})
     needs:
       - changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.k8s == 'true'
+    if: github.event_name == 'pull_request' && (needs.changes.outputs.k8s == 'true' || needs.changes.outputs.native_storage_testkube == 'true')
     strategy:
       fail-fast: false
       # Keep Docker-backed proofs on a separate runner from render contracts.
@@ -3664,32 +3680,12 @@ jobs:
         run: |
           shellcheck scripts/tests/test-ksail-operator-startup-order.sh
           bash scripts/tests/test-ksail-operator-startup-order.sh
-      - name: 🔐 Prove snapshot readback with pinned static tooling
-        if: matrix.suite == 'native'
-        timeout-minutes: 5
-        env:
-          VAULT_BACKUP_TOOLING_NATIVE_TEST: "1"
-        run: go test -count=1 -v ./scripts/tests/vault-backup-recovery
-      - name: 🔒 Prove Longhorn dashboard read-only routing
-        if: matrix.suite == 'native'
-        timeout-minutes: 5
-        env:
-          LONGHORN_UI_NATIVE_TEST: "1"
-        run: go test -race -count=1 -v ./scripts/tests/longhorn-ui-readonly
       - name: 🐤 Validate staged OpenBao standby repair
         if: matrix.suite == 'contracts'
         run: |
           shellcheck scripts/tests/test-openbao-standby-canary.sh
           shellcheck scripts/tests/test-openbao-strategy-transition.sh
           bash scripts/tests/test-openbao-standby-canary.sh
-      - name: 🔐 Prove isolated snapshot recovery on the matching server
-        if: matrix.suite == 'native'
-        timeout-minutes: 8
-        env:
-          OPENBAO_BACKUP_RECOVERY_NATIVE_TEST: "1"
-        run: |
-          shellcheck scripts/run-openbao-backup-sandbox.sh
-          go test -count=1 -v ./scripts/openbao-backup-recovery
       - name: 🔒 Validate Crossplane provider egress policy
         if: matrix.suite == 'contracts'
         run: bash scripts/tests/test-crossplane-egress-policy.sh
@@ -3733,6 +3729,51 @@ jobs:
         run: |
           bash scripts/guard-kubescape-scan-scope.sh
           bash scripts/tests/test-guard-kubescape-scan-scope.sh
+
+      - name: Select a job-owned Kubernetes config for native storage tests
+        if: matrix.suite == 'native'
+        run: |
+          {
+            printf 'KUBECONFIG=%s/platform-testkube/kubeconfig\n' "$RUNNER_TEMP"
+            printf 'KSAIL_CONFIG=%s/platform-testkube/ksail.yaml\n' "$RUNNER_TEMP"
+            printf 'KUBE_CONTEXT=kind-platform-testkube\n'
+          } >> "$GITHUB_ENV"
+
+      - name: Start the isolated native storage test cluster
+        if: matrix.suite == 'native'
+        run: bash tests/testkube/start-runner.sh
+
+      - name: Set up the Testkube CLI for native storage
+        if: matrix.suite == 'native'
+        uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1
+        with:
+          version: "2.16.0"
+          namespace: testkube
+
+      - name: 🔐 Prove native storage and snapshot recovery in Testkube
+        if: matrix.suite == 'native'
+        timeout-minutes: 25
+        run: bash tests/testkube/run-native-storage-suite.sh
+
+      - name: Record native storage runner diagnostics
+        if: failure() && matrix.suite == 'native'
+        run: |
+          if [[ -s "${KUBECONFIG:-}" ]]; then
+            kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" --namespace testkube \
+              get deployments,statefulsets,pods,jobs,persistentvolumeclaims,events -o wide
+          fi
+
+      - name: Retain native storage Testkube evidence
+        if: always() && matrix.suite == 'native'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: testkube-results-native-storage-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/testkube-results/
+          retention-days: 7
+
+      - name: Delete the native storage test cluster
+        if: always() && matrix.suite == 'native'
+        run: bash tests/testkube/stop-runner.sh
 
   validate-flux-bridge:
     name: 🔐 Validate Production Deploy Path Controls
@@ -4941,13 +4982,15 @@ jobs:
       - name: 🧪 Require selected manifest regressions
         env:
           EVENT_NAME: ${{ github.event_name }}
-          SELECTED: ${{ needs.changes.outputs.k8s }}
+          K8S_SELECTED: ${{ needs.changes.outputs.k8s }}
+          STORAGE_SELECTED: ${{ needs.changes.outputs.native_storage_testkube }}
           REGRESSION_RESULT: ${{ needs.validate-manifest-regressions.result }}
         run: |
-          case "$EVENT_NAME:$SELECTED:$REGRESSION_RESULT" in
-          pull_request:true:success | pull_request:false:skipped | merge_group:*:skipped) ;;
+          case "$EVENT_NAME:$K8S_SELECTED:$STORAGE_SELECTED:$REGRESSION_RESULT" in
+          pull_request:true:*:success | pull_request:*:true:success | pull_request:false:false:skipped | merge_group:*:*:skipped) ;;
           *)
-            printf 'Manifest regressions did not meet their selection/result boundary: %s:%s:%s\n' "$EVENT_NAME" "$SELECTED" "$REGRESSION_RESULT" >&2
+            printf 'Manifest regressions did not meet their selection/result boundary: %s:%s:%s:%s\n' \
+              "$EVENT_NAME" "$K8S_SELECTED" "$STORAGE_SELECTED" "$REGRESSION_RESULT" >&2
             exit 1
             ;;
           esac

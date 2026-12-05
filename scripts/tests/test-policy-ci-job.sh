@@ -22,6 +22,11 @@ fi
 # duplicate suite, a misspelled condition, or an unconditional regression would
 # otherwise lose coverage or run the same tests repeatedly.
 cat >"${work}/partition.jq" <<'JQ'
+  def storage_reporting:
+    (.if == "failure() && matrix.suite == 'native'" and .name == "Record native storage runner diagnostics") or
+    (.if == "always() && matrix.suite == 'native'" and .name == "Retain native storage Testkube evidence" and
+      ((.uses // "") | startswith("actions/upload-artifact@"))) or
+    (.if == "always() && matrix.suite == 'native'" and .run == "bash tests/testkube/stop-runner.sh");
   def partition($job; $groups; $setup; $limit):
     ($job.strategy.matrix.suite // []) as $suites |
     [$job.steps[] | select(.name as $name | ($setup | index($name)) == null)] as $checks |
@@ -38,7 +43,9 @@ cat >"${work}/partition.jq" <<'JQ'
       ([$job.steps[] | select(.name == $name and .if == null)] | length) == 1) and
     all($job.steps[]; ((.["continue-on-error"] // false) == false)) and
     all($checks[]; . as $step |
-      ([$suites[] | select($step.if == ("matrix.suite == \u0027" + . + "\u0027"))] | length) == 1) and
+      ([$suites[] | select(
+        $step.if == ("matrix.suite == \u0027" + . + "\u0027") or
+        (. == "native" and ($step | storage_reporting)))] | length) == 1) and
     all($suites[]; . as $suite |
       ([$checks[] | select(.if == ("matrix.suite == \u0027" + $suite + "\u0027"))] | length) > 0);
   partition(.jobs["validate-cluster-policies"];
@@ -50,7 +57,10 @@ cat >"${work}/partition.jq" <<'JQ'
     ["contracts", "native"];
     ["📑 Checkout", "⚙️ Setup Go", "📌 Install the reviewed YAML parser",
      "⚖️ Read Kyverno CLI version", "⚖️ Install Kyverno CLI", "⚙️ Setup KSail",
-     "📥 Restore kubeconform schema cache"]; 2)
+     "📥 Restore kubeconform schema cache"]; 2) and
+  ([.jobs["validate-manifest-regressions"].steps[] |
+    select(.run == "bash tests/testkube/run-native-storage-suite.sh" and .if == "matrix.suite == 'native'")]
+    | length) == 1
 JQ
 
 # partition_result distinguishes a rejected matrix from an unreadable routing observation.
@@ -109,6 +119,10 @@ for workers in 1 2; do
   }
 done
 reject_partition "missing manifest suite" "del(.jobs[\"$job\"].strategy.matrix.suite[0])"
+reject_partition "missing Testkube storage proof" \
+  "del(.jobs[\"$job\"].steps[] | select(.run == \"bash tests/testkube/run-native-storage-suite.sh\"))"
+reject_partition "storage proof routed to contracts" \
+  "(.jobs[\"$job\"].steps[] | select(.run == \"bash tests/testkube/run-native-storage-suite.sh\")).if = \"matrix.suite == 'contracts'\""
 reject_partition "duplicate manifest suite" \
   ".jobs[\"$job\"].strategy.matrix.suite += [.jobs[\"$job\"].strategy.matrix.suite[0]]"
 reject_partition "unknown manifest suite" ".jobs[\"$job\"].strategy.matrix.suite += [\"unknown\"]"
@@ -120,7 +134,7 @@ reject_partition "unselected manifest regression" \
   "(.jobs[\"$job\"].steps[] | select(.if != null) | .if) = \"matrix.suite == 'unknown'\""
 reject_partition "repeated manifest regression" \
   "(.jobs[\"$job\"].steps[] | select(.if != null)) |= del(.if)"
-echo 'PASS: both manifest worker limits retain complete routing; 9 broken routings refused'
+echo 'PASS: both manifest worker limits retain complete routing; 11 broken routings refused'
 
 # The two fixed guard jobs use separate checkouts and remain required for every
 # event. A serial diagnostic dependency may order them, but no path selection,
@@ -239,15 +253,14 @@ check merge_group false skipped 0
 
 echo 'PASS: selected policy validation must succeed; intentional non-selection is accepted'
 
-jq -e --arg selection "github.event_name == 'pull_request' && needs.changes.outputs.k8s == 'true'" '
+jq -e --arg selection "github.event_name == 'pull_request' && (needs.changes.outputs.k8s == 'true' || needs.changes.outputs.native_storage_testkube == 'true')" '
   . as $workflow |
   .jobs["validate-manifest-regressions"] as $job |
   ($job.needs == ["changes"]) and ($job.if == $selection) and
   ($job.permissions == {contents: "read"}) and
   (($job["continue-on-error"] // false) == false) and
-  (["🔐 Prove snapshot readback with pinned static tooling",
+  (["🔐 Prove native storage and snapshot recovery in Testkube",
     "🐤 Validate staged OpenBao standby repair",
-    "🔐 Prove isolated snapshot recovery on the matching server",
     "🔒 Validate Crossplane provider egress policy",
     "✉️ Verify Email credential custody against pinned OpenBao",
     "✉️ Prove native mail accounts and recipient restrictions",
@@ -267,30 +280,33 @@ jq -e --arg selection "github.event_name == 'pull_request' && needs.changes.outp
 regression_step="$(jq -c '[.steps[] | select(.name == "🧪 Require selected manifest regressions")]' <<<"${gate}")"
 jq -e 'length == 1 and .[0].env == {
   EVENT_NAME: "${{ github.event_name }}",
-  SELECTED: "${{ needs.changes.outputs.k8s }}",
+  K8S_SELECTED: "${{ needs.changes.outputs.k8s }}",
+  STORAGE_SELECTED: "${{ needs.changes.outputs.native_storage_testkube }}",
   REGRESSION_RESULT: "${{ needs.validate-manifest-regressions.result }}"
 } and (.[0] | has("if") | not)
   and ((.[0]["continue-on-error"] // false) == false)
   and (.[0].run | type == "string" and length > 0)' <<<"${regression_step}" >/dev/null
 jq -r '.[0].run' <<<"${regression_step}" >"${work}/regression-gate.sh"
 for event in pull_request merge_group; do
-  for selected in true false unknown ''; do
-    for result in success failure cancelled skipped pending unknown ''; do
-      expected=1 actual=0
-      case "$event:$selected:$result" in
-        pull_request:true:success | pull_request:false:skipped | merge_group:*:skipped) expected=0 ;;
-      esac
-      EVENT_NAME="$event" SELECTED="$selected" REGRESSION_RESULT="$result" \
-        bash -e "${work}/regression-gate.sh" >"${work}/regression-output" 2>&1 || actual=$?
-      if [ "$actual" -ne "$expected" ]; then
-        printf 'FAIL: manifest regressions event=%s selected=%s result=%s expected=%s actual=%s\n' \
-          "$event" "$selected" "$result" "$expected" "$actual" >&2
-        exit 1
-      fi
+  for k8s in true false unknown ''; do
+    for storage in true false unknown ''; do
+      for result in success failure cancelled skipped pending unknown ''; do
+        expected=1 actual=0
+        case "$event:$k8s:$storage:$result" in
+          pull_request:true:*:success | pull_request:*:true:success | pull_request:false:false:skipped | merge_group:*:*:skipped) expected=0 ;;
+        esac
+        EVENT_NAME="$event" K8S_SELECTED="$k8s" STORAGE_SELECTED="$storage" REGRESSION_RESULT="$result" \
+          bash -e "${work}/regression-gate.sh" >"${work}/regression-output" 2>&1 || actual=$?
+        if [ "$actual" -ne "$expected" ]; then
+          printf 'FAIL: manifest regressions event=%s k8s=%s storage=%s result=%s expected=%s actual=%s\n' \
+            "$event" "$k8s" "$storage" "$result" "$expected" "$actual" >&2
+          exit 1
+        fi
+      done
     done
   done
 done
-echo 'PASS: all eleven manifest regressions run once and selected non-success outcomes are refused'
+echo 'PASS: manifest and storage fixtures run once and selected non-success outcomes are refused'
 
 jq -e --arg selection "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository" '
   .jobs["validate-go-project"] as $job |
