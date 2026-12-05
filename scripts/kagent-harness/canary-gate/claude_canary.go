@@ -72,7 +72,7 @@ func (g gate) claudeCanaryHandler(approval *os.Root, clock func() time.Time, sen
 		return nil, errors.New("expected two UTC slots for the same approved Claude API Improver")
 	}
 
-	logger := slog.New(slog.NewJSONHandler(receiptLog, nil))
+	receiptHandler := slog.NewJSONHandler(receiptLog, nil)
 	fixed := claudeCanaryRequest{
 		Model: claudeCanaryModel, MaxTokens: 256,
 		Messages: []claudeCanaryMessage{{Role: "user", Content: []claudeCanaryText{{Type: "text", Text: claudeCanaryPrompt}}}},
@@ -194,13 +194,19 @@ func (g gate) claudeCanaryHandler(approval *os.Root, clock func() time.Time, sen
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
-		logger.Info("Claude API canary receipt",
-			"slot", index,
-			"scheduled_for", slot.scheduledFor,
-			"execution_id", record.ExecutionID,
-			"model", record.Model,
-			"output_tokens", record.OutputTokens,
-			"restored_execution_id", record.RestoredExecutionID)
+		event := slog.NewRecord(time.Now().UTC(), slog.LevelInfo, "Claude API canary receipt", 0)
+		event.AddAttrs(
+			slog.Int("slot", index),
+			slog.Time("scheduled_for", slot.scheduledFor),
+			slog.String("execution_id", record.ExecutionID),
+			slog.String("model", record.Model),
+			slog.Int("output_tokens", record.OutputTokens),
+			slog.String("restored_execution_id", record.RestoredExecutionID),
+		)
+		if err := receiptHandler.Handle(r.Context(), event); err != nil {
+			http.Error(w, "canary receipt publication failed", http.StatusInternalServerError)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(reply)
 	}), nil
