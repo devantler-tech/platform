@@ -2,7 +2,7 @@
 apiVersion: api.kagent.dev/v1alpha3
 kind: EgressPolicy
 metadata:
-  name: claude-sign-in
+  name: claude-subscription-sign-in
   namespace: agentic-engineer
 spec:
   destinations:

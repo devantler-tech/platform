@@ -4,8 +4,9 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - engineer/
   - ../../../../../bases/infrastructure/agents/github-egress/
+  - engineer/
+  - improver/
   - namespace-credentials.yaml
   - service-account-anthropic-federation.yaml
   - service-account-workers.yaml
@@ -37,7 +38,6 @@ resources:
   - cilium-network-policy-credentials.yaml
   - cilium-network-policy-lane-store.yaml
   - cilium-network-policy-cluster-reader.yaml
-  - improver/
 patches:
   # This lane can upload releases. The subscription's read-only policy
   # renders only the GitHub API and Git HTTPS origins from the base.
@@ -45,6 +45,9 @@ patches:
       kind: EgressPolicy
       name: github
     patch: |-
+      - op: replace
+        path: /metadata/name
+        value: claude-api-github
       - op: replace
         path: /spec/destinations/0/authentication/secretKeyRef/name
         value: brokered-github-token

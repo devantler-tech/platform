@@ -7,46 +7,26 @@ resources:
 patches:
   - target:
       group: api.kagent.dev
-      kind: Agent|AgentTemplate
+      kind: AgentTemplate
       name: binding
     patch: |-
       - op: replace
         path: /metadata/name
         value: claude
-  - target:
-      group: api.kagent.dev
-      kind: Agent
-      name: binding
-    patch: |-
-      - op: replace
-        path: /spec/harnessRef/name
-        value: claude
-      - op: replace
-        path: /spec/template/ref/name
-        value: claude
-  - target:
-      group: api.kagent.dev
-      kind: AgentTemplate
-      name: binding
-    patch: |-
       - op: add
         path: /spec/plugins
         value:
           - source:
-              oci: ""
+              oci: ghcr.io/devantler-tech/platform-kagent-agentic-engineering-plugin@sha256:fd3c9a97007bd46ebe0cf57d250f15dfa2b443c92cfef54c877e649ab20d8af6
               path: opt/agent-plugins/agentic-engineering
 replacements:
-  # The wrapper verifies the mount of the same signed image that runs the harness.
+  # The wrapper checks the same immutable plugin reference kagent mounts.
   - source:
-      kind: Harness
+      kind: AgentTemplate
       name: claude
-      fieldPath: spec.workload.image
+      fieldPath: spec.plugins.0.source.oci
     targets:
       - select:
           kind: Harness
           name: claude
         fieldPaths: ["spec.env.[name=LANE_PLUGIN_OCI].value"]
-      - select:
-          kind: AgentTemplate
-          name: claude
-        fieldPaths: [spec.plugins.0.source.oci]

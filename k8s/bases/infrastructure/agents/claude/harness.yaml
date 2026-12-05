@@ -7,7 +7,7 @@ metadata:
 spec:
   claude: {}
   workload:
-    image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:4d061b44eb211967ac22b7ae964f81ae3e2e9eb112c4045524e120f7cdaf9e16
+    image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:96707ae37d23970116dff9079c71f4d999af86bb12611ec071f4588e73b2b6f8
   env:
     - name: LANE_PLUGIN_OCI
       value: ""
