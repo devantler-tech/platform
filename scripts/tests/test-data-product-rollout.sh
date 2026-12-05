@@ -719,11 +719,12 @@ jq -e '.failure=="deadline_exceeded" and .phase=="initial_readiness" and .role==
   "${scratch}/initial-malformed/stdout" >/dev/null || fail 'initial-malformed: invalid observation was not classified safely'
 
 # A failed endpoint check is not attributable when every snapshot pair moves,
-# including the final pair. Reach all three pairs before judging the refusal.
+# including the final pair. Give the six observations time to complete while
+# the fixture still requires exactly three public calls and three retaken pairs.
 mkdir -p "${scratch}/final-moving-public/after"
 cp "${scratch}/healthy/"*.json "${scratch}/final-moving-public/"
 jq '.metadata.labels.settled="yes"' "${scratch}/healthy/apps.json" >"${scratch}/final-moving-public/after/apps.json"
-run_case final-moving-public fail flap-public-failure 20
+run_case final-moving-public fail flap-public-failure 45
 [[ $(cat "${scratch}/final-moving-public/apps.count") == 6 && $(wc -l <"${scratch}/final-moving-public/urls") -eq 3 ]] ||
   fail 'final-moving-public: did not reach three moving pairs with failed public checks'
 jq -e '.failure == "rollout_changed" and .changed == ["apps.metadata.labels"] and (has("phase") or has("role") or has("reason")) == false' "${scratch}/final-moving-public/stdout" >/dev/null ||
