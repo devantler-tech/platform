@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +21,8 @@ import (
 )
 
 func TestNativeClaudeCanaryBindsBothSlotsAndRestoresReceipt(t *testing.T) {
+	var logged bytes.Buffer
+
 	const prompt = "Reply with CLAUDE_API_STATE_CANARY_OK exactly. Do not use any tools."
 	const secondID = "019a4620-b570-4f70-8ca9-c4f3e51a0ce2"
 	first := time.Date(2026, 12, 5, 11, 7, 0, 0, time.UTC)
@@ -82,7 +86,7 @@ func TestNativeClaudeCanaryBindsBothSlotsAndRestoresReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	open := func(dir string) (http.Handler, *os.Root) {
+	open := func(dir string, receiptLog io.Writer) (http.Handler, *os.Root) {
 		t.Helper()
 		if err := os.Chmod(dir, 0700); err != nil {
 			t.Fatal(err)
@@ -91,7 +95,7 @@ func TestNativeClaudeCanaryBindsBothSlotsAndRestoresReceipt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		h, err := g.claudeCanaryHandler(root, func() time.Time { return clock() }, upstream)
+		h, err := g.claudeCanaryHandler(root, func() time.Time { return clock() }, upstream, receiptLog)
 		if err != nil {
 			_ = root.Close()
 			t.Fatal(err)
@@ -100,7 +104,7 @@ func TestNativeClaudeCanaryBindsBothSlotsAndRestoresReceipt(t *testing.T) {
 		return h, root
 	}
 	dir := t.TempDir()
-	h, root := open(dir)
+	h, root := open(dir, &logged)
 	call := func(h http.Handler, token, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
@@ -151,7 +155,7 @@ func TestNativeClaudeCanaryBindsBothSlotsAndRestoresReceipt(t *testing.T) {
 	if err := root.Close(); err != nil {
 		t.Fatal(err)
 	}
-	h, root = open(dir)
+	h, root = open(dir, &logged)
 	now = second.Add(8 * time.Second)
 	if res := call(h, token2, body); res.Code != http.StatusConflict || sent.Load() != 1 {
 		t.Fatal("used the first receipt before the first scheduler run succeeded")
@@ -174,7 +178,7 @@ func TestNativeClaudeCanaryBindsBothSlotsAndRestoresReceipt(t *testing.T) {
 		t.Fatal("second receipt does not identify the original restored execution")
 	}
 
-	failed, failedRoot := open(t.TempDir())
+	failed, failedRoot := open(t.TempDir(), &logged)
 	now = first.Add(5 * time.Second)
 	firstRun.State = apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_RUNNING
 	firstRun.CompletedAt = nil
@@ -193,7 +197,7 @@ func TestNativeClaudeCanaryBindsBothSlotsAndRestoresReceipt(t *testing.T) {
 		t.Fatal("the second slot used an unproven first attempt")
 	}
 
-	expired, expiredRoot := open(t.TempDir())
+	expired, expiredRoot := open(t.TempDir(), &logged)
 	now = first.Add(5 * time.Second)
 	wrongModel.Store(false)
 	clock = func() time.Time {
@@ -204,6 +208,62 @@ func TestNativeClaudeCanaryBindsBothSlotsAndRestoresReceipt(t *testing.T) {
 	}
 	if res := call(expired, token1, body); res.Code != http.StatusGatewayTimeout || sent.Load() != 3 {
 		t.Fatal("admitted a provider request after the slot expired during its durable reservation")
+	}
+
+	closedLog, err := os.CreateTemp(t.TempDir(), "canary-receipt-log-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := closedLog.Close(); err != nil {
+		t.Fatal(err)
+	}
+	clock = func() time.Time { return now }
+	logFailure, logFailureRoot := open(t.TempDir(), closedLog)
+	if res := call(logFailure, token1, body); res.Code != http.StatusInternalServerError || !strings.Contains(res.Body.String(), "canary receipt publication failed") || sent.Load() != 4 {
+		t.Fatalf("receipt write failure reported HTTP %d after %d model calls", res.Code, sent.Load())
+	}
+	if _, err := logFailureRoot.Stat("claude-canary-1-completed"); err != nil {
+		t.Fatalf("receipt log failure lost the durable completion record: %v", err)
+	}
+	if res := call(logFailure, token1, body); res.Code != http.StatusConflict || sent.Load() != 4 {
+		t.Fatal("receipt log failure allowed a repeated model call")
+	}
+	firstRun.State = apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_FAILED
+	firstRun.CompletedAt = timestamppb.New(first.Add(10 * time.Second))
+	now = second.Add(5 * time.Second)
+	if res := call(logFailure, token2, body); res.Code != http.StatusConflict || sent.Load() != 4 {
+		t.Fatal("the second slot used a completed receipt from a failed scheduler run")
+	}
+
+	type logReceipt struct {
+		Time                time.Time `json:"time"`
+		Level               string    `json:"level"`
+		Message             string    `json:"msg"`
+		Slot                int       `json:"slot"`
+		ScheduledFor        time.Time `json:"scheduled_for"`
+		ExecutionID         string    `json:"execution_id"`
+		Model               string    `json:"model"`
+		OutputTokens        int       `json:"output_tokens"`
+		RestoredExecutionID string    `json:"restored_execution_id"`
+	}
+	decoder := json.NewDecoder(&logged)
+	decoder.DisallowUnknownFields()
+	for _, want := range []logReceipt{
+		{Slot: 1, ScheduledFor: first, ExecutionID: fixtureExecutionID},
+		{Slot: 2, ScheduledFor: second, ExecutionID: secondID, RestoredExecutionID: fixtureExecutionID},
+	} {
+		var got logReceipt
+		if err := decoder.Decode(&got); err != nil {
+			t.Fatalf("read successful slot %d receipt log: %v", want.Slot, err)
+		}
+		if got.Message != "Claude API canary receipt" || got.Level != "INFO" || got.Slot != want.Slot ||
+			!got.ScheduledFor.Equal(want.ScheduledFor) || got.ExecutionID != want.ExecutionID ||
+			got.Model != claudeCanaryModel || got.OutputTokens != 8 || got.RestoredExecutionID != want.RestoredExecutionID {
+			t.Errorf("unexpected receipt log for slot %d: %+v", want.Slot, got)
+		}
+	}
+	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
+		t.Fatal("a rejected, expired, or failed request produced an extra receipt log")
 	}
 }
 
