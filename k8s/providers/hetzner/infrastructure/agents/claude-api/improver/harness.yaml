@@ -15,7 +15,7 @@ spec:
   env:
     # The launcher accepts only the two approved UTC schedule firings.
     - name: LANE_CLAUDE_API_CANARY_STARTS
-      value: "2026-12-05T10:22:00Z 2026-12-05T10:34:00Z"
+      value: "2026-12-05T11:07:00Z 2026-12-05T11:19:00Z"
     - name: LANE_CLAUDE_API_CANARY_SCHEDULE_ID
       value: "b4727453-b19c-4e6c-aa14-e3bbcd388010"
     - name: LANE_MEMORY_STORE_BINDINGS

@@ -136,7 +136,7 @@ spec:
             - name: AGENT_NAME
               value: agent-improver-claude-api
             - name: SCHEDULE
-              value: "22,34 10 5 12 *"
+              value: "7,19 11 5 12 *"
             - name: TIME_ZONE
               value: UTC
             - name: PAUSED
