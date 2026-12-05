@@ -7,13 +7,13 @@ name: Testkube
         description: Testkube suites to run
         type: choice
         default: platform
-        options: [platform, manifest-tooling]
+        options: [platform, manifest-tooling, helm-postrender, remaining-contracts]
 
 permissions:
   contents: read
 
 concurrency:
-  group: testkube-${{ github.ref }}
+  group: testkube-${{ github.ref }}-${{ inputs.suite }}
   cancel-in-progress: true
 
 jobs:
@@ -119,7 +119,7 @@ jobs:
 
   manifest-tooling:
     name: Manifest tests in Testkube (${{ matrix.suite }})
-    if: inputs.suite == 'manifest-tooling'
+    if: inputs.suite != 'platform'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -128,7 +128,10 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        suite: [manifest-contracts, webapp-compiler, helm-postrender]
+        suite: >-
+          ${{ fromJSON(inputs.suite == 'helm-postrender' && '["helm-postrender"]' ||
+            inputs.suite == 'remaining-contracts' && '["floating-images", "pdb", "workflow-contracts", "authorization"]' ||
+            '["manifest-contracts", "webapp-compiler", "helm-postrender"]') }}
     steps:
       - name: Check out the tested revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -168,13 +171,26 @@ jobs:
         if: matrix.suite == 'helm-postrender'
         run: bash tests/testkube/run-helm-postrender-suite.sh
 
+      - name: Inspect rendered image tags
+        if: matrix.suite == 'floating-images'
+        run: bash tests/testkube/run-floating-image-suite.sh
+
+      - name: Inspect rendered disruption-budget selectors
+        if: matrix.suite == 'pdb'
+        run: bash tests/testkube/run-pdb-suite.sh
+
+      - name: Verify repository workflow contracts
+        if: matrix.suite == 'workflow-contracts'
+        run: bash tests/testkube/run-workflow-contracts-suite.sh
+
+      - name: Verify rendered authorization contracts
+        if: matrix.suite == 'authorization'
+        run: bash tests/testkube/run-authorization-contracts-suite.sh
+
       - name: Record Kubernetes status after failure
         if: failure()
         run: |
-          if [[ -s "${KUBECONFIG:-}" ]]; then
-            kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" --namespace testkube \
-              get deployments,statefulsets,pods,jobs,persistentvolumeclaims,events -o wide
-          fi
+          bash tests/testkube/record-runner-diagnostics.sh
 
       - name: Retain Testkube execution evidence
         if: always()

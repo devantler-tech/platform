@@ -1,0 +1,34 @@
+---
+apiVersion: testworkflows.testkube.io/v1
+kind: TestWorkflowTemplate
+metadata:
+  name: platform-verify-revision
+  labels:
+    team: platform
+spec:
+  config:
+    expectedRevision:
+      type: string
+      description: Commit SHA required by the caller
+      pattern: "^[0-9a-f]{40}$"
+  steps:
+    - name: Record and verify the checked-out revision
+      container:
+        image: docker.io/library/golang:1.26.11-bookworm@sha256:66c04b389c4b0a2e0f0d51f3a37de0109650887a321b2a3b8cd9f573d7490a01
+        workingDir: /data/repo
+        env:
+          - name: EXPECTED_REVISION
+            value: "{{ config.expectedRevision }}"
+          - name: GIT_CONFIG_COUNT
+            value: "1"
+          - name: GIT_CONFIG_KEY_0
+            value: safe.directory
+          - name: GIT_CONFIG_VALUE_0
+            value: /data/repo
+      run:
+        shell: |
+          set -eu
+          mkdir -p /data/artifacts
+          actual_revision="$(git rev-parse --verify HEAD)"
+          printf '%s\n' "$actual_revision" > /data/artifacts/revision.txt
+          test "$actual_revision" = "$EXPECTED_REVISION"

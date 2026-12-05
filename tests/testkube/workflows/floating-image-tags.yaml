@@ -1,0 +1,68 @@
+---
+apiVersion: testworkflows.testkube.io/v1
+kind: TestWorkflow
+metadata:
+  name: platform-floating-image-tags
+  labels:
+    team: platform
+    category: regression
+spec:
+  config:
+    revision:
+      type: string
+      description: Git revision to fetch
+    expectedRevision:
+      type: string
+      description: Commit SHA required by the caller
+      pattern: "^[0-9a-f]{40}$"
+  content:
+    git:
+      uri: https://github.com/devantler-tech/platform.git
+      revision: "{{ config.revision }}"
+      verbosity: normal
+      paths:
+        - k8s
+        - scripts/guard-floating-image-tags.sh
+        - scripts/floating-image-tag-exceptions.tsv
+        - scripts/tests/test-guard-floating-image-tags.sh
+        - tests/manifests/validate-floating-image-tags.sh
+        - tests/testkube/install-kubectl.sh
+      cone: false
+  container:
+    image: docker.io/library/golang:1.26.11-bookworm@sha256:66c04b389c4b0a2e0f0d51f3a37de0109650887a321b2a3b8cd9f573d7490a01
+    workingDir: /data/repo
+    env:
+      - name: DEBIAN_FRONTEND
+        value: noninteractive
+    resources:
+      requests:
+        cpu: "1"
+        memory: 1Gi
+  job:
+    activeDeadlineSeconds: 900
+  steps:
+    - name: Verify the tested commit
+      template:
+        name: platform-verify-revision
+        config:
+          expectedRevision: "{{ config.expectedRevision }}"
+    - name: Verify pinned images on both rendered overlays
+      run:
+        command: [bash, -e, -u, -o, pipefail, -c]
+        args:
+          - |
+            {
+              apt-get update &&
+              apt-get install -y --no-install-recommends jq shellcheck &&
+              GOBIN=/usr/local/bin go install github.com/mikefarah/yq/v4@v4.54.1 &&
+              bash tests/testkube/install-kubectl.sh &&
+              kubectl version --client &&
+              bash tests/manifests/validate-floating-image-tags.sh
+            } 2>&1 | tee /data/artifacts/floating-image-tags.log
+    - name: Collect source revision and guard output
+      condition: always
+      workingDir: /data/artifacts
+      artifacts:
+        paths:
+          - revision.txt
+          - floating-image-tags.log

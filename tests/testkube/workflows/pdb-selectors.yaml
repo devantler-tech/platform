@@ -1,0 +1,84 @@
+---
+apiVersion: testworkflows.testkube.io/v1
+kind: TestWorkflow
+metadata:
+  name: platform-pdb-selectors
+  labels:
+    team: platform
+    category: regression
+spec:
+  config:
+    revision:
+      type: string
+      description: Git revision to fetch
+    expectedRevision:
+      type: string
+      description: Commit SHA required by the caller
+      pattern: "^[0-9a-f]{40}$"
+    baseRevision:
+      type: string
+      description: Base commit used by the selector guard
+      pattern: "^[0-9a-f]{40}$"
+  content:
+    git:
+      uri: https://github.com/devantler-tech/platform.git
+      revision: "{{ config.revision }}"
+      verbosity: normal
+  container:
+    image: docker.io/library/golang:1.26.11-bookworm@sha256:66c04b389c4b0a2e0f0d51f3a37de0109650887a321b2a3b8cd9f573d7490a01
+    workingDir: /data/repo
+    env:
+      - name: EXPECTED_BASE
+        value: "{{ config.baseRevision }}"
+      - name: GIT_CONFIG_COUNT
+        value: "1"
+      - name: GIT_CONFIG_KEY_0
+        value: safe.directory
+      - name: GIT_CONFIG_VALUE_0
+        value: /data/repo
+      - name: DEBIAN_FRONTEND
+        value: noninteractive
+    resources:
+      requests:
+        cpu: "2"
+        memory: 2Gi
+  job:
+    activeDeadlineSeconds: 1200
+  steps:
+    - name: Verify the tested commit
+      template:
+        name: platform-verify-revision
+        config:
+          expectedRevision: "{{ config.expectedRevision }}"
+    - name: Verify the baseline commit
+      run:
+        command: [bash, -e, -u, -o, pipefail, -c]
+        args:
+          - |
+            [[ "$EXPECTED_BASE" =~ ^[a-f0-9]{40}$ ]]
+            git fetch --no-tags --depth=1 origin "$EXPECTED_BASE"
+            actual_base="$(git rev-parse --verify FETCH_HEAD)"
+            test "$actual_base" = "$EXPECTED_BASE"
+            printf '%s\n' "$actual_base" > /data/artifacts/base.txt
+    - name: Verify budget selectors and test detached workloads
+      run:
+        command: [bash, -e, -u, -o, pipefail, -c]
+        args:
+          - |
+            {
+              apt-get update &&
+              apt-get install -y --no-install-recommends shellcheck &&
+              bash tests/testkube/install-jq.sh &&
+              GOBIN=/usr/local/bin go install github.com/mikefarah/yq/v4@v4.54.1 &&
+              bash tests/testkube/install-kubectl.sh &&
+              kubectl version --client &&
+              bash tests/manifests/validate-pdb-selectors.sh "$EXPECTED_BASE"
+            } 2>&1 | tee /data/artifacts/pdb-selectors.log
+    - name: Collect revision and selector evidence
+      condition: always
+      workingDir: /data/artifacts
+      artifacts:
+        paths:
+          - revision.txt
+          - base.txt
+          - pdb-selectors.log
