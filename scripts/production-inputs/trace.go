@@ -31,6 +31,7 @@ var deployEntrypoints = []string{
 	"scripts/guard-longhorn-ui-baseline-context.sh",
 	"scripts/restart-uncapped-talos-coredns.sh",
 	"scripts/run-ksail-prod.sh",
+	"scripts/seed-openbao-recovery-credential.sh",
 	"scripts/select-velero-rebuild-backups.jq",
 	"scripts/verify-prod-recovery-source.sh",
 	"scripts/wait-for-platform-flux-revision.sh",
