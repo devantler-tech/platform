@@ -1,4 +1,4 @@
-package main
+package actorauth
 
 import (
 	"context"
@@ -8,18 +8,21 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"google.golang.org/grpc/credentials"
 )
 
+// ControllerIdentityFiles names the projected ServiceDNS CA and client key pair.
 type ControllerIdentityFiles struct {
 	TrustBundle      string
 	CredentialBundle string
 }
 
-func projectedControllerCredentials(controller string, files ControllerIdentityFiles) (*projectedTLS, error) {
-	host, err := controllerHostname(controller)
+// ProjectedControllerCredentials validates the projection and reloads it on each TLS handshake.
+func ProjectedControllerCredentials(controller string, files ControllerIdentityFiles) (credentials.TransportCredentials, error) {
+	host, err := PrivateControllerHost(controller)
 	if err != nil {
 		return nil, err
 	}
@@ -32,7 +35,22 @@ func projectedControllerCredentials(controller string, files ControllerIdentityF
 	if strings.HasSuffix(host, ".svc.cluster.local") {
 		serverName = strings.TrimSuffix(host, ".cluster.local")
 	}
-	return &projectedTLS{controller: controller, serverName: serverName, files: files}, nil
+	transport := &projectedTLS{controller: controller, serverName: serverName, files: files}
+	if _, err := transport.load(); err != nil {
+		return nil, err
+	}
+	return transport, nil
+}
+
+// PrivateControllerHost checks the address and returns its fully qualified Service hostname.
+func PrivateControllerHost(controller string) (string, error) {
+	host, port, err := net.SplitHostPort(controller)
+	portNumber, portErr := strconv.Atoi(port)
+	if err != nil || portErr != nil || portNumber < 1 || portNumber > 65535 ||
+		!strings.HasSuffix(host, ".svc.cluster.local") || strings.ContainsAny(host, "/?#@ \t\r\n") {
+		return "", errors.New("expected a private controller hostname and port")
+	}
+	return host, nil
 }
 
 type projectedTLS struct {

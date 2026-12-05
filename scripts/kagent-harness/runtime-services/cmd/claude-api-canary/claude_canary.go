@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devantler-tech/platform/kagent-runtime-services/internal/actorauth"
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"google.golang.org/grpc/metadata"
 )
@@ -60,7 +61,7 @@ func (g gate) claudeCanaryHandler(approval *os.Root, clock func() time.Time, sen
 		return nil, errors.New("the Claude API canary requires two bindings and a private receipt store")
 	}
 	first, second := g.bindings[0], g.bindings[1]
-	if first.actor() != second.actor() || !first.actor().valid() || first.namespace != "agentic-engineer" ||
+	if first.actor() != second.actor() || !first.actor().Valid() || first.namespace != "agentic-engineer" ||
 		first.agent != "agent-improver-claude-api" || first.owner == "" || first.owner != second.owner ||
 		first.scheduleID == "" || first.scheduleID != second.scheduleID ||
 		first.promptHash != sha256.Sum256([]byte(claudeCanaryPrompt)) || second.promptHash != first.promptHash ||
@@ -107,8 +108,8 @@ func (g gate) claudeCanaryHandler(approval *os.Root, clock func() time.Time, sen
 		}
 
 		lookup, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-		identity := resolveActor(lookup, g.actors, g.verifyActor, keys[0])
-		if !slot.actor().matches(identity) {
+		identity := actorauth.Resolve(lookup, g.actors, g.verifyActor, keys[0])
+		if !slot.actor().Matches(identity) {
 			cancel()
 			w.WriteHeader(http.StatusForbidden)
 			return
@@ -197,8 +198,8 @@ func (g gate) claudeCanaryHandler(approval *os.Root, clock func() time.Time, sen
 	}), nil
 }
 
-func (b scheduleBinding) actor() actorBinding {
-	return actorBinding{b.namespace, b.agent, b.agentUID, b.revision}
+func (b scheduleBinding) actor() actorauth.Binding {
+	return actorauth.Binding{Namespace: b.namespace, Agent: b.agent, UID: b.agentUID, Revision: b.revision}
 }
 
 func validClaudeCanaryRequest(w http.ResponseWriter, body io.ReadCloser) bool {

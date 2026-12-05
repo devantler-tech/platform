@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"time"
 
+	"github.com/devantler-tech/platform/kagent-runtime-services/internal/actorauth"
 	"github.com/google/uuid"
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"google.golang.org/grpc"
@@ -22,8 +23,8 @@ type scheduleBinding struct {
 }
 
 type gate struct {
-	actors      actorResolver
-	verifyActor actorTokenVerifier
+	actors      actorauth.Resolver
+	verifyActor actorauth.Verifier
 	schedules   scheduleReader
 	bindings    []scheduleBinding
 }
