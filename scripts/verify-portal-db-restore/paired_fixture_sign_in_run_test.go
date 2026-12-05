@@ -138,6 +138,56 @@ func TestRestoredSignInReadinessFailureRetiresOwnedResourcesBeforeGrantingIngres
 	})
 }
 
+func TestRestoredSignInPodReadbackAcceptsOnlyThePlannedPod(t *testing.T) {
+	run, uid := fixturePairedRun, brokerTestUID(42)
+	plan, err := restoredSignInPod(run, strings.Repeat("a", 40), "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resource := restoredSignInResource{expected: plan, uid: uid}
+	for _, trial := range []struct {
+		name        string
+		change      func(object)
+		wantAllowed bool
+	}{
+		{name: "unchanged ready pod", wantAllowed: true},
+		{name: "altered security context", change: func(spec object) {
+			spec["securityContext"].(object)["runAsUser"] = 2000
+		}},
+		{name: "altered deadline", change: func(spec object) { spec["activeDeadlineSeconds"] = 600 }},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			live := normalizePairedFixture(t, plan)
+			live["metadata"].(object)["uid"] = uid
+			spec := live["spec"].(object)
+			spec["nodeName"] = "fixture-worker"
+			if trial.change != nil {
+				trial.change(spec)
+			}
+			live["status"] = object{
+				"phase": "Running", "podIP": "10.1.0.2",
+				"conditions":        []any{object{"type": "Ready", "status": "True"}},
+				"containerStatuses": []any{object{"name": "probe", "ready": true, "imageID": pairedEntryProbeImage}},
+			}
+			k := client{ctx: t.Context(), command: func(_ context.Context, args []string, _ []byte) ([]byte, error) {
+				want := []string{"--namespace", fixturePairedNamespace, "get", "pods", "-o", "json"}
+				if len(args) < 3 || !slices.Equal(args[3:], want) {
+					t.Fatalf("unexpected Kubernetes read: %v", args)
+				}
+				return json.Marshal(object{"items": []any{live}})
+			}}
+			got, err := k.restoredSignInPodReadback(pairedRestoreBinding{Run: run}, &resource)
+			if trial.wantAllowed {
+				if err != nil || got.uid != uid || got.name != pairedFixtureSignInProbe {
+					t.Fatalf("unchanged ready pod was refused: %v", err)
+				}
+			} else if err == nil || got != (pairedEntryProbePod{}) {
+				t.Fatal("an altered pod was admitted")
+			}
+		})
+	}
+}
+
 func testRestoredSignInReadinessFailure(t *testing.T, replacePod bool) {
 	t.Helper()
 	f := newPairedReplayEvidenceFixture(t)
