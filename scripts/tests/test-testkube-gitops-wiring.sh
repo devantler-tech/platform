@@ -30,9 +30,9 @@ yq -N -o=json 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "test
       and any(.spec.egress[]; any(.toFQDNs[]?; .matchName == "index.docker.io")
         and any(.toPorts[].ports[]; .port == "443" and .protocol == "TCP")))
   ' >/dev/null || {
-    printf '%s\n' 'Testkube API image metadata egress must allow index.docker.io over HTTPS' >&2
-    exit 1
-  }
+  printf '%s\n' 'Testkube API image metadata egress must allow index.docker.io over HTTPS' >&2
+  exit 1
+}
 test "$(yq -N 'select(.kind == "ExternalSecret" and .metadata.name == "testkube-storage") | .metadata.namespace' "$scratch/dependencies.yaml")" = testkube
 yq -N -o=json 'select(.kind == "Job" and .metadata.name == "testkube-postgres-ready")' "$scratch/dependencies.yaml" |
   jq -es '
