@@ -75,16 +75,24 @@ data:
     cohort() {
       expected_owner=$1
       allow_unowned=${2:-0}
+      allow_missing=${3:-0}
+      missing=0
       for ordinal in 0 1 2; do
-        pod=$(k get pod "openbao-$ordinal" -o jsonpath='{.metadata.uid}|{.status.phase}|{.status.conditions[?(@.type=="Ready")].status}|{.metadata.deletionTimestamp}|{.metadata.ownerReferences[*].uid}|{.spec.volumes[?(@.name=="data")].persistentVolumeClaim.claimName}|{.spec.volumes[?(@.name=="audit")].persistentVolumeClaim.claimName}' 2>/dev/null) || return 1
-        IFS='|' read -r pod_uid phase ready deleting owner data audit <<EOF
+        pod=$(k get pod "openbao-$ordinal" --ignore-not-found -o jsonpath='{.metadata.uid}|{.status.phase}|{.status.conditions[?(@.type=="Ready")].status}|{.metadata.deletionTimestamp}|{.metadata.ownerReferences[*].uid}|{.spec.volumes[?(@.name=="data")].persistentVolumeClaim.claimName}|{.spec.volumes[?(@.name=="audit")].persistentVolumeClaim.claimName}' 2>/dev/null) || return 1
+        if [ -z "$pod" ]; then
+          [ "$allow_missing" = 1 ] && [ "$missing" = 0 ] || return 1
+          missing=1
+          printf '%s\n' '-'
+        else
+          IFS='|' read -r pod_uid phase ready deleting owner data audit <<EOF
     $pod
     EOF
-        identity "$pod_uid" && [ "$phase" = Running ] && [ "$ready" = True ] &&
-          [ -z "$deleting" ] &&
-          { [ "$owner" = "$expected_owner" ] || { [ "$allow_unowned" = 1 ] && [ -z "$owner" ]; }; } &&
-          [ "$data" = "data-openbao-$ordinal" ] && [ "$audit" = "audit-openbao-$ordinal" ] || return 1
-        printf '%s\n' "$pod_uid"
+          identity "$pod_uid" && [ "$phase" = Running ] && [ "$ready" = True ] &&
+            [ -z "$deleting" ] &&
+            { [ "$owner" = "$expected_owner" ] || { [ "$allow_unowned" = 1 ] && [ -z "$owner" ]; }; } &&
+            [ "$data" = "data-openbao-$ordinal" ] && [ "$audit" = "audit-openbao-$ordinal" ] || return 1
+          printf '%s\n' "$pod_uid"
+        fi
         for role in data audit; do
           claim=$(k get pvc "$role-openbao-$ordinal" -o jsonpath='{.metadata.uid}|{.spec.storageClassName}|{.status.phase}|{.spec.resources.requests.storage}|{.status.capacity.storage}|{.spec.volumeName}|{.metadata.deletionTimestamp}' 2>/dev/null) || return 1
           IFS='|' read -r claim_uid class bound request size pv deleting <<EOF
@@ -106,6 +114,22 @@ data:
       done
     }
 
+    cohort_matches_receipt() {
+      # Each ordinal has one Pod UID followed by its two fixed claim
+      # identities. Only one Pod entry may differ during recovery.
+      printf '%s\n' "$1" | awk -v receipt="$2" -v recovery="$3" '
+        BEGIN {
+          if (split(receipt, expected, ",") != 10 || expected[10] != "") exit 1
+          for (i = 1; i <= 9; i++) if (expected[i] == "") exit 1
+        }
+        $0 != expected[NR] {
+          if (NR % 3 != 1 || (recovery == "orphan" && $0 != "-")) exit 1
+          changed++
+        }
+        END { if (NR != 9 || changed > 1) exit 1 }
+      '
+    }
+
     receipt_name=openbao-v2-template-adoption-receipt
 
     read_receipt() {
@@ -119,6 +143,11 @@ data:
       esac
     }
 
+    write_receipt() {
+      change=$(printf '[{"op":"test","path":"/metadata/uid","value":"%s"},{"op":"test","path":"/metadata/resourceVersion","value":"%s"},{"op":"add","path":"/data/cohort","value":"%s"}]' "$receipt_uid" "$receipt_version" "$1")
+      k patch configmap "$receipt_name" --type=json --patch "$change" >/dev/null 2>&1 || fail receipt-write
+    }
+
     legacy_templates='data=hcloud:10Gi,audit=hcloud:1Gi,'
     v2_templates='data=longhorn-v2:10Gi,audit=longhorn-v2:40Gi,'
     case "${OPENBAO_TEMPLATE_TARGET:-}" in
@@ -130,9 +159,10 @@ data:
     configure_client
     old=$(statefulset) || fail statefulset
     if [ -z "$old" ]; then
-      observed=$(cohort "") || fail prior-orphan
-      observed=$(printf '%s\n' "$observed" | tr '\n' ',')
-      read_receipt && [ "$receipt_cohort" = "$observed" ] || fail prior-orphan-receipt
+      observed=$(cohort "" 0 1) || fail prior-orphan
+      if ! read_receipt || ! cohort_matches_receipt "$observed" "$receipt_cohort" orphan; then
+        fail prior-orphan-receipt
+      fi
       printf '%s\n' 'OPENBAO_V2_TEMPLATE_ADOPTION=PREVIOUS_ORPHAN_VERIFIED'
       exit
     fi
@@ -146,6 +176,13 @@ data:
     case "$version" in
       "" | *[!0-9]*) fail version ;;
     esac
+
+    # Preparing or restoring the same legacy templates changes no storage.
+    # The hook must let Helm repair the release even if a replica is unready.
+    if [ "$templates" = "$legacy_templates" ] && [ "$desired_templates" = "$legacy_templates" ]; then
+      printf '%s\n' 'OPENBAO_V2_TEMPLATE_ADOPTION=ALREADY_CURRENT'
+      exit
+    fi
 
     case "$templates" in
       "$legacy_templates")
@@ -174,8 +211,18 @@ data:
     read_receipt || fail receipt
     if [ -z "$receipt_cohort" ]; then
       [ "$templates" = "$legacy_templates" ] && [ "$desired_templates" = "$v2_templates" ] || fail recovery-receipt
-      change=$(printf '[{"op":"test","path":"/metadata/uid","value":"%s"},{"op":"test","path":"/metadata/resourceVersion","value":"%s"},{"op":"add","path":"/data/cohort","value":"%s"}]' "$receipt_uid" "$receipt_version" "$saved")
-      k patch configmap "$receipt_name" --type=json --patch "$change" >/dev/null 2>&1 || fail receipt-write
+      write_receipt "$saved"
+    elif [ "$receipt_cohort" != "$saved" ]; then
+      # The replacement controller may have recreated one lost replica.
+      # Rebind only with all three Ready Pods owned by that controller, two
+      # original Pod UIDs and all six original claims.
+      if [ "$templates" = "$v2_templates" ] && [ "$desired_templates" = "$legacy_templates" ] &&
+        owned=$(cohort "$uid") && [ "$owned" = "$before" ] &&
+        cohort_matches_receipt "$before" "$receipt_cohort" replacement; then
+        write_receipt "$saved"
+      else
+        fail recovery-receipt
+      fi
     fi
     read_receipt && [ "$receipt_cohort" = "$saved" ] || fail receipt-readback
     recheck=$(cohort "$uid" "$allow_unowned") && [ "$before" = "$recheck" ] || fail cohort-before-orphan
@@ -186,8 +233,9 @@ data:
     attempt=0
     while [ "$attempt" -lt 25 ]; do
       live=$(statefulset) || fail deletion-readback
-      if [ -z "$live" ] && after=$(cohort "") && [ "$before" = "$after" ]; then
-        printf '%s\n' 'OPENBAO_V2_TEMPLATE_ADOPTION=ORPHANED pods=3 boundV2Claims=6'
+      if [ -z "$live" ] && after=$(cohort "" 0 1) && cohort_matches_receipt "$after" "$saved" orphan; then
+        retained=$(printf '%s\n' "$after" | awk 'NR % 3 == 1 && $0 != "-" { count++ } END { print count }')
+        printf 'OPENBAO_V2_TEMPLATE_ADOPTION=ORPHANED pods=%s boundV2Claims=6\n' "$retained"
         exit
       fi
       attempt=$((attempt + 1))
