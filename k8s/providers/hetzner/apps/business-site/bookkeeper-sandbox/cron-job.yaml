@@ -20,25 +20,14 @@ spec:
             - args:
                 - collect-vouchers
                 - --mail-url=https://stalwart.platform.devantler.tech
-                - --mail-user=$(BOOKKEEPER_MAIL_USER)
+                - --mail-user-file=/run/secrets/bookkeeper/mail-user
                 - --mail-password-file=/run/secrets/bookkeeper/mail-password
                 - --numina-url=https://api.numina.app
                 - --numina-token-file=/run/secrets/bookkeeper/numina-api-key
                 - --folder=
                 - --limit=100
-                - --since=$(BOOKKEEPER_SINCE)
-              env:
-                - name: BOOKKEEPER_MAIL_USER
-                  valueFrom:
-                    secretKeyRef:
-                      key: mail-user
-                      name: bookkeeper
-                - name: BOOKKEEPER_SINCE
-                  valueFrom:
-                    secretKeyRef:
-                      key: since
-                      name: bookkeeper
-              image: ghcr.io/devantler-tech/bookkeeper@sha256:90904b258bed9c66b56d5c32b78d1b85f10c2bc2690a0210cc77f305059c6711
+                - --since-file=/run/secrets/bookkeeper/since
+              image: ghcr.io/devantler-tech/bookkeeper@sha256:2d5c3282c0859d6c8e2439c4ba41f89af09240436ebc60448e747f7063775cac
               name: bookkeeper
               resources:
                 limits:
@@ -72,10 +61,14 @@ spec:
               secret:
                 defaultMode: 256
                 items:
+                  - key: mail-user
+                    path: mail-user
                   - key: mail-password
                     path: mail-password
                   - key: numina-api-key
                     path: numina-api-key
+                  - key: since
+                    path: since
                 secretName: bookkeeper
   schedule: 30 6 * * *
   startingDeadlineSeconds: 3600
