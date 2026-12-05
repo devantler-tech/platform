@@ -1,0 +1,66 @@
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: GRANT_JOB_NAME
+  namespace: business-site
+spec:
+  activeDeadlineSeconds: 180
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 180
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: business-site-portal-migration
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: grant
+          image: BUSINESS_SITE_IMAGE
+          imagePullPolicy: IfNotPresent
+          args:
+            - --grant-company-workspace
+            - --migration-database-projection
+            - /run/portal-migration/database-url
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: migration
+              mountPath: /run/portal-migration
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: migration
+          secret:
+            secretName: business-site-portal-db-migration
+            defaultMode: 0400
+            items:
+              - key: database-url
+                path: database-url
+              - key: ca.crt
+                path: ca.crt
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
