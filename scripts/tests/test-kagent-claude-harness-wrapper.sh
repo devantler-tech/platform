@@ -407,6 +407,15 @@ cp -p "${last}" "${STUB_DIR}/settings" 2>/dev/null
 if [ -e "${STUB_DIR}/stubborn" ]; then trap '' TERM; fi
 if [ -e "${STUB_DIR}/talks" ]; then trap 'echo "last words"; exit 143' TERM; fi
 printf '%s\n' "$@" >"${STUB_DIR}/args"
+if [ "${STUB_CAPTURE_MCP:-}" = 1 ]; then
+  for arg do
+    if [ "${previous:-}" = --mcp-config ]; then
+      printf '%s\n' "${arg}" >"${STUB_DIR}/mcp.json"
+      break
+    fi
+    previous="${arg}"
+  done
+fi
 for fd in 3 4; do if (: >&"${fd}") 2>/dev/null; then echo "${fd}"; fi; done >"${STUB_DIR}/fds"
 echo "line one"
 echo "token=${CLAUDE_CODE_OAUTH_TOKEN:-none}"
@@ -497,6 +506,48 @@ for role in agentic-engineer agent-improver; do
   [[ "$(args "bound-${role}")" == "-p|--agent|agentic-engineering:${role}|--plugin-dir|${plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|${bound_settings}|" ]] ||
     fail "the signed-in wrapper did not bind the reviewed ${role} role"
 done
+
+memory_mcp=https://portfolio-memory.internal-agents.example.invalid/mcp
+jq -cn --arg url "${memory_mcp}" '
+  {mcpServers: {
+    "portfolio-schedule-memory": {type: "http", url: $url, headers: {Authorization: "Bearer kagent-credential-injected"}},
+    kagent_hitl: {type: "http", url: "http://127.0.0.1:8123/mcp"},
+    other: {type: "stdio", command: "unreviewed"}
+  }}' >"${work}/memory-mcp.json"
+for role in agentic-engineer agent-improver; do
+  run_name="shared-memory-${role}"
+  LANE_AGENT_ROLE="${role}" LANE_MEMORY_MCP_URL="${memory_mcp}" STUB_CAPTURE_MCP=1 \
+    call "${run_name}" "${sign_in}" -p --mcp-config "${work}/memory-mcp.json"
+  [[ "${status}" == 0 && -s "${work}/${run_name}/mcp.json" ]] ||
+    fail "the ${role} did not receive the shared memory MCP configuration"
+  jq -e --slurpfile source "${work}/memory-mcp.json" '
+    . == {mcpServers: {"portfolio-schedule-memory": $source[0].mcpServers["portfolio-schedule-memory"]}}
+  ' "${work}/${run_name}/mcp.json" >/dev/null ||
+    fail "the ${role} received a server or credential outside the reviewed memory binding"
+done
+
+jq '.mcpServers["portfolio-schedule-memory"].url += "?redirect=other"' \
+  "${work}/memory-mcp.json" >"${work}/memory-wrong-url.json"
+jq '.mcpServers["portfolio-schedule-memory"].headers.Authorization = "Bearer not-the-placeholder"' \
+  "${work}/memory-mcp.json" >"${work}/memory-wrong-header.json"
+jq '.mcpServers["portfolio-schedule-memory"].headers["X-Extra"] = "unexpected"' \
+  "${work}/memory-mcp.json" >"${work}/memory-extra-header.json"
+for candidate in memory-wrong-url memory-wrong-header memory-extra-header; do
+  LANE_AGENT_ROLE=agentic-engineer LANE_MEMORY_MCP_URL="${memory_mcp}" \
+    call "${candidate}" "${sign_in}" -p --mcp-config "${work}/${candidate}.json"
+  [[ "${status}" != 0 && ! -e "${work}/${candidate}/curl" && ! -e "${work}/${candidate}/args" ]] ||
+    fail "an invalid memory binding reached sign-in or Claude Code"
+done
+LANE_AGENT_ROLE=agent-improver LANE_MEMORY_MCP_URL="${memory_mcp}" call memory-missing "${sign_in}" -p
+[[ "${status}" != 0 && ! -e "${work}/memory-missing/curl" && ! -e "${work}/memory-missing/args" ]] ||
+  fail 'a role configured for shared memory started without its controller binding'
+LANE_AGENT_ROLE=agent-improver LANE_MEMORY_MCP_URL="${memory_mcp}" call memory-duplicate "${sign_in}" -p \
+  --mcp-config "${work}/memory-mcp.json" --mcp-config "${work}/memory-mcp.json"
+[[ "${status}" != 0 && ! -e "${work}/memory-duplicate/curl" && ! -e "${work}/memory-duplicate/args" ]] ||
+  fail 'a role configured for shared memory accepted more than one MCP configuration'
+LANE_MEMORY_MCP_URL="${memory_mcp}" call memory-unbound "${sign_in}" -p --mcp-config "${work}/memory-mcp.json"
+[[ "${status}" != 0 && ! -e "${work}/memory-unbound/curl" && ! -e "${work}/memory-unbound/args" ]] ||
+  fail 'a run without a bound role accepted shared memory'
 
 cat >"${work}/lane-state" <<'SH'
 #!/bin/sh
