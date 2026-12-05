@@ -236,7 +236,37 @@ yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/consumers.yaml" >"${w
 jq -se '(map(select(.metadata.name == "claude-sign-in")) | length == 1) and (length >= 4)' "${work}/egress.json" >/dev/null || fail 'the egress policies were not all examined'
 jq -se '[.[] | select(.metadata.name != "claude-sign-in") | .spec.destinations[].origin | select(test("//(claude-sign-in|[*])[.]kagent-credentials[.]svc"))] == []' "${work}/egress.json" >/dev/null ||
   fail 'another egress policy covers the store'
-# Allow the exact OpenBao rule that lets External Secrets read the record.
+# Provider projections need read access to their exact OpenBao records.
+kagent_policy="$(
+  yq -N 'select(.kind == "Job" and .metadata.name == "vault-config" and .metadata.namespace == "openbao") |
+    .spec.template.spec.containers[] | select(.name == "vault-config") | .command[2]' "${work}/infrastructure.yaml" |
+    awk '
+      $1 == "bao" && $2 == "policy" && $3 == "write" && $4 == "app-kagent-readonly" {
+        count++; reading = 1; next
+      }
+      $0 == "POLICY" && reading { reading = 0; next }
+      reading { print }
+      END { if (count != 1 || reading) exit 1 }
+    '
+)" || fail 'could not read the deployed kagent credential policy'
+expected_kagent_policy="$(
+  cat <<'POLICY'
+path "secret/data/apps/kagent/anthropic-federation" {
+  capabilities = ["read"]
+}
+path "secret/data/apps/kagent/claude-sign-in" {
+  capabilities = ["read"]
+}
+path "secret/data/apps/kagent/openai-api" {
+  capabilities = ["read"]
+}
+POLICY
+)"
+[[ "${kagent_policy}" == "${expected_kagent_policy}" ]] ||
+  fail 'the OpenBao kagent policy must grant read access to exactly the three provider records'
+
+# The OpenBao rule above grants the projection access to the record. Only the
+# lane may reference the sign-in store itself.
 policy_rule="${root}/k8s/bases/infrastructure/openbao/config/job.yaml:              path \"secret/data/apps/kagent/claude-sign-in\" {"
 outside_lane_references="$(
   grep -rH --include='*.yaml' -F 'claude-sign-in' "${root}/k8s" |

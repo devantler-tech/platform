@@ -33,28 +33,4 @@ if ! yq -N -o=json -I=0 '.' "${rendered}" | jq -se '
   exit 1
 fi
 
-policy="${root}/k8s/bases/infrastructure/openbao/config/job.yaml"
-rules="$(sed -n '/bao policy write app-kagent-readonly/,/^[[:space:]]*POLICY$/{
-  /bao policy write app-kagent-readonly/d
-  /^[[:space:]]*POLICY$/d
-  s/^[[:space:]]*//
-  p
-}' "${policy}")"
-expected="$(
-  cat <<'POLICY'
-path "secret/data/apps/kagent/anthropic-federation" {
-capabilities = ["read"]
-}
-path "secret/data/apps/kagent/claude-sign-in" {
-capabilities = ["read"]
-}
-path "secret/data/apps/kagent/openai-api" {
-capabilities = ["read"]
-}
-POLICY
-)"
-if [[ "${rules}" != "${expected}" ]]; then
-  printf 'FAIL: the kagent OpenBao policy must grant read access to exactly the three configured records\n' >&2
-  exit 1
-fi
 printf 'OpenAI API provider binding: PASS\n'

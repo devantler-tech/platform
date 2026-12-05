@@ -8,14 +8,24 @@ import (
 
 const fleetDMArchivedJournalUID = "storage.platform.devantler.tech/fleetdm-archived-journal-uid"
 
-func fleetDMRearmIsUncopiedRecovery(prior fleetDMCutoverRecord) bool {
-	return prior.valid() && prior.Recovery == fleetDMOriginalRecoveryComplete &&
-		(prior.Phase == "stop-requested" ||
-			(prior.Phase == "copy-requested" && prior.Copy.Pod == (benchmarkResource{})))
+func fleetDMRearmEligibleRecovery(prior fleetDMCutoverRecord) bool {
+	if !prior.valid() || prior.Recovery != fleetDMOriginalRecoveryComplete {
+		return false
+	}
+	switch prior.Phase {
+	case "stop-requested", "copy-release-requested":
+		// An interrupted release may have reached the destination. The
+		// rearmed attempt must prove it empty and detached before pausing.
+		return true
+	case "copy-requested":
+		return prior.Copy.Pod == (benchmarkResource{})
+	default:
+		return false
+	}
 }
 
 func fleetDMRearmEvidenceMatches(prior fleetDMCutoverRecord, witness fleetDMMySQLCutoverSource) bool {
-	if !fleetDMRearmIsUncopiedRecovery(prior) ||
+	if !fleetDMRearmEligibleRecovery(prior) ||
 		witness.Stage != prior.Witness.Stage || witness.Journal != prior.Witness.Journal ||
 		witness.MySQLIdentity != prior.Witness.MySQLIdentity {
 		return false
@@ -36,7 +46,7 @@ func fleetDMRearmEvidenceMatches(prior fleetDMCutoverRecord, witness fleetDMMySQ
 
 func (c client) rearmFleetDMCutover(ctx context.Context, cm object, prior fleetDMCutoverRecord, run, source string) error {
 	if c.context != "admin@prod" || !validBenchmarkOwner(run, source) || run == prior.Run ||
-		!fleetDMRearmIsUncopiedRecovery(prior) {
+		!fleetDMRearmEligibleRecovery(prior) {
 		return errFleetDMCutoverJournal
 	}
 	stage := prior.Witness.Stage

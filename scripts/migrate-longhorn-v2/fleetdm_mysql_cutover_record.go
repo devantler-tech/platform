@@ -210,6 +210,11 @@ func (c client) pauseFleetDMCutover(ctx context.Context, cm object) error {
 	}
 	original := record.Witness.Original
 	if !fleetDMOwnedPause(release, original.HelmRelease, record.Run, record.Source) {
+		if record.Witness.RestoredObservation != "" {
+			if err := c.recheckFleetDMRecoveredDestination(ctx, record); err != nil {
+				return err
+			}
+		}
 		if err := c.verifyFleetDMPrePauseSource(ctx, record); err != nil {
 			return err
 		}
