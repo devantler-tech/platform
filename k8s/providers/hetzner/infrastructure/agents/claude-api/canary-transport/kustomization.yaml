@@ -10,3 +10,10 @@ resources:
   - cilium-network-policy-provider-messages.yaml
   - cilium-network-policy-actor-keys.yaml
   - cilium-network-policy-substrate-egress.yaml
+  - config-map-controller-proxy.yaml
+  - deployment-gate.yaml
+  - persistent-volume-claim-receipts.yaml
+configMapGenerator:
+  - name: claude-api-canary
+    namespace: agentic-engineer
+    files: [config.json]

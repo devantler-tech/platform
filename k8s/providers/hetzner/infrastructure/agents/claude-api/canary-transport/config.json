@@ -1,0 +1,15 @@
+{
+  "controller": "claude-api-canary-controller-proxy.agentic-engineer.svc.cluster.local:18443",
+  "controllerTrust": "/controller-client/trust-bundle.pem",
+  "controllerIdentity": "/controller-client/credential-bundle.pem",
+  "schedulerToken": "/schedule-reader/token",
+  "agentUid": "",
+  "runtimeRevision": "",
+  "scheduleId": "",
+  "scheduleOwner": "",
+  "first": null,
+  "second": null,
+  "receiptDirectory": "/volume/receipts",
+  "tlsCert": "/server-identity/tls.crt",
+  "tlsKey": "/server-identity/tls.key"
+}
