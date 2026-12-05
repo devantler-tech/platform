@@ -52,6 +52,26 @@ func (c *apiCanary) deadline() time.Time {
 	return c.starts[c.slot].Add(apiCanaryWindow)
 }
 
+// invocationDeadline binds the approved slot to the native harness's
+// controller-verified cron execution before the runner can reach its store.
+func (c *apiCanary) invocationDeadline(proofJSON, scheduleID string, now time.Time) (time.Time, error) {
+	var proof struct {
+		ScheduledRunID string    `json:"scheduledRunId"`
+		ExecutionID    string    `json:"executionId"`
+		ScheduledTime  time.Time `json:"scheduledTime"`
+		Deadline       time.Time `json:"deadline"`
+	}
+	if err := json.Unmarshal([]byte(proofJSON), &proof); err != nil ||
+		scheduleID == "" || proof.ScheduledRunID != scheduleID || proof.ExecutionID == "" ||
+		!proof.ScheduledTime.Equal(c.starts[c.slot]) || !proof.Deadline.After(now) {
+		return time.Time{}, errors.New("the Claude API canary requires a verified scheduler invocation for its approved slot")
+	}
+	if proof.Deadline.Before(c.deadline()) {
+		return proof.Deadline, nil
+	}
+	return c.deadline(), nil
+}
+
 func (c *apiCanary) admit(ctx context.Context, lease *stateLease, workspace string) error {
 	prior, err := os.ReadFile(filepath.Join(workspace, apiCanaryReceipt))
 	if c.slot == 0 && !errors.Is(err, os.ErrNotExist) {

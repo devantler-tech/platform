@@ -24,6 +24,19 @@ It preserves both volumes. A verified copy resumes at detachment and fence
 readback. A different source, credential generation, or resource owner blocks
 recovery.
 
+## Shared Agentic Engineer lane-store backup
+
+Run `observe-lane-store-v2` on protected main with the node and database
+inputs empty. The observation binds the running writer, reader and retained
+V1 claim through their native controller, process and volume identities.
+
+Use the confirmation in `backup-lane-store-v1:<digest>`. The backup selects
+the lane-store Pod and its persistent claim. It uses Kopia through the
+existing filesystem backup policy, which skips the Pod's scratch volume.
+A verified run has one complete transfer for the exact claim and source Pod
+and observes the original writer still serving. Independent V2 restore and
+the writer handoff are separate migration steps.
+
 ## RustFS source observation
 
 Run `observe-rustfs-v2` on protected main with the node and database
@@ -788,3 +801,25 @@ The workflow verifies the original binding and provider handle, changes
 only that PV's reclaim policy, and reads the same binding back. Keep the
 retained provider volume until the workload has passed its V2 recovery and
 application checks.
+
+## Move the first Coroot ClickHouse member to V2
+
+1. Run `observe-coroot-v2-clickhouse` for the two serving provider-backed
+   members. Use the selected ordinal and its confirmation digest to run
+   `stage-coroot-clickhouse-v2:<ordinal>:<digest>`.
+2. After `COROOT_CLICKHOUSE_STAGE=VERIFIED`, dispatch
+   `migrate-coroot-clickhouse-v2:<ordinal>:<digest>` on current reviewed main.
+   The workflow keeps the other replica serving while it verifies clean
+   shutdown, copies the filesystem through an isolated pod, and binds the
+   retained V2 volume. It checks both SQL catalogs and all three V2 replicas
+   before releasing its last fence.
+3. Keep the original Hetzner PV and backend until application and backup
+   verification accepts the recovered member. The workflow records their
+   exact identities and verifies the provider backend is detached.
+
+For an interrupted attempt, use
+`resume-coroot-clickhouse-v2:<ordinal>:<digest>:<prior-run>` with the exact
+terminal run ID. When the original claim still has its exact bound provider
+PV, `rollback-coroot-clickhouse-v2:<ordinal>:<digest>:<prior-run>` can reopen
+that member on the preserved disk. The rollback keeps the staged volume for
+inspection. A later cutover requires a newly verified destination.

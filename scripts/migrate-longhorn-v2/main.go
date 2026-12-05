@@ -88,12 +88,16 @@ func main() {
 		authorization = authorizeRustFSObservation(os.Getenv)
 	case rustFSStageOperation:
 		_, authorization = authorizeRustFSStage(os.Getenv)
+	case observeLaneStoreOperation, backupLaneStoreOperation:
+		_, authorization = authorizeLaneStoreBackup(os.Getenv, operation)
 	case fleetDMStageOperation:
 		_, authorization = authorizeFleetDMStage(os.Getenv)
 	case fleetDMCutoverOperation, fleetDMResumeOperation, fleetDMRestoreOperation:
 		_, authorization = authorizeFleetDMCutover(os.Getenv, operation)
 	case corootClickHouseStageOperation:
 		_, _, authorization = authorizeCorootClickHouseStage(os.Getenv)
+	case corootClickHouseCutoverOperation, corootClickHouseResumeOperation, corootClickHouseRollbackOperation:
+		_, authorization = authorizeCorootClickHouseCutover(os.Getenv)
 	case corootApplicationStageOperation, corootApplicationRecoverStage:
 		_, _, authorization = authorizeCorootApplicationStage(os.Getenv, operation)
 	case corootClickHouseExpandOperation:
@@ -505,6 +509,14 @@ func main() {
 		fmt.Println("RUSTFS_V2_STAGE=VERIFIED size=10Gi target=DETACHED original=UNCHANGED")
 		return
 	}
+	if operation == observeLaneStoreOperation || operation == backupLaneStoreOperation {
+		c := client{run: execute, context: "admin@prod"}
+		if err := dispatchLaneStoreBackup(ctx, c, operation); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if operation == corootClickHouseExpandOperation || operation == corootClickHouseExpansionObservation {
 		token := os.Getenv("HCLOUD_TOKEN")
 		c := client{run: execute, context: "admin@prod"}
@@ -580,6 +592,20 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("COROOT_CLICKHOUSE_STAGE=VERIFIED ordinal=%d replicas=3 source=UNCHANGED\n", ordinal)
+		return
+	}
+	if operation == corootClickHouseCutoverOperation || operation == corootClickHouseResumeOperation || operation == corootClickHouseRollbackOperation {
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		receipt, err := dispatchCorootClickHouseCutover(ctx, c, os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Coroot ClickHouse cutover held:", err)
+			os.Exit(1)
+		}
+		if receipt.Rollback == "source-ready" {
+			fmt.Printf("COROOT_CLICKHOUSE_ORIGINAL=RESTORED ordinal=%d engine=provider sql=VERIFIED\n", receipt.Stage.Ordinal)
+		} else {
+			fmt.Printf("COROOT_CLICKHOUSE_REPLACEMENT=VERIFIED ordinal=%d engine=v2 replicas=3 originalStorage=RETAINED sql=VERIFIED\n", receipt.Stage.Ordinal)
+		}
 		return
 	}
 	if operation == corootApplicationStageOperation || operation == corootApplicationRecoverStage {

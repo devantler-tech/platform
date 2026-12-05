@@ -60,6 +60,9 @@ name: Prepare Longhorn V2 Migration
             resume-fleetdm-mysql-v2,
             restore-fleetdm-mysql-original,
             stage-coroot-clickhouse-v2,
+            migrate-coroot-clickhouse-v2,
+            resume-coroot-clickhouse-v2,
+            rollback-coroot-clickhouse-v2,
             observe-coroot-v2-application,
             stage-coroot-v2-application,
             recover-coroot-v2-application-stage,
@@ -103,6 +106,8 @@ name: Prepare Longhorn V2 Migration
             observe-fleetdm-mysql-v2,
             observe-rustfs-v2,
             stage-rustfs-v2,
+            observe-lane-store-v2,
+            backup-lane-store-v1,
             copy-codex-sign-in-v2,
           ]
       node:
@@ -271,6 +276,14 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^stage-coroot-clickhouse-v2:[01]:[a-f0-9]{64}$ ]]
               ;;
+            migrate-coroot-clickhouse-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^migrate-coroot-clickhouse-v2:[01]:[a-f0-9]{64}$ ]]
+              ;;
+            resume-coroot-clickhouse-v2|rollback-coroot-clickhouse-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:[01]:[a-f0-9]{64}:[1-9][0-9]{0,18}$ ]]
+              ;;
             copy-codex-sign-in-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^copy-codex-sign-in-v2:[a-f0-9]{64}:prod-worker-[123]$ ]]
@@ -434,12 +447,16 @@ jobs:
             retain-v1-source)
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_CONFIRM}" =~ ^retain-longhorn-v1-source:[a-z0-9][-a-z0-9]*/[a-z0-9][-a-z0-9.]*:[0-9a-f]{64}$ ]]
               ;;
-            observe-fleetdm-mysql-v2|observe-rustfs-v2)
+            observe-fleetdm-mysql-v2|observe-rustfs-v2|observe-lane-store-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
               ;;
             stage-rustfs-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^stage-rustfs-v2:[0-9a-f]{64}$ ]]
+              ;;
+            backup-lane-store-v1)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^backup-lane-store-v1:[0-9a-f]{64}$ ]]
               ;;
             retain-provider-source)
               existing_targets='(observability|openbao|kube-system|customer-identity|business-site)/[a-z0-9][-a-z0-9.]*'
@@ -541,7 +558,9 @@ jobs:
               inputs.operation != 'prepare-native-v1-seed' && inputs.operation != 'reclaim-native-v2-seed' &&
               inputs.operation != 'resume-native-v2-reclaim' && inputs.operation != 'recover-umami-standby-name' &&
               inputs.operation != 'recover-wedding-standby-name' && inputs.operation != 'migrate-coroot-keeper-v2' &&
-              inputs.operation != 'stage-coroot-clickhouse-v2' && inputs.operation != 'expand-coroot-v2-clickhouse-source' &&
+              inputs.operation != 'stage-coroot-clickhouse-v2' && inputs.operation != 'migrate-coroot-clickhouse-v2' &&
+              inputs.operation != 'resume-coroot-clickhouse-v2' && inputs.operation != 'rollback-coroot-clickhouse-v2' &&
+              inputs.operation != 'expand-coroot-v2-clickhouse-source' &&
               inputs.operation != 'observe-coroot-v2-clickhouse-expansion' &&
               inputs.operation != 'observe-coroot-v2-application' && inputs.operation != 'stage-coroot-v2-application' &&
               inputs.operation != 'recover-coroot-v2-application-stage' &&
@@ -572,6 +591,15 @@ jobs:
         run: go run ./scripts/migrate-longhorn-v2
       - name: Stage storage for the confirmed Coroot ClickHouse member
         if: ${{ inputs.operation == 'stage-coroot-clickhouse-v2' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Migrate or recover the confirmed Coroot ClickHouse member
+        if: >-
+          ${{ inputs.operation == 'migrate-coroot-clickhouse-v2' ||
+              inputs.operation == 'resume-coroot-clickhouse-v2' ||
+              inputs.operation == 'rollback-coroot-clickhouse-v2' }}
         env:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
