@@ -212,11 +212,11 @@ done
   printf '\n---\n'
   cat "${work}/infrastructure.yaml"
 } >"${work}/consumers.yaml"
-# Worker allows are additive with store policies, so the production worker must exclude all role stores.
+# Worker allows are additive with the more narrowly scoped role-store and endpoint policies.
 yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "allow-agentic-engineer" and .metadata.namespace == "agentic-engineer")' "${work}/infrastructure.yaml" |
   jq -se 'length == 1 and any(.[0].spec.endpointSelector.matchExpressions[];
-    . == {key:"app.kubernetes.io/component",operator:"NotIn",values:["role-state-store"]})' >/dev/null ||
-  fail 'the worker network policy does not exclude role stores'
+    . == {key:"app.kubernetes.io/component",operator:"NotIn",values:["role-state-store","private-agent-endpoint"]})' >/dev/null ||
+  fail 'the worker network policy does not exclude role stores and private endpoints'
 yq -o=json -I=0 'select(.kind == "Deployment" and .metadata.namespace == "agentic-engineer")' "${work}/infrastructure.yaml" |
   jq -se --argjson role_stores "${role_stores}" '
     [ .[] | select(.spec.template.metadata.labels["app.kubernetes.io/component"] == "role-state-store") | .metadata.name ]
