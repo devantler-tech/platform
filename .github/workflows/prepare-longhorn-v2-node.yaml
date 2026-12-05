@@ -51,6 +51,8 @@ name: Prepare Longhorn V2 Migration
             observe-coroot-v2-keeper,
             observe-coroot-v2-clickhouse,
             observe-coroot-v2-prometheus,
+            observe-orphaned-spire-storage,
+            retire-orphaned-spire-storage,
             observe-coroot-v2-clickhouse-expansion,
             expand-coroot-v2-clickhouse-source,
             stage-fleetdm-mysql-v2,
@@ -238,6 +240,13 @@ jobs:
               ;;
             observe-coroot-v2-keeper|observe-coroot-v2-clickhouse|observe-coroot-v2-prometheus|observe-coroot-v2-clickhouse-expansion)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
+              ;;
+            observe-orphaned-spire-storage)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == observe-orphaned-spire-storage ]]
+              ;;
+            retire-orphaned-spire-storage)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^retire-orphaned-spire-storage:[a-f0-9]{64}$ ]]
               ;;
             expand-coroot-v2-clickhouse-source)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
@@ -532,10 +541,17 @@ jobs:
               inputs.operation != 'migrate-openbao-v2-pair' && inputs.operation != 'resume-openbao-v2-pair' &&
               inputs.operation != 'retire-openbao-stage' && inputs.operation != 'copy-codex-sign-in-v2' &&
               inputs.operation != 'migrate-fleetdm-mysql-v2' && inputs.operation != 'resume-fleetdm-mysql-v2' &&
-              inputs.operation != 'restore-fleetdm-mysql-original' }}
+              inputs.operation != 'restore-fleetdm-mysql-original' &&
+              inputs.operation != 'observe-orphaned-spire-storage' && inputs.operation != 'retire-orphaned-spire-storage' }}
         env:
           GH_TOKEN: ${{ github.token }}
           LONGHORN_RUNTIME_INVENTORY_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Verify the confirmed orphaned SPIRE storage record
+        if: ${{ inputs.operation == 'observe-orphaned-spire-storage' || inputs.operation == 'retire-orphaned-spire-storage' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Run the confirmed Fleet MySQL migration or recovery
         if: >-
