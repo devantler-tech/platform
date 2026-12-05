@@ -18,7 +18,7 @@ results="$RUNNER_TEMP/testkube-results/data-product-e2e"
 mkdir -p "$results"
 bash tests/testkube/install-runner.sh "$KUBE_CONTEXT" 2>&1 | tee "$results/runner.log"
 kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" --namespace testkube \
-  apply -f tests/testkube/workflows/data-product-e2e.yaml
+  apply -k k8s/clusters/prod/tests
 testkube run testworkflow platform-data-product-e2e --namespace testkube --watch --tag "git-sha=$GITHUB_SHA" \
   --config "revision=$GITHUB_SHA" --config "domain=$domain" \
   --config "ksailReleases=$releases" --config "publisherReview=$publisher" \
