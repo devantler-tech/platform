@@ -6,6 +6,15 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
 kubectl kustomize k8s/clusters/prod >"$scratch/prod.yaml"
+kubectl kustomize k8s/providers/hetzner/tests/runner >"$scratch/runner.yaml"
+yq -N -o=json 'select(.kind == "HelmRelease" and .metadata.name == "testkube")' "$scratch/runner.yaml" |
+  jq -es '
+    length == 1 and
+    (.[0].spec | .install.crds == "Create" and .install.remediation.retries == -1
+      and .upgrade.crds == "CreateReplace" and .upgrade.remediation.retries == -1
+      and .upgrade.remediation.remediateLastFailure == true and .driftDetection.mode == "enabled")
+  ' >/dev/null
+
 for layer in bootstrap infrastructure-controllers infrastructure apps; do
   LAYER="$layer" yq -N -o=json '
     select(.apiVersion == "kustomize.toolkit.fluxcd.io/v1" and .metadata.name == (strenv(LAYER) + "-tests"))
