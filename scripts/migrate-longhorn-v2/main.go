@@ -86,6 +86,8 @@ func main() {
 		authorization = authorizeRustFSObservation(os.Getenv)
 	case rustFSStageOperation:
 		_, authorization = authorizeRustFSStage(os.Getenv)
+	case observeLaneStoreOperation, backupLaneStoreOperation:
+		_, authorization = authorizeLaneStoreBackup(os.Getenv, operation)
 	case fleetDMStageOperation:
 		_, authorization = authorizeFleetDMStage(os.Getenv)
 	case fleetDMCutoverOperation, fleetDMResumeOperation, fleetDMRestoreOperation:
@@ -487,6 +489,14 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("RUSTFS_V2_STAGE=VERIFIED size=10Gi target=DETACHED original=UNCHANGED")
+		return
+	}
+	if operation == observeLaneStoreOperation || operation == backupLaneStoreOperation {
+		c := client{run: execute, context: "admin@prod"}
+		if err := dispatchLaneStoreBackup(ctx, c, operation); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		return
 	}
 	if operation == corootClickHouseExpandOperation || operation == corootClickHouseExpansionObservation {

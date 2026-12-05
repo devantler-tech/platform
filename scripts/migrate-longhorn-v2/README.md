@@ -24,6 +24,19 @@ It preserves both volumes. A verified copy resumes at detachment and fence
 readback. A different source, credential generation, or resource owner blocks
 recovery.
 
+## Shared Agentic Engineer lane-store backup
+
+Run `observe-lane-store-v2` on protected main with the node and database
+inputs empty. The observation binds the running writer, reader and retained
+V1 claim through their native controller, process and volume identities.
+
+Use the confirmation in `backup-lane-store-v1:<digest>`. The backup selects
+the lane-store Pod and its persistent claim. It uses Kopia through the
+existing filesystem backup policy, which skips the Pod's scratch volume.
+A verified run has one complete transfer for the exact claim and source Pod
+and observes the original writer still serving. Independent V2 restore and
+the writer handoff are separate migration steps.
+
 ## RustFS source observation
 
 Run `observe-rustfs-v2` on protected main with the node and database
