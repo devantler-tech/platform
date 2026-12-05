@@ -72,6 +72,7 @@ resources:
   # prod-only ConfigMap, and the patch below rewires the HelmRelease.
   - velero/
   - openbao/transport/
+  - openbao/config-map-v2-template-adoption.yaml
   # Opt-in game-day chaos engineering — uncomment to enable, re-comment when the
   # game day ends (see docs/chaos-engineering.md). Left off by default: the
   # chaos-daemon is a permanently-privileged DaemonSet, so it ships only while
@@ -135,6 +136,13 @@ components:
   # CI then also needs scripts/tests/test-cilium-ebpf-host-routing-activation.sh
   # reverted. The HelmRelease has no authorization ledger entry (#6270).
   - cilium/components/ebpf-host-routing/
+configMapGenerator:
+  - name: openbao-v2-template-adoption-receipt
+    namespace: openbao
+    literals:
+      - purpose=openbao-v2-template-adoption
+    options:
+      disableNameSuffixHash: true
 patches:
   - path: cilium/patches/keep-hubble-ready-during-drains.yaml
   # Keep the two stateless canary-test endpoints on qualified workers during
@@ -160,6 +168,7 @@ patches:
                     operator: In
                     values: [v2]
   - path: openbao/patches/store-data-on-hcloud.yaml
+  - path: openbao/patches/protect-claim-template-transition.yaml
   # Prod-only: HARD-pin OpenBao to the static baseline workers so its hcloud
   # block volumes never ride a node the autoscaler can reclaim (#2363) — see file.
   - path: openbao/patches/keep-off-autoscale-nodes.yaml
