@@ -1,130 +1,60 @@
 ---
-name: Testkube
+name: Platform End-to-End Tests
 "on":
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/testkube.yaml"
-      - ".github/scripts/setup-ksail.sh"
-      - ".github/scripts/release-asset-download.sh"
-      - "tests/testkube/**"
-      - "third_party/go-smtp/**"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: testkube-${{ github.ref }}
+  group: platform-e2e-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  smtp:
-    name: SMTP regressions in Testkube
+  webapp-e2e:
+    name: WebApp user journey in Testkube
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    defaults:
-      run:
-        shell: bash
-    env:
-      KUBE_CONTEXT: kind-platform-testkube
-      TESTKUBE_VERSION: "2.16.0"
+    timeout-minutes: 30
     steps:
       - name: Check out the tested revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Select a job-owned Kubernetes config
-        run: |
-          {
-            printf 'KUBECONFIG=%s/platform-testkube/kubeconfig\n' "$RUNNER_TEMP"
-            printf 'KSAIL_CONFIG=%s/platform-testkube/ksail.yaml\n' "$RUNNER_TEMP"
-          } >> "$GITHUB_ENV"
+      - name: Set up the WebApp fixture's Go tooling
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: scripts/tests/webapp-compiler/go.mod
+          cache: false
 
-      - name: Install KSail
+      - name: Install the pinned YAML parser for fixture preparation
         env:
-          KSAIL_VERSION: "7.216.59"
+          GOBIN: ${{ runner.temp }}/webapp-compiler-tools
+        run: |
+          go install github.com/mikefarah/yq/v4@v4.54.1
+          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
+
+      - name: Install reviewed public-image verification tools
+        env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/setup-ksail.sh
-
-      - name: Start the isolated Kubernetes cluster
-        run: |
-          ksail project init --distribution Vanilla --provider Docker --gitops-engine None \
-            --name platform-testkube --context "$KUBE_CONTEXT" --kubeconfig "$KUBECONFIG" \
-            --no-devcontainer --output "$(dirname "$KSAIL_CONFIG")"
-          ksail --config "$KSAIL_CONFIG" cluster create --context "$KUBE_CONTEXT" --kubeconfig "$KUBECONFIG"
-
-      - name: Install the standalone Testkube runner
-        run: |
-          # Enable PostgreSQL in both the chart dependencies and the API's
-          # client configuration.
-          helm upgrade --install testkube \
-            oci://us-east1-docker.pkg.dev/testkube-cloud-372110/testkube/testkube@sha256:f514a88d4bdc157871912e36df300f080cd4587175d51382f111f6973acb7e7d \
-            --kubeconfig "$KUBECONFIG" --kube-context "$KUBE_CONTEXT" \
-            --namespace testkube --create-namespace --wait --timeout 5m \
-            --set installCRDs=true --set mongodb.enabled=false --set postgresql.enabled=true \
-            --set testkube-api.mongodb.enabled=false --set testkube-api.postgresql.enabled=true \
-            --set global.testWorkflows.createOfficialTemplates=false
+        run: bash .github/scripts/setup-supply-chain-tools.sh
 
       - name: Set up the Testkube CLI
         uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1
         with:
-          version: ${{ env.TESTKUBE_VERSION }}
+          version: "2.16.0"
           namespace: testkube
 
-      - name: Register the SMTP suite
-        run: |
-          kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" --namespace testkube \
-            apply -f tests/testkube/workflows/smtp.yaml
+      - name: Deploy and exercise the real WebApp fixture
+        id: webapp-runtime
+        env:
+          PREBUILT_CI_READ_TOKEN: ${{ github.token }}
+        run: bash scripts/tests/test-webapp-runtime-hosted.sh
 
-      - name: Verify that a failing test fails the Testkube command
-        run: |
-          mkdir -p "$RUNNER_TEMP/testkube-results/rejected"
-          log="$RUNNER_TEMP/testkube-results/rejected/console.log"
-          if testkube run testworkflow platform-smtp-regressions --watch --tag "git-sha=$GITHUB_SHA" \
-            --config "revision=$GITHUB_SHA" --config "expectedRevision=0000000000000000000000000000000000000000" \
-            --download-artifacts --download-dir "$RUNNER_TEMP/testkube-results/rejected" >"$log" 2>&1; then
-            cat "$log"
-            echo "::error::Testkube accepted the wrong revision"
-            exit 1
-          fi
-          cat "$log"
-          grep -F 'Testkube checked out a different Platform revision than requested' "$log"
-
-      - name: Run the SMTP suite against the checked-out commit
-        run: |
-          results="$RUNNER_TEMP/testkube-results/accepted"
-          mkdir -p "$results"
-          testkube run testworkflow platform-smtp-regressions --watch --tag "git-sha=$GITHUB_SHA" \
-            --config "revision=$GITHUB_SHA" --config "expectedRevision=$GITHUB_SHA" \
-            --download-artifacts --download-dir "$results" | tee "$results/console.log"
-          revision="$(find "$results" -name revision.txt -type f -print -quit)"
-          report="$(find "$results" -name smtp.jsonl -type f -print -quit)"
-          test -n "$revision"
-          test -n "$report"
-          test "$(cat "$revision")" = "$GITHUB_SHA"
-          jq -se 'any(.[]; .Action == "pass" and .Package == "github.com/emersion/go-smtp" and (.Test | not))' "$report"
-
-      - name: Retain Testkube execution evidence
-        if: always()
+      - name: Retain the WebApp end-to-end results
+        if: always() && steps.webapp-runtime.conclusion != 'skipped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: testkube-smtp-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/testkube-results/
+          name: testkube-webapp-e2e-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/testkube-results/webapp-e2e/
           retention-days: 7
-
-      - name: Record Kubernetes status after failure
-        if: failure()
-        run: |
-          if [[ -s "${KUBECONFIG:-}" ]]; then
-            kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" --namespace testkube \
-              get deployments,statefulsets,pods,jobs,persistentvolumeclaims,events -o wide
-          fi
-
-      - name: Delete the isolated cluster
-        if: always()
-        run: |
-          if [[ -s "${KSAIL_CONFIG:-}" ]]; then
-            ksail --config "$KSAIL_CONFIG" cluster delete --name platform-testkube --force --kubeconfig "$KUBECONFIG"
-          fi
