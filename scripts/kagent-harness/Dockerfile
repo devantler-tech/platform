@@ -123,8 +123,8 @@ COPY runtime-services/go.mod runtime-services/go.sum ./
 RUN go mod download
 COPY runtime-services/internal/ ./internal/
 COPY runtime-services/cmd/ ./cmd/
-RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /kagent-canary-gate ./cmd/claude-api-canary
-RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /kagent-portfolio-memory ./cmd/portfolio-memory
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /kagent-canary-gate ./cmd/claude-api-canary \
+    && CGO_ENABLED=0 go build -mod=readonly -trimpath -o /kagent-portfolio-memory ./cmd/portfolio-memory
 
 FROM scratch AS canary-gate
 COPY --from=runtime-services-build /kagent-canary-gate /usr/local/bin/kagent-canary-gate

@@ -14,11 +14,13 @@ import (
 	"google.golang.org/grpc/credentials"
 )
 
+// ControllerIdentityFiles names the projected ServiceDNS CA and client key pair.
 type ControllerIdentityFiles struct {
 	TrustBundle      string
 	CredentialBundle string
 }
 
+// ProjectedControllerCredentials validates the projection and reloads it on each TLS handshake.
 func ProjectedControllerCredentials(controller string, files ControllerIdentityFiles) (credentials.TransportCredentials, error) {
 	host, err := PrivateControllerHost(controller)
 	if err != nil {
@@ -40,6 +42,7 @@ func ProjectedControllerCredentials(controller string, files ControllerIdentityF
 	return transport, nil
 }
 
+// PrivateControllerHost checks the address and returns its fully qualified Service hostname.
 func PrivateControllerHost(controller string) (string, error) {
 	host, port, err := net.SplitHostPort(controller)
 	portNumber, portErr := strconv.Atoi(port)

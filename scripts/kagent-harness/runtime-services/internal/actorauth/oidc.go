@@ -13,10 +13,13 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 )
 
+// SubstrateIssuer is the private OIDC issuer for Substrate Actor tokens.
 const SubstrateIssuer = "https://idp.ate-system.svc"
 
+// Verifier checks an Actor token's signature, claims, and audience.
 type Verifier func(context.Context, string) bool
 
+// NewVerifier discovers the issuer's keys and creates a verifier for the required audience.
 func NewVerifier(ctx context.Context, issuer, audience string, client *http.Client) (Verifier, error) {
 	origin, err := url.Parse(issuer)
 	if err != nil || origin.Scheme != "https" || origin.Hostname() == "" || origin.User != nil ||
@@ -46,6 +49,7 @@ func NewVerifier(ctx context.Context, issuer, audience string, client *http.Clie
 	}, nil
 }
 
+// NewIssuerClient uses the projected CA for direct HTTPS requests to the issuer.
 func NewIssuerClient(trustBundle string) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
