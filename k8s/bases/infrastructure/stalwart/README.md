@@ -1,8 +1,9 @@
-# Mail
+# Stalwart
 
-Stalwart provides the mail server. The [production mail entrypoint](../../../providers/hetzner/apps/mail)
-selects the shared packages and adds production routing, DNS, and the startup
-patches for the migrated store.
+Stalwart provides platform email. The [production infrastructure overlay](../../../providers/hetzner/infrastructure)
+selects the [Stalwart entrypoint](../../../providers/hetzner/infrastructure/stalwart).
+It combines the shared packages with production routing, DNS, and startup patches
+for the migrated store.
 
 | Directory | Holds |
 | --- | --- |

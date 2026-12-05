@@ -10,12 +10,12 @@ import (
 // expressions for one observed claim state.
 type claimHealth struct{ current, failed cel.Program }
 
-func appsClaimHealth(t *testing.T) claimHealth {
+func infrastructureClaimHealth(t *testing.T) claimHealth {
 	t.Helper()
-	apps := object(t, render(t, "k8s/clusters/prod"), "Kustomization", "apps")
-	spec := mapping(t, apps["spec"])
+	infrastructure := object(t, render(t, "k8s/clusters/prod"), "Kustomization", "infrastructure")
+	spec := mapping(t, infrastructure["spec"])
 	if spec["wait"] != true {
-		t.Fatal("application health waiting must remain enabled")
+		t.Fatal("infrastructure health waiting must remain enabled")
 	}
 	var expression, failedExpression string
 	for _, item := range sequence(t, spec["healthCheckExprs"]) {
@@ -77,7 +77,7 @@ func (h claimHealth) assert(t *testing.T, metadata, claimSpec map[string]any, ph
 // Serving mail must instead wait for that same claim to bind. Evaluate the
 // rendered Flux expression against both rendered lifecycle states.
 func TestMailStorageHealthAcrossActivation(t *testing.T) {
-	health := appsClaimHealth(t)
+	health := infrastructureClaimHealth(t)
 	tests := []struct {
 		name, phase, path string
 		mutate            func(map[string]any, map[string]any)
@@ -88,10 +88,10 @@ func TestMailStorageHealthAcrossActivation(t *testing.T) {
 		{name: "retained bound storage", phase: "Bound", want: true},
 		{name: "lost staged storage", phase: "Lost", wantFailed: true},
 		{name: "status not observed"},
-		{name: "serving must bind", phase: "Pending", path: "k8s/bases/apps/mail/server"},
-		{name: "serving bound", phase: "Bound", path: "k8s/bases/apps/mail/server", want: true},
+		{name: "serving must bind", phase: "Pending", path: "k8s/bases/infrastructure/stalwart/server"},
+		{name: "serving bound", phase: "Bound", path: "k8s/bases/infrastructure/stalwart/server", want: true},
 		{name: "without the 1.x server the claim must bind", phase: "Pending", path: servingOverlay},
-		{name: "production serving bound", phase: "Bound", path: "k8s/providers/hetzner/apps", want: true},
+		{name: "production serving bound", phase: "Bound", path: productionInfrastructure, want: true},
 		{name: "another name", phase: "Pending", mutate: func(m, _ map[string]any) { m["name"] = "other-data" }},
 		{name: "another namespace", phase: "Pending", mutate: func(m, _ map[string]any) { m["namespace"] = "other" }},
 		{name: "another storage class", phase: "Pending", mutate: func(_, s map[string]any) { s["storageClassName"] = "longhorn" }},
@@ -112,7 +112,7 @@ func TestMailStorageHealthAcrossActivation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			path := tt.path
 			if path == "" {
-				path = "k8s/bases/apps/mail/storage"
+				path = "k8s/bases/infrastructure/stalwart/storage"
 			}
 			claim := object(t, render(t, path), "PersistentVolumeClaim", "private-mail-data")
 			metadata, claimSpec := mapping(t, claim["metadata"]), mapping(t, claim["spec"])
@@ -131,7 +131,7 @@ func TestMailStorageHealthAcrossActivation(t *testing.T) {
 // sign that binding has started still waits for Bound. Production serves from
 // it, so there it must bind (#5387).
 func TestEncryptedMailStorageHealthAcrossServing(t *testing.T) {
-	health := appsClaimHealth(t)
+	health := infrastructureClaimHealth(t)
 	tests := []struct {
 		name, phase, path, claim string
 		mutate                   func(map[string]any, map[string]any)
@@ -141,7 +141,7 @@ func TestEncryptedMailStorageHealthAcrossServing(t *testing.T) {
 		{name: "prepared encrypted storage", phase: "Pending", want: true},
 		{name: "prepared encrypted V2 claim", phase: "Pending", claim: "email-data-encrypted-v2", want: true},
 		{name: "the 0.16 server mounts the V2 claim and waits for binding", phase: "Pending", path: servingOverlay, claim: "email-data-encrypted-v2"},
-		{name: "production V2 claim is bound", phase: "Bound", path: "k8s/providers/hetzner/apps", claim: "email-data-encrypted-v2", want: true},
+		{name: "production V2 claim is bound", phase: "Bound", path: productionInfrastructure, claim: "email-data-encrypted-v2", want: true},
 		{name: "prepared 1.x claim", phase: "Pending", claim: "email-data-encrypted-1x", want: true},
 		{name: "production has the 1.x claim before a server uses it", phase: "Pending", path: servingOverlay, claim: "email-data-encrypted-1x", want: true},
 		{name: "the 1.x server waits for its claim", phase: "Pending", path: overlay1x, claim: "email-data-encrypted-1x"},
@@ -164,7 +164,7 @@ func TestEncryptedMailStorageHealthAcrossServing(t *testing.T) {
 		{name: "V2 binding has started", phase: "Pending", claim: "email-data-encrypted-v2",
 			mutate: func(_, s map[string]any) { s["volumeName"] = "mail-v2-volume" }},
 		{name: "without the 1.x server the claim must bind", phase: "Pending", path: servingOverlay},
-		{name: "production serving bound", phase: "Bound", path: "k8s/providers/hetzner/apps", want: true},
+		{name: "production serving bound", phase: "Bound", path: productionInfrastructure, want: true},
 		{name: "retained bound storage", phase: "Bound", want: true},
 		{name: "lost storage", phase: "Lost", wantFailed: true},
 		{name: "status not observed"},
@@ -188,7 +188,7 @@ func TestEncryptedMailStorageHealthAcrossServing(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			path := tt.path
 			if path == "" {
-				path = "k8s/bases/apps/mail/encrypted-storage"
+				path = "k8s/bases/infrastructure/stalwart/encrypted-storage"
 			}
 			name := tt.claim
 			if name == "" {

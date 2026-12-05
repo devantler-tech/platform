@@ -3,7 +3,7 @@
 
 The observer accepts only the image and the storage selector in its source, which are
 older than the deployed ones, so it refuses the current Pod. It does not know the Pod
-of Stalwart 1.2.1 in the [production mail overlay](../../k8s/providers/hetzner/apps/mail) either: that Pod has no storage selector, serves
+of Stalwart 1.2.1 in the [production mail overlay](../../k8s/providers/hetzner/infrastructure/stalwart) either: that Pod has no storage selector, serves
 from `email-data-encrypted-1x` and has another image. Teaching it that Pod means
 approving a digest that is not published yet, so it is done once the server runs, if it
 is still needed. Until then the Pod's status and the drift check are the evidence.

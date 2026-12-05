@@ -16,7 +16,7 @@ import (
 func routedStorageFixture(t *testing.T, v2 bool) []byte {
 	t.Helper()
 	const routedImage = "ghcr.io/devantler-tech/platform-private-mail-bootstrap@sha256:c00cd848d47cab10f60301facba02387cf34832f7d560cfaf206a008ed9e0ff9"
-	raw, err := os.ReadFile("../../k8s/providers/hetzner/apps/mail/server/patches/select-mail-store.yaml")
+	raw, err := os.ReadFile("../../k8s/providers/hetzner/infrastructure/stalwart/server/patches/select-mail-store.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
