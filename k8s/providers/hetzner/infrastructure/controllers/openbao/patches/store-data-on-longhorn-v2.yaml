@@ -111,6 +111,7 @@ spec:
                   command: ["/bin/sh", "/adoption/adopt-v2-claim-templates.sh"]
                   securityContext:
                     allowPrivilegeEscalation: false
+                    runAsNonRoot: true
                     readOnlyRootFilesystem: true
                     capabilities:
                       drop: ["ALL"]

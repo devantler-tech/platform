@@ -105,6 +105,20 @@ OPENBAO_STORAGE_PLACEHOLDER="\${openbao_storage_size:=1Gi}" \
 helm template openbao "${archive}" --namespace openbao --values "${scratch}/values.yaml" \
   >"${scratch}/rendered.yaml"
 
+# Hook Jobs are admitted as workload controllers before their Pods exist.
+# Evaluate the rendered Job itself against the policy production enforces.
+yq ea 'select(.kind == "Job" and .metadata.annotations."helm.sh/hook" == "pre-upgrade")' \
+  "${scratch}/rendered.yaml" >"${scratch}/pre-upgrade-jobs.yaml"
+if [[ -s "${scratch}/pre-upgrade-jobs.yaml" ]]; then
+  hook_count="$(yq -N -r '.metadata.name' "${scratch}/pre-upgrade-jobs.yaml" | grep -c .)"
+  kyverno apply \
+    "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/validate-pod-security.yaml" \
+    --resource "${scratch}/pre-upgrade-jobs.yaml" --detailed-results >"${scratch}/pre-upgrade-admission.log" 2>&1 ||
+    { cat "${scratch}/pre-upgrade-admission.log" >&2; fail 'an OpenBao pre-upgrade Job violates pod security'; }
+  grep -Fq "pass: ${hook_count}, fail: 0, warn: 0, error: 0, skip: 0" "${scratch}/pre-upgrade-admission.log" ||
+    { cat "${scratch}/pre-upgrade-admission.log" >&2; fail 'pod security must evaluate every OpenBao pre-upgrade Job'; }
+fi
+
 # Apply the actual Flux post-renderer patches, not just their declared values.
 yq -o=json '.spec.postRenderers' "${release}" | jq -e '
   length == 1 and
