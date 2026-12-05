@@ -49,6 +49,14 @@ check_job() {
              and (.[0]["continue-on-error"] // false) == false
              and .[0].run == "bash scripts/tests/test-webapp-runtime-hosted.sh"
              and .[0].env == {PREBUILT_CI_READ_TOKEN:"${{ github.token }}"})
+      and ([$job.steps | to_entries[] | select((.value.uses // "") | startswith("kubeshop/setup-testkube@"))] as $cli
+        | [$job.steps | to_entries[] | select(.value.id == "webapp-runtime")] as $runtime
+        | ($cli | length) == 1 and ($runtime | length) == 1 and $cli[0].key < $runtime[0].key
+          and ($cli[0].value.uses | test("^kubeshop/setup-testkube@[a-f0-9]{40}( |$)"))
+          and ($cli[0].value | has("if") | not)
+          and ($cli[0].value["continue-on-error"] // false) == false
+          and $cli[0].value.with.namespace == "testkube"
+          and $runtime[0].value.run == "bash scripts/tests/test-webapp-runtime-hosted.sh")
       and ([ $job.steps[] | select((.run // "") | contains("shellcheck scripts/tests/test-webapp-runtime-hosted.sh")) ]
            | length == 1 and (.[0] | has("if") | not)
              and (.[0]["continue-on-error"] // false) == false
@@ -119,6 +127,10 @@ jq -e '
   and index("scripts/tests/test-webapp-compiler-wiring.sh") != null
   and index("scripts/tests/webapp-compiler/**") != null
   and index("scripts/tests/test-webapp-runtime-hosted.sh") != null
+  and index("tests/e2e/webapp-smoke.sh") != null
+  and index("tests/testkube/run-webapp-e2e.sh") != null
+  and index("tests/testkube/runner-values.yaml") != null
+  and index("k8s/**") != null
   and index("scripts/tests/test-webapp-compiled-scan.sh") != null
   and index("scripts/validate-webapp-inputs.sh") != null
   and index("scripts/validate-webapp-inputs/**") != null
@@ -165,6 +177,8 @@ for mutation in \
   '.jobs["validate-webapp-compiler"].env.PREBUILT_CI_READ_TOKEN="ambient"' \
   '.env.PREBUILT_CI_READ_TOKEN="ambient"' \
   '.jobs["validate-webapp-compiler"].steps[0].env.PREBUILT_CI_READ_TOKEN="ambient"' \
+  'del(.jobs["validate-webapp-compiler"].steps[] | select((.uses // "") | startswith("kubeshop/setup-testkube@")))' \
+  '(.jobs["validate-webapp-compiler"].steps[]|select((.uses // "") | startswith("kubeshop/setup-testkube@"))).if="false"' \
   '(.jobs["validate-webapp-compiler"].steps[]|select((.run//"")|contains("shellcheck scripts/tests/test-webapp-runtime-hosted.sh"))).if="false"'; do
   mutated="$(jq "$mutation" <<<"${ci}")"
   if (check_job "$mutated" "needs.changes.outputs.k8s == 'true'") >"${work}/mutation.log" 2>&1; then
