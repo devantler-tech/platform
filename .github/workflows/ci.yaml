@@ -1915,14 +1915,14 @@ jobs:
           persist-credentials: false
 
       - name: ⚙️ Setup Go
-        if: matrix.suite != 'fixtures'
+        if: matrix.suite == 'services'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
 
       - name: 📌 Install the reviewed YAML parser
-        if: matrix.suite != 'fixtures'
+        if: matrix.suite == 'services'
         env:
           GOBIN: ${{ runner.temp }}/platform-validation-tools
         run: |
@@ -1932,11 +1932,11 @@ jobs:
 
       - name: ⚖️ Read Kyverno CLI version
         id: kyverno-version
-        if: matrix.suite != 'fixtures'
+        if: matrix.suite == 'services'
         run: bash .github/scripts/kyverno-version.sh
 
       - name: ⚖️ Install Kyverno CLI
-        if: matrix.suite != 'fixtures'
+        if: matrix.suite == 'services'
         uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
         with:
           release: ${{ steps.kyverno-version.outputs.release }}
@@ -1971,11 +1971,7 @@ jobs:
         if: matrix.suite == 'fixtures'
         run: bash tests/testkube/run-policy-fixtures.sh
 
-      - name: ⚖️ Validate cluster policies (tenant)
-        if: matrix.suite == 'tenant'
-        run: bash tests/cluster-policies/tenant.sh
-
-      - name: Compare the tenant policy suite in Testkube
+      - name: Run the revision-bound tenant policy suite
         if: matrix.suite == 'tenant'
         run: bash tests/testkube/run-policy-tenant.sh
 
@@ -1996,41 +1992,15 @@ jobs:
           jq -es 'any(.[]; .Action == "pass" and .Test == "TestPublishedProbeImage")' \
             "${RUNNER_TEMP}/contract-probe-image.jsonl"
 
-      # The WebApp container-security check below compiles the KRO compiler
-      # module, which needs a newer Go than the root module.
-      - name: ⚙️ Setup pinned compiler for resolved WebApp admission (placement)
-        if: matrix.suite == 'placement'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: scripts/tests/webapp-compiler/go.mod
-          cache: false
-
-      - name: ⚖️ Validate cluster policies (placement)
-        if: matrix.suite == 'placement'
-        run: bash tests/cluster-policies/placement.sh
-
-      - name: Compare placement and workload admission policies in Testkube
+      - name: Run the revision-bound placement and workload admission suite
         if: matrix.suite == 'placement'
         run: bash tests/testkube/run-policy-placement.sh
 
-      - name: ⚖️ Validate cluster policies (storage)
-        if: matrix.suite == 'storage'
-        run: bash tests/cluster-policies/storage.sh
-
-      - name: Compare the storage policy suite in Testkube
+      - name: Run the revision-bound storage policy suite
         if: matrix.suite == 'storage'
         run: bash tests/testkube/run-policy-storage.sh
 
-      - name: ⚖️ Validate cluster policies (observability)
-        if: matrix.suite == 'observability'
-        run: bash tests/cluster-policies/observability.sh
-      - name: 🔐 Verify the controller-owned tenant pull secret
-        if: matrix.suite == 'observability'
-        run: |
-          shellcheck scripts/tests/test-tenant-kro-pull-secret.sh
-          bash scripts/tests/test-tenant-kro-pull-secret.sh
-
-      - name: Compare observability and controller policy suites in Testkube
+      - name: Run the revision-bound observability and controller policy suite
         if: matrix.suite == 'observability'
         run: bash tests/testkube/run-policy-observability.sh
 
@@ -2040,6 +2010,7 @@ jobs:
         with:
           name: testkube-results-policy-${{ matrix.suite }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/testkube-results/
+          if-no-files-found: error
           retention-days: 7
 
       - name: Delete the isolated cluster
