@@ -315,8 +315,6 @@ jobs:
               - 'internal/emailreaderinputs/**'
               - 'scripts/run-openbao-backup-sandbox.sh'
               - 'scripts/tests/test-openbao-standby-canary.sh'
-              - 'scripts/tests/test-openbao-template-recovery.sh'
-              - 'scripts/tests/lib/openbao-template-state-machine.lib.sh'
               - 'scripts/tests/test-ksail-operator-startup-order.sh'
               - 'scripts/tests/test-openbao-strategy-transition.sh'
               - 'scripts/tests/openbao-strategy-transition/**'
@@ -3651,7 +3649,6 @@ jobs:
         run: |
           shellcheck scripts/tests/test-openbao-standby-canary.sh
           shellcheck scripts/tests/test-openbao-strategy-transition.sh
-          shellcheck scripts/tests/test-openbao-template-recovery.sh scripts/tests/lib/openbao-template-state-machine.lib.sh
           bash scripts/tests/test-openbao-standby-canary.sh
       - name: 🔐 Prove isolated snapshot recovery on the matching server
         if: matrix.suite == 'native'
