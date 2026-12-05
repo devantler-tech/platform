@@ -70,6 +70,8 @@ func main() {
 		authorization = authorizeCNPGStreamObservation(os.Getenv)
 	case observeCNPGStreamingRecoveryOperation:
 		authorization = authorizeCNPGStreamingRecoveryObservation(os.Getenv)
+	case copyCNPGStreamingRecoveryOperation:
+		_, _, authorization = authorizeCNPGStreamingRecoveryCopy(os.Getenv)
 	case observeCorootKeeperOperation:
 		authorization = authorizeCorootKeeperObservation(os.Getenv)
 	case observeCorootClickHouseOperation:
@@ -382,6 +384,17 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("CNPG_STREAM_RECOVERY_SOURCE=VERIFIED engine=v2 role=standby tls=VERIFIED prerequisites=VERIFIED confirmation=%s writes=0\n", confirmation)
+		return
+	}
+	if operation == copyCNPGStreamingRecoveryOperation {
+		confirmation, node, _ := authorizeCNPGStreamingRecoveryCopy(os.Getenv)
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		if err := copyCNPGStreamingRecovery(ctx, c, os.Getenv("LONGHORN_V2_DATABASE"), os.Getenv("GITHUB_RUN_ID"),
+			os.Getenv("GITHUB_SHA"), confirmation, node); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("CNPG_STREAM_RECOVERY=VERIFIED engine=v2 backup=RETAINED manifest=VERIFIED wal=REPLAYED addresses=ISOLATED originalClaims=UNCHANGED")
 		return
 	}
 	if operation == observeCorootKeeperOperation {

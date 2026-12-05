@@ -159,6 +159,21 @@ primary full-page writes, the absence of alternate tablespaces, and available
 WAL senders and replication slots on the standby. The result qualifies only the
 backup source. A completed backup and independent replay are separate checks.
 
+`backup-v2-database-stream` uses that confirmation on the same live source.
+Select the same database, leave `node` empty, and confirm with
+`backup-v2-database-stream:<database>:<confirmation>:<worker>`. The worker
+must be one of the three permanent production workers. The workflow qualifies
+one 5 GiB V2 claim for the streamed backup. It verifies the backup manifest and
+WAL before removing the credentialed copy Pod. It then qualifies a second
+5 GiB V2 claim for an isolated PostgreSQL replay and mounts the backup
+read-only. Both claims are retained for the database recovery gate.
+
+The workflow records each create before writing it and opens each Pod's
+release gate only after proving its storage and realized network policy.
+If a run stops at an ambiguous operation, preserve the recorded claims
+and assets for recovery. A new run cannot overwrite the journal. Both
+original claims and the database primary stay on the serving path.
+
 `repair-v1-reservation` selects the fixed original worker and requires
 `repair-longhorn-v1-reservation` on a first-attempt main dispatch. It admits the
 two identified missing V1 copies only when both surviving copies, the complete

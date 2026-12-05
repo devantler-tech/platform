@@ -47,6 +47,7 @@ name: Prepare Longhorn V2 Migration
             observe-database,
             observe-v2-database-stream,
             observe-v2-database-stream-recovery,
+            backup-v2-database-stream,
             observe-coroot-v2-keeper,
             observe-coroot-v2-clickhouse,
             observe-coroot-v2-prometheus,
@@ -230,6 +231,10 @@ jobs:
             observe-v2-database-stream-recovery)
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db)$ &&
                  "${LONGHORN_V2_CONFIRM}" == "observe-v2-database-stream-recovery:${LONGHORN_V2_DATABASE}" ]]
+              ;;
+            backup-v2-database-stream)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db)$ &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^backup-v2-database-stream:${LONGHORN_V2_DATABASE}:[a-f0-9]{64}:prod-worker-[123]$ ]]
               ;;
             observe-coroot-v2-keeper|observe-coroot-v2-clickhouse|observe-coroot-v2-prometheus|observe-coroot-v2-clickhouse-expansion)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
