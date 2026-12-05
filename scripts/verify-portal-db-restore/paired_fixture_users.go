@@ -64,12 +64,13 @@ func newPairedFixtureProvider(run, directory string) (pairedFixtureProvider, err
 		return pairedFixtureProvider{}, errRefused
 	}
 	host := pairedFixtureHost(pairedIdentityServiceName, run)
+	issuer := "https://" + host
 	return pairedFixtureProvider{
 		client: &http.Client{
 			Transport:     &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: certs, ServerName: host}},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		endpoint: "https://" + host + ":8443", issuer: "https://" + host, token: token, password: password,
+		endpoint: issuer, issuer: issuer, token: token, password: password,
 	}, nil
 }
 
@@ -78,21 +79,26 @@ func pairedFixtureHost(service, run string) string {
 }
 
 func pairedFixtureSeedFile(root *os.Root, name string) (string, error) {
+	raw, err := pairedFixtureSeedBytes(root, name)
+	return strings.TrimSpace(string(raw)), err
+}
+
+func pairedFixtureSeedBytes(root *os.Root, name string) ([]byte, error) {
 	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return "", errRefused
+		return nil, errRefused
 	}
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	const limit = 16 << 10
 	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
-		return "", errRefused
+		return nil, errRefused
 	}
 	data, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil || len(data) > limit {
-		return "", errRefused
+		return nil, errRefused
 	}
-	return strings.TrimSpace(string(data)), nil
+	return data, nil
 }
 
 func (p pairedFixtureProvider) seed(ctx context.Context, run string) (pairedFixtureUsers, error) {
@@ -238,6 +244,10 @@ func (p pairedFixtureProvider) request(ctx context.Context, method, path, org st
 	}
 	if method == http.MethodGet && path == pairedFixtureBootstrapActor && res.StatusCode == http.StatusUnauthorized {
 		return nil, errPairedFixtureCredentialRejected
+	}
+	if method == http.MethodGet && strings.HasPrefix(path, pairedFixtureActionTargets+"/") &&
+		res.StatusCode == http.StatusForbidden {
+		return nil, errPairedFixtureActionForbidden
 	}
 	if res.StatusCode == http.StatusNotFound && method == http.MethodPost &&
 		(path == pairedFixtureReadProject || path == pairedFixtureReadOIDCApp) {

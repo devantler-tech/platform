@@ -93,8 +93,12 @@ func keeperReleasedPV(observed object, identity, claim benchmarkResource, class,
 }
 
 func keeperRetainedPVBinding(observed object, identity, claim benchmarkResource, class, driver, handle string) bool {
+	return retainedPVBinding(observed, identity, claim, corootKeeperNamespace, class, driver, handle)
+}
+
+func retainedPVBinding(observed object, identity, claim benchmarkResource, namespace, class, driver, handle string) bool {
 	return recoveredNativeObject(observed, "v1", "PersistentVolume", "") &&
-		benchmarkIdentity(observed) == identity && claim.Namespace == corootKeeperNamespace && isolationUID.MatchString(claim.UID) &&
+		benchmarkIdentity(observed) == identity && claim.Namespace == namespace && kubeNamespace.MatchString(namespace) && isolationUID.MatchString(claim.UID) &&
 		text(observed, "spec", "persistentVolumeReclaimPolicy") == "Retain" &&
 		text(observed, "spec", "storageClassName") == class && providerRWOFilesystem(observed) &&
 		text(observed, "spec", "csi", "driver") == driver && text(observed, "spec", "csi", "volumeHandle") == handle &&

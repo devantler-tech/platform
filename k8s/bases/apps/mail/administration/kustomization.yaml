@@ -22,7 +22,6 @@ patches:
   - path: patches/isolate-administration.yaml
 images:
   - name: ghcr.io/devantler-tech/platform-private-mail-bootstrap
-    # Stalwart 1.2.1 bootstrap signed from bc564736 (#7005) in publication run 46980202651.
-    # It checks the current store at startup and supports a read-only key for scheduled drift checks.
+    # Stalwart 1.2.1 bootstrap signed from 11f040ad in publication run 47511954817.
     newName: ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate
-    digest: sha256:ba0242097115b47b14db54f02fb27dbd9040d9e4ef01d81271de27fbaf71ab14
+    digest: sha256:87ec7817e05d4f658daf0a60a77d653181fcbb1ac4c724830a3e0077fcd92cd9

@@ -914,6 +914,17 @@ spec:
               }
               POLICY
 
+              # Only the Stalwart booking check uses this credential reader.
+              bao policy write app-business-site-stalwart-calendar-readonly - <<'BUSINESS_SITE_STALWART_POLICY'
+              {
+                "path": {
+                  "secret/data/apps/business-site/portal-calendar-stalwart": {"capabilities": ["read"]},
+                  "auth/token/lookup-self": {"capabilities": ["read"]},
+                  "auth/token/revoke-self": {"capabilities": ["update"]}
+                }
+              }
+              BUSINESS_SITE_STALWART_POLICY
+
               # The umami-db-rotation CronJob (openbao namespace) reads each
               # colour's static-role METADATA (last_vault_rotation, never the
               # password) and rotates the idle colour. No static-creds read.
@@ -932,10 +943,11 @@ spec:
               }
               POLICY
 
-              # The business site reads four exact entries: its owner-maintained
-              # public disclosure, its send-only SES SMTP credential, which a
-              # platform PushSecret writes (platform#5400), and the portal's
-              # owner-maintained Numina and Stripe billing keys (platform#6337).
+              # The business site reads five exact entries: its owner-maintained
+              # public disclosure, its send-only SES SMTP credential seeded by
+              # the protected workflow (platform#5400), and the portal's
+              # owner-maintained Numina and Stripe billing keys (platform#6337)
+              # and its owner-maintained Google Calendar credential.
               # It has no value writer, metadata listing or shared
               # infrastructure policy.
               bao policy write app-business-site-disclosure-readonly - <<'BUSINESS_SITE_POLICY'
@@ -951,6 +963,9 @@ spec:
                     "capabilities": ["read"]
                   },
                   "secret/data/apps/business-site/stripe": {
+                    "capabilities": ["read"]
+                  },
+                  "secret/data/apps/business-site/portal-calendar-google": {
                     "capabilities": ["read"]
                   },
                   "auth/token/lookup-self": {
@@ -987,6 +1002,18 @@ spec:
                 }
               }
               BUSINESS_SITE_PREVIEW_DEX_POLICY
+
+              # The calendar checker uses a dedicated store and a single
+              # owner-maintained record for the selected personal calendar.
+              bao policy write app-business-site-icloud-calendar-readonly - <<'BUSINESS_SITE_ICLOUD_POLICY'
+              {
+                "path": {
+                  "secret/data/apps/business-site/portal-calendar-icloud": {"capabilities": ["read"]},
+                  "auth/token/lookup-self": {"capabilities": ["read"]},
+                  "auth/token/revoke-self": {"capabilities": ["update"]}
+                }
+              }
+              BUSINESS_SITE_ICLOUD_POLICY
 
               bao policy write app-wedding-readonly - <<'POLICY'
               path "secret/data/apps/wedding-app/*" {
@@ -1027,11 +1054,13 @@ spec:
               }
               POLICY
 
-              # The kagent lane (devantler-tech/monorepo#4866) reads its Anthropic
-              # federation IDs (secret/apps/kagent/anthropic-federation) through
-              # the shared `external-secrets` ClusterSecretStore role.
+              # The shared External Secrets role projects the kagent federation
+              # and Claude subscription sign-in records.
               bao policy write app-kagent-readonly - <<'POLICY'
-              path "secret/data/apps/kagent/*" {
+              path "secret/data/apps/kagent/anthropic-federation" {
+                capabilities = ["read"]
+              }
+              path "secret/data/apps/kagent/claude-sign-in" {
                 capabilities = ["read"]
               }
               POLICY
@@ -1046,31 +1075,13 @@ spec:
               }
               POLICY
 
-              # actual-budget reads its Enable Banking bank-sync credential
-              # (application-id + secret-key) from OpenBao via the shared
-              # `external-secrets` ClusterSecretStore role (apps/actual-budget/
-              # enablebanking); the path is create-seeded with placeholders by
-              # the seed-actual-budget-enablebanking PushSecret in
-              # infrastructure/vault-seed and the operator types the real values
-              # in by hand. Read back by the actual-budget
-              # external-secret-enablebanking ExternalSecret.
-              bao policy write app-actual-budget-readonly - <<'POLICY'
-              path "secret/data/apps/actual-budget/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
               # Crossview was removed from the platform; drop its retired read
               # policy. Deleting an absent policy succeeds, so re-runs are no-ops.
               bao policy delete app-crossview-readonly
 
-              # actual-budget reads its Enable Banking bank-sync credentials from
-              # OpenBao via the shared `external-secrets` ClusterSecretStore role
-              # (apps/actual-budget/enablebanking). The value is seeded as a
-              # placeholder by infrastructure/vault-seed and overwritten with the
-              # real credentials out of band. (Its OIDC client secret is read from
-              # the shared infrastructure/oidc/dex path via infra-oidc-readonly,
-              # also on that role — no actual-budget-specific grant needed for it.)
+              # Actual Budget reads its bank-sync credentials through the shared
+              # External Secrets role. The seed creates placeholders for the
+              # operator to replace with the issued credentials.
               bao policy write app-actual-budget-readonly - <<'POLICY'
               path "secret/data/apps/actual-budget/*" {
                 capabilities = ["read"]
@@ -1437,13 +1448,22 @@ spec:
               }
               configure_bookkeeper_secrets
 
+              # The business site and customer identity read the same SMTP
+              # record through the shared store. The dedicated seed role
+              # creates the record only when it is missing.
+              bao policy write app-business-site-smtp-readonly - <<'POLICY'
+              path "secret/data/apps/business-site/smtp" {
+                capabilities = ["read"]
+              }
+              POLICY
+
               # ESO needs broad read access for ExternalSecrets + write for PushSecrets.
               # This role is bound to the ESO controller's own SA via the
               # `openbao` ClusterSecretStore and covers KV-engine reads only.
               bao write auth/kubernetes/role/external-secrets \
                 bound_service_account_names=external-secrets \
                 bound_service_account_namespaces=external-secrets \
-                policies=infra-backup-readonly,infra-dns-readonly,infra-monitoring-readonly,infra-hcloud-readonly,infra-tls-readonly,infra-ghcr-readonly,app-fleetdm-readonly,app-wedding-readonly,app-umami-readonly,app-kagent-readonly,app-customer-identity-readonly,app-actual-budget-readonly,app-ascoachingogvaner-readonly,infra-oidc-readonly,infra-email-aliases-readonly,vault-seed-write \
+                policies=infra-backup-readonly,infra-dns-readonly,infra-monitoring-readonly,infra-hcloud-readonly,infra-tls-readonly,infra-ghcr-readonly,app-fleetdm-readonly,app-wedding-readonly,app-umami-readonly,app-kagent-readonly,app-customer-identity-readonly,app-actual-budget-readonly,app-ascoachingogvaner-readonly,infra-oidc-readonly,infra-email-aliases-readonly,app-business-site-smtp-readonly,vault-seed-write \
                 ttl=1h
 
               # Dedicated role for the umami VaultDynamicSecret generator (the
@@ -1547,6 +1567,18 @@ spec:
               }
               EMAIL_DRIFT_ROLE
 
+              bao write auth/kubernetes/role/business-site-stalwart-calendar - <<'BUSINESS_SITE_STALWART_ROLE'
+              {
+                "audience": "vault",
+                "bound_service_account_names": ["business-site-stalwart-calendar"],
+                "bound_service_account_namespaces": ["business-site"],
+                "token_policies": ["app-business-site-stalwart-calendar-readonly"],
+                "token_no_default_policy": true,
+                "token_ttl": 600,
+                "token_max_ttl": 600
+              }
+              BUSINESS_SITE_STALWART_ROLE
+
               # The source-owned SecretStore uses only this namespaced identity.
               # Explicit JSON preserves array/boolean types; no default policy is
               # added to the exact-entry reader. The tenant owner supplies values.
@@ -1582,6 +1614,18 @@ spec:
                 "token_max_ttl": 3600
               }
               BUSINESS_SITE_PREVIEW_DEX_ROLE
+
+              bao write auth/kubernetes/role/business-site-icloud-calendar - <<'BUSINESS_SITE_ICLOUD_ROLE'
+              {
+                "audience": "vault",
+                "bound_service_account_names": ["business-site-icloud-calendar"],
+                "bound_service_account_namespaces": ["business-site"],
+                "token_policies": ["app-business-site-icloud-calendar-readonly"],
+                "token_no_default_policy": true,
+                "token_ttl": 600,
+                "token_max_ttl": 600
+              }
+              BUSINESS_SITE_ICLOUD_ROLE
 
               # Dedicated tenant role for wedding-app. Authenticates the tenant's
               # own `wedding-app` ServiceAccount (used by its namespaced

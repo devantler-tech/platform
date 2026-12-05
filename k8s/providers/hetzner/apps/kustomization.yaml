@@ -101,9 +101,6 @@ patches:
   # CNPG database pods via their cnpg.io/cluster label.
   - path: whoami/patches/enable-user-namespaces.yaml
   - path: homepage/patches/enable-user-namespaces.yaml
-  - path: actual-budget/patches/keep-original-data-claim.yaml
-  # Serve the budget from Longhorn V2 (#5809). The hostUsers post-renderer below
-  # stays last.
   - target:
       group: helm.toolkit.fluxcd.io
       version: v2
