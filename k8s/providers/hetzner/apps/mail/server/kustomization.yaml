@@ -100,6 +100,13 @@ patches:
       name: private-mail
       namespace: private-mail
     path: patches/enable-native-oidc.yaml
+  - target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: private-mail
+      namespace: private-mail
+    path: patches/route-dex-relay.yaml
   # The initializer reads the mailbox settings once per Pod. Roll it when
   # selecting the sole agent address and when reverting this change.
   - patch: |-
