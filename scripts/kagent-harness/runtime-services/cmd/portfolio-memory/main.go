@@ -149,6 +149,7 @@ func readConfig(path string) (serviceConfig, error) {
 		return cfg, errors.New("shared memory needs explicit Agent bindings")
 	}
 	seen := make(map[actorauth.Binding]bool, len(cfg.Agents))
+	uids := make(map[string]string, len(cfg.Agents))
 	for _, agent := range cfg.Agents {
 		id, err := uuid.Parse(agent.UID)
 		if !kubernetesName.MatchString(agent.Namespace) || len(agent.Namespace) > 63 ||
@@ -157,6 +158,11 @@ func readConfig(path string) (serviceConfig, error) {
 			!revisionDigest.MatchString(agent.Revision) || seen[agent] {
 			return cfg, errors.New("shared memory needs distinct bindings with exact Agent UIDs and runtime revisions")
 		}
+		name := agent.Namespace + "/" + agent.Agent
+		if uid, exists := uids[name]; exists && uid != agent.UID {
+			return cfg, errors.New("shared memory cannot admit a replaced Agent alongside its replacement")
+		}
+		uids[name] = agent.UID
 		seen[agent] = true
 	}
 	return cfg, nil

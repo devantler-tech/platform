@@ -82,14 +82,26 @@ func TestSharedMemoryRequiresExplicitProductionIdentities(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		change func(*serviceConfig)
+		reject bool
 	}{
 		{name: "private Service and exact binding"},
-		{name: "public identity endpoint", change: func(c *serviceConfig) { c.Controller = "example.invalid:443" }},
-		{name: "empty bindings", change: func(c *serviceConfig) { c.Agents = nil }},
-		{name: "duplicate binding", change: func(c *serviceConfig) { c.Agents = append(c.Agents, binding) }},
-		{name: "missing UID", change: func(c *serviceConfig) { c.Agents[0].UID = "" }},
-		{name: "unpinned revision", change: func(c *serviceConfig) { c.Agents[0].Revision = "latest" }},
-		{name: "relative store", change: func(c *serviceConfig) { c.MemoryDirectory = "data" }},
+		{name: "public identity endpoint", reject: true, change: func(c *serviceConfig) { c.Controller = "example.invalid:443" }},
+		{name: "empty bindings", reject: true, change: func(c *serviceConfig) { c.Agents = nil }},
+		{name: "duplicate binding", reject: true, change: func(c *serviceConfig) { c.Agents = append(c.Agents, binding) }},
+		{name: "missing UID", reject: true, change: func(c *serviceConfig) { c.Agents[0].UID = "" }},
+		{name: "unpinned revision", reject: true, change: func(c *serviceConfig) { c.Agents[0].Revision = "latest" }},
+		{name: "relative store", reject: true, change: func(c *serviceConfig) { c.MemoryDirectory = "data" }},
+		{name: "two reviewed revisions of the same Agent", change: func(c *serviceConfig) {
+			updated := binding
+			updated.Revision = strings.Repeat("b", 64)
+			c.Agents = append(c.Agents, updated)
+		}},
+		{name: "old and replacement Agent both retained", reject: true, change: func(c *serviceConfig) {
+			replacement := binding
+			replacement.UID = "2a3a1600-a009-4000-8010-110000000002"
+			replacement.Revision = strings.Repeat("b", 64)
+			c.Agents = append(c.Agents, replacement)
+		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			cfg := valid()
@@ -105,7 +117,7 @@ func TestSharedMemoryRequiresExplicitProductionIdentities(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = readConfig(path)
-			if (err != nil) != (test.change != nil) {
+			if (err != nil) != test.reject {
 				t.Fatalf("readConfig returned %v", err)
 			}
 		})
