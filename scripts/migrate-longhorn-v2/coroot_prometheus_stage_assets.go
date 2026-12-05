@@ -47,7 +47,8 @@ test -w /destination
 entries=$(find /destination -mindepth 1 -maxdepth 1 ! -name lost+found -print)
 test -z "$entries"
 printf 'PROMETHEUS_V2_DESTINATION=READY\n'
-sleep 180
+trap 'exit 0' TERM INT
+while :; do sleep 10; done
 `
 	return object{
 		"apiVersion": "v1", "kind": "Pod",

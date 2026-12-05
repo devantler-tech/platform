@@ -1,9 +1,34 @@
 package main
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
 )
+
+func TestCorootPrometheusStageMarkerSurvivesDelayedCapacityRead(t *testing.T) {
+	pod := corootPrometheusStageProbe("7100001", strings.Repeat("a", 40), "prod-worker-1")
+	container := value(pod, "spec", "containers").([]any)[0].(object)
+	command := value(container, "command").([]any)[2].(string)
+	_, afterMarker, found := strings.Cut(command, "'PROMETHEUS_V2_DESTINATION=READY\\n'\n")
+	if !found {
+		t.Fatal("the staging proof marker is missing")
+	}
+	const clock = `elapsed=0
+sleep() {
+	elapsed=$((elapsed + $1))
+	if [ "$elapsed" -gt 300 ]; then
+		printf 'probe still running\n'
+		exit 0
+	fi
+}
+`
+	output, err := exec.CommandContext(t.Context(), "/bin/sh", "-ec", clock+afterMarker).Output()
+	if err != nil || strings.TrimSpace(string(output)) != "probe still running" ||
+		value(pod, "spec", "activeDeadlineSeconds") != float64(720) {
+		t.Fatalf("the staging marker expired before the delayed proof: %q, %v", output, err)
+	}
+}
 
 func TestCorootPrometheusStageRequiresProtectedTimestampAndConfirmation(t *testing.T) {
 	digest := strings.Repeat("a", 64)
