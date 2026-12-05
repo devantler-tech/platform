@@ -171,7 +171,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@0a44551585481edae7efd00b1aaa41633af7bb5f
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@a4275c4d7db815862d465d648cb5fdbe04f04788
     with:
       apply-signed-fixes: false
       run-platform-testkube: true
