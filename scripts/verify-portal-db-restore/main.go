@@ -729,7 +729,8 @@ func main() {
 			case "--prepare-paired-fixture-dex-client":
 				mode = "prepare-paired-fixture-dex-client"
 			case "--prepare-paired-fixture-guard", "--plan-paired-fixture-guard-edge", "--plan-paired-fixture-guard-denylist",
-				"--prepare-paired-fixture-replay", "--verify-paired-fixture-removal", "--verify-paired-fixture-entry-hold",
+				"--prepare-paired-fixture-replay", "--prepare-paired-fixture-journal", "--verify-paired-fixture-journal-custody",
+				"--verify-paired-fixture-removal", "--verify-paired-fixture-entry-hold",
 				"--verify-paired-fixture-post-replay-hold", "--replay-paired-fixture-removal", "--plan-paired-fixture-sign-in",
 				"--probe-paired-fixture-sign-in", "--verify-paired-fixture-sign-in", "--rehearse-paired-fixture-removal":
 				mode = os.Args[1][2:]
@@ -801,6 +802,29 @@ func main() {
 				return err
 			}
 			return json.NewEncoder(os.Stdout).Encode(object{"fixtureIngressDenied": true, "probePolicyUid": policyUID})
+		case "verify-paired-fixture-journal-custody":
+			_, err := k.readPairedFixtureJournalCustody(os.Getenv("PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE"))
+			return err
+		case "prepare-paired-fixture-journal":
+			var imported pairedFixtureImportReceipt
+			if !readPairedRestoreInput(os.Stdin, &imported) {
+				return errRefused
+			}
+			archives, runner, err := openBoundPairedFixtureReplayRoots(run, imported)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = archives.Close() }()
+			defer func() { _ = runner.Close() }()
+			custody, err := k.readPairedFixtureJournalCustody(os.Getenv("PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE"))
+			if err != nil {
+				return err
+			}
+			scope := pairedPolicyDigest([]byte(custody.Account + "/" + custody.Bucket + "/" + pairedRestoreNamespace + run))
+			if err := writePairedFixtureJournalInputs(archives, runner, imported.Source, custody, scope); err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(object{"journalScopeSha256": scope})
 		case "replay-paired-fixture-removal", "rehearse-paired-fixture-removal":
 			var input pairedFixtureReplaySequenceInput
 			if !readPairedRestoreInput(os.Stdin, &input) {

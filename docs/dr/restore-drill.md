@@ -244,6 +244,12 @@ disabled and policies scoped to a dedicated sign-in probe in the restore
 namespace. Those policies cover only the fixture gateway, broker, and identity
 listener. The existing denial probe retains its separate identity and access.
 
+The protected paired restore workflow can include removal replay when supplied
+with the approved journal bucket digest and a signed portal release containing
+the fixture seeder. It records the fictional removal, replays with the reader
+credential, checks both customers' sign-in outcomes, and reseals the isolated
+routes before cleanup.
+
 Account removal activation requires the protected replay, registered deletion
 journal and verified sign-in after the hold is lifted.
 
