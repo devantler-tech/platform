@@ -13,6 +13,8 @@ resources:
   # Fetch/verify the exact reviewed publication only; no tenant application.
   - business-site/
   - business-site-preview/
+  # Apply the reviewed Business Site package for the suspended Bookkeeper sandbox.
+  - bookkeeper-sandbox/
   # Customer sign-in for the business-site portal (ZITADEL, business-site#302).
   - customer-identity/
   # Actual Budget on Longhorn V2 (#5809).
