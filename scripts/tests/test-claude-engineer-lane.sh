@@ -236,10 +236,13 @@ yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/consumers.yaml" >"${w
 jq -se '(map(select(.metadata.name == "claude-sign-in")) | length == 1) and (length >= 4)' "${work}/egress.json" >/dev/null || fail 'the egress policies were not all examined'
 jq -se '[.[] | select(.metadata.name != "claude-sign-in") | .spec.destinations[].origin | select(test("//(claude-sign-in|[*])[.]kagent-credentials[.]svc"))] == []' "${work}/egress.json" >/dev/null ||
   fail 'another egress policy covers the store'
-# No other agent may name the store, and nothing here runs on its own.
-if grep -rl 'claude-sign-in' "${root}/k8s" --include='*.yaml' | grep -v "^${lane}/" | grep -q .; then
-  fail 'something outside the lane names the sign-in store'
-fi
+# Allow the exact OpenBao rule that lets External Secrets read the record.
+policy_rule="${root}/k8s/bases/infrastructure/openbao/config/job.yaml:              path \"secret/data/apps/kagent/claude-sign-in\" {"
+outside_lane_references="$(
+  grep -rH --include='*.yaml' -F 'claude-sign-in' "${root}/k8s" |
+    awk -v lane="${lane}/" -v policy_rule="${policy_rule}" 'index($0, lane) != 1 && $0 != policy_rule'
+)" || fail 'could not check sign-in store references'
+[[ -z "${outside_lane_references}" ]] || fail 'something outside the lane names the sign-in store'
 # Nothing runs on its own. The sign-in comes from the one place it was stored in, to the namespace kagent may
 # not read.
 [[ -z "$(yq 'select(.kind == "Job" or .kind == "CronJob").metadata.name' "${work}/rendered.yaml")" ]] || fail 'the lane runs something on its own'

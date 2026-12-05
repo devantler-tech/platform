@@ -676,6 +676,7 @@ jobs:
               - 'scripts/tests/test-agentic-engineer-lane-store-gateway.sh'
               - 'scripts/tests/test-agentic-engineer-cluster-reader.sh'
               - 'scripts/tests/test-claude-engineer-lane.sh'
+              - 'scripts/tests/test-openai-api-lane.sh'
               - 'scripts/tests/test-codex-engineer-lane.sh'
               - 'scripts/tests/test-verify-agent-flux-handoff.sh'
               - 'scripts/tests/test-codex-egress-proxy.sh'
@@ -2762,6 +2763,12 @@ jobs:
         run: |
           shellcheck scripts/tests/test-agentic-engineer-schedule.sh
           bash scripts/tests/test-agentic-engineer-schedule.sh
+
+      - name: 🤖 Validate the OpenAI API provider binding
+        if: needs.changes.outputs.k8s == 'true'
+        run: |
+          shellcheck scripts/tests/test-openai-api-lane.sh
+          bash scripts/tests/test-openai-api-lane.sh
 
       - name: 🗄️ Validate the Agentic Engineer lane store
         if: needs.changes.outputs.k8s == 'true'
