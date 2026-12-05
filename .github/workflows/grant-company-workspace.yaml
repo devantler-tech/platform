@@ -1,0 +1,27 @@
+---
+name: Grant Company Workspace
+
+"on":
+  # checkov:skip=CKV_GHA_7:Confirmed production operation with source-pinned targets.
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type grant-company-workspace to enable company-funded orders in the Devantler Tech workspace
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  grant:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: grant-company-workspace
+      confirm: ${{ inputs.confirm }}
+      program: scripts/grant-company-workspace
+      timeout-minutes: 10
