@@ -163,7 +163,7 @@ func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 func TestCompanyTestPaymentUsesOnlyItsDedicatedVaultRecord(t *testing.T) {
 	doc := manifest(t, "k8s/providers/hetzner/apps/business-site/external-secret-runtime.yaml")
 	const record = "apps/business-site/stripe-test"
-	want := map[string]string{"company_stripe_key": "restricted-key", "company_stripe_webhook_secret": "webhook-secret", "company_stripe_tax_rate": "tax-rate-id"}
+	want := map[string]string{"company_stripe_key": "api-key", "company_stripe_webhook_secret": "webhook-secret", "company_stripe_tax_rate": "tax-rate-id"}
 	items, ok := field(t, doc, "spec", "data").([]any)
 	if !ok {
 		t.Fatal("missing ExternalSecret data")
