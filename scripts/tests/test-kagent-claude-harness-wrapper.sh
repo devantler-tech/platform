@@ -53,12 +53,16 @@ grep -Fq "test -f ${plugin}/.claude-plugin/plugin.json" "${dockerfile}" ||
   fail "the image build does not verify the Claude plugin at ${plugin}"
 grep -Fq '/opt/agent-plugins/agentic-engineering-native/plugin.json' "${dockerfile}" ||
   fail 'the image build does not verify the Agent Plugins manifest'
-# External stages are digest-pinned. The empty tools stage supplies only the shared executables.
+# External stages are digest-pinned. The native Claude build reuses the pinned Go stage.
 froms="$(sed -n 's/^FROM \([^ ]*\).*/\1/p' "${dockerfile}")"
 while IFS= read -r from; do
-  [[ "${from}" != scratch ]] || continue
+  case "${from}" in
+    scratch|go) continue ;;
+  esac
   [[ "${from}" =~ @sha256:[0-9a-f]{64}$ ]] || fail "a stage is not pinned by digest: ${from}"
 done <<<"${froms}"
+grep -Fxq 'FROM go AS native-claude' "${dockerfile}" ||
+  fail 'the native Claude build does not use the pinned Go stage'
 if [[ "$(grep -c '^FROM scratch ' "${dockerfile}")" != 2 ]] ||
   ! grep -Fxq 'FROM scratch AS tools' "${dockerfile}"; then
   fail 'the shared tools stage is not empty at its base'
@@ -69,6 +73,8 @@ plugin_stage="$(awk '/^FROM / { active = ($NF == "agent-plugin") } active && NF 
 bases="$(grep -F 'ghcr.io/kagent-dev/kagent/claude-harness:' <<<"${froms}" | sort -u || true)"
 [[ "$(grep -c . <<<"${bases}")" -eq 1 ]] || fail "the plugin stage and the image do not share one base: ${bases}"
 [[ "$(tail -n 1 <<<"${froms}")" == "${bases}" ]] || fail 'the image is not built on the kagent Claude harness'
+grep -Fxq 'COPY --from=native-claude /kagent-claude /usr/local/bin/kagent-claude' "${dockerfile}" ||
+  fail 'the image does not install the rebuilt native Claude harness'
 grep -Eq '^FROM ghcr\.io/kagent-dev/kagent/codex-harness:[^@]+@sha256:[0-9a-f]{64} AS codex$' "${dockerfile}" ||
   fail 'the Codex target is not built on the pinned native Codex harness'
 for target in codex claude; do
