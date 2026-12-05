@@ -107,7 +107,9 @@ func build(t *testing.T, dir string) []map[string]any {
 		if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
 			t.Fatal(err)
 		}
-		docs = append(docs, doc)
+		if doc != nil {
+			docs = append(docs, doc)
+		}
 	}
 	return docs
 }

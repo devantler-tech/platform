@@ -4,23 +4,3 @@ kind: Kustomization
 resources:
   - ../probe/
 nameSuffix: -v2
-patches:
-  - target:
-      kind: Job
-      name: codex-engineer-probe
-    patch: |
-      apiVersion: batch/v1
-      kind: Job
-      metadata:
-        name: codex-engineer-probe
-        namespace: codex-engineer
-      spec:
-        template:
-          metadata:
-            annotations:
-              platform.devantler.tech/probe-revision: "3"
-          spec:
-            volumes:
-              - name: sign-in
-                persistentVolumeClaim:
-                  claimName: sign-in-v2

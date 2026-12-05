@@ -1,0 +1,22 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-claude-canary-messages
+  namespace: kagent-credentials
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: anthropic-proxy
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: agentic-engineer
+            app.kubernetes.io/name: claude-api-canary
+            app.kubernetes.io/component: private-agent-endpoint
+      toPorts:
+        - ports:
+            - {port: "8080", protocol: TCP}
+          rules:
+            http:
+              - method: "^POST$"
+                path: '^/v1/messages$'

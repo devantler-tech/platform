@@ -62,24 +62,20 @@ jq -c '.containers[0].env' <<<"${pod}" | holds 'the run does not know its node' 
 image="$(jq -r '[(.initContainers + .containers)[].image] | unique | join(" ")' <<<"${pod}")"
 [[ "${image}" =~ ^[^\ ]+@sha256:[0-9a-f]{64}$ ]] || fail "the containers do not share one image pinned by digest: ${image}"
 yq -o=json -I=0 'select(.kind == "PersistentVolumeClaim")' "${work}/rendered.yaml" | jq -s '.' |
-  holds 'the sign-in source or V2 destination is missing or included in backups' '
-    (map(.metadata.name) | sort) == ["sign-in", "sign-in-v2"] and
-    all(.[]; .metadata.labels["velero.io/exclude-from-backup"] == "true") and
-    any(.[]; .metadata.name == "sign-in-v2" and .spec.storageClassName == "longhorn-v2")
+  holds 'the only sign-in claim must use V2 and stay outside backups' '
+    length == 1 and
+    .[0].metadata.name == "sign-in-v2" and
+    .[0].metadata.labels["velero.io/exclude-from-backup"] == "true" and
+    .[0].spec.storageClassName == "longhorn-v2"
   '
 # Velero copies files from the volumes of running pods and does not look at the claim's label there.
 excludes='.metadata.annotations["backup.velero.io/backup-volumes-excludes"] == "sign-in" and ([.spec.volumes[] | select(.name == "sign-in").persistentVolumeClaim.claimName] == ["sign-in-v2"])'
 jq -c '.spec.jobTemplate.spec.template' <<<"${cron}" | holds "a run's sign-in is in the file backups" "${excludes}"
 
-# Keep the completed V1 probe in the handoff so recovery never recreates it
-# against the fenced original. The V2 verification Job has its own identity.
-legacy_probe="$(object Job codex-engineer-probe)"
-holds 'the completed V1 probe would be recreated during the handoff' '
-  .spec.template.metadata.annotations["platform.devantler.tech/probe-revision"] == "2" and
-  [.spec.template.spec.volumes[] | .persistentVolumeClaim.claimName // empty] == ["sign-in"]
-' <<<"${legacy_probe}"
 [[ -z "$(object Job codex-engineer-probe-v2)" ]] || fail 'the new probe is in the existing-agent handoff cohort'
 kubectl kustomize "${infrastructure}" >"${work}/infrastructure.yaml"
+[[ -z "$(yq -o=json -I=0 'select(.kind == "Job" and .metadata.name == "codex-engineer-probe")' "${work}/infrastructure.yaml")" ]] ||
+  fail 'the legacy V1 probe remains in the production declarations'
 probe="$(yq -o=json -I=0 'select(.kind == "Job" and .metadata.name == "codex-engineer-probe-v2")' "${work}/infrastructure.yaml")"
 [[ -n "${probe}" ]] || fail 'the separate Job that verifies the V2 claim is missing'
 holds 'the V2 probe has an unsafe rollback policy' '

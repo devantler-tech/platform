@@ -11,25 +11,19 @@ It is a third-party app, so it runs in production only (ADR 0016), in the `bulwa
 SSO; Stalwart's web side (JMAP, sign-in, account and admin pages, CalDAV and CardDAV) is at
 `https://stalwart.${domain}`.
 
-## Decisions
+## Access and sessions
 
-The maintainer's decisions of 2026-11-25:
-
-- Bulwark serves `mail.${domain}`; Stalwart's web side moves to `stalwart.${domain}`.
-- Bulwark sits behind GitHub SSO, and the mailbox sign-in is only Stalwart's own OAuth login: the
-  mail password and two-factor code are typed on Stalwart's page, never Bulwark's. Since
-  29 November 2026 that page is behind GitHub SSO too.
+- The platform access proxy and the mailbox sign-in both use GitHub SSO through Dex.
 - Sessions end after 15 minutes without activity and 12 hours after sign-in. "Remember me" is
   offered and off unless ticked.
-- Uploads are allowed for the maintainer's account only. That is a Stalwart setting, changed in
-  #6662's restart step.
+- Stalwart allows uploads for the maintainer's account only.
 
 ## What is deployed
 
-`deployment.yaml` explains each setting. In short:
+`deployment.yaml` explains each setting.
 
-- Sign-in is OAuth only (`OAUTH_ONLY`) against `JMAP_SERVER_URL=https://stalwart.${domain}`, as
-  the public client `bulwark`.
+- Bulwark uses the public OAuth client `company-mail-webmail` at `https://dex.${domain}` for
+  sign-in. It uses `https://stalwart.${domain}` for JMAP.
 - `NO_THIRD_PARTY_TRAFFIC` turns off every outside host Bulwark knows about: telemetry, update
   check, push relay, extension directory, sender favicons and the rest.
 - `STALWART_FEATURES=false` hides the Stalwart account screens. `STALWART_ADMIN_ACCESS=off` with
@@ -43,9 +37,10 @@ The maintainer's decisions of 2026-11-25:
 - One replica. Without a shared store (Valkey), sessions, sign-in limits and admin state are per
   pod, and they live on scratch volumes.
 - The pod runs under restricted pod security with a read-only root filesystem, as UID 65532.
-- The network policy admits ingress on 3000 from the auth-proxy's pods only. Egress is
-  `stalwart.${domain}` on 443 and the DNS lookups for it. Readiness (`/api/health/ready`) proves that path: it needs an answer from Stalwart's
-  session resource. Liveness (`/api/health/live`) does not, so a mail outage never restarts Bulwark.
+- The network policy admits ingress on port 3000 from the auth-proxy's pods only. It allows
+  TCP port 443 to `stalwart.${domain}` and `dex.${domain}`, plus the DNS lookups required to
+  resolve those names. Readiness (`/api/health/ready`) needs an answer from Stalwart's session
+  resource. Liveness (`/api/health/live`) checks that Bulwark itself responds.
 
 `scripts/tests/bulwark/` pins these settings. Run `go test ./scripts/tests/bulwark/`.
 
@@ -62,6 +57,8 @@ kubectl --context oidc@prod -n bulwark logs deployment/bulwark --tail 50
 ```
 
 `READY 1/1` means Bulwark started, read its config and reached Stalwart.
+To verify sign-in, open webmail, complete GitHub sign-in and confirm the mailbox, calendar and
+contacts load.
 
 ## Update the image
 
@@ -97,11 +94,12 @@ Bulwark is pinned by tag and digest in `deployment.yaml`, and the test pins the 
 4. Bulwark's network policy admits only the auth-proxy's pods, not the Gateway, so the sign-in
    cannot be bypassed.
 
-The sign-in button opens Stalwart's sign-in page at `stalwart.${domain}`, which is behind the same
-SSO on its own host: the browser is sent through GitHub once there too, then sees the page. After the
-mailbox sign-in Stalwart returns the browser to the webmail, and Bulwark's server fetches the tokens
-from `/auth/token`, which needs no SSO. [Email secure
-defaults](email-secure-defaults.md#web-pages-behind-the-github-sign-on) lists the paths that stay open.
+The webmail sign-in button opens Dex's authorization endpoint for `company-mail-webmail`.
+Dex authenticates the user through GitHub and returns the browser to Bulwark's locale-specific
+callback. Bulwark's server exchanges the authorization code at Dex's token endpoint. Stalwart
+validates the token's issuer and audience and maps it to the company mailbox. The Stalwart
+[sign-in and recovery runbook](email-secure-defaults.md#github-sign-in-for-webmail-and-administration)
+covers administration and local recovery.
 
 The browser then talks JMAP straight to `stalwart.${domain}`, which answers with CORS headers for
 `https://mail.${domain}` only: a page on any other origin cannot read its answers. Every request
@@ -122,8 +120,8 @@ From [Bulwark's sign-out times](https://bulwarkmail.org/docs/guides/organisation
 
 - The browser enforces both session limits. The server also refuses to restore or renew a
   session older than 12 hours, but Stalwart's own token lifetimes are separate.
-- A sign-out after a limit does not end a sign-in session at the identity provider. If Stalwart
-  keeps one, the same browser can sign in again without the password while it lasts.
+- Ending a Bulwark session leaves the identity provider's browser session in place. The same
+  browser can sign in again while that session lasts.
 - The GitHub SSO session in front of Bulwark is separate and lasts a week, so it normally outlives
   Bulwark's 12 hours. When it ends first, the page's background requests are answered with a
   sign-in redirect they cannot follow: reload the page to sign in again. An unsaved draft may be

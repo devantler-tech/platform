@@ -3,7 +3,8 @@ name: Publish kagent harnesses and plugins
 
 # Agentic Engineer and Agent Improver share tools and a reviewed role plugin.
 # Pull requests build the artifacts. Main publishes and signs the images
-# for the native Claude and Codex harnesses and the common OCI plugin.
+# for the native Claude and Codex harnesses, the common OCI plugin, and the
+# bounded Claude API canary gate.
 "on":
   pull_request:
     branches: [main]
@@ -34,7 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        target: [claude, codex, agent-plugin]
+        target: [claude, codex, agent-plugin, canary-gate]
     env:
       BUILD_TARGET: ${{ matrix.target }}
     permissions:
@@ -132,11 +133,21 @@ jobs:
             test -z "${ANTHROPIC_API_KEY:-}"'
 
       - name: Set up the repository Go toolchain
-        if: matrix.target == 'claude'
+        if: matrix.target == 'claude' || matrix.target == 'canary-gate'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version-file: ${{ matrix.target == 'canary-gate' && 'scripts/kagent-harness/canary-gate/go.mod' || 'go.mod' }}
           cache: false
+
+      - name: Verify the native Claude API canary gate
+        if: matrix.target == 'canary-gate'
+        run: |
+          set -euo pipefail
+          go -C scripts/kagent-harness/canary-gate test -race ./...
+          if refusal=$(docker run --rm --network none --read-only kagent-canary-gate:pr 2>&1); then
+            exit 1
+          fi
+          test "${refusal}" = "usage: kagent-canary-gate /path/to/config.json"
 
       # The signed-in lane: the real Claude Code, in the gVisor the platform runs, cannot
       # reach its own sign-in (devantler-tech/monorepo#4940).
@@ -159,6 +170,9 @@ jobs:
             version: 1.0.1
           - target: agent-plugin
             artifact: agentic-engineering-plugin
+            version: 1.0.0
+          - target: canary-gate
+            artifact: claude-api-canary-gate
             version: 1.0.0
     env:
       IMAGE: ghcr.io/devantler-tech/platform-kagent-${{ matrix.artifact }}

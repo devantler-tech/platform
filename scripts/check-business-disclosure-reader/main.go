@@ -14,6 +14,18 @@ import (
 
 func expectedPayload(kind string) string {
 	switch kind {
+	case "stalwart-role":
+		return `{
+"audience":"vault",
+"bound_service_account_names":["business-site-stalwart-calendar"],
+"bound_service_account_namespaces":["business-site"],
+"token_policies":["app-business-site-stalwart-calendar-readonly"],
+"token_no_default_policy":true,"token_ttl":600,"token_max_ttl":600}`
+	case "stalwart-policy":
+		return `{"path":{
+"secret/data/apps/business-site/portal-calendar-stalwart":{"capabilities":["read"]},
+"auth/token/lookup-self":{"capabilities":["read"]},
+"auth/token/revoke-self":{"capabilities":["update"]}}}`
 	case "role":
 		return `{
 "bound_service_account_names":["business-site"],
@@ -26,6 +38,7 @@ func expectedPayload(kind string) string {
 "secret/data/apps/business-site/smtp":{"capabilities":["read"]},
 "secret/data/apps/business-site/numina":{"capabilities":["read"]},
 "secret/data/apps/business-site/stripe":{"capabilities":["read"]},
+"secret/data/apps/business-site/portal-calendar-google":{"capabilities":["read"]},
 "auth/token/lookup-self":{"capabilities":["read"]},
 "auth/token/revoke-self":{"capabilities":["update"]}}}`
 	case "preview-role":
@@ -51,6 +64,18 @@ func expectedPayload(kind string) string {
 	case "preview-dex-policy":
 		return `{"path":{
 "secret/data/apps/business-site-dev/oidc":{"capabilities":["read"]},
+"auth/token/lookup-self":{"capabilities":["read"]},
+"auth/token/revoke-self":{"capabilities":["update"]}}}`
+	case "icloud-role":
+		return `{
+"audience":"vault",
+"bound_service_account_names":["business-site-icloud-calendar"],
+"bound_service_account_namespaces":["business-site"],
+"token_policies":["app-business-site-icloud-calendar-readonly"],
+"token_no_default_policy":true,"token_ttl":600,"token_max_ttl":600}`
+	case "icloud-policy":
+		return `{"path":{
+"secret/data/apps/business-site/portal-calendar-icloud":{"capabilities":["read"]},
 "auth/token/lookup-self":{"capabilities":["read"]},
 "auth/token/revoke-self":{"capabilities":["update"]}}}`
 	default:

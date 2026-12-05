@@ -128,7 +128,7 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 		if err != nil {
 			return none, fmt.Errorf("invalid table response for member %d: %w", i, err)
 		}
-		replicas[i], err = c.readCorootClickHouseReplicas(ctx, member, names)
+		replicas[i], err = c.readCorootClickHouseReplicas(ctx, member, names, "")
 		if err != nil {
 			return none, fmt.Errorf("invalid replica response for member %d: %w", i, err)
 		}
@@ -164,23 +164,41 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 	return summary, nil
 }
 
-func (c client) readCorootClickHouseReplicas(ctx context.Context, member corootClickHouseSource, members [2]string) ([]corootClickHouseReplica, error) {
+func (c client) readCorootClickHouseReplicas(ctx context.Context, member corootClickHouseSource, members [2]string, servingOnly string) ([]corootClickHouseReplica, error) {
 	rows, err := c.readCorootClickHouseReplicaSnapshot(ctx, member)
-	if err != nil || !slices.ContainsFunc(rows, corootClickHouseReplica.needsQuietKeeperRead) {
+	if err != nil || !slices.ContainsFunc(rows, func(row corootClickHouseReplica) bool {
+		return row.needsQuietKeeperRead() || row.hasKeeperWorkToRecheck()
+	}) {
 		return rows, err
 	}
-	confirmed, err := c.readCorootClickHouseReplicaSnapshot(ctx, member)
-	if err != nil || len(confirmed) != len(rows) {
-		return nil, fmt.Errorf("could not confirm current Keeper state: %w", errCorootClickHouseStorage)
-	}
-	for i := range confirmed {
-		if confirmed[i].needsQuietKeeperRead() {
-			hold := quietClickHouseKeeperHold(rows[i], confirmed[i], members)
+	for range 3 {
+		confirmed, err := c.readCorootClickHouseReplicaSnapshot(ctx, member)
+		if err != nil || len(confirmed) != len(rows) {
+			return nil, fmt.Errorf("could not confirm current Keeper state: %w", errCorootClickHouseStorage)
+		}
+		retry, hardHold := false, false
+		for i := range confirmed {
+			if !confirmed[i].needsQuietKeeperRead() {
+				retry = retry || confirmed[i].hasKeeperWorkToRecheck()
+				continue
+			}
+			hold := quietClickHouseKeeperHold(rows[i], confirmed[i], members, servingOnly)
 			confirmed[i].quietKeeperHold = hold
 			confirmed[i].quietKeeperRead = hold == ""
+			switch hold {
+			case "":
+			case clickHouseKeeperProgressUnconfirmed, clickHouseKeeperLogPending, clickHouseKeeperWorkQueued:
+				retry = true
+			default:
+				hardHold = true
+			}
 		}
+		if hardHold || !retry {
+			return confirmed, nil
+		}
+		rows = confirmed
 	}
-	return confirmed, nil
+	return rows, nil
 }
 
 func (c client) readCorootClickHouseReplicaSnapshot(ctx context.Context, member corootClickHouseSource) ([]corootClickHouseReplica, error) {

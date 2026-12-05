@@ -1,0 +1,55 @@
+---
+apiVersion: testworkflows.testkube.io/v1
+kind: TestWorkflow
+metadata:
+  name: platform-webapp-e2e
+  labels:
+    team: platform
+    category: e2e
+spec:
+  config:
+    revision:
+      type: string
+      description: Git revision of the hosted WebApp fixture and HTTP test
+      pattern: "^[0-9a-f]{40}$"
+    expectedRevision:
+      type: string
+      description: Commit SHA required by GitHub Actions
+      pattern: "^[0-9a-f]{40}$"
+  content:
+    git:
+      uri: https://github.com/devantler-tech/platform.git
+      revision: "{{ config.revision }}"
+      paths: [tests/e2e/webapp-smoke.sh]
+      cone: false
+  container:
+    image: docker.io/library/golang:1.26.11-bookworm@sha256:66c04b389c4b0a2e0f0d51f3a37de0109650887a321b2a3b8cd9f573d7490a01
+    workingDir: /data/repo
+    env:
+      - name: EXPECTED_REVISION
+        value: "{{ config.expectedRevision }}"
+    resources:
+      requests:
+        cpu: "100m"
+        memory: 96Mi
+  job:
+    activeDeadlineSeconds: 240
+  steps:
+    - name: Verify the fixture revision
+      run:
+        shell: |
+          set -eu
+          mkdir -p /data/artifacts
+          revision=$(git -c safe.directory=/data/repo rev-parse --verify HEAD)
+          test "$revision" = "$EXPECTED_REVISION"
+          printf '%s\n' "$revision" > /data/artifacts/revision.txt
+    - name: Open the deployed site through the Platform WebApp Service
+      run:
+        command: [bash, -e, -u, -o, pipefail, -c]
+        args:
+          - bash tests/e2e/webapp-smoke.sh 2>&1 | tee /data/artifacts/webapp-http.log
+    - name: Collect the tested revision and HTTP results
+      condition: always
+      workingDir: /data/artifacts
+      artifacts:
+        paths: [revision.txt, webapp-http.log]

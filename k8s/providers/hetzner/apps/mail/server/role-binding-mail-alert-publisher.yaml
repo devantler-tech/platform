@@ -1,0 +1,13 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mail-alert-publisher
+  namespace: private-mail
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cronjob-failure-alert
+subjects:
+  - kind: ServiceAccount
+    name: github-token-refresher
+    namespace: observability

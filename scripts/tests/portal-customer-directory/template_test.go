@@ -106,9 +106,9 @@ func TestRuntimeSettingsEnableTheCustomerDirectory(t *testing.T) {
 	}
 }
 
-// The maintainer switched on requests and quotes for test customers, and asked for
-// cancelling a request before it is ordered. Billing is a separate decision, and no
-// other capability is on.
+// The maintainer switched on requests and quotes for test customers, request
+// cancellation before ordering, and company-funded orders in the fixed company
+// workspace. Invoice and card billing still require separate decisions.
 func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 	doc := manifest(t, "k8s/providers/hetzner/apps/business-site/external-secret-runtime.yaml")
 	source, ok := field(t, doc, "spec", "target", "template", "data", "portal-settings").(string)
@@ -130,7 +130,7 @@ func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 	want := []string{
 		"PORTAL_IDENTITY_FLAG", "PORTAL_SUPPORT_FLAG", "PORTAL_REQUESTS_FLAG", "PORTAL_TRIAGE_FLAG",
 		"PORTAL_PROPOSALS_FLAG", "PORTAL_PROPOSAL_SHARING_FLAG", "PORTAL_PROPOSAL_ACCEPTANCE_FLAG",
-		"PORTAL_REQUEST_CANCELLATION_FLAG",
+		"PORTAL_REQUEST_CANCELLATION_FLAG", "PORTAL_INTERNAL_ORDERING_FLAG",
 	}
 	for _, name := range want {
 		if got[name] != on {

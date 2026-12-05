@@ -250,6 +250,11 @@ rules:
     keyless:
       issuer: https://token.actions.githubusercontent.com
       subjectRegex: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-mail-submission\.yaml@refs/heads/main$
+  # The mail alert publisher has a dedicated workflow on reviewed main.
+  - image: ghcr.io/devantler-tech/platform-alert-publisher
+    keyless:
+      issuer: https://token.actions.githubusercontent.com
+      subjectRegex: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-alert-publisher\.yaml@refs/heads/main$
   # First-party APP images accept exactly what the app admission policy accepts:
   # a first-party repository's own release workflow on a release tag (ADR 0017,
   # #6265). The shared reusable publishers are no longer accepted at any revision

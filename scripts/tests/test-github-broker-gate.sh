@@ -53,6 +53,7 @@ readonly platform_host='oidc.${domain}'
 readonly workload=system:serviceaccount:kagent-credentials:github-token-refresher
 readonly crossplane=system:serviceaccount:github-config:github-token-refresher
 readonly claude=system:serviceaccount:claude-credentials:github-token-refresher
+readonly publisher=system:serviceaccount:observability:github-token-refresher
 
 # --- 1. Static wiring -------------------------------------------------------
 
@@ -123,10 +124,19 @@ tls='.static_resources.clusters[] | select(.name == "github_oidc") | .transport_
 
 rbac="${filters}[] | select(.name == \"envoy.filters.http.rbac\") | .typed_config.rules"
 [[ "$(yq "${rbac} | .action" "${work}/shipped.yaml")" == ALLOW ]] || fail 'the caller check must be an allow list'
-# The full set of allowed callers. Adding one changes this line on purpose.
-allowed="$(yq -o=json -I=0 "[${rbac} | .policies | to_entries[] | {\"policy\": .key, \"principals\": .value.principals}]" "${work}/shipped.yaml")"
-[[ "${allowed}" == "[{\"policy\":\"devantler-tech-workflows\",\"principals\":[{\"sourced_metadata\":{\"metadata_source\":\"DYNAMIC\",\"metadata_matcher\":{\"filter\":\"envoy.filters.http.jwt_authn\",\"path\":[{\"key\":\"github_actions\"},{\"key\":\"repository_owner_id\"}],\"value\":{\"string_match\":{\"exact\":\"${org_id}\"}}}}}]},{\"policy\":\"platform-workloads\",\"principals\":[{\"sourced_metadata\":{\"metadata_source\":\"DYNAMIC\",\"metadata_matcher\":{\"filter\":\"envoy.filters.http.jwt_authn\",\"path\":[{\"key\":\"platform\"},{\"key\":\"sub\"}],\"value\":{\"string_match\":{\"exact\":\"${workload}\"}}}}},{\"sourced_metadata\":{\"metadata_source\":\"DYNAMIC\",\"metadata_matcher\":{\"filter\":\"envoy.filters.http.jwt_authn\",\"path\":[{\"key\":\"platform\"},{\"key\":\"sub\"}],\"value\":{\"string_match\":{\"exact\":\"${claude}\"}}}}},{\"sourced_metadata\":{\"metadata_source\":\"DYNAMIC\",\"metadata_matcher\":{\"filter\":\"envoy.filters.http.jwt_authn\",\"path\":[{\"key\":\"platform\"},{\"key\":\"sub\"}],\"value\":{\"string_match\":{\"exact\":\"${crossplane}\"}}}}}]}]" ]] ||
-  fail "the allowed callers changed: ${allowed}"
+# Pin every matcher, issuer and exact subject.
+allowed="$(yq -o=json -I=0 "[$rbac | .policies | to_entries[] | {\"policy\": .key, \"principals\": .value.principals}]" "$work/shipped.yaml" | jq -cS .)"
+expected="$(jq -cnS --arg org "$org_id" --arg agent "$workload" --arg claude "$claude" \
+  --arg crossplane "$crossplane" --arg publisher "$publisher" '
+  def principal($issuer; $claim; $exact): {sourced_metadata:{
+    metadata_source:"DYNAMIC",metadata_matcher:{
+      filter:"envoy.filters.http.jwt_authn",path:[{key:$issuer},{key:$claim}],value:{string_match:{exact:$exact}}
+    }
+  }};
+  [{policy:"devantler-tech-workflows",principals:[principal("github_actions";"repository_owner_id";$org)]},
+   {policy:"platform-workloads",principals:([$agent,$claude,$crossplane,$publisher] | map(principal("platform";"sub";.)))}]
+')"
+[[ "$allowed" == "$expected" ]] || fail "the allowed callers changed: $allowed"
 
 # reviewed <repository>: everything that decides who reaches octo-sts, as it is rendered for production, as
 # one JSON document: every object of the apps layer in the broker's namespace or naming the broker, the
@@ -390,6 +400,8 @@ expect 200 admitted 'the good token on its own' "${exchange}" -H "Authorization:
 expect 400 '' 'an escaped slash' '/sts%2Fexchange' -H "$(bearer .)"
 
 # Platform workloads: only the named subject, only with the cluster's own key.
+expect 200 admitted "the alert publisher's dedicated refresher" "$exchange" -H "$(workload_bearer ".sub = \"$publisher\"")"
+expect 403 'RBAC: access denied' "the mail alert detector's service account" "$exchange" -H "$(workload_bearer '.sub = "system:serviceaccount:observability:cronjob-failure-alert"')"
 expect 200 admitted 'the named platform workload' "${exchange}" -H "$(workload_bearer .)"
 expect 200 admitted "Crossplane's named workload" "${exchange}" -H "$(workload_bearer ".sub = \"${crossplane}\"")"
 expect 200 admitted "the Claude lane's named workload" "${exchange}" -H "$(workload_bearer ".sub = \"${claude}\"")"

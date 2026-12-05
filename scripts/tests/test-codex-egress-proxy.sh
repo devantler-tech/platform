@@ -110,7 +110,11 @@ docker cp -q "${work}/server" "${name}-server:/conf"
 docker cp -q "${work}/server" "${name}-other:/conf"
 docker cp -q "${work}/proxy" "${name}-proxy:/etc/codex-egress"
 docker start "${name}-server" "${name}-other" "${name}-proxy" >/dev/null
-client="$(yq -o=json -I=0 'select(.kind == "Job").spec.template.spec.containers[0].image' "${work}/rendered.yaml" | jq -r .)"
+client="$(kubectl kustomize "${lane}/probe-v2" |
+  yq -o=json -I=0 'select(.kind == "Job" and .metadata.name == "codex-engineer-probe-v2").spec.template.spec.containers[0].image' |
+  jq -ser 'select(length == 1 and (.[0] | type) == "string") | .[0]')" ||
+  fail 'the V2 probe did not provide exactly one client image'
+[[ "${client}" =~ ^[^[:space:]]+@sha256:[0-9a-f]{64}$ ]] || fail 'the V2 probe client image is not pinned by digest'
 cat >"${work}/client.sh" <<'CLIENT'
 #!/bin/sh
 set -eu

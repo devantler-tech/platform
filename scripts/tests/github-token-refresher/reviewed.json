@@ -1101,9 +1101,6 @@
       "apiVersion": "api.kagent.dev/v1alpha3",
       "kind": "EgressPolicy",
       "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
         "name": "claude-engineer-github",
         "namespace": "agentic-engineer"
       },
@@ -1138,9 +1135,6 @@
       "apiVersion": "api.kagent.dev/v1alpha3",
       "kind": "EgressPolicy",
       "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
         "name": "github",
         "namespace": "agentic-engineer"
       },

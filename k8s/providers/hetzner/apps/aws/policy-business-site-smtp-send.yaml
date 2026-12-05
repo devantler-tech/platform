@@ -1,7 +1,6 @@
 # The only permission of the business site's SMTP identity: send raw mail
-# through the company mail domain's SES identity in eu-central-1, from its one
-# sender address. It cannot use any other sender, read, configure or verify
-# anything in SES.
+# through the company mail domain's SES identity in eu-central-1. The From
+# header and the envelope return address must both match the configured sender.
 apiVersion: iam.aws.m.upbound.io/v1beta1
 kind: Policy
 metadata:
@@ -30,7 +29,8 @@ spec:
             "Resource": "arn:aws:ses:eu-central-1:939001610192:identity/devantler.tech",
             "Condition": {
               "StringEquals": {
-                "ses:FromAddress": "no-reply@devantler.tech"
+                "ses:FromAddress": "no-reply@devantler.tech",
+                "ses:FeedbackAddress": "no-reply@devantler.tech"
               }
             }
           }

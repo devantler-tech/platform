@@ -53,22 +53,27 @@ grep -Fq "test -f ${plugin}/.claude-plugin/plugin.json" "${dockerfile}" ||
   fail "the image build does not verify the Claude plugin at ${plugin}"
 grep -Fq '/opt/agent-plugins/agentic-engineering-native/plugin.json' "${dockerfile}" ||
   fail 'the image build does not verify the Agent Plugins manifest'
-# External stages are digest-pinned. The empty tools stage supplies only the shared executables.
+# External stages are digest-pinned. The native Claude build reuses the pinned Go stage.
 froms="$(sed -n 's/^FROM \([^ ]*\).*/\1/p' "${dockerfile}")"
 while IFS= read -r from; do
-  [[ "${from}" != scratch ]] || continue
+  case "${from}" in
+    scratch | go) continue ;;
+  esac
   [[ "${from}" =~ @sha256:[0-9a-f]{64}$ ]] || fail "a stage is not pinned by digest: ${from}"
 done <<<"${froms}"
-if [[ "$(grep -c '^FROM scratch ' "${dockerfile}")" != 2 ]] ||
-  ! grep -Fxq 'FROM scratch AS tools' "${dockerfile}"; then
-  fail 'the shared tools stage is not empty at its base'
-fi
+grep -Fxq 'FROM go AS native-claude' "${dockerfile}" ||
+  fail 'the native Claude build does not use the pinned Go stage'
+scratch_stages="$(grep '^FROM scratch ' "${dockerfile}" | LC_ALL=C sort)"
+[[ "${scratch_stages}" == $'FROM scratch AS agent-plugin\nFROM scratch AS canary-gate\nFROM scratch AS tools' ]] ||
+  fail 'the plugin, canary gate and shared tools stages must start from scratch'
 plugin_stage="$(awk '/^FROM / { active = ($NF == "agent-plugin") } active && NF && $1 !~ /^#/' "${dockerfile}")"
 [[ "${plugin_stage}" == $'FROM scratch AS agent-plugin\nCOPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/' ]] ||
   fail 'the shared OCI plugin image contains more than the plugin files'
 bases="$(grep -F 'ghcr.io/kagent-dev/kagent/claude-harness:' <<<"${froms}" | sort -u || true)"
 [[ "$(grep -c . <<<"${bases}")" -eq 1 ]] || fail "the plugin stage and the image do not share one base: ${bases}"
 [[ "$(tail -n 1 <<<"${froms}")" == "${bases}" ]] || fail 'the image is not built on the kagent Claude harness'
+grep -Fxq 'COPY --from=native-claude /kagent-claude /usr/local/bin/kagent-claude' "${dockerfile}" ||
+  fail 'the image does not install the rebuilt native Claude harness'
 grep -Eq '^FROM ghcr\.io/kagent-dev/kagent/codex-harness:[^@]+@sha256:[0-9a-f]{64} AS codex$' "${dockerfile}" ||
   fail 'the Codex target is not built on the pinned native Codex harness'
 for target in codex claude; do
@@ -119,9 +124,9 @@ image_pattern="$(printf 'ghcr.io/devantler-tech/platform-kagent-$%s' '{{ matrix.
 target_expression="$(printf '$%s' '{{ matrix.target }}')"
 publish_targets="$(yq '.jobs.publish.strategy.matrix.include[] | [.target, .artifact] | join(":")' "${publisher}")"
 [[ "$(yq '.jobs.publish.env.IMAGE' "${publisher}")" == "${image_pattern}" &&
-"${publish_targets}" == $'claude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin' &&
+"${publish_targets}" == $'claude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin\ncanary-gate:claude-api-canary-gate' &&
 "$(yq '.jobs.publish.steps[] | select(.id == "build").with.target' "${publisher}")" == "${target_expression}" ]] ||
-  fail 'the signed publisher does not match the harness and plugin images to their build targets'
+  fail 'the signed publisher does not match the harness, plugin and canary images to their build targets'
 
 # The stub Claude Code records its arguments one per line, then its input, the folder it runs in and
 # GH_TELEMETRY, and exits with $STUB_EXIT.

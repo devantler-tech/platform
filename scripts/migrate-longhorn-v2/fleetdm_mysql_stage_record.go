@@ -83,6 +83,9 @@ func (r fleetDMStageRecord) accepts(next fleetDMStageRecord) bool {
 	if next.AttemptRun != r.AttemptRun {
 		adopted := r
 		adopted.AttemptRun, adopted.AttemptSource = next.AttemptRun, next.AttemptSource
+		if r.Phase == "probe-requested" && next.Phase == "probe-started" && next.ProbeRun == r.AttemptRun {
+			adopted.Probe, adopted.ProbeRun, adopted.Phase = next.Probe, next.ProbeRun, next.Phase
+		}
 		return next == adopted
 	}
 	if next.AttemptSource != r.AttemptSource {

@@ -44,6 +44,7 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+      actions: read # reuse the retained merge-group result for this signed revision
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,10 +88,31 @@ jobs:
       - name: Validate the hosted runtime script
         run: |
           shellcheck scripts/tests/test-webapp-runtime-hosted.sh
+      - name: Find a retained WebApp result for this revision
+        if: github.event_name == 'push'
+        id: merge-webapp-proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/find-webapp-merge-proof.sh
+      - name: Set up the Testkube CLI
+        if: steps.merge-webapp-proof.outputs.reusable != 'true'
+        uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1
+        with:
+          version: "2.16.0"
+          namespace: testkube
       - name: 🧪 Exercise the real controller and restricted public application
+        if: steps.merge-webapp-proof.outputs.reusable != 'true'
+        id: webapp-runtime
         env:
           PREBUILT_CI_READ_TOKEN: ${{ github.token }}
         run: bash scripts/tests/test-webapp-runtime-hosted.sh
+      - name: Retain the WebApp end-to-end results
+        if: always() && steps.webapp-runtime.conclusion != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: testkube-webapp-e2e-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/testkube-results/webapp-e2e/
+          retention-days: 7
 
   validate-eks-authorization:
     name: 🔐 Validate Production Authorization

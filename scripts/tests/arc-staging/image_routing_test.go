@@ -86,6 +86,7 @@ func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 	v2Publisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-longhorn-v2-only.yaml@refs/heads/main"
 	fioPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-longhorn-fio.yaml@refs/heads/main"
 	senderPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-mail-submission.yaml@refs/heads/main"
+	alertPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-alert-publisher.yaml@refs/heads/main"
 	tests := []struct {
 		repository, attestor, subject string
 	}{
@@ -126,6 +127,9 @@ func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 		{"ghcr.io/devantler-tech/platform-mail-submission", "publishmailsubmission", senderPublisher},
 		{"ghcr.io/devantler-tech/platform-mail-submission-other", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/platform-mail-submission/helper", "publishapp", appPublisher},
+		{"ghcr.io/devantler-tech/platform-alert-publisher", "publishalertpublisher", alertPublisher},
+		{"ghcr.io/devantler-tech/platform-alert-publisher-other", "publishapp", appPublisher},
+		{"ghcr.io/devantler-tech/platform-alert-publisher/helper", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/world-at-ruin/zone", "publishwarzone", "https://github.com/devantler-tech/world-at-ruin/.github/workflows/server-cd.yaml@refs/tags/v1.2.3"},
 		{"ghcr.io/devantler-tech/provider-upjet-unifi", "publishprovider", "https://github.com/devantler-tech/provider-upjet-unifi/.github/workflows/publish-provider-package.yml@refs/tags/v1.2.3"},
 		{"ghcr.io/devantler-tech/ksail", "ksailcd", "https://github.com/devantler-tech/ksail/.github/workflows/cd.yaml@refs/tags/v1.2.3"},
@@ -167,6 +171,7 @@ func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 						{"dex signer", "https://github.com/devantler-tech/platform/.github/workflows/publish-dex-security-image.yaml@refs/heads/main", githubIssuer, fixture.attestor == "" || fixture.attestor == "publishdexsecurity"},
 						{"kagent signer", "https://github.com/devantler-tech/platform/.github/workflows/publish-kagent-controller.yaml@refs/heads/main", githubIssuer, fixture.attestor == "" || fixture.attestor == "publishkagentcontroller"},
 						{"automated sender signer", senderPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishmailsubmission"},
+						{"mail alert publisher signer", alertPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishalertpublisher"},
 						{"wrong ref", strings.Split(fixture.subject, "@")[0] + "@refs/heads/other", githubIssuer, fixture.attestor == ""},
 						{"wrong repository", strings.Replace(fixture.subject, "devantler-tech/", "other-owner/", 1), githubIssuer, fixture.attestor == ""},
 					} {

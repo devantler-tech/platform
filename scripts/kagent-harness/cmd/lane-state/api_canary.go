@@ -15,6 +15,7 @@ import (
 const (
 	apiCanaryWindow  = 3 * time.Minute
 	apiCanaryReceipt = "claude-api-canary.txt"
+	apiCanaryModel   = "claude-opus-5-5"
 )
 
 type apiCanary struct {
@@ -49,6 +50,26 @@ func newAPICanary(schedule string, now time.Time) (*apiCanary, error) {
 
 func (c *apiCanary) deadline() time.Time {
 	return c.starts[c.slot].Add(apiCanaryWindow)
+}
+
+// invocationDeadline binds the approved slot to the native harness's
+// controller-verified cron execution before the runner can reach its store.
+func (c *apiCanary) invocationDeadline(proofJSON, scheduleID string, now time.Time) (time.Time, error) {
+	var proof struct {
+		ScheduledRunID string    `json:"scheduledRunId"`
+		ExecutionID    string    `json:"executionId"`
+		ScheduledTime  time.Time `json:"scheduledTime"`
+		Deadline       time.Time `json:"deadline"`
+	}
+	if err := json.Unmarshal([]byte(proofJSON), &proof); err != nil ||
+		scheduleID == "" || proof.ScheduledRunID != scheduleID || proof.ExecutionID == "" ||
+		!proof.ScheduledTime.Equal(c.starts[c.slot]) || !proof.Deadline.After(now) {
+		return time.Time{}, errors.New("the Claude API canary requires a verified scheduler invocation for its approved slot")
+	}
+	if proof.Deadline.Before(c.deadline()) {
+		return proof.Deadline, nil
+	}
+	return c.deadline(), nil
 }
 
 func (c *apiCanary) admit(ctx context.Context, lease *stateLease, workspace string) error {
@@ -96,10 +117,16 @@ func (c *apiCanary) saveReceipt(workspace string) error {
 
 func checkAPICanaryReply(terminal []byte) error {
 	var response struct {
-		Result string `json:"result"`
+		Result     string `json:"result"`
+		ModelUsage map[string]struct {
+			OutputTokens int `json:"outputTokens"`
+		} `json:"modelUsage"`
 	}
 	if err := json.Unmarshal(terminal, &response); err != nil || strings.TrimSpace(response.Result) != "CLAUDE_API_STATE_CANARY_OK" {
 		return errors.New("unexpected Claude API canary result")
+	}
+	if len(response.ModelUsage) != 1 || response.ModelUsage[apiCanaryModel].OutputTokens <= 0 {
+		return fmt.Errorf("canary requires Claude API output tokens from %s alone", apiCanaryModel)
 	}
 	return nil
 }

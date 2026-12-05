@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: claude-api-canary-controller-proxy
+  namespace: agentic-engineer
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: claude-api-canary
+    app.kubernetes.io/component: private-agent-endpoint
+  ports:
+    - name: grpc-tls
+      port: 18443
+      targetPort: grpc-tls

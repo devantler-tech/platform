@@ -25,6 +25,8 @@ CI path filters.
 
 From the Platform checkout, use `kubectl`, `yq` v4, and `jq` to see production
 after combining cluster wiring, provider overrides, and shared manifests.
+Comparisons use the experimental `workload diff` command in KSail v7.217.0
+or later.
 
 ```bash
 # See the effective production configuration in the working tree.
@@ -44,7 +46,8 @@ and uses placeholders for unresolved values, including those held only in
 Secrets.
 
 The diff gives each changed resource a heading with its kind, namespace, name,
-and Flux stage, such as `StatefulSet private-mail/private-mail [flux-system/apps]`.
+change type, and Flux stage, such as
+`StatefulSet private-mail/private-mail [apps] (modified) [flux-system/apps]`.
 Resources without an explicit namespace show `<unset>`. Secret payload changes
 appear under their resource heading with the contents omitted.
 
@@ -53,10 +56,14 @@ differ, and `2` means the preview failed.
 
 The preview shows repository-owned desired state, including HelmRelease and
 tenant source declarations. Helm chart expansion, tenant artifacts, and live
-cluster state are outside this view. For an authorized comparison against a
-live Flux-managed cluster, [`flux diff kustomization`](https://fluxcd.io/flux/cmd/flux_diff_kustomization/)
-uses Kubernetes server-side dry run. Continue to use the KSail validation
-commands above for schema checks.
+cluster state are outside this view.
+
+Use the tool that owns reconciliation when comparing desired state with a live
+cluster. Platform uses [`flux diff kustomization`](https://fluxcd.io/flux/cmd/flux_diff_kustomization/).
+For Argo CD workloads, use [`argocd app diff`](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
+For rendered Kubernetes manifests, [`kubectl diff`](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_diff/)
+shows what an apply would change. Continue to use the KSail validation commands
+above for schema checks.
 
 ## Go module files
 

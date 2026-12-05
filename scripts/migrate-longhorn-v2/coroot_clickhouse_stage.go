@@ -162,6 +162,9 @@ func runCorootClickHouseStage(ctx context.Context, c client, run, source string,
 	}
 	stage := corootClickHouseStage{c: c, source: source, cm: cm}
 	if cm == nil {
+		if err := verifyCorootStageAllocation(ctx, c, name); err != nil {
+			return none, err
+		}
 		stage.record = corootClickHouseStageRecord{
 			Run: run, Source: source, Confirmation: confirmation, Phase: "claim-create-requested",
 			AttemptRun: run, AttemptSource: source, Before: before, Ordinal: ordinal, Budget: budget,

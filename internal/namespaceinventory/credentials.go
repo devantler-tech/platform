@@ -136,6 +136,17 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		if originalRun != "" || !codexSignInCopyConfirm.MatchString(confirmation) {
 			return nil, nil, errors.New("protected Codex sign-in admission dispatch is unverified")
 		}
+	case getenv("LONGHORN_V2_OPERATION") == "migrate-fleetdm-mysql-v2",
+		getenv("LONGHORN_V2_OPERATION") == "resume-fleetdm-mysql-v2":
+		operation, confirmation = getenv("LONGHORN_V2_OPERATION"), getenv("LONGHORN_V2_CONFIRM")
+		pattern := fleetDMCutoverConfirm
+		if operation == "resume-fleetdm-mysql-v2" {
+			pattern = fleetDMResumeConfirm
+		}
+		fields := pattern.FindStringSubmatch(confirmation)
+		if originalRun != "" || fields == nil || fields[1] == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected FleetDM admission dispatch is unverified")
+		}
 	case originalRun != "":
 		if !runPattern.MatchString(originalRun) || originalRun == getenv("GITHUB_RUN_ID") {
 			return nil, nil, errors.New("protected benchmark admission dispatch is unverified")
@@ -223,6 +234,8 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		scope = directOpenBaoStageRetirement
 	case "copy-codex-sign-in-v2":
 		scope = directCodexSignInCopy
+	case "migrate-fleetdm-mysql-v2", "resume-fleetdm-mysql-v2":
+		scope = directFleetDMCreate
 	}
 	return newProductionClientAt(config, directIP, scope)
 }
@@ -280,6 +293,7 @@ const (
 	directOpenBaoCreate          directCreateScope = "openbao"
 	directOpenBaoStageRetirement directCreateScope = "openbao-stage-retirement"
 	directCodexSignInCopy        directCreateScope = "codex-sign-in"
+	directFleetDMCreate          directCreateScope = "fleetdm"
 )
 
 var corootKeeperCutoverConfirm = regexp.MustCompile(`^migrate-coroot-keeper-v2:[0-2]:[a-f0-9]{64}$`)
@@ -288,6 +302,8 @@ var openBaoPairResumeConfirm = regexp.MustCompile(`^resume-openbao-v2-pair:openb
 var openBaoStageRetirementConfirm = regexp.MustCompile(`^retire-openbao-stage:openbao-[0-2]:([1-9][0-9]{0,18}):(data|audit)$`)
 var openBaoStageReclaimPV = regexp.MustCompile(`^/api/v1/persistentvolumes/pvc-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
 var codexSignInCopyConfirm = regexp.MustCompile(`^copy-codex-sign-in-v2:[a-f0-9]{64}:prod-worker-[123]$`)
+var fleetDMCutoverConfirm = regexp.MustCompile(`^migrate-fleetdm-mysql-v2:([1-9][0-9]{0,18}):[a-f0-9]{40}:[a-f0-9]{64}$`)
+var fleetDMResumeConfirm = regexp.MustCompile(`^resume-fleetdm-mysql-v2:([1-9][0-9]{0,18})$`)
 
 func newProductionClientAt(raw *clientcmdapi.Config, directIP netip.Addr, scope directCreateScope) (*http.Client, *url.URL, error) {
 	if raw == nil || raw.Contexts["admin@prod"] == nil {
@@ -376,6 +392,8 @@ func (scope directCreateScope) permits(path string) bool {
 		return path == "/api/v1/persistentvolumes" || directOpenBaoCreate.permits(path)
 	case directCodexSignInCopy:
 		return path == "/api/v1/namespaces/codex-engineer/pods"
+	case directFleetDMCreate:
+		return path == "/api/v1/namespaces/fleetdm/pods" || path == "/api/v1/namespaces/fleetdm/persistentvolumeclaims"
 	default:
 		return false
 	}

@@ -70,12 +70,17 @@ func submissionServer(ctx context.Context) (net.Conn, error) {
 
 func main() {
 	send := flag.Bool("send", false, "also submit one marked test message to the maintainer")
+	requireAppPassword := flag.Bool("require-app-password", false, "require a Stalwart app password in the Keychain")
 	flag.Parse()
 	ctx, stop := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer stop()
 	account, err := keychain(ctx)
 	if err != nil {
 		fmt.Println("AGENT_MAIL=UNVERIFIED stage=keychain")
+		os.Exit(2)
+	}
+	if *requireAppPassword && !strings.HasPrefix(account.password, "app_") {
+		fmt.Println("AGENT_MAIL=UNVERIFIED stage=keychain-app-password")
 		os.Exit(2)
 	}
 	os.Exit(run(ctx, submissionServer, account, *send, os.Stdout))

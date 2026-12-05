@@ -7,11 +7,13 @@ on:
     paths:
       - .github/workflows/publish-kagent-controller.yaml
       - scripts/kagent-controller/**
+      - scripts/kagent-harness/scheduled-invocation.patch
   push:
     branches: [main]
     paths:
       - .github/workflows/publish-kagent-controller.yaml
       - scripts/kagent-controller/**
+      - scripts/kagent-harness/scheduled-invocation.patch
   workflow_dispatch:
 
 permissions: {}
@@ -57,6 +59,8 @@ jobs:
           cache: false
       - name: Apply reviewed startup patch
         run: git -C upstream apply --index --unidiff-zero --whitespace=error-all "${GITHUB_WORKSPACE}/scripts/kagent-controller/scheduled-startup.patch"
+      - name: Apply reviewed scheduled invocation patch
+        run: git -C upstream apply --index --unidiff-zero --whitespace=error-all "${GITHUB_WORKSPACE}/scripts/kagent-harness/scheduled-invocation.patch"
       - name: Test dispatch, storage and lifecycle
         working-directory: upstream/go
         run: |
@@ -67,7 +71,8 @@ jobs:
           test -d "${KUBEBUILDER_ASSETS}"
           go test -p 3 -timeout 8m \
             ./core/internal/controller/scheduledrun ./core/internal/database \
-            ./core/internal/service/session ./core/internal/grpcserver ./core/internal/substrate
+            ./core/internal/service/session ./core/internal/grpcserver ./core/internal/substrate \
+            ./core/internal/service/taskstore ./harness/runtime/a2a ./harness/claude/... ./adk/pkg/controllerclient
       - name: Build and smoke-test the image
         run: |
           set -euo pipefail

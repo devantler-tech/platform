@@ -5,3 +5,5 @@ resources:
   - ../../../../../bases/infrastructure/controllers/coredns/
   - cilium-network-policy.yaml
   - pod-disruption-budget.yaml
+patches:
+  - path: patches/resolve-claude-canary.yaml

@@ -1,10 +1,8 @@
 # Prod-only: run the one-shot vault-snapshot-init Job on static baseline
 # workers only (#3287).
 #
-# The Job mounts the same hcloud-backed `vault-snapshots` PVC as the daily
-# CronJob, so it carries the same required node affinity (see
-# keep-vault-snapshot-on-baseline-workers.yaml for the stranded-volume
-# rationale, the layer ordering, and why this is a JSON patch). The positive
+# The Job mounts the same retained V2 claim as the daily CronJob and uses
+# the same node affinity. The positive
 # `platform.devantler.tech/baseline-worker=true` label fails closed on a node
 # the label-baseline-workers policies did not stamp.
 #

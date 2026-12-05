@@ -13,6 +13,10 @@ func (c client) deleteObserved(ctx context.Context, source, path string, o objec
 }
 
 func (c client) deleteObservedWithPropagation(ctx context.Context, source, path string, o object, propagation string) error {
+	return c.deleteObservedWithOptions(ctx, source, path, o, propagation, false)
+}
+
+func (c client) deleteObservedWithOptions(ctx context.Context, source, path string, o object, propagation string, dryRun bool) error {
 	uid, version := text(o, "metadata", "uid"), text(o, "metadata", "resourceVersion")
 	if uid == "" || version == "" {
 		return errors.New("deletion requires the observed resource identity")
@@ -20,8 +24,13 @@ func (c client) deleteObservedWithPropagation(ctx context.Context, source, path 
 	if err := sourceCurrent(ctx, c.run, source); err != nil {
 		return err
 	}
-	body, err := json.Marshal(object{"apiVersion": "v1", "kind": "DeleteOptions", "propagationPolicy": propagation,
-		"preconditions": object{"uid": uid, "resourceVersion": version}})
+	options := object{"apiVersion": "v1", "kind": "DeleteOptions", "propagationPolicy": propagation,
+		"preconditions": object{"uid": uid, "resourceVersion": version}}
+	// With a DELETE body, the API reads dryRun from DeleteOptions.
+	if dryRun {
+		options["dryRun"] = []string{"All"}
+	}
+	body, err := json.Marshal(options)
 	if err != nil {
 		return err
 	}

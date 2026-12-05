@@ -63,6 +63,14 @@ func TestFleetDMStageOwnsTheClaimAndSeparatesRetryFromPhaseAdvancement(t *testin
 	if !third.accepts(retry) || !retry.accepts(reset) || third.accepts(reset) {
 		t.Fatal("retry must retain the existing target and take ownership before resetting its probe")
 	}
+	if !second.accepts(retry) {
+		t.Fatal("a retry can journal the proven pending probe from the previous attempt")
+	}
+	newProbe := retry
+	newProbe.ProbeRun = retry.AttemptRun
+	if second.accepts(newProbe) {
+		t.Fatal("a retry cannot attribute an unrecorded existing probe to itself")
+	}
 	reset.Claim.UID = "e5012fb4-3648-4994-8463-1d35fd3919e2"
 	if retry.accepts(reset) {
 		t.Fatal("retry accepted a replacement claim")
@@ -97,5 +105,45 @@ func TestFleetDMStageProbeCannotMountTheOriginalOrUseApplicationCredentials(t *t
 	}
 	if options := valueObject(container, "securityContext", "seLinuxOptions"); options == nil || len(options) != 0 {
 		t.Fatal("the stage probe must declare the production container SELinux baseline")
+	}
+}
+
+func TestFleetDMStageProbeMatchesTheExactBaselinePreference(t *testing.T) {
+	run, source := "7100001", strings.Repeat("a", 40)
+	desired := fleetDMStageProbe(run, source, "prod-worker-1", fleetDMStageClaimStem+run)
+	observed := fleetDMStageProbe(run, source, "prod-worker-1", fleetDMStageClaimStem+run)
+	spec := valueObject(observed, "spec")
+	preference := object{"key": "ksail.io/autoscaled", "operator": "DoesNotExist"}
+	spec["affinity"] = object{"nodeAffinity": object{
+		"preferredDuringSchedulingIgnoredDuringExecution": []any{
+			object{"weight": float64(100), "preference": object{"matchExpressions": []any{preference}}},
+		},
+	}}
+	if mismatch := storageCopyVolumePodShapeMismatch(observed, desired, fleetDMNamespace, fleetDMStageOwner); mismatch != "" {
+		t.Fatalf("the production-admitted preference is unrecognized: %s", mismatch)
+	}
+	preference["operator"] = "Exists"
+	if matchStorageCopyVolumePodShape(observed, desired, fleetDMNamespace, fleetDMStageOwner) {
+		t.Fatal("the probe must refuse a changed affinity")
+	}
+}
+
+func TestFleetDMStageRecoveryRequiresThePriorAttemptCreationWindow(t *testing.T) {
+	attempt := object{"run_started_at": "2026-01-02T03:04:05Z", "updated_at": "2026-01-02T03:10:05Z"}
+	for _, tc := range []struct {
+		name, created string
+		ok            bool
+	}{
+		{"inside", "2026-01-02T03:06:05Z", true},
+		{"older", "2026-01-02T03:04:04Z", false},
+		{"newer", "2026-01-02T03:10:06Z", false},
+		{"missing", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pod := object{"metadata": object{"creationTimestamp": tc.created}}
+			if fleetDMStageProbeCreatedDuring(pod, attempt) != tc.ok {
+				t.Fatal("the pending probe lifetime was attributed to the wrong workflow attempt")
+			}
+		})
 	}
 }

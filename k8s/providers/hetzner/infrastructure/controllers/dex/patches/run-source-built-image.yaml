@@ -17,5 +17,5 @@ spec:
   values:
     image:
       repository: ghcr.io/devantler-tech/platform-dex
-      tag: "v2.46.1-security.1-cd65a4e40d53beafd8a8eec9b5a32a71986de2d5@sha256:cffb54b332b8d957ca4c8611814ee1685837370ce5fa7069dacdbc39c0c2afc7"
+      tag: "v2.46.1-security.1-11f040ad546959bf93692323c877339d8c687c4b@sha256:e971042f3d75d8c5ab10cb5220fce6741885baeb6f84f232af89e3f13a0577a1"
       pullPolicy: IfNotPresent

@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -45,12 +47,17 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 		case "--codex-stdio":
 			runTurn, args = runCodex, args[1:]
 		case "--claude-api-canary":
-			canary, err = newAPICanary(os.Getenv("LANE_CLAUDE_API_CANARY_STARTS"), time.Now())
+			now := time.Now()
+			canary, err = newAPICanary(os.Getenv("LANE_CLAUDE_API_CANARY_STARTS"), now)
+			if err != nil {
+				return err
+			}
+			deadline, err := canary.invocationDeadline(os.Getenv("KAGENT_SCHEDULED_INVOCATION"), os.Getenv("LANE_CLAUDE_API_CANARY_SCHEDULE_ID"), now)
 			if err != nil {
 				return err
 			}
 			var cancel context.CancelFunc
-			ctx, cancel = context.WithDeadline(ctx, canary.deadline())
+			ctx, cancel = context.WithDeadline(ctx, deadline)
 			defer cancel()
 			args = args[1:]
 		}
@@ -200,7 +207,12 @@ func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	// Give sandboxed Bash access to this turn's workspace. The restored files
 	// are role data, so Claude must not load instruction files from this path.
 	command.Args = append(command.Args, "--add-dir", workspace)
-	command.Env = append(os.Environ(),
+	// Admission has already consumed this proof. The model process has no use
+	// for it, including when another Claude role shares this executable.
+	environment := slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		return strings.HasPrefix(entry, "KAGENT_SCHEDULED_INVOCATION=")
+	})
+	command.Env = append(environment,
 		"LANE_MEMORY_DIR="+workspace,
 		"CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=0",
 	)

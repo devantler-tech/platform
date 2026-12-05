@@ -1,12 +1,8 @@
 # Prod-only: run the daily vault-snapshot CronJob's pods on static baseline
 # workers only (#3287).
 #
-# Each run mounts the `vault-snapshots` PVC, which store-vault-snapshots-on-hcloud
-# puts on an hcloud block volume. An hcloud volume attaches to one node and is
-# not force-detached when that node departs. Measured on prod 2026-09-13: the
-# last three runs all completed on an autoscaler node, so every run left the
-# volume attached to a node the autoscaler may reclaim. The next run — or the
-# vault-snapshot-init Job — then waits on a stranded attachment.
+# The two production snapshot jobs share the retained V2 claim and the same
+# baseline-worker placement.
 #
 # The rule requires the positive `platform.devantler.tech/baseline-worker=true`
 # label, stamped by the label-baseline-workers policies on `prod-worker-*` only.
@@ -23,8 +19,7 @@
 # not a workload manifest. The base pod spec has no `affinity`, so `add` creates
 # it.
 #
-# Hetzner overlay only: the label and the hcloud StorageClass exist only on this
-# provider, so the local Docker cluster keeps the unconstrained base.
+# The baseline-worker label is specific to the Hetzner overlay.
 - op: add
   path: /spec/jobTemplate/spec/template/spec/affinity
   value:

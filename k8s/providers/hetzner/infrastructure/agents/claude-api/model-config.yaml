@@ -5,7 +5,7 @@
 apiVersion: api.kagent.dev/v1alpha3
 kind: ModelConfig
 metadata:
-  name: claude-opus
+  name: claude-api
   namespace: agentic-engineer
 spec:
   provider: Anthropic

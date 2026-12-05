@@ -2,9 +2,9 @@
 # Prove that a kagent run reaches only what it needs of kagent's controller.
 #
 # Runs reach the controller through Substrate's egress gateway. This renders what production applies
-# and compares the namespace's main network policy with the reviewed one, so any change to who may
-# reach the controller, and with what, is a change to this file too. Cilium adds policies together, so
-# no other policy may admit anything from Substrate's namespace, or from everywhere, into this one.
+# and compares its network policies with the reviewed rules. The isolated canary can verify its Actor
+# identity and read scheduled executions. Cilium adds policies together, so the remaining policies
+# must not admit traffic from Substrate's or the runs' namespace, or from everywhere.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -65,6 +65,36 @@ jq -s '[.[] | select(.kind == "CiliumNetworkPolicy" and .metadata.namespace == "
 jq -e --slurpfile expected "${work}/expected.json" 'length == 1 and (.[0] | has("specs") | not) and .[0].spec == $expected[0]' "${work}/actual.json" >/dev/null ||
   fail "the policy is not the reviewed one: $(jq -c . "${work}/actual.json")"
 
+# The dedicated canary proxy gets two read RPCs on the controller. Check the whole policy before
+# counting it as reviewed below so an extra selector, path, port or rule fails the same guard.
+cat >"${work}/canary.json" <<'EXPECTED_CANARY'
+{
+  "endpointSelector": {"matchLabels": {"app.kubernetes.io/component": "controller"}},
+  "ingress": [{
+    "fromEndpoints": [{
+      "matchLabels": {
+        "k8s:io.kubernetes.pod.namespace": "agentic-engineer",
+        "k8s:io.cilium.k8s.policy.serviceaccount": "claude-api-canary",
+        "app.kubernetes.io/name": "claude-api-canary",
+        "app.kubernetes.io/component": "private-agent-endpoint"
+      }
+    }],
+    "toPorts": [{
+      "ports": [{"port": "8083", "protocol": "TCP"}],
+      "rules": {"http": [
+        {"method": "^POST$", "path": "^/kagent[.]api[.]v1[.]AgentIdentityService/ResolveAgentIdentity$"},
+        {"method": "^POST$", "path": "^/kagent[.]api[.]v1[.]ScheduledRunService/ListScheduledRunExecutions$"}
+      ]}
+    }]
+  }]
+}
+EXPECTED_CANARY
+jq -se --slurpfile expected "${work}/canary.json" '
+  map(select(.kind == "CiliumNetworkPolicy" and .metadata.namespace == "kagent" and
+    .metadata.name == "allow-claude-canary-controller-reads")) |
+  length == 1 and (.[0] | has("specs") | not) and .[0].spec == $expected[0]
+' "${work}/policies.json" >/dev/null || fail 'the canary policy differs from the two reviewed read RPCs'
+
 # The others that can reach this namespace's pods: its own, and the clusterwide ones that do not select
 # another namespace. Each rule must name where it admits from, and that must not be Substrate's
 # namespace, the runs' namespace, nodes' workloads, or everywhere. One evaluation over all of them, so
@@ -77,7 +107,8 @@ jq -s '
     and (.fromEndpoints // [] | length > 0)
     and all(.fromEndpoints[]; (.matchLabels["k8s:io.kubernetes.pod.namespace"] // "everywhere")
       | IN("everywhere", "ate-system", "agentic-engineer") | not);
-  map(select(.kind != "CiliumNetworkPolicy" or .metadata.name != "allow-kagent" or .metadata.namespace != "kagent"))
+  map(select(.kind != "CiliumNetworkPolicy" or .metadata.namespace != "kagent" or
+    (.metadata.name | IN("allow-kagent", "allow-claude-canary-controller-reads") | not)))
   | map(select(.metadata.namespace == "kagent"
       or (.kind == "CiliumClusterwideNetworkPolicy" and (specs | any(.[]; (has("nodeSelector") | not) and namespace == "kagent")))))
   | {

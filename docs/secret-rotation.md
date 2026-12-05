@@ -17,10 +17,9 @@ This document covers the remaining rotation designs.
   - **OpenBao → ESO**: generators (the `password-*` files in `k8s/bases/infrastructure/openbao/seed/`) seed OpenBao KV
     once; `ExternalSecret`s sync to consumer namespaces (1h refresh). Used by
     FleetDM database and cache, actual-budget OIDC, cloudflare token, R2.
-  - **SOPS → Flux postBuild substitution**: `${dex_client_secret}`,
-    `${flux_web_client_secret}`, `${oauth2_proxy_cookie_secret}` etc. are still
-    read from `k8s/clusters/*/bootstrap/secret.enc.yaml`. Platform Dex and
-    oauth2-proxy use these entries. Customer Dex's preview client uses OpenBao.
+  - **SOPS → Flux postBuild substitution** reads the cluster bootstrap Secret,
+    which includes the Platform Dex client secret and oauth2-proxy cookie
+    secret. Customer Dex's preview client uses OpenBao.
 
 ### Validated finding — `refreshInterval` does **not** rotate generators
 
@@ -39,7 +38,7 @@ been unchanged for days and there are no live `GeneratorState` instances.
 | --- | --- | --- | --- |
 | **Database creds** | FleetDM MySQL and Valkey | Database engine for MySQL | Coordinated rotation is a separate change |
 | **Internal random** | oauth2-proxy cookie secret | ❌ no native engine | Migrate consumer to OpenBao, rotate via scheduled Job; no shared party → only forces re-login |
-| **Shared OIDC** | `dex_client_secret`, `flux_web_client_secret` | ❌ no native engine | Unify Dex + clients on OpenBao first; coordinated rotation (short consumer refresh) to avoid auth-mismatch skew |
+| **Shared OIDC** | `dex_client_secret` | ❌ no native engine | Unify Dex + clients on OpenBao first; coordinated rotation (short consumer refresh) to avoid auth-mismatch skew |
 | **Provider tokens** | cloudflare, hcloud, github, R2 | ❌ external system-of-record | Scheduled job calling provider API → write OpenBao; mostly out of scope |
 | **Roots** | SOPS Age key, OpenBao unseal/root | ❌ | Manual runbook + calendar reminder |
 

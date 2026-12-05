@@ -114,10 +114,11 @@ kubectl kustomize k8s/clusters/prod/bootstrap/
 kubectl apply --dry-run=client -f <file>
 ```
 
-The cluster overlays (`k8s/clusters/local/`, `k8s/clusters/prod/`) render only the four Flux
-`Kustomization`s that point at those layers. Building them checks the overlays' own patches and
-replacements, which select each cluster's provider paths, but parses none of the manifests under
-`k8s/bases/` or `k8s/providers/`, so a manifest change needs the layer builds as well.
+The cluster overlays (`k8s/clusters/local/`, `k8s/clusters/prod/`) render Flux
+`Kustomization`s that point at the layer manifests. Build the overlays and the
+changed layer paths to verify their resources. For production end-to-end tests,
+run `bash scripts/tests/test-testkube-gitops-wiring.sh` to build the four Flux
+test layers and check their trigger ownership.
 
 A zero exit does not show that a changed file was checked. Confirm coverage by finding each changed
 file in the output: its path in `ksail workload validate`'s output, or its resource (`metadata.name`)

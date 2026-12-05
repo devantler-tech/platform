@@ -104,27 +104,10 @@ spec:
       # data only, so a regression cannot break scanning itself.
       vexGeneration: enable
       runtimeDetection: enable
-      # Enables Kubescape's risk-acceptance feature, so the operator/kubevuln process
-      # the in-cluster SecurityException / ClusterSecurityException CRDs
-      # (k8s/bases/infrastructure/cluster-security-exceptions/) and emit posture-exception
-      # match events (kubescape#2291). IMPORTANT: this flag alone does NOT make POSTURE
-      # exceptions apply — that needs THREE more things the chart (<= 1.40.2) does not give us:
-      #   (1) the posture scanner reads those CRDs via a CRD exceptions getter that only
-      #       exists in kubescape image >= v4.0.9 (kubescape#2291/#2322); chart 1.40.2 still
-      #       pins the scanner to v4.0.8 → see the `kubescape.image.tag` override below;
-      #   (2) that getter must LIST the CRDs at the apiVersion the chart serves — v4.0.9
-      #       hard-coded kubescape.io/v1 while the chart's CRDs serve ONLY v1beta1, so its
-      #       List() 404s and (being the secondary/merged source) is silently swallowed →
-      #       still zero exceptions. kubescape#2366 (image >= v4.0.10) switches the getter to
-      #       v1beta1, so the override below is at v4.0.10 for this reason; and
-      #   (3) the scanner ServiceAccount needs RBAC to `list` those CRDs, which NO chart
-      #       version grants it (only operator/kubevuln get it) → see `cluster-role.yaml`
-      #       + `cluster-role-binding.yaml`.
-      # Missing any one of the three → the scanner silently loads zero exceptions (its merged
-      # getter swallows the missing/forbidden/wrong-version CRD source and falls back to the
-      # offline = empty primary), so the dashboard reads "excluding 0 controls" even though
-      # the CRs are deployed and schema-valid. Exemptions stay a LAST RESORT behind real
-      # fixes — keep the cluster-security-exceptions set minimal and irreducible.
+      # Use the in-cluster SecurityException and ClusterSecurityException resources.
+      # The chart supplies a scanner that reads kubescape.io/v1beta1 and grants
+      # its ServiceAccount the read access it needs. Missing access can look like
+      # a successful scan with zero exceptions, so CI checks the rendered grant.
       riskAcceptance: enable
       # DISABLED deliberately — this flag does NOT mean "do not call the cloud",
       # it means "do not use the network at all", and the posture scanner needs
@@ -216,32 +199,6 @@ spec:
         limits:
           memory: 1Gi
     kubescape:
-      image:
-        # The posture scanner applies the SecurityException / ClusterSecurityException CRDs
-        # via its CRD exceptions getter (added in kubescape v4.0.9, kubescape#2291 + #2322).
-        # Chart 1.40.2 pins the scanner to v4.0.8, which has NO such getter, so posture
-        # exceptions are silently ignored no matter how the CRs are authored or what RBAC
-        # exists. But v4.0.9's getter hard-coded the CRD apiVersion to kubescape.io/v1 while
-        # the chart serves ONLY kubescape.io/v1beta1 — so its List() 404s and, as the
-        # secondary/merged source, is silently swallowed → still ZERO exceptions applied
-        # (dashboard "excluding 0 controls"). kubescape#2366 (first shipped in image v4.0.10)
-        # switches the getter to v1beta1, so v4.0.10 is the first scanner that actually reads
-        # our CRs offline. Paired with `cluster-role.yaml` + `cluster-role-binding.yaml`,
-        # which grant the scanner SA the `list` RBAC the getter needs (the chart never grants
-        # it). The merged getter still swallows a missing-RBAC/CRD source, so this bump cannot
-        # break scans on its own. Drop this override + the reader RBAC once the chart grants
-        # the securityexceptions RBAC and selects a scanner >= v4.0.16. v4.0.12 carries
-        # kubescape#2556: without a configured SaaS backend, older images can auto-enable
-        # submission and abort on account-ID chmod before the in-cluster receiver persists
-        # posture results. It also ships the v0.13 CEL policy bundle, which lacks the
-        # ValidatingAdmissionPolicy for C-0262 and makes every full cluster scan abort after
-        # discovery. v4.0.13 refreshes that bundle to v0.14; v4.0.14 additionally fixes the
-        # scanner's concurrent CEL parameter lookup. v4.0.16 carries kubescape#4044: a later
-        # report replaces a control's stored aggregate status, so a stale "w/exceptions"
-        # marker clears once its last suppression is gone (#4523). Keep the non-root security context;
-        # the scanner fix makes chmod best-effort and preserves explicit local-only intent.
-        # (Same component-image-ahead-of-chart pattern as the nodeAgent override above.)
-        tag: v4.0.16
       # The daily posture scan is intentionally CPU-bursty. With the chart's
       # 600m:250m limit:request ratio, auto-vpa right-sized the live request to
       # 50m and therefore the limit to 120m. Coroot measured the scanner pinned
