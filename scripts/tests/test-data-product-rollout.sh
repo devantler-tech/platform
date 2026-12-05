@@ -337,13 +337,19 @@ done
 printf '%s\n' "$url" >>"$FIXTURE/urls"
 storage_dir=$(dirname "$body")
 if [[ "${MODE:-}" == unsafe-storage ]]; then chmod 755 "$storage_dir"; fi
-# GNU stat -f may emit filesystem data even when the BSD-style attempt fails.
-if permission=$(stat -f '%Lp' "$storage_dir" 2>/dev/null); then
-  :
-else
-  permission=$(stat -c '%a' "$storage_dir") || exit 101
+# Linux stat -f reports filesystem data. Select the file mode format for the
+# runner's operating system to keep that output out of the permission check.
+case "$(uname -s)" in
+  Linux) permission=$(stat -c '%a' "$storage_dir") || exit 101 ;;
+  Darwin|FreeBSD) permission=$(stat -f '%Lp' "$storage_dir") || exit 101 ;;
+  *) exit 101 ;;
+esac
+if [[ "$permission" != 700 ]]; then
+  if [[ "$permission" =~ ^[0-7]{3,4}$ ]]; then
+    printf '%s\n' "$permission" >"$FIXTURE/public-scratch-mode"
+  fi
+  exit 101
 fi
-[[ "$permission" == 700 ]] || exit 101
 csp="default-src 'self'; connect-src 'none'; frame-src https:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
 publisher=$(jq -r 'any(.[0].env[]; .name=="PUBLISHER_PREFLIGHT_ENABLED" and .value=="true")' "$FIXTURE/expected-publisher.json")
 code=200
@@ -586,6 +592,9 @@ run_case() {
           httpStatus: (.httpStatus | numbers // null),
           curlExit: (.curlExit | numbers // null)
         }' "$fixture/stdout" >&2
+        if [[ -s "$fixture/public-scratch-mode" ]]; then
+          printf 'Fixture public scratch mode: %s\n' "$(cat "$fixture/public-scratch-mode")" >&2
+        fi
         fail "$name: refusal omitted the safe public phase, role or reason"
       fi
     fi
