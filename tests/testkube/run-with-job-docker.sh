@@ -15,7 +15,16 @@ fi
 # Clear the private cgroup root before distributing controllers to nested
 # containers. The fixtures rely on Docker enforcing their CPU and memory caps.
 if [[ -f /sys/fs/cgroup/cgroup.controllers ]]; then
-  if [[ $(</proc/self/cgroup) != '0::/' || $(</proc/1/cgroup) != '0::/' ]]; then
+  # A Kubernetes container can inherit the node's cgroup namespace. Remount
+  # cgroup v2 in a private mount namespace rooted at this job's own cgroup.
+  if [[ $(</proc/self/cgroup) != '0::/' ]]; then
+    exec unshare --cgroup --mount --propagation private bash -euo pipefail -c '
+      umount /sys/fs/cgroup
+      mount -t cgroup2 cgroup2 /sys/fs/cgroup
+      exec bash "$@"
+    ' bash "$0" "$@"
+  fi
+  if [[ $(</proc/1/cgroup) != '0::/' ]]; then
     echo 'The job Docker daemon requires a private cgroup namespace' >&2
     exit 2
   fi
