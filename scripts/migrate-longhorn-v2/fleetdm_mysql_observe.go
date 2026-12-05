@@ -122,10 +122,10 @@ func readFleetDMMySQLCopySource(ctx context.Context, c client) error {
 		case "qualified\n":
 			return nil
 		case "source-layout\n", "source-ownership\n":
-			return fmt.Errorf("Fleet MySQL copy source failed its %s check", strings.TrimSuffix(string(raw), "\n"))
+			return fmt.Errorf("the Fleet MySQL copy source failed its %s check", strings.TrimSuffix(string(raw), "\n"))
 		}
 	}
-	return errors.New("Fleet MySQL copy source metadata is unverified")
+	return errors.New("the Fleet MySQL copy source metadata is unverified")
 }
 
 func readFleetDMMySQLIdentity(ctx context.Context, c client) (string, error) {
