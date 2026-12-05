@@ -171,9 +171,10 @@ jobs:
     if: >-
       github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@73d720d85264c473fdbeb5881910b092d336d757 # v23.15.0
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@0a44551585481edae7efd00b1aaa41633af7bb5f
     with:
       apply-signed-fixes: false
+      run-platform-testkube: true
       # Same measured eight-slot bound as the helper regression job above;
       # input-free required runs read it from .go-test-execution.json (#5862).
       enable-test-parallelism: true
