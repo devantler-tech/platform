@@ -2,6 +2,11 @@
 name: Testkube
 "on":
   workflow_dispatch:
+    inputs:
+      shared-comparison:
+        description: Compare Go and race coverage through the shared workflow
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,6 +18,7 @@ concurrency:
 jobs:
   smtp:
     name: Go and SMTP regressions in Testkube
+    if: ${{ !inputs.shared-comparison }}
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     defaults:
@@ -80,3 +86,16 @@ jobs:
       - name: Delete the isolated cluster
         if: always()
         run: bash tests/testkube/stop-runner.sh
+
+  shared-go:
+    if: ${{ inputs.shared-comparison }}
+    name: Compare native and Testkube Go in the shared workflow
+    uses: devantler-tech/.github/.github/workflows/validate-go-project-readonly.yaml@0b2faa1da89d158c6d261ab3aaef70eeb5516ff6
+    with:
+      compare-platform-testkube: true
+      enable-test-parallelism: true
+      test-parallelism: 8
+    permissions:
+      contents: read
+      pull-requests: read
+      code-quality: write
