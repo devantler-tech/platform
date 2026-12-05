@@ -105,7 +105,17 @@ method="${method##*/}"
 printf '%s\n' "$*" >>"${dir}/flags"
 printf '%s\n' "${method}" >>"${dir}/calls"
 jq -c . >>"${dir}/requests"
+if [[ "${STUB_REQUIRE_INVOCATION:-}" == 1 ]]; then
+  [[ "${KAGENT_INVOCATION_TOKEN:-}" == projected.token.fixture &&
+    " $* " == *' -expand-headers -rpc-header Authorization: Bearer ${KAGENT_INVOCATION_TOKEN} '* ]] ||
+    { printf '%s\n' 'missing scheduler workload authorization' >&2; exit 1; }
+fi
 case "${method}" in
+  GetCurrentUser)
+    [[ " $* " == *' -expand-headers '* && " $* " == *' -rpc-header Authorization: Bearer ${KAGENT_INVOCATION_TOKEN} '* ]]
+    [[ "${KAGENT_INVOCATION_TOKEN:-}" == projected.token.fixture ]]
+    reply="${dir}/user.json"
+    ;;
   ListScheduledRuns) reply="${dir}/list-$(grep -c '^ListScheduledRuns$' "${dir}/calls").json" ;;
   CreateScheduledRun) reply="${dir}/create.json" ;;
   UpdateScheduledRun) reply="${dir}/update.json" ;;
@@ -144,7 +154,7 @@ run() {
   for name in NAME AGENT_NAMESPACE AGENT_NAME SCHEDULE TIME_ZONE PAUSED EXECUTION_TIMEOUT PROMPT; do
     environment+=("${name}=$(env_value "${name}")")
   done
-  env -i "${environment[@]}" "$@" sh "${work}/schedule.sh" >"${dir}/out" 2>&1 || status=$?
+  env -i "${environment[@]}" "$@" sh -e "${work}/schedule.sh" >"${dir}/out" 2>&1 || status=$?
   printf '%s' "${status}"
 }
 # calls <scenario> <method>: how many times a scenario called one method.
@@ -184,6 +194,34 @@ expected="$(jq -cn --arg name "$(env_value NAME)" --arg schedule "$(env_value SC
   fail "the schedule does not target the lane's agent: ${created}"
 [[ "$(jq -r .requestId <<<"${created}")" == job-uid-1 ]] || fail 'the create did not carry the Job uid'
 grep -q '^created scheduled run run-1: ' "${dir}/out" || fail "a create was not reported: $(cat "${dir}/out")"
+
+token_file="${work}/scheduler-token"
+printf '%s\n' 'projected.token.fixture' >"${token_file}"
+scheduler_user=system:serviceaccount:agentic-engineer:schedule
+dir="$(scenario workload-owner)"
+jq -cn --arg user "${scheduler_user}" '{claims:{username:$user}}' >"${dir}/user.json"
+printf '%s\n' '{"scheduledRuns":[]}' >"${dir}/list-1.json"
+reply "$(schedule "${want}")" >"${dir}/create.json"
+[[ "$(run workload-owner STUB_REQUIRE_INVOCATION=1 "KAGENT_TOKEN_FILE=${token_file}" \
+  "KAGENT_SCHEDULER_USER=${scheduler_user}")" == 0 ]] ||
+  fail "a verified scheduler could not reconcile its schedule: $(cat "${dir}/out")"
+[[ "$(calls workload-owner GetCurrentUser)" == 1 &&
+"$(head -n 1 "${dir}/calls")" == GetCurrentUser &&
+"$(calls workload-owner CreateScheduledRun)" == 1 ]] || fail 'the workload did not verify its identity before creating'
+! grep -Fq 'projected.token.fixture' "${dir}/flags" "${dir}/out" ||
+  fail 'the projected token reached the command arguments or output'
+
+dir="$(scenario wrong-workload-owner)"
+printf '%s\n' '{"claims":{"username":"different"}}' >"${dir}/user.json"
+[[ "$(run wrong-workload-owner STUB_REQUIRE_INVOCATION=1 "KAGENT_TOKEN_FILE=${token_file}" \
+  "KAGENT_SCHEDULER_USER=${scheduler_user}")" != 0 &&
+"$(calls wrong-workload-owner GetCurrentUser)" == 1 &&
+"$(calls wrong-workload-owner ListScheduledRuns)" == 0 ]] ||
+  fail 'a different caller was allowed to reconcile schedules'
+
+[[ "$(run workload-owner-no-token "KAGENT_SCHEDULER_USER=${scheduler_user}")" != 0 &&
+! -s "${work}/workload-owner-no-token/calls" ]] ||
+  fail 'the workload without a projected token fell back to the default caller'
 
 # An equal schedule is left alone.
 dir="$(scenario equal)"
@@ -241,6 +279,43 @@ JSON
 grep -q '^Scheduler task failure native-1: claude-client-version$' "${dir}/out" ||
   fail 'the native failure did not have the expected classification'
 ! grep -q 'private-task-result' "${dir}/out" || fail 'the job logged private task content'
+
+# The runtime can replace a verbose failure message with a generic status
+# while retaining the provider error in its last streamed artifact.
+dir="$(scenario task-provider-artifact)"
+cp "${work}/task-error/list-1.json" "${work}/task-error/executions.json" "${dir}/"
+cat >"${dir}/task.json" <<'JSON'
+{
+  "id":"task-1",
+  "contextId":"session-1",
+  "status":{"state":"TASK_STATE_FAILED","message":{"parts":[{"text":"Harness runtime execution failed"}]}},
+  "artifacts":[
+    {"parts":[{"text":"API Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"credit balance is too low\"}}"}]},
+    {"parts":[{"text":"API Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"details\":{\"error_code\":\"claude_code_key_creator_not_member\"},\"message\":\"private-provider-response\"}}"}]}
+  ]
+}
+JSON
+[[ "$(run task-provider-artifact)" == 0 ]] || fail 'the provider artifact invalidated reconciliation'
+grep -q '^Scheduler task failure native-1: claude-key-membership$' "${dir}/out" ||
+  fail 'the final provider artifact did not classify the generic task failure'
+! grep -q 'private-provider-response' "${dir}/out" || fail 'the job logged the provider response'
+
+dir="$(scenario task-provider-message)"
+cp "${work}/task-error/list-1.json" "${work}/task-error/executions.json" "${dir}/"
+jq '.artifacts[-1].parts[0].text = "API Error: 400 Your credit balance is too low. private-provider-message"' \
+  "${work}/task-provider-artifact/task.json" >"${dir}/task.json"
+[[ "$(run task-provider-message)" == 0 ]] || fail 'the provider message invalidated reconciliation'
+grep -q '^Scheduler task failure native-1: credit-or-spend-limit$' "${dir}/out" ||
+  fail 'the final provider message did not classify the generic task failure'
+! grep -q 'private-provider-message' "${dir}/out" || fail 'the job logged provider message text'
+
+dir="$(scenario task-ordinary-artifact)"
+cp "${work}/task-error/list-1.json" "${work}/task-error/executions.json" "${dir}/"
+jq '.artifacts[-1].parts[0].text = "Troubleshooting notes: claude_code_version_too_old"' \
+  "${work}/task-provider-artifact/task.json" >"${dir}/task.json"
+[[ "$(run task-ordinary-artifact)" == 0 ]] || fail 'the ordinary artifact invalidated reconciliation'
+grep -q '^Scheduler task failure native-1: unclassified$' "${dir}/out" ||
+  fail 'the job classified ordinary text or an earlier artifact as the provider failure'
 
 # A response from a different conversation cannot classify the scheduled failure.
 dir="$(scenario task-foreign)"
@@ -373,6 +448,24 @@ jq -es '
     .paused and .zone == "Europe/Copenhagen" and .namespace == "agentic-engineer" and
     (.request == ("claude-job-1-" + $entry)) and (.prompt | contains($entry)))
 ' <<<"${claude_entries}" >/dev/null || fail 'the Claude Job changed a schedule, enabled a dispatch, or lost its task identity'
+
+# The approved API state checks use a separate paused schedule with the projected workload token.
+jq -e '
+  .spec.template.spec |
+  .serviceAccountName == "schedule" and .automountServiceAccountToken == false and
+  any(.volumes[]; .name == "invocation-token" and
+    .projected.sources == [{serviceAccountToken:{audience:"kagent-invocation",expirationSeconds:600,path:"token"}}]) and
+  all(.initContainers[] | .volumeMounts[]?; .name != "invocation-token") and
+  all(.containers[] | select(.name != "api-state-canary") | .volumeMounts[]?; .name != "invocation-token") and
+  any(.containers[]; .name == "api-state-canary" and
+    any(.volumeMounts[]; .name == "invocation-token" and .mountPath == "/invocation" and .readOnly == true) and
+    (.env | map({key:.name,value:.value}) | from_entries |
+      .AGENT_NAME == "agent-improver-claude-api" and .PAUSED == "true" and
+      .TIME_ZONE == "UTC" and .EXECUTION_TIMEOUT == "180s" and
+      .KAGENT_TOKEN_FILE == "/invocation/token" and
+      .KAGENT_SCHEDULER_USER == "system:serviceaccount:agentic-engineer:schedule" and
+      .PROMPT == "Reply with CLAUDE_API_STATE_CANARY_OK exactly. Do not use any tools."))
+' <<<"${claude_job}" >/dev/null || fail 'the API canary is missing or can start without its projected scheduler identity'
 
 run_claude_probe() {
   local entry="$1" directory="$2" command

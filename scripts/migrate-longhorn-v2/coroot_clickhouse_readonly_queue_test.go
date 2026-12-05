@@ -54,7 +54,7 @@ func TestCorootClickHouseReadOnlyQueueErrorNeedsCurrentWritableReplica(t *testin
 			if after.queueHoldReason() == "" {
 				t.Fatal("one observation must not qualify a prior read-only state")
 			}
-			after.quietKeeperHold = quietClickHouseKeeperHold(first, after, members)
+			after.quietKeeperHold = quietClickHouseKeeperHold(first, after, members, "")
 			after.quietKeeperRead = after.quietKeeperHold == ""
 			if (after.queueHoldReason() == "") != tt.pass {
 				t.Fatalf("unexpected read-only queue proof: %q", after.queueHoldReason())
@@ -108,7 +108,7 @@ func TestCorootClickHouseReadOnlyQueueReaderChecksBothErrorLedgers(t *testing.T)
 					return []byte(trial.secondLedger), nil
 				}
 			}}
-			rows, err := c.readCorootClickHouseReplicas(t.Context(), member, members)
+			rows, err := c.readCorootClickHouseReplicas(t.Context(), member, members, "")
 			if err != nil || len(rows) != 1 || reads != len(queries) {
 				t.Fatalf("the reader did not complete both observations after %d queries: %v", reads, err)
 			}
@@ -161,7 +161,7 @@ func TestCorootClickHouseReadOnlyQueueWaitsForObservedWorkToDrain(t *testing.T) 
 			t.Fatal("every queue sample must be followed by the same error-ledger query")
 			return nil, nil
 		}}
-		observed, err := c.readCorootClickHouseReplicas(t.Context(), member, members)
+		observed, err := c.readCorootClickHouseReplicas(t.Context(), member, members, "")
 		if err != nil || len(observed) != 1 || (observed[0].queueHoldReason() == "") == unread {
 			t.Fatalf("unexpected queue readback with unread=%v after %d queries: %v", unread, calls, err)
 		}

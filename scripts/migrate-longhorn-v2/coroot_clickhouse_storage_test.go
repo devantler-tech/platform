@@ -183,7 +183,7 @@ func TestCorootClickHouseQuietQueueRequiresTwoCurrentKeeperReads(t *testing.T) {
 			if after.queueHoldReason() == "" {
 				t.Fatal("one observation must not qualify stale queue state")
 			}
-			after.quietKeeperHold = quietClickHouseKeeperHold(first, after, members)
+			after.quietKeeperHold = quietClickHouseKeeperHold(first, after, members, "")
 			after.quietKeeperRead = after.quietKeeperHold == ""
 			if (after.queueHoldReason() == "") != tt.pass {
 				t.Fatalf("unexpected quiet Keeper proof: %q", after.queueHoldReason())
@@ -221,7 +221,7 @@ func TestCorootClickHouseZeroLogIndexNeedsCurrentCursorEvidence(t *testing.T) {
 			before.LogPointer, after.LogPointer = trial.pointer, trial.pointer
 			before.emptyKeeperLog, after.emptyKeeperLog = trial.first, trial.last
 			after.KeeperReadAtUnix, after.keeperError.ReadAtUnix = 103, 104
-			after.quietKeeperHold = quietClickHouseKeeperHold(before, after, members)
+			after.quietKeeperHold = quietClickHouseKeeperHold(before, after, members, "")
 			after.quietKeeperRead = after.quietKeeperHold == ""
 			if accepted := after.queueHoldReason() == ""; accepted != trial.pass {
 				t.Fatalf("zero-index proof accepted = %v, want %v (%s)", accepted, trial.pass, after.queueHoldReason())
@@ -270,7 +270,7 @@ func TestCorootClickHouseQuietQueueRechecksTheErrorLedger(t *testing.T) {
 			}
 			panic("unreachable SQL query")
 		}}
-		rows, err := c.readCorootClickHouseReplicas(t.Context(), member, members)
+		rows, err := c.readCorootClickHouseReplicas(t.Context(), member, members, "")
 		if err != nil || len(rows) != 1 || reads != len(queries) {
 			t.Fatalf("the replica reader did not complete both observations: %v", err)
 		}
@@ -346,7 +346,7 @@ func TestCorootClickHouseEmptyKeeperChecksBothSnapshots(t *testing.T) {
 					return json.Marshal(corootClickHouseKeeperError{LastErrorUnix: 100, ReadAtUnix: readAt})
 				}
 			}}
-			rows, err := c.readCorootClickHouseReplicas(t.Context(), member, members)
+			rows, err := c.readCorootClickHouseReplicas(t.Context(), member, members, "")
 			if trial.invalidNode {
 				if err == nil || strings.Contains(err.Error(), "/unrelated/table") || reads != 5 {
 					t.Fatalf("the unverified Keeper response must be held without exposing paths: %v", err)

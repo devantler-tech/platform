@@ -260,8 +260,9 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 			policies[stringField(t, metadata, "name")] = mapping(t, item["spec"])
 		}
 	}
-	if len(policies) != 3 || policies["private-mail"] == nil || policies[driftCheck] == nil || policies[oidcEgress] == nil {
-		t.Fatalf("the mail namespace needs exactly the server, drift check and Dex egress policies, got %d", len(policies))
+	if len(policies) != 4 || policies["private-mail"] == nil || policies[driftCheck] == nil ||
+		policies[oidcEgress] == nil || policies["private-mail-dex-relay"] == nil {
+		t.Fatalf("the mail namespace needs the server, drift check, Dex egress and Dex relay policies, got %d", len(policies))
 	}
 
 	tcp := func(ports ...string) any {

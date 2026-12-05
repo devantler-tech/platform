@@ -284,11 +284,15 @@ patches:
   - path: coroot/patches/enable-ha.yaml
   - path: coroot/patches/allow-agent-ephemeral-eviction.yaml
   - path: coroot/patches/longhorn-v2-prometheus-placement.yaml
-  # Prod-only: migrate the OpenBao raft-snapshot PVC from the default longhorn
-  # StorageClass to hcloud so node-mobile snapshot Jobs can attach it reliably
-  # (see the file header). Self-identifies via PersistentVolumeClaim/openbao/
-  # vault-snapshots, so no explicit target is needed.
-  - path: openbao/backup/patches/store-vault-snapshots-on-hcloud.yaml
+  # Production snapshot jobs use the V2 archive. The live original claim
+  # already opts out of Flux pruning.
+  - patch: |
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: vault-snapshots
+        namespace: openbao
+      $patch: delete
   - path: openbao/backup/patches/recover-vault-snapshot.yaml
     target:
       group: batch
@@ -296,9 +300,8 @@ patches:
       kind: Job
       name: vault-snapshot-init
       namespace: openbao
-  # Prod-only: the vault-snapshot CronJob and Job mount that hcloud volume, so
-  # both require a static baseline worker (#3287). JSON patches don't
-  # self-identify, so each names its target.
+  # Production snapshot jobs share the retained V2 claim and baseline worker
+  # placement.
   - path: openbao/backup/patches/keep-vault-snapshot-on-baseline-workers.yaml
     target:
       group: batch

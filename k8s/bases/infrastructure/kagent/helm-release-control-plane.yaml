@@ -79,7 +79,7 @@ spec:
           # The signed controller reclaims failed scheduled starts (#6463).
           - name: ghcr.io/kagent-dev/kagent/controller
             newName: ghcr.io/devantler-tech/platform-kagent-controller
-            digest: sha256:432d39cbb8f3cd4afa49799087eb150b3a770d8cdc340fec9d859acc13e66ef6
+            digest: sha256:1fea6d53a76e7acb24a7475977bd2c702b8f8c8b9c0f9b4ecfc92758226cb6c4
         patches:
           # One agent run at a time is the only user: a short gap while a node
           # drains only delays the next call.

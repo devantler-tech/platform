@@ -16,11 +16,35 @@ configMapGenerator:
           # failed call.
           PATH="/tools:$PATH"
           api=kagent-controller.kagent.svc.cluster.local:8083
-          # No X-User-Id: kagent's insecure auth gives a caller without one
-          # the kagent UI's default user, and the UI shows only its own
-          # user's schedules and sessions.
+          # Existing schedules keep their original owner. The canary uses
+          # the projected Kubernetes workload identity for its own schedule.
+          token_file=$(printenv KAGENT_TOKEN_FILE || true)
+          scheduler_user=$(printenv KAGENT_SCHEDULER_USER || true)
+          header=$(printf 'Authorization: Bearer $%s' '{KAGENT_INVOCATION_TOKEN}')
+          rpc() {
+            if [ -z "$token_file" ]; then
+              grpcurl "$@"
+              return
+            fi
+            token=$(cat "$token_file") || return 1
+            case "$token" in
+              ''|*[!A-Za-z0-9._-]*) return 1 ;;
+            esac
+            # grpcurl expands the placeholder without exposing the token in argv.
+            KAGENT_INVOCATION_TOKEN=$token grpcurl -expand-headers -rpc-header "$header" "$@"
+          }
+          if [ -n "$token_file$scheduler_user" ]; then
+            if [ -z "$token_file" ] || [ -z "$scheduler_user" ] ||
+              ! caller=$(printf '{}\n' | rpc -plaintext -max-time 10 -d @ \
+                "$api" kagent.api.v1.SystemService/GetCurrentUser 2>/dev/null) ||
+              ! printf '%s\n' "$caller" | jq -e --arg user "$scheduler_user" \
+                '.claims.username == $user' >/dev/null; then
+              printf '%s\n' 'Kagent could not verify the configured scheduler identity' >&2
+              exit 1
+            fi
+          fi
           call() {
-            grpcurl -plaintext -emit-defaults -max-time 30 -d @ \
+            rpc -plaintext -emit-defaults -max-time 30 -d @ \
               "$api" "kagent.api.v1.ScheduledRunService/$1"
           }
           # Read the terminal status of at most two recent failed tasks. Keep
@@ -34,16 +58,24 @@ configMapGenerator:
                 category=$(
                   request=$(jq -cn --arg tenant "$AGENT_NAMESPACE/$AGENT_NAME" --arg id "$task_id" \
                     '{tenant: $tenant, id: $id, historyLength: 0}') || exit 1
-                  task=$(printf '%s\n' "$request" | grpcurl -plaintext -max-time 10 -H a2a-version:1.0 -d @ \
+                  task=$(printf '%s\n' "$request" | rpc -plaintext -max-time 10 -H a2a-version:1.0 -d @ \
                     "$api" lf.a2a.v1.A2AService/GetTask 2>/dev/null) || exit 1
                   printf '%s\n' "$task" | jq -er --arg task "$task_id" --arg session "$session_id" '
+                    def classify:
+                      if test("claude_code_version_too_old") then "claude-client-version"
+                      elif test("claude_code_key_creator_not_member") then "claude-key-membership"
+                      elif test("credit balance is too low|spend limit|spending limit"; "i") then "credit-or-spend-limit"
+                      elif test("invalid_request_error") then "provider-invalid-request"
+                      else "unclassified" end;
                     select(.id == $task and .contextId == $session and .status.state == "TASK_STATE_FAILED") |
-                    [ .status.message.parts[]?.text | strings ] | join("\n") |
-                    if test("claude_code_version_too_old") then "claude-client-version"
-                    elif test("claude_code_key_creator_not_member") then "claude-key-membership"
-                    elif test("credit balance is too low|spend limit|spending limit"; "i") then "credit-or-spend-limit"
-                    elif test("invalid_request_error") then "provider-invalid-request"
-                    else "unclassified" end' 2>/dev/null
+                    ([.status.message.parts[]?.text | strings] | join("\n") | classify) as $terminal |
+                    if $terminal != "unclassified" then $terminal
+                    else (
+                      # Claude Code also streams the error as assistant text. The
+                      # runtime may replace a long terminal message with a generic one.
+                      [.artifacts[-1]?.parts[]?.text | strings] | join("") |
+                      select(startswith("API Error: 400 ")) | classify
+                    ) // "unclassified" end' 2>/dev/null
                 ) || category=unavailable
                 printf 'Scheduler task failure %s: %s\n' "$execution_id" "$category"
               done
