@@ -1,44 +1,26 @@
-# Platform tests in Testkube
+# Platform end-to-end tests
 
-The [Testkube workflow in GitHub Actions](../../.github/workflows/testkube.yaml)
-runs the [SMTP regression suite](workflows/smtp.yaml) when a pull request
-changes the suite, its runner setup, or the SMTP module. Use **Actions → Testkube
-→ Run workflow** to run it on a selected branch once the workflow is on main.
-The job starts a standalone Testkube runner in a disposable KSail cluster on a
-GitHub-hosted runner.
+Testkube exercises a running Platform component from a consumer entry point.
+GitHub Actions runs lint, manifest and policy validation, and Go and SMTP
+package tests in their repository CI jobs.
 
-Open the SMTP job log to see the revision check and Go test results. Download
-the `testkube-smtp-*` artifact to inspect the console output, tested commit,
-and Go JSON events. The job deliberately feeds the suite an incorrect expected
-commit once to verify that Actions receives a failed command. It then runs the
-suite on the event's checked-out commit and requires the passing test report.
-
-## Suite locations and triggers
-
-Keep TestWorkflows under [`workflows/`](workflows) and keep tests in the
-directory where their tool discovers them. Use the table to find the workflow
-that selects a suite and the source it tests.
-
-| Suite | Test sources | GitHub Actions trigger |
+| Suite | Running system | Trigger |
 | --- | --- | --- |
-| SMTP protocol regressions | [SMTP Go module](../../third_party/go-smtp) | [Testkube](../../.github/workflows/testkube.yaml) path-filtered PR and manual runs. The required [CI](../../.github/workflows/ci.yaml) Go job also runs it on PRs and merge groups pending cutover. |
-| Go tools and module checks | Root Go module, [internal packages](../../internal), and [scripts](../../scripts) | [CI](../../.github/workflows/ci.yaml) full Go job on PRs and merge groups. Nested modules also run in their associated validation jobs. |
-| Repository, supply-chain and deployment contract regressions | [Shell regressions](../../scripts/tests), [scripts](../../scripts), and [workflow fixtures](../../.github/workflows) | [CI](../../.github/workflows/ci.yaml) guard, publication, matcher, release-recovery, and deployment-control jobs. |
-| Cluster policies and rendered manifests | [Policy fixtures](..), [shell regressions](../../scripts/tests), [Kubernetes manifests](../../k8s), and [Talos patches](../../talos) | [CI](../../.github/workflows/ci.yaml) path-selected manifest, policy, naming, and Talos jobs. The PR policy matrix covers fixtures, tenant, services, placement, storage, and observability. [Validate Main](../../.github/workflows/validate-main.yaml) also runs selected checks after a push to main. |
-| Native integration proofs | [Shell and tool-specific suites](../../scripts/tests) | [CI](../../.github/workflows/ci.yaml) WebApp compiler, native manifest regression, and render-validation jobs. Their container or tool setup is part of the proof. |
-| Live, recovery, and access verification | [Verification scripts](../../scripts) and [operating runbooks](../../docs/operations) | [GitHub workflows](../../.github/workflows) for post-merge observation, scheduled checks, and protected manual verification. The workflow that owns each test defines its authorization and evidence handling. |
+| [WebApp HTTP journey](../../k8s/bases/tests/webapp) | A signed WebApp deployed by the real KRO controller in a disposable Kind cluster. The [HTTP suite](../e2e/webapp-smoke.sh) reaches the generated Kubernetes Service and opens the English and Danish company pages. It also checks the health response and the public app's refusal of the private path. | The WebApp job in [required CI](../../.github/workflows/ci.yaml) and [Validate Main](../../.github/workflows/validate-main.yaml). Run it independently with **Actions → Platform End-to-End Tests → Run workflow**. |
 
-[`ci.yaml`](../../.github/workflows/ci.yaml) defines path filters, required
-checks, and deployment prerequisites. For each cutover, compare both execution
-paths on the same revision and confirm their positive and negative results.
-Preserve the selected events, deadlines, permissions, and deployment
-dependencies. Keep production credentials and private evidence in the
-protected workflow that owns them.
+GitHub Actions verifies the fixture image and starts the disposable cluster.
+The TestWorkflow downloads the selected commit and checks the revision before
+calling the fixture Service. The image verification token stays in the hosted
+preparation step. The fixture deletes its cluster on exit.
 
-## Add a TestWorkflow
+Download `testkube-webapp-e2e-*` for the tested commit, HTTP verdicts, and
+Testkube output. The report contains verdicts and fixed fixture path names.
 
-Use descriptive step names, an immutable test image, resource requests, and a
-job deadline. Pass the event's commit SHA as configuration, verify the revision
-inside the workflow, and retain reports and diagnostics even on failure. Use a
-sparse Git checkout when the suite only needs part of the repository. See the
-[Test Workflow best practices](https://docs.testkube.io/articles/test-workflows-best-practices).
+## Add an end-to-end suite
+
+Keep the test under [`tests/e2e/`](../e2e) and its TestWorkflow in a suite
+Kustomization under [`k8s/bases/tests/`](../../k8s/bases/tests). Use an immutable
+image, descriptive steps, resource requests, and a deadline. Verify the source
+revision, publish evidence on failure, and select the suite from the Actions
+event that already owns its
+environment and permissions. [Test Workflow best practices](https://docs.testkube.io/articles/test-workflows-best-practices)

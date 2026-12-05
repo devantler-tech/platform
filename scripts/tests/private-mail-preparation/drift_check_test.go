@@ -280,26 +280,18 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 	}
 	notPods := []any{"world", "host", "remote-node", "kube-apiserver", "ingress", "health", "init", "unmanaged"}
 	otherNamespaces := map[string]any{"matchExpressions": notIn("k8s:io.kubernetes.pod.namespace", "private-mail")}
-	dex := "dex.${domain}"
 	if want := map[string]any{
 		"endpointSelector": map[string]any{"matchLabels": map[string]any{"app": "private-mail"}},
 		"egress": []any{
 			map[string]any{
-				"toFQDNs": []any{map[string]any{"matchName": dex}},
-				"toPorts": []any{map[string]any{
-					"ports": []any{map[string]any{"port": "443", "protocol": "TCP"}}, "serverNames": []any{dex},
-				}},
-			},
-			map[string]any{
-				"toEndpoints": []any{map[string]any{"matchLabels": map[string]any{"k8s:io.kubernetes.pod.namespace": "kube-system", "k8s-app": "kube-dns"}}},
-				"toPorts": []any{map[string]any{
-					"ports": []any{map[string]any{"port": "53", "protocol": "UDP"}, map[string]any{"port": "53", "protocol": "TCP"}},
-					"rules": map[string]any{"dns": []any{map[string]any{"matchName": dex}}},
-				}},
+				"toEndpoints": []any{map[string]any{"matchLabels": map[string]any{
+					"k8s:io.kubernetes.pod.namespace": "private-mail", "app.kubernetes.io/name": "private-mail-dex-relay",
+				}}},
+				"toPorts": tcp("8443"),
 			},
 		},
 	}; !reflect.DeepEqual(policies[oidcEgress], want) {
-		t.Fatalf("only the mail server may use the restricted Dex egress and its DNS lookup\n got: %v\nwant: %v", policies[oidcEgress], want)
+		t.Fatalf("the mail server's Dex policy must admit only the relay listener\n got: %v\nwant: %v", policies[oidcEgress], want)
 	}
 
 	if want := map[string]any{

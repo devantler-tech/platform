@@ -114,6 +114,8 @@ Stalwart host. The webmail client uses the locale-specific callback URLs on the
 Bulwark host. Dex issues a typed access token for each client with its own
 audience and the verified mailbox identity. Stalwart checks the configured
 issuer and audience before it maps the token to the account.
+Stalwart reaches the issuer through a private TLS relay that accepts only Dex's
+hostname. Stalwart verifies Dex's certificate directly.
 
 While GitHub sign-in is enabled, Stalwart sends normal password authentication
 to the external directory. For independent local administration, run setup with

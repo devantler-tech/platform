@@ -28,7 +28,7 @@ resources:
   - service-management.yaml
   - cilium-network-policy-drift-check.yaml
   - cilium-network-policy-oidc.yaml
-  # Stage the restricted Dex relay before redirecting the serving mail pod.
+  # Route Stalwart's private connection to the same public Dex issuer.
   - config-map-dex-relay.yaml
   - deployment-dex-relay.yaml
   - service-dex-relay.yaml
@@ -102,6 +102,13 @@ patches:
       name: private-mail
       namespace: private-mail
     path: patches/enable-native-oidc.yaml
+  - target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: private-mail
+      namespace: private-mail
+    path: patches/route-dex-relay.yaml
   # The initializer reads the mailbox settings once per Pod. Roll it when
   # selecting the sole agent address and when reverting this change.
   - patch: |-
