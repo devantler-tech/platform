@@ -109,12 +109,7 @@ func verifyReplacementSnapshotArchive(ctx context.Context, c client) error {
 	cron, err := c.get(ctx, "cronjob", namespace, "vault-snapshot", false)
 	if err != nil || !recoveredNativeObject(cron, "batch/v1", "CronJob", namespace) ||
 		value(cron, "spec", "suspend") == true ||
-		!podReferencesClaim(valueObject(cron, "spec", "jobTemplate", "spec", "template"), archive) {
-		return errAbsentProviderMetadata
-	}
-	completed, err := time.Parse(time.RFC3339, text(cron, "status", "lastSuccessfulTime"))
-	age := time.Since(completed)
-	if err != nil || age < 0 || age > 36*time.Hour {
+		!snapshotWritesToArchive(valueObject(cron, "spec", "jobTemplate", "spec", "template"), archive) {
 		return errAbsentProviderMetadata
 	}
 	claim, err := c.get(ctx, "persistentvolumeclaim", namespace, archive, false)
@@ -138,5 +133,76 @@ func verifyReplacementSnapshotArchive(ctx context.Context, c client) error {
 		text(volume, "status", "kubernetesStatus", "namespace") != namespace {
 		return errAbsentProviderMetadata
 	}
-	return nil
+	// A job that predates any part of the current binding could have written
+	// to a predecessor using the same Kubernetes names.
+	var boundAfter time.Time
+	for _, resource := range []object{claim, pv, volume} {
+		created, err := time.Parse(time.RFC3339, text(resource, "metadata", "creationTimestamp"))
+		if err != nil {
+			return errAbsentProviderMetadata
+		}
+		if created.After(boundAfter) {
+			boundAfter = created
+		}
+	}
+	jobs, err := c.list(ctx, "jobs", namespace)
+	if err != nil || !recoveredStorageInventory(jobs, "batch/v1", "Job", namespace) {
+		return errAbsentProviderMetadata
+	}
+	now := time.Now()
+	for _, job := range jobs {
+		if completedReplacementSnapshot(job, cron, archive, boundAfter, now) {
+			return nil
+		}
+	}
+	return errAbsentProviderMetadata
+}
+
+func completedReplacementSnapshot(job, cron object, archive string, boundAfter, now time.Time) bool {
+	owners, _ := value(job, "metadata", "ownerReferences").([]any)
+	if !recoveredNativeObject(job, "batch/v1", "Job", text(cron, "metadata", "namespace")) || len(owners) != 1 {
+		return false
+	}
+	owner, _ := owners[0].(object)
+	if text(owner, "apiVersion") != "batch/v1" || text(owner, "kind") != "CronJob" ||
+		text(owner, "name") != text(cron, "metadata", "name") || text(owner, "uid") != text(cron, "metadata", "uid") ||
+		value(owner, "controller") != true {
+		return false
+	}
+	status := valueObject(job, "status")
+	succeeded, _ := value(status, "succeeded").(float64)
+	if succeeded < 1 || !conditionsTrue(status, "Complete") || conditionsTrue(status, "Failed") ||
+		!snapshotWritesToArchive(valueObject(job, "spec", "template"), archive) {
+		return false
+	}
+	created, createErr := time.Parse(time.RFC3339, text(job, "metadata", "creationTimestamp"))
+	completed, completeErr := time.Parse(time.RFC3339, text(status, "completionTime"))
+	return createErr == nil && completeErr == nil && !created.Before(boundAfter) && completed.After(boundAfter) &&
+		!completed.Before(created) && !completed.After(now) && now.Sub(completed) <= 36*time.Hour
+}
+
+func snapshotWritesToArchive(template object, archive string) bool {
+	volumes, _ := value(template, "spec", "volumes").([]any)
+	for _, raw := range volumes {
+		volume, _ := raw.(object)
+		if text(volume, "name") != "snapshots" || text(volume, "persistentVolumeClaim", "claimName") != archive ||
+			value(volume, "persistentVolumeClaim", "readOnly") == true {
+			continue
+		}
+		initContainers, _ := value(template, "spec", "initContainers").([]any)
+		for _, rawContainer := range initContainers {
+			container, _ := rawContainer.(object)
+			if text(container, "name") != "snapshot" {
+				continue
+			}
+			mounts, _ := value(container, "volumeMounts").([]any)
+			for _, rawMount := range mounts {
+				mount, _ := rawMount.(object)
+				if text(mount, "name") == "snapshots" && text(mount, "mountPath") == "/snapshots" && value(mount, "readOnly") != true {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
