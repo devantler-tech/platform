@@ -122,6 +122,10 @@ resources:
   # are established first — see volume-snapshot-classes/longhorn.yaml. (hcloud
   # block storage has no snapshot support, so openbao stays on FSB.)
   - volume-snapshot-classes/
+  # Opt-in proof for user namespaces and Longhorn idmapped mounts (#2599).
+  # Enable for a bounded trial, capture the Job result, then remove the entry
+  # so its ephemeral PVC and Longhorn volume are garbage-collected.
+  # - longhorn-userns-smoke/
   # Prod-only over-provisioning ("spare room") buffer: the native Cluster
   # Autoscaler CapacityBuffer + its PodTemplate. KSail installs the CRD +
   # controller when ksail.prod.yaml's autoscaler.node.capacityBuffers: true is
