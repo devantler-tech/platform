@@ -92,6 +92,8 @@ func main() {
 		_, authorization = authorizeFleetDMCutover(os.Getenv, operation)
 	case corootClickHouseStageOperation:
 		_, _, authorization = authorizeCorootClickHouseStage(os.Getenv)
+	case corootClickHouseCutoverOperation, corootClickHouseResumeOperation, corootClickHouseRollbackOperation:
+		_, authorization = authorizeCorootClickHouseCutover(os.Getenv)
 	case corootClickHouseExpandOperation:
 		_, authorization = authorizeCorootClickHouseExpansion(os.Getenv)
 	case corootClickHouseExpansionObservation:
@@ -562,6 +564,20 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("COROOT_CLICKHOUSE_STAGE=VERIFIED ordinal=%d replicas=3 source=UNCHANGED\n", ordinal)
+		return
+	}
+	if operation == corootClickHouseCutoverOperation || operation == corootClickHouseResumeOperation || operation == corootClickHouseRollbackOperation {
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		receipt, err := dispatchCorootClickHouseCutover(ctx, c, os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Coroot ClickHouse cutover held:", err)
+			os.Exit(1)
+		}
+		if receipt.Rollback == "source-ready" {
+			fmt.Printf("COROOT_CLICKHOUSE_ORIGINAL=RESTORED ordinal=%d engine=provider sql=VERIFIED\n", receipt.Stage.Ordinal)
+		} else {
+			fmt.Printf("COROOT_CLICKHOUSE_REPLACEMENT=VERIFIED ordinal=%d engine=v2 replicas=3 originalStorage=RETAINED sql=VERIFIED\n", receipt.Stage.Ordinal)
+		}
 		return
 	}
 	if operation == signInCopyOperation {
