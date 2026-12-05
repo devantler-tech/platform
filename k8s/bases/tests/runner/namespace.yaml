@@ -8,10 +8,3 @@ metadata:
   labels:
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: latest
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: platform-test-execution
-  namespace: testkube
-automountServiceAccountToken: false

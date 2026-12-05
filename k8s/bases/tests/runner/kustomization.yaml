@@ -3,8 +3,11 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - namespace.yaml
+  - service-account.yaml
   - oci-repository.yaml
   - cluster.yaml
-  - storage-secret.yaml
+  - password-storage.yaml
+  - external-secret-storage.yaml
   - helm-release.yaml
-  - network-policy.yaml
+  - cilium-network-policy-namespace.yaml
+  - cilium-network-policy-image-metadata.yaml
