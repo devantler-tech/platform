@@ -5,6 +5,7 @@ resources:
   - claude-api/
   - claude-subscription/
   - codex-subscription/
+  - openai-api/
 transformers:
   - annotations-transformer-flux-handoff.yaml
 patches:

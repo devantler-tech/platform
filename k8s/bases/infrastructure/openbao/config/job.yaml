@@ -1054,13 +1054,16 @@ spec:
               }
               POLICY
 
-              # The shared External Secrets role projects the kagent federation
-              # and Claude subscription sign-in records.
+              # The kagent provider bindings read these exact records through
+              # the shared `external-secrets` ClusterSecretStore role.
               bao policy write app-kagent-readonly - <<'POLICY'
               path "secret/data/apps/kagent/anthropic-federation" {
                 capabilities = ["read"]
               }
               path "secret/data/apps/kagent/claude-sign-in" {
+                capabilities = ["read"]
+              }
+              path "secret/data/apps/kagent/openai-api" {
                 capabilities = ["read"]
               }
               POLICY

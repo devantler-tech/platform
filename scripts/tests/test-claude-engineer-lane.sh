@@ -236,7 +236,7 @@ yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/consumers.yaml" >"${w
 jq -se '(map(select(.metadata.name == "claude-sign-in")) | length == 1) and (length >= 4)' "${work}/egress.json" >/dev/null || fail 'the egress policies were not all examined'
 jq -se '[.[] | select(.metadata.name != "claude-sign-in") | .spec.destinations[].origin | select(test("//(claude-sign-in|[*])[.]kagent-credentials[.]svc"))] == []' "${work}/egress.json" >/dev/null ||
   fail 'another egress policy covers the store'
-# Both active kagent projections need read access to their own OpenBao records.
+# Provider projections need read access to their exact OpenBao records.
 kagent_policy="$(
   yq -N 'select(.kind == "Job" and .metadata.name == "vault-config" and .metadata.namespace == "openbao") |
     .spec.template.spec.containers[] | select(.name == "vault-config") | .command[2]' "${work}/infrastructure.yaml" |
@@ -257,10 +257,13 @@ path "secret/data/apps/kagent/anthropic-federation" {
 path "secret/data/apps/kagent/claude-sign-in" {
   capabilities = ["read"]
 }
+path "secret/data/apps/kagent/openai-api" {
+  capabilities = ["read"]
+}
 POLICY
 )"
 [[ "${kagent_policy}" == "${expected_kagent_policy}" ]] ||
-  fail 'the OpenBao kagent policy must grant read access to exactly the two active records'
+  fail 'the OpenBao kagent policy must grant read access to exactly the three provider records'
 
 # The OpenBao rule above grants the projection access to the record. Only the
 # lane may reference the sign-in store itself.
