@@ -114,6 +114,7 @@ name: Prepare Longhorn V2 Migration
             stage-rustfs-v2,
             observe-lane-store-v2,
             backup-lane-store-v1,
+            observe-openbao-audit-archive,
             copy-codex-sign-in-v2,
           ]
       node:
@@ -477,7 +478,7 @@ jobs:
             retain-v1-source)
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_CONFIRM}" =~ ^retain-longhorn-v1-source:[a-z0-9][-a-z0-9]*/[a-z0-9][-a-z0-9.]*:[0-9a-f]{64}$ ]]
               ;;
-            observe-fleetdm-mysql-v2|observe-rustfs-v2|observe-lane-store-v2)
+            observe-fleetdm-mysql-v2|observe-rustfs-v2|observe-lane-store-v2|observe-openbao-audit-archive)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
               ;;
             stage-rustfs-v2)

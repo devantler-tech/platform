@@ -92,6 +92,8 @@ func main() {
 		_, authorization = authorizeRustFSStage(os.Getenv)
 	case observeLaneStoreOperation, backupLaneStoreOperation:
 		_, authorization = authorizeLaneStoreBackup(os.Getenv, operation)
+	case observeOpenBaoAuditArchiveOperation:
+		authorization = authorizeOpenBaoAuditArchiveObservation(os.Getenv)
 	case fleetDMStageOperation:
 		_, authorization = authorizeFleetDMStage(os.Getenv)
 	case fleetDMCutoverOperation, fleetDMResumeOperation, fleetDMRestoreOperation:
@@ -552,6 +554,14 @@ func main() {
 	if operation == observeLaneStoreOperation || operation == backupLaneStoreOperation {
 		c := client{run: execute, context: "admin@prod"}
 		if err := dispatchLaneStoreBackup(ctx, c, operation); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if operation == observeOpenBaoAuditArchiveOperation {
+		c := client{run: execute, context: "admin@prod"}
+		if err := dispatchOpenBaoAuditArchiveObservation(ctx, c, os.Getenv("GITHUB_SHA")); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
