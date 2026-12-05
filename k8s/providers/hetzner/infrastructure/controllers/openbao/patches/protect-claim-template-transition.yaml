@@ -104,7 +104,7 @@ spec:
                   command: ["/bin/sh", "/adoption/adopt-v2-claim-templates.sh"]
                   env:
                     - name: OPENBAO_TEMPLATE_TARGET
-                      value: legacy
+                      value: longhorn-v2
                   securityContext:
                     allowPrivilegeEscalation: false
                     runAsNonRoot: true

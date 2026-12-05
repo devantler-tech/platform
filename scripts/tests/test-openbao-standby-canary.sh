@@ -108,7 +108,12 @@ helm template openbao "${archive}" --namespace openbao --values "${scratch}/valu
 claim_class="$(yq -er '.server.dataStorage.storageClass' "${scratch}/values.yaml")"
 case "${claim_class}" in
   hcloud) adoption_target=legacy ;;
-  longhorn-v2) adoption_target=longhorn-v2 ;;
+  longhorn-v2)
+    adoption_target=longhorn-v2
+    yq -e '.spec.upgrade.strategy.name == "RetryOnFailure" and
+      .spec.upgrade.strategy.retryInterval == "30s" and .spec.upgrade.remediation == null' "${release}" >/dev/null ||
+      fail 'OpenBao must retry the forward template transition without automatic rollback'
+    ;;
   *) fail 'the OpenBao template transition has an unknown claim class' ;;
 esac
 yq ea -o=json -I=0 'select(.metadata.name == "openbao-v2-template-adoption")' "${scratch}/rendered.yaml" |

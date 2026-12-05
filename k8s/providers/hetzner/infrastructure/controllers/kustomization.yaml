@@ -167,7 +167,7 @@ patches:
                   - key: storage.platform.devantler.tech/migration-pool
                     operator: In
                     values: [v2]
-  - path: openbao/patches/store-data-on-hcloud.yaml
+  - path: openbao/patches/store-data-on-longhorn-v2.yaml
   - path: openbao/patches/protect-claim-template-transition.yaml
   # Prod-only: HARD-pin OpenBao to the static baseline workers so its hcloud
   # block volumes never ride a node the autoscaler can reclaim (#2363) — see file.
