@@ -94,6 +94,8 @@ func main() {
 		_, authorization = authorizeLaneStoreBackup(os.Getenv, operation)
 	case observeOpenBaoAuditArchiveOperation:
 		authorization = authorizeOpenBaoAuditArchiveObservation(os.Getenv)
+	case backupOpenBaoAuditOperation:
+		_, authorization = authorizeOpenBaoAuditBackup(os.Getenv)
 	case fleetDMStageOperation:
 		_, authorization = authorizeFleetDMStage(os.Getenv)
 	case fleetDMCutoverOperation, fleetDMResumeOperation, fleetDMRestoreOperation:
@@ -562,6 +564,14 @@ func main() {
 	if operation == observeOpenBaoAuditArchiveOperation {
 		c := client{run: execute, context: "admin@prod"}
 		if err := dispatchOpenBaoAuditArchiveObservation(ctx, c, os.Getenv("GITHUB_SHA")); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if operation == backupOpenBaoAuditOperation {
+		c := client{run: execute, context: "admin@prod"}
+		if err := dispatchOpenBaoAuditBackup(ctx, c); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

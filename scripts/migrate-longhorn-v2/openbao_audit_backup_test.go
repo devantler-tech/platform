@@ -1,0 +1,139 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestOpenBaoAuditBackupRequiresOneConfirmedMemberOnFirstMainAttempt(t *testing.T) {
+	const member = "openbao-2"
+	confirmation := strings.Repeat("a", 64)
+	for _, tt := range []struct {
+		name, key, value string
+	}{
+		{name: "exact first protected attempt"},
+		{name: "branch", key: "GITHUB_REF", value: "refs/heads/feature"},
+		{name: "retry", key: "GITHUB_RUN_ATTEMPT", value: "2"},
+		{name: "unexpected worker", key: "LONGHORN_V2_NODE", value: "prod-worker-1"},
+		{name: "unexpected database", key: "LONGHORN_V2_DATABASE", value: "kagent-db"},
+		{name: "foreign member", key: "LONGHORN_V2_CONFIRM", value: "backup-openbao-audit:openbao-3:" + confirmation},
+		{name: "short confirmation", key: "LONGHORN_V2_CONFIRM", value: "backup-openbao-audit:openbao-2:abc"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			env := map[string]string{
+				"LONGHORN_V2_OPERATION": backupOpenBaoAuditOperation, "LONGHORN_V2_CONFIRM": backupOpenBaoAuditOperation + ":" + member + ":" + confirmation,
+				"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REPOSITORY": "devantler-tech/platform",
+				"GITHUB_REF": "refs/heads/main", "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ENVIRONMENT": "github-hosted",
+				"GITHUB_WORKFLOW_REF": "devantler-tech/platform/.github/workflows/prepare-longhorn-v2-node.yaml@refs/heads/main",
+				"GITHUB_SHA":          strings.Repeat("b", 40), "GITHUB_RUN_ID": "12345678901",
+			}
+			if tt.key != "" {
+				env[tt.key] = tt.value
+			}
+			req, err := authorizeOpenBaoAuditBackup(func(key string) string { return env[key] })
+			if (err == nil) != (tt.key == "") || err == nil && (req.Member != member || req.Confirmation != confirmation) {
+				t.Fatalf("unexpected workflow authorization: %v", err)
+			}
+		})
+	}
+}
+
+func TestOpenBaoAuditBackupTargetsOnePodAndOneCapacity(t *testing.T) {
+	backup, policy := openBaoAuditBackupAssets("openbao-2", "12345678901")
+	if text(backup, "metadata", "namespace") != "velero" ||
+		text(policy, "metadata", "namespace") != "velero" ||
+		text(backup, "spec", "resourcePolicy", "name") != text(policy, "metadata", "name") ||
+		text(backup, "spec", "labelSelector", "matchLabels", "statefulset.kubernetes.io/pod-name") != "openbao-2" {
+		t.Fatal("backup can select a Pod outside the reviewed member")
+	}
+	assertList(t, backup, []string{"openbao"}, "includedNamespaces")
+	assertList(t, backup, []string{"pods"}, "includedResources")
+	for _, field := range []string{"includeClusterResources", "snapshotVolumes", "snapshotMoveData", "defaultVolumesToFsBackup"} {
+		if value(backup, "spec", field) != false {
+			t.Fatalf("backup must explicitly disable %s", field)
+		}
+	}
+	if value(policy, "immutable") != true || text(policy, "data", "policy.yaml") != openBaoAuditVolumePolicy {
+		t.Fatal("backup policy must be immutable and match the fixed selector")
+	}
+}
+
+func assertList(t *testing.T, item object, want []string, field string) {
+	t.Helper()
+	match, ok := value(item, "spec", field).([]any)
+	if !ok || len(match) != len(want) {
+		t.Fatalf("unexpected %s", field)
+	}
+	for i, entry := range match {
+		if entry != want[i] {
+			t.Fatalf("unexpected %s", field)
+		}
+	}
+}
+
+func TestOpenBaoAuditBackupRejectsOtherTransfersForItsParent(t *testing.T) {
+	const uid = "bcfce823-2245-4e27-97fa-22834bd3aa52"
+	backup := object{"apiVersion": "velero.io/v1", "kind": "Backup", "metadata": object{
+		"name": "audit", "uid": uid,
+	}}
+	transfer := object{"metadata": object{"labels": object{"velero.io/backup-uid": uid}}}
+	foreign := object{"metadata": object{"labels": object{"velero.io/backup-uid": "another-backup"}}}
+	if got := openBaoAuditBackupTransfers(backup, []object{foreign, transfer}); len(got) != 1 {
+		t.Fatal("expected only the selected parent's transfer")
+	}
+	for _, second := range []object{
+		{"spec": object{"tags": object{"backup-uid": uid}}, "metadata": object{"name": "another-volume"}},
+		{"metadata": object{"labels": object{"velero.io/backup-name": "audit"}}},
+		{"metadata": object{"ownerReferences": []any{object{"apiVersion": "velero.io/v1", "kind": "Backup", "name": "audit", "uid": uid, "controller": true}}}},
+	} {
+		if got := openBaoAuditBackupTransfers(backup, []object{transfer, second}); len(got) != 2 {
+			t.Fatal("expected both transfers to prevent accepting an audit-only backup")
+		}
+	}
+}
+
+func TestOpenBaoAuditBackupRequiresOneAuditAndOneSmallerRaftVolume(t *testing.T) {
+	const member = "openbao-2"
+	for _, variant := range []string{"serving pair", "extra PVC", "other audit claim", "missing audit", "inline CSI", "wrong pod label", "unready", "foreign owner"} {
+		t.Run(variant, func(t *testing.T) {
+			sts := object{"apiVersion": "apps/v1", "kind": "StatefulSet", "metadata": object{"name": "openbao", "uid": "owning-sts"},
+				"status": object{"updateRevision": "current"}}
+			podVolumes := []any{
+				object{"name": "data", "persistentVolumeClaim": object{"claimName": "data-" + member}},
+				object{"name": "audit", "persistentVolumeClaim": object{"claimName": "audit-" + member}},
+				object{"name": "home", "emptyDir": object{}},
+			}
+			// Template adoption leaves the healthy serving Pods on their
+			// previous revision. The current native controller still owns them.
+			labels := object{"statefulset.kubernetes.io/pod-name": member, "controller-revision-hash": "previous"}
+			conditions := []any{object{"type": "Ready", "status": "True"}}
+			owner := object{"apiVersion": "apps/v1", "kind": "StatefulSet", "name": "openbao", "uid": "owning-sts", "controller": true}
+			switch variant {
+			case "extra PVC":
+				podVolumes = append(podVolumes, object{"name": "new", "persistentVolumeClaim": object{"claimName": "unknown"}})
+			case "other audit claim":
+				podVolumes[1] = object{"name": "audit", "persistentVolumeClaim": object{"claimName": "audit-openbao-1"}}
+			case "missing audit":
+				podVolumes = podVolumes[:1]
+			case "inline CSI":
+				podVolumes = append(podVolumes, object{"name": "csi", "csi": object{"driver": "driver.longhorn.io"}})
+			case "wrong pod label":
+				labels["statefulset.kubernetes.io/pod-name"] = "openbao-0"
+			case "unready":
+				conditions = nil
+			case "foreign owner":
+				owner["uid"] = "someone-else"
+			}
+			pod := object{"apiVersion": "v1", "kind": "Pod", "metadata": object{"name": member, "namespace": "openbao",
+				"uid": "1139d250-cb27-4fed-9c14-49f52478f88f", "resourceVersion": "3", "labels": labels, "ownerReferences": []any{owner}},
+				"spec": object{"volumes": podVolumes, "securityContext": object{"runAsUser": float64(100), "runAsGroup": float64(1000), "fsGroup": float64(1000)},
+					"containers": []any{object{"name": "openbao", "volumeMounts": []any{
+						object{"name": "audit", "mountPath": "/openbao/audit"}, object{"name": "data", "mountPath": "/openbao/data"},
+					}}}},
+				"status": object{"phase": "Running", "conditions": conditions}}
+			if openBaoAuditBackupPodMatches(pod, sts, member) != (variant == "serving pair") {
+				t.Fatal("unexpected serving audit Pod qualification")
+			}
+		})
+	}
+}
