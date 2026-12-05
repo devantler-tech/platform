@@ -67,6 +67,17 @@ func testPinnedRecovery(t *testing.T, suffix string) {
 		return string(out), err
 	}
 	if out, err := run("fixture"+suffix, fixture); err != nil || strings.TrimSpace(out) != "OPENBAO_BACKUP_FIXTURE=PASS" {
+		if diagnostic, readErr := os.ReadFile(filepath.Join(fixture, "sandbox-error.log")); readErr == nil {
+			// Publish only an error category. The sandbox writes its detailed output to its private directory.
+			for _, category := range []string{
+				"failed to extract layer", "failed to register layer", "pull access denied", "manifest unknown",
+				"Unable to find image", "OCI runtime create failed", "invalid mount config", "cgroup", "No such container",
+			} {
+				if strings.Contains(string(diagnostic), category) {
+					t.Logf("synthetic sandbox Docker diagnostic: %s", category)
+				}
+			}
+		}
 		t.Fatalf("native synthetic snapshot creation failed: %v %s", err, out)
 	}
 	rootToken, err := privateInput(filepath.Join(fixture, "root-token"), 16384)
