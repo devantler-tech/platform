@@ -88,7 +88,7 @@ func runKeeperTemplateAdoption(ctx context.Context, c client, source, run, confi
 		}
 	}
 	if err := c.deleteObservedWithOptions(ctx, source, keeperTemplateControllerPath, controller, "Orphan", true); err != nil {
-		return "", fmt.Errorf("Keeper orphan preflight: %w", err)
+		return "", fmt.Errorf("keeper orphan preflight: %w", err)
 	}
 	if checkpoint == nil {
 		record = keeperTemplateAdoptionRecord{Run: run, Source: source, Before: live}
