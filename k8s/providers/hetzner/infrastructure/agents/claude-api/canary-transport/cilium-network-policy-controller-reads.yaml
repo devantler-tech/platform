@@ -1,0 +1,24 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-claude-canary-controller-reads
+  namespace: kagent
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: controller
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: agentic-engineer
+            app.kubernetes.io/name: claude-api-canary
+            app.kubernetes.io/component: private-agent-endpoint
+      toPorts:
+        - ports:
+            - {port: "8083", protocol: TCP}
+          rules:
+            http:
+              - method: "^POST$"
+                path: '^/kagent[.]api[.]v1[.]AgentIdentityService/ResolveAgentIdentity$'
+              - method: "^POST$"
+                path: '^/kagent[.]api[.]v1[.]ScheduledRunService/ListScheduledRunExecutions$'
