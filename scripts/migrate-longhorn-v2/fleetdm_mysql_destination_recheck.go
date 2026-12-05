@@ -29,7 +29,8 @@ if [ -e /destination/lost+found ] || [ -L /destination/lost+found ]; then
 	test -z "$entry"
 fi
 printf '%s\n' '` + fleetDMRecheckMarker + `'
-sleep 180
+trap 'exit 0' TERM INT
+while :; do sleep 10; done
 `
 	stage := record.Witness.Stage
 	metadata := object{
@@ -85,6 +86,11 @@ func (c client) recheckFleetDMRecoveredDestination(ctx context.Context, record f
 	}); err != nil {
 		return err
 	}
+	activation := temporaryV2Activation{c: c, source: record.AttemptSource, owner: record.AttemptRun, pools: c.inventoryPools}
+	storage, err := activation.observeRecoveryStorage(ctx, nil)
+	if err != nil {
+		return err
+	}
 	if err := c.verifyFleetDMPrePauseSource(ctx, record); err != nil {
 		return err
 	}
@@ -96,11 +102,7 @@ func (c client) recheckFleetDMRecoveredDestination(ctx context.Context, record f
 	if err != nil || pod == nil || benchmarkIdentity(created) != benchmarkIdentity(pod) {
 		return errors.Join(err, errFleetDMDestinationRecheck)
 	}
-	activation := temporaryV2Activation{c: c, source: record.AttemptSource, owner: record.AttemptRun, pools: c.inventoryPools}
-	storage, proofErr := activation.observeRecoveryStorage(ctx, nil)
-	if proofErr == nil {
-		proofErr = c.proveFleetDMDestinationRecheck(ctx, record, desired, benchmarkIdentity(pod), storage.Disks)
-	}
+	proofErr := c.proveFleetDMDestinationRecheck(ctx, record, desired, benchmarkIdentity(pod), storage.Disks)
 	if err := c.removeFleetDMDestinationRecheckPod(ctx, record, pod); err != nil {
 		return errors.Join(proofErr, err)
 	}

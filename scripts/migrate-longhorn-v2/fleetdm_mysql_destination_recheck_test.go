@@ -3,9 +3,37 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os/exec"
 	"strings"
 	"testing"
 )
+
+func TestFleetDMRecoveredDestinationMarkerRemainsAvailableForDelayedProof(t *testing.T) {
+	stage, original := fleetDMStageCutoverFixture()
+	record := fleetDMCutoverRecord{Run: "7100002", Source: strings.Repeat("c", 40),
+		Witness: fleetDMMySQLCutoverSource{Original: original, Stage: stage}}
+	pod := fleetDMDestinationRecheckPod(record)
+	container := value(pod, "spec", "containers").([]any)[0].(object)
+	command := value(container, "command").([]any)[2].(string)
+	_, afterMarker, found := strings.Cut(command, "'"+fleetDMRecheckMarker+"'\n")
+	if !found {
+		t.Fatal("the read-only proof marker is missing")
+	}
+	const clock = `elapsed=0
+sleep() {
+	elapsed=$((elapsed + $1))
+	if [ "$elapsed" -gt 180 ]; then
+		printf 'proof can still read the marker\n'
+		exit 0
+	fi
+}
+`
+	output, err := exec.CommandContext(t.Context(), "/bin/sh", "-ec", clock+afterMarker).Output()
+	if err != nil || strings.TrimSpace(string(output)) != "proof can still read the marker" ||
+		value(pod, "spec", "activeDeadlineSeconds") != float64(720) {
+		t.Fatalf("the marker expired before the delayed storage proof: %q, %v", output, err)
+	}
+}
 
 func TestFleetDMRecoveredDestinationProbeAcceptsOnlyTheOwnedReadOnlyTarget(t *testing.T) {
 	stage, original := fleetDMStageCutoverFixture()
