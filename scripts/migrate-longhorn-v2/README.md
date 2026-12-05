@@ -24,6 +24,25 @@ It preserves both volumes. A verified copy resumes at detachment and fence
 readback. A different source, credential generation, or resource owner blocks
 recovery.
 
+## RustFS source observation
+
+Run `observe-rustfs-v2` on protected main with the node and database
+inputs empty. The running RustFS Deployment must use its single retained
+10 GiB V1 claim, and the Helm release must preserve that claim. The
+confirmation binds the current controller, RustFS process and API endpoint
+to the native Longhorn volume and CSI attachment. Observation makes no
+Kubernetes writes. The workflow needs GitHub access to verify its revision
+against main before and after the cluster reads.
+
+Use the confirmation in `stage-rustfs-v2:<digest>`. The staging job
+checks the same retained source and current three-domain capacity, then
+mounts only the empty 10 GiB V2 claim in a short-lived probe. It verifies
+the application UID can use the filesystem, removes the probe and reads
+back the detached destination. The journal binds the stage identities
+through interrupted attempts. After a RustFS restart, obtain a fresh
+observation of the same original claim, PV and Longhorn volume before
+resuming the stage.
+
 ## FleetDM MySQL staging
 
 Run `observe-fleetdm-mysql-v2` on protected main after the original provider
@@ -36,6 +55,21 @@ destination-only probe and proves the volume is detached.
 The stage record preserves the exact PVC, PV and Longhorn volume for the
 later cold copy. A terminal attempt can be resumed with the same verified
 source digest. Retain the original provider volume throughout the migration.
+
+FleetDM requires readable MySQL logs before starting the cutover. It opens
+another bounded stream for the exact MySQL process before scaling down. The
+offline copy requires both the MySQL shutdown message and the matching
+successful container exit. The journal preserves that proof before the held
+Pod is released.
+
+If a protected original-volume recovery completed before any copy started,
+use `resume-fleetdm-mysql-v2:<successful-original-recovery-run>`. The new run
+verifies the same serving database, original provider volume and detached V2
+stage. It preserves the recovered journal in an immutable snapshot before
+starting a new attempt. When MySQL recovered on a different node, the
+copy still runs on the original staging node. The workflow rechecks that
+its V2 runtime, CSI registrations, and original volume topology before
+pausing MySQL.
 
 ## Actual Budget backup restore
 
@@ -124,6 +158,21 @@ claim, retained process identity and TLS replication connection. It checks
 primary full-page writes, the absence of alternate tablespaces, and available
 WAL senders and replication slots on the standby. The result qualifies only the
 backup source. A completed backup and independent replay are separate checks.
+
+`backup-v2-database-stream` uses that confirmation on the same live source.
+Select the same database, leave `node` empty, and confirm with
+`backup-v2-database-stream:<database>:<confirmation>:<worker>`. The worker
+must be one of the three permanent production workers. The workflow qualifies
+one 5 GiB V2 claim for the streamed backup. It verifies the backup manifest and
+WAL before removing the credentialed copy Pod. It then qualifies a second
+5 GiB V2 claim for an isolated PostgreSQL replay and mounts the backup
+read-only. Both claims are retained for the database recovery gate.
+
+The workflow records each create before writing it and opens each Pod's
+release gate only after proving its storage and realized network policy.
+If a run stops at an ambiguous operation, preserve the recorded claims
+and assets for recovery. A new run cannot overwrite the journal. Both
+original claims and the database primary stay on the serving path.
 
 `repair-v1-reservation` selects the fixed original worker and requires
 `repair-longhorn-v1-reservation` on a first-attempt main dispatch. It admits the

@@ -36,13 +36,7 @@ func fleetDMShutdownFinalizerChanges(pod object, original fleetDMMySQLSource, ow
 			proveFleetDMMySQLShutdown(pod, original, release.requested, release.observed, release.log) != nil {
 			return nil, errFleetDMMySQLShutdown
 		}
-		remaining := slices.Delete(slices.Clone(raw), bound, bound+1)
-		return []object{
-			{"op": "test", "path": "/metadata/annotations/storage.platform.devantler.tech~1fleetdm-cutover-owner", "value": owner + ":" + source},
-			{"op": "test", "path": "/metadata/finalizers", "value": raw},
-			{"op": "replace", "path": "/metadata/finalizers", "value": remaining},
-			{"op": "remove", "path": "/metadata/annotations/storage.platform.devantler.tech~1fleetdm-cutover-owner"},
-		}, nil
+		return fleetDMShutdownReleaseEdits(raw, bound, owner+":"+source), nil
 	}
 	if value(pod, "metadata", "deletionTimestamp") != nil || bound >= 0 || currentOwner != nil ||
 		text(pod, "status", "phase") != "Running" || !ready(valueObject(pod, "status")) || !fleetDMOriginalRunningEpoch(pod, original) {
@@ -57,6 +51,31 @@ func fleetDMShutdownFinalizerChanges(pod object, original fleetDMMySQLSource, ow
 		{"op": "add", "path": "/metadata/finalizers", "value": append(slices.Clone(raw), fleetDMShutdownFinalizer)},
 		{"op": "add", "path": "/metadata/annotations", "value": annotations},
 	}, nil
+}
+
+// Recovery restarts the same retained writer. The copy path still requires
+// the original MySQL shutdown log before releasing the held Pod.
+func fleetDMExitedOriginalHoldChanges(pod object, original fleetDMMySQLSource, run, source string, requested, observed time.Time) ([]object, error) {
+	raw, _ := value(pod, "metadata", "finalizers").([]any)
+	index, err := fleetDMOwnedFinalizer(raw)
+	owner := run + ":" + source
+	if err != nil || index < 0 || !validBenchmarkOwner(run, source) ||
+		text(pod, "metadata", "resourceVersion") == "" || text(pod, "metadata", "annotations", fleetDMPauseOwner) != owner {
+		return nil, errFleetDMMySQLShutdown
+	}
+	if _, err := fleetDMMySQLExitTime(pod, original, requested, observed); err != nil {
+		return nil, err
+	}
+	return fleetDMShutdownReleaseEdits(raw, index, owner), nil
+}
+
+func fleetDMShutdownReleaseEdits(raw []any, index int, owner string) []object {
+	return []object{
+		{"op": "test", "path": "/metadata/annotations/storage.platform.devantler.tech~1fleetdm-cutover-owner", "value": owner},
+		{"op": "test", "path": "/metadata/finalizers", "value": raw},
+		{"op": "replace", "path": "/metadata/finalizers", "value": slices.Delete(slices.Clone(raw), index, index+1)},
+		{"op": "remove", "path": "/metadata/annotations/storage.platform.devantler.tech~1fleetdm-cutover-owner"},
+	}
 }
 
 func fleetDMOriginalRunningEpoch(pod object, original fleetDMMySQLSource) bool {

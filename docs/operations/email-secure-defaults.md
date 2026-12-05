@@ -35,6 +35,14 @@ was checked against the Stalwart v0.16.27 source. Production runs 1.2.1 since
 | Advertised services | MTA-STS policy for other mail servers | mode `testing`, lifetime seven days, the mail host only | Testing refuses nothing: a sender that cannot meet the policy still delivers. Upstream takes the hosts from its own MX list and lets the web interface change all three, so a drift would go unseen and no longer match the published record id. Read back exactly. A changed policy needs a new `_mta-sts` record id. |
 | HTTP | Upload endpoint | refused except at the maintainer's own upload URL | The endpoint ignores the JMAP permission list, and the access rule runs before sign-in, so it can only name the maintainer's account in the path. Another signed-in account can still store an unusable temporary upload there, counted against the maintainer's upload quota. On the first start of an empty store, before the account exists, uploads stay refused for everyone. |
 
+## MTA-STS enforcement
+
+After an external TLS report reaches the domain's report address, use
+`--mta-sts-enforce` for both setup and the drift check. Pair the new policy
+with a new `_mta-sts` record ID in the DNS endpoint, its admission rule and
+the rendered policy test. Use a fresh ID when rolling back to testing mode
+so senders refresh their cached policy.
+
 ## Web pages behind the GitHub sign-on
 
 People sign in with GitHub before they reach the mail server's own sign-in,
@@ -120,6 +128,29 @@ reload reopens the directory once Dex is reachable. If no administrator session
 is available, use the protected GitOps deployment to restart the mail server.
 Verify both GitHub sign-ins after the directory reopens.
 
+#### Keep native clients working
+
+Before enabling GitHub sign-in, verify IMAP and SMTP on the maintainer's native
+client using its Stalwart app password. App passwords also work for HTTP Basic
+clients using JMAP, CalDAV and CardDAV. They are checked against the local
+account even when GitHub sign-in is enabled or Dex is unavailable.
+
+The agent needs its own Stalwart app password for SMTP submission and read-only
+JMAP. While the local directory still serves, use an authorized administrator
+session to [create an app password for the existing agent account](https://stalw.art/docs/auth/accounts/manage/#add-an-app-password-or-api-key).
+Use `Inherit` permissions so it carries the account's existing grants and the
+SMTP recipient restrictions still apply. The maintainer saves the generated
+secret in the [agent mail Keychain item](../../scripts/verify-agent-mail/README.md).
+The ordinary directory password stays in OpenBao for recovery of the local setup.
+
+Require a pass from `go run ./scripts/verify-agent-mail -require-app-password`
+before and after activating GitHub sign-in. It checks allowed authenticated
+submission and rejected recipients and senders without sending a message. After
+activation, also verify the maintainer's native client. A restored mailbox
+datastore retains the app-password record. When rebuilding from configuration
+alone, enroll a new app password and update the Keychain before relying on agent
+mail again.
+
 ## Drift check
 
 `private-mail-bootstrap check --api-key --url http://<host>:8080` reads the serving
@@ -132,6 +163,20 @@ mail hostname, web hostname and webmail hostname flags as the setup.
 An account that is not declared, such as a person's second mailbox, does not stop the
 setup, and a start does not remove it. The check reports it, without its name, when
 nothing else differs.
+
+Declare the agent's mail aliases in `agentAliases` in the encrypted settings. Each
+alias belongs to the existing agent mailbox. SMTP still limits the agent to the
+maintainer when it signs in with the primary address or an alias.
+
+To make a new address the agent's sole primary address, set `agent` to the new
+local part and `agentPreviousName` to the previous primary local part. Leave
+`agentAliases` empty. Setup reuses the existing account ID, removes the promoted
+alias and binds the recipient restriction to the new address. Update the account
+name in the agent's Keychain item and verify SMTP and JMAP with the new address.
+For a protected rollback, install the rollback settings with the same bootstrap
+image before activation. Set `agent` to the original primary and
+`agentPreviousName` to the rollout primary. If the rollout primary was an alias
+before the rename, list it as the sole `agentAliases` entry in the rollback settings.
 
 It requires `settings.json`, `drift-api-key`, `relay-username` and
 `maintainer-aliases`. A dedicated namespaced store projects the key from OpenBao.
@@ -153,13 +198,12 @@ kubectl -n private-mail create job --from=cronjob/private-mail-drift-check "$job
 kubectl -n private-mail logs --follow --pod-running-timeout=5m "job/$job"
 ```
 
-A failed run is not retried. The `cronjob-failure-alert` detector
-([alerting](../dr/alerting.md)) reports a failed run within 15 minutes, no
-finished run for two and a half hours, and a CronJob that no longer exists. It
-posts them to the platform's alert webhook, which is Slack. Slack is no longer a
-channel to the maintainer, so until
-[#4683](https://github.com/devantler-tech/platform/issues/4683) moves the alerts
-to GitHub issues a drift is visible in the Job and in that channel only.
+A failed run is not retried. The mail alert publisher checks every 15 minutes
+for a failed run, two and a half hours without a finished run, or a missing
+CronJob. It opens or updates an issue in the Platform repository and records
+recovery on the same issue when a later scheduled run finishes successfully.
+Use the Job log to distinguish configuration drift from a check that could
+not run. The issue contains the alert state and no mail configuration details.
 
 ## Other outgoing mail
 

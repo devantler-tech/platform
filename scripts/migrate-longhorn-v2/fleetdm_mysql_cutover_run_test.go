@@ -50,7 +50,7 @@ func TestFleetDMWorkflowRequiresAnExactStageOrPreviousOwner(t *testing.T) {
 }
 
 func TestFleetDMOriginalRecoveryStopsAtTheClaimReleaseBoundary(t *testing.T) {
-	for _, phase := range []string{"stop-verified", "copy-requested", "copy-release-requested", "copy-verified", "copy-detached", "rebind-requested",
+	for _, phase := range []string{"stop-requested", "stop-verified", "copy-requested", "copy-release-requested", "copy-verified", "copy-detached", "rebind-requested",
 		"release-claims-requested", "claims-released", "replacement-bound", "writer-start-requested", "serving-v2"} {
 		t.Run(phase, func(t *testing.T) {
 			record := fleetDMCutoverRecord{Phase: phase}
@@ -61,7 +61,7 @@ func TestFleetDMOriginalRecoveryStopsAtTheClaimReleaseBoundary(t *testing.T) {
 			finish := advance
 			finish.Recovery = fleetDMOriginalRecoveryComplete
 			switch phase {
-			case "stop-verified", "copy-requested", "copy-release-requested", "copy-verified", "copy-detached", "rebind-requested":
+			case "stop-requested", "stop-verified", "copy-requested", "copy-release-requested", "copy-verified", "copy-detached", "rebind-requested":
 				if !validFleetDMOriginalRecovery(requested) || !record.acceptsOriginalRecovery(requested) ||
 					!requested.acceptsOriginalRecovery(advance) || !advance.acceptsOriginalRecovery(finish) ||
 					requested.acceptsOriginalRecovery(finish) || finish.acceptsOriginalRecovery(record) {

@@ -15,6 +15,17 @@ import (
 
 const driftCheck = "private-mail-drift-check"
 
+func TestMailAlertJournalPreflightAllowsVolumeProvisioning(t *testing.T) {
+	objects := render(t, "k8s/providers/hetzner/infrastructure/controllers")
+	spec := mapping(t, object(t, objects, "Job", "mail-alert-journal-preflight")["spec"])
+	if spec["activeDeadlineSeconds"] != nil {
+		t.Error("the journal preflight must remain eligible to run while its volume is provisioning")
+	}
+	if spec["backoffLimit"] != 3 {
+		t.Errorf("the journal preflight must retry failed probes with backoffLimit 3, got %v", spec["backoffLimit"])
+	}
+}
+
 // mailContainer returns one container of the rendered production mail server.
 func mailContainer(t *testing.T, objects []map[string]any, group, name string) map[string]any {
 	t.Helper()
@@ -240,6 +251,7 @@ func TestDriftCheckKeyUsesOneNamespacedStore(t *testing.T) {
 // else. The expected rules are whole, so that an added peer, port or rule, or a
 // dropped deny, is a failure.
 func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
+	const oidcEgress = "private-mail-oidc-egress"
 	objects := render(t, "k8s/providers/hetzner/apps")
 	policies := map[string]map[string]any{}
 	for _, item := range objects {
@@ -248,8 +260,8 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 			policies[stringField(t, metadata, "name")] = mapping(t, item["spec"])
 		}
 	}
-	if len(policies) != 2 || policies["private-mail"] == nil || policies[driftCheck] == nil {
-		t.Fatalf("only the server's and the check's policies may grant traffic in the mail namespace, got %d", len(policies))
+	if len(policies) != 3 || policies["private-mail"] == nil || policies[driftCheck] == nil || policies[oidcEgress] == nil {
+		t.Fatalf("the mail namespace needs exactly the server, drift check and Dex egress policies, got %d", len(policies))
 	}
 
 	tcp := func(ports ...string) any {
@@ -267,6 +279,27 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 	}
 	notPods := []any{"world", "host", "remote-node", "kube-apiserver", "ingress", "health", "init", "unmanaged"}
 	otherNamespaces := map[string]any{"matchExpressions": notIn("k8s:io.kubernetes.pod.namespace", "private-mail")}
+	dex := "dex.${domain}"
+	if want := map[string]any{
+		"endpointSelector": map[string]any{"matchLabels": map[string]any{"app": "private-mail"}},
+		"egress": []any{
+			map[string]any{
+				"toFQDNs": []any{map[string]any{"matchName": dex}},
+				"toPorts": []any{map[string]any{
+					"ports": []any{map[string]any{"port": "443", "protocol": "TCP"}}, "serverNames": []any{dex},
+				}},
+			},
+			map[string]any{
+				"toEndpoints": []any{map[string]any{"matchLabels": map[string]any{"k8s:io.kubernetes.pod.namespace": "kube-system", "k8s-app": "kube-dns"}}},
+				"toPorts": []any{map[string]any{
+					"ports": []any{map[string]any{"port": "53", "protocol": "UDP"}, map[string]any{"port": "53", "protocol": "TCP"}},
+					"rules": map[string]any{"dns": []any{map[string]any{"matchName": dex}}},
+				}},
+			},
+		},
+	}; !reflect.DeepEqual(policies[oidcEgress], want) {
+		t.Fatalf("only the mail server may use the restricted Dex egress and its DNS lookup\n got: %v\nwant: %v", policies[oidcEgress], want)
+	}
 
 	if want := map[string]any{
 		"endpointSelector": map[string]any{"matchLabels": map[string]any{"app": driftCheck}},

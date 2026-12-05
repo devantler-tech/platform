@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"maps"
+	"reflect"
 )
 
 const (
@@ -11,6 +13,64 @@ const (
 )
 
 var errFleetDMMySQLPause = errors.New("the exact FleetDM Helm release reconciliation fence is unverified")
+
+func (c client) pauseCurrentFleetDMRelease(ctx context.Context, record fleetDMCutoverRecord, preflight object) error {
+	expected := record.Witness.Original.HelmRelease
+	release, err := c.get(ctx, "helmrelease", fleetDMNamespace, fleetDMNamespace, false)
+	if err != nil {
+		return err
+	}
+	if !fleetDMPauseBasisUnchanged(preflight, release) {
+		return errFleetDMMySQLPause
+	}
+	for range 3 {
+		if fleetDMOwnedPause(release, expected, record.Run, record.Source) {
+			return nil
+		}
+		if (value(release, "spec", "suspend") != nil) != record.ExplicitHelmSuspend {
+			return errFleetDMMySQLPause
+		}
+		changes, err := fleetDMPauseReleaseChanges(release, expected, record.Run, record.Source)
+		if err != nil {
+			return err
+		}
+		if err := sourceCurrent(ctx, c.run, record.AttemptSource); err != nil {
+			return err
+		}
+		err = c.patch(ctx, "helmrelease", fleetDMNamespace, release, changes...)
+		if err == nil {
+			return nil
+		}
+		current, readErr := c.get(ctx, "helmrelease", fleetDMNamespace, fleetDMNamespace, false)
+		if readErr != nil {
+			return errors.Join(err, readErr)
+		}
+		if fleetDMOwnedPause(current, expected, record.Run, record.Source) {
+			return nil
+		}
+		if text(release, "metadata", "resourceVersion") == text(current, "metadata", "resourceVersion") ||
+			!fleetDMPauseBasisUnchanged(release, current) {
+			return err
+		}
+		release = current
+	}
+	return errFleetDMMySQLPause
+}
+
+// Helm can refresh status during source preflight or a pause retry. The
+// declarative release and its custody must remain unchanged across either read.
+func fleetDMPauseBasisUnchanged(previous, current object) bool {
+	if benchmarkIdentity(previous) != benchmarkIdentity(current) ||
+		!reflect.DeepEqual(value(previous, "spec"), value(current, "spec")) {
+		return false
+	}
+	for _, field := range []string{"generation", "annotations", "labels", "ownerReferences", "finalizers", "deletionTimestamp"} {
+		if !reflect.DeepEqual(value(previous, "metadata", field), value(current, "metadata", field)) {
+			return false
+		}
+	}
+	return true
+}
 
 func fleetDMPauseReleaseChanges(release object, expected benchmarkResource, run, source string) ([]object, error) {
 	status := valueObject(release, "status")

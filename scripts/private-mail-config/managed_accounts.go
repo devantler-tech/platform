@@ -66,6 +66,9 @@ func managedAccountIDs(raw []byte, v inputs) (map[string]string, string, error) 
 		return nil, "", errConfiguration
 	}
 	wanted := map[string]bool{v.Administrator: true, v.Maintainer: true, v.Agent: true}
+	if v.AgentPreviousName != "" {
+		wanted[v.AgentPreviousName] = true
+	}
 	ids := map[string]string{}
 	for _, account := range accounts {
 		name, nameOK := account["name"].(string)
@@ -87,10 +90,21 @@ func managedAccountIDs(raw []byte, v inputs) (map[string]string, string, error) 
 			return nil, "", errConfiguration
 		}
 		for _, alias := range aliases {
-			if !knownDomains[alias.Domain] || alias.Domain == target && wanted[alias.Name] && (!managed || alias.Name != name) {
+			promoted := v.AgentPreviousName != "" && managed && name == v.AgentPreviousName && alias.Name == v.Agent
+			retained := v.AgentPreviousName != "" && managed && name == v.Agent && alias.Name == v.AgentPreviousName &&
+				len(v.AgentAliases) == 1 && v.AgentAliases[0] == alias.Name
+			if !knownDomains[alias.Domain] || (alias.Domain == target && wanted[alias.Name] &&
+				(!managed || alias.Name != name) && !promoted && !retained) {
 				return nil, "", errConfiguration
 			}
 		}
+	}
+	if previous := ids[v.AgentPreviousName]; previous != "" {
+		if ids[v.Agent] != "" {
+			return nil, "", errConfiguration
+		}
+		ids[v.Agent] = previous
+		delete(ids, v.AgentPreviousName)
 	}
 	return ids, target, nil
 }

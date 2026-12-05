@@ -54,9 +54,12 @@ func TestAccessWorkflowRequiresASeparateMainOnlyOptIn(t *testing.T) {
 	if j.Steps[5].Run != strings.ReplaceAll(baseline.Run, "MAIL_STARTUP_SAMPLE", "MAIL_PROBE_STATE") || len(j.Steps[5].Env) != 2 || j.Steps[5].Env["KUBE_CONFIG"] != baseline.Env["KUBE_CONFIG"] || j.Steps[5].Env["HCLOUD_TOKEN"] != baseline.Env["HCLOUD_TOKEN"] {
 		t.Fatal("credential shell differs from tested isolation/cleanup contract")
 	}
-	for _, key := range []string{"GITHUB_REPOSITORY", "GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_RUN_ATTEMPT", "MAIL_ACCESS_CONFIRM", "valid"} {
+	for _, key := range []string{"GITHUB_REPOSITORY", "GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_RUN_ATTEMPT", "MAIL_ACCESS_CONFIRM", "valid", "valid-oidc"} {
 		env := map[string]string{"GITHUB_REPOSITORY": "devantler-tech/platform", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main", "GITHUB_RUN_ATTEMPT": "1", "MAIL_ACCESS_CONFIRM": "read-email-probe-state"}
-		if key != "valid" {
+		valid := key == "valid" || key == "valid-oidc"
+		if key == "valid-oidc" {
+			env["MAIL_ACCESS_CONFIRM"] = "read-email-oidc-provider"
+		} else if !valid {
 			env[key] = "unapproved"
 		}
 		cmd := exec.Command("/bin/bash", "--noprofile", "--norc", "-c", guard)
@@ -65,7 +68,7 @@ func TestAccessWorkflowRequiresASeparateMainOnlyOptIn(t *testing.T) {
 			cmd.Env = append(cmd.Env, name+"="+value)
 		}
 		out, e := cmd.CombinedOutput()
-		if len(out) != 0 || (e == nil) != (key == "valid") {
+		if len(out) != 0 || (e == nil) != valid {
 			t.Fatalf("dispatch guard %s: %v", key, e)
 		}
 	}

@@ -53,6 +53,31 @@ NAME="${config_map}" yq -r \
 [[ -s "${work}/schedule.sh" ]] || fail 'the Job references a missing schedule script'
 shellcheck -s sh "${work}/schedule.sh"
 
+# The verifier uses the existing scheduler service account and only mounts
+# its kagent-audience token into the read-only verification container.
+identity_job=$(yq -o=json -I=0 \
+  'select(.kind == "Job" and .metadata.name == "kagent-scheduler-identity-check")' "${work}/manifests.yaml")
+[[ -n "${identity_job}" ]] || fail 'the scheduler identity verification Job is missing'
+jq -e '.spec | .backoffLimit == 2147483647 and (has("activeDeadlineSeconds") | not) and
+  .template.spec.activeDeadlineSeconds == 120' <<<"${identity_job}" >/dev/null ||
+  fail 'a transient identity check failure could permanently fail the shared apps health check'
+jq -e '
+  .spec.template.spec |
+  .serviceAccountName == "schedule" and .automountServiceAccountToken == false and
+  ([.initContainers[] | .volumeMounts[]?.name] | index("invocation-token") | not) and
+  (.containers | length) == 1 and
+  any(.containers[];
+    .name == "verify" and .command == ["/bin/sh", "-ec"] and (.args | length) == 1 and
+    any(.env[]; .name == "KAGENT_TOKEN_FILE" and .value == "/invocation/token") and
+    any(.env[]; .name == "KAGENT_SCHEDULER_USER" and .value == "system:serviceaccount:agentic-engineer:schedule") and
+    any(.volumeMounts[]; .name == "invocation-token" and .mountPath == "/invocation" and .readOnly == true)) and
+  any(.volumes[]; .name == "invocation-token" and
+    .projected.sources == [{serviceAccountToken:{audience:"kagent-invocation",expirationSeconds:600,path:"token"}}])' \
+  <<<"${identity_job}" >/dev/null || fail 'the verification Job does not have the expected scoped identity'
+jq -er '.spec.template.spec.containers[0].args[0]' <<<"${identity_job}" >"${work}/identity.sh"
+shellcheck -s sh "${work}/identity.sh"
+! grep -Fq "\${" "${work}/identity.sh" || fail 'Flux can interpolate the verification script'
+
 # Flux recreates the Job when its mounted script changes.
 cp -R "${lane}" "${work}/changed-lane"
 yq -i '(.configMapGenerator[] | select(.name == "kagent-schedule-reconciler").literals[0]) += "\n# Check the ConfigMap hash changes with the script.\n"' \
@@ -93,8 +118,8 @@ request_id="$(yq "${container} | .env[] | select(.name == \"REQUEST_ID\") | .val
   fail 'kagent does not serve gRPC reflection, which grpcurl needs to read its API'
 
 # The stub records each call (method, request, flags) and answers from the scenario's files:
-# list-<n>.json for the nth ListScheduledRuns, create.json and update.json. A file holding `fail`
-# makes that call fail as grpcurl does on a gRPC error.
+# list-<n>.json for the nth ListScheduledRuns, create.json, update.json and executions.json.
+# A file holding `fail` makes that call fail as grpcurl does on a gRPC error.
 mkdir -p "${work}/bin"
 cat >"${work}/bin/grpcurl" <<'STUB'
 #!/usr/bin/env bash
@@ -106,9 +131,25 @@ printf '%s\n' "$*" >>"${dir}/flags"
 printf '%s\n' "${method}" >>"${dir}/calls"
 jq -c . >>"${dir}/requests"
 case "${method}" in
+  GetCurrentUser)
+    [[ " $* " == *' -expand-headers '* && " $* " == *' -rpc-header Authorization: Bearer ${KAGENT_INVOCATION_TOKEN} '* ]]
+    [[ "${KAGENT_INVOCATION_TOKEN:-}" == projected.token.fixture ]]
+    reply="${dir}/user.json"
+    ;;
   ListScheduledRuns) reply="${dir}/list-$(grep -c '^ListScheduledRuns$' "${dir}/calls").json" ;;
   CreateScheduledRun) reply="${dir}/create.json" ;;
   UpdateScheduledRun) reply="${dir}/update.json" ;;
+  GetTask)
+    [[ " $* " == *' -H a2a-version:1.0 '* ]] || {
+      printf 'missing A2A 1.0 protocol version\n' >&2
+      exit 1
+    }
+    reply="${dir}/task.json"
+    ;;
+  ListScheduledRunExecutions)
+    reply="${dir}/executions.json"
+    [[ -f "${reply}" ]] || { printf '%s\n' '{"executions":[]}'; exit 0; }
+    ;;
   *) printf 'unexpected method %s\n' "${method}" >&2; exit 1 ;;
 esac
 [[ -f "${reply}" ]] || { printf 'no reply for %s\n' "${method}" >&2; exit 1; }
@@ -133,7 +174,7 @@ run() {
   for name in NAME AGENT_NAMESPACE AGENT_NAME SCHEDULE TIME_ZONE PAUSED EXECUTION_TIMEOUT PROMPT; do
     environment+=("${name}=$(env_value "${name}")")
   done
-  env -i "${environment[@]}" "$@" sh "${work}/schedule.sh" >"${dir}/out" 2>&1 || status=$?
+  env -i "${environment[@]}" "$@" sh -e "${test_script:-${work}/schedule.sh}" >"${dir}/out" 2>&1 || status=$?
   printf '%s' "${status}"
 }
 # calls <scenario> <method>: how many times a scenario called one method.
@@ -152,6 +193,27 @@ schedule() {
 }
 # reply <schedule>: a create or update reply carrying one schedule.
 reply() { jq -c '{scheduledRun: .}' <<<"$1"; }
+
+# Identity verification must never reach schedule operations.
+principal='system:serviceaccount:agentic-engineer:schedule'
+printf 'projected.token.fixture' >"${work}/token"
+dir="$(scenario identity)"
+jq -cn --arg username "${principal}" '{claims:{username:$username}}' >"${dir}/user.json"
+[[ "$(test_script="${work}/identity.sh" run identity KAGENT_TOKEN_FILE="${work}/token" KAGENT_SCHEDULER_USER="${principal}")" == 0 ]] ||
+  fail "the projected identity check failed: $(cat "${dir}/out")"
+[[ "$(cat "${dir}/calls")" == GetCurrentUser ]] || fail 'the identity check called a schedule operation'
+grep -qx 'Kagent verified the configured scheduler identity' "${dir}/out" || fail 'the verified identity was not reported'
+! grep -Fq 'projected.token.fixture' "${dir}/flags" "${dir}/out" || fail 'the projected token reached arguments or output'
+
+dir="$(scenario identity-mismatch)"
+printf '%s\n' '{"claims":{"username":"default-user"}}' >"${dir}/user.json"
+[[ "$(test_script="${work}/identity.sh" run identity-mismatch KAGENT_TOKEN_FILE="${work}/token" KAGENT_SCHEDULER_USER="${principal}")" != 0 ]] ||
+  fail 'a different caller passed the identity check'
+[[ "$(cat "${dir}/calls")" == GetCurrentUser ]] || fail 'the identity mismatch called a schedule operation'
+
+[[ "$(test_script="${work}/identity.sh" run identity-no-token KAGENT_SCHEDULER_USER="${principal}")" != 0 ]] ||
+  fail 'an absent projected token passed the identity check'
+[[ ! -s "${work}/identity-no-token/calls" ]] || fail 'the identity check fell back to the default caller'
 
 # A missing schedule is created, once, with the manifest's config and the Job's request ID.
 dir="$(scenario missing)"
@@ -177,10 +239,114 @@ grep -q '^created scheduled run run-1: ' "${dir}/out" || fail "a create was not 
 # An equal schedule is left alone.
 dir="$(scenario equal)"
 jq -c '{scheduledRuns: [.], page: {nextPageToken: ""}}' <<<"$(schedule "${want}")" >"${dir}/list-1.json"
+cat >"${dir}/executions.json" <<'JSON'
+{"executions":[
+  {"id":"native-1","scheduledRunId":"run-1","scheduledTime":"2026-12-03T16:15:00Z","state":"SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED","completedAt":"2026-12-03T17:10:00Z","sessionId":"session-1","taskId":"task-1","prompt":"private-native-prompt"},
+  {"id":"manual-1","scheduledRunId":"run-1","manualRequestId":"manual-start","prompt":"private-manual-prompt"}
+]}
+JSON
 [[ "$(run equal)" == 0 ]] || fail "an equal schedule failed: $(cat "${dir}/out")"
 [[ "$(calls equal CreateScheduledRun)" == 0 && "$(calls equal UpdateScheduledRun)" == 0 ]] ||
   fail 'an equal schedule was written'
 grep -q '^unchanged scheduled run run-1: ' "${dir}/out" || fail "an unchanged schedule was not reported: $(cat "${dir}/out")"
+[[ "$(request equal ListScheduledRunExecutions)" == '{"scheduledRunId":"run-1","page":{"limit":20}}' ]] ||
+  fail 'the history read was not bounded to the reconciled schedule'
+sed -n 's/^Scheduler receipt //p' "${dir}/out" | jq -se '. == [{
+  schedule: "agentic-engineer-daily", scheduleId: "run-1", executionId: "native-1",
+  scheduledTime: "2026-12-03T16:15:00Z", state: "SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED",
+  completedAt: "2026-12-03T17:10:00Z", sessionId: "session-1", taskId: "task-1"
+}]' >/dev/null || fail 'the job did not report exactly the scheduled firing metadata'
+! grep -Eq 'manual-1|private-(native|manual)-prompt' "${dir}/out" ||
+  fail 'the job logged an interactive invocation or a prompt'
+[[ "$(calls equal GetTask)" == 0 ]] || fail 'the job read the task body for a successful or manual run'
+
+# An unavailable receipt read leaves successful schedule reconciliation successful.
+dir="$(scenario history-unavailable)"
+cp "${work}/equal/list-1.json" "${dir}/list-1.json"
+printf 'fail' >"${dir}/executions.json"
+[[ "$(run history-unavailable)" == 0 ]] || fail 'the receipt read invalidated reconciliation'
+grep -q '^Scheduler history unavailable for agentic-engineer-daily$' "${dir}/out" ||
+  fail 'the failed receipt read was not identified'
+! grep -q '^Scheduler receipt ' "${dir}/out" || fail 'a failed read emitted a receipt'
+
+# A successful API reply is still unusable if it contains another schedule's history.
+dir="$(scenario history-foreign)"
+cp "${work}/equal/list-1.json" "${dir}/list-1.json"
+jq '.executions[0].scheduledRunId = "run-2"' "${work}/equal/executions.json" >"${dir}/executions.json"
+[[ "$(run history-foreign)" == 0 ]] || fail 'foreign history invalidated reconciliation'
+grep -q '^Scheduler history unavailable for agentic-engineer-daily$' "${dir}/out" ||
+  fail 'the foreign history was not identified'
+! grep -q '^Scheduler receipt ' "${dir}/out" || fail 'the job reported a firing from another schedule'
+
+# A terminal native failure should link the exact task and report a category only.
+dir="$(scenario task-error)"
+cp "${work}/equal/list-1.json" "${dir}/list-1.json"
+jq '.executions[0].state = "SCHEDULED_RUN_EXECUTION_STATE_FAILED"' \
+  "${work}/equal/executions.json" >"${dir}/executions.json"
+cat >"${dir}/task.json" <<'JSON'
+{"id":"task-1","contextId":"session-1","status":{"state":"TASK_STATE_FAILED","message":{"parts":[{"text":"API Error: 400 {\"error\":{\"details\":{\"error_code\":\"claude_code_version_too_old\"}}} private-task-result"}]}}}
+JSON
+[[ "$(run task-error)" == 0 ]] || fail 'the error read invalidated reconciliation'
+[[ "$(request task-error GetTask)" == '{"tenant":"agentic-engineer/agentic-engineer","id":"task-1","historyLength":0}' ]] ||
+  fail 'the task read did not request exactly the linked task without its history'
+grep -q '^Scheduler task failure native-1: claude-client-version$' "${dir}/out" ||
+  fail 'the native failure did not have the expected classification'
+! grep -q 'private-task-result' "${dir}/out" || fail 'the job logged private task content'
+
+# The runtime can replace a verbose failure message with a generic status
+# while retaining the provider error in its last streamed artifact.
+dir="$(scenario task-provider-artifact)"
+cp "${work}/task-error/list-1.json" "${work}/task-error/executions.json" "${dir}/"
+cat >"${dir}/task.json" <<'JSON'
+{
+  "id":"task-1",
+  "contextId":"session-1",
+  "status":{"state":"TASK_STATE_FAILED","message":{"parts":[{"text":"Harness runtime execution failed"}]}},
+  "artifacts":[
+    {"parts":[{"text":"API Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"credit balance is too low\"}}"}]},
+    {"parts":[{"text":"API Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"details\":{\"error_code\":\"claude_code_key_creator_not_member\"},\"message\":\"private-provider-response\"}}"}]}
+  ]
+}
+JSON
+[[ "$(run task-provider-artifact)" == 0 ]] || fail 'the provider artifact invalidated reconciliation'
+grep -q '^Scheduler task failure native-1: claude-key-membership$' "${dir}/out" ||
+  fail 'the final provider artifact did not classify the generic task failure'
+! grep -q 'private-provider-response' "${dir}/out" || fail 'the job logged the provider response'
+
+dir="$(scenario task-provider-message)"
+cp "${work}/task-error/list-1.json" "${work}/task-error/executions.json" "${dir}/"
+jq '.artifacts[-1].parts[0].text = "API Error: 400 Your credit balance is too low. private-provider-message"' \
+  "${work}/task-provider-artifact/task.json" >"${dir}/task.json"
+[[ "$(run task-provider-message)" == 0 ]] || fail 'the provider message invalidated reconciliation'
+grep -q '^Scheduler task failure native-1: credit-or-spend-limit$' "${dir}/out" ||
+  fail 'the final provider message did not classify the generic task failure'
+! grep -q 'private-provider-message' "${dir}/out" || fail 'the job logged provider message text'
+
+dir="$(scenario task-ordinary-artifact)"
+cp "${work}/task-error/list-1.json" "${work}/task-error/executions.json" "${dir}/"
+jq '.artifacts[-1].parts[0].text = "Troubleshooting notes: claude_code_version_too_old"' \
+  "${work}/task-provider-artifact/task.json" >"${dir}/task.json"
+[[ "$(run task-ordinary-artifact)" == 0 ]] || fail 'the ordinary artifact invalidated reconciliation'
+grep -q '^Scheduler task failure native-1: unclassified$' "${dir}/out" ||
+  fail 'the job classified ordinary text or an earlier artifact as the provider failure'
+
+# A response from a different conversation cannot classify the scheduled failure.
+dir="$(scenario task-foreign)"
+cp "${work}/task-error/list-1.json" "${work}/task-error/executions.json" "${dir}/"
+jq '.contextId = "another-session"' "${work}/task-error/task.json" >"${dir}/task.json"
+[[ "$(run task-foreign)" == 0 ]] || fail 'the rejected task read invalidated reconciliation'
+grep -q '^Scheduler task failure native-1: unavailable$' "${dir}/out" ||
+  fail 'the response was not bound to the scheduled session'
+
+# A long history must not cause an unbounded number of task reads.
+dir="$(scenario task-bounded)"
+cp "${work}/task-error/list-1.json" "${work}/task-error/task.json" "${dir}/"
+jq '.executions[0] as $entry | .executions = [$entry,
+  ($entry | .id = "native-2" | .taskId = "task-2"),
+  ($entry | .id = "native-3" | .taskId = "task-3")]' \
+  "${work}/task-error/executions.json" >"${dir}/executions.json"
+[[ "$(run task-bounded)" == 0 && "$(calls task-bounded GetTask)" == 2 ]] ||
+  fail 'the scheduler read more than two recent failed tasks'
 
 # A schedule that differs, for example one paused or edited in the UI, is updated to the manifest.
 dir="$(scenario drifted)"
