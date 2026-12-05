@@ -92,15 +92,3 @@ spec:
           requests:
             cpu: 50m
             memory: 128Mi
-  postRenderStrategy: nohooks
-  postRenderers:
-    - kustomize:
-        patches:
-          - target:
-              kind: PersistentVolumeClaim
-              name: testkube-minio-pv-claim-testkube
-            patch: |
-              - op: add
-                path: /metadata/annotations
-                value:
-                  helm.sh/resource-policy: keep
