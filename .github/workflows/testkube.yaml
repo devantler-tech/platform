@@ -120,6 +120,18 @@ jobs:
       - name: Exercise the deployed public data products
         run: bash tests/testkube/run-data-product-e2e.sh
 
+      - name: Record disposable Testkube diagnostics
+        if: failure()
+        run: |
+          if [[ -s "${KUBECONFIG:-}" ]]; then
+            kubectl --context "$KUBE_CONTEXT" --namespace testkube --request-timeout=10s \
+              get pods,jobs
+            kubectl --context "$KUBE_CONTEXT" --namespace testkube --request-timeout=10s \
+              logs deployment/testkube-api-server --tail=100 |
+              awk '/cannot enqueue execution|failed to apply Postgres migrations/' |
+              sed -E 's#postgres(ql)?://[^[:space:]"]+#<redacted>#g'
+          fi
+
       - name: Retain the data product end-to-end results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
