@@ -633,6 +633,10 @@ run_case receipt-connection-reset fail connection-reset 15
 jq -e '.httpStatus == 0 and .curlExit == 56' "${scratch}/receipt-connection-reset/stdout" >/dev/null ||
   fail 'transport refusal lost its numeric curl exit'
 [[ $(wc -l <"${scratch}/receipt-connection-reset/urls") -eq 2 ]] || fail 'a dropped connection was not retried exactly once'
+# A shared mount can make temporary directories inherit set-group-ID.
+mkdir "${scratch}/shared-tmp"
+chmod g+s "${scratch}/shared-tmp"
+TMPDIR="${scratch}/shared-tmp" run_case private-scratch-on-shared-volume pass ''
 # One dropped connection recovers, and the accepted receipt still counts it.
 expected_urls=12
 for mode in connection-refused-once empty-reply-once connection-reset-once request-timeout-once edge-origin-error-once; do

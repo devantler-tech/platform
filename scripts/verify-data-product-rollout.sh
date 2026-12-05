@@ -132,7 +132,8 @@ done
 [[ "$timeout_seconds" =~ ^[1-9][0-9]{0,2}$ && "$timeout_seconds" -le 600 ]] || fail invalid_arguments 2
 for tool in kubectl jq curl yq; do command -v "$tool" >/dev/null || fail missing_dependency 2; done
 scratch=$(mktemp -d) || fail private_storage_unavailable
-chmod 700 "$scratch"
+# Kubernetes-writable volumes can pass set-group-ID to new directories.
+chmod u=rwx,go=,a-s "$scratch" || fail private_storage_unavailable
 readonly deadline=$((started_at + timeout_seconds))
 # One public fetch attempt may use a tenth of the budget, never less than five seconds.
 fetch_seconds=$((timeout_seconds / 10))
