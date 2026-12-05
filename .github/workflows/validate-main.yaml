@@ -44,8 +44,6 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/testkube.yaml # zizmor: ignore[self-repository]
-    with:
-      suite: data-product
 
   validate-webapp-compiler:
     name: 🧩 Compile WebApp with pinned KRO
