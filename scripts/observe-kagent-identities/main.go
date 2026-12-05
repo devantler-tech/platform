@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -55,6 +57,12 @@ type resource struct {
 		Artifact                 struct {
 			Revision string `json:"revision"`
 		} `json:"artifact"`
+		Inventory struct {
+			Entries []struct {
+				ID      string `json:"id"`
+				Version string `json:"v"`
+			} `json:"entries"`
+		} `json:"inventory"`
 	} `json:"status"`
 }
 
@@ -87,26 +95,46 @@ type snapshot struct {
 	Agents    []agentBinding `json:"agents"`
 }
 
-func verifiedRevision(ctx context.Context, read readFunc) (string, error) {
+type deployment struct {
+	revision string
+	agents   map[string]bool
+}
+
+func verifiedDeployment(ctx context.Context, read readFunc) (deployment, error) {
 	raw, err := read(ctx, sourcePath)
 	var source resource
 	if err != nil || json.Unmarshal(raw, &source) != nil || !source.currentCondition("Ready") ||
 		!source.currentCondition("SourceVerified") || !artifactPattern.MatchString(source.Status.Artifact.Revision) {
-		return "", errors.New("Flux source is not current and verified")
+		return deployment{}, errors.New("Flux source is not current and verified")
 	}
 	revision := source.Status.Artifact.Revision
 	raw, err = read(ctx, ownerPath)
 	var owner resource
 	if err != nil || json.Unmarshal(raw, &owner) != nil || !owner.currentCondition("Ready") ||
 		owner.Status.LastAppliedRevision != revision || owner.Status.LastAttemptedRevision != revision {
-		return "", errors.New("infrastructure is not Ready at the verified Flux revision")
+		return deployment{}, errors.New("infrastructure is not Ready at the verified Flux revision")
 	}
-	return revision, nil
+	agents := make(map[string]bool)
+	for _, entry := range owner.Status.Inventory.Entries {
+		id, namespaceMatches := strings.CutPrefix(entry.ID, "agentic-engineer_")
+		name, kindMatches := strings.CutSuffix(id, "_api.kagent.dev_Agent")
+		if !namespaceMatches || !kindMatches {
+			continue
+		}
+		if !namePattern.MatchString(name) || entry.Version != "v1alpha3" || agents[name] {
+			return deployment{}, errors.New("infrastructure Agent inventory has an ambiguous identity")
+		}
+		agents[name] = true
+	}
+	if len(agents) == 0 {
+		return deployment{}, errors.New("infrastructure Agent inventory is empty")
+	}
+	return deployment{revision: revision, agents: agents}, nil
 }
 
 func observe(ctx context.Context, read readFunc) (snapshot, error) {
 	var result snapshot
-	before, err := verifiedRevision(ctx, read)
+	before, err := verifiedDeployment(ctx, read)
 	if err != nil {
 		return result, err
 	}
@@ -120,7 +148,7 @@ func observe(ctx context.Context, read readFunc) (snapshot, error) {
 		Items []resource `json:"items"`
 	}
 	if err != nil || json.Unmarshal(raw, &list) != nil || list.Kind != "AgentList" ||
-		list.APIVersion != "api.kagent.dev/v1alpha3" || list.Metadata.Continue != "" || len(list.Items) == 0 {
+		list.APIVersion != "api.kagent.dev/v1alpha3" || list.Metadata.Continue != "" || len(list.Items) != len(before.agents) {
 		return result, errors.New("Agent inventory is absent or incomplete")
 	}
 	bindings := make([]agentBinding, 0, len(list.Items))
@@ -128,7 +156,7 @@ func observe(ctx context.Context, read readFunc) (snapshot, error) {
 	for _, agent := range list.Items {
 		meta := agent.Metadata
 		revision := agent.Status.LatestSuccessfulRevision
-		if meta.Namespace != "agentic-engineer" || !namePattern.MatchString(meta.Name) || !uidPattern.MatchString(meta.UID) ||
+		if meta.Namespace != "agentic-engineer" || !before.agents[meta.Name] || !uidPattern.MatchString(meta.UID) ||
 			meta.UID == "00000000-0000-0000-0000-000000000000" || names[meta.Name] || ids[meta.UID] ||
 			meta.Labels["kustomize.toolkit.fluxcd.io/name"] != "infrastructure" ||
 			meta.Labels["kustomize.toolkit.fluxcd.io/namespace"] != "flux-system" || !agent.currentCondition("Ready") ||
@@ -138,12 +166,12 @@ func observe(ctx context.Context, read readFunc) (snapshot, error) {
 		names[meta.Name], ids[meta.UID] = true, true
 		bindings = append(bindings, agentBinding{Namespace: meta.Namespace, Agent: meta.Name, UID: meta.UID, Revision: revision})
 	}
-	after, err := verifiedRevision(ctx, read)
-	if err != nil || before != after {
-		return result, errors.New("Flux changed during Agent identity readback")
+	after, err := verifiedDeployment(ctx, read)
+	if err != nil || before.revision != after.revision || !maps.Equal(before.agents, after.agents) {
+		return result, errors.New("Flux revision or Agent inventory changed during readback")
 	}
 	sort.Slice(bindings, func(i, j int) bool { return bindings[i].Agent < bindings[j].Agent })
-	return snapshot{Revision: before, Agents: bindings}, nil
+	return snapshot{Revision: before.revision, Agents: bindings}, nil
 }
 
 type boundedOutput struct{ buffer bytes.Buffer }

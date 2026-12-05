@@ -41,6 +41,15 @@ func TestRefuseUnboundIdentity(t *testing.T) {
 		"paginated list": func(f *fixture) {
 			f.agents = strings.Replace(f.agents, `"items":`, `"metadata":{"continue":"next"},"items":`, 1)
 		},
+		"missing owned agent": func(f *fixture) {
+			f.inventory += `,{"id":"agentic-engineer_agent-improver-claude_api.kagent.dev_Agent","v":"v1alpha3"}`
+		},
+		"unknown live agent": func(f *fixture) {
+			f.inventory = strings.ReplaceAll(f.inventory, "agentic-engineer_agentic-engineer_", "agentic-engineer_other-agent_")
+		},
+		"owner inventory drift": func(f *fixture) {
+			f.nextInventory = `{"id":"agentic-engineer_renamed-agent_api.kagent.dev_Agent","v":"v1alpha3"}`
+		},
 		"unmanaged identity": func(f *fixture) {
 			f.agents = strings.Replace(f.agents, `"kustomize.toolkit.fluxcd.io/name":"infrastructure"`,
 				`"kustomize.toolkit.fluxcd.io/name":"apps"`, 1)
@@ -106,19 +115,21 @@ func TestBoundKubernetesOutput(t *testing.T) {
 
 type fixture struct {
 	revision, applied, attempted, nextRevision, verified, agents string
+	inventory, nextInventory                                     string
 	sourceCalls, ownerCalls                                      int
 }
 
 func newFixture() *fixture {
 	revision := "latest@sha256:" + strings.Repeat("a", 64)
-	return &fixture{revision: revision, applied: revision, attempted: revision, nextRevision: revision, verified: "True", agents: fmt.Sprintf(
-		`{"apiVersion":"api.kagent.dev/v1alpha3","kind":"AgentList","items":[{
+	return &fixture{revision: revision, applied: revision, attempted: revision, nextRevision: revision, verified: "True",
+		inventory: `{"id":"agentic-engineer_agentic-engineer_api.kagent.dev_Agent","v":"v1alpha3"}`, agents: fmt.Sprintf(
+			`{"apiVersion":"api.kagent.dev/v1alpha3","kind":"AgentList","items":[{
 			"metadata":{"name":"agentic-engineer","namespace":"agentic-engineer","uid":"11111111-2222-4333-8444-555555555555","generation":4,"labels":{
 				"kustomize.toolkit.fluxcd.io/name":"infrastructure","kustomize.toolkit.fluxcd.io/namespace":"flux-system"}},
 			"spec":{"prompt":"private input"},
 			"status":{"observedGeneration":4,"desiredRevision":%q,"latestSuccessfulRevision":%q,
 				"conditions":[{"type":"Ready","status":"True","observedGeneration":4,"message":"private error"}]}}]}`,
-		strings.Repeat("c", 64), strings.Repeat("c", 64))}
+			strings.Repeat("c", 64), strings.Repeat("c", 64))}
 }
 
 func (f *fixture) read(_ context.Context, path string) ([]byte, error) {
@@ -133,8 +144,12 @@ func (f *fixture) read(_ context.Context, path string) ([]byte, error) {
 			{"type":"Ready","status":"True","observedGeneration":8},{"type":"SourceVerified","status":%q,"observedGeneration":8}]}}`, revision, f.verified), nil
 	case ownerPath:
 		f.ownerCalls++
+		inventory := f.inventory
+		if f.ownerCalls > 1 && f.nextInventory != "" {
+			inventory = f.nextInventory
+		}
 		return fmt.Appendf(nil, `{"metadata":{"generation":3},"status":{"observedGeneration":3,"lastAppliedRevision":%q,"lastAttemptedRevision":%q,
-			"conditions":[{"type":"Ready","status":"True","observedGeneration":3}]}}`, f.applied, f.attempted), nil
+			"inventory":{"entries":[%s]},"conditions":[{"type":"Ready","status":"True","observedGeneration":3}]}}`, f.applied, f.attempted, inventory), nil
 	case agentsPath:
 		if f.agents == "" {
 			return nil, errors.New("list was denied")
