@@ -82,6 +82,8 @@ func main() {
 		authorization = authorizeCorootApplicationObservation(os.Getenv)
 	case observeSPIREOrphan, retireSPIREOrphan:
 		_, authorization = authorizeSPIREOrphan(os.Getenv, operation)
+	case observeAbsentProviderOperation, retireAbsentProviderOperation:
+		_, _, authorization = authorizeAbsentProviderMetadata(os.Getenv, operation)
 	case fleetDMMySQLObservationOperation:
 		authorization = authorizeFleetDMMySQLObservation(os.Getenv)
 	case rustFSObserveOperation:
@@ -449,6 +451,16 @@ func main() {
 		} else {
 			fmt.Printf("SPIRE_ORPHAN=RETIRED provider=ABSENT retainedPV=VERIFIED claimAbsent=%t\n", retired)
 		}
+		return
+	}
+	if operation == observeAbsentProviderOperation || operation == retireAbsentProviderOperation {
+		c := client{run: execute, context: "admin@prod"}
+		receipt, err := dispatchAbsentProviderMetadata(ctx, c, os.Getenv, operation)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Absent provider metadata verification held")
+			os.Exit(1)
+		}
+		fmt.Println(receipt)
 		return
 	}
 	if operation == observeCorootClickHouseOperation {
