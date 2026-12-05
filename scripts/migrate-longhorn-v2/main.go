@@ -118,6 +118,8 @@ func main() {
 		_, authorization = authorizeOpenBaoStageRetirement(os.Getenv)
 	case cnpgArchiveProofOperation:
 		authorization = authorizeCNPGArchiveProof(os.Getenv)
+	case observeCNPGProofRetirementOperation, retireCNPGProofOperation:
+		_, _, authorization = authorizeCNPGProofRetirement(os.Getenv, operation)
 	case umamiArchiveIsolationResumeOperation:
 		_, authorization = authorizeUmamiArchiveIsolationResume(os.Getenv)
 	case umamiArchiveDataResumeOperation:
@@ -173,6 +175,30 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 110*time.Minute)
 	defer cancel()
+	if operation == observeCNPGProofRetirementOperation || operation == retireCNPGProofOperation {
+		target, digest, err := authorizeCNPGProofRetirement(os.Getenv, operation)
+		if err == nil {
+			source, run := os.Getenv("GITHUB_SHA"), os.Getenv("GITHUB_RUN_ID")
+			if operation == observeCNPGProofRetirementOperation {
+				c := client{run: cnpgProofRetirementReadCommand, context: "admin@prod"}
+				var phase string
+				digest, phase, err = observeCNPGProofRetirement(ctx, c, target, source, run)
+				if err == nil {
+					fmt.Printf("CNPG_PROOF_RETIREMENT=OBSERVED database=%s phase=%s digest=%s writes=0\n", target, phase, digest)
+					return
+				}
+			} else {
+				c := client{run: execute, context: "admin@prod"}
+				err = runCNPGProofRetirement(ctx, c, target, digest, source, run)
+				if err == nil {
+					fmt.Printf("CNPG_PROOF_RETIREMENT=VERIFIED database=%s recoveredVolumesRemoved=1 servingArchive=VERIFIED originalProof=PRESERVED\n", target)
+					return
+				}
+			}
+		}
+		fmt.Fprintln(os.Stderr, "Database recovery proof retirement held:", err)
+		os.Exit(1)
+	}
 	if operation == detachedV1SourceOperation {
 		c := client{run: detachedV1SourceReadCommand, context: "admin@prod"}
 		receipt, err := c.observeDetachedV1Source(ctx, os.Getenv("GITHUB_SHA"), detachedVolume)
