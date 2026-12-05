@@ -139,6 +139,11 @@ case "${method}" in
   *) printf 'unexpected method %s\n' "${method}" >&2; exit 1 ;;
 esac
 [[ -f "${reply}" ]] || { printf 'no reply for %s\n' "${method}" >&2; exit 1; }
+if [[ "${method}" == GetScheduledRun && -f "${dir}/predecessor-status" ]]; then
+  [[ " $* " == *' -format-error '* ]] || exit 1
+  cat "${reply}" >&2
+  exit "$(cat "${dir}/predecessor-status")"
+fi
 if [[ "$(cat "${reply}")" == fail ]]; then
   printf 'ERROR:\n  Code: Unavailable\n  Message: connection refused\n' >&2
   exit 1
@@ -225,6 +230,34 @@ done
 [[ "$(run retired-predecessor "${replacement[@]}")" == 0 &&
 "$(request retired-predecessor GetScheduledRun)" == '{"scheduledRunId":"run-legacy"}' &&
 "$(calls retired-predecessor CreateScheduledRun)" == 1 ]] || fail 'a verified retirement did not allow the successor'
+
+# A rebuild can lack the historical row even after the protected cutover.
+# Require both the exact reviewed retirement and grpcurl's typed NotFound.
+for name in rebuilt verified-unavailable forged-not-found missing-retirement wrong-retirement same-name-still-live invalid-inventory; do
+  dir="$(scenario "${name}")"
+  printf '%s\n' '{"scheduledRuns":[]}' >"${dir}/list-1.json"
+  printf '%s\n' 69 >"${dir}/predecessor-status"
+  printf '%s\n' '{"code":5,"message":"not found"}' >"${dir}/predecessor.json"
+  reply "$(schedule "${want}" run-successor)" >"${dir}/create.json"
+done
+printf '%s\n' 78 >"${work}/verified-unavailable/predecessor-status"
+printf '%s\n' '{"code":14,"message":"temporarily unavailable"}' >"${work}/verified-unavailable/predecessor.json"
+printf '%s\n' 1 >"${work}/forged-not-found/predecessor-status"
+printf '%s\n' '{}' >"${work}/invalid-inventory/list-1.json"
+jq -cn --argjson row "$(jq -c 'del(.deletedAt)' <<<"${predecessor}")" '{scheduledRuns:[$row]}' >"${work}/same-name-still-live/list-1.json"
+retirement=KAGENT_RETIRED_PREDECESSOR_ID=run-legacy
+[[ "$(run rebuilt "${replacement[@]}" "${retirement}")" == 0 &&
+"$(calls rebuilt CreateScheduledRun)" == 1 ]] || fail 'a confirmed retirement and typed NotFound did not allow bootstrap'
+for name in verified-unavailable forged-not-found same-name-still-live missing-retirement wrong-retirement invalid-inventory unretired-predecessor; do
+  case "${name}" in
+    missing-retirement) confirmation=KAGENT_RETIRED_PREDECESSOR_ID= ;;
+    wrong-retirement) confirmation=KAGENT_RETIRED_PREDECESSOR_ID=different-schedule ;;
+    *) confirmation="${retirement}" ;;
+  esac
+  [[ "$(run "${name}" "${replacement[@]}" "${confirmation}")" != 0 &&
+  "$(calls "${name}" CreateScheduledRun)" == 0 &&
+  "$(calls "${name}" UpdateScheduledRun)" == 0 ]] || fail "an unsafe bootstrap attempted a schedule write: ${name}"
+done
 
 token_file="${work}/scheduler-token"
 printf '%s\n' 'projected.token.fixture' >"${token_file}"
@@ -457,9 +490,10 @@ set -eu
 jq -cn --arg name "$NAME" --arg agent "$AGENT_NAME" --arg namespace "$AGENT_NAMESPACE" \
   --arg schedule "$SCHEDULE" --argjson paused "$PAUSED" --arg zone "$TIME_ZONE" \
   --arg predecessor "$KAGENT_PREDECESSOR_ID" --arg old_agent "$KAGENT_PREDECESSOR_AGENT" \
+  --arg retired "$KAGENT_RETIRED_PREDECESSOR_ID" \
   --arg request "$REQUEST_ID" --arg prompt "$PROMPT" \
   '{name:$name,agent:$agent,namespace:$namespace,schedule:$schedule,paused:$paused,zone:$zone,request:$request,
-    prompt:$prompt,predecessor:$predecessor,oldAgent:$old_agent}'
+    prompt:$prompt,predecessor:$predecessor,oldAgent:$old_agent,retired:$retired}'
 STUB
 claude_entrypoint="$(jq -er '.args[0]' <<<"${claude_container}")"
 shellcheck -s sh - <<<"${claude_entrypoint}"
@@ -481,8 +515,14 @@ jq -es '
     .paused and .zone == "Europe/Copenhagen" and .namespace == "agentic-engineer" and
     (.request == ("claude-job-1-" + $entry)) and (.prompt | contains($entry))) and
     (map(.predecessor) | unique | length) == 3 and
+    all(.[]; .retired == "" or .retired == .predecessor) and
     all(.[]; .predecessor | test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"))
 ' <<<"${claude_entries}" >/dev/null || fail 'the Claude Job changed a schedule, enabled a dispatch, or lost its task identity'
+rebuilt_entries="$(SCHEDULE_ENTRIES='daily-ai-assistant|agent-engineer-claude-subscription|50 * * * *|true|old-schedule|old-agent|old-schedule' \
+  AGENT_NAMESPACE=agentic-engineer TIME_ZONE=Europe/Copenhagen JOB_UID=claude-job-1 \
+  TEST_RECONCILER="${work}/record-claude-entry.sh" sh -ec "${claude_entrypoint}")"
+jq -e '.predecessor == "old-schedule" and .retired == .predecessor' \
+  <<<"${rebuilt_entries}" >/dev/null || fail 'the Claude Job dropped the reviewed retirement ID'
 
 # The approved API state checks use a separate paused schedule with the projected workload token.
 jq -e '

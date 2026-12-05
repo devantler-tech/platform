@@ -44,9 +44,38 @@ configMapGenerator:
             fi
           fi
           call() {
-            rpc -plaintext -emit-defaults -max-time 30 -d @ \
-              "$api" "kagent.api.v1.ScheduledRunService/$1"
+            method=$1
+            shift
+            rpc -plaintext -emit-defaults -max-time 30 "$@" -d @ \
+              "$api" "kagent.api.v1.ScheduledRunService/$method"
           }
+          verify_predecessor() (
+            predecessor_id=$(printenv KAGENT_PREDECESSOR_ID || true)
+            predecessor_agent=$(printenv KAGENT_PREDECESSOR_AGENT || true)
+            retired_id=$(printenv KAGENT_RETIRED_PREDECESSOR_ID || true)
+            if [ -z "$predecessor_id$predecessor_agent$retired_id" ]; then
+              return 0
+            fi
+            if [ -z "$predecessor_id" ] || [ -z "$predecessor_agent" ] || [ "$predecessor_agent" = "$AGENT_NAME" ]; then
+              return 1
+            fi
+            request=$(jq -cn --arg id "$predecessor_id" '{scheduledRunId: $id}') || return 1
+            status=0
+            predecessor=$(printf '%s\n' "$request" | call GetScheduledRun -format-error 2>&1) || status=$?
+            if [ "$status" -eq 0 ]; then
+              printf '%s\n' "$predecessor" | jq -e --arg id "$predecessor_id" --arg name "$NAME" \
+                --arg namespace "$AGENT_NAMESPACE" --arg agent "$predecessor_agent" '
+                .scheduledRun | .id == $id and .config.name == $name and .config.paused == true and
+                .agent == {namespace: $namespace, name: $agent} and (.deletedAt | type == "string" and length > 0)
+              ' >/dev/null 2>&1
+              return $?
+            fi
+            # A replacement database has no tombstones. Only a predecessor
+            # already confirmed retired in the reviewed manifest may be absent.
+            # grpcurl uses 64 + the gRPC status code (5 for NotFound).
+            [ "$retired_id" = "$predecessor_id" ] && [ "$status" -eq 69 ] &&
+              printf '%s\n' "$predecessor" | jq -es 'length == 1 and (.[0] | .code == 5)' >/dev/null 2>&1
+          )
           # Read the terminal status of at most two recent failed tasks. Keep
           # the raw task response out of logs even when parsing fails.
           report_failures() {
@@ -121,7 +150,9 @@ configMapGenerator:
             page=$(jq -n --arg token "$token" '{page: {limit: 100, pageToken: $token}}' |
               call ListScheduledRuns)
             runs=$(printf '%s' "$runs" |
-              jq --argjson page "$page" '. + ($page.scheduledRuns // [])')
+              jq --argjson page "$page" '
+                if ($page.scheduledRuns | type) == "array" then . + $page.scheduledRuns
+                else error("invalid schedule list") end')
             token=$(printf '%s' "$page" | jq -r '.page.nextPageToken // ""')
             [ -n "$token" ] || break
           done
@@ -131,20 +162,9 @@ configMapGenerator:
             0)
               # kagent cannot change a schedule's Agent. Before seeding its
               # successor, verify retirement of the exact paused predecessor.
-              predecessor_id=$(printenv KAGENT_PREDECESSOR_ID || true)
-              predecessor_agent=$(printenv KAGENT_PREDECESSOR_AGENT || true)
-              if [ -n "$predecessor_id$predecessor_agent" ]; then
-                if [ -z "$predecessor_id" ] || [ -z "$predecessor_agent" ] || [ "$predecessor_agent" = "$AGENT_NAME" ] ||
-                  ! predecessor=$(jq -cn --arg id "$predecessor_id" '{scheduledRunId: $id}' |
-                    call GetScheduledRun 2>/dev/null) ||
-                  ! printf '%s\n' "$predecessor" | jq -e --arg id "$predecessor_id" --arg name "$NAME" \
-                    --arg namespace "$AGENT_NAMESPACE" --arg agent "$predecessor_agent" '
-                    .scheduledRun | .id == $id and .config.name == $name and .config.paused == true and
-                    .agent == {namespace: $namespace, name: $agent} and (.deletedAt | type == "string" and length > 0)
-                  ' >/dev/null; then
-                  printf 'Kagent could not verify the retired predecessor for %s\n' "$NAME" >&2
-                  exit 1
-                fi
+              if ! verify_predecessor; then
+                printf 'Kagent could not verify the retired predecessor for %s\n' "$NAME" >&2
+                exit 1
               fi
               created=$(jq -n --argjson agent "$agent" --arg id "$REQUEST_ID" --argjson config "$want" \
                 '{agent: $agent, requestId: $id, config: $config}' | call CreateScheduledRun)
