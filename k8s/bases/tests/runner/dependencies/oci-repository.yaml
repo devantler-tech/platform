@@ -1,0 +1,15 @@
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: testkube
+  namespace: testkube
+spec:
+  interval: 60m
+  url: oci://us-east1-docker.pkg.dev/testkube-cloud-372110/testkube/testkube
+  ref:
+    # Testkube 2.16.0, shared with the hosted fixture.
+    digest: sha256:f514a88d4bdc157871912e36df300f080cd4587175d51382f111f6973acb7e7d
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy

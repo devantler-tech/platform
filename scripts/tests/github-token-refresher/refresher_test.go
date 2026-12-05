@@ -79,7 +79,7 @@ var workloads = []workload{
 		},
 	},
 	{
-		leaf + "/crossplane-github", apps + "github-config-token", "crossplane-github", "github-config", "github-config",
+		leaf + "/crossplane-github", apps + "github-config", "crossplane-github", "github-config", "github-config",
 		"brokered-github-credentials", `{credentials: ({token: .token, owner: "devantler-tech"} | tojson)}`,
 		func(t string) map[string]string {
 			return map[string]string{"credentials": b64(`{"token":"` + t + `","owner":"devantler-tech"}`)}
@@ -107,7 +107,9 @@ func build(t *testing.T, dir string) []map[string]any {
 		if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
 			t.Fatal(err)
 		}
-		docs = append(docs, doc)
+		if doc != nil {
+			docs = append(docs, doc)
+		}
 	}
 	return docs
 }
@@ -737,14 +739,14 @@ func TestManifests(t *testing.T) {
 	for file, entry := range map[string]string{
 		agents + "claude-api/kustomization.yaml":          "\n  - github-token\n",
 		agents + "claude-subscription/kustomization.yaml": "\n  - github-token\n",
-		apps + "kustomization.yaml":                       "\n  - github-config-token/\n",
+		apps + "kustomization.yaml":                       "\n  - github-config/\n",
 	} {
 		if raw, err := os.ReadFile(file); err != nil || !bytes.Contains(raw, []byte(entry)) {
 			t.Errorf("%s does not deploy %s (%v)", file, strings.TrimSpace(entry), err)
 		}
 	}
 	// Crossplane's provider would work anonymously with a missing key or a document without a token.
-	for _, doc := range build(t, apps+"github-config-token") {
+	for _, doc := range build(t, apps+"github-config") {
 		if doc["kind"] == "Secret" {
 			data, _ := doc["stringData"].(map[string]any)
 			first, ok := data["credentials"].(string)
@@ -758,7 +760,7 @@ func TestManifests(t *testing.T) {
 	for _, w := range workloads {
 		allowed := map[string]int{filepath.Clean(w.destination): 2, filepath.Clean(w.refresher): 1}
 		if w.identity != "crossplane-github" {
-			allowed[filepath.Join(filepath.Dir(w.destination), "egress-policy-github.yaml")] = 1
+			allowed[filepath.Join(filepath.Dir(w.destination), "kustomization.yaml")] = 1
 		}
 		named := map[string]int{}
 		err = filepath.WalkDir(k8s, func(path string, d os.DirEntry, err error) error {
