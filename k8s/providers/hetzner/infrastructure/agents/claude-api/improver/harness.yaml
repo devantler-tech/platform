@@ -1,0 +1,26 @@
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Harness
+metadata:
+  name: claude-api-improver
+  namespace: agentic-engineer
+spec:
+  workload:
+    image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:7548e6aa764de8b76e7bbc28a4e5aa6c621c154314f6b41d8f847376ff1d002e
+  substrate:
+    workerPoolRef:
+      name: agentic-engineer
+    snapshotPolicy:
+      location: gs://ate-snapshots/agent-improver-claude-api/
+  env:
+    # Leave disabled until the signed canary launcher is deployed and the
+    # two approved UTC entries can be bound to the scheduled executions.
+    - name: LANE_CLAUDE_API_CANARY_STARTS
+      value: ""
+    - name: LANE_CLAUDE_API_CANARY_SCHEDULE_ID
+      value: "b4727453-b19c-4e6c-aa14-e3bbcd388010"
+    - name: LANE_MEMORY_STORE_BINDINGS
+      value: >-
+        [
+          {"agent":"agentic-engineer/agent-improver-claude-api","role":"agent-improver","origin":"http://agent-improver-claude-api-lane-store.agentic-engineer.svc.cluster.local:8080"}
+        ]

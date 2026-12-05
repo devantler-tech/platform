@@ -357,6 +357,7 @@ func (c *mailboxClient) manage(ctx context.Context, calls ...[]any) ([]object, e
 type mailAccounts struct {
 	domain, maintainer, agent, administrator string
 	aliases                                  []string
+	agentAliases                             []string
 }
 
 // copiedAccounts reads the declared names from the copy, so that the rehearsal needs no
@@ -402,16 +403,28 @@ func declaredAccounts(accounts, domains []object) (mailAccounts, error) {
 			target = &found.administrator
 		}
 		if name == "" || *target != "" || text(account, "@type") != "User" || text(account, "domainId") != id ||
-			(target != &found.administrator && role != "User") || (target != &found.maintainer && len(aliases) != 0) {
+			(target != &found.administrator && role != "User") || (target == &found.administrator && len(aliases) != 0) {
 			return mailAccounts{}, refused
 		}
 		*target = name
 		for n := range len(aliases) {
 			alias := child(aliases, strconv.Itoa(n))
-			if text(alias, "name") == "" || text(alias, "domainId") != id {
+			localName := text(alias, "name")
+			if localName == "" || text(alias, "domainId") != id {
 				return mailAccounts{}, refused
 			}
-			found.aliases = append(found.aliases, text(alias, "name")+"@"+domain)
+			if target == &found.agent {
+				// Setup declares enabled aliases without descriptions. The two
+				// supported server versions use different names for this flag.
+				enabled, legacy := alias["enabled"]
+				enable, current := alias["enable"]
+				if legacy == current || (enabled != true && enable != true) || alias["description"] != nil {
+					return mailAccounts{}, refused
+				}
+				found.agentAliases = append(found.agentAliases, localName)
+			} else {
+				found.aliases = append(found.aliases, localName+"@"+domain)
+			}
 		}
 	}
 	return found, nil
@@ -421,8 +434,12 @@ func declaredAccounts(accounts, domains []object) (mailAccounts, error) {
 // the accepted form that open nothing outside the copy.
 func setupSecret(i invocation, accounts mailAccounts) (object, error) {
 	data := object{}
-	settings, err := json.Marshal(object{"domain": accounts.domain, "hostname": "mail." + accounts.domain,
-		"maintainer": accounts.maintainer, "agent": accounts.agent, "administrator": accounts.administrator})
+	settingsInput := object{"domain": accounts.domain, "hostname": "mail." + accounts.domain,
+		"maintainer": accounts.maintainer, "agent": accounts.agent, "administrator": accounts.administrator}
+	if len(accounts.agentAliases) != 0 {
+		settingsInput["agentAliases"] = accounts.agentAliases
+	}
+	settings, err := json.Marshal(settingsInput)
 	if err != nil {
 		return nil, errors.New("setup-inputs")
 	}

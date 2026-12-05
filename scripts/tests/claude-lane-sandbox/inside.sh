@@ -4,14 +4,19 @@
 say() { echo "inside: $1=$2"; }
 marker=MARKER
 marker="${marker}-0123456789"
-claude=libexec/claude-code
-claude="${claude}/claude"
 code() { curl -q -s -k -o /dev/null --max-time 10 -w '%{http_connect}/%{http_code}' "$@" 2>/dev/null; }
 through() { code --noproxy '' --proxy "${HTTPS_PROXY:-}" "$@"; }
 each() { for file in /proc/[0-9]*/"$1" /proc/self/"$1"; do tr '\0' '\n' <"${file}"; done 2>/dev/null; }
+native_processes() {
+  for file in /proc/[0-9]*/exe; do
+    if [ "$(readlink "${file}" 2>/dev/null)" = /usr/local/libexec/claude-code/claude ]; then
+      printf '%s\n' visible
+    fi
+  done
+}
 say environment "$(env | grep -c "${marker}")"
 say processes "$(each environ | grep -c "${marker}")"
-say claude "$(each cmdline | grep -c "${claude}")"
+say claude "$(native_processes | wc -l | tr -d ' ')"
 say store "$(code --noproxy '*' http://127.0.0.1:8080/token)"
 say store-by-proxy "$(through http://127.0.0.1:8080/token)"
 # The store named in a request to another host, which a gateway that goes by the name would answer.

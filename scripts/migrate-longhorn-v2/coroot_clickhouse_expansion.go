@@ -13,7 +13,7 @@ import (
 
 const (
 	corootClickHouseSourceGiB            = 35
-	corootClickHouseMaximumGiB           = 43
+	corootClickHouseMaximumGiB           = 47
 	corootClickHouseResizeMargin         = 256 << 20
 	corootClickHouseExpandOperation      = "expand-coroot-v2-clickhouse-source"
 	corootClickHouseExpansionObservation = "observe-coroot-v2-clickhouse-expansion"
@@ -25,28 +25,30 @@ var errCorootClickHouseExpansion = errors.New("the minimum ClickHouse source exp
 
 func corootClickHouseExpansionSize(row corootClickHouseMergeHeadroom) (uint64, error) {
 	if row.SourceBytes == nil || row.LimitBytes == nil || row.UnreservedBytes == nil || row.DiskBytes == nil ||
-		row.PoolTasks == nil || row.PoolSize == nil || *row.PoolSize < 2 || *row.PoolTasks > 1 ||
-		row.PostponedUnix == 0 || row.ObservedUnix < row.PostponedUnix || row.ObservedUnix-row.PostponedUnix > 15 {
-		return 0, errCorootClickHouseExpansion
+		row.PoolTasks == nil || row.PoolSize == nil || *row.PoolSize < 2 || *row.PoolTasks > 1 {
+		return 0, fmt.Errorf("%w: merge headroom fields are incomplete or the background pool is busy", errCorootClickHouseExpansion)
+	}
+	if row.PostponedUnix == 0 || row.ObservedUnix < row.PostponedUnix || row.ObservedUnix-row.PostponedUnix > 15 {
+		return 0, fmt.Errorf("%w: the last postponement is outside the measurement window", errCorootClickHouseExpansion)
 	}
 	source, limit, free, disk := *row.SourceBytes, *row.LimitBytes, *row.UnreservedBytes, *row.DiskBytes
 	if disk < (corootClickHouseSourceGiB-1)*recoveryGiB || disk > corootClickHouseSourceGiB*recoveryGiB ||
 		source <= limit || source > disk || free > disk {
-		return 0, errCorootClickHouseExpansion
+		return 0, fmt.Errorf("%w: the measured parts or filesystem do not match the retained source", errCorootClickHouseExpansion)
 	}
 	// ClickHouse computes the disk-limited maximum as half the unreserved
 	// space. Allow for rounded log fields and a small gap between the latest
 	// postpone event and the current disk sample.
 	const readingTolerance = 32 << 20
 	if 2*limit > free+readingTolerance || 2*limit+readingTolerance < free || 2*source <= free {
-		return 0, errCorootClickHouseExpansion
+		return 0, fmt.Errorf("%w: the reported merge limit does not corroborate current unreserved space", errCorootClickHouseExpansion)
 	}
 	// The estimate includes a reserve for rounding and filesystem growth.
 	// The online resize still has to prove the new filesystem size live.
 	bytes := 2*source + corootClickHouseResizeMargin - free
 	next := corootClickHouseSourceGiB + (bytes+recoveryGiB-1)/recoveryGiB
 	if next > corootClickHouseMaximumGiB {
-		return 0, errCorootClickHouseExpansion
+		return 0, fmt.Errorf("%w: the required %d GiB exceeds the reviewed %d GiB maximum", errCorootClickHouseExpansion, next, corootClickHouseMaximumGiB)
 	}
 	return next, nil
 }
@@ -91,14 +93,13 @@ func authorizeCorootClickHouseExpansionObservation(getenv func(string) string) e
 
 func readCorootClickHouseExpansionPlan(ctx context.Context, c client, sources corootClickHouseSourceSet) (uint64, uint64, error) {
 	target, peer := sources.Members[0], sources.Members[1]
-	raw, err := c.readCorootClickHouseCatalog(ctx, peer, corootClickHouseQueueQuery)
-	if err != nil || len(bytes.TrimSpace(raw)) != 0 {
-		return 0, 0, errCorootClickHouseExpansion
+	if err := waitForCorootClickHouseExpansionPeer(ctx, c, peer); err != nil {
+		return 0, 0, err
 	}
-	raw, err = c.readCorootClickHouseCatalog(ctx, target, corootClickHouseQueueQuery)
+	raw, err := c.readCorootClickHouseCatalog(ctx, target, corootClickHouseQueueQuery)
 	tasks, decodeErr := readClickHouseStorageRows[corootClickHouseQueueTask](raw)
 	if err != nil || decodeErr != nil || len(tasks) != 1 {
-		return 0, 0, errCorootClickHouseExpansion
+		return 0, 0, fmt.Errorf("%w: the target must have exactly one qualified queue task", errCorootClickHouseExpansion)
 	}
 	task := tasks[0]
 	if task.Kind != "MERGE_PARTS" || task.Pending != 1 || task.Executing == nil || *task.Executing != 0 ||
@@ -106,18 +107,52 @@ func readCorootClickHouseExpansionPlan(ctx context.Context, c client, sources co
 		task.Postponed == nil || *task.Postponed == 0 || !slices.Equal(task.ErrorCodes, []uint32{0}) ||
 		task.OldestUnix == 0 || task.ObservedUnix < task.OldestUnix ||
 		!slices.Equal(task.PostponeReasons, []string{"PART_SIZE_LIMIT"}) {
-		return 0, 0, errCorootClickHouseExpansion
+		return 0, 0, fmt.Errorf("%w: the target task is not one idle merge postponed on part size", errCorootClickHouseExpansion)
 	}
 	raw, err = c.readCorootClickHouseCatalog(ctx, target, corootClickHouseMergeHeadroomQuery)
 	rows, decodeErr := readClickHouseStorageRows[corootClickHouseMergeHeadroom](raw)
 	if err != nil || decodeErr != nil || len(rows) != 1 {
-		return 0, 0, errCorootClickHouseExpansion
+		return 0, 0, fmt.Errorf("%w: the target did not return one complete headroom sample", errCorootClickHouseExpansion)
 	}
 	next, err := corootClickHouseExpansionSize(rows[0])
 	if err != nil {
 		return 0, 0, err
 	}
 	return next, *rows[0].DiskBytes, nil
+}
+
+// A healthy peer can briefly fetch a newly created part. Give that one
+// observed fetch time to drain. The required successful read is still an
+// empty peer queue before the target's headroom is measured.
+func waitForCorootClickHouseExpansionPeer(ctx context.Context, c client, peer corootClickHouseSource) error {
+	const limit = 45 * time.Second
+	unverified := fmt.Errorf("%w: the serving peer queue is unverified or nonempty", errCorootClickHouseExpansion)
+	err := waitReadyWithin(ctx, limit, func(ctx context.Context) error {
+		raw, err := c.readCorootClickHouseCatalog(ctx, peer, corootClickHouseQueueQuery)
+		if err != nil {
+			return errors.Join(errReadinessTerminal, unverified)
+		}
+		if len(bytes.TrimSpace(raw)) == 0 {
+			return nil
+		}
+		rows, err := readClickHouseStorageRows[corootClickHouseQueueTask](raw)
+		if err != nil || len(rows) != 1 || !corootClickHousePeerFetchIsTransient(rows[0], uint32(limit/time.Second)) {
+			return errors.Join(errReadinessTerminal, unverified)
+		}
+		return unverified
+	})
+	if err != nil {
+		return unverified
+	}
+	return nil
+}
+
+func corootClickHousePeerFetchIsTransient(row corootClickHouseQueueTask, maximumAge uint32) bool {
+	return row.Kind == "GET_PART" && row.Pending == 1 && row.Executing != nil && *row.Executing <= 1 &&
+		row.Failed != nil && *row.Failed == 0 && row.Tries != nil && *row.Tries <= 1 &&
+		row.Postponed != nil && *row.Postponed == 0 && slices.Equal(row.ErrorCodes, []uint32{0}) &&
+		slices.Equal(row.PostponeReasons, []string{"NONE"}) && row.OldestUnix != 0 &&
+		row.ObservedUnix >= row.OldestUnix && row.ObservedUnix-row.OldestUnix <= maximumAge
 }
 
 func verifyCorootClickHouseNativeCapacity(ctx context.Context, c client, member corootClickHouseSource, capacity uint64) error {
@@ -175,23 +210,23 @@ func qualifyCorootClickHouseExpansion(ctx context.Context, c client, source stri
 	if err != nil || !recoveredNativeObject(storageClass, "storage.k8s.io/v1", "StorageClass", "") ||
 		text(storageClass, "metadata", "name") != "hcloud" || text(storageClass, "provisioner") != hetznerCSIDriver ||
 		value(storageClass, "allowVolumeExpansion") != true {
-		return none, errCorootClickHouseExpansion
+		return none, fmt.Errorf("%w: the live storage class does not permit provider expansion", errCorootClickHouseExpansion)
 	}
 	target := before.Members[0]
 	if err := verifyCorootClickHouseNativeCapacity(ctx, c, target, corootClickHouseSourceGiB); err != nil {
-		return none, err
+		return none, fmt.Errorf("%w: the provider did not corroborate the current attachment and capacity", err)
 	}
 	claim, err := c.get(ctx, "persistentvolumeclaim", corootClickHouseNamespace, target.Volume.Claim, false)
 	if err != nil || !recoveredNativeObject(claim, "v1", "PersistentVolumeClaim", corootClickHouseNamespace) ||
 		text(claim, "metadata", "uid") != target.Volume.ClaimUID || text(claim, "metadata", "resourceVersion") != target.Volume.ClaimVersion ||
 		text(claim, "spec", "storageClassName") != "hcloud" || text(claim, "spec", "resources", "requests", "storage") != "35Gi" ||
 		value(claim, "metadata", "annotations", corootClickHouseExpandAnnotation) != nil {
-		return none, errCorootClickHouseExpansion
+		return none, fmt.Errorf("%w: the original claim size or identity changed", errCorootClickHouseExpansion)
 	}
 	pv, err := c.get(ctx, "persistentvolume", "", target.Volume.PV, false)
 	if err != nil || text(pv, "metadata", "uid") != target.Volume.PVUID ||
 		text(pv, "metadata", "resourceVersion") != target.Volume.PVVersion || text(pv, "spec", "csi", "fsType") != "ext4" {
-		return none, errCorootClickHouseExpansion
+		return none, fmt.Errorf("%w: the original retained filesystem binding changed", errCorootClickHouseExpansion)
 	}
 	next, diskBytes, err := readCorootClickHouseExpansionPlan(ctx, c, before)
 	if err != nil {
@@ -199,11 +234,11 @@ func qualifyCorootClickHouseExpansion(ctx context.Context, c client, source stri
 	}
 	current, err := readCorootClickHouseSources(ctx, c)
 	if err != nil || current != before {
-		return none, errCorootClickHouseExpansion
+		return none, fmt.Errorf("%w: either serving storage or process identity changed during measurement", errCorootClickHouseExpansion)
 	}
 	currentBudget, err := readCorootClickHouseBudget(ctx, c, current)
 	if err != nil || currentBudget != budget || sourceCurrent(ctx, c.run, source) != nil {
-		return none, errCorootClickHouseExpansion
+		return none, fmt.Errorf("%w: the disruption budget or reviewed main changed during measurement", errCorootClickHouseExpansion)
 	}
 	return corootClickHouseExpansionQualification{
 		Sources: before, Claim: claim, Confirmation: confirmation, SizeGiB: next, OriginalDisk: diskBytes,
