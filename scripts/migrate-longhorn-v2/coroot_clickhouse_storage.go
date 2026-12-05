@@ -64,6 +64,8 @@ const (
 	clickHouseKeeperProgressUnconfirmed = "the Keeper cursor or queue time lacks verified forward progress"
 	clickHouseKeeperLogPending          = "the replica has unread Keeper log entries"
 	clickHouseKeeperWorkQueued          = "the replica still has queued work or future parts"
+	clickHouseQueueWorkRemaining        = "replication work remains queued"
+	clickHouseFuturePartsRemaining      = "future parts remain"
 )
 
 func (r corootClickHouseReplica) hasRecoverableQueueError() bool {
@@ -99,9 +101,9 @@ func (r corootClickHouseReplica) queueHoldReason() string {
 	case !r.keeperLogConsumed():
 		return "replication log and queue pointer disagree"
 	case r.QueueDepth != "0":
-		return "replication work remains queued"
+		return clickHouseQueueWorkRemaining
 	case r.FutureParts != "0":
-		return "future parts remain"
+		return clickHouseFuturePartsRemaining
 	case r.LostParts != "0":
 		return "zero lost parts are unverified"
 	case r.DelaySeconds != "0":
@@ -114,6 +116,16 @@ func (r corootClickHouseReplica) queueHoldReason() string {
 func (r corootClickHouseReplica) needsQuietKeeperRead() bool {
 	return r.hasRecoverableQueueError() &&
 		(r.QueueErrorCode == clickHouseReadOnlyExceptionCode || r.keeperError.LastErrorUnix >= r.LastQueueUpdateUnix || r.zeroKeeperCursor())
+}
+
+func (r corootClickHouseReplica) hasKeeperWorkToRecheck() bool {
+	if r.QueueErrorCode != clickHouseKeeperExceptionCode {
+		return false
+	}
+	// A later successful queue update may still be processing work. Re-read
+	// the replica and its error ledger before classifying it as caught up.
+	reason := r.queueHoldReason()
+	return reason == clickHouseQueueWorkRemaining || reason == clickHouseFuturePartsRemaining
 }
 
 func (r corootClickHouseReplica) zeroKeeperCursor() bool {
