@@ -1,0 +1,203 @@
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: retire-agent-schedule-predecessors
+  namespace: agentic-engineer
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app: agentic-engineer-schedule
+    spec:
+      restartPolicy: Never
+      serviceAccountName: schedule
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: grpcurl
+          image: docker.io/fullstorydev/grpcurl:v1.9.3-alpine@sha256:4614424ed58e9b9837c48b6b8eadb9ef40491d5af3499bcc8b378e9c64a9e4a9
+          imagePullPolicy: IfNotPresent
+          command: ["cp", "/bin/grpcurl", "/tools/grpcurl"]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tools
+              mountPath: /tools
+      containers:
+        - name: retire-predecessors
+          image: docker.io/badouralix/curl-jq:latest@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-ec"]
+          env:
+            - name: PREDECESSORS
+              value: |-
+                [
+                  {"id":"019a4620-b570-4f70-8ca9-c4f3e51a0ce1","name":"agentic-engineer-daily","agent":"agentic-engineer","schedule":"15 5,17 * * *","timeZone":"Europe/Copenhagen"},
+                  {"id":"be680038-fecf-4579-a643-3ce665d6f404","name":"claude-daily-ai-assistant","agent":"agentic-engineer-claude","schedule":"50 * * * *","timeZone":"Europe/Copenhagen"},
+                  {"id":"5d63fe91-2d93-4e4a-8a19-478c503aa283","name":"claude-agentic-engineer-2","agent":"agentic-engineer-claude","schedule":"20 * * * *","timeZone":"Europe/Copenhagen"},
+                  {"id":"d9acbd8a-9259-4fe1-88ae-85846cc8b32b","name":"claude-agent-improver","agent":"agent-improver-claude","schedule":"0 0,6,12,18 * * *","timeZone":"Europe/Copenhagen"}
+                ]
+          args:
+            - |
+              set -eu
+              PATH="/tools:$PATH"
+              api=kagent-controller.kagent.svc.cluster.local:8083
+              expected_owner=admin@kagent.dev
+              retiring_agents=$(printf '%s\n' "$PREDECESSORS" | jq -ce '(map(.agent) + ["claude-engineer"]) | unique')
+
+              call() {
+                grpcurl -plaintext -emit-defaults -max-time 15 -d @ "$api" "kagent.api.v1.$1"
+              }
+
+              list_rows() {
+                method=$1 key=$2 selector=$3
+                rows='[]' token='' pages=0
+                while :; do
+                  pages=$((pages + 1))
+                  request=$(jq -cn --argjson selector "$selector" --arg token "$token" '
+                    $selector + {page:{limit:100,pageToken:$token}}') || return 1
+                  reply=$(printf '%s\n' "$request" | call "$method") || return 1
+                  rows=$(printf '%s\n' "$rows" | jq -ce --argjson reply "$reply" --arg key "$key" '
+                    if ($reply[$key] | type) == "array" then . + $reply[$key]
+                    else error("the listing is incomplete") end') || return 1
+                  token=$(printf '%s\n' "$reply" | jq -er '(.page.nextPageToken // "") | select(type == "string")') || return 1
+                  if [ -z "$token" ]; then
+                    printf '%s\n' "$rows"
+                    return
+                  fi
+                  [ "$pages" -lt 10 ] || return 1
+                done
+              }
+
+              read_schedule() {
+                request=$(printf '%s\n' "$1" | jq -ce '{scheduledRunId:.id}') || return 1
+                response=$(printf '%s\n' "$request" | call ScheduledRunService/GetScheduledRun) || return 1
+                printf '%s\n' "$response" | jq -ce --argjson binding "$1" --arg owner "$owner" '
+                  .scheduledRun | select(
+                    .id == $binding.id and .creator == $owner and
+                    .agent == {namespace: "agentic-engineer", name: $binding.agent} and
+                    .config.name == $binding.name and .config.schedule == $binding.schedule and
+                    .config.timeZone == $binding.timeZone and (.config.paused | type == "boolean") and
+                    (.etag | type == "string" and length > 0) and
+                    ((.deletedAt // "") == "" or
+                      ((.deletedAt | type == "string") and .config.paused == true))
+                  )'
+              }
+
+              require_terminal_executions() {
+                request=$(jq -cn --arg id "$1" '{scheduledRunId:$id}') || return 1
+                executions=$(list_rows ScheduledRunService/ListScheduledRunExecutions executions "$request") || return 1
+                printf '%s\n' "$executions" | jq -e --arg id "$1" '
+                  all(.[]; .scheduledRunId == $id and (.state | IN(
+                    "SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED", "SCHEDULED_RUN_EXECUTION_STATE_FAILED",
+                    "SCHEDULED_RUN_EXECUTION_STATE_TIMED_OUT"))) ' >/dev/null
+              }
+
+              legacy_sessions() {
+                agents=$(printf '%s\n' "$retiring_agents" | jq -er '.[]') || return 1
+                for agent in $agents; do
+                  selector=$(jq -cn --arg agent "$agent" '{agent:{namespace:"agentic-engineer",name:$agent}}') || return 1
+                  sessions=$(list_rows SessionService/ListSessions sessions "$selector") || return 1
+                  printf '%s\n' "$sessions" | jq -ce '
+                    map(.id) | select(all(.[]; type == "string" and length > 0) and (unique | length) == length)' || return 1
+                done
+              }
+
+              identity=$(printf '{}\n' | call SystemService/GetCurrentUser)
+              owner=$(printf '%s\n' "$identity" | jq -er --arg expected "$expected_owner" '.claims.sub | select(. == $expected)')
+              targets=$(printf '%s\n' "$PREDECESSORS" | jq -cer '
+                select(length == 4 and (map(.name) | unique | length) == 4 and (map(.id) | unique | length) == 4)[]')
+              runs=$(list_rows ScheduledRunService/ListScheduledRuns scheduledRuns '{}')
+              printf '%s\n' "$runs" | jq -e --argjson approved "$PREDECESSORS" --argjson agents "$retiring_agents" '
+                all(.[]; . as $row |
+                  if (($approved | map(.name) | index($row.config.name)) != null or
+                    ($row.agent.namespace == "agentic-engineer" and ($agents | index($row.agent.name)) != null))
+                  then any($approved[]; .id == $row.id and .name == $row.config.name)
+                  else true end)' >/dev/null
+              sessions_before=$(legacy_sessions)
+
+              # Validate every predecessor before pausing the first one.
+              while IFS= read -r binding; do
+                row=$(read_schedule "$binding")
+                id=$(printf '%s\n' "$row" | jq -er '.id')
+                require_terminal_executions "$id"
+              done <<TARGETS
+              $targets
+              TARGETS
+              while IFS= read -r binding; do
+                row=$(read_schedule "$binding")
+                if printf '%s\n' "$row" | jq -e '.config.paused == false' >/dev/null; then
+                  update=$(printf '%s\n' "$row" | jq -ce '{scheduledRunId:.id,etag,config:(.config | .paused=true)}')
+                  updated=$(printf '%s\n' "$update" | call ScheduledRunService/UpdateScheduledRun)
+                  printf '%s\n' "$updated" |
+                    jq -e --argjson source "$row" '.scheduledRun |
+                      .id == $source.id and .creator == $source.creator and .agent == $source.agent and
+                      .config == ($source.config | .paused=true)' >/dev/null
+                fi
+              done <<TARGETS
+              $targets
+              TARGETS
+              # Delete closes manual admission. Accepted executions are still checked, and
+              # the predecessor Agents remain installed while this Job verifies settlement.
+              while IFS= read -r binding; do
+                row=$(read_schedule "$binding")
+                id=$(printf '%s\n' "$row" | jq -er 'select(.config.paused == true) | .id')
+                require_terminal_executions "$id"
+                if printf '%s\n' "$row" | jq -e '(.deletedAt // "") == ""' >/dev/null; then
+                  request=$(jq -cn --arg id "$id" '{scheduledRunId:$id}')
+                  retired=$(printf '%s\n' "$request" | call ScheduledRunService/DeleteScheduledRun)
+                  printf '%s\n' "$retired" | jq -e --argjson source "$row" '.scheduledRun |
+                    .id == $source.id and .creator == $source.creator and .agent == $source.agent and
+                    .config == $source.config and (.deletedAt | type == "string" and length > 0)' >/dev/null
+                fi
+                require_terminal_executions "$id"
+              done <<TARGETS
+              $targets
+              TARGETS
+
+              remaining=$(list_rows ScheduledRunService/ListScheduledRuns scheduledRuns '{}')
+              printf '%s\n' "$remaining" | jq -e --argjson agents "$retiring_agents" '
+                all(.[]; .agent as $agent | $agent.namespace != "agentic-engineer" or ($agents | index($agent.name)) == null)
+              ' >/dev/null
+              sessions_after=$(legacy_sessions)
+              printf '%s\n' "$sessions_after" | jq -ser --argjson before "$(printf '%s\n' "$sessions_before" | jq -s add)" '
+                if ($before - add) == [] then "Retired four predecessor schedules and verified \($before|length) retained Sessions"
+                else error("the predecessor index lost a Session") end'
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tools
+              mountPath: /tools
+              readOnly: true
+      volumes:
+        - name: tools
+          emptyDir:
+            sizeLimit: 32Mi

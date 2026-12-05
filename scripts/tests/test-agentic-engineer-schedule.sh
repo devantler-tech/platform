@@ -490,5 +490,104 @@ improver_witness="$(sed -n 's/^current: //p' <<<"${improver}")"
 improver_next="$(run_claude_probe agent-improver "${work}/improver-memory")"
 grep -Fqx "previous: ${improver_witness}" <<<"${improver_next}" || fail 'the Improver did not read its own witness'
 
+# The predecessor retirement runs while the existing Agents and their histories still exist.
+retirement="$(yq -N -o=json -I=0 'select(.kind == "Job" and .metadata.name == "retire-agent-schedule-predecessors")' "${work}/manifests.yaml")"
+[[ -n "${retirement}" ]] || fail 'the predecessor retirement Job was not rendered'
+retire_command="$(jq -er '.spec.template.spec.containers[0].args[0]' <<<"${retirement}")"
+shellcheck -s sh - <<<"${retire_command}"
+retire_bindings="$(jq -cer '.spec.template.spec.containers[0].env[] | select(.name == "PREDECESSORS").value | fromjson' <<<"${retirement}")"
+jq -e '
+  length == 4 and (map(.id) | unique | length) == 4 and
+  (map([.name, .agent, .schedule, .timeZone]) | sort) == ([
+    ["agentic-engineer-daily","agentic-engineer","15 5,17 * * *","Europe/Copenhagen"],
+    ["claude-daily-ai-assistant","agentic-engineer-claude","50 * * * *","Europe/Copenhagen"],
+    ["claude-agentic-engineer-2","agentic-engineer-claude","20 * * * *","Europe/Copenhagen"],
+    ["claude-agent-improver","agent-improver-claude","0 0,6,12,18 * * *","Europe/Copenhagen"]
+  ] | sort) and all(.[]; .id | test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"))
+' <<<"${retire_bindings}" >/dev/null || fail 'the retirement targets differ from the four known schedules'
+
+mkdir "${work}/retire-bin"
+cat >"${work}/retire-bin/grpcurl" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+method="${*: -1}"
+method="${method##*/}"
+request="$(cat)"
+id="$(jq -r '.scheduledRunId // ""' <<<"${request}")"
+data="${RETIRE_CASE}/schedules.json"
+case "${method}" in
+  GetCurrentUser)
+    if [[ "${MODE}" == wrong-owner ]]; then user=other; else user=admin@kagent.dev; fi
+    jq -cn --arg user "${user}" '{claims:{sub:$user}}' ;;
+  ListScheduledRuns)
+    jq -c '{scheduledRuns:map(select(.deletedAt == null)),page:{}}' "${data}" ;;
+  GetScheduledRun)
+    jq -c --arg id "${id}" '{scheduledRun:(.[] | select(.id==$id))}' "${data}" ;;
+  ListScheduledRunExecutions)
+    token="$(jq -r '.page.pageToken' <<<"${request}")"
+    if [[ "${MODE}" == pending && -z "${token}" ]]; then
+      printf '%s\n' '{"executions":[],"page":{"nextPageToken":"later"}}'
+    elif [[ "${MODE}" == pending || ( "${MODE}" == late-run && -s "${RETIRE_CASE}/writes" ) ]]; then
+      jq -cn --arg id "${id}" '{executions:[{scheduledRunId:$id,state:"SCHEDULED_RUN_EXECUTION_STATE_RUNNING"}],page:{}}'
+    else
+      printf '%s\n' '{"executions":[],"page":{}}'
+    fi ;;
+  ListSessions)
+    agent="$(jq -er '.agent.name' <<<"${request}")"
+    jq -cn --arg id "${agent}-session" '{sessions:[{id:$id}],page:{}}' ;;
+  UpdateScheduledRun)
+    jq -e --argjson request "${request}" '
+      any(.[]; .id==$request.scheduledRunId and .etag==$request.etag and
+        $request.config==(.config | .paused=true))' "${data}" >/dev/null
+    printf 'pause %s\n' "${id}" >>"${RETIRE_CASE}/writes"
+    jq --arg id "${id}" 'map(if .id==$id then .config.paused=true | .etag="etag-paused" else . end)' "${data}" >"${data}.next"
+    mv "${data}.next" "${data}"
+    jq -c --arg id "${id}" '{scheduledRun:(.[] | select(.id==$id))}' "${data}" ;;
+  DeleteScheduledRun)
+    jq -e --arg id "${id}" 'any(.[]; .id==$id and .config.paused==true and .deletedAt==null)' "${data}" >/dev/null
+    printf 'retire %s\n' "${id}" >>"${RETIRE_CASE}/writes"
+    jq --arg id "${id}" 'map(if .id==$id then .deletedAt="2026-12-05T12:15:00Z" else . end)' "${data}" >"${data}.next"
+    mv "${data}.next" "${data}"
+    jq -c --arg id "${id}" '{scheduledRun:(.[] | select(.id==$id))}' "${data}" ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "${work}/retire-bin/grpcurl"
+
+retire_fixture="$(jq -c 'map(.id=("fixture-" + .name))' <<<"${retire_bindings}")"
+run_retirement() {
+  local mode="$1" dir="${work}/retirement-$1"
+  mkdir -p "${dir}"
+  if [[ ! -f "${dir}/schedules.json" ]]; then
+    jq -c --arg mode "${mode}" '
+      map({id,creator:"admin@kagent.dev",agent:{namespace:"agentic-engineer",name:.agent},
+           config:{name,schedule,timeZone,prompt:"preserve the existing prompt",executionTimeout:"900s",
+             paused:(.name != "agentic-engineer-daily")},etag:"etag-start"}) |
+      if $mode == "wrong-agent" then .[-1].agent.name="unexpected-agent"
+      elif $mode == "extra-schedule" then . + [.[0] | .id="unexpected-id" | .config.name="unexpected-schedule"]
+      else . end
+    ' <<<"${retire_fixture}" >"${dir}/schedules.json"
+  fi
+  env -i PATH="${work}/retire-bin:${PATH}" PREDECESSORS="${retire_fixture}" MODE="${mode}" \
+    RETIRE_CASE="${dir}" sh -ec "${retire_command}"
+}
+for mode in wrong-owner wrong-agent extra-schedule pending; do
+  if run_retirement "${mode}" >"${work}/retirement-$mode.out" 2>&1; then
+    fail "the retirement accepted ${mode}"
+  fi
+  [[ ! -s "${work}/retirement-$mode/writes" ]] || fail "the retirement changed schedules on ${mode}"
+done
+if run_retirement late-run >"${work}/retirement-late-run.out" 2>&1; then
+  fail 'retirement accepted a run that started during the pause'
+fi
+[[ "$(grep -c '^pause ' "${work}/retirement-late-run/writes")" == 1 ]] || fail 'the active predecessor was not paused'
+! grep -q '^retire ' "${work}/retirement-late-run/writes" || fail 'a predecessor was retired while an execution was running'
+run_retirement approved >"${work}/retirement-approved.out" || fail 'the four predecessors could not be retired'
+[[ "$(grep -c '^pause ' "${work}/retirement-approved/writes")" == 1 &&
+"$(grep -c '^retire ' "${work}/retirement-approved/writes")" == 4 ]] ||
+  fail 'retirement did not pause the active predecessor and retire all four'
+run_retirement approved >"${work}/retirement-approved.out" || fail 'the retirement could not resume after success'
+[[ "$(wc -l <"${work}/retirement-approved/writes")" -eq 5 ]] || fail 'retry performed an extra write'
+
 completed=1
 printf 'agentic-engineer schedule: PASS\n'

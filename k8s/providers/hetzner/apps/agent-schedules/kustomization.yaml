@@ -157,3 +157,4 @@ resources:
   - cilium-network-policy-schedule.yaml
   - job-schedule.yaml
   - job-schedule-claude.yaml
+  - job-retire-agent-schedule-predecessors.yaml
