@@ -7,6 +7,7 @@ package tests in their repository CI jobs.
 | Suite | Running system | Trigger |
 | --- | --- | --- |
 | [WebApp HTTP journey](workflows/webapp-e2e.yaml) | A signed WebApp deployed by the real KRO controller in a disposable Kind cluster. The [HTTP suite](../e2e/webapp-smoke.sh) reaches the generated Kubernetes Service and opens the English and Danish company pages. It also checks the health response and the public app's refusal of the private path. | The WebApp job in [required CI](../../.github/workflows/ci.yaml) and [Validate Main](../../.github/workflows/validate-main.yaml). Run it independently with **Actions → Platform End-to-End Tests → Run workflow**. |
+| [Public data product journey](workflows/data-product-e2e.yaml) | A client reads Harbour observations, the KSail release interface, and Publisher Review over the live public routes. The [public HTTP checks](../e2e/data-product-http.lib.sh) also run between the deployment verifier's readiness observations. | [Validate Main](../../.github/workflows/validate-main.yaml) after a push to main. Select `data-product` to run it independently from **Platform End-to-End Tests**. |
 
 GitHub Actions verifies the fixture image and starts the disposable cluster.
 The TestWorkflow downloads the selected commit and checks the revision before
