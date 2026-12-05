@@ -28,9 +28,10 @@ yq -N -o=json 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "test
       and .spec.endpointSelector.matchLabels == {
         "k8s:app.kubernetes.io/name":"api-server", "k8s:app.kubernetes.io/instance":"testkube"}
       and any(.spec.egress[]; any(.toFQDNs[]?; .matchName == "index.docker.io")
+        and any(.toFQDNs[]?; .matchName == "production.cloudfront.docker.com")
         and any(.toPorts[].ports[]; .port == "443" and .protocol == "TCP")))
   ' >/dev/null || {
-  printf '%s\n' 'Testkube API image metadata egress must allow index.docker.io over HTTPS' >&2
+  printf '%s\n' 'Testkube API image metadata egress must allow the Docker Hub registry and config CDN over HTTPS' >&2
   exit 1
 }
 test "$(yq -N 'select(.kind == "ExternalSecret" and .metadata.name == "testkube-storage") | .metadata.namespace' "$scratch/dependencies.yaml")" = testkube

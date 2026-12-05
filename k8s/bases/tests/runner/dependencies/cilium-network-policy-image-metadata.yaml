@@ -15,6 +15,7 @@ spec:
         - matchName: index.docker.io
         - matchName: registry-1.docker.io
         - matchName: production.cloudflare.docker.com
+        - matchName: production.cloudfront.docker.com
         - matchPattern: "*.r2.cloudflarestorage.com"
       toPorts:
         - ports:
