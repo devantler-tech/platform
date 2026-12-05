@@ -84,8 +84,8 @@ func (c *projectedTLS) Info() credentials.ProtocolInfo {
 }
 
 func (c *projectedTLS) Clone() credentials.TransportCredentials {
-	copy := *c
-	return &copy
+	cloned := *c
+	return &cloned
 }
 
 func (c *projectedTLS) OverrideServerName(name string) error {

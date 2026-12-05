@@ -11,10 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kagent-dev/kagent/go/adk/pkg/models"
+	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/anthropics/anthropic-sdk-go/option"
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
-	"google.golang.org/adk/v2/model"
-	"google.golang.org/genai"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -106,35 +105,27 @@ func TestNativeClaudeCanaryBindsBothSlotsAndRestoresReceipt(t *testing.T) {
 		h.ServeHTTP(res, req)
 		return res
 	}
-	runNative := func(h http.Handler, token string) {
+	runMessages := func(h http.Handler, token string) {
 		t.Helper()
 		server := httptest.NewServer(h)
 		defer server.Close()
-		t.Setenv("ANTHROPIC_API_KEY", token)
 		t.Setenv("ANTHROPIC_AUTH_TOKEN", "")
-		maxTokens := int64(256)
-		driver, err := models.NewAnthropicModel(t.Context(), &models.AnthropicConfig{
-			Model: "claude-opus-5-5", BaseUrl: server.URL, MaxTokens: &maxTokens,
+		// Use the same Messages client and credential header as kagent's native
+		// Anthropic driver without importing the other providers into this module.
+		client := anthropic.NewClient(
+			option.WithAPIKey(token), option.WithBaseURL(server.URL),
+			option.WithHTTPClient(server.Client()), option.WithMaxRetries(0),
+		)
+		response, err := client.Messages.New(t.Context(), anthropic.MessageNewParams{
+			Model: "claude-opus-5-5", MaxTokens: 256,
+			Messages: []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(prompt))},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		request := &model.LLMRequest{Contents: []*genai.Content{{
-			Role: "user", Parts: []*genai.Part{{Text: prompt}},
-		}}}
-		var final *model.LLMResponse
-		for response, err := range driver.GenerateContent(t.Context(), request, false) {
-			if err != nil {
-				t.Fatal(err)
-			}
-			if response.TurnComplete {
-				final = response
-			}
-		}
-		if final == nil || final.Content == nil || len(final.Content.Parts) != 1 ||
-			final.Content.Parts[0].Text != claudeCanaryMarker || final.UsageMetadata == nil ||
-			final.UsageMetadata.CandidatesTokenCount != 8 {
-			t.Fatal("the native Anthropic driver did not receive the verified terminal result")
+		if len(response.Content) != 1 || response.Content[0].Text != claudeCanaryMarker ||
+			response.Usage.OutputTokens != 8 {
+			t.Fatal("the Anthropic Messages client did not receive the verified terminal result")
 		}
 	}
 	body := `{"model":"claude-opus-5-5","max_tokens":256,"messages":[{"role":"user","content":[{"type":"text","text":"` + prompt + `"}]}],"system":[{"type":"text","text":"other metadata"}]}`
@@ -148,7 +139,7 @@ func TestNativeClaudeCanaryBindsBothSlotsAndRestoresReceipt(t *testing.T) {
 	if res := call(h, token1, strings.Replace(body, "256", "300", 1)); res.Code != http.StatusBadRequest || sent.Load() != 0 {
 		t.Fatal("accepted an unapproved output budget")
 	}
-	runNative(h, token1)
+	runMessages(h, token1)
 	if res := call(h, token1, body); res.Code != http.StatusConflict || sent.Load() != 1 {
 		t.Fatal("retry called the model")
 	}
@@ -162,7 +153,7 @@ func TestNativeClaudeCanaryBindsBothSlotsAndRestoresReceipt(t *testing.T) {
 	}
 	firstRun.State = apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED
 	firstRun.CompletedAt = timestamppb.New(first.Add(10 * time.Second))
-	runNative(h, token2)
+	runMessages(h, token2)
 	if sent.Load() != 2 {
 		t.Fatal("expected exactly two model requests")
 	}
