@@ -1,0 +1,22 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: bookkeeper-deployer
+  namespace: business-site-dev
+rules:
+  # Apply and observe the two Bookkeeper workload objects in the preview namespace.
+  # Kubernetes requires namespace-level create access for the first server-side apply.
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    verbs: ["create", "list", "watch"]
+  - apiGroups: ["cilium.io"]
+    resources: ["ciliumnetworkpolicies"]
+    verbs: ["create", "list", "watch"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    resourceNames: ["bookkeeper"]
+    verbs: ["get", "patch", "delete"]
+  - apiGroups: ["cilium.io"]
+    resources: ["ciliumnetworkpolicies"]
+    resourceNames: ["bookkeeper"]
+    verbs: ["get", "patch", "delete"]

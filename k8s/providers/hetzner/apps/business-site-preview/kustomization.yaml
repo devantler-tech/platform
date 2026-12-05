@@ -11,3 +11,7 @@ resources:
   - push-secret-db-ca.yaml
   - cilium-network-policy-db.yaml
   - cilium-network-policy-db-coroot.yaml
+  - service-account-bookkeeper-deployer.yaml
+  - role-bookkeeper-deployer.yaml
+  - role-binding-bookkeeper-deployer.yaml
+  - flux-kustomization-bookkeeper.yaml
