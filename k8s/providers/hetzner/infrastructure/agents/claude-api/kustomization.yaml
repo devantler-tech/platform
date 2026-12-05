@@ -4,7 +4,8 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - ../claude/
+  - engineer/
+  - ../../../../../bases/infrastructure/agents/github-egress/
   - namespace-credentials.yaml
   - service-account-anthropic-federation.yaml
   - service-account-workers.yaml
@@ -17,9 +18,7 @@ resources:
   - external-secret-model-placeholder.yaml
   - password-lane-store.yaml
   - external-secret-lane-store.yaml
-  - persistent-volume-claim-lane-store.yaml
-  - deployment-lane-store.yaml
-  - service-lane-store.yaml
+  - lane-store/
   - service-lane-store-reader.yaml
   - role-lane-store-reader.yaml
   - role-binding-lane-store-reader.yaml
@@ -32,24 +31,45 @@ resources:
   - service-cluster-reader.yaml
   - worker-pool.yaml
   - model-config.yaml
-  - egress-policy-github.yaml
   - egress-policy-lane-store.yaml
   - egress-policy-cluster-reader.yaml
   - cilium-network-policy-agents.yaml
   - cilium-network-policy-credentials.yaml
   - cilium-network-policy-lane-store.yaml
   - cilium-network-policy-cluster-reader.yaml
+  - improver/
 patches:
-  - path: agent.yaml
-    target:
-      kind: Agent
-      name: claude
-    options:
-      allowNameChange: true
-  - path: agent-template.yaml
-    target:
-      kind: AgentTemplate
-      name: claude
-    options:
-      allowNameChange: true
-  - path: harness.yaml
+  # This lane can upload releases. The subscription's read-only policy
+  # renders only the GitHub API and Git HTTPS origins from the base.
+  - target:
+      kind: EgressPolicy
+      name: github
+    patch: |-
+      - op: replace
+        path: /spec/destinations/0/authentication/secretKeyRef/name
+        value: brokered-github-token
+      - op: replace
+        path: /spec/destinations/1/authentication/secretKeyRef/name
+        value: brokered-github-token
+      - op: add
+        path: /spec/destinations/1
+        value:
+          origin: https://uploads.github.com
+          authentication:
+            header: Authorization
+            prefix: "Bearer "
+            secretKeyRef:
+              name: brokered-github-token
+              key: token
+      - op: add
+        path: /spec/destinations/-
+        value: {origin: https://codeload.github.com}
+      - op: add
+        path: /spec/destinations/-
+        value: {origin: https://objects.githubusercontent.com}
+      - op: add
+        path: /spec/destinations/-
+        value: {origin: https://raw.githubusercontent.com}
+      - op: add
+        path: /spec/destinations/-
+        value: {origin: https://release-assets.githubusercontent.com}

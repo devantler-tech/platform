@@ -42,7 +42,7 @@ iam.aws.m.upbound.io/v1beta1|AccessKey|aws|business-site-smtp bd2f3c05c077842bef
 
 iam.aws.m.upbound.io/v1beta1|AccessKey|aws|email-smtp 22ff8010a4298f2b19a2829a65c383f27fd737b2aed7b096f22814ad73a2f240
 
-iam.aws.m.upbound.io/v1beta1|Policy|aws|business-site-smtp-send c18118edf62d1b5536b9d5b72c4e5cbcff8a03b3e79dc65cf1a3c3160e548c8d
+iam.aws.m.upbound.io/v1beta1|Policy|aws|business-site-smtp-send cf336c5f48020662589232d0ded88073bc9df7d2df82e14e98146694e42f67aa
 
 iam.aws.m.upbound.io/v1beta1|Policy|aws|eks-ci-smoke-boundary 019210611429956763cab81a883bc6cf1faf53caf89b5e9274e8ec69cad01b66
 
@@ -237,6 +237,8 @@ rbac.authorization.k8s.io/v1|RoleBinding|observability|prune-protected-orphan-al
 rbac.authorization.k8s.io/v1|RoleBinding|openbao|vault-config 53bb1afd798d1b0738b2f8e057ed6b11249fab7ff4686c1d6192ff5867faace0
 
 rbac.authorization.k8s.io/v1|RoleBinding|private-mail|cronjob-failure-alert 0921e1e04bea15818d63ecf98ee9b902b8dd38af415e4e047912826b987eef49
+
+rbac.authorization.k8s.io/v1|RoleBinding|private-mail|mail-alert-publisher 55a2b0421169d6624ce37d76d8e2d17e04ea6b2a279492ad209508610dad286c
 
 rbac.authorization.k8s.io/v1|RoleBinding|umami|cronjob-failure-alert 5690e39bf27d91ce2997a31baf6b763b9afd4496138551d44dc4dd3b41dc9665
 

@@ -102,7 +102,7 @@ func runSignInCopy(ctx context.Context, c client, record signInCopyRecord) error
 		return err
 	}
 	spec := signInCopyPod(journal.record.Run, journal.record.Source, record.Node, generation)
-	epoch, err := journal.proveCopyFence(ctx, policy, spec, roster)
+	epoch, err := journal.proveCopyFence(ctx, policy, nil, roster)
 	if err != nil {
 		return err
 	}

@@ -184,6 +184,17 @@ func TestCurrentWorkflowPinInventoryIsComplete(t *testing.T) {
 		t.Fatalf("independent Cilium proof profile changed: %s, %v", version, err)
 	}
 	delete(seen, ciliumProof)
+	// Testkube uses KSail's disposable Kind profile. It does not render Talos
+	// machine configuration, so the inventory checks its independent pin.
+	const testkubeRunner = ".github/workflows/testkube.yaml"
+	data, err = os.ReadFile(filepath.Join(root, testkubeRunner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifyPins(data); err != nil || !seen[testkubeRunner] {
+		t.Fatalf("isolated Testkube runner profile is unqualified: %v", err)
+	}
+	delete(seen, testkubeRunner)
 	const storagePreview = ".github/workflows/observe-talos-storage-pool-layout.yaml"
 	data, err = os.ReadFile(filepath.Join(root, storagePreview))
 	if err != nil {

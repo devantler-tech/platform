@@ -1,0 +1,23 @@
+# The gateway replaces placeholder credentials for GitHub API and Git HTTPS.
+# Each provider binds the rules to its own GitHub credential.
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: github
+  namespace: agentic-engineer
+spec:
+  destinations:
+    - origin: https://api.github.com
+      authentication:
+        header: Authorization
+        prefix: "Bearer "
+        secretKeyRef:
+          name: github-token
+          key: token
+    - origin: https://github.com
+      authentication:
+        header: Authorization
+        prefix: "Basic "
+        secretKeyRef:
+          name: github-token
+          key: basic
