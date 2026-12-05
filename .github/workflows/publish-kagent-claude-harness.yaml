@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        target: [claude, codex, agent-plugin, canary-gate]
+        target: [claude, codex, agent-plugin, canary-gate, native]
     env:
       BUILD_TARGET: ${{ matrix.target }}
     permissions:
@@ -132,6 +132,21 @@ jobs:
             test -z "${OPENAI_API_KEY:-}"
             test -z "${ANTHROPIC_API_KEY:-}"'
 
+      - name: Smoke-test the native kagent harness
+        if: matrix.target == 'native'
+        run: |
+          docker run --rm --network none --read-only --entrypoint /bin/sh kagent-native:pr -c '
+            set -eu
+            test "$(id -u):$(id -g)" = 65532:65532
+            test -x /app
+            for tool in bash git gh jq yq curl kubectl go node npm perl ksail flux; do
+              command -v "${tool}" >/dev/null
+            done
+            test "$(go env GOTOOLCHAIN)" = local
+            test -z "${OPENAI_API_KEY:-}${ANTHROPIC_API_KEY:-}${GH_TOKEN:-}"
+            test ! -e /opt/kagent-lane/kubeconfig
+            test ! -e /opt/agent-plugins'
+
       - name: Set up the repository Go toolchain
         if: matrix.target == 'claude' || matrix.target == 'canary-gate'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -162,6 +177,9 @@ jobs:
     strategy:
       matrix:
         include:
+          - target: native
+            artifact: native-harness
+            version: 1.0.1
           - target: claude
             artifact: claude-harness
             version: 1.0.0
