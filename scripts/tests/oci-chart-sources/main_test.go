@@ -312,12 +312,13 @@ func fluxOperatorRenovateConfig(t *testing.T) (renovateConfig, renovateDependenc
 }
 
 func TestCIExecutesMigrationContract(t *testing.T) {
-	workflow := readDocument(t, filepath.Join(repositoryRoot(t), ".github/workflows/ci.yaml"))
+	root := repositoryRoot(t)
+	workflow := readDocument(t, filepath.Join(root, ".github/workflows/ci.yaml"))
 	steps, _ := object(object(workflow, "jobs"), "validate-repository-guards")["steps"].([]any)
 	count := 0
 	for _, raw := range steps {
 		step, _ := raw.(map[string]any)
-		if step["run"] != "go test ./scripts/tests/oci-chart-sources" {
+		if step["run"] != "bash tests/testkube/run-supply-chain-contracts-suite.sh" {
 			continue
 		}
 		count++
@@ -326,7 +327,21 @@ func TestCIExecutesMigrationContract(t *testing.T) {
 		}
 	}
 	if count != 1 {
-		t.Fatalf("CI must execute the migration contract exactly once; found %d", count)
+		t.Fatalf("CI must execute the Testkube supply-chain suite exactly once; found %d", count)
+	}
+
+	suite, err := os.ReadFile(filepath.Join(root, "tests/repository/validate-supply-chain-contracts.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	count = 0
+	for _, line := range strings.Split(string(suite), "\n") {
+		if strings.TrimSpace(line) == "go test ./scripts/tests/oci-chart-sources" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("the Testkube suite must execute the migration contract exactly once; found %d", count)
 	}
 }
 

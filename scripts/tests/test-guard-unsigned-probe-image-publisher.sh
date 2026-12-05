@@ -268,9 +268,9 @@ expect 'a missing publisher cannot be checked' 2 'cannot check'
 
 # --- Wiring ------------------------------------------------------------------
 
-ci="${root_dir}/.github/workflows/ci.yaml"
-grep -qF "bash ${guard_rel} ." "${ci}" || fail 'ci.yaml does not run the guard'
-grep -qF 'bash scripts/tests/test-guard-unsigned-probe-image-publisher.sh' "${ci}" || fail 'ci.yaml does not run this test'
-ok 'ci.yaml runs the guard and this test'
+suite="${root_dir}/tests/repository/validate-supply-chain-contracts.sh"
+grep -Fxq "bash ${guard_rel} ." "${suite}" || fail 'the supply-chain suite does not run the guard'
+grep -Fxq 'bash scripts/tests/test-guard-unsigned-probe-image-publisher.sh' "${suite}" || fail 'the supply-chain suite does not run this test'
+ok 'the Testkube supply-chain suite runs the guard and this test'
 
 printf '%d checks passed\n' "${pass_count}"

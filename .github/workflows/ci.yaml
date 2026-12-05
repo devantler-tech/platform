@@ -1381,66 +1381,6 @@ jobs:
           tar -xzf "$archive" -C "$tool_dir" flux-operator
           FLUX_OPERATOR_BIN="$tool_dir/flux-operator" bash scripts/tests/test-controller-helm-profile.sh
 
-      # The rules in talos/cluster/verify-first-party-images.yaml decide which images a node
-      # will REFUSE once verification enforces, so a change to their order or their identities
-      # silently changes the blast radius. This is the inventory tool's own hermetic suite —
-      # no cluster, no registry, no credential — and it lives here rather than in the dormant
-      # liveness workflow because a checker whose job is noticing a silent condition must not
-      # itself regress silently (#3334, under #3101).
-      - name: 🔐 Validate the first-party image signature inventory
-        run: |
-          # -x: the inventory script now sources scripts/registry-auth-lib.sh, and without it
-          # SC1091 is reported and the run exits 1 on a script that is otherwise clean.
-          shellcheck -x scripts/inventory-first-party-image-signatures.sh
-          shellcheck scripts/tests/test-inventory-first-party-image-signatures.sh
-          bash scripts/tests/test-inventory-first-party-image-signatures.sh
-          # The credential lookup the probe uses to tell "unreadable" from "unsigned" apart. Pure
-          # file parsing against fixtures — no registry and no credential of ours is involved.
-          shellcheck -x scripts/registry-auth-lib.sh
-          shellcheck -x scripts/tests/test-registry-auth-lib.sh
-          bash scripts/tests/test-registry-auth-lib.sh
-
-      # The enforcement probe's negative control only proves anything while it stays unsigned.
-      # One added signing step would silently turn a refusal test into a no-op, so this runs
-      # unconditionally, on every PR and merge group, like the checks above (#3336). The
-      # verification script both the publisher and the probe call is tested here too: a
-      # fake curl stands in for the registry, so no credential or network is involved.
-      - name: 🔐 Validate the unsigned probe image stays unsigned
-        run: |
-          shellcheck scripts/guard-unsigned-probe-image-publisher.sh
-          shellcheck scripts/tests/test-guard-unsigned-probe-image-publisher.sh
-          shellcheck scripts/verify-image-unsigned.sh
-          shellcheck scripts/tests/test-verify-image-unsigned.sh
-          bash scripts/guard-unsigned-probe-image-publisher.sh .
-          bash scripts/tests/test-guard-unsigned-probe-image-publisher.sh
-          bash scripts/tests/test-verify-image-unsigned.sh
-
-      - name: 🔐 Validate proposed Crossplane package signature checks
-        run: |
-          go test ./scripts/collect-first-party-packages
-          shellcheck scripts/check-first-party-package-signatures.sh
-          shellcheck scripts/tests/test-check-first-party-package-signatures.sh
-          bash scripts/tests/test-check-first-party-package-signatures.sh
-          shellcheck scripts/check-upbound-package-signatures.sh
-          shellcheck scripts/tests/test-check-upbound-package-signatures.sh
-          bash scripts/tests/test-check-upbound-package-signatures.sh
-
-      - name: 🔐 Validate OCI chart source readiness contracts
-        run: go test ./scripts/tests/oci-chart-sources
-
-      # Discovers OCIRepositories by KIND and URL, at any nesting depth, and requires
-      # cosign with exactly one identity on every devantler-tech GHCR artifact (#3558).
-      # It also refuses a subject that trusts the shared reusable publishers (#6266).
-      # Unconditional, like the guards above.
-      - name: 🔐 Validate every devantler-tech OCIRepository verifies
-        run: |
-          shellcheck -x scripts/guard-oci-repository-verify.sh
-          shellcheck scripts/tests/test-guard-oci-repository-verify.sh
-          shellcheck scripts/tenant-source-constructors.lib.sh scripts/tests/test-tenant-source-constructors.sh
-          bash scripts/tests/test-tenant-source-constructors.sh
-          bash scripts/tests/test-guard-oci-repository-verify.sh
-          ./scripts/guard-oci-repository-verify.sh
-
       # Dropping a framework from the Kubescape gate REMOVES findings, so the
       # compliance score RISES and every check stays green — a coverage
       # regression that looks like an improvement. That is what un-gated 59
@@ -1542,6 +1482,49 @@ jobs:
         run: |
           shellcheck scripts/guard-kustomize-published-sources.sh
           bash scripts/guard-kustomize-published-sources.sh
+
+      - name: Prepare the repository test runner
+        env:
+          KSAIL_VERSION: "7.216.59"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          printf 'KUBE_CONTEXT=kind-platform-testkube\n' >> "$GITHUB_ENV"
+          bash tests/testkube/prepare-runner-environment.sh
+
+      - name: Start the isolated repository test cluster
+        run: bash tests/testkube/start-runner.sh
+
+      - name: Set up the Testkube CLI
+        uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1
+        with:
+          version: "2.16.0"
+          namespace: testkube
+
+      # These rules protect every change, including proposals outside k8s paths.
+      - name: Validate repository supply-chain contracts in Testkube
+        timeout-minutes: 20
+        run: bash tests/testkube/run-supply-chain-contracts-suite.sh
+
+      - name: Record repository test runner diagnostics
+        if: failure()
+        run: |
+          if [[ -s "${KUBECONFIG:-}" ]]; then
+            kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" --namespace testkube \
+              get deployments,statefulsets,pods,jobs,persistentvolumeclaims,events -o wide
+          fi
+
+      - name: Retain repository Testkube evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: testkube-results-repository-supply-chain-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/testkube-results/
+          retention-days: 7
+
+      - name: Delete the repository test cluster
+        if: always()
+        run: bash tests/testkube/stop-runner.sh
+
 
   # Run the independent guards and the native receiver proof in their own checkout.
   # They consume source, not outputs of the complete Go regression suite.

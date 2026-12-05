@@ -448,11 +448,17 @@ else
   fail "the real tree is refused: $out"
 fi
 
-# --- WIRING: ci.yaml runs the guard unconditionally in the validate job ---
-if grep -qF './scripts/guard-oci-repository-verify.sh' "$REPO_ROOT/.github/workflows/ci.yaml"; then
-  pass 'ci.yaml invokes the guard'
+# --- WIRING: the required repository job starts the suite that runs the guard ---
+if yq -o=json '.jobs["validate-repository-guards"]' "$REPO_ROOT/.github/workflows/ci.yaml" | jq -e '
+  .if == null and (.["continue-on-error"] // false) == false and
+  ([.steps[] | select(
+    .run == "bash tests/testkube/run-supply-chain-contracts-suite.sh" and
+    .if == null and (.["continue-on-error"] // false) == false)] | length) == 1
+' >/dev/null &&
+  grep -Fxq './scripts/guard-oci-repository-verify.sh' "$REPO_ROOT/tests/repository/validate-supply-chain-contracts.sh"; then
+  pass 'the required Testkube supply-chain suite invokes the guard'
 else
-  fail 'ci.yaml does not invoke scripts/guard-oci-repository-verify.sh'
+  fail 'the required Testkube supply-chain suite lost the OCI source guard'
 fi
 
 if [ "$failures" -ne 0 ]; then

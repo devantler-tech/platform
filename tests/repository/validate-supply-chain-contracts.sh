@@ -35,8 +35,3 @@ shellcheck scripts/tenant-source-constructors.lib.sh scripts/tests/test-tenant-s
 bash scripts/tests/test-tenant-source-constructors.sh
 bash scripts/tests/test-guard-oci-repository-verify.sh
 ./scripts/guard-oci-repository-verify.sh
-
-shellcheck scripts/validate-image-verifier-liveness.sh scripts/tests/test-validate-image-verifier-liveness.sh
-shellcheck scripts/tests/test-validate-image-verifier-liveness-workflow.sh
-bash scripts/tests/test-validate-image-verifier-liveness.sh
-bash scripts/tests/test-validate-image-verifier-liveness-workflow.sh

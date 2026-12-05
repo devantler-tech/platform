@@ -342,8 +342,8 @@ REGISTRY_USERNAME='' REGISTRY_PASSWORD='' run_verify
 expect 'a missing credential never falls back to anonymous' 2 'must both be set'
 
 # --- Wiring ---------------------------------------------------------------------------
-ci="${root_dir}/.github/workflows/ci.yaml"
-grep -qF 'bash scripts/tests/test-verify-image-unsigned.sh' "${ci}" || fail 'ci.yaml does not run this test'
-check 'ci.yaml runs this test'
+suite="${root_dir}/tests/repository/validate-supply-chain-contracts.sh"
+grep -Fxq 'bash scripts/tests/test-verify-image-unsigned.sh' "${suite}" || fail 'the supply-chain suite does not run this test'
+check 'the Testkube supply-chain suite runs this test'
 
 printf '\nAll %d case(s) passed: verify-image-unsigned.sh behaviour is pinned.\n' "${cases_run}"
