@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -286,6 +287,33 @@ func TestMemoryStoreRejectsAnExternalSymlink(t *testing.T) {
 	}
 	if _, err := readMemory(root, "outside"); err == nil {
 		t.Fatal("an external symlink reached the shared memory reader")
+	}
+}
+
+func TestMemorySearchPagesThroughAllMatchingNotes(t *testing.T) {
+	root := openMemoryFixtureStore(t)
+	const prefix = "project-handoff-"
+	want := make([]string, 20)
+	for i := len(want) - 1; i >= 0; i-- {
+		key := fmt.Sprintf("%s%02d", prefix, i)
+		want[i] = key
+		if _, err := writeMemory(root, memoryReceipt{Key: key, Summary: "Retained project context"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := writeMemory(root, memoryReceipt{Key: "unrelated-note", Summary: "Different project"}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := findMemory(root, memorySearch{Prefix: prefix})
+	if err != nil || !first.HasMore || !slices.Equal(first.Keys, want[:16]) {
+		t.Fatalf("first page = %+v, %v", first, err)
+	}
+	next, err := findMemory(root, memorySearch{Prefix: prefix, After: first.Keys[15]})
+	if err != nil || next.HasMore || !slices.Equal(next.Keys, want[16:]) {
+		t.Fatalf("last page = %+v, %v", next, err)
+	}
+	if _, err := findMemory(root, memorySearch{Prefix: prefix, After: "unrelated-note"}); err == nil {
+		t.Fatal("accepted a cursor from another prefix")
 	}
 }
 

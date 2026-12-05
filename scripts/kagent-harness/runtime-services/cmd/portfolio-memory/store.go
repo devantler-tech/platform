@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/devantler-tech/platform/kagent-runtime-services/internal/actorauth"
@@ -29,6 +30,7 @@ type memoryLookup struct {
 
 type memorySearch struct {
 	Prefix string `json:"prefix"`
+	After  string `json:"after,omitempty"`
 }
 
 type memoryMatches struct {
@@ -59,9 +61,9 @@ func newPortfolioMemoryTool(resolver actorauth.Resolver, verify actorauth.Verifi
 	server := mcp.NewServer(&mcp.Implementation{Name: "portfolio-schedule-memory", Version: "1"}, nil)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "search_notes",
-		Description: "Find shared note keys by project or workstream prefix, then use recall to read a match.",
+		Description: "Find shared note keys by project or workstream prefix, then use recall to read a match. If hasMore is true, use the last key as after for the next page.",
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in memorySearch) (*mcp.CallToolResult, memoryMatches, error) {
-		matches, err := findMemory(directory, in.Prefix)
+		matches, err := findMemory(directory, in)
 		return nil, matches, err
 	})
 	mcp.AddTool(server, &mcp.Tool{
@@ -120,17 +122,19 @@ func reportMemoryProof(ctx context.Context, audit *slog.Logger, operation string
 	)
 }
 
-func findMemory(directory *os.Root, prefix string) (memoryMatches, error) {
+func findMemory(directory *os.Root, search memorySearch) (memoryMatches, error) {
 	const maxMatches = 16
-	result := memoryMatches{Keys: make([]string, 0, maxMatches)}
-	if !memoryKey.MatchString(prefix) {
-		return result, errors.New("invalid note key prefix")
+	if !memoryKey.MatchString(search.Prefix) ||
+		(search.After != "" && (!memoryKey.MatchString(search.After) || !strings.HasPrefix(search.After, search.Prefix))) {
+		return memoryMatches{}, errors.New("invalid note key prefix or cursor")
 	}
 	dir, err := directory.Open(".")
 	if err != nil {
-		return result, errors.New("could not search shared memory")
+		return memoryMatches{}, errors.New("could not search shared memory")
 	}
 	defer func() { _ = dir.Close() }()
+	// Retain the first page in key order and one extra key to detect another page.
+	keys := make([]string, 0, maxMatches+1)
 	for {
 		entries, err := dir.ReadDir(128)
 		if err != nil && err != io.EOF {
@@ -138,17 +142,20 @@ func findMemory(directory *os.Root, prefix string) (memoryMatches, error) {
 		}
 		for _, entry := range entries {
 			key, stored := strings.CutSuffix(entry.Name(), ".json")
-			if !stored || !entry.Type().IsRegular() || !strings.HasPrefix(key, prefix) || !memoryKey.MatchString(key) {
+			if !stored || !entry.Type().IsRegular() || !strings.HasPrefix(key, search.Prefix) || !memoryKey.MatchString(key) || key <= search.After {
 				continue
 			}
-			if len(result.Keys) == maxMatches {
-				result.HasMore = true
-				return result, nil
+			index, _ := slices.BinarySearch(keys, key)
+			if index > maxMatches {
+				continue
 			}
-			result.Keys = append(result.Keys, key)
+			if len(keys) > maxMatches {
+				keys = keys[:maxMatches]
+			}
+			keys = slices.Insert(keys, index, key)
 		}
 		if err == io.EOF {
-			return result, nil
+			return memoryMatches{Keys: keys[:min(len(keys), maxMatches)], HasMore: len(keys) > maxMatches}, nil
 		}
 	}
 }
