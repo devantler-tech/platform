@@ -367,7 +367,7 @@ jobs:
 
   data-product-e2e:
     name: Verify the deployed public data products
-    needs: deploy-prod
+    needs: [deploy-prod]
     permissions:
       contents: read
       actions: read
