@@ -11,3 +11,4 @@ resources:
   - push-secret-db-ca.yaml
   - cilium-network-policy-db.yaml
   - cilium-network-policy-db-coroot.yaml
+  - cilium-network-policy-bookkeeper-dns-visibility.yaml
