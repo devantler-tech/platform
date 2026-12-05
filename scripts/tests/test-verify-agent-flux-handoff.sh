@@ -133,7 +133,16 @@ case "${1}" in
                 observedGeneration:(if $test=="blocked-stale-protection" and $stage=="apps" then 1 else 2 end),
                 reason:(if $stage=="infrastructure-controllers" then "ReconciliationFailed" else "DependencyNotReady" end),
                 message:(if $stage=="infrastructure-controllers" and $test!="blocked-non-dry-run-protection"
-                  then "CronJob/test/example dry-run failed: admission denied" else "dependency is not ready" end)}]
+                  then "CronJob/test/example dry-run failed: admission denied" else "dependency is not ready" end)}] |
+              if $stage=="infrastructure-controllers" and ($test|startswith("blocked-controller-health-")) then
+                .status.observedGeneration=2 |
+                .status.conditions[0].reason="HealthCheckFailed" |
+                .status.conditions[0].message="health check failed after apply" |
+                if $test=="blocked-controller-health-no-healthy-protection" then . else
+                  .status.conditions += [{type:"Healthy",status:"False",reason:"HealthCheckFailed",
+                    observedGeneration:(if $test=="blocked-controller-health-stale-protection" then 1 else 2 end)}]
+                end
+              else . end
             else . end))}'
         ;;
       *' get configmap longhorn-v2-codex-sign-in '*)
@@ -199,9 +208,12 @@ done
 
 verify before-publish blocked-apply-failed-protection
 verify after-reconcile already-released-protection
+verify before-publish blocked-controller-health-settled-protection
+verify after-reconcile already-released-protection
 for bad in blocked-mixed-protection blocked-duplicate-protection blocked-stale-protection \
   blocked-unverified-protection blocked-non-dry-run-protection blocked-still-protected-protection \
-  blocked-missing-store; do
+  blocked-missing-store blocked-controller-health-no-healthy-protection \
+  blocked-controller-health-stale-protection; do
   if verify before-publish "${bad}"; then
     printf 'Accepted invalid ownership evidence after a failed apply: %s\n' "${bad}" >&2
     exit 1
