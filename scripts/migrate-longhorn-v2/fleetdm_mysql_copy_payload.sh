@@ -5,17 +5,17 @@ umask 077
 
 copy_phase='gate-projection'
 report_copy_failure() {
-  if (( $1 != 0 )); then
+  if (($1 != 0)); then
     printf '%s\n' "FLEETDM_MYSQL_OFFLINE_COPY=FAILED phase=$copy_phase" >&2
   fi
 }
 trap 'report_copy_failure "$?"' EXIT
 printf '%s\n' 'FLEETDM_MYSQL_OFFLINE_COPY=WAITING_FOR_ISOLATION'
-for ((n=0; n<420; n++)); do
-  if [[ $(< /gate/state) == "$1" ]]; then break; fi
+for ((n = 0; n < 420; n++)); do
+  if [[ $(</gate/state) == "$1" ]]; then break; fi
   sleep 1
 done
-[[ $(< /gate/state) == "$1" ]]
+[[ $(</gate/state) == "$1" ]]
 
 original=/original
 destination=/destination
