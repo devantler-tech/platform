@@ -47,6 +47,7 @@ name: Prepare Longhorn V2 Migration
             observe-database,
             observe-v2-database-stream,
             observe-v2-database-stream-recovery,
+            backup-v2-database-stream,
             observe-coroot-v2-keeper,
             observe-coroot-v2-clickhouse,
             observe-coroot-v2-prometheus,
@@ -97,6 +98,8 @@ name: Prepare Longhorn V2 Migration
             retain-v1-source,
             retain-provider-source,
             observe-fleetdm-mysql-v2,
+            observe-rustfs-v2,
+            stage-rustfs-v2,
             copy-codex-sign-in-v2,
           ]
       node:
@@ -230,6 +233,10 @@ jobs:
             observe-v2-database-stream-recovery)
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db)$ &&
                  "${LONGHORN_V2_CONFIRM}" == "observe-v2-database-stream-recovery:${LONGHORN_V2_DATABASE}" ]]
+              ;;
+            backup-v2-database-stream)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db)$ &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^backup-v2-database-stream:${LONGHORN_V2_DATABASE}:[a-f0-9]{64}:prod-worker-[123]$ ]]
               ;;
             observe-coroot-v2-keeper|observe-coroot-v2-clickhouse|observe-coroot-v2-prometheus|observe-coroot-v2-clickhouse-expansion|observe-coroot-v2-application)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
@@ -417,8 +424,12 @@ jobs:
             retain-v1-source)
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_CONFIRM}" =~ ^retain-longhorn-v1-source:[a-z0-9][-a-z0-9]*/[a-z0-9][-a-z0-9.]*:[0-9a-f]{64}$ ]]
               ;;
-            observe-fleetdm-mysql-v2)
+            observe-fleetdm-mysql-v2|observe-rustfs-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
+              ;;
+            stage-rustfs-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^stage-rustfs-v2:[0-9a-f]{64}$ ]]
               ;;
             retain-provider-source)
               existing_targets='(observability|openbao|kube-system|customer-identity|business-site)/[a-z0-9][-a-z0-9.]*'

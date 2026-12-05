@@ -695,7 +695,14 @@ func collectAccessWithIngress(ctx context.Context, run executor, send inputExecu
 // runAccessEntry fails closed before any read, and emits only fixed classifications.
 func runAccessEntry(ctx context.Context, env func(string) string, run executor, send inputExecutor, pause func(context.Context) error, out io.Writer) int {
 	unknown := func() int { _, _ = io.WriteString(out, "MAIL_PROBE_STATE=INCONCLUSIVE\n"); return 3 }
-	if env("GITHUB_REPOSITORY") != "devantler-tech/platform" || env("GITHUB_EVENT_NAME") != "workflow_dispatch" || env("GITHUB_REF") != "refs/heads/main" || env("GITHUB_RUN_ATTEMPT") != "1" || env("MAIL_ACCESS_CONFIRM") != "read-email-probe-state" || send == nil {
+	if env("GITHUB_REPOSITORY") != "devantler-tech/platform" || env("GITHUB_EVENT_NAME") != "workflow_dispatch" || env("GITHUB_REF") != "refs/heads/main" || env("GITHUB_RUN_ATTEMPT") != "1" {
+		return unknown()
+	}
+	confirm := env("MAIL_ACCESS_CONFIRM")
+	if confirm == mailOIDCConfirm && run != nil {
+		return observeMailOIDC(ctx, run, out)
+	}
+	if confirm != "read-email-probe-state" || send == nil {
 		return unknown()
 	}
 	result, e := collectAccess(ctx, run, send, pause, time.Now)

@@ -70,6 +70,8 @@ func main() {
 		authorization = authorizeCNPGStreamObservation(os.Getenv)
 	case observeCNPGStreamingRecoveryOperation:
 		authorization = authorizeCNPGStreamingRecoveryObservation(os.Getenv)
+	case copyCNPGStreamingRecoveryOperation:
+		_, _, authorization = authorizeCNPGStreamingRecoveryCopy(os.Getenv)
 	case observeCorootKeeperOperation:
 		authorization = authorizeCorootKeeperObservation(os.Getenv)
 	case observeCorootClickHouseOperation:
@@ -80,6 +82,10 @@ func main() {
 		authorization = authorizeCorootApplicationObservation(os.Getenv)
 	case fleetDMMySQLObservationOperation:
 		authorization = authorizeFleetDMMySQLObservation(os.Getenv)
+	case rustFSObserveOperation:
+		authorization = authorizeRustFSObservation(os.Getenv)
+	case rustFSStageOperation:
+		_, authorization = authorizeRustFSStage(os.Getenv)
 	case fleetDMStageOperation:
 		_, authorization = authorizeFleetDMStage(os.Getenv)
 	case fleetDMCutoverOperation, fleetDMResumeOperation, fleetDMRestoreOperation:
@@ -393,6 +399,17 @@ func main() {
 		fmt.Printf("CNPG_STREAM_RECOVERY_SOURCE=VERIFIED engine=v2 role=standby tls=VERIFIED prerequisites=VERIFIED confirmation=%s writes=0\n", confirmation)
 		return
 	}
+	if operation == copyCNPGStreamingRecoveryOperation {
+		confirmation, node, _ := authorizeCNPGStreamingRecoveryCopy(os.Getenv)
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		if err := copyCNPGStreamingRecovery(ctx, c, os.Getenv("LONGHORN_V2_DATABASE"), os.Getenv("GITHUB_RUN_ID"),
+			os.Getenv("GITHUB_SHA"), confirmation, node); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("CNPG_STREAM_RECOVERY=VERIFIED engine=v2 backup=RETAINED manifest=VERIFIED wal=REPLAYED addresses=ISOLATED originalClaims=UNCHANGED")
+		return
+	}
 	if operation == observeCorootKeeperOperation {
 		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
 		receipt, err := observeCorootKeeperQuorum(ctx, c, os.Getenv("GITHUB_SHA"), os.Getenv("GITHUB_RUN_ID"))
@@ -441,6 +458,29 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("FLEETDM_MYSQL_SOURCE=VERIFIED storage=RETAINED applicationSchema=VERIFIED writes=0 confirmation=%s\n", digest)
+		return
+	}
+	if operation == rustFSObserveOperation {
+		c := client{run: execute, context: "admin@prod"}
+		_, confirmation, err := observeRustFS(ctx, c, os.Getenv("GITHUB_SHA"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("RUSTFS_SOURCE=VERIFIED storage=RETAINED readyServingEndpoint=VERIFIED writes=0 confirmation=%s\n", confirmation)
+		return
+	}
+	if operation == rustFSStageOperation {
+		confirmation, err := authorizeRustFSStage(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = runRustFSStage(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), confirmation)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("RUSTFS_V2_STAGE=VERIFIED size=10Gi target=DETACHED original=UNCHANGED")
 		return
 	}
 	if operation == corootClickHouseExpandOperation || operation == corootClickHouseExpansionObservation {
