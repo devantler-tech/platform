@@ -78,6 +78,8 @@ func main() {
 		authorization = authorizeCorootClickHouseObservation(os.Getenv)
 	case observeCorootPrometheusOperation:
 		authorization = authorizeCorootPrometheusObservation(os.Getenv)
+	case observeCorootApplicationOperation:
+		authorization = authorizeCorootApplicationObservation(os.Getenv)
 	case observeSPIREOrphan, retireSPIREOrphan:
 		_, authorization = authorizeSPIREOrphan(os.Getenv, operation)
 	case fleetDMMySQLObservationOperation:
@@ -96,6 +98,8 @@ func main() {
 		_, _, authorization = authorizeCorootClickHouseStage(os.Getenv)
 	case corootClickHouseCutoverOperation, corootClickHouseResumeOperation, corootClickHouseRollbackOperation:
 		_, authorization = authorizeCorootClickHouseCutover(os.Getenv)
+	case corootApplicationStageOperation, corootApplicationRecoverStage:
+		_, _, authorization = authorizeCorootApplicationStage(os.Getenv, operation)
 	case corootClickHouseExpandOperation:
 		_, authorization = authorizeCorootClickHouseExpansion(os.Getenv)
 	case corootClickHouseExpansionObservation:
@@ -208,6 +212,20 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("LONGHORN_NATIVE_SEED=SOURCE_CLEANED transfer=KOPIA v2Restore=UNVERIFIED reattachment=UNVERIFIED migration=UNVERIFIED")
+		return
+	}
+	if operation == observeCorootApplicationOperation {
+		receipt, err := runCorootApplicationObservation(ctx, os.Getenv("GITHUB_SHA"), os.Getenv("HCLOUD_TOKEN"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Coroot application storage observation held:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("COROOT_APPLICATION_V2_SOURCE=VERIFIED members=2 providerDisks=2 destinationGiB=10 scope=%s writes=0\n", receipt.Source)
+		for ordinal, confirmation := range receipt.Recovery {
+			if confirmation != "" {
+				fmt.Printf("COROOT_APPLICATION_V2_PROBE_RECOVERY=AVAILABLE ordinal=%d confirmation=%s writes=0\n", ordinal, confirmation)
+			}
+		}
 		return
 	}
 	if operation == runtimeInventoryOperation {
@@ -588,6 +606,26 @@ func main() {
 		} else {
 			fmt.Printf("COROOT_CLICKHOUSE_REPLACEMENT=VERIFIED ordinal=%d engine=v2 replicas=3 originalStorage=RETAINED sql=VERIFIED\n", receipt.Stage.Ordinal)
 		}
+		return
+	}
+	if operation == corootApplicationStageOperation || operation == corootApplicationRecoverStage {
+		ordinal, confirmation, err := authorizeCorootApplicationStage(os.Getenv, operation)
+		token := os.Getenv("HCLOUD_TOKEN")
+		if err == nil && token == "" {
+			err = errCorootApplicationStage
+		}
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
+				return readOpenBaoProviderVolume(ctx, nil, token, handle)
+			}
+			_, err = runCorootApplicationStage(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), ordinal, confirmation, operation == corootApplicationRecoverStage)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("COROOT_APPLICATION_V2_STAGE=VERIFIED ordinal=%d replicas=3 source=UNCHANGED\n", ordinal)
 		return
 	}
 	if operation == signInCopyOperation {
