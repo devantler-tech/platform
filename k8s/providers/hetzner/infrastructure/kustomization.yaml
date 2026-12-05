@@ -12,6 +12,8 @@ resources:
   - ../../../bases/infrastructure/substrate/
   - ../../../bases/infrastructure/kagent/
   - agents/
+  # Verify the copied sign-in with a separate Job that Flux can prune on rollback.
+  - agents/codex-subscription/probe-v2/
   # Re-adopt the retained release without activating a runner. Suspension does
   # not drain an installed scale set; runtime acceptance remains a separate gate.
   - retained-ksail-analysis/
@@ -121,6 +123,10 @@ resources:
   # are established first — see volume-snapshot-classes/longhorn.yaml. (hcloud
   # block storage has no snapshot support, so openbao stays on FSB.)
   - volume-snapshot-classes/
+  # Opt-in proof for user namespaces and Longhorn idmapped mounts (#2599).
+  # Enable for a bounded trial, capture the Job result, then remove the entry
+  # so its ephemeral PVC and Longhorn volume are garbage-collected.
+  # - longhorn-userns-smoke/
   # Prod-only over-provisioning ("spare room") buffer: the native Cluster
   # Autoscaler CapacityBuffer + its PodTemplate. KSail installs the CRD +
   # controller when ksail.prod.yaml's autoscaler.node.capacityBuffers: true is
@@ -283,11 +289,15 @@ patches:
   - path: coroot/patches/enable-ha.yaml
   - path: coroot/patches/allow-agent-ephemeral-eviction.yaml
   - path: coroot/patches/longhorn-v2-prometheus-placement.yaml
-  # Prod-only: migrate the OpenBao raft-snapshot PVC from the default longhorn
-  # StorageClass to hcloud so node-mobile snapshot Jobs can attach it reliably
-  # (see the file header). Self-identifies via PersistentVolumeClaim/openbao/
-  # vault-snapshots, so no explicit target is needed.
-  - path: openbao/backup/patches/store-vault-snapshots-on-hcloud.yaml
+  # Production snapshot jobs use the V2 archive. The live original claim
+  # already opts out of Flux pruning.
+  - patch: |
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: vault-snapshots
+        namespace: openbao
+      $patch: delete
   - path: openbao/backup/patches/recover-vault-snapshot.yaml
     target:
       group: batch
@@ -295,9 +305,8 @@ patches:
       kind: Job
       name: vault-snapshot-init
       namespace: openbao
-  # Prod-only: the vault-snapshot CronJob and Job mount that hcloud volume, so
-  # both require a static baseline worker (#3287). JSON patches don't
-  # self-identify, so each names its target.
+  # Production snapshot jobs share the retained V2 claim and baseline worker
+  # placement.
   - path: openbao/backup/patches/keep-vault-snapshot-on-baseline-workers.yaml
     target:
       group: batch

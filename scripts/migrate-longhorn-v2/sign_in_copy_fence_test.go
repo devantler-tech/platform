@@ -7,6 +7,23 @@ import (
 	"github.com/google/cel-go/cel"
 )
 
+func TestSignInCopyMatchesProductionContainerSecurityDefaults(t *testing.T) {
+	const run = "47091094809"
+	const source = "56e3eb27df4e08de4f8af5bad722c0fe73027f21"
+	makePod := func() object { return signInCopyPod(run, source, "prod-worker-2", "fixture") }
+	desired, admitted := makePod(), makePod()
+	container := value(admitted, "spec", "containers").([]any)[0].(object)
+	security := valueObject(container, "securityContext")
+	security["seLinuxOptions"] = object{}
+	if field := storageCopyVolumePodShapeMismatch(admitted, desired, signInCopyNamespace, signInCopyOwner); field != "" {
+		t.Fatalf("the production SELinux baseline changed the exact Pod: %s", field)
+	}
+	security["seLinuxOptions"] = object{"type": "another_t"}
+	if field := storageCopyVolumePodShapeMismatch(admitted, desired, signInCopyNamespace, signInCopyOwner); field != "spec.containers.securityContext" {
+		t.Fatalf("changed SELinux isolation must be refused, got %q", field)
+	}
+}
+
 func TestSignInCopyFenceOnlyAcceptsOwnedReadonlyCopy(t *testing.T) {
 	const run = "12345"
 	const executor = "migration-writer"

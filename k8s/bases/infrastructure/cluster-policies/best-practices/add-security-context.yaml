@@ -166,9 +166,31 @@ spec:
                   +(runAsNonRoot): true
                   +(runAsUser): 1000
                   +(runAsGroup): 1000
-          - list: "[request.object]"
-            # The offline OpenBao storage copy must keep ownership of the
-            # retained source files. Preserve the other security defaults.
+          # A FleetDM destination recheck mounts only the retained stage
+          # read-only. Ownership defaults must never relabel its filesystem.
+          - list: >-
+              [request.object][? !(
+                metadata.namespace == 'fleetdm' &&
+                metadata.name == join('', ['fleetdm-mysql-recheck-', metadata.labels."storage.platform.devantler.tech/fleetdm-mysql-stage-run" || '']) &&
+                regex_match('^[1-9][0-9]{0,18}:[a-f0-9]{40}$', metadata.annotations."storage.platform.devantler.tech/fleetdm-destination-recheck" || '') &&
+                split(metadata.annotations."storage.platform.devantler.tech/fleetdm-destination-recheck" || ':', ':')[0] ==
+                  metadata.labels."storage.platform.devantler.tech/fleetdm-mysql-stage-run" &&
+                spec.automountServiceAccountToken == `false` &&
+                length(spec.volumes || `[]`) == `1` &&
+                spec.volumes[0].name == 'destination' &&
+                regex_match('^fleetdm-mysql-v2-[1-9][0-9]{0,18}$', spec.volumes[0].persistentVolumeClaim.claimName || '') &&
+                spec.volumes[0].persistentVolumeClaim.readOnly == `true` &&
+                length(spec.containers || `[]`) == `1` &&
+                spec.containers[0].name == 'verify' &&
+                length(spec.containers[0].volumeMounts || `[]`) == `1` &&
+                spec.containers[0].volumeMounts[0].name == 'destination' &&
+                spec.containers[0].volumeMounts[0].mountPath == '/destination' &&
+                spec.containers[0].volumeMounts[0].readOnly == `true` &&
+                length(spec.initContainers || `[]`) == `0` &&
+                length(spec.ephemeralContainers || `[]`) == `0`
+              )]
+            # The offline OpenBao storage copy also preserves ownership of
+            # retained source files. Other security defaults still apply.
             preconditions:
               any:
                 - key: "{{ request.object.metadata.namespace || '' }}"

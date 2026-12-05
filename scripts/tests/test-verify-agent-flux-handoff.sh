@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+REAL_KUBECTL="$(command -v kubectl)"
+export REAL_KUBECTL
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+mkdir "${work}/bin"
+cat >"${work}/bin/kubectl" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+uid=12345678-1234-1234-1234-123456789abc
+pv="pvc-${uid}"
+revision="latest@${PLATFORM_MANIFEST_DIGEST}"
+pruning='{kustomize.toolkit.fluxcd.io/prune: disabled}'
+case "${1}" in
+  kustomize)
+    if [[ "${2}" == */agents ]]; then
+      printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {namespace: codex-engineer, name: sign-in-v2, annotations: %s}\n' "${pruning}"
+      case "${ADOPTION_CASE}" in
+        *store*) printf '%s\n' '---' 'apiVersion: v1' 'kind: Service' "metadata: {namespace: agentic-engineer, name: role-store, annotations: ${pruning}}" ;;
+        *protection*) printf '%s\n' '---' 'apiVersion: api.kagent.dev/v1alpha3' 'kind: Harness' 'metadata: {namespace: agentic-engineer, name: claude}' ;;
+      esac
+    else
+      cohort="${2##*/}"
+      printf 'apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata: {name: %s.example.org, annotations: %s}\n' "${cohort}" "${pruning}"
+    fi
+    ;;
+  --context)
+    case "${*}" in
+      *' wait '*)
+        [[ "${ADOPTION_PHASE}" == after-reconcile ]]
+        ;;
+      *' go-template='*'metadata.uid'*)
+        case "${*}" in
+          *' sign-in-v2 '*)
+            if [[ "${ADOPTION_PHASE}" == before-publish || "${ADOPTION_CASE}" == no-final-owner ]]; then
+              printf '%s|<no value>|<no value>|disabled\n' "${uid}"
+            else
+              if [[ "${ADOPTION_CASE}" == new-uid ]]; then uid=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee; fi
+              printf '%s|flux-system|infrastructure|disabled\n' "${uid}"
+            fi
+            ;;
+          *' role-store '*)
+            if [[ "${ADOPTION_CASE}" == forbidden-store ]]; then
+              printf '%s\n' 'Error from server (Forbidden)' >&2
+              exit 1
+            fi
+            if [[ "${ADOPTION_PHASE}" == before-publish || "${ADOPTION_CASE}" == absent-after-store ]]; then
+              if [[ "${*}" != *' --ignore-not-found '* ]]; then
+                printf '%s\n' 'Error from server (NotFound): services "role-store" not found' >&2
+                exit 1
+              fi
+            else
+              printf 'store-uid|flux-system|infrastructure|disabled\n'
+            fi
+            ;;
+          *' claude '*)
+            if [[ "${ADOPTION_PHASE}" == after-reconcile || "${ADOPTION_CASE}" == already-released-protection ||
+              "${ADOPTION_CASE}" == apps-*-existing-protection || "${ADOPTION_CASE}" == blocked-*-protection ]]; then
+              harness_uid=harness-uid
+              if [[ "${ADOPTION_CASE}" == replaced-protection ]]; then harness_uid=changed-uid; fi
+              jq -n --arg uid "${harness_uid}" --arg test "${ADOPTION_CASE}" '
+                {apiVersion:"api.kagent.dev/v1alpha3", kind:"Harness",
+                 metadata:{name:"claude", uid:$uid, labels:{"kustomize.toolkit.fluxcd.io/namespace":"flux-system",
+                                                            "kustomize.toolkit.fluxcd.io/name":"infrastructure"}}} |
+                if $test=="unowned-protection" then del(.metadata.labels)
+                elif $test=="still-protected-protection" or $test=="blocked-still-protected-protection" then
+                  .metadata.annotations={"kustomize.toolkit.fluxcd.io/prune":"disabled"}
+                else . end' |
+                "${REAL_KUBECTL}" patch --local --type=merge -p '{}' -f - -o "${@: -1}"
+            else
+              printf 'harness-uid|flux-system|infrastructure|disabled\n'
+            fi
+            ;;
+          *'.example.org '*)
+            printf 'crd-uid|flux-system|infrastructure-controllers|disabled\n'
+            ;;
+          *) exit 2 ;;
+        esac
+        ;;
+      *' get ocirepositories.source.toolkit.fluxcd.io '*)
+        signature=True
+        signature_generation=1
+        if [[ "${ADOPTION_CASE}" == unverified-store ]]; then signature=False; fi
+        if [[ "${ADOPTION_CASE}" == apps-stale-source-existing-protection ]]; then signature_generation=0; fi
+        jq -n --arg revision "${revision}" --arg signature "${signature}" --arg test "${ADOPTION_CASE}" \
+          --argjson signature_generation "${signature_generation}" '
+          {metadata:{generation:1}, spec:{url:"oci://ghcr.io/devantler-tech/platform/manifests",
+            verify:{provider:(if $test=="blocked-unverified-protection" then "generic" else "cosign" end)}},
+            status:{observedGeneration:1, artifact:{revision:$revision},
+            conditions:[{type:"SourceVerified",status:$signature,observedGeneration:$signature_generation},
+                        {type:"Ready",status:"True",observedGeneration:1}]}}'
+        ;;
+      *' get kustomizations.kustomize.toolkit.fluxcd.io '*)
+        jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" '
+          {items: (["infrastructure-controllers", "infrastructure", "apps"] | map(
+            . as $stage |
+            ($stage=="apps" and ($test|startswith("apps-"))) as $unready |
+            (if $test=="apps-stale-existing-protection" then "stale" else $revision end) as $attempt |
+            (if $test=="apps-apply-failed-existing-protection" then "ReconciliationFailed"
+             else "HealthCheckFailed" end) as $reason |
+            (if ($unready and $test=="apps-unobserved-existing-protection") or
+              ($stage=="infrastructure" and $test=="apps-stale-infrastructure-existing-protection")
+             then 1 else 2 end) as $observed |
+            {metadata:{name:$stage,namespace:"flux-system",generation:2},
+              spec:{sourceRef:{kind:"OCIRepository",name:"flux-system"}}, status:{observedGeneration:
+                (if $unready and $test=="apps-new-generation-existing-protection" then 1 else $observed end),
+              lastAppliedRevision:
+                (if $unready or ($test=="stale-store" and $stage=="apps") then "stale" else $revision end),
+              lastAttemptedRevision:$attempt,
+              conditions:(if $unready then [
+                {type:"Ready",status:"False",reason:$reason,observedGeneration:$observed},
+                {type:"Healthy",status:"False",reason:$reason,observedGeneration:$observed}
+              ] else [{type:"Ready",status:"True",observedGeneration:$observed}] end), inventory:{entries:[
+                {id:"baseline"},
+                (if $test=="missing-store" and $stage=="infrastructure" then
+                  {id:"agentic-engineer_role-store__Service"}
+                elif ($test=="previous-owner-protection" or $test=="apps-duplicate-existing-protection" or
+                  $test=="blocked-duplicate-protection") and $stage=="apps" then
+                  {id:"agentic-engineer_claude_api.kagent.dev_Harness"}
+                elif ($test|endswith("protection")) and $stage=="infrastructure" then
+                  {id:"agentic-engineer_claude_api.kagent.dev_Harness"}
+                else empty end)]}}} |
+            if ($test|startswith("blocked-")) then
+              "latest@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as $prior |
+              .status.lastAppliedRevision=(if $test=="blocked-mixed-protection" and $stage=="infrastructure"
+                then $revision else $prior end) |
+              .status.lastAttemptedRevision=(if $stage=="infrastructure-controllers" then $revision else $prior end) |
+              .status.observedGeneration=1 |
+              .status.conditions=[{type:"Ready",status:"False",
+                observedGeneration:(if $test=="blocked-stale-protection" and $stage=="apps" then 1 else 2 end),
+                reason:(if $stage=="infrastructure-controllers" then "ReconciliationFailed" else "DependencyNotReady" end),
+                message:(if $stage=="infrastructure-controllers" and $test!="blocked-non-dry-run-protection"
+                  then "CronJob/test/example dry-run failed: admission denied" else "dependency is not ready" end)}] |
+              if $stage=="infrastructure-controllers" and ($test|startswith("blocked-controller-health-")) then
+                .status.observedGeneration=2 |
+                .status.conditions[0].reason="HealthCheckFailed" |
+                .status.conditions[0].message="health check failed after apply" |
+                if $test=="blocked-controller-health-no-healthy-protection" then . else
+                  .status.conditions += [{type:"Healthy",status:"False",reason:"HealthCheckFailed",
+                    observedGeneration:(if $test=="blocked-controller-health-stale-protection" then 1 else 2 end)}]
+                end
+              else . end
+            else . end))}'
+        ;;
+      *' get configmap longhorn-v2-codex-sign-in '*)
+        [[ "${ADOPTION_CASE}" != no-journal ]]
+        phase=copy-verified-detached
+        if [[ "${ADOPTION_CASE}" == unfinished ]]; then phase=copying; fi
+        jq -n --arg phase "${phase}" --arg uid "${uid}" --arg pv "${pv}" '
+          "111:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as $owner |
+          {metadata:{annotations:{"storage.platform.devantler.tech/sign-in-copy-owner":$owner}},
+           data:{record:({Run:"111", Source:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Phase:$phase,
+             Target:{UID:$uid, Namespace:"codex-engineer", Name:"sign-in-v2"},
+             PV:{UID:"bbbbbbbb-1111-2222-3333-cccccccccccc", Name:$pv},
+             Volume:{UID:"cccccccc-1111-2222-3333-dddddddddddd", Name:$pv}}|tojson)}}'
+        ;;
+      *' get persistentvolumeclaim sign-in-v2 '*)
+        if [[ "${ADOPTION_CASE}" == different-copy ]]; then uid=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee; fi
+        jq -n --arg uid "${uid}" --arg pv "${pv}" '
+          {metadata:{uid:$uid, annotations:{"kustomize.toolkit.fluxcd.io/prune":"disabled",
+            "storage.platform.devantler.tech/sign-in-copy-owner":"111:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+            labels:{"velero.io/exclude-from-backup":"true"}},
+           spec:{storageClassName:"longhorn-v2", volumeName:$pv},
+           status:{phase:"Bound", capacity:{storage:"1Gi"}}}'
+        ;;
+      *' get persistentvolume '*)
+        policy=Retain
+        if [[ "${ADOPTION_CASE}" == not-retained ]]; then policy=Delete; fi
+        jq -n --arg uid "${uid}" --arg pv "${pv}" --arg policy "${policy}" '
+          {metadata:{uid:"bbbbbbbb-1111-2222-3333-cccccccccccc", name:$pv},
+           spec:{claimRef:{uid:$uid, namespace:"codex-engineer", name:"sign-in-v2"},
+             persistentVolumeReclaimPolicy:$policy, csi:{driver:"driver.longhorn.io", volumeHandle:$pv}},
+           status:{phase:"Bound"}}'
+        ;;
+      *' get volumes.longhorn.io '*)
+        engine=v2
+        if [[ "${ADOPTION_CASE}" == wrong-engine ]]; then engine=v1; fi
+        jq -n --arg pv "${pv}" --arg engine "${engine}" '
+          {metadata:{uid:"cccccccc-1111-2222-3333-dddddddddddd", name:$pv},
+           spec:{dataEngine:$engine}, status:{state:"detached"}}'
+        ;;
+      *) exit 2 ;;
+    esac
+    ;;
+  *) exit 2 ;;
+esac
+STUB
+chmod +x "${work}/bin/kubectl"
+export PATH="${work}/bin:${PATH}"
+export PLATFORM_MANIFEST_DIGEST=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+
+verify() {
+  ADOPTION_PHASE="${1}" ADOPTION_CASE="${2}" bash "${root}/scripts/verify-agent-flux-handoff.sh" \
+    "${1}" "${work}/snapshot"
+}
+
+verify before-publish valid
+verify after-reconcile valid
+for bad in no-journal unfinished different-copy not-retained wrong-engine; do
+  if verify before-publish "${bad}"; then
+    printf 'Accepted invalid first adoption: %s\n' "${bad}" >&2
+    exit 1
+  fi
+done
+
+verify before-publish blocked-apply-failed-protection
+verify after-reconcile already-released-protection
+verify before-publish blocked-controller-health-settled-protection
+verify after-reconcile already-released-protection
+for bad in blocked-mixed-protection blocked-duplicate-protection blocked-stale-protection \
+  blocked-unverified-protection blocked-non-dry-run-protection blocked-still-protected-protection \
+  blocked-missing-store blocked-controller-health-no-healthy-protection \
+  blocked-controller-health-stale-protection; do
+  if verify before-publish "${bad}"; then
+    printf 'Accepted invalid ownership evidence after a failed apply: %s\n' "${bad}" >&2
+    exit 1
+  fi
+done
+for bad in no-final-owner new-uid; do
+  if verify after-reconcile "${bad}"; then
+    printf 'Accepted invalid adoption readback: %s\n' "${bad}" >&2
+    exit 1
+  fi
+done
+
+verify before-publish new-store
+verify after-reconcile new-store
+if verify after-reconcile absent-after-store; then
+  printf 'Accepted a new store that did not reconcile\n' >&2
+  exit 1
+fi
+for bad in missing-store stale-store unverified-store forbidden-store; do
+  if verify before-publish "${bad}"; then
+    printf 'Accepted missing state without proof of a first install: %s\n' "${bad}" >&2
+    exit 1
+  fi
+done
+
+verify before-publish release-protection
+verify after-reconcile release-protection
+for bad in replaced-protection unowned-protection still-protected-protection; do
+  if verify after-reconcile "${bad}"; then
+    printf 'Accepted invalid pruning readback: %s\n' "${bad}" >&2
+    exit 1
+  fi
+done
+verify before-publish already-released-protection
+if verify before-publish previous-owner-protection; then
+  printf 'Released prune protection while the prior owner still recorded the object\n' >&2
+  exit 1
+fi
+
+verify before-publish apps-health-failed-existing-protection
+verify after-reconcile already-released-protection
+verify before-publish apps-new-generation-existing-protection
+verify after-reconcile already-released-protection
+for bad in apps-health-failed-release-protection apps-health-failed-new-store apps-stale-existing-protection \
+  apps-unobserved-existing-protection apps-apply-failed-existing-protection apps-duplicate-existing-protection \
+  apps-stale-source-existing-protection apps-stale-infrastructure-existing-protection; do
+  if verify before-publish "${bad}"; then
+    printf 'Accepted invalid ownership evidence while Apps was unhealthy: %s\n' "${bad}" >&2
+    exit 1
+  fi
+done

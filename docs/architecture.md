@@ -42,12 +42,16 @@ Use the provider overlay for a difference specific to that environment.
 | Block storage (Longhorn) | | [Longhorn](../k8s/providers/hetzner/infrastructure/controllers/longhorn) | `infrastructure-controllers`. [Storage and retention](deletion-and-data-retention.md) |
 | Homepage | [Homepage](../k8s/bases/apps/homepage) | [Homepage patches](../k8s/providers/hetzner/apps/homepage) | `apps`. The [base configuration](../k8s/bases/apps/homepage/config-map.yaml) defines the dashboard. |
 | Device management (FleetDM) | [Fleet server](../k8s/bases/infrastructure/fleetdm) | [Storage and operator access](../k8s/providers/hetzner/infrastructure/fleetdm) | `infrastructure`. [Server setup](../k8s/bases/infrastructure/fleetdm/README.md) |
+| Business-site | [Application deployment](https://github.com/devantler-tech/business-site/tree/main/deploy) | [Tenant and production inputs](../k8s/providers/hetzner/apps/business-site) · [Practice workspace](../k8s/providers/hetzner/apps/business-site/practice) | `apps`. [Tenant onboarding](TENANTS.md) |
+| Customer sign-in | | [ZITADEL and customer Dex](../k8s/providers/hetzner/apps/customer-identity) | `apps`. [Customer branding](brand.md) |
+| GitHub configuration | [Tenant registration](../k8s/bases/apps/github-config) | [Provider credentials](../k8s/providers/hetzner/apps/github-config) | `apps`. [Declarative GitHub management](github-management.md) |
 | Tenant apps | [Shared app registrations](../k8s/bases/apps) | [Production apps](../k8s/providers/hetzner/apps) | `apps` registers the tenant. The tenant repository owns its application manifests. [Tenant onboarding](TENANTS.md) |
 
 The [Docker app assembly](../k8s/providers/docker/apps/kustomization.yaml)
 documents local opt-ins. The [Hetzner app assembly](../k8s/providers/hetzner/apps/kustomization.yaml)
-lists production apps and marks opt-in fixtures such as the user namespace
-storage smoke test.
+lists production apps. The optional
+[Longhorn user namespace smoke test](../k8s/providers/hetzner/infrastructure/longhorn-userns-smoke)
+is listed in the [Hetzner infrastructure assembly](../k8s/providers/hetzner/infrastructure/kustomization.yaml).
 
 ## Platform components
 

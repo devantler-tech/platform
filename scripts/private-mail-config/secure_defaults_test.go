@@ -340,10 +340,8 @@ func TestSenderChecksNeedTheRealClientAddress(t *testing.T) {
 	}
 }
 
-// TestAuthenticationUpdateKeepsOnlyDefaultValues keeps the native role defaults.
-// On a fresh store the server installs them at first normal start only while the
-// Authentication settings have no stored row, and an update storing a
-// non-default value creates one, leaving the administrator without permissions.
+// The local plan updates only the directory binding. The candidate image
+// rehearsal verifies that Stalwart 1.2.1 seeds and preserves the native roles.
 func TestAuthenticationUpdateKeepsOnlyDefaultValues(t *testing.T) {
 	op := planObjects(t)["Authentication"]
 	if op.Type != "update" || !reflect.DeepEqual(op.Value, map[string]any{"directoryId": nil}) {
@@ -353,9 +351,8 @@ func TestAuthenticationUpdateKeepsOnlyDefaultValues(t *testing.T) {
 
 // TestSeededObjectsAreDeclaredOnlyAsReviewed limits the plan to the reviewed
 // forms of the objects the server seeds at first normal start. The setup runs
-// before that start: a default-only update stores nothing and is overwritten by
-// the seed (Asn), and a stored row stops the seed (Authentication role defaults,
-// OidcProvider signing keys).
+// before that start. Some seeds replace an unset value or skip a stored object,
+// including Asn defaults and OidcProvider signing keys.
 func TestSeededObjectsAreDeclaredOnlyAsReviewed(t *testing.T) {
 	reviewed := map[string]bool{"Application": true, "Authentication": true, "MtaInboundThrottle": true, "MtaRoute": true, "MtaTlsStrategy": true, "NetworkListener": true, "SystemSettings": true, "Tracer": true}
 	for _, seeded := range []string{"Application", "Asn", "Authentication", "Jmap", "MetricsStore", "MtaConnectionStrategy", "MtaDeliverySchedule", "MtaInboundThrottle", "MtaQueueQuota", "MtaRoute", "MtaTlsStrategy", "MtaVirtualQueue", "NetworkListener", "OidcProvider", "Role", "SpamRule", "SystemSettings", "Tracer", "TracingStore"} {

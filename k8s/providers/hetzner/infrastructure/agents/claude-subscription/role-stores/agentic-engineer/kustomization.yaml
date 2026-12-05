@@ -1,0 +1,47 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namePrefix: agentic-engineer-claude-
+resources:
+  - ../../../../../../../bases/infrastructure/agents/role-store/
+labels:
+  - pairs:
+      app.kubernetes.io/name: agentic-engineer-claude-lane-store
+    includeSelectors: true
+    includeTemplates: true
+patches:
+  - target:
+      kind: EgressPolicy
+      name: lane-store
+    patch: |-
+      - op: replace
+        path: /spec/destinations/0/origin
+        value: http://agentic-engineer-claude-lane-store.agentic-engineer.svc.cluster.local:8080
+  - target:
+      kind: CiliumNetworkPolicy
+      name: lane-store
+      namespace: agentic-engineer
+    patch: |-
+      - op: replace
+        path: /spec/endpointSelector/matchLabels/app.kubernetes.io~1name
+        value: agentic-engineer-claude-lane-store
+  - target:
+      kind: CiliumNetworkPolicy
+      name: lane-store
+      namespace: ate-system
+    patch: |-
+      - op: replace
+        path: /spec/egress/0/toEndpoints/0/matchLabels/app.kubernetes.io~1name
+        value: agentic-engineer-claude-lane-store
+replacements:
+  - source:
+      kind: ExternalSecret
+      name: lane-store
+      fieldPath: metadata.name
+    targets:
+      - select: {kind: ExternalSecret, name: lane-store}
+        fieldPaths: [spec.target.name, spec.dataFrom.0.sourceRef.generatorRef.name]
+      - select: {kind: Deployment, name: lane-store}
+        fieldPaths: ["spec.template.spec.volumes.[name=credential].secret.secretName"]
+      - select: {kind: EgressPolicy, name: lane-store}
+        fieldPaths: [spec.destinations.0.authentication.secretKeyRef.name]

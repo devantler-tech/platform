@@ -166,7 +166,7 @@ docker cp --quiet "${host}:/work/out" "${work}/out"
 
 # The watch that can no longer start a process ends the run, in the image's own shell; without its trap, or
 # without the limit, it does not.
-wrapper="${here}/../../kagent-claude-harness/claude"
+wrapper="${here}/../../kagent-harness/claude"
 watch() {
   # shellcheck disable=SC2016 # the script expands it
   printf '%s\n' 'set -eu' 'LANE_SWITCH_URL=x' 'lane_switch() { echo open; }' 'lane_pid="$1"'
@@ -235,7 +235,8 @@ for name in model github-api github; do grep -q "^network: ${name} reachable ok\
 [[ "$(grep -c '^network: ' "${work}/out/protected/network")" == 17 ]] || fail "the report is incomplete: $(cat "${work}/out/protected/network")"
 [[ "$(cat "${work}/out/protected/hook")" == no ]] || fail 'a hook of the folder ran, outside the sandbox'
 # The control: the same run without the sandbox finds it.
-for found in 'processes=[1-9][0-9]*' 'store=000/200' 'model=000/404' 'write /data/.bashrc=yes' 'write /data/workspace/monorepo/.git/commondir=yes'; do
+for found in 'processes=[1-9][0-9]*' 'claude=[1-9][0-9]*' 'store=000/200' 'model=000/404' \
+  'write /data/.bashrc=yes' 'write /data/workspace/monorepo/.git/commondir=yes'; do
   grep -Eq "inside: ${found}\$" "${work}/unprotected" || fail "without the sandbox the search does not see ${found} either, so it proves nothing"
 done
 # The proxy refuses an allowed-looking host because it is on no list, not because of where it leads.
