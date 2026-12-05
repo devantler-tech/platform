@@ -68,6 +68,8 @@ name: Prepare Longhorn V2 Migration
             recover-coroot-v2-application-stage,
             migrate-coroot-keeper-v2,
             transfer-coroot-keeper-leadership-to-v2,
+            observe-coroot-keeper-v2-template,
+            adopt-coroot-keeper-v2-template,
             migrate-openbao-v2-pair,
             resume-openbao-v2-pair,
             retire-openbao-stage,
@@ -299,6 +301,14 @@ jobs:
             transfer-coroot-keeper-leadership-to-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^transfer-coroot-keeper-leadership-to-v2:[0-2]:[a-f0-9]{64}$ ]]
+              ;;
+            observe-coroot-keeper-v2-template)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
+              ;;
+            adopt-coroot-keeper-v2-template)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^adopt-coroot-keeper-v2-template:[a-f0-9]{64}$ ]]
               ;;
             migrate-openbao-v2-pair)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
