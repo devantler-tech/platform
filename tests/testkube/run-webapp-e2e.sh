@@ -15,7 +15,7 @@ helm upgrade --install testkube \
   --namespace testkube --create-namespace --wait --timeout 5m \
   --values "$root/tests/testkube/runner-values.yaml" 2>&1 | tee "$results/runner.log"
 kubectl --kubeconfig "$KUBECONFIG" --context "$context" --namespace testkube \
-  apply -f "$root/tests/testkube/workflows/webapp-e2e.yaml"
+  apply -k "$root/k8s/bases/tests/webapp"
 testkube run testworkflow platform-webapp-e2e --namespace testkube --watch --tag "git-sha=$GITHUB_SHA" \
   --config "revision=$GITHUB_SHA" --config "expectedRevision=$GITHUB_SHA" \
   --download-artifacts --download-dir "$results" 2>&1 | tee "$results/console.log"

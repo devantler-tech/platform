@@ -130,7 +130,7 @@ jq -e '
   and index("tests/e2e/webapp-smoke.sh") != null
   and index("tests/testkube/run-webapp-e2e.sh") != null
   and index("tests/testkube/runner-values.yaml") != null
-  and index("tests/testkube/workflows/webapp-e2e.yaml") != null
+  and index("k8s/**") != null
   and index("scripts/tests/test-webapp-compiled-scan.sh") != null
   and index("scripts/validate-webapp-inputs.sh") != null
   and index("scripts/validate-webapp-inputs/**") != null
