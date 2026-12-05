@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"reflect"
@@ -190,7 +191,12 @@ func (k client) restoredSignInPodReadback(binding pairedRestoreBinding, resource
 	live := pods[0]
 	pod := addressedPairedEntryPod(live, namespace, binding.Run, resource.uid)
 	spec, _ := live["spec"].(object)
-	expected, _ := resource.expected["spec"].(object)
+	// Match the numeric types returned by the Kubernetes JSON API.
+	raw, err := json.Marshal(resource.expected["spec"])
+	var expected object
+	if err != nil || json.Unmarshal(raw, &expected) != nil || expected == nil {
+		return pairedEntryProbePod{}, refusal{"fixture-sign-in-probe-plan"}
+	}
 	if pod.name != resource.name() ||
 		str(live, "metadata", "labels", "app.kubernetes.io/component") != pairedFixtureSignInProbe ||
 		spec["serviceAccountName"] != pairedFixtureSignInProbe || spec["restartPolicy"] != "Never" ||
