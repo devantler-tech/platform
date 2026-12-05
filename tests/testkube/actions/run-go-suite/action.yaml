@@ -47,7 +47,7 @@ runs:
         PLATFORM_ACTION_PATH: ${{ github.action_path }}
       run: bash "$PLATFORM_ACTION_PATH/../../start-runner.sh"
 
-    - name: Stage verified Debian packages for the job cluster
+    - name: Stage verified Go fixture tools and Debian packages
       shell: bash
       env:
         PLATFORM_ACTION_PATH: ${{ github.action_path }}
