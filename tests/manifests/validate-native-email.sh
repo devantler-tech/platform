@@ -7,7 +7,13 @@ jq -es 'any(.[]; .Action == "pass" and .Test == "TestPinnedOpenBaoPreservesValue
 
 mail=/data/artifacts/mail-configuration.log
 shellcheck scripts/tests/test-private-mail-configuration.sh
-timeout 10m bash scripts/tests/test-private-mail-configuration.sh | tee "$mail"
+# Nested fixture containers need additional startup time on the same hosted runner.
+status=0
+timeout 15m bash scripts/tests/test-private-mail-configuration.sh 2>&1 | tee "$mail" || status=$?
+if ((status != 0)); then
+  printf 'Native mail configuration fixture exited with status %d\n' "$status" >&2
+  exit "$status"
+fi
 grep -Fq 'PASS: native mail configuration, receiving continuity' "$mail"
 
 gateway=/data/artifacts/gateway-client-identity.jsonl

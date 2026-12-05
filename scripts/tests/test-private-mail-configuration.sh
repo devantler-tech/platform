@@ -832,10 +832,16 @@ echo 'PASS: implicit-TLS submission requires sign-in and keeps the agent restric
 # Human submission retains normal external sending. The isolated .test
 # destination cannot leave this private fixture network.
 printf 'From: maintainer@example.test\r\nTo: someone@remote.example.test\r\nSubject: Human submission proof\r\n\r\nDisposable fixture.\r\n' >"$scratch/human.eml"
+human_send_status=0
 protocol_curl --fail --silent --show-error --max-time 15 --config /proof/human.curl \
   --cacert /proof/etc/tls/tls.crt --connect-to "mail.example.test:1587:$name:1587" \
   --ssl-reqd --url smtp://mail.example.test:1587 --mail-from maintainer@example.test \
-  --mail-rcpt someone@remote.example.test --upload-file /proof/human.eml >"$scratch/human-send.out" 2>"$scratch/human-send.err"
+  --mail-rcpt someone@remote.example.test --upload-file /proof/human.eml >"$scratch/human-send.out" 2>"$scratch/human-send.err" || human_send_status=$?
+if ((human_send_status != 0)); then
+  printf 'FAIL: human submission on STARTTLS exited with status %d\n' "$human_send_status" >&2
+  exit "$human_send_status"
+fi
+echo 'PASS: human submission on STARTTLS accepted the external recipient'
 # Incoming local delivery succeeds without credentials. Observe both EHLOs
 # across STARTTLS: successful delivery alone says nothing about AUTH being
 # offered, because curl can omit authentication when the server omits AUTH.
