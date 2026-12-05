@@ -79,7 +79,7 @@ func (flow restoredSignInFlow) signInName(ctx context.Context, session *http.Cli
 		return restoredSignInStart{}, err
 	}
 	form.values.Set("loginName", email)
-	page, err := flow.submit(ctx, session, form)
+	page, err := flow.submit(ctx, session, flow.provider, form)
 	return restoredSignInStart{page, form.values.Get("authRequestID")}, err
 }
 
@@ -89,7 +89,7 @@ func (flow restoredSignInFlow) verifyControl(ctx context.Context, session *http.
 		return errRefused
 	}
 	form.values.Set("password", password)
-	page, err := flow.submit(ctx, session, form)
+	page, err := flow.submit(ctx, session, flow.provider, form)
 	if err != nil {
 		return err
 	}
@@ -98,7 +98,7 @@ func (flow restoredSignInFlow) verifyControl(ctx context.Context, session *http.
 			return errRefused
 		}
 		form.values.Set("skip", "true")
-		page, err = flow.submit(ctx, session, form)
+		page, err = flow.submit(ctx, session, flow.provider, form)
 		if err != nil {
 			return err
 		}
@@ -107,7 +107,7 @@ func (flow restoredSignInFlow) verifyControl(ctx context.Context, session *http.
 		if form.values.Get("id") != start.requestID {
 			return errRefused
 		}
-		page, err = flow.submit(ctx, session, form)
+		page, err = flow.submit(ctx, session, flow.provider, form)
 		if err != nil {
 			return err
 		}
@@ -116,8 +116,15 @@ func (flow restoredSignInFlow) verifyControl(ctx context.Context, session *http.
 		return errRefused
 	}
 	workspaces, err := flow.get(ctx, session, "/workspaces?lang=en")
-	if err != nil || !restoredSignInOrigin(workspaces.href, flow.portal) || workspaces.status != http.StatusOK ||
-		workspaces.href.Path != "/workspaces" || !restoredSignInHasOnlySharedWorkspace(workspaces.body) {
+	if err != nil {
+		return errRefused
+	}
+	workspace, err := workspaces.sharedWorkspaceForm(flow.portal)
+	if err != nil {
+		return errRefused
+	}
+	home, err := flow.submit(ctx, session, flow.portal, workspace)
+	if err != nil || !home.isSharedWorkspaceHome(flow.portal) {
 		return errRefused
 	}
 	operator, err := flow.get(ctx, session, "/operator/customers?lang=en")
@@ -128,28 +135,74 @@ func (flow restoredSignInFlow) verifyControl(ctx context.Context, session *http.
 	return nil
 }
 
-func restoredSignInHasOnlySharedWorkspace(body []byte) bool {
-	document, err := html.Parse(bytes.NewReader(body))
-	if err != nil {
-		return false
+func (page restoredSignInPage) sharedWorkspaceForm(portal string) (restoredSignInForm, error) {
+	const actionPath = "/workspaces/open?lang=en"
+	if page.status != http.StatusOK || !restoredSignInOrigin(page.href, portal) || page.href.Path != "/workspaces" {
+		return restoredSignInForm{}, errRefused
 	}
-	var workspaceCount int
+	document, err := html.Parse(bytes.NewReader(page.body))
+	if err != nil {
+		return restoredSignInForm{}, errRefused
+	}
+	var selected *html.Node
 	for node := range document.Descendants() {
 		if node.Type != html.ElementNode || node.Data != "input" || restoredSignInAttribute(node, "name") != "workspace" {
 			continue
 		}
-		if restoredSignInAttribute(node, "type") != "hidden" || restoredSignInAttribute(node, "value") != "fictional-shared" {
-			return false
+		if selected != nil || restoredSignInAttribute(node, "type") != "hidden" || restoredSignInAttribute(node, "value") != "fictional-shared" {
+			return restoredSignInForm{}, errRefused
 		}
 		form := node.Parent
 		if form == nil || form.Type != html.ElementNode || form.Data != "form" ||
 			strings.ToUpper(restoredSignInAttribute(form, "method")) != http.MethodPost ||
-			restoredSignInAttribute(form, "action") != "/workspaces/open?lang=en" {
+			restoredSignInAttribute(form, "action") != actionPath {
+			return restoredSignInForm{}, errRefused
+		}
+		selected = form
+	}
+	if selected == nil {
+		return restoredSignInForm{}, errRefused
+	}
+	var csrf string
+	for node := range selected.Descendants() {
+		if node.Type != html.ElementNode || node.Data != "input" || restoredSignInAttribute(node, "name") != "csrf_token" {
+			continue
+		}
+		value := restoredSignInAttribute(node, "value")
+		if csrf != "" || restoredSignInAttribute(node, "type") != "hidden" || value == "" {
+			return restoredSignInForm{}, errRefused
+		}
+		csrf = value
+	}
+	action, err := page.href.Parse(actionPath)
+	if err != nil || csrf == "" {
+		return restoredSignInForm{}, errRefused
+	}
+	return restoredSignInForm{action, http.MethodPost, url.Values{"workspace": {"fictional-shared"}, "csrf_token": {csrf}}, selected}, nil
+}
+
+func (page restoredSignInPage) isSharedWorkspaceHome(portal string) bool {
+	if page.status != http.StatusOK || !restoredSignInOrigin(page.href, portal) || page.href.Path != "/" {
+		return false
+	}
+	document, err := html.Parse(bytes.NewReader(page.body))
+	if err != nil {
+		return false
+	}
+	var matched bool
+	for node := range document.Descendants() {
+		if node.Type != html.ElementNode || node.Data != "p" || !restoredSignInHasClass(node, "client-workspace") {
+			continue
+		}
+		if matched || node.Parent == nil || !restoredSignInHasClass(node.Parent, "client-home") ||
+			node.LastChild == nil || node.LastChild.Type != html.ElementNode || node.LastChild.Data != "strong" ||
+			node.LastChild.FirstChild == nil || node.LastChild.FirstChild.Type != html.TextNode ||
+			node.LastChild.FirstChild.NextSibling != nil || strings.TrimSpace(node.LastChild.FirstChild.Data) != "Fictional Shared" {
 			return false
 		}
-		workspaceCount++
+		matched = true
 	}
-	return workspaceCount == 1
+	return matched
 }
 
 func (flow restoredSignInFlow) get(ctx context.Context, session *http.Client, path string) (restoredSignInPage, error) {
@@ -160,8 +213,8 @@ func (flow restoredSignInFlow) get(ctx context.Context, session *http.Client, pa
 	return flow.read(session, req)
 }
 
-func (flow restoredSignInFlow) submit(ctx context.Context, session *http.Client, form restoredSignInForm) (restoredSignInPage, error) {
-	if !restoredSignInOrigin(form.action, flow.provider) {
+func (flow restoredSignInFlow) submit(ctx context.Context, session *http.Client, origin string, form restoredSignInForm) (restoredSignInPage, error) {
+	if !restoredSignInOrigin(form.action, origin) {
 		return restoredSignInPage{}, errRefused
 	}
 	target := *form.action
@@ -177,7 +230,7 @@ func (flow restoredSignInFlow) submit(ctx context.Context, session *http.Client,
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Origin", flow.provider)
+		req.Header.Set("Origin", origin)
 		// Never resend form inputs on a redirect.
 		req.GetBody = nil
 	}
