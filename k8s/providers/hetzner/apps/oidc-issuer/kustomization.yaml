@@ -11,3 +11,5 @@ resources:
   - pod-disruption-budget.yaml
   - network-policy.yaml
   - cilium-network-policy.yaml
+transformers:
+  - annotations-transformer-flux-handoff.yaml
