@@ -15,7 +15,7 @@ refuse() {
   -n "${GITHUB_WORKSPACE:-}" && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]] ||
   refuse 'the confirmed first-attempt observation is required'
 case "${LONGHORN_V2_OPERATION:-}" in
-  inventory-v1-runtime|observe-fleetdm-mysql-v2) ;;
+  inventory-v1-runtime | observe-fleetdm-mysql-v2) ;;
   *) refuse 'the operation cannot follow current main after dispatch' ;;
 esac
 
