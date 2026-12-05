@@ -41,8 +41,11 @@ yq -N -o=json 'select(.kind == "CronJob")' "$scratch/apps.yaml" |
   jq -es '
     length == 1 and
     (.[0].spec | .concurrencyPolicy == "Forbid" and .jobTemplate.spec.backoffLimit == 0
-      and .jobTemplate.spec.template.spec.serviceAccountName == "platform-data-product-trigger"
-      and .jobTemplate.spec.template.spec.automountServiceAccountToken == false)' >/dev/null
+      and (.jobTemplate.spec.template.spec |
+        .serviceAccountName == "platform-data-product-trigger" and .automountServiceAccountToken == false
+        and ([.volumes[].projected.sources[].serviceAccountToken? | select(. != null)] ==
+          [{"path":"token","expirationSeconds":600}])
+        and .containers[0].volumeMounts == [{"name":"kubernetes-api","mountPath":"/var/run/flux-reader","readOnly":true}]))' >/dev/null
 yq -N -o=json 'select(.kind == "Role")' "$scratch/apps.yaml" |
   jq -es '
     length == 1 and (.[0] | .metadata.namespace == "flux-system" and

@@ -34,7 +34,7 @@ spec:
                 - |
                   endpoint=http://testkube-api-server.testkube.svc.cluster.local.:8088/v1/test-workflows/platform-data-product-e2e/executions
                   layer=https://kubernetes.default.svc/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/flux-system/kustomizations/apps-tests
-                  credentials=/var/run/secrets/kubernetes.io/serviceaccount
+                  credentials=/var/run/flux-reader
                   ready_revision() {
                     token=$(cat "$credentials/token")
                     state=$(printf 'Authorization: Bearer %s\n' "$token" |
@@ -83,6 +83,7 @@ spec:
                   cpu: 20m
                   memory: 32Mi
                 limits:
+                  cpu: 100m
                   memory: 128Mi
               securityContext:
                 runAsNonRoot: true
@@ -92,7 +93,7 @@ spec:
                   drop: [ALL]
               volumeMounts:
                 - name: kubernetes-api
-                  mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+                  mountPath: /var/run/flux-reader
                   readOnly: true
           volumes:
             - name: kubernetes-api
