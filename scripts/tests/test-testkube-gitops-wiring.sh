@@ -7,22 +7,38 @@ trap 'rm -rf "$scratch"' EXIT
 
 kubectl kustomize k8s/clusters/prod >"$scratch/prod.yaml"
 kubectl kustomize k8s/providers/hetzner/tests/runner >"$scratch/runner.yaml"
+kubectl kustomize k8s/providers/hetzner/tests/runner/dependencies >"$scratch/dependencies.yaml"
+yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "testkube-dependencies")' "$scratch/prod.yaml" |
+  jq -es '
+    length == 1 and
+    (.[0].spec | .dependsOn == [{"name":"infrastructure-controllers"}]
+      and .path == "providers/hetzner/tests/runner/dependencies"
+      and .wait == true
+      and any(.healthCheckExprs[]; .apiVersion == "postgresql.cnpg.io/v1" and .kind == "Cluster"
+        and (.current | contains("status.readyInstances >= spec.instances"))))
+  ' >/dev/null
+yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "testkube")' "$scratch/prod.yaml" |
+  jq -es 'length == 1 and (.[0].spec | .dependsOn == [{"name":"testkube-dependencies"}] and .wait == true)' >/dev/null
+yq -N -o=json 'select(.kind == "Cluster" and .metadata.name == "testkube-db")' "$scratch/dependencies.yaml" |
+  jq -es 'length == 1 and .[0].spec.storage.storageClass == "longhorn-v2"' >/dev/null
+test "$(yq -N 'select(.kind == "ExternalSecret" and .metadata.name == "testkube-storage") | .metadata.namespace' "$scratch/dependencies.yaml")" = testkube
+yq -N -o=json 'select(.kind == "Job" and .metadata.name == "testkube-postgres-ready")' "$scratch/dependencies.yaml" |
+  jq -es '
+    length == 1 and
+    (.[0].spec.template.spec | .automountServiceAccountToken == false
+      and (.containers[0] | (.args[0] | contains("SELECT 1"))
+        and ([.env[] | select(.name == "PGPASSWORD") | .valueFrom.secretKeyRef]
+          == [{"name":"testkube-db-app","key":"password"}])))
+  ' >/dev/null
+test -z "$(yq -N 'select(.kind == "Cluster") | .metadata.name' "$scratch/runner.yaml")"
+test -z "$(yq -N 'select(.kind == "HelmRelease") | .metadata.name' "$scratch/dependencies.yaml")"
 yq -N -o=json 'select(.kind == "HelmRelease" and .metadata.name == "testkube")' "$scratch/runner.yaml" |
   jq -es '
     length == 1 and
     (.[0].spec | .install.crds == "Create" and .install.remediation.retries == -1
       and .upgrade.crds == "CreateReplace" and .upgrade.remediation.retries == -1
       and .upgrade.remediation.remediateLastFailure == true and .driftDetection.mode == "enabled"
-      and .values["testkube-api"].skipDBCreation == true)
-  ' >/dev/null
-yq -Nr 'select(.kind == "HelmRelease" and .metadata.name == "testkube")
-  | .spec.postRenderers[].kustomize.patches[] | select(.target.name == "testkube-api-server") | .patch' "$scratch/runner.yaml" |
-  yq -N -o=json '.spec.template.spec.initContainers[] | select(.name == "wait-for-postgres")' |
-  jq -es '
-    length == 1 and (.[0] | .image | contains("@sha256:")) and
-    (.[0] | (.args[0] | contains("SELECT 1")) and
-      ([.env[] | select(.name == "PGPASSWORD") | .valueFrom.secretKeyRef]
-        == [{"name":"testkube-db-app","key":"password"}]))
+      and (.values["testkube-api"] | .skipDBCreation == true and .postgresql.secretName == "testkube-db-app"))
   ' >/dev/null
 
 for layer in bootstrap infrastructure-controllers infrastructure apps; do

@@ -8,14 +8,6 @@ components:
   - ../../../../bases/components/helmrelease-flux-defaults
 patches:
   - target:
-      group: postgresql.cnpg.io
-      kind: Cluster
-      name: testkube-db
-    patch: |
-      - op: add
-        path: /spec/storage/storageClass
-        value: longhorn-v2
-  - target:
       group: helm.toolkit.fluxcd.io
       kind: HelmRelease
       name: testkube

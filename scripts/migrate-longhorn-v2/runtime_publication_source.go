@@ -13,6 +13,7 @@ func runtimePublicationRoots() map[string]string {
 		"github-broker":                    "providers/hetzner/apps/github-broker/server",
 		"github-tokens":                    "providers/hetzner/github-tokens",
 		"testkube":                         "providers/hetzner/tests/runner",
+		"testkube-dependencies":            "providers/hetzner/tests/runner/dependencies",
 		"bootstrap-tests":                  "clusters/prod/tests/bootstrap",
 		"infrastructure-controllers-tests": "clusters/prod/tests/infrastructure-controllers",
 		"infrastructure-tests":             "clusters/prod/tests/infrastructure",

@@ -29,7 +29,9 @@ Testkube output. The report contains verdicts and fixed fixture path names.
 The [prod test overlays](../../k8s/clusters/prod/tests) select the
 [Hetzner test overlays](../../k8s/providers/hetzner/tests). All four wait for
 the private Testkube runner. The three early layers are ready for future suites.
-The deployment layers keep their existing readiness gates.
+Flux waits for an authenticated PostgreSQL query and the artifact storage
+credentials before starting the runner. The deployment layers keep their
+existing readiness gates.
 
 The production scheduler reads the ready `apps-tests` OCI revision on each
 pass. It submits a run only when Testkube has no execution tagged with that

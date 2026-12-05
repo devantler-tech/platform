@@ -13,6 +13,6 @@ spec:
     kind: OCIRepository
     name: flux-system
   dependsOn:
-    - name: infrastructure-controllers
+    - name: testkube-dependencies
   wait: true
   prune: true
