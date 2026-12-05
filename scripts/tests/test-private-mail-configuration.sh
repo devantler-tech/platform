@@ -302,8 +302,19 @@ listener_names() {
 }
 previous_listeners='["client-proxy","imaps","management","smtp-inbound","submission"]'
 apply_plan() {
-  native_cli apply --file /proof/plan.ndjson --json >"$scratch/apply.jsonl" 2>"$scratch/apply.err"
-  jq -se '[.[]|select(.status=="error")]|length==0' "$scratch/apply.jsonl" >/dev/null
+  if ! native_cli apply --file /proof/plan.ndjson --json >"$scratch/apply.jsonl" 2>"$scratch/apply.err"; then
+    echo 'FAIL: native CLI could not apply the fixture plan' >&2
+    for diagnostic in 'Permission denied' 'Connection refused' 'timed out' 'certificate' 'not found'; do
+      if grep -Fqi -- "$diagnostic" "$scratch/apply.err"; then
+        printf 'Native CLI diagnostic: %s\n' "$diagnostic" >&2
+      fi
+    done
+    return 1
+  fi
+  if ! jq -se '[.[]|select(.status=="error")]|length==0' "$scratch/apply.jsonl" >/dev/null; then
+    echo 'FAIL: the fixture plan returned an apply error' >&2
+    return 1
+  fi
 }
 verify_rendered_self_checks() {
   local probe arg status rewritten i

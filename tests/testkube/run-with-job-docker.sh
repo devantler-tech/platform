@@ -12,6 +12,25 @@ if [[ "$PWD" != /data/repo || ! -d /data/artifacts ]]; then
   exit 2
 fi
 
+# Clear the private cgroup root before distributing controllers to nested
+# containers. The fixtures rely on Docker enforcing their CPU and memory caps.
+if [[ -f /sys/fs/cgroup/cgroup.controllers ]]; then
+  if [[ $(</proc/self/cgroup) != '0::/' || $(</proc/1/cgroup) != '0::/' ]]; then
+    echo 'The job Docker daemon requires a private cgroup namespace' >&2
+    exit 2
+  fi
+  cgroup=/sys/fs/cgroup
+  mkdir "$cgroup/platform-test-processes"
+  mapfile -t root_pids <"$cgroup/cgroup.procs"
+  for pid in "${root_pids[@]}"; do
+    if ! printf '%s\n' "$pid" >"$cgroup/platform-test-processes/cgroup.procs" && [[ -d "/proc/$pid" ]]; then
+      exit 1
+    fi
+  done
+  read -r -a controllers <"$cgroup/cgroup.controllers"
+  printf '+%s ' "${controllers[@]}" >"$cgroup/cgroup.subtree_control"
+fi
+
 # Use the containerd image store for OCI fixtures and its copying snapshotter
 # inside the nested container's filesystem.
 daemon_options=(
