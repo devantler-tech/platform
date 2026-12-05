@@ -572,11 +572,20 @@ run_case() {
         ;;
     esac
     if [[ -n "$public_role" ]]; then
-      jq -e --arg role "$public_role" --arg reason "$public_reason" '
+      if ! jq -e --arg role "$public_role" --arg reason "$public_reason" '
         (.failure == "public_contract_incomplete" or
           ($reason == "request_timeout" and .failure == "deadline_exceeded")) and .phase == "public_contract" and
-        .role == $role and .reason == $reason' "$fixture/stdout" >/dev/null ||
+        .role == $role and .reason == $reason' "$fixture/stdout" >/dev/null; then
+        jq -c --arg role "$public_role" --arg reason "$public_reason" '{
+          deadline: (.failure == "deadline_exceeded"),
+          readFailure: (.failure == "read_incomplete"),
+          initialReadiness: (.phase == "initial_readiness"),
+          publicContract: (.phase == "public_contract"),
+          expectedRole: (.role == $role),
+          expectedReason: (.reason == $reason)
+        }' "$fixture/stdout" >&2
         fail "$name: refusal omitted the safe public phase, role or reason"
+      fi
     fi
     if [[ "$mode" == unsafe-storage ]]; then
       jq -e '.failure == "public_contract_incomplete"' "$fixture/stdout" >/dev/null || fail "$name: unsafe permissions were not refused during public checks"
