@@ -236,7 +236,7 @@ func collectRecoveryInputs(dir string) (result error) {
 		return errEvidence
 	}
 	stage = "backup-target"
-	target, err := backupTarget(base, cluster, variables, keys)
+	snapshots, archives, err := backupTargets(base, cluster, variables, keys)
 	if err != nil {
 		return errEvidence
 	}
@@ -250,7 +250,7 @@ func collectRecoveryInputs(dir string) (result error) {
 		return errEvidence
 	}
 	stage = "recovery-backup-admission"
-	prefix, err := credentialArchivePrefix(base, cluster, variables, location, target)
+	prefix, err := credentialArchivePrefix(base, cluster, variables, location, archives)
 	if err != nil {
 		return errEvidence
 	}
@@ -259,7 +259,7 @@ func collectRecoveryInputs(dir string) (result error) {
 		return errEvidence
 	}
 	stage = "recovery-key-download"
-	recovery, err := downloadRecoveryCredentials(ctx, recoveryHTTP(), target, prefix, backup)
+	recovery, err := downloadRecoveryCredentials(ctx, recoveryHTTP(), archives, prefix, backup)
 	if err != nil {
 		return errEvidence
 	}
@@ -274,7 +274,7 @@ func collectRecoveryInputs(dir string) (result error) {
 		return errEvidence
 	}
 	stage = "snapshot-download"
-	snapshot, err := downloadSnapshot(ctx, recoveryHTTP(), target, start, end)
+	snapshot, err := downloadSnapshot(ctx, recoveryHTTP(), snapshots, start, end)
 	if err != nil {
 		return errEvidence
 	}

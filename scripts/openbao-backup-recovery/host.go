@@ -34,9 +34,12 @@ func fixedObject(raw []byte, kind, namespace, name string) (map[string]string, e
 	return v.Data, nil
 }
 
-// backupTarget follows the exact Flux substitution precedence and fixed R2 credential source.
-func backupTarget(base, cluster, secret, keys []byte) (target, error) {
-	var result target
+// backupTargets follows the exact Flux substitution precedence and fixed R2
+// credential sources. OpenBao's snapshots live in the recovery bucket
+// (r2_recovery_bucket) and are read with the credential vault-snapshot-r2
+// syncs. Velero's archives stay in the shared bucket (r2_bucket) and are read
+// with the shared credential the variables-cluster Secret holds.
+func backupTargets(base, cluster, secret, keys []byte) (snapshots, archives target, err error) {
 	values := map[string]string{}
 	for _, item := range []struct {
 		raw        []byte
@@ -44,7 +47,7 @@ func backupTarget(base, cluster, secret, keys []byte) (target, error) {
 	}{{base, "ConfigMap", "variables-base"}, {cluster, "ConfigMap", "variables-cluster"}, {secret, "Secret", "variables-cluster"}} {
 		data, err := fixedObject(item.raw, item.kind, "flux-system", item.name)
 		if err != nil {
-			return result, errEvidence
+			return target{}, target{}, errEvidence
 		}
 		for key, value := range data {
 			values[key] = value
@@ -52,16 +55,24 @@ func backupTarget(base, cluster, secret, keys []byte) (target, error) {
 	}
 	credentials, err := fixedObject(keys, "Secret", "openbao", "vault-snapshot-r2")
 	if err != nil {
-		return result, errEvidence
+		return target{}, target{}, errEvidence
 	}
-	result = target{Endpoint: strings.TrimSuffix(values["r2_endpoint"], "/"), Bucket: values["r2_bucket"], AccessKey: credentials["access_key_id"], SecretKey: credentials["secret_access_key"]}
-	if !regexp.MustCompile(`^https://[a-f0-9]{32}(?:\.eu)?\.r2\.cloudflarestorage\.com$`).MatchString(result.Endpoint) ||
-		!regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`).MatchString(result.Bucket) || strings.Contains(result.Bucket, "..") ||
-		!regexp.MustCompile(`^[A-Za-z0-9]{20,64}$`).MatchString(result.AccessKey) ||
-		!regexp.MustCompile(`^[A-Za-z0-9+/=]{32,128}$`).MatchString(result.SecretKey) {
-		return target{}, errEvidence
+	endpoint := strings.TrimSuffix(values["r2_endpoint"], "/")
+	snapshots = target{Endpoint: endpoint, Bucket: values["r2_recovery_bucket"], AccessKey: credentials["access_key_id"], SecretKey: credentials["secret_access_key"]}
+	archives = target{Endpoint: endpoint, Bucket: values["r2_bucket"], AccessKey: values["r2_access_key_id"], SecretKey: values["r2_secret_access_key"]}
+	if !validTarget(snapshots) || !validTarget(archives) {
+		return target{}, target{}, errEvidence
 	}
-	return result, nil
+	return snapshots, archives, nil
+}
+
+// validTarget admits only a Cloudflare R2 origin, one plain bucket name and a
+// well-formed key pair.
+func validTarget(t target) bool {
+	return regexp.MustCompile(`^https://[a-f0-9]{32}(?:\.eu)?\.r2\.cloudflarestorage\.com$`).MatchString(t.Endpoint) &&
+		regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`).MatchString(t.Bucket) && !strings.Contains(t.Bucket, "..") &&
+		regexp.MustCompile(`^[A-Za-z0-9]{20,64}$`).MatchString(t.AccessKey) &&
+		regexp.MustCompile(`^[A-Za-z0-9+/=]{32,128}$`).MatchString(t.SecretKey)
 }
 
 // freshRecoveryWindow requires a recently completed consumer of the replacement storage.
