@@ -114,9 +114,15 @@ if [[ -s "${scratch}/pre-upgrade-jobs.yaml" ]]; then
   kyverno apply \
     "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/validate-pod-security.yaml" \
     --resource "${scratch}/pre-upgrade-jobs.yaml" --detailed-results >"${scratch}/pre-upgrade-admission.log" 2>&1 ||
-    { cat "${scratch}/pre-upgrade-admission.log" >&2; fail 'an OpenBao pre-upgrade Job violates pod security'; }
+    {
+      cat "${scratch}/pre-upgrade-admission.log" >&2
+      fail 'an OpenBao pre-upgrade Job violates pod security'
+    }
   grep -Fq "pass: ${hook_count}, fail: 0, warn: 0, error: 0, skip: 0" "${scratch}/pre-upgrade-admission.log" ||
-    { cat "${scratch}/pre-upgrade-admission.log" >&2; fail 'pod security must evaluate every OpenBao pre-upgrade Job'; }
+    {
+      cat "${scratch}/pre-upgrade-admission.log" >&2
+      fail 'pod security must evaluate every OpenBao pre-upgrade Job'
+    }
 fi
 
 # Apply the actual Flux post-renderer patches, not just their declared values.
