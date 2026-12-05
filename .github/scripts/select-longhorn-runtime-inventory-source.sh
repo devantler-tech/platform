@@ -14,7 +14,7 @@ refuse() {
   -n "${GITHUB_WORKSPACE:-}" && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]] ||
   refuse 'the confirmed first-attempt main workflow is required'
 case "${LONGHORN_V2_OPERATION:-}" in
-  inventory-v1-runtime|observe-fleetdm-mysql-v2)
+  inventory-v1-runtime | observe-fleetdm-mysql-v2)
     [[ "${LONGHORN_V2_CONFIRM:-}" == "$LONGHORN_V2_OPERATION" ]] || refuse 'the exact observation confirmation is required'
     capacity_config=''
     [[ "$LONGHORN_V2_OPERATION" != observe-fleetdm-mysql-v2 ]] || capacity_config=ksail.prod.yaml
