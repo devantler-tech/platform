@@ -28,6 +28,11 @@ resources:
   - service-management.yaml
   - cilium-network-policy-drift-check.yaml
   - cilium-network-policy-oidc.yaml
+  # Stage the restricted Dex relay before redirecting the serving mail pod.
+  - config-map-dex-relay.yaml
+  - deployment-dex-relay.yaml
+  - service-dex-relay.yaml
+  - cilium-network-policy-dex-relay.yaml
   - role-cronjob-failure-alert.yaml
   - role-binding-mail-alert-publisher.yaml
   - role-binding-cronjob-failure-alert.yaml
