@@ -82,7 +82,7 @@ spec:
       SecretProjection:
         secretName: 'string | required=true minLength=1 maxLength=253 pattern="^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"'
         items: >-
-          []ProjectionItem | required=true minItems=1 maxItems=8 listType=atomic
+          []ProjectionItem | required=true minItems=1 maxItems=10 listType=atomic
           validation="self.all(x, self.filter(y, y.key == x.key).size() == 1 && self.filter(y, y.path == x.path).size() == 1)"
     spec:
       # App name — used verbatim as the Deployment/Service/HTTPRoute name AND as
@@ -117,7 +117,12 @@ spec:
       runAsGroup: integer | default=1000 minimum=1 maximum=2147483647
       readOnlyRootFilesystem: boolean | default=false
       # One same-namespace directory projection; no generic paths or modes.
-      secretProjections: '[]SecretProjection | default=[] maxItems=1 listType=atomic'
+      secretProjections: >-
+        []SecretProjection | default=[] maxItems=1 listType=atomic
+        validation="self.all(p, size(p.items) <= 8 ||
+          (p.secretName == 'business-site-runtime' && size(p.items) == 10 &&
+          p.items.exists(i, i.key == 'portal-company-stripe-key' && i.path == 'portal-company-stripe-key') &&
+          p.items.exists(i, i.key == 'portal-company-stripe-webhook-secret' && i.path == 'portal-company-stripe-webhook-secret')))"
   resources:
     - id: deployment
       # The instance is Ready only once the rollout has finished with every
