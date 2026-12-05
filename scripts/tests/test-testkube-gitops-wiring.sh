@@ -12,6 +12,7 @@ for layer in bootstrap infrastructure-controllers infrastructure apps; do
   ' "$scratch/prod.yaml" | jq -es --arg layer "$layer" '
     length == 1 and
     (.[0].spec | .sourceRef == {"kind":"OCIRepository","name":"flux-system"}
+      and .wait == true
       and .path == ("clusters/prod/tests/" + $layer)
       and ([.dependsOn[].name] | sort) == ([$layer, "testkube"] | sort))' >/dev/null
   kubectl kustomize "k8s/clusters/prod/tests/$layer" >"$scratch/$layer.yaml"

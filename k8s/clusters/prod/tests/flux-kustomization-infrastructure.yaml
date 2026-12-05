@@ -15,4 +15,5 @@ spec:
   dependsOn:
     - name: infrastructure
     - name: testkube
+  wait: true
   prune: true

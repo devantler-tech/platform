@@ -33,8 +33,8 @@ The deployment layers keep their existing readiness gates.
 
 The production trigger records the applied OCI revision on each Testkube
 execution. Reconciliation at the same revision does not schedule another
-execution. The hosted Actions workflow supports both manual dispatch and
-workflow calls for an independent read-only run. It applies the base suite
+execution. Both hosted Actions workflows support manual dispatch and
+workflow calls for an independent run. The data-product workflow applies the base suite
 to a disposable runner, supplies the feature flags from the selected checkout,
 and retains the tested commit and verdicts in `testkube-data-product-e2e-*`.
 

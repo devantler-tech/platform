@@ -14,9 +14,5 @@ spec:
     name: flux-system
   dependsOn:
     - name: infrastructure-controllers
-  healthChecks:
-    - apiVersion: helm.toolkit.fluxcd.io/v2
-      kind: HelmRelease
-      name: testkube
-      namespace: testkube
+  wait: true
   prune: true

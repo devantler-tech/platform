@@ -33,11 +33,13 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containerSecurityContext:
+        runAsNonRoot: true
         allowPrivilegeEscalation: false
         capabilities:
           drop: [ALL]
     testkube-operator:
       securityContext:
+        runAsNonRoot: true
         allowPrivilegeEscalation: false
         capabilities:
           drop: [ALL]
@@ -82,6 +84,7 @@ spec:
           seccompProfile:
             type: RuntimeDefault
         securityContext:
+          runAsNonRoot: true
           allowPrivilegeEscalation: false
           capabilities:
             drop: [ALL]

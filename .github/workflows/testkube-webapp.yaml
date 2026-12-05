@@ -2,6 +2,7 @@
 name: WebApp End-to-End Tests
 "on":
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
