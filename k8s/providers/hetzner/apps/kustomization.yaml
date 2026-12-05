@@ -10,11 +10,8 @@ resources:
   # The product owns deploy/documentation; this production-only tenant registers
   # the signed source and an identity limited to its DNS endpoint resources.
   - khoist-documentation/
-  # Fetch/verify the exact reviewed publication only; no tenant application.
+  # Business-site tenant registration, platform inputs, and isolated practice database.
   - business-site/
-  - business-site-preview/
-  # Apply the reviewed Business Site package for the suspended Bookkeeper sandbox.
-  - bookkeeper-sandbox/
   # Customer sign-in for the business-site portal (ZITADEL, business-site#302).
   - customer-identity/
   # Actual Budget on Longhorn V2 (#5809).
@@ -22,8 +19,8 @@ resources:
   # The GitHub token broker (octo-sts, devantler-tech/monorepo ADR 0020): a
   # third-party app, so production only (ADR 0016).
   - github-broker/
-  # The Secret that Crossplane's GitHub token refresher fills (#6606).
-  - github-config-token/
+  # Hetzner credentials for the GitHub configuration tenant (#6606).
+  - github-config/
   # The public token issuer's documents (ADR 0020, #6606): dark, with no route yet.
   - oidc-issuer/
   # Prod-only tenant: the UniFi network managed declaratively through Crossplane
@@ -41,11 +38,6 @@ resources:
   # Owner-only scripted zone trial; public packages need no registry credential fanout.
   - world-at-ruin/
   - agent-schedules/
-  # Default-off disposable proof for user namespaces + Longhorn idmapped mounts
-  # (platform#2599). Activate in a short-lived PR by uncommenting this resource,
-  # capture the completed Job's logs, then remove it again so its generic
-  # ephemeral PVC and Longhorn volume are garbage-collected.
-  # - userns-longhorn-smoke/
   # Prod-only Coroot Postgres integrations for platform-owned databases:
   # the Cluster patches below configure CNPG annotations, roles and extensions.
   # Additive CiliumNetworkPolicies let only the observability cluster-agent
