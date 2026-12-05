@@ -16,7 +16,8 @@ git -C "$upstream" config commit.gpgsign false
 mkdir -p "$upstream/internal/runtime" "$upstream/.github/workflows"
 printf 'original library\n' >"$upstream/internal/runtime/input.txt"
 printf 'original workflow\n' >"$upstream/.github/workflows/prepare-longhorn-v2-node.yaml"
-git -C "$upstream" add -- internal/runtime/input.txt .github/workflows/prepare-longhorn-v2-node.yaml
+printf 'workerCapacity: 10\n' >"$upstream/ksail.prod.yaml"
+git -C "$upstream" add -- internal/runtime/input.txt .github/workflows/prepare-longhorn-v2-node.yaml ksail.prod.yaml
 git -C "$upstream" commit -qm baseline
 original="$(git -C "$upstream" rev-parse HEAD)"
 git clone -q --depth=1 "file://$upstream" "$GITHUB_WORKSPACE"
@@ -74,6 +75,21 @@ export LONGHORN_V2_OPERATION=observe-fleetdm-mysql-v2 LONGHORN_V2_CONFIRM=observ
 [[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
 printf 'PASS: FleetDM can observe the current main after an unrelated queued change\n'
 git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+printf 'workerCapacity: 20\n' >"$upstream/ksail.prod.yaml"
+git -C "$upstream" add -- ksail.prod.yaml
+git -C "$upstream" commit -qm capacity-change
+must_refuse "changed FleetDM capacity configuration"
+export LONGHORN_V2_OPERATION=inventory-v1-runtime LONGHORN_V2_CONFIRM=inventory-v1-runtime
+capacity_revision="$(git -C "$upstream" rev-parse HEAD)"
+[[ "$(select_source)" == "$capacity_revision" ]]
+[[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$capacity_revision" ]]
+printf 'PASS: V1 inventory can observe a change to the FleetDM-only capacity configuration\n'
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+git -C "$upstream" restore --source="$original" ksail.prod.yaml
+git -C "$upstream" add -- ksail.prod.yaml
+git -C "$upstream" commit -qm restore-capacity
+
+export LONGHORN_V2_OPERATION=observe-fleetdm-mysql-v2
 export LONGHORN_V2_CONFIRM=inventory-v1-runtime
 must_refuse "a FleetDM observation with the inventory confirmation"
 export LONGHORN_V2_CONFIRM=observe-fleetdm-mysql-v2 LONGHORN_V2_DATABASE=substrate-db
