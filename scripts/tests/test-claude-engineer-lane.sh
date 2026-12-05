@@ -72,6 +72,19 @@ object AgentTemplate claude-engineer | holds 'the canary template uses a differe
 # The aggregate build can resolve names differently from an individual binding.
 # The API lane uses the shared OCI image with its own model, state and environment.
 kubectl kustomize "${lane}/.." >"${work}/catalog.yaml"
+yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' "${work}/catalog.yaml" |
+  jq -se '
+    (map(select(.kind == "Deployment" and .metadata.name == "claude-api-canary")) | first) as $deployment |
+    ($deployment.spec.template.spec.volumes[] | select(.name == "proxy-config") | .projected.sources) as $sources |
+    ($sources[]? | .secret.name // empty) as $tlsConfig |
+    all($deployment.spec.template.spec.containers[]; .livenessProbe and .readinessProbe) and
+    any(.[]; .kind == "Secret" and .metadata.name == $tlsConfig and
+      (.data | keys) == ["controller-serving-sds.yaml"] and
+      (.data["controller-serving-sds.yaml"] | gsub("\\s"; "") | @base64d |
+        contains("private_key: {filename: /serving-identity/credential-bundle.pem}"))) and
+    any(.[]; .kind == "ConfigMap" and .metadata.name == "claude-api-canary-controller-proxy" and
+      (.data | keys) == ["controller-clients-sds.yaml", "controller-proxy.yaml"])
+  ' >/dev/null || fail 'the canary must probe both containers and mount the serving-key configuration separately'
 yq -N -o=json -I=0 '
   select(.metadata.namespace == "agentic-engineer")
   | select((.metadata.name == "agentic-engineer" and (.kind == "Agent" or .kind == "AgentTemplate"))

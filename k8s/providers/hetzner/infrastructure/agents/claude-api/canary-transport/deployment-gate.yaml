@@ -61,6 +61,8 @@ spec:
             - {name: https, containerPort: 8443}
           readinessProbe:
             httpGet: {scheme: HTTPS, port: https, path: /healthz}
+          livenessProbe:
+            httpGet: {scheme: HTTPS, port: https, path: /healthz}
           securityContext:
             runAsNonRoot: true
             allowPrivilegeEscalation: false
@@ -83,6 +85,8 @@ spec:
             - {name: grpc-tls, containerPort: 18443}
           readinessProbe:
             tcpSocket: {port: grpc-tls}
+          livenessProbe:
+            tcpSocket: {port: grpc-tls}
           securityContext:
             runAsNonRoot: true
             allowPrivilegeEscalation: false
@@ -100,7 +104,11 @@ spec:
         - name: gate-config
           configMap: {name: claude-api-canary}
         - name: proxy-config
-          configMap: {name: claude-api-canary-controller-proxy}
+          projected:
+            defaultMode: 0440
+            sources:
+              - configMap: {name: claude-api-canary-controller-proxy}
+              - secret: {name: claude-api-canary-controller-proxy-serving}
         - name: server-identity
           secret: {secretName: claude-api-canary-serving, defaultMode: 0440}
         - name: receipts

@@ -84,15 +84,6 @@ data:
                   - endpoint:
                       address:
                         socket_address: {address: kagent-controller.kagent.svc.cluster.local, port_value: 8083}
-  controller-serving-sds.yaml: |
-    version_info: "1"
-    resources:
-      - "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret
-        name: controller-serving
-        tls_certificate:
-          certificate_chain: {filename: /serving-identity/credential-bundle.pem}
-          private_key: {filename: /serving-identity/credential-bundle.pem}
-          watched_directory: {path: /serving-identity}
 kind: ConfigMap
 metadata:
   name: claude-api-canary-controller-proxy
