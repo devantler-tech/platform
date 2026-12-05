@@ -80,8 +80,8 @@ yq -N -o=json -I=0 '
     or (.kind == "ModelConfig" and .spec.provider == "Anthropic"))
 ' "${work}/catalog.yaml" |
   jq -se --arg image "${canary_image}" '
-    length == 6 and
-    ([.[] | select(.kind == "ModelConfig") | .metadata.name] | sort) == ["claude-api", "claude-subscription"] and
+    length == 7 and
+    ([.[] | select(.kind == "ModelConfig") | .metadata.name] | sort) == ["claude-api", "claude-api-improver-canary", "claude-subscription"] and
     any(.[]; .kind == "ModelConfig" and .metadata.name == "claude-api" and .spec == {
       provider:"Anthropic", model:"claude-opus-5-5", apiKeySecret:"model-placeholder", apiKeySecretKey:"api-key",
       anthropic:{baseUrl:"http://anthropic-proxy.kagent-credentials.svc.cluster.local:8080"}
@@ -89,7 +89,14 @@ yq -N -o=json -I=0 '
     any(.[]; .kind == "ModelConfig" and .metadata.name == "claude-subscription" and (.spec | has("anthropic") | not)) and
     any(.[]; .kind == "Agent" and .spec.template.ref.name == "agentic-engineer" and .spec.harnessRef.name == "claude"
       and ([.spec.egressPolicyRefs[].name] | sort) == ["cluster-reader", "github", "lane-store"]) and
-    any(.[]; .kind == "AgentTemplate" and .metadata.name == "agent-improver-claude-api" and .spec.modelConfig.name == "claude-api") and
+    any(.[]; .kind == "ModelConfig" and .metadata.name == "claude-api-improver-canary" and .spec == {
+      provider:"Anthropic", model:"claude-opus-5-5", stream:false,
+      actorJwt:{audiences:["claude-api-scheduled-canary","kagent-agent-info"]},
+      anthropic:{baseUrl:"https://claude-api-canary.internal-agents.${domain}",maxTokens:256}
+    }) and
+    any(.[]; .kind == "AgentTemplate" and .metadata.name == "agent-improver-claude-api"
+      and .spec == {modelConfig:{name:"claude-api-improver-canary"},
+        systemPrompt:"Reply to the fixed canary prompt. You have no tools."}) and
     any(.[]; .kind == "AgentTemplate" and .metadata.name == "agentic-engineer" and .spec.modelConfig.name == "claude-api"
       and .spec.plugins == [{"source": {"oci": $image, "path": "opt/agent-plugins/agentic-engineering"}}]) and
     any(.[]; .kind == "Harness" and .spec.workload == {"image": $image}
@@ -222,23 +229,17 @@ yq -o=json -I=0 'select(.kind == "Deployment" and .metadata.namespace == "agenti
     [ .[] | select(.spec.template.metadata.labels["app.kubernetes.io/component"] == "role-state-store") | .metadata.name ]
     | sort == ($role_stores + ["agent-improver-claude-api-lane-store"] | sort)' >/dev/null ||
   fail 'the rendered role store pods lack the worker exclusion label'
-# The credit-funded state check gets a separate writer and remains disabled
-# until the approved schedule windows are configured.
+# Keep the Agent identity and historical store while the native canary runs
+# through the separate bounded Messages gate.
 yq -o=json -I=0 'select(.kind == "Agent" and .metadata.name == "agent-improver-claude-api")' "${work}/infrastructure.yaml" |
-  holds 'the API Improver can reach something other than its dedicated state store through an explicit policy' '
-    .metadata.namespace == "agentic-engineer" and
-    .spec.egressPolicyRefs == [{name:"agent-improver-claude-api-lane-store"}] and
-    .spec.harnessRef.name == "claude-api-improver" and .spec.template.ref.name == "agent-improver-claude-api"'
+  holds 'the native API canary must keep the Agent identity with only its Harness and AgentTemplate' '
+    .metadata.namespace == "agentic-engineer" and .spec == {
+      harnessRef:{name:"claude-api-improver"}, template:{ref:{name:"agent-improver-claude-api"}}
+    }'
 yq -o=json -I=0 'select(.kind == "Harness" and .metadata.name == "claude-api-improver")' "${work}/infrastructure.yaml" |
-  holds 'the API Improver state check must bind a schedule and keep its run windows disabled' '
-    .spec.env | map({key:.name,value:.value}) | from_entries |
-    keys == ["LANE_CLAUDE_API_CANARY_SCHEDULE_ID","LANE_CLAUDE_API_CANARY_STARTS","LANE_MEMORY_STORE_BINDINGS"] and
-    (.LANE_CLAUDE_API_CANARY_SCHEDULE_ID | test("^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$")) and
-    .LANE_CLAUDE_API_CANARY_STARTS == "" and
-    (.LANE_MEMORY_STORE_BINDINGS | fromjson) == [{
-      agent:"agentic-engineer/agent-improver-claude-api",
-      role:"agent-improver",
-      origin:"http://agent-improver-claude-api-lane-store.agentic-engineer.svc.cluster.local:8080"}]'
+  holds 'the API canary must use the native kagent harness and existing Substrate capacity' '
+    .spec == {kagent:{}, substrate:{workerPoolRef:{name:"agentic-engineer"},
+      snapshotPolicy:{location:"gs://ate-snapshots/agent-improver-claude-api/"}}}'
 yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "allow-egress-gateway")' "${work}/infrastructure.yaml" |
   holds 'the gateway may not reach the store' '[.spec.egress[] | select(has("toPorts") | not) | .toEndpoints[]?.matchLabels] | any(. == {"k8s:io.kubernetes.pod.namespace": "kagent-credentials"})'
 yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/consumers.yaml" >"${work}/egress.json"
