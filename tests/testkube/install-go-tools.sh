@@ -10,6 +10,8 @@ kubectl_version=v1.36.2
 kubectl_checksum=1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82
 helm_version=v4.3.1
 helm_checksum=0403a88ae20913d11b10a2467b50087721fea7581736da6b9d3992f5357fe54b
+yq_version=v4.54.1
+yq_checksum=8e34fc298390875de416e6a4afcb8cabeceb25d9aa8506c1a2f9353cf702ea5f
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 
@@ -26,5 +28,8 @@ tar -xzf "$scratch/helm.tar.gz" -C "$scratch" linux-amd64/helm
 install "$scratch/linux-amd64/helm" "$destination/helm"
 "$destination/helm" version --short
 
-GOBIN="$destination" GOTOOLCHAIN=local go install github.com/mikefarah/yq/v4@v4.54.1
+curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 \
+  "https://github.com/mikefarah/yq/releases/download/$yq_version/yq_linux_amd64" -o "$scratch/yq"
+printf '%s  %s\n' "$yq_checksum" "$scratch/yq" | sha256sum --check
+install "$scratch/yq" "$destination/yq"
 "$destination/yq" --version
