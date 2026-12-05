@@ -26,6 +26,12 @@ test -w /destination
 test "$(stat -c %g /destination)" = 65534
 entries=$(find /destination -xdev -mindepth 1 -maxdepth 1 ! -name lost+found -printf x -quit)
 test -z "$entries"
+test ! -L /destination/lost+found
+if test -e /destination/lost+found; then
+  test -d /destination/lost+found
+  recovered=$(find /destination/lost+found -xdev -mindepth 1 -maxdepth 1 -printf x -quit)
+  test -z "$recovered"
+fi
 free=$(df -PB1 -- /destination | awk 'NR==2 {print $4}')
 [[ "$free" =~ ^[0-9]+$ ]]
 printf 'COROOT_APPLICATION_DESTINATION=READY bytes=%s\n' "$free"
