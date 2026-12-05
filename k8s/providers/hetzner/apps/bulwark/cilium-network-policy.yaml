@@ -1,15 +1,13 @@
-# Bulwark's server reaches exactly one place: Stalwart's web side at
-# stalwart.${domain} on 443, for its readiness check, the OAuth token exchange
-# and server-side JMAP. Browsers call Stalwart directly; this policy is about
-# the pod. Everything else, including the telemetry, update check and other
-# outside hosts that NO_THIRD_PARTY_TRAFFIC already turns off, stays blocked.
+# Bulwark reaches Stalwart for readiness and JMAP, and Dex for OAuth.
+# Bulwark validates TLS on both routes. Browsers reach them through their own routes.
+# Telemetry, update checks, and other outside destinations stay blocked.
 #
 # Ingress is admitted from the oauth2-proxy namespace's auth-proxy pods only, on
 # 3000. The public route (http-route.yaml) ends at oauth2-proxy, which forwards
 # a request to the auth-proxy only after the GitHub SSO sign-in, so no rule
 # admits the Gateway or anything else: the sign-in cannot be bypassed.
 #
-# DNS carries an L7 rule so the toFQDNs rule can learn Stalwart's addresses.
+# DNS carries an L7 rule so Cilium can learn the allowed host addresses.
 # The image resolves names with musl, which stops at the first refused answer,
 # so the cluster search-domain lookups tried before the public name are
 # allowed too, as for the mail server itself.
@@ -35,6 +33,7 @@ spec:
   egress:
     - toFQDNs:
         - matchName: stalwart.${domain}
+        - matchName: dex.${domain}
       toPorts:
         - ports:
             - port: "443"
@@ -52,4 +51,5 @@ spec:
           rules:
             dns:
               - matchName: stalwart.${domain}
+              - matchName: dex.${domain}
               - matchPattern: "*.cluster.local"

@@ -251,6 +251,7 @@ func TestDriftCheckKeyUsesOneNamespacedStore(t *testing.T) {
 // else. The expected rules are whole, so that an added peer, port or rule, or a
 // dropped deny, is a failure.
 func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
+	const oidcEgress = "private-mail-oidc-egress"
 	objects := render(t, "k8s/providers/hetzner/apps")
 	policies := map[string]map[string]any{}
 	for _, item := range objects {
@@ -259,8 +260,9 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 			policies[stringField(t, metadata, "name")] = mapping(t, item["spec"])
 		}
 	}
-	if len(policies) != 2 || policies["private-mail"] == nil || policies[driftCheck] == nil {
-		t.Fatalf("only the server's and the check's policies may grant traffic in the mail namespace, got %d", len(policies))
+	if len(policies) != 4 || policies["private-mail"] == nil || policies[driftCheck] == nil ||
+		policies[oidcEgress] == nil || policies["private-mail-dex-relay"] == nil {
+		t.Fatalf("the mail namespace needs the server, drift check, Dex egress and Dex relay policies, got %d", len(policies))
 	}
 
 	tcp := func(ports ...string) any {
@@ -278,6 +280,19 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 	}
 	notPods := []any{"world", "host", "remote-node", "kube-apiserver", "ingress", "health", "init", "unmanaged"}
 	otherNamespaces := map[string]any{"matchExpressions": notIn("k8s:io.kubernetes.pod.namespace", "private-mail")}
+	if want := map[string]any{
+		"endpointSelector": map[string]any{"matchLabels": map[string]any{"app": "private-mail"}},
+		"egress": []any{
+			map[string]any{
+				"toEndpoints": []any{map[string]any{"matchLabels": map[string]any{
+					"k8s:io.kubernetes.pod.namespace": "private-mail", "app.kubernetes.io/name": "private-mail-dex-relay",
+				}}},
+				"toPorts": tcp("8443"),
+			},
+		},
+	}; !reflect.DeepEqual(policies[oidcEgress], want) {
+		t.Fatalf("the mail server's Dex policy must admit only the relay listener\n got: %v\nwant: %v", policies[oidcEgress], want)
+	}
 
 	if want := map[string]any{
 		"endpointSelector": map[string]any{"matchLabels": map[string]any{"app": driftCheck}},

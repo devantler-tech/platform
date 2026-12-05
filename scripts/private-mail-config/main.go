@@ -113,6 +113,8 @@ func readInputs(dir string, placeholders map[string]string) (inputs, error) {
 			target = &v.Maintainer
 		case "agent":
 			target = &v.Agent
+		case "agentPreviousName":
+			target = &v.AgentPreviousName
 		case "administrator":
 			target = &v.Administrator
 		default:
@@ -120,6 +122,9 @@ func readInputs(dir string, placeholders map[string]string) (inputs, error) {
 		}
 		var value json.RawMessage
 		if d.Decode(&value) != nil || string(value) == "null" || json.Unmarshal(value, target) != nil {
+			return fail()
+		}
+		if name == "agentPreviousName" && *target == "" {
 			return fail()
 		}
 	}
