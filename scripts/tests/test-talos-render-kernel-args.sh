@@ -14,7 +14,7 @@ cp "$root/ksail.prod.yaml" "$root/ksail.yaml" "$work/base/"
 cp -R "$root/k8s" "$root/talos" "$root/talos-local" "$work/base/"
 ln -s "$ksail_bin" "$work/bin/ksail"
 export REAL_TALOSCTL="$talos_bin"
-cat > "$work/bin/talosctl" <<'SH'
+cat >"$work/bin/talosctl" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ $1 == validate ]]; then
@@ -27,7 +27,7 @@ SH
 chmod +x "$work/bin/talosctl"
 export PATH="$work/bin:$PATH"
 
-cat > "$work/base/talos/cluster/zz-fold-proof.yaml" <<'YAML'
+cat >"$work/base/talos/cluster/zz-fold-proof.yaml" <<'YAML'
 machine:
   install:
     grubUseUKICmdline: false
@@ -37,74 +37,74 @@ YAML
 cp "$work/base/talos/cluster/zz-fold-proof.yaml" "$work/base/talos-local/cluster/zz-fold-proof.yaml"
 
 validate_fixture() {
-    local fixture=$1
-    export OBSERVED="$fixture/observed"
-    mkdir "$OBSERVED"
-    (cd "$fixture" && bash "$root/scripts/validate-talos-machine-configs.sh") > "$fixture/result.log" 2>&1
+  local fixture=$1
+  export OBSERVED="$fixture/observed"
+  mkdir "$OBSERVED"
+  (cd "$fixture" && bash "$root/scripts/validate-talos-machine-configs.sh") >"$fixture/result.log" 2>&1
 }
 
 check_install() {
-    local file=$1 uki=$2 retains_args=$3
-    [[ -s $file ]] &&
-        [[ $(yq 'select(.version == "v1alpha1") | .machine.install.grubUseUKICmdline' "$file") == "$uki" ]] &&
-        [[ $(yq 'select(.version == "v1alpha1") | .machine.install | has("extraKernelArgs")' "$file") == "$retains_args" ]] &&
-        if [[ $retains_args == true ]]; then
-            yq -e 'select(.version == "v1alpha1") | .machine.install.extraKernelArgs | contains(["schematic-proof=unchanged"])' "$file" >/dev/null
-        fi
+  local file=$1 uki=$2 retains_args=$3
+  [[ -s $file ]] &&
+    [[ $(yq 'select(.version == "v1alpha1") | .machine.install.grubUseUKICmdline' "$file") == "$uki" ]] &&
+    [[ $(yq 'select(.version == "v1alpha1") | .machine.install | has("extraKernelArgs")' "$file") == "$retains_args" ]] &&
+    if [[ $retains_args == true ]]; then
+      yq -e 'select(.version == "v1alpha1") | .machine.install.extraKernelArgs | contains(["schematic-proof=unchanged"])' "$file" >/dev/null
+    fi
 }
 
 for selection in default explicit blank; do
-    fixture="$work/schematic-$selection"
-    cp -R "$work/base" "$fixture"
-    case "$selection" in
-        explicit) yq -i '.spec.cluster.talos.schematicId = " 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef "' "$fixture/ksail.prod.yaml" ;;
-        blank) yq -i '.spec.cluster.talos.schematicId = "   "' "$fixture/ksail.prod.yaml" ;;
-    esac
-    validate_fixture "$fixture" || {
-        printf 'FAIL: %s schematic render\n' "$selection"
-        tail -n 12 "$fixture/result.log"
-        exit 1
-    }
-    for role in controlplane worker; do
-        if [[ $selection == explicit ]]; then
-            check_install "$OBSERVED/cloud-$role.yaml" false true
-        else
-            check_install "$OBSERVED/cloud-$role.yaml" true false
-        fi
-    done
-    for role in control-planes workers; do
-        check_install "$OBSERVED/container-$role-patched.yaml" false true
-    done
-    printf 'PASS: %s schematic renders both production roles and preserves both local roles\n' "$selection"
+  fixture="$work/schematic-$selection"
+  cp -R "$work/base" "$fixture"
+  case "$selection" in
+    explicit) yq -i '.spec.cluster.talos.schematicId = " 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef "' "$fixture/ksail.prod.yaml" ;;
+    blank) yq -i '.spec.cluster.talos.schematicId = "   "' "$fixture/ksail.prod.yaml" ;;
+  esac
+  validate_fixture "$fixture" || {
+    printf 'FAIL: %s schematic render\n' "$selection"
+    tail -n 12 "$fixture/result.log"
+    exit 1
+  }
+  for role in controlplane worker; do
+    if [[ $selection == explicit ]]; then
+      check_install "$OBSERVED/cloud-$role.yaml" false true
+    else
+      check_install "$OBSERVED/cloud-$role.yaml" true false
+    fi
+  done
+  for role in control-planes workers; do
+    check_install "$OBSERVED/container-$role-patched.yaml" false true
+  done
+  printf 'PASS: %s schematic renders both production roles and preserves both local roles\n' "$selection"
 done
 
 for overlay in talos talos-local; do
-    for role in control-planes workers; do
-        fixture="$work/invalid-$overlay-$role"
-        cp -R "$work/base" "$fixture"
-        cat > "$fixture/$overlay/$role/zz-invalid-proof.yaml" <<'YAML'
+  for role in control-planes workers; do
+    fixture="$work/invalid-$overlay-$role"
+    cp -R "$work/base" "$fixture"
+    cat >"$fixture/$overlay/$role/zz-invalid-proof.yaml" <<'YAML'
 machine:
   type: invalid-machine-type
 YAML
-        if validate_fixture "$fixture" || ! grep -q 'invalid-machine-type' "$fixture/result.log"; then
-            printf 'FAIL: invalid %s/%s patch did not fail as expected\n' "$overlay" "$role"
-            tail -n 12 "$fixture/result.log"
-            exit 1
-        fi
-        printf 'PASS: invalid %s/%s patch is rejected\n' "$overlay" "$role"
-    done
+    if validate_fixture "$fixture" || ! grep -q 'invalid-machine-type' "$fixture/result.log"; then
+      printf 'FAIL: invalid %s/%s patch did not fail as expected\n' "$overlay" "$role"
+      tail -n 12 "$fixture/result.log"
+      exit 1
+    fi
+    printf 'PASS: invalid %s/%s patch is rejected\n' "$overlay" "$role"
+  done
 done
 
 fixture="$work/missing-variable"
 cp -R "$work/base" "$fixture"
 unset TALOS_RENDER_TEST_UNSET
-cat > "$fixture/talos/control-planes/zz-variable-proof.yaml" <<'YAML'
+cat >"$fixture/talos/control-planes/zz-variable-proof.yaml" <<'YAML'
 machine:
   install:
     image: ${TALOS_RENDER_TEST_UNSET}
 YAML
 if validate_fixture "$fixture" || ! grep -q 'patch variable TALOS_RENDER_TEST_UNSET is unset or empty' "$fixture/result.log"; then
-    echo 'FAIL: missing patch variable did not fail before rendering'
-    exit 1
+  echo 'FAIL: missing patch variable did not fail before rendering'
+  exit 1
 fi
 echo 'PASS: missing patch variable is rejected'
