@@ -95,6 +95,19 @@ patches:
       name: private-mail
       namespace: private-mail
     path: patches/enable-native-oidc.yaml
+  # The initializer reads the mailbox settings once per Pod. Roll it when
+  # selecting the sole agent address and when reverting this change.
+  - patch: |-
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: private-mail
+        namespace: private-mail
+      spec:
+        template:
+          metadata:
+            annotations:
+              platform.devantler.tech/agent-mailbox: agents
   # SMTP, both submission ports and IMAPS are reachable from their own load
   # balancer only.
   - target:
