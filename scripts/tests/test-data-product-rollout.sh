@@ -729,19 +729,21 @@ jq '.metadata.labels.settled="yes"' "${scratch}/healthy/apps.json" >"${scratch}/
 run_case final-moving-public fail flap-public-failure 45
 app_observations=$(cat "${scratch}/final-moving-public/apps.count")
 public_calls=$(wc -l <"${scratch}/final-moving-public/urls")
-if [[ "$app_observations" != 6 || "$public_calls" -ne 3 ]]; then
+if [[ "$app_observations" != 6 || "$public_calls" -ne 3 ]] ||
+  ! jq -e '.failure == "rollout_changed" and .changed == ["apps.metadata.labels"] and (has("phase") or has("role") or has("reason")) == false' "${scratch}/final-moving-public/stdout" >/dev/null; then
   jq -c '{
     deadline: (.failure == "deadline_exceeded"),
     publicFailure: (.failure == "public_contract_incomplete"),
     readFailure: (.failure == "read_incomplete"),
     rolloutChanged: (.failure == "rollout_changed"),
     incompletePair: (.phase == "rollout_stability"),
-    sampledEndpoint: (.role == "sample_health")
+    sampledEndpoint: (.role == "sample_health"),
+    changedPaths: (.changed | if type == "array" then length else -1 end),
+    appLabelsChanged: (.changed | if type == "array" then index("apps.metadata.labels") != null else false end),
+    retainedPublicFailure: (has("phase") or has("role") or has("reason"))
   }' "${scratch}/final-moving-public/stdout" >&2
-  fail "final-moving-public: did not reach three moving pairs with failed public checks ($app_observations observations, $public_calls calls)"
+  fail "final-moving-public: expected three moving pairs and an unattributed public failure ($app_observations observations, $public_calls calls)"
 fi
-jq -e '.failure == "rollout_changed" and .changed == ["apps.metadata.labels"] and (has("phase") or has("role") or has("reason")) == false' "${scratch}/final-moving-public/stdout" >/dev/null ||
-  fail 'final-moving-public: final moving snapshot retained an unvalidated public failure'
 for mode in dns-failure tls-failure tls-handshake-failure; do
   run_case "$mode" fail "$mode" 15
   [[ $(wc -l <"${scratch}/${mode}/urls") -eq 1 ]] || fail "$mode: a non-retryable failure was retried"
