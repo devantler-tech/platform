@@ -52,6 +52,11 @@ inputs:
     required: false
     default: "false"
 
+outputs:
+  data-product-digest:
+    description: Published manifest digest whose data product rollout was verified.
+    value: ${{ steps.verify_data_product_release.outputs.digest }}
+
 runs:
   using: composite
   steps:
@@ -609,6 +614,7 @@ runs:
       run: go run ./scripts/gateway-receiver-binding restore-disabled --context admin@prod
 
     - name: Verify the deployed data product UI release
+      id: verify_data_product_release
       # The protected deployment must prove current Apps/chart/Helm identities,
       # all current Pods and public endpoints before its candidate can merge.
       # Recovery reads this action from main's checkout with main's release pins.
@@ -682,3 +688,4 @@ runs:
           --image-digest "${image_digest}" "${runtime_args[@]}" \
           --chart-digest "${chart_digest}" --apps-digest "${PLATFORM_MANIFEST_DIGEST}" \
           --apps-verify-file "${apps_verify_file}"
+        printf 'digest=%s\n' "${PLATFORM_MANIFEST_DIGEST}" >> "$GITHUB_OUTPUT"

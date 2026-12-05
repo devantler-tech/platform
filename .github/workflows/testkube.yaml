@@ -3,6 +3,11 @@ name: Public Data Product End-to-End Tests
 "on":
   workflow_dispatch:
   workflow_call:
+    inputs:
+      manifest-digest:
+        description: Manifest digest verified by the production deployment
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -57,6 +62,8 @@ jobs:
           namespace: testkube
 
       - name: Exercise the deployed public data products
+        env:
+          DATA_PRODUCT_DEPLOY_DIGEST: ${{ inputs.manifest-digest }}
         run: bash tests/testkube/run-data-product-e2e.sh
 
       - name: Record disposable Testkube diagnostics

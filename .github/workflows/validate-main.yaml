@@ -38,13 +38,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  data-product-e2e:
-    name: Verify the public data products after deployment
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/testkube.yaml # zizmor: ignore[self-repository]
-
   validate-webapp-compiler:
     name: 🧩 Compile WebApp with pinned KRO
     runs-on: ubuntu-24.04
