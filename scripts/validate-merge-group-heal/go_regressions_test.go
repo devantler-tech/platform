@@ -18,9 +18,9 @@ type regressionWorkflow struct {
 		Continue    any               `yaml:"continue-on-error"`
 		Permissions map[string]string `yaml:"permissions"`
 		Strategy    struct {
-			FailFast    *bool               `yaml:"fail-fast"`
-			MaxParallel int                 `yaml:"max-parallel"`
-			Matrix      map[string][]string `yaml:"matrix"`
+			FailFast    *bool `yaml:"fail-fast"`
+			MaxParallel int   `yaml:"max-parallel"`
+			Matrix      any   `yaml:"matrix"`
 		} `yaml:"strategy"`
 		Steps []struct {
 			Name     string            `yaml:"name"`
@@ -34,7 +34,7 @@ type regressionWorkflow struct {
 
 func unpartitionedGoSuite(workflow regressionWorkflow) bool {
 	strategy := workflow.Jobs["validate-go-regressions"].Strategy
-	return strategy.FailFast == nil && strategy.MaxParallel == 0 && len(strategy.Matrix) == 0
+	return strategy.FailFast == nil && strategy.MaxParallel == 0 && strategy.Matrix == nil
 }
 
 // The complete suite is one job: a matrix would only reintroduce package
@@ -46,10 +46,15 @@ func TestFullGoSuiteIsUnpartitioned(t *testing.T) {
 	}
 	workflow := readRegressionWorkflow(t)
 	job := workflow.Jobs["validate-go-regressions"]
-	job.Strategy.Matrix = map[string][]string{"suite": {"helpers"}}
-	workflow.Jobs["validate-go-regressions"] = job
-	if unpartitionedGoSuite(workflow) {
-		t.Fatal("accepted a partitioned matrix")
+	for _, matrix := range []any{
+		map[string][]string{"suite": {"helpers"}},
+		map[string]string{"suite": "${{ fromJSON(inputs.suites) }}"},
+	} {
+		job.Strategy.Matrix = matrix
+		workflow.Jobs["validate-go-regressions"] = job
+		if unpartitionedGoSuite(workflow) {
+			t.Fatalf("accepted a partitioned matrix: %v", matrix)
+		}
 	}
 }
 
