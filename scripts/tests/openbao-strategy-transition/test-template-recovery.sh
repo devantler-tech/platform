@@ -4,7 +4,7 @@ umask 077
 checkout=$1
 proof=$2
 dir=$(mktemp -d "$proof/openbao-template-state-matrix.XXXXXXXX")
-fixture_lib="$checkout/scripts/tests/lib/openbao-template-state-machine.lib.sh"
+fixture_lib="$checkout/scripts/tests/openbao-strategy-transition/template-state-machine.lib.sh"
 yq -r '.data."adopt-v2-claim-templates.sh"' \
   "$checkout/k8s/providers/hetzner/infrastructure/controllers/openbao/config-map-v2-template-adoption.yaml" |
   awk '/^configure_client$/{print "fixture_client"; replaced++; next}{print}

@@ -137,7 +137,9 @@ grep -Fq 'pass: 1, fail: 0, warn: 0, error: 0, skip: 0' "${scratch}/template-hoo
     cat "${scratch}/template-hook-admission.log" >&2
     fail 'production pod security did not evaluate the template hook Job'
   }
-bash "${root_dir}/scripts/tests/test-openbao-template-recovery.sh" "${root_dir}" "${scratch}"
+template_tests="${root_dir}/scripts/tests/openbao-strategy-transition"
+shellcheck "${template_tests}/test-template-recovery.sh" "${template_tests}/template-state-machine.lib.sh"
+bash "${template_tests}/test-template-recovery.sh" "${root_dir}" "${scratch}"
 
 # Apply the actual Flux post-renderer patches, not just their declared values.
 yq -o=json '.spec.postRenderers' "${release}" | jq -e '
