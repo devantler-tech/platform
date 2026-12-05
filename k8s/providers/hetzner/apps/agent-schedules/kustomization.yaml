@@ -107,6 +107,7 @@ configMapGenerator:
               if ! verified=$(jq -cn --arg id "$schedule_id" '{scheduledRunId: $id}' |
                 call GetScheduledRun |
                 jq -ce --arg id "$schedule_id" --arg bound "$required_id" --arg owner "$required_creator" \
+                  --arg first "$first" --arg second "$second" \
                   --argjson expected "$2" --argjson agent "$agent" --argjson intent "$want" --arg verb "$1" '
                   ($intent | if $verb == "skipped" then .paused = true | .schedule = "0 0 1 1 *" else . end) as $config |
                   .scheduledRun |
@@ -116,7 +117,7 @@ configMapGenerator:
                     (.creator | strings | test("^[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+$")) and
                     (.etag | strings | length > 0) and .config == $expected.scheduledRun.config and .config == $config and
                     (if .config.paused then .nextExecutionTime == null
-                    else (.nextExecutionTime | strings | length > 0) end)) |
+                    else .nextExecutionTime == $first or .nextExecutionTime == $second end)) |
                   {scheduleId: .id, creator, agent, schedule: .config.name, paused: .config.paused, nextExecutionTime}
                 '); then
                 printf '%s\n' 'Kagent could not verify the persisted canary binding' >&2
@@ -150,9 +151,9 @@ configMapGenerator:
           bounded=$(printenv KAGENT_REQUIRE_BOUND_ACTIVATION || true)
           required_id=$(printenv KAGENT_REQUIRED_SCHEDULE_ID || true)
           required_creator=$(printenv KAGENT_REQUIRED_SCHEDULE_CREATOR || true)
+          first=$(printenv KAGENT_FIRST_FIRING_UTC || true)
+          second=$(printenv KAGENT_SECOND_FIRING_UTC || true)
           if [ "$bounded" = true ] && [ "$PAUSED" = false ]; then
-            first=$(printenv KAGENT_FIRST_FIRING_UTC || true)
-            second=$(printenv KAGENT_SECOND_FIRING_UTC || true)
             if ! jq -en --arg id "$required_id" --arg creator "$required_creator" \
               --arg first "$first" --arg second "$second" --arg zone "$TIME_ZONE" \
               --arg cron "$SCHEDULE" --arg timeout "$EXECUTION_TIMEOUT" '
