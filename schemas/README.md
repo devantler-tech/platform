@@ -23,9 +23,3 @@ Run `bash scripts/generate-kubescape-rule-schema.sh --check` to verify provenanc
 controls, and both normal KSail validation commands for the actual manifests.
 The runtime-rule chart regression also checks that this file is reproducible.
 A chart-pin change requires auditing and regenerating the correction.
-
-`tests.testkube.io/testtrigger_v1.json` comes from the TestTrigger CRD in the
-digest-pinned Testkube chart. The catalog schema predates custom Kubernetes
-resources and field matching. Run
-`bash scripts/generate-testkube-trigger-schema.sh --check` to verify the local
-schema and `--write` to regenerate it when the chart changes.

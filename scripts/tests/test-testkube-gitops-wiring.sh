@@ -37,29 +37,32 @@ for layer in bootstrap infrastructure-controllers infrastructure apps; do
   kubectl kustomize "k8s/clusters/prod/tests/$layer" >"$scratch/$layer.yaml"
 done
 
-yq -N -o=json 'select(.kind == "TestTrigger")' "$scratch/apps.yaml" |
+yq -N -o=json 'select(.kind == "CronJob")' "$scratch/apps.yaml" |
   jq -es '
     length == 1 and
-    (.[0].spec | .resourceRef == {"group":"kustomize.toolkit.fluxcd.io","version":"v1","kind":"Kustomization"}
-      and .resourceSelector == {"name":"apps-tests","namespace":"flux-system"}
-      and .event == "modified"
-      and .match == [{"path":".status.lastAppliedRevision","operator":"changed"}]
-      and .testSelector.name == "platform-data-product-e2e"
-      and .actionParameters.config.revision == "jsonpath={.status.lastAppliedRevision}")' >/dev/null
+    (.[0].spec | .concurrencyPolicy == "Forbid" and .jobTemplate.spec.backoffLimit == 0
+      and .jobTemplate.spec.template.spec.serviceAccountName == "platform-data-product-trigger"
+      and .jobTemplate.spec.template.spec.automountServiceAccountToken == false)' >/dev/null
+yq -N -o=json 'select(.kind == "Role")' "$scratch/apps.yaml" |
+  jq -es '
+    length == 1 and (.[0] | .metadata.namespace == "flux-system" and
+      .rules == [{"apiGroups":["kustomize.toolkit.fluxcd.io"],"resources":["kustomizations"],
+        "resourceNames":["apps-tests"],"verbs":["get"]}])' >/dev/null
+test -z "$(yq -N 'select(.kind == "TestTrigger") | .metadata.name' "$scratch/apps.yaml")"
 
-trigger_flags=$(yq -N -o=json 'select(.kind == "TestTrigger") | .spec.actionParameters.config' "$scratch/apps.yaml")
+trigger_flags=$(yq -N -o=json 'select(.kind == "CronJob") | .spec.jobTemplate.spec.template.spec.containers[0].env' "$scratch/apps.yaml")
 declaration=k8s/bases/apps/data-product-controller
 domain=$(yq -er '.data.domain' k8s/clusters/prod/bootstrap/config-map.yaml)
 releases=$(yq -r '.spec.values.demoProduct.ksailReleases.enabled // false' "$declaration/helm-release.yaml")
 publisher=$(yq -r '([.spec.template.spec.containers[0].env[] | select(.name == "PUBLISHER_PREFLIGHT_ENABLED") | .value] | .[0]) // "false"' \
   "$declaration/deployment-publisher-review.yaml")
 jq -e --arg domain "$domain" --arg releases "$releases" --arg publisher "$publisher" '
-  .domain == $domain and .ksailReleases == $releases and .publisherReview == $publisher
+  from_entries | .PLATFORM_DOMAIN == $domain and .KSAIL_RELEASES == $releases and .PUBLISHER_REVIEW == $publisher
 ' <<<"$trigger_flags" >/dev/null
 
 kubectl kustomize k8s/bases/tests/data-product >"$scratch/manual.yaml"
 test "$(yq -N 'select(.kind == "TestWorkflow") | .metadata.name' "$scratch/manual.yaml")" = platform-data-product-e2e
-test -z "$(yq -N 'select(.kind == "TestTrigger") | .metadata.name' "$scratch/manual.yaml")"
+test -z "$(yq -N 'select(.kind == "CronJob") | .metadata.name' "$scratch/manual.yaml")"
 for pipeline in ci cd; do
   test -z "$(yq -N '.jobs[] | select(.uses == "./.github/workflows/testkube.yaml") | .uses' ".github/workflows/$pipeline.yaml")"
 done
@@ -69,4 +72,7 @@ yq -N -er '.data["data-product-http.sh"] | select(tag == "!!str" and length > 0)
 # This also validates the executable form of the ConfigMap mounted by Testkube.
 bash -n "$scratch/data-product-http.sh"
 shellcheck "$scratch/data-product-http.sh"
+cron_args='.spec.jobTemplate.spec.template.spec.containers[0].args[0]'
+yq -N -er "select(.kind == \"CronJob\") | $cron_args" "$scratch/apps.yaml" >"$scratch/submit.sh"
+shellcheck --shell sh "$scratch/submit.sh"
 printf 'PASS: four Flux test layers, one automatic production trigger, and an isolated Actions entry point\n'

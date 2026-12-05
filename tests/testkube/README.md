@@ -7,7 +7,7 @@ package tests in their repository CI jobs.
 | Suite | Running system | Trigger |
 | --- | --- | --- |
 | [WebApp HTTP journey](../../k8s/bases/tests/webapp) | A signed WebApp deployed by the real KRO controller in a disposable Kind cluster. The [HTTP suite](../e2e/webapp-smoke.sh) reaches the generated Kubernetes Service and opens the English and Danish company pages. It also checks the health response and the public app's refusal of the private path. | The WebApp job in [required CI](../../.github/workflows/ci.yaml). [Validate Main](../../.github/workflows/validate-main.yaml) reuses the successful report for the same merge-queue revision, and runs its own fixture when a report is unavailable. Run it independently from [WebApp End-to-End Tests](../../.github/workflows/testkube-webapp.yaml). |
-| [Public data product journey](../../k8s/clusters/prod/tests/apps) | A client reads Harbour observations, the KSail release interface, and Publisher Review over the live public routes. The [public HTTP checks](../../k8s/bases/tests/data-product/config-map.yaml) also run between the protected verifier's readiness observations. | Testkube starts one run when Flux applies a different revision of `apps-tests`. Run it independently from [Public Data Product End-to-End Tests](../../.github/workflows/testkube.yaml). |
+| [Public data product journey](../../k8s/clusters/prod/tests/apps) | A client reads Harbour observations, the KSail release interface, and Publisher Review over the live public routes. The [public HTTP checks](../../k8s/bases/tests/data-product/config-map.yaml) also run between the protected verifier's readiness observations. | The GitOps test layer submits the applied revision to Testkube once it is ready. Run it independently from [Public Data Product End-to-End Tests](../../.github/workflows/testkube.yaml). |
 
 GitHub Actions verifies the fixture image and starts the disposable cluster.
 The TestWorkflow downloads the selected commit and checks the revision before
@@ -31,12 +31,14 @@ The [prod test overlays](../../k8s/clusters/prod/tests) select the
 the private Testkube runner. The three early layers are ready for future suites.
 The deployment layers keep their existing readiness gates.
 
-The production trigger records the applied OCI revision on each Testkube
-execution. Reconciliation at the same revision does not schedule another
-execution. Both hosted Actions workflows support manual dispatch and
-workflow calls for an independent run. The data-product workflow applies the base suite
-to a disposable runner, supplies the feature flags from the selected checkout,
-and retains the tested commit and verdicts in `testkube-data-product-e2e-*`.
+The production scheduler reads the ready `apps-tests` OCI revision on each
+pass. It submits a run only when Testkube has no execution tagged with that
+revision. Reading the applied state covers the first deployment and resumes
+after a scheduler outage. Both hosted Actions workflows support manual dispatch
+and workflow calls for an independent run. The data-product workflow applies
+the base suite to a disposable runner, supplies the feature flags from the
+selected checkout, and retains the tested commit and verdicts in
+`testkube-data-product-e2e-*`.
 
 ## Add an end-to-end suite
 

@@ -104,13 +104,8 @@ spec:
         capabilities:
           drop: [ALL]
     testkube-api:
-      additionalNamespaces: [flux-system]
       multinamespace:
         enabled: true
-      rbac:
-        extraWatchedResources:
-          - apiGroups: [kustomize.toolkit.fluxcd.io]
-            resources: [kustomizations]
       jobServiceAccountName: platform-test-execution
       skipDBCreation: true
       mongodb:
