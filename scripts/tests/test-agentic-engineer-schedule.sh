@@ -195,6 +195,33 @@ expected="$(jq -cn --arg name "$(env_value NAME)" --arg schedule "$(env_value SC
 [[ "$(jq -r .requestId <<<"${created}")" == job-uid-1 ]] || fail 'the create did not carry the Job uid'
 grep -q '^created scheduled run run-1: ' "${dir}/out" || fail "a create was not reported: $(cat "${dir}/out")"
 
+# A rollout bound to an existing schedule must update that record only.
+paused_config="$(jq -c '.paused = true' <<<"${want}")"
+active_config="$(jq -c '.paused = false' <<<"${want}")"
+dir="$(scenario missing-bound-schedule)"
+printf '%s\n' '{"scheduledRuns":[]}' >"${dir}/list-1.json"
+reply "$(schedule "${active_config}" run-new)" >"${dir}/create.json"
+[[ "$(run missing-bound-schedule KAGENT_REQUIRED_SCHEDULE_ID=run-bound PAUSED=false)" != 0 &&
+"$(calls missing-bound-schedule CreateScheduledRun)" == 0 ]] ||
+  fail 'activation recreated the missing bound schedule'
+
+dir="$(scenario replaced-bound-schedule)"
+jq -c '{scheduledRuns:[.]}' <<<"$(schedule "${paused_config}" run-replacement)" >"${dir}/list-1.json"
+reply "$(schedule "${active_config}" run-replacement)" >"${dir}/update.json"
+[[ "$(run replaced-bound-schedule KAGENT_REQUIRED_SCHEDULE_ID=run-bound PAUSED=false)" != 0 &&
+"$(calls replaced-bound-schedule UpdateScheduledRun)" == 0 ]] ||
+  fail 'activation updated a replacement with the same schedule name'
+
+dir="$(scenario matching-bound-schedule)"
+jq -c '{scheduledRuns:[.]}' <<<"$(schedule "${paused_config}" run-bound)" >"${dir}/list-1.json"
+reply "$(schedule "${active_config}" run-bound)" >"${dir}/update.json"
+[[ "$(run matching-bound-schedule KAGENT_REQUIRED_SCHEDULE_ID=run-bound PAUSED=false)" == 0 &&
+"$(calls matching-bound-schedule CreateScheduledRun)" == 0 &&
+"$(calls matching-bound-schedule UpdateScheduledRun)" == 1 ]] || fail 'activation could not update the bound schedule'
+request matching-bound-schedule UpdateScheduledRun |
+  jq -e --argjson config "${active_config}" '.scheduledRunId == "run-bound" and .etag == "etag-1" and .config == $config' >/dev/null ||
+  fail 'activation updated the wrong schedule or dropped its ETag'
+
 token_file="${work}/scheduler-token"
 printf '%s\n' 'projected.token.fixture' >"${token_file}"
 scheduler_user=system:serviceaccount:agentic-engineer:schedule
@@ -449,7 +476,7 @@ jq -es '
     (.request == ("claude-job-1-" + $entry)) and (.prompt | contains($entry)))
 ' <<<"${claude_entries}" >/dev/null || fail 'the Claude Job changed a schedule, enabled a dispatch, or lost its task identity'
 
-# The approved API state checks use a separate paused schedule with the projected workload token.
+# The API state checks use the bound schedule with the projected workload token.
 jq -e '
   .spec.template.spec |
   .serviceAccountName == "schedule" and .automountServiceAccountToken == false and
@@ -460,8 +487,9 @@ jq -e '
   any(.containers[]; .name == "api-state-canary" and
     any(.volumeMounts[]; .name == "invocation-token" and .mountPath == "/invocation" and .readOnly == true) and
     (.env | map({key:.name,value:.value}) | from_entries |
-      .AGENT_NAME == "agent-improver-claude-api" and .PAUSED == "true" and
+      .AGENT_NAME == "agent-improver-claude-api" and (.PAUSED == "true" or .PAUSED == "false") and
       .TIME_ZONE == "UTC" and .EXECUTION_TIMEOUT == "180s" and
+      (.KAGENT_REQUIRED_SCHEDULE_ID | test("^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$")) and
       .KAGENT_TOKEN_FILE == "/invocation/token" and
       .KAGENT_SCHEDULER_USER == "system:serviceaccount:agentic-engineer:schedule" and
       .PROMPT == "Reply with CLAUDE_API_STATE_CANARY_OK exactly. Do not use any tools."))

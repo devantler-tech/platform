@@ -126,6 +126,12 @@ configMapGenerator:
             [ -n "$token" ] || break
           done
           matches=$(printf '%s' "$runs" | jq -c --arg name "$NAME" '[.[] | select(.config.name == $name)]')
+          required_schedule_id=$(printenv KAGENT_REQUIRED_SCHEDULE_ID || true)
+          if [ -n "$required_schedule_id" ] &&
+            ! printf '%s\n' "$matches" | jq -e --arg id "$required_schedule_id" 'length == 1 and .[0].id == $id' >/dev/null; then
+            printf 'Kagent could not verify the bound schedule for %s\n' "$NAME" >&2
+            exit 1
+          fi
           count=$(printf '%s' "$matches" | jq length)
           case "$count" in
             0)

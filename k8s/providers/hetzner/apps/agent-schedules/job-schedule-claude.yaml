@@ -136,11 +136,11 @@ spec:
             - name: AGENT_NAME
               value: agent-improver-claude-api
             - name: SCHEDULE
-              value: "0 0 1 1 *"
+              value: "22,34 10 5 12 *"
             - name: TIME_ZONE
               value: UTC
             - name: PAUSED
-              value: "true"
+              value: "false"
             - name: EXECUTION_TIMEOUT
               value: 180s
             - name: PROMPT
@@ -149,6 +149,8 @@ spec:
               value: /invocation/token
             - name: KAGENT_SCHEDULER_USER
               value: system:serviceaccount:agentic-engineer:schedule
+            - name: KAGENT_REQUIRED_SCHEDULE_ID
+              value: "b4727453-b19c-4e6c-aa14-e3bbcd388010"
             - name: REQUEST_ID
               valueFrom:
                 fieldRef:

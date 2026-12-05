@@ -213,23 +213,45 @@ yq -o=json -I=0 'select(.kind == "Deployment" and .metadata.namespace == "agenti
     [ .[] | select(.spec.template.metadata.labels["app.kubernetes.io/component"] == "role-state-store") | .metadata.name ]
     | sort == ($role_stores + ["agent-improver-claude-api-lane-store"] | sort)' >/dev/null ||
   fail 'the rendered role store pods lack the worker exclusion label'
-# The credit-funded state check gets a separate writer and remains disabled
-# until the approved schedule windows are configured.
+# The credit-funded state check gets a separate writer and admits only its two clock slots.
 yq -o=json -I=0 'select(.kind == "Agent" and .metadata.name == "agent-improver-claude-api")' "${work}/infrastructure.yaml" |
   holds 'the API Improver can reach something other than its dedicated state store through an explicit policy' '
     .metadata.namespace == "agentic-engineer" and
     .spec.egressPolicyRefs == [{name:"agent-improver-claude-api-lane-store"}] and
     .spec.harnessRef.name == "claude-api-improver" and .spec.template.ref.name == "agent-improver-claude-api"'
-yq -o=json -I=0 'select(.kind == "Harness" and .metadata.name == "claude-api-improver")' "${work}/infrastructure.yaml" |
-  holds 'the API Improver state check must bind a schedule and keep its run windows disabled' '
+canary_schedule="$(yq -o=json -I=0 'select(.kind == "Job" and .metadata.name == "claude-subscription-schedules")
+  | .spec.template.spec.containers[] | select(.name == "api-state-canary").env' "${work}/apps.yaml" |
+  jq -se 'select(length == 1) | .[0] | map({key:.name,value:.value}) | from_entries')" ||
+  fail 'the API Improver canary schedule was not rendered exactly once'
+canary_harness_check="$(cat <<'JQ'
     .spec.env | map({key:.name,value:.value}) | from_entries |
     keys == ["LANE_CLAUDE_API_CANARY_SCHEDULE_ID","LANE_CLAUDE_API_CANARY_STARTS","LANE_MEMORY_STORE_BINDINGS"] and
     (.LANE_CLAUDE_API_CANARY_SCHEDULE_ID | test("^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$")) and
-    .LANE_CLAUDE_API_CANARY_STARTS == "" and
+    .LANE_CLAUDE_API_CANARY_SCHEDULE_ID == $schedule.KAGENT_REQUIRED_SCHEDULE_ID and $schedule.TIME_ZONE == "UTC" and
+    (if $schedule.PAUSED == "true" then .LANE_CLAUDE_API_CANARY_STARTS == "" else
+      .LANE_CLAUDE_API_CANARY_STARTS as $windows |
+      ($windows | split(" ") | map(fromdateiso8601)) as $starts |
+      ($starts | map(gmtime)) as $slots |
+      ($slots | map(.[3]) | unique) as $hours |
+      ($slots | map(.[4]) | unique) as $minutes |
+      $schedule.PAUSED == "false" and ($starts | length) == 2 and
+      ($starts | map(todateiso8601) | join(" ")) == $windows and
+      ($starts[1] - $starts[0]) >= 180 and all($slots[]; .[5] == 0) and
+      $slots[0][:3] == $slots[1][:3] and ($hours | length) * ($minutes | length) == 2 and
+      $schedule.SCHEDULE == ([
+        ($minutes | map(tostring) | join(",")), ($hours | map(tostring) | join(",")),
+        ($slots[0][2] | tostring), ($slots[0][1] + 1 | tostring), "*"
+      ] | join(" "))
+    end) and
     (.LANE_MEMORY_STORE_BINDINGS | fromjson) == [{
       agent:"agentic-engineer/agent-improver-claude-api",
       role:"agent-improver",
-      origin:"http://agent-improver-claude-api-lane-store.agentic-engineer.svc.cluster.local:8080"}]'
+      origin:"http://agent-improver-claude-api-lane-store.agentic-engineer.svc.cluster.local:8080"}]
+JQ
+)"
+yq -o=json -I=0 'select(.kind == "Harness" and .metadata.name == "claude-api-improver")' "${work}/infrastructure.yaml" |
+  holds 'the API Improver schedule and harness must bind the same record and permit the same two UTC minutes' \
+    "${canary_harness_check}" --argjson schedule "${canary_schedule}"
 yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "allow-egress-gateway")' "${work}/infrastructure.yaml" |
   holds 'the gateway may not reach the store' '[.spec.egress[] | select(has("toPorts") | not) | .toEndpoints[]?.matchLabels] | any(. == {"k8s:io.kubernetes.pod.namespace": "kagent-credentials"})'
 yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/consumers.yaml" >"${work}/egress.json"
