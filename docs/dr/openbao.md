@@ -20,9 +20,16 @@ recoverable:
    *running* pods —
    nothing mounts this PVC outside the CronJob's brief run, so Velero alone
    would never carry the snapshots off-cluster.
-2. **`openbao-unseal` Secret** — unseal key + root token, captured by Velero's
-   daily resource backup. A snapshot is only usable together with the keys
-   that were current when it was taken.
+2. **`openbao-unseal` Secret** — unseal key + root token. The **Lock OpenBao
+   Unseal Key** workflow (`scripts/lock-openbao-unseal-key.sh`) keeps a locked
+   copy of both beside the snapshots, under `openbao-unseal/` in the recovery
+   bucket. Each copy is encrypted to the recovery key that
+   `openbao_recovery_recipient` names, and only the GitHub `prod` environment
+   holds that key (`OPENBAO_RECOVERY_AGE_KEY`). Copies are never replaced, and
+   a new one is stored whenever the keys change; run the workflow after
+   anything that changes them. A snapshot is only usable together with the keys
+   that were current when it was taken: the newest copy stored at or before the
+   snapshot's time. `scripts/open-openbao-unseal-copy.sh` opens that copy.
 3. **The `vault-config` Job** — auto-initializes OpenBao on fresh clusters,
    auto-unseals on restarts, and **auto-restores**: when no pod reports an
    initialized barrier but `openbao-unseal` still holds keys AND a snapshot
@@ -74,7 +81,8 @@ keys. Verify that isolated restore before retiring any retained snapshot source.
 **Symptom**: OpenBao pod was evicted or restarted; vault shows `sealed: true`.
 
 **Resolution**: The `postStart` hook auto-unseals using the `openbao-unseal`
-Secret (created by the `vault-config` Job on first init, backed up by Velero).
+Secret (created by the `vault-config` Job on first init, with a locked copy in
+the recovery bucket).
 No manual action needed. Verify:
 
 ```bash
@@ -120,8 +128,8 @@ re-initializes from scratch (Scenario 4 then re-seeds the KV).
 
 ### Scenario 3: Full cluster rebuild (backups available)
 
-**Symptom**: Entire cluster is lost (DR scenario); the R2 snapshot mirror
-and/or Velero backups are available.
+**Symptom**: Entire cluster is lost (DR scenario); the R2 snapshot mirror and
+the locked key copies in the recovery bucket are available.
 
 **Sequencing caveat**: on a rebuilt cluster Flux stands OpenBao up *before*
 any restore can run, so the `vault-config` Job auto-initializes a **fresh**
@@ -132,12 +140,21 @@ the Scenario 2 shape:
 1. `ksail cluster create` + `workload push`/`reconcile` — the platform
    converges with a fresh, empty vault (PushSecrets re-seed SOPS-sourced
    values, so the cluster is functional but generated secrets are new).
-2. Restore the old `openbao-unseal` Secret from the Velero backup over the
-   fresh one. Verify that the newest recovery snapshot is readable from the
+2. Verify that the newest recovery snapshot is readable from the
    `openbao-snapshots/` mirror in the recovery bucket. The `vault-config` Job
    reads it from there. The fresh vault does not hold the recovery bucket's
    credential, so write it to `infrastructure/backup/recovery-r2` first
    (the rebuild workflow does this from the `prod` environment's secrets).
+   Then replace the fresh `openbao-unseal` Secret with the keys that pair with
+   that snapshot: run
+   `scripts/open-openbao-unseal-copy.sh <private dir> <snapshot time>` with
+   `RECOVERY_R2_ACCESS_KEY_ID`, `RECOVERY_R2_SECRET_ACCESS_KEY` and
+   `OPENBAO_RECOVERY_AGE_KEY` set, where the snapshot time is the
+   `YYYYMMDD-HHMMSS` in the snapshot's name. It writes `unseal-key` and
+   `root-token` into the directory; create the Secret from those two files
+   with `kubectl create secret generic openbao-unseal --from-file=…`. The
+   rebuild workflow does all of this and checks the stored values against the
+   opened files.
 3. Scale OpenBao to 0, delete the fresh `data-openbao-*` PVCs, scale it back
    to 3 and reconcile, as in Scenario 2 — the `vault-config` Job now hits the
    automated restore path and brings back the pre-incident vault.
@@ -145,8 +162,9 @@ the Scenario 2 shape:
    the old (matching) credentials.
 
 **Key point**: a snapshot and the `openbao-unseal` Secret must come from the
-same generation (same backup day) — keys from one era cannot unseal a
-snapshot from another.
+same generation — keys from one era cannot unseal a snapshot from another.
+The opener therefore takes the newest copy stored at or before the snapshot's
+own time, never simply the newest copy.
 
 ### Scenario 4: Full cluster rebuild (no Velero backup)
 
@@ -177,10 +195,10 @@ No manual steps required.
 > OpenBao. cert-manager auto-generates it via a self-signed CA Certificate
 > resource, so PushSecrets are not involved for that secret.
 
-### Scenario 5: Lost unseal key (Secret deleted, no Velero backup)
+### Scenario 5: Lost unseal key (Secret deleted, no locked copy)
 
-**Symptom**: The `openbao-unseal` Secret was deleted and no backup exists.
-The vault is sealed and cannot be unsealed.
+**Symptom**: The `openbao-unseal` Secret was deleted and no locked copy of it
+can be opened. The vault is sealed and cannot be unsealed.
 
 **Resolution**: The vault data is unrecoverable without the unseal key.
 Re-initialize from scratch by removing every server's Raft data, the same
@@ -228,7 +246,9 @@ completed, dispatch **Verify OpenBao Backup Recovery** from current `main`.
 The confirmation input must be exactly `verify-openbao-backup-recovery`.
 It uses the protected production environment and the shared deployment lock.
 
-The workflow downloads a fresh, complete snapshot from the existing independent
+The workflow first opens the root token and unseal key from the newest locked
+copy in the recovery bucket, with the same `prod` secrets the rebuild uses. It
+then downloads a fresh, complete snapshot from the existing independent
 backup store and binds that download to the listed object. It reads the three Email
 credential records (`infrastructure/email/…`), then ends its production connection before
 restoring in a disposable, non-root, network-disabled server. It verifies all

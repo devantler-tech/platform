@@ -125,7 +125,7 @@ func downloadSnapshot(ctx context.Context, client *http.Client, t target, start,
 
 func allowedRecoveryObject(kind, namespace, name string) bool {
 	switch namespace + "/" + kind + "/" + name {
-	case "openbao/job/vault-snapshot-init", "flux-system/configmap/variables-base", "flux-system/configmap/variables-cluster", "flux-system/secret/variables-cluster", "openbao/secret/vault-snapshot-r2", "velero/backupstoragelocation.velero.io/default", "velero/backups.velero.io/":
+	case "openbao/job/vault-snapshot-init", "flux-system/configmap/variables-base", "flux-system/configmap/variables-cluster", "flux-system/secret/variables-cluster", "openbao/secret/vault-snapshot-r2":
 		return true
 	default:
 		return false
@@ -236,36 +236,19 @@ func collectRecoveryInputs(dir string) (result error) {
 		return errEvidence
 	}
 	stage = "backup-target"
-	snapshots, archives, err := backupTargets(base, cluster, variables, keys)
+	snapshots, err := backupTargets(base, cluster, variables, keys)
 	if err != nil {
 		return errEvidence
 	}
-	stage = "recovery-backup-read"
-	location, err := recoveryObject(ctx, "backupstoragelocation.velero.io", "velero", "default")
+	// The workflow opened the root token and unseal key from their locked copy
+	// into this handoff before collection; they stay there for the restore.
+	stage = "recovery-inputs"
+	recovery, err := lockedCopyCredentials(dir)
 	if err != nil {
 		return errEvidence
 	}
-	backups, err := recoveryObject(ctx, "backups.velero.io", "velero", "")
-	if err != nil {
-		return errEvidence
-	}
-	stage = "recovery-backup-admission"
-	prefix, err := credentialArchivePrefix(base, cluster, variables, location, archives)
-	if err != nil {
-		return errEvidence
-	}
-	backup, err := selectCredentialBackup(backups, time.Now().UTC())
-	if err != nil {
-		return errEvidence
-	}
-	stage = "recovery-key-download"
-	recovery, err := downloadRecoveryCredentials(ctx, recoveryHTTP(), archives, prefix, backup)
-	if err != nil {
-		return errEvidence
-	}
-	root, key := recovery.Root, recovery.Unseal
 	stage = "live-records"
-	records, err := api.credentialRecords(ctx, root)
+	records, err := api.credentialRecords(ctx, recovery.Root)
 	if err != nil || !recordsEqual(records, records) {
 		return errEvidence
 	}
@@ -279,7 +262,7 @@ func collectRecoveryInputs(dir string) (result error) {
 		return errEvidence
 	}
 	stage = "private-handoff"
-	for name, data := range map[string][]byte{"root-token": []byte(root), "unseal-key": []byte(key), "expected.json": expected, "snapshot.snap": snapshot} {
+	for name, data := range map[string][]byte{"expected.json": expected, "snapshot.snap": snapshot} {
 		if writePrivate(filepath.Join(dir, name), data) != nil {
 			return errEvidence
 		}
