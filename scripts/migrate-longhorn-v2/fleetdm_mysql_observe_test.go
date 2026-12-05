@@ -105,6 +105,7 @@ func TestFleetDMMySQLCopySourceObservationOnlyReportsKnownChecks(t *testing.T) {
 	}{
 		{"qualified\n", ""},
 		{"source-layout\n", "source-layout"},
+		{"source-socket\n", "source-socket"},
 		{"source-type\n", "source-type"},
 		{"source-owner\n", "source-owner"},
 		{"source-group\n", "source-group"},

@@ -58,7 +58,8 @@ free=$(df -PB1 -- "$destination" | awk 'NR==2 {print $4}')
 
 archive() {
   local root=$1
-  find "$root" -xdev -mindepth 1 -maxdepth 1 ! -name lost+found -printf '%P\0' |
+  # The source gate verified the image-generated socket alias if present.
+  find "$root" -xdev -mindepth 1 -maxdepth 1 ! -name lost+found ! -path "$root/mysql.sock" -printf '%P\0' |
     sort -z |
     tar --directory="$root" --null --files-from=- --create --file=- --sort=name --format=posix \
       --pax-option='exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime' --numeric-owner --one-file-system

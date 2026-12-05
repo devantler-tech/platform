@@ -121,7 +121,7 @@ func readFleetDMMySQLCopySource(ctx context.Context, c client) error {
 		switch string(raw) {
 		case "qualified\n":
 			return nil
-		case "source-layout\n", "source-type\n", "source-owner\n", "source-group\n", "source-hardlink\n", "source-unreadable\n":
+		case "source-layout\n", "source-socket\n", "source-type\n", "source-owner\n", "source-group\n", "source-hardlink\n", "source-unreadable\n":
 			return fmt.Errorf("the Fleet MySQL copy source failed its %s check", strings.TrimSuffix(string(raw), "\n"))
 		}
 	}
