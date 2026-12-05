@@ -53,31 +53,6 @@ NAME="${config_map}" yq -r \
 [[ -s "${work}/schedule.sh" ]] || fail 'the Job references a missing schedule script'
 shellcheck -s sh "${work}/schedule.sh"
 
-# The verifier uses the existing scheduler service account and only mounts
-# its kagent-audience token into the read-only verification container.
-identity_job=$(yq -o=json -I=0 \
-  'select(.kind == "Job" and .metadata.name == "kagent-scheduler-identity-check")' "${work}/manifests.yaml")
-[[ -n "${identity_job}" ]] || fail 'the scheduler identity verification Job is missing'
-jq -e '.spec | .backoffLimit == 2147483647 and (has("activeDeadlineSeconds") | not) and
-  .template.spec.activeDeadlineSeconds == 120' <<<"${identity_job}" >/dev/null ||
-  fail 'a transient identity check failure could permanently fail the shared apps health check'
-jq -e '
-  .spec.template.spec |
-  .serviceAccountName == "schedule" and .automountServiceAccountToken == false and
-  ([.initContainers[] | .volumeMounts[]?.name] | index("invocation-token") | not) and
-  (.containers | length) == 1 and
-  any(.containers[];
-    .name == "verify" and .command == ["/bin/sh", "-ec"] and (.args | length) == 1 and
-    any(.env[]; .name == "KAGENT_TOKEN_FILE" and .value == "/invocation/token") and
-    any(.env[]; .name == "KAGENT_SCHEDULER_USER" and .value == "system:serviceaccount:agentic-engineer:schedule") and
-    any(.volumeMounts[]; .name == "invocation-token" and .mountPath == "/invocation" and .readOnly == true)) and
-  any(.volumes[]; .name == "invocation-token" and
-    .projected.sources == [{serviceAccountToken:{audience:"kagent-invocation",expirationSeconds:600,path:"token"}}])' \
-  <<<"${identity_job}" >/dev/null || fail 'the verification Job does not have the expected scoped identity'
-jq -er '.spec.template.spec.containers[0].args[0]' <<<"${identity_job}" >"${work}/identity.sh"
-shellcheck -s sh "${work}/identity.sh"
-! grep -Fq "\${" "${work}/identity.sh" || fail 'Flux can interpolate the verification script'
-
 # Flux recreates the Job when its mounted script changes.
 cp -R "${lane}" "${work}/changed-lane"
 yq -i '(.configMapGenerator[] | select(.name == "kagent-schedule-reconciler").literals[0]) += "\n# Check the ConfigMap hash changes with the script.\n"' \
@@ -179,7 +154,7 @@ run() {
   for name in NAME AGENT_NAMESPACE AGENT_NAME SCHEDULE TIME_ZONE PAUSED EXECUTION_TIMEOUT PROMPT; do
     environment+=("${name}=$(env_value "${name}")")
   done
-  env -i "${environment[@]}" "$@" sh -e "${test_script:-${work}/schedule.sh}" >"${dir}/out" 2>&1 || status=$?
+  env -i "${environment[@]}" "$@" sh -e "${work}/schedule.sh" >"${dir}/out" 2>&1 || status=$?
   printf '%s' "${status}"
 }
 # calls <scenario> <method>: how many times a scenario called one method.
@@ -198,27 +173,6 @@ schedule() {
 }
 # reply <schedule>: a create or update reply carrying one schedule.
 reply() { jq -c '{scheduledRun: .}' <<<"$1"; }
-
-# Identity verification must never reach schedule operations.
-principal='system:serviceaccount:agentic-engineer:schedule'
-printf 'projected.token.fixture' >"${work}/token"
-dir="$(scenario identity)"
-jq -cn --arg username "${principal}" '{claims:{username:$username}}' >"${dir}/user.json"
-[[ "$(test_script="${work}/identity.sh" run identity KAGENT_TOKEN_FILE="${work}/token" KAGENT_SCHEDULER_USER="${principal}")" == 0 ]] ||
-  fail "the projected identity check failed: $(cat "${dir}/out")"
-[[ "$(cat "${dir}/calls")" == GetCurrentUser ]] || fail 'the identity check called a schedule operation'
-grep -qx 'Kagent verified the configured scheduler identity' "${dir}/out" || fail 'the verified identity was not reported'
-! grep -Fq 'projected.token.fixture' "${dir}/flags" "${dir}/out" || fail 'the projected token reached arguments or output'
-
-dir="$(scenario identity-mismatch)"
-printf '%s\n' '{"claims":{"username":"default-user"}}' >"${dir}/user.json"
-[[ "$(test_script="${work}/identity.sh" run identity-mismatch KAGENT_TOKEN_FILE="${work}/token" KAGENT_SCHEDULER_USER="${principal}")" != 0 ]] ||
-  fail 'a different caller passed the identity check'
-[[ "$(cat "${dir}/calls")" == GetCurrentUser ]] || fail 'the identity mismatch called a schedule operation'
-
-[[ "$(test_script="${work}/identity.sh" run identity-no-token KAGENT_SCHEDULER_USER="${principal}")" != 0 ]] ||
-  fail 'an absent projected token passed the identity check'
-[[ ! -s "${work}/identity-no-token/calls" ]] || fail 'the identity check fell back to the default caller'
 
 # A missing schedule is created, once, with the manifest's config and the Job's request ID.
 dir="$(scenario missing)"
@@ -252,8 +206,10 @@ reply "$(schedule "${want}")" >"${dir}/create.json"
   "KAGENT_SCHEDULER_USER=${scheduler_user}")" == 0 ]] ||
   fail "a verified scheduler could not reconcile its schedule: $(cat "${dir}/out")"
 [[ "$(calls workload-owner GetCurrentUser)" == 1 &&
+  "$(head -n 1 "${dir}/calls")" == GetCurrentUser &&
   "$(calls workload-owner CreateScheduledRun)" == 1 ]] || fail 'the workload did not verify its identity before creating'
-! grep -Fq 'projected.token.fixture' "${dir}/flags" || fail 'the projected token reached the command arguments'
+! grep -Fq 'projected.token.fixture' "${dir}/flags" "${dir}/out" ||
+  fail 'the projected token reached the command arguments or output'
 
 dir="$(scenario wrong-workload-owner)"
 printf '%s\n' '{"claims":{"username":"different"}}' >"${dir}/user.json"
@@ -262,6 +218,10 @@ printf '%s\n' '{"claims":{"username":"different"}}' >"${dir}/user.json"
   "$(calls wrong-workload-owner GetCurrentUser)" == 1 &&
   "$(calls wrong-workload-owner ListScheduledRuns)" == 0 ]] ||
   fail 'a different caller was allowed to reconcile schedules'
+
+[[ "$(run workload-owner-no-token "KAGENT_SCHEDULER_USER=${scheduler_user}")" != 0 &&
+  ! -s "${work}/workload-owner-no-token/calls" ]] ||
+  fail 'the workload without a projected token fell back to the default caller'
 
 # An equal schedule is left alone.
 dir="$(scenario equal)"
@@ -491,15 +451,19 @@ jq -es '
 
 # The approved API state checks use a separate paused schedule with the projected workload token.
 jq -e '
-  any(.spec.template.spec.volumes[]; .name == "invocation-token" and
-    any(.projected.sources[]; .serviceAccountToken.audience == "kagent-invocation")) and
-  all(.spec.template.spec.containers[] | select(.name == "schedule");
-    all(.volumeMounts[]; .name != "invocation-token")) and
-  any(.spec.template.spec.containers[]; .name == "api-state-canary" and
+  .spec.template.spec |
+  .serviceAccountName == "schedule" and .automountServiceAccountToken == false and
+  any(.volumes[]; .name == "invocation-token" and
+    .projected.sources == [{serviceAccountToken:{audience:"kagent-invocation",expirationSeconds:600,path:"token"}}]) and
+  all(.initContainers[] | .volumeMounts[]?; .name != "invocation-token") and
+  all(.containers[] | select(.name != "api-state-canary") | .volumeMounts[]?; .name != "invocation-token") and
+  any(.containers[]; .name == "api-state-canary" and
+    any(.volumeMounts[]; .name == "invocation-token" and .mountPath == "/invocation" and .readOnly == true) and
     (.env | map({key:.name,value:.value}) | from_entries |
       .AGENT_NAME == "agent-improver-claude-api" and .PAUSED == "true" and
       .TIME_ZONE == "UTC" and .EXECUTION_TIMEOUT == "180s" and
       .KAGENT_TOKEN_FILE == "/invocation/token" and
+      .KAGENT_SCHEDULER_USER == "system:serviceaccount:agentic-engineer:schedule" and
       .PROMPT == "Reply with CLAUDE_API_STATE_CANARY_OK exactly. Do not use any tools."))
 ' <<<"${claude_job}" >/dev/null || fail 'the API canary is missing or can start without its projected scheduler identity'
 
