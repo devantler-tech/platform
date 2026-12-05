@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -43,7 +42,6 @@ type serviceConfig struct {
 }
 
 func main() {
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:]); err != nil {
@@ -118,7 +116,7 @@ func run(ctx context.Context, args []string) (runErr error) {
 	if err != nil {
 		return err
 	}
-	handler, err := service.claudeCanaryHandler(receiptStore, time.Now, send)
+	handler, err := service.claudeCanaryHandler(receiptStore, time.Now, send, os.Stdout)
 	if err != nil {
 		return err
 	}

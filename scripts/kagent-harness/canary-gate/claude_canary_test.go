@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,9 +22,6 @@ import (
 
 func TestNativeClaudeCanaryBindsBothSlotsAndRestoresReceipt(t *testing.T) {
 	var logged bytes.Buffer
-	previousLogger := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&logged, nil)))
-	t.Cleanup(func() { slog.SetDefault(previousLogger) })
 
 	const prompt = "Reply with CLAUDE_API_STATE_CANARY_OK exactly. Do not use any tools."
 	const secondID = "019a4620-b570-4f70-8ca9-c4f3e51a0ce2"
@@ -99,7 +95,7 @@ func TestNativeClaudeCanaryBindsBothSlotsAndRestoresReceipt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		h, err := g.claudeCanaryHandler(root, func() time.Time { return clock() }, upstream)
+		h, err := g.claudeCanaryHandler(root, func() time.Time { return clock() }, upstream, &logged)
 		if err != nil {
 			_ = root.Close()
 			t.Fatal(err)
