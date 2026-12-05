@@ -304,11 +304,14 @@ previous_listeners='["client-proxy","imaps","management","smtp-inbound","submiss
 apply_plan() {
   if ! native_cli apply --file /proof/plan.ndjson --json >"$scratch/apply.jsonl" 2>"$scratch/apply.err"; then
     echo 'FAIL: native CLI could not apply the fixture plan' >&2
-    for diagnostic in 'Permission denied' 'Connection refused' 'timed out' 'certificate' 'not found'; do
-      if grep -Fqi -- "$diagnostic" "$scratch/apply.err"; then
+    for diagnostic in 'Permission denied' 'Connection refused' 'Connection reset' 'timed out' 'certificate' 'not found' \
+      'Error response from daemon' 'requires a TTY' 'Unauthorized' 'Forbidden' 'access denied' \
+      'invalid input' 'invalid argument' 'HTTP status' 'decode' 'could not resolve' 'unexpected EOF'; do
+      if grep -Fqi -- "$diagnostic" "$scratch/apply.err" "$scratch/apply.jsonl"; then
         printf 'Native CLI diagnostic: %s\n' "$diagnostic" >&2
       fi
     done
+    printf 'Native CLI captured %s stderr bytes\n' "$(wc -c <"$scratch/apply.err")" >&2
     return 1
   fi
   if ! jq -se '[.[]|select(.status=="error")]|length==0' "$scratch/apply.jsonl" >/dev/null; then

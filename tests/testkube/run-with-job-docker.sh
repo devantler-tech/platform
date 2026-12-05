@@ -72,5 +72,6 @@ for ((attempt = 0; attempt < 30; attempt++)); do
   kill -0 "$daemon_pid"
   sleep 1
 done
-runuser --user platform-test -- docker info --format '{{.ServerVersion}}' >&2
+runuser --user platform-test -- docker info \
+  --format 'Docker {{.ServerVersion}}, cgroup={{.CgroupDriver}}/v{{.CgroupVersion}}, available CPUs={{.NCPU}}' >&2
 runuser --user platform-test -- env GOPATH=/home/platform-test/go "$@"
