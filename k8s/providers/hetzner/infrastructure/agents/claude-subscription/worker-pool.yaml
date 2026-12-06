@@ -1,5 +1,9 @@
-# The gVisor worker of the Claude lane, apart from the API-credit lane's, so a run
-# of one never waits for or shares a worker with the other.
+# The subscription's gVisor workers, apart from the API-credit lane's, so a run
+# of one never waits for or shares a worker with the other. One worker holds one
+# run: two let the Improver start while an Engineer run is still under way. kagent
+# starts a run for every due firing, so an Engineer run longer than three hours
+# lets the next one take the second worker and wait for the role's lease; the
+# Improver then waits for a worker too.
 apiVersion: ate.dev/v1
 kind: WorkerPool
 metadata:
@@ -10,7 +14,7 @@ metadata:
     kagent.dev/worker-pool-name: claude-engineer
     kagent.dev/worker-pool-namespace: agentic-engineer
 spec:
-  replicas: 1
+  replicas: 2
   workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.0
   sandboxClasses:
     - name: gvisor
