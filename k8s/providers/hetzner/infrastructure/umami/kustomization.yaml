@@ -8,9 +8,8 @@ resources:
   - password-coroot-monitor.yaml
   - external-secret-coroot-monitor.yaml
 patches:
-  # Merge lets Flux adopt the Lease without taking over its holder fields.
-  # Provisioners preserve labels and remove the legacy prune annotation.
-  # Use a label to retain the Lease during a rollback until adoption is verified (#7000).
+  # Merge lets Flux remove the live retention label while the provisioners
+  # own the Lease holder fields. Restore create-once after verifying pruning.
   - patch: |
       apiVersion: coordination.k8s.io/v1
       kind: Lease
@@ -19,8 +18,6 @@ patches:
         namespace: umami
         annotations:
           kustomize.toolkit.fluxcd.io/ssa: Merge
-        labels:
-          kustomize.toolkit.fluxcd.io/prune: disabled
   # Pod priority is immutable. Use a stable marker to roll old CNPG templates
   # because CNPG compares container environments during reconciliation.
   - target:
