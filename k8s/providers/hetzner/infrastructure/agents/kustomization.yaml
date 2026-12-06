@@ -22,7 +22,7 @@ patches:
   - target:
       kind: Secret
       namespace: agentic-engineer
-      name: brokered-github-token
+      name: brokered-(claude-)?github-token
     patch: |-
       - op: test
         path: /metadata/annotations/kustomize.toolkit.fluxcd.io~1ssa
