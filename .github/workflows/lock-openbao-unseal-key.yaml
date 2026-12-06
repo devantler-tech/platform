@@ -4,9 +4,13 @@
 # (scripts/lock-openbao-unseal-key.sh). Only this prod environment holds the
 # recovery key, so only a workflow here can open a copy. Run it after anything
 # that changes the unseal key; a run with nothing new to store changes nothing.
+# The daily run, before the nightly snapshot at 03:30, locks keys that changed
+# without a run, so a later snapshot never pairs with an older copy.
 name: Lock OpenBao Unseal Key
 
 "on":
+  schedule:
+    - cron: "50 0 * * *"
   workflow_dispatch:
     inputs:
       confirm:
@@ -30,14 +34,15 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Require the confirmed first-attempt main dispatch
+      - name: Require a first-attempt main run, scheduled or confirmed
         shell: bash
         env:
           CONFIRM: ${{ inputs.confirm }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ||
-            "$GITHUB_REPOSITORY" != devantler-tech/platform || "$GITHUB_RUN_ATTEMPT" != 1 ||
-            "$RUNNER_ENVIRONMENT" != github-hosted || "$CONFIRM" != lock-openbao-unseal-key ]]; then
+          if [[ "$GITHUB_REF" != refs/heads/main || "$GITHUB_REPOSITORY" != devantler-tech/platform ||
+            "$GITHUB_RUN_ATTEMPT" != 1 || "$RUNNER_ENVIRONMENT" != github-hosted ]] ||
+            ! [[ "$GITHUB_EVENT_NAME" == schedule ||
+              ( "$GITHUB_EVENT_NAME" == workflow_dispatch && "$CONFIRM" == lock-openbao-unseal-key ) ]]; then
             printf '%s\n' 'OPENBAO_UNSEAL_LOCK=UNVERIFIED stage=dispatch' >&2
             exit 2
           fi

@@ -37,9 +37,8 @@ func fixedObject(raw []byte, kind, namespace, name string) (map[string]string, e
 // backupTargets follows the exact Flux substitution precedence and fixed R2
 // credential sources. OpenBao's snapshots live in the recovery bucket
 // (r2_recovery_bucket) and are read with the credential vault-snapshot-r2
-// syncs. Velero's archives stay in the shared bucket (r2_bucket) and are read
-// with the shared credential the variables-cluster Secret holds.
-func backupTargets(base, cluster, secret, keys []byte) (snapshots, archives target, err error) {
+// syncs.
+func backupTargets(base, cluster, secret, keys []byte) (target, error) {
 	values := map[string]string{}
 	for _, item := range []struct {
 		raw        []byte
@@ -47,7 +46,7 @@ func backupTargets(base, cluster, secret, keys []byte) (snapshots, archives targ
 	}{{base, "ConfigMap", "variables-base"}, {cluster, "ConfigMap", "variables-cluster"}, {secret, "Secret", "variables-cluster"}} {
 		data, err := fixedObject(item.raw, item.kind, "flux-system", item.name)
 		if err != nil {
-			return target{}, target{}, errEvidence
+			return target{}, errEvidence
 		}
 		for key, value := range data {
 			values[key] = value
@@ -55,15 +54,13 @@ func backupTargets(base, cluster, secret, keys []byte) (snapshots, archives targ
 	}
 	credentials, err := fixedObject(keys, "Secret", "openbao", "vault-snapshot-r2")
 	if err != nil {
-		return target{}, target{}, errEvidence
+		return target{}, errEvidence
 	}
-	endpoint := strings.TrimSuffix(values["r2_endpoint"], "/")
-	snapshots = target{Endpoint: endpoint, Bucket: values["r2_recovery_bucket"], AccessKey: credentials["access_key_id"], SecretKey: credentials["secret_access_key"]}
-	archives = target{Endpoint: endpoint, Bucket: values["r2_bucket"], AccessKey: values["r2_access_key_id"], SecretKey: values["r2_secret_access_key"]}
-	if !validTarget(snapshots) || !validTarget(archives) {
-		return target{}, target{}, errEvidence
+	snapshots := target{Endpoint: strings.TrimSuffix(values["r2_endpoint"], "/"), Bucket: values["r2_recovery_bucket"], AccessKey: credentials["access_key_id"], SecretKey: credentials["secret_access_key"]}
+	if !validTarget(snapshots) {
+		return target{}, errEvidence
 	}
-	return snapshots, archives, nil
+	return snapshots, nil
 }
 
 // validTarget admits only a Cloudflare R2 origin, one plain bucket name and a

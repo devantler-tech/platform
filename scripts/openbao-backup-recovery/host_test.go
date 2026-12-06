@@ -34,7 +34,7 @@ func TestBackupTargetRequiresFixedObjectsAndCloudflareOrigin(t *testing.T) {
 		}
 		return copied
 	}
-	for _, test := range []string{"complete", "base-default", "missing-target", "missing-recovery-bucket", "missing-shared-key", "wrong-namespace", "external-origin", "invalid-key", "ambiguous-bucket", "ambiguous-recovery-bucket"} {
+	for _, test := range []string{"complete", "base-default", "without-shared-key", "missing-target", "missing-recovery-bucket", "missing-snapshot-key", "wrong-namespace", "external-origin", "invalid-key", "ambiguous-recovery-bucket"} {
 		t.Run(test, func(t *testing.T) {
 			b, c, s, k := append([]byte(nil), base...), cluster, secret, keys
 			wantRecovery := "fixture-recovery"
@@ -47,21 +47,22 @@ func TestBackupTargetRequiresFixedObjectsAndCloudflareOrigin(t *testing.T) {
 			case "missing-recovery-bucket":
 				b = object("ConfigMap", "flux-system", "variables-base", without(baseValues, "r2_recovery_bucket"))
 				c = object("ConfigMap", "flux-system", "variables-cluster", map[string]string{})
-			case "missing-shared-key":
+			case "without-shared-key":
+				// The snapshots never need the shared bucket's credential.
 				s = object("Secret", "flux-system", "variables-cluster", without(sharedValues, "r2_secret_access_key"))
+			case "missing-snapshot-key":
+				k = object("Secret", "openbao", "vault-snapshot-r2", map[string]string{"access_key_id": encode(strings.Repeat("b", 32))})
 			case "wrong-namespace":
 				k = []byte(strings.Replace(string(keys), `"namespace":"openbao"`, `"namespace":"other"`, 1))
 			case "external-origin":
 				b = []byte(strings.Replace(string(base), strings.Repeat("a", 32)+".r2.cloudflarestorage.com", "example.invalid", 1))
 			case "invalid-key":
 				k = object("Secret", "openbao", "vault-snapshot-r2", map[string]string{"access_key_id": "not-base64", "secret_access_key": "not-base64"})
-			case "ambiguous-bucket":
-				b = object("ConfigMap", "flux-system", "variables-base", map[string]string{"r2_endpoint": endpoint, "r2_bucket": "../other", "r2_recovery_bucket": "fixture-backups"})
 			case "ambiguous-recovery-bucket":
 				c = object("ConfigMap", "flux-system", "variables-cluster", map[string]string{"r2_recovery_bucket": "../other"})
 			}
-			snapshots, archives, err := backupTargets(b, c, s, k)
-			valid := test == "complete" || test == "base-default"
+			snapshots, err := backupTargets(b, c, s, k)
+			valid := test == "complete" || test == "base-default" || test == "without-shared-key"
 			if (err == nil) != valid {
 				t.Fatal("incorrect deployment-target verdict")
 			}
@@ -69,11 +70,9 @@ func TestBackupTargetRequiresFixedObjectsAndCloudflareOrigin(t *testing.T) {
 				return
 			}
 			// The cluster's recovery bucket wins over the base default, and the
-			// snapshots use vault-snapshot-r2 while the archives keep the shared
-			// bucket and the shared credential.
-			if snapshots != (target{Endpoint: endpoint, Bucket: wantRecovery, AccessKey: strings.Repeat("b", 32), SecretKey: strings.Repeat("c", 64)}) ||
-				archives != (target{Endpoint: endpoint, Bucket: "fixture-backups", AccessKey: strings.Repeat("d", 32), SecretKey: strings.Repeat("e", 64)}) {
-				t.Fatal("the snapshot and archive targets do not follow the declared buckets and credentials")
+			// snapshots use the credential vault-snapshot-r2 syncs.
+			if snapshots != (target{Endpoint: endpoint, Bucket: wantRecovery, AccessKey: strings.Repeat("b", 32), SecretKey: strings.Repeat("c", 64)}) {
+				t.Fatal("the snapshot target does not follow the declared bucket and credential")
 			}
 		})
 	}
