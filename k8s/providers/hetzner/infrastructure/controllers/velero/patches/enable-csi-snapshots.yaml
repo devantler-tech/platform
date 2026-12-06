@@ -17,6 +17,68 @@ spec:
           resourcePolicy:
             kind: configmap
             name: velero-daily-volume-policies
+          # Kopia stops a volume backup at the first file that vanishes while
+          # it reads (Velero sets fail-fast), and ClickHouse deletes replaced
+          # data parts while the backup reads its volume (#4869). Each replica
+          # stops deleting replaced parts just before Velero reads its volume
+          # and resumes once that read has ended. Merges and inserts keep
+          # running, so the paused replica's disk fills with replaced parts at
+          # its merge rate, about 14 GB an hour (measured in December 2026). A
+          # watchdog started by the pre hook therefore resumes cleanup as soon
+          # as less than 15% of the disk is free. It also resumes cleanup after
+          # four hours (the file-system backup timeout) if the post hook never
+          # runs, for example because Velero restarted mid-backup. A read cut
+          # short this way can fail as before. SYSTEM STOP CLEANUP only lasts
+          # until the server restarts. A failed hook does not stop the backup,
+          # but Velero counts it as an error, so the backup ends
+          # PartiallyFailed.
+          hooks:
+            resources:
+              - name: coroot-clickhouse-keep-replaced-parts
+                includedNamespaces:
+                  - observability
+                includedResources:
+                  - pods
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/component: clickhouse
+                    app.kubernetes.io/managed-by: coroot-operator
+                    app.kubernetes.io/part-of: coroot
+                pre:
+                  - exec:
+                      container: clickhouse-server
+                      command:
+                        - /bin/sh
+                        - -c
+                        - |
+                          set -eu
+                          query() { /usr/bin/clickhouse client --host=127.0.0.1 --port=9000 --user=default --query "$1"; }
+                          query 'SYSTEM STOP CLEANUP'
+                          (
+                            # Every 15 seconds for at most four hours.
+                            checks=960
+                            while [ "$checks" -gt 0 ] &&
+                              [ "$(query "SELECT intDiv(free_space * 100, total_space) FROM system.disks WHERE name = 'default'")" -ge 15 ]; do
+                              sleep 15
+                              checks=$((checks - 1))
+                            done
+                            query 'SYSTEM START CLEANUP'
+                          ) </dev/null >/dev/null 2>&1 &
+                      onError: Continue
+                      timeout: 1m
+                post:
+                  - exec:
+                      container: clickhouse-server
+                      command:
+                        - /usr/bin/clickhouse
+                        - client
+                        - --host=127.0.0.1
+                        - --port=9000
+                        - --user=default
+                        - --query
+                        - SYSTEM START CLEANUP
+                      onError: Continue
+                      timeout: 1m
       # OpenBao's unseal key and root token are kept out of Velero: they are
       # locked to the recovery key in the recovery bucket instead
       # (scripts/lock-openbao-unseal-key.sh), and the openbao-unseal Secret

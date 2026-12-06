@@ -58,7 +58,22 @@ func TestBusinessSiteSenderCredentialIsExactAndSendOnly(t *testing.T) {
 		}
 	}
 
-	_, scopedPolicy := captureBaoWrite(t, "bao", "policy", "write", "business-site-smtp-seed")
+	// Crossplane writes the seed identity's policy (platform#7304);
+	// vault-email-credentials checks that the Job no longer does.
+	openbao := readYAML(t, "k8s/providers/hetzner/apps/openbao/kustomization.yaml")
+	if !slices.Contains(mailField[[]any](t, openbao, "resources"), any("policy-business-site-smtp-seed.yaml")) {
+		t.Fatal("the seed identity's policy must be deployed")
+	}
+	seedPolicy := readYAML(t, "k8s/providers/hetzner/apps/openbao/policy-business-site-smtp-seed.yaml")
+	equal(t, mailField[string](t, seedPolicy, "kind"), "Policy")
+	for _, name := range [][]string{
+		{"metadata", "name"},
+		{"metadata", "annotations", "crossplane.io/external-name"},
+		{"spec", "forProvider", "name"},
+	} {
+		equal(t, mailField[string](t, seedPolicy, name...), "business-site-smtp-seed")
+	}
+	scopedPolicy := mailField[string](t, seedPolicy, "spec", "forProvider", "policy")
 	wantPolicy := `
 		path "secret/data/apps/business-site/smtp" { capabilities = ["create", "read"] }
 		path "auth/token/revoke-self" { capabilities = ["update"] }

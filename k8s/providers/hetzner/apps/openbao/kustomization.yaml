@@ -18,11 +18,20 @@ resources:
   - policy-app-actual-budget-readonly.yaml
   - policy-app-ascoachingogvaner-readonly.yaml
   - policy-app-ascoachingogvaner.yaml
+  - policy-app-business-site-disclosure-readonly.yaml
+  - policy-app-business-site-icloud-calendar-readonly.yaml
+  - policy-app-business-site-preview-dex-readonly.yaml
+  - policy-app-business-site-preview-readonly.yaml
+  - policy-app-business-site-smtp-readonly.yaml
+  - policy-app-business-site-stalwart-calendar-readonly.yaml
   - policy-app-customer-identity-readonly.yaml
   - policy-app-fleetdm-readonly.yaml
+  - policy-app-kagent-readonly.yaml
   - policy-app-umami-db-readonly.yaml
   - policy-app-umami-readonly.yaml
   - policy-app-wedding-app.yaml
   - policy-app-wedding-readonly.yaml
+  - policy-app-world-at-ruin.yaml
+  - policy-business-site-smtp-seed.yaml
   - policy-infra-unifi-readonly.yaml
   - policy-umami-db-rotator.yaml

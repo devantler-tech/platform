@@ -247,18 +247,26 @@ jq -se '(map(select(.metadata.name == "claude-sign-in")) | length == 1) and (len
 jq -se '[.[] | select(.metadata.name != "claude-sign-in") | .spec.destinations[].origin | select(test("//(claude-sign-in|[*])[.]kagent-credentials[.]svc"))] == []' "${work}/egress.json" >/dev/null ||
   fail 'another egress policy covers the store'
 # Both active kagent projections need read access to their own OpenBao records.
+# Crossplane writes that policy from the apps layer (platform#7304); the
+# vault-config Job must no longer write it as well.
 kagent_policy="$(
-  yq -N 'select(.kind == "Job" and .metadata.name == "vault-config" and .metadata.namespace == "openbao") |
-    .spec.template.spec.containers[] | select(.name == "vault-config") | .command[2]' "${work}/infrastructure.yaml" |
-    awk '
-      $1 == "bao" && $2 == "policy" && $3 == "write" && $4 == "app-kagent-readonly" {
-        count++; reading = 1; next
-      }
-      $0 == "POLICY" && reading { reading = 0; next }
-      reading { print }
-      END { if (count != 1 || reading) exit 1 }
+  yq -o=json -I=0 'select(.apiVersion == "vault.vault.m.upbound.io/v1alpha1" and .kind == "Policy" and .metadata.name == "app-kagent-readonly")' "${work}/apps.yaml" |
+    jq -ser '
+      if length == 1 and .[0].metadata.namespace == "openbao" and
+        .[0].metadata.annotations["crossplane.io/external-name"] == "app-kagent-readonly" and
+        .[0].spec.forProvider.name == "app-kagent-readonly"
+      then .[0].spec.forProvider.policy else error("missing or duplicate policy") end
     '
 )" || fail 'could not read the deployed kagent credential policy'
+vault_script="$(
+  yq -N 'select(.kind == "Job" and .metadata.name == "vault-config" and .metadata.namespace == "openbao") |
+    .spec.template.spec.containers[] | select(.name == "vault-config") | .command[2]' "${work}/infrastructure.yaml"
+)"
+[[ "${vault_script}" == *"bao policy write openbao-crossplane - <<'POLICY'"* ]] ||
+  fail 'could not read the deployed OpenBao configuration'
+if grep -Eq '^[[:space:]]*bao policy write app-kagent-readonly([[:space:]]|$)' <<<"${vault_script}"; then
+  fail 'both the Job and Crossplane write the kagent credential policy'
+fi
 expected_kagent_policy="$(
   cat <<'POLICY'
 path "secret/data/apps/kagent/anthropic-federation" {
@@ -274,7 +282,7 @@ POLICY
 
 # The OpenBao rule above grants the projection access to the record. Only the
 # lane may reference the sign-in store itself.
-policy_rule="${root}/k8s/bases/infrastructure/openbao/config/job.yaml:              path \"secret/data/apps/kagent/claude-sign-in\" {"
+policy_rule="${root}/k8s/providers/hetzner/apps/openbao/policy-app-kagent-readonly.yaml:      path \"secret/data/apps/kagent/claude-sign-in\" {"
 outside_lane_references="$(
   grep -rH --include='*.yaml' -F 'claude-sign-in' "${root}/k8s" |
     awk -v lane="${lane}/" -v policy_rule="${policy_rule}" 'index($0, lane) != 1 && $0 != policy_rule'
