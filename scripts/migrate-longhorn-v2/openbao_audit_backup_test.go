@@ -66,6 +66,9 @@ func TestOpenBaoAuditBackupObservationMainEntryPoint(t *testing.T) {
 			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestOpenBaoAuditBackupObservationMainEntryPoint$")
 			cmd.Dir = dir
 			cmd.Env = []string{helper + "=1", "PATH=" + dir, "PLATFORM_TEST_SOURCE_READ=" + marker}
+			if coverDir := os.Getenv("GOCOVERDIR"); coverDir != "" {
+				cmd.Env = append(cmd.Env, "GOCOVERDIR="+coverDir)
+			}
 			for key, val := range env {
 				cmd.Env = append(cmd.Env, key+"="+val)
 			}
