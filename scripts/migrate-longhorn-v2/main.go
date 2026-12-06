@@ -82,6 +82,8 @@ func main() {
 		authorization = authorizeCorootApplicationObservation(os.Getenv)
 	case observeSPIREOrphan, retireSPIREOrphan:
 		_, authorization = authorizeSPIREOrphan(os.Getenv, operation)
+	case observeAbsentProviderOperation, retireAbsentProviderOperation:
+		_, _, authorization = authorizeAbsentProviderMetadata(os.Getenv, operation)
 	case fleetDMMySQLObservationOperation:
 		authorization = authorizeFleetDMMySQLObservation(os.Getenv)
 	case rustFSObserveOperation:
@@ -110,6 +112,8 @@ func main() {
 		_, authorization = authorizeCorootKeeperCutover(os.Getenv)
 	case transferCorootKeeperOperation:
 		_, authorization = authorizeCorootKeeperOperation(os.Getenv, operation)
+	case observeKeeperTemplateOperation, adoptKeeperTemplateOperation:
+		_, authorization = authorizeKeeperTemplate(os.Getenv, operation)
 	case openBaoPairOperation:
 		_, _, authorization = authorizeOpenBaoPair(os.Getenv)
 	case openBaoPairResumeOperation:
@@ -518,6 +522,16 @@ func main() {
 		}
 		return
 	}
+	if operation == observeAbsentProviderOperation || operation == retireAbsentProviderOperation {
+		c := client{run: execute, context: "admin@prod"}
+		receipt, err := dispatchAbsentProviderMetadata(ctx, c, os.Getenv, operation)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Absent provider metadata verification held")
+			os.Exit(1)
+		}
+		fmt.Println(receipt)
+		return
+	}
 	if operation == observeCorootClickHouseOperation {
 		c := client{run: execute, context: "admin@prod"}
 		receipt, err := observeCorootClickHouse(ctx, c, os.Getenv("GITHUB_SHA"))
@@ -733,6 +747,20 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("COROOT_KEEPER_V2_LEADER=VERIFIED quorum=HEALTHY providerMember=FOLLOWER")
+		return
+	}
+	if operation == observeKeeperTemplateOperation || operation == adoptKeeperTemplateOperation {
+		digest, err := authorizeKeeperTemplate(os.Getenv, operation)
+		var receipt string
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			receipt, err = runKeeperTemplateAdoption(ctx, c, os.Getenv("GITHUB_SHA"), os.Getenv("GITHUB_RUN_ID"), digest)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Coroot Keeper template adoption held:", err)
+			os.Exit(1)
+		}
+		fmt.Println(receipt)
 		return
 	}
 	if operation == openBaoPairOperation {

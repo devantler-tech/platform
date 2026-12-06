@@ -53,6 +53,8 @@ name: Prepare Longhorn V2 Migration
             observe-coroot-v2-prometheus,
             observe-orphaned-spire-storage,
             retire-orphaned-spire-storage,
+            observe-absent-provider-metadata,
+            retire-absent-provider-metadata,
             observe-coroot-v2-clickhouse-expansion,
             expand-coroot-v2-clickhouse-source,
             stage-fleetdm-mysql-v2,
@@ -68,6 +70,8 @@ name: Prepare Longhorn V2 Migration
             recover-coroot-v2-application-stage,
             migrate-coroot-keeper-v2,
             transfer-coroot-keeper-leadership-to-v2,
+            observe-coroot-keeper-v2-template,
+            adopt-coroot-keeper-v2-template,
             migrate-openbao-v2-pair,
             resume-openbao-v2-pair,
             retire-openbao-stage,
@@ -261,6 +265,14 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^retire-orphaned-spire-storage:[a-f0-9]{64}$ ]]
               ;;
+            observe-absent-provider-metadata)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-absent-provider-metadata:(spire|openbao)$ ]]
+              ;;
+            retire-absent-provider-metadata)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^retire-absent-provider-metadata:(spire|openbao):[a-f0-9]{64}$ ]]
+              ;;
             expand-coroot-v2-clickhouse-source)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^expand-coroot-v2-clickhouse-source:0:[a-f0-9]{64}$ ]]
@@ -304,6 +316,14 @@ jobs:
             transfer-coroot-keeper-leadership-to-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^transfer-coroot-keeper-leadership-to-v2:[0-2]:[a-f0-9]{64}$ ]]
+              ;;
+            observe-coroot-keeper-v2-template)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
+              ;;
+            adopt-coroot-keeper-v2-template)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^adopt-coroot-keeper-v2-template:[a-f0-9]{64}$ ]]
               ;;
             migrate-openbao-v2-pair)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
@@ -597,7 +617,8 @@ jobs:
               inputs.operation != 'restore-fleetdm-mysql-original' &&
               inputs.operation != 'observe-elastic-v2-evacuation' && inputs.operation != 'observe-elastic-v2-enrollment' &&
               inputs.operation != 'record-elastic-v2-service-baseline' &&
-              inputs.operation != 'observe-orphaned-spire-storage' && inputs.operation != 'retire-orphaned-spire-storage' }}
+              inputs.operation != 'observe-orphaned-spire-storage' && inputs.operation != 'retire-orphaned-spire-storage' &&
+              inputs.operation != 'observe-absent-provider-metadata' && inputs.operation != 'retire-absent-provider-metadata' }}
         env:
           GH_TOKEN: ${{ github.token }}
           LONGHORN_RUNTIME_INVENTORY_SOURCE: ${{ steps.recovery-source.outputs.sha }}
@@ -605,6 +626,12 @@ jobs:
         run: go run ./scripts/migrate-longhorn-v2
       - name: Verify the confirmed orphaned SPIRE storage record
         if: ${{ inputs.operation == 'observe-orphaned-spire-storage' || inputs.operation == 'retire-orphaned-spire-storage' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Verify the confirmed absent Hetzner storage metadata
+        if: ${{ inputs.operation == 'observe-absent-provider-metadata' || inputs.operation == 'retire-absent-provider-metadata' }}
         env:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
