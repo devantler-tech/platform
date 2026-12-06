@@ -249,6 +249,8 @@ wiring() {
     def where(f): [to_entries[] | select(.value | f) | .key];
     where((.run // "") | contains("bash scripts/seed-openbao-recovery-credential.sh")) as $seed |
     where((.run // "") | contains("kubectl -n openbao wait externalsecret/vault-snapshot-r2")) as $wait |
+    where((.run // "") | contains("bash scripts/lock-openbao-unseal-key.sh")) as $lock |
+    where((.name // "") | startswith("🔑 Refresh CI deploy credentials")) as $refresh |
     ($seed | length) == 1 and ($wait | length) == 1 and $seed[0] < $wait[0] and
     (.[$seed[0]] | .if == "${{ inputs.restore }}" and
       .env == {RECOVERY_R2_ACCESS_KEY_ID: "${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}",
@@ -262,8 +264,6 @@ wiring() {
       (.run | startswith("set +x\n")) and (.run | contains("${{") | not) and
       ([.run | scan("\\{\\.data\\.r2_recovery_bucket\\}")] | length) == 2 and
       (.run | contains("r2_bucket") | not)) and
-    where((.run // "") | contains("bash scripts/lock-openbao-unseal-key.sh")) as $lock |
-    where((.name // "") | startswith("🔑 Refresh CI deploy credentials")) as $refresh |
     ($lock | length) == 1 and ($refresh | length) == 1 and $lock[0] > $refresh[0] and $refresh[0] > $wait[0] and
     (.[$lock[0]] | (has("if") | not) and
       .env == {RECOVERY_R2_ACCESS_KEY_ID: "${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}",
