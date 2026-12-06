@@ -179,11 +179,10 @@ for profile in prod local prod-enabled prod-disabled; do
     tree="$scratch/$profile/k8s"
     selection_file="$tree/providers/hetzner/infrastructure/kustomization.yaml"
     scanner_selection_file="$tree/providers/hetzner/infrastructure/controllers/kustomization.yaml"
-    probe_selection_file="$tree/providers/hetzner/apps/kustomization.yaml"
     if [[ "$profile" == prod-disabled ]]; then
       COMPONENT="$component" yq -i '.components |= map(select(. != strenv(COMPONENT)))' "$selection_file"
       COMPONENT="$scanner_component" yq -i '.components |= map(select(. != strenv(COMPONENT)))' "$scanner_selection_file"
-      COMPONENT="$probe_component" yq -i '.components |= map(select(. != strenv(COMPONENT)))' "$probe_selection_file"
+      COMPONENT="$probe_component" yq -i '.components |= map(select(. != strenv(COMPONENT)))' "$selection_file"
     else
       selected="$(COMPONENT="$component" yq -r '.components | contains([strenv(COMPONENT)])' "$selection_file")"
       case "$selected" in
@@ -197,10 +196,10 @@ for profile in prod local prod-enabled prod-disabled; do
         false) COMPONENT="$scanner_component" yq -i '.components += [strenv(COMPONENT)]' "$scanner_selection_file" ;;
         *) fail 'the explicit scanner opt-in is ambiguous' ;;
       esac
-      probe_selected="$(COMPONENT="$probe_component" yq -r '.components | contains([strenv(COMPONENT)])' "$probe_selection_file")"
+      probe_selected="$(COMPONENT="$probe_component" yq -r '.components | contains([strenv(COMPONENT)])' "$selection_file")"
       case "$probe_selected" in
         true) ;;
-        false) COMPONENT="$probe_component" yq -i '.components += [strenv(COMPONENT)]' "$probe_selection_file" ;;
+        false) COMPONENT="$probe_component" yq -i '.components += [strenv(COMPONENT)]' "$selection_file" ;;
         *) fail 'the explicit probe opt-in is ambiguous' ;;
       esac
     fi
@@ -220,7 +219,7 @@ for profile in prod local prod-enabled prod-disabled; do
   fi
   scanner_enabled="$(COMPONENT="$scanner_component" yq -r '.components | contains([strenv(COMPONENT)])' "$tree/providers/hetzner/infrastructure/controllers/kustomization.yaml")"
   [[ "$scanner_enabled" == true || "$scanner_enabled" == false ]] || fail 'the production scanner selection is ambiguous'
-  probe_enabled="$(COMPONENT="$probe_component" yq -r '.components | contains([strenv(COMPONENT)])' "$tree/providers/hetzner/apps/kustomization.yaml")"
+  probe_enabled="$(COMPONENT="$probe_component" yq -r '.components | contains([strenv(COMPONENT)])' "$tree/providers/hetzner/infrastructure/kustomization.yaml")"
   [[ "$probe_enabled" == "$enabled" ]] || fail 'the production probe and dashboard placement must be selected together'
   assert_workload_headroom "$work/resolved.json" "$enabled" "$scanner_enabled" "$probe_enabled"
   jq -e '[.[] | select(.kind == "HelmRelease" and .metadata.name == "ksail-operator" and .metadata.namespace == "ksail-operator")]

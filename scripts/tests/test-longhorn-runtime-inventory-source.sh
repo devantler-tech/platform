@@ -16,7 +16,8 @@ git -C "$upstream" config commit.gpgsign false
 mkdir -p "$upstream/internal/runtime" "$upstream/.github/workflows"
 printf 'original library\n' >"$upstream/internal/runtime/input.txt"
 printf 'original workflow\n' >"$upstream/.github/workflows/prepare-longhorn-v2-node.yaml"
-git -C "$upstream" add -- internal/runtime/input.txt .github/workflows/prepare-longhorn-v2-node.yaml
+printf 'workerCapacity: 10\n' >"$upstream/ksail.prod.yaml"
+git -C "$upstream" add -- internal/runtime/input.txt .github/workflows/prepare-longhorn-v2-node.yaml ksail.prod.yaml
 git -C "$upstream" commit -qm baseline
 original="$(git -C "$upstream" rev-parse HEAD)"
 git clone -q --depth=1 "file://$upstream" "$GITHUB_WORKSPACE"
@@ -69,12 +70,53 @@ current="$(git -C "$upstream" rev-parse HEAD)"
 printf 'PASS: current reviewed source selected when all inventory inputs match\n'
 git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
 
+export LONGHORN_V2_OPERATION=observe-fleetdm-mysql-v2 LONGHORN_V2_CONFIRM=observe-fleetdm-mysql-v2
+[[ "$(select_source)" == "$current" ]]
+[[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
+printf 'PASS: FleetDM can observe the current main after an unrelated queued change\n'
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+printf 'workerCapacity: 20\n' >"$upstream/ksail.prod.yaml"
+git -C "$upstream" add -- ksail.prod.yaml
+git -C "$upstream" commit -qm capacity-change
+must_refuse "changed FleetDM capacity configuration"
+export LONGHORN_V2_OPERATION=inventory-v1-runtime LONGHORN_V2_CONFIRM=inventory-v1-runtime
+capacity_revision="$(git -C "$upstream" rev-parse HEAD)"
+[[ "$(select_source)" == "$capacity_revision" ]]
+[[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$capacity_revision" ]]
+printf 'PASS: V1 inventory can observe a change to the FleetDM-only capacity configuration\n'
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+git -C "$upstream" restore --source="$original" ksail.prod.yaml
+git -C "$upstream" add -- ksail.prod.yaml
+git -C "$upstream" commit -qm restore-capacity
+
+export LONGHORN_V2_OPERATION=observe-fleetdm-mysql-v2
+export LONGHORN_V2_CONFIRM=inventory-v1-runtime
+must_refuse "a FleetDM observation with the inventory confirmation"
+export LONGHORN_V2_CONFIRM=observe-fleetdm-mysql-v2 LONGHORN_V2_DATABASE=substrate-db
+must_refuse "a FleetDM observation with a different resource target"
+unset LONGHORN_V2_DATABASE
+
 export FIXTURE_VERIFIED=false
 must_refuse "an unverified main commit"
 unset FIXTURE_VERIFIED
-export LONGHORN_V2_OPERATION=retain-provider-source
+export LONGHORN_V2_OPERATION=resume-fleetdm-mysql-v2 LONGHORN_V2_CONFIRM=resume-fleetdm-mysql-v2:12345678901
+compatible="$(git -C "$upstream" rev-parse HEAD)"
+[[ "$(select_source)" == "$compatible" ]]
+[[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$compatible" ]]
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+printf 'PASS: FleetDM resume can bind an unrelated current release\n'
+mkdir -p "$upstream/k8s/bases/infrastructure/fleetdm"
+printf 'changed FleetDM\n' >"$upstream/k8s/bases/infrastructure/fleetdm/storage.yaml"
+git -C "$upstream" add -- k8s/bases/infrastructure/fleetdm/storage.yaml
+git -C "$upstream" commit -qm change-fleetdm
+must_refuse "changed FleetDM production input"
+git -C "$upstream" rm -q -- k8s/bases/infrastructure/fleetdm/storage.yaml
+git -C "$upstream" commit -qm restore-fleetdm
+export LONGHORN_V2_CONFIRM=resume-fleetdm-mysql-v2
+must_refuse "FleetDM resume without an exact previous run"
+export LONGHORN_V2_OPERATION=retain-provider-source LONGHORN_V2_CONFIRM=retain-provider-source
 must_refuse "a storage mutation operation"
-export LONGHORN_V2_OPERATION=inventory-v1-runtime
+export LONGHORN_V2_OPERATION=inventory-v1-runtime LONGHORN_V2_CONFIRM=inventory-v1-runtime
 printf 'Local state\n' >"$GITHUB_WORKSPACE/local.txt"
 must_refuse "a dirty runner checkout"
 rm "$GITHUB_WORKSPACE/local.txt"
@@ -83,6 +125,9 @@ printf 'changed library\n' >"$upstream/internal/runtime/input.txt"
 git -C "$upstream" add -- internal/runtime/input.txt
 git -C "$upstream" commit -qm library-change
 must_refuse "changed inventory dependencies"
+export LONGHORN_V2_OPERATION=observe-fleetdm-mysql-v2 LONGHORN_V2_CONFIRM=observe-fleetdm-mysql-v2
+must_refuse "changed FleetDM observation dependencies"
+export LONGHORN_V2_OPERATION=inventory-v1-runtime LONGHORN_V2_CONFIRM=inventory-v1-runtime
 
 git -C "$upstream" restore --source="$original" internal/runtime/input.txt
 printf 'changed workflow\n' >"$upstream/.github/workflows/prepare-longhorn-v2-node.yaml"

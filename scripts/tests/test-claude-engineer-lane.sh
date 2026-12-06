@@ -75,13 +75,22 @@ kubectl kustomize "${lane}/.." >"${work}/catalog.yaml"
 yq -N -o=json -I=0 '
   select(.metadata.namespace == "agentic-engineer")
   | select((.metadata.name == "agentic-engineer" and (.kind == "Agent" or .kind == "AgentTemplate"))
-    or (.kind == "Harness" and .metadata.name == "claude"))
+    or (.kind == "Harness" and .metadata.name == "claude")
+    or (.kind == "AgentTemplate" and .metadata.name == "agent-improver-claude-api")
+    or (.kind == "ModelConfig" and .spec.provider == "Anthropic"))
 ' "${work}/catalog.yaml" |
   jq -se --arg image "${canary_image}" '
-    length == 3 and
+    length == 6 and
+    ([.[] | select(.kind == "ModelConfig") | .metadata.name] | sort) == ["claude-api", "claude-subscription"] and
+    any(.[]; .kind == "ModelConfig" and .metadata.name == "claude-api" and .spec == {
+      provider:"Anthropic", model:"claude-opus-5-5", apiKeySecret:"model-placeholder", apiKeySecretKey:"api-key",
+      anthropic:{baseUrl:"http://anthropic-proxy.kagent-credentials.svc.cluster.local:8080"}
+    }) and
+    any(.[]; .kind == "ModelConfig" and .metadata.name == "claude-subscription" and (.spec | has("anthropic") | not)) and
     any(.[]; .kind == "Agent" and .spec.template.ref.name == "agentic-engineer" and .spec.harnessRef.name == "claude"
       and ([.spec.egressPolicyRefs[].name] | sort) == ["cluster-reader", "github", "lane-store"]) and
-    any(.[]; .kind == "AgentTemplate" and .spec.modelConfig.name == "claude-opus"
+    any(.[]; .kind == "AgentTemplate" and .metadata.name == "agent-improver-claude-api" and .spec.modelConfig.name == "claude-api") and
+    any(.[]; .kind == "AgentTemplate" and .metadata.name == "agentic-engineer" and .spec.modelConfig.name == "claude-api"
       and .spec.plugins == [{"source": {"oci": $image, "path": "opt/agent-plugins/agentic-engineering"}}]) and
     any(.[]; .kind == "Harness" and .spec.workload == {"image": $image}
       and .spec.substrate.workerPoolRef.name == "agentic-engineer"
@@ -203,11 +212,11 @@ done
   printf '\n---\n'
   cat "${work}/infrastructure.yaml"
 } >"${work}/consumers.yaml"
-# Worker allows are additive with store policies, so the production worker must exclude all role stores.
+# Worker allows are additive with the more narrowly scoped role-store and endpoint policies.
 yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "allow-agentic-engineer" and .metadata.namespace == "agentic-engineer")' "${work}/infrastructure.yaml" |
   jq -se 'length == 1 and any(.[0].spec.endpointSelector.matchExpressions[];
-    . == {key:"app.kubernetes.io/component",operator:"NotIn",values:["role-state-store"]})' >/dev/null ||
-  fail 'the worker network policy does not exclude role stores'
+    . == {key:"app.kubernetes.io/component",operator:"NotIn",values:["role-state-store","private-agent-endpoint"]})' >/dev/null ||
+  fail 'the worker network policy does not exclude role stores and private endpoints'
 yq -o=json -I=0 'select(.kind == "Deployment" and .metadata.namespace == "agentic-engineer")' "${work}/infrastructure.yaml" |
   jq -se --argjson role_stores "${role_stores}" '
     [ .[] | select(.spec.template.metadata.labels["app.kubernetes.io/component"] == "role-state-store") | .metadata.name ]

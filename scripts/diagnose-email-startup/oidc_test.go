@@ -66,6 +66,15 @@ func TestOIDCObservationReportsServingPodNetworkFailure(t *testing.T) {
 	}
 }
 
+func TestOIDCObservationBindsTheAdministrationBootstrap(t *testing.T) {
+	const published = "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:87ec7817e05d4f658daf0a60a77d653181fcbb1ac4c724830a3e0077fcd92cd9"
+	raw := strings.ReplaceAll(oidcPodFixture, mailOIDCImage, published)
+	bound, err := bindMailOIDCPod([]byte(raw))
+	if err != nil || bound.ImageID != published {
+		t.Fatal("the read-only probe did not bind the reviewed administration bootstrap")
+	}
+}
+
 func TestOIDCObservationRejectsAnUnreviewedContainerBeforeExec(t *testing.T) {
 	fixtures := map[string]string{
 		"different image": strings.ReplaceAll(oidcPodFixture, "6f39eb84735067410912a5b4871552ce24fcd8533e22f64ce1b27ebc4de8f0c8",

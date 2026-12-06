@@ -125,10 +125,6 @@ data:
   # prefers different workers and the Longhorn UI disruption budget guards
   # voluntary evictions.
   longhorn_ui_replicas: "2"
-  # --- Non-essential services scaled to 0 ---
-  # Origin CA issuer requests 1 CPU (50% of worker allocatable) for a simple
-  # cert controller. Disabled until we actually need Cloudflare Origin certs.
-  origin_ca_issuer_replicas: "0"
   # VPA recommender computes resource recommendations; admission controller
   # applies them at pod start. Updater evicts pods to apply new resource
   # recommendations continuously.

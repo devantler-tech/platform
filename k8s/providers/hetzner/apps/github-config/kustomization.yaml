@@ -1,0 +1,15 @@
+# The GitHub token of Crossplane's provider (bases/apps/github-config) from the
+# token broker: a Secret, and the right to write it for the refresher that fills
+# it with the JSON document a ProviderConfig reads (providers/hetzner/github-tokens).
+# The refresher may change only this one Secret.
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - secret.yaml
+  - role.yaml
+  - role-binding.yaml
+
+# Retain live resources until the infrastructure tenant stage adopts them (#7025).
+commonAnnotations:
+  kustomize.toolkit.fluxcd.io/prune: disabled
