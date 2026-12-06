@@ -34,6 +34,7 @@ const (
 	secretMetadataAccept = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1"
 	googleRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:4be08773120bf666e3deb503ccfa83057dd5d60be7454abcd63554d2dada30d6"
 	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:4716ce3855fa6dd5b06b183448d84e1695151c7b521e6edcde7195610476b727"
+	stalwartRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:593e470797800175d93d23c642104acc53572f390854398fed37e9e58573f76e"
 )
 
 //go:embed resources.yaml
@@ -44,6 +45,9 @@ var googleProjectionYAML string
 
 //go:embed icloud-projection.yaml
 var iCloudProjectionYAML string
+
+//go:embed stalwart-projection.yaml
+var stalwartProjectionYAML string
 
 var (
 	jobResource        = schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "jobs"}
@@ -65,6 +69,8 @@ func selectCalendarCheck(provider string) (calendarCheck, error) {
 		return calendarCheck{provider, googleRuntimeImage, googleProjectionYAML}, nil
 	case "icloud":
 		return calendarCheck{provider, iCloudRuntimeImage, iCloudProjectionYAML}, nil
+	case "stalwart":
+		return calendarCheck{provider, stalwartRuntimeImage, stalwartProjectionYAML}, nil
 	default:
 		return calendarCheck{}, errors.New("unknown calendar check")
 	}
@@ -79,7 +85,12 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	fmt.Println("Calendar free/busy verified and temporary resources removed")
+	if os.Args[1] == "stalwart" {
+		fmt.Println("Stalwart availability and appointment creation and deletion verified")
+	} else {
+		fmt.Println("Calendar free/busy verified")
+	}
+	fmt.Println("Temporary verification resources removed")
 }
 
 func run() error {
