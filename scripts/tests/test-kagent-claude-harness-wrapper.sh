@@ -892,11 +892,9 @@ codex_call() {
   STUB_ARGS="${work}/codex-args" sh "${work}/codex" "$@" || fail "the Codex wrapper failed: $*"
   cat "${work}/codex-args"
 }
-[[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agentic-engineer ${role_store}" codex_call app-server --stdio)" == \
-  "lane-state|${role_store}|--codex-stdio|${work}/codex-real|app-server|--stdio|" ]] ||
+[[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agentic-engineer ${role_store}" codex_call app-server --stdio)" == "lane-state|${role_store}|--codex-stdio|${work}/codex-real|app-server|--stdio|" ]] ||
   fail 'an API binding did not run app-server through its role store alone'
-[[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agent-improver ${role_store} ${sign_in_store}" codex_call app-server --stdio)" == \
-  "lane-state|${role_store}|--codex-stdio|--sign-in|${sign_in_store}|${work}/codex-real|app-server|--stdio|" ]] ||
+[[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agent-improver ${role_store} ${sign_in_store}" codex_call app-server --stdio)" == "lane-state|${role_store}|--codex-stdio|--sign-in|${sign_in_store}|${work}/codex-real|app-server|--stdio|" ]] ||
   fail 'a plan binding did not run app-server with its sign-in store'
 [[ "$(LANE_MEMORY_STORE_BINDINGS='[]' codex_call --version)" == "codex|--version|" ]] ||
   fail 'a call other than app-server did not reach Codex unchanged'
