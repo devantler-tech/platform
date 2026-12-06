@@ -23,9 +23,9 @@ func TestWebsiteSMTPConsumersCanReadWithoutReplacingTheRecord(t *testing.T) {
 	}
 	const policy = "app-business-site-smtp-readonly"
 	const smtpACL = `path "secret/data/apps/business-site/smtp" { capabilities = ["read"] }`
-	policyPattern := `(?ms)^ +bao policy write ` + policy + ` - <<'POLICY'\n(.*?)^ +POLICY\n`
-	match := regexp.MustCompile(policyPattern).FindStringSubmatch(string(config))
-	if len(match) != 2 || !slices.Equal(strings.Fields(match[1]), strings.Fields(smtpACL)) {
+	// Crossplane writes this policy (platform#7304).
+	text, managed := crossplanePolicies(t)[policy]
+	if !managed || !slices.Equal(strings.Fields(text), strings.Fields(smtpACL)) {
 		t.Fatal("the business site and identity mail consumers need one exact read-only SMTP record")
 	}
 	esoRole := regexp.MustCompile(`(?ms)^ +bao write auth/kubernetes/role/external-secrets \\\n(.*?)^ +ttl=1h\n`).FindStringSubmatch(string(config))

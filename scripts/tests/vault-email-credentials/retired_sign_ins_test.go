@@ -164,10 +164,12 @@ func TestNoWorkloadPolicyReachesTheRetiredHistoryCopySignIns(t *testing.T) {
 	admin := grant{"vault-admin", "*"}
 	for _, known := range []grant{
 		admin,
+		// The Job, in HCL and in JSON.
 		{"infra-email-aliases-readonly", "secret/data/infrastructure/email/aliases"},
-		{"app-business-site-preview-dex-readonly", "secret/data/apps/business-site-dev/oidc"},
 		{"app-bookkeeper-$collector_environment-readonly", "secret/data/apps/bookkeeper/+"},
+		// Crossplane, in HCL and in JSON.
 		{"app-wedding-app", "secret/metadata/apps/wedding-app/*"},
+		{"app-business-site-preview-dex-readonly", "secret/data/apps/business-site-dev/oidc"},
 	} {
 		if !grants[known] {
 			t.Fatalf("the policy scan did not see %v", known)
