@@ -106,6 +106,13 @@ jobs:
           [[ "${PROD_OPERATION_CONFIRM}" == "${PROD_OPERATION}" ]] || refuse 'the typed confirmation does not equal the operation name'
           [[ "${PROD_OPERATION_PROGRAM}" =~ ${program_pattern} ]] || refuse 'program is not a scripts/ directory'
           [[ "${PROD_OPERATION_ARGS}" =~ ${args_pattern} ]] || refuse 'arguments are not plain words'
+          drift_workflow_ref='devantler-tech/platform/.github/workflows/verify-scheduled-mail-drift.yaml@refs/heads/main'
+          if [[ "${PROD_OPERATION}" == verify-scheduled-mail-drift || "${GITHUB_WORKFLOW_REF:-}" == "${drift_workflow_ref}" ]]; then
+            [[ "${PROD_OPERATION}" == verify-scheduled-mail-drift &&
+               "${GITHUB_WORKFLOW_REF:-}" == "${drift_workflow_ref}" &&
+               "${PROD_OPERATION_PROGRAM}" == scripts/diagnose-email-startup &&
+               "${PROD_OPERATION_ARGS}" == verify-scheduled-mail-drift ]] || refuse 'mail drift requires its fixed workflow, program and arguments'
+          fi
           exit "${refused}"
 
       - name: Checkout the reviewed dispatch revision
@@ -173,11 +180,23 @@ jobs:
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
           KEEP_HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
-          EMAIL_DRIFT_WRITER_API_KEY: ${{ inputs.operation == 'verify-scheduled-mail-drift' && secrets.EMAIL_DRIFT_WRITER_API_KEY || '' }}
+          EMAIL_DRIFT_WRITER_API_KEY: ${{ inputs.operation == 'verify-scheduled-mail-drift' && github.workflow_ref == 'devantler-tech/platform/.github/workflows/verify-scheduled-mail-drift.yaml@refs/heads/main' && secrets.EMAIL_DRIFT_WRITER_API_KEY || '' }}
         run: |
           set +x
           set -euo pipefail
           umask 077
+          mail_drift_writer_key="${EMAIL_DRIFT_WRITER_API_KEY:-}"
+          unset EMAIL_DRIFT_WRITER_API_KEY
+          if [[ "${PROD_OPERATION:-}" == verify-scheduled-mail-drift || -n "${mail_drift_writer_key}" ]]; then
+            if [[ "${PROD_OPERATION:-}" != verify-scheduled-mail-drift ||
+                  "${GITHUB_WORKFLOW_REF:-}" != devantler-tech/platform/.github/workflows/verify-scheduled-mail-drift.yaml@refs/heads/main ||
+                  "${PROD_OPERATION_PROGRAM:-}" != scripts/diagnose-email-startup ||
+                  "${PROD_OPERATION_ARGS:-}" != verify-scheduled-mail-drift ||
+                  -z "${mail_drift_writer_key}" ]]; then
+              printf '%s\n' 'PROD_OPERATION=UNVERIFIED'
+              exit 2
+            fi
+          fi
           if [[ -z "${KUBE_CONFIG}" || ${#KUBE_CONFIG} -gt 1048576 ]]; then
             printf '%s\n' 'PROD_OPERATION=UNVERIFIED'
             exit 2
@@ -204,9 +223,13 @@ jobs:
           # runner user, so only reviewed programs under scripts/ may run here.
           output_cap=4194304
           set +e
-          env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_STATE \
-            "${RUNNER_TEMP}/prod-operation" ${operation_args[@]+"${operation_args[@]}"} 2>&1 |
-            { head -c "${output_cap}" >"${credential_dir}/output"; wc -c >"${credential_dir}/overflow"; }
+          (
+            if [[ -n "${mail_drift_writer_key}" ]]; then
+              export EMAIL_DRIFT_WRITER_API_KEY="${mail_drift_writer_key}"
+            fi
+            exec env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_STATE \
+              "${RUNNER_TEMP}/prod-operation" ${operation_args[@]+"${operation_args[@]}"}
+          ) 2>&1 | { head -c "${output_cap}" >"${credential_dir}/output"; wc -c >"${credential_dir}/overflow"; }
           status=${PIPESTATUS[0]}
           set -e
           overflow="$(tr -d '[:space:]' <"${credential_dir}/overflow")"
