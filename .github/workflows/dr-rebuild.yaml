@@ -7,9 +7,7 @@
 #   1. ksail cluster create  — fresh Hetzner servers, Talos, CCM, CSI
 #   2. stage + evidence + promote + reconcile — Flux converges the platform
 #      (fresh, empty OpenBao; SOPS-sourced secrets re-seed automatically)
-#   3. (restore=true) Velero resource restore from the newest Completed
-#      backup synced from R2
-#   4. (restore=true) OpenBao data recovery: give the fresh vault the recovery
+#   3. (restore=true) OpenBao data recovery: give the fresh vault the recovery
 #      bucket's credential, fetch the newest pre-rebuild raft snapshot from
 #      that bucket's openbao-snapshots/ mirror and bind its name and SHA-256,
 #      open the locked copy of the unseal key and root token that pairs with
@@ -18,6 +16,9 @@
 #      reset the fresh vault (scale down + delete data PVCs), and let the
 #      vault-config Job's automated snapshot-restore path bring the old vault
 #      back (docs/dr/openbao.md scenario 2/3)
+#   4. (restore=true) Velero resource restore from the newest Completed
+#      backup synced from R2. It runs after step 3, so its backup location
+#      reads the restored vault's credentials and repository password.
 #   5. Optionally refresh the KUBE_CONFIG / TALOS_CONFIG environment secrets
 #      (requires a DR_GH_ADMIN_TOKEN secret with environment-secrets write;
 #      without it the step prints the manual Scenario 9 instructions)
@@ -343,70 +344,6 @@ jobs:
           CILIUM_ROLLOUT_REVISION_READY: ${{ steps.wait_flux_revision.outcome == 'success' }}
         run: ./scripts/guard-cilium-homogeneous-device-rollout.sh --after-deploy
 
-      - name: 💾 Restore the newest completed full Velero backup
-        if: ${{ inputs.restore }}
-        run: |
-          set -euo pipefail
-          echo "Waiting for the BackupStorageLocation to be Available (Velero syncs old backups from R2)..."
-          # Velero resource names are fully qualified throughout: CNPG also
-          # defines a `backups` resource and kubectl resolves the unqualified
-          # name to backups.postgresql.cnpg.io on this cluster (the CI restore
-          # drill's first run failed exactly this way — see #1995).
-          kubectl -n velero wait backupstoragelocations.velero.io/default \
-            --for=jsonpath='{.status.phase}'=Available --timeout=15m
-
-          # Backup CRs are synced from the R2 bucket by Velero's backup-sync
-          # controller; give it a moment to populate after the BSL goes ready.
-          BACKUP=""
-          for i in $(seq 1 30); do
-            candidates=$(kubectl -n velero get backups.velero.io -o json |
-              jq -e --arg cutoff "${DR_RECOVERY_CUTOFF:?}" -f scripts/select-velero-rebuild-backups.jq)
-            BACKUP=$(jq -r '.full // empty' <<<"${candidates}")
-            [ -n "${BACKUP}" ] && break
-            echo "  ...no completed full backup synced yet (${i}/30)"
-            sleep 10
-          done
-          if [ -z "${BACKUP}" ]; then
-            echo "::error::The backup location has no eligible full backup completed before this rebuild."
-            exit 1
-          fi
-          echo "Restoring platform resources from backup: ${BACKUP}"
-
-          kubectl -n velero create -f - <<EOF
-          apiVersion: velero.io/v1
-          kind: Restore
-          metadata:
-            name: dr-rebuild-${GITHUB_RUN_ID}
-            namespace: velero
-          spec:
-            backupName: ${BACKUP}
-            includedNamespaces:
-              - "*"
-            excludedNamespaces:
-              - kube-system
-              - velero
-              - flux-system
-          EOF
-          phase=""
-          for i in $(seq 1 180); do
-            phase=$(kubectl -n velero get restores.velero.io "dr-rebuild-${GITHUB_RUN_ID}" -o jsonpath='{.status.phase}' 2>/dev/null || true)
-            case "${phase}" in
-              Completed) break ;;
-              Failed|PartiallyFailed) break ;;
-              *) sleep 10 ;;
-            esac
-          done
-          echo "Restore phase: ${phase:-<none>}"
-          # PartiallyFailed is expected here: most resources already exist on
-          # the freshly-converged cluster and are skipped/conflicted. The
-          # restore's job is to bring back resources Flux does NOT own (OpenBao's
-          # keys come back separately below, from their locked copy).
-          if [ "${phase}" != "Completed" ] && [ "${phase}" != "PartiallyFailed" ]; then
-            kubectl -n velero describe restores.velero.io "dr-rebuild-${GITHUB_RUN_ID}" || true
-            echo "::error::Velero restore did not finish (phase: ${phase:-<none>})."
-            exit 1
-          fi
-
       - name: 🔑 Give the fresh OpenBao the snapshot bucket credential
         id: seed_recovery_credential
         if: ${{ inputs.restore }}
@@ -731,6 +668,73 @@ jobs:
           kubectl annotate pushsecrets --all -A "force-sync=${NOW}" --overwrite || true
           echo "::endgroup::"
           echo "✅ OpenBao restored from the raft snapshot mirror."
+
+      - name: 💾 Restore the newest completed full Velero backup
+        if: ${{ inputs.restore }}
+        # Runs after the OpenBao restore, so the backup location reads the
+        # restored vault's credentials and repository password, which the
+        # force-sync above brings into the cluster, not a fresh vault's.
+        run: |
+          set -euo pipefail
+          echo "Waiting for the BackupStorageLocation to be Available (Velero syncs old backups from R2)..."
+          # Velero resource names are fully qualified throughout: CNPG also
+          # defines a `backups` resource and kubectl resolves the unqualified
+          # name to backups.postgresql.cnpg.io on this cluster (the CI restore
+          # drill's first run failed exactly this way — see #1995).
+          kubectl -n velero wait backupstoragelocations.velero.io/default \
+            --for=jsonpath='{.status.phase}'=Available --timeout=15m
+
+          # Backup CRs are synced from the R2 bucket by Velero's backup-sync
+          # controller; give it a moment to populate after the BSL goes ready.
+          BACKUP=""
+          for i in $(seq 1 30); do
+            candidates=$(kubectl -n velero get backups.velero.io -o json |
+              jq -e --arg cutoff "${DR_RECOVERY_CUTOFF:?}" -f scripts/select-velero-rebuild-backups.jq)
+            BACKUP=$(jq -r '.full // empty' <<<"${candidates}")
+            [ -n "${BACKUP}" ] && break
+            echo "  ...no completed full backup synced yet (${i}/30)"
+            sleep 10
+          done
+          if [ -z "${BACKUP}" ]; then
+            echo "::error::The backup location has no eligible full backup completed before this rebuild."
+            exit 1
+          fi
+          echo "Restoring platform resources from backup: ${BACKUP}"
+
+          kubectl -n velero create -f - <<EOF
+          apiVersion: velero.io/v1
+          kind: Restore
+          metadata:
+            name: dr-rebuild-${GITHUB_RUN_ID}
+            namespace: velero
+          spec:
+            backupName: ${BACKUP}
+            includedNamespaces:
+              - "*"
+            excludedNamespaces:
+              - kube-system
+              - velero
+              - flux-system
+          EOF
+          phase=""
+          for i in $(seq 1 180); do
+            phase=$(kubectl -n velero get restores.velero.io "dr-rebuild-${GITHUB_RUN_ID}" -o jsonpath='{.status.phase}' 2>/dev/null || true)
+            case "${phase}" in
+              Completed) break ;;
+              Failed|PartiallyFailed) break ;;
+              *) sleep 10 ;;
+            esac
+          done
+          echo "Restore phase: ${phase:-<none>}"
+          # PartiallyFailed is expected here: most resources already exist on
+          # the freshly-converged cluster and are skipped/conflicted. The
+          # restore's job is to bring back resources Flux does NOT own (OpenBao's
+          # keys came back separately above, from their locked copy).
+          if [ "${phase}" != "Completed" ] && [ "${phase}" != "PartiallyFailed" ]; then
+            kubectl -n velero describe restores.velero.io "dr-rebuild-${GITHUB_RUN_ID}" || true
+            echo "::error::Velero restore did not finish (phase: ${phase:-<none>})."
+            exit 1
+          fi
 
       - name: 🔑 Refresh CI deploy credentials (KUBE_CONFIG / TALOS_CONFIG)
         env:

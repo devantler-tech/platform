@@ -214,6 +214,16 @@ if ! sed -n '/^apiVersion: velero.io\/v1$/,/^EOF$/p' <<<"${rebuild_restore}" | s
   jq -e '. == ["Restore", ["*"], ["kube-system", "velero", "flux-system"]]' >/dev/null; then
   fail 'the rebuild must not restore an archived copy of the namespaces it creates itself'
 fi
+# Velero's backup location reads its credentials from OpenBao, so the rebuild
+# restores OpenBao first and only then restores from Velero.
+if ! yq -o=json '[.jobs.rebuild.steps[].name]' "${root_dir}/.github/workflows/dr-rebuild.yaml" |
+  jq -e '
+    (indices("🔐 Restore OpenBao from the R2 snapshot mirror")) as $openbao |
+    (indices("💾 Restore the newest completed full Velero backup")) as $velero |
+    (($openbao | length) == 1) and (($velero | length) == 1) and ($openbao[0] < $velero[0])
+  ' >/dev/null; then
+  fail 'the rebuild must restore OpenBao before it restores from Velero'
+fi
 
 rebuild_selector="${root_dir}/scripts/select-velero-rebuild-backups.jq"
 rebuild_cutoff='2026-11-22T07:30:00Z'

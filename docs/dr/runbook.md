@@ -161,8 +161,9 @@ Flux reconciliation.
 > **One-button path:** run the **`DR - Rebuild Prod`** workflow
 > (`.github/workflows/dr-rebuild.yaml`, `workflow_dispatch`, confirmation
 > phrase `REBUILD-PROD`). It executes every step below from the CI runner —
-> cluster create, Flux convergence, the Velero resource restore, and the
-> OpenBao raft-snapshot recovery ([openbao.md](openbao.md) scenario 3) — and
+> cluster create, Flux convergence, the OpenBao raft-snapshot recovery
+> ([openbao.md](openbao.md) scenario 3), and then the Velero resource restore,
+> whose backup location reads its credentials from the restored vault — and
 > needs none of the (stale-after-rebuild) `KUBE_CONFIG`/`TALOS_CONFIG`
 > secrets, because `ksail cluster create` writes fresh configs on the runner.
 > The manual procedure below is the fallback when GitHub Actions itself is
@@ -227,7 +228,11 @@ Flux reconciliation.
 >   -o jsonpath='{.status.loadBalancer.ingress[0].ip}'
 > # Fallback only: update A/AAAA records for ${domain} at your DNS provider.
 >
-> # 6. Restore Velero backups (apps + PVCs)
+> # 6. Restore Velero backups (apps + PVCs), after the OpenBao recovery
+> #    (openbao.md scenario 3): the backup location reads its credentials
+> #    from the vault, so wait until it is Available again.
+> kubectl -n velero wait backupstoragelocations.velero.io/default \
+>   --for=jsonpath='{.status.phase}'=Available --timeout=15m
 > kubectl -n velero create -f - <<EOF
 > apiVersion: velero.io/v1
 > kind: Restore
