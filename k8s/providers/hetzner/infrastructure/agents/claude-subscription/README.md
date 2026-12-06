@@ -26,9 +26,10 @@ apart from the run (*What cannot be prevented*); for those, see *End the sign-in
   starts (*What cannot be prevented*). The key kagent requires is random, and the API-credit lane's
   proxy is not among the addresses the agent's sandbox reaches. Extra usage stays off in the
   account, so a limit stops a run.
-- **Network:** Substrate's gateway carries only what `agent.yaml` names: Anthropic, GitHub, the sign-in
-  store, and the two services of kagent's controller a run needs (`allow-kagent`). No address, no local
-  network, no other cluster service. Commands go out through the same gateway.
+- **Network:** Substrate's gateway carries only what the Agent's egress policies name: Anthropic,
+  GitHub, the sign-in store, the role's memory store, and the two services of kagent's controller a run
+  needs (`allow-kagent`). No address, no local network, no other cluster service. Commands go out
+  through the same gateway.
 - **GitHub:** the gateway replaces the `Authorization` header of every request that has one with a
   token that can only read `devantler-tech/monorepo` and lives for an hour, so a run never holds it and
   cannot send a token it was handed.
@@ -63,6 +64,10 @@ apart from the run (*What cannot be prevented*); for those, see *End the sign-in
   one service the run cannot do without, so what a run knows could leave that way.
 - GitHub is a listed host. Today the run can only read there. Once it may write, what it knows can be
   put in an issue or a pull request, where the trust rules and the review are what is left.
+- A command can also write the role's memory store directly, past the lease, and every later run of
+  that role restores what it finds there. The restore refuses links, paths outside the memory folder
+  and a `.claude` folder, which Claude Code would load as configuration; a note is still data a later
+  run reads.
 - A snapshot Substrate takes while a run is under way holds that run's memory. Snapshots stay in the
   cluster's own storage (`ate-snapshots`).
 - Nothing documented shows where a sign-in is used from. The account's usage page shows how much, so
