@@ -1,4 +1,3 @@
-| [Role stores](role-stores/) | One memory store per role, which every provider of that role restores before a run and saves after it. |
 # Shared agent infrastructure
 
 The [agentic-engineering plugin](https://github.com/devantler-tech/agent-plugins/tree/main/plugins/agentic-engineering/agents)
