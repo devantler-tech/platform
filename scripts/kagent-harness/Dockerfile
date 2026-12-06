@@ -112,6 +112,11 @@ FROM ghcr.io/kagent-dev/kagent/golang-adk@sha256:d3b1151d39c529a6f921a58a995ff69
 USER 0
 COPY --from=tools /usr/local/ /usr/local/
 RUN --mount=type=bind,source=install-tools.sh,target=/tmp/install-tools.sh sh /tmp/install-tools.sh
+# The read-only cluster view, as in the Claude image. The file holds no credential:
+# a run reaches the view only when its egress policy names it.
+RUN install -d -m 0755 /opt/kagent-lane
+COPY --chmod=0644 kubeconfig /opt/kagent-lane/kubeconfig
+ENV KUBECONFIG=/opt/kagent-lane/kubeconfig
 USER 65532:65532
 HEALTHCHECK NONE
 
@@ -120,10 +125,12 @@ FROM ghcr.io/kagent-dev/kagent/codex-harness:1.0.1@sha256:6885f229b4ee70c9babf37
 USER 0
 COPY --from=tools /usr/local/ /usr/local/
 RUN --mount=type=bind,source=install-tools.sh,target=/tmp/install-tools.sh sh /tmp/install-tools.sh
-RUN install -d -m 0755 /etc/codex
+RUN install -d -m 0755 /etc/codex /opt/kagent-lane
 COPY --chmod=0644 codex-system.toml /etc/codex/config.toml
 COPY --from=go /lane-state /usr/local/bin/lane-state
 COPY --chmod=0755 codex /usr/local/sbin/codex
+COPY --chmod=0644 kubeconfig /opt/kagent-lane/kubeconfig
+ENV KUBECONFIG=/opt/kagent-lane/kubeconfig
 USER 65532:65532
 RUN codex --version
 HEALTHCHECK NONE
