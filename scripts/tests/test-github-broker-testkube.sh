@@ -47,14 +47,11 @@ yq -N -o=json '.' "$workflow" |
   jq -e '
     (.on | keys) == ["schedule", "workflow_dispatch"]
     and [.on.schedule[].cron] == ["17 5 * * *"]
-    and .on.workflow_dispatch.inputs.testkube == {
-      "description":"Run the Testkube suite with the existing broker identity",
-      "type":"boolean","default":false
-    }
+    and .on.workflow_dispatch == null
     and .jobs.smoke.permissions == {"contents":"read","id-token":"write"}
     and (.jobs.smoke.if | contains("github.ref == '\''refs/heads/main'\''"))
-    and (.jobs.smoke.if | contains("github.event_name == '\''workflow_dispatch'\'' && inputs.testkube == true"))
-    and (.jobs["native-smoke"].if | contains("(github.event_name != '\''workflow_dispatch'\'' || inputs.testkube != true)"))
+    and (.jobs.smoke.if | endswith("github.event_name == '\''workflow_dispatch'\''"))
+    and (.jobs["native-smoke"].if | endswith("github.event_name == '\''schedule'\''"))
     and ([.jobs.smoke.steps[].run? | select(. != null)] | any(contains("run-github-broker-e2e.sh")))
     and ([.jobs.smoke.steps[] | select(.run == "kind delete cluster --name platform-testkube") | .if] == ["always()"])
   ' >/dev/null

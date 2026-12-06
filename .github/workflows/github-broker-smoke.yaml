@@ -5,11 +5,6 @@ name: GitHub Broker Smoke Test
 # OIDC identity. The manual Testkube trial uses that same workflow identity.
 "on":
   workflow_dispatch:
-    inputs:
-      testkube:
-        description: Run the Testkube suite with the existing broker identity
-        type: boolean
-        default: false
   schedule:
     - cron: "17 5 * * *"
 permissions: {}
@@ -20,7 +15,7 @@ concurrency:
 jobs:
   smoke:
     name: Exchange a workflow identity for a scoped token in Testkube
-    if: github.repository == 'devantler-tech/platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.testkube == true
+    if: github.repository == 'devantler-tech/platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -70,7 +65,7 @@ jobs:
         run: kind delete cluster --name platform-testkube
   native-smoke:
     name: Exchange a workflow identity for a scoped token
-    if: github.repository == 'devantler-tech/platform' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.testkube != true)
+    if: github.repository == 'devantler-tech/platform' && github.ref == 'refs/heads/main' && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
