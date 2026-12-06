@@ -431,16 +431,18 @@ merge it like any dependency update — your owned files are untouched.
 ## 8. A tenant's health is its own
 
 A tenant cannot fail the platform ([ADR 0019](https://github.com/devantler-tech/monorepo/blob/main/docs/adr/0019-tenants-follow-their-signed-release-tags.md)).
-The `apps` layer counts every tenant `Kustomization`, and every source labelled
-`platform.devantler.tech/tenant-source: "true"`, as healthy once they exist, and the deploy's
-reconcile skips every `Kustomization` marked `ksail.devantler.tech/reconcile-exclude: "true"`.
-Platform chart sources carry no label and keep Flux's usual readiness check. A broken tenant release therefore never fails
-`apps` or a merge-queue deploy. The tenant stays on its last good revision: Flux refuses an
+The `infrastructure-tenants` stage registers infrastructure tenants before `apps` starts.
+Both stages count every tenant `Kustomization`, and every source labelled
+`platform.devantler.tech/tenant-source: "true"`, as healthy once they exist. The protected deploy
+reconciles platform-owned resources and skips tenant `Kustomization` objects marked
+`ksail.devantler.tech/reconcile-exclude: "true"`. Platform chart sources keep Flux's usual
+readiness check, and workloads continue to wait for the prerequisites they use. A broken tenant
+release stays isolated in its own reconciliation. Flux refuses an
 artifact whose signature does not match and dry-runs the whole package before it applies anything.
 The `platform-reconciliation` alert reports the tenant's own error events.
 
 Mark every tenant `Kustomization` with that annotation and its source with that label.
-`scripts/tests/tenant-health` fails when the prod `apps` layer renders a `Kustomization` without the
+`scripts/tests/tenant-health` fails when either production tenant stage renders a `Kustomization` without the
 annotation, a tenant source without the label, a labelled source a platform `HelmRelease` reads, or
 a platform `HelmRelease` that stops being gated. The `platform-reconciliation` alert watches every
 namespace holding an OCIRepository or GitRepository (`scripts/validate-alert-coverage.sh`).

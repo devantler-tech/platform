@@ -28,5 +28,35 @@ spec:
       - kind: Secret
         name: variables-cluster
   wait: true
+  # Register infrastructure tenants before apps. Independent tenant releases
+  # retain the same health isolation as the tenant registrations in apps.
+  healthCheckExprs:
+    - apiVersion: kustomize.toolkit.fluxcd.io/v1
+      kind: Kustomization
+      current: "true"
+    - apiVersion: source.toolkit.fluxcd.io/v1
+      kind: OCIRepository
+      inProgress: >-
+        !(has(metadata.labels) && 'platform.devantler.tech/tenant-source' in metadata.labels) &&
+        (!has(status.observedGeneration) || status.observedGeneration != metadata.generation ||
+        (has(status.conditions) && status.conditions.exists(c, c.type == 'Reconciling' && c.status == 'True')))
+      failed: >-
+        !(has(metadata.labels) && 'platform.devantler.tech/tenant-source' in metadata.labels) &&
+        has(status.conditions) && status.conditions.exists(c, c.type == 'Stalled' && c.status == 'True')
+      current: >-
+        (has(metadata.labels) && 'platform.devantler.tech/tenant-source' in metadata.labels) ||
+        (has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True'))
+    - apiVersion: source.toolkit.fluxcd.io/v1
+      kind: GitRepository
+      inProgress: >-
+        !(has(metadata.labels) && 'platform.devantler.tech/tenant-source' in metadata.labels) &&
+        (!has(status.observedGeneration) || status.observedGeneration != metadata.generation ||
+        (has(status.conditions) && status.conditions.exists(c, c.type == 'Reconciling' && c.status == 'True')))
+      failed: >-
+        !(has(metadata.labels) && 'platform.devantler.tech/tenant-source' in metadata.labels) &&
+        has(status.conditions) && status.conditions.exists(c, c.type == 'Stalled' && c.status == 'True')
+      current: >-
+        (has(metadata.labels) && 'platform.devantler.tech/tenant-source' in metadata.labels) ||
+        (has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True'))
   prune: true
   force: false
