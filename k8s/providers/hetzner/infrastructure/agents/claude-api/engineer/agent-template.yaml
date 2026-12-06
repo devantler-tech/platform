@@ -8,7 +8,7 @@ metadata:
   name: agentic-engineer
 spec:
   modelConfig:
-    name: claude-opus
+    name: claude-api
   systemPrompt: |
     You are the devantler-tech Agentic Engineer's kagent lane: a scheduled,
     budget-capped Claude Code run inside a gVisor sandbox on the platform

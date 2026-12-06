@@ -48,7 +48,7 @@ RUN git -C /upstream apply --unidiff-zero --whitespace=error-all /tmp/scheduled-
 
 # ksail and the Flux CLI from their own release images, pinned by digest;
 # Renovate moves them. Both binaries are static, so they run on Alpine.
-FROM ghcr.io/devantler-tech/ksail:v7.216.91@sha256:c87b976dc60ed91511fd34c9ce483fe76d33e5739f7191fd4af938d0dfc20f29 AS ksail
+FROM ghcr.io/devantler-tech/ksail:v7.217.13@sha256:7865981295bba54bef1d5a27870facb3f7911b9cab7cc3c146d848a6e483150b AS ksail
 FROM ghcr.io/fluxcd/flux-cli:v2.10.1@sha256:0253c5c82a8d98858f33dfe722afdfde83aa17dce05571f5846c26ea40d71b50 AS flux
 
 # The plugin, fetched by its exact commit. Renovate moves the commit to the
@@ -115,6 +115,27 @@ COPY --from=go /lane-state /usr/local/bin/lane-state
 COPY --chmod=0755 codex /usr/local/sbin/codex
 USER 65532:65532
 RUN codex --version
+HEALTHCHECK NONE
+
+FROM docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS runtime-services-build
+WORKDIR /src
+COPY runtime-services/go.mod runtime-services/go.sum ./
+RUN go mod download
+COPY runtime-services/internal/ ./internal/
+COPY runtime-services/cmd/ ./cmd/
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /kagent-canary-gate ./cmd/claude-api-canary \
+    && CGO_ENABLED=0 go build -mod=readonly -trimpath -o /kagent-portfolio-memory ./cmd/portfolio-memory
+
+FROM scratch AS canary-gate
+COPY --from=runtime-services-build /kagent-canary-gate /usr/local/bin/kagent-canary-gate
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/kagent-canary-gate"]
+HEALTHCHECK NONE
+
+FROM scratch AS portfolio-memory
+COPY --from=runtime-services-build /kagent-portfolio-memory /usr/local/bin/kagent-portfolio-memory
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/kagent-portfolio-memory"]
 HEALTHCHECK NONE
 
 FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2 AS claude

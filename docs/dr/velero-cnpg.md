@@ -50,12 +50,12 @@ removed. Their catalogue evaluator remains because the read-only coverage
 proof uses it. The predecessor Wedding catalogue was removed from the shared
 bucket on 26 October 2026 (#4481); recovery uses only the dedicated bucket.
 Dispatch `Verify Wedding Shared Backup Coverage` on `main` with
-`confirm=verify-wedding-shared-backup-coverage`. It only reads: a pod beside the
-shared credential in `umami` and one beside the dedicated credential in
-`wedding-app` each list their side, and the verdict is `COVERED` only when every
-object in the shared copy is in the dedicated bucket with matching content, or
-was provably removed there by the 30-day retention. After retirement the expected
-verdict is `EMPTY`. The comparison tool remains available to check that absence.
+`confirm=verify-wedding-shared-backup-coverage`. The workflow lists the retired
+prefix using the shared credential in `umami` and reports `EMPTY` after a
+complete listing with zero objects. If objects reappear, a second pod in
+`wedding-app` lists the dedicated catalogue. The read-only comparison reports
+`COVERED` only when each shared object matches the dedicated copy or was
+provably removed there by the 30-day retention.
 `Verify Wedding Backup Cutover`
 is a main-only, protected production dispatch: confirm
 `verify-wedding-backup-cutover` to request a fresh online primary backup. It
@@ -73,9 +73,8 @@ coverage, required the complete shared object set to stay unchanged, and removed
 listed zero shared objects. Existing Umami, Coroot and Velero backup records
 remained present, and all three consumers completed a fresh backup before the
 run succeeded. Independent readback found neither run-owned proof Pod nor
-ConfigMap in either namespace. These are runtime receipts, rather than a claim
-inferred from the workflow's source merge; the normal coverage workflow remains
-read-only.
+ConfigMap in either namespace. The completed deletion workflow has been retired.
+Use **Verify Wedding Shared Backup Coverage** to confirm the prefix is still empty.
 
 ## Velero
 

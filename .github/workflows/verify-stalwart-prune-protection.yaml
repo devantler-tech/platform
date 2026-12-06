@@ -1,0 +1,29 @@
+---
+name: Verify Stalwart Prune Protection
+
+# Remove after Flux finishes the Stalwart ownership handoff (#6997).
+"on":
+  # checkov:skip=CKV_GHA_7:The typed confirmation is the interlock checked by prod-operation.yaml.
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly: verify-stalwart-prune-protection"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  verify:
+    permissions:
+      contents: read
+    # The self-repository form ($/) fails the pinned actionlint 1.7.12.
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: verify-stalwart-prune-protection
+      confirm: ${{ inputs.confirm }}
+      program: scripts/verify-stalwart-prune-protection
+      timeout-minutes: 10

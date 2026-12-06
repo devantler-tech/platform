@@ -209,19 +209,9 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 			return nil, nil, errors.New("protected benchmark admission dispatch is unverified")
 		}
 	}
-	path := getenv("KUBECONFIG")
-	if !sourcePattern.MatchString(getenv("GITHUB_SHA")) || !runPattern.MatchString(getenv("GITHUB_RUN_ID")) ||
-		!benchmarkCredentialPath.MatchString(path) || filepath.Dir(path) != getenv("LONGHORN_V2_CREDENTIAL_DIR") ||
-		!directIP.Is4() || !directIP.IsGlobalUnicast() || directIP.IsPrivate() {
-		return nil, nil, errors.New("fixed benchmark admission credentials and direct IPv4 peer are required")
-	}
-	raw, err := readPrivateKubeconfig(path)
+	config, err := protectedDirectAPIConfig(getenv, directIP)
 	if err != nil {
 		return nil, nil, err
-	}
-	config, err := clientcmd.Load(raw)
-	if err != nil {
-		return nil, nil, errors.New("protected benchmark kubeconfig could not be decoded")
 	}
 	var scope directCreateScope
 	switch operation {
@@ -250,6 +240,24 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		scope = directFleetDMCreate
 	}
 	return newProductionClientAt(config, directIP, scope)
+}
+
+func protectedDirectAPIConfig(getenv func(string) string, directIP netip.Addr) (*clientcmdapi.Config, error) {
+	path := getenv("KUBECONFIG")
+	if !sourcePattern.MatchString(getenv("GITHUB_SHA")) || !runPattern.MatchString(getenv("GITHUB_RUN_ID")) ||
+		!benchmarkCredentialPath.MatchString(path) || filepath.Dir(path) != getenv("LONGHORN_V2_CREDENTIAL_DIR") ||
+		!directIP.Is4() || !directIP.IsGlobalUnicast() || directIP.IsPrivate() {
+		return nil, errors.New("fixed benchmark admission credentials and direct IPv4 peer are required")
+	}
+	raw, err := readPrivateKubeconfig(path)
+	if err != nil {
+		return nil, err
+	}
+	config, err := clientcmd.Load(raw)
+	if err != nil {
+		return nil, errors.New("protected benchmark kubeconfig could not be decoded")
+	}
+	return config, nil
 }
 
 func readPrivateKubeconfig(path string) (raw []byte, err error) {
@@ -369,9 +377,10 @@ func newProductionClientAt(raw *clientcmdapi.Config, directIP netip.Addr, scope 
 }
 
 type directAPIPeer struct {
-	host        string
-	transport   http.RoundTripper
-	createScope directCreateScope
+	host            string
+	transport       http.RoundTripper
+	createScope     directCreateScope
+	proofRetirement proofRetirementDryRuns
 }
 
 var rustFSShutdownPodPath = regexp.MustCompile(`^/api/v1/namespaces/ate-system/pods/rustfs-[a-z0-9][a-z0-9-]{0,62}$`)
@@ -388,7 +397,11 @@ func (peer directAPIPeer) RoundTrip(req *http.Request) (*http.Response, error) {
 			req.Header.Get("Content-Type") == "application/json-patch+json" && openBaoStageReclaimPV.MatchString(req.URL.Path)))
 	remove := req.Method == http.MethodDelete && peer.createScope == directRustFSCopy && req.URL.RawPath == "" &&
 		req.Header.Get("Content-Type") == "application/json" && rustFSShutdownPodPath.MatchString(req.URL.Path)
-	if req.Method != http.MethodGet && (req.URL.RawQuery != "dryRun=All" || (!patch && !create && !remove)) {
+	allowed := patch || create || remove
+	if peer.proofRetirement.claims != "" {
+		allowed = peer.proofRetirement.permits(req)
+	}
+	if req.Method != http.MethodGet && (req.URL.RawQuery != "dryRun=All" || !allowed) {
 		return nil, errors.New("direct API client permits only observations and server dry-runs")
 	}
 	return peer.transport.RoundTrip(req)
