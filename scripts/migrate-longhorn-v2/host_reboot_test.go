@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -438,25 +439,27 @@ func TestHostRebootRequiresPositiveRecoveryAndPreservesEveryDisk(t *testing.T) {
 }
 
 func TestHostRebootWaitsForTheOriginalDatabaseQuorumAfterDrain(t *testing.T) {
-	f, h := hostRebootAPI(t)
-	reads := 0
-	f.afterDrain = func() {
-		f.databases[0]["status"].(object)["readyInstances"] = float64(2)
-		f.afterDatabaseRead = func() {
-			reads++
-			if reads == 2 {
-				f.databases[0]["status"].(object)["readyInstances"] = float64(3)
+	synctest.Test(t, func(t *testing.T) {
+		f, h := hostRebootAPI(t)
+		reads := 0
+		f.afterDrain = func() {
+			f.databases[0]["status"].(object)["readyInstances"] = float64(2)
+			f.afterDatabaseRead = func() {
+				reads++
+				if reads == 2 {
+					f.databases[0]["status"].(object)["readyInstances"] = float64(3)
+				}
 			}
 		}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	if err := h.run(ctx); err != nil {
-		t.Fatal("ordinary asynchronous database replacement aborted the guarded reboot:", err)
-	}
-	if reads < 2 || f.reboots != 1 || value(f.base.node, "spec", "unschedulable") == true {
-		t.Fatal("database recovery was not observed before reboot and scheduling recovery")
-	}
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		if err := h.run(ctx); err != nil {
+			t.Fatal("ordinary asynchronous database replacement aborted the guarded reboot:", err)
+		}
+		if reads < 2 || f.reboots != 1 || value(f.base.node, "spec", "unschedulable") == true {
+			t.Fatal("database recovery was not observed before reboot and scheduling recovery")
+		}
+	})
 }
 
 func setHostDrainAttachmentTransition(f *hostRebootFixture, state string) func() {
@@ -491,22 +494,24 @@ func setHostDrainAttachmentTransition(f *hostRebootFixture, state string) func()
 func TestHostRebootWaitsForAProvenPostDrainAttachmentTransition(t *testing.T) {
 	for _, state := range []string{"attaching", "detaching"} {
 		t.Run(state, func(t *testing.T) {
-			f, h := hostRebootAPI(t)
-			reads := 0
-			f.afterDrain = func() {
-				restore := setHostDrainAttachmentTransition(f, state)
-				f.afterDatabaseRead = func() {
-					reads++
-					if reads == 2 {
-						restore()
+			synctest.Test(t, func(t *testing.T) {
+				f, h := hostRebootAPI(t)
+				reads := 0
+				f.afterDrain = func() {
+					restore := setHostDrainAttachmentTransition(f, state)
+					f.afterDatabaseRead = func() {
+						reads++
+						if reads == 2 {
+							restore()
+						}
 					}
 				}
-			}
-			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-			defer cancel()
-			if err := h.run(ctx); err != nil || reads < 2 || f.reboots != 1 {
-				t.Fatal("normal asynchronous attachment prevented the guarded reboot:", err)
-			}
+				ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+				defer cancel()
+				if err := h.run(ctx); err != nil || reads < 2 || f.reboots != 1 {
+					t.Fatal("normal asynchronous attachment prevented the guarded reboot:", err)
+				}
+			})
 		})
 	}
 }
@@ -551,14 +556,16 @@ func TestHostDrainTransitionDoesNotHideOtherStorageOrPeerFailures(t *testing.T) 
 }
 
 func TestHostRebootPreservesItsCordonWhenDrainRecoveryTimesOut(t *testing.T) {
-	f, h := hostRebootAPI(t)
-	f.afterDrain = func() { f.databases[0]["status"].(object)["readyInstances"] = float64(2) }
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	err := h.run(ctx)
-	if !errors.Is(err, context.DeadlineExceeded) || f.drains != 1 || f.reboots != 0 || value(f.base.node, "spec", "unschedulable") != true {
-		t.Fatal("unproven post-drain recovery did not stop at its deadline with maintenance retained:", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f, h := hostRebootAPI(t)
+		f.afterDrain = func() { f.databases[0]["status"].(object)["readyInstances"] = float64(2) }
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		err := h.run(ctx)
+		if !errors.Is(err, context.DeadlineExceeded) || f.drains != 1 || f.reboots != 0 || value(f.base.node, "spec", "unschedulable") != true {
+			t.Fatal("unproven post-drain recovery did not stop at its deadline with maintenance retained:", err)
+		}
+	})
 }
 
 func TestHostRebootDrainRecoveryDoesNotRetryChangedIdentityOrLostQuorum(t *testing.T) {

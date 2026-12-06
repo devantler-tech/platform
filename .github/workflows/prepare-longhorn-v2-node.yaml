@@ -116,6 +116,9 @@ name: Prepare Longhorn V2 Migration
             backup-lane-store-v1,
             observe-openbao-audit-archive,
             copy-codex-sign-in-v2,
+            observe-elastic-v2-evacuation,
+            observe-elastic-v2-enrollment,
+            record-elastic-v2-service-baseline,
           ]
       node:
         description: Permanent worker or fixed temporary-worker selection for the chosen operation
@@ -476,6 +479,12 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^observe-detached-v1-source:pvc-${uid_re}$ ]]
               ;;
+            observe-elastic-v2-evacuation|observe-elastic-v2-enrollment|record-elastic-v2-service-baseline)
+              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+              run_re='[1-9][0-9]{0,18}'
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:autoscale-(cx43|cx53)-[0-9a-f]{1,16}:${uid_re}:${uid_re}:[1-9][0-9]{0,18}:${uid_re}:${run_re}:[0-9a-f]{40}$ ]]
+              ;;
             retain-v1-source)
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_CONFIRM}" =~ ^retain-longhorn-v1-source:[a-z0-9][-a-z0-9]*/[a-z0-9][-a-z0-9.]*:[0-9a-f]{64}$ ]]
               ;;
@@ -637,6 +646,8 @@ jobs:
               inputs.operation != 'copy-codex-sign-in-v2' &&
               inputs.operation != 'migrate-fleetdm-mysql-v2' && inputs.operation != 'resume-fleetdm-mysql-v2' &&
               inputs.operation != 'restore-fleetdm-mysql-original' &&
+              inputs.operation != 'observe-elastic-v2-evacuation' && inputs.operation != 'observe-elastic-v2-enrollment' &&
+              inputs.operation != 'record-elastic-v2-service-baseline' &&
               inputs.operation != 'observe-orphaned-spire-storage' && inputs.operation != 'retire-orphaned-spire-storage' &&
               inputs.operation != 'observe-absent-provider-metadata' && inputs.operation != 'retire-absent-provider-metadata' }}
         env:
@@ -700,6 +711,18 @@ jobs:
         run: go run ./scripts/migrate-longhorn-v2
       - name: Copy the retained Codex sign-in to Longhorn V2
         if: ${{ inputs.operation == 'copy-codex-sign-in-v2' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Verify the confirmed elastic worker storage state
+        if: ${{ inputs.operation == 'observe-elastic-v2-evacuation' || inputs.operation == 'observe-elastic-v2-enrollment' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Record service continuity before draining the confirmed elastic worker
+        if: ${{ inputs.operation == 'record-elastic-v2-service-baseline' }}
         env:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
