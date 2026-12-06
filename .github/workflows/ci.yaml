@@ -675,7 +675,7 @@ jobs:
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
               - 'scripts/kagent-harness/**'
               - 'scripts/tests/claude-lane-sandbox/**'
-              - 'scripts/tests/test-anthropic-proxy-envoy-config.sh'
+              - 'scripts/tests/test-model-proxy-envoy-config.sh'
               - 'scripts/tests/test-github-broker-gate.sh'
               - 'scripts/tests/github-broker-gate.reviewed.json'
               - 'scripts/tests/test-oidc-issuer.sh'
@@ -2825,14 +2825,14 @@ jobs:
           shellcheck scripts/tests/test-codex-egress-proxy.sh
           bash scripts/tests/test-codex-egress-proxy.sh
 
-      - name: 🔑 Validate the Anthropic proxy's Envoy bootstrap
+      - name: 🔑 Validate the model proxies' Envoy bootstraps
         if: needs.changes.outputs.k8s == 'true'
-        # The proxy crash-looped on a bootstrap Envoy rejects at startup (#5905).
-        # Validates it with the Deployment's pinned Envoy image, and proves the
+        # A proxy crash-looped on a bootstrap Envoy rejects at startup (#5905).
+        # Validates each with its Deployment's pinned Envoy image, and proves the
         # check catches a bootstrap without its node identity.
         run: |
-          shellcheck scripts/tests/test-anthropic-proxy-envoy-config.sh
-          bash scripts/tests/test-anthropic-proxy-envoy-config.sh
+          shellcheck scripts/tests/test-model-proxy-envoy-config.sh
+          bash scripts/tests/test-model-proxy-envoy-config.sh
 
       - name: 🔑 Validate the GitHub token broker's caller gate
         if: needs.changes.outputs.k8s == 'true'

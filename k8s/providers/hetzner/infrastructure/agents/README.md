@@ -22,6 +22,13 @@ renders its own template from the shared source.
 | [Claude API](claude-api/) | Agentic Engineer on the active kagent credit schedule. |
 | [Claude subscription](claude-subscription/) | Engineer and Improver share one subscription harness configuration. Their kagent schedules are paused pending production proof. |
 | [Codex subscription](codex-subscription/) | Suspended ChatGPT sign-in and execution canary. The shared roles still need a production Codex binding. |
+| [OpenAI API](openai-api/) | Model configuration only; no Agent uses it yet. It signs in through the shared model proxy. |
+
+The [model proxy](model-proxy/) carries the API lanes' model calls without an API key. Its
+refresher exchanges the proxy's own service-account token with OpenAI's workload identity
+federation for an access token, which Envoy puts on each model request; nothing else of the
+project is reachable through it. The Claude API lane still has its own Anthropic proxy in
+[claude-api](claude-api/) until it moves here.
 
 The [kagent](../../../../bases/infrastructure/controllers/kagent/) and
 [Substrate](../../../../bases/infrastructure/controllers/substrate/) CRD
