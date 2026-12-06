@@ -3,15 +3,11 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../../bases/apps/
+  - tenants/
   - mail/
   # Bulwark, the company mailbox's webmail (#6662): a third-party app, so
   # production only (ADR 0016), at mail.${domain} behind GitHub SSO.
   - bulwark/
-  # The product owns deploy/documentation; this production-only tenant registers
-  # the signed source and an identity limited to its DNS endpoint resources.
-  - khoist-documentation/
-  # Business-site tenant registration, platform inputs, and isolated practice database.
-  - business-site/
   # Customer sign-in for the business-site portal (ZITADEL, business-site#302).
   - customer-identity/
   # Actual Budget on Longhorn V2 (#5809).
@@ -19,22 +15,7 @@ resources:
   # The GitHub token broker (octo-sts, devantler-tech/monorepo ADR 0020): a
   # third-party app, so production only (ADR 0016).
   - github-broker/
-  # Hetzner credentials for the GitHub configuration tenant (#6606).
-  - github-config/
-  # Prod-only tenant: the UniFi network managed declaratively through Crossplane
-  # Managed Resources (providers/hetzner/apps/unifi/). Lives in the hetzner apps
-  # overlay because its provider and the controller API it reaches are
-  # Hetzner-only. Reconciled by the shared `apps` Flux Kustomization like any
-  # tenant.
-  - unifi/
-  # Prod-only tenant: AWS-as-code via the upbound Crossplane family providers
-  # (providers/hetzner/apps/aws/ — platform#2325). Credential plumbing only for
-  # now (namespace, SecretStore, bootstrap-IAM ExternalSecret, ProviderConfig);
-  # the devantler-tech/aws repo sync lands in a follow-up increment. Hetzner-only
-  # because Crossplane (and the provider packages) are prod-only.
-  - aws/
-  # Owner-only scripted zone trial; public packages need no registry credential fanout.
-  - world-at-ruin/
+  - ../../../bases/apps/github-credentials/crossplane/
   - agent-schedules/
 components:
   - ../../../bases/components/annotations-transformers
@@ -46,7 +27,7 @@ components:
 # they need only a path — no redundant `target:` selector. JSON6902 patches have
 # no embedded identity and keep an explicit target.
 patches:
-  - path: wedding-app/patches/flux-kustomization-protect-wedding-db.yaml
+  - path: tenants/wedding-app/patches/flux-kustomization-protect-wedding-db.yaml
   # User namespaces (hostUsers: false) — enabled for the proven prod apps. These
   # namespace-label patches opt proven-stateless workloads into the
   # add-security-context Kyverno rule. Local/CI stays out, and so do stateful

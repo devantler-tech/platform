@@ -1,6 +1,6 @@
 // Package tenanthealth_test pins ADR 0019's blast-radius rule (monorepo#5094):
-// a tenant's own health never fails the platform's `apps` layer, and with it
-// the merge-queue deploy, while the platform's own workloads stay gated.
+// a tenant's own health never fails the merge-queue deploy, while the
+// platform's own workloads stay gated.
 package tenanthealth_test
 
 import (
@@ -58,22 +58,36 @@ func group(apiVersion any) string {
 	return ""
 }
 
-func appsKustomization(t *testing.T) map[string]any {
+func tenantStage(t *testing.T, name string) map[string]any {
 	t.Helper()
 	for _, object := range render(t, "k8s/clusters/prod") {
 		metadata, _ := object["metadata"].(map[string]any)
-		if object["kind"] == "Kustomization" && metadata["name"] == "apps" {
+		if object["kind"] == "Kustomization" && metadata["name"] == name {
 			spec, _ := object["spec"].(map[string]any)
 			return spec
 		}
 	}
-	t.Fatal("prod must render the apps Kustomization")
+	t.Fatalf("prod must render the %s Kustomization", name)
 	return nil
 }
 
-// healthExpression returns the `current` expression `apps` uses for a kind, and
-// whether the entry carries any other expression.
-// healthOf evaluates the `apps` health expressions for one object the way Flux does:
+func onTenantStages(t *testing.T, run func(*testing.T, map[string]any)) {
+	t.Helper()
+	for _, name := range []string{"apps", "infrastructure-tenants"} {
+		t.Run(name, func(t *testing.T) { run(t, tenantStage(t, name)) })
+	}
+}
+
+func tenantStageResources(t *testing.T, spec map[string]any) []map[string]any {
+	t.Helper()
+	path, _ := spec["path"].(string)
+	if !filepath.IsLocal(path) {
+		t.Fatalf("tenant stage must declare a repository-relative path, got %q", path)
+	}
+	return render(t, filepath.Join("k8s", path))
+}
+
+// healthOf evaluates the stage's health expressions for one object the way Flux does:
 // inProgress, then failed, then current; the first that holds decides.
 func healthOf(t *testing.T, spec map[string]any, apiGroup, kind string, object map[string]any) string {
 	t.Helper()
@@ -139,136 +153,142 @@ func fluxObject(labelled bool, ready, stalled string, observed int) map[string]a
 	}
 }
 
-func TestFailingTenantDoesNotFailApps(t *testing.T) {
-	spec := appsKustomization(t)
-	if spec["wait"] != true {
-		t.Fatal("apps must keep waiting on the platform's own workloads")
-	}
-	failing := fluxObject(true, "False", "True", 6)
-	if got := healthOf(t, spec, "kustomize.toolkit.fluxcd.io", "Kustomization", fluxObject(false, "False", "True", 6)); got != "Current" {
-		t.Errorf("a failing tenant Kustomization must count as healthy for apps, got %s", got)
-	}
-	for _, kind := range []string{"OCIRepository", "GitRepository"} {
-		if got := healthOf(t, spec, "source.toolkit.fluxcd.io", kind, failing); got != "Current" {
-			t.Errorf("a failing labelled tenant %s must count as healthy for apps, got %s", kind, got)
+func TestFailingTenantDoesNotFailPlatformStages(t *testing.T) {
+	onTenantStages(t, func(t *testing.T, spec map[string]any) {
+		if spec["wait"] != true {
+			t.Fatal("the stage must keep waiting on the platform's own workloads")
 		}
-	}
+		failing := fluxObject(true, "False", "True", 6)
+		if got := healthOf(t, spec, "kustomize.toolkit.fluxcd.io", "Kustomization", fluxObject(false, "False", "True", 6)); got != "Current" {
+			t.Errorf("a failing tenant Kustomization must count as healthy for the platform stage, got %s", got)
+		}
+		for _, kind := range []string{"OCIRepository", "GitRepository"} {
+			if got := healthOf(t, spec, "source.toolkit.fluxcd.io", kind, failing); got != "Current" {
+				t.Errorf("a failing labelled tenant %s must count as healthy for the platform stage, got %s", kind, got)
+			}
+		}
+	})
 }
 
 // A platform chart source carries no tenant label and keeps Flux's usual readiness.
 func TestPlatformSourcesStayGated(t *testing.T) {
-	spec := appsKustomization(t)
-	for _, kind := range []string{"OCIRepository", "GitRepository"} {
-		for _, tc := range []struct {
-			name   string
-			object map[string]any
-			want   string
-		}{
-			{"stalled", fluxObject(false, "False", "True", 7), "Failed"},
-			{"not yet observed", fluxObject(false, "True", "False", 6), "InProgress"},
-			{"failing but retrying", fluxObject(false, "False", "False", 7), "InProgress"},
-			{"ready", fluxObject(false, "True", "False", 7), "Current"},
-		} {
-			if got := healthOf(t, spec, "source.toolkit.fluxcd.io", kind, tc.object); got != tc.want {
-				t.Errorf("an unlabelled %s that is %s must be %s for apps, got %s", kind, tc.name, tc.want, got)
+	onTenantStages(t, func(t *testing.T, spec map[string]any) {
+		for _, kind := range []string{"OCIRepository", "GitRepository"} {
+			for _, tc := range []struct {
+				name   string
+				object map[string]any
+				want   string
+			}{
+				{"stalled", fluxObject(false, "False", "True", 7), "Failed"},
+				{"not yet observed", fluxObject(false, "True", "False", 6), "InProgress"},
+				{"failing but retrying", fluxObject(false, "False", "False", 7), "InProgress"},
+				{"ready", fluxObject(false, "True", "False", 7), "Current"},
+			} {
+				if got := healthOf(t, spec, "source.toolkit.fluxcd.io", kind, tc.object); got != tc.want {
+					t.Errorf("an unlabelled %s that is %s must be %s for the platform stage, got %s", kind, tc.name, tc.want, got)
+				}
 			}
 		}
-	}
+	})
 }
 
 func TestPlatformReleasesStayGated(t *testing.T) {
-	spec := appsKustomization(t)
-	checks, _ := spec["healthCheckExprs"].([]any)
-	for _, item := range checks {
-		check, _ := item.(map[string]any)
-		apiGroup := group(check["apiVersion"])
-		if apiGroup != "kustomize.toolkit.fluxcd.io" && apiGroup != "source.toolkit.fluxcd.io" && apiGroup != "helm.toolkit.fluxcd.io" {
-			continue
+	onTenantStages(t, func(t *testing.T, spec map[string]any) {
+		checks, _ := spec["healthCheckExprs"].([]any)
+		for _, item := range checks {
+			check, _ := item.(map[string]any)
+			apiGroup := group(check["apiVersion"])
+			if apiGroup != "kustomize.toolkit.fluxcd.io" && apiGroup != "source.toolkit.fluxcd.io" && apiGroup != "helm.toolkit.fluxcd.io" {
+				continue
+			}
+			if kind, _ := check["kind"].(string); !tenantKinds[apiGroup+"/"+kind] {
+				t.Errorf("only tenant delivery kinds may skip the stage gate; platform HelmReleases and other Flux objects keep theirs, got %s %v", apiGroup, check["kind"])
+			}
 		}
-		if kind, _ := check["kind"].(string); !tenantKinds[apiGroup+"/"+kind] {
-			t.Errorf("only tenant delivery kinds may skip the apps gate; platform HelmReleases and other Flux objects keep theirs, got %s %v", apiGroup, check["kind"])
-		}
-	}
+	})
 }
 
 type sourceKey struct{ kind, namespace, name string }
 
 // Every source a tenant Kustomization reads carries the tenant label, and no source a
-// platform HelmRelease reads does: the label is what lets a source skip the apps gate.
+// platform HelmRelease reads does: the label is what lets a source skip its stage gate.
 func TestTenantSourcesAreLabelled(t *testing.T) {
-	objects := render(t, "k8s/providers/hetzner/apps")
-	labelled := map[sourceKey]bool{}
-	for _, object := range objects {
-		if group(object["apiVersion"]) != "source.toolkit.fluxcd.io" {
-			continue
-		}
-		metadata, _ := object["metadata"].(map[string]any)
-		labels, _ := metadata["labels"].(map[string]any)
-		kind, _ := object["kind"].(string)
-		namespace, _ := metadata["namespace"].(string)
-		name, _ := metadata["name"].(string)
-		labelled[sourceKey{kind, namespace, name}] = labels[tenantSourceLabel] == "true"
-	}
-	read := map[sourceKey]bool{}
-	for _, object := range objects {
-		metadata, _ := object["metadata"].(map[string]any)
-		namespace, _ := metadata["namespace"].(string)
-		spec, _ := object["spec"].(map[string]any)
-		switch {
-		case group(object["apiVersion"]) == "kustomize.toolkit.fluxcd.io" && object["kind"] == "Kustomization":
-			ref, _ := spec["sourceRef"].(map[string]any)
-			key := sourceKey{fmt.Sprint(ref["kind"]), namespace, fmt.Sprint(ref["name"])}
-			if ns, ok := ref["namespace"].(string); ok {
-				key.namespace = ns
-			}
-			read[key] = true
-			if !labelled[key] {
-				t.Errorf("tenant Kustomization %s/%v reads %v, which is not a labelled tenant source", namespace, metadata["name"], key)
-			}
-		case group(object["apiVersion"]) == "helm.toolkit.fluxcd.io" && object["kind"] == "HelmRelease":
-			ref, _ := spec["chartRef"].(map[string]any)
-			if ref == nil {
+	onTenantStages(t, func(t *testing.T, spec map[string]any) {
+		objects := tenantStageResources(t, spec)
+		labelled := map[sourceKey]bool{}
+		for _, object := range objects {
+			if group(object["apiVersion"]) != "source.toolkit.fluxcd.io" {
 				continue
 			}
-			key := sourceKey{fmt.Sprint(ref["kind"]), namespace, fmt.Sprint(ref["name"])}
-			if ns, ok := ref["namespace"].(string); ok {
-				key.namespace = ns
-			}
-			if labelled[key] {
-				t.Errorf("platform HelmRelease %s/%v reads %v, which is labelled as a tenant source and would skip the apps gate", namespace, metadata["name"], key)
+			metadata, _ := object["metadata"].(map[string]any)
+			labels, _ := metadata["labels"].(map[string]any)
+			kind, _ := object["kind"].(string)
+			namespace, _ := metadata["namespace"].(string)
+			name, _ := metadata["name"].(string)
+			labelled[sourceKey{kind, namespace, name}] = labels[tenantSourceLabel] == "true"
+		}
+		read := map[sourceKey]bool{}
+		for _, object := range objects {
+			metadata, _ := object["metadata"].(map[string]any)
+			namespace, _ := metadata["namespace"].(string)
+			spec, _ := object["spec"].(map[string]any)
+			switch {
+			case group(object["apiVersion"]) == "kustomize.toolkit.fluxcd.io" && object["kind"] == "Kustomization":
+				ref, _ := spec["sourceRef"].(map[string]any)
+				key := sourceKey{fmt.Sprint(ref["kind"]), namespace, fmt.Sprint(ref["name"])}
+				if ns, ok := ref["namespace"].(string); ok {
+					key.namespace = ns
+				}
+				read[key] = true
+				if !labelled[key] {
+					t.Errorf("tenant Kustomization %s/%v reads %v, which is not a labelled tenant source", namespace, metadata["name"], key)
+				}
+			case group(object["apiVersion"]) == "helm.toolkit.fluxcd.io" && object["kind"] == "HelmRelease":
+				ref, _ := spec["chartRef"].(map[string]any)
+				if ref == nil {
+					continue
+				}
+				key := sourceKey{fmt.Sprint(ref["kind"]), namespace, fmt.Sprint(ref["name"])}
+				if ns, ok := ref["namespace"].(string); ok {
+					key.namespace = ns
+				}
+				if labelled[key] {
+					t.Errorf("platform HelmRelease %s/%v reads %v, which is labelled as a tenant source and would skip the stage gate", namespace, metadata["name"], key)
+				}
 			}
 		}
-	}
-	for key, isTenant := range labelled {
-		if isTenant && !read[key] {
-			t.Errorf("%v is labelled as a tenant source but no tenant Kustomization reads it", key)
+		for key, isTenant := range labelled {
+			if isTenant && !read[key] {
+				t.Errorf("%v is labelled as a tenant source but no tenant Kustomization reads it", key)
+			}
 		}
-	}
-	if len(read) == 0 {
-		t.Fatal("the prod apps layer renders no tenant Kustomization; the census proves nothing")
-	}
+		if len(read) == 0 {
+			t.Fatal("the stage renders no tenant Kustomization; the census proves nothing")
+		}
+	})
 }
 
-// Every Flux Kustomization the prod apps layer applies must be a tenant: the
-// deploy's reconcile skips it, and apps no longer waits on it. A platform
-// component added as a nested Kustomization would silently lose its gate.
-func TestEveryAppsKustomizationIsATenant(t *testing.T) {
-	seen := 0
-	for _, object := range render(t, "k8s/providers/hetzner/apps") {
-		if group(object["apiVersion"]) != "kustomize.toolkit.fluxcd.io" || object["kind"] != "Kustomization" {
-			continue
+// Every Flux Kustomization registered by these stages must be a tenant. A
+// nested platform component would silently lose its health gate.
+func TestEveryTenantStageKustomizationIsATenant(t *testing.T) {
+	onTenantStages(t, func(t *testing.T, spec map[string]any) {
+		seen := 0
+		for _, object := range tenantStageResources(t, spec) {
+			if group(object["apiVersion"]) != "kustomize.toolkit.fluxcd.io" || object["kind"] != "Kustomization" {
+				continue
+			}
+			seen++
+			metadata, _ := object["metadata"].(map[string]any)
+			annotations, _ := metadata["annotations"].(map[string]any)
+			if annotations["ksail.devantler.tech/reconcile-exclude"] != "true" {
+				t.Errorf("Kustomization %v/%v is not marked as a tenant (ksail.devantler.tech/reconcile-exclude); a platform component must not hide behind the tenant health rule", metadata["namespace"], metadata["name"])
+			}
+			if metadata["namespace"] == "flux-system" {
+				t.Errorf("Kustomization %v in flux-system is a platform layer, not a tenant", metadata["name"])
+			}
 		}
-		seen++
-		metadata, _ := object["metadata"].(map[string]any)
-		annotations, _ := metadata["annotations"].(map[string]any)
-		if annotations["ksail.devantler.tech/reconcile-exclude"] != "true" {
-			t.Errorf("Kustomization %v/%v is not marked as a tenant (ksail.devantler.tech/reconcile-exclude); a platform component must not hide behind the tenant health rule", metadata["namespace"], metadata["name"])
+		if seen == 0 {
+			t.Fatal("the stage renders no tenant Kustomization; the census proves nothing")
 		}
-		if metadata["namespace"] == "flux-system" {
-			t.Errorf("Kustomization %v in flux-system is a platform layer, not a tenant", metadata["name"])
-		}
-	}
-	if seen == 0 {
-		t.Fatal("the prod apps layer renders no tenant Kustomization; the census proves nothing")
-	}
+	})
 }

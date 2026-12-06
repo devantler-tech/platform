@@ -9,7 +9,8 @@ func runtimePublicationRoots() map[string]string {
 	return map[string]string{
 		"bootstrap": "clusters/prod/bootstrap", "flux-instance": "providers/hetzner/infrastructure/controllers/flux-instance",
 		"infrastructure-controllers": "providers/hetzner/infrastructure/controllers", "infrastructure": "providers/hetzner/infrastructure",
-		"apps": "providers/hetzner/apps", "platform-health": "providers/hetzner/health",
+		"infrastructure-tenants": "providers/hetzner/infrastructure/tenants",
+		"apps":                   "providers/hetzner/apps", "platform-health": "providers/hetzner/health",
 		"github-broker":                    "providers/hetzner/apps/github-broker/server",
 		"github-tokens":                    "providers/hetzner/github-tokens",
 		"testkube":                         "providers/hetzner/tests/runner",

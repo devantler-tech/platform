@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Protect the objects Flux is handing over and verify the resulting ownership.
-# New objects may be created alongside the handoff.
+# Check pruning protection before a Flux handoff, then verify the new
+# Flux owners and compare their UIDs after reconciliation.
 set -euo pipefail
 
-if [[ $# != 2 || ("$1" != before-publish && "$1" != after-reconcile) ]]; then
-  printf 'Usage: %s <before-publish|after-reconcile> <snapshot-file>\n' "$0" >&2
+if [[ ($# != 2 && $# != 3) || ("$1" != before-publish && "$1" != after-reconcile) ]]; then
+  printf 'Usage: %s <before-publish|after-reconcile> <snapshot-file> [agents|infrastructure-tenants]\n' "$0" >&2
   exit 2
 fi
 
@@ -168,7 +168,16 @@ if [[ "${phase}" == after-reconcile && ! "${PLATFORM_MANIFEST_DIGEST:-}" =~ ^sha
   exit 2
 fi
 
-for cohort in kagent-crds substrate-crds agents; do
+case "${3:-agents}" in
+  agents) cohorts=(kagent-crds substrate-crds agents) ;;
+  infrastructure-tenants) cohorts=(infrastructure-tenants) ;;
+  *)
+    printf "Unknown Flux handoff group\n" >&2
+    exit 2
+    ;;
+esac
+
+for cohort in "${cohorts[@]}"; do
   case "${cohort}" in
     kagent-crds)
       source=k8s/bases/infrastructure/controllers/kagent
@@ -183,6 +192,11 @@ for cohort in kagent-crds substrate-crds agents; do
     agents)
       source=k8s/providers/hetzner/infrastructure/agents
       stage=infrastructure
+      previous_owner=apps
+      ;;
+    infrastructure-tenants)
+      source=k8s/providers/hetzner/infrastructure/tenants
+      stage=infrastructure-tenants
       previous_owner=apps
       ;;
   esac
@@ -281,7 +295,7 @@ elif [[ ! -s "${snapshot}" ]] || ! awk -F '\t' '
       exit invalid
     }
   ' "${snapshot}" "${work}/uids"; then
-  printf 'An agent resource UID changed during the handoff\n' >&2
+  printf 'A resource UID changed during the handoff\n' >&2
   exit 1
 fi
-printf 'Agent Flux handoff %s passed for %s objects.\n' "${phase}" "$(wc -l <"${work}/uids" | tr -d '[:space:]')"
+printf 'Flux handoff %s passed for %s objects.\n' "${phase}" "$(wc -l <"${work}/uids" | tr -d '[:space:]')"

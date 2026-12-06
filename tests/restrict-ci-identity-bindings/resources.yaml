@@ -1,4 +1,4 @@
-# The approved binding, exactly as k8s/providers/hetzner/apps/aws/role-binding.yaml declares it.
+# The approved binding, exactly as k8s/bases/infrastructure/tenants/aws/role-binding.yaml declares it.
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

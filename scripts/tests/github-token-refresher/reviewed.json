@@ -1048,9 +1048,6 @@
       "apiVersion": "rbac.authorization.k8s.io/v1",
       "kind": "Role",
       "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
         "name": "github-token-writer",
         "namespace": "github-config"
       },
@@ -1067,9 +1064,6 @@
       "apiVersion": "rbac.authorization.k8s.io/v1",
       "kind": "RoleBinding",
       "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
         "name": "github-token-writer",
         "namespace": "github-config"
       },
@@ -1091,7 +1085,6 @@
       "kind": "Secret",
       "metadata": {
         "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled",
           "kustomize.toolkit.fluxcd.io/ssa": "IfNotPresent"
         },
         "name": "brokered-github-credentials",

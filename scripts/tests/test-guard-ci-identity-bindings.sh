@@ -44,7 +44,7 @@ expect_refused() {
   esac
 }
 
-aws_dir="k8s/providers/hetzner/apps/aws"
+aws_dir="k8s/bases/infrastructure/tenants/aws"
 
 # A ClusterRoleBinding granting the CI identity.
 fresh_copy

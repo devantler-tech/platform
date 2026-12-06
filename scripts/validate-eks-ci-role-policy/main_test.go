@@ -137,6 +137,7 @@ func TestRenderAuthorizationLayersIncludesEveryProductionLayer(t *testing.T) {
 	wantOverlayPaths := []string{
 		"k8s/providers/hetzner/apps",
 		"k8s/providers/hetzner/infrastructure",
+		"k8s/providers/hetzner/infrastructure/tenants",
 		"k8s/providers/hetzner/infrastructure/controllers",
 		"k8s/providers/hetzner/github-tokens",
 		"k8s/clusters/prod/bootstrap",
@@ -266,7 +267,7 @@ spec:
 // releases, so the signature rule is its whole provenance boundary.
 func TestValidateUnifiReleaseSource(t *testing.T) {
 	manifestPath := filepath.Join(
-		"..", "..", "k8s", "providers", "hetzner", "apps", "unifi", "oci-repository.yaml",
+		"..", "..", "k8s", "bases", "infrastructure", "tenants", "unifi", "oci-repository.yaml",
 	)
 	contents, err := os.ReadFile(manifestPath)
 	if err != nil {

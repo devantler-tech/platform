@@ -1,0 +1,10 @@
+# The credential Secret and the refresher's permission to fill it.
+# Keep the create-only Secret under the apps owner so Flux can track it
+# without overwriting the token that the refresher writes.
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - secret.yaml
+  - role.yaml
+  - role-binding.yaml

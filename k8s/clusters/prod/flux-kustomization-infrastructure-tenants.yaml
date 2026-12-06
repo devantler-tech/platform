@@ -1,0 +1,62 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  # Production selects the AWS, UniFi, and GitHub infrastructure tenants.
+  name: infrastructure-tenants
+  namespace: flux-system
+spec:
+  interval: 60m
+  timeout: 10m
+  retryInterval: 2m
+  path: providers/__PROVIDER__/infrastructure/tenants
+  sourceRef:
+    kind: OCIRepository
+    name: flux-system
+  # The infrastructure layer installs the Crossplane providers and their APIs.
+  dependsOn:
+    - name: infrastructure
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: variables-base
+      - kind: ConfigMap
+        name: variables-cluster
+      - kind: Secret
+        name: variables-cluster
+  wait: true
+  # Register infrastructure tenants before apps. Independent tenant releases
+  # retain the same health isolation as the tenant registrations in apps.
+  healthCheckExprs:
+    - apiVersion: kustomize.toolkit.fluxcd.io/v1
+      kind: Kustomization
+      current: "true"
+    - apiVersion: source.toolkit.fluxcd.io/v1
+      kind: OCIRepository
+      inProgress: >-
+        !(has(metadata.labels) && 'platform.devantler.tech/tenant-source' in metadata.labels) &&
+        (!has(status.observedGeneration) || status.observedGeneration != metadata.generation ||
+        (has(status.conditions) && status.conditions.exists(c, c.type == 'Reconciling' && c.status == 'True')))
+      failed: >-
+        !(has(metadata.labels) && 'platform.devantler.tech/tenant-source' in metadata.labels) &&
+        has(status.conditions) && status.conditions.exists(c, c.type == 'Stalled' && c.status == 'True')
+      current: >-
+        (has(metadata.labels) && 'platform.devantler.tech/tenant-source' in metadata.labels) ||
+        (has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True'))
+    - apiVersion: source.toolkit.fluxcd.io/v1
+      kind: GitRepository
+      inProgress: >-
+        !(has(metadata.labels) && 'platform.devantler.tech/tenant-source' in metadata.labels) &&
+        (!has(status.observedGeneration) || status.observedGeneration != metadata.generation ||
+        (has(status.conditions) && status.conditions.exists(c, c.type == 'Reconciling' && c.status == 'True')))
+      failed: >-
+        !(has(metadata.labels) && 'platform.devantler.tech/tenant-source' in metadata.labels) &&
+        has(status.conditions) && status.conditions.exists(c, c.type == 'Stalled' && c.status == 'True')
+      current: >-
+        (has(metadata.labels) && 'platform.devantler.tech/tenant-source' in metadata.labels) ||
+        (has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True'))
+  prune: true
+  force: false

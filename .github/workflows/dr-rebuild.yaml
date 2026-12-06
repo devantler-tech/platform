@@ -307,7 +307,7 @@ jobs:
       - name: ⏳ Wait for Flux to settle
         id: wait_flux
         run: |
-          for k in bootstrap infrastructure-controllers infrastructure apps; do
+          for k in bootstrap infrastructure-controllers infrastructure infrastructure-tenants apps; do
             echo "Waiting for Kustomization ${k}..."
             kubectl -n flux-system wait "kustomization/${k}" \
               --for=condition=Ready --timeout=35m

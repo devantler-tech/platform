@@ -4,7 +4,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-kubectl kustomize "$repo_root/k8s/providers/hetzner/apps/khoist-documentation" >"$work/resources.yaml"
+kubectl kustomize "$repo_root/k8s/bases/apps/tenants/khoist-documentation" >"$work/resources.yaml"
 yq -o=json -I=0 '.' "$work/resources.yaml" | jq -s '.' >"$work/resources.json"
 # The source follows KHoist's own stable releases (ADR 0019) and trusts only its
 # own release workflow, cd.yaml, on a release tag (#6306).

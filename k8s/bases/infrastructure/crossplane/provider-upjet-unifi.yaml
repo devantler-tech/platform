@@ -6,7 +6,7 @@
 # the core HelmRelease in controllers/crossplane/ installs first — the same
 # controller-then-CR ordering as provider-upjet-github. Installing this provider
 # establishes the namespaced unifi CRDs the `unifi` app
-# (providers/hetzner/apps/unifi/) consumes. ghcr.io is the project's publish
+# (bases/infrastructure/tenants/unifi/) consumes. ghcr.io is the project's publish
 # registry and the trust root for every first-party image in this cluster.
 apiVersion: pkg.crossplane.io/v1
 kind: Provider

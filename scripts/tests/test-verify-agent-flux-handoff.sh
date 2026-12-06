@@ -216,7 +216,7 @@ export PATH="${work}/bin:${PATH}"
 export PLATFORM_MANIFEST_DIGEST=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 verify() {
-  ADOPTION_PHASE="${1}" ADOPTION_CASE="${2}" bash "${root}/scripts/verify-agent-flux-handoff.sh" \
+  ADOPTION_PHASE="${1}" ADOPTION_CASE="${2}" bash "${root}/scripts/verify-flux-handoff.sh" \
     "${1}" "${work}/snapshot"
 }
 
