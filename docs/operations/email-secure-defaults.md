@@ -209,6 +209,25 @@ recovery on the same issue when a later scheduled run finishes successfully.
 Use the Job log to distinguish configuration drift from a check that could
 not run. The issue contains the alert state and no mail configuration details.
 
+## Bookkeeper receipt routing
+
+On Stalwart 1.x, the private `bookkeeperReceiptRouting` setting opts the setup
+and drift check into receipt routing. The SMTP DATA scripts remove any supplied
+receipt marker. They add one for mail to the maintainer or a declared alias
+when the single From domain passes DMARC, has a verified DKIM signature from
+that exact domain, and passes the spam filter.
+
+The maintainer's mailbox rule uses the marker, the approved sender address,
+and a PDF attachment to copy the message to the receipt folder. Keep the
+existing personal filter in effect with a Sieve include. Activate the new
+script against the observed JMAP `ifInState` value, then verify the active script
+and the folder's read-only share. Bookkeeper independently verifies the
+original message signature and the attached PDF.
+
+For rollback, reactivate the previous personal script with a fresh state
+check before turning off receipt routing in the private settings. Keep the
+sender list and mailbox details in the approved private configuration.
+
 ## Other outgoing mail
 
 What the server sends outside besides a sender's own message (#6791). The replies,
