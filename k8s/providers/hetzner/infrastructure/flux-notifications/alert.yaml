@@ -52,7 +52,7 @@
 # The SAME defaulting applies to Kustomization, so it needs the same list: the
 # cluster Kustomizations live in flux-system, but every TENANT has its own
 # Kustomization in its own namespace (wedding-app, ascoachingogvaner,
-# github-config, unifi, aws). A bare `kind: Kustomization, name: "*"` would have
+# github-config, unifi, zitadel, aws). A bare `kind: Kustomization, name: "*"` would have
 # watched only flux-system and let a failing tenant reconcile pass silently —
 # exactly the failure mode this alert exists to catch.
 #
@@ -97,6 +97,9 @@ spec:
     - kind: Kustomization
       name: "*"
       namespace: world-at-ruin
+    - kind: Kustomization
+      name: "*"
+      namespace: zitadel
     - kind: HelmRelease
       name: "*"
       namespace: actual-budget
@@ -253,6 +256,9 @@ spec:
     - kind: OCIRepository
       name: "*"
       namespace: world-at-ruin
+    - kind: OCIRepository
+      name: "*"
+      namespace: zitadel
     # GitRepository is watched directly for the same reason (ADR 0019): `apps` no
     # longer waits on a tenant source, and a Kustomization keeps applying its cached
     # revision while its Git fetches fail. UniFi is the only GitRepository tenant.
