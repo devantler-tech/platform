@@ -68,8 +68,10 @@ Only the maintainer does this. Before it, the store answers 404 and the wrapper 
 
 It was made on 30 November and 1 December 2026 and held both times ([devantler-tech/monorepo#4940](https://github.com/devantler-tech/monorepo/issues/4940)):
 a run that was switched off ended, one with the switch closed was refused, and one bounded run was good in
-every line. Its scheduled runs are the check now: each ends with the outcome of the role's normal
+every line. Its schedules stay paused until devantler-tech/platform#7312 starts them with the final
+Agents. From then on each scheduled run is the check: it ends with the outcome of the role's normal
 work, the account's usage page shows it on the subscription, and the API workspace shows nothing.
+Until then, a run started by hand in kagent's UI is checked the same way.
 
 ## End the sign-in
 
