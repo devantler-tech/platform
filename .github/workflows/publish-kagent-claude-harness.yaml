@@ -123,6 +123,8 @@ jobs:
             test "$(command -v codex)" = /usr/local/sbin/codex
             grep -Fxq "model_reasoning_effort = \"xhigh\"" /etc/codex/config.toml
             test ! -w /etc/codex/config.toml
+            test "$(readlink /etc/codex/requirements.toml)" = /tmp/codex-requirements.toml
+            test ! -e /etc/codex/requirements.toml
             if refusal=$(LANE_MEMORY_STORE_ORIGIN= codex app-server --strict-config --stdio </dev/null 2>&1); then
               exit 1
             fi

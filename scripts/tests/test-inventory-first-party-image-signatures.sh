@@ -308,6 +308,7 @@ expected_globs="$(printf '%s\n' \
   'ghcr.io/devantler-tech/platform-longhorn-fio' \
   'ghcr.io/devantler-tech/platform-mail-submission' \
   'ghcr.io/devantler-tech/platform-alert-publisher' \
+  'ghcr.io/devantler-tech/provider-umami' \
   'ghcr.io/devantler-tech/*')"
 if [ "$real_globs" != "$expected_globs" ]; then
   echo "FAIL  the real image routes differ from the expected order"
@@ -575,6 +576,40 @@ elif [ -z "$talos_issuer" ] || [ "$talos_issuer" = "null" ] || [ "$talos_issuer"
   failures=$((failures + 1))
 else
   echo "ok    provider identity: Talos and Kyverno carry the same regex and issuer"
+fi
+
+# The native Umami provider (platform#7332) is not a provider-upjet-* package, so Talos names it in a
+# rule of its own. That rule must carry the same identity and issuer as Kyverno's provider attestor,
+# and the shared identity must accept only the provider repositories' own publisher.
+umami_identity="$(yq -r '.rules[] | select(.image == "ghcr.io/devantler-tech/provider-umami") | .keyless.subjectRegex' "$real")"
+umami_issuer="$(yq -r '.rules[] | select(.image == "ghcr.io/devantler-tech/provider-umami") | .keyless.issuer' "$real")"
+if [ -z "$umami_identity" ] || [ "$umami_identity" = "null" ] || [ "$umami_identity" != "$kyverno_identity" ] ||
+  [ -z "$umami_issuer" ] || [ "$umami_issuer" = "null" ] || [ "$umami_issuer" != "$kyverno_issuer" ]; then
+  echo "FAIL  the Umami provider rule differs from the Kyverno provider identity"
+  echo "        talos:   ${umami_identity} (${umami_issuer})"
+  echo "        kyverno: ${kyverno_identity} (${kyverno_issuer})"
+  failures=$((failures + 1))
+else
+  echo "ok    provider identity: the Umami provider rule carries the same regex and issuer"
+fi
+repository_failures=0
+for tc in 'accept provider-umami' 'accept provider-upjet-unifi' 'reject provider-umami-other' \
+  'reject provider-umamix' 'reject umami' 'reject provider-upjet-' 'reject platform'; do
+  want="${tc%% *}"
+  repository="${tc##* }"
+  if grep -Eq "$umami_identity" <<<"https://github.com/devantler-tech/${repository}/.github/workflows/publish-provider-package.yml@refs/tags/v1.0.0"; then
+    got=accept
+  else
+    got=reject
+  fi
+  if [ "$got" != "$want" ]; then
+    echo "FAIL  provider identity should ${want} the ${repository} repository, got ${got}"
+    repository_failures=$((repository_failures + 1))
+  fi
+done
+failures=$((failures + repository_failures))
+if [ "$repository_failures" -eq 0 ]; then
+  echo "ok    provider identity: only the provider repositories' publisher"
 fi
 
 # The identity above only binds anything if Kyverno actually ROUTES provider-upjet-* images to that

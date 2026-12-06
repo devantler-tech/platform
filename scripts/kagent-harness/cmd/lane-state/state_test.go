@@ -374,6 +374,10 @@ func TestArchiveCannotReadOrWriteOutsideState(t *testing.T) {
 
 type testStore struct {
 	url                    string
+	folder                 string
+	object                 string
+	name                   string
+	log                    *eventLog
 	archive                []byte
 	owner                  string
 	token                  string
@@ -388,7 +392,7 @@ type testStore struct {
 
 func newTestStore(t *testing.T) *testStore {
 	t.Helper()
-	store := &testStore{token: fmt.Sprintf("<%d>", time.Now().Add(-2*time.Minute).Unix())}
+	store := &testStore{token: fmt.Sprintf("<%d>", time.Now().Add(-2*time.Minute).Unix()), folder: stateFolder, object: stateObject, name: "memory"}
 	server := httptest.NewServer(http.HandlerFunc(store.serve))
 	t.Cleanup(server.Close)
 	store.url = server.URL
@@ -420,9 +424,10 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		s.locked, s.endless = false, false
 		s.releases++
+		s.record("release")
 		w.WriteHeader(http.StatusNoContent)
 	case http.MethodGet:
-		if r.URL.Path != "/memory/state.tar" || !s.locked {
+		if r.URL.Path != s.object || !s.locked {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -432,7 +437,7 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = w.Write(s.archive)
 	case http.MethodPut:
-		if !s.endless || r.URL.Path != "/memory/state.tar" || r.Header.Get("If") != "("+s.token+")" {
+		if !s.endless || r.URL.Path != s.object || r.Header.Get("If") != "("+s.token+")" {
 			w.WriteHeader(http.StatusLocked)
 			return
 		}
@@ -447,6 +452,7 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		s.archive = data
 		s.writes++
+		s.record("save")
 		w.WriteHeader(http.StatusCreated)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -454,7 +460,7 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *testStore) lock(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/memory/" {
+	if r.URL.Path != s.folder {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -472,6 +478,7 @@ func (s *testStore) lock(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.locked, s.owner = true, payload.Owner
+		s.record("lock")
 	}
 	timeout := r.Header.Get("Timeout")
 	s.endless = timeout == "Infinite"
@@ -488,4 +495,27 @@ type cancelOnWrite context.CancelFunc
 func (c cancelOnWrite) Write(data []byte) (int, error) {
 	c()
 	return len(data), nil
+}
+
+// eventLog records what two stores saw, in order, so a test can tell which
+// lease a run took first.
+type eventLog struct {
+	mu     sync.Mutex
+	events []string
+}
+
+func (l *eventLog) list() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.events...)
+}
+
+// record is called with the store's own lock held.
+func (s *testStore) record(event string) {
+	if s.log == nil {
+		return
+	}
+	s.log.mu.Lock()
+	s.log.events = append(s.log.events, s.name+" "+event)
+	s.log.mu.Unlock()
 }

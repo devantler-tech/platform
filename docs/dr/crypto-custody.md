@@ -19,7 +19,7 @@ and [openbao.md](openbao.md) (OpenBao-specific DR).
 | -------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------ | ----------------------------------------------------------------- |
 | **SOPS Age private keys**  | decrypt every `*.enc.yaml` in this repo (per-env)                  | decrypt all committed secrets — rotate underlying values     | re-encrypt every `*.enc.yaml` with a new recipient                |
 | **Talos cluster PKI**      | issue node certs, sign kubelet/etcd identities, bootstrap workers  | impersonate any cluster component                            | full cluster rebuild — re-runs of `ksail cluster create`          |
-| **OpenBao unseal key**     | decrypt the OpenBao master key (which encrypts every KV entry)     | unseal OpenBao and read every secret                         | open the newest locked copy in the recovery bucket, taken at or before the snapshot being restored (`scripts/open-openbao-unseal-copy.sh`, see [openbao.md](openbao.md)); while a Velero backup still holds the `openbao-unseal` Secret, that is a second copy; if every copy is gone, re-initialize OpenBao and re-seed the KV (existing encrypted data is unrecoverable) |
+| **OpenBao unseal key**     | decrypt the OpenBao master key (which encrypts every KV entry)     | unseal OpenBao and read every secret                         | open the newest locked copy in the recovery bucket, taken at or before the snapshot being restored (`scripts/open-openbao-unseal-copy.sh`, see [openbao.md](openbao.md)); Velero leaves the `openbao-unseal` Secret out of its backups; if every copy is gone, re-initialize OpenBao and re-seed the KV (existing encrypted data is unrecoverable) |
 | **OpenBao root token**     | bypass every OpenBao policy                                        | full control of OpenBao                                      | re-mint with the unseal key (`bao operator generate-root`); if both are gone, re-initialize OpenBao |
 | **cosign signing identity**| sign the platform OCI artifact published to GHCR                   | publish artifacts the cluster will trust as ours             | re-sign on next CI run (no on-disk key — see below)               |
 | **Hetzner Cloud token**    | provision / destroy nodes; reconfigure Cloud LB and firewall       | destroy infrastructure; pivot via the LB                     | mint a new one in the Hetzner console; rotate `HCLOUD_TOKEN`      |
@@ -260,7 +260,8 @@ completeness:
 - **Unseal key** is a Shamir 1-of-1 share stored in the `openbao-unseal`
   Kubernetes Secret. The **Lock OpenBao Unseal Key** workflow keeps a copy
   locked to the recovery key in the recovery bucket, and a rebuild restores
-  the Secret from it. Velero still backs the Secret up as well.
+  the Secret from it. The Secret carries `velero.io/exclude-from-backup`, so
+  new Velero backups leave the keys out; older backups age out after 14 days.
 - **Root token** is stored in the same Secret; it should be revoked after
   every cluster bootstrap and re-minted only on demand via the unseal key.
 - Future direction (planned in Phase 1.4 of the hardening series): migrate
