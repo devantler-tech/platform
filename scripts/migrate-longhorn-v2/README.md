@@ -829,6 +829,23 @@ only that PV's reclaim policy, and reads the same binding back. Keep the
 retained provider volume until the workload has passed its V2 recovery and
 application checks.
 
+## Retire metadata for a missing Hetzner disk
+
+The two fixed scopes are `spire` for the disabled SPIRE datastore and
+`openbao` for the superseded snapshot claim. Run
+`observe-absent-provider-metadata:<scope>` on current reviewed main. The
+observation checks the retained claim and PV, checks for consumers and
+attachments, and requires Hetzner to confirm the exact disk is absent.
+The OpenBao scope also checks the active V2 snapshot archive and its latest
+successful scheduled job.
+
+Use the observation digest with `retire-absent-provider-metadata:<scope>:<digest>`.
+The workflow preserves a checkpoint with the original identities, removes the
+unused claim, and confirms that the same PV is released with the Retain policy
+before removing its metadata. Each Kubernetes deletion uses a dry run and exact
+UID and resource version preconditions. Success requires provider absence, both
+metadata records gone and the original checkpoint still present.
+
 ## Move the first Coroot ClickHouse member to V2
 
 1. Run `observe-coroot-v2-clickhouse` for the two serving provider-backed

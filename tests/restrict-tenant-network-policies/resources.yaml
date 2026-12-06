@@ -218,7 +218,7 @@ spec:
         - matchPattern: "*"
 ---
 # ── ADMIT cases: ordinary additive tenant allow-lists ─────────────────────────
-# Modelled on a real in-repo policy (apps/umami/cilium-network-policy.yaml):
+# Modelled on infrastructure/umami/cilium-network-policy.yaml:
 # a constrained cross-namespace source plus a port restriction.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
