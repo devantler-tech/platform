@@ -544,12 +544,15 @@ jobs:
           set -euo pipefail
           if [[ "${LONGHORN_V2_OPERATION}" == inventory-v1-runtime ||
                 "${LONGHORN_V2_OPERATION}" == observe-fleetdm-mysql-v2 ||
+                "${LONGHORN_V2_OPERATION}" == observe-cnpg-proof-retirement ||
                 "${LONGHORN_V2_OPERATION}" == resume-fleetdm-mysql-v2 ]]; then
             source_sha="$(bash .github/scripts/select-longhorn-runtime-inventory-source.sh)"
             ./scripts/verify-prod-recovery-source.sh "${source_sha}"
             printf 'sha=%s\n' "${source_sha}" >>"${GITHUB_OUTPUT}"
             if [[ "${LONGHORN_V2_OPERATION}" == inventory-v1-runtime ]]; then
               printf 'LONGHORN_RUNTIME_INVENTORY_SOURCE=BOUND sha=%s\n' "${source_sha}"
+            elif [[ "${LONGHORN_V2_OPERATION}" == observe-cnpg-proof-retirement ]]; then
+              printf 'LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
             elif [[ "${LONGHORN_V2_OPERATION}" == resume-fleetdm-mysql-v2 ]]; then
               printf 'LONGHORN_FLEETDM_RESUME_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
             else
@@ -643,6 +646,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LONGHORN_RUNTIME_INVENTORY_SOURCE: ${{ steps.recovery-source.outputs.sha }}
           LONGHORN_FLEETDM_OBSERVATION_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+          LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE: ${{ steps.recovery-source.outputs.sha }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Verify the confirmed orphaned SPIRE storage record
         if: ${{ inputs.operation == 'observe-orphaned-spire-storage' || inputs.operation == 'retire-orphaned-spire-storage' }}

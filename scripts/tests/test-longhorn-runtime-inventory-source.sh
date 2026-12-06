@@ -75,6 +75,24 @@ export LONGHORN_V2_OPERATION=observe-fleetdm-mysql-v2 LONGHORN_V2_CONFIRM=observ
 [[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
 printf 'PASS: FleetDM can observe the current main after an unrelated queued change\n'
 git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+
+export LONGHORN_V2_OPERATION=observe-cnpg-proof-retirement LONGHORN_V2_DATABASE=customer-identity-db
+export LONGHORN_V2_CONFIRM=observe-cnpg-proof-retirement:customer-identity-db
+[[ "$(select_source)" == "$current" ]]
+[[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
+printf 'PASS: database proof observation follows an unrelated signed change\n'
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+export LONGHORN_V2_CONFIRM=observe-cnpg-proof-retirement:umami-db
+must_refuse "a database proof confirmation for a different database"
+export LONGHORN_V2_DATABASE=substrate-db LONGHORN_V2_CONFIRM=observe-cnpg-proof-retirement:substrate-db
+must_refuse "a database that has no isolated retirement proof"
+export LONGHORN_V2_OPERATION=retire-cnpg-proof LONGHORN_V2_DATABASE=customer-identity-db
+retirement_digest=$(printf 'a%.0s' {1..64})
+export LONGHORN_V2_CONFIRM=retire-cnpg-proof:customer-identity-db:$retirement_digest
+must_refuse "a database proof retirement writer"
+unset LONGHORN_V2_DATABASE
+export LONGHORN_V2_OPERATION=observe-fleetdm-mysql-v2 LONGHORN_V2_CONFIRM=observe-fleetdm-mysql-v2
+
 printf 'workerCapacity: 20\n' >"$upstream/ksail.prod.yaml"
 git -C "$upstream" add -- ksail.prod.yaml
 git -C "$upstream" commit -qm capacity-change
@@ -127,6 +145,10 @@ git -C "$upstream" commit -qm library-change
 must_refuse "changed inventory dependencies"
 export LONGHORN_V2_OPERATION=observe-fleetdm-mysql-v2 LONGHORN_V2_CONFIRM=observe-fleetdm-mysql-v2
 must_refuse "changed FleetDM observation dependencies"
+export LONGHORN_V2_OPERATION=observe-cnpg-proof-retirement LONGHORN_V2_DATABASE=wedding-db
+export LONGHORN_V2_CONFIRM=observe-cnpg-proof-retirement:wedding-db
+must_refuse "changed database proof observation dependencies"
+unset LONGHORN_V2_DATABASE
 export LONGHORN_V2_OPERATION=inventory-v1-runtime LONGHORN_V2_CONFIRM=inventory-v1-runtime
 
 git -C "$upstream" restore --source="$original" internal/runtime/input.txt

@@ -188,7 +188,7 @@ func main() {
 			if operation == observeCNPGProofRetirementOperation {
 				c := client{run: cnpgProofRetirementReadCommand, context: "admin@prod"}
 				var phase string
-				digest, phase, err = observeCNPGProofRetirement(ctx, c, target, source, run)
+				digest, phase, err = observeCNPGProofRetirement(ctx, c, target, os.Getenv("LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE"), run)
 				if err == nil {
 					fmt.Printf("CNPG_PROOF_RETIREMENT=OBSERVED database=%s phase=%s digest=%s writes=0\n", target, phase, digest)
 					return
