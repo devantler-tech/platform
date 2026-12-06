@@ -57,7 +57,10 @@ unset OPENBAO_RECOVERY_AGE_KEY
 # rebuild restores them. The root token adds nothing for whoever can open the
 # copy: the unseal key alone can make a new root token.
 stage=unseal-key
-kubectl -n openbao --request-timeout=25s get secret openbao-unseal -o json >"$work/secret.json" 2>/dev/null || fail
+# Pin the production context: the kubeconfig's current context could name
+# another cluster, whose key would then be locked as production's.
+kubectl --context=admin@prod -n openbao --request-timeout=25s get secret openbao-unseal -o json \
+  >"$work/secret.json" 2>/dev/null || fail
 jq -cjS 'select(.apiVersion=="v1" and .kind=="Secret" and .metadata.name=="openbao-unseal" and
     .metadata.namespace=="openbao" and .metadata.deletionTimestamp==null) |
   .data | {"unseal-key": (.["unseal-key"] | @base64d), "root-token": (.["root-token"] | @base64d)} |

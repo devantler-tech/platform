@@ -39,7 +39,8 @@ write_config() {
 cat >"$bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 [[ -z ${FAKE_FAIL_KUBECTL:-} ]] || exit 1
-[[ "$*" == "-n openbao --request-timeout=25s get secret openbao-unseal -o json" ]] || exit 3
+# Only the production context's Secret: a read without the pin exits 3.
+[[ "$*" == "--context=admin@prod -n openbao --request-timeout=25s get secret openbao-unseal -o json" ]] || exit 3
 printf '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"openbao-unseal","namespace":"openbao"},"data":{"unseal-key":"%s","root-token":"%s"}}\n' \
   "$(printf '%s' "$FAKE_UNSEAL" | base64 | tr -d '\n')" \
   "$(printf '%s' "${FAKE_ROOT-s.RootTokenFixture0123}" | base64 | tr -d '\n')"
