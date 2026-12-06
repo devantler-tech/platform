@@ -83,10 +83,15 @@ check anthropic-proxy "${agents}/claude-api/deployment-anthropic-proxy.yaml" \
 check model-proxy "${agents}/model-proxy/deployment.yaml" \
   "${agents}/model-proxy/config-map.yaml" openai-authorization openai.yaml
 
-# The OpenAI proxy carries its token only on model calls and reads of the model list. Envoy runs
+# The OpenAI proxy carries its token only on model calls and reads of the model list. No header
+# may choose another project or turn a model call into another method. Envoy runs
 # the shipped routes with every upstream replaced by a stand-in answer; a request that reaches for
 # another endpoint, with a dot segment, an encoded slash, a lookalike path or another method, must
 # not get one. The requests that may pass show that the stand-in answers, so a refusal means something.
+removed="$(yq '.data["envoy.yaml"]' "${agents}/model-proxy/config-map.yaml" |
+  yq -o=json -I=0 '[.. | select(tag == "!!map" and has("request_headers_to_remove")) | .request_headers_to_remove]')"
+[[ "${removed}" == '[["openai-organization","openai-project","x-http-method-override","x-http-method","x-method-override"]]' ]] ||
+  fail "model-proxy: a header that chooses another project or method reaches OpenAI: ${removed}"
 routes="${work}/routes"
 mkdir -p "${routes}"
 yq '.data["envoy.yaml"]' "${agents}/model-proxy/config-map.yaml" |

@@ -187,8 +187,8 @@ match the cluster's.
 **When the two names differ** every exchange is rejected (HTTP 401). A running Anthropic proxy
 stays ready, but one that starts anew never does, so the `apps` layer is not ready
 and every production deploy waits for it, the one that would fix the name too.
-Restore the registered name in the Claude Console first: the proxy then starts by
-itself and deploys go through again. The shared model proxy starts on a placeholder
+Restore the registered name in the Claude Console first, then restart the proxy
+(step 4 below), and deploys go through again. The shared model proxy starts on a placeholder
 token instead, so an OpenAI rejection fails only the OpenAI model calls.
 
 **Re-register the issuer's keys after anything that replaces the cluster secret
@@ -213,7 +213,14 @@ make no model calls, and the token broker refuses the platform's own workloads
    Provider), replace the `platform` provider's uploaded keys with the same JWKS.
    Its issuer and audience (`https://api.openai.com/v1`) and the mapping's subject
    (`system:serviceaccount:kagent-credentials:model-proxy`) stay as they are.
-4. Confirm each proxy's token refresher logs a successful exchange: the
+4. Restart both proxies, so each exchanges at once. After a rejection a refresher
+   waits for its next identity token, which can take most of an hour:
+
+   ```sh
+   kubectl -n kagent-credentials rollout restart deployment/anthropic-proxy deployment/model-proxy
+   ```
+
+5. Confirm each proxy's token refresher logs a successful exchange: the
    anthropic-proxy's, and the model-proxy's `exchanged a rotated identity token`.
 
 **The token broker's gate pins the same public key**, as `local_jwks` of the

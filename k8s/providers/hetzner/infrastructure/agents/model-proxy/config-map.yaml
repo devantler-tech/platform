@@ -62,15 +62,17 @@ data:
             fi
             break
           fi
-          # Any other answer means OpenAI judged the token: wait for the next
-          # rotation rather than present it again. A failed connection, a rate
-          # limit or a server error did not judge it, so the same token is tried
-          # again until it is judged or rotated.
+          # A complete 4xx answer other than a rate limit means OpenAI judged the
+          # token: wait for the next rotation rather than present it again.
+          # Anything else did not judge it, a connection that failed or broke off
+          # after the status line included, so the same token is tried again
+          # until it is judged or rotated.
           echo "token exchange failed (curl $status, HTTP $code): $(printf '%s' "$payload" | jq -c '{error, error_description}' 2>/dev/null || true)" >&2
-          case "$code" in
-            000 | 429 | 5[0-9][0-9]) ;;
-            *) exchanged=$jwt; break ;;
-          esac
+          if [ "$status" -eq 0 ] && [ "$code" != 429 ]; then
+            case "$code" in
+              4[0-9][0-9]) exchanged=$jwt; break ;;
+            esac
+          fi
           [ "$attempt" -lt 3 ] || break
           sleep $((attempt * 10))
         done
@@ -106,7 +108,14 @@ data:
                       virtual_hosts:
                         - name: openai
                           domains: ["*"]
-                          request_headers_to_remove: [openai-organization, openai-project]
+                          # No header may choose another project or turn a model call
+                          # into another method.
+                          request_headers_to_remove:
+                            - openai-organization
+                            - openai-project
+                            - x-http-method-override
+                            - x-http-method
+                            - x-method-override
                           # Only the model APIs carry the token: no file, batch,
                           # fine-tuning or other endpoint of the project. The model
                           # list and a model are only read, and a model call is only
