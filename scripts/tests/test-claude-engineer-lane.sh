@@ -82,8 +82,7 @@ object AgentTemplate claude-subscription | holds 'the template uses another plug
   and .spec.plugins == [{"source": {"oci": $image, "path": "opt/agent-plugins/agentic-engineering"}}]
   and .spec.systemPromptFrom == {"name": "agent-context", "key": "system-prompt"}
 ' --arg image "${image}"
-[[ "$(yq -N 'select(.kind == "Agent" or .kind == "AgentTemplate" or .kind == "Harness") | .kind + "/" + .metadata.name' "${work}/rendered.yaml" | sort | paste -sd ' ' -)" == \
-  'Agent/agent-improver-claude-subscription Agent/agentic-engineer-claude-subscription AgentTemplate/claude-subscription Harness/claude-subscription' ]] ||
+[[ "$(yq -N 'select(.kind == "Agent" or .kind == "AgentTemplate" or .kind == "Harness") | .kind + "/" + .metadata.name' "${work}/rendered.yaml" | sort | paste -sd ' ' -)" == 'Agent/agent-improver-claude-subscription Agent/agentic-engineer-claude-subscription AgentTemplate/claude-subscription Harness/claude-subscription' ]] ||
   fail 'the lane has another Agent, template or harness than its two roles share'
 
 # The aggregate build can resolve names differently from an individual binding.
