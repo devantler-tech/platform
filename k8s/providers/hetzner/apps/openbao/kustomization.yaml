@@ -13,4 +13,16 @@ resources:
   - vault-dynamic-secret.yaml
   - external-secret.yaml
   - provider-config.yaml
+  # One file per policy. Each name is also granted, by name, in the Job's
+  # `openbao-crossplane` policy; a test keeps the two lists equal.
+  - policy-app-actual-budget-readonly.yaml
+  - policy-app-ascoachingogvaner-readonly.yaml
+  - policy-app-ascoachingogvaner.yaml
+  - policy-app-customer-identity-readonly.yaml
+  - policy-app-fleetdm-readonly.yaml
+  - policy-app-umami-db-readonly.yaml
+  - policy-app-umami-readonly.yaml
+  - policy-app-wedding-app.yaml
+  - policy-app-wedding-readonly.yaml
   - policy-infra-unifi-readonly.yaml
+  - policy-umami-db-rotator.yaml
