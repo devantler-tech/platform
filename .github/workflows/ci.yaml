@@ -323,6 +323,8 @@ jobs:
               - '.github/workflows/lock-openbao-unseal-key.yaml'
               - 'scripts/lock-openbao-unseal-key.sh'
               - 'scripts/tests/test-lock-openbao-unseal-key.sh'
+              - 'scripts/seed-openbao-recovery-credential.sh'
+              - 'scripts/tests/test-seed-openbao-recovery-credential.sh'
               - 'internal/emailreaderinputs/**'
               - 'scripts/run-openbao-backup-sandbox.sh'
               - 'scripts/tests/test-openbao-standby-canary.sh'
@@ -2190,6 +2192,15 @@ jobs:
         run: |
           shellcheck -x scripts/lock-openbao-unseal-key.sh scripts/tests/test-lock-openbao-unseal-key.sh
           bash scripts/tests/test-lock-openbao-unseal-key.sh
+
+      - name: 🔐 Validate the rebuild's snapshot bucket credential seed
+        if: needs.changes.outputs.k8s == 'true'
+        # A rebuild gives the fresh OpenBao the recovery bucket's credential
+        # before it waits on vault-snapshot-r2, never on a command line, and
+        # fails closed at every stage.
+        run: |
+          shellcheck -x scripts/seed-openbao-recovery-credential.sh scripts/tests/test-seed-openbao-recovery-credential.sh
+          bash scripts/tests/test-seed-openbao-recovery-credential.sh
 
       - name: 🔐 Validate the shared release-asset download
         if: needs.changes.outputs.k8s == 'true'

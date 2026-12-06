@@ -249,7 +249,7 @@ spec:
                 echo "vault-snapshot-r2 Secret not synced yet -- skipping snapshot"
                 stop_fetch
               fi
-              # ${r2_endpoint}/${r2_bucket} are Flux post-build substitutions
+              # ${r2_endpoint}/${r2_recovery_bucket} are Flux post-build substitutions
               # (Cloudflare R2 in prod, in-cluster MinIO locally) -- the same vars
               # the vault-snapshot CronJob/init-job use to MIRROR; here we READ.
               mc alias set backup "${r2_endpoint}" \
@@ -257,14 +257,14 @@ spec:
               # Newest by name (openbao-YYYYMMDD-HHMMSS.snap sorts chronologically).
               LATEST="$DR_SNAPSHOT_NAME"
               if [ "$STRICT_RESTORE" = false ]; then
-                LATEST=$(mc ls "backup/${r2_bucket}/openbao-snapshots/" 2>/dev/null \
+                LATEST=$(mc ls "backup/${r2_recovery_bucket}/openbao-snapshots/" 2>/dev/null \
                   | awk '$NF ~ /^openbao-[0-9]{8}-[0-9]{6}\.snap$/ {print $NF}' | sort | tail -n1)
               fi
               if [ -z "$LATEST" ]; then
                 echo "No snapshot in the mirror yet -- nothing to fetch."
                 stop_fetch
               fi
-              mc cp "backup/${r2_bucket}/openbao-snapshots/$LATEST" "/snapshots/$LATEST" || discard_snapshot
+              mc cp "backup/${r2_recovery_bucket}/openbao-snapshots/$LATEST" "/snapshots/$LATEST" || discard_snapshot
               test -s "/snapshots/$LATEST" || discard_snapshot
               if [ "$STRICT_RESTORE" = true ]; then
                 printf '%s  %s\n' "$DR_SNAPSHOT_SHA256" "/snapshots/$LATEST" | sha256sum -c - || discard_snapshot
