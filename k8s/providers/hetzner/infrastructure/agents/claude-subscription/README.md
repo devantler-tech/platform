@@ -13,7 +13,8 @@ starts only while that issue is open, and one under way ends within about a minu
 read, no run starts, and one under way ends only after ten checks, some ten to fifteen minutes: cancel it
 in kagent's UI then. Nothing has to be deployed, and reopening it lets the lane run again.
 
-This stops the agent. It does not end a copy of the sign-in, nor a process that a run's command started
+This stops the agent, unless a run's command stopped the watch first: for a run you suspect, cancel it in
+kagent's UI too. It does not end a copy of the sign-in, nor a process that a run's command started
 apart from the run (*What cannot be prevented*); for those, see *End the sign-in*.
 
 ## What keeps it in
@@ -51,11 +52,13 @@ apart from the run (*What cannot be prevented*); for those, see *End the sign-in
 - Such a command can also start a process apart from the run, without the run's mark. Closing the switch
   and kagent's cancel do not end it: it keeps the sign-in and what the gateway allows, and a snapshot
   keeps it. *End the sign-in* takes the subscription from it; the rest lasts as long as its sandbox.
-- The project's settings are checked when a run starts, and Claude Code reads them a little later.
-  A process an earlier run left behind can change them in between, and a command can change them
-  during a run; whether Claude Code applies such a change then is not documented. A variable or key
-  helper put there could point a run at another key or address. No key of ours is in the sandbox,
-  and the sign-in can already leave as the first point says.
+- Such a command can also stop the watch that ends a run when the switch closes, so closing the switch
+  may not end that run. Cancel it in kagent's UI too.
+- The project's settings are checked when a run starts. A process an earlier run left behind can
+  change them before Claude Code reads them, and a command can change them during a run: Claude Code
+  applies such a change, a variable or key helper included, to the running session (its settings
+  documentation says so). So a run can point itself at another key or address. No key of ours is in
+  the sandbox, and the sign-in can already leave as the first point says.
 - A request to Anthropic can ask its servers to fetch an address or call a tool. That is part of the
   one service the run cannot do without, so what a run knows could leave that way.
 - GitHub is a listed host. Today the run can only read there. Once it may write, what it knows can be

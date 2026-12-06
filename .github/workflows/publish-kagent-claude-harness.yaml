@@ -132,10 +132,10 @@ jobs:
             test -z "${ANTHROPIC_API_KEY:-}"'
 
       - name: Set up the repository Go toolchain
-        if: matrix.target == 'claude' || matrix.target == 'canary-gate'
+        if: matrix.target == 'canary-gate'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: ${{ matrix.target == 'canary-gate' && 'scripts/kagent-harness/runtime-services/go.mod' || 'go.mod' }}
+          go-version-file: scripts/kagent-harness/runtime-services/go.mod
           cache: false
 
       - name: Verify the native Claude API canary gate

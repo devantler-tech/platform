@@ -439,7 +439,7 @@ fi
 # ended too: a snapshot would keep it. A later turn has another mark. When kagent
 # cancels a run it kills the whole group, this included, and leaves nothing to end.
 # A process a command started without the mark is not found, and it outlives both;
-# the README says so (What cannot be prevented).
+# a command can also stop this watch. The README says so (What cannot be prevented).
 lane_mark="$$-$(date -u +%s)"
 lane_pid=$$
 lane_watch() {
