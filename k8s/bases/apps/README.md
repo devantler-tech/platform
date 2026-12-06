@@ -11,7 +11,6 @@ A folder that it does not list is not included by this base.
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | [`actual-budget/`](actual-budget)                     | Active. Can also be switched on locally.                                                    |
 | [`ascoachingogvaner/`](ascoachingogvaner)             | Active in production only. Tenant: its manifests ship from its own repository.              |
-| [`data-product-controller/`](data-product-controller) | Active in production only.                                                                  |
 | [`github-config/`](github-config)                     | Active in production only. See [GitHub management](../../../docs/github-management.md).     |
 | [`homepage/`](homepage)                               | Active. Can also be switched on locally.                                                    |
 | [`umami/`](umami)                                     | Active in production only; its database needs production storage.                           |

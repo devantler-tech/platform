@@ -11,6 +11,8 @@ resources:
   # The releases depend on the databases, certificates and secrets in this stage.
   - ../../../bases/infrastructure/substrate/
   - ../../../bases/infrastructure/kagent/
+  # Production-only controller and routes reconcile alongside the Gateway.
+  - ../../../bases/infrastructure/controllers/khoist/
   - agents/
   # Verify the copied sign-in with a separate Job that Flux can prune on rollback.
   - agents/codex-subscription/probe-v2/
@@ -185,6 +187,8 @@ components:
   - ../../../bases/components/helmrelease-drift-detection
   - ../../../bases/components/helmrelease-flux-defaults
   - ../../../bases/components/longhorn-v1-workload-headroom
+  # Remove after the temporary migration placement retires (#6432).
+  - ../../../bases/components/longhorn-v2-client-probe-headroom
 patches:
   # Temporary rollout headroom for the storage migration (#6073). This
   # single-writer metrics collector keeps its existing Recreate strategy.
