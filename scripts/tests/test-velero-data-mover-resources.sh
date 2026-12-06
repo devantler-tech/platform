@@ -159,6 +159,12 @@ store_keys="$(yq -N -e '
   .spec.template.spec.initContainers[] | select(.name == "store-keys") | .command[2]
 ' "${rendered_infrastructure}")" || fail 'the vault-config store-keys script could not be read'
 readonly store_keys
+if ! yq -N -o=json -I0 '
+  select(.kind == "Job" and .metadata.namespace == "openbao" and .metadata.name == "vault-config") |
+  .spec.template.spec.initContainers[] | select(.name == "store-keys") | .command[0:2]
+' "${rendered_infrastructure}" | jq -e -s '. == [["/bin/sh", "-ec"]]' >/dev/null; then
+  fail 'the vault-config store-keys script must stop on its first failed command'
+fi
 if [[ "$(grep -F -x -A1 'kubectl -n openbao label secret openbao-unseal \' <<<"${store_keys}")" != \
   "$(printf '%s\n%s' 'kubectl -n openbao label secret openbao-unseal \' \
     '  velero.io/exclude-from-backup=true --overwrite >/dev/null')" ]]; then
