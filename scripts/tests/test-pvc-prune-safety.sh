@@ -35,7 +35,7 @@ render_protected_resources() {
   for overlay in bootstrap infrastructure/controllers infrastructure infrastructure/tenants apps; do
     # Older base revisions reconciled infrastructure tenants under apps.
     if [[ "${tree}" == "${temp_dir}/base" && "${overlay}" == infrastructure/tenants &&
-          ! -d "${tree}/k8s/providers/hetzner/${overlay}" ]]; then
+      ! -d "${tree}/k8s/providers/hetzner/${overlay}" ]]; then
       continue
     fi
     overlay_slug="${overlay//\//-}"

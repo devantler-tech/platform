@@ -3,7 +3,7 @@
 # Flux owners and compare their UIDs after reconciliation.
 set -euo pipefail
 
-if [[ ( $# != 2 && $# != 3 ) || ("$1" != before-publish && "$1" != after-reconcile) ]]; then
+if [[ ($# != 2 && $# != 3) || ("$1" != before-publish && "$1" != after-reconcile) ]]; then
   printf 'Usage: %s <before-publish|after-reconcile> <snapshot-file> [agents|infrastructure-tenants]\n' "$0" >&2
   exit 2
 fi
@@ -171,7 +171,10 @@ fi
 case "${3:-agents}" in
   agents) cohorts=(kagent-crds substrate-crds agents) ;;
   infrastructure-tenants) cohorts=(infrastructure-tenants) ;;
-  *) printf "Unknown Flux handoff group\n" >&2; exit 2 ;;
+  *)
+    printf "Unknown Flux handoff group\n" >&2
+    exit 2
+    ;;
 esac
 
 for cohort in "${cohorts[@]}"; do
