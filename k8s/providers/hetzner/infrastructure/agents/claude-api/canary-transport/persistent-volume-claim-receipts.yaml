@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: claude-api-canary-receipts
+  namespace: agentic-engineer
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  storageClassName: longhorn-v2
+  accessModes: [ReadWriteOncePod]
+  resources:
+    requests:
+      storage: 1Gi

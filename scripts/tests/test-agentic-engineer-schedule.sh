@@ -118,6 +118,7 @@ case "${method}" in
     ;;
   ListScheduledRuns) reply="${dir}/list-$(grep -c '^ListScheduledRuns$' "${dir}/calls").json" ;;
   CreateScheduledRun) reply="${dir}/create.json" ;;
+  GetScheduledRun) reply="${dir}/get.json" ;;
   UpdateScheduledRun) reply="${dir}/update.json" ;;
   GetTask)
     [[ " $* " == *' -H a2a-version:1.0 '* ]] || {
@@ -466,6 +467,202 @@ jq -e '
       .KAGENT_SCHEDULER_USER == "system:serviceaccount:agentic-engineer:schedule" and
       .PROMPT == "Reply with CLAUDE_API_STATE_CANARY_OK exactly. Do not use any tools."))
 ' <<<"${claude_job}" >/dev/null || fail 'the API canary is missing or can start without its projected scheduler identity'
+
+native_canary_job="$(yq -o=json -I=0 'select(.kind == "Job" and .metadata.name == "claude-api-improver-native-canary")' "${work}/manifests.yaml")"
+[[ -n "${native_canary_job}" ]] || fail 'the native Claude API canary seed Job is missing'
+native_container="$(jq -cer '.spec.template.spec.containers[] | select(.name == "schedule")' <<<"${native_canary_job}")"
+jq -e --arg config "${config_map}" '
+  .spec.template.spec |
+  .serviceAccountName == "claude-api-canary" and .automountServiceAccountToken == false and
+  any(.volumes[]; .name == "schedule" and .configMap.name == $config) and
+  any(.volumes[]; .name == "invocation-token" and
+    .projected.sources == [{serviceAccountToken:{audience:"kagent-invocation",expirationSeconds:600,path:"token"}}]) and
+  all(.initContainers[] | .volumeMounts[]?; .name != "invocation-token") and
+  (.containers | length == 1)
+' <<<"${native_canary_job}" >/dev/null || fail 'the native canary Job lost its dedicated projected identity'
+jq -e '
+  .command == ["/bin/sh"] and .args == ["/schedule/reconcile-schedule.sh"] and
+  any(.volumeMounts[]; .name == "invocation-token" and .mountPath == "/invocation" and .readOnly == true) and
+  (.env | map({key:.name,value:.value}) | from_entries |
+    .NAME == "claude-api-improver-native-canary" and
+    .AGENT_NAMESPACE == "agentic-engineer" and .AGENT_NAME == "agent-improver-claude-api" and
+    .TIME_ZONE == "UTC" and .EXECUTION_TIMEOUT == "180s" and
+    .KAGENT_TOKEN_FILE == "/invocation/token" and
+    .KAGENT_SCHEDULER_USER == "system:serviceaccount:agentic-engineer:claude-api-canary" and
+    .KAGENT_REQUIRE_BOUND_ACTIVATION == "true" and
+    .REQUEST_ID == "claude-api-improver-native-canary-v1" and
+    .PROMPT == "Reply with CLAUDE_API_STATE_CANARY_OK exactly. Do not use any tools.")
+' <<<"${native_container}" >/dev/null || fail 'the native canary role, prompt or authorization changed'
+
+# Compare the Job with the actual configuration mounted by the gate. The stages render independently.
+kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure" >"${work}/infrastructure.yaml"
+gate="$(yq -o=json -I=0 'select(.kind == "Deployment" and .metadata.name == "claude-api-canary" and
+  .metadata.namespace == "agentic-engineer")' "${work}/infrastructure.yaml" | jq -ces 'select(length == 1) | .[0]')"
+gate_map="$(jq -er '.spec.template.spec.volumes[] | select(.name == "gate-config") | .configMap.name' <<<"${gate}")"
+gate_config="$(NAME="${gate_map}" yq -r 'select(.kind == "ConfigMap" and .metadata.name == strenv(NAME) and
+  .metadata.namespace == "agentic-engineer").data."config.json"' "${work}/infrastructure.yaml" |
+  jq -ces 'select(length == 1) | .[0]')"
+jq -e --argjson replicas "$(jq -er '.spec.replicas' <<<"${gate}")" --argjson gate "${gate_config}" '
+  def uuid: type == "string" and test("^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$");
+  (.env | map({key:.name,value:.value}) | from_entries) as $env |
+  if $env.PAUSED == "true" then
+    $env.SCHEDULE == "0 0 1 1 *" and $replicas == 0 and $gate.first == null and $gate.second == null
+  elif $env.PAUSED == "false" then
+    $replicas == 1 and ($gate.agentUid | uuid) and ($gate.scheduleId | uuid) and
+    ($gate.runtimeRevision | test("^[0-9a-f]{64}$")) and
+    ($gate.scheduleOwner | test("^[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+$")) and
+    $gate.scheduleId == $env.KAGENT_REQUIRED_SCHEDULE_ID and $gate.scheduleOwner == $env.KAGENT_REQUIRED_SCHEDULE_CREATOR and
+    ($gate.first | fromdateiso8601) as $first | ($gate.second | fromdateiso8601) as $second |
+    $gate.first == $env.KAGENT_FIRST_FIRING_UTC and $gate.second == $env.KAGENT_SECOND_FIRING_UTC and
+    ($first / 3600 | floor) == ($second / 3600 | floor) and $second - $first >= 180 and
+    ($first % 60) == 0 and ($second % 60) == 0 and
+    ($first | gmtime) as $start | ($second | gmtime) as $end |
+    $env.SCHEDULE == "\($start[4]),\($end[4]) \($start[3]) \($start[2]) \($start[1] + 1) *"
+  else false end
+' <<<"${native_container}" >/dev/null || fail 'the rendered native canary schedule and gate disagree'
+
+# Start the API scenarios with a paused seed regardless of the live manifest's phase.
+native_env=(PAUSED=true 'SCHEDULE=0 0 1 1 *')
+while IFS= read -r setting; do
+  native_env+=("${setting}")
+done < <(jq -r '.env[] | select(.name | IN("KAGENT_TOKEN_FILE", "PAUSED", "SCHEDULE", "KAGENT_REQUIRED_SCHEDULE_ID",
+  "KAGENT_REQUIRED_SCHEDULE_CREATOR", "KAGENT_FIRST_FIRING_UTC", "KAGENT_SECOND_FIRING_UTC") | not) |
+  .name + "=" + .value' <<<"${native_container}")
+native_env+=(STUB_REQUIRE_INVOCATION=1 "KAGENT_TOKEN_FILE=${token_file}")
+native_user="$(jq -er '.env[] | select(.name == "KAGENT_SCHEDULER_USER").value' <<<"${native_container}")"
+dir="$(scenario native-canary-seed)"
+jq -cn --arg user "${native_user}" '{claims:{username:$user}}' >"${dir}/user.json"
+printf '%s\n' '{"scheduledRuns":[]}' >"${dir}/list-1.json"
+jq -cn '{
+  scheduledRun: {
+    id: "12345678-9abc-4def-8123-456789abcdef", etag: "seed", nextExecutionTime: null,
+    creator: "a3ViZXJuZXRlczpwbGF0Zm9ybS1wcm9k.MTIzNDU2NzgtOWFiYy00ZGVmLTgxMjMtNDU2Nzg5YWJjZGVm",
+    agent: {namespace: "agentic-engineer", name: "agent-improver-claude-api"},
+    config: {
+      name: "claude-api-improver-native-canary", schedule: "0 0 1 1 *", timeZone: "UTC", paused: true,
+      prompt: "Reply with CLAUDE_API_STATE_CANARY_OK exactly. Do not use any tools.", executionTimeout: "180s"
+    }
+  }
+}' >"${dir}/create.json"
+cp "${dir}/create.json" "${dir}/get.json"
+[[ "$(run native-canary-seed "${native_env[@]}")" == 0 &&
+"$(head -n 1 "${dir}/calls")" == GetCurrentUser &&
+"$(calls native-canary-seed CreateScheduledRun)" == 1 &&
+"$(calls native-canary-seed GetScheduledRun)" == 1 ]] || fail 'the native identity could not seed and read back its paused schedule'
+sed -n 's/^Scheduler binding //p' "${dir}/out" | jq -se '
+  length == 1 and (.[0] | .paused and .nextExecutionTime == null and .config == null and
+    (.creator | test("^[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+$")))
+' >/dev/null || fail 'the seed did not emit sanitized persisted binding evidence'
+native_request="$(request native-canary-seed CreateScheduledRun)"
+jq -e --argjson sent "${native_request}" '
+  .scheduledRun | .config.paused and .config == $sent.config and .agent == $sent.agent and
+    $sent.requestId == "claude-api-improver-native-canary-v1"
+' "${dir}/create.json" >/dev/null || fail 'the seed changed the requested schedule or lost its retry key'
+dir="$(scenario native-canary-retry)"
+cp "${work}/native-canary-seed/"{get.json,user.json} "${dir}/"
+jq -c '{scheduledRuns: [.scheduledRun]}' "${work}/native-canary-seed/create.json" >"${dir}/list-1.json"
+[[ "$(run native-canary-retry "${native_env[@]}")" == 0 &&
+"$(calls native-canary-retry CreateScheduledRun)" == 0 &&
+"$(calls native-canary-retry UpdateScheduledRun)" == 0 ]] || fail 'a repeated seed changed the paused native schedule'
+
+dir="$(scenario native-canary-bad-readback)"
+cp "${work}/native-canary-seed/"{create.json,list-1.json,user.json} "${dir}/"
+jq '.scheduledRun.creator = "unexpected.principal"' "${dir}/create.json" >"${dir}/get.json"
+[[ "$(run native-canary-bad-readback "${native_env[@]}")" != 0 ]] ||
+  fail 'a changed persisted caller was accepted'
+! grep -q '^Scheduler binding ' "${dir}/out" || fail 'an inconsistent schedule produced binding evidence'
+
+dir="$(scenario native-canary-unexpected-config)"
+cp "${work}/native-canary-seed/"{list-1.json,user.json} "${dir}/"
+jq '.scheduledRun.config.schedule = "7 11 5 12 *"' "${work}/native-canary-seed/create.json" >"${dir}/create.json"
+cp "${dir}/create.json" "${dir}/get.json"
+[[ "$(run native-canary-unexpected-config "${native_env[@]}")" != 0 ]] ||
+  fail 'a stored schedule differing from GitOps intent was accepted'
+! grep -q '^Scheduler binding ' "${dir}/out" || fail 'the wrong stored configuration produced binding evidence'
+
+# Native canary activation binds the paused schedule, opaque creator and two UTC ticks.
+native_owner="$(jq -er '.scheduledRun.creator' "${work}/native-canary-seed/create.json")"
+native_id="$(jq -er '.scheduledRun.id' "${work}/native-canary-seed/create.json")"
+native_active_env=(
+  "${native_env[@]}"
+  PAUSED=false
+  'SCHEDULE=7,19 11 5 12 *'
+  "KAGENT_REQUIRED_SCHEDULE_ID=${native_id}"
+  "KAGENT_REQUIRED_SCHEDULE_CREATOR=${native_owner}"
+  KAGENT_FIRST_FIRING_UTC=2099-12-05T11:07:00Z
+  KAGENT_SECOND_FIRING_UTC=2099-12-05T11:19:00Z
+)
+dir="$(scenario native-canary-activate)"
+cp "${work}/native-canary-retry/"{list-1.json,user.json} "${dir}/"
+jq '.scheduledRun.config.paused = false | .scheduledRun.config.schedule = "7,19 11 5 12 *" |
+  .scheduledRun.nextExecutionTime = "2099-12-05T11:07:00Z"' \
+  "${work}/native-canary-seed/create.json" >"${dir}/update.json"
+cp "${dir}/update.json" "${dir}/get.json"
+[[ "$(run native-canary-activate "${native_active_env[@]}")" == 0 &&
+"$(calls native-canary-activate CreateScheduledRun)" == 0 &&
+"$(calls native-canary-activate UpdateScheduledRun)" == 1 ]] || fail 'the two approved UTC ticks did not activate'
+request native-canary-activate UpdateScheduledRun | jq -e --arg id "${native_id}" '
+  .scheduledRunId == $id and .etag == "seed" and .config.paused == false and .config.schedule == "7,19 11 5 12 *"
+' >/dev/null || fail 'the bound activation lost its ETag or changed the approved configuration'
+
+dir="$(scenario native-canary-wrong-next-execution)"
+jq -c '{scheduledRuns: [.scheduledRun]}' "${work}/native-canary-activate/update.json" >"${dir}/list-1.json"
+cp "${work}/native-canary-retry/user.json" "${dir}/user.json"
+jq '.scheduledRun.nextExecutionTime = "2100-12-05T11:07:00Z"' \
+  "${work}/native-canary-activate/get.json" >"${dir}/get.json"
+[[ "$(run native-canary-wrong-next-execution "${native_active_env[@]}")" != 0 ]] ||
+  fail 'a native schedule with its next execution outside the approved window was accepted'
+! grep -q '^Scheduler binding ' "${dir}/out" || fail 'an unapproved firing produced binding evidence'
+
+for case_name in unbound replaced wrong-creator no-etag retired wrong-cron wrong-year overlapping changed-predecessor expired; do
+  dir="$(scenario "native-canary-${case_name}")"
+  cp "${work}/native-canary-retry/"{list-1.json,get.json,user.json} "${dir}/"
+  overrides=()
+  case "${case_name}" in
+    unbound) overrides+=(KAGENT_REQUIRED_SCHEDULE_ID=) ;;
+    replaced) overrides+=(KAGENT_REQUIRED_SCHEDULE_ID=12345678-9abc-4def-8123-456789abcdee) ;;
+    wrong-creator) overrides+=(KAGENT_REQUIRED_SCHEDULE_CREATOR=another.principal) ;;
+    no-etag)
+      jq 'del(.scheduledRuns[0].etag)' "${dir}/list-1.json" >"${dir}/changed.json"
+      mv "${dir}/changed.json" "${dir}/list-1.json"
+      ;;
+    retired)
+      jq '.scheduledRuns[0].deletedAt = "2026-12-01T11:19:00Z"' "${dir}/list-1.json" >"${dir}/changed.json"
+      mv "${dir}/changed.json" "${dir}/list-1.json"
+      ;;
+    wrong-cron) overrides+=('SCHEDULE=7,19,30 11 5 12 *') ;;
+    wrong-year) overrides+=(KAGENT_SECOND_FIRING_UTC=2098-12-05T11:19:00Z) ;;
+    overlapping) overrides+=(KAGENT_SECOND_FIRING_UTC=2099-12-05T11:08:00Z 'SCHEDULE=7,8 11 5 12 *') ;;
+    changed-predecessor)
+      jq '.scheduledRuns[0].config.prompt = "changed"' "${dir}/list-1.json" >"${dir}/changed.json"
+      mv "${dir}/changed.json" "${dir}/list-1.json"
+      ;;
+    expired) overrides+=(KAGENT_FIRST_FIRING_UTC=2000-12-05T11:07:00Z KAGENT_SECOND_FIRING_UTC=2000-12-05T11:19:00Z) ;;
+  esac
+  status="$(run "native-canary-${case_name}" "${native_active_env[@]}" "${overrides[@]}")"
+  if [[ "${case_name}" == expired ]]; then
+    [[ "${status}" == 0 ]] || fail 'a missed activation stopped reconciliation'
+    grep -q '^skipped scheduled run .*paused true' "${dir}/out" ||
+      fail 'a missed activation did not leave the original canary paused'
+  else
+    [[ "${status}" != 0 ]] || fail "activation unexpectedly accepted ${case_name}"
+  fi
+  [[ "$(calls "native-canary-${case_name}" CreateScheduledRun)" == 0 &&
+  "$(calls "native-canary-${case_name}" UpdateScheduledRun)" == 0 ]] || fail "activation wrote a schedule for ${case_name}"
+done
+
+dir="$(scenario native-canary-repause)"
+cp "${work}/native-canary-retry/user.json" "${dir}/user.json"
+jq -c '{scheduledRuns: [.scheduledRun]}' "${work}/native-canary-activate/update.json" >"${dir}/list-1.json"
+cp "${work}/native-canary-seed/create.json" "${dir}/update.json"
+cp "${dir}/update.json" "${dir}/get.json"
+[[ "$(run native-canary-repause "${native_env[@]}" "KAGENT_REQUIRED_SCHEDULE_ID=${native_id}" \
+  "KAGENT_REQUIRED_SCHEDULE_CREATOR=${native_owner}")" == 0 &&
+"$(calls native-canary-repause UpdateScheduledRun)" == 1 &&
+"$(calls native-canary-repause CreateScheduledRun)" == 0 ]] || fail 'cleanup could not pause the same native canary'
+request native-canary-repause UpdateScheduledRun | jq -e --arg id "${native_id}" '
+  .scheduledRunId == $id and .etag == "seed" and .config.paused and .config.schedule == "0 0 1 1 *"
+' >/dev/null || fail 'cleanup did not restore the original paused configuration by ETag'
 
 run_claude_probe() {
   local entry="$1" directory="$2" command
