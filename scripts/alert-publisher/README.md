@@ -95,11 +95,11 @@ Exit 0 means processing completed, including an initial healthy or duplicate
 observation that required no publication. Exit 2 means invalid input, deployment
 facts or storage; exit 3 retains deferred or unconfirmed work; exit 4 requires
 operator reconciliation. Only journaled object receipts prove GitHub delivery.
-Inbox and mobile delivery require the separate controlled proof in #2755.
 
 Keep existing alert routes, Alertmanager and external heartbeat coverage until
-their replacements are reviewed and verified. Retire shared credentials after
-their consumers have migrated.
+their replacements are reviewed and pass the inbox, mobile and same-thread
+delivery checks in #2755. Retire shared credentials after their consumers have
+migrated.
 
 ## Cluster-independent journal
 
