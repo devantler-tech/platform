@@ -1619,15 +1619,15 @@ assert_egress_shape() {
       '.spec.egress[] | keys | map(select(. != "toPorts")) | .[]' \
       - <<<"${candidate_policy}"
   )" || fail 'Crossplane egress rule shapes could not be inspected'
-  expected_rules=$'toEntities\ntoFQDNs\ntoEndpoints'
+  expected_rules=$'toEntities\ntoFQDNs\ntoEndpoints\ntoEndpoints'
   [ "${actual_rules}" = "${expected_rules}" ] ||
-    fail 'Crossplane egress must contain only the reviewed Kubernetes API, HTTPS, and DNS rules'
+    fail 'Crossplane egress must contain only the reviewed Kubernetes API, HTTPS, DNS, and OpenBao rules'
 }
 
 dns_egress_contract() {
   awk '
-    /^  - toEndpoints:$/ { in_dns_egress = 1 }
-    in_dns_egress && /^  [[:alnum:]_-]+:/ { exit }
+    /^  - toEndpoints:$/ && !in_dns_egress { in_dns_egress = 1; print; next }
+    in_dns_egress && (/^  [[:alnum:]_-]+:/ || /^  - /) { exit }
     in_dns_egress { print }
   ' <<<"$1"
 }
@@ -1654,12 +1654,29 @@ assert_policy_scope() {
     fail 'Crossplane egress must select every pod in only the crossplane-system namespace'
 }
 
+# The fourth rule reaches only OpenBao's API, in-cluster, for provider-vault
+# (platform#7304). OpenBao's own ingress policy narrows it to that provider.
+expected_openbao_egress='{"toEndpoints":[{"matchLabels":{"app.kubernetes.io/name":"openbao","k8s:io.kubernetes.pod.namespace":"openbao"}}],"toPorts":[{"ports":[{"port":"8200","protocol":"TCP"}]}]}'
+readonly expected_openbao_egress
+
+assert_openbao_contract() {
+  local candidate_policy="$1"
+  local actual_contract
+
+  actual_contract="$(
+    yq e -N -o=json -I=0 '.spec.egress[3]' - <<<"${candidate_policy}"
+  )" || fail 'Crossplane OpenBao egress could not be inspected'
+  [ "${actual_contract}" = "${expected_openbao_egress}" ] ||
+    fail 'Crossplane OpenBao egress must remain the exact in-cluster API rule'
+}
+
 assert_no_unrestricted_egress "${policy}"
 assert_direct_https_contract "${policy}"
 assert_kube_api_contract "${policy}"
 assert_egress_shape "${policy}"
 assert_dns_contract "${policy}"
 assert_policy_scope "${policy}"
+assert_openbao_contract "${policy}"
 
 # Prove the regression guard rejects scope, selector, resolver, transport,
 # proxy, and broad egress drift instead of merely checking that reviewed
@@ -1747,6 +1764,23 @@ dns_without_ghcr_prefix=$'      rules:\n        dns:'
 dns_missing_name_policy="${policy/${dns_rule_prefix}/${dns_without_ghcr_prefix}}"
 if (assert_dns_contract "${dns_missing_name_policy}") >/dev/null 2>&1; then
   fail 'the regression guard must reject an incomplete Crossplane DNS allow-list'
+fi
+
+openbao_port_policy="${policy/port: \"8200\"/port: \"8201\"}"
+if (assert_openbao_contract "${openbao_port_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject a changed OpenBao egress port'
+fi
+
+openbao_namespace_policy="${policy/k8s:io.kubernetes.pod.namespace: openbao/k8s:io.kubernetes.pod.namespace: kube-system}"
+if (assert_openbao_contract "${openbao_namespace_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject OpenBao egress to another namespace'
+fi
+
+openbao_any_port_policy="${policy/$'\n    toPorts:\n    - ports:\n      - port: "8200"\n        protocol: TCP'/}"
+[ "${openbao_any_port_policy}" != "${policy}" ] ||
+  fail 'the OpenBao any-port mutation must change the rendered policy'
+if (assert_openbao_contract "${openbao_any_port_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject OpenBao egress on every port'
 fi
 
 wrong_namespace_policy="${policy/namespace: crossplane-system/namespace: other-system}"

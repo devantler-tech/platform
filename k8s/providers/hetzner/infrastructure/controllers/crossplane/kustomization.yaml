@@ -7,4 +7,3 @@ resources:
   - helm-release.yaml
   - pod-disruption-budget.yaml
   - cilium-network-policy.yaml
-  - cilium-network-policy-provider-vault.yaml
