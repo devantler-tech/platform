@@ -13,10 +13,13 @@ recoverable:
    `recovery/r2-credential`, which the `vault-snapshot-r2` ExternalSecret
    reads through the `recovery-credential` SecretStore in the `openbao`
    namespace. That store's role, `recovery-credential-reader`, reads only
-   this key, and no other policy reaches it. While the key is absent, the
-   `vault-config` Job copies the credential into it, inside OpenBao, from the
-   path `r2_recovery_credential` names; a value already there is never
-   replaced. In prod that is the `platform-recovery` bucket, with a
+   this key, and no other policy reaches this key. While the key is absent,
+   the `vault-config` Job copies the credential into it, inside OpenBao, from
+   the path `r2_recovery_credential` names; a value already there is never
+   replaced, so a rotation writes the key itself ([runbook](runbook.md),
+   Scenario 7). The copy leaves its source in place: the same value stays at
+   that path, readable there as before, until a later step removes it.
+   In prod that is the `platform-recovery` bucket, with a
    credential of its own, copied from `infrastructure/backup/recovery-r2`;
    the GitHub `prod` environment holds a copy as `RECOVERY_R2_ACCESS_KEY_ID`
    and `RECOVERY_R2_SECRET_ACCESS_KEY`, so a rebuild can write it to the

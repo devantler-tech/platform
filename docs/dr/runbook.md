@@ -20,7 +20,7 @@ these simultaneously and you cannot recover.
 | Artifact                                | Where it lives                       | Recovery if lost                     |
 | --------------------------------------- | ------------------------------------ | ------------------------------------ |
 | **SOPS Age private keys** (one per env) | Secure vault + offline backup        | Re-encrypt all `*.enc.yaml` (below)  |
-| **OpenBao unseal key + root token**     | `openbao-unseal` Secret + locked copies under `openbao-unseal/` in the `platform-recovery` bucket, opened only with the recovery key the GitHub `prod` environment holds (`OPENBAO_RECOVERY_AGE_KEY`) + operator vault | Recreate the `openbao-unseal` Secret from the newest locked copy stored at or before the snapshot you restore (`scripts/open-openbao-unseal-copy.sh`; the rebuild workflow does this); the paired raft snapshot lives on the `vault-snapshots` PVC and in the `openbao-snapshots/` mirror in the `platform-recovery` bucket (its own R2 credential, held in OpenBao at `recovery/r2-credential`, which only the `vault-snapshot-r2` reader's role can read, and in the GitHub `prod` environment), and the `vault-config` Job restores it automatically ([openbao.md](openbao.md) scenarios 2-3); only if every copy is gone, re-initialize OpenBao and re-seed KV — existing encrypted data is then unrecoverable |
+| **OpenBao unseal key + root token**     | `openbao-unseal` Secret + locked copies under `openbao-unseal/` in the `platform-recovery` bucket, opened only with the recovery key the GitHub `prod` environment holds (`OPENBAO_RECOVERY_AGE_KEY`) + operator vault | Recreate the `openbao-unseal` Secret from the newest locked copy stored at or before the snapshot you restore (`scripts/open-openbao-unseal-copy.sh`; the rebuild workflow does this); the paired raft snapshot lives on the `vault-snapshots` PVC and in the `openbao-snapshots/` mirror in the `platform-recovery` bucket (its own R2 credential, held in OpenBao at `recovery/r2-credential`, which the `vault-snapshot-r2` reader's role reads, and in the GitHub `prod` environment; the earlier copy at `infrastructure/backup/recovery-r2` stays readable there until a later step removes it), and the `vault-config` Job restores it automatically ([openbao.md](openbao.md) scenarios 2-3); only if every copy is gone, re-initialize OpenBao and re-seed KV — existing encrypted data is then unrecoverable |
 | **Cloudflare R2 access keys**           | Secure vault                         | Mint new in Cloudflare; SOPS-update  |
 | **Hetzner Cloud API token**             | Secure vault                         | Mint new in Hetzner Cloud console    |
 | **Cloudflare API token**                | Secure vault                         | Mint new in Cloudflare dashboard     |
@@ -365,6 +365,8 @@ Choose the credential by bucket before editing it:
 - `wedding-db-backups` uses
   `k8s/clusters/prod/bootstrap/secret-wedding-db-backup-r2.enc.yaml` and the
   `seed-wedding-db-backup-r2` PushSecret.
+- `platform-recovery` is not in SOPS: see the recovery bucket note after the
+  steps below.
 
 They are independent identities. Wedding archives through its dedicated token;
 Umami, Coroot, and Velero use the shared platform token. Wedding's access to
@@ -468,6 +470,20 @@ kubectl -n velero get backups.velero.io -w
 #    A queued workflow, an old backup, or a healthy
 #    unrelated consumer is not sufficient evidence.
 ```
+
+The **`platform-recovery` bucket credential** (OpenBao's snapshot mirror) is
+not in SOPS, and the `vault-config` Job copies it into `recovery/r2-credential`
+only while that key is absent, so a value written to the
+`r2_recovery_credential` path alone never reaches the key. To rotate it, write
+the new value with the root token to `secret/recovery/r2-credential`, and to
+`secret/infrastructure/backup/recovery-r2` while that copy still exists; set
+the GitHub `prod` environment secrets `RECOVERY_R2_ACCESS_KEY_ID` and
+`RECOVERY_R2_SECRET_ACCESS_KEY` (`gh secret set <name> --env prod` reads the
+value from stdin); then annotate the `vault-snapshot-r2` ExternalSecret with
+`force-sync` and revoke the old token only after the next `vault-snapshot` run
+mirrors a new snapshot. A cluster whose `r2_recovery_credential` names the
+shared credential needs the same write to `recovery/r2-credential` after a
+`platform-backups` rotation.
 
 The **Cloudflare API token** (DNS01 + external-dns) is user-fed, not in SOPS —
 rotate it with a single vault write; the consuming ExternalSecrets re-sync

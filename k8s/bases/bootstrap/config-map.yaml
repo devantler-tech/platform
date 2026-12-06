@@ -13,9 +13,11 @@ data:
   r2_bucket: platform-backups
   # The bucket that holds OpenBao's raft snapshots, and the OpenBao path the
   # vault-config Job copies that bucket's credential from into its own key,
-  # secret/recovery/r2-credential, which vault-snapshot-r2 reads. A cluster
-  # that keeps its snapshots in a bucket of their own overrides both in its
-  # variables-cluster.
+  # secret/recovery/r2-credential, which vault-snapshot-r2 reads. The copy
+  # runs only while that key is absent, so this path is only its one-time
+  # source: a rotation writes secret/recovery/r2-credential itself
+  # (docs/dr/runbook.md, Scenario 7). A cluster that keeps its snapshots in a
+  # bucket of their own overrides both in its variables-cluster.
   r2_recovery_bucket: platform-backups
   r2_recovery_credential: infrastructure/backup/r2
   cloudflare_zone: devantler.tech

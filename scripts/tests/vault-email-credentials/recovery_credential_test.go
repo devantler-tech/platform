@@ -84,8 +84,8 @@ func TestRecoveryCredentialReaderReadsOnlyItsKey(t *testing.T) {
 }
 
 // Every policy the Job or Crossplane writes is scanned. Only the maintainer's
-// administrative policy and the reader's own may reach the key, under either
-// API path.
+// administrative policy and the reader's own may reach the key, under any of
+// the KV v2 API paths that read, list, delete, destroy or restore it.
 func TestNoOtherPolicyReachesTheRecoveryCredential(t *testing.T) {
 	grants, err := policyGrants(string(vaultConfigJob(t)))
 	if err != nil {
@@ -111,7 +111,8 @@ func TestNoOtherPolicyReachesTheRecoveryCredential(t *testing.T) {
 		if found == admin || found.policy == recoveryPolicy {
 			continue
 		}
-		for _, key := range []string{"secret/data/" + recoveryKey, "secret/metadata/" + recoveryKey} {
+		for _, api := range []string{"data", "metadata", "delete", "destroy", "undelete"} {
+			key := "secret/" + api + "/" + recoveryKey
 			if covers(found.path, key) {
 				t.Errorf("policy %s reaches %s through %s", found.policy, key, found.path)
 			}
