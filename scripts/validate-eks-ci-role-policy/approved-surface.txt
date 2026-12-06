@@ -254,6 +254,10 @@ rbac.authorization.k8s.io/v1|RoleBinding|world-at-ruin|world-at-ruin 8b2cb844948
 
 rbac.authorization.k8s.io/v1|RoleBinding|world-at-ruin|world-at-ruin-zone-trial-operator 9e4c965617fbd9c6785776d8d740da09c1dc92a8da18445036e288a33ddc513f
 
+rbac.authorization.k8s.io/v1|RoleBinding|zitadel|customer-identity-setup b9fab72e7584a09d077f2b2a68aeedc72460c3750d13730bb34a92bea83e22d6
+
+rbac.authorization.k8s.io/v1|RoleBinding|zitadel|zitadel-managed-resources 8d516fb29f532e3b8447c6a4225117a4c76d469221b71141d8abe7c4296e4100
+
 rbac.authorization.k8s.io/v1|Role|agentic-engineer|claude-github-token-writer 1b4afa7fa81542395a4f8f0e30050af481dffefc96c0328680aae8a69f1188be
 
 rbac.authorization.k8s.io/v1|Role|agentic-engineer|github-token-writer f0cd532df6903b26e2725bd40100eb6b1666a6339c2a1039767d20fedc6d8964
@@ -313,6 +317,10 @@ rbac.authorization.k8s.io/v1|Role|velero|velero-maintenance-oom-alert 7ac69066fb
 rbac.authorization.k8s.io/v1|Role|vertical-pod-autoscaler|vpa-leader-election 457623c1ed8cceb5ffc4ba0dace3c8bf6a0afb177db8181d7cb99bfddb5bae08
 
 rbac.authorization.k8s.io/v1|Role|world-at-ruin|world-at-ruin-zone-trial-operator a84d5e4c58a7f112154c55ce2f68360193bd00b596556c183905dfcd5d99cb52
+
+rbac.authorization.k8s.io/v1|Role|zitadel|customer-identity-setup 854cb64e100138af32b9a94abba12c8cd4c151cea864b8822f2bba785e342caa
+
+rbac.authorization.k8s.io/v1|Role|zitadel|zitadel-managed-resources 26e80a5964edf9a2aeb056d1fec53d637c0a1e9cc064f13e7b17603012269710
 
 v1|ConfigMap|flux-system|variables-base 3ad340acc55739177ebb22a26bf2c20116c66a818a77793646c4fd54b4c3c8b1
 
