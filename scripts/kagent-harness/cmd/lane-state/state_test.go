@@ -237,23 +237,29 @@ func TestCancellationEndsTheWaitForALease(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	marker := filepath.Join(t.TempDir(), "started")
-	started := time.Now()
-	err := run(ctx, store.url,
-		[]string{"sh", "-ec", `printf started >"$1"`, "lane-state-test", marker}, nil, io.Discard, io.Discard)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("got %v, want the cancellation", err)
+	ended := make(chan error, 1)
+	go func() {
+		ended <- run(ctx, store.url,
+			[]string{"sh", "-ec", `printf started >"$1"`, "lane-state-test", marker}, nil, io.Discard, io.Discard)
+	}()
+	select {
+	case err := <-ended:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("got %v, want the cancellation", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the wait did not end at the cancellation")
 	}
-	if elapsed := time.Since(started); elapsed > 10*time.Second {
-		t.Fatalf("the wait ended %s after it started, want it to end at the cancellation", elapsed)
-	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
 	if _, err := os.Stat(marker); !os.IsNotExist(err) || store.releases != 0 {
 		t.Fatalf("agent started or the helper unlocked someone else's lease: %v", err)
 	}
 }
 
-// The last attempt falls at the end of the wait, so a lease freed between the
-// last full interval and the deadline is still taken.
-func TestTheLastAttemptIsAtTheEndOfTheWait(t *testing.T) {
+// A lease freed after the last full interval but before the deadline is still
+// taken: the wait ends with an attempt, not with a sleep.
+func TestALeaseFreedBeforeTheDeadlineIsTaken(t *testing.T) {
 	shortLeaseWait(t, 600*time.Millisecond)
 	leaseRetry = 400 * time.Millisecond
 	store := newTestStore(t)
