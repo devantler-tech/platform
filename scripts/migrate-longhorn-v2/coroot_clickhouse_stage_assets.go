@@ -1,10 +1,11 @@
 package main
 
 const (
-	corootClickHouseDataSize  = "35Gi"
-	corootClickHouseCopyLabel = "storage.platform.devantler.tech/coroot-clickhouse-copy-run"
-	corootClickHouseCopyOwner = "storage.platform.devantler.tech/coroot-clickhouse-copy-owner"
-	corootClickHouseClaimStem = "coroot-clickhouse-v2-data-"
+	corootClickHouseDataSize           = "35Gi"
+	corootClickHouseCopyLabel          = "storage.platform.devantler.tech/coroot-clickhouse-copy-run"
+	corootClickHouseCopyOwner          = "storage.platform.devantler.tech/coroot-clickhouse-copy-owner"
+	corootClickHouseClaimStem          = "coroot-clickhouse-v2-data-"
+	corootClickHouseBackupExcludeLabel = "velero.io/exclude-from-backup"
 )
 
 func corootClickHouseStagingMetadata(run, source, name string) object {
@@ -15,9 +16,11 @@ func corootClickHouseStagingMetadata(run, source, name string) object {
 }
 
 func corootClickHouseStagingClaim(run, source string) object {
+	metadata := corootClickHouseStagingMetadata(run, source, corootClickHouseClaimStem+run)
+	metadata["labels"] = object{corootClickHouseBackupExcludeLabel: "true"}
 	return object{
 		"apiVersion": "v1", "kind": "PersistentVolumeClaim",
-		"metadata": corootClickHouseStagingMetadata(run, source, corootClickHouseClaimStem+run),
+		"metadata": metadata,
 		"spec": object{
 			"storageClassName": "longhorn-v2", "accessModes": []any{"ReadWriteOnce"}, "volumeMode": "Filesystem",
 			"resources": object{"requests": object{"storage": corootClickHouseDataSize}},
