@@ -3,9 +3,9 @@ package main
 import "testing"
 
 func TestCNPGProofRetirementStorageBindsOnlyTheIsolatedClaimAndBackend(t *testing.T) {
-	record := recoveredArchiveReceiptFixture(t)
+	fixture := newRecoveredStorageFixture(t)
+	record := fixture.archiveReceipt(t)
 	record.Phase = cnpgArchiveCredentialRetired
-	restored := newRecoveredStorageFixture(t)
 	tests := map[string]func(object, object, object, object){
 		"owned and still retained": nil,
 		"namespace was recreated": func(ns, _, _, _ object) {
@@ -32,7 +32,7 @@ func TestCNPGProofRetirementStorageBindsOnlyTheIsolatedClaimAndBackend(t *testin
 	}
 	for name, drift := range tests {
 		t.Run(name, func(t *testing.T) {
-			f := restored.copyBindingObjects(t)
+			f := fixture.copyBindingObjects(t)
 			ns := object{
 				"apiVersion": "v1", "kind": "Namespace",
 				"metadata": object{
