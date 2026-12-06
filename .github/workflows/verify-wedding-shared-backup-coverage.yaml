@@ -1,9 +1,8 @@
 ---
 name: Verify Wedding Shared Backup Coverage
 
-# Prove that the dedicated Wedding backup bucket covers everything the stale copy
-# of the catalogue in the shared backup bucket still holds (#4481). Removing
-# that copy is irreversible, so the decision needs this evidence first.
+# Verify the retired Wedding prefix is empty (#4481). If objects are present,
+# prove whether the dedicated Wedding backup bucket covers them.
 #
 # DORMANT. There is no schedule and no pull_request trigger, and the operator
 # must type an exact confirmation phrase, so an accidental dispatch does nothing.
@@ -12,8 +11,8 @@ name: Verify Wedding Shared Backup Coverage
 # production kubeconfig. The prod environment already refuses non-main refs; the
 # explicit check below fails fast and names the reason.
 #
-# READ ONLY. The proof lists both buckets and reads the objects it has to hash.
-# It never writes to or deletes from either bucket.
+# READ ONLY. The proof lists the shared prefix. It only lists the dedicated
+# bucket and reads objects to hash when the shared listing contains objects.
 "on":
   workflow_dispatch:
     inputs:
@@ -24,8 +23,8 @@ name: Verify Wedding Shared Backup Coverage
 
 permissions: {}
 
-# The proof reads production state and two backup credentials. Serialize with
-# every other production mutation so a deploy cannot change the wiring mid-run.
+# Serialize the proof with every production mutation so a deploy cannot change
+# the credential and storage wiring mid-run.
 concurrency:
   group: prod-deploy
   cancel-in-progress: false
@@ -33,7 +32,7 @@ concurrency:
 
 jobs:
   coverage:
-    name: 💒 Prove the dedicated bucket covers the shared Wedding catalogue
+    name: 💒 Verify the retired Wedding backup prefix
     runs-on: ubuntu-latest
     timeout-minutes: 90
     environment: prod
@@ -55,7 +54,7 @@ jobs:
           fi
           if [[ "${CONFIRM}" != 'verify-wedding-shared-backup-coverage' ]]; then
             printf 'Refusing to run: the confirm input must be exactly "verify-wedding-shared-backup-coverage".\n' >&2
-            printf 'The proof starts pods beside two production backup credentials. Nothing has been touched.\n' >&2
+            printf 'The proof reads production backup storage. Nothing has been touched.\n' >&2
             exit 1
           fi
           printf 'Confirmation accepted.\n'

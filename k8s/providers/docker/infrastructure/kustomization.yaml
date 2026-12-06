@@ -55,6 +55,41 @@ patches:
       metadata:
         name: velero-r2-credentials
         namespace: velero
+  # The generated backup repository password lives in the `velero` namespace
+  # too. Drop these three delete-patches when enabling Velero above.
+  - target:
+      kind: Password
+      name: velero-repository
+      namespace: velero
+    patch: |
+      $patch: delete
+      apiVersion: generators.external-secrets.io/v1alpha1
+      kind: Password
+      metadata:
+        name: velero-repository
+        namespace: velero
+  - target:
+      kind: ExternalSecret
+      name: generated-velero-repository
+      namespace: velero
+    patch: |
+      $patch: delete
+      apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      metadata:
+        name: generated-velero-repository
+        namespace: velero
+  - target:
+      kind: PushSecret
+      name: push-velero-repository
+      namespace: velero
+    patch: |
+      $patch: delete
+      apiVersion: external-secrets.io/v1alpha1
+      kind: PushSecret
+      metadata:
+        name: push-velero-repository
+        namespace: velero
   # Wedding is a production-only tenant and is not rendered by the Docker apps
   # overlay. Prune its production credential seed here as well: an unused local
   # source Secret and MinIO bucket would look like acceptance without ever

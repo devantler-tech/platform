@@ -15,6 +15,9 @@
 # first-party reference rather than inheriting another tenant's.
 # The reserved Business Site preview shares the product's release. It may
 # pull the digest-pinned product image and its named, verified manifest source.
+# The Business Site tenant owns the Bookkeeper job in both environments
+# (platform#6158). Its single job container can use a digest-pinned Bookkeeper
+# release, subject to the separate first-party image signature policy.
 # Third-party images (any other registry or organisation) are unaffected.
 #
 # Covered objects: Pods (containers, initContainers, ephemeralContainers — the
@@ -60,8 +63,8 @@ metadata:
       repositories (ghcr.io/devantler-tech/<namespace>/...) from Pods and from
       Flux OCIRepository and HelmRepository sources. The reserved Business Site
       preview uses that product's digest-pinned image and verified release
-      source. This admission rule keeps one tenant
-      from running another tenant's private images. Third-party images and
+      source. The Business Site tenant's Bookkeeper job can use its
+      digest-pinned first-party release. Third-party images and
       non-tenant namespaces are unaffected.
 spec:
   failurePolicy: Fail
@@ -100,6 +103,23 @@ spec:
       expression: >-
         '^([a-z]+://)?ghcr\\.io\\.?(:[0-9]+)?/devantler-tech/'
         + object.metadata.namespace + '([/:@]|$)'
+    - name: bookkeeperImage
+      expression: >-
+        object.kind == 'Pod' &&
+        object.metadata.namespace in ['business-site', 'business-site-dev'] &&
+        object.metadata.?labels[?'app.kubernetes.io/name'].orValue('') == 'bookkeeper' &&
+        object.metadata.?ownerReferences.orValue([]).exists(owner,
+          owner.apiVersion == 'batch/v1' && owner.kind == 'Job' &&
+          owner.name.startsWith('bookkeeper-') && owner.?controller.orValue(false)) &&
+        !object.spec.?automountServiceAccountToken.orValue(true) &&
+        size(object.spec.?containers.orValue([])) == 1 &&
+        object.spec.containers[0].name == 'bookkeeper' &&
+        size(object.spec.?initContainers.orValue([])) == 0 &&
+        size(object.spec.?ephemeralContainers.orValue([])) == 0 &&
+        object.spec.?volumes.orValue([]).all(volume, !has(volume.image)) &&
+        object.spec.containers[0].image.matches('^ghcr\\.io/devantler-tech/bookkeeper@sha256:[0-9a-f]{64}$')
+        ? object.spec.containers[0].image
+        : ''
     # Require the Tenant graph's exact keyless identity and Flux's default Sigstore trust roots.
     - name: previewReleaseIdentity
       expression: >-
@@ -109,6 +129,7 @@ spec:
       expression: >-
         variables.refs.filter(r,
           r.lowerAscii().matches(variables.firstParty)
+          && r != variables.bookkeeperImage
           && (object.metadata.namespace == 'business-site-dev'
             ? !(
                 (object.kind == 'Pod'
@@ -126,7 +147,7 @@ spec:
       messageExpression: >-
         'Tenant namespace ' + object.metadata.namespace +
         (object.metadata.namespace == 'business-site-dev'
-          ? ' may only use the digest-pinned Business Site image and verified manifest source; found: '
+          ? ' may only use the approved digest-pinned workloads and verified manifest source; found: '
           : ' may only use its own first-party repositories (ghcr.io/devantler-tech/' +
             object.metadata.namespace + '/...); found: ') +
         variables.foreign.join(', ')

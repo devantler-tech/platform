@@ -44,7 +44,7 @@ func fleetDMRearmEvidenceMatches(prior fleetDMCutoverRecord, witness fleetDMMySQ
 		witness.Stage.matchesCutoverVolume(restored.Volume)
 }
 
-func (c client) rearmFleetDMCutover(ctx context.Context, cm object, prior fleetDMCutoverRecord, run, source string) error {
+func (c client) rearmFleetDMCutover(ctx context.Context, cm object, prior fleetDMCutoverRecord, run, source, dispatchSource string) error {
 	if c.context != "admin@prod" || !validBenchmarkOwner(run, source) || run == prior.Run ||
 		!fleetDMRearmEligibleRecovery(prior) {
 		return errFleetDMCutoverJournal
@@ -68,7 +68,7 @@ func (c client) rearmFleetDMCutover(ctx context.Context, cm object, prior fleetD
 	if _, err := fleetDMPauseReleaseChanges(helm, witness.Original.HelmRelease, run, source); err != nil {
 		return err
 	}
-	next := fleetDMCutoverRecord{Run: run, Source: source, AttemptRun: run, AttemptSource: source,
+	next := fleetDMCutoverRecord{Run: run, Source: source, AttemptRun: run, AttemptSource: source, AttemptDispatchSource: dispatchSource,
 		Phase: "qualified", Witness: witness, ExplicitHelmSuspend: value(helm, "spec", "suspend") != nil}
 	desired, err := next.object()
 	if err != nil {

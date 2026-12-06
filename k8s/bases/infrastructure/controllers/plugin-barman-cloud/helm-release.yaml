@@ -11,7 +11,7 @@ spec:
   # CNPG-I Barman Cloud Plugin — the supported replacement for the in-tree
   # spec.backup.barmanObjectStore, which CNPG deprecated in 1.26 and removes in
   # 1.30.0. Clusters opt in via spec.plugins + an ObjectStore CR
-  # (barmancloud.cnpg.io) instead of an inline backup block; see apps/umami and
+  # (barmancloud.cnpg.io) instead of an inline backup block; see infrastructure/umami and
   # apps/wedding-app for the migrated consumers.
   #
   # The chart ships the ObjectStore CRD and its own cert-manager Issuer +
