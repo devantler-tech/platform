@@ -121,6 +121,20 @@ The routing is declarative through storage attributes, not per-pod annotations:
   and unknown storage classes retain the fail-safe FSB fallback.
   `snapshotMoveData: true` makes the Longhorn data mover upload CSI snapshots to
   R2 (so they are not tied to Longhorn at restore time).
+- **prod only: ClickHouse keeps replaced parts during its read.** Kopia stops a
+  volume backup at the first file that vanishes mid-read (Velero always sets
+  fail-fast). ClickHouse deletes data parts that a merge replaced, so its
+  volume backup was canceled on most nights (#4869). The `daily-full` schedule
+  has backup hooks on the Coroot ClickHouse pods. Just before Velero reads a
+  replica's volume, the pre hook runs `SYSTEM STOP CLEANUP` on that replica,
+  so replaced parts stay on disk. After the read, the post hook runs
+  `SYSTEM START CLEANUP`. Merges and inserts keep running, so telemetry
+  ingestion is not affected. The stop is held in memory and ends if the
+  server restarts. If the post hook never runs, a timer from the pre hook
+  resumes cleanup after four hours (the file-system backup timeout). A failed
+  hook continues the backup as before. Temporary directories that a running
+  merge renames can still vanish; none has been seen so far. Test:
+  `scripts/tests/test-velero-clickhouse-cleanup-hooks.sh`.
 - **local/CI:** no Volume Policy and no CSI (the docker `local-path` provider
   cannot snapshot) → every mounted volume uses FSB, so the CI restore drill
   still regression-tests the production fallback path.
