@@ -260,12 +260,14 @@ func TestCancellationEndsTheWaitForALease(t *testing.T) {
 // A lease freed after the last full interval but before the deadline is still
 // taken: the wait ends with an attempt, not with a sleep.
 func TestALeaseFreedBeforeTheDeadlineIsTaken(t *testing.T) {
-	shortLeaseWait(t, 600*time.Millisecond)
-	leaseRetry = 400 * time.Millisecond
+	// Attempts fall at 0, 1.2 s and the deadline at 2 s; the lease is freed at
+	// 1.6 s, 400 ms from either side, so a loaded runner does not move it across.
+	shortLeaseWait(t, 2*time.Second)
+	leaseRetry = 1200 * time.Millisecond
 	store := newTestStore(t)
 	store.locked = true
 	go func() {
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(1600 * time.Millisecond)
 		store.mu.Lock()
 		store.locked = false
 		store.mu.Unlock()
