@@ -3,7 +3,7 @@
 # skeleton every tenant otherwise hand-copies (namespace, Flux-impersonated SA +
 # RoleBinding, cosign-verified OCIRepository, impersonating Kustomization,
 # default-deny NetworkPolicy), with optional
-# external-dns RBAC and SOPS decryption behind `includeWhen` toggles.
+# optional external-dns RBAC behind an `includeWhen` toggle.
 #
 # STATIC SECURITY GATE (#3055): scripts/scan-rgd-templates.sh extracts every
 # spec.resources[].template as a first-class Kubernetes manifest and runs the full Trivy
@@ -67,7 +67,7 @@ spec:
     # Nested types for the optional multi-tenancy guardrails (#2522). Each
     # carries its own `enabled` toggle rather than relying on CEL `has()`
     # presence-detection on the parent object — this mirrors the RGD's own
-    # already-live `externalDns`/`sops` boolean-toggle pattern (and kro's own
+    # already-live `externalDns` boolean-toggle pattern (and kro's own
     # documented convention, e.g. `schema.spec.ingress.enabled`) instead of an
     # unproven pattern, since KRO's structural-schema defaulting is guaranteed
     # to materialise a nested boolean default even when the tenant omits the
@@ -112,11 +112,6 @@ spec:
       # simply.com zone) and needs the privileged cross-namespace reads granted
       # by the tenant-external-dns ClusterRoles.
       externalDns: boolean | default=false
-      # The tenant's Flux Kustomization decrypts SOPS-encrypted manifests from
-      # its artifact (e.g. wedding-app). Requires a `sops-age` Secret in the
-      # tenant namespace, applied separately — secret material is NEVER inlined
-      # into a Tenant spec.
-      sops: boolean | default=false
       # Opt-in own-namespace WebApp reconciliation. Admission also binds the
       # parent and generated child ownership; no existing tenant opts in here.
       webApp: boolean | default=false
@@ -311,15 +306,10 @@ spec:
               # future alternation must stay inside one subject regex.
               - issuer: '^https://token\.actions\.githubusercontent\.com$'
                 subject: '${"^https://github\\.com/devantler-tech/" + schema.spec.name.replace(".", "\\.").replace("-", "\\-") + "/\\.github/workflows/" + (schema.spec.name == "business-site" ? "publish-runtime" : "cd") + "\\.yaml@refs/tags/v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"}'
-    # --- Flux Kustomization (one of two variants by `sops`) ---------------
-    # The impersonating Kustomization that reconciles the tenant's own artifact
-    # under its namespaced SA (bound to the `tenant-edit` role). Two variants because the SOPS `decryption`
-    # block is a field of the Kustomization spec (not a separable resource) and
-    # must be present ONLY for SOPS tenants — a `decryption.secretRef: sops-age`
-    # on a tenant with no `sops-age` Secret would wedge reconciliation.
+    # Reconcile the tenant artifact through its namespaced service account.
     - id: kustomization
       includeWhen:
-        - ${schema.spec.source.reconcileApplication && !schema.spec.sops && schema.metadata.name != schema.spec.name + '-dev'}
+        - ${schema.spec.source.reconcileApplication && schema.metadata.name != schema.spec.name + '-dev'}
       template:
         apiVersion: kustomize.toolkit.fluxcd.io/v1
         kind: Kustomization
@@ -354,47 +344,6 @@ spec:
             kind: OCIRepository
             name: ${ociRepository.metadata.name}
           targetNamespace: ${tenantNamespace.metadata.name}
-    - id: kustomizationSops
-      includeWhen:
-        - ${schema.spec.source.reconcileApplication && schema.spec.sops && schema.metadata.name != schema.spec.name + '-dev'}
-      template:
-        apiVersion: kustomize.toolkit.fluxcd.io/v1
-        kind: Kustomization
-        metadata:
-          name: ${schema.spec.name}
-          namespace: ${tenantNamespace.metadata.name}
-          labels:
-            app.kubernetes.io/managed-by: kro
-          annotations:
-            ksail.devantler.tech/reconcile-exclude: "true"
-        spec:
-          interval: 1m
-          timeout: 5m
-          retryInterval: 2m
-          path: .
-          prune: true
-          wait: true
-          force: false
-          # A tenant that ships a CNPG database (wedding-app does) would
-          # otherwise fail this Kustomization for the whole of any rolling
-          # update — CNPG rolls every instance on an operator, barman-cloud
-          # sidecar, or PostgreSQL image change, all routine Renovate bumps —
-          # and a tenant health-check failure evicts every PR from the merge
-          # queue. Same "the database is SERVING" gate as the cluster-level
-          # `apps`/`infrastructure` Kustomizations; see the rationale there.
-          healthCheckExprs:
-            - apiVersion: postgresql.cnpg.io/v1
-              kind: Cluster
-              current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary) && status.currentPrimary != ''
-          serviceAccountName: ${serviceAccount.metadata.name}
-          sourceRef:
-            kind: OCIRepository
-            name: ${ociRepository.metadata.name}
-          targetNamespace: ${tenantNamespace.metadata.name}
-          decryption:
-            provider: sops
-            secretRef:
-              name: sops-age
     # --- external-dns RBAC (only when the tenant runs external-dns) -------
     # Privileged cross-namespace reads a tenant's `tenant-edit` RoleBinding cannot
     # self-grant: HTTPRoutes (own namespace), the shared Gateway (kube-system),

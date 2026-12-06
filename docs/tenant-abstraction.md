@@ -12,14 +12,14 @@
 Every tenant used to duplicate a near-identical control-plane skeleton under `k8s/bases/apps/<tenant>/`
 (namespace, Flux-impersonated `edit` ServiceAccount + RoleBinding, a cosign-verified `OCIRepository`
 + Flux `Kustomization`, a `ghcr-auth` `ExternalSecret`, and a `NetworkPolicy`), plus a provider patch,
-with optional per-tenant branches (external-dns RBAC, SOPS-decrypted secrets). Onboarding a tenant was
+with optional per-tenant external-dns RBAC. Onboarding a tenant was
 a ~7-file copy, and the skeletons had begun to drift.
 
 The platform has **already adopted KRO** to collapse that copy into one small typed declaration:
 
 - `k8s/bases/infrastructure/controllers/kro/` installs the KRO controller.
 - `k8s/bases/infrastructure/resource-graph-definitions/tenant/` defines the `Tenant` RGD — the core
-  skeleton plus `externalDns` and `sops` `includeWhen` toggles.
+  skeleton plus the `externalDns` `includeWhen` toggle.
 - `k8s/bases/infrastructure/resource-graph-definitions/webapp/` defines the `WebApp` RGD (Deployment +
   Service + HTTPRoute, with replicas/probe/resource inputs) that composes onto a `Tenant` namespace.
 - `k8s/providers/docker/apps/tenant-ascoachingogvaner.yaml` and `.../web-app-wedding-app.yaml` are the
@@ -42,7 +42,7 @@ work as enhancing the KRO CRs. It does **not** reopen the technology choice.
 Any enhancement must preserve the isolation posture verbatim: cosign-verified OCI, the
 Flux-impersonated namespaced `tenant-edit` SA (aggregated `edit`-minus-`pods/exec`, so tenants do not
 trip Kubescape C-0002), the Kyverno-restricted namespaced Vault `SecretStore`, the default-deny
-network floor, and ESO/SOPS-sourced secrets (never inlined into a Tenant spec). It must satisfy
+network floor, and secrets delivered by External Secrets (never inlined into a Tenant spec). It must satisfy
 `enforce-flux-best-practices` (Enforce) and stay validatable by `ksail workload validate`.
 
 ## Options considered (historical — the decision is KRO)
@@ -262,7 +262,7 @@ its own issue, behaviour-preservingly, render-diffed vs the current instances):
   nested CEL `.map()` to build each one's `data:` list — kro has no offline CEL validator, so this
   needs a live-cluster verification pass before it ships (parked on #2521).
 - ~~**Namespace `ResourceQuota` / `LimitRange`**~~ — **done** (#2522): optional `resourceQuota` /
-  `limitRange` inputs, each with its own `enabled` toggle (mirrors the existing `externalDns`/`sops`
+  `limitRange` inputs, each with its own `enabled` toggle (mirrors the existing `externalDns`
   boolean pattern — no `forEach`/CEL `.map()` needed, so this one *is* safely static-validatable).
   Default `enabled: false` on both ⇒ no behaviour change for existing tenants.
 - **Stateful `WebApp` shapes** — CNPG-backed apps (e.g. `wedding-db`) so the `WebApp` archetype covers
