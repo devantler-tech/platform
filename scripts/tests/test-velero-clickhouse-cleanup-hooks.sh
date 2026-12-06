@@ -103,7 +103,7 @@ export CLICKHOUSE_STUB_LOG="${scratch}/queries.log"
 : >"${CLICKHOUSE_STUB_LOG}"
 start="${SECONDS}"
 output="$(sh -c "${test_script}" 2>&1)" || fail "the pre hook failed: ${output}"
-(( SECONDS - start < 2 )) || fail 'the pre hook waited for its resume timer; Velero would time out the exec'
+((SECONDS - start < 2)) || fail 'the pre hook waited for its resume timer; Velero would time out the exec'
 [[ -z "${output}" ]] || fail "the pre hook printed output: ${output}"
 [[ "$(cat "${CLICKHOUSE_STUB_LOG}")" == 'SYSTEM STOP CLEANUP' ]] ||
   fail 'the pre hook must stop part cleanup before Velero reads the volume'
