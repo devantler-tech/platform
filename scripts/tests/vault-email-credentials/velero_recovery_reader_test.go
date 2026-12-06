@@ -55,6 +55,31 @@ func TestVeleroRecoveryReaderReadsOnlyItsTwoKeys(t *testing.T) {
 	if !reflect.DeepEqual(strings.Fields(policy), strings.Fields(wantPolicy)) {
 		t.Fatal("Velero's reader must read only its two keys and access only its own session")
 	}
+	// The last write of a policy wins, so a second write in any form would
+	// replace the one checked above. Count every write in command position and
+	// read every path any of them grants.
+	if writes := regexp.MustCompile(`(?m)^\s*bao policy write "?`+veleroRecoveryPolicy+`"?\s`).FindAll(data, -1); len(writes) != 1 {
+		t.Fatalf("the vault-config Job writes %s %d times, want 1", veleroRecoveryPolicy, len(writes))
+	}
+	grants, err := policyGrants(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := map[string]bool{}
+	for found := range grants {
+		if found.policy == veleroRecoveryPolicy {
+			paths[found.path] = true
+		}
+	}
+	wantPaths := map[string]bool{
+		"secret/data/" + recoveryKey:         true,
+		"secret/data/" + veleroRepositoryKey: true,
+		"auth/token/lookup-self":             true,
+		"auth/token/revoke-self":             true,
+	}
+	if !reflect.DeepEqual(paths, wantPaths) {
+		t.Fatalf("%s grants on %v, want only its two keys and its own session", veleroRecoveryPolicy, paths)
+	}
 	var role map[string]any
 	roleJSON := heredoc(t, data, `(?ms)^ +bao write auth/kubernetes/role/`+veleroRecoveryRole+` - <<'VELERO_RECOVERY_ROLE'\n(.*?)^ +VELERO_RECOVERY_ROLE\n`)
 	if err := json.Unmarshal([]byte(roleJSON), &role); err != nil {
@@ -73,9 +98,9 @@ func TestVeleroRecoveryReaderReadsOnlyItsTwoKeys(t *testing.T) {
 		t.Fatal("Velero's reader role must bind only its one ServiceAccount in the velero namespace and its exact policy")
 	}
 	// No other role or token role is given the policy.
-	grants := regexp.MustCompile(`(?m)^.*(?:policies=|"token_policies":).*`+veleroRecoveryPolicy+`.*$`).FindAll(data, -1)
-	if len(grants) != 1 || strings.TrimSpace(string(grants[0])) != `"token_policies": ["`+veleroRecoveryPolicy+`"],` {
-		t.Fatalf("only Velero's reader role may carry %s, found %d grants", veleroRecoveryPolicy, len(grants))
+	carriers := regexp.MustCompile(`(?m)^.*(?:policies=|"token_policies":).*`+veleroRecoveryPolicy+`.*$`).FindAll(data, -1)
+	if len(carriers) != 1 || strings.TrimSpace(string(carriers[0])) != `"token_policies": ["`+veleroRecoveryPolicy+`"],` {
+		t.Fatalf("only Velero's reader role may carry %s, found %d grants", veleroRecoveryPolicy, len(carriers))
 	}
 	// No other role binds the reader's ServiceAccount name.
 	if bound := regexp.MustCompile(`(?m)^.*bound_service_account_names.*\b`+veleroRecoveryIdentity+`\b.*$`).FindAll(data, -1); len(bound) != 1 {
@@ -109,6 +134,28 @@ func renderLayer(t *testing.T, path string) []map[string]any {
 	return objects
 }
 
+// productionLayers are the paths production's Flux Kustomizations apply on
+// Hetzner.
+var productionLayers = []string{
+	"k8s/providers/hetzner/bootstrap",
+	"k8s/providers/hetzner/infrastructure/controllers",
+	"k8s/providers/hetzner/infrastructure",
+	"k8s/providers/hetzner/apps",
+	"k8s/providers/hetzner/apps/github-broker/server",
+	"k8s/providers/hetzner/github-tokens",
+	"k8s/providers/hetzner/health",
+}
+
+// renderProduction renders every production layer.
+func renderProduction(t *testing.T) []map[string]any {
+	t.Helper()
+	var objects []map[string]any
+	for _, layer := range productionLayers {
+		objects = append(objects, renderLayer(t, layer)...)
+	}
+	return objects
+}
+
 func identify(object map[string]any) (kind, namespace, name string) {
 	metadata, _ := object["metadata"].(map[string]any)
 	kind, _ = object["kind"].(string)
@@ -117,16 +164,30 @@ func identify(object map[string]any) (kind, namespace, name string) {
 	return kind, namespace, name
 }
 
+// usesVeleroReader reports whether a store names the reader's role or
+// ServiceAccount, in any namespace and of either store kind.
+func usesVeleroReader(object map[string]any) bool {
+	spec, _ := object["spec"].(map[string]any)
+	provider, _ := spec["provider"].(map[string]any)
+	vault, _ := provider["vault"].(map[string]any)
+	auth, _ := vault["auth"].(map[string]any)
+	kubernetes, _ := auth["kubernetes"].(map[string]any)
+	account, _ := kubernetes["serviceAccountRef"].(map[string]any)
+	return kubernetes["role"] == veleroRecoveryRole || account["name"] == veleroRecoveryIdentity
+}
+
 // Production renders exactly one ServiceAccount of that name, in the velero
-// namespace, that nothing mounts, and one store that logs in only as it.
+// namespace, that nothing mounts, and one store that logs in only as it. No
+// other store in any layer, a ClusterSecretStore included, names the reader.
 func TestVeleroRecoveryReaderHasOnlyItsOwnStore(t *testing.T) {
 	var identities, stores []map[string]any
-	for _, object := range renderLayer(t, "k8s/providers/hetzner/infrastructure") {
+	for _, object := range renderProduction(t) {
 		kind, namespace, name := identify(object)
 		if kind == "ServiceAccount" && name == veleroRecoveryIdentity {
 			identities = append(identities, object)
 		}
-		if kind == "SecretStore" && namespace == "velero" {
+		isStore := kind == "SecretStore" || kind == "ClusterSecretStore"
+		if isStore && (namespace == "velero" || usesVeleroReader(object)) {
 			stores = append(stores, object)
 		}
 	}
@@ -137,7 +198,7 @@ func TestVeleroRecoveryReaderHasOnlyItsOwnStore(t *testing.T) {
 		t.Fatal("Velero's reader must be one ServiceAccount in the velero namespace that only External Secrets requests a token for")
 	}
 	if len(stores) != 1 {
-		t.Fatalf("production renders %d SecretStores in the velero namespace, want 1", len(stores))
+		t.Fatalf("production renders %d stores in the velero namespace or naming its reader, want 1", len(stores))
 	}
 	want := map[string]any{"provider": map[string]any{"vault": map[string]any{
 		"server":  "http://openbao-active.openbao.svc.cluster.local:8200",
@@ -149,7 +210,8 @@ func TestVeleroRecoveryReaderHasOnlyItsOwnStore(t *testing.T) {
 			"serviceAccountRef": map[string]any{"name": veleroRecoveryIdentity, "audiences": []any{"vault"}},
 		}},
 	}}}
-	if _, _, name := identify(stores[0]); name != veleroRecoveryStore || !reflect.DeepEqual(stores[0]["spec"], want) {
+	if kind, namespace, name := identify(stores[0]); kind != "SecretStore" || namespace != "velero" ||
+		name != veleroRecoveryStore || !reflect.DeepEqual(stores[0]["spec"], want) {
 		t.Fatal("Velero's store must log in only as its own role and ServiceAccount")
 	}
 }
@@ -157,32 +219,39 @@ func TestVeleroRecoveryReaderHasOnlyItsOwnStore(t *testing.T) {
 // Every PushSecret production renders that writes under infrastructure/velero/
 // is create-only and leaves its value when removed, so nothing can replace a
 // repository password that backups were written with. Exactly one writes the
-// next location's password.
+// next location's password. A PushSecret that pushes with dataTo names its
+// keys in a form this check does not read, so none may use it.
 func TestNothingReplacesAStoredVeleroRepositoryPassword(t *testing.T) {
-	writers := 0
-	for _, layer := range []string{"k8s/providers/hetzner/infrastructure", "k8s/providers/hetzner/apps"} {
-		for _, object := range renderLayer(t, layer) {
-			if kind, _, _ := identify(object); kind != "PushSecret" {
+	writers, pushSecrets := 0, 0
+	for _, object := range renderProduction(t) {
+		kind, namespace, name := identify(object)
+		if kind != "PushSecret" {
+			continue
+		}
+		pushSecrets++
+		spec, _ := object["spec"].(map[string]any)
+		if _, bulk := spec["dataTo"]; bulk {
+			t.Errorf("PushSecret %s/%s pushes with dataTo, which this check cannot read", namespace, name)
+		}
+		data, _ := spec["data"].([]any)
+		for _, entry := range data {
+			match, _ := entry.(map[string]any)["match"].(map[string]any)
+			remote, _ := match["remoteRef"].(map[string]any)
+			key, _ := remote["remoteKey"].(string)
+			if !strings.HasPrefix(key, "infrastructure/velero/") {
 				continue
 			}
-			spec, _ := object["spec"].(map[string]any)
-			data, _ := spec["data"].([]any)
-			for _, entry := range data {
-				match, _ := entry.(map[string]any)["match"].(map[string]any)
-				remote, _ := match["remoteRef"].(map[string]any)
-				key, _ := remote["remoteKey"].(string)
-				if !strings.HasPrefix(key, "infrastructure/velero/") {
-					continue
-				}
-				_, namespace, name := identify(object)
-				if spec["updatePolicy"] != "IfNotExists" || spec["deletionPolicy"] != "None" {
-					t.Errorf("PushSecret %s/%s can replace or remove %s", namespace, name, key)
-				}
-				if key == veleroRepositoryKey {
-					writers++
-				}
+			if spec["updatePolicy"] != "IfNotExists" || spec["deletionPolicy"] != "None" {
+				t.Errorf("PushSecret %s/%s can replace or remove %s", namespace, name, key)
+			}
+			if key == veleroRepositoryKey {
+				writers++
 			}
 		}
+	}
+	// The seed PushSecrets render in production, so an empty scan is a failure.
+	if pushSecrets == 0 {
+		t.Fatal("production renders no PushSecrets, so nothing was checked")
 	}
 	if writers != 1 {
 		t.Fatalf("%d PushSecrets write %s, want 1", writers, veleroRepositoryKey)

@@ -13,8 +13,9 @@ recoverable:
    `recovery/r2-credential`, which the `vault-snapshot-r2` ExternalSecret
    reads through the `recovery-credential` SecretStore in the `openbao`
    namespace. That store's role, `recovery-credential-reader`, reads only
-   this key. The only other role that reaches it is Velero's prepared reader
-   ([velero-cnpg.md](velero-cnpg.md)), which nothing uses yet. While the key is absent,
+   this key. Apart from the operator's `admin` sign-in, the only other role
+   that reaches it is Velero's prepared reader ([velero-cnpg.md](velero-cnpg.md)),
+   which nothing uses yet. While the key is absent,
    the `vault-config` Job copies the credential into it, inside OpenBao, from
    the path `r2_recovery_credential` names; a value already there is never
    replaced, so a rotation writes the key itself ([runbook](runbook.md),

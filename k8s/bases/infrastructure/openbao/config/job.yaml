@@ -1024,8 +1024,9 @@ spec:
               POLICY
 
               # The recovery bucket credential (step 1h) and nothing else: read
-              # on its one key, which only this policy and
-              # velero-recovery-readonly below reach. Its role adds no default
+              # on its one key, which only this policy,
+              # velero-recovery-readonly below and the operator's vault-admin
+              # reach. Its role adds no default
               # policy, so the two token paths External Secrets uses to validate
               # the store and end the session are here.
               bao policy write recovery-credential-readonly - <<'POLICY'
