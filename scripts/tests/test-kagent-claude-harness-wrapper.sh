@@ -695,7 +695,9 @@ call merged "${sign_in}" -p --settings "${work}/given.json" --model x
 [[ "${status}" == 0 ]] || fail "a run with kagent's settings failed: $(cat "${work}/merged/err")"
 if [[ "$(grep '^LANE_RUN=' "${work}/merged/env")" == "$(grep '^LANE_RUN=' "${work}/signed-in/env")" ]]; then fail 'two runs have the same mark'; fi
 merged="-p|--model|x|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|--settings|${work}/tmp/lane-settings."
-[[ "$(args merged)" == "${merged}"* ]] || fail "a run got other settings: $(args merged)"
+given_args="$(args merged)"
+[[ "${given_args}" == "${merged}"* && "${given_args#"${merged}"}" =~ ^[A-Za-z0-9]{6}\|$ ]] ||
+  fail "a run got other settings: ${given_args}"
 [[ "$(jq -cS . "${work}/merged/settings")" == '{"hooks":{"PreToolUse":[1]},"permissions":{"ask":["AskUserQuestion"]}}' ]] ||
   fail "more of kagent's settings than its hooks and permissions reached Claude Code: $(cat "${work}/merged/settings")"
 for given in '[{"hooks":{}}]' '"hooks"' '{"hooks":'; do

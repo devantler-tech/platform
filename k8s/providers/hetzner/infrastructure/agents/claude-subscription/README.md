@@ -13,7 +13,8 @@ starts only while that issue is open, and one under way ends within about a minu
 read, no run starts, and one under way ends only after ten checks, some ten to fifteen minutes: cancel it
 in kagent's UI then. Nothing has to be deployed, and reopening it lets the lane run again.
 
-This stops the agent. It does not end a copy of the sign-in; for that, see *End the sign-in*.
+This stops the agent. It does not end a copy of the sign-in, nor a process that a run's command started
+apart from the run (*What cannot be prevented*); for those, see *End the sign-in*.
 
 ## What keeps it in
 
@@ -21,8 +22,8 @@ This stops the agent. It does not end a copy of the sign-in; for that, see *End 
   another provider or another address, and refuses anything that is not a subscription sign-in. Of
   kagent's own settings file it passes on only the hooks and permissions, so no variable or key
   helper there can bring one back. The key kagent requires is random, and the API-credit lane's
-  proxy is not among the addresses this sandbox reaches. Extra usage stays off in the account, so a
-  limit stops a run.
+  proxy is not among the addresses the agent's sandbox reaches. Extra usage stays off in the
+  account, so a limit stops a run.
 - **Network:** Substrate's gateway carries only what `agent.yaml` names: Anthropic, GitHub, the sign-in
   store, and the two services of kagent's controller a run needs (`allow-kagent`). No address, no local
   network, no other cluster service. Commands go out through the same gateway.
@@ -46,6 +47,9 @@ This stops the agent. It does not end a copy of the sign-in; for that, see *End 
 
 - The sign-in is a variable of the run, so a command the run is talked into can read it and send it to
   a host the gateway allows. End it as under *End the sign-in* if that is ever suspected.
+- Such a command can also start a process apart from the run, without the run's mark. Closing the switch
+  and kagent's cancel do not end it: it keeps the sign-in and what the gateway allows, and a snapshot
+  keeps it. *End the sign-in* takes the subscription from it; the rest lasts as long as its sandbox.
 - A request to Anthropic can ask its servers to fetch an address or call a tool. That is part of the
   one service the run cannot do without, so what a run knows could leave that way.
 - GitHub is a listed host. Today the run can only read there. Once it may write, what it knows can be
