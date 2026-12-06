@@ -87,7 +87,8 @@ case "${1}" in
         if [[ "${ADOPTION_CASE}" == apps-stale-source-existing-protection ]]; then signature_generation=0; fi
         jq -n --arg revision "${revision}" --arg signature "${signature}" --arg test "${ADOPTION_CASE}" \
           --argjson signature_generation "${signature_generation}" '
-          {metadata:{generation:1}, spec:{url:"oci://ghcr.io/devantler-tech/platform/manifests",
+          {metadata:{generation:1}, spec:{url:(if $test=="blocked-infra-dry-run-wrong-source-protection"
+            then "oci://ghcr.io/fixture/wrong/manifests" else "oci://ghcr.io/devantler-tech/platform/manifests" end),
             verify:{provider:(if $test=="blocked-unverified-protection" then "generic" else "cosign" end)}},
             status:{observedGeneration:1, artifact:{revision:$revision},
             conditions:[{type:"SourceVerified",status:$signature,observedGeneration:$signature_generation},
@@ -123,7 +124,35 @@ case "${1}" in
                 elif ($test|endswith("protection")) and $stage=="infrastructure" then
                   {id:"agentic-engineer_claude_api.kagent.dev_Harness"}
                 else empty end)]}}} |
-            if ($test|startswith("blocked-")) then
+            if ($test|startswith("blocked-infra-dry-run-")) then
+              "latest@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as $prior |
+              if $stage=="infrastructure-controllers" then
+                .status.conditions[0].reason="ReconciliationSucceeded" |
+                if $test=="blocked-infra-dry-run-stale-controller-protection" then
+                  .status.conditions[0].observedGeneration=1
+                else . end
+              elif $stage=="infrastructure" then
+                .spec.dependsOn=[{name:"infrastructure-controllers"}] |
+                .status.lastAppliedRevision=$prior |
+                .status.conditions=[{type:"Ready",status:"False",observedGeneration:2,
+                  reason:"ReconciliationFailed",
+                  message:(if $test=="blocked-infra-dry-run-wrong-failure-protection"
+                    then "build failed" else "Deployment/test/example dry-run failed: admission denied" end)}] |
+                .status.conditions += [{type:"Reconciling",status:"True",observedGeneration:2,reason:"ProgressingWithRetry"}]
+              else
+                .spec.dependsOn=[{name:"infrastructure"}] |
+                .status.lastAppliedRevision=(if $test=="blocked-infra-dry-run-split-prior-protection"
+                  then "latest@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" else $prior end) |
+                .status.lastAttemptedRevision=(if $test=="blocked-infra-dry-run-attempted-apps-protection"
+                  then $revision else $prior end) |
+                .status.conditions=[{type:"Ready",status:"False",observedGeneration:2,reason:"DependencyNotReady"}] |
+                if $test=="blocked-infra-dry-run-wrong-dependency-protection" then
+                  .spec.dependsOn=[{name:"another-stage"}]
+                elif $test=="blocked-infra-dry-run-duplicate-owner-protection" then
+                  .status.inventory.entries += [{id:"agentic-engineer_claude_api.kagent.dev_Harness"}]
+                else . end
+              end
+            elif ($test|startswith("blocked-")) then
               "latest@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as $prior |
               .status.lastAppliedRevision=(if $test=="blocked-mixed-protection" and $stage=="infrastructure"
                 then $revision else $prior end) |
@@ -210,10 +239,15 @@ verify before-publish blocked-apply-failed-protection
 verify after-reconcile already-released-protection
 verify before-publish blocked-controller-health-settled-protection
 verify after-reconcile already-released-protection
+verify before-publish blocked-infra-dry-run-settled-protection
+verify after-reconcile already-released-protection
 for bad in blocked-mixed-protection blocked-duplicate-protection blocked-stale-protection \
   blocked-unverified-protection blocked-non-dry-run-protection blocked-still-protected-protection \
   blocked-missing-store blocked-controller-health-no-healthy-protection \
-  blocked-controller-health-stale-protection; do
+  blocked-controller-health-stale-protection blocked-infra-dry-run-wrong-source-protection \
+  blocked-infra-dry-run-stale-controller-protection blocked-infra-dry-run-wrong-failure-protection \
+  blocked-infra-dry-run-split-prior-protection blocked-infra-dry-run-attempted-apps-protection \
+  blocked-infra-dry-run-wrong-dependency-protection blocked-infra-dry-run-duplicate-owner-protection; do
   if verify before-publish "${bad}"; then
     printf 'Accepted invalid ownership evidence after a failed apply: %s\n' "${bad}" >&2
     exit 1
