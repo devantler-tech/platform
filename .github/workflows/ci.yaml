@@ -1559,6 +1559,13 @@ jobs:
           GATEWAY_RECEIVER_NATIVE_TEST: "1"
         run: go -C scripts/tests/gateway-receiver-admission test -timeout 8m ./...
 
+      # Velero binds each file-system backup transfer pod to its node by name,
+      # so a node that is full for a moment refuses it and the volume backup
+      # is canceled (#4723). Runs the reviewed policy that hands the pod to
+      # the scheduler instead, through the admission engine's own compiler.
+      - name: 💾 Validate the Velero transfer-pod scheduling policy
+        run: go -C scripts/tests/velero-transfer-admission test -timeout 8m ./...
+
       # The authorization gate's verdict and its moved-entry diagnostics are two
       # commands in one step, and a real aggregate mismatch fails BOTH — so a step
       # that stopped at the first never ran the diagnostics on the one failure they
