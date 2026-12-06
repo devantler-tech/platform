@@ -2,9 +2,14 @@
 name: GitHub Broker Smoke Test
 
 # The broker binds its trust policy to this hosted workflow's main-branch
-# OIDC identity. The broker exchange and authorization checks run in Testkube.
+# OIDC identity. The manual Testkube trial uses that same workflow identity.
 "on":
   workflow_dispatch:
+    inputs:
+      testkube:
+        description: Run the Testkube suite with the existing broker identity
+        type: boolean
+        default: false
   schedule:
     - cron: "17 5 * * *"
 permissions: {}
@@ -15,7 +20,7 @@ concurrency:
 jobs:
   smoke:
     name: Exchange a workflow identity for a scoped token in Testkube
-    if: github.repository == 'devantler-tech/platform' && github.ref == 'refs/heads/main'
+    if: github.repository == 'devantler-tech/platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.testkube == true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -63,3 +68,110 @@ jobs:
       - name: Delete the disposable Kubernetes cluster
         if: always()
         run: kind delete cluster --name platform-testkube
+  native-smoke:
+    name: Exchange a workflow identity for a scoped token
+    if: github.repository == 'devantler-tech/platform' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.testkube != true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      - name: 🛡️ Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Exchange the workflow identity through the broker
+        id: broker
+        uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
+        with:
+          domain: sts.platform.devantler.tech
+          scope: devantler-tech/platform
+          identity: github-broker-smoke
+
+      - name: Require the token to get no more than the policy grants
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.broker.outputs.token }}
+        run: |
+          set -euo pipefail
+          [[ -n "${GH_TOKEN}" ]] || { echo '::error::the broker returned no token'; exit 1; }
+          # This repository is public, and GitHub serves a public repository's
+          # contents to any token, so this read proves the token works, not
+          # that it holds contents: read. The checks after it bound the token.
+          policy=.github/chainguard/github-broker-smoke.sts.yaml
+          read="$(gh api "repos/devantler-tech/platform/contents/${policy}" --jq .path)"
+          [[ "${read}" == "${policy}" ]] || { echo '::error::the token cannot read its own policy'; exit 1; }
+          # GitHub lists the repositories an installation token may reach. The
+          # Apps are installed on every repository, so anything beyond this one
+          # means the broker widened the scope its policy asked for.
+          reach="$(gh api installation/repositories --jq '[.repositories[].full_name] | sort | join(",")')"
+          [[ "${reach}" == devantler-tech/platform ]] || { echo "::error::the token reaches more than this repository: ${reach}"; exit 1; }
+          # Reading the Actions secrets key needs `secrets: read`, which the
+          # policy does not grant, so GitHub must answer 403. A network error
+          # fails the step.
+          code="$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer ${GH_TOKEN}" -H 'Accept: application/vnd.github+json' \
+            https://api.github.com/repos/devantler-tech/platform/actions/secrets/public-key)"
+          [[ "${code}" == 403 ]] || { echo "::error::a permission outside the policy was not refused (HTTP ${code})"; exit 1; }
+          echo 'GITHUB_BROKER_SMOKE=PASS scope=policy'
+
+      - name: Require the broker to refuse an identity with no policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Call the broker directly rather than through the action, which fails
+          # the same way for every error. Only octo-sts's missing-policy answer
+          # (gRPC NotFound, HTTP 404) counts as a refusal. An OIDC, network or
+          # server failure fails this step.
+          oidc="$(curl -fsS --retry 3 -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.platform.devantler.tech" | jq -r '.value // empty')"
+          [[ -n "${oidc}" ]] || { echo '::error::GitHub issued no OIDC token'; exit 1; }
+          echo "::add-mask::${oidc}"
+          body="${RUNNER_TEMP}/github-broker-unmatched.json"
+          code="$(curl -sS -o "${body}" -w '%{http_code}' -H "Authorization: Bearer ${oidc}" \
+            'https://sts.platform.devantler.tech/sts/exchange?scope=devantler-tech/platform&identity=github-broker-smoke-unmatched')"
+          if [[ "${code}" == 200 ]]; then
+            token="$(jq -r '.token // empty' "${body}")"
+            if [[ -n "${token}" ]]; then
+              echo "::add-mask::${token}"
+              curl -sS -o /dev/null -X DELETE -H "Authorization: Bearer ${token}" https://api.github.com/installation/token || true
+            fi
+            echo '::error::the broker issued a token without a policy'
+            exit 1
+          fi
+          [[ "${code}" == 404 ]] || { echo "::error::expected the broker's missing-policy refusal (HTTP 404), got HTTP ${code}"; exit 1; }
+          message="$(jq -r '.message // empty' "${body}")"
+          [[ "${message}" == 'unable to find trust policy for '* ]] || { echo "::error::unexpected refusal: ${message}"; exit 1; }
+          echo 'GITHUB_BROKER_SMOKE=PASS refusal=unmatched'
+
+      - name: Require the gate to refuse a request with more than the token it verified
+        shell: bash
+        run: |
+          set -euo pipefail
+          # octo-sts reads the credential itself, so the gate lets a request through only when its one
+          # credential is the token the gate verified (#6840). These requests carry a token the gate
+          # verifies and an identity octo-sts would serve, so only the gate's own rule can refuse them.
+          # Its refusal is an empty 404; octo-sts answers in JSON.
+          oidc="$(curl -fsS --retry 3 -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.platform.devantler.tech" | jq -r '.value // empty')"
+          [[ -n "${oidc}" ]] || { echo '::error::GitHub issued no OIDC token'; exit 1; }
+          echo "::add-mask::${oidc}"
+          body="${RUNNER_TEMP}/github-broker-shape.json"
+          # refused <what> [curl args...]
+          refused() {
+            local what="$1" code token
+            shift
+            code="$(curl -sS -o "${body}" -w '%{http_code}' "$@" \
+              'https://sts.platform.devantler.tech/sts/exchange?scope=devantler-tech/platform&identity=github-broker-smoke')"
+            token="$(jq -r '.token // empty' "${body}" 2>/dev/null || true)"
+            if [[ -n "${token}" ]]; then
+              echo "::add-mask::${token}"
+              curl -sS -o /dev/null -X DELETE -H "Authorization: Bearer ${token}" https://api.github.com/installation/token || true
+            fi
+            [[ "${code}" == 404 && ! -s "${body}" ]] || { echo "::error::the gate did not refuse ${what} (HTTP ${code})"; exit 1; }
+          }
+          refused 'a token behind other text' -H "Authorization: x Bearer ${oidc}"
+          refused 'a token after two spaces' -H "Authorization: Bearer  ${oidc}"
+          refused 'a token beside another credential header' -H "Authorization: Bearer ${oidc}" -H 'Grpc-Metadata-Authorization: Bearer x.y.z'
+          echo 'GITHUB_BROKER_SMOKE=PASS refusal=shape'
