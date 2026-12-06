@@ -14,9 +14,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// The recovery bucket credential has its own key. Only its own role reads it,
-// through the openbao namespace's own SecretStore, and the vault-config Job
-// fills it once from the path the r2_recovery_credential setting names.
+// The recovery bucket credential has its own key. Its own role reads it,
+// through the openbao namespace's own SecretStore, and so does Velero's
+// prepared reader (velero_recovery_reader_test.go); the vault-config Job fills
+// it once from the path the r2_recovery_credential setting names.
 const (
 	recoveryKey      = "recovery/r2-credential"
 	recoveryPolicy   = "recovery-credential-readonly"
@@ -84,8 +85,9 @@ func TestRecoveryCredentialReaderReadsOnlyItsKey(t *testing.T) {
 }
 
 // Every policy the Job or Crossplane writes is scanned. Only the maintainer's
-// administrative policy and the reader's own may reach the key, under any of
-// the KV v2 API paths that read, list, delete, destroy or restore it.
+// administrative policy, the reader's own and Velero's prepared reader may
+// reach the key, and nothing else reaches any key under recovery/, under any
+// of the KV v2 API paths that read, list, delete, destroy or restore one.
 func TestNoOtherPolicyReachesTheRecoveryCredential(t *testing.T) {
 	grants, err := policyGrants(string(vaultConfigJob(t)))
 	if err != nil {
@@ -102,19 +104,22 @@ func TestNoOtherPolicyReachesTheRecoveryCredential(t *testing.T) {
 	}
 	admin := grant{"vault-admin", "*"}
 	own := grant{recoveryPolicy, "secret/data/" + recoveryKey}
-	for _, known := range []grant{admin, own, {"infra-backup-readonly", "secret/data/infrastructure/backup/*"}, {"app-wedding-app", "secret/metadata/apps/wedding-app/*"}} {
+	velero := grant{veleroRecoveryPolicy, "secret/data/" + recoveryKey}
+	for _, known := range []grant{admin, own, velero, {"infra-backup-readonly", "secret/data/infrastructure/backup/*"}, {"app-wedding-app", "secret/metadata/apps/wedding-app/*"}} {
 		if !grants[known] {
 			t.Fatalf("the policy scan did not see %v", known)
 		}
 	}
 	for found := range grants {
-		if found == admin || found.policy == recoveryPolicy {
+		if found == admin || found.policy == recoveryPolicy || found == velero {
 			continue
 		}
 		for _, api := range []string{"data", "metadata", "delete", "destroy", "undelete"} {
-			key := "secret/" + api + "/" + recoveryKey
-			if covers(found.path, key) {
-				t.Errorf("policy %s reaches %s through %s", found.policy, key, found.path)
+			prefix := "secret/" + api + "/recovery/"
+			for _, key := range []string{prefix + strings.TrimPrefix(recoveryKey, "recovery/"), prefix + "any-key"} {
+				if covers(found.path, key) || strings.HasPrefix(found.path, prefix) {
+					t.Errorf("policy %s reaches %s through %s", found.policy, key, found.path)
+				}
 			}
 		}
 	}
