@@ -10,17 +10,20 @@ the kagent schedule records and is shared by the API and subscription Jobs.
 
 The kagent base supplies the Agent and AgentTemplate skeletons. The Claude
 base adds the Harness runtime type. Each provider sets
-its own model, runtime image, credentials, permissions, and storage. The
-Claude subscription binding also supplies the common model, sign-in, and
-egress for the canary, Engineer, and Improver.
-The ModelConfig reference is part of an AgentTemplate, so each provider
-renders its own template from the shared source.
-[kagent base](kagent/) · [Claude base](claude/) · [Subscription binding](claude-subscription/binding/)
+its own model, runtime image, credentials, permissions, and storage.
+The shared agent context is a template's system prompt: who the agents are,
+how they reach what they may use, and the rules every run keeps. The Claude
+subscription's template reads it today, and the other providers move to it
+next. The ModelConfig reference is part of an AgentTemplate, so each provider
+has one template, which both roles' Agents use.
+[kagent base](../../../../bases/infrastructure/agents/kagent/) ·
+[Claude base](../../../../bases/infrastructure/agents/claude/) ·
+[Agent context](../../../../bases/infrastructure/agents/context/)
 
 | Provider | Current production configuration |
 | --- | --- |
 | [Claude API](claude-api/) | Agentic Engineer on the active kagent credit schedule. |
-| [Claude subscription](claude-subscription/) | Engineer and Improver share one subscription harness configuration. Their kagent schedules are paused pending production proof. |
+| [Claude subscription](claude-subscription/) | Agentic Engineer and Agent Improver on their kagent schedules, sharing one template and one harness, each with its own state store. |
 | [Codex subscription](codex-subscription/) | Suspended ChatGPT sign-in and execution canary. The shared roles still need a production Codex binding. |
 
 The [kagent](../../../../bases/infrastructure/controllers/kagent/) and

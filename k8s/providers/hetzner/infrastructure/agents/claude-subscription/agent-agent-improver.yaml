@@ -1,0 +1,17 @@
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: agent-improver-claude-subscription
+  namespace: agentic-engineer
+spec:
+  template:
+    ref:
+      name: claude-subscription
+  harnessRef:
+    name: claude-subscription
+  egressPolicyRefs:
+    - name: claude-sign-in
+    - name: github
+    - name: cluster-reader
+    - name: agent-improver-claude-lane-store
