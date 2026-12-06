@@ -31,6 +31,20 @@ func TestRetireOnlyDeletesTheProvenHelmRelease(t *testing.T) {
 	}{
 		{name: "verified", wantDeletes: 1},
 		{name: "source moved", main: stale},
+		{name: "owner Ready from a previous reconciliation", change: func(f fixtures) {
+			obj := f[resourcePath(fluxRoots, "flux-system", "infrastructure-controllers")]
+			conditions, _, _ := unstructured.NestedSlice(obj.Object, "status", "conditions")
+			conditions = append(conditions, map[string]any{"type": "Reconciling", "status": "True", "observedGeneration": int64(1)})
+			_ = unstructured.SetNestedSlice(obj.Object, conditions, "status", "conditions")
+		}},
+		{name: "owner attempts another revision", change: func(f fixtures) {
+			obj := f[resourcePath(fluxRoots, "flux-system", "infrastructure-controllers")]
+			_ = unstructured.SetNestedField(obj.Object, "latest@sha256:"+strings.Repeat("b", 64), "status", "lastAttemptedRevision")
+		}},
+		{name: "source reference names a different namespace", change: func(f fixtures) {
+			obj := f[resourcePath(fluxRoots, "flux-system", "infrastructure-controllers")]
+			_ = unstructured.SetNestedField(obj.Object, releaseNS, "spec", "sourceRef", "namespace")
+		}},
 		{name: "Flux still owns the release", change: func(f fixtures) {
 			obj := f[resourcePath(fluxRoots, "flux-system", "infrastructure-controllers")]
 			_ = unstructured.SetNestedSlice(obj.Object, []any{map[string]any{
@@ -82,12 +96,14 @@ func retiredFixture(t *testing.T) fixtures {
 	}
 	root := fixture(fluxRoots, "Kustomization", "flux-system", "infrastructure-controllers", map[string]any{
 		"spec": map[string]any{"sourceRef": map[string]any{"kind": "OCIRepository", "name": "flux-system"}},
-		"status": map[string]any{"lastAppliedRevision": rev, "conditions": []any{ready("Ready")},
-			"inventory": map[string]any{"entries": []any{map[string]any{"id": "cert-manager_cert-manager_helm.toolkit.fluxcd.io_HelmRelease"}}}},
+		"status": map[string]any{"lastAppliedRevision": rev, "lastAttemptedRevision": rev, "observedGeneration": int64(1),
+			"conditions": []any{ready("Ready")},
+			"inventory":  map[string]any{"entries": []any{map[string]any{"id": "cert-manager_cert-manager_helm.toolkit.fluxcd.io_HelmRelease"}}}},
 	})
 	source := fixture(sources, "OCIRepository", "flux-system", "flux-system", map[string]any{
-		"spec":   map[string]any{"verify": map[string]any{"provider": "cosign"}},
-		"status": map[string]any{"artifact": map[string]any{"revision": rev}, "conditions": []any{ready("Ready"), ready("SourceVerified")}},
+		"spec": map[string]any{"verify": map[string]any{"provider": "cosign"}},
+		"status": map[string]any{"artifact": map[string]any{"revision": rev}, "observedGeneration": int64(1),
+			"conditions": []any{ready("Ready"), ready("SourceVerified")}},
 	})
 	cert := fixture(certificates, "Certificate", releaseNS, "serving", map[string]any{
 		"spec":   map[string]any{"issuerRef": map[string]any{"name": "current", "kind": "ClusterIssuer"}},

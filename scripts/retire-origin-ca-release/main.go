@@ -131,6 +131,13 @@ func retire(ctx context.Context, client dynamic.Interface, requireMain func(cont
 	if err := requireMain(ctx); err != nil {
 		return err
 	}
+	active, err := protectedOrphan(ctx, client)
+	if err != nil {
+		return err
+	}
+	if active.fluxRevision != checked.fluxRevision || active.rootUID != checked.rootUID {
+		return errors.New("the verified Flux owner changed before deletion")
+	}
 	uid, resourceVersion := release.GetUID(), release.GetResourceVersion()
 	policy := metav1.DeletePropagationForeground
 	err = releases.Delete(ctx, releaseName, metav1.DeleteOptions{

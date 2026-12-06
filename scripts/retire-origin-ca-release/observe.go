@@ -61,18 +61,22 @@ func readPrerequisites(ctx context.Context, client dynamic.Interface) (prereqs, 
 
 func protectedOrphan(ctx context.Context, client dynamic.Interface) (prereqs, error) {
 	root, err := client.Resource(fluxRoots).Namespace("flux-system").Get(ctx, "infrastructure-controllers", metav1.GetOptions{})
-	if err != nil || root.GetUID() == "" || !currentCondition(root, "Ready") ||
+	if err != nil || root.GetUID() == "" || !settledFluxResource(root) ||
 		field(root, "spec", "sourceRef", "kind") != "OCIRepository" ||
 		field(root, "spec", "sourceRef", "name") != "flux-system" {
 		return prereqs{}, errors.New("the Flux owner has not settled")
 	}
+	if namespace := field(root, "spec", "sourceRef", "namespace"); namespace != "" && namespace != "flux-system" {
+		return prereqs{}, errors.New("the Flux owner references another source namespace")
+	}
 	src, err := client.Resource(sources).Namespace("flux-system").Get(ctx, "flux-system", metav1.GetOptions{})
-	if err != nil || field(src, "spec", "verify", "provider") != "cosign" || !currentCondition(src, "Ready") || !currentCondition(src, "SourceVerified") {
+	if err != nil || field(src, "spec", "verify", "provider") != "cosign" || !settledFluxResource(src) || !currentCondition(src, "SourceVerified") {
 		return prereqs{}, errors.New("the production source is not current and verified")
 	}
 	rev := field(root, "status", "lastAppliedRevision")
-	if !revision.MatchString(rev) || rev != field(src, "status", "artifact", "revision") {
-		return prereqs{}, errors.New("the Flux owner has not applied the verified artifact")
+	if !revision.MatchString(rev) || rev != field(src, "status", "artifact", "revision") ||
+		rev != field(root, "status", "lastAttemptedRevision") {
+		return prereqs{}, errors.New("the Flux inventory and current attempt do not match the verified artifact")
 	}
 	entries, ok, err := unstructured.NestedSlice(root.Object, "status", "inventory", "entries")
 	if err != nil || !ok || len(entries) == 0 {
@@ -86,6 +90,27 @@ func protectedOrphan(ctx context.Context, client dynamic.Interface) (prereqs, er
 		}
 	}
 	return prereqs{fluxRevision: rev, rootUID: string(root.GetUID()), issuers: map[string]string{}}, nil
+}
+
+// An earlier Ready condition can outlive the start of another reconcile.
+func settledFluxResource(resource *unstructured.Unstructured) bool {
+	generation, _, _ := unstructured.NestedInt64(resource.Object, "status", "observedGeneration")
+	suspended, _, _ := unstructured.NestedBool(resource.Object, "spec", "suspend")
+	if suspended || generation != resource.GetGeneration() || !currentCondition(resource, "Ready") {
+		return false
+	}
+	conditions, _, err := unstructured.NestedSlice(resource.Object, "status", "conditions")
+	if err != nil {
+		return false
+	}
+	for _, condition := range conditions {
+		m, ok := condition.(map[string]any)
+		if !ok || (m["type"] == "Reconciling" && m["status"] != "False") ||
+			(m["type"] == "Ready" && m["status"] != "True") {
+			return false
+		}
+	}
+	return true
 }
 
 func inactiveController(ctx context.Context, client dynamic.Interface) error {
