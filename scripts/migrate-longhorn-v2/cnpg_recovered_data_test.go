@@ -102,14 +102,16 @@ func recoveredDataCiliumFixture(t *testing.T, p *cnpgProofRun, pod object, scena
 }
 
 func TestRecoveredDataBracketsTheFilesystemWithHistoryAndThreeV2Copies(t *testing.T) {
-	t.Parallel()
-
+	basePod := newRecoveredStorageFixture(t).pod
 	for _, scenario := range []string{"original", "postmaster restarted", "different lineage", "copy replaced", "wrong filesystem",
 		"policy changed during data check", "database port reachable", "missing egress denial", "source address changed",
 		"reachable control", "control address changed", "contradictory Hubble"} {
 		t.Run(scenario, func(t *testing.T) {
 			p, reads := recoveredStorageObservationFixture(t, "")
-			pod := newRecoveredStorageFixture(t).pod
+			pod, err := cloneRecoverySpec(basePod)
+			if err != nil {
+				t.Fatal(err)
+			}
 			recoveredDataCiliumFixture(t, p, pod, scenario)
 			archive := p.record.Plan.Source
 			source, peers, _, _ := cnpgFixture("longhorn-wffc", "longhorn-wffc", "longhorn-wffc")

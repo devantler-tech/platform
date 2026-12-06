@@ -27,8 +27,8 @@ func TestCNPGProofRetirementRequiresAnUnexpiredRecoveryWindow(t *testing.T) {
 }
 
 func TestCNPGProofRetirementRequiresTheExactServingDatabaseAndArchive(t *testing.T) {
-	t.Parallel()
-
+	record := recoveredArchiveReceiptFixture(t)
+	record.Phase = cnpgArchiveCredentialRetired
 	tests := map[string]func(*cnpgProofRecord, object, object, object){
 		"settled V2 source with changed replica roster": nil,
 		"proof is still using its archive credential": func(r *cnpgProofRecord, _, _, _ object) {
@@ -64,8 +64,7 @@ func TestCNPGProofRetirementRequiresTheExactServingDatabaseAndArchive(t *testing
 	}
 	for name, drift := range tests {
 		t.Run(name, func(t *testing.T) {
-			r := recoveredArchiveReceiptFixture(t)
-			r.Phase = cnpgArchiveCredentialRetired
+			r := record
 			c, s, b := recoverySourceFixture(r.Target)
 			c["apiVersion"], c["kind"] = "postgresql.cnpg.io/v1", "Cluster"
 			valueObject(c, "metadata")["uid"] = "12345678-1000-4000-8000-000000000001"

@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -32,21 +33,22 @@ func TestUmamiDataContinuationRequiresExactFirstAttemptConfirmation(t *testing.T
 }
 
 func TestUmamiDataContinuationBindsTheRetainedRestoreBeforeExecutorChange(t *testing.T) {
-	t.Parallel()
-
+	fixture := newRecoveredStorageFixture(t)
+	const journal = "60000001-1111-4111-8111-111111111111"
+	fixture.p.record.Executor = &cnpgProofExecutor{Source: strings.Repeat("b", 40), Run: "123456", JournalUID: journal}
+	raw, err := encodeCNPGProofRecord(fixture.p.record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := sha256.Sum256([]byte(raw))
+	confirmation := umamiArchiveDataConfirmation{executor: fixture.p.record.Executor.Run, recordSHA: hex.EncodeToString(hash[:])}
 	for _, scenario := range []string{"original", "old phase", "record changed", "foreign executor", "replaced journal",
 		"foreign resource", "extra resource", "lost storage witness", "already verified"} {
 		t.Run(scenario, func(t *testing.T) {
-			f := newRecoveredStorageFixture(t)
-			record := f.p.record
-			const journal = "60000001-1111-4111-8111-111111111111"
-			record.Executor = &cnpgProofExecutor{Source: strings.Repeat("b", 40), Run: "123456", JournalUID: journal}
-			raw, err := encodeCNPGProofRecord(record)
-			if err != nil {
+			var record cnpgProofRecord
+			if err := json.Unmarshal([]byte(raw), &record); err != nil {
 				t.Fatal(err)
 			}
-			hash := sha256.Sum256([]byte(raw))
-			confirmation := umamiArchiveDataConfirmation{executor: record.Executor.Run, recordSHA: hex.EncodeToString(hash[:])}
 			cm := object{"metadata": object{"uid": journal}, "data": object{"record": raw}}
 			switch scenario {
 			case "old phase":
