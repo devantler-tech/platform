@@ -52,6 +52,8 @@ name: Production Operation
         required: false
       HCLOUD_TOKEN:
         required: false
+      EMAIL_DRIFT_WRITER_API_KEY:
+        required: false
 
 permissions: {}
 
@@ -171,6 +173,7 @@ jobs:
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
           KEEP_HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
+          EMAIL_DRIFT_WRITER_API_KEY: ${{ inputs.operation == 'verify-scheduled-mail-drift' && secrets.EMAIL_DRIFT_WRITER_API_KEY || '' }}
         run: |
           set +x
           set -euo pipefail

@@ -202,6 +202,21 @@ kubectl -n private-mail create job --from=cronjob/private-mail-drift-check "$job
 kubectl -n private-mail logs --follow --pod-running-timeout=5m "job/$job"
 ```
 
+For the production drift exercise, run **Verify Scheduled Mail Drift** from
+protected main during a clear production window. Provision a short-lived
+exercise credential with OAuth client read and update permissions as
+`EMAIL_DRIFT_WRITER_API_KEY` in the production environment. Keep the hourly
+check's key read-only. Plan for the operation to reach its exercise step
+30 seconds to three minutes before the next scheduled check.
+
+The exercise first verifies the preceding scheduled check was clean. It changes
+only the webmail registration's description until the next scheduled check
+detects the change, then restores and reads the description back. Verify the
+alert on the maintainer's GitHub channel and its recovery after the next clean
+scheduled check. Revoke the exercise credential and remove its environment
+secret after the run. If restoration is unverified, use the protected Stalwart
+administration path to check the description before trying another exercise.
+
 A failed run is not retried. The mail alert publisher checks every 15 minutes
 for a failed run, two and a half hours without a finished run, or a missing
 CronJob. It opens or updates an issue in the Platform repository and records
