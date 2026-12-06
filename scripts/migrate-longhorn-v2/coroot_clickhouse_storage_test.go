@@ -183,7 +183,7 @@ func TestCorootClickHouseQuietQueueRequiresTwoCurrentKeeperReads(t *testing.T) {
 			if after.queueHoldReason() == "" {
 				t.Fatal("one observation must not qualify stale queue state")
 			}
-			after.quietKeeperHold = quietClickHouseKeeperHold(first, after, members)
+			after.quietKeeperHold = quietClickHouseKeeperHold(first, after, members, "")
 			after.quietKeeperRead = after.quietKeeperHold == ""
 			if (after.queueHoldReason() == "") != tt.pass {
 				t.Fatalf("unexpected quiet Keeper proof: %q", after.queueHoldReason())
@@ -221,7 +221,7 @@ func TestCorootClickHouseZeroLogIndexNeedsCurrentCursorEvidence(t *testing.T) {
 			before.LogPointer, after.LogPointer = trial.pointer, trial.pointer
 			before.emptyKeeperLog, after.emptyKeeperLog = trial.first, trial.last
 			after.KeeperReadAtUnix, after.keeperError.ReadAtUnix = 103, 104
-			after.quietKeeperHold = quietClickHouseKeeperHold(before, after, members)
+			after.quietKeeperHold = quietClickHouseKeeperHold(before, after, members, "")
 			after.quietKeeperRead = after.quietKeeperHold == ""
 			if accepted := after.queueHoldReason() == ""; accepted != trial.pass {
 				t.Fatalf("zero-index proof accepted = %v, want %v (%s)", accepted, trial.pass, after.queueHoldReason())
@@ -270,7 +270,7 @@ func TestCorootClickHouseQuietQueueRechecksTheErrorLedger(t *testing.T) {
 			}
 			panic("unreachable SQL query")
 		}}
-		rows, err := c.readCorootClickHouseReplicas(t.Context(), member, members)
+		rows, err := c.readCorootClickHouseReplicas(t.Context(), member, members, "")
 		if err != nil || len(rows) != 1 || reads != len(queries) {
 			t.Fatalf("the replica reader did not complete both observations: %v", err)
 		}
@@ -288,6 +288,60 @@ func TestCorootClickHouseQuietQueueRechecksTheErrorLedger(t *testing.T) {
 		if !newerError && report != "" {
 			t.Fatalf("a successful proof produced a refusal: %q", report)
 		}
+	}
+}
+
+func TestCorootClickHouseRechecksWorkQueuedAfterTheKeeperError(t *testing.T) {
+	members := [2]string{corootClickHouseController + "-0", corootClickHouseController + "-1"}
+	member := corootClickHouseSource{Pod: benchmarkResource{
+		Name: members[0], Namespace: corootClickHouseNamespace, UID: "a61cc896-ab5f-498f-b1fc-b55febb32b66",
+	}}
+	for _, trial := range []struct {
+		name      string
+		drains    bool
+		snapshots int
+	}{
+		{name: "the observed work drains", drains: true, snapshots: 2},
+		{name: "the observed work does not drain", snapshots: 4},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			reads := 0
+			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+				if data != nil || program != "kubectl" || args[2] != "exec" || args[3] != member.Pod.Name ||
+					!slices.Contains(args, "--readonly=1") || reads >= 2*trial.snapshots {
+					t.Fatal("expected only bounded read-only SQL on the original member")
+				}
+				snapshot := reads / 2
+				reads++
+				observed := uint64(112 + 2*snapshot)
+				sql := args[len(args)-1]
+				if reads%2 == 0 && sql == corootClickHouseKeeperErrorQuery {
+					return json.Marshal(corootClickHouseKeeperError{LastErrorUnix: 100, ReadAtUnix: observed + 1, Count: 1})
+				}
+				if reads%2 == 1 && sql == corootClickHouseReplicasQuery {
+					row := corootClickHouseReplica{
+						Database: "app", Name: "events", Engine: "ReplicatedMergeTree", Replica: members[0],
+						KeeperPath: "/app/events", ReadOnly: "0", SessionExpired: "0", PartsToCheck: "0",
+						ActiveReplicas: 2, TotalReplicas: 2, ActiveReplicaNames: members[:], DelaySeconds: "0",
+						KeeperErrorAbsent: 1, QueueErrorCode: 999, QueueDepth: "1", FutureParts: "0", LostParts: "0",
+						LastQueueUpdateUnix: 110, LogMaximum: 51, LogPointer: 52, KeeperReadAtUnix: observed,
+					}
+					if trial.drains && snapshot > 0 {
+						row.QueueDepth = "0"
+					}
+					return json.Marshal(row)
+				}
+				t.Fatalf("unexpected query %d in a replica snapshot", reads)
+				return nil, nil
+			}}
+			rows, err := c.readCorootClickHouseReplicas(t.Context(), member, members, "")
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("could not read the original replica: %v", err)
+			}
+			if accepted := rows[0].queueHoldReason() == ""; accepted != trial.drains || reads != 2*trial.snapshots {
+				t.Fatalf("accepted = %v after %d queries, want %v after %d queries", accepted, reads, trial.drains, 2*trial.snapshots)
+			}
+		})
 	}
 }
 
@@ -346,7 +400,7 @@ func TestCorootClickHouseEmptyKeeperChecksBothSnapshots(t *testing.T) {
 					return json.Marshal(corootClickHouseKeeperError{LastErrorUnix: 100, ReadAtUnix: readAt})
 				}
 			}}
-			rows, err := c.readCorootClickHouseReplicas(t.Context(), member, members)
+			rows, err := c.readCorootClickHouseReplicas(t.Context(), member, members, "")
 			if trial.invalidNode {
 				if err == nil || strings.Contains(err.Error(), "/unrelated/table") || reads != 5 {
 					t.Fatalf("the unverified Keeper response must be held without exposing paths: %v", err)

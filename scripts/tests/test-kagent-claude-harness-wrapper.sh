@@ -53,22 +53,27 @@ grep -Fq "test -f ${plugin}/.claude-plugin/plugin.json" "${dockerfile}" ||
   fail "the image build does not verify the Claude plugin at ${plugin}"
 grep -Fq '/opt/agent-plugins/agentic-engineering-native/plugin.json' "${dockerfile}" ||
   fail 'the image build does not verify the Agent Plugins manifest'
-# External stages are digest-pinned. The empty tools stage supplies only the shared executables.
+# External stages are digest-pinned. The native Claude build reuses the pinned Go stage.
 froms="$(sed -n 's/^FROM \([^ ]*\).*/\1/p' "${dockerfile}")"
 while IFS= read -r from; do
-  [[ "${from}" != scratch ]] || continue
+  case "${from}" in
+    scratch | go) continue ;;
+  esac
   [[ "${from}" =~ @sha256:[0-9a-f]{64}$ ]] || fail "a stage is not pinned by digest: ${from}"
 done <<<"${froms}"
-if [[ "$(grep -c '^FROM scratch ' "${dockerfile}")" != 2 ]] ||
-  ! grep -Fxq 'FROM scratch AS tools' "${dockerfile}"; then
-  fail 'the shared tools stage is not empty at its base'
-fi
+grep -Fxq 'FROM go AS native-claude' "${dockerfile}" ||
+  fail 'the native Claude build does not use the pinned Go stage'
+scratch_stages="$(grep '^FROM scratch ' "${dockerfile}" | LC_ALL=C sort)"
+[[ "${scratch_stages}" == $'FROM scratch AS agent-plugin\nFROM scratch AS canary-gate\nFROM scratch AS portfolio-memory\nFROM scratch AS tools' ]] ||
+  fail 'the plugin, canary gate, memory service and shared tools stages must start from scratch'
 plugin_stage="$(awk '/^FROM / { active = ($NF == "agent-plugin") } active && NF && $1 !~ /^#/' "${dockerfile}")"
 [[ "${plugin_stage}" == $'FROM scratch AS agent-plugin\nCOPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/' ]] ||
   fail 'the shared OCI plugin image contains more than the plugin files'
 bases="$(grep -F 'ghcr.io/kagent-dev/kagent/claude-harness:' <<<"${froms}" | sort -u || true)"
 [[ "$(grep -c . <<<"${bases}")" -eq 1 ]] || fail "the plugin stage and the image do not share one base: ${bases}"
 [[ "$(tail -n 1 <<<"${froms}")" == "${bases}" ]] || fail 'the image is not built on the kagent Claude harness'
+grep -Fxq 'COPY --from=native-claude /kagent-claude /usr/local/bin/kagent-claude' "${dockerfile}" ||
+  fail 'the image does not install the rebuilt native Claude harness'
 grep -Eq '^FROM ghcr\.io/kagent-dev/kagent/codex-harness:[^@]+@sha256:[0-9a-f]{64} AS codex$' "${dockerfile}" ||
   fail 'the Codex target is not built on the pinned native Codex harness'
 for target in codex claude; do
@@ -119,9 +124,9 @@ image_pattern="$(printf 'ghcr.io/devantler-tech/platform-kagent-$%s' '{{ matrix.
 target_expression="$(printf '$%s' '{{ matrix.target }}')"
 publish_targets="$(yq '.jobs.publish.strategy.matrix.include[] | [.target, .artifact] | join(":")' "${publisher}")"
 [[ "$(yq '.jobs.publish.env.IMAGE' "${publisher}")" == "${image_pattern}" &&
-"${publish_targets}" == $'claude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin' &&
+"${publish_targets}" == $'claude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin\ncanary-gate:claude-api-canary-gate\nportfolio-memory:portfolio-memory' &&
 "$(yq '.jobs.publish.steps[] | select(.id == "build").with.target' "${publisher}")" == "${target_expression}" ]] ||
-  fail 'the signed publisher does not match the harness and plugin images to their build targets'
+  fail 'the signed publisher does not match the harness, plugin, canary and memory images to their build targets'
 
 # The stub Claude Code records its arguments one per line, then its input, the folder it runs in and
 # GH_TELEMETRY, and exits with $STUB_EXIT.
@@ -402,6 +407,15 @@ cp -p "${last}" "${STUB_DIR}/settings" 2>/dev/null
 if [ -e "${STUB_DIR}/stubborn" ]; then trap '' TERM; fi
 if [ -e "${STUB_DIR}/talks" ]; then trap 'echo "last words"; exit 143' TERM; fi
 printf '%s\n' "$@" >"${STUB_DIR}/args"
+if [ "${STUB_CAPTURE_MCP:-}" = 1 ]; then
+  for arg do
+    if [ "${previous:-}" = --mcp-config ]; then
+      printf '%s\n' "${arg}" >"${STUB_DIR}/mcp.json"
+      break
+    fi
+    previous="${arg}"
+  done
+fi
 for fd in 3 4; do if (: >&"${fd}") 2>/dev/null; then echo "${fd}"; fi; done >"${STUB_DIR}/fds"
 echo "line one"
 echo "token=${CLAUDE_CODE_OAUTH_TOKEN:-none}"
@@ -492,6 +506,48 @@ for role in agentic-engineer agent-improver; do
   [[ "$(args "bound-${role}")" == "-p|--agent|agentic-engineering:${role}|--plugin-dir|${plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|${bound_settings}|" ]] ||
     fail "the signed-in wrapper did not bind the reviewed ${role} role"
 done
+
+memory_mcp=https://portfolio-memory.internal-agents.example.invalid/mcp
+jq -cn --arg url "${memory_mcp}" '
+  {mcpServers: {
+    "portfolio-schedule-memory": {type: "http", url: $url, headers: {Authorization: "Bearer kagent-credential-injected"}},
+    kagent_hitl: {type: "http", url: "http://127.0.0.1:8123/mcp"},
+    other: {type: "stdio", command: "unreviewed"}
+  }}' >"${work}/memory-mcp.json"
+for role in agentic-engineer agent-improver; do
+  run_name="shared-memory-${role}"
+  LANE_AGENT_ROLE="${role}" LANE_MEMORY_MCP_URL="${memory_mcp}" STUB_CAPTURE_MCP=1 \
+    call "${run_name}" "${sign_in}" -p --mcp-config "${work}/memory-mcp.json"
+  [[ "${status}" == 0 && -s "${work}/${run_name}/mcp.json" ]] ||
+    fail "the ${role} did not receive the shared memory MCP configuration"
+  jq -e --slurpfile source "${work}/memory-mcp.json" '
+    . == {mcpServers: {"portfolio-schedule-memory": $source[0].mcpServers["portfolio-schedule-memory"]}}
+  ' "${work}/${run_name}/mcp.json" >/dev/null ||
+    fail "the ${role} received a server or credential outside the reviewed memory binding"
+done
+
+jq '.mcpServers["portfolio-schedule-memory"].url += "?redirect=other"' \
+  "${work}/memory-mcp.json" >"${work}/memory-wrong-url.json"
+jq '.mcpServers["portfolio-schedule-memory"].headers.Authorization = "Bearer not-the-placeholder"' \
+  "${work}/memory-mcp.json" >"${work}/memory-wrong-header.json"
+jq '.mcpServers["portfolio-schedule-memory"].headers["X-Extra"] = "unexpected"' \
+  "${work}/memory-mcp.json" >"${work}/memory-extra-header.json"
+for candidate in memory-wrong-url memory-wrong-header memory-extra-header; do
+  LANE_AGENT_ROLE=agentic-engineer LANE_MEMORY_MCP_URL="${memory_mcp}" \
+    call "${candidate}" "${sign_in}" -p --mcp-config "${work}/${candidate}.json"
+  [[ "${status}" != 0 && ! -e "${work}/${candidate}/curl" && ! -e "${work}/${candidate}/args" ]] ||
+    fail "an invalid memory binding reached sign-in or Claude Code"
+done
+LANE_AGENT_ROLE=agent-improver LANE_MEMORY_MCP_URL="${memory_mcp}" call memory-missing "${sign_in}" -p
+[[ "${status}" != 0 && ! -e "${work}/memory-missing/curl" && ! -e "${work}/memory-missing/args" ]] ||
+  fail 'a role configured for shared memory started without its controller binding'
+LANE_AGENT_ROLE=agent-improver LANE_MEMORY_MCP_URL="${memory_mcp}" call memory-duplicate "${sign_in}" -p \
+  --mcp-config "${work}/memory-mcp.json" --mcp-config "${work}/memory-mcp.json"
+[[ "${status}" != 0 && ! -e "${work}/memory-duplicate/curl" && ! -e "${work}/memory-duplicate/args" ]] ||
+  fail 'a role configured for shared memory accepted more than one MCP configuration'
+LANE_MEMORY_MCP_URL="${memory_mcp}" call memory-unbound "${sign_in}" -p --mcp-config "${work}/memory-mcp.json"
+[[ "${status}" != 0 && ! -e "${work}/memory-unbound/curl" && ! -e "${work}/memory-unbound/args" ]] ||
+  fail 'a run without a bound role accepted shared memory'
 
 cat >"${work}/lane-state" <<'SH'
 #!/bin/sh

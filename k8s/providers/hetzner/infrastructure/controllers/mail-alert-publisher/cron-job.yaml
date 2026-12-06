@@ -6,7 +6,7 @@ metadata:
 spec:
   schedule: "*/15 * * * *"
   timeZone: Etc/UTC
-  suspend: true
+  suspend: false
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 60
   successfulJobsHistoryLimit: 2

@@ -116,3 +116,59 @@ func TestFleetDMCopyResultRequiresTheExactCompletedInitContainer(t *testing.T) {
 		})
 	}
 }
+
+func TestFleetDMCopyStopsWaitingForItsFailedPod(t *testing.T) {
+	for _, trial := range []struct {
+		name, phase, log string
+		foreign, readLog bool
+		want             string
+	}{
+		{name: "running", phase: "Pending"},
+		{name: "foreign failure", phase: "Failed", foreign: true},
+		{name: "recognized phase", phase: "Failed", readLog: true,
+			log: "FLEETDM_MYSQL_OFFLINE_COPY=FAILED phase=source-ownership\n", want: "source-ownership"},
+		{name: "unreported phase", phase: "Failed", readLog: true, log: fleetDMCopyWaiting, want: "unreported phase"},
+		{name: "unrecognized output", phase: "Failed", readLog: true,
+			log: "FLEETDM_MYSQL_OFFLINE_COPY=FAILED phase=private-data\n", want: "unreported phase"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			run, source := "7100002", strings.Repeat("a", 40)
+			pod := fleetDMMySQLCopyPod(run, source, "copy-worker", "v2-stage")
+			valueObject(pod, "metadata")["uid"] = "10000000-0000-0000-0000-000000000010"
+			pod["status"] = object{"phase": trial.phase}
+			record := fleetDMCutoverRecord{Run: run, Source: source, Copy: fleetDMCopyCheckpoint{Pod: benchmarkIdentity(pod)}}
+			if trial.foreign {
+				valueObject(pod, "metadata")["uid"] = "10000000-0000-0000-0000-000000000011"
+			}
+			logs := 0
+			c := client{context: "admin@prod", run: func(_ context.Context, _ []byte, program string, args ...string) ([]byte, error) {
+				logs++
+				if program != "kubectl" || !slices.Equal(args, []string{
+					"--context=admin@prod", "--request-timeout=20s", "logs", record.Copy.Pod.Name,
+					"--namespace=" + fleetDMNamespace, "--container=copy", "--tail=1",
+				}) {
+					t.Fatal("terminal failure must read only the recorded copy worker's last log line")
+				}
+				return []byte(trial.log), nil
+			}}
+			err := c.checkFleetDMCopyTerminal(t.Context(), record, pod)
+			if (logs == 1) != trial.readLog || (logs > 1) {
+				t.Fatalf("unexpected copy log reads: %d", logs)
+			}
+			switch {
+			case trial.foreign:
+				if !errors.Is(err, errFleetDMCopyQuiescence) || errors.Is(err, errReadinessTerminal) {
+					t.Fatalf("unexpected foreign pod failure: %v", err)
+				}
+			case trial.want == "":
+				if err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if !errors.Is(err, errReadinessTerminal) || !strings.Contains(err.Error(), trial.want) || strings.Contains(err.Error(), "private-data") {
+					t.Fatalf("unexpected terminal failure: %v", err)
+				}
+			}
+		})
+	}
+}

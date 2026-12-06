@@ -38,7 +38,7 @@ repository. Each page embeds the files it needs in its own ConfigMap:
   ![The sign-on proxy's 403 page](images/oauth2-proxy-error-page/error-403.png)
   ![The sign-on proxy's 502 page](images/oauth2-proxy-error-page/error-502.png)
 - ZITADEL (accounts.devantler.tech and its emails):
-  [`zitadel-branding`](../k8s/providers/hetzner/apps/customer-identity/config-map-branding.yaml)
+  [`zitadel-branding`](../k8s/providers/hetzner/apps/customer-identity/config-map-zitadel-branding.yaml)
   holds both wordmarks and the icon as PNG, because email clients do not show SVG. The setup
   CronJob owns ZITADEL's whole label policy (colours, logos, icon, no font or watermark), so an
   edit in its console is undone on the next run.

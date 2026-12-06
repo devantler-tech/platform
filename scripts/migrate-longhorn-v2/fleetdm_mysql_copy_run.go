@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -135,6 +136,26 @@ func fleetDMVerifiedCopyResult(pod object, log []byte) bool {
 	return text(status, "name") == "copy" && text(status, "imageID") == fleetDMMySQLImage &&
 		text(status, "state", "terminated", "reason") == "Completed" && value(status, "state", "terminated", "exitCode") == float64(0) &&
 		strings.TrimSpace(string(log)) == fleetDMCopyWaiting+"\n"+fleetDMCopyVerified
+}
+
+func (c client) checkFleetDMCopyTerminal(ctx context.Context, record fleetDMCutoverRecord, pod object) error {
+	if c.context != "admin@prod" || record.Copy.Pod == (benchmarkResource{}) || benchmarkIdentity(pod) != record.Copy.Pod ||
+		text(pod, "metadata", "annotations", fleetDMCopyOwner) != record.Run+":"+record.Source {
+		return errFleetDMCopyQuiescence
+	}
+	if text(pod, "status", "phase") != "Failed" {
+		return nil
+	}
+	log, err := c.kubectl(ctx, nil, "logs", record.Copy.Pod.Name, "--namespace="+fleetDMNamespace, "--container=copy", "--tail=1")
+	if err == nil {
+		phase, _ := strings.CutPrefix(strings.TrimSpace(string(log)), "FLEETDM_MYSQL_OFFLINE_COPY=FAILED phase=")
+		switch phase {
+		case "gate-projection", "mounts", "source-layout", "destination-empty", "source-ownership", "capacity",
+			"source-checksum", "staging-copy", "staging-checksum", "destination-publish", "final-checksum":
+			return fmt.Errorf("%w: Fleet MySQL copy Pod failed at %s", errReadinessTerminal, phase)
+		}
+	}
+	return fmt.Errorf("%w: Fleet MySQL copy Pod failed at an unreported phase", errReadinessTerminal)
 }
 
 func (c client) detachFleetDMCopiedVolumes(ctx context.Context, cm object) error {

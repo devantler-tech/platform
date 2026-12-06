@@ -31,7 +31,7 @@ func (r fleetDMCutoverRecord) valid() bool {
 		r.AttemptRun == witness.Stage.AttemptRun ||
 		!retentionDigest.MatchString(witness.MySQLIdentity) ||
 		!stageResourceMatches(witness.Journal, fleetDMStageRecordName, fleetDMCutoverJournalNamespace) ||
-		!witness.Stage.matchesCutoverSource(witness.Original, witness.Stage.Confirmation) ||
+		!witness.matchesStagedVolume() ||
 		!stageResourceMatches(witness.Original.HelmRelease, fleetDMNamespace, fleetDMNamespace) ||
 		!stageResourceMatches(witness.Original.Controller, fleetDMMySQLController, fleetDMNamespace) ||
 		!stageResourceMatches(witness.Original.Pod, fleetDMMySQLPod, fleetDMNamespace) || !r.Rebind.valid(r) ||
@@ -208,11 +208,15 @@ func (c client) pauseFleetDMCutover(ctx context.Context, cm object) error {
 	if err != nil {
 		return err
 	}
-	original, stage := record.Witness.Original, record.Witness.Stage
+	original := record.Witness.Original
 	if !fleetDMOwnedPause(release, original.HelmRelease, record.Run, record.Source) {
-		witness, err := bindFleetDMMySQLCutoverSource(ctx, c, record.AttemptRun, record.AttemptSource, stage.AttemptRun, stage.AttemptSource)
-		if err != nil || witness != record.Witness {
-			return errors.Join(err, errFleetDMMySQLCutoverSource)
+		if record.Witness.RestoredObservation != "" {
+			if err := c.recheckFleetDMRecoveredDestination(ctx, record); err != nil {
+				return err
+			}
+		}
+		if err := c.verifyFleetDMPrePauseSource(ctx, record); err != nil {
+			return err
 		}
 		if err := c.pauseCurrentFleetDMRelease(ctx, record, release); err != nil {
 			return err

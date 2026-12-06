@@ -13,8 +13,8 @@
 #   products and checks that drive clusters and GitOps sources with them.
 # - kubectl for the lane's read-only cluster view.
 #
-# The final stages supply the runtime-specific settings. The upstream harness
-# binaries and coding CLIs are preserved at their pinned versions.
+# The final stages supply the runtime-specific settings. Claude's native harness
+# is rebuilt with scheduler proof. Coding CLIs stay at their pinned versions.
 
 # kubectl, from the image the platform's own jobs and the cluster-reader proxy
 # run, pinned by digest.
@@ -30,9 +30,25 @@ RUN CGO_ENABLED=0 go build -trimpath -o /lane-state \
     ./lane-state/api_canary.go ./lane-state/archive.go ./lane-state/bindings.go ./lane-state/codex.go \
     ./lane-state/main.go ./lane-state/store.go
 
+FROM go AS native-claude
+
+# Use the controller publisher's source revision so the two binaries agree on
+# the scheduled invocation protocol. The 1.0.0 and 1.0.1 Claude harness sources match.
+ARG KAGENT_SOURCE_REVISION=558e3d761d8ed2b0d23bfef1867a9d1915210121
+# hadolint ignore=DL3018
+RUN apk add --no-cache git
+RUN git init -q /upstream && \
+    git -C /upstream fetch -q --depth 1 https://github.com/kagent-dev/kagent.git "${KAGENT_SOURCE_REVISION}" && \
+    git -C /upstream checkout -q FETCH_HEAD && \
+    test "$(git -C /upstream rev-parse HEAD)" = "${KAGENT_SOURCE_REVISION}"
+COPY scheduled-invocation.patch /tmp/scheduled-invocation.patch
+WORKDIR /upstream/go
+RUN git -C /upstream apply --unidiff-zero --whitespace=error-all /tmp/scheduled-invocation.patch && \
+    CGO_ENABLED=0 go build -trimpath -o /kagent-claude ./harness/claude/cmd
+
 # ksail and the Flux CLI from their own release images, pinned by digest;
 # Renovate moves them. Both binaries are static, so they run on Alpine.
-FROM ghcr.io/devantler-tech/ksail:v7.216.91@sha256:c87b976dc60ed91511fd34c9ce483fe76d33e5739f7191fd4af938d0dfc20f29 AS ksail
+FROM ghcr.io/devantler-tech/ksail:v7.217.13@sha256:7865981295bba54bef1d5a27870facb3f7911b9cab7cc3c146d848a6e483150b AS ksail
 FROM ghcr.io/fluxcd/flux-cli:v2.10.1@sha256:0253c5c82a8d98858f33dfe722afdfde83aa17dce05571f5846c26ea40d71b50 AS flux
 
 # The plugin, fetched by its exact commit. Renovate moves the commit to the
@@ -101,9 +117,33 @@ USER 65532:65532
 RUN codex --version
 HEALTHCHECK NONE
 
+FROM docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS runtime-services-build
+WORKDIR /src
+COPY runtime-services/go.mod runtime-services/go.sum ./
+RUN go mod download
+COPY runtime-services/internal/ ./internal/
+COPY runtime-services/cmd/ ./cmd/
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /kagent-canary-gate ./cmd/claude-api-canary \
+    && CGO_ENABLED=0 go build -mod=readonly -trimpath -o /kagent-portfolio-memory ./cmd/portfolio-memory
+
+FROM scratch AS canary-gate
+COPY --from=runtime-services-build /kagent-canary-gate /usr/local/bin/kagent-canary-gate
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/kagent-canary-gate"]
+HEALTHCHECK NONE
+
+FROM scratch AS portfolio-memory
+COPY --from=runtime-services-build /kagent-portfolio-memory /usr/local/bin/kagent-portfolio-memory
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/kagent-portfolio-memory"]
+HEALTHCHECK NONE
+
 FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2 AS claude
 
 USER 0
+COPY --from=native-claude /kagent-claude /usr/local/bin/kagent-claude
+COPY --from=native-claude /upstream/LICENSE /usr/share/licenses/kagent/LICENSE
+COPY --chmod=0644 CLAUDE-HARNESS-NOTICE /usr/share/licenses/kagent/IMAGE-NOTICE
 COPY --from=tools /usr/local/ /usr/local/
 RUN --mount=type=bind,source=install-tools.sh,target=/tmp/install-tools.sh sh /tmp/install-tools.sh
 # A COPY --chmod gives the folder it creates the file's mode too, so the folder comes first.

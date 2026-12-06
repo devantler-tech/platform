@@ -75,13 +75,22 @@ kubectl kustomize "${lane}/.." >"${work}/catalog.yaml"
 yq -N -o=json -I=0 '
   select(.metadata.namespace == "agentic-engineer")
   | select((.metadata.name == "agentic-engineer" and (.kind == "Agent" or .kind == "AgentTemplate"))
-    or (.kind == "Harness" and .metadata.name == "claude"))
+    or (.kind == "Harness" and .metadata.name == "claude")
+    or (.kind == "AgentTemplate" and .metadata.name == "agent-improver-claude-api")
+    or (.kind == "ModelConfig" and .spec.provider == "Anthropic"))
 ' "${work}/catalog.yaml" |
   jq -se --arg image "${canary_image}" '
-    length == 3 and
+    length == 6 and
+    ([.[] | select(.kind == "ModelConfig") | .metadata.name] | sort) == ["claude-api", "claude-subscription"] and
+    any(.[]; .kind == "ModelConfig" and .metadata.name == "claude-api" and .spec == {
+      provider:"Anthropic", model:"claude-opus-5-5", apiKeySecret:"model-placeholder", apiKeySecretKey:"api-key",
+      anthropic:{baseUrl:"http://anthropic-proxy.kagent-credentials.svc.cluster.local:8080"}
+    }) and
+    any(.[]; .kind == "ModelConfig" and .metadata.name == "claude-subscription" and (.spec | has("anthropic") | not)) and
     any(.[]; .kind == "Agent" and .spec.template.ref.name == "agentic-engineer" and .spec.harnessRef.name == "claude"
       and ([.spec.egressPolicyRefs[].name] | sort) == ["cluster-reader", "github", "lane-store"]) and
-    any(.[]; .kind == "AgentTemplate" and .spec.modelConfig.name == "claude-opus"
+    any(.[]; .kind == "AgentTemplate" and .metadata.name == "agent-improver-claude-api" and .spec.modelConfig.name == "claude-api") and
+    any(.[]; .kind == "AgentTemplate" and .metadata.name == "agentic-engineer" and .spec.modelConfig.name == "claude-api"
       and .spec.plugins == [{"source": {"oci": $image, "path": "opt/agent-plugins/agentic-engineering"}}]) and
     any(.[]; .kind == "Harness" and .spec.workload == {"image": $image}
       and .spec.substrate.workerPoolRef.name == "agentic-engineer"
@@ -203,11 +212,11 @@ done
   printf '\n---\n'
   cat "${work}/infrastructure.yaml"
 } >"${work}/consumers.yaml"
-# Worker allows are additive with store policies, so the production worker must exclude all role stores.
+# Worker allows are additive with the more narrowly scoped role-store and endpoint policies.
 yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "allow-agentic-engineer" and .metadata.namespace == "agentic-engineer")' "${work}/infrastructure.yaml" |
   jq -se 'length == 1 and any(.[0].spec.endpointSelector.matchExpressions[];
-    . == {key:"app.kubernetes.io/component",operator:"NotIn",values:["role-state-store"]})' >/dev/null ||
-  fail 'the worker network policy does not exclude role stores'
+    . == {key:"app.kubernetes.io/component",operator:"NotIn",values:["role-state-store","private-agent-endpoint"]})' >/dev/null ||
+  fail 'the worker network policy does not exclude role stores and private endpoints'
 yq -o=json -I=0 'select(.kind == "Deployment" and .metadata.namespace == "agentic-engineer")' "${work}/infrastructure.yaml" |
   jq -se --argjson role_stores "${role_stores}" '
     [ .[] | select(.spec.template.metadata.labels["app.kubernetes.io/component"] == "role-state-store") | .metadata.name ]
@@ -221,9 +230,10 @@ yq -o=json -I=0 'select(.kind == "Agent" and .metadata.name == "agent-improver-c
     .spec.egressPolicyRefs == [{name:"agent-improver-claude-api-lane-store"}] and
     .spec.harnessRef.name == "claude-api-improver" and .spec.template.ref.name == "agent-improver-claude-api"'
 yq -o=json -I=0 'select(.kind == "Harness" and .metadata.name == "claude-api-improver")' "${work}/infrastructure.yaml" |
-  holds 'the API Improver state check can run before its windows are configured' '
+  holds 'the API Improver state check must bind a schedule and keep its run windows disabled' '
     .spec.env | map({key:.name,value:.value}) | from_entries |
-    keys == ["LANE_CLAUDE_API_CANARY_STARTS","LANE_MEMORY_STORE_BINDINGS"] and
+    keys == ["LANE_CLAUDE_API_CANARY_SCHEDULE_ID","LANE_CLAUDE_API_CANARY_STARTS","LANE_MEMORY_STORE_BINDINGS"] and
+    (.LANE_CLAUDE_API_CANARY_SCHEDULE_ID | test("^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$")) and
     .LANE_CLAUDE_API_CANARY_STARTS == "" and
     (.LANE_MEMORY_STORE_BINDINGS | fromjson) == [{
       agent:"agentic-engineer/agent-improver-claude-api",
@@ -235,10 +245,40 @@ yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/consumers.yaml" >"${w
 jq -se '(map(select(.metadata.name == "claude-sign-in")) | length == 1) and (length >= 4)' "${work}/egress.json" >/dev/null || fail 'the egress policies were not all examined'
 jq -se '[.[] | select(.metadata.name != "claude-sign-in") | .spec.destinations[].origin | select(test("//(claude-sign-in|[*])[.]kagent-credentials[.]svc"))] == []' "${work}/egress.json" >/dev/null ||
   fail 'another egress policy covers the store'
-# No other agent may name the store, and nothing here runs on its own.
-if grep -rl 'claude-sign-in' "${root}/k8s" --include='*.yaml' | grep -v "^${lane}/" | grep -q .; then
-  fail 'something outside the lane names the sign-in store'
-fi
+# Both active kagent projections need read access to their own OpenBao records.
+kagent_policy="$(
+  yq -N 'select(.kind == "Job" and .metadata.name == "vault-config" and .metadata.namespace == "openbao") |
+    .spec.template.spec.containers[] | select(.name == "vault-config") | .command[2]' "${work}/infrastructure.yaml" |
+    awk '
+      $1 == "bao" && $2 == "policy" && $3 == "write" && $4 == "app-kagent-readonly" {
+        count++; reading = 1; next
+      }
+      $0 == "POLICY" && reading { reading = 0; next }
+      reading { print }
+      END { if (count != 1 || reading) exit 1 }
+    '
+)" || fail 'could not read the deployed kagent credential policy'
+expected_kagent_policy="$(
+  cat <<'POLICY'
+path "secret/data/apps/kagent/anthropic-federation" {
+  capabilities = ["read"]
+}
+path "secret/data/apps/kagent/claude-sign-in" {
+  capabilities = ["read"]
+}
+POLICY
+)"
+[[ "${kagent_policy}" == "${expected_kagent_policy}" ]] ||
+  fail 'the OpenBao kagent policy must grant read access to exactly the two active records'
+
+# The OpenBao rule above grants the projection access to the record. Only the
+# lane may reference the sign-in store itself.
+policy_rule="${root}/k8s/bases/infrastructure/openbao/config/job.yaml:              path \"secret/data/apps/kagent/claude-sign-in\" {"
+outside_lane_references="$(
+  grep -rH --include='*.yaml' -F 'claude-sign-in' "${root}/k8s" |
+    awk -v lane="${lane}/" -v policy_rule="${policy_rule}" 'index($0, lane) != 1 && $0 != policy_rule'
+)" || fail 'could not check sign-in store references'
+[[ -z "${outside_lane_references}" ]] || fail 'something outside the lane names the sign-in store'
 # Nothing runs on its own. The sign-in comes from the one place it was stored in, to the namespace kagent may
 # not read.
 [[ -z "$(yq 'select(.kind == "Job" or .kind == "CronJob").metadata.name' "${work}/rendered.yaml")" ]] || fail 'the lane runs something on its own'

@@ -20,6 +20,9 @@ func proveFleetDMCopyMounts(ctx context.Context, c client, record fleetDMCutover
 	if err != nil {
 		return nil, noNetwork, err
 	}
+	if err := c.checkFleetDMCopyTerminal(ctx, record, pod); err != nil {
+		return nil, noNetwork, err
+	}
 	desired := fleetDMMySQLCopyPod(record.Run, record.Source, stage.Node, stage.Claim.Name)
 	expected, err := c.expectedCopyPodTopology(ctx, pod, desired, stage.Node)
 	if err != nil || !matchStorageCopyVolumePod(pod, created, expected, fleetDMNamespace, fleetDMCopyOwner) ||
