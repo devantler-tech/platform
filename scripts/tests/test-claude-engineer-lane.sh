@@ -86,8 +86,9 @@ object AgentTemplate claude-subscription | holds 'the template uses another plug
   fail 'the lane has another Agent, template or harness than its two roles share'
 
 # The aggregate build can resolve names differently from an individual binding.
-# The API lane uses the shared OCI image with its own model, state and environment.
+# The API lane keeps its base image, with its own model, state and environment.
 kubectl kustomize "${lane}/.." >"${work}/catalog.yaml"
+api_image="$(yq -er '.spec.workload.image' "${root}/k8s/bases/infrastructure/agents/claude/harness.yaml")"
 yq -N -o=json -I=0 '
   select(.metadata.namespace == "agentic-engineer")
   | select((.metadata.name == "agentic-engineer" and (.kind == "Agent" or .kind == "AgentTemplate"))
@@ -95,7 +96,7 @@ yq -N -o=json -I=0 '
     or (.kind == "AgentTemplate" and .metadata.name == "agent-improver-claude-api")
     or (.kind == "ModelConfig" and .spec.provider == "Anthropic"))
 ' "${work}/catalog.yaml" |
-  jq -se --arg image "${image}" '
+  jq -se --arg image "${api_image}" '
     length == 6 and
     ([.[] | select(.kind == "ModelConfig") | .metadata.name] | sort) == ["claude-api", "claude-subscription"] and
     any(.[]; .kind == "ModelConfig" and .metadata.name == "claude-api" and .spec == {
@@ -117,7 +118,7 @@ yq -N -o=json -I=0 '
         "KUBECONFIG": "/opt/kagent-lane/kubeconfig",
         "LANE_PLUGIN_OCI": $image
       })' >/dev/null ||
-  fail 'the full catalog does not bind the shared plugin and isolated Claude API configuration'
+  fail 'the full catalog does not preserve the Claude API image and isolated configuration'
 # Every Agent names a template, harness and egress policies that exist, and every template's
 # context is there to read.
 yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' "${work}/catalog.yaml" |

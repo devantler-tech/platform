@@ -36,8 +36,6 @@ resources:
   - lease-provision-tenants.yaml
   - job.yaml
   - cron-job.yaml
-transformers:
-  - annotations-transformer-flux-handoff.yaml
 replacements:
   - source:
       kind: CronJob

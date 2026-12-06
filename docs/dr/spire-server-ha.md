@@ -12,9 +12,8 @@
 > of this design assumed a blanket `require-mutual-auth` Cilium policy; that
 > policy was removed because Cilium ingress rules are allow rules and a catch-all
 > authentication rule weakens workload allow-lists. This doc remains the runbook
-> for doing SPIRE HA correctly when the prerequisites are met. Until then no
-> SPIRE workload is installed; the dormant chart values retain the prospective
-> single-node shape documented below.
+> for doing SPIRE HA correctly when the prerequisites are met. The current
+> release keeps the authentication and SPIRE switches off.
 
 ## TL;DR — why this isn't shipped as code today
 
@@ -57,14 +56,17 @@ over, not blind-flipped).
 | Prospective install | Cilium chart sub-component (`authentication.mutual.spire`), `kube-system` |
 | Replicas if re-enabled | **1** (StatefulSet; chart exposes no `replicaCount`) |
 | Datastore if re-enabled | built-in **SQLite** on a single RWO PVC |
-| Dormant PVC values (prod) | **hcloud-csi** `hcloud` 10Gi (NOT longhorn — deadlock break, see overlay patch) |
+| Storage for a future production install | **hcloud-csi** `hcloud`, at least 10 GiB |
 | Data-path role | none; no authentication policy consumes SPIRE |
 | Failure tolerance | workload traffic and cilium-agent logs have no dependency on an absent SPIRE server |
 | Replica-floor policy | dormant spire-server exemption remains (`validate-replica-floor.yaml`) — "HA needs a shared external datastore, not just replicas" |
 
 No SPIRE workload is rendered while the activation flags are false. Re-enable
-the integration only in the same change as a narrow policy consumer. Once such
-consumers are introduced, SVID **issuance**
+the integration only in the same change as a narrow policy consumer. Keep the
+datastore independent of Longhorn and verify attachment and recovery after node
+loss. Check the chart's installation permissions, bootstrap socket ownership,
+and container resource requests against the actual SPIRE workloads before
+deployment. Once those consumers are introduced, SVID **issuance**
 (new identity pairs and rotation) becomes unavailable while spire-server is
 down; established flows can ride the cilium-agent auth cache while the server
 reschedules. That future availability gap is what HA would close.

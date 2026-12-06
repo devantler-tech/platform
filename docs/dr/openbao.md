@@ -7,9 +7,17 @@ recoverable:
 
 1. **Raft snapshots** — the `vault-snapshot` CronJob saves a
    `bao operator raft snapshot` daily (newest 14
-   kept) and mirrors them to the S3 backup target under `openbao-snapshots/`
-   (Cloudflare R2 in prod, MinIO locally). The mirror exists because Velero's
-   file-system backup only captures volumes mounted by *running* pods —
+   kept) and mirrors them under `openbao-snapshots/` in the recovery bucket
+   (Cloudflare R2 in prod, MinIO locally). The `r2_recovery_bucket` setting
+   names the bucket and `r2_recovery_credential` the OpenBao path of its
+   credential. In prod that is the `platform-recovery` bucket, with a
+   credential of its own at `infrastructure/backup/recovery-r2`; the GitHub
+   `prod` environment holds a copy as `RECOVERY_R2_ACCESS_KEY_ID` and
+   `RECOVERY_R2_SECRET_ACCESS_KEY`, so a rebuild can give it to the fresh
+   vault before it fetches a snapshot. Without an override both settings
+   name the shared backup bucket and its credential. The mirror exists
+   because Velero's file-system backup only captures volumes mounted by
+   *running* pods —
    nothing mounts this PVC outside the CronJob's brief run, so Velero alone
    would never carry the snapshots off-cluster.
 2. **`openbao-unseal` Secret** — unseal key + root token, captured by Velero's
@@ -124,9 +132,15 @@ the Scenario 2 shape:
 1. `ksail cluster create` + `workload push`/`reconcile` — the platform
    converges with a fresh, empty vault (PushSecrets re-seed SOPS-sourced
    values, so the cluster is functional but generated secrets are new).
-2. Restore the old `openbao-unseal` Secret from the Velero backup over the
-   fresh one. Verify that the newest recovery snapshot is readable from the
-   R2 `openbao-snapshots/` mirror. The `vault-config` Job reads it from R2.
+2. The fresh vault does not hold the recovery bucket's credential, so first
+   write it to `infrastructure/backup/recovery-r2` with the fresh vault's own
+   root token (the rebuild workflow does this from the `prod` environment's
+   secrets). Only then restore the old `openbao-unseal` Secret from the
+   Velero backup over the fresh one: after that, the Secret's root token
+   belongs to the old vault and can no longer write to the fresh one. Verify
+   that the newest recovery snapshot is readable from the
+   `openbao-snapshots/` mirror in the recovery bucket. The `vault-config` Job
+   reads it from there.
 3. Scale OpenBao to 0, delete the fresh `data-openbao-*` PVCs, scale it back
    to 3 and reconcile, as in Scenario 2 — the `vault-config` Job now hits the
    automated restore path and brings back the pre-incident vault.

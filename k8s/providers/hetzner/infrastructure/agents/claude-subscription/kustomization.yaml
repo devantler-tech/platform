@@ -80,3 +80,15 @@ patches:
               {"agent":"agentic-engineer/agentic-engineer-claude-subscription","role":"agentic-engineer","origin":"http://agentic-engineer-claude-lane-store.agentic-engineer.svc.cluster.local:8080"},
               {"agent":"agentic-engineer/agent-improver-claude-subscription","role":"agent-improver","origin":"http://agent-improver-claude-lane-store.agentic-engineer.svc.cluster.local:8080"}
             ]
+replacements:
+  # The subscription runs its own harness image: carry it to the plugin mount
+  # and the wrapper's check of that mount, as the base does for its own image.
+  - source:
+      kind: Harness
+      name: claude-subscription
+      fieldPath: spec.workload.image
+    targets:
+      - select: {kind: Harness, name: claude-subscription}
+        fieldPaths: ["spec.env.[name=LANE_PLUGIN_OCI].value"]
+      - select: {kind: AgentTemplate, name: claude-subscription}
+        fieldPaths: [spec.plugins.0.source.oci]

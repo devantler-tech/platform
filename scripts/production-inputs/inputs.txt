@@ -80,6 +80,7 @@ scripts/report-cilium-rollout-gate-suppression.sh
 scripts/restart-uncapped-talos-coredns.sh
 scripts/retire-arc-pool.sh
 scripts/run-ksail-prod.sh
+scripts/seed-openbao-recovery-credential.sh
 scripts/select-velero-rebuild-backups.jq
 scripts/tests/kyverno-api-responses.yaml
 scripts/tests/production-authorization-rules.yaml

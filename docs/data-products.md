@@ -68,7 +68,7 @@ the Namespace and HelmRelease. Both are protected from pruning; removing the app
 reference alone does not uninstall the release. Keep the app reference and its
 credential fan-out entry consistent.
 
-Every deployment checks the exact published Apps revision, signed chart, installed
+Every deployment checks the exact published infrastructure revision, signed chart, installed
 release and running image, current route generations, and healthy current Pods.
 Anonymous registry access must require SSO; the sample query and contract must work
 directly. The publisher application's health endpoint, pages and no-network policy must
@@ -86,6 +86,10 @@ read; that check belongs to the consumer browser.
 The receipt also counts products across every namespace as `productsInventoried` and those
 still declaring `spec.ui` as `productsDeclaringUI`. These counts report and do not gate, and
 `productInventory: unavailable` means the list was not read, never that the count is zero.
+
+The pinned KHoist chart omits `spec.ui`. Flux applies the chart's CRDs through
+`CreateReplace` before upgrading the workloads. A rollback to v9 restores the
+schema that rejects writes containing the retired field.
 
 Finish in a browser: read a product through the authenticated registry, query an output
 from a separate application, and load a report in publisher review, including Light and

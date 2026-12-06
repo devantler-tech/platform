@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+# Offline controls for scripts/lock-openbao-unseal-key.sh. Fake kubectl, aws,
+# age and age-keygen stand in for the cluster, the bucket and the encryption;
+# the script itself runs unchanged against fixture configuration.
+set -euo pipefail
+
+root_dir="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+fail() {
+  printf 'FAIL: %s\n' "$1" >&2
+  exit 1
+}
+
+# The fixture keys are assembled from two parts, so the source holds no
+# key-shaped literal for the repository's secret scanner to flag. The values the
+# script sees are unchanged.
+key_a="$(printf '%s%s' 'AbCdEfGhIjKlMnOpQrStUvWxYz' '0123456789+/AbCdE=')"
+key_b="$(printf '%s%s' 'ZyXwVuTsRqPoNmLkJiHgFeDcBa' '9876543210+/ZyXwV=')"
+recipient='age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsqx6jlm'
+other_recipient='age1zyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsqx6jlm'
+endpoint='https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com'
+
+fake="$tmp/fake"
+bin="$tmp/bin"
+mkdir -p "$fake/bucket/openbao-unseal" "$bin"
+
+# A repository root holding the script and fixture configuration only.
+repo="$tmp/repo"
+mkdir -p "$repo/scripts" "$repo/k8s/bases/bootstrap" "$repo/k8s/clusters/prod/bootstrap"
+cp "$root_dir/scripts/lock-openbao-unseal-key.sh" "$repo/scripts/"
+write_config() {
+  printf 'data:\n  r2_endpoint: %s\n' "${1-https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com}" \
+    >"$repo/k8s/bases/bootstrap/config-map.yaml"
+  printf 'data:\n  r2_recovery_bucket: %s\n  openbao_recovery_recipient: %s\n' \
+    "${2-platform-recovery}" "${3-$recipient}" >"$repo/k8s/clusters/prod/bootstrap/config-map.yaml"
+}
+
+cat >"$bin/kubectl" <<'EOF'
+#!/usr/bin/env bash
+[[ -z ${FAKE_FAIL_KUBECTL:-} ]] || exit 1
+# Only the production context's Secret: a read without the pin exits 3.
+[[ "$*" == "--context=admin@prod -n openbao --request-timeout=25s get secret openbao-unseal -o json" ]] || exit 3
+printf '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"openbao-unseal","namespace":"openbao"},"data":{"unseal-key":"%s","root-token":"%s"}}\n' \
+  "$(printf '%s' "$FAKE_UNSEAL" | base64 | tr -d '\n')" \
+  "$(printf '%s' "${FAKE_ROOT-s.RootTokenFixture0123}" | base64 | tr -d '\n')"
+EOF
+cat >"$bin/aws" <<'EOF'
+#!/usr/bin/env bash
+# Only the reviewed calls: endpoint, pager, output, then one s3api verb.
+[[ $1 == --endpoint-url && $3 == --no-cli-pager && $4 == --output && $5 == json && $6 == s3api ]] || exit 3
+[[ -n ${AWS_ACCESS_KEY_ID:-} && -n ${AWS_SECRET_ACCESS_KEY:-} && -z ${RECOVERY_R2_SECRET_ACCESS_KEY:-} ]] || exit 4
+verb=$7
+shift 7
+store="$FAKE_DIR/bucket"
+case $verb in
+  list-objects-v2)
+    [[ -z ${FAKE_FAIL_LIST:-} ]] || exit 1
+    (cd "$store" && find openbao-unseal -type f | sort) |
+      jq -R -s --argjson truncated "${FAKE_TRUNCATED:-false}" \
+        '{IsTruncated:$truncated, Contents:(split("\n") | map(select(length>0) | {Key:.}))}'
+    ;;
+  get-object)
+    [[ -z ${FAKE_FAIL_GET:-} ]] || exit 1
+    [[ $1 == --bucket && $3 == --key ]] || exit 3
+    cp "$store/$4" "$5"
+    ;;
+  put-object)
+    [[ $1 == --bucket && $3 == --key && $5 == --body && $7 == --if-none-match && $8 == '*' ]] || exit 3
+    [[ ! -e "$store/$4" && -z ${FAKE_FAIL_PUT:-} ]] || exit 1
+    cp "$6" "$store/$4"
+    if [[ -n ${FAKE_CORRUPT_PUT:-} ]]; then
+      { head -n 1 "$6"; printf 'another value' | base64; } >"$store/$4"
+    fi
+    ;;
+  *) exit 3 ;;
+esac
+EOF
+cat >"$bin/age-keygen" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 == -y ]] || exit 3
+[[ $(cat "$2") == AGE-SECRET-KEY-TEST ]] && printf '%s\n' "$FAKE_IDENTITY_RECIPIENT" && exit 0
+exit 1
+EOF
+cat >"$bin/age" <<'EOF'
+#!/usr/bin/env bash
+case $1 in
+  --encrypt)
+    [[ $2 == --recipient && $4 == --output && $# == 6 ]] || exit 3
+    { printf '%s\n' "$3"; base64 <"$6"; } >"$5"
+    ;;
+  --decrypt)
+    [[ $2 == --identity && $4 == --output && $# == 6 ]] || exit 3
+    [[ $(head -n 1 "$6") == "$(age-keygen -y "$3")" ]] || exit 1
+    tail -n +2 "$6" | base64 -d >"$5" 2>/dev/null || exit 1
+    ;;
+  *) exit 3 ;;
+esac
+EOF
+chmod +x "$bin"/*
+
+run() {
+  local work="$tmp/work"
+  rm -rf "$work"
+  mkdir "$work"
+  printf 'kubeconfig' >"$work/kubeconfig"
+  set +e
+  env PATH="$bin:$PATH" FAKE_DIR="$fake" KUBECONFIG="$work/kubeconfig" \
+    FAKE_IDENTITY_RECIPIENT="${identity_recipient:-$recipient}" \
+    RECOVERY_R2_ACCESS_KEY_ID=access RECOVERY_R2_SECRET_ACCESS_KEY=secret \
+    OPENBAO_RECOVERY_AGE_KEY=AGE-SECRET-KEY-TEST "$@" \
+    bash "$repo/scripts/lock-openbao-unseal-key.sh" "$work" >"$tmp/out" 2>&1
+  status=$?
+  set -e
+  if grep -Fq -e "$key_a" -e "$key_b" -e RootToken "$tmp/out"; then fail 'the output carries a key'; fi
+}
+objects() { find "$fake/bucket/openbao-unseal" -type f | wc -l | tr -d ' '; }
+expect() {
+  if [[ $status != "$1" ]] || ! grep -Eq "$2" "$tmp/out"; then
+    cat "$tmp/out" >&2
+    fail "$3"
+  fi
+}
+
+write_config
+run FAKE_UNSEAL="$key_a"
+expect 0 '^OPENBAO_UNSEAL_LOCK=VERIFIED object=openbao-unseal/[0-9]{8}-[0-9]{6}\.age state=stored$' 'the first run must store a verified copy'
+[[ $(objects) == 1 ]] || fail 'the first run must store exactly one copy'
+stored=$(find "$fake/bucket/openbao-unseal" -type f)
+[[ $(head -n 1 "$stored") == "$recipient" ]] || fail 'the copy must be locked to the repository recipient'
+if grep -Fq "$key_a" "$stored"; then fail 'the stored copy must not hold the key in the clear'; fi
+if grep -Fq RootToken "$stored"; then fail 'the stored copy must not hold the root token in the clear'; fi
+
+run FAKE_UNSEAL="$key_a"
+expect 0 'state=unchanged$' 'an unchanged key must store nothing'
+[[ $(objects) == 1 ]] || fail 'an unchanged key must not add a copy'
+
+sleep 1
+run FAKE_UNSEAL="$key_a" FAKE_ROOT=s.RootTokenFixture4567
+expect 0 'state=stored$' 'a changed root token must store a new copy'
+[[ $(objects) == 2 ]] || fail 'a changed root token must keep the earlier copy'
+
+sleep 1
+run FAKE_UNSEAL="$key_b"
+expect 0 'state=stored$' 'a changed key must store a new copy'
+[[ $(objects) == 3 ]] || fail 'a changed key must keep the earlier copies'
+
+identity_recipient="$other_recipient" run FAKE_UNSEAL="$key_b"
+expect 2 '^OPENBAO_UNSEAL_LOCK=UNVERIFIED stage=recovery-key$' 'a GitHub key for another recipient must be refused'
+
+# A newest copy locked to a replaced recovery key cannot be opened: store anew.
+newest=$(find "$fake/bucket/openbao-unseal" -type f | sort | tail -n 1)
+sed -i.bak "1s/.*/$other_recipient/" "$newest" && rm -f "$newest.bak"
+sleep 1
+run FAKE_UNSEAL="$key_b"
+expect 0 'state=stored$' 'a copy the recovery key cannot open must be replaced by a new copy'
+[[ $(objects) == 4 ]] || fail 'the unopenable copy must be kept'
+
+run FAKE_UNSEAL="$key_b" FAKE_FAIL_GET=1
+expect 2 'stage=compare$' 'an unreadable newest copy must stop the run'
+run FAKE_UNSEAL="$key_b" FAKE_FAIL_LIST=1
+expect 2 'stage=list$' 'a failed listing must stop the run'
+run FAKE_UNSEAL="$key_b" FAKE_TRUNCATED=true
+expect 2 'stage=list$' 'a partial listing must stop the run'
+run FAKE_UNSEAL="$key_a" FAKE_FAIL_PUT=1
+expect 2 'stage=store$' 'a refused write must stop the run'
+sleep 1
+run FAKE_UNSEAL="$key_a" FAKE_CORRUPT_PUT=1
+expect 2 'stage=readback$' 'a copy that does not read back must stop the run'
+run FAKE_UNSEAL="$key_a" FAKE_FAIL_KUBECTL=1
+expect 2 'stage=unseal-key$' 'an unreadable cluster key must stop the run'
+run FAKE_UNSEAL='not a key'
+expect 2 'stage=unseal-key$' 'a malformed key must stop the run'
+run FAKE_UNSEAL='not-a-valid-key-because-of-dashes!!'
+expect 2 'stage=unseal-key$' 'a key outside the base64 alphabet must stop the run'
+run FAKE_UNSEAL="$key_a"$'\n'
+expect 2 'stage=unseal-key$' 'a key with a line break must stop the run'
+run FAKE_UNSEAL="$key_a" FAKE_ROOT='short'
+expect 2 'stage=unseal-key$' 'a malformed root token must stop the run'
+run FAKE_UNSEAL="$key_a" FAKE_ROOT=
+expect 2 'stage=unseal-key$' 'a missing root token must stop the run'
+
+before=$(objects)
+write_config '' platform-recovery "$recipient"
+run FAKE_UNSEAL="$key_a"
+expect 2 'stage=configuration$' 'a missing endpoint must stop the run'
+write_config "$endpoint" platform-backups "$recipient"
+run FAKE_UNSEAL="$key_a"
+expect 2 'stage=configuration$' 'the shared bucket must never hold the copy'
+write_config "$endpoint" platform-recovery ''
+run FAKE_UNSEAL="$key_a"
+expect 2 'stage=configuration$' 'a missing recipient must stop the run'
+[[ $(objects) == "$before" ]] || fail 'a refused configuration must write nothing'
+
+write_config
+run FAKE_UNSEAL="$key_a" RECOVERY_R2_ACCESS_KEY_ID=
+expect 2 'stage=input$' 'a missing bucket credential must stop the run'
+
+printf '%s\n' 'OpenBao unseal key lock controls passed.'
