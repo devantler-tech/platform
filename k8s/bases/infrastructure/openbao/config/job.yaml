@@ -1404,15 +1404,19 @@ spec:
               # needs a token before it can manage anything, so this Job keeps
               # writing these two policies and the two roles in step 5.
               #
-              # `openbao-crossplane` is what the provider may change. It grows
-              # as more configuration moves out of this Job; the managed
-              # resources live in providers/hetzner/apps/openbao/.
+              # `openbao-crossplane` is what the provider may change: each
+              # policy that has moved out of this Job, by name, under both API
+              # paths. Never a wildcard: that would let the provider's token
+              # rewrite `openbao-crossplane` or `crossplane-token-minter`
+              # and grant itself any secret. Delete is left out because the
+              # managed resources never claim it. Add a name here in the same
+              # change that moves a policy to providers/hetzner/apps/openbao/.
               bao policy write openbao-crossplane - <<'POLICY'
-              path "sys/policy/*" {
-                capabilities = ["create", "read", "update", "delete"]
+              path "sys/policy/infra-unifi-readonly" {
+                capabilities = ["create", "read", "update"]
               }
-              path "sys/policies/acl/*" {
-                capabilities = ["create", "read", "update", "delete"]
+              path "sys/policies/acl/infra-unifi-readonly" {
+                capabilities = ["create", "read", "update"]
               }
               POLICY
 
