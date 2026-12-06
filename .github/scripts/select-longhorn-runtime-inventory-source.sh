@@ -22,7 +22,7 @@ case "${LONGHORN_V2_OPERATION:-}" in
     ;;
   observe-cnpg-proof-retirement)
     [[ "${LONGHORN_V2_DATABASE:-}" =~ ^(customer-identity-db|umami-db|wedding-db)$ &&
-       "${LONGHORN_V2_CONFIRM:-}" == "$LONGHORN_V2_OPERATION:$LONGHORN_V2_DATABASE" ]] ||
+      "${LONGHORN_V2_CONFIRM:-}" == "$LONGHORN_V2_OPERATION:$LONGHORN_V2_DATABASE" ]] ||
       refuse 'the exact database proof observation is required'
     observation_input=scripts/resolve-prod-convergence
     ;;
