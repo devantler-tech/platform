@@ -1,7 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-manifest="${1:-k8s/bases/infrastructure/tenants/github-config/flux-kustomization.yaml}"
+manifest="${1:-}"
+if [[ -z "${manifest}" ]]; then
+  root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  manifest="$(mktemp)"
+  trap 'rm -f "${manifest}"' EXIT
+  if ! kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure/tenants" >"${manifest}"; then
+    printf 'UNKNOWN: cannot render production infrastructure tenants\n' >&2
+    exit 2
+  fi
+fi
 if [[ ! -r "${manifest}" ]]; then
   printf 'UNKNOWN: cannot read GitHub bootstrap configuration\n' >&2
   exit 2

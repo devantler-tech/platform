@@ -210,11 +210,7 @@ runs:
 
     - name: 🧭 Validate GitHub bootstrap isolation
       shell: bash
-      run: |
-        bootstrap_render="$(mktemp)"
-        trap 'rm -f "$bootstrap_render"' EXIT
-        kubectl kustomize k8s/providers/hetzner/apps > "$bootstrap_render"
-        bash scripts/guard-github-bootstrap-isolation.sh "$bootstrap_render"
+      run: bash scripts/guard-github-bootstrap-isolation.sh
 
     - name: 💾 Validate live persistence retirement safety
       # A commit parent is not evidence that its protection reached production:
