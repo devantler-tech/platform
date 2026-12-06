@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"testing"
+)
 
 func TestAttachedRawDiskUsesTheExactProviderAliasAndRejectsDiscoveredData(t *testing.T) {
 	const uid = "b286e4f7-51db-4bc1-aa4d-65dd9cf592cb"
@@ -97,6 +102,54 @@ func TestAttachedRawDiskUsesTheExactProviderAliasAndRejectsDiscoveredData(t *tes
 				text(config, "provisioning", "minSize") != "147GiB" || text(config, "provisioning", "maxSize") != "147GiB" ||
 				text(config, "encryption", "provider") != "luks2" {
 				t.Fatalf("the independent encrypted target configuration was not proven: %v", err)
+			}
+		})
+	}
+}
+
+func TestAttachedDiskSourceCensusRequiresACompleteNativeInventory(t *testing.T) {
+	for _, scenario := range []string{"complete", "wrong type", "continued", "alias", "duplicate", "malformed handle"} {
+		t.Run(scenario, func(t *testing.T) {
+			pv := func(name, uid, driver, source string) object {
+				return object{
+					"metadata": object{"name": name, "uid": uid, "resourceVersion": "3"},
+					"spec":     object{"csi": object{"driver": driver, "volumeHandle": source}},
+				}
+			}
+			const driver = "csi.hetzner.cloud"
+			source := "120"
+			kind := "PersistentVolumeList"
+			metadata := object{"resourceVersion": "456"}
+			switch scenario {
+			case "wrong type":
+				kind = "List"
+			case "continued":
+				metadata["continue"] = "more"
+			case "alias":
+				source = "121"
+			case "duplicate":
+				source = "100"
+			case "malformed handle":
+				source = "0120"
+			}
+			items := []object{
+				pv("previous", "7bce200b-9413-41bb-9baa-15e3331ed094", driver, source),
+				pv("previous-two", "3754379d-4803-493e-8ea4-67f882a161dd", driver, "100"),
+				pv("independent", "408bfd8f-4123-4245-b4a2-b9742225ad11", "driver.longhorn.io", "121"),
+			}
+			c := client{context: "admin@prod", run: func(_ context.Context, input []byte, program string, args ...string) ([]byte, error) {
+				if input != nil || program != "kubectl" || !slices.Equal(args, []string{"--context=admin@prod", "--request-timeout=20s", "get", "--raw=/api/v1/persistentvolumes"}) {
+					t.Fatal("expected an unfiltered native persistent volume GET")
+				}
+				return json.Marshal(object{"apiVersion": "v1", "kind": kind, "metadata": metadata, "items": items})
+			}}
+			sources, err := c.readAttachedProviderSources(t.Context(), "121")
+			if scenario == "complete" {
+				if err != nil || !slices.Equal(sources, []string{"100", "120"}) {
+					t.Fatalf("complete native inventory not accepted: %v", err)
+				}
+			} else if err == nil || sources != nil {
+				t.Fatal("an unsafe source inventory returned a usable result")
 			}
 		})
 	}

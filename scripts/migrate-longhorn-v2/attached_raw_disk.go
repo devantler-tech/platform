@@ -32,26 +32,9 @@ type attachedRawDiskProof struct {
 // The caller authenticates the Talos reading against this Node and boot.
 func qualifyAttachedRawDisk(plan attachedRawDiskPlan, node, provider object, disks, discovered []object) (attachedRawDiskProof, error) {
 	var zero attachedRawDiskProof
-	if plan.VolumeID < 1 || plan.ServerID < 1 || plan.VolumeID > (1<<53)-1 || plan.ServerID > (1<<53)-1 ||
-		plan.SizeGB < 10 || plan.SizeGB > 10000 || !validBenchmarkOwner(plan.Run, plan.Source) {
-		return zero, errAttachedRawDisk
-	}
-	if !recoveredNativeObject(node, "v1", "Node", "") || !recoveryAttachedNodeMatches(plan, node) ||
-		!ready(valueObject(node, "status")) || value(node, "spec", "unschedulable") == true {
-		return zero, errAttachedRawDisk
-	}
-	path := "/dev/disk/by-id/scsi-0HC_Volume_" + strconv.FormatInt(plan.VolumeID, 10)
-	providerID := "hcloud://" + strconv.FormatInt(plan.ServerID, 10)
-	boot := text(node, "status", "nodeInfo", "bootID")
-	assignee, legacyServer := valueObject(provider, "assignee"), provider["server"]
-	if !isolationUID.MatchString(boot) || text(node, "spec", "providerID") != providerID ||
-		provider["id"] != float64(plan.VolumeID) || text(assignee, "type") != "server" ||
-		assignee["id"] != float64(plan.ServerID) || legacyServer != nil && legacyServer != float64(plan.ServerID) ||
-		provider["size"] != float64(plan.SizeGB) || text(provider, "status") != "available" ||
-		!absentOrEmptyString(value(provider, "format")) || text(provider, "linux_device") != path ||
-		text(provider, "labels", attachedStorageOwnerLabel) != plan.Run ||
-		text(provider, "labels", attachedStorageSourceLabel) != plan.Source {
-		return zero, errAttachedRawDisk
+	path, boot, err := bindOwnedAttachedProviderVolume(plan, node, provider)
+	if err != nil {
+		return zero, err
 	}
 	var selected object
 	for _, disk := range disks {
@@ -78,6 +61,31 @@ func qualifyAttachedRawDisk(plan attachedRawDiskPlan, node, provider object, dis
 		proof.TemporarySelection = plan.Temporary.Selection
 	}
 	return proof, nil
+}
+
+func bindOwnedAttachedProviderVolume(plan attachedRawDiskPlan, node, provider object) (path, boot string, err error) {
+	if plan.VolumeID < 1 || plan.ServerID < 1 || plan.VolumeID > (1<<53)-1 || plan.ServerID > (1<<53)-1 ||
+		plan.SizeGB < 10 || plan.SizeGB > 10000 || !validBenchmarkOwner(plan.Run, plan.Source) {
+		return "", "", errAttachedRawDisk
+	}
+	if !recoveredNativeObject(node, "v1", "Node", "") || !recoveryAttachedNodeMatches(plan, node) ||
+		!ready(valueObject(node, "status")) || value(node, "spec", "unschedulable") == true {
+		return "", "", errAttachedRawDisk
+	}
+	path = providerDeviceLink + strconv.FormatInt(plan.VolumeID, 10)
+	providerID := "hcloud://" + strconv.FormatInt(plan.ServerID, 10)
+	boot = text(node, "status", "nodeInfo", "bootID")
+	assignee, legacyServer := valueObject(provider, "assignee"), provider["server"]
+	if !isolationUID.MatchString(boot) || text(node, "spec", "providerID") != providerID ||
+		provider["id"] != float64(plan.VolumeID) || text(assignee, "type") != "server" ||
+		assignee["id"] != float64(plan.ServerID) || legacyServer != nil && legacyServer != float64(plan.ServerID) ||
+		provider["size"] != float64(plan.SizeGB) || text(provider, "status") != "available" ||
+		!absentOrEmptyString(value(provider, "format")) || text(provider, "linux_device") != path ||
+		text(provider, "labels", attachedStorageOwnerLabel) != plan.Run ||
+		text(provider, "labels", attachedStorageSourceLabel) != plan.Source {
+		return "", "", errAttachedRawDisk
+	}
+	return path, boot, nil
 }
 
 func recoveryAttachedNodeMatches(plan attachedRawDiskPlan, node object) bool {
@@ -133,8 +141,7 @@ func blankAttachedDevice(device string, discovered []object) bool {
 }
 
 func attachedRawVolumeConfig(proof attachedRawDiskProof) (object, error) {
-	const pathPrefix = "/dev/disk/by-id/scsi-0HC_Volume_"
-	rawID, validPrefix := strings.CutPrefix(proof.Path, pathPrefix)
+	rawID, validPrefix := strings.CutPrefix(proof.Path, providerDeviceLink)
 	id, parseErr := strconv.ParseInt(rawID, 10, 64)
 	sizeGiB := (proof.Size >> 30) - 2
 	validNode := inventoryTarget.MatchString(proof.Node.Name)
