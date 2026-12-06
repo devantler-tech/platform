@@ -3,6 +3,9 @@ package main
 import "testing"
 
 func TestCNPGProofRetirementStorageBindsOnlyTheIsolatedClaimAndBackend(t *testing.T) {
+	record := recoveredArchiveReceiptFixture(t)
+	record.Phase = cnpgArchiveCredentialRetired
+	restored := newRecoveredStorageFixture(t)
 	tests := map[string]func(object, object, object, object){
 		"owned and still retained": nil,
 		"namespace was recreated": func(ns, _, _, _ object) {
@@ -29,14 +32,12 @@ func TestCNPGProofRetirementStorageBindsOnlyTheIsolatedClaimAndBackend(t *testin
 	}
 	for name, drift := range tests {
 		t.Run(name, func(t *testing.T) {
-			r := recoveredArchiveReceiptFixture(t)
-			r.Phase = cnpgArchiveCredentialRetired
-			f := newRecoveredStorageFixture(t)
+			f := restored.copyBindingObjects(t)
 			ns := object{
 				"apiVersion": "v1", "kind": "Namespace",
 				"metadata": object{
-					"name": r.Resources["Namespace"].Name, "uid": r.Resources["Namespace"].UID, "resourceVersion": "1",
-					"labels": object{"app.kubernetes.io/managed-by": "github-actions", "storage.platform.devantler.tech/recovery-run": r.Run,
+					"name": record.Resources["Namespace"].Name, "uid": record.Resources["Namespace"].UID, "resourceVersion": "1",
+					"labels": object{"app.kubernetes.io/managed-by": "github-actions", "storage.platform.devantler.tech/recovery-run": record.Run,
 						"pod-security.kubernetes.io/enforce": "restricted"},
 				},
 				"status": object{"phase": "Active"},
@@ -44,7 +45,7 @@ func TestCNPGProofRetirementStorageBindsOnlyTheIsolatedClaimAndBackend(t *testin
 			if drift != nil {
 				drift(ns, f.cluster, f.claim, f.pv)
 			}
-			err := verifyCNPGProofRetirementStorage(r, ns, f.cluster, f.claim, f.pv, "Retain")
+			err := verifyCNPGProofRetirementStorage(record, ns, f.cluster, f.claim, f.pv, "Retain")
 			if (err != nil) != (drift != nil) {
 				t.Fatalf("unexpected recovered storage retirement qualification: %v", err)
 			}
