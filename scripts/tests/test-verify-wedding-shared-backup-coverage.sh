@@ -51,11 +51,11 @@ fail() {
 }
 
 require_text() {
-  printf '%s' "$1" | grep -qF -- "$2" || fail "$3: expected '$2'. Got: $1"
+  grep -qF -- "$2" <<<"$1" || fail "$3: expected '$2'. Got: $1"
 }
 
 refute_text() {
-  if printf '%s' "$1" | grep -qF -- "$2"; then
+  if grep -qF -- "$2" <<<"$1"; then
     fail "$3: did not expect '$2'. Got: $1"
   fi
 }
@@ -254,11 +254,22 @@ require_untouched() {
   refute_text "${out}" COVERED "$1"
 }
 
-# require_cleaned asserts both pods and both scripts were removed.
+# require_cleaned <case> <namespace>... checks cleanup for each started probe.
 require_cleaned() {
-  for entry in 'umami pod' 'umami configmap' 'wedding-app pod' 'wedding-app configmap'; do
-    grep -qxF "${entry}" "${k}/deleted" || fail "$1: ${entry} was not removed"
+  local label="$1" namespace resource
+  shift
+  for namespace in "$@"; do
+    for resource in pod configmap; do
+      grep -qxF "${namespace} ${resource}" "${k}/deleted" || fail "${label}: ${namespace} ${resource} was not removed"
+    done
   done
+}
+
+require_only_shared_probe() {
+  if grep -Eq '^wedding-app (create |exec |logs |delete |get pod )' "${k}/calls"; then
+    fail "$1: the dedicated probe was used"
+  fi
+  require_cleaned "$1" umami
 }
 
 # ---------------------------------------------------------------------------
@@ -269,7 +280,7 @@ run_case --confirm
 [[ "${rc}" -eq 0 ]] || fail "covered: expected exit 0, got ${rc}. stderr: ${err}"
 require_text "${out}" 'COVERED: of the 3 objects in the shared Wedding catalogue, the dedicated bucket holds 3 with matching content.' 'covered'
 require_text "${out}" '"sharedObjects":3,"matchedObjects":3,"retentionPrunedObjects":0,"covered":true' 'covered'
-require_cleaned 'covered'
+require_cleaned 'covered' umami wedding-app
 # One credential per pod, each beside its own namespace's Secret.
 require_text "$(cat "${k}/pod-umami.yaml")" 'secretName: umami-db-backup-r2' 'shared pod credential'
 refute_text "$(cat "${k}/pod-umami.yaml")" 'wedding-db-backup-r2' 'shared pod credential'
@@ -316,8 +327,8 @@ run_case --confirm
 [[ "${rc}" -eq 0 ]] || fail "empty: expected exit 0, got ${rc}. stderr: ${err}"
 require_text "${out}" 'EMPTY: the shared bucket holds no Wedding catalogue' 'empty'
 refute_text "${out}" 'COVERED' 'empty'
-require_cleaned 'empty'
-printf 'PASS: an empty shared prefix is reported as empty, not as covered\n'
+require_only_shared_probe 'empty'
+printf 'PASS: an empty shared prefix is reported using only the shared probe\n'
 
 # ---------------------------------------------------------------------------
 # Not covered.
@@ -333,7 +344,7 @@ run_case --confirm
 [[ "${rc}" -eq 1 ]] || fail "missing object: expected exit 1, got ${rc}"
 require_text "${err}" 'NOT COVERED' 'missing object'
 refute_text "${out}" 'COVERED:' 'missing object'
-require_cleaned 'missing object'
+require_cleaned 'missing object' umami wedding-app
 printf 'PASS: a shared object the dedicated bucket lacks is not covered\n'
 
 new_case
@@ -371,7 +382,7 @@ run_case --confirm
 [[ "${rc}" -eq 1 ]] || fail "failed listing: expected exit 1, got ${rc}"
 require_text "${err}" 'the shared pod could not list the shared catalogue' 'failed listing'
 refute_text "${out}" 'EMPTY' 'failed listing'
-require_cleaned 'failed listing'
+require_only_shared_probe 'failed listing'
 printf 'PASS: a failed listing is not an empty catalogue\n'
 
 new_case
@@ -386,7 +397,7 @@ touch "${k}/never-ready-umami"
 run_case --confirm
 [[ "${rc}" -eq 1 ]] || fail "never ready: expected exit 1, got ${rc}"
 require_text "${err}" 'the shared pod never became ready' 'never ready'
-require_cleaned 'never ready'
+require_only_shared_probe 'never ready'
 printf 'PASS: a pod that never becomes ready fails the proof and is removed\n'
 
 # ---------------------------------------------------------------------------

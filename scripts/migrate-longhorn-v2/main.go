@@ -92,6 +92,8 @@ func main() {
 		_, authorization = authorizeRustFSStage(os.Getenv)
 	case observeLaneStoreOperation, backupLaneStoreOperation:
 		_, authorization = authorizeLaneStoreBackup(os.Getenv, operation)
+	case observeOpenBaoAuditArchiveOperation:
+		authorization = authorizeOpenBaoAuditArchiveObservation(os.Getenv)
 	case fleetDMStageOperation:
 		_, authorization = authorizeFleetDMStage(os.Getenv)
 	case fleetDMCutoverOperation, fleetDMResumeOperation, fleetDMRestoreOperation:
@@ -598,6 +600,14 @@ func main() {
 		}
 		return
 	}
+	if operation == observeOpenBaoAuditArchiveOperation {
+		c := client{run: execute, context: "admin@prod"}
+		if err := dispatchOpenBaoAuditArchiveObservation(ctx, c, os.Getenv("GITHUB_SHA")); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if operation == corootClickHouseExpandOperation || operation == corootClickHouseExpansionObservation {
 		token := os.Getenv("HCLOUD_TOKEN")
 		c := client{run: execute, context: "admin@prod"}
@@ -649,7 +659,11 @@ func main() {
 			c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
 				return readOpenBaoProviderVolume(ctx, nil, token, handle)
 			}
-			err = runFleetDMCutover(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), input)
+			source := os.Getenv("GITHUB_SHA")
+			if operation == fleetDMResumeOperation {
+				source = input.RuntimeSource
+			}
+			err = runFleetDMCutover(ctx, c, os.Getenv("GITHUB_RUN_ID"), source, input)
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)

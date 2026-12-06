@@ -36,8 +36,10 @@ Use the provider overlay for a difference specific to that environment.
 | Webmail (Bulwark) | | [Bulwark](../k8s/providers/hetzner/apps/bulwark) | `apps`. [Company email](adr/email.md) |
 | OpenBao | [Release](../k8s/bases/infrastructure/controllers/openbao) · [Configuration and jobs](../k8s/bases/infrastructure/openbao) | [Release patches](../k8s/providers/hetzner/infrastructure/controllers/openbao) · [Backup and seed](../k8s/providers/hetzner/infrastructure/openbao) | Release in `infrastructure-controllers`. Configuration in `infrastructure`. [Secret rotation](secret-rotation.md) |
 | Coroot | [Operator](../k8s/bases/infrastructure/controllers/coroot) · [Instance](../k8s/bases/infrastructure/coroot) | [Add-ons and patches](../k8s/providers/hetzner/infrastructure/coroot) | Operator in `infrastructure-controllers`. Instance and add-ons in `infrastructure`. [Alerting](dr/alerting.md) |
+| Analytics (Umami) | [Umami and its database](../k8s/bases/infrastructure/umami) | [Production assembly and database patches](../k8s/providers/hetzner/infrastructure/umami) | `infrastructure`. [Progressive delivery](progressive-delivery.md) |
 | Networking and ingress | [Cilium](../k8s/bases/infrastructure/controllers/cilium) · [Gateway](../k8s/bases/infrastructure/gateway) | [Cilium patches](../k8s/providers/hetzner/infrastructure/controllers/cilium) · [External DNS](../k8s/providers/hetzner/infrastructure/external-dns) | Cilium in `infrastructure-controllers`. Gateway and external DNS in `infrastructure`. [Cilium notes](../k8s/bases/infrastructure/controllers/cilium) |
 | Sign-in (Dex) | [Dex](../k8s/bases/infrastructure/controllers/dex) | [Dex patches](../k8s/providers/hetzner/infrastructure/controllers/dex) | `infrastructure-controllers`. [Cluster access](oidc-kubectl.md) |
+| Kubernetes OIDC discovery | [Issuer proxy](../k8s/bases/infrastructure/oidc-issuer) | [Route and Cilium policy](../k8s/providers/hetzner/infrastructure/oidc-issuer) | `infrastructure`. [Issuer keys](dr/crypto-custody.md) |
 | Block storage (Longhorn) | | [Longhorn](../k8s/providers/hetzner/infrastructure/controllers/longhorn) | `infrastructure-controllers`. [Storage and retention](deletion-and-data-retention.md) |
 | Homepage | [Homepage](../k8s/bases/apps/homepage) | [Homepage patches](../k8s/providers/hetzner/apps/homepage) | `apps`. The [base configuration](../k8s/bases/apps/homepage/config-map.yaml) defines the dashboard. |
 | Device management (FleetDM) | [Fleet server](../k8s/bases/infrastructure/fleetdm) | [Storage and operator access](../k8s/providers/hetzner/infrastructure/fleetdm) | `infrastructure`. [Server setup](../k8s/bases/infrastructure/fleetdm/README.md) |
@@ -88,6 +90,7 @@ ships only core controllers by default and makes additional components opt-in.
 - **Observability** — Coroot (self-hosted, eBPF: metrics, logs, traces,
   profiling, service map, SLO alerting, cost allocation); see
   [`docs/dr/alerting.md`](dr/alerting.md)
+- **Analytics** — Umami and its CloudNativePG database (prod only)
 - **Backup / DR** — Velero with CloudNativePG backups; see [`docs/dr/`](dr)
 - **Virtualization** — KubeVirt + CDI _(opt-in locally; disabled on the
   Hetzner/prod overlay)_
@@ -96,7 +99,7 @@ ships only core controllers by default and makes additional components opt-in.
 
 Application manifests live in [`k8s/bases/apps/`](../k8s/bases/apps).
 
-- Homepage (dashboard), Umami (analytics), Actual Budget (budgeting), and
+- Homepage (dashboard), Actual Budget (budgeting), and
   `whoami` (debug) are in the [shared apps assembly](../k8s/bases/apps/kustomization.yaml).
 - Mail (Stalwart) and webmail (Bulwark) are selected by the
   [production apps assembly](../k8s/providers/hetzner/apps/kustomization.yaml).

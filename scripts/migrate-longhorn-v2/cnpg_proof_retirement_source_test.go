@@ -65,8 +65,6 @@ func TestCNPGProofRetirementRequiresTheExactServingDatabaseAndArchive(t *testing
 	for name, drift := range tests {
 		t.Run(name, func(t *testing.T) {
 			r := record
-			plan := *record.Plan
-			r.Plan = &plan
 			c, s, b := recoverySourceFixture(r.Target)
 			c["apiVersion"], c["kind"] = "postgresql.cnpg.io/v1", "Cluster"
 			valueObject(c, "metadata")["uid"] = "12345678-1000-4000-8000-000000000001"

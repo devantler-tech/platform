@@ -1,15 +1,10 @@
 # The public token issuer's documents (devantler-tech/monorepo ADR 0020, decision 10; #6606).
-# Production only, like the GitHub token broker that will trust this issuer.
+# Production publishes the issuer through its Gateway and Cilium policy.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - namespace.yaml
-  - service-account.yaml
-  - deployment.yaml
-  - service.yaml
+  - ../../../../bases/infrastructure/oidc-issuer
   - http-route.yaml
-  - pod-disruption-budget.yaml
-  - network-policy.yaml
   - cilium-network-policy.yaml
 transformers:
   - annotations-transformer-flux-handoff.yaml
