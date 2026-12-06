@@ -534,7 +534,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           # A code-only main can legitimately keep the previous signed artifact.
-          fetch-depth: ${{ inputs.operation == 'resume-fleetdm-mysql-v2' && 64 || 1 }}
+          fetch-depth: ${{ (inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement') && 64 || 1 }}
       - name: Require current main
         id: recovery-source
         shell: bash
@@ -597,27 +597,27 @@ jobs:
         env:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
         run: ./scripts/use-prod-stable-api-endpoint.sh
-      - name: Authenticate the active production artifact for FleetDM resume
-        id: fleetdm-release
-        if: ${{ inputs.operation == 'resume-fleetdm-mysql-v2' }}
+      - name: Authenticate the active production artifact for the selected source
+        id: recovery-release
+        if: ${{ inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          RESUME_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+          ARTIFACT_SOURCE: ${{ steps.recovery-source.outputs.sha }}
         run: |
           set -euo pipefail
-          [[ "${RESUME_SOURCE}" =~ ^[0-9a-f]{40}$ ]]
+          [[ "${ARTIFACT_SOURCE}" =~ ^[0-9a-f]{40}$ ]]
           revision="$(kubectl --context=admin@prod --request-timeout=20s -n flux-system get \
             ocirepositories.source.toolkit.fluxcd.io flux-system -o json | jq -er '.status.artifact.revision')"
           [[ "${revision}" =~ ^latest@sha256:[0-9a-f]{64}$ ]]
           digest="${revision#latest@}"
-          DOCKER_CONFIG="$(mktemp -d "${RUNNER_TEMP}/fleetdm-registry.XXXXXXXX")"
+          DOCKER_CONFIG="$(mktemp -d "${RUNNER_TEMP}/migration-registry.XXXXXXXX")"
           export DOCKER_CONFIG
           trap 'rm -rf -- "${DOCKER_CONFIG}"' EXIT
           printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
-          if ! verdict="$(go run ./scripts/resolve-prod-convergence --digest "${digest}" --main-ref "${RESUME_SOURCE}")" ||
+          if ! verdict="$(go run ./scripts/resolve-prod-convergence --digest "${digest}" --main-ref "${ARTIFACT_SOURCE}")" ||
             [[ "${verdict}" != 'CONVERGED '* || "${verdict}" == *$'\n'* ]]; then
-            echo 'FLEETDM_PRODUCTION_ARTIFACT=UNVERIFIED'
+            echo 'MIGRATION_PRODUCTION_ARTIFACT=UNVERIFIED'
             exit 1
           fi
           printf 'digest=%s\n' "${digest}" >>"${GITHUB_OUTPUT}"
@@ -668,7 +668,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
           LONGHORN_FLEETDM_RESUME_SOURCE: ${{ steps.recovery-source.outputs.sha }}
-          LONGHORN_FLEETDM_RESUME_DIGEST: ${{ steps.fleetdm-release.outputs.digest }}
+          LONGHORN_FLEETDM_RESUME_DIGEST: ${{ steps.recovery-release.outputs.digest }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Stage storage for the confirmed Coroot ClickHouse member
         if: ${{ inputs.operation == 'stage-coroot-clickhouse-v2' }}

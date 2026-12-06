@@ -45,7 +45,8 @@ with `observe-cnpg-proof-retirement:<database>`. It checks the completed
 replay, the retained backup, the serving V2 database and the exact recovery
 copy. If main advances while the observation waits for its production
 turn, it can read the new signed revision when its workflow and observation
-inputs are unchanged. The observation records both revisions.
+inputs are unchanged. The observation records both revisions and verifies
+that the active production artifact corresponds to the selected revision.
 
 Use the observation digest with `retire-cnpg-proof:<database>:<digest>`.
 The workflow hibernates the isolated restore and checks that its Pod and

@@ -135,7 +135,7 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 			}
 		case "Checkout reviewed source":
 			if text(step, "with", "ref") != "${{ github.sha }}" || value(step, "with", "persist-credentials") != false ||
-				text(step, "with", "fetch-depth") != "${{ inputs.operation == 'resume-fleetdm-mysql-v2' && 64 || 1 }}" {
+				text(step, "with", "fetch-depth") != "${{ (inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement') && 64 || 1 }}" {
 				return errors.New("the dispatch must check out its original reviewed source")
 			}
 		case "Run the confirmed migration preparation":
@@ -144,17 +144,17 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 					return errors.New("the reader must use the source selected by the freshness gate: " + binding)
 				}
 			}
-		case "Authenticate the active production artifact for FleetDM resume":
-			if !migrationDispatchMustSucceed(step) || text(step, "id") != "fleetdm-release" ||
-				text(step, "if") != "${{ inputs.operation == 'resume-fleetdm-mysql-v2' }}" ||
-				text(step, "env", "RESUME_SOURCE") != "${{ steps.recovery-source.outputs.sha }}" ||
-				!strings.Contains(text(step, "run"), `go run ./scripts/resolve-prod-convergence --digest "${digest}" --main-ref "${RESUME_SOURCE}"`) {
-				return errors.New("the queued FleetDM resume must authenticate its live artifact for the selected source")
+		case "Authenticate the active production artifact for the selected source":
+			if !migrationDispatchMustSucceed(step) || text(step, "id") != "recovery-release" ||
+				text(step, "if") != "${{ inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' }}" ||
+				text(step, "env", "ARTIFACT_SOURCE") != "${{ steps.recovery-source.outputs.sha }}" ||
+				!strings.Contains(text(step, "run"), `go run ./scripts/resolve-prod-convergence --digest "${digest}" --main-ref "${ARTIFACT_SOURCE}"`) {
+				return errors.New("the queued FleetDM resume and database proof observation must authenticate the selected production release")
 			}
 		case "Run the confirmed Fleet MySQL migration or recovery":
 			if !migrationDispatchMustSucceed(step) ||
 				text(step, "env", "LONGHORN_FLEETDM_RESUME_SOURCE") != "${{ steps.recovery-source.outputs.sha }}" ||
-				text(step, "env", "LONGHORN_FLEETDM_RESUME_DIGEST") != "${{ steps.fleetdm-release.outputs.digest }}" {
+				text(step, "env", "LONGHORN_FLEETDM_RESUME_DIGEST") != "${{ steps.recovery-release.outputs.digest }}" {
 				return errors.New("the FleetDM writer must receive its verified source and production digest")
 			}
 		}
@@ -168,8 +168,9 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 	if positions["Run the confirmed migration preparation"] <= credentials {
 		return errors.New("the confirmed operation must follow credential setup")
 	}
-	artifact := positions["Authenticate the active production artifact for FleetDM resume"]
-	if artifact <= credentials || positions["Run the confirmed Fleet MySQL migration or recovery"] <= artifact {
+	artifact := positions["Authenticate the active production artifact for the selected source"]
+	if artifact <= credentials || positions["Run the confirmed Fleet MySQL migration or recovery"] <= artifact ||
+		positions["Run the confirmed migration preparation"] <= artifact {
 		return errors.New("the FleetDM writer must follow live production artifact authentication")
 	}
 	return nil
@@ -254,6 +255,13 @@ func TestMigrationDispatchRejectsUnboundReadersAndReboundWriters(t *testing.T) {
 		}
 	}
 	gate["run"] = migrationDispatchFreshness
+	artifact := migrationDispatchStep(t, prepare, "Authenticate the active production artifact for the selected source")
+	condition := artifact["if"]
+	artifact["if"] = "${{ inputs.operation == 'resume-fleetdm-mysql-v2' }}"
+	if validateMigrationDispatchSourceSteps(workflow) == nil {
+		t.Fatal("the queued database reader was allowed to skip checking the active artifact")
+	}
+	artifact["if"] = condition
 	run := migrationDispatchStep(t, prepare, "Run the confirmed migration preparation")
 	env := valueObject(run, "env")
 	for _, binding := range []string{"LONGHORN_RUNTIME_INVENTORY_SOURCE", "LONGHORN_FLEETDM_OBSERVATION_SOURCE", "LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE"} {

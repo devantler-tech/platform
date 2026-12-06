@@ -82,6 +82,13 @@ export LONGHORN_V2_CONFIRM=observe-cnpg-proof-retirement:customer-identity-db
 [[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
 printf 'PASS: database proof observation follows an unrelated signed change\n'
 git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+mkdir -p "$upstream/scripts/resolve-prod-convergence"
+printf 'changed production artifact verifier\n' >"$upstream/scripts/resolve-prod-convergence/input.txt"
+git -C "$upstream" add -- scripts/resolve-prod-convergence/input.txt
+git -C "$upstream" commit -qm change-artifact-verifier
+must_refuse "changed database proof production artifact verifier"
+git -C "$upstream" rm -q -- scripts/resolve-prod-convergence/input.txt
+git -C "$upstream" commit -qm restore-artifact-verifier
 export LONGHORN_V2_CONFIRM=observe-cnpg-proof-retirement:umami-db
 must_refuse "a database proof confirmation for a different database"
 export LONGHORN_V2_DATABASE=substrate-db LONGHORN_V2_CONFIRM=observe-cnpg-proof-retirement:substrate-db
