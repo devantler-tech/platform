@@ -92,6 +92,25 @@ Use **Verify Wedding Shared Backup Coverage** to confirm the prefix is still emp
   `Recreate` strategy — **no PDB** (a single leader-elected pod with a PDB
   would deadlock rolling upgrades). The node-agent runs as a DaemonSet on
   every node (required for both Kopia FSB and the CSI data mover).
+- **prod only: file-system backup transfer pods wait for room.** For each
+  Kopia FSB volume, the node-agent starts a short-lived transfer pod on the
+  source pod's node. Velero binds it with `spec.nodeName`, which skips the
+  scheduler: if the node's memory is fully requested at that moment, the
+  kubelet refuses the pod and the volume backup is canceled (#4723). The
+  scheduler packs pods onto the busiest nodes on purpose, so this happens.
+  The `velero-pod-volume-backup-scheduling` MutatingAdmissionPolicy moves the
+  binding into a required node affinity on the same node's name. The pod then
+  waits in the scheduler queue until the node has room, and Velero's prepare
+  timeout (`--data-mover-prepare-timeout`) still ends a wait that never
+  succeeds. The pod keeps its requests and default priority, so it never
+  preempts an application. It tolerates `NoSchedule` taints, as `nodeName`
+  did. The policy also sets the source folder's host-path type to
+  `Directory`. If the source pod goes away while its transfer pod waits, the
+  mount then fails and the volume backup fails at the prepare timeout. With
+  no type, the container runtime would create an empty folder and Kopia
+  would back it up as a success. If the policy cannot run, the pod is
+  created exactly as Velero made it. Restore pods are unchanged. Test:
+  `scripts/tests/velero-transfer-admission`.
 
 ### Backup method: per-StorageClass (prod) vs uniform FSB (local)
 
@@ -104,6 +123,7 @@ captured. *How* each volume is captured depends on its storage backend:
 | Longhorn (`longhorn` SC) | CSI snapshot → Kopia data mover → R2 | Crash-consistent; also backs up PVCs of scaled-to-zero apps (no running pod needed). |
 | hcloud + `backup.platform.devantler.tech/volume-data=independently-mirrored` (`openbao/vault-snapshots` only) | Skipped by Velero; the OpenBao CronJob mirrors raft snapshots directly to R2 | The PVC is unmounted during Velero's window, so FSB cannot read it, and Hetzner block storage has no CSI snapshot support. |
 | other hcloud claims (OpenBao data/audit and Coroot telemetry) | File-system backup (Kopia) → R2 | hcloud-csi has no snapshot support; mounted controller-created claims use the fail-safe FSB path. The copy is file-level and taken while ClickHouse runs, so Coroot telemetry restores best-effort only ([#3673](https://github.com/devantler-tech/platform/issues/3673)). |
+| Pending (unbound) claims of any class (prod) | Data skipped; the claim object is still backed up | A Pending claim has no volume and holds no data. Without the rule, the CSI action fails on it and the nightly backup ends `PartiallyFailed`. The rule does not match Lost claims; the other rules still apply to them. |
 | anything else / new PVCs | File-system backup (Kopia) → R2 | Fail-safe default. |
 
 The routing is declarative through storage attributes, not per-pod annotations:
