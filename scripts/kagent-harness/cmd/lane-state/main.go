@@ -78,13 +78,18 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 	}
 	defer store.client.CloseIdleConnections()
 
+	processCtx, cancelProcess := context.WithCancel(ctx)
+	defer cancelProcess()
+
 	// A run takes its provider's sign-in before its role's memory, so no two
-	// runs each hold one and wait for the other.
+	// runs each hold one and wait for the other. It keeps the sign-in from then
+	// on: losing it stops the wait for memory or the process.
 	var signIn *signInSession
 	if signInOrigin != "" {
 		if signIn, err = openSignIn(ctx, signInOrigin, stderr); err != nil {
 			return err
 		}
+		signIn.keep(ctx, cancelProcess)
 		defer func() { err = errors.Join(err, signIn.close(ctx)) }()
 	} else if codex {
 		if err := removeFile(codexRequirements); err != nil {
@@ -92,7 +97,7 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 		}
 	}
 
-	lease, err := store.acquire(ctx, stderr)
+	lease, err := store.acquire(processCtx, stderr)
 	if err != nil {
 		return fmt.Errorf("take state lease: %w", err)
 	}
@@ -140,42 +145,20 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 		return fmt.Errorf("read restored state: %w", err)
 	}
 
-	processCtx, cancelProcess := context.WithCancel(ctx)
-	defer cancelProcess()
 	keepCtx, stopKeeping := context.WithCancel(ctx)
-	keep := func(lease *stateLease) <-chan error {
-		result := make(chan error, 1)
-		if lease == nil {
-			result <- nil
-			return result
+	leaseResult := make(chan error, 1)
+	go func() {
+		err := keepLease(keepCtx, lease)
+		leaseResult <- err
+		if err != nil {
+			cancelProcess()
 		}
-		go func() {
-			err := keepLease(keepCtx, lease)
-			result <- err
-			if err != nil {
-				cancelProcess()
-			}
-		}()
-		return result
-	}
-	leaseResult := keep(lease)
-	var signInLease *stateLease
-	if signIn != nil {
-		signInLease = signIn.lease
-	}
-	signInResult := keep(signInLease)
+	}()
 	terminal, success, processErr := runTurn(processCtx, args, stdin, stdout, stderr, workspace)
 	stopKeeping()
-	memoryKept, signInKept := <-leaseResult, <-signInResult
-	if signInKept != nil {
-		signInKept = fmt.Errorf("keep sign-in lease: %w", signInKept)
-	}
-	if memoryKept != nil {
+	if err := <-leaseResult; err != nil {
 		release = false
-		return errors.Join(fmt.Errorf("keep state lease: %w", memoryKept), signInKept)
-	}
-	if signInKept != nil {
-		return signInKept
+		return fmt.Errorf("keep state lease: %w", err)
 	}
 	if !success {
 		// The driver stops the process within seconds of a turn's last frame,
@@ -231,7 +214,7 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 }
 
 func keepLease(ctx context.Context, lease *stateLease) error {
-	renew := time.NewTicker(2 * time.Hour)
+	renew := time.NewTicker(leaseRenewal)
 	defer renew.Stop()
 	for {
 		select {

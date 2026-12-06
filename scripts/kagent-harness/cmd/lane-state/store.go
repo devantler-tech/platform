@@ -37,6 +37,8 @@ var leaseTime = fmt.Sprintf("Second-%d", leaseLength/time.Second)
 var (
 	leaseRetry = time.Minute
 	leaseWait  = leaseLength
+	// A held lease is renewed at half its length.
+	leaseRenewal = leaseLength / 2
 )
 
 // A store holds one object in one folder, and its lease is on the folder: the

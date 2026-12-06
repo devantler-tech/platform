@@ -40,6 +40,25 @@ type signInSession struct {
 	original []byte
 	notice   io.Writer
 	closed   bool
+	// The lease is renewed from the moment it is taken, so a run that waits
+	// hours for its role's memory still holds the sign-in when it ends.
+	stopKeeping context.CancelFunc
+	kept        <-chan error
+}
+
+// keep renews the sign-in's lease until close and calls lost if a renewal
+// fails, so the run stops before it could refresh a sign-in it cannot save.
+func (s *signInSession) keep(ctx context.Context, lost func()) {
+	keepCtx, stop := context.WithCancel(ctx)
+	result := make(chan error, 1)
+	go func() {
+		err := keepLease(keepCtx, s.lease)
+		result <- err
+		if err != nil {
+			lost()
+		}
+	}()
+	s.stopKeeping, s.kept = stop, result
 }
 
 func openSignIn(ctx context.Context, address string, notice io.Writer) (session *signInSession, err error) {
@@ -80,15 +99,32 @@ func openSignIn(ctx context.Context, address string, notice io.Writer) (session 
 }
 
 // close saves a sign-in Codex refreshed, removes it and the requirements from
-// the run's files, and releases the lease. A save that fails keeps the lease,
-// endless once fenced, so no later run restores a refresh token that was
-// already spent. Calling it again does nothing.
-func (s *signInSession) close(ctx context.Context) error {
+// the run's files, and releases the lease. A save that fails after the fence
+// keeps the lease endless, so no later run restores a refresh token that was
+// already spent. If the fence itself fails, the lease lapses with its timeout,
+// and a later run restores the stored sign-in: if Codex had refreshed it, that
+// run fails at its own refresh, and the plan needs a new login either way.
+// Calling it again does nothing.
+func (s *signInSession) close(ctx context.Context) (err error) {
 	if s == nil || s.closed {
 		return nil
 	}
 	s.closed = true
 	defer s.lease.store.client.CloseIdleConnections()
+	// Stop the renewals first: one landing after the fence below would give the
+	// lease a timeout again.
+	var lost error
+	if s.stopKeeping != nil {
+		s.stopKeeping()
+		if err := <-s.kept; err != nil {
+			lost = fmt.Errorf("keep the sign-in lease: %w", err)
+		}
+	}
+	defer func() {
+		if lost != nil {
+			err = errors.Join(lost, err)
+		}
+	}()
 	// The run may have ended with a signal; the sign-in is saved all the same.
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
@@ -144,9 +180,10 @@ func writeNew(path string, data []byte) (err error) {
 }
 
 // readPrivate reads a regular file, without following a link, or returns nil
-// when there is none.
+// when there is none. It never waits on a FIFO a run left in its place: the
+// open does not block, and the file is checked before it is read.
 func readPrivate(path string) ([]byte, error) {
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}

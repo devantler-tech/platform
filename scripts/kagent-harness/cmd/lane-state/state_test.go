@@ -481,6 +481,9 @@ func (s *testStore) lock(w http.ResponseWriter, r *http.Request) {
 		s.record("lock")
 	}
 	timeout := r.Header.Get("Timeout")
+	if r.Header.Get("If") != "" && timeout != "Infinite" {
+		s.record("renew")
+	}
 	s.endless = timeout == "Infinite"
 	if s.endless {
 		timeout = "Second-0"

@@ -171,6 +171,91 @@ func TestAFailedTurnIsReportedAfterTheSignInIsSaved(t *testing.T) {
 	}
 }
 
+// A run that waits hours for its role's memory keeps renewing the sign-in it
+// holds, so the sign-in's lease cannot lapse before the run even starts.
+func TestTheSignInIsRenewedWhileTheRunWaitsForMemory(t *testing.T) {
+	shortLeaseWait(t, time.Minute)
+	shortRenewal(t)
+	f := newSignInFixture(t, storedSignIn)
+	f.memory.locked = true
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		f.memory.mu.Lock()
+		f.memory.locked = false
+		f.memory.mu.Unlock()
+	}()
+	output, err := f.run(t.Context(), emitNativeCompletion, io.Discard)
+	if err != nil || !strings.Contains(output, rootCompleted) {
+		t.Fatalf("err=%v, want the run's success reported (completion reported: %v)", err, strings.Contains(output, rootCompleted))
+	}
+	got := f.log.list()
+	renewed, memory := slices.Index(got, "sign-in renew"), slices.Index(got, "memory lock")
+	if renewed < 0 || memory < 0 || renewed > memory {
+		t.Fatalf("got %q, want the sign-in renewed while the run waited for memory", got)
+	}
+}
+
+// A run that loses its sign-in stops waiting for memory: it could not save a
+// sign-in Codex refreshed.
+func TestALostSignInStopsTheWaitForMemory(t *testing.T) {
+	shortLeaseWait(t, time.Minute)
+	shortRenewal(t)
+	f := newSignInFixture(t, storedSignIn)
+	f.memory.locked = true
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		f.signIn.mu.Lock()
+		f.signIn.locked = false
+		f.signIn.mu.Unlock()
+	}()
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.run(t.Context(), "exit 1\n", io.Discard)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "keep the sign-in lease") {
+			t.Fatalf("got %v, want the lost sign-in reported", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the run kept waiting for memory after it lost its sign-in")
+	}
+	if slices.Contains(f.log.list(), "memory lock") {
+		t.Fatal("the run took its role's memory after it lost its sign-in")
+	}
+	f.assertCleaned(t)
+}
+
+// A run can leave a FIFO where its sign-in was; reading it must not block the
+// cleanup that releases the sign-in for every other run.
+func TestAFIFOInPlaceOfTheSignInDoesNotBlockCleanup(t *testing.T) {
+	f := newSignInFixture(t, storedSignIn)
+	script := `rm "$CODEX_HOME/auth.json"; mkfifo "$CODEX_HOME/auth.json"` + "\n" + emitNativeCompletion
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.run(t.Context(), script, io.Discard)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+			t.Fatalf("got %v, want the FIFO refused", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the cleanup blocked on a FIFO in place of the sign-in")
+	}
+	f.assertCleaned(t)
+	f.assertSignIn(t, storedSignIn, 0, 1)
+}
+
+func shortRenewal(t *testing.T) {
+	t.Helper()
+	renewal := leaseRenewal
+	leaseRenewal = 20 * time.Millisecond
+	t.Cleanup(func() { leaseRenewal = renewal })
+}
+
 // loggedWriter records in the run's event log when the failed turn is passed on.
 type loggedWriter struct {
 	bytes.Buffer
