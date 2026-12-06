@@ -157,7 +157,6 @@ jobs:
           fi
           test "${refusal}" = "usage: kagent-portfolio-memory /path/to/config.json"
 
-
   publish:
     name: Publish and sign ${{ matrix.artifact }}
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
