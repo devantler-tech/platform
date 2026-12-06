@@ -62,6 +62,8 @@ done <<'ROUTES'
 ghcr.io/devantler-tech/platform-kubescape-node-agent|publishkubescapenodeagent|publish-kubescape-node-agent-hotfix
 ghcr.io/devantler-tech/platform-coroot-node-agent|publishcorootnodeagent|publish-coroot-node-agent-hotfix
 ghcr.io/devantler-tech/platform-kagent-controller|publishkagentcontroller|publish-kagent-controller
+ghcr.io/devantler-tech/platform-kagent-portfolio-memory|publishkagentservices|publish-kagent-claude-harness
+ghcr.io/devantler-tech/platform-kagent-claude-api-canary-gate|publishkagentservices|publish-kagent-claude-harness
 ghcr.io/devantler-tech/platform-longhorn-instance-manager|publishlonghornretirement|publish-longhorn-v1-retirement
 ghcr.io/devantler-tech/platform-longhorn-manager|publishlonghornv2|publish-longhorn-v2-only
 ghcr.io/devantler-tech/platform-longhorn-fio|publishlonghornfio|publish-longhorn-fio

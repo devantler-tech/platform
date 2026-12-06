@@ -87,6 +87,7 @@ func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 	fioPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-longhorn-fio.yaml@refs/heads/main"
 	senderPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-mail-submission.yaml@refs/heads/main"
 	alertPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-alert-publisher.yaml@refs/heads/main"
+	kagentServicePublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-kagent-claude-harness.yaml@refs/heads/main"
 	tests := []struct {
 		repository, attestor, subject string
 	}{
@@ -124,6 +125,12 @@ func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 		{"ghcr.io/devantler-tech/platform-dex-other", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/platform-kagent-controller", "publishkagentcontroller", "https://github.com/devantler-tech/platform/.github/workflows/publish-kagent-controller.yaml@refs/heads/main"},
 		{"ghcr.io/devantler-tech/platform-kagent-controller-other", "publishapp", appPublisher},
+		{"ghcr.io/devantler-tech/platform-kagent-portfolio-memory", "publishkagentservices", kagentServicePublisher},
+		{"ghcr.io/devantler-tech/platform-kagent-portfolio-memory-other", "publishapp", appPublisher},
+		{"ghcr.io/devantler-tech/platform-kagent-portfolio-memory/helper", "publishapp", appPublisher},
+		{"ghcr.io/devantler-tech/platform-kagent-claude-api-canary-gate", "publishkagentservices", kagentServicePublisher},
+		{"ghcr.io/devantler-tech/platform-kagent-claude-api-canary-gate-other", "publishapp", appPublisher},
+		{"ghcr.io/devantler-tech/platform-kagent-claude-api-canary-gate/helper", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/platform-mail-submission", "publishmailsubmission", senderPublisher},
 		{"ghcr.io/devantler-tech/platform-mail-submission-other", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/platform-mail-submission/helper", "publishapp", appPublisher},
@@ -170,6 +177,7 @@ func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 						{"background signer", "https://github.com/devantler-tech/platform/.github/workflows/publish-kyverno-background-hotfix.yaml@refs/heads/main", githubIssuer, fixture.attestor == "" || fixture.attestor == "publishkyvernobackground"},
 						{"dex signer", "https://github.com/devantler-tech/platform/.github/workflows/publish-dex-security-image.yaml@refs/heads/main", githubIssuer, fixture.attestor == "" || fixture.attestor == "publishdexsecurity"},
 						{"kagent signer", "https://github.com/devantler-tech/platform/.github/workflows/publish-kagent-controller.yaml@refs/heads/main", githubIssuer, fixture.attestor == "" || fixture.attestor == "publishkagentcontroller"},
+						{"kagent service signer", kagentServicePublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishkagentservices"},
 						{"automated sender signer", senderPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishmailsubmission"},
 						{"mail alert publisher signer", alertPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishalertpublisher"},
 						{"wrong ref", strings.Split(fixture.subject, "@")[0] + "@refs/heads/other", githubIssuer, fixture.attestor == ""},
