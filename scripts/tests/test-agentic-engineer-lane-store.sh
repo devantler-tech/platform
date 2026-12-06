@@ -48,8 +48,8 @@ network="$(doc lane.yaml CiliumNetworkPolicy allow-lane-store)"
 workers="$(doc lane.yaml CiliumNetworkPolicy allow-agentic-engineer)"
 role="$(doc lane.yaml Role lane-store-reader)"
 binding="$(doc lane.yaml RoleBinding lane-store-reader)"
-agent="$(doc lane.yaml Agent agentic-engineer)"
-template="$(doc lane.yaml AgentTemplate agentic-engineer)"
+agent="$(doc lane.yaml Agent agentic-engineer-claude-api)"
+template="$(doc lane.yaml AgentTemplate claude-api)"
 gateway="$(doc substrate.yaml CiliumNetworkPolicy allow-egress-gateway)"
 for name in deployment service reader_service policy secret network workers role binding agent template gateway; do
   [[ -n "${!name}" ]] || fail "the ${name//_/ } is not rendered"
@@ -73,6 +73,8 @@ origin="http://lane-store.agentic-engineer.svc.cluster.local:${service_port}"
 destinations="$(q "${policy}" '[.spec.destinations[].origin] | join(",")')"
 [[ "${destinations}" == "${origin}" ]] || fail "the EgressPolicy does not name the store at ${origin} alone: ${destinations}"
 grep -qx lane-store <<<"$(q "${agent}" '.spec.egressPolicyRefs[].name')" || fail 'the Agent does not use the store EgressPolicy'
+[[ "$(q "${agent}" '.spec.template.ref.name')" == "$(q "${template}" '.metadata.name')" ]] ||
+  fail 'the Agent does not use the template that names the store'
 grep -Fq "${origin}" <<<"$(q "${template}" '.spec.systemPrompt')" || fail "the system prompt does not give the store at ${origin}"
 
 # One credential: the gateway sends the policy's key, the store checks the htpasswd key, and both

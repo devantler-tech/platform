@@ -1,10 +1,9 @@
 # The Claude engineer lane on the subscription
 
-Claude Code in kagent, signed in with the subscription and never billed per token
-([devantler-tech/monorepo#4940](https://github.com/devantler-tech/monorepo/issues/4940), ADR 0015). It
-has paused schedules for Agentic Engineer and Agent Improver. The original canary can be started by
-hand in kagent's UI for a bounded test. The subscription binding has read access to one repository
-and handles no client work or client data.
+Agentic Engineer and Agent Improver share a Claude subscription template and harness
+([devantler-tech/monorepo#4940](https://github.com/devantler-tech/monorepo/issues/4940), ADR 0015).
+Each Agent uses a dedicated durable store and the subscription's read-only GitHub policy.
+The kagent controller compiles each Agent's identity into its own Substrate workload.
 
 ## Stop it
 
@@ -21,10 +20,9 @@ This stops the agent. It does not end a copy of the sign-in; for that, see *End 
   another provider or another address, and refuses anything that is not a subscription sign-in. The
   key kagent requires is random, and the API-credit lane's proxy is not among the addresses this
   sandbox reaches. Extra usage stays off in the account, so a limit stops a run.
-- **Network:** Substrate's gateway carries only what `agent.yaml` names: Anthropic, GitHub, the sign-in
-  store, and the two services of kagent's controller a run needs (`allow-kagent`). No address, no local
-  network, no other cluster service. Before every run the wrapper writes what it reaches and what is
-  refused to `/tmp/lane-network-check`.
+- **Network**. Substrate's gateway allows Anthropic, GitHub, the sign-in store, the Agent's
+  durable store, and the controller services needed for a run. Before every run the wrapper records
+  its reachability checks in `/tmp/lane-network-check`.
 - **GitHub:** the gateway replaces the `Authorization` header of every request that has one with a
   token that can only read `devantler-tech/monorepo` and lives for an hour, so a run never holds it and
   cannot send a token it was handed.
@@ -71,13 +69,12 @@ Only the maintainer does this. Before it, the store answers 404 and the wrapper 
 
 ## Check it
 
-It was made on 30 November and 1 December 2026 and held both times ([devantler-tech/monorepo#4940](https://github.com/devantler-tech/monorepo/issues/4940)):
-a run that was switched off ended, one with the switch closed was refused, and one bounded run was good in
-every line. By hand: open the agent `claude-engineer` in kagent's UI, start a session, and send the message
-in `probe.md`.
-
-The run holds when every line ends in `ok`, the account's usage page shows it on the subscription, and
-the API workspace shows nothing.
+Use the execution history for the Engineer and Improver schedules in kagent.
+Confirm the scheduler created the run, the task completed on the expected model,
+and the account recorded the usage under the subscription. For each role's
+bounded state check, confirm the next scheduled run reads the receipt saved by
+the preceding run. The [bounded probe](probe.md) can check the network and model
+from either agent.
 
 ## End the sign-in
 

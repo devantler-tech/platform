@@ -1108,41 +1108,7 @@
       "apiVersion": "api.kagent.dev/v1alpha3",
       "kind": "EgressPolicy",
       "metadata": {
-        "name": "claude-engineer-github",
-        "namespace": "agentic-engineer"
-      },
-      "spec": {
-        "destinations": [
-          {
-            "authentication": {
-              "header": "Authorization",
-              "prefix": "Bearer ",
-              "secretKeyRef": {
-                "key": "token",
-                "name": "brokered-claude-github-token"
-              }
-            },
-            "origin": "https://api.github.com"
-          },
-          {
-            "authentication": {
-              "header": "Authorization",
-              "prefix": "Basic ",
-              "secretKeyRef": {
-                "key": "basic",
-                "name": "brokered-claude-github-token"
-              }
-            },
-            "origin": "https://github.com"
-          }
-        ]
-      }
-    },
-    {
-      "apiVersion": "api.kagent.dev/v1alpha3",
-      "kind": "EgressPolicy",
-      "metadata": {
-        "name": "github",
+        "name": "claude-api-github",
         "namespace": "agentic-engineer"
       },
       "spec": {
@@ -1191,6 +1157,40 @@
           },
           {
             "origin": "https://release-assets.githubusercontent.com"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "api.kagent.dev/v1alpha3",
+      "kind": "EgressPolicy",
+      "metadata": {
+        "name": "claude-subscription-github",
+        "namespace": "agentic-engineer"
+      },
+      "spec": {
+        "destinations": [
+          {
+            "authentication": {
+              "header": "Authorization",
+              "prefix": "Bearer ",
+              "secretKeyRef": {
+                "key": "token",
+                "name": "brokered-claude-github-token"
+              }
+            },
+            "origin": "https://api.github.com"
+          },
+          {
+            "authentication": {
+              "header": "Authorization",
+              "prefix": "Basic ",
+              "secretKeyRef": {
+                "key": "basic",
+                "name": "brokered-claude-github-token"
+              }
+            },
+            "origin": "https://github.com"
           }
         ]
       }

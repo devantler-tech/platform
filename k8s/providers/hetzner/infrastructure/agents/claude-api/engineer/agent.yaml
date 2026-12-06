@@ -4,12 +4,15 @@
 apiVersion: api.kagent.dev/v1alpha3
 kind: Agent
 metadata:
-  name: agentic-engineer
+  name: agentic-engineer-claude-api
+  namespace: agentic-engineer
 spec:
   template:
     ref:
-      name: agentic-engineer
+      name: claude-api
+  harnessRef:
+    name: claude-api
   egressPolicyRefs:
-    - name: github
+    - name: claude-api-github
     - name: lane-store
     - name: cluster-reader

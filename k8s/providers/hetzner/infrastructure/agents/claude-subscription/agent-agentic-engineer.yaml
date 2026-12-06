@@ -2,9 +2,8 @@
 apiVersion: api.kagent.dev/v1alpha3
 kind: Agent
 metadata:
-  name: claude
+  name: agent-engineer-claude-subscription
   namespace: agentic-engineer
 spec:
   egressPolicyRefs:
-    - name: claude-sign-in
-    - name: claude-engineer-github
+    - name: agentic-engineer-claude-lane-store
