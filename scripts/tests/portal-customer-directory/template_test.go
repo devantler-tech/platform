@@ -143,6 +143,15 @@ func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 	}
 }
 
+func TestCompanyTestPaymentProjectionsStartEmpty(t *testing.T) {
+	doc := manifest(t, "k8s/providers/hetzner/apps/business-site/external-secret-runtime.yaml")
+	for _, file := range []string{"portal-company-stripe-key", "portal-company-stripe-webhook-secret"} {
+		if got := field(t, doc, "spec", "target", "template", "data", file); got != "" {
+			t.Errorf("%s must be reserved without a credential", file)
+		}
+	}
+}
+
 func TestRuntimeTokenAndOrganizationUseTheApprovedExactRecord(t *testing.T) {
 	doc := manifest(t, "k8s/providers/hetzner/apps/business-site/external-secret-runtime.yaml")
 	if got := field(t, doc, "spec", "target", "template", "data", "portal-zitadel-token"); got != "{{ .portal_zitadel_token }}" {
