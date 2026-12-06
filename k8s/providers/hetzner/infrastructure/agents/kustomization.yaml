@@ -10,6 +10,8 @@ resources:
   - role-stores/agent-improver/
   # The gVisor workers the providers' scheduled runs share.
   - worker-pool.yaml
+  # The Codex harness every OpenAI provider's Agents share.
+  - harness-openai.yaml
   - codex-subscription/
   - model-proxy/
   - openai-api/

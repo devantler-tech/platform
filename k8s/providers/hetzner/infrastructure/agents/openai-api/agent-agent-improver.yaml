@@ -8,7 +8,7 @@ spec:
     ref:
       name: openai-api
   harnessRef:
-    name: openai-api
+    name: openai
   egressPolicyRefs:
     - name: github
     - name: cluster-reader
