@@ -10,6 +10,15 @@ data:
   policy.yaml: |
     version: v1
     volumePolicies:
+      # A Pending claim has no volume and holds no data, so there is nothing to
+      # copy. The claim object itself is still backed up. Without this rule the
+      # CSI action fails on the missing volume and the whole backup ends
+      # PartiallyFailed. Lost claims are not matched: they stay an error.
+      - conditions:
+          pvcPhase:
+            - Pending
+        action:
+          type: skip
       # The OpenBao snapshot CronJob mirrors data from this labelled claim to R2.
       - conditions:
           storageClass:
