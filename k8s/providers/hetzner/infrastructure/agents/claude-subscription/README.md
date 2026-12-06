@@ -72,8 +72,8 @@ every line. Its schedules stay paused until devantler-tech/platform#7312 starts 
 Agents. From then on each scheduled run is the check: it ends with the outcome of the role's normal
 work, the account's usage page shows it on the subscription, and the API workspace shows nothing.
 Until then, a run started by hand in kagent's UI is checked the same way, but it runs the harness image
-pinned today, not this wrapper: the wrapper's launch is checked again on the first run after devantler-tech/platform#7312 pins
-the image it publishes.
+pinned today, not this wrapper: the wrapper's launch is checked again on the first run after
+devantler-tech/platform#7312 pins the image it publishes.
 
 ## End the sign-in
 
