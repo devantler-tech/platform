@@ -156,7 +156,7 @@ func (s *stateStore) acquire(ctx context.Context, notice io.Writer) (*stateLease
 			return nil, fmt.Errorf("the store has been busy for %s", leaseWait)
 		}
 		if !waited {
-			fmt.Fprintf(notice, "lane-state: another run holds the role's memory; waiting up to %s for it\n", leaseWait)
+			_, _ = fmt.Fprintf(notice, "lane-state: another run holds the role's memory; waiting up to %s for it\n", leaseWait)
 		}
 		retry := time.NewTimer(min(leaseRetry, left))
 		select {
