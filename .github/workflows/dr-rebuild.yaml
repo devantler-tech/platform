@@ -435,8 +435,7 @@ jobs:
             exit 1
           fi
 
-      - name: 🔐 Install age to open the locked OpenBao keys
-        if: ${{ inputs.restore }}
+      - name: 🔐 Install age to open and lock the OpenBao keys
         env:
           AGE_VERSION: v1.3.2
           AGE_SHA256: cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
@@ -675,9 +674,9 @@ jobs:
           # matches the snapshot. The values travel from the private files to
           # the API through a pipe and are never printed.
           kubectl -n openbao delete secret openbao-unseal --ignore-not-found
+          # A plain create, so no last-applied annotation repeats the values.
           kubectl -n openbao create secret generic openbao-unseal \
-            --from-file=unseal-key="$keys/unseal-key" --from-file=root-token="$keys/root-token" \
-            --dry-run=client -o yaml | kubectl apply -f -
+            --from-file=unseal-key="$keys/unseal-key" --from-file=root-token="$keys/root-token" >/dev/null
           # Compare digests computed in the runner, never the values themselves.
           stored_digest() {
             kubectl -n openbao get secret openbao-unseal -o json |
@@ -729,6 +728,33 @@ jobs:
           kubectl annotate pushsecrets --all -A "force-sync=${NOW}" --overwrite || true
           echo "::endgroup::"
           echo "✅ OpenBao restored from the raft snapshot mirror."
+
+      - name: 🔒 Lock the rebuilt vault's keys
+        # A rebuild without restore initialises a vault with new keys, and the
+        # next snapshot is sealed with them. A rebuild picks the newest locked
+        # copy named at or before its snapshot, so the new keys must be locked
+        # before that snapshot is taken. After a restore this finds the
+        # restored keys already locked and stores nothing.
+        env:
+          RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
+          RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
+          OPENBAO_RECOVERY_AGE_KEY: ${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          if [[ $(findmnt -n -o FSTYPE --target /dev/shm) != tmpfs ]]; then
+            echo "::error::No private memory directory for locking the OpenBao keys."
+            exit 1
+          fi
+          work=$(mktemp -d /dev/shm/openbao-unseal-lock.XXXXXXXX)
+          trap 'rm -rf "$work"' EXIT
+          export KUBECONFIG="$work/kubeconfig"
+          cp ~/.kube/config "$KUBECONFIG"
+          if ! bash scripts/lock-openbao-unseal-key.sh "$work"; then
+            echo "::error::The rebuilt vault's keys were not locked. Run the Lock OpenBao Unseal Key workflow before the next snapshot."
+            exit 1
+          fi
 
       - name: 🔑 Refresh CI deploy credentials (KUBE_CONFIG / TALOS_CONFIG)
         env:

@@ -239,8 +239,9 @@ done
 ok 'a missing, extra or absent work dir fails closed'
 
 # The wiring: the step that seeds runs before the restore waits on the
-# ExternalSecret, the credential reaches only that step's environment and the
+# ExternalSecret, the credential reaches only that step's environment, the
 # restore's, which opens the locked copy of OpenBao's keys with it, and the
+# final lock's, which runs in every rebuild after the restore, and the
 # fetch reads the recovery bucket.
 wiring() {
   local file=$1
@@ -260,9 +261,16 @@ wiring() {
         OPENBAO_RECOVERY_AGE_KEY: "${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}"} and
       (.run | startswith("set +x\n")) and (.run | contains("${{") | not) and
       ([.run | scan("\\{\\.data\\.r2_recovery_bucket\\}")] | length) == 2 and
-      (.run | contains("r2_bucket") | not))
+      (.run | contains("r2_bucket") | not)) and
+    where((.run // "") | contains("bash scripts/lock-openbao-unseal-key.sh")) as $lock |
+    ($lock | length) == 1 and $lock[0] > $wait[0] and
+    (.[$lock[0]] | (has("if") | not) and
+      .env == {RECOVERY_R2_ACCESS_KEY_ID: "${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}",
+        RECOVERY_R2_SECRET_ACCESS_KEY: "${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}",
+        OPENBAO_RECOVERY_AGE_KEY: "${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}"} and
+      (.run | startswith("set +x\n")) and (.run | contains("${{") | not))
   ' >/dev/null 2>&1 || return 1
-  [[ $(grep -o 'secrets\.RECOVERY_R2_' "$file" | wc -l | tr -d ' ') == 4 ]]
+  [[ $(grep -o 'secrets\.RECOVERY_R2_' "$file" | wc -l | tr -d ' ') == 6 ]]
 }
 wiring "$workflow" || fail 'dr-rebuild.yaml: the seed step is missing, misplaced or widened'
 ok 'dr-rebuild.yaml seeds the credential before the ExternalSecret wait'
@@ -295,5 +303,8 @@ mutate 'secret widened to the job' '.jobs.rebuild.env.RECOVERY_R2_ACCESS_KEY_ID 
 mutate 'fetch reads the shared bucket' "($restore | .run) |= sub(\"r2_recovery_bucket\"; \"r2_bucket\")"
 mutate 'restore without the recovery key' "del($restore | .env.OPENBAO_RECOVERY_AGE_KEY)"
 mutate 'restore tracing left on' "($restore | .run) |= sub(\"set \\\\+x\\n\"; \"\")"
+lock='.jobs.rebuild.steps[] | select(.name == "🔒 Lock the rebuilt vault'"'"'s keys")'
+mutate 'final lock removed' "del($lock)"
+mutate 'final lock only after a restore' "($lock | .if) = \"\${{ inputs.restore }}\""
 
 printf 'PASS: %d seed-openbao-recovery-credential checks\n' "$passed"

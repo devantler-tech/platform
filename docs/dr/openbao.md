@@ -26,10 +26,15 @@ recoverable:
    bucket. Each copy is encrypted to the recovery key that
    `openbao_recovery_recipient` names, and only the GitHub `prod` environment
    holds that key (`OPENBAO_RECOVERY_AGE_KEY`). Copies are never replaced, and
-   a new one is stored whenever the keys change; run the workflow after
-   anything that changes them. A snapshot is only usable together with the keys
-   that were current when it was taken: the newest copy stored at or before the
-   snapshot's time. `scripts/open-openbao-unseal-copy.sh` opens that copy.
+   a new one is stored whenever the keys change. It runs every night at 00:50
+   UTC, before the 03:30 snapshot, and the rebuild workflow runs the same lock
+   when it finishes. After anything else that changes the keys (a manual
+   re-initialisation or rekey), run it by hand before the next snapshot: a
+   copy is named by when it was locked, so a snapshot taken before the new
+   keys are locked pairs with the older copy and will not unseal. A snapshot
+   is only usable together with the keys that were current when it was taken:
+   the newest copy stored at or before the snapshot's time.
+   `scripts/open-openbao-unseal-copy.sh` opens that copy.
 3. **The `vault-config` Job** — auto-initializes OpenBao on fresh clusters,
    auto-unseals on restarts, and **auto-restores**: when no pod reports an
    initialized barrier but `openbao-unseal` still holds keys AND a snapshot

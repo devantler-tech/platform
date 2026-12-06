@@ -29,6 +29,7 @@ var deployEntrypoints = []string{
 	"scripts/detach-flux-root-pull-secret.sh",
 	"scripts/guard-cilium-homogeneous-device-rollout.sh",
 	"scripts/guard-longhorn-ui-baseline-context.sh",
+	"scripts/lock-openbao-unseal-key.sh",
 	"scripts/open-openbao-unseal-copy.sh",
 	"scripts/restart-uncapped-talos-coredns.sh",
 	"scripts/run-ksail-prod.sh",
