@@ -1,0 +1,12 @@
+# Nothing runs in this namespace: it holds only Crossplane managed resources,
+# which the provider in crossplane-system reconciles.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: zitadel
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress

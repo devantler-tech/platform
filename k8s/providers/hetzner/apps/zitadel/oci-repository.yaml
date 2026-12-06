@@ -1,0 +1,21 @@
+# The devantler-tech/zitadel release artifact: its deploy/ folder, published and
+# keylessly signed by that repository's own cd.yaml on each release tag. Flux
+# accepts only that signature and only stable releases.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: zitadel
+  namespace: zitadel
+  labels:
+    platform.devantler.tech/tenant-source: "true"
+spec:
+  interval: 1m
+  ref:
+    semver: ">=0.0.0"
+    semverFilter: '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+  url: oci://ghcr.io/devantler-tech/zitadel/manifests
+  verify:
+    provider: cosign
+    matchOIDCIdentity:
+      - issuer: '^https://token\.actions\.githubusercontent\.com$'
+        subject: '^https://github\.com/devantler-tech/zitadel/\.github/workflows/cd\.yaml@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$'

@@ -554,6 +554,16 @@ misconfigurations:
       delete one.
   - id: KSV-0113
     paths:
+      - k8s/providers/hetzner/apps/zitadel/role-setup-credentials.yaml
+    statement: >-
+      This is a namespaced Role in the zitadel namespace, bound to the
+      customer-identity/customer-identity-setup ServiceAccount of the ZITADEL setup CronJob. Its one
+      rule grants get and patch alone, scoped by resourceNames to zitadel-provider-credentials, the
+      Secret the CronJob fills with the Crossplane ZITADEL provider's token. So the identity cannot
+      list or watch the namespace's Secrets, cannot read any other Secret, and cannot create or
+      delete one.
+  - id: KSV-0113
+    paths:
       - k8s/providers/hetzner/infrastructure/agents/claude-api/github-token/role.yaml
     statement: >-
       This is a namespaced Role in the agentic-engineer namespace, bound to the

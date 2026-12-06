@@ -27,6 +27,10 @@ resources:
   # Hetzner-only. Reconciled by the shared `apps` Flux Kustomization like any
   # tenant.
   - unifi/
+  # Prod-only tenant: the customer sign-in setup in ZITADEL, managed through
+  # Crossplane managed resources from devantler-tech/zitadel (monorepo#5328).
+  # Hetzner-only for the same reason as unifi: the provider is prod-only.
+  - zitadel/
   # Prod-only tenant: AWS-as-code via the upbound Crossplane family providers
   # (providers/hetzner/apps/aws/ — platform#2325). Credential plumbing only for
   # now (namespace, SecretStore, bootstrap-IAM ExternalSecret, ProviderConfig);

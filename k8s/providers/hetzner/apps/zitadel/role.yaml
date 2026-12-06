@@ -1,0 +1,21 @@
+---
+# Every managed-resource group provider-upjet-zitadel serves. The provider
+# configuration group zitadel.m.crossplane.io is not listed: the
+# ProviderConfig is the platform's (provider-config.yaml), not the tenant's.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: zitadel-managed-resources
+  namespace: zitadel
+  labels:
+    app.kubernetes.io/managed-by: ksail
+rules:
+  - apiGroups:
+      - application.zitadel.m.crossplane.io
+      - idp.zitadel.m.crossplane.io
+      - instance.zitadel.m.crossplane.io
+      - org.zitadel.m.crossplane.io
+      - project.zitadel.m.crossplane.io
+      - user.zitadel.m.crossplane.io
+    resources: ["*"]
+    verbs: [get, list, watch, create, update, patch, delete]

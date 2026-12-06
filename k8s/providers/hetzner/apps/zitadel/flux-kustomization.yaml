@@ -1,0 +1,33 @@
+---
+# Applies the ZITADEL managed resources from the devantler-tech/zitadel release
+# artifact (oci-repository.yaml) into this namespace, AS the namespace-scoped
+# `zitadel` ServiceAccount, so they are created with only the authority granted
+# in role.yaml. It is itself applied by the `apps` Flux Kustomization; it must
+# NOT dependsOn it (deadlock). It retries until the provider (infrastructure
+# layer) has established the namespaced zitadel CRDs.
+#
+# What Crossplane may do in ZITADEL is bounded by the token it holds, not only
+# by what the release declares: the setup CronJob gives the crossplane account
+# IAM_OWNER_VIEWER alone while the tenant only observes, so the provider can
+# read the whole setup and change none of it.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: zitadel
+  namespace: zitadel
+  labels:
+    app.kubernetes.io/managed-by: ksail
+  annotations:
+    ksail.devantler.tech/reconcile-exclude: "true"
+spec:
+  interval: 1m
+  timeout: 5m
+  retryInterval: 2m
+  path: ./
+  prune: true
+  wait: true
+  serviceAccountName: zitadel
+  sourceRef:
+    kind: OCIRepository
+    name: zitadel
+  targetNamespace: zitadel

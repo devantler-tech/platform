@@ -1,0 +1,14 @@
+# How provider-upjet-zitadel reaches ZITADEL for this namespace's resources:
+# the credentials JSON (domain and access_token) the setup CronJob writes.
+apiVersion: zitadel.m.crossplane.io/v1beta1
+kind: ProviderConfig
+metadata:
+  name: default
+  namespace: zitadel
+spec:
+  credentials:
+    source: Secret
+    secretRef:
+      namespace: zitadel
+      name: zitadel-provider-credentials
+      key: credentials

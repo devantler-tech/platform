@@ -103,6 +103,7 @@ readonly reviewed_pairs=(
   # Premises asserted in section 6 below.
   "KSV-0113:k8s/bases/infrastructure/substrate/role.yaml"
   "KSV-0113:k8s/providers/hetzner/apps/customer-identity/role.yaml"
+  "KSV-0113:k8s/providers/hetzner/apps/zitadel/role-setup-credentials.yaml"
   "KSV-0113:k8s/providers/hetzner/infrastructure/agents/claude-api/github-token/role.yaml"
   "KSV-0113:k8s/providers/hetzner/apps/github-config/role.yaml"
   "KSV-0113:k8s/providers/hetzner/infrastructure/agents/claude-subscription/github-token/role.yaml"
@@ -390,6 +391,8 @@ assert_single_rule_role KSV-0113 'k8s/bases/infrastructure/substrate/role.yaml' 
   'substrate-actor-id-ca,substrate-actor-id-jwt,substrate-egress-mitm-ca,substrate-service-dns-ca,substrate-pod-identity-ca,substrate-postgres-ca' 'get'
 assert_single_rule_role KSV-0113 'k8s/providers/hetzner/apps/customer-identity/role.yaml' customer-identity '/secrets' \
   'customer-dex-zitadel-client,business-portal-zitadel-token' 'get patch'
+assert_single_rule_role KSV-0113 'k8s/providers/hetzner/apps/zitadel/role-setup-credentials.yaml' zitadel '/secrets' \
+  'zitadel-provider-credentials' 'get patch'
 assert_single_rule_role KSV-0113 'k8s/providers/hetzner/infrastructure/agents/claude-api/github-token/role.yaml' agentic-engineer '/secrets' \
   'brokered-github-token' 'patch'
 assert_single_rule_role KSV-0113 'k8s/providers/hetzner/apps/github-config/role.yaml' github-config '/secrets' \
