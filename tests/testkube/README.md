@@ -1,0 +1,52 @@
+# Platform end-to-end tests
+
+Testkube exercises a running Platform component from a consumer entry point.
+GitHub Actions runs lint, manifest and policy validation, and Go and SMTP
+package tests in their repository CI jobs.
+
+| Suite | Running system | Trigger |
+| --- | --- | --- |
+| [WebApp HTTP journey](../../k8s/bases/tests/webapp) | A signed WebApp deployed by the real KRO controller in a disposable Kind cluster. The [HTTP suite](../e2e/webapp-smoke.sh) reaches the generated Kubernetes Service and opens the English and Danish company pages. It also checks the health response and the public app's refusal of the private path. | The WebApp job in [required CI](../../.github/workflows/ci.yaml). [Validate Main](../../.github/workflows/validate-main.yaml) reuses the successful report for the same merge-queue revision, and runs its own fixture when a report is unavailable. Run it independently from [WebApp End-to-End Tests](../../.github/workflows/testkube-webapp.yaml). |
+| [Public data product journey](../../k8s/clusters/prod/tests/apps) | A client reads Harbour observations, the KSail release interface, and Publisher Review over the live public routes. The [public HTTP checks](../../k8s/bases/tests/data-product/config-map.yaml) also run between the protected verifier's readiness observations. | The GitOps test layer submits the applied revision to Testkube once it is ready. Run it independently from [Public Data Product End-to-End Tests](../../.github/workflows/testkube.yaml). |
+
+GitHub Actions verifies the fixture image and starts the disposable cluster.
+The TestWorkflow downloads the selected commit and checks the revision before
+calling the fixture Service. The image verification token stays in the hosted
+preparation step. The fixture deletes its cluster on exit.
+
+Download `testkube-webapp-e2e-*` for the tested commit, HTTP verdicts, and
+Testkube output. The report contains verdicts and fixed fixture path names.
+
+## Flux test layers
+
+| Test Kustomization | Deployment dependency |
+| --- | --- |
+| `bootstrap-tests` | `bootstrap` |
+| `infrastructure-controllers-tests` | `infrastructure-controllers` |
+| `infrastructure-tests` | `infrastructure` |
+| `apps-tests` | `apps` |
+
+The [prod test overlays](../../k8s/clusters/prod/tests) select the
+[Hetzner test overlays](../../k8s/providers/hetzner/tests). All four wait for
+the private Testkube runner. The three early layers are ready for future suites.
+Flux waits for an authenticated PostgreSQL query and the artifact storage
+credentials before starting the runner. The deployment layers keep their
+existing readiness gates.
+
+The production scheduler reads the ready `apps-tests` OCI revision on each
+pass. It submits a run only when Testkube has no execution tagged with that
+revision. Reading the applied state covers the first deployment and resumes
+after a scheduler outage. Both hosted Actions workflows support manual dispatch
+and workflow calls for an independent run. The data-product workflow applies
+the base suite to a disposable runner, supplies the feature flags from the
+selected checkout, and retains the tested commit and verdicts in
+`testkube-data-product-e2e-*`.
+
+## Add an end-to-end suite
+
+Keep the TestWorkflow in a suite Kustomization under
+[`k8s/bases/tests/`](../../k8s/bases/tests). Include production test content
+in the suite's manifests so it travels in the signed OCI artifact. Add the
+suite to its provider phase and give its automatic execution a single owner.
+Use pinned images, descriptive steps, requests, a deadline, and a retained
+result with the tested revision. [Test Workflow best practices](https://docs.testkube.io/articles/test-workflows-best-practices) · [Flux integration](https://docs.testkube.io/articles/flux-integration)

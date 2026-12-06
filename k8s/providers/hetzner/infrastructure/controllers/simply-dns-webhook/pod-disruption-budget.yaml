@@ -7,7 +7,7 @@ spec:
   # Drain-safe PDB pattern (#1880/#1882): maxUnavailable: 1 keeps the node
   # drainable at any replica count, unlike minAvailable: 1 which deadlocks a
   # drain when only 1 replica is ready. The chart ships no PDB knob, so this is
-  # a standalone manifest (same approach as origin-ca-issuer). Pairs with
+  # a standalone manifest. Pairs with
   # replicaCount: 2 in helm-release.yaml: the second replica is a warm standby
   # that keeps DNS01 challenge validation available while a node drains.
   maxUnavailable: 1

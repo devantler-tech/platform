@@ -96,11 +96,19 @@ func TestMigrationDispatchRequiresEveryBoundaryPackage(t *testing.T) {
 }
 
 const migrationDispatchFreshness = `set -euo pipefail
-if [[ "${LONGHORN_V2_OPERATION}" == inventory-v1-runtime ]]; then
+if [[ "${LONGHORN_V2_OPERATION}" == inventory-v1-runtime ||
+      "${LONGHORN_V2_OPERATION}" == observe-fleetdm-mysql-v2 ||
+      "${LONGHORN_V2_OPERATION}" == resume-fleetdm-mysql-v2 ]]; then
   source_sha="$(bash .github/scripts/select-longhorn-runtime-inventory-source.sh)"
   ./scripts/verify-prod-recovery-source.sh "${source_sha}"
   printf 'sha=%s\n' "${source_sha}" >>"${GITHUB_OUTPUT}"
-  printf 'LONGHORN_RUNTIME_INVENTORY_SOURCE=BOUND sha=%s\n' "${source_sha}"
+  if [[ "${LONGHORN_V2_OPERATION}" == inventory-v1-runtime ]]; then
+    printf 'LONGHORN_RUNTIME_INVENTORY_SOURCE=BOUND sha=%s\n' "${source_sha}"
+  elif [[ "${LONGHORN_V2_OPERATION}" == resume-fleetdm-mysql-v2 ]]; then
+    printf 'LONGHORN_FLEETDM_RESUME_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
+  else
+    printf 'LONGHORN_FLEETDM_OBSERVATION_SOURCE=BOUND sha=%s\n' "${source_sha}"
+  fi
 else
   ./scripts/verify-prod-recovery-source.sh "${GITHUB_SHA}"
 fi`
@@ -120,15 +128,31 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 		switch text(step, "name") {
 		case "Require current main":
 			if strings.TrimSpace(text(step, "run")) != migrationDispatchFreshness || text(step, "id") != "recovery-source" || text(step, "env", "GH_TOKEN") != "${{ github.token }}" {
-				return errors.New("only the read-only inventory may rebind tested source before the main freshness gate")
+				return errors.New("only runtime inventory and the scoped FleetDM operations may select a successor before the main freshness gate")
 			}
 		case "Checkout reviewed source":
-			if text(step, "with", "ref") != "${{ github.sha }}" || value(step, "with", "persist-credentials") != false {
+			if text(step, "with", "ref") != "${{ github.sha }}" || value(step, "with", "persist-credentials") != false ||
+				text(step, "with", "fetch-depth") != "${{ inputs.operation == 'resume-fleetdm-mysql-v2' && 64 || 1 }}" {
 				return errors.New("the dispatch must check out its original reviewed source")
 			}
 		case "Run the confirmed migration preparation":
-			if text(step, "env", "LONGHORN_RUNTIME_INVENTORY_SOURCE") != "${{ steps.recovery-source.outputs.sha }}" {
-				return errors.New("the inventory must read the source selected by the freshness gate")
+			for _, binding := range []string{"LONGHORN_RUNTIME_INVENTORY_SOURCE", "LONGHORN_FLEETDM_OBSERVATION_SOURCE"} {
+				if text(step, "env", binding) != "${{ steps.recovery-source.outputs.sha }}" {
+					return errors.New("the reader must use the source selected by the freshness gate: " + binding)
+				}
+			}
+		case "Authenticate the active production artifact for FleetDM resume":
+			if !migrationDispatchMustSucceed(step) || text(step, "id") != "fleetdm-release" ||
+				text(step, "if") != "${{ inputs.operation == 'resume-fleetdm-mysql-v2' }}" ||
+				text(step, "env", "RESUME_SOURCE") != "${{ steps.recovery-source.outputs.sha }}" ||
+				!strings.Contains(text(step, "run"), `go run ./scripts/resolve-prod-convergence --digest "${digest}" --main-ref "${RESUME_SOURCE}"`) {
+				return errors.New("the queued FleetDM resume must authenticate its live artifact for the selected source")
+			}
+		case "Run the confirmed Fleet MySQL migration or recovery":
+			if !migrationDispatchMustSucceed(step) ||
+				text(step, "env", "LONGHORN_FLEETDM_RESUME_SOURCE") != "${{ steps.recovery-source.outputs.sha }}" ||
+				text(step, "env", "LONGHORN_FLEETDM_RESUME_DIGEST") != "${{ steps.fleetdm-release.outputs.digest }}" {
+				return errors.New("the FleetDM writer must receive its verified source and production digest")
 			}
 		}
 	}
@@ -140,6 +164,10 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 	}
 	if positions["Run the confirmed migration preparation"] <= credentials {
 		return errors.New("the confirmed operation must follow credential setup")
+	}
+	artifact := positions["Authenticate the active production artifact for FleetDM resume"]
+	if artifact <= credentials || positions["Run the confirmed Fleet MySQL migration or recovery"] <= artifact {
+		return errors.New("the FleetDM writer must follow live production artifact authentication")
 	}
 	return nil
 }
@@ -208,19 +236,29 @@ func TestMigrationDispatchRejectsSkippedOrFailureTolerantSafetyChecks(t *testing
 	}
 }
 
-func TestMigrationDispatchRejectsAnUnboundRuntimeInventory(t *testing.T) {
+func TestMigrationDispatchRejectsUnboundReadersAndReboundWriters(t *testing.T) {
 	workflow := migrationDispatchWorkflow(t)
 	prepare := valueObject(workflow, "jobs", "prepare")
 	gate := migrationDispatchStep(t, prepare, "Require current main")
-	gate["run"] = strings.Replace(migrationDispatchFreshness, "inventory-v1-runtime", "retain-provider-source", 1)
-	if validateMigrationDispatchSourceSteps(workflow) == nil {
-		t.Fatal("a storage mutation was allowed to rebind its dispatch source")
+	for reader, writer := range map[string]string{
+		"inventory-v1-runtime":     "retain-provider-source",
+		"observe-fleetdm-mysql-v2": "resume-fleetdm-mysql-v2",
+	} {
+		gate["run"] = strings.Replace(migrationDispatchFreshness, reader, writer, 1)
+		if validateMigrationDispatchSourceSteps(workflow) == nil {
+			t.Fatal("a storage mutation was allowed to rebind its dispatch source: " + writer)
+		}
 	}
 	gate["run"] = migrationDispatchFreshness
 	run := migrationDispatchStep(t, prepare, "Run the confirmed migration preparation")
-	valueObject(run, "env")["LONGHORN_RUNTIME_INVENTORY_SOURCE"] = "${{ github.sha }}"
-	if validateMigrationDispatchSourceSteps(workflow) == nil {
-		t.Fatal("the reader was allowed to ignore the verified source")
+	env := valueObject(run, "env")
+	for _, binding := range []string{"LONGHORN_RUNTIME_INVENTORY_SOURCE", "LONGHORN_FLEETDM_OBSERVATION_SOURCE"} {
+		original := env[binding]
+		env[binding] = "${{ github.sha }}"
+		if validateMigrationDispatchSourceSteps(workflow) == nil {
+			t.Fatal("the reader was allowed to ignore the verified source: " + binding)
+		}
+		env[binding] = original
 	}
 }
 

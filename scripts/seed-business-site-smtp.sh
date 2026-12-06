@@ -3,9 +3,21 @@ set +x
 set -euo pipefail
 umask 077
 
+operation=WEBSITE_SMTP_SEED
+case "${1:-}" in
+  --verify-simulator)
+    operation=WEBSITE_SMTP_VERIFY
+    shift
+    ;;
+  --verify-simulator-policy)
+    operation=WEBSITE_SMTP_POLICY
+    shift
+    ;;
+esac
+
 stage=authentication
 fail() {
-  printf 'WEBSITE_SMTP_SEED=UNVERIFIED stage=%s\n' "$stage" >&2
+  printf '%s=UNVERIFIED stage=%s\n' "$operation" "$stage" >&2
   exit 2
 }
 
@@ -51,6 +63,63 @@ complete_record() {
 
 stage=existing-record
 request GET "$record_path"
+if [[ "$operation" != WEBSITE_SMTP_SEED ]]; then
+  [[ "$status" == 200 ]] || fail
+  complete_record || fail
+  stage=simulator
+  jq -er '
+    def credential: type == "string" and length > 0 and length <= 256
+      and (explode | all(. > 32 and . < 127)) and test("^[A-Za-z0-9._+/=-]+$");
+    .data.data | select((.username | credential) and (.password | credential))
+    | "user = " + ((.username + ":" + .password) | @json)
+  ' "$work/response.json" >"$work/smtp-config" 2>"$work/json-error" || fail
+
+  readonly sender=no-reply@devantler.tech recipient=success@simulator.amazonses.com
+  smtp_submit() {
+    local envelope=$1 header=$2
+    shift 2
+    printf '%s\r\n' "From: $header" "To: $recipient" \
+      'Subject: Devantler Tech SMTP verification' 'MIME-Version: 1.0' \
+      'Content-Type: text/plain; charset=UTF-8' '' \
+      'Synthetic sender verification for the Amazon SES mailbox simulator.' >"$work/smtp-message" || return 2
+    curl --disable --silent --show-error --noproxy '*' \
+      --proto '=smtp' --ssl-reqd --connect-timeout 5 --max-time 25 \
+      --url smtp://email-smtp.eu-central-1.amazonaws.com:587 \
+      --mail-from "$envelope" --mail-rcpt "$recipient" \
+      --upload-file "$work/smtp-message" "$@" 2>"$work/smtp-error"
+  }
+  if [[ "$operation" == WEBSITE_SMTP_VERIFY ]]; then
+    smtp_submit "$sender" "$sender" --config "$work/smtp-config" >/dev/null || fail
+    printf '%s\n' 'WEBSITE_SMTP_VERIFY=PASS state=SIMULATOR_ACCEPTED'
+    exit 0
+  fi
+
+  # A nonzero curl exit alone could be a transport or credential failure.
+  smtp_refuses() {
+    local expected=$1 reply status=0
+    shift
+    reply=$(smtp_submit "$@" --write-out '%{response_code}') || status=$?
+    if ((status != 0)) && [[ "$reply" == "$expected" ]]; then
+      return 0
+    fi
+    [[ "$reply" =~ ^[0-9]{3}$ ]] || reply=unavailable
+    printf 'WEBSITE_SMTP_POLICY=UNVERIFIED stage=%s smtp=%s curl_exit=%s\n' "$stage" "$reply" "$status" >&2
+    exit 2
+  }
+  readonly alternate=smtp-policy-probe@devantler.tech
+  stage=authorized-sender
+  reply=$(smtp_submit "$sender" "$sender" --config "$work/smtp-config" --write-out '%{response_code}') || fail
+  [[ "$reply" == 250 ]] || fail
+  stage=anonymous
+  smtp_refuses 530 "$sender" "$sender"
+  stage=envelope
+  smtp_refuses 554 "$alternate" "$sender" --config "$work/smtp-config"
+  stage=header
+  smtp_refuses 554 "$sender" "$alternate" --config "$work/smtp-config"
+  printf '%s\n' 'WEBSITE_SMTP_POLICY=PASS anonymous=REFUSED envelope=REFUSED header=REFUSED'
+  exit 0
+fi
+
 case "$status" in
   200)
     complete_record || fail

@@ -1,0 +1,32 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  # Production selects the AWS, UniFi, and GitHub infrastructure tenants.
+  name: infrastructure-tenants
+  namespace: flux-system
+spec:
+  interval: 60m
+  timeout: 10m
+  retryInterval: 2m
+  path: providers/__PROVIDER__/infrastructure/tenants
+  sourceRef:
+    kind: OCIRepository
+    name: flux-system
+  # The infrastructure layer installs the Crossplane providers and their APIs.
+  dependsOn:
+    - name: infrastructure
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: variables-base
+      - kind: ConfigMap
+        name: variables-cluster
+      - kind: Secret
+        name: variables-cluster
+  wait: true
+  prune: true
+  force: false

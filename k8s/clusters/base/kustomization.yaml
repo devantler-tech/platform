@@ -7,5 +7,4 @@ resources:
   - flux-kustomization-flux-instance.yaml
   - flux-kustomization-infrastructure-controllers.yaml
   - flux-kustomization-infrastructure.yaml
-  - flux-kustomization-infrastructure-tenants.yaml
   - flux-kustomization-apps.yaml

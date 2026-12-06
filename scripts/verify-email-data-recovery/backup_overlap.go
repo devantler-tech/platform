@@ -81,12 +81,13 @@ func (d *recoveryDriver) noBackupOverlap(ctx context.Context, now time.Time) err
 	return nil
 }
 
-// backedUpBy says whether a backup's namespaces can hold this run's.
+// backedUpBy checks the run's namespace and the serving mailbox for backup-only runs.
 func (d *recoveryDriver) backedUpBy(spec object) bool {
 	included, _ := spec["includedNamespaces"].([]any)
 	return len(included) == 0 || slices.ContainsFunc(included, func(name any) bool {
 		namespace, plain := name.(string)
-		return !plain || strings.ContainsAny(namespace, "*?[{") || namespace == d.i.namespace
+		return !plain || strings.ContainsAny(namespace, "*?[{") || namespace == d.i.namespace ||
+			(d.i.backupOnly && namespace == "private-mail")
 	})
 }
 

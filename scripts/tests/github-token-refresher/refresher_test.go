@@ -38,7 +38,7 @@ const (
 	k8s                   = "../../../k8s/"
 	apps                  = k8s + "providers/hetzner/apps/"
 	infraTenants          = k8s + "providers/hetzner/infrastructure/tenants"
-	crossplaneCredentials = k8s + "bases/infrastructure/tenants/github-config/credentials"
+	crossplaneCredentials = k8s + "bases/apps/github-credentials/crossplane"
 	agents                = k8s + "providers/hetzner/infrastructure/agents/"
 	infra                 = k8s + "providers/hetzner/infrastructure/"
 	leaf                  = k8s + "providers/hetzner/github-tokens"
@@ -109,7 +109,9 @@ func build(t *testing.T, dir string) []map[string]any {
 		if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
 			t.Fatal(err)
 		}
-		docs = append(docs, doc)
+		if doc != nil {
+			docs = append(docs, doc)
+		}
 	}
 	return docs
 }
@@ -626,13 +628,33 @@ func reviewed(t *testing.T) map[string]any {
 		}
 	}
 	all := map[string]any{"layer": plain(layer), "applied by the layer": plain(build(t, leaf))}
+	appObjects := build(t, apps)
+	resourceKey := func(doc map[string]any) string {
+		return fmt.Sprint(doc["apiVersion"], "/", doc["kind"], "/", at(t, doc, "metadata", "namespace"), "/", at(t, doc, "metadata", "name"))
+	}
+	appResources := make(map[string]map[string]any, len(appObjects))
+	for _, doc := range appObjects {
+		appResources[resourceKey(doc)] = doc
+	}
 	for _, w := range workloads {
-		all["filled for "+w.identity] = plain(build(t, w.destination))
+		destination := build(t, w.destination)
+		if w.destination == crossplaneCredentials {
+			// Review the effective production objects while preserving their existing Flux owner.
+			for i, doc := range destination {
+				key := resourceKey(doc)
+				effective, ok := appResources[key]
+				if !ok {
+					t.Fatalf("the production apps stage does not render %s", key)
+				}
+				destination[i] = effective
+			}
+		}
+		all["filled for "+w.identity] = plain(destination)
 	}
 	// Where the gateway puts the tokens of the agents and of the Claude lane: which servers get one, and in which form.
 	var gateway []map[string]any
-	for _, layer := range []string{apps, infra, infraTenants} {
-		for _, doc := range build(t, layer) {
+	for _, docs := range [][]map[string]any{appObjects, build(t, infra), build(t, infraTenants)} {
+		for _, doc := range docs {
 			if raw, err := json.Marshal(doc); err != nil || doc["kind"] == "EgressPolicy" && bytes.Contains(raw, []byte(`"brokered-`)) {
 				gateway = append(gateway, doc)
 			}
@@ -712,6 +734,10 @@ func TestManifests(t *testing.T) {
 	for _, doc := range build(t, leaf) {
 		own[identity(doc)] = true
 	}
+	crossplaneDestination := map[string]bool{}
+	for _, doc := range build(t, crossplaneCredentials) {
+		crossplaneDestination[identity(doc)] = true
+	}
 	layers := 0
 	for _, doc := range build(t, k8s+"clusters/prod") {
 		if doc["kind"] != "Kustomization" {
@@ -728,8 +754,12 @@ func TestManifests(t *testing.T) {
 		}
 		for _, applied := range build(t, k8s+at(t, doc, "spec", "path").(string)) {
 			raw, err := json.Marshal(applied)
-			if err != nil || own[identity(applied)] || bytes.Contains(raw, []byte("/etc/github-token-refresher/refresh.sh")) {
-				t.Errorf("%s also applies %s", name, identity(applied))
+			key := identity(applied)
+			if err != nil || own[key] || bytes.Contains(raw, []byte("/etc/github-token-refresher/refresh.sh")) {
+				t.Errorf("%s also applies %s", name, key)
+			}
+			if name != "apps" && crossplaneDestination[key] {
+				t.Errorf("%s competes with apps for the create-only credential bundle %s", name, key)
 			}
 		}
 	}
@@ -761,7 +791,7 @@ func TestManifests(t *testing.T) {
 	for _, w := range workloads {
 		allowed := map[string]int{filepath.Clean(w.destination): 2, filepath.Clean(w.refresher): 1}
 		if w.identity != "crossplane-github" {
-			allowed[filepath.Join(filepath.Dir(w.destination), "egress-policy-github.yaml")] = 1
+			allowed[filepath.Join(filepath.Dir(w.destination), "kustomization.yaml")] = 1
 		}
 		named := map[string]int{}
 		err = filepath.WalkDir(k8s, func(path string, d os.DirEntry, err error) error {

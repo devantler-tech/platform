@@ -127,10 +127,13 @@ func TestBusinessSiteSenderCredentialIsExactAndSendOnly(t *testing.T) {
 		"Action":   "ses:SendRawEmail",
 		"Resource": "arn:aws:ses:eu-central-1:939001610192:identity/devantler.tech",
 		"Condition": map[string]any{
-			"StringEquals": map[string]any{"ses:FromAddress": "no-reply@devantler.tech"},
+			"StringEquals": map[string]any{
+				"ses:FromAddress":     "no-reply@devantler.tech",
+				"ses:FeedbackAddress": "no-reply@devantler.tech",
+			},
 		},
 	}
 	if document.Version != "2012-10-17" || len(document.Statement) != 1 || !reflect.DeepEqual(document.Statement[0], wantStatement) {
-		t.Fatal("the business site's SMTP identity may only send raw mail from its one sender address through the company mail domain")
+		t.Fatal("the business site's SMTP identity must use its one address for both From and the return path")
 	}
 }

@@ -41,9 +41,10 @@ trap 'rm -rf "${temp_dir}"' EXIT
 overlays=(
   k8s/clusters/prod
   k8s/clusters/local
+  k8s/providers/hetzner/infrastructure/tenants
 )
 for provider in hetzner docker; do
-  for layer in bootstrap infrastructure/controllers infrastructure infrastructure/tenants apps; do
+  for layer in bootstrap infrastructure/controllers infrastructure apps; do
     overlays+=("k8s/providers/${provider}/${layer}")
   done
 done
@@ -101,14 +102,19 @@ for cluster in prod local; do
     select(.kind == "Kustomization" and .metadata.name == "infrastructure-tenants") |
     [(.spec.dependsOn | map(.name) | join(",")), (.spec.wait | tostring), .spec.path] | @tsv
   ' "${rendered}" | sed '/^$/d')"
-  [[ "${tenant_stage}" == $'infrastructure\ttrue\t'*'/infrastructure/tenants' ]] ||
-    fail "${cluster}: infrastructure-tenants must use its own path and wait for infrastructure"
   app_dependencies="$(yq eval -N -r '
     select(.kind == "Kustomization" and .metadata.name == "apps") |
     .spec.dependsOn | map(.name) | join(",")
   ' "${rendered}" | sed '/^$/d')"
-  [[ "${app_dependencies}" == 'infrastructure-tenants' ]] ||
-    fail "${cluster}: apps must wait for infrastructure-tenants"
+  if [[ "${cluster}" == prod ]]; then
+    [[ "${tenant_stage}" == $'infrastructure\ttrue\tproviders/hetzner/infrastructure/tenants' ]] ||
+      fail 'production infrastructure-tenants must use its own path and wait for infrastructure'
+    [[ "${app_dependencies}" == infrastructure-tenants ]] ||
+      fail 'production apps must wait for infrastructure-tenants'
+  else
+    [[ -z "${tenant_stage}" && "${app_dependencies}" == infrastructure ]] ||
+      fail 'local apps must wait directly for infrastructure'
+  fi
 done
 
 for tenant in aws github-config unifi; do

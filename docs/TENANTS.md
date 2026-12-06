@@ -23,9 +23,10 @@ identity.
 | Applications | [App tenants](../k8s/bases/apps/tenants/) | [Hetzner app tenants](../k8s/providers/hetzner/apps/tenants/) |
 
 Flux applies `infrastructure` first so the Crossplane provider APIs are ready.
-It waits for `infrastructure-tenants` before applying `apps`. When a tenant
-artifact itself needs a specific infrastructure resource, declare the dependency
-on that tenant's Flux Kustomization.
+Production waits for `infrastructure-tenants` before applying `apps`. The
+local target applies `apps` directly after `infrastructure`. When a tenant
+artifact itself needs a specific infrastructure resource, declare the
+dependency on that tenant's Flux Kustomization.
 
 Keep identities and manifests shared in bases. Provider overlays select the
 tenants they can run and carry environment-specific patches. Docker leaves
@@ -282,7 +283,7 @@ a product must not expose a signing workflow other repositories can call.
 > the manual skeleton until the pilot proves out. Until then, follow the steps
 > below for a new tenant.
 
-Add `k8s/bases/apps/<tenant>/` — copy `wedding-app/` (a tenant with app secrets)
+Add `k8s/bases/apps/tenants/<tenant>/` — copy `wedding-app/` (a tenant with app secrets)
 or `ascoachingogvaner/` (a static tenant that also runs a **tenant-owned
 external-dns** for its custom domain, with the extra external-dns RBAC
 grants below) and rename — with:
@@ -339,7 +340,7 @@ does not grant that capability. The platform controllers retain their existing
 identity exemptions.
 
 Finally, add the directory to
-[`k8s/bases/apps/kustomization.yaml`](../k8s/bases/apps/kustomization.yaml):
+[`k8s/bases/apps/tenants/kustomization.yaml`](../k8s/bases/apps/tenants/kustomization.yaml):
 
 ```yaml
 resources:
@@ -350,11 +351,12 @@ Open the change as a PR; once merged, Flux reconciles the new tenant.
 
 ## 6. Provider overlays — what may be patched platform-side
 
-A tenant's manifests ship from its own OCI artifact, but the **prod (hetzner) overlay** can
-layer a `Kustomization` `spec.patches` onto the tenant's platform-side Flux `Kustomization`
-at `k8s/providers/hetzner/apps/<tenant>/patches/flux-kustomization-<purpose>.yaml`, which Flux then
-applies to the tenant's resources *after* pulling the artifact. This is a **narrow escape
-hatch**, not a place for tenant config.
+Tenant manifests ship in the tenant's OCI artifact. To adapt an app tenant for
+the production provider, put a patch in
+`k8s/providers/hetzner/apps/tenants/<tenant>/patches/flux-kustomization-<purpose>.yaml`
+and register it under `patches:` in the provider's [app tenant entrypoint](../k8s/providers/hetzner/apps/tenants/kustomization.yaml).
+The provider patch changes the platform-side Flux `Kustomization`. Flux then
+applies that Kustomization's `spec.patches` to the tenant's resources after pulling its artifact.
 
 A platform-side patch is legitimate **only for what the environment-agnostic artifact cannot
 carry itself**:
@@ -417,7 +419,7 @@ hostnames *and* its dashboard annotations) as the reference.
 > **Validation gotcha:** these patch files are schema-validated **standalone** by
 > `ksail workload validate`. If removing a patch leaves the file empty, **delete the file and
 > its `- path:` entry** in
-> [`k8s/providers/hetzner/apps/kustomization.yaml`](../k8s/providers/hetzner/apps/kustomization.yaml)
+> [`k8s/providers/hetzner/apps/tenants/kustomization.yaml`](../k8s/providers/hetzner/apps/tenants/kustomization.yaml)
 > — a partial `Kustomization` (no `spec.interval`) fails validation on its own.
 
 ## 7. Staying current

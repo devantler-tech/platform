@@ -9,4 +9,3 @@ resources:
   - role-binding.yaml
   - oci-repository.yaml
   - flux-kustomization.yaml
-  - credentials/

@@ -409,6 +409,33 @@ func TestOpenBaoAdmissionDispatchReachesOnlyTheFixedCredentialBoundary(t *testin
 	}
 }
 
+func TestCodexSignInAdmissionRequiresExactCopyConfirmation(t *testing.T) {
+	const operation = "copy-codex-sign-in-v2"
+	prefix := operation + ":" + strings.Repeat("b", 64) + ":"
+	for _, trial := range []struct {
+		name, confirmation, priorRun, extraNode string
+		admitted                                bool
+	}{
+		{name: "authorized copy", confirmation: prefix + "prod-worker-1", admitted: true},
+		{name: "different worker", confirmation: prefix + "prod-worker-4"},
+		{name: "unfinished prior run", confirmation: prefix + "prod-worker-1", priorRun: "99"},
+		{name: "extra node selector", confirmation: prefix + "prod-worker-1", extraNode: "prod-worker-1"},
+		{name: "read-only operation", confirmation: operation},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			env := nativeSeedAdmissionDispatch()
+			env["LONGHORN_V2_OPERATION"], env["LONGHORN_V2_CONFIRM"] = operation, trial.confirmation
+			env["LONGHORN_V2_NODE"], env["GITHUB_RUN_ID"] = trial.extraNode, "100"
+			client, endpoint, err := LoadBenchmarkAdmissionClient(func(key string) string { return env[key] },
+				netip.MustParseAddr("203.0.113.10"), trial.priorRun)
+			if client != nil || endpoint != nil || err == nil ||
+				(err.Error() == "fixed benchmark admission credentials and direct IPv4 peer are required") != trial.admitted {
+				t.Fatalf("admitted=%t: %v", trial.admitted, err)
+			}
+		})
+	}
+}
+
 func TestAdmissionLoaderBuildsConfirmedClientsFromPrivateMemoryCredentials(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the protected credential directory is Linux memory-backed storage")
@@ -457,6 +484,9 @@ func TestAdmissionLoaderBuildsConfirmedClientsFromPrivateMemoryCredentials(t *te
 		{operation: "migrate-openbao-v2-pair", confirmation: "migrate-openbao-v2-pair:openbao-1:" + strings.Repeat("1", 64), createScope: directOpenBaoCreate},
 		{operation: "resume-openbao-v2-pair", confirmation: "resume-openbao-v2-pair:openbao-1:" + strings.Repeat("1", 64) + ":99", originalRun: "99", createScope: directOpenBaoCreate},
 		{operation: "retire-openbao-stage", confirmation: "retire-openbao-stage:openbao-1:99:audit", originalRun: "99", createScope: directOpenBaoStageRetirement},
+		{operation: "migrate-fleetdm-mysql-v2", confirmation: "migrate-fleetdm-mysql-v2:99:" +
+			strings.Repeat("a", 40) + ":" + strings.Repeat("b", 64), createScope: directFleetDMCreate},
+		{operation: "resume-fleetdm-mysql-v2", confirmation: "resume-fleetdm-mysql-v2:99", createScope: directFleetDMCreate},
 	} {
 		valid := nativeSeedAdmissionDispatch()
 		valid["LONGHORN_V2_OPERATION"], valid["LONGHORN_V2_CONFIRM"] = dispatch.operation, dispatch.confirmation
@@ -485,11 +515,25 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 	const pods = "/api/v1/namespaces/umami/pods"
 	const claims = "/api/v1/namespaces/umami/persistentvolumeclaims"
 	const jobs = "/apis/batch/v1/namespaces/umami/jobs"
+	const codexPods = "/api/v1/namespaces/codex-engineer/pods"
+	const fleetPods = "/api/v1/namespaces/fleetdm/pods"
+	const fleetClaims = "/api/v1/namespaces/fleetdm/persistentvolumeclaims"
 	for _, test := range []struct {
 		method, path, query, contentType string
 		scope                            directCreateScope
 		want                             bool
 	}{
+		{http.MethodPost, codexPods, dry, "application/json", directCodexSignInCopy, true},
+		{http.MethodPost, codexPods, "", "application/json", directCodexSignInCopy, false},
+		{http.MethodPost, pods, dry, "application/json", directCodexSignInCopy, false},
+		{http.MethodPost, "/api/v1/namespaces/codex-engineer/persistentvolumeclaims", dry, "application/json", directCodexSignInCopy, false},
+		{http.MethodPatch, codexPods + "/copy", dry, "application/json-patch+json", directCodexSignInCopy, false},
+		{http.MethodPost, fleetPods, dry, "application/json", directFleetDMCreate, true},
+		{http.MethodPost, fleetClaims, dry, "application/json", directFleetDMCreate, true},
+		{http.MethodPost, fleetPods, "", "application/json", directFleetDMCreate, false},
+		{http.MethodPost, claims, dry, "application/json", directFleetDMCreate, false},
+		{http.MethodPost, "/api/v1/persistentvolumes", dry, "application/json", directFleetDMCreate, false},
+		{http.MethodPatch, fleetPods + "/database", dry, "application/json-patch+json", directFleetDMCreate, false},
 		{http.MethodPost, pods, dry, "application/json", directUmamiCreate, true},
 		{http.MethodPost, "/api/v1/namespaces/customer-identity/pods", dry, "application/json", directIdentityCreate, true},
 		{http.MethodPost, "/api/v1/namespaces/customer-identity/persistentvolumeclaims", dry, "application/json", directIdentityCreate, true},

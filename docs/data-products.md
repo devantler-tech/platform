@@ -9,6 +9,8 @@ integrates with a product through the product's standard API. See the
 [KHoist](https://github.com/devantler-tech/khoist) is the product's canonical name.
 Existing namespaces, release names, workload selectors and the public registry address
 keep their historical `data-product-controller` names.
+The [KHoist controller manifests](../k8s/bases/infrastructure/controllers/khoist/)
+are reconciled by the production `infrastructure` Flux Kustomization alongside the Gateway.
 
 The registry is served at `https://data-products.${domain}`. The fixed Harbour
 sample's query API is public at `https://harbour-data.${domain}/api/observations`,
