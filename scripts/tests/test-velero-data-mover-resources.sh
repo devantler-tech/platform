@@ -115,6 +115,18 @@ if ! yq -o=json '.data["policy.yaml"] | from_yaml' "${volume_policy}" | jq -e '
   fail 'daily backups of the legacy Longhorn class must use Kopia without provisioning snapshot scratch volumes'
 fi
 
+# Velero applies the first matching rule. An unbound claim has no volume, and
+# without a skip rule the CSI action fails on it and the whole nightly backup
+# ends PartiallyFailed. The rule must come first, match only the phase, and
+# never cover Bound or Lost claims: a Lost claim has lost its volume, and this
+# rule must not hide that.
+if ! yq -o=json '.data["policy.yaml"] | from_yaml' "${volume_policy}" | jq -e '
+  .volumePolicies[0] == {conditions: {pvcPhase: ["Pending"]}, action: {type: "skip"}} and
+  ([.volumePolicies[] | select(.conditions | has("pvcPhase"))] | length) == 1
+' >/dev/null; then
+  fail 'the nightly volume policy must skip only Pending claims, in its first rule'
+fi
+
 rendered_infrastructure="$(mktemp)"
 readonly rendered_infrastructure
 rendered_controllers="$(mktemp)"

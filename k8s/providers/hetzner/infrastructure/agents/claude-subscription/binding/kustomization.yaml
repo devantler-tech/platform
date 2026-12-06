@@ -18,6 +18,9 @@ patches:
       kind: Harness
       name: claude
     patch: |-
+      - op: replace
+        path: /spec/workload/image
+        value: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:6a158913581375c170f55ed6b682d389bdceda2982b7c28311d1663077fe633d
       - op: add
         path: /spec/env/0
         value:
@@ -38,3 +41,14 @@ patches:
         value:
           name: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
           value: "1"
+replacements:
+  # Carry the subscription image through to the plugin mount and its check.
+  - source:
+      kind: Harness
+      name: claude
+      fieldPath: spec.workload.image
+    targets:
+      - select: {kind: Harness, name: claude}
+        fieldPaths: ["spec.env.[name=LANE_PLUGIN_OCI].value"]
+      - select: {kind: AgentTemplate, name: claude}
+        fieldPaths: [spec.plugins.0.source.oci]

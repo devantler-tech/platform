@@ -123,9 +123,9 @@ kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure" |
   yq eval-all -o=json -I=0 'select(.kind == "Lease" and .metadata.namespace == "umami" and .metadata.name == "umami-provision-tenants")' - |
   jq -se 'length == 1 and (.[0].metadata |
     .annotations["kustomize.toolkit.fluxcd.io/ssa"] == "Merge" and
-    .labels["kustomize.toolkit.fluxcd.io/prune"] == "disabled" and
+    (.labels["kustomize.toolkit.fluxcd.io/prune"] | not) and
     (.annotations["kustomize.toolkit.fluxcd.io/prune"] | not))' >/dev/null ||
-  fail 'infrastructure must protect the adopted Lease with the label that provisioners preserve'
+  fail 'infrastructure must remove the provisioning Lease retention label via Merge'
 
 bootstrap_jobs='[. | select(.kind == "Job" and .metadata.namespace == "umami" and .metadata.name == "umami-provision-tenants-bootstrap")] | length'
 for stage in infrastructure apps; do

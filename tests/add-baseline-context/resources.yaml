@@ -734,6 +734,43 @@ spec:
 apiVersion: v1
 kind: Pod
 metadata:
+  name: copy-archive
+  namespace: longhorn-archive-993
+  labels:
+    storage.platform.devantler.tech/released-v1-archive-run: "993"
+  annotations:
+    storage.platform.devantler.tech/released-v1-archive: "993:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+spec:
+  volumes:
+    - name: original
+      persistentVolumeClaim:
+        claimName: original-v1
+        readOnly: true
+  containers:
+    - name: archive
+      image: busybox:1.37
+      volumeMounts:
+        - name: original
+          mountPath: /source
+          readOnly: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: initialize-archive-destination
+  namespace: longhorn-archive-993
+  labels:
+    storage.platform.devantler.tech/released-v1-archive-run: "993"
+  annotations:
+    storage.platform.devantler.tech/released-v1-archive: "993:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+spec:
+  containers:
+    - name: archive
+      image: busybox:1.37
+---
+apiVersion: v1
+kind: Pod
+metadata:
   name: lh-openbao-copy-992
   namespace: openbao
   labels:

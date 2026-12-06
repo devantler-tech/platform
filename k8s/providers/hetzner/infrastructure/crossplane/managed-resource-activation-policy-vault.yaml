@@ -1,0 +1,12 @@
+# Activates only the upbound-provider-vault kinds the openbao app manages
+# (providers/hetzner/apps/openbao/), and only their NAMESPACED (Crossplane v2,
+# `*.vault.m.upbound.io`) variants, so the provider adds no CRD the platform
+# does not use. Extend this list as more of OpenBao's configuration moves out
+# of the vault-config Job.
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: vault
+spec:
+  activate:
+    - policies.vault.vault.m.upbound.io

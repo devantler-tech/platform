@@ -12,14 +12,15 @@
 Every tenant used to duplicate a near-identical control-plane skeleton under `k8s/bases/apps/<tenant>/`
 (namespace, Flux-impersonated `edit` ServiceAccount + RoleBinding, a cosign-verified `OCIRepository`
 + Flux `Kustomization`, a `ghcr-auth` `ExternalSecret`, and a `NetworkPolicy`), plus a provider patch,
-with optional per-tenant branches (external-dns RBAC, SOPS-decrypted secrets). Onboarding a tenant was
+with optional per-tenant external-dns RBAC. Onboarding a tenant was
 a ~7-file copy, and the skeletons had begun to drift.
 
 The platform has **already adopted KRO** to collapse that copy into one small typed declaration:
 
 - `k8s/bases/infrastructure/controllers/kro/` installs the KRO controller.
 - `k8s/bases/infrastructure/resource-graph-definitions/tenant/` defines the `Tenant` RGD — the core
-  skeleton plus `externalDns` and `sops` `includeWhen` toggles.
+  skeleton plus the `externalDns` `includeWhen` toggle. The installed API still accepts the legacy
+  `sops` field for compatibility. Omit it from Tenant manifests.
 - `k8s/bases/infrastructure/resource-graph-definitions/webapp/` defines the `WebApp` RGD (Deployment +
   Service + HTTPRoute, with replicas/probe/resource inputs) that composes onto a `Tenant` namespace.
 - `k8s/providers/docker/apps/tenant-ascoachingogvaner.yaml` and `.../web-app-wedding-app.yaml` are the
@@ -42,7 +43,7 @@ work as enhancing the KRO CRs. It does **not** reopen the technology choice.
 Any enhancement must preserve the isolation posture verbatim: cosign-verified OCI, the
 Flux-impersonated namespaced `tenant-edit` SA (aggregated `edit`-minus-`pods/exec`, so tenants do not
 trip Kubescape C-0002), the Kyverno-restricted namespaced Vault `SecretStore`, the default-deny
-network floor, and ESO/SOPS-sourced secrets (never inlined into a Tenant spec). It must satisfy
+network floor, and secrets delivered by External Secrets (never inlined into a Tenant spec). It must satisfy
 `enforce-flux-best-practices` (Enforce) and stay validatable by `ksail workload validate`.
 
 ## Options considered (historical — the decision is KRO)
@@ -217,10 +218,14 @@ application.
 
 The maintained `vault-config` Job declares the `business-site` Kubernetes auth
 role for the same-named service account in only that namespace. Its sole token
-policy reads four exact KV-v2 entries through the source-owned SecretStore: the
-public disclosure, the platform-written SES SMTP credential, and the portal's
+policy, `app-business-site-disclosure-readonly`, is a Crossplane `Policy` in
+[`k8s/providers/hetzner/apps/openbao/`](../k8s/providers/hetzner/apps/openbao/),
+like the other business-site reader policies. It
+reads five exact KV-v2 entries through the source-owned SecretStore: the
+public disclosure, the platform-written SES SMTP credential, the portal's
 Numina (`apps/business-site/numina`) and Stripe (`apps/business-site/stripe`)
-billing keys. It grants no value writes, metadata listing or other application
+billing keys, and the portal's Google calendar credential
+(`apps/business-site/portal-calendar-google`). It grants no value writes, metadata listing or other application
 paths. The only other permissions are lookup and revocation of the token itself,
 which the pinned ESO client uses when reusing and closing its authenticated
 connection. These do not authorize lookup or revocation of another token. The
@@ -262,7 +267,7 @@ its own issue, behaviour-preservingly, render-diffed vs the current instances):
   nested CEL `.map()` to build each one's `data:` list — kro has no offline CEL validator, so this
   needs a live-cluster verification pass before it ships (parked on #2521).
 - ~~**Namespace `ResourceQuota` / `LimitRange`**~~ — **done** (#2522): optional `resourceQuota` /
-  `limitRange` inputs, each with its own `enabled` toggle (mirrors the existing `externalDns`/`sops`
+  `limitRange` inputs, each with its own `enabled` toggle (mirrors the existing `externalDns`
   boolean pattern — no `forEach`/CEL `.map()` needed, so this one *is* safely static-validatable).
   Default `enabled: false` on both ⇒ no behaviour change for existing tenants.
 - **Stateful `WebApp` shapes** — CNPG-backed apps (e.g. `wedding-db`) so the `WebApp` archetype covers

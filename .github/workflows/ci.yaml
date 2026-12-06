@@ -320,6 +320,13 @@ jobs:
               - 'scripts/check-business-disclosure-reader/**'
               - 'scripts/tests/vault-backup-recovery/**'
               - 'scripts/openbao-backup-recovery/**'
+              - '.github/workflows/lock-openbao-unseal-key.yaml'
+              - 'scripts/lock-openbao-unseal-key.sh'
+              - 'scripts/tests/test-lock-openbao-unseal-key.sh'
+              - 'scripts/open-openbao-unseal-copy.sh'
+              - 'scripts/tests/test-open-openbao-unseal-copy.sh'
+              - 'scripts/seed-openbao-recovery-credential.sh'
+              - 'scripts/tests/test-seed-openbao-recovery-credential.sh'
               - 'internal/emailreaderinputs/**'
               - 'scripts/run-openbao-backup-sandbox.sh'
               - 'scripts/tests/test-openbao-standby-canary.sh'
@@ -674,7 +681,7 @@ jobs:
               - 'scripts/tests/test-kagent-gateway-paths.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
               - 'scripts/kagent-harness/**'
-              - 'scripts/tests/test-anthropic-proxy-envoy-config.sh'
+              - 'scripts/tests/test-model-proxy-envoy-config.sh'
               - 'scripts/tests/test-github-broker-gate.sh'
               - 'scripts/tests/github-broker-gate.reviewed.json'
               - 'scripts/tests/test-oidc-issuer.sh'
@@ -2179,6 +2186,32 @@ jobs:
           shellcheck -x .github/scripts/setup-supply-chain-tools.sh scripts/tests/test-setup-supply-chain-tools.sh
           bash scripts/tests/test-setup-supply-chain-tools.sh
 
+      - name: 🔐 Validate the OpenBao unseal key lock
+        if: needs.changes.outputs.k8s == 'true'
+        # The lock stores a copy only an independent recovery key opens, never
+        # replaces one, and proves each new copy by opening it again.
+        run: |
+          shellcheck -x scripts/lock-openbao-unseal-key.sh scripts/tests/test-lock-openbao-unseal-key.sh
+          bash scripts/tests/test-lock-openbao-unseal-key.sh
+
+      - name: 🔐 Validate opening the locked OpenBao unseal key
+        if: needs.changes.outputs.k8s == 'true'
+        # A rebuild and the recovery proofs open the newest copy stored at or
+        # before their cutoff, with the recovery key the repository locks to,
+        # and never print a key.
+        run: |
+          shellcheck -x scripts/open-openbao-unseal-copy.sh scripts/tests/test-open-openbao-unseal-copy.sh
+          bash scripts/tests/test-open-openbao-unseal-copy.sh
+
+      - name: 🔐 Validate the rebuild's snapshot bucket credential seed
+        if: needs.changes.outputs.k8s == 'true'
+        # A rebuild gives the fresh OpenBao the recovery bucket's credential
+        # before it waits on vault-snapshot-r2, never on a command line, and
+        # fails closed at every stage.
+        run: |
+          shellcheck -x scripts/seed-openbao-recovery-credential.sh scripts/tests/test-seed-openbao-recovery-credential.sh
+          bash scripts/tests/test-seed-openbao-recovery-credential.sh
+
       - name: 🔐 Validate the shared release-asset download
         if: needs.changes.outputs.k8s == 'true'
         run: |
@@ -2824,14 +2857,14 @@ jobs:
           shellcheck scripts/tests/test-codex-egress-proxy.sh
           bash scripts/tests/test-codex-egress-proxy.sh
 
-      - name: 🔑 Validate the Anthropic proxy's Envoy bootstrap
+      - name: 🔑 Validate the model proxies' Envoy bootstraps
         if: needs.changes.outputs.k8s == 'true'
-        # The proxy crash-looped on a bootstrap Envoy rejects at startup (#5905).
-        # Validates it with the Deployment's pinned Envoy image, and proves the
+        # A proxy crash-looped on a bootstrap Envoy rejects at startup (#5905).
+        # Validates each with its Deployment's pinned Envoy image, and proves the
         # check catches a bootstrap without its node identity.
         run: |
-          shellcheck scripts/tests/test-anthropic-proxy-envoy-config.sh
-          bash scripts/tests/test-anthropic-proxy-envoy-config.sh
+          shellcheck scripts/tests/test-model-proxy-envoy-config.sh
+          bash scripts/tests/test-model-proxy-envoy-config.sh
 
       - name: 🔑 Validate the GitHub token broker's caller gate
         if: needs.changes.outputs.k8s == 'true'

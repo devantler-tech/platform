@@ -18,11 +18,13 @@
 
 # kubectl, from the image the platform's own jobs and the cluster-reader proxy
 # run, pinned by digest.
-FROM docker.io/alpine/k8s:1.37.2@sha256:7a82aeefea3d554a43a8676b137f2b88bae6c1fe11c13862b191b3a086cc28c0 AS kubectl
+FROM docker.io/alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa AS kubectl
 
 # Go's own release, pinned by digest; Renovate moves it. It must be at least
 # the highest `go` line of devantler-tech/monorepo's Go guards (1.26.11 today).
-FROM docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS go
+FROM docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS go-toolchain
+
+FROM go-toolchain AS go
 
 WORKDIR /src
 COPY cmd/lane-state/ ./lane-state/
@@ -48,7 +50,7 @@ RUN git -C /upstream apply --unidiff-zero --whitespace=error-all /tmp/scheduled-
 
 # ksail and the Flux CLI from their own release images, pinned by digest;
 # Renovate moves them. Both binaries are static, so they run on Alpine.
-FROM ghcr.io/devantler-tech/ksail:v7.217.13@sha256:7865981295bba54bef1d5a27870facb3f7911b9cab7cc3c146d848a6e483150b AS ksail
+FROM ghcr.io/devantler-tech/ksail:v7.217.15@sha256:216578c950877d88fb55ea27d22d712af0ba4ae83f3496465ba06df9f7c886c7 AS ksail
 FROM ghcr.io/fluxcd/flux-cli:v2.10.1@sha256:0253c5c82a8d98858f33dfe722afdfde83aa17dce05571f5846c26ea40d71b50 AS flux
 
 # The plugin, fetched by its exact commit. Renovate moves the commit to the
@@ -91,20 +93,36 @@ FROM scratch AS agent-plugin
 COPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/
 
 FROM scratch AS tools
-COPY --from=go /usr/local/go /usr/local/go
+COPY --from=go-toolchain /usr/local/go /usr/local/go
 COPY --from=ksail /ksail /usr/local/bin/ksail
 COPY --from=flux /usr/local/bin/flux /usr/local/bin/flux
 COPY --from=kubectl /usr/bin/kubectl /usr/local/bin/kubectl
+
+# Match the built-in kagent image in the 1.0.1 chart's harness catalog.
+FROM ghcr.io/kagent-dev/kagent/golang-adk@sha256:d3b1151d39c529a6f921a58a995ff699963012001d2e5075f69bf613abebc24d AS native
+
+USER 0
+COPY --from=tools /usr/local/ /usr/local/
+RUN --mount=type=bind,source=install-tools.sh,target=/tmp/install-tools.sh sh /tmp/install-tools.sh
+# The read-only cluster view, as in the Claude image. The file holds no credential:
+# a run reaches the view only when its egress policy names it.
+RUN install -d -m 0755 /opt/kagent-lane
+COPY --chmod=0644 kubeconfig /opt/kagent-lane/kubeconfig
+ENV KUBECONFIG=/opt/kagent-lane/kubeconfig
+USER 65532:65532
+HEALTHCHECK NONE
 
 FROM ghcr.io/kagent-dev/kagent/codex-harness:1.0.1@sha256:6885f229b4ee70c9babf37f89ef5d93438eab049875e5bc129799fef6e4cfd19 AS codex
 
 USER 0
 COPY --from=tools /usr/local/ /usr/local/
 RUN --mount=type=bind,source=install-tools.sh,target=/tmp/install-tools.sh sh /tmp/install-tools.sh
-RUN install -d -m 0755 /etc/codex
+RUN install -d -m 0755 /etc/codex /opt/kagent-lane
 COPY --chmod=0644 codex-system.toml /etc/codex/config.toml
 COPY --from=go /lane-state /usr/local/bin/lane-state
 COPY --chmod=0755 codex /usr/local/sbin/codex
+COPY --chmod=0644 kubeconfig /opt/kagent-lane/kubeconfig
+ENV KUBECONFIG=/opt/kagent-lane/kubeconfig
 USER 65532:65532
 RUN codex --version
 HEALTHCHECK NONE

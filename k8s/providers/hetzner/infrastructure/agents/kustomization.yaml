@@ -5,6 +5,11 @@ resources:
   - claude-api/
   - claude-subscription/
   - codex-subscription/
+  - model-proxy/
+  - openai-api/
+  # Register before binding paused templates. The workload and its claim are
+  # added together after the resulting Agent identities have been verified.
+  - portfolio-memory/remote-mcp-server.yaml
 transformers:
   - annotations-transformer-flux-handoff.yaml
 patches:

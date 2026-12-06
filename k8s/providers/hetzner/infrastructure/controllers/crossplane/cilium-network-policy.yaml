@@ -84,3 +84,15 @@ spec:
               - matchName: "email.eu-central-1.amazonaws.com"
               - matchName: "api.ui.com"
               - matchPattern: "*.cluster.local"
+    # OpenBao's API, for upbound-provider-vault's policy management
+    # (platform#7304). In-cluster because the public OpenBao route is
+    # browser-only behind SSO; OpenBao's own ingress policy admits only that
+    # provider's pods from this namespace.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: openbao
+            app.kubernetes.io/name: openbao
+      toPorts:
+        - ports:
+            - port: "8200"
+              protocol: TCP

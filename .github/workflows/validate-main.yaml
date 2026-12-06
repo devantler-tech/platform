@@ -93,7 +93,7 @@ jobs:
         id: merge-webapp-proof
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/find-webapp-merge-proof.sh
+        run: bash .github/scripts/find-testkube-merge-proof.sh webapp
       - name: Set up the Testkube CLI
         if: steps.merge-webapp-proof.outputs.reusable != 'true'
         uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1

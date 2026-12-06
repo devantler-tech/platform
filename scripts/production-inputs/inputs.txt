@@ -73,6 +73,8 @@ scripts/guard-coroot-baseline-context.sh
 scripts/guard-github-bootstrap-isolation.sh
 scripts/guard-longhorn-ui-baseline-context.sh
 scripts/judge-openbao-replacement.lib.sh
+scripts/lock-openbao-unseal-key.sh
+scripts/open-openbao-unseal-copy.sh
 scripts/reassert-flux-root-verify.sh
 scripts/reconcile-flux-workloads.sh
 scripts/register-talos-factory-schematic.sh
@@ -80,6 +82,7 @@ scripts/report-cilium-rollout-gate-suppression.sh
 scripts/restart-uncapped-talos-coredns.sh
 scripts/retire-arc-pool.sh
 scripts/run-ksail-prod.sh
+scripts/seed-openbao-recovery-credential.sh
 scripts/select-velero-rebuild-backups.jq
 scripts/tests/kyverno-api-responses.yaml
 scripts/tests/production-authorization-rules.yaml

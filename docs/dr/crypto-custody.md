@@ -19,7 +19,7 @@ and [openbao.md](openbao.md) (OpenBao-specific DR).
 | -------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------ | ----------------------------------------------------------------- |
 | **SOPS Age private keys**  | decrypt every `*.enc.yaml` in this repo (per-env)                  | decrypt all committed secrets — rotate underlying values     | re-encrypt every `*.enc.yaml` with a new recipient                |
 | **Talos cluster PKI**      | issue node certs, sign kubelet/etcd identities, bootstrap workers  | impersonate any cluster component                            | full cluster rebuild — re-runs of `ksail cluster create`          |
-| **OpenBao unseal key**     | decrypt the OpenBao master key (which encrypts every KV entry)     | unseal OpenBao and read every secret                         | if a Velero snapshot still contains the `openbao-unseal` Secret, restore it (see [openbao.md](openbao.md) scenarios); if every copy is gone, re-initialize OpenBao and re-seed the KV (existing encrypted data is unrecoverable) |
+| **OpenBao unseal key**     | decrypt the OpenBao master key (which encrypts every KV entry)     | unseal OpenBao and read every secret                         | open the newest locked copy in the recovery bucket, taken at or before the snapshot being restored (`scripts/open-openbao-unseal-copy.sh`, see [openbao.md](openbao.md)); while a Velero backup still holds the `openbao-unseal` Secret, that is a second copy; if every copy is gone, re-initialize OpenBao and re-seed the KV (existing encrypted data is unrecoverable) |
 | **OpenBao root token**     | bypass every OpenBao policy                                        | full control of OpenBao                                      | re-mint with the unseal key (`bao operator generate-root`); if both are gone, re-initialize OpenBao |
 | **cosign signing identity**| sign the platform OCI artifact published to GHCR                   | publish artifacts the cluster will trust as ours             | re-sign on next CI run (no on-disk key — see below)               |
 | **Hetzner Cloud token**    | provision / destroy nodes; reconfigure Cloud LB and firewall       | destroy infrastructure; pivot via the LB                     | mint a new one in the Hetzner console; rotate `HCLOUD_TOKEN`      |
@@ -171,29 +171,30 @@ Practically the same — rebuild from zero. But this is *much* easier than
 the leak case because there is no time pressure to outrun the attacker, and
 the existing cluster keeps serving traffic until DNS cuts over.
 
-### The service-account signing key and the Anthropic federation
+### The service-account signing key and the model federations
 
 The cluster secret bundle also holds the key that signs every service-account
-token. One party outside the cluster trusts it: the Anthropic workload identity
-federation of the Agentic Engineer's kagent lane. Its federation rule trusts the
+token. Two parties outside the cluster trust it: the Anthropic and OpenAI workload
+identity federations of the agents' kagent lanes. Each trusts the
 cluster's issuer, `https://oidc.platform.devantler.tech`, with the issuer's public
-keys **registered inline**. Anthropic compares the issuer's name as text and
-fetches nothing, and each rule binds one issuer, so the registered name must be
+keys **registered inline**. Both compare the issuer's name as text and
+fetch nothing, and each rule or provider binds one issuer, so the registered name must be
 exactly the one the API server signs with
-(`talos/control-planes/accept-public-token-issuer.yaml`, first value). The lane's Anthropic proxy exchanges a
+(`talos/control-planes/accept-public-token-issuer.yaml`, first value). Each lane's model proxy exchanges a
 service-account token for each model access token, so the registered keys must
 match the cluster's.
 
-**When the two names differ** every exchange is rejected (HTTP 401). A running proxy
+**When the two names differ** every exchange is rejected (HTTP 401). A running Anthropic proxy
 stays ready, but one that starts anew never does, so the `apps` layer is not ready
 and every production deploy waits for it, the one that would fix the name too.
-Restore the registered name in the Claude Console first: the proxy then starts by
-itself and deploys go through again.
+Restore the registered name in the Claude Console first, then restart the proxy
+(step 4 below), and deploys go through again. The shared model proxy starts on a placeholder
+token instead, so an OpenAI rejection fails only the OpenAI model calls.
 
 **Re-register the issuer's keys after anything that replaces the cluster secret
 bundle:** a rebuild from zero, a restore into a new cluster, or a
-service-account key rotation. Until then every exchange is rejected and the lane
-makes no model calls, and the token broker refuses the platform's own workloads
+service-account key rotation. Until then every exchange is rejected and the lanes
+make no model calls, and the token broker refuses the platform's own workloads
 (below). GitHub's callers and everything inside the cluster go on.
 
 1. Read the issuer and its current keys with the maintainer's OIDC identity,
@@ -208,7 +209,19 @@ makes no model calls, and the token broker refuses the platform's own workloads
    that JWKS. The rule's subject
    (`system:serviceaccount:kagent-credentials:anthropic-federation`) and
    audience (`https://api.anthropic.com`) stay as they are.
-3. Confirm the anthropic-proxy's token refresher logs a successful exchange.
+3. In the OpenAI dashboard (Settings, Organization, Security, Workload Identity
+   Provider), replace the `platform` provider's uploaded keys with the same JWKS.
+   Its issuer and audience (`https://api.openai.com/v1`) and the mapping's subject
+   (`system:serviceaccount:kagent-credentials:model-proxy`) stay as they are.
+4. Restart both proxies, so each exchanges at once. After a rejection a refresher
+   waits for its next identity token, which can take most of an hour:
+
+   ```sh
+   kubectl -n kagent-credentials rollout restart deployment/anthropic-proxy deployment/model-proxy
+   ```
+
+5. Confirm each proxy's token refresher logs a successful exchange: the
+   anthropic-proxy's, and the model-proxy's `exchanged a rotated identity token`.
 
 **The token broker's gate pins the same public key**, as `local_jwks` of the
 `platform` provider in `k8s/providers/hetzner/apps/github-broker/server/config-map-gate.yaml`,
@@ -245,8 +258,9 @@ This is covered in detail in [openbao.md](openbao.md); summary here for
 completeness:
 
 - **Unseal key** is a Shamir 1-of-1 share stored in the `openbao-unseal`
-  Kubernetes Secret. Velero backs it up; an off-cluster copy in an
-  operator vault is recommended.
+  Kubernetes Secret. The **Lock OpenBao Unseal Key** workflow keeps a copy
+  locked to the recovery key in the recovery bucket, and a rebuild restores
+  the Secret from it. Velero still backs the Secret up as well.
 - **Root token** is stored in the same Secret; it should be revoked after
   every cluster bootstrap and re-minted only on demand via the unseal key.
 - Future direction (planned in Phase 1.4 of the hardening series): migrate

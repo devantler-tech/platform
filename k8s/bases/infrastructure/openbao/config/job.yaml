@@ -249,7 +249,7 @@ spec:
                 echo "vault-snapshot-r2 Secret not synced yet -- skipping snapshot"
                 stop_fetch
               fi
-              # ${r2_endpoint}/${r2_bucket} are Flux post-build substitutions
+              # ${r2_endpoint}/${r2_recovery_bucket} are Flux post-build substitutions
               # (Cloudflare R2 in prod, in-cluster MinIO locally) -- the same vars
               # the vault-snapshot CronJob/init-job use to MIRROR; here we READ.
               mc alias set backup "${r2_endpoint}" \
@@ -257,14 +257,14 @@ spec:
               # Newest by name (openbao-YYYYMMDD-HHMMSS.snap sorts chronologically).
               LATEST="$DR_SNAPSHOT_NAME"
               if [ "$STRICT_RESTORE" = false ]; then
-                LATEST=$(mc ls "backup/${r2_bucket}/openbao-snapshots/" 2>/dev/null \
+                LATEST=$(mc ls "backup/${r2_recovery_bucket}/openbao-snapshots/" 2>/dev/null \
                   | awk '$NF ~ /^openbao-[0-9]{8}-[0-9]{6}\.snap$/ {print $NF}' | sort | tail -n1)
               fi
               if [ -z "$LATEST" ]; then
                 echo "No snapshot in the mirror yet -- nothing to fetch."
                 stop_fetch
               fi
-              mc cp "backup/${r2_bucket}/openbao-snapshots/$LATEST" "/snapshots/$LATEST" || discard_snapshot
+              mc cp "backup/${r2_recovery_bucket}/openbao-snapshots/$LATEST" "/snapshots/$LATEST" || discard_snapshot
               test -s "/snapshots/$LATEST" || discard_snapshot
               if [ "$STRICT_RESTORE" = true ]; then
                 printf '%s  %s\n' "$DR_SNAPSHOT_SHA256" "/snapshots/$LATEST" | sha256sum -c - || discard_snapshot
@@ -561,7 +561,7 @@ spec:
               echo "Unseal phase complete."
         # --- 2. Persist credentials in K8s Secret (only on fresh init) ---
         - name: store-keys
-          image: docker.io/alpine/k8s:1.37.2@sha256:7a82aeefea3d554a43a8676b137f2b88bae6c1fe11c13862b191b3a086cc28c0
+          image: docker.io/alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -891,242 +891,12 @@ spec:
               }
               POLICY
 
-              bao policy write app-fleetdm-readonly - <<'POLICY'
-              path "secret/data/apps/fleetdm/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              # Read the OpenBao-rotated PostgreSQL credential for the umami app
-              # user (Database secrets engine static role). Consumed by ESO via
-              # the VaultDynamicSecret generator in the umami namespace.
-              # umami-blue / umami-green are the two login colours the
-              # umami-db-rotation CronJob alternates between (#4107).
-              bao policy write app-umami-db-readonly - <<'POLICY'
-              path "database/static-creds/umami" {
-                capabilities = ["read"]
-              }
-              path "database/static-creds/umami-blue" {
-                capabilities = ["read"]
-              }
-              path "database/static-creds/umami-green" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              # Only the Stalwart booking check uses this credential reader.
-              bao policy write app-business-site-stalwart-calendar-readonly - <<'BUSINESS_SITE_STALWART_POLICY'
-              {
-                "path": {
-                  "secret/data/apps/business-site/portal-calendar-stalwart": {"capabilities": ["read"]},
-                  "auth/token/lookup-self": {"capabilities": ["read"]},
-                  "auth/token/revoke-self": {"capabilities": ["update"]}
-                }
-              }
-              BUSINESS_SITE_STALWART_POLICY
-
-              # The umami-db-rotation CronJob (openbao namespace) reads each
-              # colour's static-role METADATA (last_vault_rotation, never the
-              # password) and rotates the idle colour. No static-creds read.
-              bao policy write umami-db-rotator - <<'POLICY'
-              path "database/static-roles/umami-blue" {
-                capabilities = ["read"]
-              }
-              path "database/static-roles/umami-green" {
-                capabilities = ["read"]
-              }
-              path "database/rotate-role/umami-blue" {
-                capabilities = ["update"]
-              }
-              path "database/rotate-role/umami-green" {
-                capabilities = ["update"]
-              }
-              POLICY
-
-              # The business site reads five exact entries: its owner-maintained
-              # public disclosure, its send-only SES SMTP credential seeded by
-              # the protected workflow (platform#5400), and the portal's
-              # owner-maintained Numina and Stripe billing keys (platform#6337)
-              # and its owner-maintained Google Calendar credential.
-              # It has no value writer, metadata listing or shared
-              # infrastructure policy.
-              bao policy write app-business-site-disclosure-readonly - <<'BUSINESS_SITE_POLICY'
-              {
-                "path": {
-                  "secret/data/apps/business-site/public-disclosure": {
-                    "capabilities": ["read"]
-                  },
-                  "secret/data/apps/business-site/smtp": {
-                    "capabilities": ["read"]
-                  },
-                  "secret/data/apps/business-site/numina": {
-                    "capabilities": ["read"]
-                  },
-                  "secret/data/apps/business-site/stripe": {
-                    "capabilities": ["read"]
-                  },
-                  "secret/data/apps/business-site/portal-calendar-google": {
-                    "capabilities": ["read"]
-                  },
-                  "auth/token/lookup-self": {
-                    "capabilities": ["read"]
-                  },
-                  "auth/token/revoke-self": {
-                    "capabilities": ["update"]
-                  }
-                }
-              }
-              BUSINESS_SITE_POLICY
-
-              # The preview's store may read only its new credentials and CA.
-              # Keep the customer Dex's reader confined to the one shared value.
-              bao policy write app-business-site-preview-readonly - <<'BUSINESS_SITE_PREVIEW_POLICY'
-              {
-                "path": {
-                  "secret/data/apps/business-site-dev/oidc": {"capabilities": ["read"]},
-                  "secret/data/apps/business-site-dev/portal-migrator": {"capabilities": ["read"]},
-                  "secret/data/apps/business-site-dev/portal-web": {"capabilities": ["read"]},
-                  "secret/data/apps/business-site-dev/portal-db-ca": {"capabilities": ["read"]},
-                  "auth/token/lookup-self": {"capabilities": ["read"]},
-                  "auth/token/revoke-self": {"capabilities": ["update"]}
-                }
-              }
-              BUSINESS_SITE_PREVIEW_POLICY
-
-              bao policy write app-business-site-preview-dex-readonly - <<'BUSINESS_SITE_PREVIEW_DEX_POLICY'
-              {
-                "path": {
-                  "secret/data/apps/business-site-dev/oidc": {"capabilities": ["read"]},
-                  "auth/token/lookup-self": {"capabilities": ["read"]},
-                  "auth/token/revoke-self": {"capabilities": ["update"]}
-                }
-              }
-              BUSINESS_SITE_PREVIEW_DEX_POLICY
-
-              # The calendar checker uses a dedicated store and a single
-              # owner-maintained record for the selected personal calendar.
-              bao policy write app-business-site-icloud-calendar-readonly - <<'BUSINESS_SITE_ICLOUD_POLICY'
-              {
-                "path": {
-                  "secret/data/apps/business-site/portal-calendar-icloud": {"capabilities": ["read"]},
-                  "auth/token/lookup-self": {"capabilities": ["read"]},
-                  "auth/token/revoke-self": {"capabilities": ["update"]}
-                }
-              }
-              BUSINESS_SITE_ICLOUD_POLICY
-
-              bao policy write app-wedding-readonly - <<'POLICY'
-              path "secret/data/apps/wedding-app/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              # Tenant-scoped policy for wedding-app's OWN namespaced SecretStore
-              # (k8s/bases/apps/wedding-app/secretstore.yaml) and the ExternalSecret
-              # the tenant ships in its deploy/ artifact. Read + seed-write, confined
-              # to secret/{data,metadata}/apps/wedding-app/* so the tenant can both
-              # seed (generator/PushSecret) and read its own app secrets and can
-              # never reach infra or another tenant's path. Bound via the dedicated
-              # `wedding-app` Kubernetes auth role below — NOT the broad shared
-              # `external-secrets` role used by the ClusterSecretStore.
-              bao policy write app-wedding-app - <<'POLICY'
-              path "secret/data/apps/wedding-app/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/apps/wedding-app/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              POLICY
-
-              # The private zone trial seeds and reads only its own admission key.
-              bao policy write app-world-at-ruin - <<'POLICY'
-              path "secret/data/apps/world-at-ruin/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/apps/world-at-ruin/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              POLICY
-
-              bao policy write app-umami-readonly - <<'POLICY'
-              path "secret/data/apps/umami/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              # The shared External Secrets role projects the kagent federation
-              # and Claude subscription sign-in records.
-              bao policy write app-kagent-readonly - <<'POLICY'
-              path "secret/data/apps/kagent/anthropic-federation" {
-                capabilities = ["read"]
-              }
-              path "secret/data/apps/kagent/claude-sign-in" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              # Customer sign-in (apps/customer-identity, business-site#302)
-              # reads ZITADEL's master key, and later the customer Dex's
-              # ZITADEL client, through the shared `external-secrets`
-              # ClusterSecretStore role.
-              bao policy write app-customer-identity-readonly - <<'POLICY'
-              path "secret/data/apps/customer-identity/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
               # Crossview was removed from the platform; drop its retired read
               # policy. Deleting an absent policy succeeds, so re-runs are no-ops.
               bao policy delete app-crossview-readonly
 
-              # Actual Budget reads its bank-sync credentials through the shared
-              # External Secrets role. The seed creates placeholders for the
-              # operator to replace with the issued credentials.
-              bao policy write app-actual-budget-readonly - <<'POLICY'
-              path "secret/data/apps/actual-budget/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              # Read-only view of ascoachingogvaner's app path for the shared
-              # ClusterSecretStore bundle: the cert-manager simply.com DNS01
-              # solver consumes the tenant-owned simply.com API credentials
-              # (apps/ascoachingogvaner/simply) to issue the tenant's
-              # certificate on the shared Gateway.
-              bao policy write app-ascoachingogvaner-readonly - <<'POLICY'
-              path "secret/data/apps/ascoachingogvaner/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              # Tenant-scoped policy for ascoachingogvaner's OWN namespaced
-              # SecretStore (k8s/bases/apps/ascoachingogvaner/secretstore.yaml)
-              # and the ExternalSecrets the tenant ships in its deploy/ artifact
-              # (today: the simply.com credentials for its tenant-owned
-              # external-dns). Read + seed-write, confined to
-              # secret/{data,metadata}/apps/ascoachingogvaner/* — mirrors
-              # app-wedding-app. Bound via the dedicated `ascoachingogvaner`
-              # Kubernetes auth role below.
-              bao policy write app-ascoachingogvaner - <<'POLICY'
-              path "secret/data/apps/ascoachingogvaner/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/apps/ascoachingogvaner/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              POLICY
-
               bao policy write infra-oidc-readonly - <<'POLICY'
               path "secret/data/infrastructure/oidc/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              # UniFi controller API credentials read by the `unifi` tenant's
-              # ExternalSecret (providers/hetzner/unifi/). Not bootstrap-critical
-              # — the network keeps serving while the reconcile waits.
-              bao policy write infra-unifi-readonly - <<'POLICY'
-              path "secret/data/infrastructure/unifi/*" {
                 capabilities = ["read"]
               }
               POLICY
@@ -1408,6 +1178,151 @@ spec:
               }
               POLICY
 
+              # Crossplane's access to OpenBao (platform#7304). This is the one
+              # bootstrap step Crossplane cannot do itself: upbound-provider-vault
+              # needs a token before it can manage anything, so this Job keeps
+              # writing these two policies and the two roles in step 5.
+              #
+              # `openbao-crossplane` is what the provider may change: each
+              # policy that has moved out of this Job, by name, under both API
+              # paths. Never a wildcard: that would let the provider's token
+              # rewrite `openbao-crossplane` or `crossplane-token-minter`
+              # and grant itself any secret. Delete is left out because the
+              # managed resources never claim it. Add a name here in the same
+              # change that moves a policy to providers/hetzner/apps/openbao/;
+              # scripts/tests/vault-email-credentials keeps the two lists equal.
+              bao policy write openbao-crossplane - <<'POLICY'
+              path "sys/policy/app-actual-budget-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-actual-budget-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-ascoachingogvaner-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-ascoachingogvaner-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-ascoachingogvaner" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-ascoachingogvaner" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-business-site-disclosure-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-business-site-disclosure-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-business-site-icloud-calendar-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-business-site-icloud-calendar-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-business-site-preview-dex-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-business-site-preview-dex-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-business-site-preview-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-business-site-preview-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-business-site-smtp-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-business-site-smtp-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-business-site-stalwart-calendar-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-business-site-stalwart-calendar-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-customer-identity-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-customer-identity-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-fleetdm-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-fleetdm-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-kagent-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-kagent-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-umami-db-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-umami-db-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-umami-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-umami-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-wedding-app" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-wedding-app" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-wedding-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-wedding-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-world-at-ruin" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-world-at-ruin" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/business-site-smtp-seed" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/business-site-smtp-seed" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/infra-unifi-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/infra-unifi-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/umami-db-rotator" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/umami-db-rotator" {
+                capabilities = ["create", "read", "update"]
+              }
+              POLICY
+
+              # `crossplane-token-minter` may only mint tokens from the
+              # `crossplane` token role, which carries `openbao-crossplane` and
+              # nothing else.
+              bao policy write crossplane-token-minter - <<'POLICY'
+              path "auth/token/create/crossplane" {
+                capabilities = ["update"]
+              }
+              POLICY
+
               # --- 5. Create auth roles ---
               echo "Writing Kubernetes auth roles..."
 
@@ -1447,15 +1362,6 @@ spec:
                 done
               }
               configure_bookkeeper_secrets
-
-              # The business site and customer identity read the same SMTP
-              # record through the shared store. The dedicated seed role
-              # creates the record only when it is missing.
-              bao policy write app-business-site-smtp-readonly - <<'POLICY'
-              path "secret/data/apps/business-site/smtp" {
-                capabilities = ["read"]
-              }
-              POLICY
 
               # ESO needs broad read access for ExternalSecrets + write for PushSecrets.
               # This role is bound to the ESO controller's own SA via the
@@ -1506,6 +1412,26 @@ spec:
                 policies=infra-unifi-readonly \
                 ttl=1h
 
+              # The token role Crossplane's token is minted from. Its tokens are
+              # orphans, so they outlive the short login that asks for them;
+              # they carry only `openbao-crossplane`, cannot be renewed and
+              # expire after three hours. The ExternalSecret mints a new one
+              # every hour (providers/hetzner/apps/openbao/).
+              bao write auth/token/roles/crossplane \
+                allowed_policies=openbao-crossplane \
+                orphan=true \
+                renewable=false \
+                token_explicit_max_ttl=3h
+
+              # Who mints it: ESO's VaultDynamicSecret generator, logging in as
+              # the openbao namespace's own `crossplane-token-minter`
+              # ServiceAccount.
+              bao write auth/kubernetes/role/crossplane-token-minter \
+                bound_service_account_names=crossplane-token-minter \
+                bound_service_account_namespaces=openbao \
+                policies=crossplane-token-minter \
+                ttl=10m
+
               # Dedicated tenant role for the aws tenant (platform#2325).
               # Authenticates the tenant's own `aws` ServiceAccount (used by its
               # namespaced SecretStore once the devantler-tech/aws tenant wiring
@@ -1532,17 +1458,6 @@ spec:
                 "token_max_ttl": 3600
               }
               EMAIL_STORAGE_ROLE
-
-              # Credential replay may seed an empty record. A restored record
-              # stays authoritative until an operator deliberately rotates it.
-              bao policy write business-site-smtp-seed - <<'POLICY'
-              path "secret/data/apps/business-site/smtp" {
-                capabilities = ["create", "read"]
-              }
-              path "auth/token/revoke-self" {
-                capabilities = ["update"]
-              }
-              POLICY
 
               bao write auth/kubernetes/role/business-site-smtp-seed - <<'BUSINESS_SITE_SMTP_SEED_ROLE'
               {
