@@ -4,3 +4,8 @@
 - op: add
   path: /spec/dnsNames/-
   value: mail.devantler.tech
+# Temporarily advance issuance to exercise the automatic restart (#6832).
+# Remove this threshold once the renewed certificate is serving on every mail port.
+- op: add
+  path: /spec/renewBeforePercentage
+  value: 80
