@@ -49,8 +49,7 @@ hooks_are_exact() {
         pre: [{exec: {container: "clickhouse-server", command: ["/bin/sh", "-c"], onError: "Continue", timeout: "1m"}}],
         post: [{exec: {container: "clickhouse-server", command: ["/bin/sh", "-c"], onError: "Continue", timeout: "1m"}}]
       }) and
-    # Only the nightly full backup pauses cleanup; the Secrets-only schedule
-    # reads no volume.
+    # Only the nightly full backup pauses cleanup; no other schedule may.
     ([.[0][] | select(.template.hooks != null)] | length) == 1
   ' "$1" >/dev/null
 }
@@ -63,7 +62,7 @@ for mutation in \
   '.["daily-full"].template.hooks.resources[0].pre[0].exec.onError = "Fail"' \
   '.["daily-full"].template.hooks.resources[0].post[0].exec.onError = "Fail"' \
   '.["daily-full"].template.hooks.resources[0].labelSelector.matchLabels["app.kubernetes.io/component"] = "clickhouse-keeper"' \
-  '.["openbao-recovery-keys"].template.hooks = .["daily-full"].template.hooks'; do
+  '.["second-schedule"].template.hooks = .["daily-full"].template.hooks'; do
   jq -c "${mutation}" "${scratch}/schedules.json" >"${scratch}/mutated.json"
   if hooks_are_exact "${scratch}/mutated.json"; then
     fail "the hook contract accepted mutation: ${mutation}"

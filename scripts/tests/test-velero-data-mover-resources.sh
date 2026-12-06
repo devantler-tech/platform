@@ -154,27 +154,44 @@ if ! yq -N -o=json -I0 '
   fail 'the rendered nightly volume policy must exist in Velero'
 fi
 
+# OpenBao's unseal key and root token are locked in the recovery bucket
+# instead of Velero, so no separate Secrets-only schedule may come back.
 if ! yq -N -o=json -I0 '
   select(.kind == "HelmRelease" and .metadata.namespace == "velero" and .metadata.name == "velero") |
-  .spec.values.schedules."openbao-recovery-keys"
-' "${rendered_controllers}" | jq -e -s '
-  . == [{
-    disabled: false,
-    schedule: "10 6 * * *",
-    useOwnerReferencesInBackup: false,
-    template: {
-      ttl: "336h",
-      storageLocation: "default",
-      includedNamespaces: ["openbao"],
-      includedResources: ["secrets"],
-      includeClusterResources: false,
-      snapshotVolumes: false,
-      snapshotMoveData: false,
-      defaultVolumesToFsBackup: false
-    }
-  }]
-' >/dev/null; then
-  fail 'the production OpenBao key backup must use the independent Secrets-only schedule'
+  .spec.values.schedules | keys
+' "${rendered_controllers}" | jq -e -s '. == [["daily-full"]]' >/dev/null; then
+  fail 'the production Velero release must schedule only the nightly full backup'
+fi
+
+# The nightly backup must leave the unseal Secret out: the vault-config Job
+# labels it on every run, unguarded so a failed label fails the Job, and the
+# rebuild labels the Secret right after it recreates it.
+store_keys="$(yq -N -e '
+  select(.kind == "Job" and .metadata.namespace == "openbao" and .metadata.name == "vault-config") |
+  .spec.template.spec.initContainers[] | select(.name == "store-keys") | .command[2]
+' "${rendered_infrastructure}")" || fail 'the vault-config store-keys script could not be read'
+readonly store_keys
+if ! yq -N -o=json -I0 '
+  select(.kind == "Job" and .metadata.namespace == "openbao" and .metadata.name == "vault-config") |
+  .spec.template.spec.initContainers[] | select(.name == "store-keys") | .command[0:2]
+' "${rendered_infrastructure}" | jq -e -s '. == [["/bin/sh", "-ec"]]' >/dev/null; then
+  fail 'the vault-config store-keys script must stop on its first failed command'
+fi
+store_keys_label="kubectl -n openbao label secret openbao-unseal \\"
+readonly store_keys_label
+if [[ "$(grep -F -x -A1 "${store_keys_label}" <<<"${store_keys}")" != "$(printf '%s\n%s' "${store_keys_label}" '  velero.io/exclude-from-backup=true --overwrite >/dev/null')" ]]; then
+  fail 'the vault-config Job must label the openbao-unseal Secret out of Velero on every run'
+fi
+rebuild_openbao="$(yq -er '
+  .jobs.rebuild.steps[] | select(.name == "🔐 Restore OpenBao from the R2 snapshot mirror") | .run
+' "${root_dir}/.github/workflows/dr-rebuild.yaml")" || fail 'the rebuild OpenBao restore step could not be read'
+readonly rebuild_openbao
+create_line="$(grep -n -F -x "kubectl -n openbao create secret generic openbao-unseal \\" <<<"${rebuild_openbao}" | cut -d: -f1)"
+label_line="$(grep -n -F -x 'kubectl -n openbao label secret openbao-unseal velero.io/exclude-from-backup=true >/dev/null' \
+  <<<"${rebuild_openbao}" | cut -d: -f1)"
+if [[ ! "${create_line}" =~ ^[0-9]+$ || ! "${label_line}" =~ ^[0-9]+$ ]] ||
+  ((label_line <= create_line || label_line - create_line > 3)); then
+  fail 'the rebuild must label the recreated openbao-unseal Secret out of Velero'
 fi
 
 # A rebuild creates Flux and its configuration from Git and the bootstrap, so
