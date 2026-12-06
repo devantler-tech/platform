@@ -4,5 +4,3 @@ kind: Kustomization
 resources:
   - config-map.yaml
   - config-maps/config-map-daily-volumes.yaml
-  - mutating-admission-policy-velero-pod-volume-backup-scheduling.yaml
-  - mutating-admission-policy-binding-velero-pod-volume-backup-scheduling.yaml
