@@ -1,0 +1,142 @@
+# Holds the OpenAI subscription's one sign-in, which every run of its Agents
+# takes for the whole run (devantler-tech/platform#7340). Codex refreshes the
+# sign-in in place and the refresh token it replaces can never be used again,
+# so a run saves the refreshed one back under its lease; this store must be
+# writable, unlike the Claude subscription's.
+#
+# It is in this namespace, not the lane's, because kagent may read every Secret
+# there. Nothing here uses the Kubernetes API, and only Substrate's egress
+# gateway may connect, for an agent whose egress policy names this address. It
+# asks for no credential: the gateway is the only way in.
+#
+# The store serves /data/store, where the sign-in is sign-in/auth.json. The
+# seed step takes a new sign-in from OpenBao (external-secret-sign-in.yaml) only
+# when it differs from the last one it took, which it records in /data, out of
+# the runs' reach: a restart never puts back a copy a run has already spent.
+# Reloader restarts the store when a new sign-in arrives, which also releases a
+# run's lease. Until a sign-in is stored there is nothing to restore, and every
+# run of the subscription's Agents fails before Codex starts.
+#
+# One replica on a ReadWriteOnce volume.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openai-sign-in
+  namespace: kagent-credentials
+  labels:
+    app.kubernetes.io/name: openai-sign-in
+    platform.devantler.tech/replica-floor: exempt
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: openai-sign-in
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: openai-sign-in
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: seed
+          image: docker.io/library/busybox:1.38.0-musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              umask 077
+              mkdir -p /data/store/sign-in
+              test -s /seed/auth.json || exit 0
+              seed="$(sha256sum /seed/auth.json | cut -d ' ' -f 1)"
+              test "${seed}" != "$(cat /data/seeded-sha 2>/dev/null || true)" || exit 0
+              cp /seed/auth.json /data/store/sign-in/auth.json.new
+              mv -f /data/store/sign-in/auth.json.new /data/store/sign-in/auth.json
+              printf '%s\n' "${seed}" >/data/seeded-sha
+              echo 'seed: took the new sign-in'
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 32Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: seed
+              mountPath: /seed
+              readOnly: true
+      containers:
+        - name: webdav
+          image: docker.io/rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+          imagePullPolicy: IfNotPresent
+          args:
+            - serve
+            - webdav
+            - /data/store
+            - --addr=:8080
+            - --config=/tmp/rclone.conf
+            - --cache-dir=/tmp/cache
+          ports:
+            - name: webdav
+              containerPort: 8080
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: webdav
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: webdav
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 5m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: openai-sign-in
+        - name: seed
+          secret:
+            secretName: openai-sign-in
+            optional: true
+            defaultMode: 0440
+            items:
+              - key: auth.json
+                path: auth.json
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
