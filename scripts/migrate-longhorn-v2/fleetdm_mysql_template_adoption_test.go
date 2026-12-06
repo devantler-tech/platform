@@ -231,6 +231,76 @@ func TestFleetDMTemplateRecreationRequiresOriginalOrphanedDependents(t *testing.
 	}
 }
 
+func TestFleetDMTemplateKeepsTheSameReviewedPatchedMySQLProcess(t *testing.T) {
+	const patchedTag = "docker.io/library/mysql:8.4.11"
+	const patchedDigest = "docker.io/library/mysql@sha256:0f51e63e537a1f176423fa03ef559aabe6fa4372a53160a44bc7e75da7d15364"
+	original := fleetDMServingV2{
+		Controller: benchmarkResource{Namespace: fleetDMNamespace, Name: fleetDMMySQLController,
+			UID: "94ebec25-77de-4a46-8b10-a06a258ff6af"},
+		Pod: benchmarkResource{Namespace: fleetDMNamespace, Name: fleetDMMySQLPod,
+			UID: "94ebec25-77de-4a46-8b10-a06a258ff6ab"},
+		Node: "prod-worker-1", Revision: "patched-mysql",
+		Process: "containerd://" + strings.Repeat("e", 64), StartedAt: "2026-01-02T03:04:05Z",
+		MySQLImage: patchedDigest,
+	}
+	pod := fleetDMTemplateServingPod(original, original.Controller)
+	container := value(pod, "spec", "containers").([]any)[0].(object)
+	container["image"] = patchedTag
+	status := value(pod, "status", "containerStatuses").([]any)[0].(object)
+	status["imageID"] = patchedDigest
+	if !fleetDMAdoptedPodUnchanged(pod, original.Controller, original) {
+		t.Fatal("the current reviewed patch release must be preserved through template adoption")
+	}
+	status["imageID"] = fleetDMMySQLImage
+	if fleetDMAdoptedPodUnchanged(pod, original.Controller, original) {
+		t.Fatal("a different digest changed the serving process")
+	}
+	status["imageID"] = patchedDigest
+	container["image"] = "docker.io/library/mysql:8.4.12"
+	if fleetDMAdoptedPodUnchanged(pod, original.Controller, original) {
+		t.Fatal("an unreviewed declaration changed the serving process")
+	}
+	image := object{"repository": "docker.io/library/mysql", "tag": "8.4.11"}
+	release := object{"spec": object{"values": object{"mysql": object{"image": image}}}}
+	if !original.matchesReleaseImage(release) {
+		t.Fatal("the adoption must retain the current Helm image declaration")
+	}
+	image["tag"] = "8.4.12"
+	if original.matchesReleaseImage(release) {
+		t.Fatal("Helm may not start a different image during template activation")
+	}
+}
+
+func TestFleetDMServingRevisionAdmitsOnlyTheReviewedPatchForTemplateAdoption(t *testing.T) {
+	original := fleetDMMySQLSource{Revision: "cutover-mysql", Generation: 3}
+	for _, trial := range []struct {
+		name, revision, tag, image string
+		generation                 float64
+		adopting, want             bool
+	}{
+		{"original cutover", original.Revision, "docker.io/library/mysql:8.4.10", "", 5, false, true},
+		{"settled reviewed rollout", "patched-mysql", "docker.io/library/mysql:8.4.11", fleetDMReviewedMySQLPatch, 6, true, true},
+		{"different rollout during cutover", "patched-mysql", "docker.io/library/mysql:8.4.11", "", 6, false, false},
+		{"unapproved patch", "patched-mysql", "docker.io/library/mysql:8.4.12", "", 6, true, false},
+		{"no generation advance", "patched-mysql", "docker.io/library/mysql:8.4.11", "", 5, true, false},
+		{"another template used the old revision", original.Revision, "docker.io/library/mysql:8.4.10", "", 6, true, false},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			sts := object{
+				"metadata": object{"generation": trial.generation},
+				"status":   object{"currentRevision": trial.revision},
+				"spec": object{"template": object{"spec": object{
+					"containers": []any{object{"name": "mysql", "image": trial.tag}},
+				}}},
+			}
+			revision, digest, ok := fleetDMServingRevision(sts, original, trial.adopting)
+			if ok != trial.want || ok && (revision != trial.revision || digest != trial.image) {
+				t.Fatalf("unexpected serving observation: revision=%q digest=%q admitted=%t", revision, digest, ok)
+			}
+		})
+	}
+}
+
 func fleetDMTemplateServingPod(original fleetDMServingV2, owner benchmarkResource) object {
 	return object{"apiVersion": "v1", "kind": "Pod",
 		"metadata": object{"name": original.Pod.Name, "namespace": original.Pod.Namespace, "uid": original.Pod.UID,

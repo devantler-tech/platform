@@ -81,6 +81,10 @@ func (r fleetDMTemplateAdoptionRecord) objects() (object, object, error) {
 		text(claim, "spec", "resources", "requests", "storage") != fleetDMMySQLSize {
 		return nil, nil, errFleetDMTemplateAdoption
 	}
+	tag, digest, _ := r.Serving.mysqlArtifact()
+	if digest == "" || tag != "" && !fleetDMMySQLDeclarationMatches(valueObject(controller, "spec", "template"), tag) {
+		return nil, nil, errFleetDMTemplateAdoption
+	}
 	return controller, strategy, nil
 }
 

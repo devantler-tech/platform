@@ -81,7 +81,8 @@ func (r fleetDMTemplateAdoptionRecord) ownsActiveV2HelmRelease(release object) b
 	generation, ok := nativeObservationUint(value(release, "metadata", "generation"))
 	observed, observedOK := nativeObservationUint(value(release, "status", "observedGeneration"))
 	status := valueObject(release, "status")
-	return fleetDMExactHelmRelease(release, r.Release) && ok && observedOK && generation > 0 && generation == observed &&
+	return r.Serving.matchesReleaseImage(release) && fleetDMExactHelmRelease(release, r.Release) &&
+		ok && observedOK && generation > 0 && generation == observed &&
 		text(release, "metadata", "annotations", fleetDMPauseOwner) == r.Run+":"+r.Source &&
 		text(release, "metadata", "annotations", fleetDMFluxReconcile) == "disabled" &&
 		text(release, "spec", "values", "mysql", "primary", "persistence", "storageClass") == "longhorn-v2" &&
@@ -123,7 +124,8 @@ func (c client) activateFleetDMTemplateRelease(ctx context.Context, cm object, d
 		if err != nil || pv != record.PV || volume != record.Volume {
 			return errors.Join(err, errFleetDMTemplateAdoption)
 		}
-		identity, err := readFleetDMMySQLIdentity(ctx, c)
+		_, _, version := record.Serving.mysqlArtifact()
+		identity, err := readFleetDMMySQLIdentityAtVersion(ctx, c, version)
 		if err != nil || fleetDMMySQLIdentityDigest(identity) != record.MySQLIdentity {
 			return errors.Join(err, errFleetDMServingV2)
 		}

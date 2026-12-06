@@ -25,7 +25,7 @@ func (r fleetDMTemplateAdoptionRecord) matchesOriginalTemplate(objects fleetDMTe
 }
 
 func (r fleetDMTemplateAdoptionRecord) ownedTemplatePause(release object) bool {
-	return fleetDMOwnedPause(release, r.Release, r.Run, r.Source) &&
+	return r.Serving.matchesReleaseImage(release) && fleetDMOwnedPause(release, r.Release, r.Run, r.Source) &&
 		text(release, "spec", "values", "mysql", "primary", "persistence", "storageClass") == "hcloud"
 }
 
@@ -35,7 +35,7 @@ func (c client) pauseFleetDMTemplateAdoption(ctx context.Context, cm object) err
 		return errors.Join(err, errFleetDMTemplateAdoption)
 	}
 	objects, err := readFleetDMTemplateObjects(ctx, c, record.Revision.Name)
-	if err != nil || !record.matchesOriginalTemplate(objects) {
+	if err != nil || !record.Serving.matchesReleaseImage(objects.release) || !record.matchesOriginalTemplate(objects) {
 		return errors.Join(err, errFleetDMTemplateAdoption)
 	}
 	var writeErr error

@@ -44,7 +44,7 @@ func qualifyFleetDMTemplatePlan(ctx context.Context, c client, cutover fleetDMCu
 		return record, errors.Join(err, errFleetDMTemplateAdoption)
 	}
 	claim, stage := cutover.Rebind.Claim, cutover.Witness.Stage
-	serving, err := readFleetDMServingV2(ctx, c, cutover, claim, disks)
+	serving, err := readFleetDMServingV2(ctx, c, cutover, claim, disks, true)
 	if err != nil {
 		return record, err
 	}
@@ -60,7 +60,8 @@ func qualifyFleetDMTemplatePlan(ctx context.Context, c client, cutover fleetDMCu
 	if _, err := fleetDMPauseReleaseChanges(observed.release, release, run, source); err != nil {
 		return record, err
 	}
-	if text(observed.release, "spec", "values", "mysql", "primary", "persistence", "storageClass") != "hcloud" {
+	if !serving.matchesReleaseImage(observed.release) ||
+		text(observed.release, "spec", "values", "mysql", "primary", "persistence", "storageClass") != "hcloud" {
 		return record, errFleetDMTemplateAdoption
 	}
 	if !recoveredNativeObject(observed.revision, "apps/v1", "ControllerRevision", fleetDMNamespace) ||
@@ -68,7 +69,8 @@ func qualifyFleetDMTemplatePlan(ctx context.Context, c client, cutover fleetDMCu
 		!fleetDMMySQLPodOwnedBy(observed.revision, serving.Controller) {
 		return record, errFleetDMTemplateAdoption
 	}
-	identity, err := readFleetDMMySQLIdentity(ctx, c)
+	_, _, version := serving.mysqlArtifact()
+	identity, err := readFleetDMMySQLIdentityAtVersion(ctx, c, version)
 	if err != nil || fleetDMMySQLIdentityDigest(identity) != cutover.Witness.MySQLIdentity {
 		return record, errors.Join(err, errFleetDMServingV2)
 	}
@@ -80,7 +82,7 @@ func qualifyFleetDMTemplatePlan(ctx context.Context, c client, cutover fleetDMCu
 	if err := probeFleetDMApplication(ctx); err != nil {
 		return record, err
 	}
-	recheck, err := readFleetDMServingV2(ctx, c, cutover, claim, disks)
+	recheck, err := readFleetDMServingV2(ctx, c, cutover, claim, disks, true)
 	if err != nil || recheck != serving {
 		return record, errors.Join(err, errFleetDMServingV2)
 	}

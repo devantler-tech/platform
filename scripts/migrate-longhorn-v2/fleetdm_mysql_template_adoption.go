@@ -97,17 +97,25 @@ func fleetDMAdoptedPodUnchanged(pod object, controller benchmarkResource, origin
 	return fleetDMMySQLPodOwnedBy(pod, controller) && fleetDMTemplatePodUnchanged(pod, original)
 }
 
+func (s fleetDMServingV2) matchesReleaseImage(release object) bool {
+	tag, digest, _ := s.mysqlArtifact()
+	image := valueObject(release, "spec", "values", "mysql", "image")
+	return digest != "" && (tag == "" || text(image, "repository")+":"+text(image, "tag") == tag)
+}
+
 func fleetDMTemplatePodUnchanged(pod object, original fleetDMServingV2) bool {
+	tag, digest, _ := original.mysqlArtifact()
 	containers, _ := value(pod, "status", "containerStatuses").([]any)
-	if !recoveredNativeObject(pod, "v1", "Pod", fleetDMNamespace) || benchmarkIdentity(pod) != original.Pod ||
+	if digest == "" || !recoveredNativeObject(pod, "v1", "Pod", fleetDMNamespace) || benchmarkIdentity(pod) != original.Pod ||
 		text(pod, "spec", "nodeName") != original.Node ||
 		text(pod, "metadata", "labels", "controller-revision-hash") != original.Revision ||
+		(tag != "" && !fleetDMMySQLDeclarationMatches(pod, tag)) ||
 		text(pod, "status", "phase") != "Running" || !ready(valueObject(pod, "status")) ||
 		!fleetDMMySQLMountsSource(pod) || len(containers) != 1 {
 		return false
 	}
 	mysql, _ := containers[0].(object)
-	return text(mysql, "name") == "mysql" && text(mysql, "imageID") == fleetDMMySQLImage &&
+	return text(mysql, "name") == "mysql" && text(mysql, "imageID") == digest &&
 		value(mysql, "ready") == true && text(mysql, "containerID") == original.Process &&
 		text(mysql, "state", "running", "startedAt") == original.StartedAt
 }
