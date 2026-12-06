@@ -151,7 +151,7 @@ expect 'a route moving to a group main already allows passes' 0 "ok       HTTPRo
 
 fresh_repo disabled-route
 route_doc HTTPRoute collector false 'Not A Group' | write k8s/bases/apps/collector/http-route.yaml
-canary_doc umami false 'Not A Group' | write k8s/bases/apps/umami/canary.yaml
+canary_doc umami false 'Not A Group' | write k8s/bases/infrastructure/umami/canary.yaml
 run_guard --base origin/main
 expect 'routes and canaries that do not opt in are not judged' 0 'All 1 Homepage routes'
 expect_absent 'a disabled route is not listed' 'collector'
@@ -187,7 +187,7 @@ expect 'an Ingress on a group only the change adds is refused' 1 \
 
 fresh_repo canary
 policy_doc Kubernetes 'Secrets Management' Vault | write "$POLICY"
-canary_doc umami true Vault | write k8s/bases/apps/umami/canary.yaml
+canary_doc umami true Vault | write k8s/bases/infrastructure/umami/canary.yaml
 run_guard --base origin/main
 expect "an opted-in Canary's generated route on a new group is refused" 1 \
   "Canary umami/umami names gethomepage.dev/group 'Vault', which the live policy"

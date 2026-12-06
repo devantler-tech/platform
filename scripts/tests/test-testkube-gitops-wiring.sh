@@ -83,7 +83,7 @@ yq -N -o=json 'select(.kind == "Role")' "$scratch/apps.yaml" |
 test -z "$(yq -N 'select(.kind == "TestTrigger") | .metadata.name' "$scratch/apps.yaml")"
 
 trigger_flags=$(yq -N -o=json 'select(.kind == "CronJob") | .spec.jobTemplate.spec.template.spec.containers[0].env' "$scratch/apps.yaml")
-declaration=k8s/bases/apps/data-product-controller
+declaration=k8s/bases/infrastructure/controllers/khoist
 domain=$(yq -er '.data.domain' k8s/clusters/prod/bootstrap/config-map.yaml)
 releases=$(yq -r '.spec.values.demoProduct.ksailReleases.enabled // false' "$declaration/helm-release.yaml")
 publisher=$(yq -r '([.spec.template.spec.containers[0].env[] | select(.name == "PUBLISHER_PREFLIGHT_ENABLED") | .value] | .[0]) // "false"' \
