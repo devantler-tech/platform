@@ -304,6 +304,7 @@ expected_globs="$(printf '%s\n' \
   'ghcr.io/devantler-tech/platform-dex' \
   'ghcr.io/devantler-tech/platform-kagent-controller' \
   'ghcr.io/devantler-tech/platform-kagent-portfolio-memory' \
+  'ghcr.io/devantler-tech/platform-kagent-claude-api-canary-gate' \
   'ghcr.io/devantler-tech/platform-longhorn-instance-manager' \
   'ghcr.io/devantler-tech/platform-longhorn-manager' \
   'ghcr.io/devantler-tech/platform-longhorn-fio' \
@@ -508,17 +509,19 @@ else
   echo 'ok    kagent controller publisher identity matches both verifiers'
 fi
 
-memory_repository='ghcr.io/devantler-tech/platform-kagent-portfolio-memory'
-memory_publisher='^https://github\.com/devantler-tech/platform/\.github/workflows/publish-kagent-claude-harness\.yaml@refs/heads/main$'
-EXPECTED_ISSUER=https://token.actions.githubusercontent.com ACCEPT_SUBJECTS="$memory_publisher" PROBE_MAP='' \
-  run "$memory_repository@$digest" "$real"
-check 'kagent memory digest uses its exact publisher' 0 'PASS=1 FAIL=0 UNKNOWN=0' "$RC" "$OUT"
-EXPECTED_ISSUER=https://token.actions.githubusercontent.com ACCEPT_SUBJECTS="$app_identity" PROBE_MAP='' \
-  run "$memory_repository@$digest" "$real"
-check 'ordinary app publisher cannot satisfy the memory image' 1 'FAIL=1' "$RC" "$OUT"
-EXPECTED_ISSUER=https://token.actions.githubusercontent.com ACCEPT_SUBJECTS="$memory_publisher" PROBE_MAP='' \
-  run "$memory_repository-other:revision" "$real"
-check 'memory publisher cannot satisfy a lookalike repository' 1 'FAIL=1' "$RC" "$OUT"
+kagent_service_publisher='^https://github\.com/devantler-tech/platform/\.github/workflows/publish-kagent-claude-harness\.yaml@refs/heads/main$'
+for kagent_service in platform-kagent-portfolio-memory platform-kagent-claude-api-canary-gate; do
+  service_repository="ghcr.io/devantler-tech/$kagent_service"
+  EXPECTED_ISSUER=https://token.actions.githubusercontent.com ACCEPT_SUBJECTS="$kagent_service_publisher" PROBE_MAP='' \
+    run "$service_repository@$digest" "$real"
+  check "$kagent_service digest uses its exact publisher" 0 'PASS=1 FAIL=0 UNKNOWN=0' "$RC" "$OUT"
+  EXPECTED_ISSUER=https://token.actions.githubusercontent.com ACCEPT_SUBJECTS="$app_identity" PROBE_MAP='' \
+    run "$service_repository@$digest" "$real"
+  check "ordinary app publisher cannot satisfy $kagent_service" 1 'FAIL=1' "$RC" "$OUT"
+  EXPECTED_ISSUER=https://token.actions.githubusercontent.com ACCEPT_SUBJECTS="$kagent_service_publisher" PROBE_MAP='' \
+    run "$service_repository-other:revision" "$real"
+  check "kagent service publisher cannot satisfy $kagent_service lookalike" 1 'FAIL=1' "$RC" "$OUT"
+done
 
 # The automated company sender has its own exact main-only publisher (#5400).
 # Exercise first-match routing with the real rules, including tag and digest

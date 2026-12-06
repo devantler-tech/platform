@@ -21,8 +21,8 @@ metadata:
       each product's own release workflow for app images, the platform's
       dedicated compatibility-image publishers, each Crossplane provider's own
       package workflow, KSail's publish-ksail-analysis-runner.yaml workflow, the mail bootstrap publisher,
-      the dedicated customer identity, Dex, kagent controller and memory service, automated mail sender,
-      mail alert and Longhorn migration publishers,
+      the dedicated customer identity, Dex, kagent controller and services,
+      automated mail sender, mail alert and Longhorn migration publishers,
       and KSail's release workflow.
       Each class is verified only against its own identity;
       third-party images admit unverified.
@@ -211,7 +211,7 @@ spec:
           identities:
             - issuer: https://token.actions.githubusercontent.com
               subjectRegExp: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-kagent-controller\.yaml@refs/heads/main$
-    - name: publishkagentmemory
+    - name: publishkagentservices
       cosign:
         keyless:
           identities:
@@ -302,6 +302,9 @@ spec:
           image != 'ghcr.io/devantler-tech/platform-kagent-portfolio-memory' &&
           !image.startsWith('ghcr.io/devantler-tech/platform-kagent-portfolio-memory:') &&
           !image.startsWith('ghcr.io/devantler-tech/platform-kagent-portfolio-memory@') &&
+          image != 'ghcr.io/devantler-tech/platform-kagent-claude-api-canary-gate' &&
+          !image.startsWith('ghcr.io/devantler-tech/platform-kagent-claude-api-canary-gate:') &&
+          !image.startsWith('ghcr.io/devantler-tech/platform-kagent-claude-api-canary-gate@') &&
           image != 'ghcr.io/devantler-tech/platform-longhorn-instance-manager' &&
           !image.startsWith('ghcr.io/devantler-tech/platform-longhorn-instance-manager:') &&
           !image.startsWith('ghcr.io/devantler-tech/platform-longhorn-instance-manager@') &&
@@ -406,11 +409,14 @@ spec:
         .filter(image,
           image == 'ghcr.io/devantler-tech/platform-kagent-portfolio-memory' ||
           image.startsWith('ghcr.io/devantler-tech/platform-kagent-portfolio-memory:') ||
-          image.startsWith('ghcr.io/devantler-tech/platform-kagent-portfolio-memory@'))
-        .map(image, verifyImageSignatures(image, [attestors.publishkagentmemory]))
+          image.startsWith('ghcr.io/devantler-tech/platform-kagent-portfolio-memory@') ||
+          image == 'ghcr.io/devantler-tech/platform-kagent-claude-api-canary-gate' ||
+          image.startsWith('ghcr.io/devantler-tech/platform-kagent-claude-api-canary-gate:') ||
+          image.startsWith('ghcr.io/devantler-tech/platform-kagent-claude-api-canary-gate@'))
+        .map(image, verifyImageSignatures(image, [attestors.publishkagentservices]))
         .all(e, e > 0)
       message: >-
-        kagent portfolio memory image requires its reviewed main-branch signature
+        kagent service image requires its reviewed main-branch signature
     - expression: |-
         (images.containers + images.initContainers + images.ephemeralContainers)
         .filter(image,

@@ -236,6 +236,10 @@ rules:
     keyless:
       issuer: https://token.actions.githubusercontent.com
       subjectRegex: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-kagent-claude-harness\.yaml@refs/heads/main$
+  - image: ghcr.io/devantler-tech/platform-kagent-claude-api-canary-gate
+    keyless:
+      issuer: https://token.actions.githubusercontent.com
+      subjectRegex: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-kagent-claude-harness\.yaml@refs/heads/main$
   # The migration images have separate, exact main-branch publishers.
   - image: ghcr.io/devantler-tech/platform-longhorn-instance-manager
     keyless:
