@@ -410,7 +410,12 @@ printf '%s\n' "$@" >"${STUB_DIR}/args"
 if [ "${STUB_CAPTURE_MCP:-}" = 1 ]; then
   for arg do
     if [ "${previous:-}" = --mcp-config ]; then
-      printf '%s\n' "${arg}" >"${STUB_DIR}/mcp.json"
+      printf '%s\n' "${arg}" >"${STUB_DIR}/mcp-arg"
+      if [ -f "${arg}" ]; then
+        cp "${arg}" "${STUB_DIR}/mcp.json"
+      else
+        printf '%s\n' "${arg}" >"${STUB_DIR}/mcp.json"
+      fi
       break
     fi
     previous="${arg}"
@@ -566,6 +571,54 @@ LANE_MEMORY_STORE_ORIGIN="${state_origin}" call state-without-role "${sign_in}" 
 LANE_AGENT_ROLE=agentic-engineer LANE_MEMORY_STORE_ORIGIN="${state_origin}" call state-without-json "${sign_in}" -p --output-format text
 [[ "${status}" != 0 && ! -e "${work}/state-without-json/curl" ]] ||
   fail 'a non-streaming run reached sign-in with a state store'
+
+# Kagent's native Claude adapter adds its approval broker and passes the name of its tool.
+# Its temporary credential stays in the adapter's file, outside the process arguments.
+broker_path="${work}/memory-with-native-broker.json"
+broker_token=11111111-2222-4333-8444-555555555555
+jq --arg token "${broker_token}" '
+  del(.mcpServers.other) | .mcpServers.kagent_hitl.headers.Authorization = "Bearer " + $token
+' "${work}/memory-mcp.json" >"${broker_path}"
+LANE_AGENT_ROLE=agent-improver LANE_MEMORY_MCP_URL="${memory_mcp}" STUB_CAPTURE_MCP=1 \
+  call memory-native-broker "${sign_in}" -p --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${broker_path}"
+[[ "${status}" == 0 && "$(cat "${work}/memory-native-broker/mcp-arg")" == "${broker_path}" ]] ||
+  fail 'shared memory displaced the native approval broker or moved its token into the arguments'
+cmp "${broker_path}" "${work}/memory-native-broker/mcp.json" || fail 'the native approval configuration changed'
+
+broker_only_path="${work}/native-broker.json"
+jq 'del(.mcpServers["portfolio-schedule-memory"])' "${broker_path}" >"${broker_only_path}"
+for role in agentic-engineer agent-improver; do
+  run_name="approval-${role}"
+  LANE_AGENT_ROLE="${role}" STUB_CAPTURE_MCP=1 \
+    call "${run_name}" "${sign_in}" -p --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${broker_only_path}"
+  [[ "${status}" == 0 && "$(cat "${work}/${run_name}/mcp-arg" 2>/dev/null)" == "${broker_only_path}" ]] ||
+    fail "the ${role} dropped the native approval broker before shared memory was bound"
+  cmp "${broker_only_path}" "${work}/${run_name}/mcp.json" || fail 'the native approval configuration changed'
+done
+
+LANE_AGENT_ROLE=agent-improver call approval-unexpected-memory "${sign_in}" -p \
+  --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${broker_path}"
+[[ "${status}" != 0 && ! -e "${work}/approval-unexpected-memory/args" ]] ||
+  fail 'a role without shared memory accepted an additional MCP server'
+
+LANE_AGENT_ROLE=agent-improver call approval-wrong-tool "${sign_in}" -p \
+  --permission-prompt-tool mcp__other__approve --mcp-config "${broker_only_path}"
+[[ "${status}" != 0 && ! -e "${work}/approval-wrong-tool/args" ]] ||
+  fail 'a role without shared memory accepted a different approval tool'
+
+for invalid in wrong-host wrong-port other-server missing-broker; do
+  case "${invalid}" in
+    wrong-host) filter='.mcpServers.kagent_hitl.url = "http://example.invalid:8123/mcp"' ;;
+    wrong-port) filter='.mcpServers.kagent_hitl.url = "http://127.0.0.1:65536/mcp"' ;;
+    other-server) filter='.mcpServers.other = {type:"stdio",command:"unreviewed"}' ;;
+    missing-broker) filter='del(.mcpServers.kagent_hitl)' ;;
+  esac
+  jq "${filter}" "${broker_path}" >"${work}/broker-${invalid}.json"
+  LANE_AGENT_ROLE=agent-improver LANE_MEMORY_MCP_URL="${memory_mcp}" \
+    call "broker-${invalid}" "${sign_in}" -p --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${work}/broker-${invalid}.json"
+  [[ "${status}" != 0 && ! -e "${work}/broker-${invalid}/curl" && ! -e "${work}/broker-${invalid}/args" ]] ||
+    fail "the wrapper accepted an invalid native approval configuration (${invalid})"
+done
 
 LANE_AGENT_ROLE=agentic-engineer LANE_PLUGIN_OCI="${native_image}" call native-subscription "${sign_in}" -p \
   --plugin-dir /data/generated/plugin --plugin-dir "${native_plugin}" --mcp-config /data/extra

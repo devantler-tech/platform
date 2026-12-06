@@ -179,9 +179,9 @@ CSI snapshots need cluster-wide plumbing that the hetzner overlay adds:
   earlier `wedding-db` ObjectStore on the shared path is retired (#3253).
   The earlier reusable `cnpg-r2-credentials` Secret in `cnpg-system` was
   removed because no `Cluster` could reference it across namespaces.
-- Live example: `umami-db` — `k8s/bases/apps/umami/external-secret-db-backup.yaml`
+- Live example: `umami-db` — `k8s/bases/infrastructure/umami/external-secret-db-backup.yaml`
   projects `umami-db-backup-r2`, which the `Cluster` in
-  `k8s/bases/apps/umami/cluster.yaml` references (with a
+  `k8s/bases/infrastructure/umami/cluster.yaml` references (with a
   `ScheduledBackup` in `scheduled-backup.yaml`).
 - When the next CNPG-backed app lands, choose its isolation boundary explicitly.
   A shared platform consumer can copy the Umami projection and use a distinct
