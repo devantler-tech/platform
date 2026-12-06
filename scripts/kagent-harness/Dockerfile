@@ -50,7 +50,7 @@ RUN git -C /upstream apply --unidiff-zero --whitespace=error-all /tmp/scheduled-
 
 # ksail and the Flux CLI from their own release images, pinned by digest;
 # Renovate moves them. Both binaries are static, so they run on Alpine.
-FROM ghcr.io/devantler-tech/ksail:v7.217.15@sha256:216578c950877d88fb55ea27d22d712af0ba4ae83f3496465ba06df9f7c886c7 AS ksail
+FROM ghcr.io/devantler-tech/ksail:v7.217.19@sha256:0203da4d5b69d3d59f4b8e36d7a4783a19f56ef7172053daa95c66773c64c1d8 AS ksail
 FROM ghcr.io/fluxcd/flux-cli:v2.10.1@sha256:0253c5c82a8d98858f33dfe722afdfde83aa17dce05571f5846c26ea40d71b50 AS flux
 
 # The plugin, fetched by its exact commit. Renovate moves the commit to the
