@@ -4,6 +4,9 @@ Status: **partly implemented**. Goal: automated rotation of platform secrets,
 preferring **OpenBao-native** mechanisms. The OpenBao Database secrets engine
 rotates the umami PostgreSQL credentials today (weekly blue/green handover by the
 `umami-db-rotation` CronJob in `k8s/bases/infrastructure/openbao/db-rotation/`).
+The engine's mount, its connection to the umami database and its static roles
+are declared in Git as Crossplane managed resources
+(`k8s/providers/hetzner/apps/openbao/`); no setup step configures them by hand.
 FleetDM uses credentials synchronized from OpenBao KV.
 This document covers the remaining rotation designs.
 

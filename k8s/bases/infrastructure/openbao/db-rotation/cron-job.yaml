@@ -14,7 +14,7 @@
 # retry) would otherwise rotate the colour pods are still rolling off — the
 # exact outage this job exists to remove.
 #
-# The colours' own rotation_period (504h, vault-config) is only a backstop: it
+# The colours' own rotation_period (504h, providers/hetzner/apps/openbao/) is only a backstop: it
 # never fires while this job runs, and still bounds a credential's life if it
 # stops. Prod-only in practice — Umami is excluded from the local overlay, and
 # the local overlay does not pull this folder.
