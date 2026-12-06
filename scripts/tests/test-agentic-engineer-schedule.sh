@@ -119,6 +119,7 @@ case "${method}" in
   ListScheduledRuns) reply="${dir}/list-$(grep -c '^ListScheduledRuns$' "${dir}/calls").json" ;;
   CreateScheduledRun) reply="${dir}/create.json" ;;
   UpdateScheduledRun) reply="${dir}/update.json" ;;
+  DeleteScheduledRun) reply="${dir}/delete.json" ;;
   GetTask)
     [[ " $* " == *' -H a2a-version:1.0 '* ]] || {
       printf 'missing A2A 1.0 protocol version\n' >&2
@@ -396,6 +397,29 @@ jq -c '.agent.name = "someone-else" | {scheduledRuns: [.], page: {nextPageToken:
   <<<"$(schedule "${want}")" >"${dir}/list-1.json"
 [[ "$(run foreign)" == 1 ]] || fail "a schedule for another agent did not fail the Job: $(cat "${dir}/out")"
 
+# A retired schedule is deleted by its id whatever Agent it targets, an absent one is left alone, and
+# two with its name fail without a write.
+dir="$(scenario retired)"
+jq -c '.agent.name = "replaced-agent" | {scheduledRuns: [.], page: {nextPageToken: ""}}' \
+  <<<"$(schedule "${want}" run-9)" >"${dir}/list-1.json"
+printf '{}' >"${dir}/delete.json"
+[[ "$(run retired PAUSED=absent)" == 0 ]] || fail "a retired schedule was not deleted: $(cat "${dir}/out")"
+[[ "$(calls retired DeleteScheduledRun)" == 1 && "$(request retired DeleteScheduledRun)" == '{"scheduledRunId":"run-9"}' ]] ||
+  fail "the retired schedule was not deleted exactly once by its id: $(request retired DeleteScheduledRun)"
+[[ "$(calls retired CreateScheduledRun)" == 0 && "$(calls retired UpdateScheduledRun)" == 0 ]] ||
+  fail 'a retired schedule was written'
+grep -qx 'deleted scheduled run agentic-engineer-daily' "${dir}/out" || fail 'the deletion was not reported'
+dir="$(scenario retired-absent)"
+printf '{"scheduledRuns":[],"page":{"nextPageToken":""}}' >"${dir}/list-1.json"
+[[ "$(run retired-absent PAUSED=absent)" == 0 && "$(calls retired-absent DeleteScheduledRun)" == 0 &&
+"$(calls retired-absent CreateScheduledRun)" == 0 ]] || fail 'an absent retired schedule was written or failed'
+dir="$(scenario retired-duplicated)"
+cp "${work}/duplicated/list-1.json" "${dir}/list-1.json"
+[[ "$(run retired-duplicated PAUSED=absent)" == 1 && "$(calls retired-duplicated DeleteScheduledRun)" == 0 ]] ||
+  fail 'two retired schedules with one name were deleted or passed'
+printf 'fail' >"${work}/retired/delete.json"
+[[ "$(run retired PAUSED=absent)" != 0 ]] || fail 'a refused deletion did not fail the Job'
+
 # A failed call fails the Job: before a write, during one, and when a write returns no schedule.
 dir="$(scenario unreachable)"
 printf 'fail' >"${dir}/list-1.json"
@@ -425,7 +449,8 @@ done
 grep -Fq 'bash scripts/tests/test-agentic-engineer-schedule.sh' "${root}/.github/workflows/ci.yaml" ||
   fail 'CI does not run this test'
 
-# A paused subscription rollout gives each Claude task its own schedule and create request.
+# The Claude Job gives each subscription schedule its own name, Agent and create request, runs it with
+# no time limit, and deletes the retired schedules by name.
 claude_job="$(yq -o=json -I=0 'select(.kind == "Job" and .metadata.name == "claude-subscription-schedules")' "${work}/manifests.yaml")"
 claude_container="$(jq -cer '.spec.template.spec.containers[] | select(.name == "schedule")' <<<"${claude_job}")"
 jq -e --arg config "${config_map}" 'any(.spec.template.spec.volumes[]; .name == "schedule" and .configMap.name == $config)' \
@@ -433,9 +458,10 @@ jq -e --arg config "${config_map}" 'any(.spec.template.spec.volumes[]; .name == 
 cat >"${work}/record-claude-entry.sh" <<'STUB'
 set -eu
 jq -cn --arg name "$NAME" --arg agent "$AGENT_NAME" --arg namespace "$AGENT_NAMESPACE" \
-  --arg schedule "$SCHEDULE" --argjson paused "$PAUSED" --arg zone "$TIME_ZONE" \
-  --arg request "$REQUEST_ID" --arg prompt "$PROMPT" \
-  '{name:$name,agent:$agent,namespace:$namespace,schedule:$schedule,paused:$paused,zone:$zone,request:$request,prompt:$prompt}'
+  --arg schedule "$SCHEDULE" --arg paused "$PAUSED" --arg zone "$TIME_ZONE" \
+  --arg timeout "$EXECUTION_TIMEOUT" --arg request "$REQUEST_ID" --arg prompt "$PROMPT" \
+  '{name:$name,agent:$agent,namespace:$namespace,schedule:$schedule,paused:$paused,zone:$zone,
+    timeout:$timeout,request:$request,prompt:$prompt}'
 STUB
 claude_entrypoint="$(jq -er '.args[0]' <<<"${claude_container}")"
 shellcheck -s sh - <<<"${claude_entrypoint}"
@@ -443,20 +469,29 @@ reconcile_path=/schedule/reconcile-schedule.sh
 test_reconcile_path="\"\$TEST_RECONCILER\""
 claude_entrypoint="${claude_entrypoint//"${reconcile_path}"/"${test_reconcile_path}"}"
 claude_environment=(JOB_UID=claude-job-1 TEST_RECONCILER="${work}/record-claude-entry.sh")
-for name in AGENT_NAMESPACE TIME_ZONE SCHEDULE_ENTRIES; do
+for name in AGENT_NAMESPACE TIME_ZONE EXECUTION_TIMEOUT SCHEDULE_ENTRIES; do
   value="$(jq -er --arg name "${name}" '.env[] | select(.name == $name).value' <<<"${claude_container}")"
   claude_environment+=("${name}=${value}")
 done
 claude_entries="$(env "${claude_environment[@]}" sh -ec "${claude_entrypoint}")"
+# shellcheck disable=SC2016 # The backticks are literal Markdown in the prompt.
 jq -es '
-  map([.name,.agent,.schedule]) == [
-    ["claude-daily-ai-assistant","agentic-engineer-claude","50 * * * *"],
-    ["claude-agentic-engineer-2","agentic-engineer-claude","20 * * * *"],
-    ["claude-agent-improver","agent-improver-claude","0 0,6,12,18 * * *"]
-  ] and all(.[]; (.name | sub("^claude-"; "")) as $entry |
-    .paused and .zone == "Europe/Copenhagen" and .namespace == "agentic-engineer" and
-    (.request == ("claude-job-1-" + $entry)) and (.prompt | contains($entry)))
-' <<<"${claude_entries}" >/dev/null || fail 'the Claude Job changed a schedule, enabled a dispatch, or lost its task identity'
+  map([.name,.agent,.schedule,.paused]) == [
+    ["claude-daily-ai-assistant","agentic-engineer-claude","50 * * * *","absent"],
+    ["claude-agentic-engineer-2","agentic-engineer-claude","20 * * * *","absent"],
+    ["claude-agent-improver","agent-improver-claude","0 0,6,12,18 * * *","absent"],
+    ["agentic-engineer-claude-subscription","agentic-engineer-claude-subscription","50 * * * *","false"],
+    ["agentic-engineer-2-claude-subscription","agentic-engineer-claude-subscription","20 * * * *","false"],
+    ["agent-improver-claude-subscription","agent-improver-claude-subscription","0 0,6,12,18 * * *","false"]
+  ] and all(.[]; .name as $name | .agent as $agent |
+    (if ($agent | startswith("agent-improver-")) then "Agent Improver" else "Agentic Engineer" end) as $role |
+    .zone == "Europe/Copenhagen" and .namespace == "agentic-engineer" and
+    .request == ("claude-job-1-" + $name) and
+    (.timeout | test("^[0-9]+s$")) and (.timeout | rtrimstr("s") | tonumber) >= 31536000 and
+    (.prompt | contains("devantler-tech " + $role + ":") and contains("`" + $name + "`") and
+      contains("`" + $agent + "`") and contains("LANE_MEMORY_DIR")))
+' <<<"${claude_entries}" >/dev/null ||
+  fail "the Claude Job lost a schedule, its Agent, its create request, its prompt or its unlimited run: ${claude_entries}"
 
 # The approved API state checks use a separate paused schedule with the projected workload token.
 jq -e '
@@ -475,29 +510,6 @@ jq -e '
       .KAGENT_SCHEDULER_USER == "system:serviceaccount:agentic-engineer:schedule" and
       .PROMPT == "Reply with CLAUDE_API_STATE_CANARY_OK exactly. Do not use any tools."))
 ' <<<"${claude_job}" >/dev/null || fail 'the API canary is missing or can start without its projected scheduler identity'
-
-run_claude_probe() {
-  local entry="$1" directory="$2" command
-  # shellcheck disable=SC2016 # The Markdown code fences must stay literal.
-  command="$(jq -er --arg name "claude-${entry}" 'select(.name == $name).prompt' <<<"${claude_entries}" |
-    sed -n '/^```sh$/,/^```$/{ /^```/d; p; }')"
-  [[ -n "${command}" ]] || fail "${entry} is missing the state check"
-  LANE_MEMORY_DIR="${directory}" sh -ec "${command}"
-}
-
-mkdir "${work}/engineer-memory" "${work}/improver-memory"
-first="$(run_claude_probe daily-ai-assistant "${work}/engineer-memory")"
-grep -qx 'previous: none' <<<"${first}" || fail 'a new Engineer store reported an earlier run'
-witness="$(sed -n 's/^current: //p' <<<"${first}")"
-[[ "${witness}" =~ ^daily-ai-assistant\ [a-f0-9]{32}$ ]] || fail 'the first Engineer entry did not write its witness'
-second="$(run_claude_probe agentic-engineer-2 "${work}/engineer-memory")"
-grep -Fqx "previous: ${witness}" <<<"${second}" || fail 'the other Engineer entry did not read the previous witness'
-improver="$(run_claude_probe agent-improver "${work}/improver-memory")"
-grep -qx 'previous: none' <<<"${improver}" || fail 'the Improver reported the Engineer witness'
-improver_witness="$(sed -n 's/^current: //p' <<<"${improver}")"
-[[ "${improver_witness}" =~ ^agent-improver\ [a-f0-9]{32}$ ]] || fail 'the Improver did not write its witness'
-improver_next="$(run_claude_probe agent-improver "${work}/improver-memory")"
-grep -Fqx "previous: ${improver_witness}" <<<"${improver_next}" || fail 'the Improver did not read its own witness'
 
 completed=1
 printf 'agentic-engineer schedule: PASS\n'
