@@ -18,8 +18,9 @@ This stops the agent. It does not end a copy of the sign-in; for that, see *End 
 ## What keeps it in
 
 - **Billing:** the image's `claude` wrapper removes every variable that could choose an API key,
-  another provider or another address, and refuses anything that is not a subscription sign-in. The
-  key kagent requires is random, and the API-credit lane's proxy is not among the addresses this
+  another provider or another address, and refuses anything that is not a subscription sign-in. Of
+  kagent's own settings file it passes on only the hooks and permissions, so no variable or key
+  helper there can bring one back. The key kagent requires is random, and the API-credit lane's proxy is not among the addresses this
   sandbox reaches. Extra usage stays off in the account, so a limit stops a run.
 - **Network:** Substrate's gateway carries only what `agent.yaml` names: Anthropic, GitHub, the sign-in
   store, and the two services of kagent's controller a run needs (`allow-kagent`). No address, no local

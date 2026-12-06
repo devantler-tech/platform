@@ -37,7 +37,8 @@
 # reads it: a variable or helper could choose another provider, key, address,
 # proxy or certificate, and where a turn connects and how it bills stays this
 # wrapper's choice. A setting the project adds later must be added here too.
-# A signed-in run, below, reads the project's settings and nothing else.
+# A signed-in run, below, reads the project's settings, and of kagent's own
+# settings file only its hooks and permissions.
 #
 # A harness that sets LANE_SIGN_IN_URL, even to nothing, runs signed in with the
 # subscription and never bills per token (devantler-tech/monorepo#4940). kagent
@@ -269,12 +270,13 @@ lane_must_be_on() {
 lane_must_be_on
 
 # A signed-in run works like an API-credit run: the same tools, the monorepo's
-# project settings and kagent's own settings file. The sign-in is a variable of
-# the run, the form Anthropic documents for unattended runs; the maintainer chose
-# it on 2026-12-06 and accepts that a run's commands can read it (it can be
-# revoked). Its commands reach only what the Agent's egress policies allow.
-# Only the arguments kagent is known to pass are taken, so none can add
-# arbitrary tools or servers, or end the arguments set below.
+# project settings and the hooks and permissions of kagent's own settings file.
+# The sign-in is a variable of the run, the form Anthropic documents for
+# unattended runs; the maintainer chose it on 2026-12-06 and accepts that a
+# run's commands can read it (it can be revoked). Its commands reach only what
+# the Agent's egress policies allow. Only the arguments kagent is known to pass
+# are taken, so none can add arbitrary tools or servers, or end the arguments set
+# below.
 lane_given=""
 lane_mcp_given=""
 lane_permission_prompt=""
@@ -414,6 +416,20 @@ if [ -n "${lane_memory_mcp_url}${lane_permission_prompt}" ]; then
 fi
 
 lane_prepare_prompt_run
+# Of kagent's own settings file, only its hooks and permissions reach Claude Code:
+# its other settings, such as variables or a key helper, could choose another
+# provider, key or address.
+lane_settings=""
+if [ -n "${lane_given}" ]; then
+  lane_settings="$(mktemp "${TMPDIR:-/tmp}/lane-settings.XXXXXX")"
+  jq -es 'if length == 1 and (.[0] | type) == "object"
+    then .[0] | with_entries(select(.key == "hooks" or .key == "permissions"))
+    else error("not one object") end' "${lane_given}" >"${lane_settings}" 2>/dev/null || {
+    rm -f "${lane_settings}"
+    echo "claude: kagent's settings could not be read; nothing was run" >&2
+    exit 1
+  }
+fi
 
 # Ends the run when it is switched off, and when it cannot keep watch, even when no
 # process can be started any more. Whatever is left of a run that has ended, such as
@@ -452,6 +468,7 @@ lane_watch() {
       kill -KILL "${lane_process##*/}" 2>/dev/null || true
     fi
   done
+  [ -z "${lane_settings}" ] || rm -f "${lane_settings}"
   trap - EXIT
 ) </dev/null >/dev/null 2>&1 &
 
@@ -484,7 +501,7 @@ export npm_config_logs_max=0
 export LANE_RUN="${lane_mark}"
 export CLAUDE_CODE_OAUTH_TOKEN
 set -- /usr/local/libexec/claude-code/claude "$@" --plugin-dir "${plugin}" \
-  --strict-mcp-config --setting-sources project ${lane_given:+--settings "${lane_given}"}
+  --strict-mcp-config --setting-sources project ${lane_settings:+--settings "${lane_settings}"}
 if [ -n "${lane_state_origin}" ]; then
   set -- /usr/local/bin/lane-state "${lane_state_origin}" "$@"
 fi

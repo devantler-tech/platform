@@ -686,14 +686,23 @@ printf '' | PATH="${work}/broken:${PATH}" STUB_DIR="${work}/no-env" STUB_SIGN_IN
 [[ "${status}" != 0 && ! -e "${work}/no-env/args" ]] || fail 'a run started without removing what bills per token'
 address='' call no-address "${sign_in}" -p
 [[ "${status}" != 0 && ! -e "${work}/no-address/env" ]] || fail 'a run started with an empty sign-in address'
-# A signed-in run takes kagent's settings file as it is, like an API-credit run, and reads the
-# project's settings and no other folder's, whatever was asked for.
-printf '{"permissions":{"ask":["AskUserQuestion"]},"hooks":{"PreToolUse":[1]}}' >"${work}/given.json"
+# A signed-in run reads the project's settings and no other folder's, whatever was asked for. Of
+# kagent's settings file it keeps the hooks and permissions: a variable or a key helper there could
+# choose another provider, key or address.
+printf '{"permissions":{"ask":["AskUserQuestion"]},"hooks":{"PreToolUse":[1]},"apiKeyHelper":"echo key",' >"${work}/given.json"
+printf '"env":{"ANTHROPIC_API_KEY":"x","ANTHROPIC_BASE_URL":"http://proxy.test"},"model":"y"}' >>"${work}/given.json"
 call merged "${sign_in}" -p --settings "${work}/given.json" --model x
 [[ "${status}" == 0 ]] || fail "a run with kagent's settings failed: $(cat "${work}/merged/err")"
 if [[ "$(grep '^LANE_RUN=' "${work}/merged/env")" == "$(grep '^LANE_RUN=' "${work}/signed-in/env")" ]]; then fail 'two runs have the same mark'; fi
-[[ "$(args merged)" == "-p|--model|x|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|--settings|${work}/given.json|" ]] ||
-  fail "a run got other settings: $(args merged)"
+merged="-p|--model|x|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|--settings|${work}/tmp/lane-settings."
+[[ "$(args merged)" == "${merged}"* ]] || fail "a run got other settings: $(args merged)"
+[[ "$(jq -cS . "${work}/merged/settings")" == '{"hooks":{"PreToolUse":[1]},"permissions":{"ask":["AskUserQuestion"]}}' ]] ||
+  fail "more of kagent's settings than its hooks and permissions reached Claude Code: $(cat "${work}/merged/settings")"
+for given in '[{"hooks":{}}]' '"hooks"' '{"hooks":'; do
+  printf '%s' "${given}" >"${work}/bad.json"
+  call bad-settings "${sign_in}" -p --settings "${work}/bad.json"
+  [[ "${status}" != 0 && ! -e "${work}/bad-settings/env" ]] || fail "a run started with kagent's settings ${given}"
+done
 call sources "${sign_in}" -p --setting-sources project --strict-mcp-config --model x --setting-sources user,project,local
 [[ "$(args sources)" == "-p|--model|x|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
   fail "a signed-in run reads the settings of another folder: $(args sources)"
