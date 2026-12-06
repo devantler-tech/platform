@@ -142,27 +142,13 @@ if ! yq -N -o=json -I0 '
   fail 'the rendered nightly volume policy must exist in Velero'
 fi
 
+# OpenBao's unseal key and root token are locked in the recovery bucket
+# instead of Velero, so no separate Secrets-only schedule may come back.
 if ! yq -N -o=json -I0 '
   select(.kind == "HelmRelease" and .metadata.namespace == "velero" and .metadata.name == "velero") |
-  .spec.values.schedules."openbao-recovery-keys"
-' "${rendered_controllers}" | jq -e -s '
-  . == [{
-    disabled: false,
-    schedule: "10 6 * * *",
-    useOwnerReferencesInBackup: false,
-    template: {
-      ttl: "336h",
-      storageLocation: "default",
-      includedNamespaces: ["openbao"],
-      includedResources: ["secrets"],
-      includeClusterResources: false,
-      snapshotVolumes: false,
-      snapshotMoveData: false,
-      defaultVolumesToFsBackup: false
-    }
-  }]
-' >/dev/null; then
-  fail 'the production OpenBao key backup must use the independent Secrets-only schedule'
+  .spec.values.schedules | keys
+' "${rendered_controllers}" | jq -e -s '. == [["daily-full"]]' >/dev/null; then
+  fail 'the production Velero release must schedule only the nightly full backup'
 fi
 
 # A rebuild creates Flux and its configuration from Git and the bootstrap, so

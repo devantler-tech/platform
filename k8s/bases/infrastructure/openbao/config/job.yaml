@@ -12,7 +12,8 @@
 #                    snapshot exists in the local restore directory, it restores
 #                    the newest snapshot automatically instead of aborting
 #                    (docs/dr/openbao.md).
-#   2. store-keys  — persists unseal key + root token in a K8s Secret
+#   2. store-keys  — persists unseal key + root token in a K8s Secret and
+#                    labels it so Velero leaves it out of every backup
 #
 # Main container (vault-config):
 #   1. Enables KV v2 secrets engine
@@ -28,9 +29,10 @@
 # so no runtime step is needed here for auditing.
 #
 # On fresh install the init containers auto-initialize the vault and create
-# the openbao-unseal Secret. On Velero restore the Secret and PVC are both
-# restored, so the postStart hook on the server pod already unseals — the
-# init containers detect this and skip initialization.
+# the openbao-unseal Secret. Velero never backs the Secret up: a rebuild
+# recreates it from the locked copy in the recovery bucket
+# (scripts/open-openbao-unseal-copy.sh, docs/dr/openbao.md) before this Job
+# runs, and the init containers then restore the matching raft snapshot.
 #
 # Safe to re-run — every step checks state before writing.
 apiVersion: batch/v1
@@ -494,20 +496,20 @@ spec:
               else
                 echo "Vault is already initialized."
 
-                # Copy keys from the mounted Secret (Velero restore or previous init)
+                # Copy keys from the mounted Secret (locked-copy restore or previous init)
                 if [ -f /openbao/unseal/unseal-key ] && [ -f /openbao/unseal/root-token ]; then
                   cat /openbao/unseal/unseal-key > /shared/unseal-key
                   cat /openbao/unseal/root-token > /shared/root-token
                 elif [ -f /openbao/unseal/unseal-key ]; then
                   echo "WARNING: unseal-key present but root-token missing from openbao-unseal Secret."
-                  echo "Restore the Secret from Velero backup or delete it and re-initialize."
+                  echo "Recreate the Secret from its locked copy (docs/dr/openbao.md) or delete it and re-initialize."
                   cat /openbao/unseal/unseal-key > /shared/unseal-key
                 fi
               fi
 
               if [ ! -f /shared/unseal-key ]; then
                 echo "ERROR: vault is initialized but no unseal key is available."
-                echo "Restore the openbao-unseal Secret from Velero backup or re-initialize."
+                echo "Recreate the openbao-unseal Secret from its locked copy (docs/dr/openbao.md) or re-initialize."
                 exit 1
               fi
               UNSEAL_KEY=$(cat /shared/unseal-key)
@@ -598,6 +600,15 @@ spec:
                 echo "Secret openbao-unseal created."
               else
                 echo "Vault was already initialized — no new keys to store."
+              fi
+              # Keep the keys out of Velero on every run, including a Secret
+              # a rebuild or an older init created without the label. The
+              # locked copy in the recovery bucket replaces the backup
+              # (scripts/lock-openbao-unseal-key.sh, docs/dr/openbao.md).
+              if kubectl -n openbao get secret openbao-unseal -o name >/dev/null 2>&1; then
+                kubectl -n openbao label secret openbao-unseal \
+                  velero.io/exclude-from-backup=true --overwrite >/dev/null
+                echo "Secret openbao-unseal is excluded from Velero backups."
               fi
       containers:
         - name: vault-config

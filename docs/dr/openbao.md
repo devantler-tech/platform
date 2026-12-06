@@ -34,7 +34,10 @@ recoverable:
    keys are locked pairs with the older copy and will not unseal. A snapshot
    is only usable together with the keys that were current when it was taken:
    the newest copy stored at or before the snapshot's time.
-   `scripts/open-openbao-unseal-copy.sh` opens that copy.
+   `scripts/open-openbao-unseal-copy.sh` opens that copy. The locked copies
+   are the only backup of the keys: the `vault-config` Job and the rebuild
+   label the Secret `velero.io/exclude-from-backup=true`, so no Velero backup
+   holds them.
 3. **The `vault-config` Job** — auto-initializes OpenBao on fresh clusters,
    auto-unseals on restarts, and **auto-restores**: when no pod reports an
    initialized barrier but `openbao-unseal` still holds keys AND a snapshot
