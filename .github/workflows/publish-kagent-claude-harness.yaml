@@ -128,7 +128,8 @@ jobs:
               exit 1
             fi
             test "${refusal}" = "codex: a state store requires a bound role and a configured origin"
-            test ! -e /opt/kagent-lane/kubeconfig
+            test "${KUBECONFIG}" = /opt/kagent-lane/kubeconfig
+            test "$(kubectl config view -o jsonpath="{.contexts[*].context.cluster}")" = prod
             test ! -e /opt/agent-plugins
             test -z "${OPENAI_API_KEY:-}"
             test -z "${ANTHROPIC_API_KEY:-}"'
@@ -145,7 +146,8 @@ jobs:
             done
             test "$(go env GOTOOLCHAIN)" = local
             test -z "${OPENAI_API_KEY:-}${ANTHROPIC_API_KEY:-}${GH_TOKEN:-}"
-            test ! -e /opt/kagent-lane/kubeconfig
+            test "${KUBECONFIG}" = /opt/kagent-lane/kubeconfig
+            test "$(kubectl config view -o jsonpath="{.contexts[*].context.cluster}")" = prod
             test ! -e /opt/agent-plugins'
 
       - name: Set up the repository Go toolchain
