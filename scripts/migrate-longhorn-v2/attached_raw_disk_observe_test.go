@@ -16,21 +16,28 @@ type attachedObservationReader struct {
 	nativeReplicaReader
 	t           *testing.T
 	boot, final string
+	reads       int
+	changedDisk bool
 }
 
 func (r attachedObservationReader) BootID(context.Context) (string, error) {
 	return r.final, nil
 }
 
-func (r attachedObservationReader) ListAttachedDisk(_ context.Context, handle string, sources []string, minimum uint64) (longhorninventory.AttachedDiskReport, longhorninventory.AttachedDiskIdentity, error) {
+func (r *attachedObservationReader) ListAttachedDisk(_ context.Context, handle string, sources []string, minimum uint64) (longhorninventory.AttachedDiskReport, longhorninventory.AttachedDiskIdentity, error) {
 	if handle != "121" || !slices.Equal(sources, []string{"120"}) || minimum != 160_000_000_000 {
 		r.t.Fatal("native device read lost the provider identity, source exclusion or requested size")
 	}
+	r.reads++
+	device := "/dev/vdf"
+	if r.reads > 1 && r.changedDisk {
+		device = "/dev/vdg"
+	}
 	return longhorninventory.AttachedDiskReport{SizeBytes: minimum, SectorSize: 512, Digest: strings.Repeat("a", 64)},
-		longhorninventory.AttachedDiskIdentity{DevPath: "/dev/vdf", BootID: r.boot}, nil
+		longhorninventory.AttachedDiskIdentity{DevPath: device, BootID: r.boot}, nil
 }
 
-func TestAttachedDiskObservationBindsTheFinalNativeBoot(t *testing.T) {
+func TestAttachedDiskObservationBindsTheFinalNativeIdentity(t *testing.T) {
 	const source = "acef1536f21e1b8cf32d62c6045fc989fa8e55d6"
 	const boot = "b4a63013-08ed-4bbf-9954-760fd678ed3f"
 	const machine = "f1b3a5cc-85f6-4f2c-9e90-0c8b3ab3d2c1"
@@ -39,9 +46,11 @@ func TestAttachedDiskObservationBindsTheFinalNativeBoot(t *testing.T) {
 	const token = "synthetic-provider-token"
 	for _, trial := range []struct {
 		name, finalBoot string
+		changedDisk     bool
 	}{
-		{"stable native boot", boot},
-		{"new native boot before Kubernetes catches up", "303f5144-509c-4caf-bb76-7f6d63ade82a"},
+		{name: "stable native identity", finalBoot: boot},
+		{name: "new native boot before Kubernetes catches up", finalBoot: "303f5144-509c-4caf-bb76-7f6d63ade82a"},
+		{name: "same boot but changed native device", finalBoot: boot, changedDisk: true},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
 			nodeReads, providerReads, sourceReads, closes := 0, 0, 0, 0
@@ -88,7 +97,7 @@ func TestAttachedDiskObservationBindsTheFinalNativeBoot(t *testing.T) {
 				if actual != address {
 					t.Fatal("native reader selected a different worker")
 				}
-				return attachedObservationReader{t: t, boot: boot, final: trial.finalBoot}, func() error {
+				return &attachedObservationReader{t: t, boot: boot, final: trial.finalBoot, changedDisk: trial.changedDisk}, func() error {
 					closes++
 					return nil
 				}, nil
@@ -98,12 +107,12 @@ func TestAttachedDiskObservationBindsTheFinalNativeBoot(t *testing.T) {
 			if nodeReads != 2 || providerReads != 2 || sourceReads != 2 || closes != 1 {
 				t.Fatalf("incomplete native read bracket: node=%d provider=%d sources=%d closes=%d, error=%v", nodeReads, providerReads, sourceReads, closes, err)
 			}
-			if trial.finalBoot == boot {
+			if trial.finalBoot == boot && !trial.changedDisk {
 				if err != nil || report.SizeBytes != 160_000_000_000 {
 					t.Fatalf("stable provider and native witnesses failed: %v", err)
 				}
 			} else if err == nil || report != (longhorninventory.AttachedDiskReport{}) {
-				t.Fatal("a native reboot with stale Kubernetes status returned an attached disk witness")
+				t.Fatal("a changed native disk or boot returned an attached disk witness")
 			}
 		})
 	}

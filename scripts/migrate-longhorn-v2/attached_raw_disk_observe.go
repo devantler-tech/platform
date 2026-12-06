@@ -72,9 +72,10 @@ func observeOwnedAttachedRawDisk(ctx context.Context, c client, factory inventor
 	if !ok {
 		return zero, errAttachedRawDisk
 	}
-	report, identity, err := reader.ListAttachedDisk(ctx, handle, before, uint64(plan.SizeGB)*1_000_000_000)
+	minimum := uint64(plan.SizeGB) * 1_000_000_000
+	report, identity, err := reader.ListAttachedDisk(ctx, handle, before, minimum)
 	if err != nil || identity.BootID != boot || !retentionDigest.MatchString(report.Digest) ||
-		report.SizeBytes < uint64(plan.SizeGB)*1_000_000_000 || report.SizeBytes > uint64(plan.SizeGB)<<30 ||
+		report.SizeBytes < minimum || report.SizeBytes > uint64(plan.SizeGB)<<30 ||
 		!providerDiskPath.MatchString(identity.DevPath) {
 		return zero, errAttachedRawDisk
 	}
@@ -96,6 +97,12 @@ func observeOwnedAttachedRawDisk(ctx context.Context, c client, factory inventor
 	}
 	after, err := c.readAttachedProviderSources(ctx, handle)
 	if err != nil || !slices.Equal(before, after) || sourceCurrent(ctx, c.run, source) != nil {
+		return zero, errAttachedRawDisk
+	}
+	// An unchanged boot does not prove that the device and its holders stayed
+	// unchanged while the provider and Kubernetes reports were refreshed.
+	finalReport, finalIdentity, err := reader.ListAttachedDisk(ctx, handle, after, minimum)
+	if err != nil || finalReport != report || finalIdentity != identity {
 		return zero, errAttachedRawDisk
 	}
 	// Kubernetes can briefly report the previous boot after Talos has restarted.
