@@ -3,7 +3,8 @@ package main
 import "testing"
 
 func TestElasticEnrollmentRequiresProtectedEmptyLocalStorage(t *testing.T) {
-	for _, lack := range []string{"", "provider", "scale down", "disk shape", "raw UUID", "existing replicas", "active evacuation", "old retirement taint", "different node"} {
+	for _, lack := range []string{"", "provider", "scale down", "disk shape", "raw UUID", "existing replicas",
+		"scheduled backing image", "missing replica schedule", "active evacuation", "old retirement taint", "different node"} {
 		t.Run(lack, func(t *testing.T) {
 			e := elasticEvacuationFixture()
 			node, storage := e.Storage.nodes[0], e.Storage.storageNodes[3]
@@ -21,7 +22,8 @@ func TestElasticEnrollmentRequiresProtectedEmptyLocalStorage(t *testing.T) {
 			}
 			nodeStatus["conditions"] = conditions
 			valueObject(storage, "spec")["disks"] = blockDisks()
-			status := object{"diskUUID": "aabbccdd-1111-4444-8444-111111111111", "storageScheduled": float64(0), "scheduledReplica": object{}}
+			status := object{"diskUUID": "aabbccdd-1111-4444-8444-111111111111", "storageScheduled": float64(0),
+				"scheduledReplica": object{}, "scheduledBackingImage": object{}}
 			storage["status"] = object{"diskStatus": object{"longhorn-v2": status}}
 			partition := func(name, path, mapper, uuid string, bytes float64) object {
 				return object{
@@ -45,6 +47,10 @@ func TestElasticEnrollmentRequiresProtectedEmptyLocalStorage(t *testing.T) {
 				valueObject(raw, "spec")["partitionUUID"] = text(ephemeral, "spec", "partitionUUID")
 			case "existing replicas":
 				valueObject(e.Storage.replicas[0], "spec")["nodeID"] = elasticTestNode
+			case "scheduled backing image":
+				status["scheduledBackingImage"] = object{"pending-backing-image": float64(1)}
+			case "missing replica schedule":
+				delete(status, "scheduledReplica")
 			case "active evacuation":
 				valueObject(node, "metadata", "annotations")[elasticEvacuationOwner] = "evacuation-owner"
 			case "old retirement taint":

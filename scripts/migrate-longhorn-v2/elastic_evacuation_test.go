@@ -35,6 +35,10 @@ func elasticEvacuationFixture() elasticEvacuation {
 		"allowScheduling": false, "evictionRequested": true,
 		"disks": object{"raw": object{"allowScheduling": false, "diskType": "block"}},
 	}
+	storage["status"] = object{"diskStatus": object{"raw": object{
+		"diskUUID": "aabbccdd-1111-4444-8444-111111111111", "storageScheduled": float64(0),
+		"scheduledReplica": object{}, "scheduledBackingImage": object{},
+	}}}
 	s.storageNodes = append(s.storageNodes, storage)
 	s.orphans, s.pods = []object{}, []object{}
 	for _, objects := range [][]object{s.volumes, s.replicas, s.engines} {
@@ -68,6 +72,27 @@ func setElasticServiceBaseline(e elasticEvacuation, routes []elasticServiceRoute
 func TestElasticEvacuationRequiresBothFencesAndThreeCopies(t *testing.T) {
 	for label, change := range map[string]func(*elasticEvacuation){
 		"complete": func(*elasticEvacuation) {},
+		"unreported scheduled replica": func(e *elasticEvacuation) {
+			disk := valueObject(uniqueOpenBaoObject(e.Storage.storageNodes, e.Target.Node), "status", "diskStatus", "raw")
+			disk["scheduledReplica"] = object{"pending-replica": float64(1)}
+		},
+		"unreported scheduled backing image": func(e *elasticEvacuation) {
+			disk := valueObject(uniqueOpenBaoObject(e.Storage.storageNodes, e.Target.Node), "status", "diskStatus", "raw")
+			disk["scheduledBackingImage"] = object{"pending-backing-image": float64(1)}
+		},
+		"missing backing image status": func(e *elasticEvacuation) {
+			disk := valueObject(uniqueOpenBaoObject(e.Storage.storageNodes, e.Target.Node), "status", "diskStatus", "raw")
+			delete(disk, "scheduledBackingImage")
+		},
+		"scheduled storage remains": func(e *elasticEvacuation) {
+			disk := valueObject(uniqueOpenBaoObject(e.Storage.storageNodes, e.Target.Node), "status", "diskStatus", "raw")
+			disk["storageScheduled"] = float64(1)
+		},
+		"unmatched disk status": func(e *elasticEvacuation) {
+			statuses := valueObject(uniqueOpenBaoObject(e.Storage.storageNodes, e.Target.Node), "status", "diskStatus")
+			statuses["old-disk"] = statuses["raw"]
+			delete(statuses, "raw")
+		},
 		"provider deletion opens": func(e *elasticEvacuation) {
 			valueObject(e.Servers[0], "protection")["delete"] = false
 		},

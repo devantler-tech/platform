@@ -51,6 +51,9 @@ func verifyElasticEvacuation(observed elasticEvacuation) error {
 	if nodeErr != nil || storageErr != nil || !elasticWorkerFenced(node, longhorn, target, group[2]) {
 		return errors.New("the same Ready elastic worker must retain both scheduling fences")
 	}
+	if !elasticNodeDiskScheduleEmpty(longhorn) {
+		return errors.New("every retiring disk must report an empty replica and backing image schedule")
+	}
 	for name, peer := range nodes {
 		if name == target.Node {
 			continue
@@ -150,6 +153,28 @@ func elasticWorkerFenced(node, longhorn object, target elasticEvacuationTarget, 
 		rawDisk = rawDisk || text(disk, "diskType") == "block"
 	}
 	return rawDisk
+}
+
+func elasticNodeDiskScheduleEmpty(node object) bool {
+	disks := valueObject(node, "spec", "disks")
+	statuses := valueObject(node, "status", "diskStatus")
+	if len(disks) == 0 || len(disks) != len(statuses) {
+		return false
+	}
+	for name := range disks {
+		status := valueObject(statuses, name)
+		if !isolationUID.MatchString(text(status, "diskUUID")) || !elasticDiskScheduleEmpty(status) {
+			return false
+		}
+	}
+	return true
+}
+
+func elasticDiskScheduleEmpty(status object) bool {
+	replicas, hasReplicas := status["scheduledReplica"].(object)
+	backingImages, hasBackingImages := status["scheduledBackingImage"].(object)
+	return hasReplicas && hasBackingImages && len(replicas) == 0 && len(backingImages) == 0 &&
+		status["storageScheduled"] == float64(0)
 }
 
 func hasElasticRetirementTaint(node object, uid string) bool {

@@ -68,7 +68,7 @@ func verifyElasticEnrollment(target elasticEvacuationTarget, s inventory, server
 	diskUUID := text(status, "diskUUID")
 	if len(disks) != 0 || len(diskStatuses) != 0 {
 		if !reviewedBlockDisks(disks) || len(diskStatuses) != 1 || !isolationUID.MatchString(diskUUID) ||
-			value(status, "storageScheduled") != float64(0) || !absentOrEmptyMap(value(status, "scheduledReplica")) {
+			!elasticDiskScheduleEmpty(status) {
 			return result, errElasticEnrollment
 		}
 	}
