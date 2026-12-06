@@ -58,7 +58,8 @@ case "${1}" in
             ;;
           *' claude '*)
             if [[ "${ADOPTION_PHASE}" == after-reconcile || "${ADOPTION_CASE}" == already-released-protection ||
-              "${ADOPTION_CASE}" == apps-*-existing-protection || "${ADOPTION_CASE}" == blocked-*-protection ]]; then
+              "${ADOPTION_CASE}" == apps-*-existing-protection || "${ADOPTION_CASE}" == blocked-*-protection ||
+              "${ADOPTION_CASE}" == infrastructure-rollback-*-protection ]]; then
               harness_uid=harness-uid
               if [[ "${ADOPTION_CASE}" == replaced-protection ]]; then harness_uid=changed-uid; fi
               jq -n --arg uid "${harness_uid}" --arg test "${ADOPTION_CASE}" '
@@ -66,7 +67,8 @@ case "${1}" in
                  metadata:{name:"claude", uid:$uid, labels:{"kustomize.toolkit.fluxcd.io/namespace":"flux-system",
                                                             "kustomize.toolkit.fluxcd.io/name":"infrastructure"}}} |
                 if $test=="unowned-protection" then del(.metadata.labels)
-                elif $test=="still-protected-protection" or $test=="blocked-still-protected-protection" then
+                elif ["still-protected-protection", "blocked-still-protected-protection",
+                      "infrastructure-rollback-still-protected-protection"] | index($test) != null then
                   .metadata.annotations={"kustomize.toolkit.fluxcd.io/prune":"disabled"}
                 else . end' |
                 "${REAL_KUBECTL}" patch --local --type=merge -p '{}' -f - -o "${@: -1}"
@@ -91,7 +93,10 @@ case "${1}" in
             verify:{provider:(if $test=="blocked-unverified-protection" then "generic" else "cosign" end)}},
             status:{observedGeneration:1, artifact:{revision:$revision},
             conditions:[{type:"SourceVerified",status:$signature,observedGeneration:$signature_generation},
-                        {type:"Ready",status:"True",observedGeneration:1}]}}'
+                        {type:"Ready",status:"True",observedGeneration:1}]}} |
+          if $test=="infrastructure-rollback-stale-source-protection" then
+            .status.conditions[0].observedGeneration=0
+          else . end'
         ;;
       *' get kustomizations.kustomize.toolkit.fluxcd.io '*)
         jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" '
@@ -118,7 +123,8 @@ case "${1}" in
                 (if $test=="missing-store" and $stage=="infrastructure" then
                   {id:"agentic-engineer_role-store__Service"}
                 elif ($test=="previous-owner-protection" or $test=="apps-duplicate-existing-protection" or
-                  $test=="blocked-duplicate-protection") and $stage=="apps" then
+                  $test=="blocked-duplicate-protection" or $test=="infrastructure-rollback-duplicate-protection") and
+                  $stage=="apps" then
                   {id:"agentic-engineer_claude_api.kagent.dev_Harness"}
                 elif ($test|endswith("protection")) and $stage=="infrastructure" then
                   {id:"agentic-engineer_claude_api.kagent.dev_Harness"}
@@ -143,6 +149,27 @@ case "${1}" in
                     observedGeneration:(if $test=="blocked-controller-health-stale-protection" then 1 else 2 end)}]
                 end
               else . end
+            elif ($test|startswith("infrastructure-rollback-")) then
+              "latest@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as $prior |
+              if $stage=="infrastructure-controllers" then
+                if $test=="infrastructure-rollback-stale-controller-protection" then
+                  .status.lastAppliedRevision=$prior
+                else . end
+              else
+                .spec.dependsOn=[{name:(if $stage=="infrastructure" then "infrastructure-controllers" else "infrastructure" end)}] |
+                .status.lastAppliedRevision=$prior |
+                .status.conditions=[{type:"Ready",status:"False",observedGeneration:2}] |
+                if $stage=="infrastructure" then
+                  .status.conditions[0].reason=(if $test=="infrastructure-rollback-after-apply-protection"
+                    then "HealthCheckFailed" else "ReconciliationFailed" end) |
+                  .status.conditions[0].message=(if $test=="infrastructure-rollback-unmatched-error-protection"
+                    then "apply failed" else "Deployment/test/canary dry-run failed: admission denied" end)
+                else
+                  .status.lastAttemptedRevision=(if $test=="infrastructure-rollback-apps-attempted-protection"
+                    then $revision else $prior end) |
+                  .status.conditions[0].reason="DependencyNotReady"
+                end
+              end
             else . end))}'
         ;;
       *' get configmap longhorn-v2-codex-sign-in '*)
@@ -219,6 +246,27 @@ for bad in blocked-mixed-protection blocked-duplicate-protection blocked-stale-p
     exit 1
   fi
 done
+
+if GITHUB_EVENT_NAME=merge_group GITHUB_JOB=deploy-prod GITHUB_WORKFLOW_REF=devantler-tech/platform/.github/workflows/ci.yaml@refs/heads/main \
+  verify before-publish infrastructure-rollback-existing-protection; then
+  printf 'Accepted the infrastructure rollback state during a normal deployment\n' >&2
+  exit 1
+fi
+
+verify_recovery() {
+  GITHUB_EVENT_NAME=workflow_dispatch GITHUB_JOB=deploy-prod \
+    GITHUB_WORKFLOW_REF=devantler-tech/platform/.github/workflows/cd.yaml@refs/heads/main verify "$@"
+}
+
+verify_recovery before-publish infrastructure-rollback-existing-protection
+verify after-reconcile already-released-protection
+for bad in still-protected stale-source stale-controller after-apply unmatched-error apps-attempted duplicate; do
+  if verify_recovery before-publish "infrastructure-rollback-${bad}-protection"; then
+    printf 'Accepted invalid infrastructure rollback evidence: %s\n' "${bad}" >&2
+    exit 1
+  fi
+done
+
 for bad in no-final-owner new-uid; do
   if verify after-reconcile "${bad}"; then
     printf 'Accepted invalid adoption readback: %s\n' "${bad}" >&2

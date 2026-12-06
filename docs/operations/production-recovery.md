@@ -8,6 +8,12 @@ The shared deployment checks freshness before changing production. Disaster reco
 
 The production lock, artifact evidence checks, rollout guards and orphaned-object check remain required. Freshness is checked at each boundary; the GitHub ref read and registry promotion are separate operations. A passing freshness check does not replace the exact published-revision convergence receipt or prove cleanup succeeded.
 
+## Recover after infrastructure rejects a candidate during dry run
+
+The handoff guard can refuse the automatic heal even though the previous infrastructure and Apps inventories are intact. Check Flux for a verified candidate source, controllers Ready at that candidate, infrastructure reporting a dry-run failure while retaining its prior applied revision, and Apps blocked on that same prior revision.
+
+After speculative deployments have drained or production is held, dispatch **CD** on current `main`. That job can use the prior inventory for an existing agent object whose ownership has already settled and whose pruning protection has already been removed. The guard still checks the exact owner and preserves its UID across reconciliation. Verify all three roots apply the newly published digest and return to Ready before releasing a hold or retrying the failed candidate.
+
 ## Hold production without wedging the deploy lane
 
 Never hold production with a required reviewer, or any other approval, on the `prod` environment.
