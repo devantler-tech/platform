@@ -1,0 +1,20 @@
+# The model a subscription run asks for. It names no address: a run that signs
+# in with the plan talks to the plan's own service (chatgpt.com), because the
+# harness replaces the provider kagent names with OpenAI's own for that run
+# (scripts/kagent-harness/cmd/lane-state/signin.go). kagent requires an API key
+# Secret: this one is random and never valid, so a request that reached the
+# per-token API would be refused, never billed. The plan's first run shows
+# which models it serves.
+apiVersion: api.kagent.dev/v1alpha3
+kind: ModelConfig
+metadata:
+  name: openai-subscription
+  namespace: agentic-engineer
+spec:
+  provider: OpenAI
+  model: gpt-6.2-sol
+  apiKeySecret: model-placeholder
+  apiKeySecretKey: api-key
+  openAI:
+    apiFormat: responses
+    reasoningEffort: high

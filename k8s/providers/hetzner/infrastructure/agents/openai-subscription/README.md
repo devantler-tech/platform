@@ -1,0 +1,74 @@
+# The OpenAI subscription
+
+Codex in kagent, signed in with the ChatGPT plan and never billed per token (devantler-tech/monorepo#4853,
+ADR 0015). Two Agents, `agentic-engineer-openai-subscription` and `agent-improver-openai-subscription`, share
+one template and the OpenAI providers' harness, `openai` ([harness-openai.yaml](../harness-openai.yaml)), and run
+on their kagent schedules ([agent-schedules](../../../apps/agent-schedules/)). The maintainer chose to run it on
+the public repositories too (6 December 2026), although OpenAI's guide for unattended Codex sign-ins is written
+for private automation.
+
+The schedules are paused until the sign-in is stored and the plan's limits have reset. Then they run at the low
+pace of the other providers: the Engineer every three hours at `:35` from 01:35, and the Improver at 03:05 and
+15:05 (Europe/Copenhagen).
+
+## Stop it
+
+Set both schedules' `paused` to `true` in
+[job-schedule-agents.yaml](../../../apps/agent-schedules/job-schedule-agents.yaml), and cancel a run under way
+in kagent's UI. A run cannot start without the sign-in, so ending the sign-in (*End the sign-in*) stops the
+lane too.
+
+## What keeps it in
+
+- **Billing:** the ModelConfig names no address, and its key is random and never valid, so a request that
+  reached OpenAI's per-token API would be refused. A subscription run uses OpenAI's own provider with the
+  plan's sign-in in place of the one kagent names ([lane-state](../../../../../../scripts/kagent-harness/cmd/lane-state/signin.go)).
+  The API's model proxy is not among the addresses its Agents reach.
+- **Network:** Substrate's gateway carries only what the Agents' egress policies name: the plan's sign-in and
+  Codex service (`chatgpt.com`, `auth.openai.com`), the sign-in store, GitHub, the read-only cluster view and
+  the role's memory store.
+- **Sign-in:** one copy, in the store `openai-sign-in` in `kagent-credentials`, whose Secrets kagent has no
+  right to read. Only Substrate's gateway may connect to the store, for an agent whose egress policy names it.
+  A run takes the store's lease for the whole run, before the role's memory lease, so the Engineer and the
+  Improver never use one sign-in at once. Codex refreshes the sign-in in place, and the refresh token it
+  replaces can never be used again, so the run saves the refreshed one back under its lease on every outcome,
+  and removes it from the run's files.
+- **Seed:** the store takes a new sign-in from OpenBao only when it differs from the last one it took. It
+  records which one in a file the runs cannot reach, so a restart never puts back a copy a run has already
+  spent. Reloader restarts the store when a new sign-in arrives.
+
+## What cannot be prevented
+
+- The sign-in is in the run's files while the run is under way, so a command the run is talked into can read
+  it and send it to a host the gateway allows. End it as under *End the sign-in* if that is ever suspected.
+- If something kills a run outright after Codex refreshed the sign-in but before the run saved it, the only
+  valid copy stays in that run's files, and the next run restores the spent one. The plan then needs a new
+  sign-in (*Give it its sign-in*).
+- A store restart while a run is under way releases that run's lease, and the run cannot save its refreshed
+  sign-in. Restart it only for a new sign-in.
+- GitHub is a listed host, and the plan's service can fetch addresses for a run, so what a run knows could
+  leave that way, as with every provider.
+
+## Give it its sign-in
+
+Only the maintainer does this, on his own machine. Until then the store holds no sign-in and every run of
+these Agents fails before Codex starts.
+
+1. Check in the ChatGPT account that no paid Codex credits can be bought automatically.
+2. In a terminal: `export CODEX_HOME="$(mktemp -d)"` and `codex login`, and approve it in the browser.
+3. In OpenBao, store the contents of `$CODEX_HOME/auth.json` at `secret/apps/kagent/openai-sign-in`, property
+   `auth.json`. Never paste it anywhere else.
+4. Delete the folder (`rm -rf "$CODEX_HOME"`), and never use that copy again: the store's copy is the only one,
+   and two copies that refresh apart end each other.
+5. Say that it is there. The External Secret that brings it into the cluster merges then, not before: one
+   without its value would hold up production deploys. Then unpause the schedules once the plan's limits allow.
+
+A new sign-in follows the same steps. The store takes it at its next restart, which Reloader starts within
+about ten minutes.
+
+## End the sign-in
+
+1. Pause the schedules, as under *Stop it*.
+2. Take the External Secret out of Git, then delete the Secret `openai-sign-in` it made in
+   `kagent-credentials`, the store's copy (`sign-in/auth.json` on its volume) and the value in OpenBao.
+3. In the ChatGPT account, sign out of all sessions.

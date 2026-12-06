@@ -483,7 +483,9 @@ jq -es '
     ["agentic-engineer-claude-subscription","agentic-engineer-claude-subscription","50 */3 * * *","false"],
     ["agent-improver-claude-subscription","agent-improver-claude-subscription","0 6,18 * * *","false"],
     ["agentic-engineer-openai-api","agentic-engineer-openai-api","20 2,5,8,11,14,17,20,23 * * *","false"],
-    ["agent-improver-openai-api","agent-improver-openai-api","0 9,21 * * *","false"]
+    ["agent-improver-openai-api","agent-improver-openai-api","0 9,21 * * *","false"],
+    ["agentic-engineer-openai-subscription","agentic-engineer-openai-subscription","35 1,4,7,10,13,16,19,22 * * *","true"],
+    ["agent-improver-openai-subscription","agent-improver-openai-subscription","5 3,15 * * *","true"]
   ] and all(.[]; .name as $name | .agent as $agent |
     (if ($agent | startswith("agent-improver-")) then "Agent Improver" else "Agentic Engineer" end) as $role |
     (if ($agent | startswith("agent-improver-")) then "agent-improver" else "agentic-engineer" end) as $id |

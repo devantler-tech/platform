@@ -675,6 +675,7 @@ jobs:
               - 'scripts/tests/test-agentic-engineer-lane-store-gateway.sh'
               - 'scripts/tests/test-agentic-engineer-cluster-reader.sh'
               - 'scripts/tests/test-claude-engineer-lane.sh'
+              - 'scripts/tests/test-openai-subscription-lane.sh'
               - 'scripts/tests/test-codex-engineer-lane.sh'
               - 'scripts/tests/test-verify-agent-flux-handoff.sh'
               - 'scripts/verify-agent-flux-handoff.sh'
@@ -2858,6 +2859,14 @@ jobs:
         run: |
           shellcheck scripts/tests/test-claude-engineer-lane.sh
           bash scripts/tests/test-claude-engineer-lane.sh
+
+      - name: 🤖 Validate the OpenAI subscription lane
+        if: needs.changes.outputs.k8s == 'true'
+        # Checks the lane's rendered limits, and runs its sign-in store: the seed
+        # step takes a new sign-in once, and a run saves the one Codex refreshed.
+        run: |
+          shellcheck scripts/tests/test-openai-subscription-lane.sh
+          bash scripts/tests/test-openai-subscription-lane.sh
 
       - name: 🤖 Validate the Codex engineer lane
         if: needs.changes.outputs.k8s == 'true'
