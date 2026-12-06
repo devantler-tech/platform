@@ -1,7 +1,10 @@
 // Package velerotransfer_test runs the Velero transfer-pod scheduling policy
 // through the Kubernetes admission engine's own CEL compiler and JSON patcher.
 // The input pod has the shape Velero v1.18.4 creates in
-// pkg/exposer/pod_volume.go (createHostingPod), after API defaulting.
+// pkg/exposer/pod_volume.go (createHostingPod), after API defaulting and the
+// DefaultTolerationSeconds admission plugin. Like the API server, the tests
+// hand admission a typed Pod and share one versioned object between the match
+// conditions and the patch.
 package velerotransfer_test
 
 import (
@@ -11,8 +14,9 @@ import (
 	"reflect"
 	"testing"
 
-	corev1 "k8s.io/api/core/v1"
 	registration "k8s.io/api/admissionregistration/v1"
+	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -32,6 +36,7 @@ const (
 	nodeAgentSA = "system:serviceaccount:velero:velero-server"
 	sourceNode  = "worker-2"
 	pvbName     = "daily-full-20261206021700-abcde"
+	pvbUID      = "11111111-1111-4111-8111-111111111111"
 )
 
 var (
@@ -52,7 +57,8 @@ func manifest(t *testing.T, file string, out any) {
 
 // transferPod mirrors the pod Velero's node-agent creates for one
 // PodVolumeBackup on a Linux node: bound by name to the source pod's node,
-// with one required node-affinity term that only excludes Windows nodes.
+// with one required node-affinity term that only excludes Windows nodes. Its
+// first volume is the source pod's volume folder, an untyped host path.
 func transferPod() *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "v1",
@@ -63,7 +69,7 @@ func transferPod() *unstructured.Unstructured {
 			"labels":    map[string]any{"velero.io/pod-volume-backup": pvbName},
 			"ownerReferences": []any{map[string]any{
 				"apiVersion": "velero.io/v1", "kind": "PodVolumeBackup", "name": pvbName,
-				"uid": "11111111-1111-4111-8111-111111111111", "controller": true,
+				"uid": pvbUID, "controller": true,
 			}},
 		},
 		"spec": map[string]any{
@@ -81,8 +87,14 @@ func transferPod() *unstructured.Unstructured {
 					}},
 				},
 			}},
+			// The DefaultTolerationSeconds admission plugin adds these to every
+			// pod before admission policies run.
+			"tolerations": []any{
+				map[string]any{"key": "node.kubernetes.io/not-ready", "operator": "Exists", "effect": "NoExecute", "tolerationSeconds": int64(300)},
+				map[string]any{"key": "node.kubernetes.io/unreachable", "operator": "Exists", "effect": "NoExecute", "tolerationSeconds": int64(300)},
+			},
 			"containers": []any{map[string]any{
-				"name":            "11111111-1111-4111-8111-111111111111",
+				"name":            pvbUID,
 				"image":           "velero/velero:v1.18.4",
 				"imagePullPolicy": "Never",
 				"resources": map[string]any{
@@ -90,18 +102,28 @@ func transferPod() *unstructured.Unstructured {
 					"limits":   map[string]any{"cpu": "500m", "memory": "1Gi"},
 				},
 				"volumeMounts": []any{map[string]any{
-					"name": "11111111-1111-4111-8111-111111111111", "mountPath": "/11111111-1111-4111-8111-111111111111",
-					"mountPropagation": "HostToContainer",
+					"name": pvbUID, "mountPath": "/" + pvbUID, "mountPropagation": "HostToContainer",
 				}},
 			}},
 			"volumes": []any{map[string]any{
-				"name": "11111111-1111-4111-8111-111111111111",
+				"name": pvbUID,
 				"hostPath": map[string]any{
 					"path": "/var/lib/kubelet/pods/22222222-2222-4222-8222-222222222222/volumes/kubernetes.io~csi/pvc-1/mount",
+					// API defaulting sets an empty type: no check before mounting.
+					"type": "",
 				},
 			}},
 		},
 	}}
+}
+
+func typedPod(t *testing.T, pod *unstructured.Unstructured) *corev1.Pod {
+	t.Helper()
+	var typed corev1.Pod
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(pod.Object, &typed, true); err != nil {
+		t.Fatal(err)
+	}
+	return &typed
 }
 
 type policyRunner struct {
@@ -136,9 +158,16 @@ func loadPolicy(t *testing.T) (registration.MutatingAdmissionPolicy, registratio
 	return policy, binding, policyRunner{matcher: matcher, compiler: compiler, mutation: mutation}
 }
 
-func (r policyRunner) admit(t *testing.T, pod *unstructured.Unstructured, creator string) (bool, *unstructured.Unstructured) {
+// admit runs the policy the way the API server does: on a typed Pod, with one
+// versioned object shared by the match conditions and the patch.
+func (r policyRunner) admit(t *testing.T, fixture *unstructured.Unstructured, creator string) (bool, *corev1.Pod) {
 	t.Helper()
-	a := admission.NewAttributesRecord(pod, nil, podGVK, pod.GetNamespace(), pod.GetName(), podGVR, "", admission.Create,
+	pod := typedPod(t, fixture)
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	a := admission.NewAttributesRecord(pod, nil, podGVK, pod.Namespace, pod.Name, podGVR, "", admission.Create,
 		&metav1.CreateOptions{}, false, &user.DefaultInfo{Name: creator})
 	v := &admission.VersionedAttributes{Attributes: a, VersionedKind: podGVK, VersionedObject: admission.NewLazyObject(pod)}
 	result := r.matcher.Match(context.Background(), v, nil, nil)
@@ -149,14 +178,14 @@ func (r policyRunner) admit(t *testing.T, pod *unstructured.Unstructured, creato
 		return false, nil
 	}
 	out, err := patch.NewJSONPatcher(r.mutation).Patch(r.compiler.CreateContext(context.Background()),
-		patch.Request{MatchedResource: podGVR, VersionedAttributes: v, ObjectInterfaces: admission.NewObjectInterfacesFromScheme(runtime.NewScheme())},
+		patch.Request{MatchedResource: podGVR, VersionedAttributes: v, ObjectInterfaces: admission.NewObjectInterfacesFromScheme(scheme)},
 		celconfig.RuntimeCELCostBudget)
 	if err != nil {
 		t.Fatalf("patch error: %v", err)
 	}
-	patched, ok := out.(*unstructured.Unstructured)
+	patched, ok := out.(*corev1.Pod)
 	if !ok {
-		t.Fatalf("patched object has type %T, want *unstructured.Unstructured", out)
+		t.Fatalf("patched object has type %T, want *v1.Pod", out)
 	}
 	return true, patched
 }
@@ -197,17 +226,14 @@ func TestTransferPodWaitsForTheSchedulerOnItsSourceNode(t *testing.T) {
 		t.Fatal("the fixture must start as Velero creates it, bound by node name")
 	}
 
+	noSchedule := map[string]any{"operator": "Exists", "effect": "NoSchedule"}
 	for _, test := range []struct {
 		name            string
 		tolerations     []any
 		wantTolerations []any
 	}{
-		{"no tolerations", nil, []any{map[string]any{"operator": "Exists", "effect": "NoSchedule"}}},
-		{"node-agent tolerations kept", []any{map[string]any{"key": "example.com/storage", "operator": "Exists", "effect": "NoExecute"}},
-			[]any{
-				map[string]any{"key": "example.com/storage", "operator": "Exists", "effect": "NoExecute"},
-				map[string]any{"operator": "Exists", "effect": "NoSchedule"},
-			}},
+		{"default tolerations kept", nil, append(transferPod().Object["spec"].(map[string]any)["tolerations"].([]any), noSchedule)},
+		{"no tolerations", []any{}, []any{noSchedule}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			pod := transferPod()
@@ -225,22 +251,20 @@ func TestTransferPodWaitsForTheSchedulerOnItsSourceNode(t *testing.T) {
 			spec["tolerations"] = test.wantTolerations
 			term := spec["affinity"].(map[string]any)["nodeAffinity"].(map[string]any)["requiredDuringSchedulingIgnoredDuringExecution"].(map[string]any)["nodeSelectorTerms"].([]any)[0].(map[string]any)
 			term["matchFields"] = []any{map[string]any{"key": "metadata.name", "operator": "In", "values": []any{sourceNode}}}
-			if !reflect.DeepEqual(patched.Object, want.Object) {
-				got, _ := yaml.Marshal(patched.Object)
+			spec["volumes"].([]any)[0].(map[string]any)["hostPath"].(map[string]any)["type"] = "Directory"
+			if !apiequality.Semantic.DeepEqual(patched, typedPod(t, want)) {
+				got, _ := yaml.Marshal(patched)
 				t.Fatalf("unexpected patched pod:\n%s", got)
 			}
 
-			// The result must still be a well-formed Pod that only the scheduler
-			// can place, and only on the source node.
-			var typed corev1.Pod
-			if err := runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(patched.Object, &typed, true); err != nil {
-				t.Fatal(err)
-			}
-			terms := typed.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms
-			if typed.Spec.NodeName != "" || len(terms) != 1 || len(terms[0].MatchFields) != 1 ||
+			// Only the scheduler can place the pod, only on the source node, and
+			// the kubelet mounts the source folder only while it exists.
+			terms := patched.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms
+			if patched.Spec.NodeName != "" || len(terms) != 1 || len(terms[0].MatchFields) != 1 ||
 				!reflect.DeepEqual(terms[0].MatchFields[0], corev1.NodeSelectorRequirement{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{sourceNode}}) ||
-				typed.Spec.PriorityClassName != "" || typed.Spec.Containers[0].Resources.Requests.Memory().String() != "8Mi" {
-				t.Fatalf("the pod must wait for the scheduler on %s without new priority or smaller requests: %+v", sourceNode, typed.Spec)
+				patched.Spec.PriorityClassName != "" || patched.Spec.Containers[0].Resources.Requests.Memory().String() != "8Mi" ||
+				patched.Spec.Volumes[0].HostPath.Type == nil || *patched.Spec.Volumes[0].HostPath.Type != corev1.HostPathDirectory {
+				t.Fatalf("the pod must wait for the scheduler on %s, read an existing folder, and keep its priority and requests: %+v", sourceNode, patched.Spec)
 			}
 		})
 	}
@@ -251,6 +275,9 @@ func TestOtherPodsAreLeftAlone(t *testing.T) {
 	spec := func(p *unstructured.Unstructured) map[string]any { return p.Object["spec"].(map[string]any) }
 	terms := func(p *unstructured.Unstructured) []any {
 		return spec(p)["affinity"].(map[string]any)["nodeAffinity"].(map[string]any)["requiredDuringSchedulingIgnoredDuringExecution"].(map[string]any)["nodeSelectorTerms"].([]any)
+	}
+	volume := func(p *unstructured.Unstructured) map[string]any {
+		return spec(p)["volumes"].([]any)[0].(map[string]any)
 	}
 	for _, test := range []struct {
 		name    string
@@ -285,6 +312,17 @@ func TestOtherPodsAreLeftAlone(t *testing.T) {
 		}},
 		{"term already has fields", nodeAgentSA, func(p *unstructured.Unstructured) {
 			terms(p)[0].(map[string]any)["matchFields"] = []any{map[string]any{"key": "metadata.name", "operator": "In", "values": []any{"other"}}}
+		}},
+		{"source volume not first", nodeAgentSA, func(p *unstructured.Unstructured) {
+			spec(p)["volumes"] = append([]any{map[string]any{"name": "cache", "emptyDir": map[string]any{}}}, spec(p)["volumes"].([]any)...)
+		}},
+		{"first volume named for another backup", nodeAgentSA, func(p *unstructured.Unstructured) { volume(p)["name"] = "other" }},
+		{"source volume not a host path", nodeAgentSA, func(p *unstructured.Unstructured) {
+			delete(volume(p), "hostPath")
+			volume(p)["emptyDir"] = map[string]any{}
+		}},
+		{"host path already typed", nodeAgentSA, func(p *unstructured.Unstructured) {
+			volume(p)["hostPath"].(map[string]any)["type"] = "DirectoryOrCreate"
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {

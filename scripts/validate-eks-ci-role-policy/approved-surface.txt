@@ -28,7 +28,7 @@ admissionregistration.k8s.io/v1|MutatingAdmissionPolicy||gateway-receiver 3d1786
 
 admissionregistration.k8s.io/v1|MutatingAdmissionPolicy||longhorn-v1-benchmark-runtime 44dd0633a1b795f0a72bef70f184d2cf1623a532ec014c5330913cf1e2c7b169
 
-admissionregistration.k8s.io/v1|MutatingAdmissionPolicy||velero-pod-volume-backup-scheduling 354187554b54d2ccc667b2b116cfec47618be171b8507dc44e607b0a91fa6fd6
+admissionregistration.k8s.io/v1|MutatingAdmissionPolicy||velero-pod-volume-backup-scheduling 003a7b12e91a1386d07f3a6571db2f40706413d8fc780edd47adb4f120915d41
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||gateway-receiver 29e79442ac77ce0d72eff55f1ed0056b3f1ee2812e5a10cfc420de8c02bcdbda
 

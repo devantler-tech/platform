@@ -104,8 +104,12 @@ Use **Verify Wedding Shared Backup Coverage** to confirm the prefix is still emp
   timeout (`--data-mover-prepare-timeout`) still ends a wait that never
   succeeds. The pod keeps its requests and default priority, so it never
   preempts an application. It tolerates `NoSchedule` taints, as `nodeName`
-  did. If the policy cannot run, the pod is created exactly as Velero made
-  it. Restore pods are unchanged. Test:
+  did. The policy also sets the source folder's host-path type to
+  `Directory`. If the source pod goes away while its transfer pod waits, the
+  mount then fails and the volume backup fails at the prepare timeout. With
+  no type, the container runtime would create an empty folder and Kopia
+  would back it up as a success. If the policy cannot run, the pod is
+  created exactly as Velero made it. Restore pods are unchanged. Test:
   `scripts/tests/velero-transfer-admission`.
 
 ### Backup method: per-StorageClass (prod) vs uniform FSB (local)
