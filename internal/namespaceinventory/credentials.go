@@ -136,6 +136,17 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		if originalRun != "" || !codexSignInCopyConfirm.MatchString(confirmation) {
 			return nil, nil, errors.New("protected Codex sign-in admission dispatch is unverified")
 		}
+	case getenv("LONGHORN_V2_OPERATION") == "migrate-fleetdm-mysql-v2",
+		getenv("LONGHORN_V2_OPERATION") == "resume-fleetdm-mysql-v2":
+		operation, confirmation = getenv("LONGHORN_V2_OPERATION"), getenv("LONGHORN_V2_CONFIRM")
+		pattern := fleetDMCutoverConfirm
+		if operation == "resume-fleetdm-mysql-v2" {
+			pattern = fleetDMResumeConfirm
+		}
+		fields := pattern.FindStringSubmatch(confirmation)
+		if originalRun != "" || fields == nil || fields[1] == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected FleetDM admission dispatch is unverified")
+		}
 	case originalRun != "":
 		if !runPattern.MatchString(originalRun) || originalRun == getenv("GITHUB_RUN_ID") {
 			return nil, nil, errors.New("protected benchmark admission dispatch is unverified")
@@ -188,19 +199,9 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 			return nil, nil, errors.New("protected benchmark admission dispatch is unverified")
 		}
 	}
-	path := getenv("KUBECONFIG")
-	if !sourcePattern.MatchString(getenv("GITHUB_SHA")) || !runPattern.MatchString(getenv("GITHUB_RUN_ID")) ||
-		!benchmarkCredentialPath.MatchString(path) || filepath.Dir(path) != getenv("LONGHORN_V2_CREDENTIAL_DIR") ||
-		!directIP.Is4() || !directIP.IsGlobalUnicast() || directIP.IsPrivate() {
-		return nil, nil, errors.New("fixed benchmark admission credentials and direct IPv4 peer are required")
-	}
-	raw, err := readPrivateKubeconfig(path)
+	config, err := protectedDirectAPIConfig(getenv, directIP)
 	if err != nil {
 		return nil, nil, err
-	}
-	config, err := clientcmd.Load(raw)
-	if err != nil {
-		return nil, nil, errors.New("protected benchmark kubeconfig could not be decoded")
 	}
 	var scope directCreateScope
 	switch operation {
@@ -223,8 +224,28 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		scope = directOpenBaoStageRetirement
 	case "copy-codex-sign-in-v2":
 		scope = directCodexSignInCopy
+	case "migrate-fleetdm-mysql-v2", "resume-fleetdm-mysql-v2":
+		scope = directFleetDMCreate
 	}
 	return newProductionClientAt(config, directIP, scope)
+}
+
+func protectedDirectAPIConfig(getenv func(string) string, directIP netip.Addr) (*clientcmdapi.Config, error) {
+	path := getenv("KUBECONFIG")
+	if !sourcePattern.MatchString(getenv("GITHUB_SHA")) || !runPattern.MatchString(getenv("GITHUB_RUN_ID")) ||
+		!benchmarkCredentialPath.MatchString(path) || filepath.Dir(path) != getenv("LONGHORN_V2_CREDENTIAL_DIR") ||
+		!directIP.Is4() || !directIP.IsGlobalUnicast() || directIP.IsPrivate() {
+		return nil, errors.New("fixed benchmark admission credentials and direct IPv4 peer are required")
+	}
+	raw, err := readPrivateKubeconfig(path)
+	if err != nil {
+		return nil, err
+	}
+	config, err := clientcmd.Load(raw)
+	if err != nil {
+		return nil, errors.New("protected benchmark kubeconfig could not be decoded")
+	}
+	return config, nil
 }
 
 func readPrivateKubeconfig(path string) (raw []byte, err error) {
@@ -280,6 +301,7 @@ const (
 	directOpenBaoCreate          directCreateScope = "openbao"
 	directOpenBaoStageRetirement directCreateScope = "openbao-stage-retirement"
 	directCodexSignInCopy        directCreateScope = "codex-sign-in"
+	directFleetDMCreate          directCreateScope = "fleetdm"
 )
 
 var corootKeeperCutoverConfirm = regexp.MustCompile(`^migrate-coroot-keeper-v2:[0-2]:[a-f0-9]{64}$`)
@@ -288,6 +310,8 @@ var openBaoPairResumeConfirm = regexp.MustCompile(`^resume-openbao-v2-pair:openb
 var openBaoStageRetirementConfirm = regexp.MustCompile(`^retire-openbao-stage:openbao-[0-2]:([1-9][0-9]{0,18}):(data|audit)$`)
 var openBaoStageReclaimPV = regexp.MustCompile(`^/api/v1/persistentvolumes/pvc-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
 var codexSignInCopyConfirm = regexp.MustCompile(`^copy-codex-sign-in-v2:[a-f0-9]{64}:prod-worker-[123]$`)
+var fleetDMCutoverConfirm = regexp.MustCompile(`^migrate-fleetdm-mysql-v2:([1-9][0-9]{0,18}):[a-f0-9]{40}:[a-f0-9]{64}$`)
+var fleetDMResumeConfirm = regexp.MustCompile(`^resume-fleetdm-mysql-v2:([1-9][0-9]{0,18})$`)
 
 func newProductionClientAt(raw *clientcmdapi.Config, directIP netip.Addr, scope directCreateScope) (*http.Client, *url.URL, error) {
 	if raw == nil || raw.Contexts["admin@prod"] == nil {
@@ -340,9 +364,10 @@ func newProductionClientAt(raw *clientcmdapi.Config, directIP netip.Addr, scope 
 }
 
 type directAPIPeer struct {
-	host        string
-	transport   http.RoundTripper
-	createScope directCreateScope
+	host            string
+	transport       http.RoundTripper
+	createScope     directCreateScope
+	proofRetirement proofRetirementDryRuns
 }
 
 func (peer directAPIPeer) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -355,7 +380,11 @@ func (peer directAPIPeer) RoundTrip(req *http.Request) (*http.Response, error) {
 	patch := req.Method == http.MethodPatch && (peer.createScope == "" || peer.createScope == directReclaimCreate ||
 		(peer.createScope == directOpenBaoStageRetirement && req.URL.RawPath == "" &&
 			req.Header.Get("Content-Type") == "application/json-patch+json" && openBaoStageReclaimPV.MatchString(req.URL.Path)))
-	if req.Method != http.MethodGet && (req.URL.RawQuery != "dryRun=All" || (!patch && !create)) {
+	allowed := patch || create
+	if peer.proofRetirement.claims != "" {
+		allowed = peer.proofRetirement.permits(req)
+	}
+	if req.Method != http.MethodGet && (req.URL.RawQuery != "dryRun=All" || !allowed) {
 		return nil, errors.New("direct API client permits only observations and server dry-runs")
 	}
 	return peer.transport.RoundTrip(req)
@@ -376,6 +405,8 @@ func (scope directCreateScope) permits(path string) bool {
 		return path == "/api/v1/persistentvolumes" || directOpenBaoCreate.permits(path)
 	case directCodexSignInCopy:
 		return path == "/api/v1/namespaces/codex-engineer/pods"
+	case directFleetDMCreate:
+		return path == "/api/v1/namespaces/fleetdm/pods" || path == "/api/v1/namespaces/fleetdm/persistentvolumeclaims"
 	default:
 		return false
 	}

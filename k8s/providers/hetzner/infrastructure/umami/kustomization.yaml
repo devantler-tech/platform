@@ -8,6 +8,16 @@ resources:
   - password-coroot-monitor.yaml
   - external-secret-coroot-monitor.yaml
 patches:
+  # Merge lets Flux remove the live retention label while the provisioners
+  # own the Lease holder fields. Restore create-once after verifying pruning.
+  - patch: |
+      apiVersion: coordination.k8s.io/v1
+      kind: Lease
+      metadata:
+        name: umami-provision-tenants
+        namespace: umami
+        annotations:
+          kustomize.toolkit.fluxcd.io/ssa: Merge
   # Pod priority is immutable. Use a stable marker to roll old CNPG templates
   # because CNPG compares container environments during reconciliation.
   - target:

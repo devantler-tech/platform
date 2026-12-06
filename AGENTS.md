@@ -114,10 +114,11 @@ kubectl kustomize k8s/clusters/prod/bootstrap/
 kubectl apply --dry-run=client -f <file>
 ```
 
-The cluster overlays (`k8s/clusters/local/`, `k8s/clusters/prod/`) render only the four Flux
-`Kustomization`s that point at those layers. Building them checks the overlays' own patches and
-replacements, which select each cluster's provider paths, but parses none of the manifests under
-`k8s/bases/` or `k8s/providers/`, so a manifest change needs the layer builds as well.
+The cluster overlays (`k8s/clusters/local/`, `k8s/clusters/prod/`) render Flux
+`Kustomization`s that point at the layer manifests. Build the overlays and the
+changed layer paths to verify their resources. For production end-to-end tests,
+run `bash scripts/tests/test-testkube-gitops-wiring.sh` to build the four Flux
+test layers and check their trigger ownership.
 
 A zero exit does not show that a changed file was checked. Confirm coverage by finding each changed
 file in the output: its path in `ksail workload validate`'s output, or its resource (`metadata.name`)
@@ -129,7 +130,7 @@ CI runs **static manifest validation** on PRs that touch k8s-related paths (`k8s
 
 The complete cluster-policy fixtures and offline regressions run in fixed suites of the `validate-cluster-policies` PR matrix, under the existing `k8s` path selection. At most three suites run concurrently in isolated checkouts; every regression step selects exactly one declared suite. The publication-generator regressions, repository guards and independent guards run in three independent required jobs. Both guard jobs retain unconditional steps; required CI and production deployment wait for all three. The independent guard job runs the native gateway receiver proof alongside the complete Go regression job, retaining its original command, container controls and deadline. Eleven independent manifest regressions run in the read-only `validate-manifest-regressions` PR matrix with the same pinned tools and inputs, alongside manifest validation. Its `contracts` and `native` groups use two isolated runners with fail-fast disabled; setting `max-parallel` to one retains an equivalent serial diagnostic path. The rollout fixture's independent mutation families use two isolated workers, retaining all cases, assertions and deadlines; foreground cases and shared-input changes wait for them. Required CI refuses an unsuccessful or unexpectedly skipped selected family. Run `bash scripts/tests/test-policy-ci-job.sh` for routing and result-boundary controls and `bash scripts/tests/test-fixture-workers.sh` for worker failure and completion controls; see the [partition decision](docs/adr/ci-regression-partitions.md). Policy evaluation uses the shared Kyverno CLI version from `.github/scripts/kyverno-version.sh` and needs no cluster or secrets.
 
-The Talos gate renders both roles, applies the reviewed KSail post-installer kernel-argument fold, then validates both. Production's extension path clears `extraKernelArgs` and pins the UKI command line; the local path without extensions is unchanged. The unconditional pin check and real offline positive/invalid-patch controls are documented in [`scripts/reconcile-talos-kernel-args/README.md`](scripts/reconcile-talos-kernel-args/README.md). The pin check compares the pinned KSail release's fold inputs by content with the audited sets, so a KSail bump needs a new source audit of this fold only when one of those inputs changed.
+The Talos gate validates both roles offline. Production uses the same pinned KSail release as deployment to render its machine configurations, including the Image Factory argument fold. The extension-free Docker overlay uses the pinned talosctl client to apply its patches and validate both roles. The KSail pin check keeps the deployment callers on one release and verifies that the storage preview pins an explicit release.
 
 The offline production deploy-path shell controls (the stable API endpoint and
 the API stability wait) run in `validate-flux-bridge` alongside manifest
@@ -180,8 +181,8 @@ workload readiness or portal activation. See [validation](docs/validation.md#web
 
 ### Updating Vendored Operator Bundles
 
-The CDI, KubeVirt and kubelet-serving-cert-approver operator resources, plus the origin-ca-issuer
-CRDs, are pinned upstream artifacts. Refresh them only through
+The CDI, KubeVirt and kubelet-serving-cert-approver operator resources are pinned upstream
+artifacts. Refresh them only through
 [`scripts/update-vendored-operators.sh`](scripts/update-vendored-operators.sh): edit its corresponding
 version, source commit and SHA-256 constants and run it from any directory in this repository. The updater downloads the
 pinned release assets, reapplies the reviewed resource-scoped Checkov dispositions with the tested
@@ -220,11 +221,10 @@ check and remains authoritative for graph findings. Before applying that file-le
 source validator requires every bundled workload to remain in the corresponding `cdi` or `kubevirt`
 namespace covered by those policies.
 
-Use `scripts/update-vendored-operators.sh --render-remotes` to refresh only origin-ca-issuer and
-kubelet-serving-cert-approver. Their source URLs use immutable commits and their bytes are pinned by
-SHA-256. The CRDs have no workload/RBAC Checkov dispositions: the updater requires their declared
-CRD identities and scans the secrets framework with the same canary. The cert-approver retains its
-HA deployment and has reviewed resource-scoped dispositions; its namespace is likewise protected by
+Use `scripts/update-vendored-operators.sh --render-remotes` to refresh only
+kubelet-serving-cert-approver. Its source URL uses an immutable commit and its bytes are pinned by
+SHA-256. The cert-approver retains its HA deployment and has reviewed resource-scoped dispositions.
+Its namespace is likewise protected by
 the committed Cilium policy. Its generated files contain one upstream resource each, preserving the
 original document bytes apart from the reviewed annotations. Offline CI concatenates the declared
 resource order and validates the original digest and operator image version, so manual edits or a
@@ -241,31 +241,13 @@ digest must equal the updater's `cert_approver_version` and `cert_approver_image
 matches. On a bump, review the image the new tag points at, then update the version, the digest
 constant and the `images:` entry together.
 
-Renovate tracks the origin-ca-issuer CRD source as a digest of the upstream `trunk` branch, the ref
-the CRDs were rendered from before they were vendored (#4136). Its update PR moves only
-`origin_ca_issuer_commit`, and that alone cannot go green: `--render-remotes` records the commit it
-fetched in `custom-resource-definitions.source-commit` beside the CRDs, and `--validate-committed`
-fails while that record and the pin disagree. To finish such a PR, run `--render-remotes` on its
-branch and commit what it changes. If the refresh stops on a CRD digest, the upstream CRD changed:
-review that change, then record the digest the refresh printed and run it again. Never edit the
-record by hand; a record that is missing or malformed is a failed check, not a match.
-`scripts/tests/test-origin-ca-issuer-crd-source-pin.sh` pins both halves offline and runs
-unconditionally in the `validate-repository-guards` job: its first case validates the tree as committed, so it is the
-step that fails on a commit-only bump, on pull requests and in the merge group alike.
-
-That Renovate rule sets `minimumReleaseAge` to `0 days` for this source. The age of a branch
-head is the age of its newest commit, so every upstream commit would restart the repository-wide
-cooldown, and a branch that moves at least weekly would never be proposed. Raising the PR adopts
-nothing: it cannot merge without the reviewed refresh. Expect a PR for every upstream commit, not
-only for CRD changes; a refresh that changes nothing but the record is the normal case.
-
-The Crossplane provider packages are another exception, for a different reason: neither
+Crossplane provider packages have a release-age exception because neither
 `xpkg.upbound.io` nor `ghcr.io` gives Renovate a release date for them, and an undated release never
 clears the cooldown, so with it no provider update was ever proposed (#4754). Their rule also sets
 `0 days`. Keep it: provider updates are never automerged and cannot merge without the review and
 the signature check that rule describes. Providers carry no authorization ledger entry (#6270).
 
-The flux-operator chart is a third exception, for the same reason: it is published on `ghcr.io`
+The flux-operator chart is also published on `ghcr.io`
 without a release date, so no update was proposed after 0.50.0 (#4985). Its rule sets `0 days` and
 turns automerge off for every update, because the operator installs and upgrades Flux itself; review
 each update against the operator's release notes and the HelmRelease's post-renderers before merge.

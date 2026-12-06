@@ -42,7 +42,7 @@
 #      the Coroot resource. Derive their pod labels from its reviewed reconciliation paths.
 #
 # ⚠️ REPLICAS ARE NOT JUDGED. A budget over a workload deliberately scaled to zero still selects
-# it, so `replicas: 0` (origin-ca-issuer) is no finding. The one zero-replica workload this refuses
+# it, so `replicas: 0` is no finding. The one zero-replica workload this refuses
 # to count is a Flagger target, because the pods that serve carry different labels.
 #
 # ⚠️ WHAT THIS DOES NOT SEE. The chart renders without a cluster, so a template that branches on

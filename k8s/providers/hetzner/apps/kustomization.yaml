@@ -10,9 +10,8 @@ resources:
   # The product owns deploy/documentation; this production-only tenant registers
   # the signed source and an identity limited to its DNS endpoint resources.
   - khoist-documentation/
-  # Fetch/verify the exact reviewed publication only; no tenant application.
+  # Business-site tenant registration, platform inputs, and isolated practice database.
   - business-site/
-  - business-site-preview/
   # Customer sign-in for the business-site portal (ZITADEL, business-site#302).
   - customer-identity/
   # Actual Budget on Longhorn V2 (#5809).
@@ -20,10 +19,8 @@ resources:
   # The GitHub token broker (octo-sts, devantler-tech/monorepo ADR 0020): a
   # third-party app, so production only (ADR 0016).
   - github-broker/
-  # The Secret that Crossplane's GitHub token refresher fills (#6606).
-  - github-config-token/
-  # The public token issuer's documents (ADR 0020, #6606): dark, with no route yet.
-  - oidc-issuer/
+  # Hetzner credentials for the GitHub configuration tenant (#6606).
+  - github-config/
   # Prod-only tenant: the UniFi network managed declaratively through Crossplane
   # Managed Resources (providers/hetzner/apps/unifi/). Lives in the hetzner apps
   # overlay because its provider and the controller API it reaches are
@@ -39,19 +36,12 @@ resources:
   # Owner-only scripted zone trial; public packages need no registry credential fanout.
   - world-at-ruin/
   - agent-schedules/
-  # Default-off disposable proof for user namespaces + Longhorn idmapped mounts
-  # (platform#2599). Activate in a short-lived PR by uncommenting this resource,
-  # capture the completed Job's logs, then remove it again so its generic
-  # ephemeral PVC and Longhorn volume are garbage-collected.
-  # - userns-longhorn-smoke/
 components:
   - ../../../bases/components/annotations-transformers
   # Platform-wide HelmRelease drift detection (mode: enabled) — see
   # bases/components/helmrelease-drift-detection.
   - ../../../bases/components/helmrelease-drift-detection
   - ../../../bases/components/helmrelease-flux-defaults
-  # Remove after the temporary migration placement retires (#6432).
-  - ../../../bases/components/longhorn-v2-client-probe-headroom
 # Strategic-merge patch files self-identify (apiVersion/kind/name/namespace), so
 # they need only a path — no redundant `target:` selector. JSON6902 patches have
 # no embedded identity and keep an explicit target.
@@ -60,14 +50,9 @@ patches:
   # User namespaces (hostUsers: false) — enabled for the proven prod apps. These
   # namespace-label patches opt proven-stateless workloads into the
   # add-security-context Kyverno rule. Local/CI stays out, and so do stateful
-  # workloads apart from Actual Budget below; in mixed
-  # namespaces (umami) the rule itself excludes the
-  # CNPG database pods via their cnpg.io/cluster label.
+  # workloads apart from Actual Budget below.
   - path: whoami/patches/enable-user-namespaces.yaml
   - path: homepage/patches/enable-user-namespaces.yaml
-  - path: actual-budget/patches/keep-original-data-claim.yaml
-  # Serve the budget from Longhorn V2 (#5809). The hostUsers post-renderer below
-  # stays last.
   - target:
       group: helm.toolkit.fluxcd.io
       version: v2

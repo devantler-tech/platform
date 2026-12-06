@@ -394,13 +394,10 @@ hcloud_pvcs="$(
 )" || fail 'the production hcloud PVC inventory could not be read'
 readonly hcloud_pvcs
 
-# The retained original and active replacement snapshot caches use the same
-# independently mirrored route. Other hcloud data must retain filesystem backup.
-expected_hcloud_pvcs=$'openbao/vault-snapshots\nopenbao/vault-snapshots-recovery'
-readonly expected_hcloud_pvcs
-
-[[ "${hcloud_pvcs}" == "${expected_hcloud_pvcs}" ]] ||
-  fail "the explicit production hcloud PVC inventory changed; found: ${hcloud_pvcs:-none}"
+# The remaining provider claims are controller-managed. Explicit production
+# PVCs must use the reviewed Longhorn backup profile.
+[[ -z "${hcloud_pvcs}" ]] ||
+  fail "unexpected explicit production hcloud PVCs: ${hcloud_pvcs}"
 
 independently_mirrored_pvcs="$(
   yq -r '
@@ -413,8 +410,8 @@ independently_mirrored_pvcs="$(
 )" || fail 'the independently mirrored PVC inventory could not be read'
 readonly independently_mirrored_pvcs
 
-[[ "${independently_mirrored_pvcs}" == "${expected_hcloud_pvcs}" ]] ||
-  fail "only the retained original and active replacement snapshot caches must use independent mirrors; found: ${independently_mirrored_pvcs:-none}"
+[[ -z "${independently_mirrored_pvcs}" ]] ||
+  fail "unexpected production PVC backup opt-outs: ${independently_mirrored_pvcs}"
 
 controller_hcloud_claims="$({
   yq -r '
@@ -436,15 +433,28 @@ controller_hcloud_claims="$({
 } | sed '/^---$/d' | sort)" || fail 'the controller-created hcloud PVC inventory could not be read'
 readonly controller_hcloud_claims
 
-expected_controller_hcloud_claims=$'coroot/clickhouse\ncoroot/keeper\ncoroot/prometheus\ncoroot/server\nopenbao/audit\nopenbao/data'
+expected_controller_hcloud_claims=$'coroot/clickhouse\ncoroot/prometheus\ncoroot/server'
 readonly expected_controller_hcloud_claims
 
 [[ "${controller_hcloud_claims}" == "${expected_controller_hcloud_claims}" ]] ||
   fail "the controller-created hcloud PVC inventory changed; found: ${controller_hcloud_claims:-none}"
 
-# Controller-created claims have no independently-mirrored marker in their
-# declarations. Because the skip policy now requires that marker, these six
-# consumers fall through to defaultVolumesToFsBackup instead of losing data.
+if ! yq -N -o=json -I0 '
+  select(.kind == "Coroot" and .metadata.namespace == "observability" and .metadata.name == "coroot") |
+  .spec.clickhouse.keeper.storage | {"class": .className, "size": .size}
+' "${rendered_infrastructure}" | jq -e -s '. == [{class:"longhorn-v2", size:"2Gi"}]' >/dev/null; then
+  fail 'future Coroot Keeper claims must use Longhorn V2 at the verified 2Gi size'
+fi
+
+if ! yq -N -o=json -I0 '
+  select(.kind == "HelmRelease" and .metadata.namespace == "openbao" and .metadata.name == "openbao") |
+  {"data": .spec.values.server.dataStorage.storageClass, "audit": .spec.values.server.auditStorage.storageClass}
+' "${rendered_controllers}" | jq -e -s '. == [{data:"longhorn-v2", audit:"longhorn-v2"}]' >/dev/null; then
+  fail 'future OpenBao data and audit claims must both use Longhorn V2'
+fi
+
+# These controller-created claims go through the ordinary filesystem backup
+# path. The independently mirrored opt-out applies to the explicit caches.
 controller_opt_outs="$({
   yq -r '
     select(.kind == "HelmRelease" and .metadata.name == "openbao") |
@@ -464,7 +474,7 @@ controller_opt_outs="$({
 readonly controller_opt_outs
 
 [[ -z "${controller_opt_outs}" ]] ||
-  fail 'a controller-created hcloud PVC declaration must not opt out of Velero volume-data backup'
+  fail 'a controller-created PVC declaration must not opt out of Velero volume-data backup'
 
 empty_dir_skip_rules="$(yq -er '
   .data["policy.yaml"] | from_yaml |

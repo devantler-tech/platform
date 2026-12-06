@@ -75,6 +75,72 @@ func signInRecoveryConfigMap(t *testing.T, record signInCopyRecord) object {
 	}
 }
 
+func TestSignInCopyQualifiesThePodOnlyAfterRecordingTheTarget(t *testing.T) {
+	run, source := "123", strings.Repeat("a", 40)
+	record := signInCopyRecord{
+		Run: run, Source: source, AttemptRun: run, AttemptSource: source, Phase: "fence-installed",
+	}
+	cm := signInRecoveryConfigMap(t, record)
+	var claim object
+	var sequence []string
+	c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+		if program == "git" {
+			return []byte(source + "\trefs/heads/main\n"), nil
+		}
+		switch args[2] {
+		case "get":
+			if args[3] == "configmap" {
+				return json.Marshal(cm)
+			}
+			if args[3] != "persistentvolumeclaim" || args[4] != signInCopyTarget || claim == nil {
+				t.Fatal("the target must already exist when its identity is read")
+			}
+			sequence = append(sequence, "read target")
+			return json.Marshal(claim)
+		case "patch":
+			var patch []object
+			if err := json.Unmarshal(data, &patch); err != nil || len(patch) != 4 ||
+				text(patch[2], "value") != text(cm, "data", "record") {
+				t.Fatal("the next phase must compare the complete existing journal")
+			}
+			next := text(patch[3], "value")
+			var saved signInCopyRecord
+			if err := json.Unmarshal([]byte(next), &saved); err != nil {
+				t.Fatal(err)
+			}
+			sequence = append(sequence, saved.Phase)
+			valueObject(cm, "data")["record"] = next
+			return []byte("configmap/" + signInCopyJournalName), nil
+		case "create":
+			if len(sequence) != 1 || sequence[0] != "target-create-requested" || claim != nil ||
+				json.Unmarshal(data, &claim) != nil || text(claim, "kind") != "PersistentVolumeClaim" {
+				t.Fatal("only the target claim may be created before the Pod dry-run")
+			}
+			meta := valueObject(claim, "metadata")
+			meta["uid"], meta["resourceVersion"] = "ecb0bfc9-617e-4166-8d7f-598da66e429d", "20"
+			sequence = append(sequence, "create target")
+			return json.Marshal(claim)
+		default:
+			t.Fatalf("unexpected API operation %q", args[2])
+			return nil, nil
+		}
+	}}
+	j := signInCopyJournal{c: c, object: cm, record: record}
+	held := errors.New("the exact Pod was refused by the serving API")
+	_, _, _, err := j.createCopyAssets(t.Context(), signInCopyPod(run, source, "prod-worker-1", "fixture"), func(context.Context) error {
+		sequence = append(sequence, "dry-run Pod")
+		if j.record.Phase != "target-create-requested-confirmed" || j.record.Target != benchmarkIdentity(claim) {
+			t.Fatal("the dry-run must use the recorded target claim")
+		}
+		return held
+	})
+	if !errors.Is(err, held) ||
+		strings.Join(sequence, ", ") != "target-create-requested, create target, target-create-requested-confirmed, read target, dry-run Pod" ||
+		j.record.Isolation != (benchmarkResource{}) || j.record.Gate != (benchmarkResource{}) || j.record.Pod != (benchmarkResource{}) {
+		t.Fatalf("the refusal must preserve only the owned target and original fence: %v, %v", err, sequence)
+	}
+}
+
 func TestSignInCopyContinuesOnlyATerminalPreTargetAttempt(t *testing.T) {
 	record := signInCopyRecord{
 		Run: "123", Source: strings.Repeat("a", 40), AttemptRun: "123", AttemptSource: strings.Repeat("a", 40),

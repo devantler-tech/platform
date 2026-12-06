@@ -1048,6 +1048,9 @@
       "apiVersion": "rbac.authorization.k8s.io/v1",
       "kind": "Role",
       "metadata": {
+        "annotations": {
+          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+        },
         "name": "github-token-writer",
         "namespace": "github-config"
       },
@@ -1064,6 +1067,9 @@
       "apiVersion": "rbac.authorization.k8s.io/v1",
       "kind": "RoleBinding",
       "metadata": {
+        "annotations": {
+          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+        },
         "name": "github-token-writer",
         "namespace": "github-config"
       },
@@ -1085,6 +1091,7 @@
       "kind": "Secret",
       "metadata": {
         "annotations": {
+          "kustomize.toolkit.fluxcd.io/prune": "disabled",
           "kustomize.toolkit.fluxcd.io/ssa": "IfNotPresent"
         },
         "name": "brokered-github-credentials",
@@ -1101,9 +1108,6 @@
       "apiVersion": "api.kagent.dev/v1alpha3",
       "kind": "EgressPolicy",
       "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
         "name": "claude-engineer-github",
         "namespace": "agentic-engineer"
       },
@@ -1138,9 +1142,6 @@
       "apiVersion": "api.kagent.dev/v1alpha3",
       "kind": "EgressPolicy",
       "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
         "name": "github",
         "namespace": "agentic-engineer"
       },
@@ -1207,6 +1208,7 @@
         "namespace": "flux-system"
       },
       "spec": {
+        "deletionPolicy": "Orphan",
         "dependsOn": [
           {
             "name": "apps"

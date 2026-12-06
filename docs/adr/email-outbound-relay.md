@@ -103,6 +103,11 @@ sign-in, recovery or public submission work, and it cannot reach any mailbox.
   `email-smtp.eu-central-1.amazonaws.com` on port 587 with STARTTLS and SMTP
   authentication, sending from `no-reply@devantler.tech`. The tenant owns its
   own egress to that endpoint.
+- **Sender verification.** Run **Seed Website Mail Credential** on `main`
+  with confirmation `verify-business-site-smtp` to check the stored pair
+  through the SES success simulator. The workflow sends one synthetic message
+  and leaves the OpenBao record unchanged. Verify the website's delivery to a
+  real inbox through the website separately.
 - **Rotation.** Declare and verify a new access key while the previous key still
   works. A maintainer updates the OpenBao record with both new values in a
   version-checked write. Verify that the site sends with the new key before

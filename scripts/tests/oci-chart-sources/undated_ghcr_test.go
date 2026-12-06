@@ -18,7 +18,6 @@ import (
 // dependency, so the policy check judges the rules that really apply to it.
 var undatedGHCRDependencies = []renovateDependency{
 	{"ghcr.io/m0nsterrr/helm-charts/homepage", "flux", "docker", "k8s/bases/apps/homepage/oci-repository.yaml"},
-	{"ghcr.io/cloudflare/origin-ca-issuer-charts/origin-ca-issuer", "flux", "docker", "k8s/providers/hetzner/infrastructure/controllers/origin-ca-issuer/oci-repository.yaml"},
 	{"ghcr.io/cloudnative-pg/postgresql", "custom.regex", "docker", "k8s/providers/hetzner/infrastructure/coroot/cluster.yaml"},
 	{"ghcr.io/cloudnative-pg/postgresql", "custom.regex", "docker", "k8s/bases/infrastructure/umami/cluster.yaml"},
 	{"ghcr.io/coroot/coroot", "dockerfile", "docker", "k8s/bases/infrastructure/coroot/CorootCheckpoint.Dockerfile"},

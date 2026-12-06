@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Check that the existing agent objects are protected, then verify their new
-# Flux owners and compare their UIDs after reconciliation.
+# Protect the objects Flux is handing over and verify the resulting ownership.
+# New objects may be created alongside the handoff.
 set -euo pipefail
 
 if [[ $# != 2 || ("$1" != before-publish && "$1" != after-reconcile) ]]; then
@@ -13,7 +13,155 @@ snapshot="$2"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
-metadata='{{.metadata.uid}}|{{index .metadata.labels "kustomize.toolkit.fluxcd.io/namespace"}}|{{index .metadata.labels "kustomize.toolkit.fluxcd.io/name"}}|{{index .metadata.annotations "kustomize.toolkit.fluxcd.io/prune"}}'
+# A live object can omit the entire map when Flux clears its last annotation.
+metadata='{{.metadata.uid}}|'
+metadata+='{{with .metadata.labels}}{{index . "kustomize.toolkit.fluxcd.io/namespace"}}|{{index . "kustomize.toolkit.fluxcd.io/name"}}{{else}}<no value>|<no value>{{end}}|'
+metadata+='{{with .metadata.annotations}}{{index . "kustomize.toolkit.fluxcd.io/prune"}}{{else}}<no value>{{end}}'
+
+# A live NotFound alone cannot distinguish a new object from one that has
+# disappeared. Use the complete inventories of the currently verified source.
+inventory_owners() {
+  local id="$1" allow_apps_health_failure="${2:-false}" revision inventories source_info verified_production_source
+  inventories="${work}/inventories-${allow_apps_health_failure}"
+  if [[ ! -s "${inventories}" ]]; then
+    source_info="$(kubectl --context admin@prod --request-timeout=10s -n flux-system \
+      get ocirepositories.source.toolkit.fluxcd.io flux-system -o json |
+      jq -er --argjson allow_apps_health_failure "${allow_apps_health_failure}" '
+        .metadata.generation as $generation |
+        select(any(.status.conditions[]; .type=="SourceVerified" and .status=="True" and
+          (($allow_apps_health_failure|not) or ($generation != null and .observedGeneration == $generation)))) |
+        (.status.artifact.revision | select(test("^latest@sha256:[0-9a-f]{64}$"))) as $revision |
+        [$revision, (.spec.url == "oci://ghcr.io/devantler-tech/platform/manifests" and .spec.verify.provider == "cosign" and
+          .status.observedGeneration == $generation and any(.status.conditions[]; .type == "Ready" and .status == "True" and
+            .observedGeneration == $generation))] | @tsv')" || return 1
+    IFS=$'\t' read -r revision verified_production_source <<<"${source_info}"
+    kubectl --context admin@prod --request-timeout=10s -n flux-system \
+      get kustomizations.kustomize.toolkit.fluxcd.io apps infrastructure infrastructure-controllers -o json |
+      jq -e --arg revision "${revision}" --argjson allow_apps_health_failure "${allow_apps_health_failure}" \
+        --argjson verified_production_source "${verified_production_source}" '
+        def ready_inventory:
+          .metadata.generation as $generation |
+          .status.lastAppliedRevision == $revision and
+          any(.status.conditions[]; .type == "Ready" and .status == "True" and
+            (($allow_apps_health_failure|not) or ($generation != null and .observedGeneration == $generation)));
+        # Flux records the inventory after apply and prune, before health checks.
+        # The conditions observe the failed generation even when status keeps
+        # the last successful generation.
+        def apps_inventory_applied:
+          .metadata.generation as $generation |
+          $allow_apps_health_failure and .metadata.name == "apps" and $generation != null and
+          .status.lastAttemptedRevision == $revision and
+          ([.status.conditions[] | select(.observedGeneration == $generation and .status == "False" and
+            .reason == "HealthCheckFailed") | .type] | sort) == ["Healthy", "Ready"];
+        # A controller root can fail before apply or after apply during
+        # health checks. In either case, both dependent roots must still
+        # report their common prior revision. This evidence is only for
+        # an already unprotected object that still has its settled owner.
+        def prior_inventories_after_controller_failure:
+          (map(.status.lastAppliedRevision) | unique) as $previous |
+          $allow_apps_health_failure and $verified_production_source and ($previous | length) == 1 and
+          ($previous[0] | type == "string" and test("^latest@sha256:[0-9a-f]{64}$")) and $previous[0] != $revision and
+          all(.[];
+            .metadata.generation as $generation |
+            [.status.conditions[] | select(.type == "Ready")] as $ready_conditions |
+            $ready_conditions[0] as $ready |
+            .metadata.namespace == "flux-system" and .metadata.deletionTimestamp == null and (.spec.suspend // false) == false and
+            .spec.sourceRef.kind == "OCIRepository" and .spec.sourceRef.name == "flux-system" and
+            (.spec.sourceRef.namespace // "flux-system") == "flux-system" and $generation != null and
+            ($ready_conditions | length) == 1 and
+            $ready.observedGeneration == $generation and $ready.status == "False" and
+            if .metadata.name == "infrastructure-controllers" then
+              .status.lastAttemptedRevision == $revision and
+              (($ready.reason == "ReconciliationFailed" and
+                ($ready.message | type == "string" and test("^[A-Za-z][A-Za-z0-9]*/[^[:space:]]+ dry-run failed:"))) or
+              ($ready.reason == "HealthCheckFailed" and .status.observedGeneration == $generation and
+                ([.status.conditions[] | select(.observedGeneration == $generation and .status == "False" and
+                  .reason == "HealthCheckFailed") | .type] | sort) == ["Healthy", "Ready"]))
+            else
+              .status.lastAttemptedRevision == $previous[0] and $ready.reason == "DependencyNotReady"
+            end);
+        # A dry-run failure in infrastructure happens before apply and prune.
+        # The controller inventory can already be current while infrastructure
+        # and its apps dependent still describe their shared previous revision.
+        def prior_inventories_after_infrastructure_dry_run:
+          (map(select(.metadata.name != "infrastructure-controllers") | .status.lastAppliedRevision) | unique) as $previous |
+          $allow_apps_health_failure and $verified_production_source and ($previous | length) == 1 and
+          ($previous[0] | type == "string" and test("^latest@sha256:[0-9a-f]{64}$")) and $previous[0] != $revision and
+          all(.[];
+            .metadata.generation as $generation |
+            [.status.conditions[] | select(.type == "Ready")] as $ready_conditions |
+            $ready_conditions[0] as $ready |
+            .metadata.namespace == "flux-system" and .metadata.deletionTimestamp == null and (.spec.suspend // false) == false and
+            .spec.sourceRef.kind == "OCIRepository" and .spec.sourceRef.name == "flux-system" and
+            (.spec.sourceRef.namespace // "flux-system") == "flux-system" and $generation != null and
+            .status.observedGeneration == $generation and
+            ($ready_conditions | length) == 1 and $ready.observedGeneration == $generation and
+            if .metadata.name == "infrastructure-controllers" then
+              ready_inventory and .status.lastAttemptedRevision == $revision
+            elif .metadata.name == "infrastructure" then
+              .status.lastAttemptedRevision == $revision and $ready.status == "False" and $ready.reason == "ReconciliationFailed" and
+              any(.spec.dependsOn[]?; .name == "infrastructure-controllers" and (.namespace // "flux-system") == "flux-system") and
+              ($ready.message | type == "string" and test("^[A-Za-z][A-Za-z0-9]*/[^[:space:]]+ dry-run failed:"))
+            else
+              .status.lastAttemptedRevision == $previous[0] and $ready.status == "False" and $ready.reason == "DependencyNotReady" and
+              any(.spec.dependsOn[]?; .name == "infrastructure" and (.namespace // "flux-system") == "flux-system") and
+              ($ready.message | type == "string" and test("(^|[^[:alnum:]-])flux-system/infrastructure([^[:alnum:]-]|$)"))
+            end);
+        .items |
+        if (map(.metadata.name) | sort) == ["apps", "infrastructure", "infrastructure-controllers"] and
+          all(.[]; (.status.inventory.entries | type == "array" and length > 0 and
+            all(.[]; .id | type == "string" and length > 0))) and
+          (all(.[]; ready_inventory or apps_inventory_applied) or prior_inventories_after_controller_failure or
+            prior_inventories_after_infrastructure_dry_run) then
+          map({key:.metadata.name, value:[.status.inventory.entries[].id]}) | from_entries
+        else error("agent handoff requires current Flux inventories") end
+      ' >"${inventories}" || return 1
+  fi
+  jq -r --arg id "${id}" 'to_entries[] | select(.value | index($id)) | .key' "${inventories}"
+}
+
+# The guarded copy creates this claim before GitOps adopts it. Accept its
+# recorded identity only on first adoption, then require normal Flux ownership
+# and the same UID in the post-reconciliation check.
+verify_first_codex_sign_in_adoption() {
+  local uid="$1" pv
+  kubectl --context admin@prod --request-timeout=10s get configmap longhorn-v2-codex-sign-in \
+    --namespace longhorn-system -o json >"${work}/sign-in-journal" || return 1
+  kubectl --context admin@prod --request-timeout=10s get persistentvolumeclaim sign-in-v2 \
+    --namespace codex-engineer -o json >"${work}/sign-in-claim" || return 1
+  pv="$(jq -er --arg uid "${uid}" --slurpfile claim "${work}/sign-in-claim" '
+    . as $journal | (.data.record | fromjson) as $record | $claim[0] as $pvc |
+    "storage.platform.devantler.tech/sign-in-copy-owner" as $owner |
+    select($journal.metadata.deletionTimestamp==null and $record.Phase=="copy-verified-detached" and
+      ($record.Run|test("^[1-9][0-9]{0,18}$")) and ($record.Source|test("^[0-9a-f]{40}$")) and
+      $journal.metadata.annotations[$owner]==($record.Run+":"+$record.Source) and
+      ($uid|test("^[0-9a-f-]{36}$")) and $record.Target.UID==$uid and
+      $record.Target.Name=="sign-in-v2" and $record.Target.Namespace=="codex-engineer" and
+      $record.PV.Name==("pvc-"+$uid) and $record.Volume.Name==$record.PV.Name and
+      $pvc.metadata.uid==$uid and $pvc.metadata.deletionTimestamp==null and
+      $pvc.metadata.labels["kustomize.toolkit.fluxcd.io/namespace"]==null and
+      $pvc.metadata.labels["kustomize.toolkit.fluxcd.io/name"]==null and
+      $pvc.metadata.labels["velero.io/exclude-from-backup"]=="true" and
+      $pvc.metadata.annotations["kustomize.toolkit.fluxcd.io/prune"]=="disabled" and
+      $pvc.metadata.annotations[$owner]==$journal.metadata.annotations[$owner] and
+      $pvc.spec.volumeName==$record.PV.Name and $pvc.spec.storageClassName=="longhorn-v2" and
+      $pvc.status.phase=="Bound" and $pvc.status.capacity.storage=="1Gi") | $record.PV.Name
+  ' "${work}/sign-in-journal")" || return 1
+  kubectl --context admin@prod --request-timeout=10s get persistentvolume "${pv}" -o json >"${work}/sign-in-pv" || return 1
+  kubectl --context admin@prod --request-timeout=10s get volumes.longhorn.io "${pv}" \
+    --namespace longhorn-system -o json >"${work}/sign-in-volume" || return 1
+  jq -e --arg uid "${uid}" --arg pv "${pv}" --slurpfile bound "${work}/sign-in-pv" \
+    --slurpfile volume "${work}/sign-in-volume" '
+    (.data.record | fromjson) as $record | $bound[0] as $p | $volume[0] as $v |
+    $p.metadata.name==$pv and $p.metadata.uid==$record.PV.UID and $p.metadata.deletionTimestamp==null and
+    $p.status.phase=="Bound" and $p.spec.claimRef.uid==$uid and
+    $p.spec.claimRef.namespace=="codex-engineer" and $p.spec.claimRef.name=="sign-in-v2" and
+    $p.spec.persistentVolumeReclaimPolicy=="Retain" and $p.spec.csi.driver=="driver.longhorn.io" and
+    $p.spec.csi.volumeHandle==$pv and $v.metadata.name==$pv and $v.metadata.uid==$record.Volume.UID and
+    $v.metadata.deletionTimestamp==null and $v.spec.dataEngine=="v2" and $v.status.state=="detached" and
+    ($v.status.currentNodeID//"")=="" and ($v.spec.nodeID//"")==""
+  ' "${work}/sign-in-journal" >/dev/null
+}
 
 if [[ "${phase}" == after-reconcile && ! "${PLATFORM_MANIFEST_DIGEST:-}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
   printf 'The published production manifest digest is required\n' >&2
@@ -44,29 +192,74 @@ for cohort in kagent-crds substrate-crds agents; do
     kubectl --context admin@prod -n flux-system wait "kustomization/${stage}" --for=condition=Ready --timeout=5m
   fi
   kubectl kustomize "${root}/${source}" |
-    yq -N -r '[.apiVersion, .kind, (.metadata.namespace // "-"), .metadata.name] | @tsv' >"${work}/objects"
+    yq -N -r '[.apiVersion, .kind, (.metadata.namespace // "-"), .metadata.name,
+      (.metadata.annotations."kustomize.toolkit.fluxcd.io/prune" // "-")] | @tsv' >"${work}/objects"
   [[ -s "${work}/objects" ]] || {
     printf 'The %s bundle rendered no objects\n' "${cohort}" >&2
     exit 1
   }
 
-  while IFS=$'\t' read -r version kind namespace name; do
+  while IFS=$'\t' read -r version kind namespace name desired_protection; do
+    # The controllers aggregate supplies this annotation to both CRD bundles.
+    if [[ "${cohort}" != agents ]]; then desired_protection=disabled; fi
     resource="$(printf '%s' "${kind}" | tr '[:upper:]' '[:lower:]')"
+    group=''
     if [[ "${version}" == */* ]]; then
-      resource+=".${version%/*}"
+      group="${version%/*}"
+      resource+=".${group}"
     fi
     args=(get "${resource}" "${name}")
     if [[ "${namespace}" != "-" ]]; then
       args+=(--namespace "${namespace}")
     fi
+    inventory_id="${namespace/#-/}_${name}_${group}_${kind}"
+    copied_sign_in=false
+    if [[ "${cohort}:${version}:${kind}:${namespace}:${name}" == agents:v1:PersistentVolumeClaim:codex-engineer:sign-in-v2 ]]; then
+      copied_sign_in=true
+    fi
+    if [[ "${phase}" == before-publish && "${cohort}" == agents && "${copied_sign_in}" == false ]]; then
+      args+=(--ignore-not-found)
+    fi
     result="$(kubectl --context admin@prod --request-timeout=10s "${args[@]}" -o "go-template=${metadata}")"
+    if [[ -z "${result}" && "${phase}" == before-publish && "${cohort}" == agents && "${copied_sign_in}" == false ]]; then
+      owners="$(inventory_owners "${inventory_id}")"
+      if [[ -n "${owners}" ]]; then
+        printf 'Missing inventoried agent object %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
+        exit 1
+      fi
+      printf '%s\t%s\t%s\tnew\n' "${version}" "${kind}" "${namespace}/${name}" >>"${work}/uids"
+      continue
+    fi
     IFS='|' read -r uid owner_namespace owner protection <<<"${result}"
-    if [[ -z "${uid}" || "${owner_namespace}" != flux-system || "${protection}" != disabled ]]; then
-      printf 'Missing verified pruning protection for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
+    if [[ "${protection}" == '<no value>' ]]; then protection=-; fi
+    if [[ -z "${uid}" || "${uid}" == '<no value>' ]]; then
+      printf 'Missing live identity for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
       exit 1
     fi
-    if [[ "${owner}" != "${stage}" && ("${phase}" != before-publish || "${owner}" != "${previous_owner}") ]]; then
+    if [[ "${phase}" == before-publish && "${copied_sign_in}" == true &&
+      "${owner_namespace}" == '<no value>' && "${owner}" == '<no value>' ]]; then
+      if ! verify_first_codex_sign_in_adoption "${uid}"; then
+        printf 'The copied Codex sign-in claim does not match the verified adoption record\n' >&2
+        exit 1
+      fi
+    elif [[ "${owner_namespace}" != flux-system ||
+      ("${owner}" != "${stage}" && ("${phase}" != before-publish || "${owner}" != "${previous_owner}")) ]]; then
       printf 'Unexpected Flux owner for %s %s/%s during %s\n' "${kind}" "${namespace}" "${name}" "${phase}" >&2
+      exit 1
+    fi
+    if [[ "${phase}" == before-publish && "${desired_protection}" == - ]]; then
+      allow_apps_health_failure=false
+      if [[ "${protection}" == - && "${owner}" == "${stage}" ]]; then
+        allow_apps_health_failure=true
+      fi
+      owners="$(inventory_owners "${inventory_id}" "${allow_apps_health_failure}")"
+      if [[ "${owners}" != "${stage}" || "${owner}" != "${stage}" ||
+        ("${protection}" != disabled && "${protection}" != -) ]]; then
+        printf 'The Flux owner has not settled for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
+        exit 1
+      fi
+    elif [[ "${protection}" != "${desired_protection}" ]]; then
+      printf 'Missing verified pruning protection for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
       exit 1
     fi
     printf '%s\t%s\t%s\t%s\n' "${version}" "${kind}" "${namespace}/${name}" "${uid}" >>"${work}/uids"
@@ -76,10 +269,19 @@ done
 sort -o "${work}/uids" "${work}/uids"
 if [[ "${phase}" == before-publish ]]; then
   cp "${work}/uids" "${snapshot}"
-else
-  cmp -s "${snapshot}" "${work}/uids" || {
-    printf 'An agent resource UID changed during the handoff\n' >&2
-    exit 1
-  }
+elif [[ ! -s "${snapshot}" ]] || ! awk -F '\t' '
+    { key = $1 FS $2 FS $3 }
+    FNR == NR { before[key] = $4; next }
+    {
+      if (!(key in before) || (before[key] != "new" && before[key] != $4)) invalid = 1
+      delete before[key]
+    }
+    END {
+      for (key in before) invalid = 1
+      exit invalid
+    }
+  ' "${snapshot}" "${work}/uids"; then
+  printf 'An agent resource UID changed during the handoff\n' >&2
+  exit 1
 fi
 printf 'Agent Flux handoff %s passed for %s objects.\n' "${phase}" "$(wc -l <"${work}/uids" | tr -d '[:space:]')"

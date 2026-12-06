@@ -146,11 +146,9 @@ spec:
       # The chart-managed `longhorn` StorageClass uses volumeBindingMode: Immediate,
       # binding a PVC (and provisioning its Longhorn volume) BEFORE the consuming pod
       # is scheduled — which strands stateful pods on whatever node the volume landed
-      # on (incl. autoscaler overflow nodes) and defeats scale-down. So the cluster
-      # default is now the sibling `longhorn-wffc` class (WaitForFirstConsumer,
-      # storage-class-longhorn-wffc.yaml). This `longhorn` class is KEPT but demoted to
-      # non-default so existing PVCs and CNPG clusters that name it still resolve; move
-      # workloads onto longhorn-wffc per-workload (reclaimPolicy is Delete — no bulk PVC deletes).
+      # on (incl. autoscaler overflow nodes) and defeats scale-down. The cluster
+      # defaults to `longhorn-v2` with WaitForFirstConsumer. Keep this explicit class
+      # available until each workload using it completes its storage migration.
       defaultClass: false
       defaultClassReplicaCount: ${longhorn_replica_count:=3}
       # RWX support via Longhorn's built-in NFS server.
@@ -209,7 +207,7 @@ spec:
     #
     # The chart cannot express this: deployment-ui.yaml renders no securityContext
     # and exposes no `longhornUI.securityContext` value, so a postRenderer is the
-    # only route — the same reason origin-ca-issuer patches its resources here.
+    # only route.
     #
     # runAsUser is load-bearing and must stay NUMERIC: the image's baked user is
     # the name `nginx`, and the kubelet cannot verify a non-numeric user against

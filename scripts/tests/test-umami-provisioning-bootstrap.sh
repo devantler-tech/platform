@@ -122,10 +122,10 @@ kubectl kustomize "${root_dir}/k8s/clusters/prod" |
 kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure" |
   yq eval-all -o=json -I=0 'select(.kind == "Lease" and .metadata.namespace == "umami" and .metadata.name == "umami-provision-tenants")' - |
   jq -se 'length == 1 and (.[0].metadata |
-    .annotations["kustomize.toolkit.fluxcd.io/ssa"] == "IfNotPresent" and
-    (.annotations["kustomize.toolkit.fluxcd.io/prune"] | not) and
-    (.labels["kustomize.toolkit.fluxcd.io/prune"] | not))' >/dev/null ||
-  fail 'infrastructure must create the provisioning Lease once and keep it prunable'
+    .annotations["kustomize.toolkit.fluxcd.io/ssa"] == "Merge" and
+    (.labels["kustomize.toolkit.fluxcd.io/prune"] | not) and
+    (.annotations["kustomize.toolkit.fluxcd.io/prune"] | not))' >/dev/null ||
+  fail 'infrastructure must remove the provisioning Lease retention label via Merge'
 
 bootstrap_jobs='[. | select(.kind == "Job" and .metadata.namespace == "umami" and .metadata.name == "umami-provision-tenants-bootstrap")] | length'
 for stage in infrastructure apps; do
@@ -175,6 +175,8 @@ jq -e '.metadata.annotations["kustomize.toolkit.fluxcd.io/ssa"] == "IfNotPresent
   fail 'Flux must create the Lease once without overwriting live lock state'
 jq -e '(.metadata.annotations // {}) | has("kustomize.toolkit.fluxcd.io/prune") | not' <<<"${lease_json}" >/dev/null ||
   fail 'a Lease-less rollback must prune the lock so re-apply gets a fresh legacy-worker drain timestamp'
+jq -e '(.metadata.labels // {}) | has("kustomize.toolkit.fluxcd.io/prune") | not' <<<"${lease_json}" >/dev/null ||
+  fail 'the shared Lease must be prunable outside the production handoff'
 jq -e '
   .rules == [{
     apiGroups: ["coordination.k8s.io"],
@@ -250,6 +252,8 @@ grep -Fq "throw new Error('provisioning Lease team-create cooldown is invalid');
   fail 'a malformed durable cooldown must fail closed instead of allowing another POST'
 grep -Fq 'const leaseBody = (lease, spec, annotations = lease.metadata.annotations) =>' <<<"${provisioner_script}" ||
   fail 'ordinary Lease renewal and release must preserve the durable cooldown annotation'
+grep -Fq 'labels: lease.metadata.labels,' <<<"${provisioner_script}" ||
+  fail 'Lease writes must preserve the rollback protection label'
 team_create_cooldown_line="$(grep -nF 'await setTeamCreateCooldown();' <<<"${provisioner_script}" | cut -d: -f1)"
 team_create_post_line="$(grep -nF "const c = await fetchOnce(base + '/api/teams'," <<<"${provisioner_script}" | cut -d: -f1)"
 [[ -n "${team_create_cooldown_line}" && -n "${team_create_post_line}" && "${team_create_cooldown_line}" -lt "${team_create_post_line}" ]] ||

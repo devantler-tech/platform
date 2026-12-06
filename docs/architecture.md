@@ -39,15 +39,20 @@ Use the provider overlay for a difference specific to that environment.
 | Analytics (Umami) | [Umami and its database](../k8s/bases/infrastructure/umami) | [Production assembly and database patches](../k8s/providers/hetzner/infrastructure/umami) | `infrastructure`. [Progressive delivery](progressive-delivery.md) |
 | Networking and ingress | [Cilium](../k8s/bases/infrastructure/controllers/cilium) · [Gateway](../k8s/bases/infrastructure/gateway) | [Cilium patches](../k8s/providers/hetzner/infrastructure/controllers/cilium) · [External DNS](../k8s/providers/hetzner/infrastructure/external-dns) | Cilium in `infrastructure-controllers`. Gateway and external DNS in `infrastructure`. [Cilium notes](../k8s/bases/infrastructure/controllers/cilium) |
 | Sign-in (Dex) | [Dex](../k8s/bases/infrastructure/controllers/dex) | [Dex patches](../k8s/providers/hetzner/infrastructure/controllers/dex) | `infrastructure-controllers`. [Cluster access](oidc-kubectl.md) |
+| Kubernetes OIDC discovery | [Issuer proxy](../k8s/bases/infrastructure/oidc-issuer) | [Route and Cilium policy](../k8s/providers/hetzner/infrastructure/oidc-issuer) | `infrastructure`. [Issuer keys](dr/crypto-custody.md) |
 | Block storage (Longhorn) | | [Longhorn](../k8s/providers/hetzner/infrastructure/controllers/longhorn) | `infrastructure-controllers`. [Storage and retention](deletion-and-data-retention.md) |
 | Homepage | [Homepage](../k8s/bases/apps/homepage) | [Homepage patches](../k8s/providers/hetzner/apps/homepage) | `apps`. The [base configuration](../k8s/bases/apps/homepage/config-map.yaml) defines the dashboard. |
 | Device management (FleetDM) | [Fleet server](../k8s/bases/infrastructure/fleetdm) | [Storage and operator access](../k8s/providers/hetzner/infrastructure/fleetdm) | `infrastructure`. [Server setup](../k8s/bases/infrastructure/fleetdm/README.md) |
+| Business-site | [Application deployment](https://github.com/devantler-tech/business-site/tree/main/deploy) | [Tenant and production inputs](../k8s/providers/hetzner/apps/business-site) · [Practice workspace](../k8s/providers/hetzner/apps/business-site/practice) | `apps`. [Tenant onboarding](TENANTS.md) |
+| Customer sign-in | | [ZITADEL and customer Dex](../k8s/providers/hetzner/apps/customer-identity) | `apps`. [Customer branding](brand.md) |
+| GitHub configuration | [Tenant registration](../k8s/bases/apps/github-config) | [Provider credentials](../k8s/providers/hetzner/apps/github-config) | `apps`. [Declarative GitHub management](github-management.md) |
 | Tenant apps | [Shared app registrations](../k8s/bases/apps) | [Production apps](../k8s/providers/hetzner/apps) | `apps` registers the tenant. The tenant repository owns its application manifests. [Tenant onboarding](TENANTS.md) |
 
 The [Docker app assembly](../k8s/providers/docker/apps/kustomization.yaml)
 documents local opt-ins. The [Hetzner app assembly](../k8s/providers/hetzner/apps/kustomization.yaml)
-lists production apps and marks opt-in fixtures such as the user namespace
-storage smoke test.
+lists production apps. The optional
+[Longhorn user namespace smoke test](../k8s/providers/hetzner/infrastructure/longhorn-userns-smoke)
+is listed in the [Hetzner infrastructure assembly](../k8s/providers/hetzner/infrastructure/kustomization.yaml).
 
 ## Platform components
 
@@ -64,7 +69,7 @@ ships only core controllers by default and makes additional components opt-in.
 - **GitOps & config** — Flux Operator, Reloader
 - **Networking** — Cilium (CNI + Gateway API), CoreDNS, external-dns
   (Cloudflare), Hetzner CCM (prod)
-- **Certificates** — cert-manager, trust-manager, Cloudflare Origin CA issuer
+- **Certificates** — cert-manager and trust-manager
 - **Secrets** — OpenBao + External Secrets Operator (runtime), SOPS + Age
   (at-rest seeds)
 - **Identity / SSO** — Dex (OIDC) with oauth2-proxy / auth-proxy; see

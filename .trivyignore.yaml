@@ -564,7 +564,7 @@ misconfigurations:
       answer to a patch is the whole object.
   - id: KSV-0113
     paths:
-      - k8s/providers/hetzner/apps/github-config-token/role.yaml
+      - k8s/providers/hetzner/apps/github-config/role.yaml
     statement: >-
       This is a namespaced Role in the github-config namespace, bound to the
       github-config/github-token-refresher ServiceAccount that keeps Crossplane's GitHub token
@@ -848,7 +848,7 @@ misconfigurations:
       - k8s/bases/infrastructure/openbao/backup/cron-job.yaml
       - k8s/bases/infrastructure/coroot/components/security-progress/deployment.yaml
       - k8s/providers/hetzner/infrastructure/agents/claude-api/deployment-cluster-reader.yaml
-      - k8s/providers/hetzner/apps/oidc-issuer/deployment.yaml
+      - k8s/bases/infrastructure/oidc-issuer/deployment.yaml
     statement: >-
       The pods disable token automounting and project a short-lived token only into the container
       that authenticates with it; the check cannot see the pod-level setting.
@@ -859,7 +859,7 @@ misconfigurations:
   - id: KSV-0007
     paths:
       - k8s/providers/hetzner/infrastructure/agents/codex-subscription/cron-job.yaml
-      - k8s/providers/hetzner/infrastructure/agents/codex-subscription/job.yaml
+      - k8s/providers/hetzner/infrastructure/agents/codex-subscription/probe/job.yaml
     statement: >-
       The hosts file is the lane's only name resolution, by design, and leads to its egress proxy.
 
