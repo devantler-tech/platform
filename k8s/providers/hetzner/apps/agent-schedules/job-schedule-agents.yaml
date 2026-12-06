@@ -73,8 +73,10 @@ spec:
             # Engineer every three hours and the Improver twice a day
             # (maintainer decision, 2026-12-06). It moves to the Claude row of
             # the cadence table once a run skips itself when ahead of the week.
-            # The OpenAI API runs at the same pace, offset from the subscription,
-            # until its runs show what they cost.
+            # The OpenAI API runs at the same pace until its runs show what they
+            # cost, halfway between the subscription's runs: both providers'
+            # Agents of a role share its memory, and a run waits while the
+            # other holds it.
             # "absent" deletes a schedule whose Agent was replaced: the
             # reconciler never moves one to another Agent.
             - name: SCHEDULE_ENTRIES
@@ -84,7 +86,7 @@ spec:
                 claude-agent-improver|agent-improver-claude|0 0,6,12,18 * * *|absent
                 agentic-engineer-claude-subscription|agentic-engineer-claude-subscription|50 */3 * * *|false
                 agent-improver-claude-subscription|agent-improver-claude-subscription|0 6,18 * * *|false
-                agentic-engineer-openai-api|agentic-engineer-openai-api|10 */3 * * *|false
+                agentic-engineer-openai-api|agentic-engineer-openai-api|20 2,5,8,11,14,17,20,23 * * *|false
                 agent-improver-openai-api|agent-improver-openai-api|0 9,21 * * *|false
             - name: JOB_UID
               valueFrom:
