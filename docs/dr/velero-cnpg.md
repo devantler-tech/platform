@@ -108,9 +108,13 @@ Use **Verify Wedding Shared Backup Coverage** to confirm the prefix is still emp
   `Directory`. If the source pod goes away while its transfer pod waits, the
   mount then fails and the volume backup fails at the prepare timeout. With
   no type, the container runtime would create an empty folder and Kopia
-  would back it up as a success. If the policy cannot run, the pod is
-  created exactly as Velero made it. Restore pods are unchanged. Test:
-  `scripts/tests/velero-transfer-admission`.
+  would back it up as a success. A source Velero already typed `Directory`
+  is handled the same way; any other type leaves the pod as Velero made it.
+  If the policy cannot run, the pod is created exactly as Velero made it.
+  Restore pods are unchanged. Test: `scripts/tests/velero-transfer-admission`,
+  run against both the newest Kubernetes libraries and the minor release
+  production runs (Kubernetes before 1.36.5 fails a pod's creation when a
+  patch value holds a list of `Object` initializers).
 
 ### Backup method: per-StorageClass (prod) vs uniform FSB (local)
 

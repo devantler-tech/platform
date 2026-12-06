@@ -1,0 +1,38 @@
+# Bookkeeper's prod collector reads only its own mailbox and company
+# credentials; the other environment's entry is out of reach.
+#
+# Moved out of the vault-config Job (monorepo#5328). The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: app-bookkeeper-prod-readonly
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: app-bookkeeper-prod-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: app-bookkeeper-prod-readonly
+    policy: |
+      {
+        "path": {
+          "secret/data/apps/bookkeeper/prod": {
+            "capabilities": ["read"]
+          },
+          "auth/token/lookup-self": {
+            "capabilities": ["read"]
+          },
+          "auth/token/revoke-self": {
+            "capabilities": ["update"]
+          }
+        }
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

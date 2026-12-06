@@ -5,6 +5,10 @@
 // DefaultTolerationSeconds admission plugin. Like the API server, the tests
 // hand admission a typed Pod and share one versioned object between the match
 // conditions and the patch.
+//
+// CI runs the suite twice: with go.mod, which Renovate keeps on the newest
+// Kubernetes libraries, and with production.mod, which pins them to the minor
+// release production runs (go test -mod=readonly -modfile=production.mod).
 package velerotransfer_test
 
 import (
@@ -12,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"testing"
 
 	registration "k8s.io/api/admissionregistration/v1"
@@ -43,6 +48,41 @@ var (
 	podGVK = schema.GroupVersionKind{Version: "v1", Kind: "Pod"}
 	podGVR = schema.GroupVersionResource{Version: "v1", Resource: "pods"}
 )
+
+// TestProductionModuleTracksProductionKubernetes keeps production.mod on the
+// Kubernetes minor release that ksail.prod.yaml deploys, so a production
+// upgrade cannot leave the second run testing an API server nothing runs.
+func TestProductionModuleTracksProductionKubernetes(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "ksail.prod.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Spec struct {
+			Cluster struct {
+				KubernetesVersion string `json:"kubernetesVersion"`
+			} `json:"cluster"`
+		} `json:"spec"`
+	}
+	if err := yaml.Unmarshal(raw, &config); err != nil {
+		t.Fatal(err)
+	}
+	production := regexp.MustCompile(`^v1\.(\d+)\.\d+$`).FindStringSubmatch(config.Spec.Cluster.KubernetesVersion)
+	if production == nil {
+		t.Fatalf("ksail.prod.yaml names no Kubernetes v1.x.y release: %q", config.Spec.Cluster.KubernetesVersion)
+	}
+	modfile, err := os.ReadFile("production.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, library := range []string{"k8s.io/api", "k8s.io/apimachinery", "k8s.io/apiserver"} {
+		pinned := regexp.MustCompile(`(?m)^\s+`+regexp.QuoteMeta(library)+` v0\.(\d+)\.\d+$`).FindAllSubmatch(modfile, -1)
+		if len(pinned) != 1 || string(pinned[0][1]) != production[1] {
+			t.Errorf("production.mod must require %s at v0.%s.x, the minor release production runs (%s)",
+				library, production[1], config.Spec.Cluster.KubernetesVersion)
+		}
+	}
+}
 
 func manifest(t *testing.T, file string, out any) {
 	t.Helper()
@@ -159,7 +199,9 @@ func loadPolicy(t *testing.T) (registration.MutatingAdmissionPolicy, registratio
 }
 
 // admit runs the policy the way the API server does: on a typed Pod, with one
-// versioned object shared by the match conditions and the patch.
+// versioned object shared by the match conditions and the patch. The API
+// server's own constructor builds that object, so the same code runs on every
+// Kubernetes release the suite is built against.
 func (r policyRunner) admit(t *testing.T, fixture *unstructured.Unstructured, creator string) (bool, *corev1.Pod) {
 	t.Helper()
 	pod := typedPod(t, fixture)
@@ -167,9 +209,16 @@ func (r policyRunner) admit(t *testing.T, fixture *unstructured.Unstructured, cr
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
+	objects := admission.NewObjectInterfacesFromScheme(scheme)
 	a := admission.NewAttributesRecord(pod, nil, podGVK, pod.Namespace, pod.Name, podGVR, "", admission.Create,
 		&metav1.CreateOptions{}, false, &user.DefaultInfo{Name: creator})
-	v := &admission.VersionedAttributes{Attributes: a, VersionedKind: podGVK, VersionedObject: admission.NewLazyObject(pod)}
+	v, err := admission.NewVersionedAttributes(a, podGVK, objects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, typed := v.GetObject().(*corev1.Pod); !typed {
+		t.Fatalf("admission must see a typed Pod, got %T", v.GetObject())
+	}
 	result := r.matcher.Match(context.Background(), v, nil, nil)
 	if result.Error != nil {
 		t.Fatalf("match error: %v", result.Error)
@@ -178,7 +227,7 @@ func (r policyRunner) admit(t *testing.T, fixture *unstructured.Unstructured, cr
 		return false, nil
 	}
 	out, err := patch.NewJSONPatcher(r.mutation).Patch(r.compiler.CreateContext(context.Background()),
-		patch.Request{MatchedResource: podGVR, VersionedAttributes: v, ObjectInterfaces: admission.NewObjectInterfacesFromScheme(scheme)},
+		patch.Request{MatchedResource: podGVR, VersionedAttributes: v, ObjectInterfaces: objects},
 		celconfig.RuntimeCELCostBudget)
 	if err != nil {
 		t.Fatalf("patch error: %v", err)
@@ -227,18 +276,25 @@ func TestTransferPodWaitsForTheSchedulerOnItsSourceNode(t *testing.T) {
 	}
 
 	noSchedule := map[string]any{"operator": "Exists", "effect": "NoSchedule"}
+	defaultTolerations := append(transferPod().Object["spec"].(map[string]any)["tolerations"].([]any), noSchedule)
 	for _, test := range []struct {
 		name            string
 		tolerations     []any
 		wantTolerations []any
+		hostPathType    string
 	}{
-		{"default tolerations kept", nil, append(transferPod().Object["spec"].(map[string]any)["tolerations"].([]any), noSchedule)},
-		{"no tolerations", []any{}, []any{noSchedule}},
+		{"default tolerations kept", nil, defaultTolerations, ""},
+		{"no tolerations", []any{}, []any{noSchedule}, ""},
+		// A later Velero release may type the source folder itself.
+		{"source already typed Directory", nil, defaultTolerations, "Directory"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			pod := transferPod()
 			if test.tolerations != nil {
 				pod.Object["spec"].(map[string]any)["tolerations"] = test.tolerations
+			}
+			if test.hostPathType != "" {
+				pod.Object["spec"].(map[string]any)["volumes"].([]any)[0].(map[string]any)["hostPath"].(map[string]any)["type"] = test.hostPathType
 			}
 			matched, patched := runner.admit(t, pod, nodeAgentSA)
 			if !matched {
@@ -321,8 +377,13 @@ func TestOtherPodsAreLeftAlone(t *testing.T) {
 			delete(volume(p), "hostPath")
 			volume(p)["emptyDir"] = map[string]any{}
 		}},
-		{"host path already typed", nodeAgentSA, func(p *unstructured.Unstructured) {
+		// Moving the pin would let a type that creates a missing folder back
+		// up an empty one.
+		{"host path typed to create a missing folder", nodeAgentSA, func(p *unstructured.Unstructured) {
 			volume(p)["hostPath"].(map[string]any)["type"] = "DirectoryOrCreate"
+		}},
+		{"host path typed as another kind", nodeAgentSA, func(p *unstructured.Unstructured) {
+			volume(p)["hostPath"].(map[string]any)["type"] = "File"
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
