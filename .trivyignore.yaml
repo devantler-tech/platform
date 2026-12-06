@@ -848,7 +848,7 @@ misconfigurations:
       - k8s/bases/infrastructure/openbao/backup/cron-job.yaml
       - k8s/bases/infrastructure/coroot/components/security-progress/deployment.yaml
       - k8s/providers/hetzner/infrastructure/agents/claude-api/deployment-cluster-reader.yaml
-      - k8s/providers/hetzner/apps/oidc-issuer/deployment.yaml
+      - k8s/bases/infrastructure/oidc-issuer/deployment.yaml
     statement: >-
       The pods disable token automounting and project a short-lived token only into the container
       that authenticates with it; the check cannot see the pod-level setting.

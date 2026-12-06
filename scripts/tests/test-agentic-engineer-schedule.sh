@@ -309,9 +309,18 @@ grep -q '^Scheduler task failure native-1: credit-or-spend-limit$' "${dir}/out" 
   fail 'the final provider message did not classify the generic task failure'
 ! grep -q 'private-provider-message' "${dir}/out" || fail 'the job logged provider message text'
 
+dir="$(scenario task-provider-credit-balance)"
+cp "${work}/task-error/list-1.json" "${work}/task-error/executions.json" "${dir}/"
+jq '.artifacts[-1].parts = [{"text":"Credit balance "},{"text":"is too low"}]' \
+  "${work}/task-provider-artifact/task.json" >"${dir}/task.json"
+[[ "$(run task-provider-credit-balance)" == 0 ]] || fail 'the credit failure invalidated reconciliation'
+grep -q '^Scheduler task failure native-1: credit-or-spend-limit$' "${dir}/out" ||
+  fail 'a plain Claude credit error was not classified'
+! grep -q 'Credit balance' "${dir}/out" || fail 'the job logged provider message text'
+
 dir="$(scenario task-ordinary-artifact)"
 cp "${work}/task-error/list-1.json" "${work}/task-error/executions.json" "${dir}/"
-jq '.artifacts[-1].parts[0].text = "Troubleshooting notes: claude_code_version_too_old"' \
+jq '.artifacts[-1].parts[0].text = "Troubleshooting notes: Credit balance is too low or claude_code_version_too_old"' \
   "${work}/task-provider-artifact/task.json" >"${dir}/task.json"
 [[ "$(run task-ordinary-artifact)" == 0 ]] || fail 'the ordinary artifact invalidated reconciliation'
 grep -q '^Scheduler task failure native-1: unclassified$' "${dir}/out" ||

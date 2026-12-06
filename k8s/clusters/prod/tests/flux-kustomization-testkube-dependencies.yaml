@@ -23,3 +23,5 @@ spec:
         status.conditions.exists(c, c.type == 'Ready' && c.status == 'True') &&
         has(status.readyInstances) && status.readyInstances >= spec.instances
   prune: true
+  # Keep the database and credentials when the runner moves to the apps phase.
+  deletionPolicy: Orphan

@@ -72,9 +72,11 @@ configMapGenerator:
                     if $terminal != "unclassified" then $terminal
                     else (
                       # Claude Code also streams the error as assistant text. The
-                      # runtime may replace a long terminal message with a generic one.
+                      # runtime may replace the terminal message with a generic one.
+                      # Claude can report exhausted credits without the API error prefix.
                       [.artifacts[-1]?.parts[]?.text | strings] | join("") |
-                      select(startswith("API Error: 400 ")) | classify
+                      select(startswith("API Error: 400 ") or test("^\\s*Credit balance is too low[.]?\\s*$"; "i")) |
+                      classify
                     ) // "unclassified" end' 2>/dev/null
                 ) || category=unavailable
                 printf 'Scheduler task failure %s: %s\n' "$execution_id" "$category"
