@@ -1,0 +1,129 @@
+---
+# See config-map.yaml for why this proxy exists. One replica: a second would
+# only spend a second token exchange for every rotation.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: model-proxy
+  namespace: kagent-credentials
+  labels:
+    app.kubernetes.io/name: model-proxy
+    platform.devantler.tech/replica-floor: exempt
+  annotations:
+    # Restart on a change to the refresher or the Envoy configuration.
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: model-proxy
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: model-proxy
+    spec:
+      serviceAccountName: model-proxy
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # A native sidecar: Envoy starts only once the first token is written,
+        # so the proxy is ready only after a successful exchange.
+        - name: token-refresher
+          image: docker.io/badouralix/curl-jq:latest@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
+          imagePullPolicy: IfNotPresent
+          restartPolicy: Always
+          command: ["/bin/sh", "/etc/model-proxy/refresh.sh"]
+          env:
+            # The OpenAI workload identity provider and the project service
+            # account its mapping selects: identifiers, not credentials. An
+            # exchange also needs an identity token this cluster signed.
+            - name: OPENAI_IDENTITY_PROVIDER_ID
+              value: idp_ee9cc19aa3173f9a8613eb24
+            - name: OPENAI_SERVICE_ACCOUNT_ID
+              value: user-MoCbXferUlfpYTloDh1fXPI5
+          startupProbe:
+            exec:
+              command: ["test", "-s", "/sds/openai.yaml"]
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/model-proxy
+              readOnly: true
+            - name: openai-identity
+              mountPath: /var/run/secrets/openai.com
+              readOnly: true
+            - name: sds
+              mountPath: /sds
+      containers:
+        - name: envoy
+          image: docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
+          args: ["--config-path", "/etc/model-proxy/envoy.yaml", "--log-level", "warn"]
+          ports:
+            - name: openai
+              containerPort: 8080
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: openai
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: openai
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/model-proxy
+              readOnly: true
+            - name: sds
+              mountPath: /sds
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: model-proxy
+        - name: sds
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: openai-identity
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  audience: https://api.openai.com/v1
+                  # An OpenAI access token never outlives the identity token
+                  # it was exchanged for, and lives at most an hour.
+                  expirationSeconds: 3600

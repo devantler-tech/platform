@@ -18,6 +18,7 @@ resources:
   - image-verification.yaml
   - infrastructure-privileged.yaml
   - kubescape-privileged.yaml
+  - model-proxy.yaml
   - pod-security-mutations-residual.yaml
   - pod-security-mutations.yaml
   - secret-reader-rbac.yaml

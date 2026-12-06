@@ -1,0 +1,19 @@
+---
+# GPT-6.2 Sol on the OpenAI API, through the shared model proxy, which
+# authenticates with the cluster's workload identity (model-proxy/config-map.yaml).
+# No API key exists: kagent requires one, so the placeholder fills the field and
+# the proxy replaces it. Spend is capped by the OpenAI project's hard limit.
+apiVersion: api.kagent.dev/v1alpha3
+kind: ModelConfig
+metadata:
+  name: openai-api
+  namespace: agentic-engineer
+spec:
+  provider: OpenAI
+  model: gpt-6.2-sol
+  apiKeySecret: model-placeholder
+  apiKeySecretKey: api-key
+  openAI:
+    baseUrl: http://model-proxy.kagent-credentials.svc.cluster.local:8080/v1
+    apiFormat: responses
+    reasoningEffort: high
