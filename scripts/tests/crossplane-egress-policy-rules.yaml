@@ -93,6 +93,15 @@ rules:
                   {'matchPattern': '*.cluster.local'}
                 ]}
               }]
+            },
+            {
+              'toEndpoints': [{'matchLabels': {
+                'k8s:io.kubernetes.pod.namespace': 'openbao',
+                'app.kubernetes.io/name': 'openbao'
+              }}],
+              'toPorts': [{'ports': [
+                {'port': '8200', 'protocol': 'TCP'}
+              ]}]
             }
           ]
         }

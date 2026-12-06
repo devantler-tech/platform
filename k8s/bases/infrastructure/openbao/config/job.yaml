@@ -1122,15 +1122,6 @@ spec:
               }
               POLICY
 
-              # UniFi controller API credentials read by the `unifi` tenant's
-              # ExternalSecret (providers/hetzner/unifi/). Not bootstrap-critical
-              # — the network keeps serving while the reconcile waits.
-              bao policy write infra-unifi-readonly - <<'POLICY'
-              path "secret/data/infrastructure/unifi/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
               # AWS bootstrap IAM access key read by the future `aws` tenant's
               # ExternalSecret (platform#2325; seeded as a placeholder in step 1e).
               # Scoped to the aws path only — the tenant role below carries just
@@ -1408,6 +1399,36 @@ spec:
               }
               POLICY
 
+              # Crossplane's access to OpenBao (platform#7304). This is the one
+              # bootstrap step Crossplane cannot do itself: upbound-provider-vault
+              # needs a token before it can manage anything, so this Job keeps
+              # writing these two policies and the two roles in step 5.
+              #
+              # `openbao-crossplane` is what the provider may change: each
+              # policy that has moved out of this Job, by name, under both API
+              # paths. Never a wildcard: that would let the provider's token
+              # rewrite `openbao-crossplane` or `crossplane-token-minter`
+              # and grant itself any secret. Delete is left out because the
+              # managed resources never claim it. Add a name here in the same
+              # change that moves a policy to providers/hetzner/apps/openbao/.
+              bao policy write openbao-crossplane - <<'POLICY'
+              path "sys/policy/infra-unifi-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/infra-unifi-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              POLICY
+
+              # `crossplane-token-minter` may only mint tokens from the
+              # `crossplane` token role, which carries `openbao-crossplane` and
+              # nothing else.
+              bao policy write crossplane-token-minter - <<'POLICY'
+              path "auth/token/create/crossplane" {
+                capabilities = ["update"]
+              }
+              POLICY
+
               # --- 5. Create auth roles ---
               echo "Writing Kubernetes auth roles..."
 
@@ -1505,6 +1526,26 @@ spec:
                 bound_service_account_namespaces=unifi \
                 policies=infra-unifi-readonly \
                 ttl=1h
+
+              # The token role Crossplane's token is minted from. Its tokens are
+              # orphans, so they outlive the short login that asks for them;
+              # they carry only `openbao-crossplane`, cannot be renewed and
+              # expire after three hours. The ExternalSecret mints a new one
+              # every hour (providers/hetzner/apps/openbao/).
+              bao write auth/token/roles/crossplane \
+                allowed_policies=openbao-crossplane \
+                orphan=true \
+                renewable=false \
+                token_explicit_max_ttl=3h
+
+              # Who mints it: ESO's VaultDynamicSecret generator, logging in as
+              # the openbao namespace's own `crossplane-token-minter`
+              # ServiceAccount.
+              bao write auth/kubernetes/role/crossplane-token-minter \
+                bound_service_account_names=crossplane-token-minter \
+                bound_service_account_namespaces=openbao \
+                policies=crossplane-token-minter \
+                ttl=10m
 
               # Dedicated tenant role for the aws tenant (platform#2325).
               # Authenticates the tenant's own `aws` ServiceAccount (used by its
