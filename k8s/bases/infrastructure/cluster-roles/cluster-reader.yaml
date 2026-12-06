@@ -134,8 +134,10 @@ rules:
     verbs: ["get", "list", "watch"]
   # upbound-provider-vault (OpenBao's configuration, platform#7304): only the
   # kinds the platform uses, not whole groups. The ProviderConfig holds a
-  # secretRef only, and a Policy holds policy text, but other kinds in these
-  # groups can hold a key (an Audit's free-form options).
+  # secretRef only, a Policy holds policy text and an AuthBackendRole names
+  # who may sign in, but other kinds in these groups can hold a key (an
+  # Audit's free-form options, a Kubernetes AuthBackendConfig's reviewer
+  # token).
   - apiGroups: ["vault.m.upbound.io"]
     resources:
       - clusterproviderconfigs
@@ -145,4 +147,8 @@ rules:
   - apiGroups: ["vault.vault.m.upbound.io"]
     resources:
       - policies
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["kubernetes.vault.m.upbound.io"]
+    resources:
+      - authbackendroles
     verbs: ["get", "list", "watch"]

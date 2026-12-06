@@ -28,7 +28,7 @@ admissionregistration.k8s.io/v1|MutatingAdmissionPolicy||gateway-receiver 3d1786
 
 admissionregistration.k8s.io/v1|MutatingAdmissionPolicy||longhorn-v1-benchmark-runtime 44dd0633a1b795f0a72bef70f184d2cf1623a532ec014c5330913cf1e2c7b169
 
-admissionregistration.k8s.io/v1|MutatingAdmissionPolicy||velero-pod-volume-backup-scheduling 003a7b12e91a1386d07f3a6571db2f40706413d8fc780edd47adb4f120915d41
+admissionregistration.k8s.io/v1|MutatingAdmissionPolicy||velero-pod-volume-backup-scheduling b3174b2c84b00dcadc140cbb0aec85227bede0c470119295787ff209ea9dc86d
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||gateway-receiver 29e79442ac77ce0d72eff55f1ed0056b3f1ee2812e5a10cfc420de8c02bcdbda
 
@@ -138,7 +138,7 @@ rbac.authorization.k8s.io/v1|ClusterRole||certificates:kubelet-serving-cert-appr
 
 rbac.authorization.k8s.io/v1|ClusterRole||cilium-tenant-edit f2dd30a9fd208a46a7aaf7b25aa5237af582e3e40e112a943f9ad90e371d6200
 
-rbac.authorization.k8s.io/v1|ClusterRole||cluster-reader 9b160534f61074a1ea4ef96fef9ed9e369242cb4c7b8d16ed4432ea33d5c98a2
+rbac.authorization.k8s.io/v1|ClusterRole||cluster-reader 24f44e1990a71ac5a50ceb129c52866a2a15b0baff27a0cd2fec9939d22c231b
 
 rbac.authorization.k8s.io/v1|ClusterRole||cnpg-degraded-alert 4beeb78556593c6f9f065d5b45d62ac16a25162223010013435a88b5dff485cf
 
