@@ -4,14 +4,17 @@
 # rebuild can fetch the snapshot that restores the old vault.
 #
 # The snapshots live in the bucket r2_recovery_bucket names, and
-# vault-snapshot-r2 reads its credential from the OpenBao path
-# r2_recovery_credential names (variables-cluster over variables-base, as Flux
-# substitutes them). SOPS seeds only the shared credential, at
-# infrastructure/backup/r2; while the setting names that path nothing is
-# written. Otherwise the credential comes from the GitHub prod environment. It
-# is written to the fresh vault with the root token the vault-config Job stored,
-# read back and compared, and External Secrets is asked to sync again. The
-# restore that follows resets the fresh vault, so the write does not outlive the
+# vault-snapshot-r2 reads that bucket's credential from its own OpenBao key,
+# recovery/r2-credential, through a SecretStore whose role reads only that key.
+# The vault-config Job fills the key from the path r2_recovery_credential names
+# (variables-cluster over variables-base, as Flux substitutes them). SOPS seeds
+# only the shared credential, at infrastructure/backup/r2; while the setting
+# names that path nothing is written here, and the vault-config Job copies the
+# shared credential. Otherwise a fresh vault holds no copy, so the credential
+# comes from the GitHub prod environment. It is written to
+# recovery/r2-credential with the root token the vault-config Job stored, read
+# back and compared, and External Secrets is asked to sync again. The restore
+# that follows resets the fresh vault, so the write does not outlive the
 # rebuild.
 #
 # Usage: seed-openbao-recovery-credential.sh <work dir>
@@ -21,13 +24,14 @@
 #   and the cluster through the current kubeconfig context.
 # No value reaches a command line or the output: requests read the token and
 # the body from files in the work dir. Prints one result line:
-#   OPENBAO_RECOVERY_CREDENTIAL=SHARED path=<path>      nothing to write
-#   OPENBAO_RECOVERY_CREDENTIAL=SEEDED path=<path>      written and read back
+#   OPENBAO_RECOVERY_CREDENTIAL=SHARED path=<setting>   nothing to write
+#   OPENBAO_RECOVERY_CREDENTIAL=SEEDED path=<key>       written and read back
 #   OPENBAO_RECOVERY_CREDENTIAL=UNVERIFIED stage=<stage> with exit 2
 set +x
 set -euo pipefail
 umask 077
 readonly shared=infrastructure/backup/r2
+readonly key=recovery/r2-credential
 readonly address=http://127.0.0.1:38200
 stage=input
 fail() {
@@ -102,15 +106,15 @@ for ((attempt = 0; attempt < 30; attempt++)); do
 done
 [[ $ready == true ]] || fail
 
-# One request to the KV v2 entry; the header and the body are files. Prints the
-# HTTP status.
+# One request to the credential's own KV v2 key; the header and the body are
+# files. Prints the HTTP status.
 request() {
   local args=(--disable --silent --show-error --noproxy '*' --connect-timeout 5 --max-time 20
     --max-filesize 1048576 --header "@$work/headers" --output "$work/response.json" --write-out '%{http_code}')
   if [[ $1 == POST ]]; then
     args+=(--request POST --data-binary "@$work/body.json")
   fi
-  curl "${args[@]}" "$address/v1/secret/data/$credential_path" 2>/dev/null
+  curl "${args[@]}" "$address/v1/secret/data/$key" 2>/dev/null
 }
 
 stage=store
@@ -127,4 +131,4 @@ rm -f "$work/body.json" "$work/response.json"
 stage=resync
 kubectl -n openbao --request-timeout=25s annotate externalsecret vault-snapshot-r2 \
   "force-sync=$(date -u +%Y-%m-%dT%H:%M:%SZ)" --overwrite >/dev/null 2>&1 || fail
-printf 'OPENBAO_RECOVERY_CREDENTIAL=SEEDED path=%s\n' "$credential_path"
+printf 'OPENBAO_RECOVERY_CREDENTIAL=SEEDED path=%s\n' "$key"

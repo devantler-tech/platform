@@ -4,7 +4,8 @@
 #
 # The behaviour half runs the script unchanged against fake kubectl and curl
 # (and a jq wrapper that records its arguments): it writes the credential only
-# when the effective setting names a separate path, reads it back, asks External
+# when the effective setting names a separate path, and then only to the
+# credential's own key, recovery/r2-credential, reads it back, asks External
 # Secrets to sync, fails closed at every stage, and never puts a value on a
 # command line or in its output. The wiring half reads dr-rebuild.yaml: the seed
 # step runs before the restore waits on vault-snapshot-r2, receives the
@@ -31,7 +32,10 @@ for tool in jq yq base64; do command -v "$tool" >/dev/null 2>&1 || fail "$tool i
 readonly access='AKIDFIXTURE0123456789abcdefghijk'
 readonly secret='SecretFixture0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJ0123'
 readonly token='s.RootTokenFixture0123'
+# The setting names where the vault-config Job copies the credential from; the
+# script writes the credential's own key whatever separate path it names.
 readonly recovery_path='infrastructure/backup/recovery-r2'
+readonly key='recovery/r2-credential'
 real_jq="$(command -v jq)"
 readonly real_jq
 
@@ -185,16 +189,19 @@ never_written() {
   [[ -z $(requests) && ! -e $fake/annotated ]] || fail "$1: wrote to OpenBao or asked for a sync"
 }
 
-seeded="OPENBAO_RECOVERY_CREDENTIAL=SEEDED path=$recovery_path"
-run_case 'cluster setting seeds the separate credential' 0 "$seeded"
-[[ $(requests) == "POST $recovery_path"$'\n'"GET $recovery_path" ]] || fail "unexpected requests: $(requests)"
+seeded="OPENBAO_RECOVERY_CREDENTIAL=SEEDED path=$key"
+run_case 'cluster setting seeds the credential at its own key' 0 "$seeded"
+[[ $(requests) == "POST $key"$'\n'"GET $key" ]] || fail "unexpected requests: $(requests)"
 jq -e --arg access "$access" --arg secret "$secret" \
   '. == {data: {access_key_id: $access, secret_access_key: $secret}}' "$fake/stored.json" >/dev/null ||
   fail 'the stored body is not exactly the credential'
 [[ -e $fake/annotated ]] || fail 'External Secrets was not asked to sync'
 
 run_case 'base setting applies when the cluster sets none' 0 "$seeded" FAKE_CLUSTER= FAKE_BASE="$recovery_path"
-[[ $(requests) == "POST $recovery_path"$'\n'"GET $recovery_path" ]] || fail "unexpected requests: $(requests)"
+[[ $(requests) == "POST $key"$'\n'"GET $key" ]] || fail "unexpected requests: $(requests)"
+
+run_case 'another separate setting still writes only the own key' 0 "$seeded" FAKE_CLUSTER=infrastructure/backup/other-r2
+[[ $(requests) == "POST $key"$'\n'"GET $key" ]] || fail "unexpected requests: $(requests)"
 
 shared='OPENBAO_RECOVERY_CREDENTIAL=SHARED path=infrastructure/backup/r2'
 run_case 'shared default writes nothing, even without secrets' 0 "$shared" \

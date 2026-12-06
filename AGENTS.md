@@ -336,7 +336,7 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
 - `TALOS_CONFIG` — talosconfig for the prod cluster, used by `ksail cluster update`.
 - `WG_SERVER_PRIVATE_KEY` — WireGuard private key for the control-plane `wg0` listener, expanded into `talos/control-planes/wireguard.yaml` when KSail renders machine config.
 - `DR_GH_ADMIN_TOKEN` — optional, DR only: lets `dr-rebuild.yaml` refresh the `KUBE_CONFIG` / `TALOS_CONFIG` environment secrets after a rebuild.
-- `RECOVERY_R2_ACCESS_KEY_ID` / `RECOVERY_R2_SECRET_ACCESS_KEY` — the recovery bucket's credential, which OpenBao also holds at `r2_recovery_credential`. A restoring `dr-rebuild.yaml` writes it into the fresh OpenBao before it fetches a snapshot, and fails closed without it while prod overrides that path.
+- `RECOVERY_R2_ACCESS_KEY_ID` / `RECOVERY_R2_SECRET_ACCESS_KEY` — the recovery bucket's credential, which OpenBao also holds at its own key, `recovery/r2-credential` (the `vault-config` Job copies it there from `r2_recovery_credential` while that key is absent). A restoring `dr-rebuild.yaml` writes it to that key in the fresh OpenBao before it fetches a snapshot, and fails closed without it while prod overrides `r2_recovery_credential`.
 
 The **root Flux source needs no credential**: `ghcr.io/devantler-tech/platform/manifests`
 is public (#6272), so `ksail.prod.yaml`'s `localRegistry` carries none, KSail sets no

@@ -9,13 +9,20 @@ recoverable:
    `bao operator raft snapshot` daily (newest 14
    kept) and mirrors them under `openbao-snapshots/` in the recovery bucket
    (Cloudflare R2 in prod, MinIO locally). The `r2_recovery_bucket` setting
-   names the bucket and `r2_recovery_credential` the OpenBao path of its
-   credential. In prod that is the `platform-recovery` bucket, with a
-   credential of its own at `infrastructure/backup/recovery-r2`; the GitHub
-   `prod` environment holds a copy as `RECOVERY_R2_ACCESS_KEY_ID` and
-   `RECOVERY_R2_SECRET_ACCESS_KEY`, so a rebuild can give it to the fresh
-   vault before it fetches a snapshot. Without an override both settings
-   name the shared backup bucket and its credential. The mirror exists
+   names the bucket. Its credential has its own OpenBao key,
+   `recovery/r2-credential`, which the `vault-snapshot-r2` ExternalSecret
+   reads through the `recovery-credential` SecretStore in the `openbao`
+   namespace. That store's role, `recovery-credential-reader`, reads only
+   this key, and no other policy reaches it. While the key is absent, the
+   `vault-config` Job copies the credential into it, inside OpenBao, from the
+   path `r2_recovery_credential` names; a value already there is never
+   replaced. In prod that is the `platform-recovery` bucket, with a
+   credential of its own, copied from `infrastructure/backup/recovery-r2`;
+   the GitHub `prod` environment holds a copy as `RECOVERY_R2_ACCESS_KEY_ID`
+   and `RECOVERY_R2_SECRET_ACCESS_KEY`, so a rebuild can write it to the
+   fresh vault before it fetches a snapshot. Without an override both
+   settings name the shared backup bucket and its credential, which the Job
+   copies the same way. The mirror exists
    because Velero's file-system backup only captures volumes mounted by
    *running* pods —
    nothing mounts this PVC outside the CronJob's brief run, so Velero alone
@@ -154,7 +161,7 @@ the Scenario 2 shape:
 2. Verify that the newest recovery snapshot is readable from the
    `openbao-snapshots/` mirror in the recovery bucket. The `vault-config` Job
    reads it from there. The fresh vault does not hold the recovery bucket's
-   credential, so write it to `infrastructure/backup/recovery-r2` first
+   credential, so write it to `recovery/r2-credential` first
    (the rebuild workflow does this from the `prod` environment's secrets).
    Then replace the fresh `openbao-unseal` Secret with the keys that pair with
    that snapshot: run
