@@ -13,7 +13,9 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -242,6 +244,14 @@ func TestGuardAdmitsOnlyConfirmedFirstMainDispatchByDevantler(t *testing.T) {
 // binary (fake unless ageBin names a real one).
 func runCredentialStep(t *testing.T, helperExit, programExit int, keep, args, ageBin, recipient string, extraEnv ...string) (string, string, error) {
 	t.Helper()
+	return runCredentialStepWithSignal(t, 0, helperExit, programExit, keep, args, ageBin, recipient, extraEnv...)
+}
+
+func runCredentialStepWithSignal(
+	t *testing.T, cancelSignal syscall.Signal, helperExit, programExit int,
+	keep, args, ageBin, recipient string, extraEnv ...string,
+) (string, string, error) {
+	t.Helper()
 	j, _ := operate(t)
 	stepRun := j.Steps[len(j.Steps)-1].Run
 	mktemp, err := exec.LookPath("mktemp")
@@ -264,6 +274,13 @@ exit "$OP_TEST_HELPER_EXIT"
 `,
 		"tools/mktemp":         fmt.Sprintf("#!/bin/bash\nexec %q -d \"$OP_TEST_TMPDIR/prod-operation.XXXXXX\"\n", mktemp),
 		"tools/prod-operation": "#!/bin/bash\n[[ -z ${KUBE_CONFIG+x} && -z ${KEEP_HCLOUD_TOKEN+x} && -s $KUBECONFIG ]] || exit 99\n[[ -z ${GITHUB_STEP_SUMMARY+x} && -z ${GITHUB_OUTPUT+x} && -z ${GITHUB_ENV+x} && -z ${GITHUB_PATH+x} && -z ${GITHUB_STATE+x} ]] || exit 98\nif [[ ${OP_TEST_DRIFT_WRITER:-} == yes ]]; then [[ ${EMAIL_DRIFT_WRITER_API_KEY:-} == synthetic-drift-writer ]] || exit 96; else [[ -z ${EMAIL_DRIFT_WRITER_API_KEY+x} ]] || exit 95; fi\n[[ -z ${OP_TEST_PROGRAM_BYTES:-} ]] || { head -c \"$OP_TEST_PROGRAM_BYTES\" /dev/zero | tr '\\0' x; printf 'done\\n' || exit 97; exit 0; }\nprintf 'token=%s\\n' \"${HCLOUD_TOKEN:-unset}\"\nprintf 'argc=%s' \"$#\"; [[ $# -eq 0 ]] || printf ' %s' \"$@\"; printf '\\n'\nprintf '%s\\n' 'program stderr detail' >&2\nexit \"$OP_TEST_PROGRAM_EXIT\"\n",
+	}
+	if cancelSignal != 0 {
+		fixtures["tools/prod-operation"] = `#!/bin/bash
+trap 'printf "%s\n" "description=RESTORED"; exit 1' TERM
+touch "$OP_TEST_TMPDIR/description-changed"
+while :; do sleep 0.02; done
+`
 	}
 	if ageBin == "" {
 		// A stand-in that records its arguments and wraps stdin in base64, so the
@@ -297,13 +314,81 @@ exit "$OP_TEST_HELPER_EXIT"
 		cmd.Env = append(cmd.Env, "OP_TEST_AGE_FAIL=1")
 	}
 	cmd.Env = append(cmd.Env, extraEnv...)
-	output, runErr := cmd.CombinedOutput()
+	var output []byte
+	var runErr error
+	if cancelSignal == 0 {
+		output, runErr = cmd.CombinedOutput()
+	} else {
+		output, runErr = interruptCredentialStep(t, cmd, root, cancelSignal)
+	}
 	leftovers, _ := filepath.Glob(filepath.Join(root, "prod-operation.*"))
 	if len(leftovers) != 0 {
 		t.Fatalf("credential directory not removed: %v", leftovers)
 	}
 	ageArgs, _ := os.ReadFile(filepath.Join(root, "age-args"))
 	return string(output), strings.TrimSpace(string(ageArgs)), runErr
+}
+
+func interruptCredentialStep(t *testing.T, cmd *exec.Cmd, root string, sig syscall.Signal) ([]byte, error) {
+	t.Helper()
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	running := true
+	defer func() {
+		if running {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			<-done
+		}
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(root, "description-changed")); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			running = false
+			t.Fatalf("operation exited before installing the test change: %v: %s", err, output.Bytes())
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("operation did not install the test change")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := cmd.Process.Signal(sig); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		running = false
+		return output.Bytes(), err
+	case <-time.After(5 * time.Second):
+		t.Fatal("operation did not restore and exit after the workflow step received a cancellation signal")
+		return nil, nil
+	}
+}
+
+func TestCredentialStepForwardsCancellationAndWaitsForRestoration(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			output, _, err := runCredentialStepWithSignal(t, sig, 0, 0, "false", "", "", "fixture")
+			if exitCode(err) != 128+int(sig) {
+				t.Fatalf("step did not report cancellation: %v", err)
+			}
+			encoded := strings.TrimSpace(strings.TrimPrefix(ciphertext(t, output), "FAKE-AGE:"))
+			restoration, err := base64.StdEncoding.DecodeString(encoded)
+			if err != nil || string(restoration) != "description=RESTORED\n" {
+				t.Fatalf("restoration was not verified inside encrypted output: %v", err)
+			}
+		})
+	}
 }
 
 // ciphertext returns what the step printed between its output markers.

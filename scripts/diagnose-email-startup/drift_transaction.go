@@ -25,7 +25,9 @@ func exerciseMailDrift(ctx context.Context, marker string, control driftControl)
 	// Arm cleanup before the first write. A lost response can leave the marker
 	// installed, and a cancelled observation must still allow restoration.
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
+		// Actions signals the Bash entry process first and escalates after 7.5
+		// seconds. Leave time for the wrapper to encrypt the restoration result.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 6*time.Second)
 		defer cancel()
 		if err := restoreMailDrift(cleanup, baseline, marker, control); err != nil {
 			result = errors.Join(result, err)

@@ -214,8 +214,11 @@ only the webmail registration's description until the next scheduled check
 detects the change, then restores and reads the description back. Verify the
 alert on the maintainer's GitHub channel and its recovery after the next clean
 scheduled check. Revoke the exercise credential and remove its environment
-secret after the run. If restoration is unverified, use the protected Stalwart
-administration path to check the description before trying another exercise.
+secret after the run. A normal cancellation forwards the runner signal to the
+exercise so it can restore the description and record the result in the
+encrypted output. If the readback is missing or unverified, including after a
+runner loss, use the protected Stalwart administration path to check the
+description before trying another exercise.
 
 A failed run is not retried. The mail alert publisher checks every 15 minutes
 for a failed run, two and a half hours without a finished run, or a missing
