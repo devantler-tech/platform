@@ -677,6 +677,8 @@ jobs:
           # A plain create, so no last-applied annotation repeats the values.
           kubectl -n openbao create secret generic openbao-unseal \
             --from-file=unseal-key="$keys/unseal-key" --from-file=root-token="$keys/root-token" >/dev/null
+          # The locked copy replaces any backup of the keys, so Velero skips them.
+          kubectl -n openbao label secret openbao-unseal velero.io/exclude-from-backup=true >/dev/null
           # Compare digests computed in the runner, never the values themselves.
           stored_digest() {
             kubectl -n openbao get secret openbao-unseal -o json |

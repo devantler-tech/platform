@@ -79,20 +79,7 @@ spec:
                         - SYSTEM START CLEANUP
                       onError: Continue
                       timeout: 1m
-      # OpenBao needs its recovery keys even when a volume upload makes the
-      # full backup incomplete. This schedule uses the existing R2 destination.
-      openbao-recovery-keys:
-        disabled: false
-        schedule: "10 6 * * *"
-        useOwnerReferencesInBackup: false
-        template:
-          ttl: "336h"
-          storageLocation: default
-          includedNamespaces:
-            - openbao
-          includedResources:
-            - secrets
-          includeClusterResources: false
-          snapshotVolumes: false
-          snapshotMoveData: false
-          defaultVolumesToFsBackup: false
+      # OpenBao's unseal key and root token are kept out of Velero: they are
+      # locked to the recovery key in the recovery bucket instead
+      # (scripts/lock-openbao-unseal-key.sh), and the openbao-unseal Secret
+      # carries velero.io/exclude-from-backup.
