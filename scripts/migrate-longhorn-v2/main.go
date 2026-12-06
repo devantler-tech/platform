@@ -94,6 +94,8 @@ func main() {
 		_, authorization = authorizeLaneStoreBackup(os.Getenv, operation)
 	case observeOpenBaoAuditArchiveOperation:
 		authorization = authorizeOpenBaoAuditArchiveObservation(os.Getenv)
+	case observeOpenBaoAuditBackupOperation:
+		_, authorization = authorizeOpenBaoAuditBackupObservation(os.Getenv)
 	case backupOpenBaoAuditOperation:
 		_, authorization = authorizeOpenBaoAuditBackup(os.Getenv)
 	case fleetDMStageOperation:

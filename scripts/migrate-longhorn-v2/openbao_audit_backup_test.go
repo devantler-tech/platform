@@ -2,6 +2,8 @@ package main
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -30,6 +32,57 @@ func TestOpenBaoAuditBackupWorkflowOffersMemberScopedRead(t *testing.T) {
 		}
 	}
 	t.Fatal("the guarded workflow must expose the member-specific backup confirmation read")
+}
+
+func TestOpenBaoAuditBackupObservationMainEntryPoint(t *testing.T) {
+	const helper = "PLATFORM_TEST_OPENBAO_AUDIT_BACKUP_OBSERVATION_MAIN"
+	if os.Getenv(helper) == "1" {
+		os.Args = os.Args[:1]
+		main()
+		return
+	}
+	for _, trial := range []struct {
+		name, ref, wantError string
+		wantRead             bool
+	}{
+		{"confirmed main", "refs/heads/main", errOpenBaoAuditArchive.Error(), true},
+		{"untrusted branch", "refs/heads/feature", "the confirmed first-attempt main workflow is required", false},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			dir := t.TempDir()
+			marker := filepath.Join(dir, "source-read")
+			if err := os.WriteFile(filepath.Join(dir, "ksail.prod.yaml"), poolConfigFixture(), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			const gitStub = "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$PLATFORM_TEST_SOURCE_READ\"\nexit 1\n"
+			if err := os.WriteFile(filepath.Join(dir, "git"), []byte(gitStub), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			env := dispatchFixture()
+			env["LONGHORN_V2_OPERATION"] = observeOpenBaoAuditBackupOperation
+			env["LONGHORN_V2_CONFIRM"] = observeOpenBaoAuditBackupOperation + ":openbao-2"
+			env["LONGHORN_V2_NODE"], env["LONGHORN_V2_DATABASE"] = "", ""
+			env["GITHUB_REF"] = trial.ref
+			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestOpenBaoAuditBackupObservationMainEntryPoint$")
+			cmd.Dir = dir
+			cmd.Env = []string{helper + "=1", "PATH=" + dir, "PLATFORM_TEST_SOURCE_READ=" + marker}
+			for key, val := range env {
+				cmd.Env = append(cmd.Env, key+"="+val)
+			}
+			output, err := cmd.CombinedOutput()
+			if err == nil || strings.TrimSpace(string(output)) != trial.wantError {
+				t.Fatalf("unexpected protected observer result: %v: %s", err, output)
+			}
+			read, err := os.ReadFile(marker)
+			if !trial.wantRead && !os.IsNotExist(err) {
+				t.Fatalf("unauthorized observer reached an external command: %v", err)
+			}
+			const want = "ls-remote\n--exit-code\nhttps://github.com/devantler-tech/platform.git\nrefs/heads/main\n"
+			if trial.wantRead && (err != nil || string(read) != want) {
+				t.Fatalf("confirmed observer did not reach the exact read-only source check: %v: %s", err, read)
+			}
+		})
+	}
 }
 
 func TestOpenBaoAuditBackupObservationLimitsCommands(t *testing.T) {
