@@ -141,6 +141,30 @@ The routing is declarative through storage attributes, not per-pod annotations:
   and unknown storage classes retain the fail-safe FSB fallback.
   `snapshotMoveData: true` makes the Longhorn data mover upload CSI snapshots to
   R2 (so they are not tied to Longhorn at restore time).
+- **prod only: ClickHouse keeps replaced parts during its read.** Kopia stops a
+  volume backup at the first file that vanishes mid-read (Velero always sets
+  fail-fast). ClickHouse deletes data parts that a merge replaced, so its
+  volume backup was canceled on most nights (#4869). The `daily-full` schedule
+  has backup hooks on the Coroot ClickHouse pods. Just before Velero reads a
+  replica's volume, the pre hook runs `SYSTEM STOP CLEANUP` on that replica,
+  so replaced parts stay on disk. After the read, the post hook runs
+  `SYSTEM START CLEANUP`. Merges and inserts keep running, so telemetry
+  ingestion is not affected, but the paused replica's disk fills with
+  replaced parts at its merge rate (about 14 GB an hour, measured in December
+  2026). A watchdog from the pre hook therefore resumes cleanup as soon as
+  less than 15% of the disk is free, and after four hours (the file-system
+  backup timeout) if the post hook never runs. A read cut short this way can
+  fail as before. While a replica is paused, Coroot's space manager can drop
+  its oldest telemetry partition earlier than it otherwise would. The stop is
+  held in memory and ends if the server restarts. A failed hook does not stop
+  the backup, but Velero counts it as an error, so the backup ends
+  `PartiallyFailed`. Files can still vanish in a few rare cases: the
+  temporary directories of inserts, fetches and merges, query spill files,
+  a part rolled back after a failed Keeper commit, and a cleanup pass that
+  was already running when the pause began. None has been seen so far. A
+  manual backup from this schedule within four hours of the nightly one can
+  see cleanup resume mid-read. Test:
+  `scripts/tests/test-velero-clickhouse-cleanup-hooks.sh`.
 - **local/CI:** no Volume Policy and no CSI (the docker `local-path` provider
   cannot snapshot) → every mounted volume uses FSB, so the CI restore drill
   still regression-tests the production fallback path.
