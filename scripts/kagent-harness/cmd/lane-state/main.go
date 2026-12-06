@@ -71,7 +71,7 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 	}
 	defer store.client.CloseIdleConnections()
 
-	lease, err := store.acquire(ctx)
+	lease, err := store.acquire(ctx, stderr)
 	if err != nil {
 		return fmt.Errorf("take state lease: %w", err)
 	}

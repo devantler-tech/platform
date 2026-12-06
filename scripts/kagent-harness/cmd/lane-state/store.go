@@ -19,17 +19,19 @@ import (
 const (
 	stateFolder = "/memory/"
 	stateObject = stateFolder + "state.tar"
-	leaseTime   = "Second-14400"
+	leaseLength = 4 * time.Hour
 )
 
+var leaseTime = fmt.Sprintf("Second-%d", leaseLength/time.Second)
+
 // Every provider's Agent of one role shares the role's store. A run that finds
-// another run's lease waits for it, checking every leaseRetry. leaseWait is the
-// lease's own four hours: by then a holder that stopped renewing has lost it,
-// so a store still busy is one a live run holds for longer, or one an
-// interrupted save fenced for good, and the run fails rather than wait on.
+// another run's lease waits for it, checking every leaseRetry, for the lease's
+// own length. By then a holder that stopped renewing has lost it, so a store
+// still busy is held by a live run that takes longer, or fenced for good by an
+// interrupted save. The store cannot say which, so the run fails.
 var (
 	leaseRetry = time.Minute
-	leaseWait  = 4 * time.Hour
+	leaseWait  = leaseLength
 )
 
 type stateStore struct {
@@ -109,7 +111,7 @@ func closeResponse(response *http.Response, expected ...int) error {
 	return errors.Join(err, fmt.Errorf("WebDAV returned HTTP %d", response.StatusCode))
 }
 
-func (s *stateStore) acquire(ctx context.Context) (*stateLease, error) {
+func (s *stateStore) acquire(ctx context.Context, notice io.Writer) (*stateLease, error) {
 	response, err := s.request(ctx, "PROPFIND", stateFolder, nil, http.Header{"Depth": {"0"}})
 	if err != nil {
 		return nil, err
@@ -134,7 +136,7 @@ func (s *stateStore) acquire(ctx context.Context) (*stateLease, error) {
 	lease := &stateLease{store: s, owner: "lane-" + hex.EncodeToString(nonce[:])}
 	body := `<lockinfo xmlns="DAV:"><lockscope><exclusive/></lockscope><locktype><write/></locktype><owner>` + lease.owner + `</owner></lockinfo>`
 	giveUp := time.Now().Add(leaseWait)
-	for {
+	for waited := false; ; waited = true {
 		response, err = s.request(ctx, "LOCK", stateFolder, strings.NewReader(body),
 			http.Header{"Timeout": {leaseTime}, "Content-Type": {"application/xml"}})
 		if err != nil {
@@ -146,10 +148,14 @@ func (s *stateStore) acquire(ctx context.Context) (*stateLease, error) {
 		if err := closeResponse(response, http.StatusLocked); err != nil {
 			return nil, err
 		}
-		if !time.Now().Add(leaseRetry).Before(giveUp) {
+		left := time.Until(giveUp)
+		if left <= 0 {
 			return nil, fmt.Errorf("the store has been busy for %s", leaseWait)
 		}
-		retry := time.NewTimer(leaseRetry)
+		if !waited {
+			fmt.Fprintf(notice, "lane-state: another run holds the role's memory; waiting up to %s for it\n", leaseWait)
+		}
+		retry := time.NewTimer(min(leaseRetry, left))
 		select {
 		case <-ctx.Done():
 			retry.Stop()

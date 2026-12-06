@@ -180,27 +180,50 @@ func TestBusyStorePreventsAgentStart(t *testing.T) {
 func TestBusyStoreStartsTheAgentOnceReleased(t *testing.T) {
 	shortLeaseWait(t, time.Minute)
 	store := newTestStore(t)
-	other := `printf "saved by the other run" >"$LANE_MEMORY_DIR/cursor"; printf '%s\n' '{"type":"result","subtype":"success"}'`
-	if err := run(context.Background(), store.url, []string{"sh", "-ec", other}, nil, io.Discard, io.Discard); err != nil {
+	store.locked = true
+	// The other run saves while this one waits, and then releases its lease.
+	held := t.TempDir()
+	if err := os.WriteFile(filepath.Join(held, "cursor"), []byte("saved by the other run"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	store.mu.Lock()
-	store.locked = true
-	store.mu.Unlock()
+	saved := filepath.Join(t.TempDir(), "state.tar")
+	if _, err := writeArchive(held, saved); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := os.ReadFile(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
 	go func() {
+		time.Sleep(100 * time.Millisecond)
+		store.mu.Lock()
+		store.archive = archive
+		store.mu.Unlock()
 		time.Sleep(100 * time.Millisecond)
 		store.mu.Lock()
 		store.locked = false
 		store.mu.Unlock()
 	}()
+	var notice bytes.Buffer
 	script := `test "$(cat "$LANE_MEMORY_DIR/cursor")" = "saved by the other run"; printf '%s\n' '{"type":"result","subtype":"success"}'`
-	if err := run(context.Background(), store.url, []string{"sh", "-ec", script}, nil, io.Discard, io.Discard); err != nil {
+	if err := run(context.Background(), store.url, []string{"sh", "-ec", script}, nil, io.Discard, &notice); err != nil {
 		t.Fatal(err)
+	}
+	if strings.Count(notice.String(), "another run holds the role's memory") != 1 {
+		t.Fatalf("stderr=%q, want one line saying the run waits", notice.String())
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	if store.releases != 2 || store.locked {
+	if store.releases != 1 || store.locked {
 		t.Fatalf("releases=%d locked=%v, want the waiting run's own lease released", store.releases, store.locked)
+	}
+}
+
+// The wait ends when the other run's lease would have lapsed, so both come
+// from one length.
+func TestTheWaitIsTheLeaseLength(t *testing.T) {
+	if leaseTime != "Second-14400" || leaseWait != 4*time.Hour {
+		t.Fatalf("leaseTime=%s leaseWait=%s, want four hours each", leaseTime, leaseWait)
 	}
 }
 
