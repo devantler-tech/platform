@@ -1,0 +1,77 @@
+---
+apiVersion: testworkflows.testkube.io/v1
+kind: TestWorkflow
+metadata:
+  name: platform-coroot-security-e2e
+  labels:
+    team: platform
+    category: e2e
+spec:
+  config:
+    revision:
+      type: string
+      description: Git revision of the dashboard contracts and browser suite
+      pattern: "^[0-9a-f]{40}$"
+  content:
+    git:
+      uri: https://github.com/devantler-tech/platform.git
+      revision: "{{ config.revision }}"
+      paths:
+        - k8s/bases/infrastructure/tests/coroot-security/
+        - k8s/bases/infrastructure/coroot/components/security-progress/
+      cone: false
+  container:
+    image: docker.io/alpine/k8s:1.37.2@sha256:7a82aeefea3d554a43a8676b137f2b88bae6c1fe11c13862b191b3a086cc28c0
+    workingDir: /data/repo
+    env:
+      - name: EXPECTED_REVISION
+        value: "{{ config.revision }}"
+      - name: NATIVE_ARTIFACT_DIR
+        value: /data/artifacts
+    securityContext:
+      runAsNonRoot: true
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: [ALL]
+    resources:
+      requests:
+        cpu: "100m"
+        memory: 96Mi
+  pod:
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 10001
+      fsGroup: 10001
+      seccompProfile:
+        type: RuntimeDefault
+  job:
+    activeDeadlineSeconds: 600
+  steps:
+    - name: Check persisted dashboards through the Coroot API
+      run:
+        shell: |
+          set -eu
+          mkdir -p "$NATIVE_ARTIFACT_DIR"
+          revision=$(git -c safe.directory=/data/repo rev-parse --verify HEAD)
+          test "$revision" = "$EXPECTED_REVISION"
+          printf '%s\n' "$revision" > "$NATIVE_ARTIFACT_DIR/revision.txt"
+          bash k8s/bases/infrastructure/tests/coroot-security/check-api.sh
+    - name: Render the dashboards in Chromium
+      container:
+        image: mcr.microsoft.com/playwright:v1.56.1-noble@sha256:f1e7e01021efd65dd1a2c56064be399f3e4de00fd021ac561325f2bfbb2b837a
+        env:
+          - name: HOME
+            value: /tmp
+          - name: PLAYWRIGHT_VERSION
+            value: "1.56.1"
+        resources:
+          requests:
+            cpu: "250m"
+            memory: 512Mi
+      run:
+        shell: bash k8s/bases/infrastructure/tests/coroot-security/check-browser.sh
+    - name: Retain the dashboard API and browser evidence
+      condition: always
+      workingDir: /data/artifacts
+      artifacts:
+        paths: ["*.txt", "*.json", "*.log", "*.png", "*.har"]

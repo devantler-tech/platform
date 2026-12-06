@@ -65,7 +65,7 @@ check_job() {
         ($proof | length) == 1 and ($cli | length) == 1 and $proof[0].key < $cli[0].key
           and $proof[0].value.if == "github.event_name == '\''push'\''"
           and $proof[0].value.env == {GH_TOKEN:"${{ github.token }}"}
-          and $proof[0].value.run == "bash .github/scripts/find-webapp-merge-proof.sh"
+          and $proof[0].value.run == "bash .github/scripts/find-testkube-merge-proof.sh webapp"
         else ([$job.steps[] | select(.id == "merge-webapp-proof")] | length) == 0 end)
       and ([ $job.steps[] | select((.run // "") | contains("shellcheck scripts/tests/test-webapp-runtime-hosted.sh")) ]
            | length == 1 and (.[0] | has("if") | not)
