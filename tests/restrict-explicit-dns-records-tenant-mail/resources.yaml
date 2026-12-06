@@ -1,0 +1,142 @@
+---
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: mail
+  namespace: ascoachingogvaner
+spec:
+  endpoints:
+    - dnsName: ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: MX
+      targets:
+        - 10 mx.simply.com
+    - dnsName: ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: TXT
+      targets:
+        - v=spf1 include:spf.simply.com -all
+    - dnsName: _dmarc.ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: CNAME
+      targets:
+        - dmarc.simply.com
+    - dnsName: simplycom1._domainkey.ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: CNAME
+      targets:
+        - dkim1.simply.com
+    - dnsName: simplycom2._domainkey.ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: CNAME
+      targets:
+        - dkim2.simply.com
+    - dnsName: autoconfig.ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: CNAME
+      targets:
+        - maildiscover.simply.com
+    - dnsName: _autodiscover._tcp.ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: SRV
+      targets:
+        - 10 10 443 maildiscover.simply.com.
+---
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: mail
+  namespace: wedding-app
+spec:
+  endpoints:
+    - dnsName: ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: MX
+      targets:
+        - 10 mx.simply.com
+    - dnsName: ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: TXT
+      targets:
+        - v=spf1 include:spf.simply.com -all
+    - dnsName: _dmarc.ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: CNAME
+      targets:
+        - dmarc.simply.com
+    - dnsName: simplycom1._domainkey.ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: CNAME
+      targets:
+        - dkim1.simply.com
+    - dnsName: simplycom2._domainkey.ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: CNAME
+      targets:
+        - dkim2.simply.com
+    - dnsName: autoconfig.ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: CNAME
+      targets:
+        - maildiscover.simply.com
+    - dnsName: _autodiscover._tcp.ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: SRV
+      targets:
+        - 10 10 443 maildiscover.simply.com.
+---
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: mail-records
+  namespace: ascoachingogvaner
+spec:
+  endpoints:
+    - dnsName: ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: MX
+      targets:
+        - 10 mx.simply.com
+    - dnsName: ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: TXT
+      targets:
+        - v=spf1 include:spf.simply.com -all
+    - dnsName: _dmarc.ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: CNAME
+      targets:
+        - dmarc.simply.com
+    - dnsName: simplycom1._domainkey.ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: CNAME
+      targets:
+        - dkim1.simply.com
+    - dnsName: simplycom2._domainkey.ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: CNAME
+      targets:
+        - dkim2.simply.com
+    - dnsName: autoconfig.ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: CNAME
+      targets:
+        - maildiscover.simply.com
+    - dnsName: _autodiscover._tcp.ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: SRV
+      targets:
+        - 10 10 443 maildiscover.simply.com.
+---
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: platform-host
+  namespace: ascoachingogvaner
+spec:
+  endpoints:
+    - dnsName: khoist.devantler.tech
+      recordTTL: 3600
+      recordType: CNAME
+      targets:
+        - ascoachingogvaner.dk

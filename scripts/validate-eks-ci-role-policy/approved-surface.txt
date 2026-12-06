@@ -188,7 +188,11 @@ rbac.authorization.k8s.io/v1|RoleBinding|agentic-engineer|lane-store-reader b12e
 
 rbac.authorization.k8s.io/v1|RoleBinding|ascoachingogvaner|ascoachingogvaner 8274a39255824643103df536878b268c4912fc73751ea5cd44b2a05f561e63e4
 
+rbac.authorization.k8s.io/v1|RoleBinding|ascoachingogvaner|ascoachingogvaner-dns-records a682e37abfa9e9cb65cf379191c9e5a635c911f92dfddbeab06fd1c89815f5d5
+
 rbac.authorization.k8s.io/v1|RoleBinding|ascoachingogvaner|ascoachingogvaner-external-dns 4cf800e19c815f93809ec45fb0fc2d41022ee01e2373da69f707010473bb45fd
+
+rbac.authorization.k8s.io/v1|RoleBinding|ascoachingogvaner|ascoachingogvaner-external-dns-records 9b99fadc609ae14c6e2c2c8676e681d3f5a829dff4f6b25b916e9d7f8c8d61b2
 
 rbac.authorization.k8s.io/v1|RoleBinding|ate-system|substrate-ca-reader d697d63678ca53488f86e1369052561aef80368555fe34d8eda46485b9adfb97
 
@@ -259,6 +263,10 @@ rbac.authorization.k8s.io/v1|Role|agentic-engineer|claude-github-token-writer 1b
 rbac.authorization.k8s.io/v1|Role|agentic-engineer|github-token-writer f0cd532df6903b26e2725bd40100eb6b1666a6339c2a1039767d20fedc6d8964
 
 rbac.authorization.k8s.io/v1|Role|agentic-engineer|lane-store-reader a8dd0204b0c1daa8d7614aa74df81630c2604a7943b1d4c03350f21bdf008da6
+
+rbac.authorization.k8s.io/v1|Role|ascoachingogvaner|ascoachingogvaner-dns-records 913e6cc529185c49dc1ef24cd54b66b5741ef80715898391999cf8ba97ea9ac8
+
+rbac.authorization.k8s.io/v1|Role|ascoachingogvaner|ascoachingogvaner-external-dns-records 4bce29f66c878fec9e12b4a72fc35c1b5816f008a82e8478ca70031237310764
 
 rbac.authorization.k8s.io/v1|Role|ate-system|substrate-ca-reader 0657a89b6fd41deb65ff544553cc7fbd71e82adbea828acd7256e4f187ea7883
 
