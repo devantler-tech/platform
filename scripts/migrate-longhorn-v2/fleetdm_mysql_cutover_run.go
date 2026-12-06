@@ -209,6 +209,9 @@ func (c client) continueFleetDMCutover(ctx context.Context, cm object, record fl
 		if err := c.verifyFleetDMCopyAdmission(ctx, record); err != nil {
 			return err
 		}
+		if err := c.verifyFleetDMCopyPeerAdmission(ctx, record); err != nil {
+			return err
+		}
 		return c.pauseFleetDMCutover(ctx, cm)
 	case "paused":
 		record.Phase = "pod-hold-requested"

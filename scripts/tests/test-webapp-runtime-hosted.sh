@@ -16,19 +16,19 @@ fail() {
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
   "$(uname -s)/$(uname -m)" == Linux/x86_64 ]] || fail 'requires an isolated GitHub-hosted Linux VM'
 : "${RUNNER_TEMP:?}"
+command -v testkube >/dev/null || fail 'Testkube CLI is unavailable'
 work="$(mktemp -d "$RUNNER_TEMP/webapp-runtime.XXXXXX")"
 fixture="webapp-${work##*.}"
 fixture="$(tr '[:upper:]' '[:lower:]' <<<"$fixture")"
 export KUBECONFIG="$work/kubeconfig" GOWORK=off
-forward_pid=''
 created=false
 cleanup() {
-  if [[ -n "$forward_pid" ]]; then
-    kill "$forward_pid" 2>/dev/null || true
-    wait "$forward_pid" 2>/dev/null || true
+  local status=0
+  if [[ "$created" == true ]]; then
+    "$work/kind" delete cluster --name "$fixture" || status=$?
   fi
-  if [[ "$created" == true ]]; then "$work/kind" delete cluster --name "$fixture" >/dev/null 2>&1 || true; fi
   rm -rf -- "$work"
+  return "$status"
 }
 trap cleanup EXIT
 download() {
@@ -189,24 +189,7 @@ docker exec "$fixture-control-plane" sh -eu -c '
   test -L ..data && test -f disclosure
   test "$(stat -L -c "%u:%g:%a" disclosure)" = "0:65532:440"
 ' sh "$uid"
-kubectl -n runtime-fixture port-forward "pod/$pod" 18080:8080 >"$work/forward.log" 2>&1 &
-forward_pid=$!
-for _attempt in {1..30}; do
-  if curl -fsS --max-time 2 http://127.0.0.1:18080/healthz >"$work/health" 2>/dev/null; then break; fi
-  sleep 1
-done
-printf 'ok\n' >"$work/expected-health"
-cmp -s "$work/health" "$work/expected-health" || fail 'real application health response differs'
-for path in /company/ /da/company/; do
-  curl -fsS --max-time 10 "http://127.0.0.1:18080$path" >"$work/page"
-  if ! grep -q 'Example &amp; Partners Road 1' "$work/page" || ! grep -q '1234 Exampletown' "$work/page"; then fail 'synthetic disclosure not rendered'; fi
-  ! grep -q '__BUSINESS_ADDRESS_LINE_' "$work/page" || fail 'unresolved disclosure slot'
-done
-code="$(curl -sS --max-time 10 -D "$work/headers" -o "$work/private" -w '%{http_code}' http://127.0.0.1:18080/portal/)"
-if [[ "$code" != 404 ]] || ! grep -iq '^Cache-Control: no-store' "$work/headers" || grep -iq '^Location:' "$work/headers"; then fail 'private access is not closed'; fi
-kill "$forward_pid"
-wait "$forward_pid" 2>/dev/null || true
-forward_pid=''
+bash "$root/tests/testkube/run-webapp-e2e.sh" "kind-$fixture"
 
 # Real derived Pods distinguish reader refusal from OOM or another startup error.
 for control in mode group missing; do

@@ -215,13 +215,16 @@ func decodeResources(name string, check calendarCheck) ([]*unstructured.Unstruct
 	if !runtimeImage.MatchString(check.image) {
 		return nil, errors.New("calendar check requires an approved immutable image")
 	}
+	if strings.Count(jobYAML, googleRuntimeImage) != 1 {
+		return nil, errors.New("calendar check manifest has an unexpected image pin")
+	}
 	render := strings.NewReplacer(
 		"RUN_RESOURCE_NAME", name,
 		"CALENDAR_VERIFIER", check.policyName(),
-		"CALENDAR_IMAGE", check.image,
 		"CALENDAR_PROVIDER", check.provider,
 	)
-	source := strings.NewReader(render.Replace(jobYAML + "---\n" + check.projection))
+	job := strings.Replace(jobYAML, googleRuntimeImage, check.image, 1)
+	source := strings.NewReader(render.Replace(job + "---\n" + check.projection))
 	decoder := yaml.NewYAMLOrJSONDecoder(source, 4096)
 	var resources []*unstructured.Unstructured
 	for _, kind := range []string{"Job", "ExternalSecret"} {

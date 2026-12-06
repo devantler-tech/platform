@@ -24,6 +24,38 @@ It preserves both volumes. A verified copy resumes at detachment and fence
 readback. A different source, credential generation, or resource owner blocks
 recovery.
 
+## Shared Agentic Engineer lane-store backup
+
+Run `observe-lane-store-v2` on protected main with the node and database
+inputs empty. The observation binds the running writer, reader and retained
+V1 claim through their native controller, process and volume identities.
+
+Use the confirmation in `backup-lane-store-v1:<digest>`. The backup selects
+the lane-store Pod and its persistent claim. It uses Kopia through the
+existing filesystem backup policy, which skips the Pod's scratch volume.
+A verified run has one complete transfer for the exact claim and source Pod
+and observes the original writer still serving. Independent V2 restore and
+the writer handoff are separate migration steps.
+
+## RustFS source observation
+
+Run `observe-rustfs-v2` on protected main with the node and database
+inputs empty. The running RustFS Deployment must use its single retained
+10 GiB V1 claim, and the Helm release must preserve that claim. The
+confirmation binds the current controller, RustFS process and API endpoint
+to the native Longhorn volume and CSI attachment. Observation makes no
+Kubernetes writes. The workflow needs GitHub access to verify its revision
+against main before and after the cluster reads.
+
+Use the confirmation in `stage-rustfs-v2:<digest>`. The staging job
+checks the same retained source and current three-domain capacity, then
+mounts only the empty 10 GiB V2 claim in a short-lived probe. It verifies
+the application UID can use the filesystem, removes the probe and reads
+back the detached destination. The journal binds the stage identities
+through interrupted attempts. After a RustFS restart, obtain a fresh
+observation of the same original claim, PV and Longhorn volume before
+resuming the stage.
+
 ## FleetDM MySQL staging
 
 Run `observe-fleetdm-mysql-v2` on protected main after the original provider
@@ -139,6 +171,21 @@ claim, retained process identity and TLS replication connection. It checks
 primary full-page writes, the absence of alternate tablespaces, and available
 WAL senders and replication slots on the standby. The result qualifies only the
 backup source. A completed backup and independent replay are separate checks.
+
+`backup-v2-database-stream` uses that confirmation on the same live source.
+Select the same database, leave `node` empty, and confirm with
+`backup-v2-database-stream:<database>:<confirmation>:<worker>`. The worker
+must be one of the three permanent production workers. The workflow qualifies
+one 5 GiB V2 claim for the streamed backup. It verifies the backup manifest and
+WAL before removing the credentialed copy Pod. It then qualifies a second
+5 GiB V2 claim for an isolated PostgreSQL replay and mounts the backup
+read-only. Both claims are retained for the database recovery gate.
+
+The workflow records each create before writing it and opens each Pod's
+release gate only after proving its storage and realized network policy.
+If a run stops at an ambiguous operation, preserve the recorded claims
+and assets for recovery. A new run cannot overwrite the journal. Both
+original claims and the database primary stay on the serving path.
 
 `repair-v1-reservation` selects the fixed original worker and requires
 `repair-longhorn-v1-reservation` on a first-attempt main dispatch. It admits the
@@ -754,3 +801,25 @@ The workflow verifies the original binding and provider handle, changes
 only that PV's reclaim policy, and reads the same binding back. Keep the
 retained provider volume until the workload has passed its V2 recovery and
 application checks.
+
+## Move the first Coroot ClickHouse member to V2
+
+1. Run `observe-coroot-v2-clickhouse` for the two serving provider-backed
+   members. Use the selected ordinal and its confirmation digest to run
+   `stage-coroot-clickhouse-v2:<ordinal>:<digest>`.
+2. After `COROOT_CLICKHOUSE_STAGE=VERIFIED`, dispatch
+   `migrate-coroot-clickhouse-v2:<ordinal>:<digest>` on current reviewed main.
+   The workflow keeps the other replica serving while it verifies clean
+   shutdown, copies the filesystem through an isolated pod, and binds the
+   retained V2 volume. It checks both SQL catalogs and all three V2 replicas
+   before releasing its last fence.
+3. Keep the original Hetzner PV and backend until application and backup
+   verification accepts the recovered member. The workflow records their
+   exact identities and verifies the provider backend is detached.
+
+For an interrupted attempt, use
+`resume-coroot-clickhouse-v2:<ordinal>:<digest>:<prior-run>` with the exact
+terminal run ID. When the original claim still has its exact bound provider
+PV, `rollback-coroot-clickhouse-v2:<ordinal>:<digest>:<prior-run>` can reopen
+that member on the preserved disk. The rollback keeps the staged volume for
+inspection. A later cutover requires a newly verified destination.

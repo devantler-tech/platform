@@ -221,9 +221,10 @@ yq -o=json -I=0 'select(.kind == "Agent" and .metadata.name == "agent-improver-c
     .spec.egressPolicyRefs == [{name:"agent-improver-claude-api-lane-store"}] and
     .spec.harnessRef.name == "claude-api-improver" and .spec.template.ref.name == "agent-improver-claude-api"'
 yq -o=json -I=0 'select(.kind == "Harness" and .metadata.name == "claude-api-improver")' "${work}/infrastructure.yaml" |
-  holds 'the API Improver state check can run before its windows are configured' '
+  holds 'the API Improver state check must bind a schedule and keep its run windows disabled' '
     .spec.env | map({key:.name,value:.value}) | from_entries |
-    keys == ["LANE_CLAUDE_API_CANARY_STARTS","LANE_MEMORY_STORE_BINDINGS"] and
+    keys == ["LANE_CLAUDE_API_CANARY_SCHEDULE_ID","LANE_CLAUDE_API_CANARY_STARTS","LANE_MEMORY_STORE_BINDINGS"] and
+    (.LANE_CLAUDE_API_CANARY_SCHEDULE_ID | test("^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$")) and
     .LANE_CLAUDE_API_CANARY_STARTS == "" and
     (.LANE_MEMORY_STORE_BINDINGS | fromjson) == [{
       agent:"agentic-engineer/agent-improver-claude-api",

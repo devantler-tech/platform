@@ -296,6 +296,12 @@ func TestProbeRejectsAnUnapprovedProviderOrImageBeforeAccess(t *testing.T) {
 	}
 }
 
+func TestCalendarJobTemplatePinsItsImage(t *testing.T) {
+	if strings.Count(jobYAML, "\n          image: "+googleRuntimeImage+"\n") != 1 {
+		t.Fatal("the static calendar Job manifest must pin its container image")
+	}
+}
+
 func fixtureImage() string {
 	return "ghcr.io/devantler-tech/business-site@sha256:" + strings.Repeat("a", 64)
 }
