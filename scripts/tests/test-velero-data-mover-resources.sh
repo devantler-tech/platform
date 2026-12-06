@@ -118,8 +118,8 @@ fi
 # Velero applies the first matching rule. An unbound claim has no volume, and
 # without a skip rule the CSI action fails on it and the whole nightly backup
 # ends PartiallyFailed. The rule must come first, match only the phase, and
-# never cover Bound or Lost claims: a Lost claim has lost its data and must
-# stay a visible backup error.
+# never cover Bound or Lost claims: a Lost claim has lost its volume, and this
+# rule must not hide that.
 if ! yq -o=json '.data["policy.yaml"] | from_yaml' "${volume_policy}" | jq -e '
   .volumePolicies[0] == {conditions: {pvcPhase: ["Pending"]}, action: {type: "skip"}} and
   ([.volumePolicies[] | select(.conditions | has("pvcPhase"))] | length) == 1

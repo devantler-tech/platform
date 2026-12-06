@@ -13,7 +13,8 @@ data:
       # A Pending claim has no volume and holds no data, so there is nothing to
       # copy. The claim object itself is still backed up. Without this rule the
       # CSI action fails on the missing volume and the whole backup ends
-      # PartiallyFailed. Lost claims are not matched: they stay an error.
+      # PartiallyFailed. This rule does not match Lost claims; the rules
+      # below still apply to them.
       - conditions:
           pvcPhase:
             - Pending
