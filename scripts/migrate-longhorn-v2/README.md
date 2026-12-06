@@ -37,6 +37,28 @@ A verified run has one complete transfer for the exact claim and source Pod
 and observes the original writer still serving. Independent V2 restore and
 the writer handoff are separate migration steps.
 
+## Retire a completed database recovery copy
+
+Select `customer-identity-db`, `umami-db` or `wedding-db` on protected
+main and leave the node input empty. Run `observe-cnpg-proof-retirement`
+with `observe-cnpg-proof-retirement:<database>`. It checks the completed
+replay, the retained backup, the serving V2 database and the exact recovery
+copy.
+
+Use the observation digest with `retire-cnpg-proof:<database>:<digest>`.
+The workflow hibernates the isolated restore and checks that its Pod and
+attachment are gone. It proves admission fences on every serving API
+server, enables CSI reclaim on the exact retained PV and deletes the
+isolated claim. It verifies removal of the V2 storage and the recovery
+Cluster while preserving the original proof and offsite archive. The
+namespace retains its isolation policy.
+
+After an interrupted run, observe its phase before a new first-attempt
+dispatch with the same digest. The new run verifies the previous owner is
+terminal and rebinds the exact resources. If a fence create response was
+lost before its UID reached the retirement journal, preserve the journal
+and inspect the exact policy and binding before proceeding.
+
 ## RustFS source observation
 
 Run `observe-rustfs-v2` on protected main with the node and database
