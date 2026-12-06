@@ -26,9 +26,9 @@ func TestCNPGProofRequiresConfirmedHibernation(t *testing.T) {
 }
 
 func TestCNPGProofHibernationPatchIsLimitedToTheOwnedRestore(t *testing.T) {
-	record := recoveredArchiveReceiptFixture(t)
+	fixture := newRecoveredStorageFixture(t)
+	record := fixture.archiveReceipt(t)
 	record.Phase = cnpgArchiveCredentialRetired
-	restoredCluster := newRecoveredStorageFixture(t).cluster
 	tests := []struct {
 		name        string
 		change      func(object)
@@ -54,7 +54,7 @@ func TestCNPGProofHibernationPatchIsLimitedToTheOwnedRestore(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cluster, err := cloneRecoverySpec(restoredCluster)
+			cluster, err := cloneRecoverySpec(fixture.cluster)
 			if err != nil {
 				t.Fatal(err)
 			}
