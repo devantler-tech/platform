@@ -80,47 +80,91 @@ readonly pre_script
 sh -n -c "${pre_script}" || fail 'the pre hook is not valid POSIX sh'
 
 # Run the pre hook against a stub client. Velero's exec ends when the hook's
-# output streams close, so the resume timer must not hold them open, and it
-# must resume cleanup once the timer runs out.
+# output streams close, so the watchdog must not hold them open. The watchdog
+# must resume cleanup when free space runs low, when it cannot read free
+# space, and when its four hours run out.
 stub="${scratch}/clickhouse"
 cat >"${stub}" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "$1" == client && "$2" == --host=127.0.0.1 && "$3" == --port=9000 && "$4" == --user=default && "$5" == --query ]] ||
   exit 64
-if [[ "${CLICKHOUSE_STUB_FAIL_STOP:-}" == 1 && "$6" == "SYSTEM STOP CLEANUP" ]]; then
-  exit 1
-fi
-printf '%s\n' "$6" >>"${CLICKHOUSE_STUB_LOG}"
+case "$6" in
+"SELECT intDiv(free_space * 100, total_space) FROM system.disks WHERE name = 'default'")
+  [[ "${CLICKHOUSE_STUB_FAIL_SELECT:-}" != 1 ]] || exit 1
+  cat "${CLICKHOUSE_STUB_FREE}"
+  ;;
+"SYSTEM STOP CLEANUP")
+  [[ "${CLICKHOUSE_STUB_FAIL_STOP:-}" != 1 ]] || exit 1
+  printf '%s\n' "$6" >>"${CLICKHOUSE_STUB_LOG}"
+  ;;
+"SYSTEM START CLEANUP")
+  printf '%s\n' "$6" >>"${CLICKHOUSE_STUB_LOG}"
+  ;;
+*) exit 65 ;;
+esac
 EOF
 chmod +x "${stub}"
-test_script="${pre_script//\/usr\/bin\/clickhouse/${stub}}"
-test_script="${test_script//sleep 14400/sleep 2}"
-[[ "${test_script}" != "${pre_script}" && "${pre_script}" == *'sleep 14400;'* ]] ||
-  fail 'the pre hook must call the pinned client and resume cleanup after four hours'
 
-export CLICKHOUSE_STUB_LOG="${scratch}/queries.log"
-: >"${CLICKHOUSE_STUB_LOG}"
-start="${SECONDS}"
-output="$(sh -c "${test_script}" 2>&1)" || fail "the pre hook failed: ${output}"
-((SECONDS - start < 2)) || fail 'the pre hook waited for its resume timer; Velero would time out the exec'
-[[ -z "${output}" ]] || fail "the pre hook printed output: ${output}"
+[[ "${pre_script}" == *'checks=960'* && "${pre_script}" == *'sleep 15'* && "${pre_script}" == *'-ge 15 ]'* ]] ||
+  fail 'the pre hook must check free space every 15 seconds for four hours and resume below 15% free'
+
+# hook_with <checks>: the pre hook with the stub client and one-second checks.
+hook_with() {
+  local script="${pre_script//\/usr\/bin\/clickhouse/${stub}}"
+  script="${script//sleep 15/sleep 1}"
+  printf '%s' "${script//checks=960/checks=$1}"
+}
+
+export CLICKHOUSE_STUB_LOG="${scratch}/queries.log" CLICKHOUSE_STUB_FREE="${scratch}/free"
+
+# run_hook <checks>: runs the pre hook and requires it to stop cleanup and
+# return at once, without output.
+run_hook() {
+  local start="${SECONDS}" output
+  : >"${CLICKHOUSE_STUB_LOG}"
+  output="$(sh -c "$(hook_with "$1")" 2>&1)" || fail "the pre hook failed: ${output}"
+  ((SECONDS - start < 2)) || fail 'the pre hook waited for its watchdog; Velero would time out the exec'
+  [[ -z "${output}" ]] || fail "the pre hook printed output: ${output}"
+  [[ "$(head -n 1 "${CLICKHOUSE_STUB_LOG}")" == 'SYSTEM STOP CLEANUP' ]] ||
+    fail 'the pre hook must stop part cleanup before Velero reads the volume'
+}
+
+# resumed_within <seconds>: whether the watchdog resumed cleanup in time.
+resumed_within() {
+  local attempt
+  for ((attempt = 0; attempt < $1; attempt++)); do
+    [[ "$(cat "${CLICKHOUSE_STUB_LOG}")" == $'SYSTEM STOP CLEANUP\nSYSTEM START CLEANUP' ]] && return 0
+    sleep 1
+  done
+  return 1
+}
+
+# Enough space: cleanup stays stopped until the checks run out.
+printf '40\n' >"${CLICKHOUSE_STUB_FREE}"
+run_hook 3
+sleep 1
 [[ "$(cat "${CLICKHOUSE_STUB_LOG}")" == 'SYSTEM STOP CLEANUP' ]] ||
-  fail 'the pre hook must stop part cleanup before Velero reads the volume'
+  fail 'the watchdog resumed part cleanup while the disk had room'
+resumed_within 8 || fail 'the watchdog must resume part cleanup when its time runs out, if the post hook never runs'
 
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  [[ "$(wc -l <"${CLICKHOUSE_STUB_LOG}")" -ge 2 ]] && break
-  sleep 1
-done
-[[ "$(cat "${CLICKHOUSE_STUB_LOG}")" == $'SYSTEM STOP CLEANUP\nSYSTEM START CLEANUP' ]] ||
-  fail 'the pre hook timer must resume part cleanup if the post hook never runs'
+# Free space falls below 15% long before the checks run out.
+printf '40\n' >"${CLICKHOUSE_STUB_FREE}"
+run_hook 60
+printf '14\n' >"${CLICKHOUSE_STUB_FREE}"
+resumed_within 5 || fail 'the watchdog must resume part cleanup once less than 15% of the disk is free'
 
-# A failed stop must fail the hook and start no timer.
+# Free space cannot be read.
+printf '40\n' >"${CLICKHOUSE_STUB_FREE}"
+CLICKHOUSE_STUB_FAIL_SELECT=1 run_hook 60
+resumed_within 5 || fail 'the watchdog must resume part cleanup when it cannot read free space'
+
+# A failed stop must fail the hook and start no watchdog.
 : >"${CLICKHOUSE_STUB_LOG}"
-if CLICKHOUSE_STUB_FAIL_STOP=1 sh -c "${test_script}" >/dev/null 2>&1; then
+if CLICKHOUSE_STUB_FAIL_STOP=1 sh -c "$(hook_with 2)" >/dev/null 2>&1; then
   fail 'the pre hook must report a failed stop to Velero'
 fi
 sleep 3
-[[ ! -s "${CLICKHOUSE_STUB_LOG}" ]] || fail 'a failed stop must not start the resume timer'
+[[ ! -s "${CLICKHOUSE_STUB_LOG}" ]] || fail 'a failed stop must not start the watchdog'
 
 printf 'PASS: the nightly backup pauses ClickHouse part cleanup per replica and always resumes it\n'
