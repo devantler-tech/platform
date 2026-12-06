@@ -16,3 +16,5 @@ spec:
     - name: testkube-dependencies
   wait: true
   prune: true
+  # Keep the HelmRelease alive while the new Flux Kustomization adopts it.
+  deletionPolicy: Orphan

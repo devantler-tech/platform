@@ -18,12 +18,11 @@ import (
 // dependency, so the policy check judges the rules that really apply to it.
 var undatedGHCRDependencies = []renovateDependency{
 	{"ghcr.io/m0nsterrr/helm-charts/homepage", "flux", "docker", "k8s/bases/apps/homepage/oci-repository.yaml"},
-	{"ghcr.io/cloudflare/origin-ca-issuer-charts/origin-ca-issuer", "flux", "docker", "k8s/providers/hetzner/infrastructure/controllers/origin-ca-issuer/oci-repository.yaml"},
 	{"ghcr.io/cloudnative-pg/postgresql", "custom.regex", "docker", "k8s/providers/hetzner/infrastructure/coroot/cluster.yaml"},
-	{"ghcr.io/cloudnative-pg/postgresql", "custom.regex", "docker", "k8s/bases/apps/umami/cluster.yaml"},
+	{"ghcr.io/cloudnative-pg/postgresql", "custom.regex", "docker", "k8s/bases/infrastructure/umami/cluster.yaml"},
 	{"ghcr.io/coroot/coroot", "dockerfile", "docker", "k8s/bases/infrastructure/coroot/CorootCheckpoint.Dockerfile"},
 	{"ghcr.io/coroot/coroot-cluster-agent", "dockerfile", "docker", "k8s/bases/infrastructure/coroot/CorootClusterAgentCheckpoint.Dockerfile"},
-	{"ghcr.io/umami-software/umami", "kubernetes", "docker", "k8s/bases/apps/umami/cron-job.yaml"},
+	{"ghcr.io/umami-software/umami", "kubernetes", "docker", "k8s/bases/infrastructure/umami/cron-job.yaml"},
 	// Pinned by digest with no version tag, so no release exists to age a
 	// digest update against (#5982).
 	{"docker.io/badouralix/curl-jq", "kubernetes", "docker", "k8s/providers/hetzner/infrastructure/coroot/cron-job-crossplane-sync-alerter.yaml"},
@@ -82,11 +81,11 @@ func TestUndatedGHCRGuardRejectsMissingExemptionAndWrongManager(t *testing.T) {
 		{"chart read by the kubernetes manager",
 			renovateDependency{"ghcr.io/m0nsterrr/helm-charts/homepage", "kubernetes", "docker", "k8s/bases/apps/homepage/oci-repository.yaml"}},
 		{"image read by the flux manager",
-			renovateDependency{"ghcr.io/umami-software/umami", "flux", "docker", "k8s/bases/apps/umami/cron-job.yaml"}},
+			renovateDependency{"ghcr.io/umami-software/umami", "flux", "docker", "k8s/bases/infrastructure/umami/cron-job.yaml"}},
 		{"name that is only a prefix of the pinned image",
 			renovateDependency{"ghcr.io/coroot/coroot-cluster", "dockerfile", "docker", "k8s/bases/infrastructure/coroot/CorootClusterAgentCheckpoint.Dockerfile"}},
 		{"custom manager that does not read the file",
-			renovateDependency{"ghcr.io/cloudnative-pg/postgresql", "custom.regex", "docker", "k8s/bases/apps/umami/cron-job.yaml"}},
+			renovateDependency{"ghcr.io/cloudnative-pg/postgresql", "custom.regex", "docker", "k8s/bases/infrastructure/umami/cron-job.yaml"}},
 		{"wrong datasource",
 			renovateDependency{"ghcr.io/coroot/coroot", "dockerfile", "github-releases", "k8s/bases/infrastructure/coroot/CorootCheckpoint.Dockerfile"}},
 	} {

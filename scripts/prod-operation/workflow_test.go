@@ -81,6 +81,17 @@ func operate(t *testing.T) (job, []byte) {
 
 func TestReusableWorkflowBoundary(t *testing.T) {
 	j, _ := operate(t)
+	w, _ := load(t, reusablePath)
+	call, _ := w.On["workflow_call"].(map[string]any)
+	secrets, _ := call["secrets"].(map[string]any)
+	wantSecrets := map[string]any{
+		"KUBE_CONFIG":                map[string]any{"required": true},
+		"HCLOUD_TOKEN":               map[string]any{"required": true},
+		"EMAIL_DRIFT_WRITER_API_KEY": map[string]any{"required": false},
+	}
+	if !reflect.DeepEqual(secrets, wantSecrets) {
+		t.Fatal("the reusable workflow must require both endpoint credentials and allow the scoped drift writer")
+	}
 	if j.Environment != "prod" || len(j.Permissions) != 1 || j.Permissions["contents"] != "read" {
 		t.Fatal("operation job must bind the prod environment with contents: read only")
 	}
@@ -244,7 +255,13 @@ func runCredentialStep(t *testing.T, helperExit, programExit int, keep, args, ag
 		}
 	}
 	fixtures := map[string]string{
-		"scripts/use-prod-stable-api-endpoint.sh": "#!/bin/bash\n[[ -z ${EMAIL_DRIFT_WRITER_API_KEY+x} ]] || exit 96\nprintf '%s\\n' '::add-mask::192.0.2.1' >&2\nprintf '%s\\n' 'helper stdout must stay private'\nexit \"$OP_TEST_HELPER_EXIT\"\n",
+		"scripts/use-prod-stable-api-endpoint.sh": `#!/bin/bash
+[[ ${HCLOUD_TOKEN:-} == synthetic-token ]] || exit 99
+[[ -z ${EMAIL_DRIFT_WRITER_API_KEY+x} ]] || exit 96
+printf '%s\n' '::add-mask::192.0.2.1' >&2
+printf '%s\n' 'helper stdout must stay private'
+exit "$OP_TEST_HELPER_EXIT"
+`,
 		"tools/mktemp":         fmt.Sprintf("#!/bin/bash\nexec %q -d \"$OP_TEST_TMPDIR/prod-operation.XXXXXX\"\n", mktemp),
 		"tools/prod-operation": "#!/bin/bash\n[[ -z ${KUBE_CONFIG+x} && -z ${KEEP_HCLOUD_TOKEN+x} && -s $KUBECONFIG ]] || exit 99\n[[ -z ${GITHUB_STEP_SUMMARY+x} && -z ${GITHUB_OUTPUT+x} && -z ${GITHUB_ENV+x} && -z ${GITHUB_PATH+x} && -z ${GITHUB_STATE+x} ]] || exit 98\nif [[ ${OP_TEST_DRIFT_WRITER:-} == yes ]]; then [[ ${EMAIL_DRIFT_WRITER_API_KEY:-} == synthetic-drift-writer ]] || exit 96; else [[ -z ${EMAIL_DRIFT_WRITER_API_KEY+x} ]] || exit 95; fi\n[[ -z ${OP_TEST_PROGRAM_BYTES:-} ]] || { head -c \"$OP_TEST_PROGRAM_BYTES\" /dev/zero | tr '\\0' x; printf 'done\\n' || exit 97; exit 0; }\nprintf 'token=%s\\n' \"${HCLOUD_TOKEN:-unset}\"\nprintf 'argc=%s' \"$#\"; [[ $# -eq 0 ]] || printf ' %s' \"$@\"; printf '\\n'\nprintf '%s\\n' 'program stderr detail' >&2\nexit \"$OP_TEST_PROGRAM_EXIT\"\n",
 	}
@@ -571,17 +588,18 @@ func TestCallersAreThinDispatchWrappers(t *testing.T) {
 				t.Fatalf("%s: job must only call %s", name, reusableUses)
 			}
 			secrets, _ := j.Secrets.(map[string]any)
-			wantSecrets := map[string]any{"KUBE_CONFIG": "${{ secrets.KUBE_CONFIG }}"}
+			wantSecrets := map[string]any{
+				"KUBE_CONFIG":  "${{ secrets.KUBE_CONFIG }}",
+				"HCLOUD_TOKEN": "${{ secrets.HCLOUD_TOKEN }}",
+			}
 			wantProviderToken, hasProviderTokenInput := j.With["hcloud-token"]
 			if hasProviderTokenInput {
 				if _, literal := wantProviderToken.(bool); !literal {
 					t.Fatalf("%s: hcloud-token must be a literal boolean", name)
 				}
 			}
-			// Retain the existing callers' explicit pass-through and require it
-			// for a provider read. Kubernetes-only callers may omit it.
-			if _, passesProviderToken := secrets["HCLOUD_TOKEN"]; passesProviderToken || wantProviderToken == true {
-				wantSecrets["HCLOUD_TOKEN"] = "${{ secrets.HCLOUD_TOKEN }}"
+			if name == "observe-kagent-identities.yaml" && wantProviderToken == true {
+				t.Fatal("the kagent identity reader must receive only the Kubernetes credential")
 			}
 			if name == "verify-scheduled-mail-drift.yaml" {
 				if len(inputs) != 1 || j.With["operation"] != "verify-scheduled-mail-drift" ||
@@ -592,7 +610,7 @@ func TestCallersAreThinDispatchWrappers(t *testing.T) {
 				wantSecrets["EMAIL_DRIFT_WRITER_API_KEY"] = "${{ secrets.EMAIL_DRIFT_WRITER_API_KEY }}"
 			}
 			if !reflect.DeepEqual(secrets, wantSecrets) || len(secretReference.FindAll(raw, -1)) != len(wantSecrets) {
-				t.Fatalf("%s: caller must pass only the production credentials allowed for its operation", name)
+				t.Fatalf("%s: caller must pass the exact production credentials for its operation", name)
 			}
 			if len(j.Permissions) != 1 || j.Permissions["contents"] != "read" {
 				t.Fatalf("%s: caller grants more than contents: read", name)

@@ -11,17 +11,16 @@
 #   2. Reads the dedicated ObjectStore and the Umami ObjectStore, whose Secret is
 #      the shared backup credential, and requires the reviewed destinations at the
 #      committed endpoint and bucket.
-#   3. Starts one pod beside each credential (scripts/verify-wedding-shared-backup-
-#      coverage-pod.sh). No namespace holds both since #3253. The shared pod lists
-#      first; the dedicated pod lists afterwards.
-#   4. Has both pods hash every object an ETag cannot prove, and runs the reviewed
-#      evaluator (`evaluate-coverage`): every shared object must be in the
-#      dedicated catalogue with matching content, or be provably removed there by
-#      the dedicated store's 30-day retention.
+#   3. Starts the shared pod and lists the retired prefix. For a complete empty
+#      listing, repeats step 1 and reports EMPTY.
+#   4. Otherwise, starts the dedicated pod beside its own credential (#3253) and
+#      lists its catalogue. Both pods hash every object an ETag cannot prove.
+#      The evaluator (`evaluate-coverage`) requires a matching dedicated copy
+#      of each shared object or evidence that 30-day retention removed it.
 #   5. Repeats step 1.
 #
 # Exit status: 0 covered or empty, 1 refused, failed or not covered.
-# --confirm starts the read-only proof beside two production backup credentials.
+# --confirm starts the read-only proof in production.
 
 set -euo pipefail
 
@@ -79,7 +78,7 @@ fail() {
 }
 
 [[ "$#" -eq 1 && "$1" == '--confirm' ]] ||
-  fail 'refusing to run: use --confirm. The proof starts pods beside two production backup credentials. Nothing has been touched.'
+  fail 'refusing to run: use --confirm to start the read-only backup proof in production. Nothing has been touched.'
 
 # A local run is named by its start time, so it never shares a name with an
 # earlier run's pod.
@@ -94,14 +93,6 @@ kube() {
   shift
   "${kubectl_bin}" --context "${context}" --namespace "${namespace}" --request-timeout=20s "$@"
 }
-
-evaluator="${COVERAGE_EVALUATOR:-}"
-if [[ -z "${evaluator}" ]]; then
-  evaluator="${work_dir}/evaluator"
-  (cd "${root_dir}" && go build -o "${evaluator}" ./scripts/mirror-wedding-backup-catalogue) ||
-    fail 'could not build the evaluator'
-fi
-readonly evaluator
 
 # The committed bootstrap ConfigMap names the shared bucket and the R2 endpoint.
 # A live value is not trusted on its own: a drifted store could name a foreign
@@ -368,7 +359,7 @@ wait_ready() {
     phase="$(kube "${namespace}" get pod "${name}" -o 'jsonpath={.status.phase}')" || phase=''
     [[ "${phase}" == Succeeded || "${phase}" == Failed ]] && break
     if [[ "${phase}" == Running ]] &&
-      kube "${namespace}" logs "pod/${name}" -c coverage 2>/dev/null | grep -qxF "${ready_marker}"; then
+      kube "${namespace}" logs "pod/${name}" -c coverage 2>/dev/null | grep -xF "${ready_marker}" >/dev/null; then
       return 0
     fi
     sleep "${poll_interval}"
@@ -392,16 +383,9 @@ collect() {
 }
 
 start_pod "${shared_namespace}" shared "${shared_secret}" "${shared_bucket}"
-start_pod "${tenant_namespace}" dedicated "${dedicated_secret}" "${dedicated_bucket}"
 wait_ready "${shared_namespace}" shared
-wait_ready "${tenant_namespace}" dedicated
-
-# The dedicated listing is taken after the shared one, because the evaluator
-# refuses a dedicated listing that started earlier.
 in_pod "${shared_namespace}" list </dev/null || fail 'the shared pod could not list the shared catalogue'
-in_pod "${tenant_namespace}" list </dev/null || fail 'the dedicated pod could not list the dedicated catalogue'
 collect "${shared_namespace}" listing shared
-collect "${tenant_namespace}" listing dedicated
 
 # A shared listing holding only its completion record means the copy is gone.
 # That is a result in its own right, and the evaluator would refuse it as an
@@ -412,6 +396,20 @@ if [[ "$(wc -l <"${work_dir}/shared" | tr -d ' ')" == 1 ]] &&
   printf 'EMPTY: the shared bucket holds no Wedding catalogue. There is nothing left to cover.\n'
   exit 0
 fi
+
+evaluator="${COVERAGE_EVALUATOR:-}"
+if [[ -z "${evaluator}" ]]; then
+  evaluator="${work_dir}/evaluator"
+  (cd "${root_dir}" && go build -o "${evaluator}" ./scripts/mirror-wedding-backup-catalogue) ||
+    fail 'could not build the evaluator'
+fi
+readonly evaluator
+
+# The evaluator requires the dedicated listing to start after the shared one.
+start_pod "${tenant_namespace}" dedicated "${dedicated_secret}" "${dedicated_bucket}"
+wait_ready "${tenant_namespace}" dedicated
+in_pod "${tenant_namespace}" list </dev/null || fail 'the dedicated pod could not list the dedicated catalogue'
+collect "${tenant_namespace}" listing dedicated
 
 "${evaluator}" coverage-multipart-keys "${shared_bucket}" "${work_dir}/shared" "${work_dir}/dedicated" \
   >"${work_dir}/multipart-keys" || fail 'the evaluator refused the listings'

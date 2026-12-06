@@ -46,12 +46,12 @@ name: Production Operation
         required: false
         type: number
         default: 15
-    # Held by the prod environment; each caller passes them on by name.
+    # Each caller passes both credentials to resolve the production API endpoint.
     secrets:
       KUBE_CONFIG:
-        required: false
+        required: true
       HCLOUD_TOKEN:
-        required: false
+        required: true
       EMAIL_DRIFT_WRITER_API_KEY:
         required: false
 
