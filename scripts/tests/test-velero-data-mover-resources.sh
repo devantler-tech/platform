@@ -167,8 +167,7 @@ if ! yq -N -o=json -I0 '
 fi
 store_keys_label="kubectl -n openbao label secret openbao-unseal \\"
 readonly store_keys_label
-if [[ "$(grep -F -x -A1 "${store_keys_label}" <<<"${store_keys}")" != \
-  "$(printf '%s\n%s' "${store_keys_label}" '  velero.io/exclude-from-backup=true --overwrite >/dev/null')" ]]; then
+if [[ "$(grep -F -x -A1 "${store_keys_label}" <<<"${store_keys}")" != "$(printf '%s\n%s' "${store_keys_label}" '  velero.io/exclude-from-backup=true --overwrite >/dev/null')" ]]; then
   fail 'the vault-config Job must label the openbao-unseal Secret out of Velero on every run'
 fi
 rebuild_openbao="$(yq -er '
