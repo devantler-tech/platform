@@ -112,23 +112,26 @@ check_exception() {
   }
 }
 
-# Extract the rendered Job's bounded policy payload, like the existing OpenBao
-# OIDC contract. Never execute the Job or call bao. Accept only the reviewed HCL
-# subset (two literal paths with JSON-compatible capability arrays); unfamiliar
-# grammar fails closed instead of being partly inspected.
+# The Vault checks read the rendered vault-config script in $1 and the deployed
+# Crossplane Policy resources in $2.
+#
+# Extract the one deployed Crossplane Policy's text (platform#7304); the Job must
+# no longer write it. Never execute the Job or call bao. Accept only the reviewed
+# HCL subset (two literal paths with JSON-compatible capability arrays);
+# unfamiliar grammar fails closed instead of being partly inspected.
 check_vault_policy() {
   local payload rows
-  payload="$(awk '
-    /^[[:space:]]*bao policy write app-world-at-ruin - <<\047POLICY\047[[:space:]]*$/ {
-      captures++; capturing=1; next
-    }
-    capturing && /^[[:space:]]*POLICY[[:space:]]*$/ { completed++; capturing=0; next }
-    capturing { print }
-    END { if (captures != 1 || completed != 1 || capturing) exit 1 }
-  ' "$1")" || {
+  if ! payload="$(yq -o=json -I=0 'select(.apiVersion == "vault.vault.m.upbound.io/v1alpha1" and .kind == "Policy" and .metadata.name == "app-world-at-ruin")' "$2" |
+    jq -ser '
+      if length == 1 and .[0].metadata.namespace == "openbao" and
+        .[0].metadata.annotations["crossplane.io/external-name"] == "app-world-at-ruin" and
+        .[0].spec.forProvider.name == "app-world-at-ruin"
+      then .[0].spec.forProvider.policy else error("missing or duplicate policy") end
+    ' 2>/dev/null)" ||
+    grep -Eq '^[[:space:]]*bao policy write app-world-at-ruin([[:space:]]|$)' "$1"; then
     printf 'VIOLATION V1: dedicated Vault policy is unavailable\n'
     return 1
-  }
+  fi
   rows="$(awk '
     {
       line=$0; sub(/^[[:space:]]+/, "", line); sub(/[[:space:]]+$/, "", line)
@@ -200,20 +203,23 @@ yq -N -r 'select(.kind == "Job" and .metadata.name == "vault-config") |
   .spec.template.spec.containers[] | select(.name == "vault-config") | .command[-1]' \
   "${work}/vault.yaml" >"${work}/vault.sh"
 sh -n "${work}/vault.sh" || fail 'the rendered vault-config command must parse'
+kubectl kustomize "${root}/k8s/providers/hetzner/apps" >"${work}/prod.yaml"
+yq 'select(.apiVersion == "vault.vault.m.upbound.io/v1alpha1" and .kind == "Policy")' "${work}/prod.yaml" >"${work}/policies.yaml"
 check_budget "${work}/trial.json" || fail 'the trial budget control failed'
 check_retirement "${work}/trial.json" || fail 'the trial retirement control failed'
 check_isolation "${work}/trial.json" || fail 'the trial isolation control failed'
 check_public_registry "${work}/trial.json" || fail 'the trial must not receive a registry credential'
 check_exception "${work}/exception.json" || fail 'the trial exception control failed'
-check_vault_policy "${work}/vault.sh" || fail 'the trial Vault policy control failed'
-check_vault_role "${work}/vault.sh" || fail 'the trial Vault role control failed'
+check_vault_policy "${work}/vault.sh" "${work}/policies.yaml" || fail 'the trial Vault policy control failed'
+check_vault_role "${work}/vault.sh" "${work}/policies.yaml" || fail 'the trial Vault role control failed'
 
 ablations=0
-# Run checker $1 on fixture $3 and require its exact violation class $2; abort
-# if a broken fixture passes or fails for a different reason.
+# Run checker $1 on the fixtures after $2 and require its exact violation class
+# $2; abort if a broken fixture passes or fails for a different reason.
 expect_violation() {
-  local check="$1" id="$2" fixture="$3" output
-  if output="$("${check}" "${fixture}")"; then
+  local check="$1" id="$2" output
+  shift 2
+  if output="$("${check}" "$@")"; then
     fail "ablation ${id} was not rejected"
   fi
   [[ "${output}" == "VIOLATION ${id}:"* ]] || fail "ablation ${id} tripped another check"
@@ -233,7 +239,15 @@ ablate_vault() {
   local check="$1" id="$2" mutation="$3" fixture="${work}/ablation.sh"
   sed "${mutation}" "${work}/vault.sh" >"${fixture}"
   cmp -s "${work}/vault.sh" "${fixture}" && fail "ablation ${id} changed nothing"
-  expect_violation "${check}" "${id}" "${fixture}"
+  expect_violation "${check}" "${id}" "${fixture}" "${work}/policies.yaml"
+}
+# Mutate the rendered Crossplane Policy resources with sed expression $3, then
+# test checker $1/class $2; refuse an unchanged fixture.
+ablate_policy() {
+  local check="$1" id="$2" mutation="$3" fixture="${work}/ablation-policies.yaml"
+  sed "${mutation}" "${work}/policies.yaml" >"${fixture}"
+  cmp -s "${work}/policies.yaml" "${fixture}" && fail "ablation ${id} changed nothing"
+  expect_violation "${check}" "${id}" "${work}/vault.sh" "${fixture}"
 }
 ablate_json check_budget B1 "${work}/trial.json" 'map(if .kind == "ResourceQuota" then .spec.hard."requests.cpu" = "1" else . end)'
 ablate_json check_budget B1 "${work}/trial.json" 'map(if .kind == "ResourceQuota" then .spec.hard.persistentvolumeclaims = "1" else . end)'
@@ -252,14 +266,15 @@ ablate_json check_public_registry R1 "${work}/trial.json" '. + [{kind:"ExternalS
 ablate_json check_exception C1 "${work}/exception.json" '.spec.match.resources[0].name = ".*"'
 ablate_json check_exception C1 "${work}/exception.json" '.spec.posture += [{controlID:"C-0015",action:"ignore"}]'
 ablate_json check_exception C1 "${work}/exception.json" 'del(.spec.match)'
-ablate_vault check_vault_policy V1 's#secret/data/apps/world-at-ruin/\*#secret/data/apps/*#'
-ablate_vault check_vault_policy V1 '/bao policy write app-world-at-ruin - <</,/^[[:space:]]*POLICY[[:space:]]*$/s/"create", "update", "read"/"create", "update", "read", "delete"/'
-ablate_vault check_vault_policy V1 's#secret/metadata/apps/world-at-ruin/\*#secret/metadata/apps/another-tenant/*#'
+ablate_policy check_vault_policy V1 's#secret/data/apps/world-at-ruin/\*#secret/data/apps/*#'
+ablate_policy check_vault_policy V1 '/^  name: app-world-at-ruin$/,/^---$/s/"create", "update", "read"/"create", "update", "read", "delete"/'
+ablate_policy check_vault_policy V1 's#secret/metadata/apps/world-at-ruin/\*#secret/metadata/apps/another-tenant/*#'
+ablate_policy check_vault_policy V1 's#crossplane.io/external-name: app-world-at-ruin$#crossplane.io/external-name: another-policy#'
+ablate_vault check_vault_policy V1 's/^bao policy write crossplane-token-minter /bao policy write app-world-at-ruin /'
 ablate_vault check_vault_role V2 's/bound_service_account_names=world-at-ruin/bound_service_account_names=*/'
 ablate_vault check_vault_role V2 's/bound_service_account_namespaces=world-at-ruin/bound_service_account_namespaces=*/'
 ablate_vault check_vault_role V2 's/policies=app-world-at-ruin/policies=app-world-at-ruin,vault-admin/'
 ablate_vault check_vault_role V2 '/bound_service_account_namespaces=world-at-ruin/d'
-kubectl kustomize "${root}/k8s/providers/hetzner/apps" >"${work}/prod.yaml"
 kubectl kustomize "${root}/k8s/providers/docker/apps" >"${work}/local.yaml"
 yq -o=json -I=0 eval-all '.' "${work}/prod.yaml" | jq -s '.' >"${work}/prod.json"
 check_isolation "${work}/prod.json" || fail 'the applied prod layer must retain the host isolation policy'

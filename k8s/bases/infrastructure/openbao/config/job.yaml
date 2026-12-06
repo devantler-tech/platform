@@ -891,110 +891,6 @@ spec:
               }
               POLICY
 
-              # Only the Stalwart booking check uses this credential reader.
-              bao policy write app-business-site-stalwart-calendar-readonly - <<'BUSINESS_SITE_STALWART_POLICY'
-              {
-                "path": {
-                  "secret/data/apps/business-site/portal-calendar-stalwart": {"capabilities": ["read"]},
-                  "auth/token/lookup-self": {"capabilities": ["read"]},
-                  "auth/token/revoke-self": {"capabilities": ["update"]}
-                }
-              }
-              BUSINESS_SITE_STALWART_POLICY
-
-              # The business site reads five exact entries: its owner-maintained
-              # public disclosure, its send-only SES SMTP credential seeded by
-              # the protected workflow (platform#5400), and the portal's
-              # owner-maintained Numina and Stripe billing keys (platform#6337)
-              # and its owner-maintained Google Calendar credential.
-              # It has no value writer, metadata listing or shared
-              # infrastructure policy.
-              bao policy write app-business-site-disclosure-readonly - <<'BUSINESS_SITE_POLICY'
-              {
-                "path": {
-                  "secret/data/apps/business-site/public-disclosure": {
-                    "capabilities": ["read"]
-                  },
-                  "secret/data/apps/business-site/smtp": {
-                    "capabilities": ["read"]
-                  },
-                  "secret/data/apps/business-site/numina": {
-                    "capabilities": ["read"]
-                  },
-                  "secret/data/apps/business-site/stripe": {
-                    "capabilities": ["read"]
-                  },
-                  "secret/data/apps/business-site/portal-calendar-google": {
-                    "capabilities": ["read"]
-                  },
-                  "auth/token/lookup-self": {
-                    "capabilities": ["read"]
-                  },
-                  "auth/token/revoke-self": {
-                    "capabilities": ["update"]
-                  }
-                }
-              }
-              BUSINESS_SITE_POLICY
-
-              # The preview's store may read only its new credentials and CA.
-              # Keep the customer Dex's reader confined to the one shared value.
-              bao policy write app-business-site-preview-readonly - <<'BUSINESS_SITE_PREVIEW_POLICY'
-              {
-                "path": {
-                  "secret/data/apps/business-site-dev/oidc": {"capabilities": ["read"]},
-                  "secret/data/apps/business-site-dev/portal-migrator": {"capabilities": ["read"]},
-                  "secret/data/apps/business-site-dev/portal-web": {"capabilities": ["read"]},
-                  "secret/data/apps/business-site-dev/portal-db-ca": {"capabilities": ["read"]},
-                  "auth/token/lookup-self": {"capabilities": ["read"]},
-                  "auth/token/revoke-self": {"capabilities": ["update"]}
-                }
-              }
-              BUSINESS_SITE_PREVIEW_POLICY
-
-              bao policy write app-business-site-preview-dex-readonly - <<'BUSINESS_SITE_PREVIEW_DEX_POLICY'
-              {
-                "path": {
-                  "secret/data/apps/business-site-dev/oidc": {"capabilities": ["read"]},
-                  "auth/token/lookup-self": {"capabilities": ["read"]},
-                  "auth/token/revoke-self": {"capabilities": ["update"]}
-                }
-              }
-              BUSINESS_SITE_PREVIEW_DEX_POLICY
-
-              # The calendar checker uses a dedicated store and a single
-              # owner-maintained record for the selected personal calendar.
-              bao policy write app-business-site-icloud-calendar-readonly - <<'BUSINESS_SITE_ICLOUD_POLICY'
-              {
-                "path": {
-                  "secret/data/apps/business-site/portal-calendar-icloud": {"capabilities": ["read"]},
-                  "auth/token/lookup-self": {"capabilities": ["read"]},
-                  "auth/token/revoke-self": {"capabilities": ["update"]}
-                }
-              }
-              BUSINESS_SITE_ICLOUD_POLICY
-
-              # The private zone trial seeds and reads only its own admission key.
-              bao policy write app-world-at-ruin - <<'POLICY'
-              path "secret/data/apps/world-at-ruin/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/apps/world-at-ruin/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              POLICY
-
-              # The shared External Secrets role projects the kagent federation
-              # and Claude subscription sign-in records.
-              bao policy write app-kagent-readonly - <<'POLICY'
-              path "secret/data/apps/kagent/anthropic-federation" {
-                capabilities = ["read"]
-              }
-              path "secret/data/apps/kagent/claude-sign-in" {
-                capabilities = ["read"]
-              }
-              POLICY
-
               # Crossview was removed from the platform; drop its retired read
               # policy. Deleting an absent policy succeeds, so re-runs are no-ops.
               bao policy delete app-crossview-readonly
@@ -1314,6 +1210,42 @@ spec:
               path "sys/policies/acl/app-ascoachingogvaner" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/app-business-site-disclosure-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-business-site-disclosure-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-business-site-icloud-calendar-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-business-site-icloud-calendar-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-business-site-preview-dex-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-business-site-preview-dex-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-business-site-preview-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-business-site-preview-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-business-site-smtp-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-business-site-smtp-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-business-site-stalwart-calendar-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-business-site-stalwart-calendar-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/app-customer-identity-readonly" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1324,6 +1256,12 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policies/acl/app-fleetdm-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-kagent-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-kagent-readonly" {
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policy/app-umami-db-readonly" {
@@ -1348,6 +1286,18 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policies/acl/app-wedding-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-world-at-ruin" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-world-at-ruin" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/business-site-smtp-seed" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/business-site-smtp-seed" {
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policy/infra-unifi-readonly" {
@@ -1412,15 +1362,6 @@ spec:
                 done
               }
               configure_bookkeeper_secrets
-
-              # The business site and customer identity read the same SMTP
-              # record through the shared store. The dedicated seed role
-              # creates the record only when it is missing.
-              bao policy write app-business-site-smtp-readonly - <<'POLICY'
-              path "secret/data/apps/business-site/smtp" {
-                capabilities = ["read"]
-              }
-              POLICY
 
               # ESO needs broad read access for ExternalSecrets + write for PushSecrets.
               # This role is bound to the ESO controller's own SA via the
@@ -1517,17 +1458,6 @@ spec:
                 "token_max_ttl": 3600
               }
               EMAIL_STORAGE_ROLE
-
-              # Credential replay may seed an empty record. A restored record
-              # stays authoritative until an operator deliberately rotates it.
-              bao policy write business-site-smtp-seed - <<'POLICY'
-              path "secret/data/apps/business-site/smtp" {
-                capabilities = ["create", "read"]
-              }
-              path "auth/token/revoke-self" {
-                capabilities = ["update"]
-              }
-              POLICY
 
               bao write auth/kubernetes/role/business-site-smtp-seed - <<'BUSINESS_SITE_SMTP_SEED_ROLE'
               {
