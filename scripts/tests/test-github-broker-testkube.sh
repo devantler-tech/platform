@@ -26,6 +26,23 @@ test -z "$(yq -N 'select(.kind == "Secret" or .kind == "CronJob" or .kind == "Te
 yq -N -o=json 'select(.kind == "ServiceAccount")' "$scratch/manifests.yaml" |
   jq -es 'length == 1 and (.[0] | .metadata.name == "github-broker-smoke" and .automountServiceAccountToken == false)' >/dev/null
 
+kubectl kustomize k8s/clusters/prod >"$scratch/prod.yaml"
+yq -Nr 'select(.apiVersion == "kustomize.toolkit.fluxcd.io/v1" and .kind == "Kustomization" and
+  .spec.sourceRef.kind == "OCIRepository" and .spec.sourceRef.name == "flux-system") | .spec.path' \
+  "$scratch/prod.yaml" >"$scratch/prod-roots"
+test -s "$scratch/prod-roots"
+while read -r path; do
+  kubectl kustomize "k8s/$path" >"$scratch/prod-layer.yaml"
+  rendered_suite=$(yq -N '
+    select(.metadata.namespace == "testkube" and
+      (.metadata.name == "github-broker-smoke" or .metadata.name == "platform-github-broker-e2e")) | .metadata.name
+  ' "$scratch/prod-layer.yaml")
+  if [[ -n "$rendered_suite" ]]; then
+    printf 'The hosted broker suite unexpectedly renders in production layer %s\n' "$path" >&2
+    exit 1
+  fi
+done <"$scratch/prod-roots"
+
 yq -N -o=json '.' "$workflow" |
   jq -e '
     (.on | keys) == ["schedule", "workflow_dispatch"]

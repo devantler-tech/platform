@@ -167,12 +167,18 @@ placeholders() {
     sed 's/[$][{]domain[}]//g' | grep -E '[$][{]' || true
 }
 # named_elsewhere <repository>: the files outside the broker's own that name it, beyond the reviewed ones.
+# The exact smoke-suite files are only used by a disposable runner. The suite's
+# wiring check verifies that none of its resources resolve into the prod roots.
 named_elsewhere() {
   grep -rl 'github-broker' "$1/k8s" | sed "s#^$1/##" | grep -v '^k8s/providers/hetzner/apps/github-broker/' |
     grep -vFx -e k8s/providers/hetzner/apps/kustomization.yaml -e k8s/clusters/prod/kustomization.yaml \
       -e k8s/clusters/prod/flux-kustomization-github-broker.yaml -e k8s/bases/infrastructure/openbao/config/job.yaml \
       -e k8s/bases/infrastructure/cluster-security-exceptions/github-broker-gate.yaml \
-      -e k8s/bases/infrastructure/cluster-security-exceptions/kustomization.yaml || true
+      -e k8s/bases/infrastructure/cluster-security-exceptions/kustomization.yaml \
+      -e k8s/bases/apps/tests/github-broker/kustomization.yaml \
+      -e k8s/bases/apps/tests/github-broker/service-account.yaml \
+      -e k8s/bases/apps/tests/github-broker/test-workflow.yaml \
+      -e k8s/bases/apps/tests/github-broker/github-broker-smoke.sh || true
 }
 [[ -z "$(placeholders "${root}")" ]] || fail "the broker's files have a placeholder besides the domain: $(placeholders "${root}")"
 [[ -z "$(named_elsewhere "${root}")" ]] || fail "another file names the broker: $(named_elsewhere "${root}")"
