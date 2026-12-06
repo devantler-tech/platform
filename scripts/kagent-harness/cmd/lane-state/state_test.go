@@ -234,17 +234,18 @@ func TestCancellationEndsTheWaitForALease(t *testing.T) {
 	leaseRetry = time.Hour
 	store := newTestStore(t)
 	store.locked = true
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	// Cancel the run once it says it waits, so the cancellation lands in the wait.
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	marker := filepath.Join(t.TempDir(), "started")
 	ended := make(chan error, 1)
 	go func() {
 		ended <- run(ctx, store.url,
-			[]string{"sh", "-ec", `printf started >"$1"`, "lane-state-test", marker}, nil, io.Discard, io.Discard)
+			[]string{"sh", "-ec", `printf started >"$1"`, "lane-state-test", marker}, nil, io.Discard, cancelOnWrite(cancel))
 	}()
 	select {
 	case err := <-ended:
-		if !errors.Is(err, context.DeadlineExceeded) {
+		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("got %v, want the cancellation", err)
 		}
 	case <-time.After(10 * time.Second):
@@ -439,4 +440,12 @@ func (s *testStore) lock(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Lock-Token", s.token)
 	_, _ = fmt.Fprintf(w, "<prop><lockdiscovery><activelock><owner>%s</owner><timeout>%s</timeout></activelock></lockdiscovery></prop>", s.owner, timeout)
+}
+
+// cancelOnWrite cancels a run when it writes to the stream it is given.
+type cancelOnWrite context.CancelFunc
+
+func (c cancelOnWrite) Write(data []byte) (int, error) {
+	c()
+	return len(data), nil
 }
