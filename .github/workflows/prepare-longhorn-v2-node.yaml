@@ -53,6 +53,8 @@ name: Prepare Longhorn V2 Migration
             observe-coroot-v2-prometheus,
             observe-orphaned-spire-storage,
             retire-orphaned-spire-storage,
+            observe-absent-provider-metadata,
+            retire-absent-provider-metadata,
             observe-coroot-v2-clickhouse-expansion,
             expand-coroot-v2-clickhouse-source,
             stage-fleetdm-mysql-v2,
@@ -68,10 +70,14 @@ name: Prepare Longhorn V2 Migration
             recover-coroot-v2-application-stage,
             migrate-coroot-keeper-v2,
             transfer-coroot-keeper-leadership-to-v2,
+            observe-coroot-keeper-v2-template,
+            adopt-coroot-keeper-v2-template,
             migrate-openbao-v2-pair,
             resume-openbao-v2-pair,
             retire-openbao-stage,
             prove-database-v2-archive,
+            observe-cnpg-proof-retirement,
+            retire-cnpg-proof,
             resume-umami-archive-isolation,
             resume-umami-archive-data,
             observe-umami-v2-standby,
@@ -256,6 +262,14 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^retire-orphaned-spire-storage:[a-f0-9]{64}$ ]]
               ;;
+            observe-absent-provider-metadata)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-absent-provider-metadata:(spire|openbao)$ ]]
+              ;;
+            retire-absent-provider-metadata)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^retire-absent-provider-metadata:(spire|openbao):[a-f0-9]{64}$ ]]
+              ;;
             expand-coroot-v2-clickhouse-source)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^expand-coroot-v2-clickhouse-source:0:[a-f0-9]{64}$ ]]
@@ -300,6 +314,14 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^transfer-coroot-keeper-leadership-to-v2:[0-2]:[a-f0-9]{64}$ ]]
               ;;
+            observe-coroot-keeper-v2-template)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
+              ;;
+            adopt-coroot-keeper-v2-template)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^adopt-coroot-keeper-v2-template:[a-f0-9]{64}$ ]]
+              ;;
             migrate-openbao-v2-pair)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^migrate-openbao-v2-pair:openbao-[0-2]:[a-f0-9]{64}(:[1-9][0-9]{0,18})?$ ]]
@@ -315,6 +337,14 @@ jobs:
             prove-database-v2-archive)
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(coroot-db|umami-db|wedding-db|customer-identity-db|business-site-portal-db)$ &&
                  "${LONGHORN_V2_CONFIRM}" == "prove-longhorn-v2-database-archive-${LONGHORN_V2_DATABASE}" ]]
+              ;;
+            observe-cnpg-proof-retirement)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(customer-identity-db|umami-db|wedding-db)$ &&
+                 "${LONGHORN_V2_CONFIRM}" == "observe-cnpg-proof-retirement:${LONGHORN_V2_DATABASE}" ]]
+              ;;
+            retire-cnpg-proof)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(customer-identity-db|umami-db|wedding-db)$ &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^retire-cnpg-proof:${LONGHORN_V2_DATABASE}:[0-9a-f]{64}$ ]]
               ;;
             resume-umami-archive-isolation)
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" == umami-db &&
@@ -572,10 +602,12 @@ jobs:
               inputs.operation != 'replace-provider-cnpg-v2-standby' && inputs.operation != 'resume-retained-provider-cnpg-v2-standby' &&
               inputs.operation != 'recover-provider-cnpg-standby-name' && inputs.operation != 'switch-provider-cnpg-primary-to-v2' &&
               inputs.operation != 'migrate-openbao-v2-pair' && inputs.operation != 'resume-openbao-v2-pair' &&
-              inputs.operation != 'retire-openbao-stage' && inputs.operation != 'copy-codex-sign-in-v2' &&
+              inputs.operation != 'retire-openbao-stage' && inputs.operation != 'retire-cnpg-proof' &&
+              inputs.operation != 'copy-codex-sign-in-v2' &&
               inputs.operation != 'migrate-fleetdm-mysql-v2' && inputs.operation != 'resume-fleetdm-mysql-v2' &&
               inputs.operation != 'restore-fleetdm-mysql-original' &&
-              inputs.operation != 'observe-orphaned-spire-storage' && inputs.operation != 'retire-orphaned-spire-storage' }}
+              inputs.operation != 'observe-orphaned-spire-storage' && inputs.operation != 'retire-orphaned-spire-storage' &&
+              inputs.operation != 'observe-absent-provider-metadata' && inputs.operation != 'retire-absent-provider-metadata' }}
         env:
           GH_TOKEN: ${{ github.token }}
           LONGHORN_RUNTIME_INVENTORY_SOURCE: ${{ steps.recovery-source.outputs.sha }}
@@ -583,6 +615,12 @@ jobs:
         run: go run ./scripts/migrate-longhorn-v2
       - name: Verify the confirmed orphaned SPIRE storage record
         if: ${{ inputs.operation == 'observe-orphaned-spire-storage' || inputs.operation == 'retire-orphaned-spire-storage' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Verify the confirmed absent Hetzner storage metadata
+        if: ${{ inputs.operation == 'observe-absent-provider-metadata' || inputs.operation == 'retire-absent-provider-metadata' }}
         env:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
@@ -660,6 +698,12 @@ jobs:
         run: go run ./scripts/migrate-longhorn-v2
       - name: Retire the confirmed superseded OpenBao stage
         if: ${{ inputs.operation == 'retire-openbao-stage' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Retire the confirmed isolated database recovery storage
+        if: ${{ inputs.operation == 'retire-cnpg-proof' }}
         env:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}

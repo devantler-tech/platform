@@ -26,7 +26,7 @@
 #   own runAsUser still overrides this pod-level default for that container (so e.g.
 #   homepage's container keeps runAsUser:1000, auth-proxy keeps 65532, etc.).
 # - EXEMPTIONS — images with a baked-in non-1000 UID and no chart-set runAsUser must
-#   NOT be forced to 1000 (cert-manager / trust-manager / origin-ca-issuer and
+#   NOT be forced to 1000 (cert-manager, trust-manager and
 #   keda run as 65532; tofu-controller tf-runner takes its UID from its
 #   runnerPodTemplate). They are excluded from add-pod-security-context and handled by
 #   add-imageuid-pod-security-context below, which supplies pod-level seccomp,
@@ -140,7 +140,7 @@ spec:
                 - ate-system
                 - agentic-engineer
           # Workloads with an image-baked non-1000 UID and no chart-set runAsUser
-          # (cert-manager/trust-manager/origin-ca-issuer and keda run as 65532).
+          # (cert-manager, trust-manager and keda run as 65532).
           # Forcing pod-level runAsUser:1000 would override their
           # image UID; instead they are handled by add-imageuid-pod-security-context
           # below, which omits runAsUser/runAsGroup so they keep their UID and the

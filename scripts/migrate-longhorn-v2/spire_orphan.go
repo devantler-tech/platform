@@ -51,48 +51,32 @@ func authorizeSPIREOrphan(getenv func(string) string, operation string) (string,
 
 func bindSPIREOrphan(g spireOrphanGraph) (spireOrphanBinding, error) {
 	var none spireOrphanBinding
-	generation, known := nativeObservationUint(value(g.cilium, "metadata", "generation"))
-	observed, observedKnown := nativeObservationUint(value(g.cilium, "status", "observedGeneration"))
-	if !recoveredNativeObject(g.cilium, "helm.toolkit.fluxcd.io/v2", "HelmRelease", spireOrphanNamespace) ||
-		text(g.cilium, "metadata", "name") != "cilium" || !known || !observedKnown || generation == 0 || generation != observed ||
-		!ready(valueObject(g.cilium, "status")) || value(g.cilium, "spec", "suspend") == true ||
-		value(g.cilium, "spec", "values", "authentication", "enabled") != false ||
-		value(g.cilium, "spec", "values", "authentication", "mutual", "spire", "enabled") != false || g.server != nil {
+	if !spireStorageInactive(g.cilium, g.server) {
 		return none, errSPIREOrphan
 	}
-	claimUID := text(g.pv, "spec", "claimRef", "uid")
-	pvName := text(g.pv, "metadata", "name")
-	handle := text(g.pv, "spec", "csi", "volumeHandle")
-	_, validHandle := parseProviderVolumeHandle(handle)
-	if !recoveredNativeObject(g.pv, "v1", "PersistentVolume", "") || !isolationUID.MatchString(claimUID) ||
-		text(g.pv, "spec", "claimRef", "namespace") != spireOrphanNamespace ||
-		text(g.pv, "spec", "claimRef", "name") != spireOrphanClaim ||
-		text(g.pv, "spec", "persistentVolumeReclaimPolicy") != "Retain" || text(g.pv, "spec", "storageClassName") != "hcloud" ||
-		text(g.pv, "spec", "csi", "driver") != "csi.hetzner.cloud" || !validHandle {
-		return none, errSPIREOrphan
-	}
-	if g.claim == nil {
-		if text(g.pv, "status", "phase") != "Released" {
-			return none, errSPIREOrphan
-		}
-	} else if !recoveredNativeObject(g.claim, "v1", "PersistentVolumeClaim", spireOrphanNamespace) ||
-		text(g.claim, "metadata", "name") != spireOrphanClaim || text(g.claim, "metadata", "uid") != claimUID ||
-		text(g.claim, "spec", "storageClassName") != "hcloud" || text(g.claim, "spec", "volumeName") != pvName ||
-		text(g.claim, "status", "phase") != "Bound" || text(g.pv, "status", "phase") != "Bound" {
-		return none, errSPIREOrphan
-	}
+	specs := make([]object, 0, len(g.pods))
 	for _, pod := range g.pods {
-		if podReferencesClaim(pod, spireOrphanClaim) {
-			return none, errSPIREOrphan
-		}
+		specs = append(specs, valueObject(pod, "spec"))
 	}
-	for _, attachment := range g.attachments {
-		if text(attachment, "spec", "source", "persistentVolumeName") == pvName {
-			return none, errSPIREOrphan
-		}
+	binding, _, err := bindAbsentProviderMetadata(absentSPIREMetadata, absentProviderMetadataGraph{
+		claim: g.claim, pvs: []object{g.pv}, attachments: g.attachments, podSpecs: specs,
+	})
+	if err != nil {
+		return none, errSPIREOrphan
 	}
-	return spireOrphanBinding{Cilium: benchmarkIdentity(g.cilium), PV: benchmarkIdentity(g.pv), Handle: handle,
-		Claim: benchmarkResource{Name: spireOrphanClaim, Namespace: spireOrphanNamespace, UID: claimUID}}, nil
+	return spireOrphanBinding{
+		Cilium: benchmarkIdentity(g.cilium), PV: binding.PV, Handle: binding.Handle, Claim: binding.Claim,
+	}, nil
+}
+
+func spireStorageInactive(release, server object) bool {
+	generation, known := nativeObservationUint(value(release, "metadata", "generation"))
+	observed, observedKnown := nativeObservationUint(value(release, "status", "observedGeneration"))
+	return recoveredNativeObject(release, "helm.toolkit.fluxcd.io/v2", "HelmRelease", spireOrphanNamespace) &&
+		text(release, "metadata", "name") == "cilium" && known && observedKnown && generation != 0 && generation == observed &&
+		ready(valueObject(release, "status")) && value(release, "spec", "suspend") != true &&
+		value(release, "spec", "values", "authentication", "enabled") == false &&
+		value(release, "spec", "values", "authentication", "mutual", "spire", "enabled") == false && server == nil
 }
 
 func readSPIREOrphan(ctx context.Context, c client) (spireOrphanGraph, error) {

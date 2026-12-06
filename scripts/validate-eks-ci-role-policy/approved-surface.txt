@@ -134,7 +134,7 @@ rbac.authorization.k8s.io/v1|ClusterRole||certificates:kubelet-serving-cert-appr
 
 rbac.authorization.k8s.io/v1|ClusterRole||cilium-tenant-edit f2dd30a9fd208a46a7aaf7b25aa5237af582e3e40e112a943f9ad90e371d6200
 
-rbac.authorization.k8s.io/v1|ClusterRole||cluster-reader dfcdb824af8513e650c8ec03f964f27a049027a3e14bb692cf85b53859c0bfca
+rbac.authorization.k8s.io/v1|ClusterRole||cluster-reader 074e00501e779111c10043f41e4f34d8e5267369b741fb5a546d1496568003a2
 
 rbac.authorization.k8s.io/v1|ClusterRole||cnpg-degraded-alert 4beeb78556593c6f9f065d5b45d62ac16a25162223010013435a88b5dff485cf
 
@@ -316,7 +316,7 @@ rbac.authorization.k8s.io/v1|Role|world-at-ruin|world-at-ruin-zone-trial-operato
 
 v1|ConfigMap|flux-system|variables-base 3ad340acc55739177ebb22a26bf2c20116c66a818a77793646c4fd54b4c3c8b1
 
-v1|ConfigMap|flux-system|variables-cluster 703ac52f9817815d285ff7a69b61719e0751a64bcb630090d43dd2a43c9a1e85
+v1|ConfigMap|flux-system|variables-cluster 2aa44ba3f251a796f95a9fbe77c06802b152ae58c55d85183d2b5210411e3510
 
 v1|Secret|flux-system|variables-cluster 8dd7ccd4f402743ccc1a3163cf46b0e8fc94ed8b692585329fd7f2139d7bb8b9
 

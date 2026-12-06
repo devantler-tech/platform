@@ -58,7 +58,6 @@ resources:
   - cluster-roles/kyverno-reports-read-nodes.yaml
   - kubelet-serving-cert-approver/
   - longhorn/
-  - origin-ca-issuer/
   # cert-manager DNS01 solver for simply.com-hosted zones (ascoachingogvaner.dk).
   - simply-dns-webhook/
   - snapshot-controller/

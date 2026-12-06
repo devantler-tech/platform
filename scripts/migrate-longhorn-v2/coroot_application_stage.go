@@ -264,7 +264,7 @@ func (s *corootApplicationStage) verifyDetachedReservation(ctx context.Context, 
 	}
 	replicas, err := s.c.list(ctx, "replicas.longhorn.io", "longhorn-system")
 	if err != nil || !recoveredStorageInventory(replicas, "longhorn.io/v1beta2", "Replica", "longhorn-system") ||
-		!corootApplicationStagedCopies(backend, replicas, disks) {
+		!healthyStoppedV2Copies(backend, replicas, disks) {
 		return errCorootApplicationStage
 	}
 	if err := s.verifyNoLonghornTickets(ctx, backend); err != nil {
@@ -307,7 +307,7 @@ func (s *corootApplicationStage) verifyNoCSIAttachments(ctx context.Context, pv,
 	return nil
 }
 
-func corootApplicationStagedCopies(backend object, replicas []object, disks []cnpgRecoveryDiskBinding) bool {
+func healthyStoppedV2Copies(backend object, replicas []object, disks []cnpgRecoveryDiskBinding) bool {
 	nodesByDisk := make(map[string]string, len(disks))
 	for _, disk := range disks {
 		if disk.DiskUUID == "" || disk.Node == "" || nodesByDisk[disk.DiskUUID] != "" {

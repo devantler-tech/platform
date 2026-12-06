@@ -1,6 +1,6 @@
 # OCI chart source readiness
 
-The OCI charts for Flux Operator, KRO, Homepage, Origin CA Issuer and KSail Operator
+The OCI charts for Flux Operator, KRO, Homepage and KSail Operator
 use `OCIRepository` sources and `HelmRelease.spec.chartRef`. Each source names the
 complete chart URL, an exact version tag, a reconciliation interval, and the Helm
 chart layer with `operation: copy`. Versions live in the sources rather than the

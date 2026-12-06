@@ -72,7 +72,6 @@ type checkovSummary struct {
 // line numbers. A vendor refresh must therefore re-review any target change,
 // including a known check moving to a different container or field.
 var bundleTargets = map[string][]targetSpec{
-	"origin-ca-issuer": {}, // CRDs only: no workload/RBAC dispositions apply.
 	"kubelet-serving-cert-approver": {
 		{kind: "ClusterRole", name: "certificates:kubelet-serving-cert-approver", checks: []string{"CKV_K8S_156"}, reason: "Certificate approval is the purpose of this pinned upstream controller; signer permission is restricted to kubernetes.io/kubelet-serving.", resourceFingerprint: "3e3382b9d85d7f16926202613a3e6247e375a30f08eab5de4e3fa94ba235d8ce"},
 		{kind: "RoleBinding", name: "events:kubelet-serving-cert-approver", checks: []string{"CKV_K8S_21"}, reason: "Pinned upstream binding permits only event creation and patching in default; the controller workload runs in its dedicated namespace.", resourceFingerprint: "f76f09dcd9d0f3f71e2e8325d8f2fc9cb742898d637e0c539a9c284bb7d4bb5a"},
@@ -458,11 +457,6 @@ func validateSecretsCanary(report checkovReport, failedCount int) error {
 }
 
 func validateVendorSource(input []byte, bundle string) error {
-	if bundle == "origin-ca-issuer" {
-		if err := validateOriginCRD(input); err != nil {
-			return err
-		}
-	}
 	if inlineCheckovSkip.Match(input) {
 		return errors.New("source contains inline Checkov suppression")
 	}

@@ -1,0 +1,33 @@
+---
+apiVersion: builtin
+kind: AnnotationsTransformer
+metadata:
+  name: oidc-issuer-flux-handoff
+annotations:
+  # Remove after infrastructure has reconciled the existing resources (#7052).
+  kustomize.toolkit.fluxcd.io/prune: disabled
+fieldSpecs:
+  - kind: CiliumNetworkPolicy
+    path: metadata/annotations
+    create: true
+  - kind: Deployment
+    path: metadata/annotations
+    create: true
+  - kind: HTTPRoute
+    path: metadata/annotations
+    create: true
+  - kind: Namespace
+    path: metadata/annotations
+    create: true
+  - kind: NetworkPolicy
+    path: metadata/annotations
+    create: true
+  - kind: PodDisruptionBudget
+    path: metadata/annotations
+    create: true
+  - kind: Service
+    path: metadata/annotations
+    create: true
+  - kind: ServiceAccount
+    path: metadata/annotations
+    create: true

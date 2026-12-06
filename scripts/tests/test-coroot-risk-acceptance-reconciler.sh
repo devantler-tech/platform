@@ -122,7 +122,7 @@ if ! jq -e '
   fail 'Longhorn driver deployer must bind the reviewed single-instance risk exactly'
 fi
 
-for prohibited in alertmanager csi-snapshotter origin-ca-issuer; do
+for prohibited in alertmanager csi-snapshotter; do
   if jq -e --arg prohibited "${prohibited}" \
     'any(.[]; (.application // .application_pattern) | contains($prohibited))' "${acceptances_file}" >/dev/null; then
     fail "${prohibited} must be fixed or held, not dismissed"

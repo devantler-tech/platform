@@ -27,7 +27,7 @@ restrict-tenant-secret-stores	5	7	0
 restrict-tenant-issuer-refs	4	3	0
 restrict-tenant-route-hostnames	6	18	0
 restrict-tenant-network-policies	19	80	1
-restrict-tenant-image-repositories	9	15	0
+restrict-tenant-image-repositories	11	22	0
 CASES
 [[ "$failures" == 0 ]] || exit 1
 

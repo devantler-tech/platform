@@ -66,7 +66,7 @@ case "${1}" in
                  metadata:{name:"claude", uid:$uid, labels:{"kustomize.toolkit.fluxcd.io/namespace":"flux-system",
                                                             "kustomize.toolkit.fluxcd.io/name":"infrastructure"}}} |
                 if $test=="unowned-protection" then del(.metadata.labels)
-                elif $test=="still-protected-protection" or $test=="blocked-still-protected-protection" then
+                elif ($test|endswith("still-protected-protection")) then
                   .metadata.annotations={"kustomize.toolkit.fluxcd.io/prune":"disabled"}
                 else . end' |
                 "${REAL_KUBECTL}" patch --local --type=merge -p '{}' -f - -o "${@: -1}"
@@ -88,7 +88,8 @@ case "${1}" in
         jq -n --arg revision "${revision}" --arg signature "${signature}" --arg test "${ADOPTION_CASE}" \
           --argjson signature_generation "${signature_generation}" '
           {metadata:{generation:1}, spec:{url:"oci://ghcr.io/devantler-tech/platform/manifests",
-            verify:{provider:(if $test=="blocked-unverified-protection" then "generic" else "cosign" end)}},
+            verify:{provider:(if $test=="blocked-unverified-protection" or
+              $test=="blocked-infrastructure-unverified-protection" then "generic" else "cosign" end)}},
             status:{observedGeneration:1, artifact:{revision:$revision},
             conditions:[{type:"SourceVerified",status:$signature,observedGeneration:$signature_generation},
                         {type:"Ready",status:"True",observedGeneration:1}]}}'
@@ -118,12 +119,34 @@ case "${1}" in
                 (if $test=="missing-store" and $stage=="infrastructure" then
                   {id:"agentic-engineer_role-store__Service"}
                 elif ($test=="previous-owner-protection" or $test=="apps-duplicate-existing-protection" or
-                  $test=="blocked-duplicate-protection") and $stage=="apps" then
+                  $test=="blocked-duplicate-protection" or $test=="blocked-infrastructure-duplicate-protection") and $stage=="apps" then
                   {id:"agentic-engineer_claude_api.kagent.dev_Harness"}
                 elif ($test|endswith("protection")) and $stage=="infrastructure" then
                   {id:"agentic-engineer_claude_api.kagent.dev_Harness"}
                 else empty end)]}}} |
-            if ($test|startswith("blocked-")) then
+            if ($test|startswith("blocked-infrastructure-")) then
+              "latest@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as $prior |
+              if $stage=="infrastructure-controllers" then
+                if $test=="blocked-infrastructure-stale-controller-protection" then
+                  .status.lastAppliedRevision=$prior
+                else . end
+              elif $stage=="infrastructure" then
+                .spec.dependsOn=[{name:"infrastructure-controllers"}] |
+                .status.lastAppliedRevision=$prior |
+                .status.conditions=[{type:"Ready",status:"False",observedGeneration:2,
+                  reason:"ReconciliationFailed",message:(if $test=="blocked-infrastructure-not-dry-run-protection"
+                    then "server-side apply did not complete" else "Deployment/test/example dry-run failed: admission denied" end)}]
+              else
+                .spec.dependsOn=[{name:(if $test=="blocked-infrastructure-wrong-dependency-protection"
+                  then "infrastructure-controllers" else "infrastructure" end)}] |
+                .status.lastAppliedRevision=(if $test=="blocked-infrastructure-mixed-prior-protection"
+                  then "latest@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                  else $prior end) |
+                .status.lastAttemptedRevision=.status.lastAppliedRevision |
+                .status.conditions=[{type:"Ready",status:"False",observedGeneration:2,
+                  reason:"DependencyNotReady",message:"dependency flux-system/infrastructure is not ready"}]
+              end
+            elif ($test|startswith("blocked-")) then
               "latest@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as $prior |
               .status.lastAppliedRevision=(if $test=="blocked-mixed-protection" and $stage=="infrastructure"
                 then $revision else $prior end) |
@@ -208,12 +231,18 @@ done
 
 verify before-publish blocked-apply-failed-protection
 verify after-reconcile already-released-protection
+verify before-publish blocked-infrastructure-dry-run-protection
+verify after-reconcile already-released-protection
 verify before-publish blocked-controller-health-settled-protection
 verify after-reconcile already-released-protection
 for bad in blocked-mixed-protection blocked-duplicate-protection blocked-stale-protection \
   blocked-unverified-protection blocked-non-dry-run-protection blocked-still-protected-protection \
   blocked-missing-store blocked-controller-health-no-healthy-protection \
-  blocked-controller-health-stale-protection; do
+  blocked-controller-health-stale-protection blocked-infrastructure-mixed-prior-protection \
+  blocked-infrastructure-stale-controller-protection blocked-infrastructure-wrong-dependency-protection \
+  blocked-infrastructure-not-dry-run-protection blocked-infrastructure-duplicate-protection \
+  blocked-infrastructure-still-protected-protection blocked-infrastructure-unverified-protection \
+  blocked-infrastructure-missing-store; do
   if verify before-publish "${bad}"; then
     printf 'Accepted invalid ownership evidence after a failed apply: %s\n' "${bad}" >&2
     exit 1

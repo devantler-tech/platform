@@ -21,6 +21,9 @@ kind: CiliumNetworkPolicy
 metadata:
   name: allow-coroot-postgres-scrape
   namespace: umami
+  annotations:
+    # Remove after verifying the infrastructure ownership transfer (#7000).
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   endpointSelector:
     matchLabels:

@@ -193,6 +193,7 @@ fi
 
 lane_role="${LANE_AGENT_ROLE:-}"
 lane_state_origin="${LANE_MEMORY_STORE_ORIGIN:-}"
+lane_memory_mcp_url="${LANE_MEMORY_MCP_URL:-}"
 if [ "${lane_prompt}" = 1 ] && [ "${LANE_MEMORY_STORE_BINDINGS+x}" = x ]; then
   lane_binding="$(/usr/local/bin/lane-state --resolve-binding)"
   lane_role="${lane_binding%% *}"
@@ -201,6 +202,11 @@ fi
 if [ "${lane_prompt}" = 1 ] && [ "${LANE_MEMORY_STORE_ORIGIN+x}" = x ] &&
   { [ -z "${lane_role}" ] || [ -z "${lane_state_origin}" ]; }; then
   echo 'claude: a state store requires a bound role and a configured origin' >&2
+  exit 1
+fi
+if [ "${lane_prompt}" = 1 ] && [ "${LANE_MEMORY_MCP_URL+x}" = x ] &&
+  { [ -z "${lane_role}" ] || [ -z "${lane_memory_mcp_url}" ]; }; then
+  echo 'claude: shared memory requires a bound role and a configured endpoint' >&2
   exit 1
 fi
 if [ "${lane_prompt}" = 1 ] && [ -n "${lane_role}" ]; then
@@ -272,8 +278,9 @@ lane_must_be_on
 # about are kept, and nothing else.
 # No settings of a folder are read, whatever was asked for: a hook there runs outside
 # the sandbox. Only the arguments kagent is known to pass are taken, so none can
-# bring other tools, other servers, or an end of the arguments set below.
+# add arbitrary tools or servers, or end the arguments set below.
 lane_given=""
+lane_mcp_given=""
 lane_resumed=0
 lane_state_stream=0
 lane_left=$#
@@ -320,10 +327,20 @@ while [ "${lane_left}" -gt 0 ]; do
         set -- "$@" "${lane_arg}" "${lane_value}"
       fi
       ;;
-    --agents | --mcp-config)
-      # For a bound role, only the reviewed plugin and the restricted tools below
-      # are loaded. The controller's default paths still serve the canary.
+    --agents)
+      # Bound roles select their reviewed plugin's agent below.
       if [ -z "${lane_role}" ]; then set -- "$@" "${lane_arg}" "${lane_value}"; fi
+      ;;
+    --mcp-config)
+      if [ -z "${lane_role}" ]; then
+        set -- "$@" "${lane_arg}" "${lane_value}"
+      elif [ -n "${lane_memory_mcp_url}" ]; then
+        if [ -n "${lane_mcp_given}" ] || [ -z "${lane_value}" ]; then
+          echo 'claude: shared memory requires one controller MCP configuration' >&2
+          exit 1
+        fi
+        lane_mcp_given="${lane_value}"
+      fi
       ;;
     --resume)
       if [ "${lane_resumed}" = 1 ] || [ -z "${lane_value}" ]; then
@@ -359,6 +376,22 @@ fi
 if [ -n "${lane_role}" ]; then
   set -- "$@" --agent "agentic-engineering:${lane_role}"
 fi
+if [ -n "${lane_memory_mcp_url}" ]; then
+  # Claude exposes every tool on a bound server. Forward only the dedicated
+  # memory server, with the credential placeholder that Substrate replaces.
+  if [ ! -f "${lane_mcp_given}" ] ||
+    ! lane_memory_json="$(jq -ces --arg url "${lane_memory_mcp_url}" --arg authorization "Bearer ${lane_placeholder}" '
+      {type: "http", url: $url, headers: {Authorization: $authorization}} as $expected |
+      select(length == 1 and ($url | test("^https://portfolio-memory\\.internal-agents\\.[a-z0-9.-]+/mcp$"))
+        and .[0].mcpServers["portfolio-schedule-memory"] == $expected) |
+      {mcpServers: {"portfolio-schedule-memory": $expected}}
+    ' "${lane_mcp_given}" 2>/dev/null)"; then
+    echo 'claude: the controller did not supply the reviewed shared memory binding' >&2
+    exit 1
+  fi
+  set -- "$@" --mcp-config "${lane_memory_json}"
+fi
+
 lane_prepare_prompt_run
 lane_settings="$(mktemp "${TMPDIR:-/tmp}/lane-settings.XXXXXX")"
 jq -es --argjson files "$((${lane_given:+1} + 1))" '

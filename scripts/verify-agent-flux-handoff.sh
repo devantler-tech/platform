@@ -80,11 +80,39 @@ inventory_owners() {
             else
               .status.lastAttemptedRevision == $previous[0] and $ready.reason == "DependencyNotReady"
             end);
+        # A dry-run failure in infrastructure happens before apply and prune.
+        # The controller inventory can already be current while infrastructure
+        # and its apps dependent still describe their shared previous revision.
+        def prior_inventories_after_infrastructure_dry_run:
+          (map(select(.metadata.name != "infrastructure-controllers") | .status.lastAppliedRevision) | unique) as $previous |
+          $allow_apps_health_failure and $verified_production_source and ($previous | length) == 1 and
+          ($previous[0] | type == "string" and test("^latest@sha256:[0-9a-f]{64}$")) and $previous[0] != $revision and
+          all(.[];
+            .metadata.generation as $generation |
+            [.status.conditions[] | select(.type == "Ready")] as $ready_conditions |
+            $ready_conditions[0] as $ready |
+            .metadata.namespace == "flux-system" and .metadata.deletionTimestamp == null and (.spec.suspend // false) == false and
+            .spec.sourceRef.kind == "OCIRepository" and .spec.sourceRef.name == "flux-system" and
+            (.spec.sourceRef.namespace // "flux-system") == "flux-system" and $generation != null and
+            .status.observedGeneration == $generation and
+            ($ready_conditions | length) == 1 and $ready.observedGeneration == $generation and
+            if .metadata.name == "infrastructure-controllers" then
+              ready_inventory and .status.lastAttemptedRevision == $revision
+            elif .metadata.name == "infrastructure" then
+              .status.lastAttemptedRevision == $revision and $ready.status == "False" and $ready.reason == "ReconciliationFailed" and
+              any(.spec.dependsOn[]?; .name == "infrastructure-controllers" and (.namespace // "flux-system") == "flux-system") and
+              ($ready.message | type == "string" and test("^[A-Za-z][A-Za-z0-9]*/[^[:space:]]+ dry-run failed:"))
+            else
+              .status.lastAttemptedRevision == $previous[0] and $ready.status == "False" and $ready.reason == "DependencyNotReady" and
+              any(.spec.dependsOn[]?; .name == "infrastructure" and (.namespace // "flux-system") == "flux-system") and
+              ($ready.message | type == "string" and test("(^|[^[:alnum:]-])flux-system/infrastructure([^[:alnum:]-]|$)"))
+            end);
         .items |
         if (map(.metadata.name) | sort) == ["apps", "infrastructure", "infrastructure-controllers"] and
           all(.[]; (.status.inventory.entries | type == "array" and length > 0 and
             all(.[]; .id | type == "string" and length > 0))) and
-          (all(.[]; ready_inventory or apps_inventory_applied) or prior_inventories_after_controller_failure) then
+          (all(.[]; ready_inventory or apps_inventory_applied) or prior_inventories_after_controller_failure or
+            prior_inventories_after_infrastructure_dry_run) then
           map({key:.metadata.name, value:[.status.inventory.entries[].id]}) | from_entries
         else error("agent handoff requires current Flux inventories") end
       ' >"${inventories}" || return 1

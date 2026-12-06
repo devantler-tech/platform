@@ -1227,13 +1227,12 @@ jobs:
           shellcheck scripts/tests/test-wedding-backup-denial-runtime.sh scripts/tests/lib/configure-hosted-registry-cache.sh
           bash scripts/tests/test-wedding-backup-denial-runtime.sh
 
-      # The stale shared copy of the Wedding catalogue is removed on this proof's
-      # word, and that cannot be undone. These cases keep a missing object,
-      # different bytes, a live writer or an unreviewed bucket from passing as
+      # The read-only Wedding catalogue proof checks the retired shared prefix.
+      # These cases keep a missing object, different bytes, a live writer or an unreviewed bucket from passing as
       # covered, and pin the pod script to commands that only read.
       - name: 💒 Validate Wedding shared backup coverage proof
         run: |
-          shellcheck scripts/verify-wedding-shared-backup-coverage.sh scripts/verify-wedding-shared-backup-coverage-pod.sh scripts/remove-wedding-shared-backup-pod.sh scripts/verify-shared-backup-consumers.sh scripts/tests/test-verify-wedding-shared-backup-coverage.sh
+          shellcheck scripts/verify-wedding-shared-backup-coverage.sh scripts/verify-wedding-shared-backup-coverage-pod.sh scripts/tests/test-verify-wedding-shared-backup-coverage.sh
           bash scripts/tests/test-verify-wedding-shared-backup-coverage.sh
 
       - name: Validate generated autoscaler cleanup
@@ -1484,19 +1483,6 @@ jobs:
         run: |
           shellcheck scripts/check-kyverno-1-20-cap.sh scripts/tests/test-kyverno-1-20-cap.sh
           bash scripts/tests/test-kyverno-1-20-cap.sh
-
-      # Renovate moves only the source commit of the vendored origin-ca-issuer CRDs, and
-      # the bytes do not change with it, so nothing but the updater's own record can tell
-      # a bump from a refresh (#4136). The test runs a copy of the updater against stub
-      # binaries: no network, no Checkov. Its first case validates the tree as committed,
-      # so this step is also what fails on a pull request that moves only the pin, and it
-      # fails in the merge group too, where the pull-request-only manifest job never runs.
-      # Unconditional, like the gate above: one half of its subject is the Renovate
-      # policy, which sits outside the k8s paths.
-      - name: 🔐 Validate the origin-ca-issuer CRD source pin
-        run: |
-          shellcheck scripts/tests/test-origin-ca-issuer-crd-source-pin.sh
-          bash scripts/tests/test-origin-ca-issuer-crd-source-pin.sh
 
       # Independent of the conditional validate job whose nested-RGD steps this protects. If those
       # steps are removed, this unconditional job must still fail the PR and merge-group revision.
@@ -2588,9 +2574,8 @@ jobs:
       - name: 🛡️ Validate actionable Coroot availability remediations
         if: needs.changes.outputs.k8s == 'true'
         # Pin the cost-aware decisions that are safe to express declaratively:
-        # clustered security alerting, leader-elected snapshot failover, and an
-        # actually disabled Origin CA controller. Intentional singletons are
-        # dispositioned in platform#3812 instead of being scaled blindly.
+        # clustered security alerting and leader-elected snapshot failover.
+        # Intentional singletons retain their reviewed disposition in platform#3812.
         run: |
           shellcheck scripts/tests/test-coroot-availability-remediation.sh
           bash scripts/tests/test-coroot-availability-remediation.sh

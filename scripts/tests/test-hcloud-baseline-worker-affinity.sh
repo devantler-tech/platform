@@ -102,8 +102,9 @@ coroot_paths=()
 while IFS= read -r p; do
   coroot_paths+=("${p}")
 done < <(yq '[.. | select(tag == "!!map" and .storage.className == "hcloud") | path | join(".")] | .[]' "${work}/coroot.yaml")
-if [ "${#coroot_paths[@]}" -lt 4 ]; then
-  echo "::error::expected >=4 Coroot components with hcloud storage (server, prometheus, clickhouse, keeper), found ${#coroot_paths[@]}"
+if ! yq -e '.storage.className == "hcloud" and .prometheus.storage.className == "hcloud" and .clickhouse.storage.className == "hcloud"' \
+  "${work}/coroot.yaml" >/dev/null; then
+  echo "::error::expected the Coroot server, Prometheus and ClickHouse to retain their hcloud storage"
   fail=1
 fi
 for p in "${coroot_paths[@]}"; do

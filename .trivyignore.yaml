@@ -564,7 +564,7 @@ misconfigurations:
       answer to a patch is the whole object.
   - id: KSV-0113
     paths:
-      - k8s/providers/hetzner/apps/github-config-token/role.yaml
+      - k8s/providers/hetzner/apps/github-config/role.yaml
     statement: >-
       This is a namespaced Role in the github-config namespace, bound to the
       github-config/github-token-refresher ServiceAccount that keeps Crossplane's GitHub token

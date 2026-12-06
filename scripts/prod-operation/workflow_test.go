@@ -478,9 +478,10 @@ func TestPinnedDownloadsPassOnlyOneURLToCurl(t *testing.T) {
 }
 
 var operationName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+var secretReference = regexp.MustCompile(`(?i)\bsecrets\s*[.\[]`)
 
-// Every caller is a thin dispatch wrapper: it passes no secret, grants no
-// more than contents: read, and names a reviewed program that exists.
+// Every caller is a thin dispatch wrapper: it passes only the named production
+// secrets, grants only contents: read, and names a reviewed program that exists.
 func TestCallersAreThinDispatchWrappers(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join(workflowsDir, "*.y*ml"))
 	if err != nil {
@@ -502,11 +503,6 @@ func TestCallersAreThinDispatchWrappers(t *testing.T) {
 		if len(w.On) != 1 || !ok || len(w.Permissions) != 0 || len(w.Env) != 0 || len(w.Jobs) != 1 {
 			t.Fatalf("%s: caller must be dispatch-only with empty top-level grants and one job", name)
 		}
-		// The prod environment secrets reach the called job only when the caller
-		// names them; a caller passes exactly these two through and expands no other.
-		if strings.Count(string(raw), "secrets.") != 2 {
-			t.Fatalf("%s: caller may expand only the two passed-through secrets", name)
-		}
 		// A workflow-level prod-deploy group would wait on the called job's own.
 		if w.Concurrency != nil {
 			t.Fatalf("%s: concurrency belongs to prod-operation.yaml", name)
@@ -518,8 +514,24 @@ func TestCallersAreThinDispatchWrappers(t *testing.T) {
 			}
 		}
 		for _, j := range w.Jobs {
-			if j.Uses != reusableUses || len(j.Steps) != 0 || !reflect.DeepEqual(j.Secrets, map[string]any{"KUBE_CONFIG": "${{ secrets.KUBE_CONFIG }}", "HCLOUD_TOKEN": "${{ secrets.HCLOUD_TOKEN }}"}) || j.Environment != "" {
-				t.Fatalf("%s: job must only call %s passing only KUBE_CONFIG and HCLOUD_TOKEN", name, reusableUses)
+			if j.Uses != reusableUses || len(j.Steps) != 0 || j.Environment != "" {
+				t.Fatalf("%s: job must only call %s", name, reusableUses)
+			}
+			secrets, _ := j.Secrets.(map[string]any)
+			wantSecrets := map[string]any{"KUBE_CONFIG": "${{ secrets.KUBE_CONFIG }}"}
+			wantProviderToken, hasProviderTokenInput := j.With["hcloud-token"]
+			if hasProviderTokenInput {
+				if _, literal := wantProviderToken.(bool); !literal {
+					t.Fatalf("%s: hcloud-token must be a literal boolean", name)
+				}
+			}
+			// Retain the existing callers' explicit pass-through and require it
+			// for a provider read. Kubernetes-only callers may omit it.
+			if _, passesProviderToken := secrets["HCLOUD_TOKEN"]; passesProviderToken || wantProviderToken == true {
+				wantSecrets["HCLOUD_TOKEN"] = "${{ secrets.HCLOUD_TOKEN }}"
+			}
+			if !reflect.DeepEqual(secrets, wantSecrets) || len(secretReference.FindAll(raw, -1)) != len(wantSecrets) {
+				t.Fatalf("%s: caller must pass KUBE_CONFIG and may pass only the declared HCLOUD_TOKEN alongside it", name)
 			}
 			if len(j.Permissions) != 1 || j.Permissions["contents"] != "read" {
 				t.Fatalf("%s: caller grants more than contents: read", name)
@@ -539,11 +551,6 @@ func TestCallersAreThinDispatchWrappers(t *testing.T) {
 				s, _ := args.(string)
 				if strings.Contains(s, "${{") && !regexp.MustCompile(`^\$\{\{ inputs\.operation == '[a-z0-9-]+' && '[a-z0-9 -]+' \|\| '[a-z0-9 -]+' \}\}$`).MatchString(s) {
 					t.Fatalf("%s: args must be literal or chosen by the fixed operation, got %q", name, s)
-				}
-			}
-			if h, ok := j.With["hcloud-token"]; ok {
-				if _, literal := h.(bool); !literal {
-					t.Fatalf("%s: hcloud-token must be a literal boolean", name)
 				}
 			}
 			operation, _ := j.With["operation"].(string)

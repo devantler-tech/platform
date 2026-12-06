@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"reflect"
@@ -62,6 +63,15 @@ func proveReferenceFenceOnServingAPIs(ctx context.Context, c client, source, ori
 }
 
 func proveReferenceFenceForRoster(ctx context.Context, c client, source, originalRun string, policy object, receipt benchmarkFenceReceipt, expected []benchmarkAPIServer, probe func(context.Context, *http.Client, *url.URL) error) (benchmarkAdmissionEpoch, error) {
+	load := func(ip netip.Addr) (*http.Client, *url.URL, error) {
+		return namespaceinventory.LoadBenchmarkAdmissionClient(os.Getenv, ip, originalRun)
+	}
+	return proveReferenceFenceWithClient(ctx, c, source, policy, receipt, expected, load, probe)
+}
+
+func proveReferenceFenceWithClient(ctx context.Context, c client, source string, policy object, receipt benchmarkFenceReceipt, expected []benchmarkAPIServer,
+	load func(netip.Addr) (*http.Client, *url.URL, error), probe func(context.Context, *http.Client, *url.URL) error,
+) (benchmarkAdmissionEpoch, error) {
 	if err := sourceCurrent(ctx, c.run, source); err != nil {
 		return benchmarkAdmissionEpoch{}, err
 	}
@@ -80,7 +90,7 @@ func proveReferenceFenceForRoster(ctx context.Context, c client, source, origina
 		return benchmarkAdmissionEpoch{}, err
 	}
 	for _, endpoint := range roster {
-		direct, address, err := namespaceinventory.LoadBenchmarkAdmissionClient(os.Getenv, endpoint.ExternalIP, originalRun)
+		direct, address, err := load(endpoint.ExternalIP)
 		if err != nil {
 			return benchmarkAdmissionEpoch{}, err
 		}

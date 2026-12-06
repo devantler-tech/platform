@@ -145,6 +145,13 @@ jq -e '.metadata.annotations["kustomize.toolkit.fluxcd.io/ssa"] == "IfNotPresent
   fail 'Flux must create the Lease once without overwriting live lock state'
 jq -e '(.metadata.annotations // {}) | has("kustomize.toolkit.fluxcd.io/prune") | not' <<<"${lease_json}" >/dev/null ||
   fail 'a Lease-less rollback must prune the lock so re-apply gets a fresh legacy-worker drain timestamp'
+kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps" |
+  yq eval-all -o=json -I=0 'select(.kind == "Lease" and .metadata.namespace == "umami" and .metadata.name == "umami-provision-tenants")' - |
+  jq -se 'length == 1 and (.[0].metadata |
+    .annotations["kustomize.toolkit.fluxcd.io/ssa"] == "IfNotPresent" and
+    (.annotations["kustomize.toolkit.fluxcd.io/prune"] | not) and
+    (.labels["kustomize.toolkit.fluxcd.io/prune"] | not))' >/dev/null ||
+  fail 'the production apps overlay must leave the existing provisioning Lease prunable'
 jq -e '
   .rules == [{
     apiGroups: ["coordination.k8s.io"],
