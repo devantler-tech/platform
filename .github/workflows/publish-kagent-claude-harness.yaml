@@ -11,7 +11,6 @@ name: Publish kagent harnesses and plugins
     paths:
       - .github/workflows/publish-kagent-claude-harness.yaml
       - scripts/kagent-harness/**
-      - scripts/tests/claude-lane-sandbox/**
   push:
     branches: [main]
     paths:
@@ -158,11 +157,6 @@ jobs:
           fi
           test "${refusal}" = "usage: kagent-portfolio-memory /path/to/config.json"
 
-      # The signed-in lane: the real Claude Code, in the gVisor the platform runs, cannot
-      # reach its own sign-in (devantler-tech/monorepo#4940).
-      - name: Prove that a run cannot reach its sign-in
-        if: matrix.target == 'claude'
-        run: ./scripts/tests/claude-lane-sandbox/run.sh kagent-claude:pr
 
   publish:
     name: Publish and sign ${{ matrix.artifact }}

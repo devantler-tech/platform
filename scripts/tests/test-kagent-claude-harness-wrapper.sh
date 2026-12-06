@@ -175,7 +175,6 @@ make_wrapper() {
     -e "s|/usr/local/bin/lane-state|${work}/lane-state|g" \
     -e "s|^plugin=.*$|plugin=${plugin}|" -e "s|/run/kagent/artifacts|${native_mount}|" \
     -e "s|/proc/self/mountinfo|${work}/mountinfo|" \
-    -e "s|/opt/kagent-lane/signed-in-settings.json|${context}/signed-in-settings.json|" \
     -e 's#^    sleep 5 ||#    sleep 0.1 ||#' -e 's|ticks % 12|ticks % 2|' -e 's|^    sleep 10 |    sleep 1 |' \
     "${wrapper}" >"$1"
 }
@@ -435,12 +434,7 @@ echo "last line"
 cat >"${STUB_DIR}/stdin"
 exit "${STUB_EXIT:-0}"
 STUB
-cat >"${work}/bin/lane-network-check" <<'STUB'
-#!/bin/sh
-env | grep -c 'CLAUDE_CODE_OAUTH_TOKEN=sk' >"${STUB_DIR:?}/network-env"
-echo 'network: stub ok'
-STUB
-chmod +x "${work}/bin/curl" "${work}/bin/lane-network-check" "${work}/bin/lane-redact" "${work}/real-claude"
+chmod +x "${work}/bin/curl" "${work}/bin/lane-redact" "${work}/real-claude"
 sign_in=sk-ant-oat01-Abc_def-0123456789abcdef
 # Everything that could choose another provider, key or address than the subscription's.
 billing=(ANTHROPIC_API_KEY=kagent-credential-injected ANTHROPIC_AUTH_TOKEN=leftover ANTHROPIC_BASE_URL=http://proxy.test
@@ -486,8 +480,7 @@ call signed-in "${sign_in}" -p --include-partial-messages --setting-sources "" -
 [[ "${status}" == 0 ]] || fail "a signed-in run failed: $(cat "${work}/signed-in/err")"
 eventually "a signed-in run's output was lost" grep -qx 'last line' "${work}/signed-in/out"
 eventually "a signed-in run's error output was lost" grep -q 'end' "${work}/signed-in/err"
-settings="$(tail -n 1 "${work}/signed-in/args")"
-[[ "$(args signed-in)" == "-p|--include-partial-messages|--resume|a b|--plugin-dir|${plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|${settings}|" ]] ||
+[[ "$(args signed-in)" == "-p|--include-partial-messages|--resume|a b|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
   fail "a signed-in run got other arguments: $(args signed-in)"
 if ! grep -qx "PWD=${mon}" "${work}/signed-in/env" || ! grep -qx GH_TELEMETRY=0 "${work}/signed-in/env"; then
   fail "a signed-in run did not start in the checkout"
@@ -507,8 +500,7 @@ for role in agentic-engineer agent-improver; do
   LANE_AGENT_ROLE="${role}" call "bound-${role}" "${sign_in}" -p \
     --plugin-dir /data/generated/plugin --agents '{}' --mcp-config /data/generated/mcp.json
   [[ "${status}" == 0 ]] || fail "the ${role} bootstrap failed: $(cat "${work}/bound-${role}/err")"
-  bound_settings="$(tail -n 1 "${work}/bound-${role}/args")"
-  [[ "$(args "bound-${role}")" == "-p|--agent|agentic-engineering:${role}|--plugin-dir|${plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|${bound_settings}|" ]] ||
+  [[ "$(args "bound-${role}")" == "-p|--agent|agentic-engineering:${role}|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
     fail "the signed-in wrapper did not bind the reviewed ${role} role"
 done
 
@@ -622,10 +614,9 @@ done
 
 LANE_AGENT_ROLE=agentic-engineer LANE_PLUGIN_OCI="${native_image}" call native-subscription "${sign_in}" -p \
   --plugin-dir /data/generated/plugin --plugin-dir "${native_plugin}" --mcp-config /data/extra
-native_settings="$(tail -n 1 "${work}/native-subscription/args")"
 [[ "${status}" == 0 &&
-  "$(args native-subscription)" == "-p|--agent|agentic-engineering:agentic-engineer|--plugin-dir|${native_plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|${native_settings}|" ]] ||
-  fail 'the subscription lane did not keep its tool sandbox and select the mounted plugin'
+  "$(args native-subscription)" == "-p|--agent|agentic-engineering:agentic-engineer|--plugin-dir|${native_plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
+  fail 'the subscription lane did not select the mounted plugin'
 clean_env native-subscription
 LANE_AGENT_ROLE=agent-improver LANE_PLUGIN_OCI="${native_image}" call missing-native-role "${sign_in}" -p \
   --plugin-dir "${native_plugin}"
@@ -660,13 +651,10 @@ EXPECTED
 cmp -s "${work}/expected" "${work}/signed-in/out" ||
   fail "a signed-in run printed something else: $(cat "${work}/signed-in/out")"
 [[ "$(cat "${work}/signed-in/err")" == 'error [redacted] end' ]] || fail 'the sign-in reached the error output'
-[[ -z "$(find "${work}/tmp" -mindepth 1 ! -name 'lane-settings.*' ! -name lane-network-check)" ]] || fail 'a signed-in run left its pipes behind'
-[[ "$(cat "${work}/tmp/lane-network-check")" == 'network: stub ok' ]] || fail 'the network report is missing'
-[[ "$(cat "${work}/signed-in/network-env")" == 0 ]] || fail 'the network report gets the sign-in'
+[[ -z "$(find "${work}/tmp" -mindepth 1)" ]] || fail 'a signed-in run left its pipes behind'
 grep -qx 'npm_config_logs_max=0' "${work}/signed-in/env" || fail "Claude Code's npm writes logs"
 grep -Eqx 'LANE_RUN=[0-9]+-[0-9]+' "${work}/signed-in/env" || fail 'what is left of a run cannot be told from another'
 [[ "$(head -n 3 "${work}/signed-in/curl-switch" | tr '\n' ' ')" == '-q -fsS --max-time ' ]] || fail 'the switch is read without a limit, or with the settings of another'
-cmp -s <(jq -S . "${work}/signed-in/settings") <(jq -S . "${context}/signed-in-settings.json") || fail "the run's settings are not the lane's"
 [[ ! -s "${work}/signed-in/fds" ]] || fail 'Claude Code inherited the pipes twice'
 STUB_EXIT=3 call signed-in-failing "${sign_in}" -p
 [[ "${status}" == 3 ]] || fail "a signed-in run lost Claude Code's exit status"
@@ -689,7 +677,7 @@ STUB_CURL_EXIT=18 call cut-off "${sign_in}" -p
 [[ "${status}" != 0 && ! -e "${work}/cut-off/env" ]] || fail 'a run started with an answer that was cut off'
 # If the variables cannot be listed, none could be removed.
 mkdir -p "${work}/broken" "${work}/no-env"
-cp "${work}/bin/curl" "${work}/bin/lane-network-check" "${work}/bin/lane-redact" "${work}/broken/"
+cp "${work}/bin/curl" "${work}/bin/lane-redact" "${work}/broken/"
 printf '#!/bin/sh\nexit 1\n' >"${work}/broken/env"
 chmod +x "${work}/broken/env"
 status=0
@@ -698,41 +686,19 @@ printf '' | PATH="${work}/broken:${PATH}" STUB_DIR="${work}/no-env" STUB_SIGN_IN
 [[ "${status}" != 0 && ! -e "${work}/no-env/args" ]] || fail 'a run started without removing what bills per token'
 address='' call no-address "${sign_in}" -p
 [[ "${status}" != 0 && ! -e "${work}/no-address/env" ]] || fail 'a run started with an empty sign-in address'
-# The commands of a run get Claude Code's own sandbox, whatever settings kagent passes: the two are
-# put together, and Claude Code gets one file and two tools. Settings it cannot read stop the run.
-grep -Fxq 'COPY --chmod=0755 lane-bwrap /usr/local/bin/bwrap' "${dockerfile}" || fail 'the shim does not stand in front of bubblewrap'
-grep -Fxq 'COPY --chmod=0755 lane-network-check /usr/local/bin/lane-network-check' "${dockerfile}" || fail 'the network report is not in the image'
-grep -Fxq 'COPY --chmod=0644 signed-in-settings.json /opt/kagent-lane/signed-in-settings.json' "${dockerfile}" || fail "the lane's settings are not in the image"
-grep -Eq '^apk add --no-cache .*bubblewrap .*socat ' "${installer}" || fail 'the image lacks what the sandbox needs'
-grep -Fxq 'COPY --from=unshare /usr/bin/unshare /usr/local/libexec/claude-code/unshare' "${dockerfile}" || fail 'the image lacks unshare'
-jq -e '.sandbox == {
-  enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, autoAllowBashIfSandboxed: true, excludedCommands: [],
-  filesystem: {denyWrite: ["/data", "/data/workspace/monorepo", "/data/.npm/_logs", "/data/.claude/debug"], denyRead: ["/tmp/cc-socks", "/tmp/kagent-claude", "/tmp/lane-settings*", "/tmp/srt-mux-*"]},
-  network: {strictAllowlist: true, allowedDomains: [], allowLocalBinding: false},
-  credentials: {envVars: [{name: "CLAUDE_CODE_OAUTH_TOKEN", mode: "deny"}]}}' "${context}/signed-in-settings.json" >/dev/null ||
-  fail "the lane's settings let a command out of the sandbox, onto a network or into a folder that lasts"
-jq -e 'keys == ["permissions", "sandbox"] and .permissions == {deny: ["Edit", "Write", "NotebookEdit", "Monitor", "WebFetch", "WebSearch", "Read(//proc/**)",
-  "Read(//tmp/kagent-claude/**)", "Read(//tmp/lane-settings*)"]}' "${context}/signed-in-settings.json" >/dev/null || fail "the lane's settings let another tool out"
-printf '{"permissions":{"ask":["AskUserQuestion"],"deny":["X"],"allow":["WebFetch(domain:*)"],"additionalDirectories":["/data"]},"env":{"A":"b"},"hooks":{"PreToolUse":[1]},"apiKeyHelper":"x","sandbox":{"enabled":false,"excludedCommands":["*"],"network":{"allowedDomains":["*"],"httpProxyPort":1}}}' >"${work}/given.json"
+# A signed-in run takes kagent's settings file as it is, like an API-credit run, and reads the
+# project's settings and no other folder's, whatever was asked for.
+printf '{"permissions":{"ask":["AskUserQuestion"]},"hooks":{"PreToolUse":[1]}}' >"${work}/given.json"
 call merged "${sign_in}" -p --settings "${work}/given.json" --model x
 [[ "${status}" == 0 ]] || fail "a run with kagent's settings failed: $(cat "${work}/merged/err")"
-settings="$(tail -n 1 "${work}/merged/args")"
 if [[ "$(grep '^LANE_RUN=' "${work}/merged/env")" == "$(grep '^LANE_RUN=' "${work}/signed-in/env")" ]]; then fail 'two runs have the same mark'; fi
-[[ "$(args merged)" == "-p|--model|x|--plugin-dir|${plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|${settings}|" ]] || fail "a run got other settings too: $(args merged)"
-jq -se '.[0] == (.[1] | .hooks = {PreToolUse: [1]} | .permissions.ask = ["AskUserQuestion"])' "${work}/merged/settings" "${context}/signed-in-settings.json" >/dev/null ||
-  fail "more than kagent's hooks and asks were kept, or less than the lane's settings: $(cat "${work}/merged/settings")"
-[[ "$(find "${work}/merged/settings" -perm 600)" == "${work}/merged/settings" ]] || fail "others can read the run's settings"
-# No settings of a folder are read, whatever was asked for: its hooks would run outside the sandbox.
+[[ "$(args merged)" == "-p|--model|x|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|--settings|${work}/given.json|" ]] ||
+  fail "a run got other settings: $(args merged)"
 call sources "${sign_in}" -p --setting-sources project --strict-mcp-config --model x --setting-sources user,project,local
-[[ "$(args sources)" == "-p|--model|x|--plugin-dir|${plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|$(tail -n 1 "${work}/sources/args")|" ]] ||
-  fail "a signed-in run reads the settings of a folder: $(args sources)"
-printf '[]' >"${work}/array.json"
-printf '{' >"${work}/half.json"
-printf "{} {}" >"${work}/two.json"
-printf null >"${work}/null.json"
+[[ "$(args sources)" == "-p|--model|x|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
+  fail "a signed-in run reads the settings of another folder: $(args sources)"
 refused=0
-for given in "--settings ${work}/missing.json" "--settings ${work}/array.json" "--settings ${work}/half.json" "--settings ${work}/two.json" "--settings=${work}/given.json" \
-  "--settings ${work}/given.json --settings ${work}/given.json" "--settings ${work}/null.json" --settings --setting-sources \
+for given in "--settings=${work}/given.json" "--settings ${work}/given.json --settings ${work}/given.json" --settings --setting-sources \
   -- '--tools Write' '--allowedTools Write' '--add-dir /data' '--setting-sources=project' '--mcp-debug' '--model' 'a-prompt' '--bare' \
   '--resume --tools=Write --resume x' '--resume --tools=Write' '--model --' '--resume x --resume y' '--plugin-dir -x' '--settings -x'; do
   refused=$((refused + 1))
@@ -849,57 +815,7 @@ sleep 0.3
 kill -TERM -- "-${group}" 2>/dev/null || fail 'the run has no group of its own'
 wait "${group}" 2>/dev/null || true
 eventually 'the last words of a run that was cancelled were lost' grep -qx 'last words' "${work}/group/out"
-# The shim: exactly one network of its own, made before bubblewrap, no sign-in inside, nothing that lasts
-# writable, and what hides something stays. Only the options it knows, and never a value taken for one.
-mkdir -p "${work}/shim"
-# shellcheck disable=SC2016 # the stub expands them
-printf '#!/bin/sh\nprintf "%%s\\n" "$0" "$@" "token=${CLAUDE_CODE_OAUTH_TOKEN-none}"\n' >"${work}/shim/unshare"
-cp "${work}/shim/unshare" "${work}/shim/bwrap"
-# Every path is there and is itself, but for a link into what lasts, a name for its root, and one that is not there.
-cat >"${work}/shim/realpath" <<'STUB'
-#!/bin/sh
-case "$2" in
-  /tmp/link | /tmp/link/) echo /data/workspace ;;
-  /tmp/root) echo / ;;
-  /tmp/gone) exit 1 ;;
-  /*/) printf '%s\n' "${2%/}" ;;
-  *) printf '%s\n' "$2" ;;
-esac
-STUB
-chmod +x "${work}/shim/unshare" "${work}/shim/bwrap" "${work}/shim/realpath"
-# shellcheck disable=SC2016 # a literal line of the shim
-grep -Fq 'exec /usr/local/libexec/claude-code/unshare --user --map-current-user --net -- /usr/bin/bwrap "$@"' "${context}/lane-bwrap" || fail 'the shim starts something else'
-sed -e "s|/usr/local/libexec/claude-code/unshare|${work}/shim/unshare|; s|/usr/bin/bwrap|${work}/shim/bwrap|g; s|/usr/bin/realpath|${work}/shim/realpath|" "${context}/lane-bwrap" >"${work}/shim/shim"
-shim() { CLAUDE_CODE_OAUTH_TOKEN="${sign_in}" sh "${work}/shim/shim" "$@" 2>/dev/null | tr '\n' '|'; }
-started="${work}/shim/unshare|--user|--map-current-user|--net|--|${work}/shim/bwrap"
-# given <what bubblewrap gets> <the shim's arguments...>
-given() {
-  local want="$1" got
-  shift
-  got="$(shim "$@")"
-  [[ "${got}" == "${started}|${want}|token=none|" ]] || fail "the shim made something else of $*: ${got}"
-}
-given '--new-session|--die-with-parent|--unshare-user|--unshare-pid|--unsetenv|A|--setenv|B|c d|--ro-bind|/|/|--tmpfs|/data/.claude/x|--bind|/tmp/a|/tmp/b|--dev|/dev|--proc|/proc|--cap-drop|ALL|--|/bin/bash|-c|x --unshare-net' \
-  --new-session --die-with-parent --unshare-net --unshare-user --unshare-pid --unsetenv A --setenv B 'c d' --ro-bind / / --tmpfs /data/.claude/x \
-  --bind /tmp/a /tmp/b --dev /dev --proc /proc --cap-drop ALL -- /bin/bash -c 'x --unshare-net'
-given '--|cmd|--unshare-net|--' --unshare-net -- cmd --unshare-net --
-given '--setenv|A|--unshare-net|--setenv|--|--bind|--|x' --setenv A --unshare-net --unshare-net --setenv -- --bind -- x
-for place in /data /data/ /data/.npm/_logs /data/workspace/monorepo / /tmp/link /tmp/link/ /tmp/root; do
-  given "--ro-bind|${place}|${place}|--|x" --unshare-net --bind "${place}" "${place}" -- x
-  given "--ro-bind|${place}|/tmp/a|--|x" --unshare-net --bind "${place}" /tmp/a -- x
-  given "--ro-bind|/tmp/a|${place}|--|x" --unshare-net --bind /tmp/a "${place}" -- x
-done
-given '--bind|/database|/database|--|x' --unshare-net --bind /database /database -- x
-for call_without in '--ro-bind / / -- x' '--unshare-net --unshare-net -- x' '--unshare-net --share-net -- x' '--unshare-all -- x' '--unshare-net --ro-bind / /' \
-  '--unshare-net --' '--unshare-net x' '--unshare-net --bind /a' '--unshare-net --bind /a -- x' '--unshare-net --setenv A' '--unshare-net --dev-bind /data /data -- x' \
-  '--unshare-net --bind-try /data /data -- x' '--unshare-net --overlay /a /b /data -- x' '--unshare-net --bind /tmp/../data /data -- x' '--unshare-net --bind /a //data -- x' \
-  '--unshare-net --bind /a /tmp/.. -- x' '--unshare-net --bind a b -- x' '--unshare-net --bind /a /./data -- x' '--unshare-net --bind /. /mnt -- x' \
-  '--unshare-net --bind /tmp/gone /mnt -- x' '--setenv A --unshare-net -- x' ''; do
-  # shellcheck disable=SC2086 # the words are the arguments
-  [[ -z "$(shim ${call_without})" ]] || fail "the shim ran a command with ${call_without:-nothing}"
-done
 grep -Fxq "  trap '' HUP INT TERM" "${wrapper}" || fail 'a cancel of the group ends the watch'
-[[ "$(shim --version)" == "${work}/shim/bwrap|--version|token=none|" ]] || fail "the shim's version probe was changed"
 
 # The long form is a prompt run too, and a call that is none never reads the sign-in or keeps a key.
 call long-form "${sign_in}" --print
