@@ -102,6 +102,15 @@ check lh-openbao-copy-992-mutated.yaml '.spec.securityContext.fsGroup' \
 check lh-openbao-stage-991-mutated.yaml '.spec.securityContext.fsGroup' \
   1000 "ordinary OpenBao staging pod lost its fsGroup default"
 
+check copy-archive-mutated.yaml '.spec.securityContext.fsGroup' \
+  null "offline archive reader received an fsGroup"
+check copy-archive-mutated.yaml '.spec.securityContext.fsGroupChangePolicy' \
+  null "offline archive reader received an fsGroupChangePolicy"
+check copy-archive-mutated.yaml '.spec.containers[0].securityContext.seLinuxOptions' \
+  '{}' "offline archive reader lost its container security defaults"
+check initialize-archive-destination-mutated.yaml '.spec.securityContext.fsGroup' \
+  1000 "ordinary archive initialization lost its fsGroup default"
+
 # A pod whose POD-level securityContext already declares SELinux options, with a
 # container carrying none. A container-level seLinuxOptions REPLACES the pod-level
 # struct wholesale, so injecting `level` would override the operator's level AND

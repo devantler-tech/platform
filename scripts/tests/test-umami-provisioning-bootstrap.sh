@@ -3,10 +3,10 @@
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-umami_dir="${root_dir}/k8s/bases/apps/umami"
+umami_dir="${root_dir}/k8s/bases/infrastructure/umami"
 exception_dir="${root_dir}/k8s/bases/infrastructure/cluster-security-exceptions"
 token_exception="${exception_dir}/umami-provisioning-service-account-token.yaml"
-apps_flux_kustomization="${root_dir}/k8s/clusters/base/flux-kustomization-apps.yaml"
+infrastructure_flux_kustomization="${root_dir}/k8s/clusters/base/flux-kustomization-infrastructure.yaml"
 dr_rebuild_workflow="${root_dir}/.github/workflows/dr-rebuild.yaml"
 
 fail() {
@@ -98,15 +98,45 @@ jq -e '
   (.spec | has("activeDeadlineSeconds") | not)
 ' <<<"${job_json}" >/dev/null ||
   fail 'bootstrap Job must keep controller-level startup failures retryable instead of retaining Failed'
-yq eval -e '.spec.timeout == "30m"' "${apps_flux_kustomization}" >/dev/null ||
-  fail 'apps reconciliation must keep a full recovery window for the bootstrap Job'
-for cluster in local prod; do
-  kubectl kustomize "${root_dir}/k8s/clusters/${cluster}" |
-    yq eval-all -e 'select(.apiVersion == "kustomize.toolkit.fluxcd.io/v1" and .kind == "Kustomization" and .metadata.name == "apps") | .spec.timeout == "30m"' - >/dev/null ||
-    fail "${cluster} cluster overlay must preserve the 30-minute apps recovery window"
+kubectl kustomize "${root_dir}/k8s/clusters/prod" |
+  yq eval-all -o=json -I=0 'select(.apiVersion == "kustomize.toolkit.fluxcd.io/v1" and .kind == "Kustomization")' - |
+  jq -se '
+    def source: [.spec.sourceRef.kind, (.spec.sourceRef.namespace // .metadata.namespace), .spec.sourceRef.name];
+    def waits_for($stages; $target; $seen):
+      . as $current |
+      any(.spec.dependsOn[]?;
+        . as $dependency | $stages[$dependency.name] as $next |
+        ($dependency.readyExpr // "") == "" and
+        ($dependency.namespace // $current.metadata.namespace) == $next.metadata.namespace and
+        ($next | source) == ($current | source) and
+        ($seen | index($dependency.name)) == null and
+        ($dependency.name == $target or ($next | waits_for($stages; $target; $seen + [$dependency.name]))));
+    INDEX(.[]; .metadata.name) as $stages |
+    $stages.infrastructure.spec.timeout == "30m" and
+    $stages.infrastructure.spec.wait == true and
+    $stages.apps.spec.prune == true and
+    ($stages.apps | waits_for($stages; "infrastructure"; ["apps"]))
+  ' >/dev/null ||
+  fail 'apps must wait for infrastructure on the same revision before pruning its Umami inventory'
+
+kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure" |
+  yq eval-all -o=json -I=0 'select(.kind == "Lease" and .metadata.namespace == "umami" and .metadata.name == "umami-provision-tenants")' - |
+  jq -se 'length == 1 and (.[0].metadata |
+    .annotations["kustomize.toolkit.fluxcd.io/ssa"] == "Merge" and
+    (.labels["kustomize.toolkit.fluxcd.io/prune"] | not) and
+    (.annotations["kustomize.toolkit.fluxcd.io/prune"] | not))' >/dev/null ||
+  fail 'infrastructure must remove the provisioning Lease retention label via Merge'
+
+bootstrap_jobs='[. | select(.kind == "Job" and .metadata.namespace == "umami" and .metadata.name == "umami-provision-tenants-bootstrap")] | length'
+for stage in infrastructure apps; do
+  expected=0
+  [[ "${stage}" != infrastructure ]] || expected=1
+  actual="$(kubectl kustomize "${root_dir}/k8s/providers/hetzner/${stage}" | yq eval-all -N "${bootstrap_jobs}" -)"
+  [[ "${actual}" == "${expected}" ]] ||
+    fail "production ${stage} must render ${expected} Umami bootstrap Jobs, got ${actual}"
 done
 grep -Fq -- '--for=condition=Ready --timeout=35m' "${dr_rebuild_workflow}" ||
-  fail 'DR must wait longer than the rendered apps Flux recovery window'
+  fail 'DR must wait longer than the infrastructure Flux recovery window'
 
 jq -e '.spec | has("ttlSecondsAfterFinished") | not' <<<"${job_json}" >/dev/null ||
   fail 'bootstrap Job must remain completed so Flux cannot recreate it after TTL cleanup'
@@ -145,6 +175,8 @@ jq -e '.metadata.annotations["kustomize.toolkit.fluxcd.io/ssa"] == "IfNotPresent
   fail 'Flux must create the Lease once without overwriting live lock state'
 jq -e '(.metadata.annotations // {}) | has("kustomize.toolkit.fluxcd.io/prune") | not' <<<"${lease_json}" >/dev/null ||
   fail 'a Lease-less rollback must prune the lock so re-apply gets a fresh legacy-worker drain timestamp'
+jq -e '(.metadata.labels // {}) | has("kustomize.toolkit.fluxcd.io/prune") | not' <<<"${lease_json}" >/dev/null ||
+  fail 'the shared Lease must be prunable outside the production handoff'
 jq -e '
   .rules == [{
     apiGroups: ["coordination.k8s.io"],
@@ -220,6 +252,8 @@ grep -Fq "throw new Error('provisioning Lease team-create cooldown is invalid');
   fail 'a malformed durable cooldown must fail closed instead of allowing another POST'
 grep -Fq 'const leaseBody = (lease, spec, annotations = lease.metadata.annotations) =>' <<<"${provisioner_script}" ||
   fail 'ordinary Lease renewal and release must preserve the durable cooldown annotation'
+grep -Fq 'labels: lease.metadata.labels,' <<<"${provisioner_script}" ||
+  fail 'Lease writes must preserve the rollback protection label'
 team_create_cooldown_line="$(grep -nF 'await setTeamCreateCooldown();' <<<"${provisioner_script}" | cut -d: -f1)"
 team_create_post_line="$(grep -nF "const c = await fetchOnce(base + '/api/teams'," <<<"${provisioner_script}" | cut -d: -f1)"
 [[ -n "${team_create_cooldown_line}" && -n "${team_create_post_line}" && "${team_create_cooldown_line}" -lt "${team_create_post_line}" ]] ||
@@ -290,7 +324,7 @@ grep -Fq 'provisioning Lease release failed:' <<<"${provisioner_script}" ||
 grep -Fq 'try { await releaseProvisioningLease(); }' <<<"${provisioner_script}" ||
   fail 'best-effort Lease release must preserve the original provisioning error'
 
-job_health_count="$(yq eval '[.spec.healthCheckExprs[] | select(.apiVersion == "batch/v1" and .kind == "Job")] | length' "${apps_flux_kustomization}")"
+job_health_count="$(yq eval '[.spec.healthCheckExprs[] | select(.apiVersion == "batch/v1" and .kind == "Job")] | length' "${infrastructure_flux_kustomization}")"
 [[ "${job_health_count}" == 0 ]] ||
   fail 'Flux native Job health takes precedence over CEL overrides; do not install a dead bypass rule'
 

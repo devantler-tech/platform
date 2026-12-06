@@ -111,9 +111,11 @@ Use the same argument for the drift check. Set `--web-hostname` to the Stalwart
 host and `--webmail-hostname` to the separate Bulwark host. The administration
 client uses the `/admin/oauth/callback` and `/account/oauth/callback` URLs on the
 Stalwart host. The webmail client uses the locale-specific callback URLs on the
-Bulwark host. Dex issues a typed access token for each client with its own
-audience and the verified mailbox identity. Stalwart checks the configured
-issuer and audience before it maps the token to the account.
+Bulwark host. Dex keeps the verified GitHub email in both tokens and identifies
+the Stalwart account separately. The administration client selects the existing
+administrator. Bulwark selects the company mailbox and receives mail, calendar,
+contact and file access. Stalwart checks the configured issuer and audience
+before it maps the token to the account.
 Stalwart reaches the issuer through a private TLS relay that accepts only Dex's
 hostname. Stalwart verifies Dex's certificate directly.
 

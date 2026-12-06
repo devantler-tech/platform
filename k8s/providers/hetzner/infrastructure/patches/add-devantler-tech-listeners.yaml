@@ -81,7 +81,7 @@
       kinds:
         - group: gateway.networking.k8s.io
           kind: HTTPRoute
-# ZITADEL's customer sign-in name (apps/customer-identity/http-route.yaml), with
+# ZITADEL's customer sign-in name (apps/customer-identity/http-route-zitadel.yaml), with
 # the customer-identity namespace's own certificate
 # (apps/customer-identity/certificate.yaml, read through its reference-grant.yaml).
 - op: add

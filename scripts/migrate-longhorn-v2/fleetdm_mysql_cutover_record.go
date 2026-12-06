@@ -14,6 +14,7 @@ var errFleetDMCutoverJournal = errors.New("the exact FleetDM cutover checkpoint 
 
 type fleetDMCutoverRecord struct {
 	Run, Source, AttemptRun, AttemptSource string
+	AttemptDispatchSource                  string `json:",omitempty"`
 	Phase                                  string
 	Witness                                fleetDMMySQLCutoverSource
 	ExplicitHelmSuspend                    bool
@@ -27,6 +28,7 @@ type fleetDMCutoverRecord struct {
 func (r fleetDMCutoverRecord) valid() bool {
 	witness := r.Witness
 	if !validBenchmarkOwner(r.Run, r.Source) || !validBenchmarkOwner(r.AttemptRun, r.AttemptSource) ||
+		r.AttemptDispatchSource != "" && (r.AttemptDispatchSource == r.AttemptSource || !validBenchmarkOwner(r.AttemptRun, r.AttemptDispatchSource)) ||
 		r.Run == r.AttemptRun && r.Source != r.AttemptSource || r.Run == witness.Stage.AttemptRun ||
 		r.AttemptRun == witness.Stage.AttemptRun ||
 		!retentionDigest.MatchString(witness.MySQLIdentity) ||
@@ -54,6 +56,13 @@ func (r fleetDMCutoverRecord) valid() bool {
 	default:
 		return false
 	}
+}
+
+func (r fleetDMCutoverRecord) workflowSource() string {
+	if r.AttemptDispatchSource != "" {
+		return r.AttemptDispatchSource
+	}
+	return r.AttemptSource
 }
 
 func (r fleetDMCutoverRecord) validShutdownRequest() bool {
@@ -105,6 +114,7 @@ func (r fleetDMCutoverRecord) accepts(next fleetDMCutoverRecord) bool {
 	}
 	if next.AttemptRun != r.AttemptRun {
 		r.AttemptRun, r.AttemptSource = next.AttemptRun, next.AttemptSource
+		r.AttemptDispatchSource = next.AttemptDispatchSource
 		return r == next
 	}
 	if r.Recovery != "" || next.Recovery != "" {

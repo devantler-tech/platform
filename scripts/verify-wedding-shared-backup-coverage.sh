@@ -1,19 +1,7 @@
 #!/usr/bin/env bash
 
-# Prove that the dedicated Wedding backup bucket covers everything the stale
-# copy of the catalogue in the shared backup bucket still holds (#4481).
-#
-# Until the cutover the Wedding database archived into the shared backup bucket.
-# That copy was mirrored into the dedicated bucket, and #3253 removed the store
-# that pointed at it, so nothing applies retention to it any more and every
-# holder of the shared backup credential can still read it. Removing it is
-# irreversible, so the decision needs current evidence that nothing would be
-# lost. The default command supplies that evidence; retirement is a separate,
-# explicitly confirmed main-only command.
-#
-# --confirm is READ ONLY. The separate --remove-confirmed path is restricted to
-# a confirmed, first-attempt main dispatch for #4481. It repeats this proof and
-# removes only its unchanged, bounded shared object set, then proves it empty.
+# Verify the retired Wedding archive is empty or that the dedicated catalogue
+# covers every object still listed in the old prefix (#4481).
 #
 # WHAT IT DOES, in order, refusing at the first thing it cannot prove:
 #   1. Confirms the wedding-db Cluster archives through wedding-db-dedicated with
@@ -23,18 +11,16 @@
 #   2. Reads the dedicated ObjectStore and the Umami ObjectStore, whose Secret is
 #      the shared backup credential, and requires the reviewed destinations at the
 #      committed endpoint and bucket.
-#   3. Starts one pod beside each credential (scripts/verify-wedding-shared-backup-
-#      coverage-pod.sh). No namespace holds both since #3253. The shared pod lists
-#      first; the dedicated pod lists afterwards.
-#   4. Has both pods hash every object an ETag cannot prove, and runs the reviewed
-#      evaluator (`evaluate-coverage`): every shared object must be in the
-#      dedicated catalogue with matching content, or be provably removed there by
-#      the dedicated store's 30-day retention.
+#   3. Starts the shared pod and lists the retired prefix. For a complete empty
+#      listing, repeats step 1 and reports EMPTY.
+#   4. Otherwise, starts the dedicated pod beside its own credential (#3253) and
+#      lists its catalogue. Both pods hash every object an ETag cannot prove.
+#      The evaluator (`evaluate-coverage`) requires a matching dedicated copy
+#      of each shared object or evidence that 30-day retention removed it.
 #   5. Repeats step 1.
 #
-# Exit status: 0 covered/empty, or removal and fresh consumer backups verified;
-# 1 refused, failed or not covered. --confirm starts the read-only proof beside
-# two production backup credentials; --remove-confirmed uses the stronger gate.
+# Exit status: 0 covered or empty, 1 refused, failed or not covered.
+# --confirm starts the read-only proof in production.
 
 set -euo pipefail
 
@@ -91,18 +77,8 @@ fail() {
   exit 1
 }
 
-[[ "$#" -eq 1 && ("$1" == '--confirm' || "$1" == '--remove-confirmed') ]] ||
-  fail 'refusing to run: use --confirm. The proof starts pods beside two production backup credentials. Nothing has been touched.'
-removal=false
-if [[ "$1" == '--remove-confirmed' ]]; then
-  [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_REPOSITORY:-}" == devantler-tech/platform &&
-    "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${GITHUB_REF:-}" == refs/heads/main &&
-    "${GITHUB_RUN_ATTEMPT:-}" == 1 && "${GITHUB_RUN_ID:-}" =~ ^[0-9]+$ &&
-    "${WEDDING_SHARED_REMOVAL_CONFIRM:-}" == remove-wedding-shared-backups-4481 ]] ||
-    fail 'removal requires the confirmed first-attempt main dispatch; nothing has been touched'
-  removal=true
-fi
-readonly removal
+[[ "$#" -eq 1 && "$1" == '--confirm' ]] ||
+  fail 'refusing to run: use --confirm to start the read-only backup proof in production. Nothing has been touched.'
 
 # A local run is named by its start time, so it never shares a name with an
 # earlier run's pod.
@@ -117,14 +93,6 @@ kube() {
   shift
   "${kubectl_bin}" --context "${context}" --namespace "${namespace}" --request-timeout=20s "$@"
 }
-
-evaluator="${COVERAGE_EVALUATOR:-}"
-if [[ -z "${evaluator}" ]]; then
-  evaluator="${work_dir}/evaluator"
-  (cd "${root_dir}" && go build -o "${evaluator}" ./scripts/mirror-wedding-backup-catalogue) ||
-    fail 'could not build the evaluator'
-fi
-readonly evaluator
 
 # The committed bootstrap ConfigMap names the shared bucket and the R2 endpoint.
 # A live value is not trusted on its own: a drifted store could name a foreign
@@ -244,12 +212,7 @@ require_store "${shared_namespace}" "${shared_reference_store}" "s3://${shared_b
 # start_pod <namespace> <role> <secret> <bucket>
 start_pod() {
   local namespace="$1" role="$2" secret="$3" bucket="$4" manifest
-  local extra_script=() removal_confirm=''
-  if [[ "${removal}" == true && "${role}" == shared ]]; then
-    extra_script+=("--from-file=remove.sh=${root_dir}/scripts/remove-wedding-shared-backup-pod.sh")
-    removal_confirm=remove-wedding-shared-backups-4481
-  fi
-  kube "${namespace}" create configmap "${name}" --from-file="coverage.sh=${pod_script}" ${extra_script[@]+"${extra_script[@]}"} >/dev/null ||
+  kube "${namespace}" create configmap "${name}" --from-file="coverage.sh=${pod_script}" >/dev/null ||
     fail "could not stage the coverage script in ${namespace}"
   created+=("${namespace}/configmap")
 
@@ -352,8 +315,6 @@ spec:
           value: /work
         - name: MC_CONFIG_DIR
           value: /mc-config
-        - name: REMOVAL_CONFIRM
-          value: "__REMOVAL_CONFIRM__"
       resources:
         requests:
           cpu: 50m
@@ -385,7 +346,6 @@ MANIFEST
   manifest="${manifest//__ROLE__/${role}}"
   manifest="${manifest//__BUCKET__/${bucket}}"
   manifest="${manifest//__PREFIX__/${catalogue_prefix}}"
-  manifest="${manifest//__REMOVAL_CONFIRM__/${removal_confirm}}"
 
   printf '%s\n' "${manifest}" | kube "${namespace}" create -f - >/dev/null ||
     fail "could not start the ${role} pod"
@@ -399,7 +359,7 @@ wait_ready() {
     phase="$(kube "${namespace}" get pod "${name}" -o 'jsonpath={.status.phase}')" || phase=''
     [[ "${phase}" == Succeeded || "${phase}" == Failed ]] && break
     if [[ "${phase}" == Running ]] &&
-      kube "${namespace}" logs "pod/${name}" -c coverage 2>/dev/null | grep -qxF "${ready_marker}"; then
+      kube "${namespace}" logs "pod/${name}" -c coverage 2>/dev/null | grep -xF "${ready_marker}" >/dev/null; then
       return 0
     fi
     sleep "${poll_interval}"
@@ -423,16 +383,9 @@ collect() {
 }
 
 start_pod "${shared_namespace}" shared "${shared_secret}" "${shared_bucket}"
-start_pod "${tenant_namespace}" dedicated "${dedicated_secret}" "${dedicated_bucket}"
 wait_ready "${shared_namespace}" shared
-wait_ready "${tenant_namespace}" dedicated
-
-# The dedicated listing is taken after the shared one, because the evaluator
-# refuses a dedicated listing that started earlier.
 in_pod "${shared_namespace}" list </dev/null || fail 'the shared pod could not list the shared catalogue'
-in_pod "${tenant_namespace}" list </dev/null || fail 'the dedicated pod could not list the dedicated catalogue'
 collect "${shared_namespace}" listing shared
-collect "${tenant_namespace}" listing dedicated
 
 # A shared listing holding only its completion record means the copy is gone.
 # That is a result in its own right, and the evaluator would refuse it as an
@@ -441,11 +394,22 @@ if [[ "$(wc -l <"${work_dir}/shared" | tr -d ' ')" == 1 ]] &&
   grep -Eqx "\\{\"status\":\"success\",\"type\":\"listing-complete\",\"location\":\"${shared_bucket}/${catalogue_prefix}\",\"started\":\"[0-9TZ:-]+\",\"files\":0\\}" "${work_dir}/shared"; then
   require_retired
   printf 'EMPTY: the shared bucket holds no Wedding catalogue. There is nothing left to cover.\n'
-  if [[ "${removal}" == true ]]; then
-    bash "${root_dir}/scripts/verify-shared-backup-consumers.sh"
-  fi
   exit 0
 fi
+
+evaluator="${COVERAGE_EVALUATOR:-}"
+if [[ -z "${evaluator}" ]]; then
+  evaluator="${work_dir}/evaluator"
+  (cd "${root_dir}" && go build -o "${evaluator}" ./scripts/mirror-wedding-backup-catalogue) ||
+    fail 'could not build the evaluator'
+fi
+readonly evaluator
+
+# The evaluator requires the dedicated listing to start after the shared one.
+start_pod "${tenant_namespace}" dedicated "${dedicated_secret}" "${dedicated_bucket}"
+wait_ready "${tenant_namespace}" dedicated
+in_pod "${tenant_namespace}" list </dev/null || fail 'the dedicated pod could not list the dedicated catalogue'
+collect "${tenant_namespace}" listing dedicated
 
 "${evaluator}" coverage-multipart-keys "${shared_bucket}" "${work_dir}/shared" "${work_dir}/dedicated" \
   >"${work_dir}/multipart-keys" || fail 'the evaluator refused the listings'
@@ -462,40 +426,6 @@ jq -e '.covered == true and (.sharedObjects | type == "number" and . > 0)' \
   fail 'the evaluator summary is not a covered verdict'
 
 require_retired
-
-if [[ "${removal}" == true ]]; then
-  bash "${root_dir}/scripts/verify-shared-backup-consumers.sh" --preflight
-  # Coverage was evaluated completely above. Re-list the retired source after
-  # hashing, and require the entire object set and metadata to remain unchanged.
-  # No list or user-supplied prefix ever becomes a recursive deletion target.
-  in_pod "${shared_namespace}" list </dev/null || fail 'could not refresh the shared catalogue before removal'
-  collect "${shared_namespace}" listing shared-current
-  jq -s '[.[] | select(.type == "file") | {key,size,etag,lastModified}] | sort_by(.key)' \
-    "${work_dir}/shared" >"${work_dir}/before.json"
-  jq -s '[.[] | select(.type == "file") | {key,size,etag,lastModified}] | sort_by(.key)' \
-    "${work_dir}/shared-current" >"${work_dir}/current.json"
-  cmp -s "${work_dir}/before.json" "${work_dir}/current.json" || fail 'the shared catalogue changed after coverage; nothing was removed'
-  jq -e '
-    length > 0 and length <= 10000 and
-    all(.[]; (.key | test("^[A-Za-z0-9][A-Za-z0-9._-]*/(base|wals)/[A-Za-z0-9._/-]+$")) and
-      (.key | split("/") | all(.[]; . != "" and . != "." and . != "..")))
-  ' "${work_dir}/before.json" >/dev/null || fail 'the removal object set is outside its reviewed bounds'
-  jq -r '.[].key' "${work_dir}/before.json" >"${work_dir}/removal-keys"
-  require_retired
-  "${kubectl_bin}" --context "${context}" --namespace "${shared_namespace}" --request-timeout=25m \
-    exec -i "${name}" -c coverage -- /tools/sh /coverage/remove.sh <"${work_dir}/removal-keys" ||
-    fail 'removal failed; no successful retirement is claimed'
-  in_pod "${shared_namespace}" list </dev/null || fail 'could not verify the shared prefix after removal'
-  collect "${shared_namespace}" listing shared-after
-  jq -s -e --arg location "${shared_bucket}/${catalogue_prefix}" '
-    length == 1 and .[0].status == "success" and .[0].type == "listing-complete" and
-    .[0].location == $location and .[0].files == 0
-  ' "${work_dir}/shared-after" >/dev/null || fail 'the shared prefix is not proven empty after removal'
-  require_retired
-  printf 'REMOVED: %s proven shared Wedding objects; the prefix is empty.\n' "$(jq length "${work_dir}/before.json")"
-  bash "${root_dir}/scripts/verify-shared-backup-consumers.sh"
-  exit 0
-fi
 
 cat "${work_dir}/summary.json"
 printf 'COVERED: of the %s objects in the shared Wedding catalogue, the dedicated bucket holds %s with matching content.\n' \

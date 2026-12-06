@@ -44,6 +44,9 @@ resources:
   - push-secret-seed-dex-client-secret.yaml
   - push-secret-seed-oauth2-proxy-cookie-secret.yaml
   - push-secret-seed-velero-repo-credentials.yaml
+  - password-velero-repository.yaml
+  - external-secret-generated-velero-repository.yaml
+  - push-secret-push-velero-repository.yaml
   - secret-actual-budget-enablebanking-placeholder.yaml
   - push-secret-seed-actual-budget-enablebanking.yaml
   - secret-actual-budget-encryption-placeholder.yaml

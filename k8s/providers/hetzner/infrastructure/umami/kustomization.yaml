@@ -1,0 +1,44 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../../bases/infrastructure/umami/
+  # The observability cluster-agent scrapes Umami's PostgreSQL metrics.
+  - cilium-network-policy.yaml
+  - password-coroot-monitor.yaml
+  - external-secret-coroot-monitor.yaml
+patches:
+  # Merge lets Flux remove the live retention label while the provisioners
+  # own the Lease holder fields. Restore create-once after verifying pruning.
+  - patch: |
+      apiVersion: coordination.k8s.io/v1
+      kind: Lease
+      metadata:
+        name: umami-provision-tenants
+        namespace: umami
+        annotations:
+          kustomize.toolkit.fluxcd.io/ssa: Merge
+  # Pod priority is immutable. Use a stable marker to roll old CNPG templates
+  # because CNPG compares container environments during reconciliation.
+  - target:
+      group: postgresql.cnpg.io
+      kind: Cluster
+      name: umami-db
+    patch: |
+      - op: add
+        path: /spec/priorityClassName
+        value: hcloud-volume-workload
+      - op: add
+        path: /spec/env
+        value:
+          - name: PLATFORM_DATABASE_PRIORITY_CLASS
+            value: hcloud-volume-workload
+  - path: patches/enable-coroot-monitoring.yaml
+  # Append Coroot's PG role alongside the credential rotation role.
+  - target:
+      group: postgresql.cnpg.io
+      version: v1
+      kind: Cluster
+      name: umami-db
+      namespace: umami
+    path: patches/grant-pg-monitor.yaml
