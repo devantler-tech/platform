@@ -1,0 +1,22 @@
+# Lets the tenant's own external-dns read the DNSEndpoints in its namespace
+# (its `crd` source) and record which generation it has published. Bound in
+# this namespace only, unlike the tenant-external-dns ClusterRole, which is
+# also bound in kube-system for the shared Gateway.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ascoachingogvaner-external-dns-records
+  namespace: ascoachingogvaner
+rules:
+  - apiGroups: ["externaldns.k8s.io"]
+    resources:
+      - dnsendpoints
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups: ["externaldns.k8s.io"]
+    resources:
+      - dnsendpoints/status
+    verbs:
+      - update

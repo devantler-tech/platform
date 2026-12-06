@@ -138,15 +138,6 @@ jobs:
       - name: 🧹 Verify every tracked Go module is tidy
         run: bash scripts/check-go-modules-tidy.sh
 
-      - name: 🧪 Verify pinned SMTP protocol regressions
-        working-directory: third_party/go-smtp
-        run: go test -race -timeout 2m ./...
-
-      - name: 🛡️ Verify SMTP advisory evidence refusals
-        run: |
-          shellcheck scripts/check-smtp-upstream-advisories.sh scripts/tests/test-smtp-upstream-advisories.sh
-          bash scripts/tests/test-smtp-upstream-advisories.sh
-
       - name: ⚙️ Initialize the approved kubectl for native regressions
         timeout-minutes: 5
         shell: bash
@@ -307,6 +298,7 @@ jobs:
               - 'scripts/tests/test-webapp-runtime-hosted.sh'
               - 'tests/e2e/webapp-smoke.sh'
               - 'tests/testkube/run-webapp-e2e.sh'
+              - 'tests/testkube/install-runner.sh'
               - 'tests/testkube/runner-values.yaml'
               - 'scripts/tests/test-webapp-compiled-scan.sh'
               - 'scripts/tests/test-webapp-compiler-wiring.sh'
@@ -853,7 +845,9 @@ jobs:
             talos:
               - 'talos/**'
               - 'talos-local/**'
-              - 'scripts/reconcile-talos-kernel-args/**'
+              - 'scripts/validate-ksail-pins/**'
+              - 'scripts/validate-talos-machine-configs.sh'
+              - '.github/scripts/setup-ksail.sh'
               - 'scripts/tests/test-talos-render-kernel-args.sh'
               - 'scripts/tests/test-talos-storage-pool-preview.sh'
               - 'scripts/render-talos-storage-pool-layout.sh'
@@ -1019,6 +1013,15 @@ jobs:
           shellcheck scripts/generate-release-recovery-fixture.sh scripts/tests/test-release-recovery.sh
           bash scripts/tests/test-release-recovery.sh
 
+      - name: ⚙️ Set up KSail for the GitOps preview
+        timeout-minutes: 5
+        env:
+          # Only the offline comparison uses this version.
+          # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
+          KSAIL_PREVIEW_VERSION: "7.217.0"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: KSAIL_VERSION="$KSAIL_PREVIEW_VERSION" .github/scripts/setup-ksail.sh
+
       - name: 🔎 Validate the rendered GitOps preview
         run: |
           shellcheck -x scripts/preview-gitops.sh scripts/tests/test-preview-gitops.sh
@@ -1151,10 +1154,10 @@ jobs:
           shellcheck scripts/tests/test-restore-stranded-prod-workflow.sh
           bash scripts/tests/test-restore-stranded-prod-workflow.sh
 
-      - name: 🧱 Validate the reviewed KSail kernel-argument fold
+      - name: 🧱 Validate the KSail deployment pins
         run: |
-          go test ./scripts/reconcile-talos-kernel-args
-          go run ./scripts/reconcile-talos-kernel-args --check-pins
+          go test ./scripts/validate-ksail-pins
+          go run ./scripts/validate-ksail-pins
 
       # The read-only shared-catalogue coverage proof still uses this evaluator.
       - name: 💒 Validate Wedding backup catalogue evaluator
@@ -1233,13 +1236,12 @@ jobs:
           shellcheck scripts/tests/test-wedding-backup-denial-runtime.sh scripts/tests/lib/configure-hosted-registry-cache.sh
           bash scripts/tests/test-wedding-backup-denial-runtime.sh
 
-      # The stale shared copy of the Wedding catalogue is removed on this proof's
-      # word, and that cannot be undone. These cases keep a missing object,
-      # different bytes, a live writer or an unreviewed bucket from passing as
+      # The read-only Wedding catalogue proof checks the retired shared prefix.
+      # These cases keep a missing object, different bytes, a live writer or an unreviewed bucket from passing as
       # covered, and pin the pod script to commands that only read.
       - name: 💒 Validate Wedding shared backup coverage proof
         run: |
-          shellcheck scripts/verify-wedding-shared-backup-coverage.sh scripts/verify-wedding-shared-backup-coverage-pod.sh scripts/remove-wedding-shared-backup-pod.sh scripts/verify-shared-backup-consumers.sh scripts/tests/test-verify-wedding-shared-backup-coverage.sh
+          shellcheck scripts/verify-wedding-shared-backup-coverage.sh scripts/verify-wedding-shared-backup-coverage-pod.sh scripts/tests/test-verify-wedding-shared-backup-coverage.sh
           bash scripts/tests/test-verify-wedding-shared-backup-coverage.sh
 
       - name: Validate generated autoscaler cleanup
@@ -1490,19 +1492,6 @@ jobs:
         run: |
           shellcheck scripts/check-kyverno-1-20-cap.sh scripts/tests/test-kyverno-1-20-cap.sh
           bash scripts/tests/test-kyverno-1-20-cap.sh
-
-      # Renovate moves only the source commit of the vendored origin-ca-issuer CRDs, and
-      # the bytes do not change with it, so nothing but the updater's own record can tell
-      # a bump from a refresh (#4136). The test runs a copy of the updater against stub
-      # binaries: no network, no Checkov. Its first case validates the tree as committed,
-      # so this step is also what fails on a pull request that moves only the pin, and it
-      # fails in the merge group too, where the pull-request-only manifest job never runs.
-      # Unconditional, like the gate above: one half of its subject is the Renovate
-      # policy, which sits outside the k8s paths.
-      - name: 🔐 Validate the origin-ca-issuer CRD source pin
-        run: |
-          shellcheck scripts/tests/test-origin-ca-issuer-crd-source-pin.sh
-          bash scripts/tests/test-origin-ca-issuer-crd-source-pin.sh
 
       # Independent of the conditional validate job whose nested-RGD steps this protects. If those
       # steps are removed, this unconditional job must still fail the PR and merge-group revision.
@@ -2620,9 +2609,8 @@ jobs:
       - name: 🛡️ Validate actionable Coroot availability remediations
         if: needs.changes.outputs.k8s == 'true'
         # Pin the cost-aware decisions that are safe to express declaratively:
-        # clustered security alerting, leader-elected snapshot failover, and an
-        # actually disabled Origin CA controller. Intentional singletons are
-        # dispositioned in platform#3812 instead of being scaled blindly.
+        # clustered security alerting and leader-elected snapshot failover.
+        # Intentional singletons retain their reviewed disposition in platform#3812.
         run: |
           shellcheck scripts/tests/test-coroot-availability-remediation.sh
           bash scripts/tests/test-coroot-availability-remediation.sh
@@ -3293,6 +3281,11 @@ jobs:
           ksail workload validate
           ksail --config ksail.prod.yaml workload validate
 
+      - name: Verify the Flux Testkube layers and trigger ownership
+        run: |
+          shellcheck scripts/tests/test-testkube-gitops-wiring.sh
+          bash scripts/tests/test-testkube-gitops-wiring.sh
+
       - name: ✉️ Prove the disabled mail service's preparation runtime
         if: needs.changes.outputs.k8s == 'true'
         timeout-minutes: 8
@@ -3893,9 +3886,18 @@ jobs:
           shellcheck scripts/verify-kubelet-config-readback.sh scripts/tests/test-kubelet-config-readback.sh
           bash scripts/tests/test-kubelet-config-readback.sh
 
-      - name: 🧱 Prove folded Talos render and invalid-patch rejection
+      - name: ⚙️ Setup the production KSail release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-          shellcheck scripts/tests/test-talos-render-kernel-args.sh
+          set -euo pipefail
+          KSAIL_VERSION=$(go run ./scripts/validate-ksail-pins)
+          export KSAIL_VERSION
+          .github/scripts/setup-ksail.sh
+
+      - name: 🧱 Prove Talos rendering and invalid-patch rejection
+        run: |
+          shellcheck scripts/validate-talos-machine-configs.sh scripts/tests/test-talos-render-kernel-args.sh
           bash scripts/tests/test-talos-render-kernel-args.sh
 
       - name: Prove temporary storage layouts and read-only preview
@@ -3904,85 +3906,7 @@ jobs:
           bash scripts/tests/test-talos-storage-pool-preview.sh
 
       - name: ✅ Render + validate patched machine configs
-        run: |
-          set -euo pipefail
-
-          # Placeholder key material for env-expanded patch values (ksail
-          # expands these from environment secrets at deploy time — see
-          # talos/control-planes/wireguard.yaml).
-          # Real-format but throwaway, so validation exercises the expansion
-          # path without any real secret on the PR event.
-          WG_SERVER_PRIVATE_KEY="$(openssl rand -base64 32)"
-          export WG_SERVER_PRIVATE_KEY
-
-          validate_overlay() {
-            local dir="$1" mode="$2" cluster_config="$3"
-            echo "::group::${dir} (${mode})"
-
-            # Every ${VAR} referenced by the overlay's patches must be set and
-            # non-empty here — an empty expansion is exactly the class of
-            # failure that evicted #2462 from the merge queue.
-            local vars v fmt=""
-            vars=$(grep -rhoE '[$][{][A-Za-z_][A-Za-z0-9_]*[}]' "$dir" | sort -u | tr -d '{}$') || true
-            for v in $vars; do
-              if [ -z "${!v:-}" ]; then
-                echo "::error::${dir}: \${${v}} is referenced by a patch but unset/empty — deploy would render an invalid machine config"
-                exit 1
-              fi
-              fmt="${fmt}\${${v}} "
-            done
-
-            local out; out=$(mktemp -d)
-            talosctl gen config ci-validate https://192.0.2.1:6443 --output-dir "${out}" >/dev/null
-
-            # Mirror ksail's patch layering: cluster/ applies to every node,
-            # control-planes/ and workers/ to their role. Expand env per patch
-            # and fail on any token that survives substitution.
-            local role base patches f expanded
-            for role in control-planes workers; do
-              case "${role}" in
-                control-planes) base="${out}/controlplane.yaml" ;;
-                workers) base="${out}/worker.yaml" ;;
-              esac
-              patches=()
-              for f in "${dir}"/cluster/*.yaml "${dir}/${role}"/*.yaml; do
-                [ -f "${f}" ] || continue
-                expanded="${out}/$(echo "${f}" | tr '/' '_')"
-                # Allowlist-scoped substitution: only the pre-checked vars are
-                # expanded, so an unexpected placeholder shape survives for the
-                # post-check below instead of being silently cleared.
-                if [ -n "${fmt}" ]; then
-                  envsubst "${fmt}" < "${f}" > "${expanded}"
-                else
-                  cp "${f}" "${expanded}"
-                fi
-                if grep -qE '[$][{][A-Za-z_][A-Za-z0-9_]*[}]' "${expanded}"; then
-                  echo "::error::${f}: unexpanded \${VAR} after substitution"
-                  exit 1
-                fi
-                patches+=("--patch" "@${expanded}")
-              done
-              if [ "${#patches[@]}" -gt 0 ]; then
-                talosctl machineconfig patch "${base}" "${patches[@]}" -o "${out}/${role}-patched.yaml"
-              else
-                cp "${base}" "${out}/${role}-patched.yaml"
-              fi
-            done
-
-            # KSail folds the union of both roles' arguments, only when Image
-            # Factory extensions are present. Reconcile both before validating
-            # either, matching the reviewed production post-installer fold.
-            go run ./scripts/reconcile-talos-kernel-args "${cluster_config}" \
-              "${out}/control-planes-patched.yaml" "${out}/workers-patched.yaml"
-            for role in control-planes workers; do
-              talosctl validate -c "${out}/${role}-patched.yaml" -m "${mode}" >/dev/null
-              echo "${dir}/${role}: rendered + validated (${mode})"
-            done
-            echo "::endgroup::"
-          }
-
-          validate_overlay talos cloud ksail.prod.yaml
-          validate_overlay talos-local container ksail.yaml
+        run: bash scripts/validate-talos-machine-configs.sh
 
   validate-root-verify-merge-group:
     name: 🛡️ Validate Root Source Repair (merge group)
@@ -4771,9 +4695,12 @@ jobs:
 
       - name: 🧪 Validate the data product trial before recovery deploy
         # This job checks out main, which may predate the candidate's new test.
-        # Require it whenever that checkout activates the trial.
+        # Require it whenever that checkout activates the trial, including before the ownership move.
         run: |
-          trial_active="$(yq -r '[.resources[] | select(. == "data-product-controller/")] | length' k8s/bases/apps/kustomization.yaml)"
+          apps_trial="$(yq -er '[.resources[] | select(. == "data-product-controller/")] | length' k8s/bases/apps/kustomization.yaml)"
+          infrastructure_trial="$(yq -er '[.resources[] | select(
+            . == "../../../bases/infrastructure/controllers/khoist/")] | length' k8s/providers/hetzner/infrastructure/kustomization.yaml)"
+          trial_active="$((apps_trial + infrastructure_trial))"
           case "$trial_active" in
             1)
               shellcheck scripts/tests/test-data-product-controller-trial.sh

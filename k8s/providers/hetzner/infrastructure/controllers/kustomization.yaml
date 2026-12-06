@@ -58,7 +58,6 @@ resources:
   - cluster-roles/kyverno-reports-read-nodes.yaml
   - kubelet-serving-cert-approver/
   - longhorn/
-  - origin-ca-issuer/
   # cert-manager DNS01 solver for simply.com-hosted zones (ascoachingogvaner.dk).
   - simply-dns-webhook/
   - snapshot-controller/
@@ -167,7 +166,7 @@ patches:
                   - key: storage.platform.devantler.tech/migration-pool
                     operator: In
                     values: [v2]
-  - path: openbao/patches/store-data-on-hcloud.yaml
+  - path: openbao/patches/store-data-on-longhorn-v2.yaml
   - path: openbao/patches/protect-claim-template-transition.yaml
   # Prod-only: HARD-pin OpenBao to the static baseline workers so its hcloud
   # block volumes never ride a node the autoscaler can reclaim (#2363) — see file.
@@ -213,10 +212,6 @@ patches:
   - path: cilium/patches/allow-relay-cache-eviction.yaml
   # Prod-only: receive PROXY traffic from the Hetzner load balancer — see file.
   - path: cilium/patches/accept-proxy-protocol.yaml
-  # Dormant prod-only SPIRE storage values. Authentication/SPIRE stay disabled
-  # until a narrow policy consumer lands; if re-enabled, keep the datastore off
-  # Longhorn to avoid the SPIRE <-> Longhorn <-> mTLS cycle — see file.
-  - path: cilium/patches/store-spire-data-on-hcloud.yaml
   # Prod-only: switch Velero to a MIXED backup model — CSI volume snapshots +
   # data movement for Longhorn-backed PVCs (→ R2), file-system (Kopia) backup
   # for openbao + any non-Longhorn PVC. The base tier stays all-FSB because the

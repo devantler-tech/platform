@@ -27,7 +27,7 @@ patches:
       - op: add
         path: /spec/modelConfig
         value:
-          name: claude-opus
+          name: claude-api
       - op: remove
         path: /spec/plugins
       - op: add

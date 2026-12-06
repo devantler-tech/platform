@@ -2,7 +2,6 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - tenant.yaml
-  - tenant-preview.yaml
   - cilium-network-policy-customer-identity-hold.yaml
   - cilium-network-policy-dns-visibility.yaml
   - cilium-network-policy-google-calendar-verifier.yaml
@@ -31,11 +30,10 @@ resources:
   - cilium-network-policy-portal-db.yaml
   - cilium-network-policy-portal-db-coroot.yaml
   - cilium-network-policy-portal-egress.yaml
+  - cilium-network-policy-icloud-calendar-verifier.yaml
   - cilium-network-policy-portal-migration.yaml
-  # The signed site release migrates the isolated practice database with its
-  # own projection and network policy.
-  - external-secret-practice-migration.yaml
-  - cilium-network-policy-practice-migration.yaml
+  - practice/
+  - bookkeeper-sandbox/
   # The WebApp's one projected Secret: disclosure and the portal's inputs.
   - external-secret-runtime.yaml
   - service-account-icloud-calendar.yaml

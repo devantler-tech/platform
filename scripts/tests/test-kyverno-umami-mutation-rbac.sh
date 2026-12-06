@@ -5,7 +5,7 @@ set -euo pipefail
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
 readonly kyverno_dir="${root_dir}/k8s/bases/infrastructure/controllers/kyverno"
-readonly umami_dir="${root_dir}/k8s/bases/apps/umami"
+readonly umami_dir="${root_dir}/k8s/bases/infrastructure/umami"
 readonly hetzner_apps_dir="${root_dir}/k8s/providers/hetzner/apps"
 readonly hetzner_controllers_dir="${root_dir}/k8s/providers/hetzner/infrastructure/controllers"
 readonly grant_name="kyverno:background-controller:mutate-umami-primary"

@@ -20,12 +20,9 @@ import (
 )
 
 const (
-	fixtureName    = "google-calendar-check-108"
 	fixtureJobUID  = "4a453fd0-7445-4c63-ab48-584db2797e28"
 	jobsURL        = "/apis/batch/v1/namespaces/business-site/jobs"
-	policyURL      = "/apis/cilium.io/v2/namespaces/business-site/ciliumnetworkpolicies/business-site-google-calendar-verifier"
 	projectionsURL = "/apis/external-secrets.io/v1/namespaces/business-site/externalsecrets"
-	secretURL      = "/api/v1/namespaces/business-site/secrets/" + fixtureName
 )
 
 func TestProbeSelectsTheExplicitProductionContext(t *testing.T) {
@@ -67,6 +64,24 @@ func TestProbeSelectsTheExplicitProductionContext(t *testing.T) {
 }
 
 func TestProbeUsesOnlyOwnedResources(t *testing.T) {
+	for _, provider := range []string{"google", "icloud"} {
+		t.Run(provider, func(t *testing.T) {
+			testProbeResources(t, provider)
+		})
+	}
+}
+
+func testProbeResources(t *testing.T, provider string) {
+	t.Helper()
+	check, err := selectCalendarCheck(provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check.image = fixtureImage()
+	fixtureName := provider + "-calendar-check-108"
+	policyName := "business-site-" + provider + "-calendar-verifier"
+	policyURL := "/apis/cilium.io/v2/namespaces/business-site/ciliumnetworkpolicies/" + policyName
+	secretURL := "/api/v1/namespaces/business-site/secrets/" + fixtureName
 	for _, trial := range []struct {
 		name           string
 		jobState       string
@@ -101,14 +116,14 @@ func TestProbeUsesOnlyOwnedResources(t *testing.T) {
 						fixtureNotFound(w)
 						return
 					}
-					selector := "business-site-google-calendar-verifier"
+					selector := policyName
 					if trial.wrongSelector {
 						selector = "business-site"
 					}
-					_, _ = fmt.Fprintf(w, `{"apiVersion":"cilium.io/v2","kind":"CiliumNetworkPolicy","metadata":{"name":"business-site-google-calendar-verifier","namespace":"business-site"},"spec":{"endpointSelector":{"matchLabels":{"app.kubernetes.io/name":%q}}}}`, selector)
+					_, _ = fmt.Fprintf(w, `{"apiVersion":"cilium.io/v2","kind":"CiliumNetworkPolicy","metadata":{"name":%q,"namespace":"business-site"},"spec":{"endpointSelector":{"matchLabels":{"app.kubernetes.io/name":%q}}}}`, policyName, selector)
 				case req.Method == http.MethodPost && path == jobsURL:
 					obj := readFixtureObject(t, req)
-					assertFixtureJob(t, obj)
+					assertFixtureJob(t, obj, provider, fixtureName, policyName)
 					obj.SetUID(fixtureJobUID)
 					_ = json.NewEncoder(w).Encode(obj)
 				case req.Method == http.MethodPost && path == projectionsURL:
@@ -167,7 +182,7 @@ func TestProbeUsesOnlyOwnedResources(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = verifyCalendar(t.Context(), client, strictSecretMetadata(metadataClient), "108")
+			err = verifyCalendar(t.Context(), client, strictSecretMetadata(metadataClient), "108", check)
 			if trial.wantError == "" && err != nil || trial.wantError != "" && (err == nil || !strings.Contains(err.Error(), trial.wantError)) {
 				t.Fatalf("check returned %v, want %q", err, trial.wantError)
 			}
@@ -191,13 +206,91 @@ func TestProbeUsesOnlyOwnedResources(t *testing.T) {
 }
 
 func TestProbeRejectsMalformedRunIDBeforeAccess(t *testing.T) {
-	err := verifyCalendar(t.Context(), nil, nil, "../a-shared-resource")
+	err := verifyCalendar(t.Context(), nil, nil, "../a-shared-resource", calendarCheck{})
 	if err == nil || !strings.Contains(err.Error(), "invalid calendar check run ID") {
 		t.Fatal("invalid run ID admitted")
 	}
 }
 
-func assertFixtureJob(t *testing.T, obj *unstructured.Unstructured) {
+func TestGoogleProbeKeepsTheOriginalConnection(t *testing.T) {
+	const name = "google-calendar-check-108"
+	check, err := selectCalendarCheck("google")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resources, err := decodeResources(name, check)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection := resources[1]
+	store, _, _ := unstructured.NestedString(projection.Object, "spec", "secretStoreRef", "name")
+	data, _, _ := unstructured.NestedSlice(projection.Object, "spec", "data")
+	wantData := []any{
+		map[string]any{"secretKey": "calendar_id", "remoteRef": map[string]any{
+			"key": "apps/business-site/portal-calendar-google", "property": "calendar-id",
+		}},
+		map[string]any{"secretKey": "service_account_json", "remoteRef": map[string]any{
+			"key": "apps/business-site/portal-calendar-google", "property": "service-account-json",
+		}},
+	}
+	if store != "openbao" || !reflect.DeepEqual(data, wantData) {
+		t.Fatal("the Google check lost its original staged connection")
+	}
+}
+
+func TestICloudProbeUsesOnlyItsDedicatedProjection(t *testing.T) {
+	const name = "icloud-calendar-check-108"
+	check, err := selectCalendarCheck("icloud")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check.image = fixtureImage()
+	resources, err := decodeResources(name, check)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, projection := resources[0], resources[1]
+	assertFixtureJob(t, job, "icloud", name, "business-site-icloud-calendar-verifier")
+	store, _, _ := unstructured.NestedString(projection.Object, "spec", "secretStoreRef", "name")
+	immutable, _, _ := unstructured.NestedBool(projection.Object, "spec", "target", "immutable")
+	data, _, _ := unstructured.NestedSlice(projection.Object, "spec", "data")
+	wantData := []any{map[string]any{
+		"secretKey": "icloud-calendar.json",
+		"remoteRef": map[string]any{
+			"key": "apps/business-site/portal-calendar-icloud", "property": "verification-json",
+		},
+	}}
+	if store != "business-site-icloud-calendar" || !immutable || !reflect.DeepEqual(data, wantData) {
+		t.Fatal("the iCloud check does not use its isolated policy and exact immutable projection")
+	}
+}
+
+func TestProbeRejectsAnUnapprovedProviderOrImageBeforeAccess(t *testing.T) {
+	if _, err := selectCalendarCheck("../other"); err == nil {
+		t.Fatal("unknown calendar provider was selected")
+	}
+	check, err := selectCalendarCheck("icloud")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check.image = "ghcr.io/devantler-tech/business-site:latest"
+	if err := verifyCalendar(t.Context(), nil, nil, "108", check); err == nil ||
+		err.Error() != "calendar check requires an approved immutable image" {
+		t.Fatal("an unpinned runtime passed the check")
+	}
+}
+
+func TestCalendarJobTemplatePinsItsImage(t *testing.T) {
+	if strings.Count(jobYAML, "\n          image: "+googleRuntimeImage+"\n") != 1 {
+		t.Fatal("the static calendar Job manifest must pin its container image")
+	}
+}
+
+func fixtureImage() string {
+	return "ghcr.io/devantler-tech/business-site@sha256:" + strings.Repeat("a", 64)
+}
+
+func assertFixtureJob(t *testing.T, obj *unstructured.Unstructured, provider, fixtureName, policyName string) {
 	t.Helper()
 	pod := []string{"spec", "template", "spec"}
 	token, _, _ := unstructured.NestedBool(obj.Object, append(pod, "automountServiceAccountToken")...)
@@ -207,7 +300,7 @@ func assertFixtureJob(t *testing.T, obj *unstructured.Unstructured) {
 		t.Error("unexpected Job identity, token or container count")
 		return
 	}
-	if podLabel != "business-site-google-calendar-verifier" {
+	if podLabel != policyName {
 		t.Error("the Job is not selected by the platform network policy")
 	}
 	container, ok := containers[0].(map[string]any)
@@ -218,8 +311,8 @@ func assertFixtureJob(t *testing.T, obj *unstructured.Unstructured) {
 	args, _, _ := unstructured.NestedStringSlice(container, "args")
 	image, _, _ := unstructured.NestedString(container, "image")
 	ttl, _, _ := unstructured.NestedInt64(obj.Object, "spec", "ttlSecondsAfterFinished")
-	if !reflect.DeepEqual(args, []string{"--verify-google-calendar-projection", "/run/calendar-check/google-calendar.json"}) ||
-		!strings.HasPrefix(image, "ghcr.io/devantler-tech/business-site@sha256:") || ttl <= 0 {
+	if !reflect.DeepEqual(args, []string{"--verify-" + provider + "-calendar-projection", "/run/calendar-check/" + provider + "-calendar.json"}) ||
+		image != fixtureImage() || ttl <= 0 {
 		t.Error("the Job does not run the pinned calendar-only verifier with automatic cleanup")
 	}
 }

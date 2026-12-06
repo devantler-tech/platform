@@ -11,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/apiserver/pkg/admission"
 	admissioncel "k8s.io/apiserver/pkg/admission/plugin/cel"
@@ -19,6 +20,59 @@ import (
 	celconfig "k8s.io/apiserver/pkg/apis/cel"
 	"k8s.io/apiserver/pkg/cel/environment"
 )
+
+func TestCNPGProofReclaimReferenceDecisions(t *testing.T) {
+	raw := os.Getenv("LONGHORN_CNPG_PROOF_RECLAIM_FIXTURE")
+	if raw == "" {
+		t.Skip("CNPG proof reclaim fixture is run by its parent test")
+	}
+	type resourceID struct{ Name, Namespace, UID string }
+	var fixture struct {
+		Policies []v1.ValidatingAdmissionPolicy
+		Receipts struct{ PV, Claim, Volume resourceID }
+	}
+	if err := json.Unmarshal([]byte(raw), &fixture); err != nil || len(fixture.Policies) != 2 {
+		t.Fatalf("two scoped reclamation policies required: %v", err)
+	}
+	pvID, claimID, volumeID := fixture.Receipts.PV, fixture.Receipts.Claim, fixture.Receipts.Volume
+	const class = "longhorn-v2"
+	pv := &corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: pvID.Name, UID: types.UID(pvID.UID)}, Spec: corev1.PersistentVolumeSpec{
+		PersistentVolumeSource: corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{
+			Driver: "driver.longhorn.io", VolumeHandle: volumeID.Name}},
+		ClaimRef:                      &corev1.ObjectReference{Name: claimID.Name, Namespace: claimID.Namespace, UID: types.UID(claimID.UID)},
+		PersistentVolumeReclaimPolicy: corev1.PersistentVolumeReclaimRetain, StorageClassName: class,
+	}}
+	deletePolicy := pv.DeepCopy()
+	deletePolicy.Spec.PersistentVolumeReclaimPolicy = corev1.PersistentVolumeReclaimDelete
+	alias := pv.DeepCopy()
+	alias.Name, alias.UID = "alias", ""
+	otherHandle := alias.DeepCopy()
+	otherHandle.Spec.CSI.VolumeHandle = "another-volume"
+	otherClaim := otherHandle.DeepCopy()
+	otherClaim.Spec.ClaimRef = &corev1.ObjectReference{Name: "other", Namespace: "other"}
+	verifyReclaimDecisions(t, fixture.Policies[0], "PersistentVolume", "persistentvolumes", "", []decisionCase{
+		{name: "change exact original reclaim policy", old: pv, current: deletePolicy, operation: admission.Update, selected: true, allowed: true},
+		{name: "deny alias of the recovered backend", current: alias, operation: admission.Create, selected: true},
+		{name: "deny a different backend claiming the owned claim", current: otherHandle, operation: admission.Create, selected: true},
+		{name: "leave unrelated PV on the shared class available", current: otherClaim, operation: admission.Create},
+	})
+	claim := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: claimID.Name, Namespace: claimID.Namespace, UID: types.UID(claimID.UID)},
+		Spec:       corev1.PersistentVolumeClaimSpec{VolumeName: pvID.Name, StorageClassName: ptrString(class)},
+	}
+	replacement := claim.DeepCopy()
+	replacement.UID = ""
+	remoteAlias := replacement.DeepCopy()
+	remoteAlias.Namespace = "other"
+	other := remoteAlias.DeepCopy()
+	other.Spec.VolumeName = ""
+	verifyReclaimDecisions(t, fixture.Policies[1], "PersistentVolumeClaim", "persistentvolumeclaims", claimID.Namespace, []decisionCase{
+		{name: "permit CSI claim readback probe", old: claim, current: claim.DeepCopy(), operation: admission.Update, selected: true, allowed: true},
+		{name: "deny same claim name replacement", current: replacement, operation: admission.Create, selected: true},
+		{name: "deny remote alias of exact PV", resource: "other", current: remoteAlias, operation: admission.Create, selected: true},
+		{name: "leave unrelated provisioning available", resource: "other", current: other, operation: admission.Create},
+	})
+}
 
 func TestNativeRestoreReclaimReferenceDecisions(t *testing.T) {
 	raw := os.Getenv("LONGHORN_RESTORE_RECLAIM_FENCE_FIXTURE")

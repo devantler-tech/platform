@@ -1,0 +1,90 @@
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: testkube
+  namespace: testkube
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  interval: 60m
+  timeout: 8m
+  chartRef:
+    kind: OCIRepository
+    name: testkube
+  install:
+    crds: Create
+  upgrade:
+    crds: CreateReplace
+  values:
+    installCRDs: true
+    mongodb:
+      enabled: false
+    postgresql:
+      enabled: false
+    global:
+      testWorkflows:
+        createOfficialTemplates: false
+        createServiceAccountTemplates: false
+      podSecurityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containerSecurityContext:
+        runAsNonRoot: true
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+    testkube-operator:
+      securityContext:
+        runAsNonRoot: true
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+    testkube-api:
+      multinamespace:
+        enabled: true
+      jobServiceAccountName: platform-test-execution
+      skipDBCreation: true
+      mongodb:
+        enabled: false
+      postgresql:
+        enabled: true
+        secretName: testkube-db-app
+        secretKey: uri
+      nats:
+        enabled: false
+        embedded: true
+      resources:
+        requests:
+          cpu: 100m
+          memory: 128Mi
+      storage:
+        expiration: 7
+        secretNameAccessKeyId: testkube-storage
+        secretKeyAccessKeyId: username
+        secretNameSecretAccessKey: testkube-storage
+        secretKeySecretAccessKey: password
+      minio:
+        storage: 2Gi
+        secretUserName: testkube-storage
+        secretUserKey: username
+        secretPasswordName: testkube-storage
+        secretPasswordKey: password
+        podSecurityContext:
+          runAsNonRoot: true
+          runAsUser: 10001
+          fsGroup: 10001
+          seccompProfile:
+            type: RuntimeDefault
+        securityContext:
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
