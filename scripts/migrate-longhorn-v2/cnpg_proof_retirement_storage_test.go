@@ -3,6 +3,8 @@ package main
 import "testing"
 
 func TestCNPGProofRetirementStorageBindsOnlyTheIsolatedClaimAndBackend(t *testing.T) {
+	t.Parallel()
+
 	tests := map[string]func(object, object, object, object){
 		"owned and still retained": nil,
 		"namespace was recreated": func(ns, _, _, _ object) {

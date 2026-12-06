@@ -102,6 +102,8 @@ func recoveredDataCiliumFixture(t *testing.T, p *cnpgProofRun, pod object, scena
 }
 
 func TestRecoveredDataBracketsTheFilesystemWithHistoryAndThreeV2Copies(t *testing.T) {
+	t.Parallel()
+
 	for _, scenario := range []string{"original", "postmaster restarted", "different lineage", "copy replaced", "wrong filesystem",
 		"policy changed during data check", "database port reachable", "missing egress denial", "source address changed",
 		"reachable control", "control address changed", "contradictory Hubble"} {

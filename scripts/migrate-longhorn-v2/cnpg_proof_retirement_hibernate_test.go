@@ -26,6 +26,8 @@ func TestCNPGProofRequiresConfirmedHibernation(t *testing.T) {
 }
 
 func TestCNPGProofHibernationPatchIsLimitedToTheOwnedRestore(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name        string
 		change      func(object)

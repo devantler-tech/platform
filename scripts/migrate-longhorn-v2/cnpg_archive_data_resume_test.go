@@ -32,6 +32,8 @@ func TestUmamiDataContinuationRequiresExactFirstAttemptConfirmation(t *testing.T
 }
 
 func TestUmamiDataContinuationBindsTheRetainedRestoreBeforeExecutorChange(t *testing.T) {
+	t.Parallel()
+
 	for _, scenario := range []string{"original", "old phase", "record changed", "foreign executor", "replaced journal",
 		"foreign resource", "extra resource", "lost storage witness", "already verified"} {
 		t.Run(scenario, func(t *testing.T) {

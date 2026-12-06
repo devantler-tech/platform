@@ -27,6 +27,8 @@ func TestCNPGProofRetirementRequiresAnUnexpiredRecoveryWindow(t *testing.T) {
 }
 
 func TestCNPGProofRetirementRequiresTheExactServingDatabaseAndArchive(t *testing.T) {
+	t.Parallel()
+
 	tests := map[string]func(*cnpgProofRecord, object, object, object){
 		"settled V2 source with changed replica roster": nil,
 		"proof is still using its archive credential": func(r *cnpgProofRecord, _, _, _ object) {
