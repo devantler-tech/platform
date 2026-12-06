@@ -207,7 +207,7 @@ spec:
     #
     # The chart cannot express this: deployment-ui.yaml renders no securityContext
     # and exposes no `longhornUI.securityContext` value, so a postRenderer is the
-    # only route — the same reason origin-ca-issuer patches its resources here.
+    # only route.
     #
     # runAsUser is load-bearing and must stay NUMERIC: the image's baked user is
     # the name `nginx`, and the kubelet cannot verify a non-numeric user against

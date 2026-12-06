@@ -50,12 +50,12 @@ removed. Their catalogue evaluator remains because the read-only coverage
 proof uses it. The predecessor Wedding catalogue was removed from the shared
 bucket on 26 October 2026 (#4481); recovery uses only the dedicated bucket.
 Dispatch `Verify Wedding Shared Backup Coverage` on `main` with
-`confirm=verify-wedding-shared-backup-coverage`. It only reads: a pod beside the
-shared credential in `umami` and one beside the dedicated credential in
-`wedding-app` each list their side, and the verdict is `COVERED` only when every
-object in the shared copy is in the dedicated bucket with matching content, or
-was provably removed there by the 30-day retention. After retirement the expected
-verdict is `EMPTY`. The comparison tool remains available to check that absence.
+`confirm=verify-wedding-shared-backup-coverage`. The workflow lists the retired
+prefix using the shared credential in `umami` and reports `EMPTY` after a
+complete listing with zero objects. If objects reappear, a second pod in
+`wedding-app` lists the dedicated catalogue. The read-only comparison reports
+`COVERED` only when each shared object matches the dedicated copy or was
+provably removed there by the 30-day retention.
 `Verify Wedding Backup Cutover`
 is a main-only, protected production dispatch: confirm
 `verify-wedding-backup-cutover` to request a fresh online primary backup. It

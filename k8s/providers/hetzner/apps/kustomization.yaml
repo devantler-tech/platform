@@ -21,8 +21,6 @@ resources:
   - github-broker/
   # Hetzner credentials for the GitHub configuration tenant (#6606).
   - github-config/
-  # The public token issuer's documents (ADR 0020, #6606): dark, with no route yet.
-  - oidc-issuer/
   # Prod-only tenant: the UniFi network managed declaratively through Crossplane
   # Managed Resources (providers/hetzner/apps/unifi/). Lives in the hetzner apps
   # overlay because its provider and the controller API it reaches are
