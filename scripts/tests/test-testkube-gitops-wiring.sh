@@ -48,10 +48,26 @@ yq -N -o=json 'select(.kind == "Job" and .metadata.name == "testkube-postgres-re
   jq -es '
     length == 1 and
     (.[0].spec.template.spec | .automountServiceAccountToken == false
+      and .securityContext.fsGroup == 10001
+      and (.volumes | map(select(.name == "database-auth")) == [{
+        "name":"database-auth","secret":{
+          "secretName":"testkube-db-app","items":[{"key":"pgpass","path":"pgpass"}],"defaultMode":288
+        }
+      }])
+      and any(.volumes[]; .name == "database-runtime" and .emptyDir.medium == "Memory")
       and (.containers[0] | (.args[0] | contains("SELECT 1"))
-        and ([.env[] | select(.name == "PGPASSWORD") | .valueFrom.secretKeyRef]
-          == [{"name":"testkube-db-app","key":"password"}])))
-  ' >/dev/null
+        and (.args[0] | contains("umask 077"))
+        and (.args[0] | contains("cat /credentials/pgpass"))
+        and all(.env[]; .name != "PGPASSWORD" and .valueFrom.secretKeyRef == null)
+        and any(.env[]; .name == "PGPASSFILE" and .value == "/runtime/pgpass")
+        and .volumeMounts == [
+          {"name":"database-auth","mountPath":"/credentials","readOnly":true},
+          {"name":"database-runtime","mountPath":"/runtime"}
+        ]))
+  ' >/dev/null || {
+  printf '%s\n' 'The PostgreSQL readiness Job must use a private pgpass file from the generated Secret' >&2
+  exit 1
+}
 test -z "$(yq -N 'select(.kind == "Cluster") | .metadata.name' "$scratch/runner.yaml")"
 test -z "$(yq -N 'select(.kind == "HelmRelease") | .metadata.name' "$scratch/dependencies.yaml")"
 yq -N -o=json 'select(.kind == "HelmRelease" and .metadata.name == "testkube")' "$scratch/runner.yaml" |
