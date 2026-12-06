@@ -120,7 +120,7 @@ func crossplaneOpenBao(t *testing.T) (map[string]string, map[string]crossplaneRo
 // A role whose name the shell builds from a variable is an error: it could be
 // any role, so the scan could not tell which ones the Job owns.
 func jobRoleWrites(configuration string) (map[string]bool, error) {
-	write := regexp.MustCompile(`(?m)^\s*bao write "?auth/kubernetes/role/([^"\s]+)"?`)
+	write := regexp.MustCompile(`(?m)^\s*bao write(?:\s+-\S+)*\s+"?auth/kubernetes/role/([^"\s]+)"?`)
 	roles := map[string]bool{}
 	for _, match := range write.FindAllStringSubmatch(configuration, -1) {
 		if strings.Contains(match[1], "$") {
@@ -129,7 +129,7 @@ func jobRoleWrites(configuration string) (map[string]bool, error) {
 		roles[match[1]] = true
 	}
 	// Counted in command position, so a comment naming the path is not one.
-	if written := len(regexp.MustCompile(`(?m)^\s*bao write\s+"?auth/kubernetes/role/`).FindAllString(configuration, -1)); written != len(roles) {
+	if written := len(regexp.MustCompile(`(?m)^\s*bao write(?:\s+-\S+)*\s+"?auth/kubernetes/role/`).FindAllString(configuration, -1)); written != len(roles) {
 		return nil, errors.New("the Job writes a Kubernetes sign-in role the scan did not read, or one role twice")
 	}
 	return roles, nil
@@ -138,12 +138,13 @@ func jobRoleWrites(configuration string) (map[string]bool, error) {
 func TestJobRoleWritesReadsEveryRoleAndRefusesVariables(t *testing.T) {
 	roles, err := jobRoleWrites("  bao write auth/kubernetes/role/one \\\n    ttl=1h\n" +
 		"  bao write auth/kubernetes/role/two - <<'TWO'\n  {}\n  TWO\n" +
+		"  bao write -format=json auth/kubernetes/role/three ttl=1h\n" +
 		"  # bao write auth/kubernetes/role/comment\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasExactly(roles, "one", "two") {
-		t.Errorf("want roles one and two, got %v", roles)
+	if !hasExactly(roles, "one", "two", "three") {
+		t.Errorf("want roles one, two and three, got %v", roles)
 	}
 	for name, unreadable := range map[string]string{
 		"a role named by a variable": "  bao write \"auth/kubernetes/role/app-$env\" - <<ROLE\n  ROLE\n",
