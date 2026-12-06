@@ -569,6 +569,14 @@ func main() {
 		}
 		return
 	}
+	if operation == observeOpenBaoAuditBackupOperation {
+		c := client{run: openBaoAuditBackupReadCommand, context: "admin@prod"}
+		if err := dispatchOpenBaoAuditBackupObservation(ctx, c); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if operation == backupOpenBaoAuditOperation {
 		c := client{run: execute, context: "admin@prod"}
 		if err := dispatchOpenBaoAuditBackup(ctx, c); err != nil {

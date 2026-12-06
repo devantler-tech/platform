@@ -1,9 +1,58 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
+
+func TestOpenBaoAuditBackupWorkflowOffersMemberScopedRead(t *testing.T) {
+	raw, err := os.ReadFile("../../.github/workflows/prepare-longhorn-v2-node.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		On struct {
+			Dispatch struct {
+				Inputs map[string]struct{ Options []string }
+			} `yaml:"workflow_dispatch"`
+		} `yaml:"on"`
+	}
+	if err := yaml.Unmarshal(raw, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	for _, operation := range workflow.On.Dispatch.Inputs["operation"].Options {
+		if operation == "observe-openbao-audit-backup" &&
+			strings.Contains(string(raw), "observe-openbao-audit-backup:openbao-[012]$") {
+			return
+		}
+	}
+	t.Fatal("the guarded workflow must expose the member-specific backup confirmation read")
+}
+
+func TestOpenBaoAuditBackupObservationLimitsCommands(t *testing.T) {
+	const prefix = "--context=admin@prod --request-timeout=20s "
+	for _, trial := range []struct {
+		args string
+		want bool
+	}{
+		{"get persistentvolumeclaim audit-openbao-2 --output=json --namespace=openbao", true},
+		{"get pod --output=json --namespace=openbao", true},
+		{"get statefulset openbao --output=json --namespace=openbao", true},
+		{"get persistentvolume pvc-example --output=json", true},
+		{"get volumes.longhorn.io pvc-example --output=json --namespace=longhorn-system", true},
+		{"get persistentvolumeclaim audit-openbao-3 --output=json --namespace=openbao", false},
+		{"get pod --output=json --all-namespaces", false},
+		{"get secret archive-read --output=json --namespace=openbao", false},
+		{"delete persistentvolumeclaim audit-openbao-2 --output=json --namespace=openbao", false},
+	} {
+		if got := openBaoAuditBackupReadAllowed("kubectl", strings.Fields(prefix+trial.args)...); got != trial.want {
+			t.Errorf("authorization for %q = %t, want %t", trial.args, got, trial.want)
+		}
+	}
+}
 
 func TestOpenBaoAuditBackupRequiresOneConfirmedMemberOnFirstMainAttempt(t *testing.T) {
 	const member = "openbao-2"
