@@ -23,19 +23,14 @@ This stops the agent. It does not end a copy of the sign-in; for that, see *End 
   sandbox reaches. Extra usage stays off in the account, so a limit stops a run.
 - **Network:** Substrate's gateway carries only what `agent.yaml` names: Anthropic, GitHub, the sign-in
   store, and the two services of kagent's controller a run needs (`allow-kagent`). No address, no local
-  network, no other cluster service. Before every run the wrapper writes what it reaches and what is
-  refused to `/tmp/lane-network-check`.
+  network, no other cluster service. Commands go out through the same gateway.
 - **GitHub:** the gateway replaces the `Authorization` header of every request that has one with a
   token that can only read `devantler-tech/monorepo` and lives for an hour, so a run never holds it and
   cannot send a token it was handed.
-- **Commands:** everything the run executes is in Claude Code's own sandbox. It does not see Claude
-  Code's process or the sign-in, has no network, and can write only to a scratch folder. Beside
-  commands the run can only read files, and not `/proc`. It reads no folder's settings, so nothing in
-  the checkout runs outside the sandbox. `scripts/tests/claude-lane-sandbox/run.sh` proves it with the
-  real Claude Code in the gVisor of this platform, with a marker as the sign-in that must then be in
-  no output or file. A lane that works needs GitHub from its commands, and that is a change of its own:
-  the sandbox's proxy and Substrate's gateway both go by the name a request gives, so an allowed host
-  needs a proxy between them that checks it.
+- **Commands:** a run works like the API-credit lane: Claude Code with its normal tools, the
+  monorepo's project settings and kagent's own settings file. Its commands can read the sign-in;
+  the maintainer chose that on 6 December 2026, as the form Anthropic documents for unattended runs.
+  What they reach is what the gateway allows.
 - **Sign-in:** a variable of Claude Code's own process, read from the store when the run starts. The
   store is in `kagent-credentials`, whose Secrets kagent has no right to read; only the store's pod
   mounts it, and only Substrate's gateway may connect to the store, for an agent whose egress policy
@@ -47,8 +42,8 @@ This stops the agent. It does not end a copy of the sign-in; for that, see *End 
 
 ## What cannot be prevented
 
-- Claude Code itself holds the sign-in, and reading files happens in its process. A fault in Claude
-  Code, or a file the list in `signed-in-settings.json` does not cover, could still reveal it.
+- The sign-in is a variable of the run, so a command the run is talked into can read it and send it to
+  a host the gateway allows. End it as under *End the sign-in* if that is ever suspected.
 - A request to Anthropic can ask its servers to fetch an address or call a tool. That is part of the
   one service the run cannot do without, so what a run knows could leave that way.
 - GitHub is a listed host. Today the run can only read there. Once it may write, what it knows can be
@@ -73,11 +68,10 @@ Only the maintainer does this. Before it, the store answers 404 and the wrapper 
 
 It was made on 30 November and 1 December 2026 and held both times ([devantler-tech/monorepo#4940](https://github.com/devantler-tech/monorepo/issues/4940)):
 a run that was switched off ended, one with the switch closed was refused, and one bounded run was good in
-every line. By hand: open the agent `claude-engineer` in kagent's UI, start a session, and send the message
-in `probe.md`.
-
-The run holds when every line ends in `ok`, the account's usage page shows it on the subscription, and
-the API workspace shows nothing.
+every line. Its schedules stay paused until devantler-tech/platform#7312 starts them with the final
+Agents. From then on each scheduled run is the check: it ends with the outcome of the role's normal
+work, the account's usage page shows it on the subscription, and the API workspace shows nothing.
+Until then, a run started by hand in kagent's UI is checked the same way.
 
 ## End the sign-in
 
