@@ -160,17 +160,72 @@ func (s turnOutputSignal) Write(data []byte) (int, error) {
 }
 
 func TestBusyStorePreventsAgentStart(t *testing.T) {
+	shortLeaseWait(t, 50*time.Millisecond)
 	store := newTestStore(t)
 	store.locked = true
 	marker := filepath.Join(t.TempDir(), "started")
 	err := run(context.Background(), store.url,
 		[]string{"sh", "-ec", `printf started >"$1"`, "lane-state-test", marker}, nil, io.Discard, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "lease") {
-		t.Fatalf("got %v, want a lease refusal", err)
+	if err == nil || !strings.Contains(err.Error(), "lease") || !strings.Contains(err.Error(), "busy") {
+		t.Fatalf("got %v, want a lease refusal once the wait ends", err)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) || store.releases != 0 {
 		t.Fatalf("agent started or the helper unlocked someone else's lease: %v", err)
 	}
+}
+
+// Every provider's Agent of a role shares the role's store, so a run that finds
+// another run's lease waits for it rather than failing, and then starts from
+// the state that run saved.
+func TestBusyStoreStartsTheAgentOnceReleased(t *testing.T) {
+	shortLeaseWait(t, time.Minute)
+	store := newTestStore(t)
+	other := `printf "saved by the other run" >"$LANE_MEMORY_DIR/cursor"; printf '%s\n' '{"type":"result","subtype":"success"}'`
+	if err := run(context.Background(), store.url, []string{"sh", "-ec", other}, nil, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	store.mu.Lock()
+	store.locked = true
+	store.mu.Unlock()
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		store.mu.Lock()
+		store.locked = false
+		store.mu.Unlock()
+	}()
+	script := `test "$(cat "$LANE_MEMORY_DIR/cursor")" = "saved by the other run"; printf '%s\n' '{"type":"result","subtype":"success"}'`
+	if err := run(context.Background(), store.url, []string{"sh", "-ec", script}, nil, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if store.releases != 2 || store.locked {
+		t.Fatalf("releases=%d locked=%v, want the waiting run's own lease released", store.releases, store.locked)
+	}
+}
+
+func TestCancellationEndsTheWaitForALease(t *testing.T) {
+	shortLeaseWait(t, time.Minute)
+	store := newTestStore(t)
+	store.locked = true
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	marker := filepath.Join(t.TempDir(), "started")
+	err := run(ctx, store.url,
+		[]string{"sh", "-ec", `printf started >"$1"`, "lane-state-test", marker}, nil, io.Discard, io.Discard)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v, want the cancellation", err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) || store.releases != 0 {
+		t.Fatalf("agent started or the helper unlocked someone else's lease: %v", err)
+	}
+}
+
+func shortLeaseWait(t *testing.T, limit time.Duration) {
+	t.Helper()
+	retry, wait := leaseRetry, leaseWait
+	leaseRetry, leaseWait = 10*time.Millisecond, limit
+	t.Cleanup(func() { leaseRetry, leaseWait = retry, wait })
 }
 
 func TestTruncatedArchivePreventsAgentStart(t *testing.T) {

@@ -22,6 +22,16 @@ const (
 	leaseTime   = "Second-14400"
 )
 
+// Every provider's Agent of one role shares the role's store. A run that finds
+// another run's lease waits for it, checking every leaseRetry. leaseWait is the
+// lease's own four hours: by then a holder that stopped renewing has lost it,
+// so a store still busy is one a live run holds for longer, or one an
+// interrupted save fenced for good, and the run fails rather than wait on.
+var (
+	leaseRetry = time.Minute
+	leaseWait  = 4 * time.Hour
+)
+
 type stateStore struct {
 	url    url.URL
 	client *http.Client
@@ -123,10 +133,29 @@ func (s *stateStore) acquire(ctx context.Context) (*stateLease, error) {
 	}
 	lease := &stateLease{store: s, owner: "lane-" + hex.EncodeToString(nonce[:])}
 	body := `<lockinfo xmlns="DAV:"><lockscope><exclusive/></lockscope><locktype><write/></locktype><owner>` + lease.owner + `</owner></lockinfo>`
-	response, err = s.request(ctx, "LOCK", stateFolder, strings.NewReader(body),
-		http.Header{"Timeout": {leaseTime}, "Content-Type": {"application/xml"}})
-	if err != nil {
-		return nil, err
+	giveUp := time.Now().Add(leaseWait)
+	for {
+		response, err = s.request(ctx, "LOCK", stateFolder, strings.NewReader(body),
+			http.Header{"Timeout": {leaseTime}, "Content-Type": {"application/xml"}})
+		if err != nil {
+			return nil, err
+		}
+		if response.StatusCode != http.StatusLocked {
+			break
+		}
+		if err := closeResponse(response, http.StatusLocked); err != nil {
+			return nil, err
+		}
+		if !time.Now().Add(leaseRetry).Before(giveUp) {
+			return nil, fmt.Errorf("the store has been busy for %s", leaseWait)
+		}
+		retry := time.NewTimer(leaseRetry)
+		select {
+		case <-ctx.Done():
+			retry.Stop()
+			return nil, ctx.Err()
+		case <-retry.C:
+		}
 	}
 	lease.token = response.Header.Get("Lock-Token")
 	number, err := strconv.ParseInt(strings.Trim(lease.token, "<>"), 10, 64)
