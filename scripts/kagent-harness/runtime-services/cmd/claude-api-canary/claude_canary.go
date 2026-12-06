@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -56,8 +57,8 @@ type claudeCanaryReceipt struct {
 
 // The sender only gets the fixed Messages request. The caller's token and
 // headers do not follow it to the workload-identity proxy.
-func (g gate) claudeCanaryHandler(approval *os.Root, clock func() time.Time, send func(context.Context, []byte) ([]byte, error)) (http.Handler, error) {
-	if approval == nil || clock == nil || send == nil || g.actors == nil || g.verifyActor == nil || g.schedules == nil || len(g.bindings) != 2 {
+func (g gate) claudeCanaryHandler(approval *os.Root, clock func() time.Time, send func(context.Context, []byte) ([]byte, error), receiptLog io.Writer) (http.Handler, error) {
+	if approval == nil || clock == nil || send == nil || receiptLog == nil || g.actors == nil || g.verifyActor == nil || g.schedules == nil || len(g.bindings) != 2 {
 		return nil, errors.New("the Claude API canary requires two bindings and a private receipt store")
 	}
 	first, second := g.bindings[0], g.bindings[1]
@@ -72,6 +73,7 @@ func (g gate) claudeCanaryHandler(approval *os.Root, clock func() time.Time, sen
 		return nil, errors.New("expected two UTC slots for the same approved Claude API Improver")
 	}
 
+	receiptHandler := slog.NewJSONHandler(receiptLog, nil)
 	fixed := claudeCanaryRequest{
 		Model: claudeCanaryModel, MaxTokens: 256,
 		Messages: []claudeCanaryMessage{{Role: "user", Content: []claudeCanaryText{{Type: "text", Text: claudeCanaryPrompt}}}},
@@ -191,6 +193,19 @@ func (g gate) claudeCanaryHandler(approval *os.Root, clock func() time.Time, sen
 		saved, err := json.Marshal(record)
 		if err != nil || saveCanaryRecord(approval, claudeCanaryRecordName(index, "completed"), saved) != nil {
 			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		event := slog.NewRecord(time.Now().UTC(), slog.LevelInfo, "Claude API canary receipt", 0)
+		event.AddAttrs(
+			slog.Int("slot", index),
+			slog.Time("scheduled_for", slot.scheduledFor),
+			slog.String("execution_id", record.ExecutionID),
+			slog.String("model", record.Model),
+			slog.Int("output_tokens", record.OutputTokens),
+			slog.String("restored_execution_id", record.RestoredExecutionID),
+		)
+		if err := receiptHandler.Handle(r.Context(), event); err != nil {
+			http.Error(w, "canary receipt publication failed", http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
