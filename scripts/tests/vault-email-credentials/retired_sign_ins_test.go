@@ -149,8 +149,9 @@ func TestNoWorkloadPolicyReachesTheRetiredHistoryCopySignIns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Crossplane writes the policies that have moved out of the Job.
-	for name, text := range crossplanePolicies(t) {
+	// Crossplane writes the policies and roles that have moved out of the Job.
+	managed, roles := crossplaneOpenBao(t)
+	for name, text := range managed {
 		paths, err := policyPaths(name, text)
 		if err != nil {
 			t.Fatal(err)
@@ -164,12 +165,12 @@ func TestNoWorkloadPolicyReachesTheRetiredHistoryCopySignIns(t *testing.T) {
 	admin := grant{"vault-admin", "*"}
 	for _, known := range []grant{
 		admin,
-		// The Job, in HCL and in JSON.
+		// The Job, in HCL.
 		{"infra-email-aliases-readonly", "secret/data/infrastructure/email/aliases"},
-		{"app-bookkeeper-$collector_environment-readonly", "secret/data/apps/bookkeeper/+"},
 		// Crossplane, in HCL and in JSON.
 		{"app-wedding-app", "secret/metadata/apps/wedding-app/*"},
 		{"app-business-site-preview-dex-readonly", "secret/data/apps/business-site-dev/oidc"},
+		{"app-bookkeeper-prod-readonly", "secret/data/apps/bookkeeper/prod"},
 	} {
 		if !grants[known] {
 			t.Fatalf("the policy scan did not see %v", known)
@@ -188,6 +189,9 @@ func TestNoWorkloadPolicyReachesTheRetiredHistoryCopySignIns(t *testing.T) {
 		if strings.Contains(string(data), "write "+name) {
 			t.Errorf("the configuration must not recreate %s", name)
 		}
+	}
+	if _, ok := roles["email-history-import"]; ok {
+		t.Error("Crossplane must not recreate the role email-history-import")
 	}
 	for _, retired := range []string{"bao delete auth/kubernetes/role/email-history-import", "bao policy delete infra-icloud-readonly"} {
 		if got := len(regexp.MustCompile(`(?m)^ +`+regexp.QuoteMeta(retired)+`$`).FindAll(data, -1)); got != 1 {
