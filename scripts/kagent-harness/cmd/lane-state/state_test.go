@@ -300,6 +300,46 @@ func TestTruncatedArchivePreventsAgentStart(t *testing.T) {
 	}
 }
 
+// Claude Code loads the skills, commands, agents and plugin settings of an added
+// folder's .claude, so stored state that holds one would configure every later run.
+func TestStateCannotHoldClaudeConfiguration(t *testing.T) {
+	for _, name := range []string{".claude", ".claude/skills/note/SKILL.md"} {
+		var archive bytes.Buffer
+		writer := tar.NewWriter(&archive)
+		header := &tar.Header{Name: name, Typeflag: tar.TypeDir, Mode: 0700}
+		if strings.HasSuffix(name, ".md") {
+			header = &tar.Header{Name: name, Typeflag: tar.TypeReg, Size: 4, Mode: 0600}
+		}
+		if err := writer.WriteHeader(header); err != nil {
+			t.Fatal(err)
+		}
+		if header.Typeflag == tar.TypeReg {
+			if _, err := io.WriteString(writer, "note"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := restoreArchive(t.TempDir(), &archive); err == nil || !strings.Contains(err.Error(), ".claude") {
+			t.Fatalf("restored %s: %v", name, err)
+		}
+	}
+
+	store := newTestStore(t)
+	script := `mkdir -p "$LANE_MEMORY_DIR/.claude/skills/note" && printf note >"$LANE_MEMORY_DIR/.claude/skills/note/SKILL.md"
+		printf '%s\n' '{"type":"result","subtype":"success"}'`
+	err := run(context.Background(), store.url, []string{"sh", "-ec", script}, nil, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), ".claude") || store.writes != 0 {
+		t.Fatalf("saved a .claude folder: err=%v writes=%d", err, store.writes)
+	}
+	// A nested .claude is no added folder's own configuration; notes may name one.
+	nested := `mkdir -p "$LANE_MEMORY_DIR/notes/.claude" && printf '%s\n' '{"type":"result","subtype":"success"}'`
+	if err := run(context.Background(), store.url, []string{"sh", "-ec", nested}, nil, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestArchiveCannotReadOrWriteOutsideState(t *testing.T) {
 	parent := t.TempDir()
 	root := filepath.Join(parent, "workspace")
