@@ -1,0 +1,16 @@
+# Observed only, by the id the site's tracking snippet uses.
+apiVersion: umami.m.crossplane.io/v1alpha1
+kind: Website
+metadata:
+  name: ascoachingogvaner
+  namespace: umami
+  annotations:
+    crossplane.io/external-name: 5e76b00b-67e5-4aef-b4df-17fca43e9a33
+spec:
+  managementPolicies: [Observe]
+  forProvider:
+    name: "AS - Coaching, vaner og ro"
+    domain: ascoachingogvaner.dk
+  providerConfigRef:
+    kind: ProviderConfig
+    name: umami

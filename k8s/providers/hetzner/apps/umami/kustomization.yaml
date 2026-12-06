@@ -1,0 +1,23 @@
+---
+# Umami's teams, websites and logins as Crossplane managed resources,
+# reconciled by devantler-tech-provider-umami
+# (infrastructure/crossplane/provider-umami.yaml), in place of the
+# umami-provision-tenants CronJob's script (monorepo#5328). It lives in the apps
+# layer because the provider's CRDs are installed one layer earlier.
+#
+# First step: the provider only observes. Each website is found by the id its
+# tracking snippet already uses, which shows the id of the team that owns it, and
+# the customer login is created only if it is missing; since it exists, Umami
+# refuses the create and the provider's error names the login's id. The next step
+# adopts the two teams and the login by those ids, manages everything, and drops
+# the same work from the CronJob, which keeps only the admin password rotation.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - external-secret.yaml
+  - provider-config.yaml
+  - website-devantler-tech.yaml
+  - website-ksail-docs.yaml
+  - website-wedding.yaml
+  - website-ascoachingogvaner.yaml
+  - user.yaml

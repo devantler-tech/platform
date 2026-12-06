@@ -8,14 +8,17 @@ resources:
   - provider-aws-sesv2.yaml
   - provider-upjet-unifi.yaml
   - provider-vault.yaml
+  - provider-umami.yaml
   - deployment-runtime-config.yaml
   - deployment-runtime-config-family-aws.yaml
   - deployment-runtime-config-aws-iam.yaml
   - deployment-runtime-config-aws-sesv2.yaml
   - deployment-runtime-config-upjet-unifi.yaml
   - deployment-runtime-config-vault.yaml
+  - deployment-runtime-config-umami.yaml
   - managed-resource-activation-policy.yaml
   - managed-resource-activation-policy-arc.yaml
   - managed-resource-activation-policy-aws.yaml
   - managed-resource-activation-policy-unifi.yaml
   - managed-resource-activation-policy-vault.yaml
+  - managed-resource-activation-policy-umami.yaml

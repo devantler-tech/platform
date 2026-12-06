@@ -124,6 +124,7 @@ rules:
       - storage.k8s.io
       - team.github.m.upbound.io
       - trust.cert-manager.io
+      - umami.m.crossplane.io
       - unifi.crossplane.io
       - unifi.m.crossplane.io
       - velero.io

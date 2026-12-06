@@ -1,0 +1,12 @@
+# Activates the four devantler-tech-provider-umami kinds the umami app manages
+# (providers/hetzner/apps/umami/).
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: umami
+spec:
+  activate:
+    - teams.umami.m.crossplane.io
+    - websites.umami.m.crossplane.io
+    - users.umami.m.crossplane.io
+    - teamusers.umami.m.crossplane.io

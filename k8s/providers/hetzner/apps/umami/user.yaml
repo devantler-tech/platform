@@ -1,0 +1,20 @@
+# The customer's view-only login. Created only if it is missing, with the
+# OpenBao-backed one-time password; the provider never resets the password of an
+# existing login, so the customer owns it. The login exists today, so Umami
+# refuses the create and the error names its id, which the next step adopts.
+apiVersion: umami.m.crossplane.io/v1alpha1
+kind: User
+metadata:
+  name: ascoachingogvaner
+  namespace: umami
+spec:
+  managementPolicies: [Observe, Create]
+  forProvider:
+    username: ascoachingogvaner
+    role: view-only
+    passwordSecretRef:
+      name: umami-ascoachingogvaner
+      key: password
+  providerConfigRef:
+    kind: ProviderConfig
+    name: umami
