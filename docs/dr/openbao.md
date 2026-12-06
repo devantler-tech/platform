@@ -132,12 +132,15 @@ the Scenario 2 shape:
 1. `ksail cluster create` + `workload push`/`reconcile` — the platform
    converges with a fresh, empty vault (PushSecrets re-seed SOPS-sourced
    values, so the cluster is functional but generated secrets are new).
-2. Restore the old `openbao-unseal` Secret from the Velero backup over the
-   fresh one. Verify that the newest recovery snapshot is readable from the
+2. The fresh vault does not hold the recovery bucket's credential, so first
+   write it to `infrastructure/backup/recovery-r2` with the fresh vault's own
+   root token (the rebuild workflow does this from the `prod` environment's
+   secrets). Only then restore the old `openbao-unseal` Secret from the
+   Velero backup over the fresh one: after that, the Secret's root token
+   belongs to the old vault and can no longer write to the fresh one. Verify
+   that the newest recovery snapshot is readable from the
    `openbao-snapshots/` mirror in the recovery bucket. The `vault-config` Job
-   reads it from there. The fresh vault does not hold the recovery bucket's
-   credential, so write it to `infrastructure/backup/recovery-r2` first
-   (the rebuild workflow does this from the `prod` environment's secrets).
+   reads it from there.
 3. Scale OpenBao to 0, delete the fresh `data-openbao-*` PVCs, scale it back
    to 3 and reconcile, as in Scenario 2 — the `vault-config` Job now hits the
    automated restore path and brings back the pre-incident vault.
