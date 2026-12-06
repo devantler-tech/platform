@@ -57,7 +57,7 @@ grep -Fq '/opt/agent-plugins/agentic-engineering-native/plugin.json' "${dockerfi
 froms="$(sed -n 's/^FROM \([^ ]*\).*/\1/p' "${dockerfile}")"
 while IFS= read -r from; do
   case "${from}" in
-    scratch | go) continue ;;
+    scratch | go | go-toolchain) continue ;;
   esac
   [[ "${from}" =~ @sha256:[0-9a-f]{64}$ ]] || fail "a stage is not pinned by digest: ${from}"
 done <<<"${froms}"
@@ -76,7 +76,9 @@ grep -Fxq 'COPY --from=native-claude /kagent-claude /usr/local/bin/kagent-claude
   fail 'the image does not install the rebuilt native Claude harness'
 grep -Eq '^FROM ghcr\.io/kagent-dev/kagent/codex-harness:[^@]+@sha256:[0-9a-f]{64} AS codex$' "${dockerfile}" ||
   fail 'the Codex target is not built on the pinned native Codex harness'
-for target in codex claude; do
+grep -Eq '^FROM ghcr\.io/kagent-dev/kagent/golang-adk@sha256:[0-9a-f]{64} AS native$' "${dockerfile}" ||
+  fail 'the native target is not built on the pinned kagent runtime'
+for target in codex claude native; do
   target_source="$(awk -v target="${target}" '/^FROM / { active = ($NF == target) } active' "${dockerfile}")"
   grep -Fxq 'COPY --from=tools /usr/local/ /usr/local/' <<<"${target_source}" ||
     fail "${target} does not copy the shared tools"
@@ -87,9 +89,11 @@ done
 # old for the monorepo's Go guards, and a run cannot fetch a newer one. Neither may rest on the
 # image's ENV, which a run need not get: Go is linked onto the default PATH and GOTOOLCHAIN is set in
 # Go's own go.env.
-grep -Eq '^FROM docker\.io/library/golang:[0-9.]+-alpine@sha256:[0-9a-f]{64} AS go$' "${dockerfile}" ||
+grep -Eq '^FROM docker\.io/library/golang:[0-9.]+-alpine@sha256:[0-9a-f]{64} AS go-toolchain$' "${dockerfile}" ||
   fail 'Go does not come from a pinned upstream release'
-grep -Fxq 'COPY --from=go /usr/local/go /usr/local/go' "${dockerfile}" ||
+grep -Fxq 'FROM go-toolchain AS go' "${dockerfile}" ||
+  fail 'the native Claude build is not based on the pinned Go toolchain'
+grep -Fxq 'COPY --from=go-toolchain /usr/local/go /usr/local/go' "${dockerfile}" ||
   fail 'the image does not copy the pinned Go release'
 grep -Fxq 'ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/' "${installer}" ||
   fail 'Go is not on the default PATH'
@@ -122,7 +126,11 @@ harness_image="$(yq '.spec.workload.image' "${root}/k8s/bases/infrastructure/age
   fail "the lane's Harness does not run this image by digest: ${harness_image}"
 image_pattern="$(printf 'ghcr.io/devantler-tech/platform-kagent-$%s' '{{ matrix.artifact }}')"
 target_expression="$(printf '$%s' '{{ matrix.target }}')"
-publish_targets="$(yq '.jobs.publish.strategy.matrix.include[] | [.target, .artifact] | join(":")' "${publisher}")"
+native_builds="$(yq '[.jobs.build.strategy.matrix.target[] | select(. == "native")] | length' "${publisher}")"
+native_artifacts="$(yq '.jobs.publish.strategy.matrix.include[] | select(.target == "native") | .artifact' "${publisher}")"
+[[ "${native_builds}" == 1 && "${native_artifacts}" == "native-harness" ]] ||
+  fail 'the shared native harness must build in PRs and publish under its own artifact'
+publish_targets="$(yq '.jobs.publish.strategy.matrix.include[] | select(.target != "native") | [.target, .artifact] | join(":")' "${publisher}")"
 [[ "$(yq '.jobs.publish.env.IMAGE' "${publisher}")" == "${image_pattern}" &&
 "${publish_targets}" == $'claude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin\ncanary-gate:claude-api-canary-gate\nportfolio-memory:portfolio-memory' &&
 "$(yq '.jobs.publish.steps[] | select(.id == "build").with.target' "${publisher}")" == "${target_expression}" ]] ||
