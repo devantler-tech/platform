@@ -16,6 +16,7 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/model-proxy-envoy.XXXXXX")"
 completed=0
 # Remove the work directory on exit, and fail any exit that did not reach the final PASS.
 cleanup() {
+  [[ -z "${proxy:-}" ]] || docker rm -f "${proxy}" >/dev/null 2>&1 || true
   rm -rf "${work}"
   if [[ "${completed}" != 1 ]]; then
     printf 'FAIL: model proxy envoy config: aborted before completion\n' >&2
@@ -81,6 +82,48 @@ check anthropic-proxy "${agents}/claude-api/deployment-anthropic-proxy.yaml" \
   "${agents}/claude-api/config-map-anthropic-proxy.yaml" anthropic-authorization anthropic.yaml
 check model-proxy "${agents}/model-proxy/deployment.yaml" \
   "${agents}/model-proxy/config-map.yaml" openai-authorization openai.yaml
+
+# The OpenAI proxy carries its token to the model APIs and nowhere else. Envoy runs the shipped
+# routes with every upstream replaced by a stand-in answer; a request that reaches for another
+# endpoint, with a dot segment, an encoded slash, a lookalike path or another method, must not get
+# one. The requests that may pass show that the stand-in answers, so a refusal means something.
+routes="${work}/routes"
+mkdir -p "${routes}"
+yq '.data["envoy.yaml"]' "${agents}/model-proxy/config-map.yaml" |
+  yq '(.. | select(tag == "!!map" and has("route"))) |=
+    (del(.route) | .direct_response = {"status": 200, "body": {"inline_string": "upstream"}})' >"${routes}/envoy.yaml"
+[[ "$(yq '[.. | select(tag == "!!map" and has("direct_response")) | select(.direct_response.status == 200)] | length' \
+  "${routes}/envoy.yaml")" == 5 ]] || fail 'model-proxy: the proxied routes are not the five this check expects'
+chmod -R a+rX "${routes}"
+envoy_image="$(yq '.spec.template.spec.containers[] | select(.name == "envoy") | .image' "${agents}/model-proxy/deployment.yaml")"
+curl_image="$(yq '.spec.template.spec.initContainers[] | select(.name == "token-refresher") | .image' \
+  "${agents}/model-proxy/deployment.yaml")"
+proxy="$(docker run -d --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --mount "type=bind,src=${routes},dst=/etc/model-proxy,readonly" \
+  --mount "type=bind,src=${work}/model-proxy/sds,dst=/sds,readonly" \
+  "${envoy_image}" --config-path /etc/model-proxy/envoy.yaml --log-level warn)"
+# answer <method> <path>: the status the proxy gives for the path exactly as written.
+answer() {
+  docker run --rm --network "container:${proxy}" --read-only --cap-drop ALL --entrypoint curl "${curl_image}" \
+    -sS -o /dev/null -w '%{http_code}' --max-time 5 --path-as-is -X "$1" "http://127.0.0.1:8080$2" 2>/dev/null || true
+}
+for _ in {1..30}; do
+  [[ "$(answer GET /v1/models)" == 200 ]] && break
+  sleep 1
+done
+for request in 'GET /v1/models' 'GET /v1/models/gpt-6.2-sol' 'GET //v1//models' 'POST /v1/responses' \
+  'POST /v1/responses/compact' 'POST /v1/chat/completions'; do
+  # shellcheck disable=SC2086 # the words are the method and the path
+  [[ "$(answer ${request})" == 200 ]] || fail "model-proxy: ${request} does not reach the model API"
+done
+for request in 'POST /v1/models' 'DELETE /v1/models/ft:gpt-6.2-sol:x' 'GET /v1/models/..' 'GET /v1/models/../files' \
+  'GET /v1/models/%2e%2e/files' 'GET /v1/models%2Ffiles' 'GET /v1/modelsX' 'GET /v1/models/x/y' \
+  'POST /v1/files' 'POST /v1/responses/../files' 'POST /v1/responses/x'; do
+  # shellcheck disable=SC2086 # the words are the method and the path
+  status="$(answer ${request})"
+  [[ "${status}" =~ ^4[0-9][0-9]$ ]] || fail "model-proxy: ${request} got ${status}, not a refusal"
+done
+printf 'model-proxy routes: OK\n'
 
 grep -Fq 'bash scripts/tests/test-model-proxy-envoy-config.sh' "${root}/.github/workflows/ci.yaml" ||
   fail 'CI does not run this test'

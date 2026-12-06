@@ -32,8 +32,9 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       initContainers:
-        # A native sidecar: Envoy starts only once the first token is written,
-        # so the proxy is ready only after a successful exchange.
+        # A native sidecar: Envoy starts once the refresher has written its
+        # first secret, the placeholder until an exchange succeeds, so model
+        # calls fail until then and nothing else waits on OpenAI.
         - name: token-refresher
           image: docker.io/badouralix/curl-jq:latest@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
           imagePullPolicy: IfNotPresent

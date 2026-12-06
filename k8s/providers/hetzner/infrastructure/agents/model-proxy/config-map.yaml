@@ -61,13 +61,15 @@ data:
             fi
             break
           fi
-          # An HTTP answer means OpenAI judged the token: wait for the next
-          # rotation rather than present it again. Only a failed connection is
-          # retried with the same token.
+          # Any other answer means OpenAI judged the token: wait for the next
+          # rotation rather than present it again. A failed connection, a rate
+          # limit or a server error is retried with the same token.
           echo "token exchange failed (curl $status, HTTP $code): $(printf '%s' "$payload" | jq -c '{error, error_description}' 2>/dev/null || true)" >&2
-          if [ "$code" != 000 ] || [ "$attempt" -ge 3 ]; then
-            break
-          fi
+          case "$code" in
+            000 | 429 | 5[0-9][0-9]) ;;
+            *) break ;;
+          esac
+          [ "$attempt" -lt 3 ] || break
           sleep $((attempt * 10))
         done
         exchanged=$jwt
@@ -90,6 +92,12 @@ data:
                   typed_config:
                     "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
                     stat_prefix: openai
+                    # Routes match the path as OpenAI resolves it: dot segments and
+                    # doubled slashes are resolved first, and an encoded slash is
+                    # refused, so no path reaches another endpoint with the token.
+                    normalize_path: true
+                    merge_slashes: true
+                    path_with_escaped_slashes_action: REJECT_REQUEST
                     # Model responses stream for minutes.
                     request_timeout: 0s
                     stream_idle_timeout: 900s
@@ -99,9 +107,18 @@ data:
                           domains: ["*"]
                           request_headers_to_remove: [openai-organization, openai-project]
                           # Only the model APIs carry the token: no file, batch,
-                          # fine-tuning or other endpoint of the project.
+                          # fine-tuning or other endpoint of the project. The model
+                          # list and a model are only read.
                           routes:
-                            - match: {prefix: /v1/models}
+                            - match:
+                                path: /v1/models
+                                headers: [{name: ":method", string_match: {exact: GET}}]
+                              route:
+                                cluster: openai
+                                host_rewrite_literal: api.openai.com
+                            - match:
+                                safe_regex: {regex: "/v1/models/[A-Za-z0-9._:-]+"}
+                                headers: [{name: ":method", string_match: {exact: GET}}]
                               route:
                                 cluster: openai
                                 host_rewrite_literal: api.openai.com
