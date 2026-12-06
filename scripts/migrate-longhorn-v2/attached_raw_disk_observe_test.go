@@ -45,21 +45,26 @@ func TestAttachedDiskObservationBindsTheFinalNativeIdentity(t *testing.T) {
 	const address = "10.0.99.4"
 	const token = "synthetic-provider-token"
 	for _, trial := range []struct {
-		name, finalBoot string
-		changedDisk     bool
+		name, finalBoot          string
+		changedDisk, changedMain bool
 	}{
 		{name: "stable native identity", finalBoot: boot},
 		{name: "new native boot before Kubernetes catches up", finalBoot: "303f5144-509c-4caf-bb76-7f6d63ade82a"},
 		{name: "same boot but changed native device", finalBoot: boot, changedDisk: true},
+		{name: "main advanced while reading the final native device", finalBoot: boot, changedMain: true},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
 			nodeReads, providerReads, sourceReads, closes := 0, 0, 0, 0
+			reader := &attachedObservationReader{t: t, boot: boot, final: trial.finalBoot, changedDisk: trial.changedDisk}
 			c := client{context: "admin@prod", run: func(_ context.Context, input []byte, program string, args ...string) ([]byte, error) {
 				if input != nil {
 					t.Fatal("attached disk observation sent a mutation body")
 				}
 				switch {
 				case program == "git" && slices.Equal(args, []string{"ls-remote", "--exit-code", "https://github.com/devantler-tech/platform.git", "refs/heads/main"}):
+					if trial.changedMain && reader.reads == 2 {
+						return []byte(strings.Repeat("d", 40) + "\trefs/heads/main\n"), nil
+					}
 					return []byte(source + "\trefs/heads/main\n"), nil
 				case program == "gh" && slices.Equal(args, []string{"api", "repos/devantler-tech/platform/actions/runs/123/attempts/1"}):
 					return json.Marshal(object{"id": 123, "status": "completed", "conclusion": "success",
@@ -97,7 +102,7 @@ func TestAttachedDiskObservationBindsTheFinalNativeIdentity(t *testing.T) {
 				if actual != address {
 					t.Fatal("native reader selected a different worker")
 				}
-				return &attachedObservationReader{t: t, boot: boot, final: trial.finalBoot, changedDisk: trial.changedDisk}, func() error {
+				return reader, func() error {
 					closes++
 					return nil
 				}, nil
@@ -107,12 +112,12 @@ func TestAttachedDiskObservationBindsTheFinalNativeIdentity(t *testing.T) {
 			if nodeReads != 2 || providerReads != 2 || sourceReads != 2 || closes != 1 {
 				t.Fatalf("incomplete native read bracket: node=%d provider=%d sources=%d closes=%d, error=%v", nodeReads, providerReads, sourceReads, closes, err)
 			}
-			if trial.finalBoot == boot && !trial.changedDisk {
+			if trial.finalBoot == boot && !trial.changedDisk && !trial.changedMain {
 				if err != nil || report.SizeBytes != 160_000_000_000 {
 					t.Fatalf("stable provider and native witnesses failed: %v", err)
 				}
 			} else if err == nil || report != (longhorninventory.AttachedDiskReport{}) {
-				t.Fatal("a changed native disk or boot returned an attached disk witness")
+				t.Fatal("a changed source, native disk or boot returned an attached disk witness")
 			}
 		})
 	}

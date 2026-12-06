@@ -96,7 +96,7 @@ func observeOwnedAttachedRawDisk(ctx context.Context, c client, factory inventor
 		return zero, errAttachedRawDisk
 	}
 	after, err := c.readAttachedProviderSources(ctx, handle)
-	if err != nil || !slices.Equal(before, after) || sourceCurrent(ctx, c.run, source) != nil {
+	if err != nil || !slices.Equal(before, after) {
 		return zero, errAttachedRawDisk
 	}
 	// An unchanged boot does not prove that the device and its holders stayed
@@ -107,7 +107,7 @@ func observeOwnedAttachedRawDisk(ctx context.Context, c client, factory inventor
 	}
 	// Kubernetes can briefly report the previous boot after Talos has restarted.
 	finalBoot, err := base.BootID(ctx)
-	if err != nil || finalBoot != boot {
+	if err != nil || finalBoot != boot || sourceCurrent(ctx, c.run, source) != nil {
 		return zero, errAttachedRawDisk
 	}
 	return report, nil
