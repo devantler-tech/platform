@@ -3,7 +3,7 @@ set -euo pipefail
 
 test "$GITHUB_REPOSITORY" = devantler-tech/platform
 test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
-declaration=k8s/bases/apps/data-product-controller
+declaration=k8s/bases/infrastructure/controllers/khoist
 domain=$(yq -er '.data.domain | select(tag == "!!str")' k8s/clusters/prod/bootstrap/config-map.yaml)
 test "$domain" = platform.devantler.tech
 releases=$(yq -o=json '.spec.values.demoProduct.ksailReleases.enabled // false' "$declaration/helm-release.yaml" |
