@@ -1,7 +1,8 @@
 # The Claude subscription: Agentic Engineer and Agent Improver on one template
-# and one harness, each with its own state store. The sign-in and its store are
-# the subscription's own; GitHub, the read-only cluster view and the shared
-# context are the roles' (../claude-api/, ../../../../../bases/infrastructure/agents/context/).
+# and one harness. The sign-in and its store are the subscription's own; each
+# role's memory store (../role-stores/), GitHub, the read-only cluster view and
+# the shared context are the roles' (../claude-api/,
+# ../../../../../bases/infrastructure/agents/context/).
 ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -15,8 +16,6 @@ resources:
   - model-config.yaml
   - egress-policy-sign-in.yaml
   - external-secret-sign-in.yaml
-  - role-stores/agentic-engineer/
-  - role-stores/agent-improver/
 patches:
   - path: agent-agentic-engineer.yaml
     target:
@@ -77,8 +76,8 @@ patches:
           name: LANE_MEMORY_STORE_BINDINGS
           value: >-
             [
-              {"agent":"agentic-engineer/agentic-engineer-claude-subscription","role":"agentic-engineer","origin":"http://agentic-engineer-claude-lane-store.agentic-engineer.svc.cluster.local:8080"},
-              {"agent":"agentic-engineer/agent-improver-claude-subscription","role":"agent-improver","origin":"http://agent-improver-claude-lane-store.agentic-engineer.svc.cluster.local:8080"}
+              {"agent":"agentic-engineer/agentic-engineer-claude-subscription","role":"agentic-engineer","origin":"http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080"},
+              {"agent":"agentic-engineer/agent-improver-claude-subscription","role":"agent-improver","origin":"http://agent-improver-lane-store.agentic-engineer.svc.cluster.local:8080"}
             ]
 replacements:
   # The subscription runs its own harness image: carry it to the plugin mount

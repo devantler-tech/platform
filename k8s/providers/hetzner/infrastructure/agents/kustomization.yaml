@@ -5,6 +5,9 @@ resources:
   - ../../../../bases/infrastructure/agents/context/
   - claude-api/
   - claude-subscription/
+  # One memory store per role, shared by every provider of that role.
+  - role-stores/agentic-engineer/
+  - role-stores/agent-improver/
   - codex-subscription/
   # Register before binding paused templates. The workload and its claim are
   # added together after the resulting Agent identities have been verified.

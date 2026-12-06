@@ -14,4 +14,4 @@ spec:
     - name: claude-sign-in
     - name: github
     - name: cluster-reader
-    - name: agentic-engineer-claude-lane-store
+    - name: agentic-engineer-lane-store

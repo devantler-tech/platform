@@ -14,4 +14,4 @@ spec:
     - name: claude-sign-in
     - name: github
     - name: cluster-reader
-    - name: agent-improver-claude-lane-store
+    - name: agent-improver-lane-store

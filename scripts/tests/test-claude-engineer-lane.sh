@@ -35,6 +35,8 @@ done
 kubectl kustomize "${lane}" >"${work}/rendered.yaml"
 # Print one rendered object, by kind and name, as JSON.
 object() { kind="$1" name="$2" yq -o=json -I=0 'select(.kind == strenv(kind) and .metadata.name == strenv(name))' "${work}/rendered.yaml"; }
+# The same from the whole agent catalog, for what every provider of a role shares.
+shared() { kind="$1" name="$2" yq -o=json -I=0 'select(.kind == strenv(kind) and .metadata.name == strenv(name))' "${work}/catalog.yaml"; }
 # Fail unless a jq condition holds for the object on standard input.
 holds() {
   local reason="$1" condition="$2"
@@ -43,13 +45,13 @@ holds() {
 }
 store=http://claude-sign-in.kagent-credentials.svc.cluster.local:8080
 switch=https://api.github.com/repos/devantler-tech/monorepo/issues/5270
-role_stores='["agent-improver-claude-lane-store","agentic-engineer-claude-lane-store"]'
+role_stores='["agent-improver-lane-store","agentic-engineer-lane-store"]'
 # Each role's Agent finds its own store through the harness, by the Agent's name.
 bindings='[
   {"agent":"agentic-engineer/agentic-engineer-claude-subscription","role":"agentic-engineer",
-   "origin":"http://agentic-engineer-claude-lane-store.agentic-engineer.svc.cluster.local:8080"},
+   "origin":"http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080"},
   {"agent":"agentic-engineer/agent-improver-claude-subscription","role":"agent-improver",
-   "origin":"http://agent-improver-claude-lane-store.agentic-engineer.svc.cluster.local:8080"}
+   "origin":"http://agent-improver-lane-store.agentic-engineer.svc.cluster.local:8080"}
 ]'
 
 object Harness claude-subscription | holds 'the harness is another runtime' '(.spec | keys == ["claude", "env", "substrate", "workload"]) and .spec.claude == {}'
@@ -145,28 +147,35 @@ yq -o=json -I=0 'select(.kind == "ConfigMap" and .metadata.name == "agent-contex
     .metadata.annotations["kustomize.toolkit.fluxcd.io/substitute"] == "disabled" and
     (.data | keys) == ["system-prompt"] and (.data["system-prompt"] | contains("kagent-credential-injected"))'
 yq -o=json -I=0 '[select(.kind == "EgressPolicy").spec.destinations[].origin]' "${work}/rendered.yaml" |
-  jq -se --arg sign_in "${store}" --argjson role_stores "${role_stores}" '
-    (add | sort) == ([$sign_in] + ($role_stores | map("http://" + . + ".agentic-engineer.svc.cluster.local:8080")) | sort)
-  ' >/dev/null || fail 'the subscription lane names unexpected origins'
+  jq -se --arg sign_in "${store}" '(add | sort) == [$sign_in]' >/dev/null ||
+  fail 'the subscription lane names another origin than its sign-in store'
+# The role stores are shared by every provider of a role, so they live beside the lanes.
+yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/catalog.yaml" |
+  jq -se --argjson role_stores "${role_stores}" '
+    [.[] | select(.metadata.name | IN($role_stores[])) | {(.metadata.name): [.spec.destinations[].origin]}] | add ==
+      ($role_stores | map({(.): ["http://" + . + ".agentic-engineer.svc.cluster.local:8080"]}) | add)
+  ' >/dev/null || fail 'a role store is missing from the catalog or reached at another origin'
 # The lane has no GitHub token of its own: the read-only one it had before it did real work is retired.
 [[ -z "$(find "${lane}" "${root}/k8s/providers/hetzner/github-tokens" -name '*.yaml' -exec grep -l -e brokered-claude-github-token -e claude-credentials {} +)" ]] ||
   fail 'the retired read-only GitHub token or its namespace is back'
 [[ -z "$(yq 'select(.kind == "GithubAccessToken").metadata.name' "${work}/rendered.yaml")" ]] ||
   fail 'the lane mints a GitHub token of its own again'
-yq -o=json -I=0 'select(.kind == "ExternalSecret" and (.spec | has("dataFrom")))' "${work}/rendered.yaml" |
+[[ -z "$(yq 'select(.kind == "ExternalSecret" and (.spec | has("dataFrom"))).metadata.name' "${work}/rendered.yaml")" ]] ||
+  fail 'the subscription lane generates a credential of its own'
+yq -o=json -I=0 'select(.kind == "ExternalSecret" and (.spec | has("dataFrom")))' "${work}/catalog.yaml" |
   jq -se --argjson role_stores "${role_stores}" '
-    (map(.metadata.name) | sort) == $role_stores and all(.[];
+    map(select(.metadata.name | IN($role_stores[]))) | (map(.metadata.name) | sort) == $role_stores and all(.[];
       .metadata.namespace == "agentic-engineer" and (.spec | has("data") or has("secretStoreRef") | not) and
       .spec.refreshInterval == "0" and .spec.target.name == .metadata.name and
       (.spec.target.template.data | keys) == ["basic", "htpasswd"] and
       .spec.dataFrom == [{sourceRef:{generatorRef:{
         apiVersion:"generators.external-secrets.io/v1alpha1", kind:"Password", name:.metadata.name}}}])
-  ' >/dev/null || fail 'the lane generates credentials outside its two state stores'
+  ' >/dev/null || fail 'a role store has no generated credential of its own'
 object EgressPolicy claude-sign-in | holds 'the store is reached another way' ".spec == {\"destinations\": [{\"origin\": \"${store}\"}]}"
 # Both roles share the template and harness, and each reaches only its own state store.
 for role in agentic-engineer agent-improver; do
   agent="${role}-claude-subscription"
-  state_store="${role}-claude-lane-store"
+  state_store="${role}-lane-store"
   # shellcheck disable=SC2016 # $state is a jq argument.
   object Agent "${agent}" |
     holds "${role} does not use the shared template and harness, or reaches another state store" '
@@ -174,22 +183,22 @@ for role in agentic-engineer agent-improver; do
       and .spec.template == {"ref": {"name": "claude-subscription"}} and .spec.harnessRef == {"name": "claude-subscription"}
       and .spec.egressPolicyRefs == [{"name": "claude-sign-in"}, {"name": "github"}, {"name": "cluster-reader"}, {"name": $state}]
     ' --arg state "${state_store}"
-  object EgressPolicy "${state_store}" |
+  shared EgressPolicy "${state_store}" |
     holds "${role} has another store's origin or credential" "
       .metadata.namespace == \"agentic-engineer\" and .spec.destinations == [{
         origin:(\"http://\" + \$state + \".agentic-engineer.svc.cluster.local:8080\"),
         authentication:{header:\"Authorization\", prefix:\"Basic \", secretKeyRef:{name:\$state,key:\"basic\"}}}]
     " --arg state "${state_store}"
-  object Deployment "${state_store}" |
+  shared Deployment "${state_store}" |
     holds "${role} shares a selector, claim, or credential" "
       .spec.selector.matchLabels == {\"app.kubernetes.io/name\":\$state} and
       .spec.template.metadata.labels[\"app.kubernetes.io/name\"] == \$state and
       ([.spec.template.spec.volumes[] | .persistentVolumeClaim.claimName? | select(.!=null)] == [\$state]) and
       ([.spec.template.spec.volumes[] | .secret.secretName? | select(.!=null)] == [\$state])
     " --arg state "${state_store}"
-  object Service "${state_store}" |
+  shared Service "${state_store}" |
     holds "${role} exposes another role's pods" ".spec.selector == {\"app.kubernetes.io/name\":\$state}" --arg state "${state_store}"
-  object CiliumNetworkPolicy "${state_store}" |
+  shared CiliumNetworkPolicy "${state_store}" |
     jq -se --arg state "${state_store}" '
       {"app.kubernetes.io/name":$state} as $labels |
       [{ports:[{port:"8080",protocol:"TCP"}]}] as $port |
@@ -305,9 +314,13 @@ object Deployment claude-sign-in | holds 'kagent can read the Deployment namespa
 object Service claude-sign-in | holds 'the sign-in Service uses another namespace' '.metadata.namespace == "kagent-credentials"'
 [[ -z "$(yq 'select(.kind == "Secret").metadata.name' "${work}/rendered.yaml")" ]] ||
   fail 'the lane defines a direct Secret'
-yq -o=json -I=0 'select(.kind == "Password")' "${work}/rendered.yaml" |
-  jq -se --argjson role_stores "${role_stores}" '(map(.metadata.name) | sort) == $role_stores and all(.[]; .metadata.namespace == "agentic-engineer")' >/dev/null ||
-  fail 'the lane creates a password outside its two state stores'
+[[ -z "$(yq 'select(.kind == "Password").metadata.name' "${work}/rendered.yaml")" ]] ||
+  fail 'the subscription lane creates a password of its own'
+yq -o=json -I=0 'select(.kind == "Password")' "${work}/catalog.yaml" |
+  jq -se --argjson role_stores "${role_stores}" '
+    map(select(.metadata.name | IN($role_stores[]))) |
+    (map(.metadata.name) | sort) == $role_stores and all(.[]; .metadata.namespace == "agentic-engineer")' >/dev/null ||
+  fail 'a role store has no password of its own'
 network="$(object CiliumNetworkPolicy allow-claude-sign-in)"
 holds 'the sign-in store reaches something, takes requests from more than the gateway, or uses another namespace' '.metadata.namespace == "kagent-credentials" and .spec.enableDefaultDeny == {"ingress": true, "egress": true} and (.spec | has("egress") | not) and .spec.ingress == [{"fromEndpoints": [{"matchLabels": {"app": "atenet-egress", "k8s:io.kubernetes.pod.namespace": "ate-system"}}], "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}]}] and .spec.endpointSelector == {"matchLabels": {"app.kubernetes.io/name": "claude-sign-in"}}' <<<"${network}"
 [[ "$(
