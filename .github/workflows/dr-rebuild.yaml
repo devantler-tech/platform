@@ -12,7 +12,9 @@
 #   4. (restore=true) OpenBao data recovery: give the fresh vault the recovery
 #      bucket's credential, fetch the newest pre-rebuild raft snapshot from
 #      that bucket's openbao-snapshots/ mirror and bind its name and SHA-256,
-#      restore the pre-incident openbao-unseal Secret from the Velero backup,
+#      open the locked copy of the unseal key and root token that pairs with
+#      that snapshot (scripts/open-openbao-unseal-copy.sh) and recreate the
+#      openbao-unseal Secret from it,
 #      reset the fresh vault (scale down + delete data PVCs), and let the
 #      vault-config Job's automated snapshot-restore path bring the old vault
 #      back (docs/dr/openbao.md scenario 2/3)
@@ -369,9 +371,6 @@ jobs:
             exit 1
           fi
           echo "Restoring platform resources from backup: ${BACKUP}"
-          # The rebuild restores keys from the same full archive. The separate
-          # recovery-key archive is used by the isolated restoration proof.
-          echo "dr_full_backup_name=${BACKUP}" >> "${GITHUB_ENV}"
 
           kubectl -n velero create -f - <<EOF
           apiVersion: velero.io/v1
@@ -400,8 +399,8 @@ jobs:
           echo "Restore phase: ${phase:-<none>}"
           # PartiallyFailed is expected here: most resources already exist on
           # the freshly-converged cluster and are skipped/conflicted. The
-          # restore's job is to bring back resources Flux does NOT own (the
-          # old openbao-unseal comes back separately below).
+          # restore's job is to bring back resources Flux does NOT own (OpenBao's
+          # keys come back separately below, from their locked copy).
           if [ "${phase}" != "Completed" ] && [ "${phase}" != "PartiallyFailed" ]; then
             kubectl -n velero describe restores.velero.io "dr-rebuild-${GITHUB_RUN_ID}" || true
             echo "::error::Velero restore did not finish (phase: ${phase:-<none>})."
@@ -436,11 +435,37 @@ jobs:
             exit 1
           fi
 
-      - name: 🔐 Restore OpenBao from the R2 snapshot mirror
+      - name: 🔐 Install age to open the locked OpenBao keys
         if: ${{ inputs.restore }}
+        env:
+          AGE_VERSION: v1.3.2
+          AGE_SHA256: cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
         run: |
           set -euo pipefail
-          : "${dr_full_backup_name:?A completed full backup is required}"
+          tools="$RUNNER_TEMP/openbao-unseal-copy-tools"
+          mkdir -p "$tools"
+          age_archive="$RUNNER_TEMP/openbao-unseal-copy-age.tar.gz"
+          curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-redirs 3 \
+            --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 \
+            "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz" -o "$age_archive"
+          printf '%s  %s\n' "$AGE_SHA256" "$age_archive" | sha256sum --check
+          tar -xzf "$age_archive" -C "$RUNNER_TEMP" age/age age/age-keygen
+          install -m 0755 "$RUNNER_TEMP/age/age" "$tools/age"
+          install -m 0755 "$RUNNER_TEMP/age/age-keygen" "$tools/age-keygen"
+          aws --version >/dev/null
+          printf '%s\n' "$tools" >> "$GITHUB_PATH"
+
+      - name: 🔐 Restore OpenBao from the R2 snapshot mirror
+        if: ${{ inputs.restore }}
+        # The recovery bucket's credential and the recovery key open the locked
+        # copy of OpenBao's keys in the runner; neither reaches the cluster.
+        env:
+          RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
+          RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
+          OPENBAO_RECOVERY_AGE_KEY: ${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}
+        run: |
+          set +x
+          set -euo pipefail
 
           echo "::group::Fetch the newest pre-rebuild raft snapshot from R2"
           # The fresh vault holds the snapshot bucket's credential (re-seeded
@@ -596,6 +621,29 @@ jobs:
             echo "::error::The selected snapshot did not precede the rebuild."
             exit 1
           fi
+          echo "::endgroup::"
+
+          echo "::group::Open the locked copy of the keys that pairs with the snapshot"
+          # The snapshot opens with the keys that were current when it was
+          # taken: the newest locked copy named at or before the snapshot's own
+          # time. They are opened into private memory before anything is reset,
+          # and the bucket credential and recovery key leave the environment.
+          if [[ $(findmnt -n -o FSTYPE --target /dev/shm) != tmpfs ]]; then
+            echo "::error::No private memory directory for the OpenBao keys."
+            exit 1
+          fi
+          keys=$(mktemp -d /dev/shm/openbao-unseal-copy.XXXXXXXX)
+          trap 'rm -rf "$keys"' EXIT
+          snapshot_time=${snapshot_name#openbao-}
+          snapshot_time=${snapshot_time%.snap}
+          if ! bash scripts/open-openbao-unseal-copy.sh "$keys" "$snapshot_time"; then
+            echo "::error::No locked copy of the OpenBao keys opened for snapshot $snapshot_name."
+            exit 1
+          fi
+          unset RECOVERY_R2_ACCESS_KEY_ID RECOVERY_R2_SECRET_ACCESS_KEY OPENBAO_RECOVERY_AGE_KEY
+          echo "::endgroup::"
+
+          echo "::group::Bind the selected snapshot"
           # Create the selection before resetting any vault data. The normal
           # vault-config Job reads the exact immutable object into both
           # snapshot init containers instead of rediscovering the newest file.
@@ -616,48 +664,35 @@ jobs:
           kubectl -n openbao delete configmap dr-r2-target --ignore-not-found
           echo "::endgroup::"
 
-          echo "::group::Restore the pre-incident openbao-unseal Secret from the Velero backup"
+          echo "::group::Recreate the openbao-unseal Secret from the locked copy"
           # Suspend the HelmRelease first so drift detection cannot fight the
           # scale-down below.
           kubectl -n openbao patch helmrelease openbao --type merge -p '{"spec":{"suspend":true}}'
           kubectl -n openbao scale statefulset openbao --replicas=0
           kubectl -n openbao wait pod -l app.kubernetes.io/name=openbao \
             --for=delete --timeout=5m || true
-          # The fresh vault's keys are useless; deleting them lets the Velero
-          # restore bring back the pair that matches the snapshot.
+          # The fresh vault's keys are useless; replace them with the pair that
+          # matches the snapshot. The values travel from the private files to
+          # the API through a pipe and are never printed.
           kubectl -n openbao delete secret openbao-unseal --ignore-not-found
-          kubectl -n velero create -f - <<EOF
-          apiVersion: velero.io/v1
-          kind: Restore
-          metadata:
-            name: dr-openbao-secrets-${GITHUB_RUN_ID}
-            namespace: velero
-          spec:
-            backupName: ${dr_full_backup_name}
-            includedNamespaces:
-              - openbao
-            includedResources:
-              - secrets
-          EOF
-          phase=""
-          for i in $(seq 1 60); do
-            phase=$(kubectl -n velero get restores.velero.io "dr-openbao-secrets-${GITHUB_RUN_ID}" -o jsonpath='{.status.phase}' 2>/dev/null || true)
-            case "${phase}" in
-              Completed|PartiallyFailed) break ;;
-              Failed) break ;;
-              *) sleep 5 ;;
-            esac
-          done
-          if [[ "$phase" != Completed && "$phase" != PartiallyFailed ]] ||
-            ! kubectl -n openbao get secret openbao-unseal -o json |
-              jq -e --arg restore "dr-openbao-secrets-${GITHUB_RUN_ID}" '
-                .metadata.labels["velero.io/restore-name"]==$restore and
-                (.data["unseal-key"] | type=="string" and length>0) and
-                (.data["root-token"] | type=="string" and length>0)
-              ' >/dev/null; then
-            echo "::error::Both original OpenBao keys must come from this restore before resetting the data PVCs."
+          kubectl -n openbao create secret generic openbao-unseal \
+            --from-file=unseal-key="$keys/unseal-key" --from-file=root-token="$keys/root-token" \
+            --dry-run=client -o yaml | kubectl apply -f -
+          # Compare digests computed in the runner, never the values themselves.
+          stored_digest() {
+            kubectl -n openbao get secret openbao-unseal -o json |
+              jq -e -j --arg key "$1" '
+                select(.metadata.deletionTimestamp == null) | .data[$key] |
+                select(type == "string" and length > 0) | @base64d
+              ' | sha256sum | cut -d ' ' -f 1
+          }
+          opened_digest() { sha256sum <"$keys/$1" | cut -d ' ' -f 1; }
+          if ! unseal_digest=$(stored_digest unseal-key) || ! root_digest=$(stored_digest root-token) ||
+            [[ "$unseal_digest" != "$(opened_digest unseal-key)" || "$root_digest" != "$(opened_digest root-token)" ]]; then
+            echo "::error::Both original OpenBao keys must be stored from the locked copy before resetting the data PVCs."
             exit 1
           fi
+          rm -rf "$keys"
           echo "::endgroup::"
 
           echo "::group::Reset the fresh vault and trigger the automated snapshot restore"
