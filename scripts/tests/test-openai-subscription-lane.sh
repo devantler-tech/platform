@@ -155,10 +155,11 @@ seed "${first}"
 [[ ! -e "${work}/data/store/seeded-sha" && -s "${work}/data/seeded-sha" ]] || fail 'the seed record is missing or within the runs'\'' reach'
 [[ "$(find "${work}/data/store/sign-in/auth.json" -perm 600)" != '' ]] || fail 'the seeded sign-in is not private'
 
+# Start a store and print its address. It runs in a command substitution, so the caller registers
+# the container for cleanup.
 serve() {
   local name="$1" data="$2"
   shift 2
-  containers+=("${name}")
   docker run -d --name "${name}" --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp --cap-drop ALL \
     --security-opt no-new-privileges --mount "type=bind,src=${data},dst=/data" -p 127.0.0.1::8080 \
     "${store_image}" "$@" >/dev/null
@@ -175,6 +176,7 @@ serve() {
   fail "the store ${name} did not answer after ${attempt} tries: $(docker logs "${name}" 2>&1 | tail -c 600)"
 }
 suffix="$$-${RANDOM}"
+containers+=("openai-sign-in-${suffix}" "openai-memory-${suffix}")
 sign_in_url="$(serve "openai-sign-in-${suffix}" "${work}/data" "${store_args[@]}")"
 memory_url="$(serve "openai-memory-${suffix}" "${work}/memory" serve webdav /data --addr=:8080)"
 # The store asks for no credential, and takes the placeholder lane-state always sends.
