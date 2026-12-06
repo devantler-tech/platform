@@ -25,12 +25,17 @@ spec:
           # running, so the paused replica's disk fills with replaced parts at
           # its merge rate, about 14 GB an hour (measured in December 2026). A
           # watchdog started by the pre hook therefore resumes cleanup as soon
-          # as less than 15% of the disk is free. It also resumes cleanup after
-          # four hours (the file-system backup timeout) if the post hook never
-          # runs, for example because Velero restarted mid-backup. A read cut
-          # short this way can fail as before. SYSTEM STOP CLEANUP only lasts
-          # until the server restarts. A failed hook does not stop the backup,
-          # but Velero counts it as an error, so the backup ends
+          # as less than 15% of the disk is unreserved (free and not already
+          # reserved by a running merge or insert), or when it cannot read
+          # that. It also resumes cleanup after four hours (the file-system
+          # backup timeout) if the post hook never runs, for example because
+          # Velero restarted mid-backup. A read cut short this way can fail as
+          # before. The post hook resumes cleanup and then leaves a marker that
+          # stops the watchdog. The marker lives in the pod's config emptyDir,
+          # which the volume policy never backs up and which goes away with the
+          # pod, as SYSTEM STOP CLEANUP lasts only until the server restarts.
+          # Each query is tried three times. A failed hook does not stop the
+          # backup, but Velero counts it as an error, so the backup ends
           # PartiallyFailed.
           hooks:
             resources:
@@ -52,17 +57,27 @@ spec:
                         - -c
                         - |
                           set -eu
-                          query() { /usr/bin/clickhouse client --host=127.0.0.1 --port=9000 --user=default --query "$1"; }
+                          marker=/config/velero-cleanup-resumed
+                          query() {
+                            attempt=1
+                            until /usr/bin/clickhouse client --host=127.0.0.1 --port=9000 --user=default --query "$1"; do
+                              [ "$attempt" -lt 3 ] || return 1
+                              attempt=$((attempt + 1))
+                              sleep 5
+                            done
+                          }
+                          # A marker left by an earlier night must not stop this watchdog.
+                          rm -f "$marker"
                           query 'SYSTEM STOP CLEANUP'
                           (
-                            # Every 15 seconds for at most four hours.
+                            # Every 15 seconds for at most four hours, until the post hook has resumed cleanup.
                             checks=960
-                            while [ "$checks" -gt 0 ] &&
-                              [ "$(query "SELECT intDiv(free_space * 100, total_space) FROM system.disks WHERE name = 'default'")" -ge 15 ]; do
+                            while [ "$checks" -gt 0 ] && [ ! -e "$marker" ] &&
+                              [ "$(query "SELECT intDiv(unreserved_space * 100, total_space) FROM system.disks WHERE name = 'default'")" -ge 15 ]; do
                               sleep 15
                               checks=$((checks - 1))
                             done
-                            query 'SYSTEM START CLEANUP'
+                            [ -e "$marker" ] || query 'SYSTEM START CLEANUP'
                           ) </dev/null >/dev/null 2>&1 &
                       onError: Continue
                       timeout: 1m
@@ -70,13 +85,22 @@ spec:
                   - exec:
                       container: clickhouse-server
                       command:
-                        - /usr/bin/clickhouse
-                        - client
-                        - --host=127.0.0.1
-                        - --port=9000
-                        - --user=default
-                        - --query
-                        - SYSTEM START CLEANUP
+                        - /bin/sh
+                        - -c
+                        - |
+                          set -eu
+                          marker=/config/velero-cleanup-resumed
+                          query() {
+                            attempt=1
+                            until /usr/bin/clickhouse client --host=127.0.0.1 --port=9000 --user=default --query "$1"; do
+                              [ "$attempt" -lt 3 ] || return 1
+                              attempt=$((attempt + 1))
+                              sleep 5
+                            done
+                          }
+                          query 'SYSTEM START CLEANUP'
+                          # Only once cleanup has resumed. Without the marker the watchdog keeps checking until its four hours run out.
+                          touch "$marker" 2>/dev/null || true
                       onError: Continue
                       timeout: 1m
       # OpenBao needs its recovery keys even when a volume upload makes the

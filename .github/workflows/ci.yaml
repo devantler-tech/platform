@@ -2920,8 +2920,9 @@ jobs:
         if: needs.changes.outputs.k8s == 'true'
         # ClickHouse deletes replaced data parts while Velero reads its volume,
         # and one vanished file cancels the whole volume backup (#4869). Pins the
-        # hooks that pause that cleanup per replica and runs the pre hook against
-        # a stub client, so its resume timer cannot hold the exec open.
+        # hooks that pause that cleanup per replica and runs both hooks against
+        # a stub client: the watchdog must not hold the exec open, must resume
+        # cleanup on low space, and must stop once the post hook has resumed it.
         run: |
           shellcheck scripts/tests/test-velero-clickhouse-cleanup-hooks.sh
           bash scripts/tests/test-velero-clickhouse-cleanup-hooks.sh
