@@ -151,6 +151,43 @@ func TestTheRefreshedSignInIsSavedWhateverTheOutcome(t *testing.T) {
 	}
 }
 
+// The driver stops the process seconds after a turn's last frame, so a failed
+// turn's frame reaches it only once the refreshed sign-in is saved and released.
+func TestAFailedTurnIsReportedAfterTheSignInIsSaved(t *testing.T) {
+	f := newSignInFixture(t, storedSignIn)
+	failed := strings.Replace(emitNativeCompletion,
+		`"turn":{"id":"main","status":"completed"}`, `"turn":{"id":"main","status":"failed"}`, 1)
+	output := &loggedWriter{log: f.log}
+	args := []string{"--codex-stdio", "--sign-in", f.signIn.url, "sh", "-ec", refreshSignIn + failed}
+	err := run(t.Context(), f.memory.url, args, strings.NewReader(nativeStart), output, io.Discard)
+	if err != nil || !strings.Contains(output.String(), `"status":"failed"`) {
+		t.Fatalf("err=%v, want the failed turn passed on (reported: %v)", err, strings.Contains(output.String(), `"status":"failed"`))
+	}
+	got := f.log.list()
+	reported := slices.Index(got, "output")
+	if reported < 0 || slices.Index(got, "sign-in save") > reported || slices.Index(got, "sign-in release") > reported ||
+		slices.Index(got, "sign-in save") < 0 || slices.Index(got, "sign-in release") < 0 {
+		t.Fatalf("got %q, want the sign-in saved and released before the output", got)
+	}
+}
+
+// loggedWriter records in the run's event log when the failed turn is passed on.
+type loggedWriter struct {
+	bytes.Buffer
+	log    *eventLog
+	logged bool
+}
+
+func (w *loggedWriter) Write(p []byte) (int, error) {
+	if !w.logged && bytes.Contains(p, []byte(`"status":"failed"`)) {
+		w.logged = true
+		w.log.mu.Lock()
+		w.log.events = append(w.log.events, "output")
+		w.log.mu.Unlock()
+	}
+	return w.Buffer.Write(p)
+}
+
 func TestASignInCodexDidNotRefreshIsNotSaved(t *testing.T) {
 	for _, test := range []struct {
 		name, change string

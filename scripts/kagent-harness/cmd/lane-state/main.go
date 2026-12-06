@@ -178,11 +178,14 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 		return signInKept
 	}
 	if !success {
+		// The driver stops the process within seconds of a turn's last frame,
+		// so the sign-in Codex may have refreshed is saved before it is passed on.
+		closed := signIn.close(ctx)
 		if len(terminal) != 0 {
 			_, writeErr := stdout.Write(terminal)
-			return errors.Join(processErr, writeErr)
+			return errors.Join(processErr, closed, writeErr)
 		}
-		return processErr
+		return errors.Join(processErr, closed)
 	}
 	if processErr != nil {
 		return processErr
