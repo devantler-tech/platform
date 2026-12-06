@@ -17,8 +17,21 @@ spec:
         runAsNonRoot: true
         runAsUser: 10001
         runAsGroup: 10001
+        fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
+      volumes:
+        - name: database-auth
+          secret:
+            secretName: testkube-db-app
+            defaultMode: 288 # 0440 so the non-root readiness process can read it.
+            items:
+              - key: pgpass
+                path: pgpass
+        - name: database-runtime
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
       containers:
         - name: postgres-ready
           image: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:bd21f0fc02b23e32e05f17102d6facd6c55c5fcde38687b2c1ccbeebd306788f
@@ -26,6 +39,10 @@ spec:
           command: ["/bin/sh", "-ec"]
           args:
             - |
+              # libpq requires a password file that only its owner can read.
+              umask 077
+              trap 'rm -f "$PGPASSFILE"' EXIT
+              cat /credentials/pgpass >"$PGPASSFILE"
               # Testkube attempts its database migrations when the API starts.
               for attempt in $(seq 1 60); do
                 if psql -X --no-password --set=ON_ERROR_STOP=1 --command='SELECT 1' >/dev/null 2>&1; then
@@ -41,19 +58,19 @@ spec:
             - name: PGDATABASE
               value: testkube
             - name: PGUSER
-              valueFrom:
-                secretKeyRef:
-                  name: testkube-db-app
-                  key: username
-            - name: PGPASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: testkube-db-app
-                  key: password
+              value: testkube
+            - name: PGPASSFILE
+              value: /runtime/pgpass
             - name: PGSSLMODE
               value: require
             - name: PGCONNECT_TIMEOUT
               value: "3"
+          volumeMounts:
+            - name: database-auth
+              mountPath: /credentials
+              readOnly: true
+            - name: database-runtime
+              mountPath: /runtime
           resources:
             requests:
               cpu: 20m
