@@ -37,7 +37,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: contract-probe
-          image: ghcr.io/devantler-tech/khoist:9.0.15@sha256:e19eebc960af47442b583ff547fcf1ecef80cc574c1825599485fc93669a7764
+          image: ghcr.io/devantler-tech/khoist:10.0.0@sha256:c7926b4ae1dd6efaf41926b049697abef635efccf760e2ec00380816d721a006
           imagePullPolicy: IfNotPresent
           command:
             - /contract-probe
