@@ -5,6 +5,13 @@ import (
 	"testing"
 )
 
+func TestClickHouseStagingClaimIsExcludedFromVelero(t *testing.T) {
+	claim := corootClickHouseStagingClaim("12345678901", strings.Repeat("a", 40))
+	if text(claim, "metadata", "labels", "velero.io/exclude-from-backup") != "true" {
+		t.Fatal("Velero can snapshot the empty migration claim and reserve another copy of its storage")
+	}
+}
+
 func TestClickHouseStageConfirmationChecksOperationAndOrdinal(t *testing.T) {
 	input := map[string]string{
 		"LONGHORN_V2_OPERATION": corootClickHouseStageOperation,
