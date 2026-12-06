@@ -1,17 +1,18 @@
-# The subscription's gVisor workers, apart from the API-credit lane's, so a run
-# of one never waits for or shares a worker with the other. One worker holds one
-# run: two let the Improver start while an Engineer run is still under way.
+# The gVisor workers of every provider's scheduled runs but the API-credit
+# lane's (claude-api/worker-pool.yaml). One worker holds one run, so three let
+# the Engineer and the Improver of two providers overlap without waiting long.
+# A worker holds no credential: the gateway adds each Agent's own at egress.
 apiVersion: ate.dev/v1
 kind: WorkerPool
 metadata:
-  name: claude-engineer
+  name: agent-workers
   namespace: agentic-engineer
   # kagent selects an externally managed pool's workers by these two labels.
   labels:
-    kagent.dev/worker-pool-name: claude-engineer
+    kagent.dev/worker-pool-name: agent-workers
     kagent.dev/worker-pool-namespace: agentic-engineer
 spec:
-  replicas: 2
+  replicas: 3
   workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.0
   sandboxClasses:
     - name: gvisor

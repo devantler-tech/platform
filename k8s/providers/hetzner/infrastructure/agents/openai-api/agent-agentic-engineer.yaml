@@ -1,0 +1,15 @@
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: agentic-engineer-openai-api
+  namespace: agentic-engineer
+spec:
+  template:
+    ref:
+      name: openai-api
+  harnessRef:
+    name: openai-api
+  egressPolicyRefs:
+    - name: github
+    - name: cluster-reader
+    - name: agentic-engineer-lane-store

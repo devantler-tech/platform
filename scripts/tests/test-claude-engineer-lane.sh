@@ -60,7 +60,7 @@ image="$(object Harness claude-subscription | jq -er '.spec.workload.image')"
 object Harness claude-subscription | holds 'the harness does not use the pinned image, the subscription settings and both role stores' '
   .spec.workload == {"image": $image}
   and ($image | test("^ghcr[.]io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}$"))
-  and .spec.substrate == {"workerPoolRef": {"name": "claude-engineer"},
+  and .spec.substrate == {"workerPoolRef": {"name": "agent-workers"},
     "snapshotPolicy": {"location": "gs://ate-snapshots/claude-subscription/"}}
   and (.spec.env | length) == 8
   and (.spec.env | map({(.name): .value}) | add | .LANE_MEMORY_STORE_BINDINGS |= fromjson) == {

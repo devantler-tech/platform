@@ -1,0 +1,33 @@
+# Codex on the OpenAI API, for both roles, on the platform's Codex image: kagent's
+# Codex harness with the portfolio's tools, the read-only cluster view and the
+# memory wrapper. The wrapper finds each run's Agent in the identity kagent
+# stamps on it, and from LANE_MEMORY_STORE_BINDINGS that Agent's role and the
+# role's store, the one every provider of the role shares (../role-stores/).
+#
+# GH_TOKEN is a placeholder, not a credential: gh sends it in the Authorization
+# header and Substrate's gateway replaces it with the role's GitHub token.
+apiVersion: api.kagent.dev/v1alpha3
+kind: Harness
+metadata:
+  name: openai-api
+  namespace: agentic-engineer
+spec:
+  codex: {}
+  workload:
+    image: ghcr.io/devantler-tech/platform-kagent-codex-harness@sha256:d887f808adfe26fe2ca7b69664bfec14aabbdb786d0eca822cabe22d1bf0b4cb
+  substrate:
+    workerPoolRef:
+      name: agent-workers
+    snapshotPolicy:
+      location: gs://ate-snapshots/openai-api/
+  env:
+    - name: GH_TOKEN
+      value: kagent-credential-injected
+    - name: KUBECONFIG
+      value: /opt/kagent-lane/kubeconfig
+    - name: LANE_MEMORY_STORE_BINDINGS
+      value: >-
+        [
+          {"agent":"agentic-engineer/agentic-engineer-openai-api","role":"agentic-engineer","origin":"http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080"},
+          {"agent":"agentic-engineer/agent-improver-openai-api","role":"agent-improver","origin":"http://agent-improver-lane-store.agentic-engineer.svc.cluster.local:8080"}
+        ]
