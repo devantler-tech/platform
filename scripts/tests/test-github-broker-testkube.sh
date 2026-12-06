@@ -50,13 +50,12 @@ yq -N -o=json '.' "$workflow" |
     and .jobs.smoke.permissions == {"contents":"read","id-token":"write"}
     and (.jobs.smoke.if | contains("github.ref == '\''refs/heads/main'\''"))
     and ([.jobs.smoke.steps[].run? | select(. != null)] | any(contains("run-github-broker-e2e.sh")))
-    and ([.jobs.smoke.steps[] | select(.run | . != null and contains("stop-runner.sh")) | .if] == ["always()"])
+    and ([.jobs.smoke.steps[] | select(.run == "kind delete cluster --name platform-testkube") | .if] == ["always()"])
   ' >/dev/null
 
-yq -N -er 'select(.kind == "ConfigMap") | .data["github-broker-smoke.sh"] | select(tag == "!!str" and length > 0)' \
-  "$scratch/manifests.yaml" >"$scratch/github-broker-smoke.sh"
-bash -n "$scratch/github-broker-smoke.sh"
-shellcheck "$scratch/github-broker-smoke.sh" tests/testkube/run-github-broker-e2e.sh
+probe=tests/e2e/github-broker-smoke.sh
+bash -n "$probe"
+shellcheck "$probe" tests/testkube/run-github-broker-e2e.sh
 
 mkdir "$scratch/bin"
 cat >"$scratch/bin/curl" <<'STUB'
@@ -118,14 +117,14 @@ chmod +x "$scratch/bin/curl"
 printf 'fixture.header.signature\n' >"$scratch/oidc"
 export MOCK_RECEIPTS="$scratch/revocations"
 : >"$MOCK_RECEIPTS"
-PATH="$scratch/bin:$PATH" MOCK_MODE=success bash "$scratch/github-broker-smoke.sh" "$scratch/oidc" >"$scratch/pass"
+PATH="$scratch/bin:$PATH" MOCK_MODE=success bash "$probe" "$scratch/oidc" >"$scratch/pass"
 for verdict in scope=policy refusal=unmatched refusal=shape; do
   grep -Fxq "GITHUB_BROKER_SMOKE=PASS $verdict" "$scratch/pass"
 done
 test "$(cat "$MOCK_RECEIPTS")" = revoked
 
 : >"$MOCK_RECEIPTS"
-if PATH="$scratch/bin:$PATH" MOCK_MODE=excessive-scope bash "$scratch/github-broker-smoke.sh" "$scratch/oidc" >"$scratch/fail" 2>&1; then
+if PATH="$scratch/bin:$PATH" MOCK_MODE=excessive-scope bash "$probe" "$scratch/oidc" >"$scratch/fail" 2>&1; then
   printf '%s\n' 'The smoke accepted a token that covers more than one repository' >&2
   exit 1
 fi

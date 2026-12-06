@@ -5,9 +5,3 @@ namespace: testkube
 resources:
   - service-account.yaml
   - test-workflow.yaml
-configMapGenerator:
-  - name: github-broker-smoke
-    files:
-      - github-broker-smoke.sh
-    options:
-      disableNameSuffixHash: true

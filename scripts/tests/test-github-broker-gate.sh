@@ -177,8 +177,7 @@ named_elsewhere() {
       -e k8s/bases/infrastructure/cluster-security-exceptions/kustomization.yaml \
       -e k8s/bases/apps/tests/github-broker/kustomization.yaml \
       -e k8s/bases/apps/tests/github-broker/service-account.yaml \
-      -e k8s/bases/apps/tests/github-broker/test-workflow.yaml \
-      -e k8s/bases/apps/tests/github-broker/github-broker-smoke.sh || true
+      -e k8s/bases/apps/tests/github-broker/test-workflow.yaml || true
 }
 [[ -z "$(placeholders "${root}")" ]] || fail "the broker's files have a placeholder besides the domain: $(placeholders "${root}")"
 [[ -z "$(named_elsewhere "${root}")" ]] || fail "another file names the broker: $(named_elsewhere "${root}")"
