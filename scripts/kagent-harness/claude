@@ -37,6 +37,8 @@
 # reads it: a variable or helper could choose another provider, key, address,
 # proxy or certificate, and where a turn connects and how it bills stays this
 # wrapper's choice. A setting the project adds later must be added here too.
+# A change made after this check, by a process an earlier run left or by a
+# command of this run, is not seen; the README says so (What cannot be prevented).
 # A signed-in run, below, reads the project's settings, and of kagent's own
 # settings file only its hooks and permissions.
 #

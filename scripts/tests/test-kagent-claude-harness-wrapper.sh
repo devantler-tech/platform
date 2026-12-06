@@ -700,11 +700,17 @@ given_args="$(args merged)"
   fail "a run got other settings: ${given_args}"
 [[ "$(jq -cS . "${work}/merged/settings")" == '{"hooks":{"PreToolUse":[1]},"permissions":{"ask":["AskUserQuestion"]}}' ]] ||
   fail "more of kagent's settings than its hooks and permissions reached Claude Code: $(cat "${work}/merged/settings")"
-for given in '[{"hooks":{}}]' '"hooks"' '{"hooks":'; do
+[[ "$(find "${work}/merged/settings" -perm 600)" == "${work}/merged/settings" ]] || fail "others can read the run's settings"
+no_settings_copy() { [[ -z "$(find "${work}/tmp" -name 'lane-settings.*')" ]]; }
+eventually "a run left its copy of kagent's settings behind" no_settings_copy
+for given in '[{"hooks":{}}]' '"hooks"' '{"hooks":' '{} {}' 'null'; do
   printf '%s' "${given}" >"${work}/bad.json"
   call bad-settings "${sign_in}" -p --settings "${work}/bad.json"
   [[ "${status}" != 0 && ! -e "${work}/bad-settings/env" ]] || fail "a run started with kagent's settings ${given}"
 done
+call missing-settings "${sign_in}" -p --settings "${work}/missing.json"
+[[ "${status}" != 0 && ! -e "${work}/missing-settings/env" ]] || fail "a run started with kagent's settings missing"
+no_settings_copy || fail "a refused run left its copy of kagent's settings behind"
 call sources "${sign_in}" -p --setting-sources project --strict-mcp-config --model x --setting-sources user,project,local
 [[ "$(args sources)" == "-p|--model|x|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
   fail "a signed-in run reads the settings of another folder: $(args sources)"

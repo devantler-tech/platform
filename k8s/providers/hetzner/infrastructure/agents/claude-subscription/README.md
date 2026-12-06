@@ -3,8 +3,8 @@
 Claude Code in kagent, signed in with the subscription and never billed per token
 ([devantler-tech/monorepo#4940](https://github.com/devantler-tech/monorepo/issues/4940), ADR 0015). It
 has paused schedules for Agentic Engineer and Agent Improver. The original canary can be started by
-hand in kagent's UI for a bounded test. The subscription binding has read access to one repository
-and handles no client work or client data.
+hand in kagent's UI; it does only what its message asks. The subscription binding has read access
+to one repository and handles no client work or client data.
 
 ## Stop it
 
@@ -21,7 +21,8 @@ apart from the run (*What cannot be prevented*); for those, see *End the sign-in
 - **Billing:** the image's `claude` wrapper removes every variable that could choose an API key,
   another provider or another address, and refuses anything that is not a subscription sign-in. Of
   kagent's own settings file it passes on only the hooks and permissions, so no variable or key
-  helper there can bring one back. The key kagent requires is random, and the API-credit lane's
+  helper there can bring one back. The project's settings are checked the same way when a run
+  starts (*What cannot be prevented*). The key kagent requires is random, and the API-credit lane's
   proxy is not among the addresses the agent's sandbox reaches. Extra usage stays off in the
   account, so a limit stops a run.
 - **Network:** Substrate's gateway carries only what `agent.yaml` names: Anthropic, GitHub, the sign-in
@@ -31,9 +32,9 @@ apart from the run (*What cannot be prevented*); for those, see *End the sign-in
   token that can only read `devantler-tech/monorepo` and lives for an hour, so a run never holds it and
   cannot send a token it was handed.
 - **Commands:** a run works like the API-credit lane: Claude Code with its normal tools, the
-  monorepo's project settings and kagent's own settings file. Its commands can read the sign-in;
-  the maintainer chose that on 6 December 2026, as the form Anthropic documents for unattended runs.
-  What they reach is what the gateway allows.
+  monorepo's project settings, and the hooks and permissions of kagent's own settings file. Its
+  commands can read the sign-in; the maintainer chose that on 6 December 2026, as the form Anthropic
+  documents for unattended runs. What they reach is what the gateway allows.
 - **Sign-in:** a variable of Claude Code's own process, read from the store when the run starts. The
   store is in `kagent-credentials`, whose Secrets kagent has no right to read; only the store's pod
   mounts it, and only Substrate's gateway may connect to the store, for an agent whose egress policy
@@ -50,6 +51,11 @@ apart from the run (*What cannot be prevented*); for those, see *End the sign-in
 - Such a command can also start a process apart from the run, without the run's mark. Closing the switch
   and kagent's cancel do not end it: it keeps the sign-in and what the gateway allows, and a snapshot
   keeps it. *End the sign-in* takes the subscription from it; the rest lasts as long as its sandbox.
+- The project's settings are checked when a run starts, and Claude Code reads them a little later.
+  A process an earlier run left behind can change them in between, and a command can change them
+  during a run; whether Claude Code applies such a change then is not documented. A variable or key
+  helper put there could point a run at another key or address. No key of ours is in the sandbox,
+  and the sign-in can already leave as the first point says.
 - A request to Anthropic can ask its servers to fetch an address or call a tool. That is part of the
   one service the run cannot do without, so what a run knows could leave that way.
 - GitHub is a listed host. Today the run can only read there. Once it may write, what it knows can be
@@ -77,9 +83,10 @@ a run that was switched off ended, one with the switch closed was refused, and o
 every line. Its schedules stay paused until devantler-tech/platform#7312 starts them with the final
 Agents. From then on each scheduled run is the check: it ends with the outcome of the role's normal
 work, the account's usage page shows it on the subscription, and the API workspace shows nothing.
-Until then, a run started by hand in kagent's UI is checked the same way, but it runs the harness image
-pinned today, not this wrapper: the wrapper's launch is checked again on the first run after
-devantler-tech/platform#7312 pins the image it publishes.
+Until then, a run started by hand in kagent's UI has no role, so only the usage page and the API
+workspace check it, and it runs the harness image pinned today, not this wrapper: the wrapper's
+launch is checked again on the first run after devantler-tech/platform#7312 pins the image it
+publishes.
 
 ## End the sign-in
 
