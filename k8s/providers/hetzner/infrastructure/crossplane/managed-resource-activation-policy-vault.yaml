@@ -10,3 +10,4 @@ metadata:
 spec:
   activate:
     - policies.vault.vault.m.upbound.io
+    - authbackendroles.kubernetes.vault.m.upbound.io
