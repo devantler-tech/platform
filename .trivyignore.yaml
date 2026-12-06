@@ -122,6 +122,13 @@ misconfigurations:
     statement: >-
       The ConfigMap embeds the token-refresher script and Envoy configuration. Trivy matches the
       printf template that writes the fetched token to a file at runtime, not credential values.
+  - id: KSV-0109
+    paths:
+      - k8s/providers/hetzner/infrastructure/agents/model-proxy/config-map.yaml
+    statement: >-
+      The agents' shared model-proxy ConfigMap embeds its token-refresher script and Envoy
+      configuration. Trivy matches the printf template that writes the exchanged token to an
+      in-memory file at runtime, not credential values.
 
   # KSV-01010 "ConfigMap with sensitive content" is a SEPARATE check from KSV-0109 above, not that
   # check renumbered — verified with a with/without-ignorefile ablation rather than assumed. With

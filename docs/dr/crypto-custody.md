@@ -171,29 +171,30 @@ Practically the same — rebuild from zero. But this is *much* easier than
 the leak case because there is no time pressure to outrun the attacker, and
 the existing cluster keeps serving traffic until DNS cuts over.
 
-### The service-account signing key and the Anthropic federation
+### The service-account signing key and the model federations
 
 The cluster secret bundle also holds the key that signs every service-account
-token. One party outside the cluster trusts it: the Anthropic workload identity
-federation of the Agentic Engineer's kagent lane. Its federation rule trusts the
+token. Two parties outside the cluster trust it: the Anthropic and OpenAI workload
+identity federations of the agents' kagent lanes. Each trusts the
 cluster's issuer, `https://oidc.platform.devantler.tech`, with the issuer's public
-keys **registered inline**. Anthropic compares the issuer's name as text and
-fetches nothing, and each rule binds one issuer, so the registered name must be
+keys **registered inline**. Both compare the issuer's name as text and
+fetch nothing, and each rule or provider binds one issuer, so the registered name must be
 exactly the one the API server signs with
-(`talos/control-planes/accept-public-token-issuer.yaml`, first value). The lane's Anthropic proxy exchanges a
+(`talos/control-planes/accept-public-token-issuer.yaml`, first value). Each lane's model proxy exchanges a
 service-account token for each model access token, so the registered keys must
 match the cluster's.
 
-**When the two names differ** every exchange is rejected (HTTP 401). A running proxy
+**When the two names differ** every exchange is rejected (HTTP 401). A running Anthropic proxy
 stays ready, but one that starts anew never does, so the `apps` layer is not ready
 and every production deploy waits for it, the one that would fix the name too.
-Restore the registered name in the Claude Console first: the proxy then starts by
-itself and deploys go through again.
+Restore the registered name in the Claude Console first, then restart the proxy
+(step 4 below), and deploys go through again. The shared model proxy starts on a placeholder
+token instead, so an OpenAI rejection fails only the OpenAI model calls.
 
 **Re-register the issuer's keys after anything that replaces the cluster secret
 bundle:** a rebuild from zero, a restore into a new cluster, or a
-service-account key rotation. Until then every exchange is rejected and the lane
-makes no model calls, and the token broker refuses the platform's own workloads
+service-account key rotation. Until then every exchange is rejected and the lanes
+make no model calls, and the token broker refuses the platform's own workloads
 (below). GitHub's callers and everything inside the cluster go on.
 
 1. Read the issuer and its current keys with the maintainer's OIDC identity,
@@ -208,7 +209,19 @@ makes no model calls, and the token broker refuses the platform's own workloads
    that JWKS. The rule's subject
    (`system:serviceaccount:kagent-credentials:anthropic-federation`) and
    audience (`https://api.anthropic.com`) stay as they are.
-3. Confirm the anthropic-proxy's token refresher logs a successful exchange.
+3. In the OpenAI dashboard (Settings, Organization, Security, Workload Identity
+   Provider), replace the `platform` provider's uploaded keys with the same JWKS.
+   Its issuer and audience (`https://api.openai.com/v1`) and the mapping's subject
+   (`system:serviceaccount:kagent-credentials:model-proxy`) stay as they are.
+4. Restart both proxies, so each exchanges at once. After a rejection a refresher
+   waits for its next identity token, which can take most of an hour:
+
+   ```sh
+   kubectl -n kagent-credentials rollout restart deployment/anthropic-proxy deployment/model-proxy
+   ```
+
+5. Confirm each proxy's token refresher logs a successful exchange: the
+   anthropic-proxy's, and the model-proxy's `exchanged a rotated identity token`.
 
 **The token broker's gate pins the same public key**, as `local_jwks` of the
 `platform` provider in `k8s/providers/hetzner/apps/github-broker/server/config-map-gate.yaml`,
