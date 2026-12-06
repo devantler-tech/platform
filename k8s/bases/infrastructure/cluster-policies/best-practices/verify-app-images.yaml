@@ -225,8 +225,7 @@ spec:
           identities:
             - issuer: https://token.actions.githubusercontent.com
               subjectRegExp: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-alert-publisher\.yaml@refs/heads/main$
-    # Crossplane provider packages (provider-upjet-*, and the native
-    # provider-umami named exactly, monorepo#5328): the crossplane-contrib
+    # Crossplane provider packages (provider-upjet-*): the crossplane-contrib
     # reusable publish workflow they use cannot sign, so each provider repo
     # attaches the keyless signature in its own publish-provider-package.yml
     # follow-up job (provider-upjet-unifi#12), which is the workflow identity
@@ -235,7 +234,7 @@ spec:
     # pod is denied at admission (observed on prod 2026-07-02:
     # provider-upjet-unifi stuck 0/1, the whole UniFi Crossplane migration
     # stalled). Kept as a SEPARATE attestor, verified only against
-    # provider-upjet-* and provider-umami images in the validations below — folding it into
+    # provider-upjet-* images in the validations below — folding it into
     # publishapp would let a provider-workflow signature satisfy
     # verification for ANY app image (identities within one attestor are
     # OR'd per image).
@@ -261,7 +260,7 @@ spec:
         keyless:
           identities:
             - issuer: https://token.actions.githubusercontent.com
-              subjectRegExp: ^https://github\.com/devantler-tech/(provider-upjet-[a-z0-9-]+|provider-umami)/\.github/workflows/publish-provider-package\.yml@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$
+              subjectRegExp: ^https://github\.com/devantler-tech/provider-upjet-[a-z0-9-]+/\.github/workflows/publish-provider-package\.yml@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$
     # ksail images are signed by ksail's OWN release pipeline (cd.yaml). The
     # ref is pinned to the release-tag GRAMMAR, not merely to `v*`: cd.yaml
     # signs on any `v*` tag push and checks nothing about the tag itself, so a
@@ -282,9 +281,6 @@ spec:
         .filter(image, image.startsWith('ghcr.io/devantler-tech/') &&
           !image.startsWith('ghcr.io/devantler-tech/ksail') &&
           !image.startsWith('ghcr.io/devantler-tech/provider-upjet-') &&
-          image != 'ghcr.io/devantler-tech/provider-umami' &&
-          !image.startsWith('ghcr.io/devantler-tech/provider-umami:') &&
-          !image.startsWith('ghcr.io/devantler-tech/provider-umami@') &&
           image != 'ghcr.io/devantler-tech/world-at-ruin/zone' &&
           !image.startsWith('ghcr.io/devantler-tech/world-at-ruin/zone:') &&
           !image.startsWith('ghcr.io/devantler-tech/world-at-ruin/zone@') &&
@@ -553,14 +549,11 @@ spec:
         repository's dedicated main-branch publisher (keyless cosign)
     - expression: |-
         (images.containers + images.initContainers + images.ephemeralContainers)
-        .filter(image, image.startsWith('ghcr.io/devantler-tech/provider-upjet-') ||
-          image == 'ghcr.io/devantler-tech/provider-umami' ||
-          image.startsWith('ghcr.io/devantler-tech/provider-umami:') ||
-          image.startsWith('ghcr.io/devantler-tech/provider-umami@'))
+        .filter(image, image.startsWith('ghcr.io/devantler-tech/provider-upjet-'))
         .map(image, verifyImageSignatures(image, [attestors.publishprovider]))
         .all(e, e > 0)
       message: >-
-        Crossplane provider package image is not signed by its repo's
+        provider-upjet package image is not signed by its repo's
         publish-provider-package workflow from a release tag (keyless cosign)
     - expression: |-
         (images.containers + images.initContainers + images.ephemeralContainers)
