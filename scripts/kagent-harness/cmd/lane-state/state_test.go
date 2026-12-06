@@ -228,19 +228,45 @@ func TestTheWaitIsTheLeaseLength(t *testing.T) {
 }
 
 func TestCancellationEndsTheWaitForALease(t *testing.T) {
-	shortLeaseWait(t, time.Minute)
+	shortLeaseWait(t, time.Hour)
+	// A wait between attempts that ignored the cancellation would hold the run
+	// for this long, past kagent's grace period for ending it.
+	leaseRetry = time.Hour
 	store := newTestStore(t)
 	store.locked = true
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	marker := filepath.Join(t.TempDir(), "started")
+	started := time.Now()
 	err := run(ctx, store.url,
 		[]string{"sh", "-ec", `printf started >"$1"`, "lane-state-test", marker}, nil, io.Discard, io.Discard)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("got %v, want the cancellation", err)
 	}
+	if elapsed := time.Since(started); elapsed > 10*time.Second {
+		t.Fatalf("the wait ended %s after it started, want it to end at the cancellation", elapsed)
+	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) || store.releases != 0 {
 		t.Fatalf("agent started or the helper unlocked someone else's lease: %v", err)
+	}
+}
+
+// The last attempt falls at the end of the wait, so a lease freed between the
+// last full interval and the deadline is still taken.
+func TestTheLastAttemptIsAtTheEndOfTheWait(t *testing.T) {
+	shortLeaseWait(t, 600*time.Millisecond)
+	leaseRetry = 400 * time.Millisecond
+	store := newTestStore(t)
+	store.locked = true
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		store.mu.Lock()
+		store.locked = false
+		store.mu.Unlock()
+	}()
+	script := `printf '%s\n' '{"type":"result","subtype":"success"}'`
+	if err := run(context.Background(), store.url, []string{"sh", "-ec", script}, nil, io.Discard, io.Discard); err != nil {
+		t.Fatalf("got %v, want the lease taken at the end of the wait", err)
 	}
 }
 

@@ -26,9 +26,11 @@ var leaseTime = fmt.Sprintf("Second-%d", leaseLength/time.Second)
 
 // Every provider's Agent of one role shares the role's store. A run that finds
 // another run's lease waits for it, checking every leaseRetry, for the lease's
-// own length. By then a holder that stopped renewing has lost it, so a store
-// still busy is held by a live run that takes longer, or fenced for good by an
-// interrupted save. The store cannot say which, so the run fails.
+// own length, and then fails. A store still busy then is held by a live run that
+// takes longer, fenced for good by an interrupted save, or held by a run that
+// died after renewing: the lease lasts its length from the last renewal, and a
+// holder renews every two hours. The store cannot say which, and failing keeps
+// two runs from writing at once in all three.
 var (
 	leaseRetry = time.Minute
 	leaseWait  = leaseLength
