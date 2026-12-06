@@ -1,0 +1,172 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+)
+
+// The image links /etc/codex/requirements.toml, the one Codex configuration
+// layer above the provider kagent's driver names for each thread, to this file.
+// Only a run that signs in with a ChatGPT plan writes it: there it replaces the
+// driver's provider with OpenAI's own, which uses the sign-in. Every other Codex
+// run removes it, and Codex reads a missing file as no requirements.
+var codexRequirements = "/tmp/codex-requirements.toml"
+
+const signInRequirements = `# Written by lane-state for a run that signs in with a ChatGPT plan.
+[model_providers.kagent-openai]
+name = "OpenAI"
+wire_api = "responses"
+requires_openai_auth = true
+`
+
+// A sign-in file is a few kilobytes of tokens.
+const maxSignIn = 1 << 20
+
+// A Codex run of a provider that signs in with a plan holds the provider's one
+// sign-in for the whole run. Codex refreshes the sign-in in place, and the
+// refresh token it replaces can never be used again, so the sign-in it leaves
+// is saved back whatever the run's outcome, under the same lease.
+type signInSession struct {
+	lease    *stateLease
+	path     string
+	original []byte
+	notice   io.Writer
+	closed   bool
+}
+
+func openSignIn(ctx context.Context, address string, notice io.Writer) (session *signInSession, err error) {
+	home := os.Getenv("CODEX_HOME")
+	if home == "" || !filepath.IsAbs(home) {
+		return nil, errors.New("a run that signs in needs an absolute CODEX_HOME")
+	}
+	store, err := newSignInStore(address)
+	if err != nil {
+		return nil, err
+	}
+	lease, err := store.acquire(ctx, notice)
+	if err != nil {
+		store.client.CloseIdleConnections()
+		return nil, fmt.Errorf("take the sign-in lease: %w", err)
+	}
+	session = &signInSession{lease: lease, path: filepath.Join(home, "auth.json"), notice: notice}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, session.close(ctx))
+		}
+	}()
+	stored, err := store.read(ctx, maxSignIn)
+	if err != nil {
+		return session, fmt.Errorf("read the sign-in: %w", err)
+	}
+	if !isSignIn(stored) {
+		return session, errors.New("the store holds no ChatGPT sign-in")
+	}
+	session.original = stored
+	if err := writeNew(session.path, stored); err != nil {
+		return session, fmt.Errorf("restore the sign-in: %w", err)
+	}
+	if err := writeNew(codexRequirements, []byte(signInRequirements)); err != nil {
+		return session, fmt.Errorf("select the sign-in: %w", err)
+	}
+	return session, nil
+}
+
+// close saves a sign-in Codex refreshed, removes it and the requirements from
+// the run's files, and releases the lease. A save that fails keeps the lease,
+// endless once fenced, so no later run restores a refresh token that was
+// already spent. Calling it again does nothing.
+func (s *signInSession) close(ctx context.Context) error {
+	if s == nil || s.closed {
+		return nil
+	}
+	s.closed = true
+	defer s.lease.store.client.CloseIdleConnections()
+	// The run may have ended with a signal; the sign-in is saved all the same.
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+
+	// A sign-in that cannot be read or is no sign-in is not saved. If Codex had
+	// refreshed it, the stored one is spent either way, and keeping the lease
+	// would not bring the new one back.
+	current, readErr := readPrivate(s.path)
+	errs := errors.Join(removeFile(s.path), removeFile(codexRequirements))
+	if readErr != nil {
+		errs = errors.Join(fmt.Errorf("read the refreshed sign-in: %w", readErr), errs)
+	} else if s.original != nil && current != nil && !bytes.Equal(current, s.original) {
+		if !isSignIn(current) {
+			_, _ = fmt.Fprintln(s.notice, "lane-state: the sign-in changed into something that is not a sign-in; the store keeps the one it had")
+		} else {
+			if _, err := s.lease.refresh(cleanup, "Infinite"); err != nil {
+				return errors.Join(fmt.Errorf("fence the sign-in save: %w", err), errs)
+			}
+			if err := s.lease.put(cleanup, io.NewSectionReader(bytes.NewReader(current), 0, int64(len(current))), "application/json"); err != nil {
+				return errors.Join(fmt.Errorf("save the sign-in: %w", err), errs)
+			}
+		}
+	}
+	if err := s.lease.unlock(cleanup); err != nil {
+		errs = errors.Join(errs, fmt.Errorf("release the sign-in lease: %w", err))
+	}
+	return errs
+}
+
+// isSignIn reports whether data is a Codex sign-in that can refresh itself.
+func isSignIn(data []byte) bool {
+	var auth struct {
+		Tokens *struct {
+			RefreshToken string `json:"refresh_token"`
+		} `json:"tokens"`
+	}
+	return json.Unmarshal(data, &auth) == nil && auth.Tokens != nil && auth.Tokens.RefreshToken != ""
+}
+
+// writeNew replaces path with a private file holding data. It removes what is
+// there first, so it never writes through a link a run's command left there.
+func writeNew(path string, data []byte) (err error) {
+	if err := removeFile(path); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, file.Close()) }()
+	_, err = file.Write(data)
+	return err
+}
+
+// readPrivate reads a regular file, without following a link, or returns nil
+// when there is none.
+func readPrivate(path string) ([]byte, error) {
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, errors.Join(err, errors.New("not a regular file"))
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxSignIn+1))
+	if err == nil && len(data) > maxSignIn {
+		return nil, errors.New("larger than a sign-in")
+	}
+	return data, err
+}
+
+func removeFile(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}

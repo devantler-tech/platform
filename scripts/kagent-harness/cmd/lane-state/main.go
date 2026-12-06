@@ -24,7 +24,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "lane-state:", err)
 			os.Exit(1)
 		}
-		fmt.Printf("%s %s\n", binding.Role, binding.Origin)
+		fmt.Println(resolvedBinding(binding))
 		return
 	}
 	if len(os.Args) < 3 {
@@ -42,10 +42,17 @@ func main() {
 func run(ctx context.Context, address string, args []string, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 	runTurn := runClaude
 	var canary *apiCanary
+	codex, signInOrigin := false, ""
 	if len(args) > 0 {
 		switch args[0] {
 		case "--codex-stdio":
-			runTurn, args = runCodex, args[1:]
+			runTurn, args, codex = runCodex, args[1:], true
+			if len(args) > 0 && args[0] == "--sign-in" {
+				if len(args) < 2 || args[1] == "" {
+					return errors.New("--sign-in requires the sign-in store's origin")
+				}
+				signInOrigin, args = args[1], args[2:]
+			}
 		case "--claude-api-canary":
 			now := time.Now()
 			canary, err = newAPICanary(os.Getenv("LANE_CLAUDE_API_CANARY_STARTS"), now)
@@ -70,6 +77,20 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 		return err
 	}
 	defer store.client.CloseIdleConnections()
+
+	// A run takes its provider's sign-in before its role's memory, so no two
+	// runs each hold one and wait for the other.
+	var signIn *signInSession
+	if signInOrigin != "" {
+		if signIn, err = openSignIn(ctx, signInOrigin, stderr); err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, signIn.close(ctx)) }()
+	} else if codex {
+		if err := removeFile(codexRequirements); err != nil {
+			return fmt.Errorf("remove the sign-in requirements: %w", err)
+		}
+	}
 
 	lease, err := store.acquire(ctx, stderr)
 	if err != nil {
@@ -122,19 +143,39 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 	processCtx, cancelProcess := context.WithCancel(ctx)
 	defer cancelProcess()
 	keepCtx, stopKeeping := context.WithCancel(ctx)
-	leaseResult := make(chan error, 1)
-	go func() {
-		err := keepLease(keepCtx, lease)
-		leaseResult <- err
-		if err != nil {
-			cancelProcess()
+	keep := func(lease *stateLease) <-chan error {
+		result := make(chan error, 1)
+		if lease == nil {
+			result <- nil
+			return result
 		}
-	}()
+		go func() {
+			err := keepLease(keepCtx, lease)
+			result <- err
+			if err != nil {
+				cancelProcess()
+			}
+		}()
+		return result
+	}
+	leaseResult := keep(lease)
+	var signInLease *stateLease
+	if signIn != nil {
+		signInLease = signIn.lease
+	}
+	signInResult := keep(signInLease)
 	terminal, success, processErr := runTurn(processCtx, args, stdin, stdout, stderr, workspace)
 	stopKeeping()
-	if err := <-leaseResult; err != nil {
+	memoryKept, signInKept := <-leaseResult, <-signInResult
+	if signInKept != nil {
+		signInKept = fmt.Errorf("keep sign-in lease: %w", signInKept)
+	}
+	if memoryKept != nil {
 		release = false
-		return fmt.Errorf("keep state lease: %w", err)
+		return errors.Join(fmt.Errorf("keep state lease: %w", memoryKept), signInKept)
+	}
+	if signInKept != nil {
+		return signInKept
 	}
 	if !success {
 		if len(terminal) != 0 {
@@ -173,6 +214,10 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 
 	release = false
 	if err := unlock(); err != nil {
+		return err
+	}
+	// A run reports success only once the sign-in it refreshed is saved.
+	if err := signIn.close(ctx); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
