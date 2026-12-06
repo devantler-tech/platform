@@ -66,7 +66,7 @@ case "${1}" in
                  metadata:{name:"claude", uid:$uid, labels:{"kustomize.toolkit.fluxcd.io/namespace":"flux-system",
                                                             "kustomize.toolkit.fluxcd.io/name":"infrastructure"}}} |
                 if $test=="unowned-protection" then del(.metadata.labels)
-                elif $test=="still-protected-protection" or $test=="blocked-still-protected-protection" then
+                elif $test=="still-protected-protection" or ($test|endswith("-still-protected-protection")) then
                   .metadata.annotations={"kustomize.toolkit.fluxcd.io/prune":"disabled"}
                 else . end' |
                 "${REAL_KUBECTL}" patch --local --type=merge -p '{}' -f - -o "${@: -1}"
@@ -118,7 +118,7 @@ case "${1}" in
                 (if $test=="missing-store" and $stage=="infrastructure" then
                   {id:"agentic-engineer_role-store__Service"}
                 elif ($test=="previous-owner-protection" or $test=="apps-duplicate-existing-protection" or
-                  $test=="blocked-duplicate-protection") and $stage=="apps" then
+                  ($test|endswith("-duplicate-protection"))) and $stage=="apps" then
                   {id:"agentic-engineer_claude_api.kagent.dev_Harness"}
                 elif ($test|endswith("protection")) and $stage=="infrastructure" then
                   {id:"agentic-engineer_claude_api.kagent.dev_Harness"}
@@ -141,6 +141,20 @@ case "${1}" in
                 if $test=="blocked-controller-health-no-healthy-protection" then . else
                   .status.conditions += [{type:"Healthy",status:"False",reason:"HealthCheckFailed",
                     observedGeneration:(if $test=="blocked-controller-health-stale-protection" then 1 else 2 end)}]
+                end
+              elif $test|startswith("blocked-infrastructure-") then
+                .status.observedGeneration=2 |
+                if $stage=="infrastructure-controllers" then
+                  .status.lastAppliedRevision=$revision |
+                  .status.conditions=[{type:"Ready",status:"True",
+                    observedGeneration:(if $test=="blocked-infrastructure-stale-controller-protection" then 1 else 2 end)}]
+                elif $stage=="infrastructure" then
+                  .status.lastAttemptedRevision=$revision |
+                  .status.conditions[0].reason="ReconciliationFailed" |
+                  .status.conditions[0].message=(if $test=="blocked-infrastructure-other-failure-protection"
+                    then "failed to get the resource client" else "Deployment/test/canary dry-run failed: admission denied" end)
+                else
+                  if $test=="blocked-infrastructure-apps-attempted-protection" then .status.lastAttemptedRevision=$revision else . end
                 end
               else . end
             else . end))}'
@@ -208,12 +222,17 @@ done
 
 verify before-publish blocked-apply-failed-protection
 verify after-reconcile already-released-protection
+verify before-publish blocked-infrastructure-dry-run-protection
+verify after-reconcile already-released-protection
 verify before-publish blocked-controller-health-settled-protection
 verify after-reconcile already-released-protection
 for bad in blocked-mixed-protection blocked-duplicate-protection blocked-stale-protection \
   blocked-unverified-protection blocked-non-dry-run-protection blocked-still-protected-protection \
   blocked-missing-store blocked-controller-health-no-healthy-protection \
-  blocked-controller-health-stale-protection; do
+  blocked-controller-health-stale-protection blocked-infrastructure-stale-controller-protection \
+  blocked-infrastructure-other-failure-protection blocked-infrastructure-apps-attempted-protection \
+  blocked-infrastructure-duplicate-protection blocked-infrastructure-still-protected-protection \
+  blocked-infrastructure-missing-store; do
   if verify before-publish "${bad}"; then
     printf 'Accepted invalid ownership evidence after a failed apply: %s\n' "${bad}" >&2
     exit 1

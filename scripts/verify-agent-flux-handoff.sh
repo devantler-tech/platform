@@ -53,38 +53,47 @@ inventory_owners() {
           .status.lastAttemptedRevision == $revision and
           ([.status.conditions[] | select(.observedGeneration == $generation and .status == "False" and
             .reason == "HealthCheckFailed") | .type] | sort) == ["Healthy", "Ready"];
-        # A controller root can fail before apply or after apply during
-        # health checks. In either case, both dependent roots must still
-        # report their common prior revision. This evidence is only for
-        # an already unprotected object that still has its settled owner.
-        def prior_inventories_after_controller_failure:
-          (map(.status.lastAppliedRevision) | unique) as $previous |
-          $allow_apps_health_failure and $verified_production_source and ($previous | length) == 1 and
-          ($previous[0] | type == "string" and test("^latest@sha256:[0-9a-f]{64}$")) and $previous[0] != $revision and
+        # A dry-run failure leaves the prior inventory in place. A controller
+        # health failure can also leave its dependents on the prior revision.
+        # Use these inventories only for live, already unprotected objects
+        # whose owner has already settled.
+        def prior_inventories_after_failure($failed_stage):
+          (map(select(.metadata.name == "apps"))[0].status.lastAppliedRevision) as $previous |
+          $allow_apps_health_failure and $verified_production_source and
+          ($previous | type == "string" and test("^latest@sha256:[0-9a-f]{64}$")) and $previous != $revision and
           all(.[];
             .metadata.generation as $generation |
+            .metadata.name as $stage |
             [.status.conditions[] | select(.type == "Ready")] as $ready_conditions |
             $ready_conditions[0] as $ready |
             .metadata.namespace == "flux-system" and .metadata.deletionTimestamp == null and (.spec.suspend // false) == false and
             .spec.sourceRef.kind == "OCIRepository" and .spec.sourceRef.name == "flux-system" and
             (.spec.sourceRef.namespace // "flux-system") == "flux-system" and $generation != null and
             ($ready_conditions | length) == 1 and
-            $ready.observedGeneration == $generation and $ready.status == "False" and
-            if .metadata.name == "infrastructure-controllers" then
-              .status.lastAttemptedRevision == $revision and
-              (($ready.reason == "ReconciliationFailed" and
-                ($ready.message | type == "string" and test("^[A-Za-z][A-Za-z0-9]*/[^[:space:]]+ dry-run failed:"))) or
-              ($ready.reason == "HealthCheckFailed" and .status.observedGeneration == $generation and
-                ([.status.conditions[] | select(.observedGeneration == $generation and .status == "False" and
-                  .reason == "HealthCheckFailed") | .type] | sort) == ["Healthy", "Ready"]))
+            $ready.observedGeneration == $generation and
+            if $stage == "infrastructure-controllers" and $failed_stage == "infrastructure" then
+              ready_inventory and .status.lastAttemptedRevision == $revision and .status.observedGeneration == $generation
             else
-              .status.lastAttemptedRevision == $previous[0] and $ready.reason == "DependencyNotReady"
+              .status.lastAppliedRevision == $previous and $ready.status == "False" and
+              if $stage == $failed_stage then
+                .status.lastAttemptedRevision == $revision and
+                (($ready.reason == "ReconciliationFailed" and
+                  ($ready.message | type == "string" and test("^[A-Za-z][A-Za-z0-9]*/[^[:space:]]+ dry-run failed:"))) or
+                ($stage == "infrastructure-controllers" and $ready.reason == "HealthCheckFailed" and
+                  .status.observedGeneration == $generation and
+                  ([.status.conditions[] | select(.observedGeneration == $generation and .status == "False" and
+                    .reason == "HealthCheckFailed") | .type] | sort) == ["Healthy", "Ready"]))
+              else
+                .status.lastAttemptedRevision == $previous and $ready.reason == "DependencyNotReady"
+              end
             end);
         .items |
         if (map(.metadata.name) | sort) == ["apps", "infrastructure", "infrastructure-controllers"] and
           all(.[]; (.status.inventory.entries | type == "array" and length > 0 and
             all(.[]; .id | type == "string" and length > 0))) and
-          (all(.[]; ready_inventory or apps_inventory_applied) or prior_inventories_after_controller_failure) then
+          (all(.[]; ready_inventory or apps_inventory_applied) or
+            prior_inventories_after_failure("infrastructure-controllers") or
+            prior_inventories_after_failure("infrastructure")) then
           map({key:.metadata.name, value:[.status.inventory.entries[].id]}) | from_entries
         else error("agent handoff requires current Flux inventories") end
       ' >"${inventories}" || return 1
