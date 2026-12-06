@@ -412,12 +412,12 @@ jobs:
         if: ${{ inputs.restore }}
         # The snapshots live in the bucket r2_recovery_bucket names, and
         # vault-snapshot-r2 reads its credential from its own OpenBao key,
-        # recovery/r2-credential. SOPS seeds only the shared credential, so a
-        # fresh vault holds no separate recovery credential and the fetch
-        # below could never authenticate. This writes it from the prod
-        # environment to that key in the fresh vault, which the restore below
-        # resets, and does nothing while r2_recovery_credential names the
-        # shared credential.
+        # recovery/r2-credential. A fresh vault's vault-config Job runs before
+        # anything holds the credential it copies there, so the fetch below
+        # could never authenticate. This writes that key in the fresh vault,
+        # which the restore below resets: from the shared credential the
+        # fresh vault holds while r2_recovery_credential names it, otherwise
+        # from the prod environment.
         env:
           RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
           RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
@@ -469,8 +469,7 @@ jobs:
 
           echo "::group::Fetch the newest pre-rebuild raft snapshot from R2"
           # The fresh vault holds the snapshot bucket's credential at
-          # recovery/r2-credential (copied by the vault-config Job from the
-          # SOPS-seeded shared credential, or written by the step above), so
+          # recovery/r2-credential (written by the step above), so
           # the vault-snapshot-r2 Secret (openbao/backup/external-secret.yaml)
           # is the in-cluster source — no credentials leave the cluster.
           kubectl -n openbao wait externalsecret/vault-snapshot-r2 \

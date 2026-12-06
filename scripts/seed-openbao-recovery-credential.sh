@@ -6,26 +6,30 @@
 # The snapshots live in the bucket r2_recovery_bucket names, and
 # vault-snapshot-r2 reads that bucket's credential from its own OpenBao key,
 # recovery/r2-credential, through a SecretStore whose role reads only that key.
-# The vault-config Job fills the key from the path r2_recovery_credential names
-# (variables-cluster over variables-base, as Flux substitutes them). SOPS seeds
-# only the shared credential, at infrastructure/backup/r2; while the setting
-# names that path nothing is written here, and the vault-config Job copies the
-# shared credential. Otherwise a fresh vault holds no copy, so the credential
-# comes from the GitHub prod environment. It is written to
-# recovery/r2-credential with the root token the vault-config Job stored, read
-# back and compared, and External Secrets is asked to sync again. The restore
-# that follows resets the fresh vault, so the write does not outlive the
-# rebuild.
+# The vault-config Job fills the key once from the path r2_recovery_credential
+# names (variables-cluster over variables-base, as Flux substitutes them), but
+# on a fresh vault that copy runs before anything has seeded the source, so this
+# script writes the key itself. Where the credential comes from follows the
+# setting:
+#   - the shared credential (infrastructure/backup/r2, which SOPS seeds): it is
+#     read from the fresh vault, and the GitHub prod environment's values are
+#     not used;
+#   - any other path: the bucket has a credential of its own, which a fresh
+#     vault does not hold, so it comes from the GitHub prod environment.
+# Either way it is checked, written to recovery/r2-credential with the root
+# token the vault-config Job stored, read back and compared, and External
+# Secrets is asked to sync again. The restore that follows resets the fresh
+# vault, so the write does not outlive the rebuild.
 #
 # Usage: seed-openbao-recovery-credential.sh <work dir>
 #   The work dir is a private tmpfs directory the caller removes. It reads:
-#   RECOVERY_R2_ACCESS_KEY_ID      recovery bucket credential
-#   RECOVERY_R2_SECRET_ACCESS_KEY
+#   RECOVERY_R2_ACCESS_KEY_ID      recovery bucket credential (not needed
+#   RECOVERY_R2_SECRET_ACCESS_KEY  while the setting names the shared one)
 #   and the cluster through the current kubeconfig context.
 # No value reaches a command line or the output: requests read the token and
-# the body from files in the work dir. Prints one result line:
-#   OPENBAO_RECOVERY_CREDENTIAL=SHARED path=<setting>   nothing to write
-#   OPENBAO_RECOVERY_CREDENTIAL=SEEDED path=<key>       written and read back
+# the body from files in the work dir, and write responses to files there.
+# Prints one result line:
+#   OPENBAO_RECOVERY_CREDENTIAL=SEEDED path=<key> source=shared|environment
 #   OPENBAO_RECOVERY_CREDENTIAL=UNVERIFIED stage=<stage> with exit 2
 set +x
 set -euo pipefail
@@ -48,7 +52,7 @@ cleanup() {
     kill "$forward_pid" 2>/dev/null || true
     wait "$forward_pid" 2>/dev/null || true
   fi
-  rm -f "$work/body.json" "$work/headers" "$work/unseal.json" "$work/response.json"
+  rm -f "$work/body.json" "$work/headers" "$work/unseal.json" "$work/response.json" "$work/source.json"
 }
 trap cleanup EXIT
 for tool in kubectl jq curl; do command -v "$tool" >/dev/null 2>&1 || fail; done
@@ -58,6 +62,12 @@ for tool in kubectl jq curl; do command -v "$tool" >/dev/null 2>&1 || fail; done
 jq -n '{data: {access_key_id: (env.RECOVERY_R2_ACCESS_KEY_ID // ""),
     secret_access_key: (env.RECOVERY_R2_SECRET_ACCESS_KEY // "")}}' >"$work/body.json" 2>/dev/null || fail
 unset RECOVERY_R2_ACCESS_KEY_ID RECOVERY_R2_SECRET_ACCESS_KEY
+
+# Both halves are required, and each must have the shape of an R2 key.
+valid_body() {
+  jq -e '.data | (.access_key_id | test("\\A[A-Za-z0-9]{20,64}\\z")) and
+      (.secret_access_key | test("\\A[A-Za-z0-9+/=]{32,128}\\z"))' "$work/body.json" >/dev/null 2>&1
+}
 
 # The effective setting, read the way Flux substitutes it.
 stage=configuration
@@ -73,14 +83,16 @@ if [[ -z $credential_path ]]; then
 fi
 [[ $credential_path =~ ^[a-z0-9]+([_-][a-z0-9]+)*(/[a-z0-9]+([_-][a-z0-9]+)*)*$ ]] || fail
 if [[ $credential_path == "$shared" ]]; then
-  printf 'OPENBAO_RECOVERY_CREDENTIAL=SHARED path=%s\n' "$credential_path"
-  exit 0
+  # The shared credential is read from the vault below; the environment's
+  # values are discarded here, unused.
+  source=shared
+  rm -f "$work/body.json"
+else
+  # An empty secret fails here, before anything connects.
+  source=environment
+  stage=input
+  valid_body || fail
 fi
-
-# Both halves are required; an empty secret fails here, before any write.
-stage=input
-jq -e '.data | (.access_key_id | test("\\A[A-Za-z0-9]{20,64}\\z")) and
-    (.secret_access_key | test("\\A[A-Za-z0-9+/=]{32,128}\\z"))' "$work/body.json" >/dev/null 2>&1 || fail
 
 stage=root-token
 kubectl -n openbao --request-timeout=25s get secret openbao-unseal -o json >"$work/unseal.json" 2>/dev/null || fail
@@ -106,24 +118,38 @@ for ((attempt = 0; attempt < 30; attempt++)); do
 done
 [[ $ready == true ]] || fail
 
-# One request to the credential's own KV v2 key; the header and the body are
-# files. Prints the HTTP status.
+# One request to a KV v2 key: request <GET|POST> <key> <response file>. The
+# header and the body are files. Prints the HTTP status.
 request() {
   local args=(--disable --silent --show-error --noproxy '*' --connect-timeout 5 --max-time 20
-    --max-filesize 1048576 --header "@$work/headers" --output "$work/response.json" --write-out '%{http_code}')
+    --max-filesize 1048576 --header "@$work/headers" --output "$3" --write-out '%{http_code}')
   if [[ $1 == POST ]]; then
     args+=(--request POST --data-binary "@$work/body.json")
   fi
-  curl "${args[@]}" "$address/v1/secret/data/$key" 2>/dev/null
+  curl "${args[@]}" "$address/v1/secret/data/$2" 2>/dev/null
 }
 
+if [[ $source == shared ]]; then
+  # Exactly the two fields of the shared credential the fresh vault holds, in
+  # the same request body the environment's values would have filled.
+  stage=source
+  status=$(request GET "$shared" "$work/source.json") || fail
+  [[ $status == 200 ]] || fail
+  jq '{data: {access_key_id: .data.data.access_key_id, secret_access_key: .data.data.secret_access_key}} |
+      select(.data | (.access_key_id | type == "string") and (.secret_access_key | type == "string"))' \
+    "$work/source.json" >"$work/body.json" 2>/dev/null || fail
+  rm -f "$work/source.json"
+  [[ -s $work/body.json ]] || fail
+  valid_body || fail
+fi
+
 stage=store
-status=$(request POST) || fail
+status=$(request POST "$key" "$work/response.json") || fail
 [[ $status == 200 ]] || fail
 jq -e '.data.version | type == "number" and . >= 1' "$work/response.json" >/dev/null 2>&1 || fail
 
 stage=readback
-status=$(request GET) || fail
+status=$(request GET "$key" "$work/response.json") || fail
 [[ $status == 200 ]] || fail
 jq -e --slurpfile want "$work/body.json" '.data.data == $want[0].data' "$work/response.json" >/dev/null 2>&1 || fail
 rm -f "$work/body.json" "$work/response.json"
@@ -131,4 +157,4 @@ rm -f "$work/body.json" "$work/response.json"
 stage=resync
 kubectl -n openbao --request-timeout=25s annotate externalsecret vault-snapshot-r2 \
   "force-sync=$(date -u +%Y-%m-%dT%H:%M:%SZ)" --overwrite >/dev/null 2>&1 || fail
-printf 'OPENBAO_RECOVERY_CREDENTIAL=SEEDED path=%s\n' "$key"
+printf 'OPENBAO_RECOVERY_CREDENTIAL=SEEDED path=%s source=%s\n' "$key" "$source"

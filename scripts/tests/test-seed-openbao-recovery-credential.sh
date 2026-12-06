@@ -3,14 +3,15 @@
 # in the rebuild workflow.
 #
 # The behaviour half runs the script unchanged against fake kubectl and curl
-# (and a jq wrapper that records its arguments): it writes the credential only
-# when the effective setting names a separate path, and then only to the
-# credential's own key, recovery/r2-credential, reads it back, asks External
-# Secrets to sync, fails closed at every stage, and never puts a value on a
-# command line or in its output. The wiring half reads dr-rebuild.yaml: the seed
-# step runs before the restore waits on vault-snapshot-r2, receives the
-# credential only through its own step environment, and the fetch reads the
-# recovery bucket. Mutated copies prove the wiring check is not vacuous.
+# (and a jq wrapper that records its arguments): it writes only the credential's
+# own key, recovery/r2-credential, from the shared credential the vault holds
+# when the effective setting names it and from the environment otherwise, reads
+# it back, asks External Secrets to sync, fails closed at every stage, and never
+# puts a value on a command line or in its output. The wiring half reads
+# dr-rebuild.yaml: the seed step runs before the restore waits on
+# vault-snapshot-r2, receives the credential only through its own step
+# environment, and the fetch reads the recovery bucket. Mutated copies of the
+# script and the workflow prove the checks are not vacuous.
 set -euo pipefail
 
 root_dir="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -32,9 +33,13 @@ for tool in jq yq base64; do command -v "$tool" >/dev/null 2>&1 || fail "$tool i
 readonly access='AKIDFIXTURE0123456789abcdefghijk'
 readonly secret='SecretFixture0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJ0123'
 readonly token='s.RootTokenFixture0123'
+# The shared credential the fake vault holds, distinct from the environment's.
+readonly shared_access='AKIDSHAREDFIXTURE0123456789abcdef'
+readonly shared_secret='SharedFixture9876543210zyxwvutsrqponmlkjihgfedcbaZYXWVU9876'
 # The setting names where the vault-config Job copies the credential from; the
 # script writes the credential's own key whatever separate path it names.
 readonly recovery_path='infrastructure/backup/recovery-r2'
+readonly shared_path='infrastructure/backup/r2'
 readonly key='recovery/r2-credential'
 real_jq="$(command -v jq)"
 readonly real_jq
@@ -91,7 +96,8 @@ case "$*" in
 esac
 EOF
 
-# OpenBao behind the port-forward: health, and one KV v2 entry.
+# OpenBao behind the port-forward: health, the shared credential (present or
+# broken as FAKE_SHARED says), and the credential's own KV v2 key.
 cat >"$bin/curl" <<'EOF'
 #!/usr/bin/env bash
 printf 'curl %s\n' "$*" >>"$FAKE_DIR/trace"
@@ -117,26 +123,44 @@ case $url in
     ;;
   http://127.0.0.1:38200/v1/secret/data/*)
     [[ $write_out == '%{http_code}' && -n $output && -f $header ]] || exit 3
-    printf '%s %s\n' "$method" "${url#http://127.0.0.1:38200/v1/secret/data/}" >>"$FAKE_DIR/requests"
+    path=${url#http://127.0.0.1:38200/v1/secret/data/}
+    printf '%s %s\n' "$method" "$path" >>"$FAKE_DIR/requests"
     if [[ $(cat "$header") != "X-Vault-Token: $FAKE_TOKEN"$'\n''Content-Type: application/json' ]]; then
       printf '{"errors":["permission denied"]}' >"$output"
       printf 403
       exit 0
     fi
-    case $method in
-      POST)
+    case $method:$path in
+      POST:recovery/r2-credential)
         [[ -f $body ]] || exit 3
         cp "$body" "$FAKE_DIR/stored.json"
         printf '{"data":{"created_time":"2026-12-05T00:00:00Z","version":1}}' >"$output"
         printf '%s' "${FAKE_STORE_STATUS:-200}"
         ;;
-      GET)
+      GET:recovery/r2-credential)
         if [[ -n ${FAKE_READBACK_DIFFERS:-} ]]; then
           printf '{"data":{"data":{"access_key_id":"other","secret_access_key":"other"},"metadata":{"version":1}}}' >"$output"
         else
           "$REAL_JQ" '{data: {data: .data, metadata: {version: 1}}}' "$FAKE_DIR/stored.json" >"$output"
         fi
         printf 200
+        ;;
+      GET:infrastructure/backup/r2)
+        # The shared credential carries a field beyond the two the copy takes.
+        case ${FAKE_SHARED:-present} in
+          present | malformed | invalid)
+            "$REAL_JQ" -n --arg broken "${FAKE_SHARED:-present}" '{data: {data: ({access_key_id: env.FAKE_SHARED_ACCESS,
+                secret_access_key: env.FAKE_SHARED_SECRET, endpoint: "fixture"} |
+              if $broken == "malformed" then del(.secret_access_key)
+              elif $broken == "invalid" then .access_key_id = "short" else . end),
+              metadata: {version: 3}}}' >"$output"
+            printf 200
+            ;;
+          empty) printf '{"data":{"data":null,"metadata":{"version":3}}}' >"$output" && printf 200 ;;
+          missing) printf '{"errors":[]}' >"$output" && printf 404 ;;
+          forbidden) printf '{"errors":["permission denied"]}' >"$output" && printf 403 ;;
+          *) exit 3 ;;
+        esac
         ;;
       *) exit 3 ;;
     esac
@@ -150,12 +174,15 @@ printf '#!/usr/bin/env bash\nexec /bin/sleep 0.1\n' >"$bin/sleep"
 chmod 0755 "$bin"/*
 
 # run_case <name> <exit status> <output line> [--unset-secrets] [VAR=value ...]
-# Defaults: the cluster names the separate path and both secrets are set.
+# Runs $subject, the script unless a mutation control swaps it. Defaults: the
+# cluster names the separate path and both secrets are set.
+subject=$script
 run_case() {
   local name=$1 want_status=$2 want_output=$3 status=0
   shift 3
   local environment=(PATH="$bin:$PATH" HOME="$tmp" FAKE_DIR="$fake" REAL_JQ="$real_jq" FAKE_TOKEN="$token"
-    FAKE_CLUSTER="$recovery_path" FAKE_BASE=infrastructure/backup/r2)
+    FAKE_SHARED_ACCESS="$shared_access" FAKE_SHARED_SECRET="$shared_secret"
+    FAKE_CLUSTER="$recovery_path" FAKE_BASE="$shared_path")
   if [[ ${1:-} == --unset-secrets ]]; then
     shift
   else
@@ -165,12 +192,12 @@ run_case() {
   mkdir -p "$fake"
   mkdir -m 0700 "$tmp/work"
   : >"$fake/trace"
-  env -i "${environment[@]}" "$@" bash "$script" "$tmp/work" >"$tmp/out" 2>&1 || status=$?
+  env -i "${environment[@]}" "$@" bash "$subject" "$tmp/work" >"$tmp/out" 2>&1 || status=$?
   [[ $status == "$want_status" ]] || fail "$name: exit $status, want $want_status: $(cat "$tmp/out")"
   [[ $(cat "$tmp/out") == "$want_output" ]] || fail "$name: printed '$(cat "$tmp/out")', want '$want_output'"
   # No value reaches a command line, the output, or a file left in the work dir.
   local value
-  for value in "$access" "$secret" "$token"; do
+  for value in "$access" "$secret" "$token" "$shared_access" "$shared_secret"; do
     if grep -qF -- "$value" "$fake/trace" "$tmp/out"; then
       fail "$name: a value reached a command line or the output"
     fi
@@ -189,7 +216,7 @@ never_written() {
   [[ -z $(requests) && ! -e $fake/annotated ]] || fail "$1: wrote to OpenBao or asked for a sync"
 }
 
-seeded="OPENBAO_RECOVERY_CREDENTIAL=SEEDED path=$key"
+seeded="OPENBAO_RECOVERY_CREDENTIAL=SEEDED path=$key source=environment"
 run_case 'cluster setting seeds the credential at its own key' 0 "$seeded"
 [[ $(requests) == "POST $key"$'\n'"GET $key" ]] || fail "unexpected requests: $(requests)"
 jq -e --arg access "$access" --arg secret "$secret" \
@@ -203,17 +230,40 @@ run_case 'base setting applies when the cluster sets none' 0 "$seeded" FAKE_CLUS
 run_case 'another separate setting still writes only the own key' 0 "$seeded" FAKE_CLUSTER=infrastructure/backup/other-r2
 [[ $(requests) == "POST $key"$'\n'"GET $key" ]] || fail "unexpected requests: $(requests)"
 
-shared='OPENBAO_RECOVERY_CREDENTIAL=SHARED path=infrastructure/backup/r2'
-run_case 'shared default writes nothing, even without secrets' 0 "$shared" \
-  FAKE_CLUSTER= RECOVERY_R2_ACCESS_KEY_ID= RECOVERY_R2_SECRET_ACCESS_KEY=
-never_written 'shared default'
-if grep -qE 'port-forward|get secret' "$fake/trace"; then
-  fail 'shared default read the root token or connected'
-fi
-run_case 'cluster naming the shared path writes nothing' 0 "$shared" FAKE_CLUSTER=infrastructure/backup/r2
-never_written 'shared cluster setting'
-
+# shared_copied <name> [--unset-secrets] [VAR=value ...]: with the shared
+# setting, the own key receives exactly the two fields of the shared credential
+# the vault holds, never the environment's values.
+seeded_shared="OPENBAO_RECOVERY_CREDENTIAL=SEEDED path=$key source=shared"
+shared_copied() {
+  local name=$1
+  shift
+  run_case "$name" 0 "$seeded_shared" "$@"
+  [[ $(requests) == "GET $shared_path"$'\n'"POST $key"$'\n'"GET $key" ]] || fail "$name: unexpected requests: $(requests)"
+  jq -e --arg access "$shared_access" --arg secret "$shared_secret" \
+    '. == {data: {access_key_id: $access, secret_access_key: $secret}}' "$fake/stored.json" >/dev/null 2>&1 ||
+    fail "$name: the stored body is not exactly the shared credential"
+  [[ -e $fake/annotated ]] || fail "$name: External Secrets was not asked to sync"
+}
+# shared_refused <name> <FAKE_SHARED>: a shared credential that cannot be read,
+# or does not have the shape of an R2 key, stores nothing, even with the
+# environment's values at hand.
 unverified() { printf 'OPENBAO_RECOVERY_CREDENTIAL=UNVERIFIED stage=%s' "$1"; }
+shared_refused() {
+  run_case "$1" 2 "$(unverified source)" FAKE_CLUSTER= FAKE_SHARED="$2"
+  [[ $(requests) == "GET $shared_path" && ! -e $fake/stored.json && ! -e $fake/annotated ]] ||
+    fail "$1: wrote to OpenBao or asked for a sync"
+}
+shared_copied 'shared default copies the shared credential, with the environment set' FAKE_CLUSTER=
+shared_copied 'shared default copies the shared credential without secrets' --unset-secrets FAKE_CLUSTER=
+shared_copied 'shared default copies the shared credential with empty secrets' \
+  FAKE_CLUSTER= RECOVERY_R2_ACCESS_KEY_ID= RECOVERY_R2_SECRET_ACCESS_KEY=
+shared_copied 'cluster naming the shared path copies it' FAKE_CLUSTER="$shared_path"
+shared_refused 'an absent shared credential fails closed' missing
+shared_refused 'a refused shared read fails closed' forbidden
+shared_refused 'a shared credential without data fails closed' empty
+shared_refused 'a shared credential missing a field fails closed' malformed
+shared_refused 'a shared credential of the wrong shape fails closed' invalid
+
 run_case 'empty access key fails closed' 2 "$(unverified input)" RECOVERY_R2_ACCESS_KEY_ID=
 never_written 'empty access key'
 run_case 'empty secret key fails closed' 2 "$(unverified input)" RECOVERY_R2_SECRET_ACCESS_KEY=
@@ -236,7 +286,6 @@ run_case 'a refused write fails closed' 2 "$(unverified store)" FAKE_STORE_STATU
 run_case 'a differing readback fails closed' 2 "$(unverified readback)" FAKE_READBACK_DIFFERS=1
 [[ ! -e $fake/annotated ]] || fail 'a differing readback still asked for a sync'
 run_case 'a refused sync request fails closed' 2 "$(unverified resync)" FAKE_FAIL_ANNOTATE=1
-run_case 'a shared setting still needs no secret' 0 "$shared" --unset-secrets FAKE_CLUSTER=
 for arguments in '' "$tmp/work extra" "$tmp/missing"; do
   status=0
   # shellcheck disable=SC2086 # the cases are whitespace-separated arguments
@@ -244,6 +293,33 @@ for arguments in '' "$tmp/work extra" "$tmp/missing"; do
   [[ $status == 2 && $(cat "$tmp/out") == "$(unverified input)" ]] || fail "arguments '$arguments' did not fail closed"
 done
 ok 'a missing, extra or absent work dir fails closed'
+
+# The shared checks against mutated copies of the script. Each runs in a
+# subshell, where a failed check ends only that subshell; an unmutated copy
+# must pass the same checks, so a rejection comes from the mutation alone.
+shared_checks() {
+  shared_copied 'shared copy' FAKE_CLUSTER=
+  shared_refused 'shared shape' invalid
+}
+cp "$script" "$tmp/subject.sh"
+(subject="$tmp/subject.sh" && shared_checks) >/dev/null 2>&1 || fail 'the shared checks reject an unmutated copy'
+script_mutation() {
+  local name=$1 expression=$2
+  sed "$expression" "$script" >"$tmp/subject.sh"
+  if cmp -s "$script" "$tmp/subject.sh"; then
+    fail "$name: the mutation changed nothing"
+  fi
+  if (subject="$tmp/subject.sh" && shared_checks) >/dev/null 2>&1; then
+    fail "$name: the shared checks accepted a mutated script"
+  fi
+  ok "shared checks reject: $name"
+}
+# shellcheck disable=SC2016 # literal script text, not shell expansions
+script_mutation 'the shared setting stores the environment'\''s values' \
+  '/^  rm -f "\$work\/body\.json"$/d; s/^if \[\[ \$source == shared \]\]; then$/if false; then/'
+# shellcheck disable=SC2016 # literal script text, not shell expansions
+script_mutation 'the shared credential is stored unchecked' \
+  '/^  stage=source$/,/^fi$/s/^  valid_body || fail$/  true/'
 
 # The wiring: the step that seeds runs before the restore waits on the
 # ExternalSecret, the credential reaches only that step's environment, the
