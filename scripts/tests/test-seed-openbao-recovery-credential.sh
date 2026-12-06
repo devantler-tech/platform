@@ -263,7 +263,8 @@ wiring() {
       ([.run | scan("\\{\\.data\\.r2_recovery_bucket\\}")] | length) == 2 and
       (.run | contains("r2_bucket") | not)) and
     where((.run // "") | contains("bash scripts/lock-openbao-unseal-key.sh")) as $lock |
-    ($lock | length) == 1 and $lock[0] > $wait[0] and
+    where((.name // "") | startswith("🔑 Refresh CI deploy credentials")) as $refresh |
+    ($lock | length) == 1 and ($refresh | length) == 1 and $lock[0] > $refresh[0] and $refresh[0] > $wait[0] and
     (.[$lock[0]] | (has("if") | not) and
       .env == {RECOVERY_R2_ACCESS_KEY_ID: "${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}",
         RECOVERY_R2_SECRET_ACCESS_KEY: "${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}",
@@ -306,5 +307,9 @@ mutate 'restore tracing left on' "($restore | .run) |= sub(\"set \\\\+x\\n\"; \"
 lock='.jobs.rebuild.steps[] | select(.name == "🔒 Lock the rebuilt vault'"'"'s keys")'
 mutate 'final lock removed' "del($lock)"
 mutate 'final lock only after a restore' "($lock | .if) = \"\${{ inputs.restore }}\""
+mutate 'final lock before the credential refresh' \
+  '.jobs.rebuild.steps |= ([.[] | select(.name | test("^🔒 Lock the rebuilt|^🔑 Refresh CI deploy|^📋 Post-rebuild") | not)] +
+    [.[] | select(.name | test("^🔒 Lock the rebuilt"))] + [.[] | select(.name | test("^🔑 Refresh CI deploy"))] +
+    [.[] | select(.name | test("^📋 Post-rebuild"))])'
 
 printf 'PASS: %d seed-openbao-recovery-credential checks\n' "$passed"

@@ -729,12 +729,27 @@ jobs:
           echo "::endgroup::"
           echo "✅ OpenBao restored from the raft snapshot mirror."
 
+      - name: 🔑 Refresh CI deploy credentials (KUBE_CONFIG / TALOS_CONFIG)
+        env:
+          DR_GH_ADMIN_TOKEN: ${{ secrets.DR_GH_ADMIN_TOKEN }}
+        run: |
+          if [ -z "${DR_GH_ADMIN_TOKEN}" ]; then
+            echo "::warning::DR_GH_ADMIN_TOKEN is not configured — the prod environment's KUBE_CONFIG / TALOS_CONFIG secrets are now STALE. Refresh them manually per docs/dr/runbook.md Scenario 9, or the next deploy will fail its reachability preflight."
+            exit 0
+          fi
+          export GH_TOKEN="${DR_GH_ADMIN_TOKEN}"
+          gh secret set KUBE_CONFIG  --env prod --repo "${GITHUB_REPOSITORY}" < ~/.kube/config
+          gh secret set TALOS_CONFIG --env prod --repo "${GITHUB_REPOSITORY}" < ~/.talos/config
+          echo "✅ prod environment secrets refreshed from this rebuild's fresh configs."
+
       - name: 🔒 Lock the rebuilt vault's keys
         # A rebuild without restore initialises a vault with new keys, and the
         # next snapshot is sealed with them. A rebuild picks the newest locked
         # copy named at or before its snapshot, so the new keys must be locked
         # before that snapshot is taken. After a restore this finds the
-        # restored keys already locked and stores nothing.
+        # restored keys already locked and stores nothing. It runs after the
+        # credential refresh, so a failed lock cannot leave the nightly lock
+        # and every deploy pointing at the destroyed cluster.
         env:
           RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
           RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
@@ -755,19 +770,6 @@ jobs:
             echo "::error::The rebuilt vault's keys were not locked. Run the Lock OpenBao Unseal Key workflow before the next snapshot."
             exit 1
           fi
-
-      - name: 🔑 Refresh CI deploy credentials (KUBE_CONFIG / TALOS_CONFIG)
-        env:
-          DR_GH_ADMIN_TOKEN: ${{ secrets.DR_GH_ADMIN_TOKEN }}
-        run: |
-          if [ -z "${DR_GH_ADMIN_TOKEN}" ]; then
-            echo "::warning::DR_GH_ADMIN_TOKEN is not configured — the prod environment's KUBE_CONFIG / TALOS_CONFIG secrets are now STALE. Refresh them manually per docs/dr/runbook.md Scenario 9, or the next deploy will fail its reachability preflight."
-            exit 0
-          fi
-          export GH_TOKEN="${DR_GH_ADMIN_TOKEN}"
-          gh secret set KUBE_CONFIG  --env prod --repo "${GITHUB_REPOSITORY}" < ~/.kube/config
-          gh secret set TALOS_CONFIG --env prod --repo "${GITHUB_REPOSITORY}" < ~/.talos/config
-          echo "✅ prod environment secrets refreshed from this rebuild's fresh configs."
 
       - name: 📋 Post-rebuild summary
         if: always()
