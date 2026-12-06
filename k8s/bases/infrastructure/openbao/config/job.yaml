@@ -555,8 +555,8 @@ spec:
               if [ "$UNSEALED_ANY" = "false" ]; then
                 echo "ERROR: no pod could be unsealed — the stored key may not match this cluster."
                 echo "After an automated snapshot restore this means the openbao-unseal Secret"
-                echo "and the snapshot are from different generations — restore the matching"
-                echo "pair (same backup day) and re-run. See docs/dr/openbao.md and"
+                echo "and the snapshot are from different generations — recreate the Secret from"
+                echo "the locked copy taken at or before the snapshot and re-run. See docs/dr/openbao.md and"
                 echo "docs/dr/openbao-raft-ha-migration.md for recovery."
                 exit 1
               fi
@@ -605,11 +605,11 @@ spec:
               # a rebuild or an older init created without the label. The
               # locked copy in the recovery bucket replaces the backup
               # (scripts/lock-openbao-unseal-key.sh, docs/dr/openbao.md).
-              if kubectl -n openbao get secret openbao-unseal -o name >/dev/null 2>&1; then
-                kubectl -n openbao label secret openbao-unseal \
-                  velero.io/exclude-from-backup=true --overwrite >/dev/null
-                echo "Secret openbao-unseal is excluded from Velero backups."
-              fi
+              # The Secret always exists here (vault-init stops without it),
+              # so a failed label fails the Job instead of being skipped.
+              kubectl -n openbao label secret openbao-unseal \
+                velero.io/exclude-from-backup=true --overwrite >/dev/null
+              echo "Secret openbao-unseal is excluded from Velero backups."
       containers:
         - name: vault-config
           image: quay.io/openbao/openbao:2.5.3@sha256:fdc6da21ca6963560c32336fd7feb9cf2d5e52668f1a1647205a4b41171f0806

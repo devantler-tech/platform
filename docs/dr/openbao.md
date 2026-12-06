@@ -24,8 +24,10 @@ recoverable:
    Unseal Key** workflow (`scripts/lock-openbao-unseal-key.sh`) keeps a locked
    copy of both beside the snapshots, under `openbao-unseal/` in the recovery
    bucket. Each copy is encrypted to the recovery key that
-   `openbao_recovery_recipient` names, and only the GitHub `prod` environment
-   holds that key (`OPENBAO_RECOVERY_AGE_KEY`). Copies are never replaced, and
+   `openbao_recovery_recipient` names. Workflows read that key only from the
+   GitHub `prod` environment (`OPENBAO_RECOVERY_AGE_KEY`); the operator keeps
+   a second copy in the operator vault ([runbook.md](runbook.md)) for a
+   recovery without Actions. Copies are never replaced, and
    a new one is stored whenever the keys change. It runs every night at 00:50
    UTC, before the 03:30 snapshot, and the rebuild workflow runs the same lock
    when it finishes. After anything else that changes the keys (a manual
@@ -36,8 +38,9 @@ recoverable:
    the newest copy stored at or before the snapshot's time.
    `scripts/open-openbao-unseal-copy.sh` opens that copy. The locked copies
    are the only backup of the keys: the `vault-config` Job and the rebuild
-   label the Secret `velero.io/exclude-from-backup=true`, so no Velero backup
-   holds them.
+   label the Secret `velero.io/exclude-from-backup=true`, so new Velero
+   backups leave it out. Backups taken before the label was added still hold
+   the Secret until their 14-day retention ends.
 3. **The `vault-config` Job** — auto-initializes OpenBao on fresh clusters,
    auto-unseals on restarts, and **auto-restores**: when no pod reports an
    initialized barrier but `openbao-unseal` still holds keys AND a snapshot

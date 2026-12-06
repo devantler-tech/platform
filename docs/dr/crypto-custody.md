@@ -248,7 +248,7 @@ completeness:
   Kubernetes Secret. The **Lock OpenBao Unseal Key** workflow keeps a copy
   locked to the recovery key in the recovery bucket, and a rebuild restores
   the Secret from it. The Secret carries `velero.io/exclude-from-backup`, so
-  Velero backups never hold the keys.
+  new Velero backups leave the keys out; older backups age out after 14 days.
 - **Root token** is stored in the same Secret; it should be revoked after
   every cluster bootstrap and re-minted only on demand via the unseal key.
 - Future direction (planned in Phase 1.4 of the hardening series): migrate
