@@ -131,3 +131,17 @@ rules:
       - wgpolicyk8s.io
     resources: ["*"]
     verbs: ["get", "list", "watch"]
+  # upbound-provider-vault (OpenBao's configuration, platform#7304): only the
+  # kinds the platform uses, not whole groups. The ProviderConfig holds a
+  # secretRef only, and a Policy holds policy text, but other kinds in these
+  # groups can hold a key (an Audit's free-form options).
+  - apiGroups: ["vault.m.upbound.io"]
+    resources:
+      - clusterproviderconfigs
+      - providerconfigs
+      - providerconfigusages
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["vault.vault.m.upbound.io"]
+    resources:
+      - policies
+    verbs: ["get", "list", "watch"]
