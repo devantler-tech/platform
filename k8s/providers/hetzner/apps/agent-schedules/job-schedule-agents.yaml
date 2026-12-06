@@ -1,8 +1,9 @@
 ---
 # The schedules of every provider's Agentic Engineer and Agent Improver Agents but
 # the API-credit lane's (job-schedule.yaml), through the reconciler
-# (kustomization.yaml). A subscription run starts only while its switch issue is
-# open (infrastructure/agents/claude-subscription).
+# (kustomization.yaml): for each provider an Agentic Engineer run every three hours
+# and two Agent Improver runs a day. A subscription run starts only while its
+# switch issue is open (infrastructure/agents/claude-subscription).
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -102,6 +103,7 @@ spec:
                 case "$agent" in
                   agentic-engineer-*) role='Agentic Engineer' id=agentic-engineer ;;
                   agent-improver-*) role='Agent Improver' id=agent-improver ;;
+                  *) echo "no role for Agent $agent" >&2; exit 1 ;;
                 esac
                 prompt="Scheduled run of the devantler-tech $role: kagent schedule \`$entry\`,
               Agent \`$agent\`. Follow your role, \`$id\`, as this scheduled run, as AGENTS.md in
