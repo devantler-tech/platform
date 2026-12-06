@@ -201,6 +201,14 @@ func TestCommittedTenant(t *testing.T) {
 	admit := func(input *unstructured.Unstructured) error {
 		return apiClient.Create(ctx, input, &client.CreateOptions{FieldValidation: "Strict", DryRun: []string{metav1.DryRunAll}})
 	}
+	t.Run("legacy-sops-input-is-ignored", func(t *testing.T) {
+		input := instance("tenant-fixture", map[string]interface{}{"sops": true})
+		if err := admit(input); err != nil {
+			t.Fatalf("admit the historical Tenant field: %v", err)
+		}
+		objects, ignored := desiredTenant(t, engine, &definition, input)
+		assertTenantChildren(t, objects, ignored, true)
+	})
 	t.Run("preview-isolated-and-source-only", func(t *testing.T) {
 		var prod unstructured.Unstructured
 		readYAML(t, filepath.Join(root, "k8s/providers/hetzner/apps/business-site/tenant.yaml"), &prod)

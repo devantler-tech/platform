@@ -19,7 +19,8 @@ The platform has **already adopted KRO** to collapse that copy into one small ty
 
 - `k8s/bases/infrastructure/controllers/kro/` installs the KRO controller.
 - `k8s/bases/infrastructure/resource-graph-definitions/tenant/` defines the `Tenant` RGD — the core
-  skeleton plus the `externalDns` `includeWhen` toggle.
+  skeleton plus the `externalDns` `includeWhen` toggle. The installed API still accepts the legacy
+  `sops` field for compatibility. Omit it from Tenant manifests.
 - `k8s/bases/infrastructure/resource-graph-definitions/webapp/` defines the `WebApp` RGD (Deployment +
   Service + HTTPRoute, with replicas/probe/resource inputs) that composes onto a `Tenant` namespace.
 - `k8s/providers/docker/apps/tenant-ascoachingogvaner.yaml` and `.../web-app-wedding-app.yaml` are the

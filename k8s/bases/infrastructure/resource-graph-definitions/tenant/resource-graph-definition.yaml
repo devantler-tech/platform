@@ -2,8 +2,8 @@
 # small typed `Tenant` declaration into the full platform-side control-plane
 # skeleton every tenant otherwise hand-copies (namespace, Flux-impersonated SA +
 # RoleBinding, cosign-verified OCIRepository, impersonating Kustomization,
-# default-deny NetworkPolicy), with optional
-# optional external-dns RBAC behind an `includeWhen` toggle.
+# default-deny NetworkPolicy), with optional external-dns RBAC behind an
+# `includeWhen` toggle.
 #
 # STATIC SECURITY GATE (#3055): scripts/scan-rgd-templates.sh extracts every
 # spec.resources[].template as a first-class Kubernetes manifest and runs the full Trivy
@@ -112,6 +112,9 @@ spec:
       # simply.com zone) and needs the privileged cross-namespace reads granted
       # by the tenant-external-dns ClusterRoles.
       externalDns: boolean | default=false
+      # KRO requires the installed field for API compatibility. The graph
+      # ignores it and reconciles ordinary manifests for every tenant.
+      sops: boolean | default=false
       # Opt-in own-namespace WebApp reconciliation. Admission also binds the
       # parent and generated child ownership; no existing tenant opts in here.
       webApp: boolean | default=false
