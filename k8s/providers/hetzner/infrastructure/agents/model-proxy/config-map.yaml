@@ -53,6 +53,7 @@ data:
           code=$(printf '%s' "$response" | tail -n 1)
           payload=$(printf '%s' "$response" | sed '$d')
           if [ "$status" -eq 0 ] && [ "$code" = 200 ]; then
+            exchanged=$jwt
             if token=$(printf '%s' "$payload" | jq -er .access_token); then
               write "$token"
               echo "exchanged a rotated identity token; access token valid for $(printf '%s' "$payload" | jq -r '.expires_in')s"
@@ -63,16 +64,16 @@ data:
           fi
           # Any other answer means OpenAI judged the token: wait for the next
           # rotation rather than present it again. A failed connection, a rate
-          # limit or a server error is retried with the same token.
+          # limit or a server error did not judge it, so the same token is tried
+          # again until it is judged or rotated.
           echo "token exchange failed (curl $status, HTTP $code): $(printf '%s' "$payload" | jq -c '{error, error_description}' 2>/dev/null || true)" >&2
           case "$code" in
             000 | 429 | 5[0-9][0-9]) ;;
-            *) break ;;
+            *) exchanged=$jwt; break ;;
           esac
           [ "$attempt" -lt 3 ] || break
           sleep $((attempt * 10))
         done
-        exchanged=$jwt
       fi
       sleep 30
     done
@@ -108,7 +109,8 @@ data:
                           request_headers_to_remove: [openai-organization, openai-project]
                           # Only the model APIs carry the token: no file, batch,
                           # fine-tuning or other endpoint of the project. The model
-                          # list and a model are only read.
+                          # list and a model are only read, and a model call is only
+                          # made: a GET of the chat path would list stored chats.
                           routes:
                             - match:
                                 path: /v1/models
@@ -122,19 +124,25 @@ data:
                               route:
                                 cluster: openai
                                 host_rewrite_literal: api.openai.com
-                            - match: {path: /v1/responses}
+                            - match:
+                                path: /v1/responses
+                                headers: [{name: ":method", string_match: {exact: POST}}]
                               route:
                                 cluster: openai
                                 host_rewrite_literal: api.openai.com
                                 timeout: 0s
                                 idle_timeout: 900s
-                            - match: {path: /v1/responses/compact}
+                            - match:
+                                path: /v1/responses/compact
+                                headers: [{name: ":method", string_match: {exact: POST}}]
                               route:
                                 cluster: openai
                                 host_rewrite_literal: api.openai.com
                                 timeout: 0s
                                 idle_timeout: 900s
-                            - match: {path: /v1/chat/completions}
+                            - match:
+                                path: /v1/chat/completions
+                                headers: [{name: ":method", string_match: {exact: POST}}]
                               route:
                                 cluster: openai
                                 host_rewrite_literal: api.openai.com

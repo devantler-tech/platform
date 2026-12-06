@@ -83,10 +83,10 @@ check anthropic-proxy "${agents}/claude-api/deployment-anthropic-proxy.yaml" \
 check model-proxy "${agents}/model-proxy/deployment.yaml" \
   "${agents}/model-proxy/config-map.yaml" openai-authorization openai.yaml
 
-# The OpenAI proxy carries its token to the model APIs and nowhere else. Envoy runs the shipped
-# routes with every upstream replaced by a stand-in answer; a request that reaches for another
-# endpoint, with a dot segment, an encoded slash, a lookalike path or another method, must not get
-# one. The requests that may pass show that the stand-in answers, so a refusal means something.
+# The OpenAI proxy carries its token only on model calls and reads of the model list. Envoy runs
+# the shipped routes with every upstream replaced by a stand-in answer; a request that reaches for
+# another endpoint, with a dot segment, an encoded slash, a lookalike path or another method, must
+# not get one. The requests that may pass show that the stand-in answers, so a refusal means something.
 routes="${work}/routes"
 mkdir -p "${routes}"
 yq '.data["envoy.yaml"]' "${agents}/model-proxy/config-map.yaml" |
@@ -118,7 +118,8 @@ for request in 'GET /v1/models' 'GET /v1/models/gpt-6.2-sol' 'GET //v1//models' 
 done
 for request in 'POST /v1/models' 'DELETE /v1/models/ft:gpt-6.2-sol:x' 'GET /v1/models/..' 'GET /v1/models/../files' \
   'GET /v1/models/%2e%2e/files' 'GET /v1/models%2Ffiles' 'GET /v1/modelsX' 'GET /v1/models/x/y' \
-  'POST /v1/files' 'POST /v1/responses/../files' 'POST /v1/responses/x'; do
+  'POST /v1/files' 'POST /v1/responses/../files' 'POST /v1/responses/x' 'GET /v1/chat/completions' \
+  'GET /v1/responses' 'DELETE /v1/responses'; do
   # shellcheck disable=SC2086 # the words are the method and the path
   status="$(answer ${request})"
   [[ "${status}" =~ ^4[0-9][0-9]$ ]] || fail "model-proxy: ${request} got ${status}, not a refusal"

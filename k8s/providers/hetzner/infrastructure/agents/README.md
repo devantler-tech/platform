@@ -26,9 +26,10 @@ renders its own template from the shared source.
 
 The [model proxy](model-proxy/) carries the API lanes' model calls without an API key. Its
 refresher exchanges the proxy's own service-account token with OpenAI's workload identity
-federation for an access token, which Envoy puts on each model request; nothing else of the
-project is reachable through it. The Claude API lane still has its own Anthropic proxy in
-[claude-api](claude-api/) until it moves here.
+federation for an access token, which Envoy puts on each model call and each read of the model
+list. No other endpoint of the project is reachable through it, though a model call can still name
+the project's stored files or earlier responses by ID. The Claude API lane still has its own
+Anthropic proxy in [claude-api](claude-api/) until it moves here.
 
 The [kagent](../../../../bases/infrastructure/controllers/kagent/) and
 [Substrate](../../../../bases/infrastructure/controllers/substrate/) CRD
