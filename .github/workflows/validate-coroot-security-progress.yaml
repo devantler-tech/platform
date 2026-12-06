@@ -191,20 +191,15 @@ jobs:
             exit 1
           fi
 
-      - name: Prepare the disposable runner environment
-        if: steps.merge-proof.outputs.reusable != 'true'
-        env:
-          KSAIL_VERSION: "7.216.59"
-          GITHUB_TOKEN: ${{ github.token }}
-        run: bash tests/testkube/prepare-runner-environment.sh
-
       - name: Start the disposable Kubernetes cluster
         if: steps.merge-proof.outputs.reusable != 'true'
+        env:
+          KUBECONFIG: ${{ runner.temp }}/platform-testkube/kubeconfig
         run: |
-          ksail project init --distribution Vanilla --provider Docker --gitops-engine None \
-            --name platform-testkube --context "$KUBE_CONTEXT" --kubeconfig "$KUBECONFIG" \
-            --no-devcontainer --output "$(dirname "$KSAIL_CONFIG")"
-          ksail --config "$KSAIL_CONFIG" cluster create --context "$KUBE_CONTEXT" --kubeconfig "$KUBECONFIG"
+          mkdir -p "$(dirname "$KUBECONFIG")"
+          printf 'KUBECONFIG=%s\n' "$KUBECONFIG" >> "$GITHUB_ENV"
+          kind create cluster --name platform-testkube --kubeconfig "$KUBECONFIG" \
+            --image kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed --wait 120s
 
       - name: Set up the Testkube CLI
         if: steps.merge-proof.outputs.reusable != 'true'
@@ -232,4 +227,4 @@ jobs:
 
       - name: Delete the disposable Kubernetes cluster
         if: always() && steps.merge-proof.outputs.reusable != 'true'
-        run: bash tests/testkube/stop-runner.sh
+        run: kind delete cluster --name platform-testkube
