@@ -320,7 +320,7 @@ rbac.authorization.k8s.io/v1|Role|world-at-ruin|world-at-ruin-zone-trial-operato
 
 rbac.authorization.k8s.io/v1|Role|zitadel|customer-identity-setup 854cb64e100138af32b9a94abba12c8cd4c151cea864b8822f2bba785e342caa
 
-rbac.authorization.k8s.io/v1|Role|zitadel|zitadel-managed-resources 26e80a5964edf9a2aeb056d1fec53d637c0a1e9cc064f13e7b17603012269710
+rbac.authorization.k8s.io/v1|Role|zitadel|zitadel-managed-resources 73c030a1a546ad734f32412d62f83467f0e7cb5c92a3825109f44fb8eea1c05b
 
 v1|ConfigMap|flux-system|variables-base 3ad340acc55739177ebb22a26bf2c20116c66a818a77793646c4fd54b4c3c8b1
 

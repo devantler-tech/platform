@@ -1,7 +1,15 @@
 ---
-# Every managed-resource group provider-upjet-zitadel serves. The provider
-# configuration group zitadel.m.crossplane.io is not listed: the
+# Least-privilege RBAC for the zitadel tenant's ServiceAccount, like unifi's: a
+# namespaced Role over the provider-upjet-zitadel managed-resource kinds the
+# ManagedResourceActivationPolicy activates, and only within the zitadel
+# namespace. The tenant's Flux Kustomization applies the managed resources from
+# devantler-tech/zitadel AS this SA. Resources are enumerated, not "*": widen
+# this list only together with the activation policy
+# (infrastructure/crossplane/managed-resource-activation-policy-zitadel.yaml).
+# The provider configuration group zitadel.m.crossplane.io is not listed: the
 # ProviderConfig is the platform's (provider-config.yaml), not the tenant's.
+# What the provider may change in ZITADEL is bounded separately by its token,
+# which the sign-in setup job issues read-only (IAM_OWNER_VIEWER).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -12,10 +20,38 @@ metadata:
 rules:
   - apiGroups:
       - application.zitadel.m.crossplane.io
+    resources:
+      - applicationoidcs
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups:
       - idp.zitadel.m.crossplane.io
+    resources:
+      - orgidpgithubs
+      - orgidpoidcs
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups:
       - instance.zitadel.m.crossplane.io
+    resources:
+      - defaultlabelpolicies
+      - instancemembers
+      - smtpconfigs
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups:
       - org.zitadel.m.crossplane.io
+    resources:
+      - loginpolicies
+      - logintexts
+      - orgmembers
+      - orgs
+      - privacypolicies
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups:
       - project.zitadel.m.crossplane.io
+    resources:
+      - projects
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups:
       - user.zitadel.m.crossplane.io
-    resources: ["*"]
+    resources:
+      - machineusers
     verbs: [get, list, watch, create, update, patch, delete]

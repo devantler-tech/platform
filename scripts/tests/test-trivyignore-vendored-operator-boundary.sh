@@ -63,6 +63,7 @@ readonly first_party_pairs=(
   'KSV-0113:k8s/bases/infrastructure/openbao/config/role.yaml'
   'KSV-0113:k8s/bases/infrastructure/substrate/role.yaml'
   'KSV-0113:k8s/providers/hetzner/apps/customer-identity/role.yaml'
+  'KSV-0113:k8s/providers/hetzner/apps/zitadel/role-setup-credentials.yaml'
   'KSV-0113:k8s/providers/hetzner/infrastructure/agents/claude-api/github-token/role.yaml'
   'KSV-0113:k8s/providers/hetzner/apps/github-config/role.yaml'
   'KSV-0113:k8s/providers/hetzner/infrastructure/agents/claude-subscription/github-token/role.yaml'
