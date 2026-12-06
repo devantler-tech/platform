@@ -17,6 +17,8 @@ data:
   # uploads in #6320. The WFFC uploads retain their existing staging class.
   velero_backup_pvc_storage_class: longhorn-backup
   velero_backup_wffc_pvc_storage_class: longhorn-wffc
+  # V2 upload intermediates use one replica and are deleted after use.
+  velero_backup_v2_pvc_storage_class: longhorn-backup-v2
   # --- Critical controllers (2 replicas for HA; the require-replica-floor minimum) ---
   # With VPA updateMode=InPlaceOrRecreate, single-replica services get 502s during
   # eviction. The replica-floor (#1898/#1900) wants 2 so a maxUnavailable: 1 PDB +

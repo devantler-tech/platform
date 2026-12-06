@@ -20,10 +20,10 @@
 # saturated nodes while giving the bursty index phase measured headroom.
 # Velero requires request <= limit for any pair that is set.
 #
-# Prod routes both longhorn source classes through CSI snapshots. Each
-# intermediate backup PVC keeps its source class by default. Set both bootstrap
-# variables to longhorn-backup only for an explicit staging validation rollout;
-# source volumes and restores retain their own durable storage classes.
+# For Longhorn CSI snapshot uploads, each intermediate backup PVC keeps its
+# source class by default. Production can map copies to a disposable class
+# for the matching data engine. Source volumes and restore destinations retain
+# their own durable storage classes.
 # Local uses file-system backup, so it never consults this mapping.
 apiVersion: v1
 kind: ConfigMap
@@ -45,6 +45,12 @@ data:
         },
         "longhorn-wffc": {
           "storageClass": "${velero_backup_wffc_pvc_storage_class:-longhorn-wffc}"
+        },
+        "longhorn-v2": {
+          "storageClass": "${velero_backup_v2_pvc_storage_class:-longhorn-v2}"
+        },
+        "longhorn-v2-wffc": {
+          "storageClass": "${velero_backup_v2_pvc_storage_class:-longhorn-v2-wffc}"
         }
       }
     }
