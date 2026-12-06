@@ -1,0 +1,16 @@
+---
+# OpenBao's configuration as Crossplane managed resources, reconciled by
+# upbound-provider-vault (infrastructure/crossplane/provider-vault.yaml), in
+# place of the imperative vault-config Job (platform#7304). It lives in the apps
+# layer because the provider's CRDs are installed one layer earlier.
+#
+# Only the bootstrap that Crossplane cannot do itself stays in the Job: init,
+# unseal, and the policies and roles that let ESO mint the provider's token.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - service-account.yaml
+  - vault-dynamic-secret.yaml
+  - external-secret.yaml
+  - provider-config.yaml
+  - policy-infra-unifi-readonly.yaml

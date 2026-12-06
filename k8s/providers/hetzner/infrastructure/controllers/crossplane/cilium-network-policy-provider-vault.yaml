@@ -1,0 +1,24 @@
+# upbound-provider-vault reconciles OpenBao's configuration, so its pods, and
+# only its pods, may reach the active OpenBao server's API port. Cilium allow
+# rules add up, so this extends allow-crossplane (cilium-network-policy.yaml)
+# for these pods alone; that policy's DNS rule already resolves *.cluster.local.
+# OpenBao admits the same pods on its side (allow-openbao in the openbao
+# namespace).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-provider-vault-to-openbao
+  namespace: crossplane-system
+spec:
+  endpointSelector:
+    matchLabels:
+      pkg.crossplane.io/provider: upbound-provider-vault
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: openbao
+            k8s:io.kubernetes.pod.namespace: openbao
+      toPorts:
+        - ports:
+            - port: "8200"
+              protocol: TCP

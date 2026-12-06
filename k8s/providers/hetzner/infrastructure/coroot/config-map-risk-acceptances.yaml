@@ -205,6 +205,12 @@ data:
         "reason": "platform#3812: provider revision names rotate; a singleton remains off the serving path and prevents duplicate UniFi writes"
       },
       {
+        "application_pattern": "^crossplane-system:Deployment:upbound-provider-vault-[0-9a-f]{12}\\z",
+        "category": "Availability",
+        "type": "single-instance-app",
+        "reason": "platform#7304: provider revision names rotate; a singleton remains off the serving path and prevents duplicate OpenBao writes"
+      },
+      {
         "application": "flux-system:Deployment:source-controller",
         "category": "Availability",
         "type": "single-instance-app",
