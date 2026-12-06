@@ -1,6 +1,6 @@
 ---
-# The Claude subscription's schedules: two Agentic Engineer runs an hour and four
-# Agent Improver runs a day, through the reconciler (kustomization.yaml). A run starts
+# The Claude subscription's schedules: an Agentic Engineer run every three hours and
+# two Agent Improver runs a day, through the reconciler (kustomization.yaml). A run starts
 # only while the lane's switch issue is open (infrastructure/agents/claude-subscription).
 apiVersion: batch/v1
 kind: Job
@@ -94,6 +94,7 @@ spec:
                 case "$agent" in
                   agentic-engineer-*) role='Agentic Engineer' ;;
                   agent-improver-*) role='Agent Improver' ;;
+                  *) echo "no role for Agent $agent" >&2; exit 1 ;;
                 esac
                 prompt="Scheduled run of the devantler-tech $role: kagent schedule \`$entry\`,
               Agent \`$agent\`. Follow your role as this scheduled run, as AGENTS.md in

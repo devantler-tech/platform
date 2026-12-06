@@ -17,7 +17,8 @@ subscription's template reads it today, and the other providers move to it
 next. The ModelConfig reference is part of an AgentTemplate, so each provider
 has one template, which both roles' Agents use. Each role keeps its memory in one
 [store](role-stores/), which every provider of that role restores before a run
-and saves after it.
+and saves after it. The Claude API lane is the exception until it moves to them:
+it keeps a template and a memory store per role in [claude-api](claude-api/).
 [kagent base](../../../../bases/infrastructure/agents/kagent/) ·
 [Claude base](../../../../bases/infrastructure/agents/claude/) ·
 [Agent context](../../../../bases/infrastructure/agents/context/)
