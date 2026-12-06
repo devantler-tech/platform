@@ -11,7 +11,6 @@ name: Publish kagent harnesses and plugins
     paths:
       - .github/workflows/publish-kagent-claude-harness.yaml
       - scripts/kagent-harness/**
-      - scripts/tests/claude-lane-sandbox/**
   push:
     branches: [main]
     paths:
@@ -128,7 +127,8 @@ jobs:
               exit 1
             fi
             test "${refusal}" = "codex: a state store requires a bound role and a configured origin"
-            test ! -e /opt/kagent-lane/kubeconfig
+            test "${KUBECONFIG}" = /opt/kagent-lane/kubeconfig
+            test "$(kubectl config view -o jsonpath="{.contexts[*].context.cluster}")" = prod
             test ! -e /opt/agent-plugins
             test -z "${OPENAI_API_KEY:-}"
             test -z "${ANTHROPIC_API_KEY:-}"'
@@ -145,14 +145,15 @@ jobs:
             done
             test "$(go env GOTOOLCHAIN)" = local
             test -z "${OPENAI_API_KEY:-}${ANTHROPIC_API_KEY:-}${GH_TOKEN:-}"
-            test ! -e /opt/kagent-lane/kubeconfig
+            test "${KUBECONFIG}" = /opt/kagent-lane/kubeconfig
+            test "$(kubectl config view -o jsonpath="{.contexts[*].context.cluster}")" = prod
             test ! -e /opt/agent-plugins'
 
       - name: Set up the repository Go toolchain
-        if: matrix.target == 'claude' || matrix.target == 'canary-gate'
+        if: matrix.target == 'canary-gate'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: ${{ matrix.target == 'canary-gate' && 'scripts/kagent-harness/runtime-services/go.mod' || 'go.mod' }}
+          go-version-file: scripts/kagent-harness/runtime-services/go.mod
           cache: false
 
       - name: Verify the native Claude API canary gate
@@ -173,12 +174,6 @@ jobs:
             exit 1
           fi
           test "${refusal}" = "usage: kagent-portfolio-memory /path/to/config.json"
-
-      # The signed-in lane: the real Claude Code, in the gVisor the platform runs, cannot
-      # reach its own sign-in (devantler-tech/monorepo#4940).
-      - name: Prove that a run cannot reach its sign-in
-        if: matrix.target == 'claude'
-        run: ./scripts/tests/claude-lane-sandbox/run.sh kagent-claude:pr
 
   publish:
     name: Publish and sign ${{ matrix.artifact }}

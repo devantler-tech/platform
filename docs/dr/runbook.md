@@ -20,7 +20,7 @@ these simultaneously and you cannot recover.
 | Artifact                                | Where it lives                       | Recovery if lost                     |
 | --------------------------------------- | ------------------------------------ | ------------------------------------ |
 | **SOPS Age private keys** (one per env) | Secure vault + offline backup        | Re-encrypt all `*.enc.yaml` (below)  |
-| **OpenBao unseal key + root token**     | `openbao-unseal` Secret (Velero-backed) + operator vault | Restore the `openbao-unseal` Secret from the most recent Velero backup; the paired raft snapshot lives on the `vault-snapshots` PVC and in the `openbao-snapshots/` mirror in the `platform-recovery` bucket (its own R2 credential, held in OpenBao and the GitHub `prod` environment), and the `vault-config` Job restores it automatically ([openbao.md](openbao.md) scenarios 2-3); only if every copy is gone, re-initialize OpenBao and re-seed KV — existing encrypted data is then unrecoverable |
+| **OpenBao unseal key + root token**     | `openbao-unseal` Secret + locked copies under `openbao-unseal/` in the `platform-recovery` bucket, opened only with the recovery key the GitHub `prod` environment holds (`OPENBAO_RECOVERY_AGE_KEY`) + operator vault | Recreate the `openbao-unseal` Secret from the newest locked copy stored at or before the snapshot you restore (`scripts/open-openbao-unseal-copy.sh`; the rebuild workflow does this); the paired raft snapshot lives on the `vault-snapshots` PVC and in the `openbao-snapshots/` mirror in the `platform-recovery` bucket (its own R2 credential, held in OpenBao and the GitHub `prod` environment), and the `vault-config` Job restores it automatically ([openbao.md](openbao.md) scenarios 2-3); only if every copy is gone, re-initialize OpenBao and re-seed KV — existing encrypted data is then unrecoverable |
 | **Cloudflare R2 access keys**           | Secure vault                         | Mint new in Cloudflare; SOPS-update  |
 | **Hetzner Cloud API token**             | Secure vault                         | Mint new in Hetzner Cloud console    |
 | **Cloudflare API token**                | Secure vault                         | Mint new in Cloudflare dashboard     |
@@ -853,7 +853,7 @@ When a pull fails with 401 or 403:
 ## Related documents
 
 - [Cryptographic custody](./crypto-custody.md) — per-artifact threat model for SOPS keys, Talos PKI, OpenBao seal, cosign identity
-- [OpenBao DR](./openbao.md) — seal/unseal, root-token rotation, restore from Velero
+- [OpenBao DR](./openbao.md) — seal/unseal, root-token rotation, restore from the snapshot mirror and the locked key copy
 - [Node autoscaling](../node-autoscaling.md) — architecture, prerequisites, and troubleshooting
 - [Velero + CNPG → R2](./velero-cnpg.md) — application/PV backups
 - [Alerting](./alerting.md) — automated detection of backup failures

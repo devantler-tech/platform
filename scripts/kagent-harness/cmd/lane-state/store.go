@@ -19,7 +19,22 @@ import (
 const (
 	stateFolder = "/memory/"
 	stateObject = stateFolder + "state.tar"
-	leaseTime   = "Second-14400"
+	leaseLength = 4 * time.Hour
+)
+
+var leaseTime = fmt.Sprintf("Second-%d", leaseLength/time.Second)
+
+// Every provider's Agent of one role shares the role's store. A run that finds
+// another run's lease waits for it, checking every leaseRetry, for the lease's
+// own length, and then fails. The store cannot say why it is still busy: a live
+// run may outlast the lease, since it renews it every two hours (keepLease);
+// live runs may have taken it one after another (a waiter has no turn); an
+// interrupted save may have left it endless, or a holder may have died after
+// renewing, since a lease lasts its length from the last renewal. Failing keeps
+// two runs from writing at once whatever the cause.
+var (
+	leaseRetry = time.Minute
+	leaseWait  = leaseLength
 )
 
 type stateStore struct {
@@ -99,7 +114,7 @@ func closeResponse(response *http.Response, expected ...int) error {
 	return errors.Join(err, fmt.Errorf("WebDAV returned HTTP %d", response.StatusCode))
 }
 
-func (s *stateStore) acquire(ctx context.Context) (*stateLease, error) {
+func (s *stateStore) acquire(ctx context.Context, notice io.Writer) (*stateLease, error) {
 	response, err := s.request(ctx, "PROPFIND", stateFolder, nil, http.Header{"Depth": {"0"}})
 	if err != nil {
 		return nil, err
@@ -123,10 +138,33 @@ func (s *stateStore) acquire(ctx context.Context) (*stateLease, error) {
 	}
 	lease := &stateLease{store: s, owner: "lane-" + hex.EncodeToString(nonce[:])}
 	body := `<lockinfo xmlns="DAV:"><lockscope><exclusive/></lockscope><locktype><write/></locktype><owner>` + lease.owner + `</owner></lockinfo>`
-	response, err = s.request(ctx, "LOCK", stateFolder, strings.NewReader(body),
-		http.Header{"Timeout": {leaseTime}, "Content-Type": {"application/xml"}})
-	if err != nil {
-		return nil, err
+	giveUp := time.Now().Add(leaseWait)
+	for waited := false; ; waited = true {
+		response, err = s.request(ctx, "LOCK", stateFolder, strings.NewReader(body),
+			http.Header{"Timeout": {leaseTime}, "Content-Type": {"application/xml"}})
+		if err != nil {
+			return nil, err
+		}
+		if response.StatusCode != http.StatusLocked {
+			break
+		}
+		if err := closeResponse(response, http.StatusLocked); err != nil {
+			return nil, err
+		}
+		left := time.Until(giveUp)
+		if left <= 0 {
+			return nil, fmt.Errorf("the store has been busy for %s", leaseWait)
+		}
+		if !waited {
+			_, _ = fmt.Fprintf(notice, "lane-state: another run holds the role's memory; waiting up to %s for it\n", leaseWait)
+		}
+		retry := time.NewTimer(min(leaseRetry, left))
+		select {
+		case <-ctx.Done():
+			retry.Stop()
+			return nil, ctx.Err()
+		case <-retry.C:
+		}
 	}
 	lease.token = response.Header.Get("Lock-Token")
 	number, err := strconv.ParseInt(strings.Trim(lease.token, "<>"), 10, 64)

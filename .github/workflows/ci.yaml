@@ -323,6 +323,8 @@ jobs:
               - '.github/workflows/lock-openbao-unseal-key.yaml'
               - 'scripts/lock-openbao-unseal-key.sh'
               - 'scripts/tests/test-lock-openbao-unseal-key.sh'
+              - 'scripts/open-openbao-unseal-copy.sh'
+              - 'scripts/tests/test-open-openbao-unseal-copy.sh'
               - 'scripts/seed-openbao-recovery-credential.sh'
               - 'scripts/tests/test-seed-openbao-recovery-credential.sh'
               - 'internal/emailreaderinputs/**'
@@ -679,14 +681,14 @@ jobs:
               - 'scripts/tests/test-kagent-gateway-paths.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
               - 'scripts/kagent-harness/**'
-              - 'scripts/tests/claude-lane-sandbox/**'
-              - 'scripts/tests/test-anthropic-proxy-envoy-config.sh'
+              - 'scripts/tests/test-model-proxy-envoy-config.sh'
               - 'scripts/tests/test-github-broker-gate.sh'
               - 'scripts/tests/github-broker-gate.reviewed.json'
               - 'scripts/tests/test-oidc-issuer.sh'
               - 'talos/**'
               - 'scripts/select-velero-rebuild-backups.jq'
               - 'scripts/tests/test-velero-data-mover-resources.sh'
+              - 'scripts/tests/test-velero-clickhouse-cleanup-hooks.sh'
               - 'scripts/tests/test-velero-cancellation-release.sh'
               - 'scripts/tests/test-velero-node-agent-priority.sh'
               - 'scripts/tests/test-coroot-reservation-refresh.sh'
@@ -1559,6 +1561,13 @@ jobs:
           GATEWAY_RECEIVER_NATIVE_TEST: "1"
         run: go -C scripts/tests/gateway-receiver-admission test -timeout 8m ./...
 
+      # Velero binds each file-system backup transfer pod to its node by name,
+      # so a node that is full for a moment refuses it and the volume backup
+      # is canceled (#4723). Runs the reviewed policy that hands the pod to
+      # the scheduler instead, through the admission engine's own compiler.
+      - name: 💾 Validate the Velero transfer-pod scheduling policy
+        run: go -C scripts/tests/velero-transfer-admission test -timeout 8m ./...
+
       # The authorization gate's verdict and its moved-entry diagnostics are two
       # commands in one step, and a real aggregate mismatch fails BOTH — so a step
       # that stopped at the first never ran the diagnostics on the one failure they
@@ -2193,6 +2202,15 @@ jobs:
           shellcheck -x scripts/lock-openbao-unseal-key.sh scripts/tests/test-lock-openbao-unseal-key.sh
           bash scripts/tests/test-lock-openbao-unseal-key.sh
 
+      - name: 🔐 Validate opening the locked OpenBao unseal key
+        if: needs.changes.outputs.k8s == 'true'
+        # A rebuild and the recovery proofs open the newest copy stored at or
+        # before their cutoff, with the recovery key the repository locks to,
+        # and never print a key.
+        run: |
+          shellcheck -x scripts/open-openbao-unseal-copy.sh scripts/tests/test-open-openbao-unseal-copy.sh
+          bash scripts/tests/test-open-openbao-unseal-copy.sh
+
       - name: 🔐 Validate the rebuild's snapshot bucket credential seed
         if: needs.changes.outputs.k8s == 'true'
         # A rebuild gives the fresh OpenBao the recovery bucket's credential
@@ -2824,7 +2842,7 @@ jobs:
         # prompt run gets the whole agentic-engineering plugin once, every other
         # call passes through, and the plugin is pinned by commit.
         run: |
-          shellcheck scripts/tests/test-kagent-claude-harness-wrapper.sh scripts/kagent-harness/claude scripts/kagent-harness/lane-* scripts/tests/claude-lane-sandbox/*.sh
+          shellcheck scripts/tests/test-kagent-claude-harness-wrapper.sh scripts/kagent-harness/claude scripts/kagent-harness/lane-*
           bash scripts/tests/test-kagent-claude-harness-wrapper.sh
 
       - name: 🤖 Validate the Claude engineer lane
@@ -2847,14 +2865,14 @@ jobs:
           shellcheck scripts/tests/test-codex-egress-proxy.sh
           bash scripts/tests/test-codex-egress-proxy.sh
 
-      - name: 🔑 Validate the Anthropic proxy's Envoy bootstrap
+      - name: 🔑 Validate the model proxies' Envoy bootstraps
         if: needs.changes.outputs.k8s == 'true'
-        # The proxy crash-looped on a bootstrap Envoy rejects at startup (#5905).
-        # Validates it with the Deployment's pinned Envoy image, and proves the
+        # A proxy crash-looped on a bootstrap Envoy rejects at startup (#5905).
+        # Validates each with its Deployment's pinned Envoy image, and proves the
         # check catches a bootstrap without its node identity.
         run: |
-          shellcheck scripts/tests/test-anthropic-proxy-envoy-config.sh
-          bash scripts/tests/test-anthropic-proxy-envoy-config.sh
+          shellcheck scripts/tests/test-model-proxy-envoy-config.sh
+          bash scripts/tests/test-model-proxy-envoy-config.sh
 
       - name: 🔑 Validate the GitHub token broker's caller gate
         if: needs.changes.outputs.k8s == 'true'
@@ -2897,6 +2915,16 @@ jobs:
         run: |
           shellcheck -x scripts/tests/test-velero-data-mover-resources.sh
           bash scripts/tests/test-velero-data-mover-resources.sh
+
+      - name: 💾 Validate the ClickHouse backup cleanup hooks
+        if: needs.changes.outputs.k8s == 'true'
+        # ClickHouse deletes replaced data parts while Velero reads its volume,
+        # and one vanished file cancels the whole volume backup (#4869). Pins the
+        # hooks that pause that cleanup per replica and runs the pre hook against
+        # a stub client, so its resume timer cannot hold the exec open.
+        run: |
+          shellcheck scripts/tests/test-velero-clickhouse-cleanup-hooks.sh
+          bash scripts/tests/test-velero-clickhouse-cleanup-hooks.sh
 
       - name: 💾 Validate the released Velero cancellation fix
         if: needs.changes.outputs.k8s == 'true'

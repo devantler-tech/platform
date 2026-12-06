@@ -92,14 +92,6 @@ RUN git init -q /tmp/src && \
 FROM scratch AS agent-plugin
 COPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/
 
-# util-linux's unshare for lane-bwrap, alone: its package would also replace other BusyBox tools that
-# the engineer's scripts use. It needs nothing but the C library.
-FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2 AS unshare
-USER 0
-# hadolint ignore=DL3018
-RUN apk add --no-cache util-linux-misc && unshare --version
-USER 65532:65532
-
 FROM scratch AS tools
 COPY --from=go-toolchain /usr/local/go /usr/local/go
 COPY --from=ksail /ksail /usr/local/bin/ksail
@@ -112,6 +104,11 @@ FROM ghcr.io/kagent-dev/kagent/golang-adk@sha256:d3b1151d39c529a6f921a58a995ff69
 USER 0
 COPY --from=tools /usr/local/ /usr/local/
 RUN --mount=type=bind,source=install-tools.sh,target=/tmp/install-tools.sh sh /tmp/install-tools.sh
+# The read-only cluster view, as in the Claude image. The file holds no credential:
+# a run reaches the view only when its egress policy names it.
+RUN install -d -m 0755 /opt/kagent-lane
+COPY --chmod=0644 kubeconfig /opt/kagent-lane/kubeconfig
+ENV KUBECONFIG=/opt/kagent-lane/kubeconfig
 USER 65532:65532
 HEALTHCHECK NONE
 
@@ -120,10 +117,12 @@ FROM ghcr.io/kagent-dev/kagent/codex-harness:1.0.1@sha256:6885f229b4ee70c9babf37
 USER 0
 COPY --from=tools /usr/local/ /usr/local/
 RUN --mount=type=bind,source=install-tools.sh,target=/tmp/install-tools.sh sh /tmp/install-tools.sh
-RUN install -d -m 0755 /etc/codex
+RUN install -d -m 0755 /etc/codex /opt/kagent-lane
 COPY --chmod=0644 codex-system.toml /etc/codex/config.toml
 COPY --from=go /lane-state /usr/local/bin/lane-state
 COPY --chmod=0755 codex /usr/local/sbin/codex
+COPY --chmod=0644 kubeconfig /opt/kagent-lane/kubeconfig
+ENV KUBECONFIG=/opt/kagent-lane/kubeconfig
 USER 65532:65532
 RUN codex --version
 HEALTHCHECK NONE
@@ -170,12 +169,6 @@ RUN mkdir -p /usr/local/libexec/claude-code && \
 COPY --chmod=0755 claude /usr/local/bin/claude
 COPY --from=go /lane-state /usr/local/bin/lane-state
 COPY --chmod=0755 lane-redact /usr/local/bin/lane-redact
-# What the signed-in lane's wrapper needs: Claude Code's own command sandbox, with the shim that makes
-# it work in gVisor in front of Alpine's bubblewrap, and the network report (devantler-tech/monorepo#4940).
-COPY --chmod=0755 lane-bwrap /usr/local/bin/bwrap
-COPY --from=unshare /usr/bin/unshare /usr/local/libexec/claude-code/unshare
-COPY --chmod=0755 lane-network-check /usr/local/bin/lane-network-check
-COPY --chmod=0644 signed-in-settings.json /opt/kagent-lane/signed-in-settings.json
 # The wrapper clones the monorepo with git and edits the plugin registry with jq.
 RUN claude --version && git --version && jq --version && \
     test -f /opt/agent-plugins/agentic-engineering/.claude-plugin/plugin.json && \

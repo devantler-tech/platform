@@ -218,10 +218,14 @@ application.
 
 The maintained `vault-config` Job declares the `business-site` Kubernetes auth
 role for the same-named service account in only that namespace. Its sole token
-policy reads four exact KV-v2 entries through the source-owned SecretStore: the
-public disclosure, the platform-written SES SMTP credential, and the portal's
+policy, `app-business-site-disclosure-readonly`, is a Crossplane `Policy` in
+[`k8s/providers/hetzner/apps/openbao/`](../k8s/providers/hetzner/apps/openbao/),
+like the other business-site reader policies. It
+reads five exact KV-v2 entries through the source-owned SecretStore: the
+public disclosure, the platform-written SES SMTP credential, the portal's
 Numina (`apps/business-site/numina`) and Stripe (`apps/business-site/stripe`)
-billing keys. It grants no value writes, metadata listing or other application
+billing keys, and the portal's Google calendar credential
+(`apps/business-site/portal-calendar-google`). It grants no value writes, metadata listing or other application
 paths. The only other permissions are lookup and revocation of the token itself,
 which the pinned ESO client uses when reusing and closing its authenticated
 connection. These do not authorize lookup or revocation of another token. The

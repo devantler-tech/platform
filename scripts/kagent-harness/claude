@@ -37,7 +37,10 @@
 # reads it: a variable or helper could choose another provider, key, address,
 # proxy or certificate, and where a turn connects and how it bills stays this
 # wrapper's choice. A setting the project adds later must be added here too.
-# A signed-in run, below, reads no folder's settings at all.
+# A change made after this check, by a process an earlier run left or by a
+# command of this run, is not seen; the README says so (What cannot be prevented).
+# A signed-in run, below, reads the project's settings, and of kagent's own
+# settings file only its hooks and permissions.
 #
 # A harness that sets LANE_SIGN_IN_URL, even to nothing, runs signed in with the
 # subscription and never bills per token (devantler-tech/monorepo#4940). kagent
@@ -268,17 +271,14 @@ lane_must_be_on() {
 }
 lane_must_be_on
 
-# The commands of a run must not reach the sign-in, so they run in Claude Code's
-# own sandbox (lane-bwrap, signed-in-settings.json): without sight of Claude
-# Code's process, without a network and with nothing to write to but a scratch
-# folder, and the run has no other tool than to run them and to read files. A list
-# of allowed hosts would not do: the sandbox's proxy believes the name a command
-# gives, and so does the gateway behind it, so one allowed host would be a way to
-# the sign-in's store. Of the settings kagent passes, its hooks and what to ask
-# about are kept, and nothing else.
-# No settings of a folder are read, whatever was asked for: a hook there runs outside
-# the sandbox. Only the arguments kagent is known to pass are taken, so none can
-# add arbitrary tools or servers, or end the arguments set below.
+# A signed-in run works like an API-credit run: the same tools, the monorepo's
+# project settings and the hooks and permissions of kagent's own settings file.
+# The sign-in is a variable of the run, the form Anthropic documents for
+# unattended runs; the maintainer chose it on 2026-12-06 and accepts that a
+# run's commands can read it (it can be revoked). Its commands reach only what
+# the Agent's egress policies allow. Only the arguments kagent is known to pass
+# are taken, so none can add arbitrary tools or servers, or end the arguments set
+# below.
 lane_given=""
 lane_mcp_given=""
 lane_permission_prompt=""
@@ -418,20 +418,28 @@ if [ -n "${lane_memory_mcp_url}${lane_permission_prompt}" ]; then
 fi
 
 lane_prepare_prompt_run
-lane_settings="$(mktemp "${TMPDIR:-/tmp}/lane-settings.XXXXXX")"
-jq -es --argjson files "$((${lane_given:+1} + 1))" '
-  if length != $files or any(.[]; type != "object") then error("not one object each") else . as $all | $all[-1]
-  | if $files == 2 then .hooks = ($all[0].hooks // {}) | .permissions.ask = ($all[0].permissions.ask // []) else . end end' \
-  ${lane_given:+"${lane_given}"} /opt/kagent-lane/signed-in-settings.json >"${lane_settings}" 2>/dev/null || {
-  echo "claude: the run's settings could not be put together; nothing was run" >&2
-  exit 1
-}
+# Of kagent's own settings file, only its hooks and permissions reach Claude Code:
+# its other settings, such as variables or a key helper, could choose another
+# provider, key or address.
+lane_settings=""
+if [ -n "${lane_given}" ]; then
+  lane_settings="$(mktemp "${TMPDIR:-/tmp}/lane-settings.XXXXXX")"
+  jq -es 'if length == 1 and (.[0] | type) == "object"
+    then .[0] | with_entries(select(.key == "hooks" or .key == "permissions"))
+    else error("not one object") end' "${lane_given}" >"${lane_settings}" 2>/dev/null || {
+    rm -f "${lane_settings}"
+    echo "claude: kagent's settings could not be read; nothing was run" >&2
+    exit 1
+  }
+fi
 
 # Ends the run when it is switched off, and when it cannot keep watch, even when no
 # process can be started any more. Whatever is left of a run that has ended, such as
 # a helper of Claude Code that was killed with it and still holds the sign-in, is
 # ended too: a snapshot would keep it. A later turn has another mark. When kagent
 # cancels a run it kills the whole group, this included, and leaves nothing to end.
+# A process a command started without the mark is not found, and it outlives both;
+# a command can also stop this watch. The README says so (What cannot be prevented).
 lane_mark="$$-$(date -u +%s)"
 lane_pid=$$
 lane_watch() {
@@ -464,12 +472,10 @@ lane_watch() {
       kill -KILL "${lane_process##*/}" 2>/dev/null || true
     fi
   done
-  rm -f "${lane_settings}"
+  [ -z "${lane_settings}" ] || rm -f "${lane_settings}"
   trap - EXIT
 ) </dev/null >/dev/null 2>&1 &
 
-# What the run's network reaches, for the proof and for later runs to read.
-lane-network-check >"${TMPDIR:-/tmp}/lane-network-check" 2>/dev/null || true
 lane_must_be_on
 
 # The runtime replaces this shell, so a cancel still reaches it. The redactors
@@ -494,12 +500,12 @@ if [ "${lane_shape}" != subscription ]; then
   echo "claude: what is stored is not a subscription sign-in; nothing was run" >&2
   exit 1
 fi
-# Claude Code starts npm, outside the sandbox, which would write logs to a folder that lasts.
+# Claude Code starts npm, which would write logs to a folder that lasts.
 export npm_config_logs_max=0
 export LANE_RUN="${lane_mark}"
 export CLAUDE_CODE_OAUTH_TOKEN
 set -- /usr/local/libexec/claude-code/claude "$@" --plugin-dir "${plugin}" \
-  --strict-mcp-config --tools Bash,Read --setting-sources "" --settings "${lane_settings}"
+  --strict-mcp-config --setting-sources project ${lane_settings:+--settings "${lane_settings}"}
 if [ -n "${lane_state_origin}" ]; then
   set -- /usr/local/bin/lane-state "${lane_state_origin}" "$@"
 fi

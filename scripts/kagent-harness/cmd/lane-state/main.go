@@ -71,7 +71,7 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 	}
 	defer store.client.CloseIdleConnections()
 
-	lease, err := store.acquire(ctx)
+	lease, err := store.acquire(ctx, stderr)
 	if err != nil {
 		return fmt.Errorf("take state lease: %w", err)
 	}
@@ -204,8 +204,9 @@ func keepLease(ctx context.Context, lease *stateLease) error {
 func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, workspace string) ([]byte, bool, error) {
 	command := exec.CommandContext(ctx, args[0], args[1:]...)
 	command.WaitDelay = time.Second
-	// Give sandboxed Bash access to this turn's workspace. The restored files
-	// are role data, so Claude must not load instruction files from this path.
+	// Give Claude Code's tools access to this turn's workspace. The restored files
+	// are role data, so Claude must not load instruction files from this path: no
+	// CLAUDE.md, and the archive never holds a .claude (checkStateEntry).
 	command.Args = append(command.Args, "--add-dir", workspace)
 	// Admission has already consumed this proof. The model process has no use
 	// for it, including when another Claude role shares this executable.
