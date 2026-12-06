@@ -65,18 +65,21 @@ spec:
             # passes it, so it is set to ten years, which no run reaches.
             - name: EXECUTION_TIMEOUT
               value: 315360000s
-            # name|Agent|schedule|paused, on the cadence table's Claude row in
-            # devantler-tech/monorepo's AGENTS.md. "absent" deletes a schedule
-            # whose Agent was replaced: the reconciler never moves one to
-            # another Agent.
+            # name|Agent|schedule|paused. The subscription shares the account's
+            # weekly allowance with the maintainer's own sessions, and a kagent
+            # run cannot read it yet, so the lane starts at a low pace: the
+            # Engineer every three hours and the Improver twice a day
+            # (maintainer decision, 2026-12-06). It moves to the Claude row of
+            # the cadence table once a run skips itself when ahead of the week.
+            # "absent" deletes a schedule whose Agent was replaced: the
+            # reconciler never moves one to another Agent.
             - name: SCHEDULE_ENTRIES
               value: |
                 claude-daily-ai-assistant|agentic-engineer-claude|50 * * * *|absent
                 claude-agentic-engineer-2|agentic-engineer-claude|20 * * * *|absent
                 claude-agent-improver|agent-improver-claude|0 0,6,12,18 * * *|absent
-                agentic-engineer-claude-subscription|agentic-engineer-claude-subscription|50 * * * *|false
-                agentic-engineer-2-claude-subscription|agentic-engineer-claude-subscription|20 * * * *|false
-                agent-improver-claude-subscription|agent-improver-claude-subscription|0 0,6,12,18 * * *|false
+                agentic-engineer-claude-subscription|agentic-engineer-claude-subscription|50 */3 * * *|false
+                agent-improver-claude-subscription|agent-improver-claude-subscription|0 6,18 * * *|false
             - name: JOB_UID
               valueFrom:
                 fieldRef:

@@ -480,9 +480,8 @@ jq -es '
     ["claude-daily-ai-assistant","agentic-engineer-claude","50 * * * *","absent"],
     ["claude-agentic-engineer-2","agentic-engineer-claude","20 * * * *","absent"],
     ["claude-agent-improver","agent-improver-claude","0 0,6,12,18 * * *","absent"],
-    ["agentic-engineer-claude-subscription","agentic-engineer-claude-subscription","50 * * * *","false"],
-    ["agentic-engineer-2-claude-subscription","agentic-engineer-claude-subscription","20 * * * *","false"],
-    ["agent-improver-claude-subscription","agent-improver-claude-subscription","0 0,6,12,18 * * *","false"]
+    ["agentic-engineer-claude-subscription","agentic-engineer-claude-subscription","50 */3 * * *","false"],
+    ["agent-improver-claude-subscription","agent-improver-claude-subscription","0 6,18 * * *","false"]
   ] and all(.[]; .name as $name | .agent as $agent |
     (if ($agent | startswith("agent-improver-")) then "Agent Improver" else "Agentic Engineer" end) as $role |
     .zone == "Europe/Copenhagen" and .namespace == "agentic-engineer" and
