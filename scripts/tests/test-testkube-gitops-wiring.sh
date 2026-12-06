@@ -6,19 +6,28 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
 kubectl kustomize k8s/clusters/prod >"$scratch/prod.yaml"
-kubectl kustomize k8s/providers/hetzner/tests/runner >"$scratch/runner.yaml"
-kubectl kustomize k8s/providers/hetzner/tests/runner/dependencies >"$scratch/dependencies.yaml"
+runner=providers/hetzner/infrastructure/controllers/testkube
+for legacy in k8s/bases/tests k8s/providers/hetzner/tests k8s/clusters/prod/tests; do
+  if [[ -d "$legacy" ]]; then
+    printf 'Test resources must live under their owning layer, found %s\n' "$legacy" >&2
+    exit 1
+  fi
+done
+kubectl kustomize "k8s/$runner" >"$scratch/runner.yaml"
+kubectl kustomize "k8s/$runner/dependencies" >"$scratch/dependencies.yaml"
 yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "testkube-dependencies")' "$scratch/prod.yaml" |
-  jq -es '
+  jq -es --arg path "$runner/dependencies" '
     length == 1 and
     (.[0].spec | .dependsOn == [{"name":"infrastructure-controllers"}]
-      and .path == "providers/hetzner/tests/runner/dependencies"
+      and .path == $path
       and .wait == true
       and any(.healthCheckExprs[]; .apiVersion == "postgresql.cnpg.io/v1" and .kind == "Cluster"
         and (.current | contains("status.readyInstances >= spec.instances"))))
   ' >/dev/null
 yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "testkube")' "$scratch/prod.yaml" |
-  jq -es 'length == 1 and (.[0].spec | .dependsOn == [{"name":"testkube-dependencies"}] and .wait == true)' >/dev/null
+  jq -es --arg path "$runner" '
+    length == 1 and (.[0].spec | .dependsOn == [{"name":"testkube-dependencies"}] and .path == $path and .wait == true)
+  ' >/dev/null
 yq -N -o=json 'select(.kind == "Cluster" and .metadata.name == "testkube-db")' "$scratch/dependencies.yaml" |
   jq -es 'length == 1 and .[0].spec.storage.storageClass == "longhorn-v2"' >/dev/null
 yq -N -o=json 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "testkube-image-metadata")' "$scratch/dependencies.yaml" |
@@ -54,17 +63,22 @@ yq -N -o=json 'select(.kind == "HelmRelease" and .metadata.name == "testkube")' 
       and (.values["testkube-api"] | .skipDBCreation == true and .postgresql.secretName == "testkube-db-app"))
   ' >/dev/null
 
-for layer in bootstrap infrastructure-controllers infrastructure apps; do
+while read -r layer path; do
   LAYER="$layer" yq -N -o=json '
     select(.apiVersion == "kustomize.toolkit.fluxcd.io/v1" and .metadata.name == (strenv(LAYER) + "-tests"))
-  ' "$scratch/prod.yaml" | jq -es --arg layer "$layer" '
+  ' "$scratch/prod.yaml" | jq -es --arg layer "$layer" --arg path "$path" '
     length == 1 and
     (.[0].spec | .sourceRef == {"kind":"OCIRepository","name":"flux-system"}
       and .wait == true
-      and .path == ("clusters/prod/tests/" + $layer)
+      and .path == $path
       and ([.dependsOn[].name] | sort) == ([$layer, "testkube"] | sort))' >/dev/null
-  kubectl kustomize "k8s/clusters/prod/tests/$layer" >"$scratch/$layer.yaml"
-done
+  kubectl kustomize "k8s/$path" >"$scratch/$layer.yaml"
+done <<'LAYERS'
+bootstrap clusters/prod/bootstrap/tests
+infrastructure-controllers providers/hetzner/infrastructure/controllers/tests
+infrastructure providers/hetzner/infrastructure/tests
+apps providers/hetzner/apps/tests
+LAYERS
 
 yq -N -o=json 'select(.kind == "CronJob")' "$scratch/apps.yaml" |
   jq -es '
@@ -92,7 +106,7 @@ jq -e --arg domain "$domain" --arg releases "$releases" --arg publisher "$publis
   from_entries | .PLATFORM_DOMAIN == $domain and .KSAIL_RELEASES == $releases and .PUBLISHER_REVIEW == $publisher
 ' <<<"$trigger_flags" >/dev/null
 
-kubectl kustomize k8s/bases/tests/data-product >"$scratch/manual.yaml"
+kubectl kustomize k8s/bases/apps/tests/data-product >"$scratch/manual.yaml"
 test "$(yq -N 'select(.kind == "TestWorkflow") | .metadata.name' "$scratch/manual.yaml")" = platform-data-product-e2e
 test -z "$(yq -N 'select(.kind == "CronJob") | .metadata.name' "$scratch/manual.yaml")"
 for pipeline in ci cd; do
@@ -100,7 +114,7 @@ for pipeline in ci cd; do
 done
 
 yq -N -er '.data["data-product-http.sh"] | select(tag == "!!str" and length > 0)' \
-  k8s/bases/tests/data-product/config-map.yaml >"$scratch/data-product-http.sh"
+  k8s/bases/apps/tests/data-product/config-map.yaml >"$scratch/data-product-http.sh"
 # This also validates the executable form of the ConfigMap mounted by Testkube.
 bash -n "$scratch/data-product-http.sh"
 shellcheck "$scratch/data-product-http.sh"
