@@ -1201,8 +1201,11 @@ spec:
               # paths, each Kubernetes sign-in role that has moved, by name,
               # and the Database secrets engine: its mount (and the mount's
               # tune path), its connection and its static roles, each by path.
-              # The provider may write a static role but never read its
-              # password (`database/static-creds/...`). Never a wildcard: that
+              # It is not granted `database/static-creds/...`, so it cannot
+              # read a password back. Managing the engine still means it can
+              # change where the connection points and the SQL a rotation
+              # runs, so it is trusted like the database's own setup. Every
+              # path grants exactly create, read and update. Never a wildcard: that
               # would let the provider's token rewrite `openbao-crossplane` or
               # `crossplane-token-minter`, or the roles that sign in ESO and
               # Crossplane, and grant itself any secret. Delete is left out

@@ -85,10 +85,12 @@ func openbaoDocuments(t *testing.T) []openbaoDocument {
 	return documents
 }
 
-// leavesDelete reports whether a managed resource leaves Delete out of its
-// management policies, so removing its file never deletes it from OpenBao.
+// leavesDelete reports whether a managed resource lists its management
+// policies and leaves Delete out of them, so removing its file never deletes
+// it from OpenBao. An empty list means the default, `*`, which includes Delete.
 func leavesDelete(document openbaoDocument) bool {
-	return !slices.Contains(document.Spec.ManagementPolicies, "Delete") && !slices.Contains(document.Spec.ManagementPolicies, "*")
+	policies := document.Spec.ManagementPolicies
+	return len(policies) > 0 && !slices.Contains(policies, "Delete") && !slices.Contains(policies, "*")
 }
 
 // crossplaneOpenBao reads what Crossplane manages in OpenBao (platform#7304):
@@ -108,6 +110,9 @@ func crossplaneOpenBao(t *testing.T) (map[string]string, map[string]crossplaneRo
 		case document.Kind == "Policy" && strings.HasPrefix(document.APIVersion, "vault.vault.m.upbound.io/"):
 			if document.Spec.ForProvider.Name != name || externalName != name {
 				t.Fatalf("%s: Policy %s must use its own name as forProvider.name and as its external name", resource, name)
+			}
+			if !leavesDelete(document) {
+				t.Fatalf("%s: Policy %s must leave Delete out of its management policies", resource, name)
 			}
 			if _, twice := policies[name]; twice {
 				t.Fatalf("Policy %s is declared twice", name)
@@ -207,14 +212,17 @@ func crossplaneSecretsEngines(t *testing.T) (map[string]bool, []string) {
 }
 
 // jobEngineCommands returns every command in command position that enables,
-// tunes, disables or writes inside one of the given mounts, so a mount
-// Crossplane manages keeps one writer.
+// tunes, disables, moves, deletes or writes inside one of the given mounts,
+// including through `sys/mounts/<mount>` and `sys/remount`, so a mount
+// Crossplane manages keeps one writer. A command continued with a backslash
+// is read whole.
 func jobEngineCommands(configuration string, mounts map[string]bool) []string {
+	configuration = strings.ReplaceAll(configuration, "\\\n", " ")
 	command := regexp.MustCompile(`(?m)^\s*(?:(?:if|elif|then|!)\s+)*bao\s+(?:write|delete|secrets\s+(?:enable|tune|disable|move))\b(.*)$`)
 	var found []string
 	for _, match := range command.FindAllStringSubmatch(configuration, -1) {
 		for mount := range mounts {
-			named := regexp.MustCompile(`(?:^|[\s"'=])` + regexp.QuoteMeta(mount) + `(?:/|["'\s]|$)`)
+			named := regexp.MustCompile(`(?:^|[\s"'=]|sys/mounts/)` + regexp.QuoteMeta(mount) + `(?:/|["'\s]|$)`)
 			if named.MatchString(match[1]) {
 				found = append(found, strings.TrimSpace(match[0]))
 				break
@@ -232,6 +240,10 @@ func TestJobEngineCommandsFindsEveryCommandInAManagedMount(t *testing.T) {
 		"  bao write database/config/umami-postgres \\\n",
 		"    elif bao write \"database/static-roles/umami-$COLOUR\" \\\n",
 		"  bao secrets tune -max-lease-ttl=1h database/\n",
+		"  bao delete sys/mounts/database\n",
+		"  bao write sys/mounts/database/tune max_lease_ttl=1h\n",
+		"  bao write sys/remount from=database to=db\n",
+		"  bao write \\\n    database/config/umami-postgres plugin_name=postgresql-database-plugin\n",
 	} {
 		if found := jobEngineCommands(written, mounts); len(found) != 1 {
 			t.Errorf("%q: want one command in the database mount, got %v", written, found)
@@ -242,9 +254,64 @@ func TestJobEngineCommandsFindsEveryCommandInAManagedMount(t *testing.T) {
 		"  bao write auth/kubernetes/role/database-reader ttl=1h\n",
 		"  # bao write database/config/umami-postgres\n",
 		"  if ! bao secrets list -format=json | grep -q '\"database/\"'; then\n",
+		"  bao write sys/mounts/databases type=kv\n",
+		"  bao delete sys/mounts/secret\n",
 	} {
 		if found := jobEngineCommands(other, mounts); len(found) != 0 {
 			t.Errorf("%q: want no command in the database mount, got %v", other, found)
+		}
+	}
+}
+
+// policyCapabilities reads the capabilities of every path in the HCL policy
+// the configuration writes under name. A path whose block holds anything but
+// its capabilities, or a path declared twice, is an error, so no capability
+// goes unread.
+func policyCapabilities(configuration, name string) (map[string][]string, error) {
+	start := regexp.MustCompile(`(?m)^\s*bao policy write ` + regexp.QuoteMeta(name) + ` - <<'?([A-Z_]+)'?$`).FindStringSubmatchIndex(configuration)
+	if start == nil {
+		return nil, errors.New("policy " + name + " is not written")
+	}
+	rest := configuration[start[1]:]
+	end := regexp.MustCompile(`(?m)^\s*` + configuration[start[2]:start[3]] + `\s*$`).FindStringIndex(rest)
+	if end == nil {
+		return nil, errors.New("policy " + name + " does not end")
+	}
+	body := rest[:end[0]]
+	capabilities := map[string][]string{}
+	block := regexp.MustCompile(`(?m)^\s*path\s+"([^"]+)"\s*\{\s*capabilities\s*=\s*\[([^\]]*)\]\s*\}`)
+	for _, found := range block.FindAllStringSubmatch(body, -1) {
+		var granted []string
+		for _, capability := range strings.Split(found[2], ",") {
+			granted = append(granted, strings.Trim(strings.TrimSpace(capability), `"`))
+		}
+		capabilities[found[1]] = granted
+	}
+	if paths := len(regexp.MustCompile(`(?m)^\s*path\s+"`).FindAllString(body, -1)); paths == 0 || paths != len(capabilities) {
+		return nil, errors.New("policy " + name + ": the capabilities of some of its paths were not read")
+	}
+	return capabilities, nil
+}
+
+func TestPolicyCapabilitiesReadsEveryPath(t *testing.T) {
+	capabilities, err := policyCapabilities("  bao policy write p - <<'POLICY'\n"+
+		"    path \"a\" {\n      capabilities = [\"create\", \"read\", \"update\"]\n    }\n"+
+		"    path \"b\" {\n      capabilities = [\"read\", \"delete\"]\n    }\n"+
+		"  POLICY\n", "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(capabilities["a"], []string{"create", "read", "update"}) || !slices.Equal(capabilities["b"], []string{"read", "delete"}) {
+		t.Errorf("want each path's capabilities, got %v", capabilities)
+	}
+	for name, unreadable := range map[string]string{
+		"a block with more than capabilities": "  bao policy write p - <<'POLICY'\n    path \"a\" {\n      capabilities = [\"read\"]\n      allowed_parameters = {}\n    }\n  POLICY\n",
+		"a path declared twice":               "  bao policy write p - <<'POLICY'\n    path \"a\" {\n      capabilities = [\"read\"]\n    }\n    path \"a\" {\n      capabilities = [\"sudo\"]\n    }\n  POLICY\n",
+		"an unterminated policy":              "  bao policy write p - <<'POLICY'\n    path \"a\" {\n      capabilities = [\"read\"]\n    }\n",
+		"no policy":                           "  bao policy write q - <<'POLICY'\n  POLICY\n",
+	} {
+		if _, err := policyCapabilities(unreadable, "p"); err == nil {
+			t.Errorf("%s was accepted", name)
 		}
 	}
 }
@@ -343,6 +410,17 @@ func TestCrossplaneMayChangeExactlyTheManagedPoliciesAndRoles(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Errorf("openbao-crossplane must grant exactly the managed policies and roles.\n got: %v\nwant: %v", got, want)
+	}
+	// Each path is created, read and updated, never deleted, listed or used
+	// with sudo: no managed resource claims Delete.
+	capabilities, err := policyCapabilities(string(data), "openbao-crossplane")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, granted := range capabilities {
+		if !slices.Equal(granted, []string{"create", "read", "update"}) {
+			t.Errorf("openbao-crossplane must grant exactly create, read and update on %s, not %v", path, granted)
+		}
 	}
 
 	for name := range managed {
