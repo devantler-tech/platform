@@ -159,19 +159,20 @@ spec:
                     [ .items[]
                       | select(.metadata.labels["velero.io/schedule-name"] == $schedule)
                       | (.status.startTimestamp // .metadata.creationTimestamp) as $started
-                      | ($started | epoch) as $created
-                      | select($created != null)
-                      | . + {created: $created, started: $started} ]
+                      | . + {created: ($started | epoch), started: $started} ] as $labelled
+                    | [$labelled[] | select(.created == null) | .metadata.name] as $unreadable
+                    | [$labelled[] | select(.created != null)]
                     | sort_by([.created, .metadata.name]) as $backups
                     | ($backups | last) as $newest
                     | ([$backups[] | select(good and unexpired)] | last) as $good
                     | { checked: ($backups | length),
+                        unreadable: $unreadable,
                         newest: ($newest.metadata.name // null),
                         problem:
                           (if $newest == null then
                              "No `\($schedule)` backup exists."
                            elif $now - $newest.created >= $stale then
-                             "No `\($schedule)` backup has started for \(($now - $newest.created) / 3600 | floor) hours. The newest, `\($newest.metadata.name)`, started at \($newest.started)."
+                             "No `\($schedule)` backup has started for \(($now - $newest.created) / 3600 | floor) hours. The newest, `\($newest.metadata.name)`, started at \($newest.started) and is \($newest.status.phase // "without a phase")."
                            elif ($newest | good) then
                              null
                            elif $newest.metadata.deletionTimestamp != null then
@@ -187,6 +188,13 @@ spec:
                            end) }
                   ' /tmp/body >/tmp/result.json
 
+                  # A backup whose time cannot be read is not judged at all, so
+                  # it fails the check instead of letting an older one decide.
+                  unreadable=$(jq -r '.unreadable | join(", ")' /tmp/result.json)
+                  if [ -n "$unreadable" ]; then
+                    echo "ERROR: cannot read the start or creation time of backup(s): $unreadable" >&2
+                    exit 1
+                  fi
                   checked=$(jq -r '.checked' /tmp/result.json)
                   newest=$(jq -r '.newest // "none"' /tmp/result.json)
                   problem=$(jq -r '.problem // empty' /tmp/result.json)

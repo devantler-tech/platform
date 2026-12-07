@@ -22,6 +22,7 @@ readonly hetzner_kustomization="${root_dir}/k8s/providers/hetzner/infrastructure
 readonly failure_alert="${root_dir}/k8s/bases/components/coroot-cronjob-failure-alert/cron-job-cronjob-failure-alert.yaml"
 readonly failure_alert_role="${root_dir}/k8s/bases/components/coroot-cronjob-failure-alert/role-cronjob-failure-alert-observability.yaml"
 readonly alerting_doc="${root_dir}/docs/dr/alerting.md"
+readonly velero_release="${root_dir}/k8s/bases/infrastructure/controllers/velero/helm-release.yaml"
 readonly documented_manifest='bases/components/coroot-velero-backup-result-alert/cron-job-velero-backup-result-alert.yaml'
 readonly real_webhook='https://hooks.test.invalid/delivery-target'
 readonly placeholder_webhook='https://example.invalid/no-slack-configured'
@@ -41,6 +42,11 @@ done
 [ -f "$manifest" ] || fail "manifest not found: $manifest"
 [ -f "$role" ] || fail "Role not found: $role"
 [ -f "$binding" ] || fail "RoleBinding not found: $binding"
+# The checks below grep these files, so a missing one must fail, not pass.
+for file in "$kustomization" "$coroot_kustomization" "$hetzner_kustomization" \
+  "$failure_alert" "$failure_alert_role" "$alerting_doc" "$velero_release"; do
+  [ -f "$file" ] || fail "file not found: $file"
+done
 
 container_path='.spec.jobTemplate.spec.template.spec.containers[0]'
 pod_path='.spec.jobTemplate.spec.template.spec'
@@ -87,6 +93,11 @@ pass 'cronjob-failure-alert reports a failed or stalled check'
 # 11:00 is past Velero's own limits for the 02:17 backup (4h file-system
 # volumes, 4h asynchronous data uploads), so a backup still running is stuck.
 [ "$(yq eval '.spec.schedule' "$manifest")" = '0 11 * * *' ] || fail 'the check must run daily at 11:00'
+[ "$(yq eval '.spec.values.schedules["daily-full"].schedule' "$velero_release")" = '17 2 * * *' ] ||
+  fail 'the nightly backup moved: move the 11:00 check with it'
+if grep -Eiq 'fs-?backup-?timeout|item-?operation-?timeout' <<<"$(sed 's/#.*//' "$velero_release")"; then
+  fail 'Velero backup timeouts are set: the 11:00 check assumes the 4h defaults'
+fi
 [ "$(yq eval '.spec.jobTemplate.spec.activeDeadlineSeconds' "$manifest")" -ge 300 ] ||
   fail 'the Job deadline must leave room for scheduling, the API retries and the delivery retries'
 [ "$(yq eval '.spec.timeZone' "$manifest")" = Etc/UTC ] || fail 'the check schedule must be in UTC, like the backup schedule'
@@ -344,10 +355,21 @@ for shell in bash sh; do
   dir="$(setup_scenario "stale-${shell}" "$real_webhook")"
   backup velero-daily-full-newest Completed 0 "$stale_seconds" | backup_list >"${dir}/api.body"
   expect_alert "$dir" "$shell" 'a nightly backup 26 hours old alerts that the schedule did not run' \
-    'No `velero-daily-full` backup has started for 26 hours' '`velero-daily-full-newest`'
+    'No `velero-daily-full` backup has started for 26 hours' '`velero-daily-full-newest`' 'and is Completed'
   dir="$(setup_scenario "fresh-${shell}" "$real_webhook")"
   backup velero-daily-full-newest Completed 0 "$((stale_seconds - 1))" | backup_list >"${dir}/api.body"
   expect_quiet "$dir" "$shell" 'a nightly backup one second younger than 26 hours stays quiet'
+
+  # A backup whose time cannot be read must fail the check, not let an older
+  # Completed one decide.
+  dir="$(setup_scenario "unreadable-time-${shell}" "$real_webhook")"
+  {
+    backup velero-daily-full-good Completed 0 $((day + 5 * 3600))
+    backup velero-daily-full-newest PartiallyFailed 1 $((5 * 3600)) |
+      jq -c '.status.startTimestamp = "not-a-time"'
+  } | backup_list >"${dir}/api.body"
+  expect_error "$dir" "$shell" 'a backup with an unreadable time fails loudly' \
+    'cannot read the start or creation time of backup(s): velero-daily-full-newest'
 
   dir="$(setup_scenario "malformed-${shell}" "$real_webhook")"
   printf '%s' '{"items":{}}' >"${dir}/api.body"

@@ -296,6 +296,10 @@ spec:
     schedules:
       daily-full:
         disabled: false
+        # coroot-velero-backup-result-alert judges this backup at 11:00 UTC,
+        # after 02:17 plus Velero's default 4h fs-backup-timeout and 4h
+        # itemOperationTimeout. Move that check if either changes; its test
+        # fails on a new schedule or timeout here.
         schedule: "17 2 * * *"
         useOwnerReferencesInBackup: false
         template:
