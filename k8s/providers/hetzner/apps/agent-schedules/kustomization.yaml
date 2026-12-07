@@ -174,4 +174,4 @@ resources:
   - service-account-schedule.yaml
   - cilium-network-policy-schedule.yaml
   - job-schedule.yaml
-  - job-schedule-claude.yaml
+  - job-schedule-agents.yaml

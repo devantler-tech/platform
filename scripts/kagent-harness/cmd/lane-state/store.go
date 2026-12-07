@@ -17,9 +17,11 @@ import (
 )
 
 const (
-	stateFolder = "/memory/"
-	stateObject = stateFolder + "state.tar"
-	leaseLength = 4 * time.Hour
+	stateFolder  = "/memory/"
+	stateObject  = stateFolder + "state.tar"
+	signInFolder = "/sign-in/"
+	signInObject = signInFolder + "auth.json"
+	leaseLength  = 4 * time.Hour
 )
 
 var leaseTime = fmt.Sprintf("Second-%d", leaseLength/time.Second)
@@ -35,11 +37,18 @@ var leaseTime = fmt.Sprintf("Second-%d", leaseLength/time.Second)
 var (
 	leaseRetry = time.Minute
 	leaseWait  = leaseLength
+	// A held lease is renewed at half its length.
+	leaseRenewal = leaseLength / 2
 )
 
+// A store holds one object in one folder, and its lease is on the folder: the
+// role's memory, or the sign-in of a provider that signs in with a plan.
 type stateStore struct {
 	url    url.URL
 	client *http.Client
+	folder string
+	object string
+	holds  string
 }
 
 type stateLease struct {
@@ -58,6 +67,14 @@ func parseStoreOrigin(address string) (*url.URL, error) {
 }
 
 func newStore(address string) (*stateStore, error) {
+	return openStore(address, stateFolder, stateObject, "the role's memory")
+}
+
+func newSignInStore(address string) (*stateStore, error) {
+	return openStore(address, signInFolder, signInObject, "the sign-in")
+}
+
+func openStore(address, folder, object, holds string) (*stateStore, error) {
 	base, err := parseStoreOrigin(address)
 	if err != nil {
 		return nil, err
@@ -71,7 +88,7 @@ func newStore(address string) (*stateStore, error) {
 		Transport: transport, Timeout: 2 * time.Minute,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return &stateStore{url: *base, client: client}, nil
+	return &stateStore{url: *base, client: client, folder: folder, object: object, holds: holds}, nil
 }
 
 func (s *stateStore) request(ctx context.Context, method, path string, body io.Reader, headers http.Header) (*http.Response, error) {
@@ -115,7 +132,7 @@ func closeResponse(response *http.Response, expected ...int) error {
 }
 
 func (s *stateStore) acquire(ctx context.Context, notice io.Writer) (*stateLease, error) {
-	response, err := s.request(ctx, "PROPFIND", stateFolder, nil, http.Header{"Depth": {"0"}})
+	response, err := s.request(ctx, "PROPFIND", s.folder, nil, http.Header{"Depth": {"0"}})
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +141,7 @@ func (s *stateStore) acquire(ctx context.Context, notice io.Writer) (*stateLease
 		return nil, err
 	}
 	if missing {
-		response, err := s.request(ctx, "MKCOL", stateFolder, nil, nil)
+		response, err := s.request(ctx, "MKCOL", s.folder, nil, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -140,7 +157,7 @@ func (s *stateStore) acquire(ctx context.Context, notice io.Writer) (*stateLease
 	body := `<lockinfo xmlns="DAV:"><lockscope><exclusive/></lockscope><locktype><write/></locktype><owner>` + lease.owner + `</owner></lockinfo>`
 	giveUp := time.Now().Add(leaseWait)
 	for waited := false; ; waited = true {
-		response, err = s.request(ctx, "LOCK", stateFolder, strings.NewReader(body),
+		response, err = s.request(ctx, "LOCK", s.folder, strings.NewReader(body),
 			http.Header{"Timeout": {leaseTime}, "Content-Type": {"application/xml"}})
 		if err != nil {
 			return nil, err
@@ -156,7 +173,7 @@ func (s *stateStore) acquire(ctx context.Context, notice io.Writer) (*stateLease
 			return nil, fmt.Errorf("the store has been busy for %s", leaseWait)
 		}
 		if !waited {
-			_, _ = fmt.Fprintf(notice, "lane-state: another run holds the role's memory; waiting up to %s for it\n", leaseWait)
+			_, _ = fmt.Fprintf(notice, "lane-state: another run holds %s; waiting up to %s for it\n", s.holds, leaseWait)
 		}
 		retry := time.NewTimer(min(leaseRetry, left))
 		select {
@@ -231,7 +248,7 @@ func (l *stateLease) validate(response *http.Response, timeout string) (err erro
 }
 
 func (l *stateLease) refresh(ctx context.Context, timeout string) (time.Time, error) {
-	response, err := l.store.request(ctx, "LOCK", stateFolder, nil,
+	response, err := l.store.request(ctx, "LOCK", l.store.folder, nil,
 		http.Header{"Timeout": {timeout}, "If": {"(" + l.token + ")"}})
 	if err != nil {
 		return time.Time{}, err
@@ -243,7 +260,7 @@ func (l *stateLease) refresh(ctx context.Context, timeout string) (time.Time, er
 func (l *stateLease) unlock(ctx context.Context) error {
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
-		response, requestErr := l.store.request(ctx, "UNLOCK", stateFolder, nil,
+		response, requestErr := l.store.request(ctx, "UNLOCK", l.store.folder, nil,
 			http.Header{"Lock-Token": {l.token}})
 		err = requestErr
 		if err == nil {
@@ -260,7 +277,7 @@ func (l *stateLease) unlock(ctx context.Context) error {
 }
 
 func (s *stateStore) restore(ctx context.Context, workspace string) (err error) {
-	response, err := s.request(ctx, http.MethodGet, stateObject, nil, nil)
+	response, err := s.request(ctx, http.MethodGet, s.object, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -274,6 +291,26 @@ func (s *stateStore) restore(ctx context.Context, workspace string) (err error) 
 	return restoreArchive(workspace, response.Body)
 }
 
+// read returns the store's object, at most limit bytes, or nil when it has none.
+func (s *stateStore) read(ctx context.Context, limit int64) (data []byte, err error) {
+	response, err := s.request(ctx, http.MethodGet, s.object, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode == http.StatusNotFound {
+		return nil, closeResponse(response, http.StatusNotFound)
+	}
+	if response.StatusCode != http.StatusOK {
+		return nil, closeResponse(response, http.StatusOK)
+	}
+	defer func() { err = errors.Join(err, response.Body.Close()) }()
+	data, err = io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if err == nil && int64(len(data)) > limit {
+		return nil, fmt.Errorf("the stored object is larger than %d bytes", limit)
+	}
+	return data, err
+}
+
 func (l *stateLease) save(ctx context.Context, archive string) (err error) {
 	file, err := os.Open(archive)
 	if err != nil {
@@ -284,8 +321,13 @@ func (l *stateLease) save(ctx context.Context, archive string) (err error) {
 	if err != nil {
 		return err
 	}
-	response, err := l.store.request(ctx, http.MethodPut, stateObject, io.NewSectionReader(file, 0, info.Size()),
-		http.Header{"If": {"(" + l.token + ")"}, "Content-Type": {"application/x-tar"}})
+	return l.put(ctx, io.NewSectionReader(file, 0, info.Size()), "application/x-tar")
+}
+
+// put replaces the store's object under the lease.
+func (l *stateLease) put(ctx context.Context, body *io.SectionReader, contentType string) error {
+	response, err := l.store.request(ctx, http.MethodPut, l.store.object, body,
+		http.Header{"If": {"(" + l.token + ")"}, "Content-Type": {contentType}})
 	if err != nil {
 		return err
 	}

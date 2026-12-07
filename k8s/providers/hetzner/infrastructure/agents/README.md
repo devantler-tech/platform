@@ -13,8 +13,8 @@ base adds the Harness runtime type. Each provider sets
 its own model, runtime image, credentials, permissions, and snapshot storage.
 The shared agent context is a template's system prompt: who the agents are,
 how they reach what they may use, and the rules every run keeps. The Claude
-subscription's template reads it today, and the other providers move to it
-next. The ModelConfig reference is part of an AgentTemplate, so each provider
+subscription's and the OpenAI API's templates read it today, and the Claude API
+moves to it next. The ModelConfig reference is part of an AgentTemplate, so each provider
 has one template, which both roles' Agents use. Each role keeps its memory in one
 [store](role-stores/), which every provider of that role restores before a run
 and saves after it. The Claude API lane is the exception until it moves to them:
@@ -28,7 +28,10 @@ it keeps a template and a memory store per role in [claude-api](claude-api/).
 | [Claude API](claude-api/) | Agentic Engineer on the active kagent credit schedule. |
 | [Claude subscription](claude-subscription/) | Agentic Engineer and Agent Improver on their kagent schedules, sharing one template and one harness. |
 | [Codex subscription](codex-subscription/) | Suspended ChatGPT sign-in and execution canary. The shared roles still need a production Codex binding. |
-| [OpenAI API](openai-api/) | Model configuration only; no Agent uses it yet. It signs in through the shared model proxy. |
+| [OpenAI API](openai-api/) | Agentic Engineer and Agent Improver on their kagent schedules, sharing one template and one Codex harness. It signs in through the shared model proxy. |
+
+The providers' scheduled runs share one [pool of gVisor workers](worker-pool.yaml), apart from the
+Claude API lane's. A worker holds no credential: the gateway adds each Agent's own at egress.
 
 The [model proxy](model-proxy/) carries the API lanes' model calls without an API key. Its
 refresher exchanges the proxy's own service-account token with OpenAI's workload identity
