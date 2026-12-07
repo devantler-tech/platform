@@ -203,8 +203,8 @@ case "${1}" in
                 .status.lastAttemptedRevision=(if $test=="blocked-infrastructure-build-other-revision-protection"
                   then "latest@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
                   else .status.lastAttemptedRevision end) |
-                # A build failure (7 December 2026): Flux could not substitute a variable, so it
-                # applied nothing and the inventory still describes the prior revision.
+                # A build failure (7 December 2026): Flux could not substitute a variable, so this
+                # attempt applied nothing; in this fixture the inventory describes the prior revision.
                 .status.conditions=(if ($test|startswith("blocked-infrastructure-build-")) then
                   [{type:"Ready",status:"False",
                     observedGeneration:(if $test=="blocked-infrastructure-build-stale-protection" then 1 else 2 end),
