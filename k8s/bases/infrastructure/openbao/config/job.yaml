@@ -866,34 +866,19 @@ spec:
               }
               POLICY
 
-              bao policy write infra-monitoring-readonly - <<'POLICY'
-              path "secret/data/infrastructure/monitoring/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              bao policy write infra-hcloud-readonly - <<'POLICY'
-              path "secret/data/infrastructure/hcloud/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              bao policy write infra-tls-readonly - <<'POLICY'
-              path "secret/data/infrastructure/tls/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              # Read the retired GHCR image-pull credential. First-party packages are
-              # public and nothing renders a `ghcr-auth` ExternalSecret any more
-              # (platform#6272); this read stays only until the orphaned
-              # ascoachingogvaner one, which its prune-disabled skeleton keeps, is
-              # deleted. Remove the policy and its role entry with that cleanup.
-              bao policy write infra-ghcr-readonly - <<'POLICY'
-              path "secret/data/infrastructure/ghcr/*" {
-                capabilities = ["read"]
-              }
-              POLICY
+              # Four readers that nothing reads any more (monorepo#5328): no
+              # ExternalSecret reads monitoring, TLS, Hetzner Cloud or GHCR
+              # values. The last one, ascoachingogvaner's orphaned `ghcr-auth`
+              # (platform#6272), is deleted. Drop the policies; the shared
+              # External Secrets role below no longer names them. Deleting an
+              # absent policy succeeds, so re-runs are no-ops, and a restored
+              # snapshot cannot bring the grants back. Values stay in OpenBao
+              # until the maintainer deletes them, and the Hetzner Cloud token
+              # is still seeded.
+              bao policy delete infra-monitoring-readonly
+              bao policy delete infra-hcloud-readonly
+              bao policy delete infra-tls-readonly
+              bao policy delete infra-ghcr-readonly
 
               # Crossplane's GitHub App key left the cluster (#6606): its provider gets
               # a token from the GitHub token broker. Drop the role and the read
@@ -998,13 +983,7 @@ spec:
               path "secret/data/infrastructure/dns/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/data/infrastructure/monitoring/*" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/data/infrastructure/hcloud/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/data/infrastructure/tls/*" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/data/infrastructure/oidc/*" {
@@ -1098,13 +1077,7 @@ spec:
               path "secret/metadata/infrastructure/dns/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/metadata/infrastructure/monitoring/*" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/metadata/infrastructure/hcloud/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/infrastructure/tls/*" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/infrastructure/oidc/*" {
@@ -1498,7 +1471,7 @@ spec:
               bao write auth/kubernetes/role/external-secrets \
                 bound_service_account_names=external-secrets \
                 bound_service_account_namespaces=external-secrets \
-                policies=infra-backup-readonly,infra-dns-readonly,infra-monitoring-readonly,infra-hcloud-readonly,infra-tls-readonly,infra-ghcr-readonly,app-fleetdm-readonly,app-wedding-readonly,app-umami-readonly,app-kagent-readonly,app-customer-identity-readonly,app-actual-budget-readonly,app-ascoachingogvaner-readonly,infra-oidc-readonly,infra-email-aliases-readonly,app-business-site-smtp-readonly,vault-seed-write \
+                policies=infra-backup-readonly,infra-dns-readonly,app-fleetdm-readonly,app-wedding-readonly,app-umami-readonly,app-kagent-readonly,app-customer-identity-readonly,app-actual-budget-readonly,app-ascoachingogvaner-readonly,infra-oidc-readonly,infra-email-aliases-readonly,app-business-site-smtp-readonly,vault-seed-write \
                 ttl=1h
 
               # Inert until the opt-in ARC component creates this service
