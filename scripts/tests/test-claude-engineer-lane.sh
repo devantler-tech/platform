@@ -236,29 +236,26 @@ done
   printf '\n---\n'
   cat "${work}/infrastructure.yaml"
 } >"${work}/consumers.yaml"
-# Worker allows are additive with the more narrowly scoped role-store and endpoint policies.
+# Worker allows are additive with store policies, so the production worker must exclude all role stores.
 yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "allow-agentic-engineer" and .metadata.namespace == "agentic-engineer")' "${work}/infrastructure.yaml" |
   jq -se 'length == 1 and any(.[0].spec.endpointSelector.matchExpressions[];
-    . == {key:"app.kubernetes.io/component",operator:"NotIn",values:["role-state-store","private-agent-endpoint"]})' >/dev/null ||
-  fail 'the worker network policy does not exclude role stores and private endpoints'
+    . == {key:"app.kubernetes.io/component",operator:"NotIn",values:["role-state-store"]})' >/dev/null ||
+  fail 'the worker network policy does not exclude role stores'
 yq -o=json -I=0 'select(.kind == "Deployment" and .metadata.namespace == "agentic-engineer")' "${work}/infrastructure.yaml" |
   jq -se --argjson role_stores "${role_stores}" '
     [ .[] | select(.spec.template.metadata.labels["app.kubernetes.io/component"] == "role-state-store") | .metadata.name ]
     | sort == ($role_stores + ["agent-improver-claude-api-lane-store"] | sort)' >/dev/null ||
   fail 'the rendered role store pods lack the worker exclusion label'
-# The credit-funded state check gets a separate writer and remains disabled
-# until the approved schedule windows are configured.
+# The credit-funded Improver gets a separate writer: its own state store.
 yq -o=json -I=0 'select(.kind == "Agent" and .metadata.name == "agent-improver-claude-api")' "${work}/infrastructure.yaml" |
   holds 'the API Improver can reach something other than its dedicated state store through an explicit policy' '
     .metadata.namespace == "agentic-engineer" and
     .spec.egressPolicyRefs == [{name:"agent-improver-claude-api-lane-store"}] and
     .spec.harnessRef.name == "claude-api-improver" and .spec.template.ref.name == "agent-improver-claude-api"'
 yq -o=json -I=0 'select(.kind == "Harness" and .metadata.name == "claude-api-improver")' "${work}/infrastructure.yaml" |
-  holds 'the API Improver state check must bind a schedule and keep its run windows disabled' '
+  holds 'the API Improver must bind only its own role store' '
     .spec.env | map({key:.name,value:.value}) | from_entries |
-    keys == ["LANE_CLAUDE_API_CANARY_SCHEDULE_ID","LANE_CLAUDE_API_CANARY_STARTS","LANE_MEMORY_STORE_BINDINGS"] and
-    (.LANE_CLAUDE_API_CANARY_SCHEDULE_ID | test("^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$")) and
-    .LANE_CLAUDE_API_CANARY_STARTS == "" and
+    keys == ["LANE_MEMORY_STORE_BINDINGS"] and
     (.LANE_MEMORY_STORE_BINDINGS | fromjson) == [{
       agent:"agentic-engineer/agent-improver-claude-api",
       role:"agent-improver",

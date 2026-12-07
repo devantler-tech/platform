@@ -112,24 +112,6 @@ for lane_arg in "$@"; do
     -p | --print) lane_prompt=1 ;;
   esac
 done
-if [ "${lane_prompt}" = 1 ] && [ "${LANE_CLAUDE_API_CANARY_STARTS+x}" = x ]; then
-  # This proof uses only the existing capped Anthropic proxy. It needs no
-  # checkout, tools, MCP servers, or subscription credential.
-  if [ "${ANTHROPIC_BASE_URL:-}" != http://anthropic-proxy.kagent-credentials.svc.cluster.local:8080 ] ||
-    [ -n "${LANE_SIGN_IN_URL+x}${CLAUDE_CODE_OAUTH_TOKEN+x}${CLAUDE_CODE_USE_BEDROCK+x}${CLAUDE_CODE_USE_VERTEX+x}${ANTHROPIC_AUTH_TOKEN+x}" ]; then
-    echo 'claude: the approved Claude API canary route is unavailable' >&2
-    exit 1
-  fi
-  lane_binding="$(/usr/local/bin/lane-state --resolve-binding)"
-  if [ "${lane_binding%% *}" != agent-improver ]; then
-    echo 'claude: the approved Claude API canary belongs to the Agent Improver' >&2
-    exit 1
-  fi
-  export CLAUDE_CODE_MAX_RETRIES=0
-  exec /usr/local/bin/lane-state "${lane_binding#* }" --claude-api-canary /usr/local/libexec/claude-code/claude \
-    --print --input-format stream-json --output-format stream-json --verbose --include-partial-messages \
-    --model claude-opus-5-5 --max-turns 1 --tools '' --strict-mcp-config --setting-sources ''
-fi
 lane_plugin_subpath=opt/agent-plugins/agentic-engineering
 plugin=/${lane_plugin_subpath}
 lane_native_plugin=0
@@ -196,7 +178,6 @@ fi
 
 lane_role="${LANE_AGENT_ROLE:-}"
 lane_state_origin="${LANE_MEMORY_STORE_ORIGIN:-}"
-lane_memory_mcp_url="${LANE_MEMORY_MCP_URL:-}"
 if [ "${lane_prompt}" = 1 ] && [ "${LANE_MEMORY_STORE_BINDINGS+x}" = x ]; then
   lane_binding="$(/usr/local/bin/lane-state --resolve-binding)"
   lane_role="${lane_binding%% *}"
@@ -205,11 +186,6 @@ fi
 if [ "${lane_prompt}" = 1 ] && [ "${LANE_MEMORY_STORE_ORIGIN+x}" = x ] &&
   { [ -z "${lane_role}" ] || [ -z "${lane_state_origin}" ]; }; then
   echo 'claude: a state store requires a bound role and a configured origin' >&2
-  exit 1
-fi
-if [ "${lane_prompt}" = 1 ] && [ "${LANE_MEMORY_MCP_URL+x}" = x ] &&
-  { [ -z "${lane_role}" ] || [ -z "${lane_memory_mcp_url}" ]; }; then
-  echo 'claude: shared memory requires a bound role and a configured endpoint' >&2
   exit 1
 fi
 if [ "${lane_prompt}" = 1 ] && [ -n "${lane_role}" ]; then
@@ -387,29 +363,18 @@ fi
 if [ -n "${lane_role}" ]; then
   set -- "$@" --agent "agentic-engineering:${lane_role}"
 fi
-if [ -n "${lane_memory_mcp_url}${lane_permission_prompt}" ]; then
-  # Claude exposes every tool on a bound server. Accept only the configured
-  # memory server and the local approval broker. Keep the broker's ephemeral
-  # credential in the adapter's file, outside argv.
+if [ -n "${lane_permission_prompt}" ]; then
+  # Claude exposes every tool on a bound server. Accept only the local approval
+  # broker. Keep the broker's ephemeral credential in the adapter's file, outside argv.
   if [ ! -f "${lane_mcp_given}" ] ||
-    ! lane_mcp_config="$(jq -cser --arg url "${lane_memory_mcp_url}" --arg authorization "Bearer ${lane_placeholder}" \
-      --arg path "${lane_mcp_given}" --arg permission "${lane_permission_prompt}" '
-      {type: "http", url: $url, headers: {Authorization: $authorization}} as $expected |
+    ! lane_mcp_config="$(jq -cser --arg path "${lane_mcp_given}" '
       select(length == 1) | .[0] |
-      select($url == "" or
-        (($url | test("^https://portfolio-memory\\.internal-agents\\.[a-z0-9.-]+/mcp$")) and
-          .mcpServers["portfolio-schedule-memory"] == $expected)) |
-      if $permission == "" then
-        {mcpServers: {"portfolio-schedule-memory": $expected}}
-      else
-        (if $url == "" then ["kagent_hitl"] else ["kagent_hitl", "portfolio-schedule-memory"] end) as $servers |
-        select(($path | startswith("/")) and keys == ["mcpServers"] and (.mcpServers | keys) == $servers) |
-        .mcpServers.kagent_hitl |
-        select(keys == ["headers", "type", "url"] and .type == "http" and (.headers | keys) == ["Authorization"]
-          and (.headers.Authorization | test("^Bearer [a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"))) |
-        .url | capture("^http://127\\.0\\.0\\.1:(?<port>[1-9][0-9]{0,4})/mcp$") |
-        select((.port | tonumber) <= 65535) | $path
-      end
+      select(($path | startswith("/")) and keys == ["mcpServers"] and (.mcpServers | keys) == ["kagent_hitl"]) |
+      .mcpServers.kagent_hitl |
+      select(keys == ["headers", "type", "url"] and .type == "http" and (.headers | keys) == ["Authorization"]
+        and (.headers.Authorization | test("^Bearer [a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"))) |
+      .url | capture("^http://127\\.0\\.0\\.1:(?<port>[1-9][0-9]{0,4})/mcp$") |
+      select((.port | tonumber) <= 65535) | $path
     ' "${lane_mcp_given}" 2>/dev/null)"; then
     echo 'claude: the controller did not supply the reviewed MCP bindings' >&2
     exit 1

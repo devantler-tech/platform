@@ -5,7 +5,6 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - engineer/
-  - canary-transport/
   - ../../../../../bases/infrastructure/agents/github-egress/
   - namespace-credentials.yaml
   - service-account-anthropic-federation.yaml

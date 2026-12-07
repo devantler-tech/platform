@@ -105,17 +105,7 @@ method="${method##*/}"
 printf '%s\n' "$*" >>"${dir}/flags"
 printf '%s\n' "${method}" >>"${dir}/calls"
 jq -c . >>"${dir}/requests"
-if [[ "${STUB_REQUIRE_INVOCATION:-}" == 1 ]]; then
-  [[ "${KAGENT_INVOCATION_TOKEN:-}" == projected.token.fixture &&
-    " $* " == *' -expand-headers -rpc-header Authorization: Bearer ${KAGENT_INVOCATION_TOKEN} '* ]] ||
-    { printf '%s\n' 'missing scheduler workload authorization' >&2; exit 1; }
-fi
 case "${method}" in
-  GetCurrentUser)
-    [[ " $* " == *' -expand-headers '* && " $* " == *' -rpc-header Authorization: Bearer ${KAGENT_INVOCATION_TOKEN} '* ]]
-    [[ "${KAGENT_INVOCATION_TOKEN:-}" == projected.token.fixture ]]
-    reply="${dir}/user.json"
-    ;;
   ListScheduledRuns) reply="${dir}/list-$(grep -c '^ListScheduledRuns$' "${dir}/calls").json" ;;
   CreateScheduledRun) reply="${dir}/create.json" ;;
   UpdateScheduledRun) reply="${dir}/update.json" ;;
@@ -195,34 +185,6 @@ expected="$(jq -cn --arg name "$(env_value NAME)" --arg schedule "$(env_value SC
   fail "the schedule does not target the lane's agent: ${created}"
 [[ "$(jq -r .requestId <<<"${created}")" == job-uid-1 ]] || fail 'the create did not carry the Job uid'
 grep -q '^created scheduled run run-1: ' "${dir}/out" || fail "a create was not reported: $(cat "${dir}/out")"
-
-token_file="${work}/scheduler-token"
-printf '%s\n' 'projected.token.fixture' >"${token_file}"
-scheduler_user=system:serviceaccount:agentic-engineer:schedule
-dir="$(scenario workload-owner)"
-jq -cn --arg user "${scheduler_user}" '{claims:{username:$user}}' >"${dir}/user.json"
-printf '%s\n' '{"scheduledRuns":[]}' >"${dir}/list-1.json"
-reply "$(schedule "${want}")" >"${dir}/create.json"
-[[ "$(run workload-owner STUB_REQUIRE_INVOCATION=1 "KAGENT_TOKEN_FILE=${token_file}" \
-  "KAGENT_SCHEDULER_USER=${scheduler_user}")" == 0 ]] ||
-  fail "a verified scheduler could not reconcile its schedule: $(cat "${dir}/out")"
-[[ "$(calls workload-owner GetCurrentUser)" == 1 &&
-"$(head -n 1 "${dir}/calls")" == GetCurrentUser &&
-"$(calls workload-owner CreateScheduledRun)" == 1 ]] || fail 'the workload did not verify its identity before creating'
-! grep -Fq 'projected.token.fixture' "${dir}/flags" "${dir}/out" ||
-  fail 'the projected token reached the command arguments or output'
-
-dir="$(scenario wrong-workload-owner)"
-printf '%s\n' '{"claims":{"username":"different"}}' >"${dir}/user.json"
-[[ "$(run wrong-workload-owner STUB_REQUIRE_INVOCATION=1 "KAGENT_TOKEN_FILE=${token_file}" \
-  "KAGENT_SCHEDULER_USER=${scheduler_user}")" != 0 &&
-"$(calls wrong-workload-owner GetCurrentUser)" == 1 &&
-"$(calls wrong-workload-owner ListScheduledRuns)" == 0 ]] ||
-  fail 'a different caller was allowed to reconcile schedules'
-
-[[ "$(run workload-owner-no-token "KAGENT_SCHEDULER_USER=${scheduler_user}")" != 0 &&
-! -s "${work}/workload-owner-no-token/calls" ]] ||
-  fail 'the workload without a projected token fell back to the default caller'
 
 # An equal schedule is left alone.
 dir="$(scenario equal)"
@@ -491,24 +453,6 @@ jq -es '
       contains("`" + $agent + "`") and contains("LANE_MEMORY_DIR")))
 ' <<<"${claude_entries}" >/dev/null ||
   fail "the Claude Job lost a schedule, its Agent, its create request, its prompt or its unlimited run: ${claude_entries}"
-
-# The approved API state checks use a separate paused schedule with the projected workload token.
-jq -e '
-  .spec.template.spec |
-  .serviceAccountName == "schedule" and .automountServiceAccountToken == false and
-  any(.volumes[]; .name == "invocation-token" and
-    .projected.sources == [{serviceAccountToken:{audience:"kagent-invocation",expirationSeconds:600,path:"token"}}]) and
-  all(.initContainers[] | .volumeMounts[]?; .name != "invocation-token") and
-  all(.containers[] | select(.name != "api-state-canary") | .volumeMounts[]?; .name != "invocation-token") and
-  any(.containers[]; .name == "api-state-canary" and
-    any(.volumeMounts[]; .name == "invocation-token" and .mountPath == "/invocation" and .readOnly == true) and
-    (.env | map({key:.name,value:.value}) | from_entries |
-      .AGENT_NAME == "agent-improver-claude-api" and .PAUSED == "true" and
-      .TIME_ZONE == "UTC" and .EXECUTION_TIMEOUT == "180s" and
-      .KAGENT_TOKEN_FILE == "/invocation/token" and
-      .KAGENT_SCHEDULER_USER == "system:serviceaccount:agentic-engineer:schedule" and
-      .PROMPT == "Reply with CLAUDE_API_STATE_CANARY_OK exactly. Do not use any tools."))
-' <<<"${claude_job}" >/dev/null || fail 'the API canary is missing or can start without its projected scheduler identity'
 
 completed=1
 printf 'agentic-engineer schedule: PASS\n'
