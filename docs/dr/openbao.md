@@ -99,10 +99,10 @@ until Flux has applied `apps`. Until then it stops at the preflight with
 `OPENBAO_REPLACEMENT_EVIDENCE=UNVERIFIED` and replaces nothing. A restore from
 a snapshot keeps the role.
 
-Four more policies are still in the Job, though nothing in this repository
-reads them: `infra-monitoring-readonly`, `infra-tls-readonly`,
-`infra-hcloud-readonly` and `infra-ghcr-readonly`. They are to be removed, not
-moved (monorepo#5328).
+Four policies that nothing read were removed rather than moved
+(monorepo#5328): `infra-monitoring-readonly`, `infra-tls-readonly`,
+`infra-hcloud-readonly` and `infra-ghcr-readonly`. The Job deletes them, and
+`vault-seed-write` no longer writes monitoring or TLS values.
 
 ## Snapshot storage and verification
 
