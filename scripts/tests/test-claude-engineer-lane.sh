@@ -136,6 +136,20 @@ yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' "${work}/
     all(.[] | select(.kind == "AgentTemplate" and (.spec | has("systemPromptFrom")));
       .spec.systemPromptFrom as $from | $from.key | IN(($maps[$from.name] // [])[]))
   ' >/dev/null || fail 'an Agent or template names something the catalog does not have'
+# kagent's Codex harness compiles an OpenAI model with an address and the Responses API, and refuses
+# anything more (kagent v1.0.1, translator/codex): its Agents would never become ready.
+yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' "${work}/catalog.yaml" |
+  jq -se '
+    (map(select(.kind == "Harness" and (.spec | has("codex"))) | .metadata.name)) as $codex |
+    (map(select(.kind == "AgentTemplate") | {(.metadata.name): .spec.modelConfig.name}) | add) as $models |
+    (map(select(.kind == "ModelConfig") | {(.metadata.name): .spec}) | add) as $specs |
+    [.[] | select(.kind == "Agent" and (.spec.harnessRef.name | IN($codex[])))] as $agents |
+    ($agents | length) > 0 and
+    all($agents[]; $specs[$models[.spec.template.ref.name]] |
+      .provider == "OpenAI" and .openAI.apiFormat == "responses" and
+      (.openAI | keys - ["apiFormat", "baseUrl"]) == [] and
+      (has("defaultHeaders") or has("tls") or has("tokenPassthrough") | not))
+  ' >/dev/null || fail 'a Codex Agent uses a model kagent cannot compile for Codex'
 # The roles act on GitHub with the engineer token, and read the cluster through the read-only view.
 yq -o=json -I=0 'select(.kind == "EgressPolicy" and .metadata.name == "github")' "${work}/catalog.yaml" |
   holds 'GitHub is reached with another token than the engineer one' '
