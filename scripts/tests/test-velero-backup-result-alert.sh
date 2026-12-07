@@ -123,7 +123,14 @@ backup() { # name phase errors seconds-ago [schedule] [deleting]
           + (if $label == "" then {} else {labels: {"velero.io/schedule-name": $label}} end)
           + (if $deleting == "" then {} else {deletionTimestamp: $created} end)),
        status: ({errors: $errors, warnings: 2, expiration: $expires}
-          + (if $phase == "" then {} else {phase: $phase} end))}'
+          + (if $phase == "" then {} else {phase: $phase} end)
+          + (if $phase == "" or $phase == "New" then {} else {startTimestamp: $created} end))}'
+}
+
+# After a rebuild, Velero recreates each Backup object from the bucket: its
+# creationTimestamp becomes the sync time, while its startTimestamp stays.
+synced() { # seconds-ago of the sync
+  jq -c --arg synced "$(iso "$((now_epoch - $1))")" '.metadata.creationTimestamp = $synced'
 }
 
 backup_list() { jq -sc '{kind: "BackupList", items: .}'; }
@@ -301,6 +308,22 @@ for shell in bash sh; do
   expect_alert "$dir" "$shell" 'an expired good backup is not named as the restore point' \
     '`velero-daily-full-newest` is PartiallyFailed' \
     'No unexpired `velero-daily-full` backup is Completed without errors'
+
+  # After a rebuild every Backup object is recreated, in no particular order:
+  # the newest is the one that started last, not the one synced last.
+  dir="$(setup_scenario "synced-${shell}" "$real_webhook")"
+  {
+    backup velero-daily-full-newest PartiallyFailed 1 $((8 * 3600 + 43 * 60)) | synced 120
+    backup velero-daily-full-good Completed 0 $((3 * day)) | synced 60
+  } | backup_list >"${dir}/api.body"
+  expect_alert "$dir" "$shell" 'after a rebuild, the backup that started last decides the result' \
+    '`velero-daily-full-newest` is PartiallyFailed' '`velero-daily-full-good`'
+
+  # A schedule that did not come back after a rebuild must still read as stale.
+  dir="$(setup_scenario "synced-stale-${shell}" "$real_webhook")"
+  backup velero-daily-full-newest Completed 0 $((3 * day)) | synced 60 | backup_list >"${dir}/api.body"
+  expect_alert "$dir" "$shell" 'after a rebuild, a schedule that stopped still alerts' \
+    'No `velero-daily-full` backup has started for 72 hours'
 
   # Another schedule's newer, Completed backup must not hide the nightly result.
   dir="$(setup_scenario "other-schedule-${shell}" "$real_webhook")"

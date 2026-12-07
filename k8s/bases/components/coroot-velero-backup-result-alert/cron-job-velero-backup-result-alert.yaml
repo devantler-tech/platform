@@ -146,6 +146,11 @@ spec:
 
                   # The newest backup of the schedule decides the finding; the
                   # newest good one is the restore point a rebuild would use.
+                  # Backups are ordered by when they started, as the rebuild
+                  # selector does: after a rebuild Velero recreates every Backup
+                  # object from the bucket, so their creationTimestamp is the
+                  # sync time. A backup that has not started yet has no
+                  # startTimestamp and falls back to its creationTimestamp.
                   jq --arg schedule "$SCHEDULE_NAME" --argjson now "$NOW_EPOCH" --argjson stale "$STALE_SECONDS" '
                     def epoch: if type == "string" then (try (sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) catch null) else null end;
                     def good: .metadata.deletionTimestamp == null and .status.phase == "Completed" and (.status.errors // 0) == 0;
@@ -153,9 +158,10 @@ spec:
                     def plural($n; $word): "\($n) \($word)\(if $n == 1 then "" else "s" end)";
                     [ .items[]
                       | select(.metadata.labels["velero.io/schedule-name"] == $schedule)
-                      | (.metadata.creationTimestamp | epoch) as $created
+                      | (.status.startTimestamp // .metadata.creationTimestamp) as $started
+                      | ($started | epoch) as $created
                       | select($created != null)
-                      | . + {created: $created} ]
+                      | . + {created: $created, started: $started} ]
                     | sort_by([.created, .metadata.name]) as $backups
                     | ($backups | last) as $newest
                     | ([$backups[] | select(good and unexpired)] | last) as $good
@@ -165,13 +171,13 @@ spec:
                           (if $newest == null then
                              "No `\($schedule)` backup exists."
                            elif $now - $newest.created >= $stale then
-                             "No `\($schedule)` backup has started for \(($now - $newest.created) / 3600 | floor) hours. The newest, `\($newest.metadata.name)`, was created at \($newest.metadata.creationTimestamp)."
+                             "No `\($schedule)` backup has started for \(($now - $newest.created) / 3600 | floor) hours. The newest, `\($newest.metadata.name)`, started at \($newest.started)."
                            elif ($newest | good) then
                              null
                            elif $newest.metadata.deletionTimestamp != null then
-                             "`\($newest.metadata.name)` is being deleted. It was created at \($newest.metadata.creationTimestamp)."
+                             "`\($newest.metadata.name)` is being deleted. It started at \($newest.started)."
                            else
-                             "`\($newest.metadata.name)` is \($newest.status.phase // "without a phase") with \(plural($newest.status.errors // 0; "error")) and \(plural($newest.status.warnings // 0; "warning")). It was created at \($newest.metadata.creationTimestamp)."
+                             "`\($newest.metadata.name)` is \($newest.status.phase // "without a phase") with \(plural($newest.status.errors // 0; "error")) and \(plural($newest.status.warnings // 0; "warning")). It started at \($newest.started)."
                            end),
                         restore_point:
                           (if $good == null then
