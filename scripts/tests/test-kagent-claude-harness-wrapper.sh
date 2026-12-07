@@ -8,7 +8,7 @@
 # record for the surveyor hook; every other call passes through unchanged, and arguments, input and
 # exit status reach Claude Code intact. It also checks that the Dockerfile puts the plugin and
 # Claude Code where the wrapper expects them, pins the plugin by commit, and that Renovate moves that
-# commit.
+# commit, and that the native kagent harness is rebuilt with the role lane and lane-state.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -53,19 +53,60 @@ grep -Fq "test -f ${plugin}/.claude-plugin/plugin.json" "${dockerfile}" ||
   fail "the image build does not verify the Claude plugin at ${plugin}"
 grep -Fq '/opt/agent-plugins/agentic-engineering-native/plugin.json' "${dockerfile}" ||
   fail 'the image build does not verify the Agent Plugins manifest'
-# External stages are digest-pinned. The native Claude build reuses the pinned Go stage.
+# External stages are digest-pinned. Both rebuilt harnesses come from one kagent source, fetched
+# on the pinned Go stage.
 froms="$(sed -n 's/^FROM \([^ ]*\).*/\1/p' "${dockerfile}")"
 while IFS= read -r from; do
   case "${from}" in
-    scratch | go | go-toolchain) continue ;;
+    scratch | go | go-toolchain | kagent-source) continue ;;
   esac
   [[ "${from}" =~ @sha256:[0-9a-f]{64}$ ]] || fail "a stage is not pinned by digest: ${from}"
 done <<<"${froms}"
-grep -Fxq 'FROM go AS native-claude' "${dockerfile}" ||
-  fail 'the native Claude build does not use the pinned Go stage'
+grep -Fxq 'FROM go AS kagent-source' "${dockerfile}" ||
+  fail 'the kagent source is not fetched on the pinned Go stage'
+for build in native-claude native-lane; do
+  grep -Fxq "FROM kagent-source AS ${build}" "${dockerfile}" ||
+    fail "${build} is not built from the shared kagent source"
+done
+# lane-state builds from a list of files, so a new one must join it.
+lane_state_files="$(cd "${context}/cmd/lane-state" && find . -maxdepth 1 -name '*.go' ! -name '*_test.go' | sed 's|^\./|./lane-state/|' | LC_ALL=C sort)"
+lane_state_build="$(sed -n '/^RUN CGO_ENABLED=0 go build -trimpath -o \/lane-state /,/[^\\]$/p' "${dockerfile}" |
+  grep -o '\./lane-state/[a-z_]*\.go' | LC_ALL=C sort)"
+[[ -n "${lane_state_files}" && "${lane_state_build}" == "${lane_state_files}" ]] ||
+  fail 'the lane-state build does not compile exactly its non-test files'
+# The native harness is rebuilt with the role lane: the patch changes only kagent's entrypoint, which
+# imports the lane from where the stage copies it, takes the role's instructions and wraps every turn.
+native_patch="${context}/native-lane.patch"
+[[ "$(grep '^diff --git ' "${native_patch}")" == 'diff --git a/go/adk/cmd/main.go b/go/adk/cmd/main.go' ]] ||
+  fail 'the native lane patch changes more than kagent'"'"'s native entrypoint'
+for source in "${dockerfile}:COPY lane/ ./adk/internal/lane/" "${native_patch}:"'+	"github.com/kagent-dev/kagent/go/adk/internal/lane"'; do
+  grep -Fxq "${source#*:}" "${source%%:*}" ||
+    fail 'the native entrypoint does not import the lane from where the image build puts it'
+done
+for line in '+	agentConfig.Instruction = role.Instruct(agentConfig.Instruction)' '+	}, role.Wrap(executor, logger))'; do
+  grep -Fxq "${line}" "${native_patch}" || fail 'the native entrypoint does not run its Agent as the bound role'
+done
+grep -Fq 'RUN git -C /upstream apply --whitespace=error-all /tmp/native-lane.patch &&' "${dockerfile}" ||
+  fail 'the native lane patch is not applied strictly'
+native_source="$(awk '/^FROM / { active = ($NF == "native") } active' "${dockerfile}")"
+for install in 'COPY --from=native-lane /kagent-native /app' 'COPY --from=go /lane-state /usr/local/bin/lane-state' \
+  'COPY --from=native-lane /upstream/LICENSE /usr/share/licenses/kagent/LICENSE' \
+  'COPY --chmod=0644 NATIVE-HARNESS-NOTICE /usr/share/licenses/kagent/IMAGE-NOTICE'; do
+  grep -Fxq "${install}" <<<"${native_source}" || fail "the native image lacks: ${install}"
+done
+# Each rebuilt harness ships kagent's license with a notice naming the source it was built from and
+# the change made to it.
+revision="$(sed -n 's/^ARG KAGENT_SOURCE_REVISION=\([0-9a-f]\{40\}\)$/\1/p' "${dockerfile}")"
+[[ -n "${revision}" ]] || fail 'the kagent source is not pinned by a full commit'
+for notice in CLAUDE-HARNESS-NOTICE:scheduled-invocation.patch NATIVE-HARNESS-NOTICE:native-lane.patch; do
+  for named in "https://github.com/kagent-dev/kagent/tree/${revision}." "scripts/kagent-harness/${notice#*:}"; do
+    grep -Fq "${named}" "${context}/${notice%%:*}" ||
+      fail "${notice%%:*} does not name the kagent source and the patch the image is built with"
+  done
+done
 scratch_stages="$(grep '^FROM scratch ' "${dockerfile}" | LC_ALL=C sort)"
-[[ "${scratch_stages}" == $'FROM scratch AS agent-plugin\nFROM scratch AS canary-gate\nFROM scratch AS portfolio-memory\nFROM scratch AS tools' ]] ||
-  fail 'the plugin, canary gate, memory service and shared tools stages must start from scratch'
+[[ "${scratch_stages}" == $'FROM scratch AS agent-plugin\nFROM scratch AS tools' ]] ||
+  fail 'the plugin and shared tools stages must start from scratch'
 plugin_stage="$(awk '/^FROM / { active = ($NF == "agent-plugin") } active && NF && $1 !~ /^#/' "${dockerfile}")"
 [[ "${plugin_stage}" == $'FROM scratch AS agent-plugin\nCOPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/' ]] ||
   fail 'the shared OCI plugin image contains more than the plugin files'
@@ -132,9 +173,9 @@ native_artifacts="$(yq '.jobs.publish.strategy.matrix.include[] | select(.target
   fail 'the shared native harness must build in PRs and publish under its own artifact'
 publish_targets="$(yq '.jobs.publish.strategy.matrix.include[] | select(.target != "native") | [.target, .artifact] | join(":")' "${publisher}")"
 [[ "$(yq '.jobs.publish.env.IMAGE' "${publisher}")" == "${image_pattern}" &&
-"${publish_targets}" == $'claude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin\ncanary-gate:claude-api-canary-gate\nportfolio-memory:portfolio-memory' &&
+"${publish_targets}" == $'claude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin' &&
 "$(yq '.jobs.publish.steps[] | select(.id == "build").with.target' "${publisher}")" == "${target_expression}" ]] ||
-  fail 'the signed publisher does not match the harness, plugin, canary and memory images to their build targets'
+  fail 'the signed publisher does not match the harness and plugin images to their build targets'
 
 # The stub Claude Code records its arguments one per line, then its input, the folder it runs in and
 # GH_TELEMETRY, and exits with $STUB_EXIT.
@@ -512,48 +553,6 @@ for role in agentic-engineer agent-improver; do
     fail "the signed-in wrapper did not bind the reviewed ${role} role"
 done
 
-memory_mcp=https://portfolio-memory.internal-agents.example.invalid/mcp
-jq -cn --arg url "${memory_mcp}" '
-  {mcpServers: {
-    "portfolio-schedule-memory": {type: "http", url: $url, headers: {Authorization: "Bearer kagent-credential-injected"}},
-    kagent_hitl: {type: "http", url: "http://127.0.0.1:8123/mcp"},
-    other: {type: "stdio", command: "unreviewed"}
-  }}' >"${work}/memory-mcp.json"
-for role in agentic-engineer agent-improver; do
-  run_name="shared-memory-${role}"
-  LANE_AGENT_ROLE="${role}" LANE_MEMORY_MCP_URL="${memory_mcp}" STUB_CAPTURE_MCP=1 \
-    call "${run_name}" "${sign_in}" -p --mcp-config "${work}/memory-mcp.json"
-  [[ "${status}" == 0 && -s "${work}/${run_name}/mcp.json" ]] ||
-    fail "the ${role} did not receive the shared memory MCP configuration"
-  jq -e --slurpfile source "${work}/memory-mcp.json" '
-    . == {mcpServers: {"portfolio-schedule-memory": $source[0].mcpServers["portfolio-schedule-memory"]}}
-  ' "${work}/${run_name}/mcp.json" >/dev/null ||
-    fail "the ${role} received a server or credential outside the reviewed memory binding"
-done
-
-jq '.mcpServers["portfolio-schedule-memory"].url += "?redirect=other"' \
-  "${work}/memory-mcp.json" >"${work}/memory-wrong-url.json"
-jq '.mcpServers["portfolio-schedule-memory"].headers.Authorization = "Bearer not-the-placeholder"' \
-  "${work}/memory-mcp.json" >"${work}/memory-wrong-header.json"
-jq '.mcpServers["portfolio-schedule-memory"].headers["X-Extra"] = "unexpected"' \
-  "${work}/memory-mcp.json" >"${work}/memory-extra-header.json"
-for candidate in memory-wrong-url memory-wrong-header memory-extra-header; do
-  LANE_AGENT_ROLE=agentic-engineer LANE_MEMORY_MCP_URL="${memory_mcp}" \
-    call "${candidate}" "${sign_in}" -p --mcp-config "${work}/${candidate}.json"
-  [[ "${status}" != 0 && ! -e "${work}/${candidate}/curl" && ! -e "${work}/${candidate}/args" ]] ||
-    fail "an invalid memory binding reached sign-in or Claude Code"
-done
-LANE_AGENT_ROLE=agent-improver LANE_MEMORY_MCP_URL="${memory_mcp}" call memory-missing "${sign_in}" -p
-[[ "${status}" != 0 && ! -e "${work}/memory-missing/curl" && ! -e "${work}/memory-missing/args" ]] ||
-  fail 'a role configured for shared memory started without its controller binding'
-LANE_AGENT_ROLE=agent-improver LANE_MEMORY_MCP_URL="${memory_mcp}" call memory-duplicate "${sign_in}" -p \
-  --mcp-config "${work}/memory-mcp.json" --mcp-config "${work}/memory-mcp.json"
-[[ "${status}" != 0 && ! -e "${work}/memory-duplicate/curl" && ! -e "${work}/memory-duplicate/args" ]] ||
-  fail 'a role configured for shared memory accepted more than one MCP configuration'
-LANE_MEMORY_MCP_URL="${memory_mcp}" call memory-unbound "${sign_in}" -p --mcp-config "${work}/memory-mcp.json"
-[[ "${status}" != 0 && ! -e "${work}/memory-unbound/curl" && ! -e "${work}/memory-unbound/args" ]] ||
-  fail 'a run without a bound role accepted shared memory'
-
 cat >"${work}/lane-state" <<'SH'
 #!/bin/sh
 printf '%s\n' "$1" >"${STUB_DIR}/state-origin"
@@ -574,37 +573,32 @@ LANE_AGENT_ROLE=agentic-engineer LANE_MEMORY_STORE_ORIGIN="${state_origin}" call
 
 # Kagent's native Claude adapter adds its approval broker and passes the name of its tool.
 # Its temporary credential stays in the adapter's file, outside the process arguments.
-broker_path="${work}/memory-with-native-broker.json"
+broker_path="${work}/native-broker.json"
 broker_token=11111111-2222-4333-8444-555555555555
-jq --arg token "${broker_token}" '
-  del(.mcpServers.other) | .mcpServers.kagent_hitl.headers.Authorization = "Bearer " + $token
-' "${work}/memory-mcp.json" >"${broker_path}"
-LANE_AGENT_ROLE=agent-improver LANE_MEMORY_MCP_URL="${memory_mcp}" STUB_CAPTURE_MCP=1 \
-  call memory-native-broker "${sign_in}" -p --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${broker_path}"
-[[ "${status}" == 0 && "$(cat "${work}/memory-native-broker/mcp-arg")" == "${broker_path}" ]] ||
-  fail 'shared memory displaced the native approval broker or moved its token into the arguments'
-cmp "${broker_path}" "${work}/memory-native-broker/mcp.json" || fail 'the native approval configuration changed'
-
-broker_only_path="${work}/native-broker.json"
-jq 'del(.mcpServers["portfolio-schedule-memory"])' "${broker_path}" >"${broker_only_path}"
+jq -n --arg token "${broker_token}" '
+  {mcpServers: {kagent_hitl: {type: "http", url: "http://127.0.0.1:8123/mcp", headers: {Authorization: ("Bearer " + $token)}}}}
+' >"${broker_path}"
 for role in agentic-engineer agent-improver; do
   run_name="approval-${role}"
   LANE_AGENT_ROLE="${role}" STUB_CAPTURE_MCP=1 \
-    call "${run_name}" "${sign_in}" -p --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${broker_only_path}"
-  [[ "${status}" == 0 && "$(cat "${work}/${run_name}/mcp-arg" 2>/dev/null)" == "${broker_only_path}" ]] ||
-    fail "the ${role} dropped the native approval broker before shared memory was bound"
-  cmp "${broker_only_path}" "${work}/${run_name}/mcp.json" || fail 'the native approval configuration changed'
+    call "${run_name}" "${sign_in}" -p --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${broker_path}"
+  [[ "${status}" == 0 && "$(cat "${work}/${run_name}/mcp-arg" 2>/dev/null)" == "${broker_path}" ]] ||
+    fail "the ${role} dropped the native approval broker or moved its token into the arguments"
+  cmp "${broker_path}" "${work}/${run_name}/mcp.json" || fail 'the native approval configuration changed'
 done
 
-LANE_AGENT_ROLE=agent-improver call approval-unexpected-memory "${sign_in}" -p \
-  --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${broker_path}"
-[[ "${status}" != 0 && ! -e "${work}/approval-unexpected-memory/args" ]] ||
-  fail 'a role without shared memory accepted an additional MCP server'
+LANE_AGENT_ROLE=agent-improver call approval-missing "${sign_in}" -p --permission-prompt-tool mcp__kagent_hitl__approve
+[[ "${status}" != 0 && ! -e "${work}/approval-missing/curl" && ! -e "${work}/approval-missing/args" ]] ||
+  fail 'a role with the approval tool started without its controller MCP configuration'
+LANE_AGENT_ROLE=agent-improver call approval-duplicate "${sign_in}" -p \
+  --mcp-config "${broker_path}" --mcp-config "${broker_path}"
+[[ "${status}" != 0 && ! -e "${work}/approval-duplicate/curl" && ! -e "${work}/approval-duplicate/args" ]] ||
+  fail 'a bound role accepted more than one MCP configuration'
 
 LANE_AGENT_ROLE=agent-improver call approval-wrong-tool "${sign_in}" -p \
-  --permission-prompt-tool mcp__other__approve --mcp-config "${broker_only_path}"
+  --permission-prompt-tool mcp__other__approve --mcp-config "${broker_path}"
 [[ "${status}" != 0 && ! -e "${work}/approval-wrong-tool/args" ]] ||
-  fail 'a role without shared memory accepted a different approval tool'
+  fail 'a bound role accepted a different approval tool'
 
 for invalid in wrong-host wrong-port other-server missing-broker; do
   case "${invalid}" in
@@ -614,7 +608,7 @@ for invalid in wrong-host wrong-port other-server missing-broker; do
     missing-broker) filter='del(.mcpServers.kagent_hitl)' ;;
   esac
   jq "${filter}" "${broker_path}" >"${work}/broker-${invalid}.json"
-  LANE_AGENT_ROLE=agent-improver LANE_MEMORY_MCP_URL="${memory_mcp}" \
+  LANE_AGENT_ROLE=agent-improver \
     call "broker-${invalid}" "${sign_in}" -p --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${work}/broker-${invalid}.json"
   [[ "${status}" != 0 && ! -e "${work}/broker-${invalid}/curl" && ! -e "${work}/broker-${invalid}/args" ]] ||
     fail "the wrapper accepted an invalid native approval configuration (${invalid})"

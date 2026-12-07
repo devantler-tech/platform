@@ -640,6 +640,17 @@ rejects an unprotected current or base resource, and compares a deploy candidate
 live Flux-owned objects before the mutable production artifact moves. Do not collapse the two
 revisions or use Flux force replacement for a PVC migration.
 
+**A new Crossplane provider deploys alone.** Merge a new `Provider` in its own revision. Add
+objects of its kinds, its ProviderConfig included, only in a later PR, and queue that PR only after
+the first has deployed. If one merge group adds both and its deploy fails, the heal restores
+`main`, which uninstalls the provider while its objects exist. Removing the provider deletes its
+CRDs, which marks every object of those kinds for deletion, and only the provider removes their
+finalizers. A reinstalled provider does not: it starts no controller for a CRD that is being
+deleted. The objects and the CRDs then stay until someone removes the finalizers by hand, and no
+object of those kinds can be created (#7332). In separate revisions a failed deploy leaves nothing
+behind: a provider removed alone has no objects, and objects removed alone are released by the
+provider that is still running.
+
 **Retained controller-created claims are not Flux manifest retirement.** Flux
 never owns the claims a controller creates, such as CloudNativePG instance
 claims, so removing a manifest leaves them in place, and a `Retain` volume and

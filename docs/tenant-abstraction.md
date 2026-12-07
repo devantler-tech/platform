@@ -216,10 +216,10 @@ application.
 
 ### Public business-site configuration identity
 
-The maintained `vault-config` Job declares the `business-site` Kubernetes auth
-role for the same-named service account in only that namespace. Its sole token
-policy, `app-business-site-disclosure-readonly`, is a Crossplane `Policy` in
+The `business-site` Kubernetes auth role, a Crossplane `AuthBackendRole` in
 [`k8s/providers/hetzner/apps/openbao/`](../k8s/providers/hetzner/apps/openbao/),
+binds the same-named service account in only that namespace. Its sole token
+policy, `app-business-site-disclosure-readonly`, is a Crossplane `Policy` there,
 like the other business-site reader policies. It
 reads five exact KV-v2 entries through the source-owned SecretStore: the
 public disclosure, the platform-written SES SMTP credential, the portal's

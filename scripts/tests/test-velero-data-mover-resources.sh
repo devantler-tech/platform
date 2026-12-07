@@ -233,6 +233,83 @@ if ! sed -n '/^apiVersion: velero.io\/v1$/,/^EOF$/p' <<<"${rebuild_restore}" | s
   jq -e '. == ["Restore", ["*"], ["kube-system", "velero", "flux-system"]]' >/dev/null; then
   fail 'the rebuild must not restore an archived copy of the namespaces it creates itself'
 fi
+# Velero's backup location reads its credentials from OpenBao, so the rebuild
+# restores OpenBao first and only then restores from Velero.
+if ! yq -o=json '[.jobs.rebuild.steps[].name]' "${root_dir}/.github/workflows/dr-rebuild.yaml" |
+  jq -e '
+    (indices("🔐 Restore OpenBao from the R2 snapshot mirror")) as $openbao |
+    (indices("💾 Restore the newest completed full Velero backup")) as $velero |
+    (($openbao | length) == 1) and (($velero | length) == 1) and ($openbao[0] < $velero[0])
+  ' >/dev/null; then
+  fail 'the rebuild must restore OpenBao before it restores from Velero'
+fi
+# Neither step may run when the one before it failed, or fail without stopping
+# the job.
+if ! yq -o=json '.jobs.rebuild.steps' "${root_dir}/.github/workflows/dr-rebuild.yaml" | jq -e '
+    [.[] | select(.name == "🔐 Restore OpenBao from the R2 snapshot mirror" or
+                  .name == "💾 Restore the newest completed full Velero backup") |
+      [.if, has("continue-on-error")]] == [["${{ inputs.restore }}", false], ["${{ inputs.restore }}", false]]
+  ' >/dev/null; then
+  fail 'the rebuild restores OpenBao and Velero only while every earlier step succeeded'
+fi
+# in_order <script> <line>...: each exact line appears exactly once in the
+# script's top level, in the order given.
+in_order() {
+  local text="$1" previous=0 line count number
+  shift
+  for line in "$@"; do
+    count="$(grep -c -F -x -- "${line}" <<<"${text}" || true)"
+    [[ "${count}" == 1 ]] || return 1
+    number="$(grep -n -F -x -- "${line}" <<<"${text}" | cut -d: -f1)"
+    ((number > previous)) || return 1
+    previous="${number}"
+  done
+}
+# Flux leaves a scaled-down StatefulSet at zero servers (drift detection ignores
+# replicas), so the OpenBao restore reads the declared count and refuses one
+# that is not a positive number before it scales down (an empty read would
+# otherwise fail only after the data volumes are gone), stops any running
+# vault-config Job before the servers return, and scales them back up after it
+# deletes their data volumes. The refusal is one line, so its exit is pinned too.
+# shellcheck disable=SC2016 # the lines are matched literally
+if ! in_order "${rebuild_openbao}" \
+  "openbao_replicas=\$(kubectl -n openbao get helmrelease openbao -o jsonpath='{.spec.values.server.ha.replicas}')" \
+  "[[ \"\$openbao_replicas\" =~ ^[1-9][0-9]*\$ ]] || { echo \"::error::OpenBao's HelmRelease declares no server count to restore after the reset.\"; exit 1; }" \
+  'kubectl -n openbao scale statefulset openbao --replicas=0' \
+  'kubectl -n openbao delete job vault-config --ignore-not-found --cascade=foreground --timeout=5m' \
+  "kubectl -n openbao get pvc -o name | grep '/data-openbao-' \\" \
+  'kubectl -n openbao scale statefulset openbao --replicas="$openbao_replicas"' \
+  "kubectl -n flux-system annotate kustomization infrastructure \\"; then
+  fail 'the rebuild must stop vault-config, reset the volumes and bring the declared OpenBao servers back, in that order'
+fi
+# The restored vault can hold an older copy of the backup bucket credential than
+# the bootstrap Secret, so the bootstrap PushSecret pushes it again, and the step
+# waits for a successful push since then (or fails, whatever the loop's bound)
+# before any ExternalSecret resyncs. A push since the annotation is a pushed hash
+# other than the one read before it, under this run's annotation, with Ready.
+# Both annotations use their own field manager, which Flux leaves alone, and the
+# ExternalSecrets wait for their store to be Ready first.
+# shellcheck disable=SC2016 # the lines are matched literally
+if ! in_order "${rebuild_openbao}" \
+  "seed_before=\$(kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials -o jsonpath='{.status.syncedResourceVersion}')" \
+  'kubectl annotate pushsecrets --all -A "force-sync=${seed_token}" --overwrite --field-manager=dr-resync || true' \
+  'seed_pushed=false' \
+  '  if kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials -o json |' \
+  "    jq -e --arg token \"\$seed_token\" --arg before \"\$seed_before\" '.metadata.annotations[\"force-sync\"] == \$token and (.status.syncedResourceVersion // \"\") != \"\" and .status.syncedResourceVersion != \$before and any(.status.conditions[]?; .type == \"Ready\" and .status == \"True\")' >/dev/null; then" \
+  '    seed_pushed=true' \
+  '[[ "$seed_pushed" == true ]] || { echo "::error::The bootstrap backup credential was not pushed to the restored vault."; exit 1; }' \
+  'kubectl wait clustersecretstores.external-secrets.io/openbao --for=condition=Ready --timeout=10m ||' \
+  '  { echo "::error::The openbao ClusterSecretStore is not Ready against the restored vault."; exit 1; }' \
+  'kubectl annotate externalsecrets --all -A "force-sync=${NOW}" --overwrite --field-manager=dr-resync || true'; then
+  fail 'the rebuild must wait for the bootstrap credential to reach the restored vault before ExternalSecrets resync'
+fi
+# The Velero restore first resyncs Velero's ExternalSecrets from the restored
+# vault and waits for them (a script with its own test), then for the location.
+if ! in_order "${rebuild_restore}" \
+  "bash scripts/resync-velero-external-secrets.sh \"velero-restore-\${GITHUB_RUN_ID}-\${GITHUB_RUN_ATTEMPT}\"" \
+  "kubectl -n velero wait backupstoragelocations.velero.io/default \\"; then
+  fail 'the Velero restore must resync its ExternalSecrets from the restored vault before it waits for the location'
+fi
 
 rebuild_selector="${root_dir}/scripts/select-velero-rebuild-backups.jq"
 rebuild_cutoff='2026-11-22T07:30:00Z'

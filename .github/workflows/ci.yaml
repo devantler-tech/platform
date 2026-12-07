@@ -175,7 +175,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@73d720d85264c473fdbeb5881910b092d336d757 # v23.15.0
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@3146fee278a4f503ef03ae0f7e4314abc8a7f0f3 # v26.7.0
     with:
       apply-signed-fixes: false
       # Same measured eight-slot bound as the helper regression job above;
@@ -327,6 +327,8 @@ jobs:
               - 'scripts/tests/test-open-openbao-unseal-copy.sh'
               - 'scripts/seed-openbao-recovery-credential.sh'
               - 'scripts/tests/test-seed-openbao-recovery-credential.sh'
+              - 'scripts/resync-velero-external-secrets.sh'
+              - 'scripts/tests/test-resync-velero-external-secrets.sh'
               - 'internal/emailreaderinputs/**'
               - 'scripts/run-openbao-backup-sandbox.sh'
               - 'scripts/tests/test-openbao-standby-canary.sh'
@@ -675,6 +677,8 @@ jobs:
               - 'scripts/tests/test-agentic-engineer-lane-store-gateway.sh'
               - 'scripts/tests/test-agentic-engineer-cluster-reader.sh'
               - 'scripts/tests/test-claude-engineer-lane.sh'
+              - 'scripts/tests/test-openai-subscription-lane.sh'
+              - 'scripts/tests/test-flux-strict-substitution.sh'
               - 'scripts/tests/test-codex-engineer-lane.sh'
               - 'scripts/tests/test-verify-agent-flux-handoff.sh'
               - 'scripts/verify-agent-flux-handoff.sh'
@@ -2226,6 +2230,14 @@ jobs:
           shellcheck -x scripts/seed-openbao-recovery-credential.sh scripts/tests/test-seed-openbao-recovery-credential.sh
           bash scripts/tests/test-seed-openbao-recovery-credential.sh
 
+      - name: 🔐 Validate the rebuild's Velero ExternalSecret resync
+        if: needs.changes.outputs.k8s == 'true'
+        # After OpenBao is restored, a rebuild resyncs Velero's ExternalSecrets
+        # that refresh and waits until each has synced again and is Ready.
+        run: |
+          shellcheck -x scripts/resync-velero-external-secrets.sh scripts/tests/test-resync-velero-external-secrets.sh
+          bash scripts/tests/test-resync-velero-external-secrets.sh
+
       - name: 🔐 Validate the shared release-asset download
         if: needs.changes.outputs.k8s == 'true'
         run: |
@@ -2385,8 +2397,10 @@ jobs:
 
       - name: 🔐 Validate OpenBao OIDC admin role
         if: needs.changes.outputs.k8s == 'true'
-        # bound_claims is a map. Passing JSON-looking text as one CLI argument
-        # serializes it as a string and leaves the role unenforced.
+        # Pins every field of the Crossplane-managed sign-in method and role
+        # that decides who signs in to OpenBao as vault-admin. The provider
+        # splits a bound claim at commas, so a comma would accept a second
+        # email or team.
         run: bash scripts/tests/test-openbao-oidc-role.sh
 
       - name: 🔐 Validate business disclosure reader
@@ -2858,6 +2872,22 @@ jobs:
         run: |
           shellcheck scripts/tests/test-claude-engineer-lane.sh
           bash scripts/tests/test-claude-engineer-lane.sh
+
+      - name: 🤖 Validate the OpenAI subscription lane
+        if: needs.changes.outputs.k8s == 'true'
+        # Checks the lane's rendered limits, and runs its sign-in store: the seed
+        # step takes a new sign-in once, and a run saves the one Codex refreshed.
+        run: |
+          shellcheck scripts/tests/test-openai-subscription-lane.sh
+          bash scripts/tests/test-openai-subscription-lane.sh
+
+      - name: 🧩 Validate Flux strict substitution
+        if: needs.changes.outputs.k8s == 'true'
+        # Renders each cluster the way Flux applies it and fails on a `${name}` that
+        # no substitution source defines: strict substitution fails the whole layer.
+        run: |
+          shellcheck -x scripts/tests/test-flux-strict-substitution.sh
+          bash scripts/tests/test-flux-strict-substitution.sh
 
       - name: 🤖 Validate the Codex engineer lane
         if: needs.changes.outputs.k8s == 'true'
@@ -3838,7 +3868,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@73d720d85264c473fdbeb5881910b092d336d757 # v23.15.0
+        uses: devantler-tech/.github/actions/validate-naming@3146fee278a4f503ef03ae0f7e4314abc8a7f0f3 # v26.7.0
 
       - name: Confirm naming validation completed
         env:
@@ -4907,7 +4937,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@73d720d85264c473fdbeb5881910b092d336d757 # v23.15.0
+        uses: devantler-tech/.github/actions/aggregate-job-checks@3146fee278a4f503ef03ae0f7e4314abc8a7f0f3 # v26.7.0
         with:
           check-workflow-startup: "true"
           job-results: >-

@@ -80,6 +80,7 @@ scripts/reconcile-flux-workloads.sh
 scripts/register-talos-factory-schematic.sh
 scripts/report-cilium-rollout-gate-suppression.sh
 scripts/restart-uncapped-talos-coredns.sh
+scripts/resync-velero-external-secrets.sh
 scripts/retire-arc-pool.sh
 scripts/run-ksail-prod.sh
 scripts/seed-openbao-recovery-credential.sh

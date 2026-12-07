@@ -1619,9 +1619,9 @@ assert_egress_shape() {
       '.spec.egress[] | keys | map(select(. != "toPorts")) | .[]' \
       - <<<"${candidate_policy}"
   )" || fail 'Crossplane egress rule shapes could not be inspected'
-  expected_rules=$'toEntities\ntoFQDNs\ntoEndpoints\ntoEndpoints'
+  expected_rules=$'toEntities\ntoFQDNs\ntoEndpoints\ntoEndpoints\ntoEndpoints'
   [ "${actual_rules}" = "${expected_rules}" ] ||
-    fail 'Crossplane egress must contain only the reviewed Kubernetes API, HTTPS, DNS, and OpenBao rules'
+    fail 'Crossplane egress must contain only the reviewed Kubernetes API, HTTPS, DNS, OpenBao, and Umami rules'
 }
 
 dns_egress_contract() {
@@ -1670,6 +1670,23 @@ assert_openbao_contract() {
     fail 'Crossplane OpenBao egress must remain the exact in-cluster API rule'
 }
 
+# The fifth rule reaches only Umami's API, in-cluster, for
+# devantler-tech-provider-umami (monorepo#5328). Umami's own ingress policy
+# narrows it to that provider.
+expected_umami_egress='{"toEndpoints":[{"matchLabels":{"app.kubernetes.io/name":"umami-primary","k8s:io.kubernetes.pod.namespace":"umami"}}],"toPorts":[{"ports":[{"port":"3000","protocol":"TCP"}]}]}'
+readonly expected_umami_egress
+
+assert_umami_contract() {
+  local candidate_policy="$1"
+  local actual_contract
+
+  actual_contract="$(
+    yq e -N -o=json -I=0 '.spec.egress[4]' - <<<"${candidate_policy}"
+  )" || fail 'Crossplane Umami egress could not be inspected'
+  [ "${actual_contract}" = "${expected_umami_egress}" ] ||
+    fail 'Crossplane Umami egress must remain the exact in-cluster API rule'
+}
+
 assert_no_unrestricted_egress "${policy}"
 assert_direct_https_contract "${policy}"
 assert_kube_api_contract "${policy}"
@@ -1677,6 +1694,7 @@ assert_egress_shape "${policy}"
 assert_dns_contract "${policy}"
 assert_policy_scope "${policy}"
 assert_openbao_contract "${policy}"
+assert_umami_contract "${policy}"
 
 # Prove the regression guard rejects scope, selector, resolver, transport,
 # proxy, and broad egress drift instead of merely checking that reviewed
@@ -1781,6 +1799,27 @@ openbao_any_port_policy="${policy/$'\n    toPorts:\n    - ports:\n      - port: 
   fail 'the OpenBao any-port mutation must change the rendered policy'
 if (assert_openbao_contract "${openbao_any_port_policy}") >/dev/null 2>&1; then
   fail 'the regression guard must reject OpenBao egress on every port'
+fi
+
+umami_port_policy="${policy/port: \"3000\"/port: \"3001\"}"
+[ "${umami_port_policy}" != "${policy}" ] ||
+  fail 'the Umami port mutation must change the rendered policy'
+if (assert_umami_contract "${umami_port_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject a changed Umami egress port'
+fi
+
+umami_namespace_policy="${policy/k8s:io.kubernetes.pod.namespace: umami/k8s:io.kubernetes.pod.namespace: kube-system}"
+[ "${umami_namespace_policy}" != "${policy}" ] ||
+  fail 'the Umami namespace mutation must change the rendered policy'
+if (assert_umami_contract "${umami_namespace_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject Umami egress to another namespace'
+fi
+
+umami_any_pod_policy="${policy/$'\n        app.kubernetes.io/name: umami-primary'/}"
+[ "${umami_any_pod_policy}" != "${policy}" ] ||
+  fail 'the Umami any-pod mutation must change the rendered policy'
+if (assert_umami_contract "${umami_any_pod_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject Umami egress to every pod in the namespace'
 fi
 
 wrong_namespace_policy="${policy/namespace: crossplane-system/namespace: other-system}"

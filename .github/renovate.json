@@ -446,6 +446,15 @@
       ]
     },
     {
+      "description": "The native harness lane (scripts/kagent-harness/lane) is tested here but compiled into kagent's own module at the harness image's KAGENT_SOURCE_REVISION, which pins the A2A SDK the image actually runs. Keep proposals visible, but adopt a different A2A SDK only together with the kagent source revision that pins it.",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["github.com/a2aproject/a2a-go/v2"],
+      "automerge": false,
+      "prBodyNotes": [
+        "The image builds the lane with the A2A SDK of kagent's go.mod at scripts/kagent-harness/Dockerfile's KAGENT_SOURCE_REVISION, not with this version. Move both in one reviewed change."
+      ]
+    },
+    {
       "description": "The feature-flag validator (scripts/validate-feature-flags) stays on the v2 YAML parser: v2 resolves plain on/off/yes/no as booleans exactly as Kubernetes does, while v3 reads them as strings and accepts a definition the cluster would decode differently (platform#4496). v2 and v3 are separately maintained module paths, and sigs.k8s.io/yaml itself depends on v2, so the major proposal is not an upgrade. Patch and minor updates of the v2 line stay enabled.",
       "matchManagers": ["gomod"],
       "matchPackageNames": ["go.yaml.in/yaml/v2"],

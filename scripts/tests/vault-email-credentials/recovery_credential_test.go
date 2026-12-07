@@ -15,9 +15,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// The recovery bucket credential has its own key. Only its own role reads it,
-// through the openbao namespace's own SecretStore, and the vault-config Job
-// fills it once from the path the r2_recovery_credential setting names.
+// The recovery bucket credential has its own key. Its own role reads it,
+// through the openbao namespace's own SecretStore, and so does Velero's
+// prepared reader (velero_recovery_reader_test.go); the vault-config Job fills
+// it once from the path the r2_recovery_credential setting names.
 const (
 	recoveryKey      = "recovery/r2-credential"
 	recoveryPolicy   = "recovery-credential-readonly"
@@ -33,6 +34,98 @@ func vaultConfigJob(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// mentions counts the places outside a comment line where the vault-config Job
+// names a policy, role or ServiceAccount, in any form: a JSON array on one line
+// or several, a key=value argument, a variable assignment. A check that wants a
+// name in exactly the places it inspects compares this count, so a grant it does
+// not parse still adds a mention and fails. OpenBao lowercases policy names,
+// so a name counts in any letter case.
+func mentions(data []byte, name string) int {
+	outsideName := func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' && r != '-'
+	}
+	count := 0
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		for _, field := range strings.FieldsFunc(line, outsideName) {
+			if strings.EqualFold(field, name) {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+// sameName matches a policy name the way OpenBao does: in any letter case.
+func sameName(name string) func(string) bool {
+	return func(other string) bool { return strings.EqualFold(other, name) }
+}
+
+// reachesUnder reports whether an OpenBao policy path can match any path below
+// prefix, which ends in "/", or list the keys there. As in OpenBao, a leading
+// "/" is dropped, a "+" segment matches any one segment and a trailing "*"
+// matches any remainder. policyGrants writes each shell variable as "+", so any
+// segment holding one is read as matching any segment. The path reaches the
+// subtree when each of its segments agrees with prefix's as far as both go and
+// it goes past the prefix, ends in "*" there, or names the folder itself: a LIST
+// below it is checked against the path without its trailing "/".
+func reachesUnder(path, prefix string) bool {
+	body, glob := strings.CutSuffix(strings.TrimPrefix(path, "/"), "*")
+	want := strings.Split(strings.TrimSuffix(prefix, "/"), "/")
+	segments := strings.Split(body, "/")
+	wild := func(segment string) bool { return strings.Contains(segment, "+") }
+	for i, segment := range segments {
+		if i >= len(want) {
+			return true
+		}
+		if i == len(segments)-1 && glob {
+			return wild(segment) || strings.HasPrefix(want[i], segment)
+		}
+		if !wild(segment) && segment != want[i] {
+			return false
+		}
+	}
+	return len(segments) == len(want)
+}
+
+func TestReachesUnderFollowsOpenBaoPolicyPaths(t *testing.T) {
+	const prefix = "secret/data/recovery/"
+	for path, want := range map[string]bool{
+		"*":                                   true,
+		"secret/*":                            true,
+		"secret/data/*":                       true,
+		"secret/data/rec*":                    true,
+		"secret/data/+*":                      true,
+		"secret/data/recovery/":               true,
+		"secret/data/recovery/*":              true,
+		"secret/data/recovery/any-key":        true,
+		"secret/data/+/private":               true,
+		"secret/+/recovery/r2-credential":     true,
+		"+/+/+/+":                             true,
+		"secr*":                               true,
+		"/secret/data/recovery/*":             true,
+		"/secret/+/recovery/r2-credential":    true,
+		"secret/data/rec+/*":                  true,
+		"secret/data/+-x/any-key":             true,
+		"secret/data/recovery":                true,
+		"secret/data/+":                       true,
+		"secret/data":                         false,
+		"secret/data/recovery*x":              false,
+		"/secret/data/infrastructure/*":       false,
+		"secret/data/infrastructure/backup/*": false,
+		"secret/metadata/recovery/*":          false,
+		"secret/data/reco/*":                  false,
+		"auth/token/lookup-self":              false,
+		"sys/storage/raft/snapshot":           false,
+	} {
+		if reachesUnder(path, prefix) != want {
+			t.Errorf("reachesUnder(%q, %q) must be %v", path, prefix, want)
+		}
+	}
 }
 
 func TestRecoveryCredentialReaderReadsOnlyItsKey(t *testing.T) {
@@ -77,10 +170,15 @@ func TestRecoveryCredentialReaderReadsOnlyItsKey(t *testing.T) {
 	if !reflect.DeepEqual(role, wantRole) {
 		t.Fatal("the recovery credential role must bind only its namespaced identity and exact policy")
 	}
-	// No other role or token role is given the policy.
-	grants := regexp.MustCompile(`(?m)^.*(?:policies=|"token_policies":).*`+recoveryPolicy+`.*$`).FindAll(data, -1)
-	if len(grants) != 1 || strings.TrimSpace(string(grants[0])) != `"token_policies": ["`+recoveryPolicy+`"],` {
-		t.Fatalf("only the recovery credential role may carry %s, found %d grants", recoveryPolicy, len(grants))
+	// No other role or token role is given the policy, and no other role binds
+	// the reader's identity: outside comments, the Job names the policy only
+	// where it writes it and in the role above, and the identity only in that
+	// role's path and binding.
+	if found := mentions(data, recoveryPolicy); found != 2 {
+		t.Fatalf("the vault-config Job names %s %d times outside comments, want 2: its write and the recovery credential role", recoveryPolicy, found)
+	}
+	if found := mentions(data, recoveryIdentity); found != 2 {
+		t.Fatalf("the vault-config Job names %s %d times outside comments, want 2: the role's path and its binding", recoveryIdentity, found)
 	}
 	// Crossplane also writes sign-in roles; none of them may carry the policy,
 	// bind the reader's identity or take over its role.
@@ -89,15 +187,16 @@ func TestRecoveryCredentialReaderReadsOnlyItsKey(t *testing.T) {
 		t.Errorf("Crossplane must not manage role %s", recoveryRole)
 	}
 	for name, role := range managed {
-		if slices.Contains(role.Policies, recoveryPolicy) || slices.Contains(role.ServiceAccounts, recoveryIdentity) {
+		if slices.ContainsFunc(role.Policies, sameName(recoveryPolicy)) || slices.Contains(role.ServiceAccounts, recoveryIdentity) {
 			t.Errorf("Crossplane role %s carries %s or binds %s", name, recoveryPolicy, recoveryIdentity)
 		}
 	}
 }
 
 // Every policy the Job or Crossplane writes is scanned. Only the maintainer's
-// administrative policy and the reader's own may reach the key, under any of
-// the KV v2 API paths that read, list, delete, destroy or restore it.
+// administrative policy, the reader's own and Velero's prepared reader may
+// reach the key, and nothing else reaches any key under recovery/, under any
+// of the KV v2 API paths that read, list, delete, destroy or restore one.
 func TestNoOtherPolicyReachesTheRecoveryCredential(t *testing.T) {
 	grants, err := policyGrants(string(vaultConfigJob(t)))
 	if err != nil {
@@ -115,24 +214,24 @@ func TestNoOtherPolicyReachesTheRecoveryCredential(t *testing.T) {
 	}
 	admin := grant{"vault-admin", "*"}
 	own := grant{recoveryPolicy, "secret/data/" + recoveryKey}
-	for _, known := range []grant{admin, own, {"infra-backup-readonly", "secret/data/infrastructure/backup/*"}, {"app-wedding-app", "secret/metadata/apps/wedding-app/*"}} {
+	velero := grant{veleroRecoveryPolicy, "secret/data/" + recoveryKey}
+	for _, known := range []grant{admin, own, velero, {"infra-backup-readonly", "secret/data/infrastructure/backup/*"}, {"app-wedding-app", "secret/metadata/apps/wedding-app/*"}} {
 		if !grants[known] {
 			t.Fatalf("the policy scan did not see %v", known)
 		}
 	}
 	for found := range grants {
-		if found == admin || found.policy == recoveryPolicy {
+		if found == admin || strings.EqualFold(found.policy, recoveryPolicy) || found == velero {
 			continue
 		}
 		for _, api := range []string{"data", "metadata", "delete", "destroy", "undelete"} {
-			key := "secret/" + api + "/" + recoveryKey
-			if covers(found.path, key) {
-				t.Errorf("policy %s reaches %s through %s", found.policy, key, found.path)
+			if prefix := "secret/" + api + "/recovery/"; reachesUnder(found.path, prefix) {
+				t.Errorf("policy %s reaches keys under %s through %s", found.policy, prefix, found.path)
 			}
 		}
 	}
 	for found := range grants {
-		if found.policy == recoveryPolicy && found != own && !strings.HasPrefix(found.path, "auth/token/") {
+		if strings.EqualFold(found.policy, recoveryPolicy) && found != own && !strings.HasPrefix(found.path, "auth/token/") {
 			t.Errorf("the recovery credential reader also reaches %s", found.path)
 		}
 	}

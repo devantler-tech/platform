@@ -28,11 +28,30 @@ The shared `platform-backups` credential is SOPS-encrypted per environment in
 `k8s/clusters/<env>/bootstrap/secret.enc.yaml`, seeded into OpenBao at
 `infrastructure/backup/r2` by the `seed-r2-credentials` PushSecret, and
 materialised into the Velero and participating CNPG namespaces by
-ExternalSecrets. Wedding's tenant-isolated destination uses a separate
+ExternalSecrets.
+
+Velero has a reader prepared for its next backup location, the recovery
+bucket, and nothing uses it yet. The `recovery` SecretStore in the `velero`
+namespace (`k8s/bases/infrastructure/velero/`) logs in as the
+`velero-recovery-reader` ServiceAccount, whose OpenBao role reads only the
+recovery bucket credential (`recovery/r2-credential`) and that location's
+generated repository password (`infrastructure/velero/repository`). Velero's
+current repository password stays at `infrastructure/velero/repo`, where its
+former PushSecret left it. No manifest writes or deletes that path any more:
+the running OpenBao keeps the value, a restore brings it back from any
+snapshot taken while it was there, and a re-initialised OpenBao has none.
+A snapshot taken before the password moved holds it only at the older
+`infrastructure/backup/velero-repo` path, and `infrastructure/velero/repo` stays
+empty after restoring one. The `vault-config` Job then keeps the older copy
+and logs a warning on each run: copy its `repository-password` field to
+`infrastructure/velero/repo` as `vault-admin`, without printing it, and the
+Job's next run removes the older copy.
+
+Wedding's tenant-isolated destination uses a separate
 `wedding-db-backups` bucket and credential, with
 `secret-wedding-db-backup-r2.enc.yaml`, the `seed-wedding-db-backup-r2`
-PushSecret, and the dedicated `apps/wedding-app/backup/r2` OpenBao path. The two
-credential branches rotate independently. The tenant source selects
+PushSecret, and the dedicated `apps/wedding-app/backup/r2` OpenBao path. The shared
+and Wedding credentials rotate independently. The tenant source selects
 `wedding-db-dedicated` for the live Wedding Cluster; the platform's production
 tenant patch preserves its `wedding-db-20260909` archive identity. That dedicated
 credential is the only backup credential in the `wedding-app` namespace: the shared `wedding-db`
