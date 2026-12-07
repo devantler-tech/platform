@@ -60,8 +60,10 @@ these Agents fails before Codex starts.
    `auth.json`. Never paste it anywhere else.
 4. Delete the folder (`rm -rf "$CODEX_HOME"`), and never use that copy again: the store's copy is the only one,
    and two copies that refresh apart end each other.
-5. Say that it is there. The External Secret that brings it into the cluster merges then, not before: one
-   without its value would hold up production deploys. Then unpause the schedules once the plan's limits allow.
+5. Say that it is there. The External Secret that brings it into the cluster
+   ([external-secret-sign-in.yaml](external-secret-sign-in.yaml)) joins [kustomization.yaml](kustomization.yaml)
+   then, not before: one without its value would hold up production deploys. Then unpause the schedules once
+   the plan's limits allow.
 
 A new sign-in follows the same steps. The store takes it at its next restart, which Reloader starts within
 about ten minutes.

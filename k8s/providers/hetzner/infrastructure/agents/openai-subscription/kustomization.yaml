@@ -16,4 +16,6 @@ resources:
   - deployment.yaml
   - service.yaml
   - cilium-network-policy.yaml
-  - external-secret-sign-in.yaml
+  # external-secret-sign-in.yaml joins this list once the maintainer has stored
+  # the sign-in (README.md): an External Secret without its value holds up
+  # production deploys.
