@@ -41,6 +41,8 @@ require (
 )
 
 require (
+	// The native harness lane builds inside kagent's module: match kagent v1.0.1's pin.
+	github.com/a2aproject/a2a-go/v2 v2.7.0
 	github.com/aws/aws-sdk-go-v2 v1.48.0
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.116.0
 	github.com/google/cel-go v0.31.0

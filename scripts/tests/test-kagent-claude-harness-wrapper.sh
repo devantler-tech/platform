@@ -8,7 +8,7 @@
 # record for the surveyor hook; every other call passes through unchanged, and arguments, input and
 # exit status reach Claude Code intact. It also checks that the Dockerfile puts the plugin and
 # Claude Code where the wrapper expects them, pins the plugin by commit, and that Renovate moves that
-# commit.
+# commit, and that the native kagent harness is rebuilt with the role lane and lane-state.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -53,16 +53,57 @@ grep -Fq "test -f ${plugin}/.claude-plugin/plugin.json" "${dockerfile}" ||
   fail "the image build does not verify the Claude plugin at ${plugin}"
 grep -Fq '/opt/agent-plugins/agentic-engineering-native/plugin.json' "${dockerfile}" ||
   fail 'the image build does not verify the Agent Plugins manifest'
-# External stages are digest-pinned. The native Claude build reuses the pinned Go stage.
+# External stages are digest-pinned. Both rebuilt harnesses come from one kagent source, fetched
+# on the pinned Go stage.
 froms="$(sed -n 's/^FROM \([^ ]*\).*/\1/p' "${dockerfile}")"
 while IFS= read -r from; do
   case "${from}" in
-    scratch | go | go-toolchain) continue ;;
+    scratch | go | go-toolchain | kagent-source) continue ;;
   esac
   [[ "${from}" =~ @sha256:[0-9a-f]{64}$ ]] || fail "a stage is not pinned by digest: ${from}"
 done <<<"${froms}"
-grep -Fxq 'FROM go AS native-claude' "${dockerfile}" ||
-  fail 'the native Claude build does not use the pinned Go stage'
+grep -Fxq 'FROM go AS kagent-source' "${dockerfile}" ||
+  fail 'the kagent source is not fetched on the pinned Go stage'
+for build in native-claude native-lane; do
+  grep -Fxq "FROM kagent-source AS ${build}" "${dockerfile}" ||
+    fail "${build} is not built from the shared kagent source"
+done
+# lane-state builds from a list of files, so a new one must join it.
+lane_state_files="$(cd "${context}/cmd/lane-state" && find . -maxdepth 1 -name '*.go' ! -name '*_test.go' | sed 's|^\./|./lane-state/|' | LC_ALL=C sort)"
+lane_state_build="$(sed -n '/^RUN CGO_ENABLED=0 go build -trimpath -o \/lane-state /,/[^\\]$/p' "${dockerfile}" |
+  grep -o '\./lane-state/[a-z_]*\.go' | LC_ALL=C sort)"
+[[ -n "${lane_state_files}" && "${lane_state_build}" == "${lane_state_files}" ]] ||
+  fail 'the lane-state build does not compile exactly its non-test files'
+# The native harness is rebuilt with the role lane: the patch changes only kagent's entrypoint, which
+# imports the lane from where the stage copies it, takes the role's instructions and wraps every turn.
+native_patch="${context}/native-lane.patch"
+[[ "$(grep '^diff --git ' "${native_patch}")" == 'diff --git a/go/adk/cmd/main.go b/go/adk/cmd/main.go' ]] ||
+  fail 'the native lane patch changes more than kagent'"'"'s native entrypoint'
+for source in "${dockerfile}:COPY lane/ ./adk/internal/lane/" "${native_patch}:"'+	"github.com/kagent-dev/kagent/go/adk/internal/lane"'; do
+  grep -Fxq "${source#*:}" "${source%%:*}" ||
+    fail 'the native entrypoint does not import the lane from where the image build puts it'
+done
+for line in '+	agentConfig.Instruction = role.Instruct(agentConfig.Instruction)' '+	}, role.Wrap(executor, logger))'; do
+  grep -Fxq "${line}" "${native_patch}" || fail 'the native entrypoint does not run its Agent as the bound role'
+done
+grep -Fq 'RUN git -C /upstream apply --whitespace=error-all /tmp/native-lane.patch &&' "${dockerfile}" ||
+  fail 'the native lane patch is not applied strictly'
+native_source="$(awk '/^FROM / { active = ($NF == "native") } active' "${dockerfile}")"
+for install in 'COPY --from=native-lane /kagent-native /app' 'COPY --from=go /lane-state /usr/local/bin/lane-state' \
+  'COPY --from=native-lane /upstream/LICENSE /usr/share/licenses/kagent/LICENSE' \
+  'COPY --chmod=0644 NATIVE-HARNESS-NOTICE /usr/share/licenses/kagent/IMAGE-NOTICE'; do
+  grep -Fxq "${install}" <<<"${native_source}" || fail "the native image lacks: ${install}"
+done
+# Each rebuilt harness ships kagent's license with a notice naming the source it was built from and
+# the change made to it.
+revision="$(sed -n 's/^ARG KAGENT_SOURCE_REVISION=\([0-9a-f]\{40\}\)$/\1/p' "${dockerfile}")"
+[[ -n "${revision}" ]] || fail 'the kagent source is not pinned by a full commit'
+for notice in CLAUDE-HARNESS-NOTICE:scheduled-invocation.patch NATIVE-HARNESS-NOTICE:native-lane.patch; do
+  for named in "https://github.com/kagent-dev/kagent/tree/${revision}." "scripts/kagent-harness/${notice#*:}"; do
+    grep -Fq "${named}" "${context}/${notice%%:*}" ||
+      fail "${notice%%:*} does not name the kagent source and the patch the image is built with"
+  done
+done
 scratch_stages="$(grep '^FROM scratch ' "${dockerfile}" | LC_ALL=C sort)"
 [[ "${scratch_stages}" == $'FROM scratch AS agent-plugin\nFROM scratch AS canary-gate\nFROM scratch AS portfolio-memory\nFROM scratch AS tools' ]] ||
   fail 'the plugin, canary gate, memory service and shared tools stages must start from scratch'
