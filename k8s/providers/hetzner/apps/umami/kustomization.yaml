@@ -6,11 +6,15 @@
 # layer because the provider's CRDs are installed one layer earlier.
 #
 # First step: the provider only observes. Each website is found by the id its
-# tracking snippet already uses, which shows the id of the team that owns it, and
-# the customer login is created only if it is missing; since it exists, Umami
-# refuses the create and the provider's error names the login's id. The next step
-# adopts the two teams and the login by those ids, manages everything, and drops
-# the same work from the CronJob, which keeps only the admin password rotation.
+# tracking snippet already uses, which shows the id of the team that owns it.
+# The next step adopts the two teams and the customer login by their ids,
+# manages everything, and drops the same work from the CronJob, which keeps
+# only the admin password rotation.
+#
+# The apps layer waits for every object here to become Ready, so each one must
+# be able to: an object that can never become Ready holds the layer and every
+# deploy after it (platform#7346). That is why the login is not declared here
+# until its id is known.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -20,4 +24,3 @@ resources:
   - website-ksail-docs.yaml
   - website-wedding.yaml
   - website-ascoachingogvaner.yaml
-  - user.yaml
