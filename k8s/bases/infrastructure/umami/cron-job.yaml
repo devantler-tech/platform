@@ -1,46 +1,38 @@
-# Declaratively provisions Umami "tenants" — one team per tenant — so teams,
-# their websites, and (optionally) a shared customer login are managed in Git
-# rather than created by hand in the Umami UI. Also rotates Umami's default
-# admin password to the OpenBao-managed value.
+# Rotates Umami's default admin password to the OpenBao-managed value mounted
+# from the umami-admin Secret, so the publicly reachable admin login never stays
+# on the well-known default (`admin`/`umami`).
 #
-# Model (TENANTS env): each entry is one team owning a set of websites, plus
-# optional members (extra logins added to that team). Personal sites live on
-# the `devantler-tech` team; each customer gets its own team + a read-only
-# login so they can check only their own analytics.
+# This is the one part of Umami that is not declarative, and it stays a
+# bootstrap step on purpose: Umami creates its admin login with the default
+# password and offers no setting, environment variable or API to choose the
+# initial password instead. Everything else — teams, websites, the customer
+# login and its team membership — is managed by devantler-tech-provider-umami
+# (the Crossplane objects in providers/hetzner/apps/umami/), which logs in with
+# this managed password and so can manage nothing until this rotation has run.
 #
-# Idempotent and safe to re-run:
-#   - admin password is rotated only when the managed value isn't already active;
-#   - teams are matched by name (Umami does NOT enforce unique team names, so we
-#     list-and-match rather than blindly create);
-#   - websites are created under their team by id, or transferred into it if they
-#     already exist as personal sites (GET by id first);
-#   - member users are created only if missing (username is unique) and added to
-#     their team only if not already a member. The OpenBao-backed member password
-#     is a ONE-TIME BOOTSTRAP: the customer changes it on first login (Umami has no
-#     SSO, so this is their real credential) and owns it thereafter — this Job
-#     NEVER resets an existing user's password. Rotation is therefore the
-#     customer's own (self-service) plus exception-only admin action on suspected
-#     compromise / offboarding — NOT a schedule, so there is no credential to relay
-#     on a cadence. Offboard by removing the member here and its User and
-#     TeamUser objects in apps/umami/ (re-provisioning stops; neither object can
-#     delete anything in Umami), then deleting the user in the Umami admin UI.
-#     Deleting it in the UI first makes the provider create it again.
+# Each run first logs in with the managed password and stops there when that
+# works, so a steady-state run is one login and never sends the default. Only
+# when the default still works does it change the password, then it logs in with
+# the managed value to confirm. Two runs may overlap (the bootstrap Job in
+# job.yaml is a different controller from this CronJob): both can log in with
+# the default and both set the same value. A run whose change Umami refuses
+# because the default no longer works succeeds if the managed password does, so
+# the overlap needs no lock.
 #
-# Why a CronJob (not a one-shot Job): provisioning targets an EXTERNAL system —
-# the Umami HTTP API — that may be temporarily unavailable (Umami rolling, or
-# crashlooping after a DB password rotation/failover). A one-shot Job fires once:
-# if Umami is down in that window the run fails, and because the Job self-deletes
-# (TTL) and only re-runs on a spec change, provisioning is silently never retried
-# — which is exactly how Umami ended up with no teams/sites and the admin password
-# left at its default. Running on a schedule makes this a self-healing reconcile
-# loop: each tick re-asserts the desired tenants, converging within one interval
-# once Umami is reachable, and picking up TENANTS edits automatically. The script
-# is fully idempotent, so a steady-state tick is a fast no-op. `concurrencyPolicy:
-# `Forbid` prevents scheduled runs overlapping each other; the sibling bootstrap
-# Job and this CronJob additionally share a narrowly-scoped Lease because they
-# have different controllers. `failedJobsHistoryLimit` keeps recent failures
-# visible for debugging. The bootstrap Job stays completed instead of using a
-# TTL, so Flux cannot recreate it on every apps reconciliation.
+# Why a CronJob (not only the one-shot Job): it rotates against an EXTERNAL
+# system — the Umami HTTP API — that may be temporarily unavailable (Umami
+# rolling, or crashlooping after a DB password rotation/failover). A one-shot
+# Job fires once: if Umami is down in that window the run fails and is never
+# retried — which is exactly how Umami's admin password was once left at its
+# default. Running on a schedule makes the rotation self-healing: it converges
+# within one interval once Umami is reachable, and again if a recreated database
+# brings the default back. `concurrencyPolicy: Forbid` prevents scheduled runs
+# overlapping each other, and `failedJobsHistoryLimit` keeps recent failures
+# visible for debugging. The bootstrap Job runs the same pod template once,
+# straight away, and stays completed instead of using a TTL, so Flux cannot
+# recreate it on every reconciliation. The names still say "provision-tenants"
+# because the CronJob failure alert (components/coroot-cronjob-failure-alert/)
+# watches this CronJob by name.
 #
 # Reuses the Umami image (Node runtime, built-in fetch) so no extra image or
 # curl/jq dependency is needed; pinned by digest per platform convention.
@@ -49,26 +41,13 @@ kind: CronJob
 metadata:
   name: umami-provision-tenants
   namespace: umami
-  annotations:
-    # The token is genuinely used, not mounted by habit: the provisioning script
-    # reads /var/run/secrets/kubernetes.io/serviceaccount/{token,namespace,ca.crt}
-    # and calls coordination.k8s.io directly to hold the umami-provision-tenants
-    # Lease, which serialises the scheduled CronJob against the bootstrap Job.
-    # It is also already the least-privilege shape this check asks for:
-    # role-provision-tenants.yaml grants only `get` + `update` on `leases`,
-    # narrowed by resourceNames to that single Lease — no Secrets, no workloads,
-    # no other coordination object — and the ServiceAccount keeps
-    # automountServiceAccountToken: false as its default, so the token is opted
-    # into per pod rather than granted to everything naming the account.
-    # Dropping the mount would break run serialisation; there is nothing to tighten.
-    checkov.io/skip1: "CKV_K8S_38=the script reads its SA token to hold the umami-provision-tenants Lease; the Role grants get/update on that one Lease only"
 spec:
   schedule: "*/15 * * * *"
-  # Never run two reconciles at once; a slow run (e.g. waiting on a down Umami)
-  # simply skips the next tick and resumes on the one after.
+  # Never run two scheduled rotations at once; a slow run (e.g. waiting on a
+  # down Umami) simply skips the next tick and resumes on the one after.
   concurrencyPolicy: Forbid
   # Bounded look-back (< the 15m interval) so the controller never tries to
-  # back-fill a long backlog of missed runs after an outage / apps-layer block.
+  # back-fill a long backlog of missed runs after an outage / blocked layer.
   startingDeadlineSeconds: 200
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 3
@@ -79,11 +58,9 @@ spec:
       # script's real error and the next tick retries it, instead of burning
       # in-Job retries against the deadline.
       backoffLimit: 0
-      # Backstop for a hung scheduled run only. On the first Lease-aware rollout it covers
-      # 480s for any pre-upgrade CronJob worker to drain, a full ~5m run by a
-      # contending Lease-aware worker, this worker's own ~5m wait-for-Umami loop,
-      # an abandoned 60s Lease, and recovery margin. The live holder renews the
-      # short Lease below.
+      # Backstop for a hung run only. The script stops itself after 20 minutes
+      # (its own deadline, which bounds every request and retry), so this
+      # leaves five minutes for the pod to report that error and exit.
       activeDeadlineSeconds: 1500
       template:
         metadata:
@@ -102,10 +79,9 @@ spec:
           # all, and the run fails on `DeadlineExceeded` rather than on anything
           # the script did. Declaring it keeps the value reconcilable.
           serviceAccountName: umami-provision-tenants
-          # Requested here rather than on the account, whose default stays off: the
-          # token is used only for the named Lease below, and the Role grants no
-          # access to Secrets, workloads, or any other coordination object.
-          automountServiceAccountToken: true
+          # The script talks only to Umami's HTTP API, never to Kubernetes, so
+          # the pod gets no service-account token.
+          automountServiceAccountToken: false
           securityContext:
             runAsNonRoot: true
             # Above the 10000 floor rather than at the image's baked file
@@ -119,9 +95,9 @@ spec:
             # uid still resolves to a real passwd entry.
             #
             # fsGroup moves in lockstep and must: kubelet owns secret-volume
-            # files root:fsGroup, and the credentials mounted below are
+            # files root:fsGroup, and the credential mounted below is
             # group-readable only (0440 / decimal 288), so a fsGroup that no
-            # longer matches runAsGroup makes them unreadable.
+            # longer matches runAsGroup makes it unreadable.
             runAsUser: 65534
             runAsGroup: 65534
             fsGroup: 65534
@@ -138,41 +114,38 @@ spec:
                 # container path in the CronJob's pod template, while
                 # `add-security-context` has no autogen rules, so a CronJob
                 # template is validated but never mutated. Without this field the
-                # manifest is refused when Flux applies it, which wedges the apps
-                # Kustomization.
+                # manifest is refused when Flux applies it, which wedges the
+                # infrastructure Kustomization.
                 runAsNonRoot: true
                 readOnlyRootFilesystem: true
                 capabilities:
                   drop:
                     - ALL
-              # The script is `node -e` over HTTP only — it uses no filesystem API
-              # at all — so /tmp is the sole writable path it could need, and the
-              # Node runtime gets it from an emptyDir rather than a writable root.
+              # The script reads one mounted file and otherwise talks HTTP, so
+              # /tmp is the sole writable path it could need, and the Node
+              # runtime gets it from an emptyDir rather than a writable root.
               # The umami Deployment already runs this same image read-only with
               # exactly this mount; it additionally mounts /app/.next/cache, which
               # is the Next.js server's build cache and has no meaning here.
               volumeMounts:
                 - name: tmp
                   mountPath: /tmp
-                # Both credentials arrive as files rather than environment
-                # variables: an environment variable is readable by anything that
-                # can read the process environment and is routinely copied into
-                # crash dumps, child processes and diagnostic output, while a
-                # mounted file is not. Each Secret gets its own directory named
-                # after it, so the path itself says which Secret a value came
-                # from.
+                # The managed admin password arrives as a file rather than an
+                # environment variable: an environment variable is readable by
+                # anything that can read the process environment and is
+                # routinely copied into crash dumps, child processes and
+                # diagnostic output, while a mounted file is not. The directory
+                # is named after the Secret, so the path itself says where the
+                # value came from.
                 - name: umami-admin
                   mountPath: /secrets/umami-admin
-                  readOnly: true
-                - name: umami-ascoachingogvaner
-                  mountPath: /secrets/umami-ascoachingogvaner
                   readOnly: true
               resources:
                 requests:
                   cpu: 25m
                   memory: 64Mi
                 limits:
-                  # CPU limit for kubescape C-0270; generous so the provisioning
+                  # CPU limit for kubescape C-0270; generous so the rotation
                   # job never throttles.
                   cpu: 250m
                   memory: 128Mi
@@ -187,84 +160,39 @@ spec:
                       fieldPath: metadata.labels['batch.kubernetes.io/job-name']
                 - name: UMAMI_BASE
                   value: http://umami-umami.umami.svc.cluster.local
-                # Declarative source of truth: one team per tenant, its websites, and
-                # any extra member logins. The website UUIDs are the values hard-pinned
-                # in each site's tracking script — adding a site = add an entry here +
-                # reference the same id in that site's script. Adding a customer =
-                # add a team with its website(s) + a member (and wire that member's
-                # password via a new OpenBao generator/PushSecret/ExternalSecret).
-                - name: TENANTS
-                  value: |
-                    [
-                      {
-                        "team": "devantler-tech",
-                        "websites": [
-                          { "id": "2f8d150e-c6f0-4a90-ab77-431c9ef9dc59", "name": "devantler.tech", "domain": "devantler.tech" },
-                          { "id": "27f83d6b-8ce4-4239-9387-eabc7f57cd68", "name": "KSail Docs", "domain": "ksail.devantler.tech" },
-                          { "id": "814417b8-13cd-427f-93b0-4aba673c511c", "name": "Wedding", "domain": "wedding.platform.devantler.tech" }
-                        ]
-                      },
-                      {
-                        "team": "ascoachingogvaner",
-                        "websites": [
-                          { "id": "5e76b00b-67e5-4aef-b4df-17fca43e9a33", "name": "AS - Coaching, vaner og ro", "domain": "ascoachingogvaner.dk" }
-                        ],
-                        "members": [
-                          { "username": "ascoachingogvaner", "passwordFile": "umami-ascoachingogvaner/password", "accountRole": "view-only", "teamRole": "team-view-only" }
-                        ]
-                      }
-                    ]
               command:
                 - node
                 - -e
                 - |
                   const fs = require('fs');
-                  const https = require('https');
                   const base = process.env.UMAMI_BASE;
                   const bestEffortBootstrap = process.env.UMAMI_PROVISION_JOB_NAME === 'umami-provision-tenants-bootstrap';
                   const provisioningFailureExitCode = bestEffortBootstrap ? 0 : 1;
-                  // Keep all initialization, Lease coordination, Umami retries,
-                  // and response-body reads inside 20 minutes. That leaves the
+                  // Keep reading the password, every Umami retry and every
+                  // response-body read inside 20 minutes. That leaves the
                   // scheduled Job five minutes before its controller deadline
                   // and keeps the bootstrap inside Flux's 30-minute health wait.
                   const umamiProvisioningDeadline = Date.now() + 1200000;
-                  const provisioningDeadlineExceeded = (suffix = '') => {
-                    const deadline = new Error('Umami provisioning deadline exceeded' + suffix);
+                  const provisioningDeadlineExceeded = () => {
+                    const deadline = new Error('Umami provisioning deadline exceeded');
                     deadline.umamiProvisioningDeadlineExceeded = true;
                     return deadline;
                   };
                   (async () => {
-                  // Credentials are mounted files (see volumeMounts). A path is
-                  // resolved under SECRETS_DIR and may not escape it, so a
-                  // TENANTS entry can only ever name a mounted credential.
-                  // Returns null when the file is absent, which is the readable
-                  // form of an `optional: true` Secret that has been removed.
-                  const SECRETS_DIR = '/secrets';
-                  const readSecretFile = (rel) => {
-                    if (!rel || rel.startsWith('/') || rel.split('/').includes('..')) throw new Error('invalid secret file path: ' + rel);
-                    try { return fs.readFileSync(SECRETS_DIR + '/' + rel, 'utf8'); }
-                    catch (e) { if (e.code === 'ENOENT') return null; throw e; }
-                  };
-                  const newPw = readSecretFile('umami-admin/password');
-                  if (!newPw) throw new Error('admin password file ' + SECRETS_DIR + '/umami-admin/password is missing or empty; the umami-admin Secret is required');
-                  const tenants = JSON.parse(process.env.TENANTS);
+                  // The managed password is a mounted file (see volumeMounts),
+                  // and the only file this script reads.
+                  const adminPasswordFile = '/secrets/umami-admin/password';
+                  const newPw = fs.readFileSync(adminPasswordFile, 'utf8');
+                  if (!newPw) throw new Error('admin password file ' + adminPasswordFile + ' is empty; the umami-admin Secret is required');
                   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
                   const H = (t) => ({ 'content-type': 'application/json', ...(t ? { authorization: 'Bearer ' + t } : {}) });
-                  const asArray = (j) => Array.isArray(j) ? j : (j && Array.isArray(j.data) ? j.data : []);
                   // A short-lived pod can race endpoint readiness or transient CNI
                   // convergence, so a one-shot fetch can intermittently throw
-                  // `TypeError: fetch failed`. The ensureAuth loop below already
-                  // absorbs that for login, but
-                  // tenant reconciliation previously called fetch exactly once
-                  // per operation -- a transient network error failed the whole
-                  // run (observed: `fetch failed at async ensureTeam`). Retry
-                  // thrown errors for reads and replay-safe writes; the
-                  // non-idempotent team create below uses fetchOnce and defers
-                  // after ambiguity. An HTTP error RESPONSE is returned untouched
-                  // so every caller's existing !r.ok / status handling is preserved. A
-                  // per-attempt AbortSignal also bounds response-body reads;
-                  // every attempt shares the earlier provisioning deadline so
-                  // retries cannot consume the Job controller's recovery margin.
+                  // `TypeError: fetch failed`. Retry thrown errors; an HTTP error
+                  // RESPONSE is returned untouched so every caller's own status
+                  // handling is preserved. A per-attempt AbortSignal also bounds
+                  // response-body reads; every attempt shares the run's deadline
+                  // so retries cannot consume the Job controller's recovery margin.
                   const umamiRequestTimeoutMilliseconds = 10000;
                   const fetchOnce = async (u, o) => {
                     const remainingRequestMilliseconds = umamiProvisioningDeadline - Date.now();
@@ -279,13 +207,15 @@ spec:
                   // database-credential rotation invalidates the old password at
                   // once, and an Umami server pod still holding it answers 500
                   // (Prisma P1000) until the rollout replaces it — about 80s,
-                  // measured on the 2026-09-23 rotation (platform#2915). Every
-                  // fetchRetry caller is a read or a replay-safe write, so asking
-                  // again is safe; the last response is still returned untouched,
-                  // so a 5xx that outlasts the window keeps failing the run. Login opts
-                  // out: ensureAuth already retries a failed login for about five
-                  // minutes, and a window per attempt would stretch a real outage to
-                  // the provisioning deadline and skip the next scheduled run.
+                  // measured on the 2026-09-23 rotation (platform#2915). Asking
+                  // the password change again is safe: once a change has landed,
+                  // Umami refuses the repeat because the default is no longer the
+                  // current password, and that refusal is handled below. The last
+                  // response is still returned untouched, so a 5xx that outlasts
+                  // the window keeps failing the run. Login opts out: the loop at
+                  // the end already retries a failed login for about five
+                  // minutes, and a window per attempt would stretch a real outage
+                  // to the deadline and skip the next scheduled run.
                   const umamiServerErrorRetryWindowMilliseconds = 180000;
                   const umamiServerErrorRetryIntervalMilliseconds = 5000;
                   const fetchRetry = async (u, o, retryServerErrors = true) => {
@@ -314,260 +244,6 @@ spec:
                       await sleep(umamiServerErrorRetryIntervalMilliseconds);
                     }
                   };
-                  // The bootstrap Job and CronJob are different Kubernetes
-                  // controllers, so CronJob concurrencyPolicy cannot serialize
-                  // them. Coordinate both through one namespaced Lease. Flux
-                  // creates that object with IfNotPresent and never owns the
-                  // holder fields; this pod can only get/update that exact Lease.
-                  const leaseName = 'umami-provision-tenants';
-                  const leaseHolder = process.env.HOSTNAME;
-                  const leaseDurationSeconds = 60;
-                  const leaseRenewIntervalMilliseconds = 20000;
-                  const leaseRenewalSafetyMarginMilliseconds = 15000;
-                  const leasePrerequisiteWaitMilliseconds = 60000;
-                  const legacyProvisionerDrainSeconds = 480;
-                  const fluxPruneAnnotation = 'kustomize.toolkit.fluxcd.io/prune';
-                  const legacyDrainUntilAnnotation = 'platform.devantler.tech/legacy-worker-drain-until';
-                  const teamCreateNotBeforeAnnotation = 'platform.devantler.tech/team-create-not-before';
-                  const teamCreateCooldownMilliseconds = 15 * 60 * 1000;
-                  // coordination.k8s.io Lease fields use Kubernetes MicroTime,
-                  // whose JSON parser requires six fractional digits. JavaScript
-                  // ISO timestamps carry only milliseconds, so pad them to micros.
-                  const leaseMicroTime = () => new Date().toISOString().replace('Z', '000Z');
-                  if (!leaseHolder) throw new Error('HOSTNAME is required for provisioning Lease ownership');
-                  const leaseToken = fs.readFileSync('/var/run/secrets/kubernetes.io/serviceaccount/token', 'utf8').trim();
-                  const leaseNamespace = fs.readFileSync('/var/run/secrets/kubernetes.io/serviceaccount/namespace', 'utf8').trim();
-                  const leaseCa = fs.readFileSync('/var/run/secrets/kubernetes.io/serviceaccount/ca.crt');
-                  const leasePath = '/apis/coordination.k8s.io/v1/namespaces/' + encodeURIComponent(leaseNamespace) + '/leases/' + encodeURIComponent(leaseName);
-                  const leaseRequest = (method, body) => new Promise((resolve, reject) => {
-                    const payload = body ? JSON.stringify(body) : '';
-                    const req = https.request({
-                      host: process.env.KUBERNETES_SERVICE_HOST,
-                      port: Number(process.env.KUBERNETES_SERVICE_PORT_HTTPS || 443),
-                      path: leasePath,
-                      method,
-                      ca: leaseCa,
-                      headers: {
-                        authorization: 'Bearer ' + leaseToken,
-                        accept: 'application/json',
-                        ...(payload ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) } : {}),
-                      },
-                    }, (res) => {
-                      let data = '';
-                      res.setEncoding('utf8');
-                      res.on('data', (chunk) => { data += chunk; });
-                      res.on('end', () => {
-                        let parsed = {};
-                        try { parsed = data ? JSON.parse(data) : {}; }
-                        catch (e) { reject(new Error('Lease API returned invalid JSON: ' + data.slice(0, 120))); return; }
-                        resolve({ status: res.statusCode, body: parsed });
-                      });
-                    });
-                    req.on('error', reject);
-                    req.setTimeout(10000, () => req.destroy(new Error('Lease API request timed out')));
-                    req.end(payload);
-                  });
-                  const leaseBody = (lease, spec, annotations = lease.metadata.annotations) => ({
-                    apiVersion: 'coordination.k8s.io/v1',
-                    kind: 'Lease',
-                    metadata: {
-                      name: leaseName,
-                      namespace: leaseNamespace,
-                      resourceVersion: lease.metadata.resourceVersion,
-                      annotations,
-                      labels: lease.metadata.labels,
-                    },
-                    spec,
-                  });
-                  async function acquireProvisioningLease() {
-                    const leasePrerequisiteWaitDeadline = Date.now() + leasePrerequisiteWaitMilliseconds;
-                    // Wait rather than reporting success under contention. This
-                    // matters most for the retained one-shot bootstrap Job: if it
-                    // exited cleanly while a scheduled run held the Lease, Flux
-                    // would keep that completed no-op forever. The shared
-                    // provisioning deadline throws through workload-specific
-                    // failure handling before the scheduled controller deadline
-                    // or the bootstrap's Flux health timeout can fire.
-                    for (;;) {
-                      if (Date.now() >= umamiProvisioningDeadline) throw provisioningDeadlineExceeded(' while waiting for Lease');
-                      const read = await leaseRequest('GET');
-                      // Flux SSA applies Role/RoleBinding before workloads, but
-                      // Lease is not a first-stage kind and can follow Job. Do
-                      // not let that short creation/authorization race turn the
-                      // retained best-effort bootstrap into a completed no-op.
-                      // Keep waiting until Flux supplies both prerequisites; a
-                      // permanent configuration error remains bounded by the
-                      // shorter prerequisite window, then reaches the shared
-                      // workload-specific failure handling below.
-                      if (read.status === 403 || read.status === 404) {
-                        console.log('waiting for Umami provisioning Lease prerequisites: HTTP', read.status);
-                        if (Date.now() >= leasePrerequisiteWaitDeadline) {
-                          throw new Error('provisioning Lease prerequisites unavailable after ' + leasePrerequisiteWaitMilliseconds + 'ms: HTTP ' + read.status);
-                        }
-                        await sleep(Math.min(1000, Math.max(1, leasePrerequisiteWaitDeadline - Date.now())));
-                        continue;
-                      }
-                      if (read.status !== 200) throw new Error('read provisioning Lease failed: HTTP ' + read.status);
-                      let lease = read.body;
-                      // Earlier candidate heads made the live Lease non-prunable.
-                      // Remove that one-time migration guard before the normal
-                      // drain so a later Lease-less rollback deletes this lock.
-                      // Because its old creationTimestamp cannot prove whether a
-                      // rollback-era worker exists, arm a fresh durable drain
-                      // window in the same resourceVersion-guarded update.
-                      const annotations = { ...((lease.metadata || {}).annotations || {}) };
-                      if (annotations[fluxPruneAnnotation]) {
-                        delete annotations[fluxPruneAnnotation];
-                        annotations[legacyDrainUntilAnnotation] = new Date(Date.now() + legacyProvisionerDrainSeconds * 1000).toISOString();
-                        const migrated = await leaseRequest('PUT', leaseBody(lease, lease.spec || {}, annotations));
-                        if (migrated.status === 409) { await sleep(250); continue; }
-                        if (migrated.status !== 200) throw new Error('make provisioning Lease prunable failed: HTTP ' + migrated.status);
-                        lease = migrated.body;
-                        console.log('made provisioning Lease prunable and armed a fresh legacy-worker drain');
-                      }
-                      // Jobs already running from the pre-Lease CronJob cannot
-                      // participate in this lock. On the Lease's first creation,
-                      // wait one old active-deadline window before any new worker
-                      // acquires it. IfNotPresent preserves creationTimestamp, so
-                      // later reconciliations and template replacements skip this
-                      // rollout-only drain without inspecting namespace-wide Jobs.
-                      const leaseCreatedMillis = Date.parse((lease.metadata || {}).creationTimestamp || '');
-                      if (!Number.isFinite(leaseCreatedMillis)) throw new Error('provisioning Lease creationTimestamp is missing or invalid');
-                      const legacyDrainUntilValue = ((lease.metadata || {}).annotations || {})[legacyDrainUntilAnnotation] || '';
-                      const migratedLegacyDrainUntil = Date.parse(legacyDrainUntilValue);
-                      if (legacyDrainUntilValue && !Number.isFinite(migratedLegacyDrainUntil)) {
-                        throw new Error('provisioning Lease legacy-worker drain marker is invalid');
-                      }
-                      const legacyProvisionerDrainUntil = Math.max(
-                        leaseCreatedMillis + legacyProvisionerDrainSeconds * 1000,
-                        Number.isFinite(migratedLegacyDrainUntil) ? migratedLegacyDrainUntil : Number.NEGATIVE_INFINITY,
-                      );
-                      if (legacyProvisionerDrainUntil > Date.now()) {
-                        console.log('waiting for pre-Lease Umami provisioners to drain');
-                        await sleep(Math.min(5000, legacyProvisionerDrainUntil - Date.now()));
-                        continue;
-                      }
-                      // A non-idempotent team POST is pre-armed with this durable
-                      // marker. Every contender honors it even after the holder
-                      // releases or crashes, so an unobserved commit gets the
-                      // normal 15-minute schedule separation before another POST.
-                      const teamCreateNotBeforeValue = ((lease.metadata || {}).annotations || {})[teamCreateNotBeforeAnnotation] || '';
-                      const teamCreateNotBefore = Date.parse(teamCreateNotBeforeValue);
-                      if (teamCreateNotBeforeValue && !Number.isFinite(teamCreateNotBefore)) {
-                        throw new Error('provisioning Lease team-create cooldown is invalid');
-                      }
-                      if (Number.isFinite(teamCreateNotBefore) && teamCreateNotBefore > Date.now()) {
-                        console.log('waiting for ambiguous Umami team creation to settle');
-                        await sleep(Math.min(5000, Math.max(250, teamCreateNotBefore - Date.now())));
-                        continue;
-                      }
-                      const current = lease.spec || {};
-                      const holder = current.holderIdentity || '';
-                      const renewedAt = current.renewTime || current.acquireTime || '';
-                      const renewedMillis = Date.parse(renewedAt);
-                      const expiresAt = renewedAt && Number.isFinite(renewedMillis)
-                        ? renewedMillis + Number(current.leaseDurationSeconds || 0) * 1000
-                        : Number.POSITIVE_INFINITY;
-                      if (holder && holder !== leaseHolder && expiresAt > Date.now()) {
-                        console.log('waiting for Umami provisioning Lease holder:', holder);
-                        await sleep(Math.min(5000, Math.max(250, expiresAt - Date.now())));
-                        continue;
-                      }
-                      const now = leaseMicroTime();
-                      const next = {
-                        holderIdentity: leaseHolder,
-                        leaseDurationSeconds,
-                        acquireTime: holder === leaseHolder && current.acquireTime ? current.acquireTime : now,
-                        renewTime: now,
-                        leaseTransitions: Number(current.leaseTransitions || 0) + (holder === leaseHolder ? 0 : 1),
-                      };
-                      const update = await leaseRequest('PUT', leaseBody(lease, next));
-                      if (update.status === 200) return true;
-                      if (update.status === 409) { await sleep(250); continue; }
-                      throw new Error('acquire provisioning Lease failed: HTTP ' + update.status);
-                    }
-                  }
-                  async function renewProvisioningLease() {
-                    const read = await leaseRequest('GET');
-                    if (read.status !== 200) throw new Error('read provisioning Lease for renewal failed: HTTP ' + read.status);
-                    const current = read.body.spec || {};
-                    if (current.holderIdentity !== leaseHolder) {
-                      const lost = new Error('lost provisioning Lease ownership');
-                      lost.leaseOwnershipLost = true;
-                      throw lost;
-                    }
-                    const next = {
-                      ...current,
-                      leaseDurationSeconds,
-                      renewTime: leaseMicroTime(),
-                    };
-                    const update = await leaseRequest('PUT', leaseBody(read.body, next));
-                    if (update.status !== 200) throw new Error('renew provisioning Lease failed: HTTP ' + update.status);
-                  }
-                  function startProvisioningLeaseRenewal() {
-                    let renewal = Promise.resolve();
-                    let renewalStopped = false;
-                    const renewalWatchdogMilliseconds = leaseDurationSeconds * 1000 - leaseRenewalSafetyMarginMilliseconds;
-                    const exitBeforeLeaseExpiry = () => {
-                      console.error('provisioning Lease could not be renewed before its safety deadline');
-                      process.exit(provisioningFailureExitCode);
-                    };
-                    let renewalWatchdog = setTimeout(exitBeforeLeaseExpiry, renewalWatchdogMilliseconds);
-                    const resetRenewalWatchdog = () => {
-                      clearTimeout(renewalWatchdog);
-                      if (!renewalStopped) renewalWatchdog = setTimeout(exitBeforeLeaseExpiry, renewalWatchdogMilliseconds);
-                    };
-                    const timer = setInterval(() => {
-                      renewal = renewal
-                        .then(() => renewProvisioningLease())
-                        .then(() => resetRenewalWatchdog())
-                        .catch((e) => {
-                          if (e && e.leaseOwnershipLost) process.exit(provisioningFailureExitCode);
-                          console.error('provisioning Lease renewal will retry:', String((e && e.stack) || e));
-                        });
-                    }, leaseRenewIntervalMilliseconds);
-                    return async () => {
-                      clearInterval(timer);
-                      renewalStopped = true;
-                      clearTimeout(renewalWatchdog);
-                      await renewal;
-                      clearTimeout(renewalWatchdog);
-                    };
-                  }
-                  async function releaseProvisioningLease() {
-                    const read = await leaseRequest('GET');
-                    if (read.status !== 200) throw new Error('read provisioning Lease for release failed: HTTP ' + read.status);
-                    if ((read.body.spec || {}).holderIdentity !== leaseHolder) return;
-                    const update = await leaseRequest('PUT', leaseBody(read.body, {}));
-                    if (update.status !== 200 && update.status !== 409) throw new Error('release provisioning Lease failed: HTTP ' + update.status);
-                  }
-                  async function writeTeamCreateCooldown(notBefore) {
-                    for (let attempt = 0; attempt < 5; attempt++) {
-                      const read = await leaseRequest('GET');
-                      if (read.status !== 200) throw new Error('read provisioning Lease for team-create cooldown failed: HTTP ' + read.status);
-                      const current = read.body.spec || {};
-                      if (current.holderIdentity !== leaseHolder) {
-                        const lost = new Error('lost provisioning Lease ownership while updating team-create cooldown');
-                        lost.leaseOwnershipLost = true;
-                        throw lost;
-                      }
-                      const annotations = { ...((read.body.metadata || {}).annotations || {}) };
-                      if (notBefore) annotations[teamCreateNotBeforeAnnotation] = notBefore;
-                      else delete annotations[teamCreateNotBeforeAnnotation];
-                      const next = { ...current, leaseDurationSeconds, renewTime: leaseMicroTime() };
-                      const update = await leaseRequest('PUT', leaseBody(read.body, next, annotations));
-                      if (update.status === 200) return;
-                      if (update.status === 409) { await sleep(250); continue; }
-                      throw new Error('update provisioning Lease team-create cooldown failed: HTTP ' + update.status);
-                    }
-                    throw new Error('update provisioning Lease team-create cooldown conflicted repeatedly');
-                  }
-                  const setTeamCreateCooldown = async () => {
-                    await writeTeamCreateCooldown(new Date(Date.now() + teamCreateCooldownMilliseconds).toISOString());
-                  };
-                  const clearTeamCreateCooldown = async () => {
-                    await writeTeamCreateCooldown(null);
-                  };
                   // Why each login attempt failed, for the retry-loop log line and the
                   // final error. Distinguishing rejected credentials (401) from a broken
                   // backend (500, e.g. Umami's DB password drifted -> Prisma P1000) from
@@ -594,164 +270,42 @@ spec:
                       return null;
                     }
                   }
-                  async function ensureAuth() {
-                    let token = await login(newPw);
-                    if (token) return token;
+                  // True once the managed password works; null while Umami is
+                  // not ready or neither password is accepted yet.
+                  async function ensureManagedAdminPassword() {
+                    if (await login(newPw)) return true;
                     const def = await login('umami');
                     if (!def) return null; // not ready yet
                     const r = await fetchRetry(base + '/api/me/password', { method: 'POST', headers: H(def), body: JSON.stringify({ currentPassword: 'umami', newPassword: newPw }) });
-                    if (!r.ok) throw new Error('admin password rotation failed: ' + r.status + ' ' + (await r.text()));
-                    console.log('rotated default admin password to the managed value');
-                    return await login(newPw);
-                  }
-                  // Umami does not enforce unique team names, so match by name then create.
-                  async function ensureTeam(token, name) {
-                    const r = await fetchRetry(base + '/api/teams?pageSize=200', { headers: H(token) });
-                    if (!r.ok) throw new Error('list teams failed: ' + r.status + ' ' + (await r.text()));
-                    const existing = asArray(await r.json()).find((t) => t.name === name);
-                    if (existing) return existing.id;
-                    // Arm the shared Lease before the non-idempotent POST. If the
-                    // response is lost or this process dies, contenders still
-                    // wait through the normal schedule interval before re-listing.
-                    await setTeamCreateCooldown();
-                    try {
-                      // This POST is not idempotent: Umami permits duplicate team
-                      // names. A timeout can mean the server committed but the
-                      // response was lost, so never resend it blindly.
-                      const c = await fetchOnce(base + '/api/teams', { method: 'POST', headers: H(token), body: JSON.stringify({ name }) });
-                      if (!c.ok) {
-                        const failure = new Error('create team ' + name + ' failed: ' + c.status + ' ' + (await c.text()));
-                        failure.definitiveTeamCreateFailure = true;
-                        try { await clearTeamCreateCooldown(); }
-                        catch (e) { console.warn('could not clear team-create cooldown after definitive failure:', String((e && e.stack) || e)); }
-                        throw failure;
-                      }
-                      const created = await c.json();
-                      if (!created || !created.id) throw new Error('create team ' + name + ' returned no id');
-                      try { await clearTeamCreateCooldown(); }
-                      catch (e) { console.warn('could not clear conservative team-create cooldown after observed success:', String((e && e.stack) || e)); }
-                      console.log('team created:', name);
-                      return created.id;
-                    } catch (e) {
-                      if (e && e.definitiveTeamCreateFailure) throw e;
-                      // Do not re-list and immediately create again: the first
-                      // transaction may still be committing after the client
-                      // timeout. Stop this run so the next scheduled
-                      // reconciliation performs a fresh list after the normal
-                      // 15-minute separation before considering another POST.
-                      console.warn('team creation response ambiguous; deferring another POST to the next scheduled reconciliation:', String((e && e.cause) || e));
-                      const ambiguity = new Error('team creation outcome ambiguous; deferring another POST to the next scheduled reconciliation');
-                      ambiguity.cause = e;
-                      throw ambiguity;
+                    if (r.ok) {
+                      console.log('rotated default admin password to the managed value');
+                      // Confirm the change; if this login fails, the loop retries.
+                      return (await login(newPw)) ? true : null;
                     }
-                  }
-                  async function ensureWebsite(token, s, teamId) {
-                    const g = await fetchRetry(base + '/api/websites/' + s.id, { headers: H(token) });
-                    // Umami returns 200 with a `null` body (NOT a 404) for a website id
-                    // that doesn't exist yet, so a 2xx alone doesn't mean it's present —
-                    // only treat it as existing when the body is a real website object,
-                    // otherwise fall through to create. (Dereferencing the null body here
-                    // is what crashed every run, leaving Umami with no websites.)
-                    const w = g.ok ? await g.json() : null;
-                    if (w && w.id) {
-                      // Move a pre-existing personal site into its team.
-                      if (w.teamId !== teamId) {
-                        const t = await fetchRetry(base + '/api/websites/' + s.id + '/transfer', { method: 'POST', headers: H(token), body: JSON.stringify({ teamId }) });
-                        if (!t.ok) throw new Error('transfer website ' + s.domain + ' failed: ' + t.status + ' ' + (await t.text()));
-                        console.log('website moved to team:', s.domain);
-                      }
-                      // Reconcile name/domain so TENANTS stays the source of truth for an
-                      // existing site too (Umami updates via POST to the website id) — e.g. a
-                      // domain migration applies on the next tick instead of a hand-edit in
-                      // the Umami UI. Guarded so a steady-state tick stays a no-op.
-                      if (w.name !== s.name || w.domain !== s.domain) {
-                        const u = await fetchRetry(base + '/api/websites/' + s.id, { method: 'POST', headers: H(token), body: JSON.stringify({ name: s.name, domain: s.domain }) });
-                        if (!u.ok) throw new Error('update website ' + s.domain + ' failed: ' + u.status + ' ' + (await u.text()));
-                        console.log('website updated:', s.domain);
-                      } else {
-                        console.log('website ok:', s.domain);
-                      }
-                      return;
+                    const failure = 'admin password rotation failed: ' + r.status + ' ' + (await r.text());
+                    // An overlapping run may have changed the password between
+                    // this run's login and its request, so Umami refused the
+                    // default as the current password. Then the managed one works.
+                    if (await login(newPw)) {
+                      console.log('the admin password was already rotated to the managed value by another run');
+                      return true;
                     }
-                    const c = await fetchRetry(base + '/api/websites', { method: 'POST', headers: H(token), body: JSON.stringify({ id: s.id, name: s.name, domain: s.domain, teamId }) });
-                    if (!c.ok) throw new Error('create website ' + s.domain + ' failed: ' + c.status + ' ' + (await c.text()));
-                    console.log('website created:', s.domain);
+                    throw new Error(failure);
                   }
-                  async function findUserId(token, username) {
-                    // List users via the admin endpoint: in Umami 3.x `/api/users`
-                    // only handles POST (create); GET lives at `/api/admin/users`
-                    // (paged + `search`, admin-gated). Hitting `/api/users` here
-                    // returned 405 and aborted every member-provisioning run.
-                    const r = await fetchRetry(base + '/api/admin/users?pageSize=200&search=' + encodeURIComponent(username), { headers: H(token) });
-                    if (!r.ok) throw new Error('list users failed: ' + r.status + ' ' + (await r.text()));
-                    const u = asArray(await r.json()).find((u) => u.username === username);
-                    return u ? u.id : null;
-                  }
-                  async function ensureMember(token, teamId, m) {
-                    // Resolve the member, creating it only if missing. The bootstrap
-                    // password is read ONLY on the create path — once the user exists
-                    // (and owns its own password after first login), m.passwordFile is
-                    // never touched, so the bootstrap Secret can be removed after
-                    // onboarding without breaking re-runs.
-                    let userId = await findUserId(token, m.username);
-                    if (userId) {
-                      console.log('user exists:', m.username, userId);
-                    } else {
-                      const password = readSecretFile(m.passwordFile);
-                      if (!password) throw new Error('cannot create member ' + m.username + ': bootstrap password file ' + SECRETS_DIR + '/' + m.passwordFile + ' is missing or empty');
-                      const c = await fetchRetry(base + '/api/users', { method: 'POST', headers: H(token), body: JSON.stringify({ username: m.username, password, role: m.accountRole || 'user' }) });
-                      if (c.ok) {
-                        userId = (await c.json()).id;
-                        console.log('user created:', m.username, userId);
-                      } else {
-                        const body = await c.text();
-                        // Created by a racing run between our lookup and this POST: re-resolve.
-                        if (c.status === 400 && /exist/i.test(body)) {
-                          userId = await findUserId(token, m.username);
-                          if (!userId) throw new Error('user ' + m.username + ' exists but id not resolvable');
-                          console.log('user exists:', m.username, userId);
-                        } else {
-                          throw new Error('create user ' + m.username + ' failed: ' + c.status + ' ' + body);
-                        }
+                    let managed = null;
+                    for (let i = 0; i < 60 && !managed; i++) {
+                      if (Date.now() >= umamiProvisioningDeadline) throw provisioningDeadlineExceeded();
+                      managed = await ensureManagedAdminPassword();
+                      if (!managed) {
+                        console.log('waiting for umami to be ready... (last login failure: ' + lastLoginFailure + ')');
+                        await sleep(Math.min(5000, Math.max(1, umamiProvisioningDeadline - Date.now())));
                       }
                     }
-                    const role = m.teamRole || 'team-view-only';
-                    const a = await fetchRetry(base + '/api/teams/' + teamId + '/users', { method: 'POST', headers: H(token), body: JSON.stringify({ userId, role }) });
-                    if (a.ok) { console.log('member added:', m.username, '->', role); return; }
-                    const ab = await a.text();
-                    if (a.status === 400 && /member/i.test(ab)) { console.log('member ok:', m.username); return; }
-                    throw new Error('add member ' + m.username + ' failed: ' + a.status + ' ' + ab);
-                  }
-                    await acquireProvisioningLease();
-                    const stopProvisioningLeaseRenewal = startProvisioningLeaseRenewal();
-                    try {
-                      let token = null;
-                      for (let i = 0; i < 60 && !token; i++) {
-                        if (Date.now() >= umamiProvisioningDeadline) throw provisioningDeadlineExceeded();
-                        token = await ensureAuth();
-                        if (!token) {
-                          console.log('waiting for umami to be ready... (last login failure: ' + lastLoginFailure + ')');
-                          await sleep(Math.min(5000, Math.max(1, umamiProvisioningDeadline - Date.now())));
-                        }
-                      }
-                      if (!token) throw new Error('could not authenticate to umami after retries; last login failure: ' + lastLoginFailure);
-                      for (const t of tenants) {
-                        const teamId = await ensureTeam(token, t.team);
-                        for (const s of (t.websites || [])) await ensureWebsite(token, s, teamId);
-                        for (const m of (t.members || [])) await ensureMember(token, teamId, m);
-                      }
-                      console.log('umami tenant provisioning complete');
-                    } finally {
-                      await stopProvisioningLeaseRenewal();
-                      // Release is an optimization; expiry is the correctness
-                      // fallback. Keep a release failure from replacing the real
-                      // provisioning result that the outer catch must report.
-                      try { await releaseProvisioningLease(); }
-                      catch (e) { console.error('provisioning Lease release failed:', String((e && e.stack) || e)); }
-                    }
+                    if (!managed) throw new Error('could not authenticate to umami after retries; last login failure: ' + lastLoginFailure);
+                    console.log('umami admin password is the managed value');
                   })().catch((e) => {
                     console.error(String((e && e.stack) || e));
-                    if (bestEffortBootstrap) console.error('best-effort bootstrap failed; the scheduled reconciler will retry');
+                    if (bestEffortBootstrap) console.error('best-effort bootstrap failed; the scheduled run will retry');
                     process.exit(provisioningFailureExitCode);
                   });
           volumes:
@@ -779,18 +333,4 @@ spec:
             - name: umami-admin
               secret:
                 secretName: umami-admin
-                defaultMode: 288
-            # One-time BOOTSTRAP password for the AS - Coaching, vaner og ro
-            # customer's read-only login, OpenBao-generated
-            # (apps/umami/ascoachingogvaner) and referenced by the member's
-            # `passwordFile` in TENANTS above. Read solely when first creating
-            # the user; the customer changes it on first login and owns it
-            # thereafter, so this value then sits inert (never re-applied).
-            # optional so the Job still starts (and re-runs cleanly) if the
-            # bootstrap Secret is removed once the customer owns their password —
-            # the mount is then simply empty and readSecretFile returns null.
-            - name: umami-ascoachingogvaner
-              secret:
-                secretName: umami-ascoachingogvaner
-                optional: true
                 defaultMode: 288

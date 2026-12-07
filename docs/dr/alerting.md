@@ -152,7 +152,8 @@ stays quiet by design, exactly as the old Alertmanager did.
   to `list` on `backups.velero.io` in `velero`, and `cronjob-failure-alert`
   reports a run of it that fails or stops finishing.
 - **A reconcile CronJob that keeps failing, or stops finishing, alerts.**
-  `umami/umami-provision-tenants` retries on its own 15-minute schedule, so one
+  `umami/umami-provision-tenants`, which rotates Umami's default admin password
+  to the managed one, retries on its own 15-minute schedule, so one
   failed run is expected and absorbed, while the daily
   `kubescape/kubescape-hostdata-cleanup` alerts on its first failed run. The
   latter uses a 26-hour completion-age window so its daily cadence does not read

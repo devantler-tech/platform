@@ -26,7 +26,6 @@ resources:
   - talos-cis-control-plane-false-positives.yaml
   - talos-cis-worker-false-positives.yaml
   - umami-db-rotation-service-account-token.yaml
-  - umami-provisioning-service-account-token.yaml
   - upstream-chart-defaults.yaml
   - vpa-managed-resources.yaml
   - wildcard-rbac.yaml
