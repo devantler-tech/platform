@@ -191,6 +191,10 @@ expect_alert() { # dir shell description needle...
   for needle in "$@"; do
     grep -Fq -- "$needle" <<<"$text" || fail "${description} (${shell}): the alert does not say: ${needle}"
   done
+  # Slack reads a bare < or > as a link or mention and drops the text.
+  if grep -q '[<>]' <<<"$text"; then
+    fail "${description} (${shell}): the alert holds a bare < or >, which Slack does not show"
+  fi
   pass "${description} (${shell})"
 }
 

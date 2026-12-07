@@ -180,7 +180,9 @@ spec:
                   echo "The nightly Velero backup is not a usable restore point:"
                   echo "$problem"
                   echo "$restore_point"
-                  text=$(printf '*Nightly Velero backup not Completed*\n\n• %s\n• %s\n\n_See why with `velero backup describe <name> --details` and `velero backup logs <name>`. This repeats daily until a backup completes._' "$problem" "$restore_point")
+                  # Slack reads a bare < or > as the start of a link or mention,
+                  # so the placeholder is written as HTML entities.
+                  text=$(printf '*Nightly Velero backup not Completed*\n\n• %s\n• %s\n\n_See why with `velero backup describe &lt;name&gt; --details` and `velero backup logs &lt;name&gt;`. This repeats daily until a backup completes._' "$problem" "$restore_point")
                   jq -n --arg t "$text" '{text: $t}' >/tmp/payload.json
 
                   case "$WEBHOOK_URL" in
