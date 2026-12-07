@@ -268,16 +268,20 @@ fi
 # waits for a successful push since then (or fails, whatever the loop's bound)
 # before any ExternalSecret resyncs. A push since the annotation is a pushed hash
 # other than the one read before it, under this run's annotation, with Ready.
+# Both annotations use their own field manager, which Flux leaves alone, and the
+# ExternalSecrets wait for their store to be Ready first.
 # shellcheck disable=SC2016 # the lines are matched literally
 if ! in_order "${rebuild_openbao}" \
   "seed_before=\$(kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials -o jsonpath='{.status.syncedResourceVersion}')" \
-  'kubectl annotate pushsecrets --all -A "force-sync=${seed_token}" --overwrite || true' \
+  'kubectl annotate pushsecrets --all -A "force-sync=${seed_token}" --overwrite --field-manager=dr-resync || true' \
   'seed_pushed=false' \
   '  if kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials -o json |' \
   "    jq -e --arg token \"\$seed_token\" --arg before \"\$seed_before\" '.metadata.annotations[\"force-sync\"] == \$token and (.status.syncedResourceVersion // \"\") != \"\" and .status.syncedResourceVersion != \$before and any(.status.conditions[]?; .type == \"Ready\" and .status == \"True\")' >/dev/null; then" \
   '    seed_pushed=true' \
   '[[ "$seed_pushed" == true ]] || { echo "::error::The bootstrap backup credential was not pushed to the restored vault."; exit 1; }' \
-  'kubectl annotate externalsecrets --all -A "force-sync=${NOW}" --overwrite || true'; then
+  'kubectl wait clustersecretstores.external-secrets.io/openbao --for=condition=Ready --timeout=10m ||' \
+  '  { echo "::error::The openbao ClusterSecretStore is not Ready against the restored vault."; exit 1; }' \
+  'kubectl annotate externalsecrets --all -A "force-sync=${NOW}" --overwrite --field-manager=dr-resync || true'; then
   fail 'the rebuild must wait for the bootstrap credential to reach the restored vault before ExternalSecrets resync'
 fi
 # The Velero restore first resyncs Velero's ExternalSecrets from the restored

@@ -688,10 +688,12 @@ jobs:
           # so none of them, Velero's included, reads the older copy. Only a
           # successful push records a hash of the PushSecret's metadata, and
           # this run's annotation changes that hash, so a new hash with Ready
-          # means a push since the annotation. No clocks are compared.
+          # means a push since the annotation. No clocks are compared. Both
+          # annotations use their own field manager: Flux removes fields
+          # written by managers named kubectl*, which would drop the token.
           seed_token="openbao-restore-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           seed_before=$(kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials -o jsonpath='{.status.syncedResourceVersion}')
-          kubectl annotate pushsecrets --all -A "force-sync=${seed_token}" --overwrite || true
+          kubectl annotate pushsecrets --all -A "force-sync=${seed_token}" --overwrite --field-manager=dr-resync || true
           seed_pushed=false
           for i in $(seq 1 30); do
             if kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials -o json |
@@ -703,7 +705,12 @@ jobs:
             sleep 10
           done
           [[ "$seed_pushed" == true ]] || { echo "::error::The bootstrap backup credential was not pushed to the restored vault."; exit 1; }
-          kubectl annotate externalsecrets --all -A "force-sync=${NOW}" --overwrite || true
+          # A PushSecret skips the store's readiness gate and an ExternalSecret
+          # does not, so wait until the store has validated against the
+          # restored vault (External Secrets re-checks it every few minutes).
+          kubectl wait clustersecretstores.external-secrets.io/openbao --for=condition=Ready --timeout=10m ||
+            { echo "::error::The openbao ClusterSecretStore is not Ready against the restored vault."; exit 1; }
+          kubectl annotate externalsecrets --all -A "force-sync=${NOW}" --overwrite --field-manager=dr-resync || true
           echo "::endgroup::"
           echo "✅ OpenBao restored from the raft snapshot mirror."
 

@@ -232,16 +232,22 @@ Flux reconciliation.
 > #    (openbao.md scenario 3). The restored vault can hold an older copy of
 > #    the backup bucket credential than the bootstrap Secret, so push that
 > #    again first: note the hash the first command shows, annotate, and go
-> #    on once the last command shows a different hash and True. The backup
-> #    location reads its credentials through ExternalSecrets, so then resync
-> #    the ones that refresh from the restored vault and wait until each has
-> #    synced again and is Ready, then wait for the location.
+> #    on once the last command shows a different hash and True. Then wait
+> #    for the store and ask every ExternalSecret to resync, so the other
+> #    readers of that credential (the CNPG backups) drop the older copy too.
+> #    The backup location reads its credentials through ExternalSecrets, so
+> #    then resync the ones that refresh from the restored vault and wait
+> #    until each has synced again and is Ready, then wait for the location.
+> #    The annotations use their own field manager, which Flux leaves alone.
 > kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials \
 >   -o jsonpath='{.status.syncedResourceVersion}{"\n"}'
 > kubectl -n flux-system annotate pushsecrets.external-secrets.io seed-r2-credentials \
->   "force-sync=manual-restore-$(date -u +%s)" --overwrite
+>   "force-sync=manual-restore-$(date -u +%s)" --overwrite --field-manager=dr-resync
 > kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials \
 >   -o jsonpath='{.status.syncedResourceVersion} {.status.conditions[?(@.type=="Ready")].status}{"\n"}'
+> kubectl wait clustersecretstores.external-secrets.io/openbao --for=condition=Ready --timeout=10m
+> kubectl annotate externalsecrets --all -A "force-sync=manual-resync-all-$(date -u +%s)" \
+>   --overwrite --field-manager=dr-resync
 > ./scripts/resync-velero-external-secrets.sh "manual-restore-$(date -u +%s)"
 > kubectl -n velero wait backupstoragelocations.velero.io/default \
 >   --for=jsonpath='{.status.phase}'=Available --timeout=15m
