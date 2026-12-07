@@ -166,7 +166,7 @@ func TestNoWorkloadPolicyReachesTheRetiredHistoryCopySignIns(t *testing.T) {
 	for _, known := range []grant{
 		admin,
 		// The Job, in HCL.
-		{"infra-email-aliases-readonly", "secret/data/infrastructure/email/aliases"},
+		{"infra-oidc-readonly", "secret/data/infrastructure/oidc/*"},
 		// Crossplane, in HCL and in JSON.
 		{"app-wedding-app", "secret/metadata/apps/wedding-app/*"},
 		{"app-business-site-preview-dex-readonly", "secret/data/apps/business-site-dev/oidc"},
