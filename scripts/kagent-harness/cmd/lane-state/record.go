@@ -230,7 +230,9 @@ func privateLines(workspace string) []string {
 			if utf8.RuneCountInString(line) < minPrivateLine {
 				continue
 			}
-			lines = append(lines, line, jsonText(line))
+			// A tool's output is JSON inside a JSON transcript line, so the
+			// words may be escaped twice.
+			lines = append(lines, line, jsonText(line), jsonText(jsonText(line)))
 		}
 	}
 	return lines
@@ -277,12 +279,13 @@ func newRedactor(secrets ...string) redactor {
 	return redactor{exact: strings.NewReplacer(pairs...)}
 }
 
+// text drops the exact secrets and private lines first, so a key inside one
+// is never changed by the pattern before the whole is matched.
 func (r redactor) text(text string) string {
-	text = anthropicSecret.ReplaceAllString(text, redacted)
 	if r.exact != nil {
 		text = r.exact.Replace(text)
 	}
-	return text
+	return anthropicSecret.ReplaceAllString(text, redacted)
 }
 
 // copy writes a redacted copy of the transcript at source to out. It never
@@ -422,7 +425,7 @@ func (s *stateStore) saveRecord(ctx context.Context, record *runRecord, budget t
 	var files []recordFile
 	transcript, saved := "", 0
 	if reportOnly {
-		problems = append(problems, "The run was stopped, so it saved this report and no transcript.")
+		problems = append(problems, "The run was told to stop, so it saved this report and no transcript.")
 	} else {
 		var prepared []string
 		files, transcript, prepared = prepareRecord(record, folder, stamp, scratch, secrets, notice)
@@ -630,10 +633,12 @@ func outcomeOf(ctx context.Context, runErr error, leaseLost, turnFailed bool) st
 	switch {
 	case leaseLost:
 		return "failed: the run lost its role's memory"
+	case runErr == nil && !turnFailed:
+		// A stop that came after the run had finished does not change how it
+		// ended.
+		return "completed"
 	case ctx.Err() != nil:
 		return "cancelled"
-	case runErr == nil && !turnFailed:
-		return "completed"
 	default:
 		return "failed"
 	}

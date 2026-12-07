@@ -153,11 +153,14 @@ for role in agentic-engineer agent-improver; do
   [[ "$(q "${role_deployment}" '[.spec.template.spec.containers[] | select(.name != "reader") | .volumeMounts[] | select(.name == "reader-tmp")] | length')" == 0 ]] ||
     fail "the ${role} reader shares its scratch space with the store"
   # The folder exists before the reader mounts it, made by the store's own user, with anything
-  # else in its place (a file, a link) moved aside first.
+  # else in its place (a file, a link) moved aside into a new folder of its own first, and the
+  # store does not start unless runs/ is then a real folder.
   init_names="$(q "${role_deployment}" '[.spec.template.spec.initContainers[].name] | join(",")')"
   [[ "${init_names}" == make-runs-folder ]] || fail "the ${role} store runs other init containers: ${init_names}"
   init_script="$(q "${role_deployment}" '.spec.template.spec.initContainers[0] | (.command | join(" ")) + " " + (.args | join(" "))')"
-  [[ "${init_script}" == '/bin/sh -c if [ -L /data/runs ] || { [ -e /data/runs ] && [ ! -d /data/runs ]; }; then mv -f /data/runs /data/runs.displaced; fi; mkdir -p /data/runs' ]] ||
+  # The expected script is literal text: the store's shell expands it, this test does not.
+  # shellcheck disable=SC2016
+  [[ "${init_script}" == '/bin/sh -c set -e; if [ -L /data/runs ] || { [ -e /data/runs ] && [ ! -d /data/runs ]; }; then mv /data/runs "$(mktemp -d /data/runs.displaced.XXXXXX)/"; fi; mkdir -p /data/runs; [ -d /data/runs ] && [ ! -L /data/runs ]' ]] ||
     fail "the ${role} store does not make runs/ a folder before its reader starts: ${init_script}"
   [[ "$(q "${role_deployment}" '[.spec.template.spec.initContainers[0].volumeMounts[] | .name + ":" + .mountPath + ":" + ((.readOnly // false) | tostring)] | sort | join(",")')" == 'data:/data:false,tmp:/tmp:false' ]] ||
     fail "the ${role} store's init container mounts more than the store's volume and scratch space"

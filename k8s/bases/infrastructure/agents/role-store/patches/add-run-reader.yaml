@@ -17,9 +17,11 @@
       command: ["/bin/sh", "-c"]
       args:
         - >-
+          set -e;
           if [ -L /data/runs ] || { [ -e /data/runs ] && [ ! -d /data/runs ]; };
-          then mv -f /data/runs /data/runs.displaced; fi;
-          mkdir -p /data/runs
+          then mv /data/runs "$(mktemp -d /data/runs.displaced.XXXXXX)/"; fi;
+          mkdir -p /data/runs;
+          [ -d /data/runs ] && [ ! -L /data/runs ]
       resources:
         requests:
           cpu: 5m

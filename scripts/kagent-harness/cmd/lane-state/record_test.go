@@ -386,7 +386,7 @@ func TestAStoppedRunLeavesOnlyItsReport(t *testing.T) {
 		t.Fatalf("want only the report, got %v", store.recorded)
 	}
 	_, report := store.recordFile(t, runsFolder+today()+"/report-")
-	if !strings.Contains(report, "- Outcome: cancelled\n") || !strings.Contains(report, "The run was stopped, so it saved this report and no transcript.") {
+	if !strings.Contains(report, "- Outcome: cancelled\n") || !strings.Contains(report, "The run was told to stop, so it saved this report and no transcript.") {
 		t.Fatalf("the report does not say the run was stopped:\n%s", report)
 	}
 }
@@ -576,5 +576,19 @@ func TestTheRedactorDropsKeyShapesAndTheRunsSecrets(t *testing.T) {
 	got := r.text("a access-token-value-longer b access-token-value c short " + keyShapedValue)
 	if got != "a [redacted] b [redacted] c short [redacted]" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// A private line that holds a key is dropped whole, not only its key, and so
+// is the line escaped twice, as a tool's JSON output in a transcript holds it.
+func TestTheRedactorDropsAPrivateLineWholeAndTwiceEscaped(t *testing.T) {
+	workspace := t.TempDir()
+	line := `The key ` + keyShapedValue + ` opens the "door" & <gate>`
+	writeTestFile(t, filepath.Join(workspace, "private-findings.md"), "# Private\n- "+line+"\n")
+	r := newRedactor(privateLines(workspace)...)
+	for _, text := range []string{line, jsonText(line), jsonText(jsonText(line))} {
+		if got := r.text("a " + text + " b"); got != "a [redacted] b" {
+			t.Fatalf("the private line was not dropped whole from %q: got %q", text, got)
+		}
 	}
 }
