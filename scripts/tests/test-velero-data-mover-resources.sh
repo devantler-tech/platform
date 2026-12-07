@@ -170,6 +170,46 @@ if ! yq -N -o=json -I0 '
 ' "${rendered_controllers}" | jq -e -s '. == [{kind: "configmap", name: "velero-daily-volume-policies"}]' >/dev/null; then
   fail 'the rendered nightly backup must select the dedicated daily volume policy'
 fi
+# Every backup goes to `default`, the recovery bucket, reached only with the
+# `cloud` key of Velero's repository Secret. The former location stays
+# read-only with the shared credential.
+if ! yq -N -o=json -I0 '
+  select(.kind == "HelmRelease" and .metadata.namespace == "velero" and .metadata.name == "velero") |
+  .spec.values.configuration.backupStorageLocation
+' "${rendered_controllers}" | jq -e -s '
+  length == 1 and (.[0] | length) == 2 and
+  (.[0][0] | .name == "default" and .default == true and (has("accessMode") | not) and
+    .bucket == "${r2_recovery_bucket}" and .prefix == "${r2_recovery_prefix_velero}" and
+    .credential == {name: "velero-repo-credentials", key: "cloud"}) and
+  (.[0][1] | .name == "previous" and .accessMode == "ReadOnly" and (has("default") | not) and
+    .bucket == "${r2_bucket}" and .prefix == "${r2_prefix_velero}" and
+    .credential == {name: "velero-r2-credentials", key: "cloud"})
+' >/dev/null; then
+  fail 'Velero must back up only to the recovery bucket through its repository Secret, and keep the former location read-only'
+fi
+# That Secret is written by exactly one ExternalSecret, which replaces its data
+# with the generated repository password and the recovery bucket credential in
+# one template, so `default` cannot be reached before the generated password is
+# in place.
+if ! yq -N -o=json -I0 '
+  select(.kind == "ExternalSecret" and .metadata.namespace == "velero" and
+    .spec.target.name == "velero-repo-credentials") | .spec
+' "${rendered_infrastructure}" "${rendered_controllers}" | jq -e -s '
+  length == 1 and (.[0] |
+    .secretStoreRef == {name: "recovery", kind: "SecretStore"} and
+    .target.creationPolicy == "Owner" and (has("dataFrom") | not) and
+    ((.target.template.mergePolicy // "Replace") == "Replace") and
+    (.target.template.data | keys) == ["cloud", "repository-password"] and
+    .target.template.data["repository-password"] == "{{ .password }}" and
+    (.target.template.data.cloud | contains("aws_access_key_id={{ .access_key_id }}") and
+      contains("aws_secret_access_key={{ .secret_access_key }}")) and
+    ([.data[] | [.secretKey, .remoteRef.key, .remoteRef.property]] | sort) == [
+      ["access_key_id", "recovery/r2-credential", "access_key_id"],
+      ["password", "infrastructure/velero/repository", "password"],
+      ["secret_access_key", "recovery/r2-credential", "secret_access_key"]])
+' >/dev/null; then
+  fail 'one ExternalSecret must write the generated password and the recovery bucket credential into Velero'\''s repository Secret together'
+fi
 if ! yq -N -o=json -I0 '
   select(.kind == "ConfigMap" and .metadata.namespace == "velero" and .metadata.name == "velero-daily-volume-policies") |
   .data["policy.yaml"] | from_yaml
@@ -329,9 +369,12 @@ fi
 # Every other seed-* PushSecret that replaces its key was asked to push again,
 # but is not waited for, so a reader of such a key can sync the restored copy
 # first. The comment above bounds how long it keeps that copy at an hour: every
-# such reader must refresh periodically, at most hourly. The keys checked are
-# the bootstrap backup credential's and Wedding's, and Wedding's reader is one
-# of the readers, so an empty selection fails.
+# such reader must refresh periodically, at most hourly. A reader here is an
+# ExternalSecret in the production infrastructure, controllers or apps layer
+# that names the key in `data` or `dataFrom.extract`; `dataFrom.find` readers
+# and readers outside this repository are not seen. The keys must include the
+# bootstrap backup credential's and Wedding's, and Wedding's reader must be
+# among the readers, so an empty selection fails.
 if ! yq -N -o=json -I0 '.' "${rendered_infrastructure}" "${rendered_controllers}" "${rendered_apps}" | jq -e -s '
   def seconds:
     if . == null then 3600
@@ -346,8 +389,8 @@ if ! yq -N -o=json -I0 '.' "${rendered_infrastructure}" "${rendered_controllers}
   ($keys | index("infrastructure/backup/r2")) != null and
   ($keys | index("apps/wedding-app/backup/r2")) != null and
   any($readers[]; .metadata.namespace == "wedding-app" and .metadata.name == "wedding-db-backup-r2-dedicated") and
-  all($readers[]; (.spec.refreshPolicy // "Periodic") == "Periodic" and
-    (.spec.refreshInterval | seconds) as $s | $s != null and $s > 0 and $s <= 3600)
+  all($readers[]; ((.spec.refreshPolicy // "Periodic") == "Periodic") and
+    ((.spec.refreshInterval | seconds) as $s | ($s != null and $s > 0 and $s <= 3600)))
 ' >/dev/null; then
   fail 'every reader of a key a seed-* PushSecret replaces must refresh at least hourly, as the rebuild assumes'
 fi

@@ -321,10 +321,11 @@ script_mutation 'the shared setting stores the environment'\''s values' \
 script_mutation 'the shared credential is stored unchecked' \
   '/^  stage=source$/,/^fi$/s/^  valid_body || fail$/  true/'
 
-# The wiring: the step that seeds runs before the restore waits on the
-# ExternalSecret, and a second one writes the current credential into the
-# restored vault before Velero restores anything, since Velero's backup
-# location reads it there. The credential reaches only those steps'
+# The wiring: the step that seeds runs in every rebuild, before the restore
+# waits on the ExternalSecret, since without a restore its vault stays and the
+# snapshot mirror and Velero's backup location read the key there. A second
+# step writes the current credential into the restored vault before Velero
+# restores anything. The credential reaches only those steps'
 # environments, the restore's, which opens the locked copy of OpenBao's keys
 # with it, and the final lock's, which runs in every rebuild after the
 # restore, and the fetch reads the recovery bucket.
@@ -342,7 +343,8 @@ wiring() {
     ($seed | length) == 1 and ($reseed | length) == 1 and $calls == $seed + $reseed and
     ($wait | length) == 1 and ($velero | length) == 1 and
     $seed[0] < $wait[0] and $wait[0] < $reseed[0] and $reseed[0] < $velero[0] and
-    all(.[$seed[0]], .[$reseed[0]]; .if == "${{ inputs.restore }}" and
+    (.[$seed[0]] | has("if") | not) and (.[$reseed[0]] | .if == "${{ inputs.restore }}") and
+    all(.[$seed[0]], .[$reseed[0]];
       .env == {RECOVERY_R2_ACCESS_KEY_ID: "${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}",
         RECOVERY_R2_SECRET_ACCESS_KEY: "${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}"} and
       (.run | startswith("set +x\n")) and (.run | contains("${{") | not) and
@@ -386,7 +388,7 @@ restore='.jobs.rebuild.steps[] | select(.name == "🔐 Restore OpenBao from the 
 mutate 'seed after the wait' \
   '.jobs.rebuild.steps |= ([.[] | select(.id != "seed_recovery_credential")] + [.[] | select(.id == "seed_recovery_credential")])'
 mutate 'seed removed' 'del(.jobs.rebuild.steps[] | select(.id == "seed_recovery_credential"))'
-mutate 'seed without the restore condition' "del($seed | .if)"
+mutate 'seed only after a restore' "($seed | .if) = \"\${{ inputs.restore }}\""
 mutate 'secret interpolated into the shell' "($seed | .run) |= \"echo \\\"\${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}\\\"\\n\" + ."
 mutate 'tracing left on' "($seed | .run) |= sub(\"set \\\\+x\\n\"; \"\")"
 # shellcheck disable=SC2016 # a literal GitHub expression, not a shell one

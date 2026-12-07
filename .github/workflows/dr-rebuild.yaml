@@ -347,15 +347,16 @@ jobs:
 
       - name: 🔑 Give the fresh OpenBao the snapshot bucket credential
         id: seed_recovery_credential
-        if: ${{ inputs.restore }}
         # The snapshots live in the bucket r2_recovery_bucket names, and
         # vault-snapshot-r2 reads its credential from its own OpenBao key,
         # recovery/r2-credential. A fresh vault's vault-config Job runs before
         # anything holds the credential it copies there, so the fetch below
-        # could never authenticate. This writes that key in the fresh vault,
-        # which the restore below resets: from the shared credential the
-        # fresh vault holds while r2_recovery_credential names it, otherwise
-        # from the prod environment.
+        # could never authenticate. This writes that key in the fresh vault:
+        # from the shared credential the fresh vault holds while
+        # r2_recovery_credential names it, otherwise from the prod
+        # environment. It runs in every rebuild. A restore below resets this
+        # vault and writes the key again; without one, this vault stays, and
+        # the snapshot mirror and Velero's backup location read the key here.
         env:
           RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
           RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
@@ -714,8 +715,9 @@ jobs:
           # Only the backup bucket credential is waited for. The other seed-*
           # PushSecrets were asked to push again above, but an ExternalSecret
           # that syncs one of their keys first keeps the restored vault's copy
-          # until its next refresh: within the hour, since every reader of a
-          # key they replace refreshes hourly or sooner (the Velero
+          # until its next refresh: within the hour, since every reader in
+          # this repository's production layers that names a key they
+          # replace refreshes hourly or sooner (the Velero
           # data-mover resource test checks that).
           kubectl annotate externalsecrets --all -A "force-sync=${NOW}" --overwrite --field-manager=dr-resync || true
           echo "::endgroup::"

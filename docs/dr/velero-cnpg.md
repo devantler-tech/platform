@@ -49,14 +49,23 @@ The location every backup went to before, the shared bucket under
 `r2_prefix_velero`, stays as the read-only `previous` location with the shared
 credential (`velero-r2-credentials`). Its backups stay listed and their
 Kubernetes objects can still be restored, but Velero no longer holds the password
-their volume data was written with, so a volume from there restores by hand: with the
-Kopia CLI, using the shared credential and the password at
-`infrastructure/velero/repo` against `<r2_prefix_velero>/kopia/<namespace>/`, or
-by reverting the location change for the length of the restore. Velero deletes
-nothing in a read-only location: once their retention has passed, those backups
-and the location are removed explicitly. A rebuild restores only from `default`,
-so until the first full backup there has completed, a rebuild finds no backup to
-restore.
+their volume data was written with, so a volume from there restores by hand, with
+the Kopia CLI, using the shared credential and the password at
+`infrastructure/velero/repo` against `<r2_prefix_velero>/kopia/<namespace>/`.
+Velero deletes nothing in a read-only location: once their retention has passed,
+those backups and the location are removed explicitly. A rebuild restores only
+from `default`, so until the first full backup there has completed, a rebuild
+finds no backup to restore. A rebuild that does not restore OpenBao starts with a
+new generated password, which cannot open the repositories already in the
+recovery bucket: point `r2_recovery_prefix_velero` at a new prefix for that
+cluster.
+
+Reverting the location change is not a quick switch back. Removing the
+ExternalSecret deletes Velero's repository Secret with it, and Velero recreates
+that Secret only when its server starts, so restart the Velero server after the
+revert. Backup records that moved to `previous` stay there once that location is
+gone: delete those records (only the records, with `kubectl delete`, not
+`velero backup delete`), and the `default` sync lists them again from the bucket.
 
 That password stays at `infrastructure/velero/repo`, where Velero's
 former PushSecret left it. No manifest writes or deletes that path any more:
