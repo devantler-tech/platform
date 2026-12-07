@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -318,6 +319,25 @@ func TestAFailedSignInSaveKeepsItsLease(t *testing.T) {
 	f.assertCleaned(t)
 	if f.memory.releases != 1 {
 		t.Fatalf("memory releases=%d, want the role's memory released", f.memory.releases)
+	}
+}
+
+// A save that takes most of its time still leaves the release its own, so the
+// next run finds the sign-in free instead of waiting for an endless lease.
+func TestASlowSignInSaveStillReleasesItsLease(t *testing.T) {
+	saveTime := signInSaveTime
+	signInSaveTime = 500 * time.Millisecond
+	t.Cleanup(func() { signInSaveTime = saveTime })
+	f := newSignInFixture(t, storedSignIn)
+	f.signIn.delay = map[string]time.Duration{http.MethodPut: 350 * time.Millisecond, "UNLOCK": 300 * time.Millisecond}
+	output, err := f.run(t.Context(), refreshSignIn+emitNativeCompletion, io.Discard)
+	if err != nil || !strings.Contains(output, rootCompleted) {
+		t.Fatalf("err=%v completion reported=%v, want the run to succeed", err, strings.Contains(output, rootCompleted))
+	}
+	f.signIn.mu.Lock()
+	defer f.signIn.mu.Unlock()
+	if f.signIn.writes != 1 || f.signIn.releases != 1 || f.signIn.endless {
+		t.Fatalf("sign-in writes=%d releases=%d endless=%v, want it saved and released", f.signIn.writes, f.signIn.releases, f.signIn.endless)
 	}
 }
 

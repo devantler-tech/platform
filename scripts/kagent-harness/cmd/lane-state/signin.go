@@ -30,6 +30,10 @@ requires_openai_auth = true
 // A sign-in file is a few kilobytes of tokens.
 const maxSignIn = 1 << 20
 
+// The save and the release each have their own time, so a slow save never
+// leaves the release too little time and the lease endless.
+var signInSaveTime, signInReleaseTime = time.Minute, 30 * time.Second
+
 // A Codex run of a provider that signs in with a plan holds the provider's one
 // sign-in for the whole run. Codex refreshes the sign-in in place, and the
 // refresh token it replaces can never be used again, so the sign-in it leaves
@@ -126,7 +130,7 @@ func (s *signInSession) close(ctx context.Context) (err error) {
 		}
 	}()
 	// The run may have ended with a signal; the sign-in is saved all the same.
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), signInSaveTime)
 	defer cancel()
 
 	// A sign-in that cannot be read or is no sign-in is not saved. If Codex had
@@ -148,7 +152,9 @@ func (s *signInSession) close(ctx context.Context) (err error) {
 			}
 		}
 	}
-	if err := s.lease.unlock(cleanup); err != nil {
+	release, cancelRelease := context.WithTimeout(context.WithoutCancel(ctx), signInReleaseTime)
+	defer cancelRelease()
+	if err := s.lease.unlock(release); err != nil {
 		errs = errors.Join(errs, fmt.Errorf("release the sign-in lease: %w", err))
 	}
 	return errs

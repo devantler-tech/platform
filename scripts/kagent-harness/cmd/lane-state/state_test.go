@@ -388,6 +388,9 @@ type testStore struct {
 	writes                 int
 	releases               int
 	mu                     sync.Mutex
+	// delay holds a method's answer back; a request its client gave up on
+	// gets none and changes nothing.
+	delay map[string]time.Duration
 }
 
 func newTestStore(t *testing.T) *testStore {
@@ -405,6 +408,13 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Authorization") != "Basic kagent-credential-injected" {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
+	}
+	if wait := s.delay[r.Method]; wait > 0 {
+		select {
+		case <-time.After(wait):
+		case <-r.Context().Done():
+			return
+		}
 	}
 	switch r.Method {
 	case http.MethodOptions:
