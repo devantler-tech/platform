@@ -52,7 +52,7 @@ holds() {
 }
 store=http://openai-sign-in.kagent-credentials.svc.cluster.local:8080
 
-[[ "$(yq -N '.kind + "/" + .metadata.name' "${work}/rendered.yaml" | sort | paste -sd ' ' -)" == 'Agent/agent-improver-openai-subscription Agent/agentic-engineer-openai-subscription AgentTemplate/openai-subscription CiliumNetworkPolicy/allow-openai-sign-in Deployment/openai-sign-in EgressPolicy/openai-sign-in ModelConfig/openai-subscription PersistentVolumeClaim/openai-sign-in Service/openai-sign-in' ]] ||
+[[ "$(yq -N '.kind + "/" + .metadata.name' "${work}/rendered.yaml" | sort | paste -sd ' ' -)" == 'Agent/agent-improver-openai-subscription Agent/agentic-engineer-openai-subscription AgentTemplate/openai-subscription CiliumNetworkPolicy/allow-openai-sign-in Deployment/openai-sign-in EgressPolicy/openai-sign-in ExternalSecret/openai-sign-in ModelConfig/openai-subscription PersistentVolumeClaim/openai-sign-in Service/openai-sign-in' ]] ||
   fail 'the lane has another object than its Agents, template, model, plan addresses and sign-in store'
 
 # The model names no address, so a run reaches no per-token endpoint of its own, and its key is none.
@@ -110,12 +110,15 @@ for kind in Deployment Service PersistentVolumeClaim CiliumNetworkPolicy; do
   [[ "$(yq "select(.kind == \"${kind}\").metadata.namespace" "${work}/rendered.yaml")" == kagent-credentials ]] ||
     fail "the store's ${kind} is not in kagent-credentials"
 done
-# The sign-in's External Secret is rendered only once the maintainer has stored the
-# sign-in (README.md): one without its value would hold up production deploys.
+# The file, not the render: it stays checked while ending the sign-in has taken it out of the lane.
 yq -o=json -I=0 . "${lane}/external-secret-sign-in.yaml" | holds 'the sign-in comes from elsewhere, or goes elsewhere' '
   .metadata.namespace == "kagent-credentials" and .spec == {"refreshInterval": "10m",
   "secretStoreRef": {"kind": "ClusterSecretStore", "name": "openbao"}, "target": {"name": "openai-sign-in", "creationPolicy": "Owner"},
   "data": [{"secretKey": "auth.json", "remoteRef": {"key": "apps/kagent/openai-sign-in", "property": "auth.json"}}]}'
+# Ending the sign-in takes the External Secret out of Git before deleting it (README.md), which
+# holds only while Flux keeps one that leaves Git.
+shared ExternalSecret openai-sign-in | holds 'Flux would delete the External Secret as soon as it leaves Git' \
+  '.metadata.annotations["kustomize.toolkit.fluxcd.io/prune"] == "disabled"'
 object PersistentVolumeClaim openai-sign-in | holds 'removing the store from Git would delete the sign-in, or backups would copy it' \
   '.metadata.annotations["kustomize.toolkit.fluxcd.io/prune"] == "disabled"
   and .metadata.labels["velero.io/exclude-from-backup"] == "true"'
