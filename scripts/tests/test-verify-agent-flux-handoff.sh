@@ -47,6 +47,12 @@ case "${1}" in
               printf '%s\n' 'Error from server (Forbidden)' >&2
               exit 1
             fi
+            # A layer creates the object between the guard's first and second read.
+            if [[ "${ADOPTION_RACE}" == appeared && -e "${STUB_READS}/role-store" ]]; then
+              printf 'store-uid|flux-system|apps|<no value>\n'
+              exit 0
+            fi
+            : >"${STUB_READS}/role-store"
             if [[ "${ADOPTION_PHASE}" == before-publish || "${ADOPTION_CASE}" == absent-after-store ]]; then
               if [[ "${*}" != *' --ignore-not-found '* ]]; then
                 printf '%s\n' 'Error from server (NotFound): services "role-store" not found' >&2
@@ -57,14 +63,19 @@ case "${1}" in
             fi
             ;;
           *' claude '*)
+            # Apps applies the object between the guard's first and second read.
+            moved=false
+            if [[ "${ADOPTION_RACE}" == owner-moved && -e "${STUB_READS}/claude" ]]; then moved=true; fi
+            : >"${STUB_READS}/claude"
             if [[ "${ADOPTION_PHASE}" == after-reconcile || "${ADOPTION_CASE}" == already-released-protection ||
               "${ADOPTION_CASE}" == apps-*-existing-protection || "${ADOPTION_CASE}" == blocked-*-protection ]]; then
               harness_uid=harness-uid
               if [[ "${ADOPTION_CASE}" == replaced-protection ]]; then harness_uid=changed-uid; fi
-              jq -n --arg uid "${harness_uid}" --arg test "${ADOPTION_CASE}" '
+              jq -n --arg uid "${harness_uid}" --arg test "${ADOPTION_CASE}" --argjson moved "${moved}" '
                 {apiVersion:"api.kagent.dev/v1alpha3", kind:"Harness",
                  metadata:{name:"claude", uid:$uid, labels:{"kustomize.toolkit.fluxcd.io/namespace":"flux-system",
-                                                            "kustomize.toolkit.fluxcd.io/name":"infrastructure"}}} |
+                                                            "kustomize.toolkit.fluxcd.io/name":
+                                                              (if $moved then "apps" else "infrastructure" end)}}} |
                 if $test=="unowned-protection" then del(.metadata.labels)
                 elif ($test|endswith("still-protected-protection")) then
                   .metadata.annotations={"kustomize.toolkit.fluxcd.io/prune":"disabled"}
@@ -288,8 +299,13 @@ chmod +x "${work}/bin/kubectl"
 export PATH="${work}/bin:${PATH}"
 export PLATFORM_MANIFEST_DIGEST=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
+# The optional third argument makes the stub answer a second live read of an
+# object differently from the first, as a layer applying it in between would.
 verify() {
-  ADOPTION_PHASE="${1}" ADOPTION_CASE="${2}" bash "${root}/scripts/verify-agent-flux-handoff.sh" \
+  rm -rf "${work}/reads"
+  mkdir "${work}/reads"
+  ADOPTION_PHASE="${1}" ADOPTION_CASE="${2}" ADOPTION_RACE="${3:-}" STUB_READS="${work}/reads" \
+    bash "${root}/scripts/verify-agent-flux-handoff.sh" \
     "${1}" "${work}/snapshot"
 }
 
@@ -389,6 +405,18 @@ for bad in blocked-infrastructure-health-applying-protection blocked-infrastruct
   blocked-infrastructure-health-missing-store; do
   if verify before-publish "${bad}"; then
     printf 'Accepted invalid ownership evidence while Infrastructure was unhealthy: %s\n' "${bad}" >&2
+    exit 1
+  fi
+done
+
+# Flux saves a running health check's conditions before the inventory it applied, so the
+# inventories can be read between those writes, after the apply changed the live object.
+verify before-publish new-store
+for race in 'new-store appeared' 'apps-health-checking-existing-protection owner-moved' \
+  'blocked-infrastructure-health-checking-protection owner-moved'; do
+  read -r case change <<<"${race}"
+  if verify before-publish "${case}" "${change}"; then
+    printf 'Accepted an object that a layer applied while the guard read it: %s %s\n' "${case}" "${change}" >&2
     exit 1
   fi
 done

@@ -18,6 +18,10 @@ metadata='{{.metadata.uid}}|'
 metadata+='{{with .metadata.labels}}{{index . "kustomize.toolkit.fluxcd.io/namespace"}}|{{index . "kustomize.toolkit.fluxcd.io/name"}}{{else}}<no value>|<no value>{{end}}|'
 metadata+='{{with .metadata.annotations}}{{index . "kustomize.toolkit.fluxcd.io/prune"}}{{else}}<no value>{{end}}'
 
+live_metadata() {
+  kubectl --context admin@prod --request-timeout=10s "$@" -o "go-template=${metadata}"
+}
+
 # A live NotFound alone cannot distinguish a new object from one that has
 # disappeared. Use the complete inventories of the currently verified source.
 inventory_owners() {
@@ -261,11 +265,19 @@ for cohort in kagent-crds substrate-crds agents; do
     if [[ "${phase}" == before-publish && "${cohort}" == agents && "${copied_sign_in}" == false ]]; then
       args+=(--ignore-not-found)
     fi
-    result="$(kubectl --context admin@prod --request-timeout=10s "${args[@]}" -o "go-template=${metadata}")"
+    result="$(live_metadata "${args[@]}")"
     if [[ -z "${result}" && "${phase}" == before-publish && "${cohort}" == agents && "${copied_sign_in}" == false ]]; then
       owners="$(inventory_owners "${inventory_id}")"
       if [[ -n "${owners}" ]]; then
         printf 'Missing inventoried agent object %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
+        exit 1
+      fi
+      # Flux saves the conditions of a running health check before the inventory it
+      # applied, so an inventory read between those writes is the previous one.
+      # The apply came first, so a live read after the inventory read shows it.
+      reread="$(live_metadata "${args[@]}")"
+      if [[ -n "${reread}" ]]; then
+        printf 'Agent object %s %s/%s appeared while its owner was verified\n' "${kind}" "${namespace}" "${name}" >&2
         exit 1
       fi
       printf '%s\t%s\t%s\tnew\n' "${version}" "${kind}" "${namespace}/${name}" >>"${work}/uids"
@@ -294,6 +306,13 @@ for cohort in kagent-crds substrate-crds agents; do
         allow_apps_health_failure=true
       fi
       owners="$(inventory_owners "${inventory_id}" "${allow_apps_health_failure}")"
+      # As above: an object a layer applied after the first live read must not
+      # pass on an inventory read before that layer saved its new inventory.
+      reread="$(live_metadata "${args[@]}")"
+      if [[ "${reread}" != "${result}" ]]; then
+        printf 'The Flux owner changed while it was verified for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
+        exit 1
+      fi
       if [[ "${owners}" != "${stage}" || "${owner}" != "${stage}" ||
         ("${protection}" != disabled && "${protection}" != -) ]]; then
         printf 'The Flux owner has not settled for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
