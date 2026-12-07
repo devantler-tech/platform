@@ -36,11 +36,14 @@ resources:
   - policy-app-world-at-ruin.yaml
   - policy-business-site-smtp-seed.yaml
   - policy-infra-aws-readonly.yaml
+  - policy-infra-email-aliases-readonly.yaml
   - policy-infra-email-drift-readonly.yaml
   - policy-infra-email-storage-readonly.yaml
   - policy-infra-github-broker.yaml
   - policy-infra-unifi-readonly.yaml
+  - policy-openbao-replacement-observer.yaml
   - policy-umami-db-rotator.yaml
+  - policy-vault-admin.yaml
   # One file per Kubernetes sign-in role. Each is also granted, by path, in
   # the Job's `openbao-crossplane` policy; the same test keeps the two lists equal.
   - auth-backend-role-app-world-at-ruin.yaml
@@ -57,6 +60,7 @@ resources:
   - auth-backend-role-email-drift-check.yaml
   - auth-backend-role-email-storage.yaml
   - auth-backend-role-github-broker.yaml
+  - auth-backend-role-openbao-replacement-observer.yaml
   - auth-backend-role-umami-db-rotated.yaml
   - auth-backend-role-umami-db-rotator.yaml
   - auth-backend-role-unifi.yaml

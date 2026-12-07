@@ -921,15 +921,10 @@ spec:
               }
               POLICY
 
-              # The company mail server's receiving aliases, which the
-              # maintainer keeps in OpenBao as their single source (#5481).
-              # Read only: the shared External Secrets role projects them into
-              # private-mail and never writes them.
-              bao policy write infra-email-aliases-readonly - <<'POLICY'
-              path "secret/data/infrastructure/email/aliases" {
-                capabilities = ["read"]
-              }
-              POLICY
+              # The mail aliases reader, infra-email-aliases-readonly, which
+              # the shared External Secrets role below carries, is a
+              # Crossplane Policy now (providers/hetzner/apps/openbao/,
+              # monorepo#5328).
 
               # The one-time mailbox history copy was removed from the platform
               # (#5481); drop its role and the read policy only that role held.
@@ -939,18 +934,6 @@ spec:
               # maintainer deletes them.
               bao delete auth/kubernetes/role/email-history-import
               bao policy delete infra-icloud-readonly
-
-              # Read-only replacement preflight (#5836): the Raft membership the
-              # quorum judge decides on, and revoking its own token when done.
-              # Health needs no token, so it is not granted here.
-              bao policy write openbao-replacement-observer - <<'POLICY'
-              path "sys/storage/raft/configuration" {
-                capabilities = ["read"]
-              }
-              path "auth/token/revoke-self" {
-                capabilities = ["update"]
-              }
-              POLICY
 
               bao policy write vault-snapshot-readonly - <<'POLICY'
               path "sys/health" {
@@ -1001,11 +984,9 @@ spec:
               }
               POLICY
 
-              bao policy write vault-admin - <<'POLICY'
-              path "*" {
-                capabilities = ["create", "read", "update", "delete", "list", "sudo"]
-              }
-              POLICY
+              # `vault-admin`, which only the maintainer's sign-in through
+              # Dex grants, is a Crossplane Policy now
+              # (providers/hetzner/apps/openbao/, monorepo#5328).
 
               bao policy write vault-seed-write - <<'POLICY'
               # Write access for seeding vault from PushSecrets.
@@ -1213,21 +1194,21 @@ spec:
               # read a password back. Managing the engine still means it can
               # change where the connection points and the SQL a rotation
               # runs, so it is trusted like the database's own setup.
-              # Managing the sign-in method means it can change who signs in
-              # as `vault-admin`, so it is trusted like OpenBao's own
-              # administrators. Every path grants exactly create, read and
-              # update, except two of the sign-in method's. OpenBao reports
-              # an enabled method at `sys/mounts/auth/oidc`, which is only
-              # read. Enabling one takes `sudo` on `sys/auth/oidc`, so that
-              # path grants update and sudo: enough to enable the method
-              # again if it is ever gone, not to disable or move it. Never a
-              # wildcard: that
-              # would let the provider's token rewrite `openbao-crossplane` or
+              # Managing the sign-in method and the `vault-admin` policy means
+              # it decides who signs in as `vault-admin` and what that grants,
+              # so it is trusted like OpenBao's own administrators. Every path
+              # grants exactly create, read and update, except two of the
+              # sign-in method's. OpenBao reports an enabled method at
+              # `sys/mounts/auth/oidc`, which is only read. Enabling one takes
+              # `sudo` on `sys/auth/oidc`, so that path grants update and sudo:
+              # enough to enable the method again if it is ever gone, not to
+              # disable or move it. Never a wildcard: that would let the
+              # provider's token rewrite `openbao-crossplane` or
               # `crossplane-token-minter`, or the roles that sign in ESO and
               # Crossplane, and grant itself any secret. Delete is left out
-              # because the managed resources never claim it. Add a path here
-              # in the same change that moves a policy, a role, an engine
-              # object or a sign-in method to providers/hetzner/apps/openbao/;
+              # because the managed resources never claim it. Add a path here in
+              # the same change that moves a policy, a role, an engine object or
+              # a sign-in method to providers/hetzner/apps/openbao/;
               # scripts/tests/vault-email-credentials keeps the lists equal.
               bao policy write openbao-crossplane - <<'POLICY'
               path "sys/policy/app-actual-budget-readonly" {
@@ -1356,6 +1337,12 @@ spec:
               path "sys/policies/acl/infra-aws-readonly" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/infra-email-aliases-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/infra-email-aliases-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/infra-email-drift-readonly" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1380,10 +1367,22 @@ spec:
               path "sys/policies/acl/infra-unifi-readonly" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/openbao-replacement-observer" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/openbao-replacement-observer" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/umami-db-rotator" {
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policies/acl/umami-db-rotator" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/vault-admin" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/vault-admin" {
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/app-world-at-ruin" {
@@ -1426,6 +1425,9 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/github-broker" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/openbao-replacement-observer" {
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/umami-db-rotated" {
@@ -1568,18 +1570,10 @@ spec:
               }
               VELERO_RECOVERY_ROLE
 
-              # Minted per run by the protected replacement preflight (#5836);
-              # no default policy, and a token that outlives a run expires fast.
-              bao write auth/kubernetes/role/openbao-replacement-observer - <<'REPLACEMENT_OBSERVER_ROLE'
-              {
-                "bound_service_account_names": ["openbao-replacement-observer"],
-                "bound_service_account_namespaces": ["openbao"],
-                "token_policies": ["openbao-replacement-observer"],
-                "token_no_default_policy": true,
-                "token_ttl": 300,
-                "token_max_ttl": 300
-              }
-              REPLACEMENT_OBSERVER_ROLE
+              # The replacement preflight's policy and role,
+              # openbao-replacement-observer, are Crossplane resources now
+              # (providers/hetzner/apps/openbao/, monorepo#5328). Only the
+              # replacement workflows use them.
 
               # --- 6. OIDC auth (Dex) ---
               # The maintainer's sign-in through Dex, its method and its
