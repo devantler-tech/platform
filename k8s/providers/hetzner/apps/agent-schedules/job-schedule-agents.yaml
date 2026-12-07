@@ -79,20 +79,17 @@ spec:
             # Agents of a role share its memory, and a run waits while the
             # other holds it. The Claude API's schedules wait, paused, for the
             # Anthropic workspace's credit, used up until its next billing cycle,
-            # at the same pace a quarter of the cycle before the subscription's.
+            # at the same pace: its Engineer a quarter of the cycle before the
+            # subscription's, and its Improver halfway between the subscription's.
             # The OpenAI subscription's Engineer runs halfway between the Claude
             # subscription's and the OpenAI API's, and its Improver runs halfway
             # between its Engineer runs, because both its Agents hold the plan's
-            # one sign-in for a whole run. Both stay paused until the maintainer
-            # has stored the sign-in and the plan's limits have reset.
-            # "absent" deletes a schedule whose Agent was replaced: the
+            # one sign-in for a whole run. Both stay paused until the plan's
+            # limits have reset. Each schedule is named after its Agent, one per
+            # Agent. "absent" deletes a schedule whose Agent was replaced: the
             # reconciler never moves one to another Agent.
             - name: SCHEDULE_ENTRIES
               value: |
-                claude-daily-ai-assistant|agentic-engineer-claude|50 * * * *|absent
-                claude-agentic-engineer-2|agentic-engineer-claude|20 * * * *|absent
-                claude-agent-improver|agent-improver-claude|0 0,6,12,18 * * *|absent
-                agentic-engineer-daily|agentic-engineer-claude-api|15 5,17 * * *|absent
                 agentic-engineer-claude-api|agentic-engineer-claude-api|5 0,3,6,9,12,15,18,21 * * *|true
                 agent-improver-claude-api|agent-improver-claude-api|0 0,12 * * *|true
                 agentic-engineer-claude-subscription|agentic-engineer-claude-subscription|50 */3 * * *|false
@@ -150,47 +147,6 @@ spec:
             - name: schedule
               mountPath: /schedule
               readOnly: true
-        # Deletes the retired Claude API state canary's paused schedule. kagent
-        # lists and deletes only the caller's own schedules, and this one
-        # belongs to the projected workload identity, so only it can. Remove
-        # this container, its token and the reconciler's identity path once
-        # a Job has logged the deletion.
-        - name: api-state-canary
-          image: docker.io/badouralix/curl-jq:latest@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
-          imagePullPolicy: IfNotPresent
-          command: ["/bin/sh", "/schedule/reconcile-schedule.sh"]
-          env:
-            - name: NAME
-              value: claude-api-improver-state-canary
-            - name: PAUSED
-              value: absent
-            - name: KAGENT_TOKEN_FILE
-              value: /invocation/token
-            - name: KAGENT_SCHEDULER_USER
-              value: system:serviceaccount:agentic-engineer:schedule
-          resources:
-            requests:
-              cpu: 5m
-              memory: 16Mi
-            limits:
-              cpu: 100m
-              memory: 64Mi
-          securityContext:
-            allowPrivilegeEscalation: false
-            runAsNonRoot: true
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: [ALL]
-          volumeMounts:
-            - name: tools
-              mountPath: /tools
-              readOnly: true
-            - name: schedule
-              mountPath: /schedule
-              readOnly: true
-            - name: invocation-token
-              mountPath: /invocation
-              readOnly: true
       volumes:
         - name: tools
           emptyDir:
@@ -198,10 +154,3 @@ spec:
         - name: schedule
           configMap:
             name: kagent-schedule-reconciler
-        - name: invocation-token
-          projected:
-            sources:
-              - serviceAccountToken:
-                  audience: kagent-invocation
-                  expirationSeconds: 600
-                  path: token

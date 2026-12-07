@@ -63,8 +63,8 @@ changed_config_map="$(jq -er '.spec.template.spec.volumes[] | select(.name == "s
 [[ "${changed_config_map}" != "${config_map}" ]] ||
   fail 'a script change did not change the Job template'
 
-# The schedules Job gives each provider's schedule its own name, Agent and create request, names the
-# role in its prompt, runs it with no time limit, and deletes the retired schedules by name. Its loop
+# The schedules Job gives each Agent one schedule named after it, with its own create request, names
+# the role in its prompt, and runs it with no time limit. Its loop
 # runs here as the Job runs it, with a stub in place of the shared script that records each entry's
 # environment.
 cat >"${work}/record-entry.sh" <<'STUB'
@@ -92,10 +92,6 @@ schedules_entries="$(env "${schedules_environment[@]}" sh -ec "${schedules_entry
 # shellcheck disable=SC2016 # The backticks are literal Markdown in the prompt.
 jq -es '
   map([.name,.agent,.schedule,.paused]) == [
-    ["claude-daily-ai-assistant","agentic-engineer-claude","50 * * * *","absent"],
-    ["claude-agentic-engineer-2","agentic-engineer-claude","20 * * * *","absent"],
-    ["claude-agent-improver","agent-improver-claude","0 0,6,12,18 * * *","absent"],
-    ["agentic-engineer-daily","agentic-engineer-claude-api","15 5,17 * * *","absent"],
     ["agentic-engineer-claude-api","agentic-engineer-claude-api","5 0,3,6,9,12,15,18,21 * * *","true"],
     ["agent-improver-claude-api","agent-improver-claude-api","0 0,12 * * *","true"],
     ["agentic-engineer-claude-subscription","agentic-engineer-claude-subscription","50 */3 * * *","false"],
@@ -108,12 +104,15 @@ jq -es '
     (if ($agent | startswith("agent-improver-")) then "Agent Improver" else "Agentic Engineer" end) as $role |
     (if ($agent | startswith("agent-improver-")) then "agent-improver" else "agentic-engineer" end) as $id |
     .zone == "Europe/Copenhagen" and .namespace == "agentic-engineer" and
+    (.paused == "absent" or $name == $agent) and
     .request == ("schedules-job-1-" + $name) and
     (.timeout | test("^[0-9]+s$")) and (.timeout | rtrimstr("s") | tonumber) >= 31536000 and
     (.prompt | contains("devantler-tech " + $role + ":") and contains("`" + $name + "`") and
       contains("`" + $agent + "`") and contains("`" + $id + "`") and contains("LANE_MEMORY_DIR")))
 ' <<<"${schedules_entries}" >/dev/null ||
-  fail "the schedules Job lost a schedule, its Agent, its create request, its prompt or its unlimited run: ${schedules_entries}"
+  fail "the schedules Job lost a schedule, its Agent, its name, its create request, its prompt or its unlimited run: ${schedules_entries}"
+jq -es 'map(.name) | length == (unique | length)' <<<"${schedules_entries}" >/dev/null ||
+  fail 'two schedules share a name'
 # kagent requires five cron fields and a fixed IANA zone, and a schedule is paused, running or absent.
 jq -es 'all(.[]; (.schedule | test("^[^ ]+( [^ ]+){4}$")) and (.paused | IN("true", "false", "absent")) and
   .zone != "" and .zone != "Local")' <<<"${schedules_entries}" >/dev/null ||
@@ -164,17 +163,7 @@ method="${method##*/}"
 printf '%s\n' "$*" >>"${dir}/flags"
 printf '%s\n' "${method}" >>"${dir}/calls"
 jq -c . >>"${dir}/requests"
-if [[ "${STUB_REQUIRE_INVOCATION:-}" == 1 ]]; then
-  [[ "${KAGENT_INVOCATION_TOKEN:-}" == projected.token.fixture &&
-    " $* " == *' -expand-headers -rpc-header Authorization: Bearer ${KAGENT_INVOCATION_TOKEN} '* ]] ||
-    { printf '%s\n' 'missing scheduler workload authorization' >&2; exit 1; }
-fi
 case "${method}" in
-  GetCurrentUser)
-    [[ " $* " == *' -expand-headers '* && " $* " == *' -rpc-header Authorization: Bearer ${KAGENT_INVOCATION_TOKEN} '* ]]
-    [[ "${KAGENT_INVOCATION_TOKEN:-}" == projected.token.fixture ]]
-    reply="${dir}/user.json"
-    ;;
   ListScheduledRuns) reply="${dir}/list-$(grep -c '^ListScheduledRuns$' "${dir}/calls").json" ;;
   CreateScheduledRun) reply="${dir}/create.json" ;;
   UpdateScheduledRun) reply="${dir}/update.json" ;;
@@ -254,34 +243,6 @@ expected="$(jq -cn --arg name "$(env_value NAME)" --arg schedule "$(env_value SC
   fail "the schedule does not target the lane's agent: ${created}"
 [[ "$(jq -r .requestId <<<"${created}")" == job-uid-1 ]] || fail 'the create did not carry the Job uid'
 grep -q '^created scheduled run run-1: ' "${dir}/out" || fail "a create was not reported: $(cat "${dir}/out")"
-
-token_file="${work}/scheduler-token"
-printf '%s\n' 'projected.token.fixture' >"${token_file}"
-scheduler_user=system:serviceaccount:agentic-engineer:schedule
-dir="$(scenario workload-owner)"
-jq -cn --arg user "${scheduler_user}" '{claims:{username:$user}}' >"${dir}/user.json"
-printf '%s\n' '{"scheduledRuns":[]}' >"${dir}/list-1.json"
-reply "$(schedule "${want}")" >"${dir}/create.json"
-[[ "$(run workload-owner STUB_REQUIRE_INVOCATION=1 "KAGENT_TOKEN_FILE=${token_file}" \
-  "KAGENT_SCHEDULER_USER=${scheduler_user}")" == 0 ]] ||
-  fail "a verified scheduler could not reconcile its schedule: $(cat "${dir}/out")"
-[[ "$(calls workload-owner GetCurrentUser)" == 1 &&
-"$(head -n 1 "${dir}/calls")" == GetCurrentUser &&
-"$(calls workload-owner CreateScheduledRun)" == 1 ]] || fail 'the workload did not verify its identity before creating'
-! grep -Fq 'projected.token.fixture' "${dir}/flags" "${dir}/out" ||
-  fail 'the projected token reached the command arguments or output'
-
-dir="$(scenario wrong-workload-owner)"
-printf '%s\n' '{"claims":{"username":"different"}}' >"${dir}/user.json"
-[[ "$(run wrong-workload-owner STUB_REQUIRE_INVOCATION=1 "KAGENT_TOKEN_FILE=${token_file}" \
-  "KAGENT_SCHEDULER_USER=${scheduler_user}")" != 0 &&
-"$(calls wrong-workload-owner GetCurrentUser)" == 1 &&
-"$(calls wrong-workload-owner ListScheduledRuns)" == 0 ]] ||
-  fail 'a different caller was allowed to reconcile schedules'
-
-[[ "$(run workload-owner-no-token "KAGENT_SCHEDULER_USER=${scheduler_user}")" != 0 &&
-! -s "${work}/workload-owner-no-token/calls" ]] ||
-  fail 'the workload without a projected token fell back to the default caller'
 
 # An equal schedule is left alone.
 dir="$(scenario equal)"
@@ -508,46 +469,16 @@ done
 grep -Fq 'bash scripts/tests/test-agentic-engineer-schedule.sh' "${root}/.github/workflows/ci.yaml" ||
   fail 'CI does not run this test'
 
-# The retired API state canary's schedule belongs to the projected workload
-# identity, so only that identity can delete it: the canary entry is absent.
+# Every schedule belongs to the one caller the Job uses: it mounts no Kubernetes token, and its
+# script sends no credential (the header check above).
 jq -e '
   .spec.template.spec |
   .serviceAccountName == "schedule" and .automountServiceAccountToken == false and
-  any(.volumes[]; .name == "invocation-token" and
-    .projected.sources == [{serviceAccountToken:{audience:"kagent-invocation",expirationSeconds:600,path:"token"}}]) and
-  all(.initContainers[] | .volumeMounts[]?; .name != "invocation-token") and
-  all(.containers[] | select(.name != "api-state-canary") | .volumeMounts[]?; .name != "invocation-token") and
-  any(.containers[]; .name == "api-state-canary" and
-    any(.volumeMounts[]; .name == "invocation-token" and .mountPath == "/invocation" and .readOnly == true) and
-    (.env | map({key:.name,value:.value}) | from_entries ==
-      {NAME: "claude-api-improver-state-canary", PAUSED: "absent",
-        KAGENT_TOKEN_FILE: "/invocation/token",
-        KAGENT_SCHEDULER_USER: "system:serviceaccount:agentic-engineer:schedule"}))
-' <<<"${schedules_job}" >/dev/null || fail 'the retired API canary schedule is kept, or deleted without its projected scheduler identity'
-
-# With only its own environment, the canary container verifies its identity and
-# deletes the schedule that identity owns.
-dir="$(scenario canary-deletion)"
-jq -cn --arg user "${scheduler_user}" '{claims:{username:$user}}' >"${dir}/user.json"
-jq -c '.config.name = "claude-api-improver-state-canary" | {scheduledRuns: [.], page: {nextPageToken: ""}}' \
-  <<<"$(schedule "${want}" canary-1)" >"${dir}/list-1.json"
-printf '{}' >"${dir}/delete.json"
-canary_environment=(PATH="${work}/bin:${PATH}" STUB_DIR="${dir}" STUB_REQUIRE_INVOCATION=1)
-while IFS= read -r variable; do
-  case "${variable}" in
-    KAGENT_TOKEN_FILE=*) canary_environment+=("KAGENT_TOKEN_FILE=${token_file}") ;;
-    *) canary_environment+=("${variable}") ;;
-  esac
-done < <(jq -r '.spec.template.spec.containers[] | select(.name == "api-state-canary") | .env[] |
-  "\(.name)=\(.value)"' <<<"${schedules_job}")
-canary_status=0
-env -i "${canary_environment[@]}" sh -e "${work}/schedule.sh" >"${dir}/out" 2>&1 || canary_status=$?
-[[ "${canary_status}" == 0 && "$(head -n 1 "${dir}/calls")" == GetCurrentUser &&
-"$(calls canary-deletion DeleteScheduledRun)" == 1 &&
-"$(request canary-deletion DeleteScheduledRun)" == '{"scheduledRunId":"canary-1"}' ]] ||
-  fail "the canary container did not delete its schedule with its own environment: $(cat "${dir}/out")"
-grep -qx 'deleted scheduled run claude-api-improver-state-canary' "${dir}/out" ||
-  fail 'the canary deletion was not reported'
+  all(.volumes[]; has("projected") | not) and
+  ([.containers[].name] == ["schedule"])
+' <<<"${schedules_job}" >/dev/null || fail 'the schedules Job mounts a token or runs another container'
+! grep -Eq 'KAGENT_TOKEN_FILE|KAGENT_SCHEDULER_USER|GetCurrentUser|expand-headers' "${work}/schedule.sh" ||
+  fail 'the schedule script still has a second caller identity'
 
 completed=1
 printf 'agentic-engineer schedule: PASS\n'
