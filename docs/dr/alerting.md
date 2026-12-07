@@ -82,7 +82,8 @@ stays quiet by design, exactly as the old Alertmanager did.
   Kustomizations (`bootstrap → infrastructure-controllers → infrastructure →
   apps`) wait on their children, so a failed controller / app / HelmRelease
   surfaces here as its parent going NotReady. Sustained CNPG continuous-WAL
-  archival failure is covered by the degraded-cluster check below. The
+  archival failure is covered by the degraded-cluster check below, and the
+  nightly Velero backup result by its own daily check, also below. The
   remaining **scheduled base-backup success/staleness** and **cert-expiry**
   checks are not Flux resources, so they need a scan-safe synthetic check (e.g.
   per-CronJob dead-man pings like the heartbeat below, tied to the silent vault
@@ -133,6 +134,23 @@ stays quiet by design, exactly as the old Alertmanager did.
   on an `OOMKilled` termination from the previous two hours even when a later
   Job for the same repository succeeds and restores `BackupRepository` readiness.
   Its cross-namespace Role is limited to `list` on pods in `velero`.
+- **A nightly Velero backup that is not `Completed` alerts.** The old
+  Prometheus backup rule was not carried over, and from 24 November 2026 the
+  nightly `daily-full` backup ended `PartiallyFailed` on all but one night
+  without any alert; the one `Completed` backup was a week from expiring when
+  it was noticed (#7335).
+  `bases/components/coroot-velero-backup-result-alert/cron-job-velero-backup-result-alert.yaml`
+  runs daily at 11:00 UTC, almost nine hours after the 02:17 schedule and past
+  Velero's own limits for a backup (four hours for file-system volumes and
+  four for the asynchronous data uploads). It alerts when the newest
+  `velero-daily-full` backup is anything but `Completed` with no errors,
+  including still running, and when that backup is 26 hours old or there is
+  none, because the schedule did not run. Each alert names the newest good
+  unexpired backup and when it expires: after that a rebuild has no full backup
+  to restore.
+  It repeats daily until a backup completes. Its cross-namespace Role is limited
+  to `list` on `backups.velero.io` in `velero`, and `cronjob-failure-alert`
+  reports a run of it that fails or stops finishing.
 - **A reconcile CronJob that keeps failing, or stops finishing, alerts.**
   `umami/umami-provision-tenants` retries on its own 15-minute schedule, so one
   failed run is expected and absorbed, while the daily
