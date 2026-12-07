@@ -265,14 +265,18 @@ if ! in_order "${rebuild_openbao}" \
 fi
 # The restored vault can hold an older copy of the backup bucket credential than
 # the bootstrap Secret, so the bootstrap PushSecret pushes it again, and the step
-# waits for a successful push since then (or fails) before any ExternalSecret
-# resyncs.
+# waits for a successful push since then (or fails, whatever the loop's bound)
+# before any ExternalSecret resyncs. A push since the annotation is a pushed hash
+# other than the one read before it, under this run's annotation, with Ready.
 # shellcheck disable=SC2016 # the lines are matched literally
 if ! in_order "${rebuild_openbao}" \
-  'kubectl annotate pushsecrets --all -A "force-sync=${NOW}" --overwrite || true' \
-  '  kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials -o json |' \
-  "    jq -e --arg since \"\$NOW\" '(.status.refreshTime // \"\") >= \$since and any(.status.conditions[]?; .type == \"Ready\" and .status == \"True\")' >/dev/null && break" \
-  '  ((i < 30)) || { echo "::error::The bootstrap backup credential was not pushed to the restored vault."; exit 1; }' \
+  "seed_before=\$(kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials -o jsonpath='{.status.syncedResourceVersion}')" \
+  'kubectl annotate pushsecrets --all -A "force-sync=${seed_token}" --overwrite || true' \
+  'seed_pushed=false' \
+  '  if kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials -o json |' \
+  "    jq -e --arg token \"\$seed_token\" --arg before \"\$seed_before\" '.metadata.annotations[\"force-sync\"] == \$token and (.status.syncedResourceVersion // \"\") != \"\" and .status.syncedResourceVersion != \$before and any(.status.conditions[]?; .type == \"Ready\" and .status == \"True\")' >/dev/null; then" \
+  '    seed_pushed=true' \
+  '[[ "$seed_pushed" == true ]] || { echo "::error::The bootstrap backup credential was not pushed to the restored vault."; exit 1; }' \
   'kubectl annotate externalsecrets --all -A "force-sync=${NOW}" --overwrite || true'; then
   fail 'the rebuild must wait for the bootstrap credential to reach the restored vault before ExternalSecrets resync'
 fi

@@ -682,19 +682,27 @@ jobs:
 
           echo "::group::Force ExternalSecrets + PushSecrets to resync against the restored vault"
           NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          kubectl annotate pushsecrets --all -A "force-sync=${NOW}" --overwrite || true
           # The restored vault can hold an older copy of the backup bucket
           # credential than the bootstrap Secret. Wait until the bootstrap
           # PushSecret has pushed it again before any ExternalSecret resyncs,
-          # so none of them, Velero's included, reads the older copy. A
-          # successful push records when its reconcile started, in whole seconds.
+          # so none of them, Velero's included, reads the older copy. Only a
+          # successful push records a hash of the PushSecret's metadata, and
+          # this run's annotation changes that hash, so a new hash with Ready
+          # means a push since the annotation. No clocks are compared.
+          seed_token="openbao-restore-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          seed_before=$(kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials -o jsonpath='{.status.syncedResourceVersion}')
+          kubectl annotate pushsecrets --all -A "force-sync=${seed_token}" --overwrite || true
+          seed_pushed=false
           for i in $(seq 1 30); do
-            kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials -o json |
-              jq -e --arg since "$NOW" '(.status.refreshTime // "") >= $since and any(.status.conditions[]?; .type == "Ready" and .status == "True")' >/dev/null && break
-            ((i < 30)) || { echo "::error::The bootstrap backup credential was not pushed to the restored vault."; exit 1; }
+            if kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials -o json |
+              jq -e --arg token "$seed_token" --arg before "$seed_before" '.metadata.annotations["force-sync"] == $token and (.status.syncedResourceVersion // "") != "" and .status.syncedResourceVersion != $before and any(.status.conditions[]?; .type == "Ready" and .status == "True")' >/dev/null; then
+              seed_pushed=true
+              break
+            fi
             echo "  ...waiting for seed-r2-credentials to push to the restored vault (${i}/30)"
             sleep 10
           done
+          [[ "$seed_pushed" == true ]] || { echo "::error::The bootstrap backup credential was not pushed to the restored vault."; exit 1; }
           kubectl annotate externalsecrets --all -A "force-sync=${NOW}" --overwrite || true
           echo "::endgroup::"
           echo "✅ OpenBao restored from the raft snapshot mirror."
