@@ -809,6 +809,40 @@ spec:
                 bao kv metadata delete -mount=secret "$retired"
               done
 
+              # --- 1h. Give the recovery bucket credential its own key (create-only) ---
+              # vault-snapshot-r2 reads the credential of the bucket that holds
+              # OpenBao's snapshots from secret/recovery/r2-credential, through
+              # the `recovery-credential` SecretStore (openbao/backup/), whose
+              # role reads that one key (step 5). While the key is absent, copy
+              # the credential into it from the path the r2_recovery_credential
+              # setting names: the shared credential locally, the bucket's own
+              # credential in prod. A fresh vault holds neither until it is
+              # seeded, so that run copies nothing and a later run does.
+              #
+              # The two fields go from the reads to the write through a pipe as
+              # JSON; the reads' errors and the write's output and errors go to
+              # /dev/null, so no value is printed, logged or stored outside
+              # OpenBao. `-cas=0` writes only while the key does not exist, so
+              # a value already there is never replaced. A failed copy writes
+              # nothing and the next run tries again.
+              recovery_source="${r2_recovery_credential}"
+              recovery_key=recovery/r2-credential
+              if bao kv metadata get -mount=secret "$recovery_key" >/dev/null 2>&1; then
+                echo "Recovery bucket credential already present at secret/$recovery_key (leaving as-is)."
+              elif ! bao kv get -mount=secret "$recovery_source" >/dev/null 2>&1; then
+                echo "No recovery bucket credential at secret/$recovery_source yet -- nothing to copy to secret/$recovery_key."
+              elif {
+                printf '{"access_key_id":'
+                bao kv get -mount=secret -format=json -field=access_key_id "$recovery_source"
+                printf ',"secret_access_key":'
+                bao kv get -mount=secret -format=json -field=secret_access_key "$recovery_source"
+                printf '}'
+              } 2>/dev/null | bao kv put -mount=secret -cas=0 "$recovery_key" - >/dev/null 2>&1; then
+                echo "Copied the recovery bucket credential from secret/$recovery_source to secret/$recovery_key."
+              else
+                echo "WARNING: the recovery bucket credential could not be copied to secret/$recovery_key; the next run tries again."
+              fi
+
               # --- 2. Enable Kubernetes auth ---
               if ! bao auth list -format=json | grep -q '"kubernetes/"'; then
                 echo "Enabling Kubernetes auth method..."
@@ -990,6 +1024,22 @@ spec:
               # (GET /v1/sys/storage/raft/snapshot).
               path "sys/storage/raft/snapshot" {
                 capabilities = ["read"]
+              }
+              POLICY
+
+              # The recovery bucket credential (step 1h) and nothing else: read
+              # on its one key, which no other policy reaches. Its role adds no
+              # default policy, so the two token paths External Secrets uses to
+              # validate the store and end the session are here.
+              bao policy write recovery-credential-readonly - <<'POLICY'
+              path "secret/data/recovery/r2-credential" {
+                capabilities = ["read"]
+              }
+              path "auth/token/lookup-self" {
+                capabilities = ["read"]
+              }
+              path "auth/token/revoke-self" {
+                capabilities = ["update"]
               }
               POLICY
 
@@ -1496,6 +1546,23 @@ spec:
                 bound_service_account_namespaces=openbao \
                 policies=vault-snapshot-readonly \
                 ttl=15m
+
+              # The recovery bucket credential's reader: the openbao namespace's
+              # `recovery-credential-reader` ServiceAccount, which only the
+              # `recovery-credential` SecretStore (openbao/backup/) uses. Its
+              # token carries only `recovery-credential-readonly`, no default
+              # policy, and is bound to the `vault` audience.
+              bao write auth/kubernetes/role/recovery-credential-reader - <<'RECOVERY_CREDENTIAL_ROLE'
+              {
+                "audience": "vault",
+                "bound_service_account_names": ["recovery-credential-reader"],
+                "bound_service_account_namespaces": ["openbao"],
+                "token_policies": ["recovery-credential-readonly"],
+                "token_no_default_policy": true,
+                "token_ttl": 600,
+                "token_max_ttl": 600
+              }
+              RECOVERY_CREDENTIAL_ROLE
 
               # Minted per run by the protected replacement preflight (#5836);
               # no default policy, and a token that outlives a run expires fast.

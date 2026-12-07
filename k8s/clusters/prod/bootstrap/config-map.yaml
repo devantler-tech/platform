@@ -15,8 +15,12 @@ data:
   r2_prefix_velero: velero/prod
   # The bucket for recovery data, with a credential of its own. It holds
   # OpenBao's raft snapshots and the locked copies of OpenBao's unseal key
-  # (scripts/lock-openbao-unseal-key.sh). OpenBao keeps its credential at the
-  # path below, and the rebuild workflow seeds it from the prod environment.
+  # (scripts/lock-openbao-unseal-key.sh). OpenBao keeps its credential at
+  # secret/recovery/r2-credential: the vault-config Job copies it there from
+  # the path below while that key is absent, and the rebuild workflow writes
+  # it there from the prod environment. The path below is only that one-time
+  # copy's source: a rotation writes secret/recovery/r2-credential itself
+  # (docs/dr/runbook.md, Scenario 7).
   r2_recovery_bucket: platform-recovery
   r2_recovery_credential: infrastructure/backup/recovery-r2
   # The public half of the recovery key. Its private half is held only in the
