@@ -40,6 +40,12 @@ current repository password stays at `infrastructure/velero/repo`, where its
 former PushSecret left it. No manifest writes or deletes that path any more:
 the running OpenBao keeps the value, a restore brings it back from any
 snapshot taken while it was there, and a re-initialised OpenBao has none.
+A snapshot taken before the password moved holds it only at the older
+`infrastructure/backup/velero-repo` path, and `infrastructure/velero/repo` stays
+empty after restoring one. The `vault-config` Job then keeps the older copy
+and logs a warning on each run: copy its `repository-password` field to
+`infrastructure/velero/repo` as `vault-admin`, without printing it, and the
+Job's next run removes the older copy.
 
 Wedding's tenant-isolated destination uses a separate
 `wedding-db-backups` bucket and credential, with
