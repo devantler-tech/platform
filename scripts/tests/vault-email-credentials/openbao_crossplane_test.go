@@ -23,12 +23,34 @@ type crossplaneRole struct {
 	Policies        []string
 }
 
-// crossplaneOpenBao reads what Crossplane manages in OpenBao (platform#7304):
-// each Policy and each Kubernetes AuthBackendRole in a file that the openbao
-// apps kustomization deploys. Policies are keyed by name, roles by role name.
-// A resource whose names disagree is an error, because its external name is
-// what adopts the policy or role the Job wrote.
-func crossplaneOpenBao(t *testing.T) (map[string]string, map[string]crossplaneRole) {
+// openbaoDocument is one document in a file that the openbao apps kustomization
+// deploys, with the fields the checks below read.
+type openbaoDocument struct {
+	resource   string
+	APIVersion string `yaml:"apiVersion"`
+	Kind       string `yaml:"kind"`
+	Metadata   struct {
+		Name        string            `yaml:"name"`
+		Annotations map[string]string `yaml:"annotations"`
+	} `yaml:"metadata"`
+	Spec struct {
+		ManagementPolicies []string `yaml:"managementPolicies"`
+		ForProvider        struct {
+			Name                          string   `yaml:"name"`
+			Policy                        string   `yaml:"policy"`
+			Backend                       string   `yaml:"backend"`
+			RoleName                      string   `yaml:"roleName"`
+			BoundServiceAccountNames      []string `yaml:"boundServiceAccountNames"`
+			BoundServiceAccountNamespaces []string `yaml:"boundServiceAccountNamespaces"`
+			TokenPolicies                 []string `yaml:"tokenPolicies"`
+			Path                          string   `yaml:"path"`
+			DBName                        string   `yaml:"dbName"`
+		} `yaml:"forProvider"`
+	} `yaml:"spec"`
+}
+
+// openbaoDocuments reads every document the openbao apps kustomization deploys.
+func openbaoDocuments(t *testing.T) []openbaoDocument {
 	t.Helper()
 	dir := filepath.Join(repositoryRoot(), "k8s/providers/hetzner/apps/openbao")
 	raw, err := os.ReadFile(filepath.Join(dir, "kustomization.yaml"))
@@ -41,8 +63,7 @@ func crossplaneOpenBao(t *testing.T) (map[string]string, map[string]crossplaneRo
 	if err := yaml.Unmarshal(raw, &kustomization); err != nil {
 		t.Fatal(err)
 	}
-	policies := map[string]string{}
-	roles := map[string]crossplaneRole{}
+	var documents []openbaoDocument
 	for _, resource := range kustomization.Resources {
 		data, err := os.ReadFile(filepath.Join(dir, resource))
 		if err != nil {
@@ -50,26 +71,7 @@ func crossplaneOpenBao(t *testing.T) (map[string]string, map[string]crossplaneRo
 		}
 		decoder := yaml.NewDecoder(bytes.NewReader(data))
 		for {
-			var document struct {
-				APIVersion string `yaml:"apiVersion"`
-				Kind       string `yaml:"kind"`
-				Metadata   struct {
-					Name        string            `yaml:"name"`
-					Annotations map[string]string `yaml:"annotations"`
-				} `yaml:"metadata"`
-				Spec struct {
-					ManagementPolicies []string `yaml:"managementPolicies"`
-					ForProvider        struct {
-						Name                          string   `yaml:"name"`
-						Policy                        string   `yaml:"policy"`
-						Backend                       string   `yaml:"backend"`
-						RoleName                      string   `yaml:"roleName"`
-						BoundServiceAccountNames      []string `yaml:"boundServiceAccountNames"`
-						BoundServiceAccountNamespaces []string `yaml:"boundServiceAccountNamespaces"`
-						TokenPolicies                 []string `yaml:"tokenPolicies"`
-					} `yaml:"forProvider"`
-				} `yaml:"spec"`
-			}
+			document := openbaoDocument{resource: resource}
 			err := decoder.Decode(&document)
 			if errors.Is(err, io.EOF) {
 				break
@@ -77,33 +79,60 @@ func crossplaneOpenBao(t *testing.T) (map[string]string, map[string]crossplaneRo
 			if err != nil {
 				t.Fatalf("%s: %v", resource, err)
 			}
-			name := document.Metadata.Name
-			externalName := document.Metadata.Annotations["crossplane.io/external-name"]
-			switch {
-			case document.Kind == "Policy" && strings.HasPrefix(document.APIVersion, "vault.vault.m.upbound.io/"):
-				if document.Spec.ForProvider.Name != name || externalName != name {
-					t.Fatalf("%s: Policy %s must use its own name as forProvider.name and as its external name", resource, name)
-				}
-				if _, twice := policies[name]; twice {
-					t.Fatalf("Policy %s is declared twice", name)
-				}
-				policies[name] = document.Spec.ForProvider.Policy
-			case document.Kind == "AuthBackendRole" && strings.HasPrefix(document.APIVersion, "kubernetes.vault.m.upbound.io/"):
-				forProvider := document.Spec.ForProvider
-				if forProvider.RoleName != name || externalName != roleExternalNamePrefix+name || forProvider.Backend != "kubernetes" {
-					t.Fatalf("%s: AuthBackendRole %s must use its own name as roleName, the kubernetes backend, and %s%s as its external name", resource, name, roleExternalNamePrefix, name)
-				}
-				if slices.Contains(document.Spec.ManagementPolicies, "Delete") || slices.Contains(document.Spec.ManagementPolicies, "*") {
-					t.Fatalf("%s: AuthBackendRole %s must leave Delete out of its management policies", resource, name)
-				}
-				if _, twice := roles[name]; twice {
-					t.Fatalf("AuthBackendRole %s is declared twice", name)
-				}
-				roles[name] = crossplaneRole{
-					ServiceAccounts: forProvider.BoundServiceAccountNames,
-					Namespaces:      forProvider.BoundServiceAccountNamespaces,
-					Policies:        forProvider.TokenPolicies,
-				}
+			documents = append(documents, document)
+		}
+	}
+	return documents
+}
+
+// leavesDelete reports whether a managed resource lists its management
+// policies and leaves Delete out of them, so removing its file never deletes
+// it from OpenBao. An empty list means the default, `*`, which includes Delete.
+func leavesDelete(document openbaoDocument) bool {
+	policies := document.Spec.ManagementPolicies
+	return len(policies) > 0 && !slices.Contains(policies, "Delete") && !slices.Contains(policies, "*")
+}
+
+// crossplaneOpenBao reads what Crossplane manages in OpenBao (platform#7304):
+// each Policy and each Kubernetes AuthBackendRole in a file that the openbao
+// apps kustomization deploys. Policies are keyed by name, roles by role name.
+// A resource whose names disagree is an error, because its external name is
+// what adopts the policy or role the Job wrote.
+func crossplaneOpenBao(t *testing.T) (map[string]string, map[string]crossplaneRole) {
+	t.Helper()
+	policies := map[string]string{}
+	roles := map[string]crossplaneRole{}
+	for _, document := range openbaoDocuments(t) {
+		resource := document.resource
+		name := document.Metadata.Name
+		externalName := document.Metadata.Annotations["crossplane.io/external-name"]
+		switch {
+		case document.Kind == "Policy" && strings.HasPrefix(document.APIVersion, "vault.vault.m.upbound.io/"):
+			if document.Spec.ForProvider.Name != name || externalName != name {
+				t.Fatalf("%s: Policy %s must use its own name as forProvider.name and as its external name", resource, name)
+			}
+			if !leavesDelete(document) {
+				t.Fatalf("%s: Policy %s must leave Delete out of its management policies", resource, name)
+			}
+			if _, twice := policies[name]; twice {
+				t.Fatalf("Policy %s is declared twice", name)
+			}
+			policies[name] = document.Spec.ForProvider.Policy
+		case document.Kind == "AuthBackendRole" && strings.HasPrefix(document.APIVersion, "kubernetes.vault.m.upbound.io/"):
+			forProvider := document.Spec.ForProvider
+			if forProvider.RoleName != name || externalName != roleExternalNamePrefix+name || forProvider.Backend != "kubernetes" {
+				t.Fatalf("%s: AuthBackendRole %s must use its own name as roleName, the kubernetes backend, and %s%s as its external name", resource, name, roleExternalNamePrefix, name)
+			}
+			if !leavesDelete(document) {
+				t.Fatalf("%s: AuthBackendRole %s must leave Delete out of its management policies", resource, name)
+			}
+			if _, twice := roles[name]; twice {
+				t.Fatalf("AuthBackendRole %s is declared twice", name)
+			}
+			roles[name] = crossplaneRole{
+				ServiceAccounts: forProvider.BoundServiceAccountNames,
+				Namespaces:      forProvider.BoundServiceAccountNamespaces,
+				Policies:        forProvider.TokenPolicies,
 			}
 		}
 	}
@@ -114,6 +143,177 @@ func crossplaneOpenBao(t *testing.T) (map[string]string, map[string]crossplaneRo
 		t.Fatal("no Crossplane-managed Kubernetes sign-in role was read")
 	}
 	return policies, roles
+}
+
+// crossplaneSecretsEngines reads the secrets engines Crossplane manages in
+// OpenBao: each Mount, and each database connection and static role inside a
+// managed mount. It returns the managed mount paths, and every OpenBao path
+// the provider writes for them: a mount and its tune path, a connection's
+// config path, a static role's path. Each external name must be that path, so
+// it adopts what the Job wrote, and none may claim Delete: deleting a mount
+// deletes every role in it.
+func crossplaneSecretsEngines(t *testing.T) (map[string]bool, []string) {
+	t.Helper()
+	mounts := map[string]bool{}
+	var paths []string
+	backends := map[string]string{}
+	connections := map[string]bool{}
+	databases := map[string]string{}
+	for _, document := range openbaoDocuments(t) {
+		forProvider := document.Spec.ForProvider
+		externalName := document.Metadata.Annotations["crossplane.io/external-name"]
+		var path string
+		switch {
+		case document.Kind == "Mount" && strings.HasPrefix(document.APIVersion, "vault.vault.m.upbound.io/"):
+			if forProvider.Path == "" || strings.Contains(forProvider.Path, "/") || externalName != forProvider.Path {
+				t.Fatalf("%s: Mount %s must name one path segment and use it as its external name", document.resource, document.Metadata.Name)
+			}
+			mounts[forProvider.Path] = true
+			path = "sys/mounts/" + forProvider.Path
+			paths = append(paths, path+"/tune")
+		case document.Kind == "SecretBackendConnection" && strings.HasPrefix(document.APIVersion, "database.vault.m.upbound.io/"):
+			path = forProvider.Backend + "/config/" + forProvider.Name
+			backends[document.resource] = forProvider.Backend
+			connections[forProvider.Backend+"/"+forProvider.Name] = true
+		case document.Kind == "SecretBackendStaticRole" && strings.HasPrefix(document.APIVersion, "database.vault.m.upbound.io/"):
+			path = forProvider.Backend + "/static-roles/" + forProvider.Name
+			backends[document.resource] = forProvider.Backend
+			databases[document.resource] = forProvider.Backend + "/" + forProvider.DBName
+		case strings.Contains(document.APIVersion, ".vault.m.upbound.io/") && document.Kind != "Policy" && document.Kind != "AuthBackendRole":
+			t.Fatalf("%s: %s %s is a kind this check does not read; teach it the OpenBao path the kind writes", document.resource, document.Kind, document.Metadata.Name)
+		default:
+			continue
+		}
+		if document.Kind != "Mount" && (forProvider.Name != document.Metadata.Name || externalName != path) {
+			t.Fatalf("%s: %s %s must use its own name and %s as its external name", document.resource, document.Kind, document.Metadata.Name, path)
+		}
+		if !leavesDelete(document) {
+			t.Fatalf("%s: %s %s must leave Delete out of its management policies", document.resource, document.Kind, document.Metadata.Name)
+		}
+		if slices.Contains(paths, path) {
+			t.Fatalf("%s is declared twice", path)
+		}
+		paths = append(paths, path)
+	}
+	for resource, backend := range backends {
+		if !mounts[backend] {
+			t.Fatalf("%s: its mount %q is not a managed Mount", resource, backend)
+		}
+	}
+	for resource, database := range databases {
+		if !connections[database] {
+			t.Fatalf("%s: its connection %q is not a managed SecretBackendConnection", resource, database)
+		}
+	}
+	if len(mounts) == 0 {
+		t.Fatal("no Crossplane-managed secrets engine was read")
+	}
+	return mounts, paths
+}
+
+// jobEngineCommands returns every command in command position that enables,
+// tunes, disables, moves, deletes or writes inside one of the given mounts,
+// including through `sys/mounts/<mount>` and `sys/remount`, so a mount
+// Crossplane manages keeps one writer. A command continued with a backslash
+// is read whole.
+func jobEngineCommands(configuration string, mounts map[string]bool) []string {
+	configuration = strings.ReplaceAll(configuration, "\\\n", " ")
+	command := regexp.MustCompile(`(?m)^\s*(?:(?:if|elif|then|!)\s+)*bao\s+(?:write|delete|secrets\s+(?:enable|tune|disable|move))\b(.*)$`)
+	var found []string
+	for _, match := range command.FindAllStringSubmatch(configuration, -1) {
+		for mount := range mounts {
+			named := regexp.MustCompile(`(?:^|[\s"'=]|sys/mounts/)` + regexp.QuoteMeta(mount) + `(?:/|["'\s]|$)`)
+			if named.MatchString(match[1]) {
+				found = append(found, strings.TrimSpace(match[0]))
+				break
+			}
+		}
+	}
+	return found
+}
+
+func TestJobEngineCommandsFindsEveryCommandInAManagedMount(t *testing.T) {
+	mounts := map[string]bool{"database": true}
+	for _, written := range []string{
+		"  bao secrets enable database\n",
+		"  if ! bao secrets enable -path=database database; then\n",
+		"  bao write database/config/umami-postgres \\\n",
+		"    elif bao write \"database/static-roles/umami-$COLOUR\" \\\n",
+		"  bao secrets tune -max-lease-ttl=1h database/\n",
+		"  bao delete sys/mounts/database\n",
+		"  bao write sys/mounts/database/tune max_lease_ttl=1h\n",
+		"  bao write sys/remount from=database to=db\n",
+		"  bao write \\\n    database/config/umami-postgres plugin_name=postgresql-database-plugin\n",
+	} {
+		if found := jobEngineCommands(written, mounts); len(found) != 1 {
+			t.Errorf("%q: want one command in the database mount, got %v", written, found)
+		}
+	}
+	for _, other := range []string{
+		"  bao secrets enable -path=secret -version=2 kv\n",
+		"  bao write auth/kubernetes/role/database-reader ttl=1h\n",
+		"  # bao write database/config/umami-postgres\n",
+		"  if ! bao secrets list -format=json | grep -q '\"database/\"'; then\n",
+		"  bao write sys/mounts/databases type=kv\n",
+		"  bao delete sys/mounts/secret\n",
+	} {
+		if found := jobEngineCommands(other, mounts); len(found) != 0 {
+			t.Errorf("%q: want no command in the database mount, got %v", other, found)
+		}
+	}
+}
+
+// policyCapabilities reads the capabilities of every path in the HCL policy
+// the configuration writes under name. A path whose block holds anything but
+// its capabilities, or a path declared twice, is an error, so no capability
+// goes unread.
+func policyCapabilities(configuration, name string) (map[string][]string, error) {
+	start := regexp.MustCompile(`(?m)^\s*bao policy write ` + regexp.QuoteMeta(name) + ` - <<'?([A-Z_]+)'?$`).FindStringSubmatchIndex(configuration)
+	if start == nil {
+		return nil, errors.New("policy " + name + " is not written")
+	}
+	rest := configuration[start[1]:]
+	end := regexp.MustCompile(`(?m)^\s*` + configuration[start[2]:start[3]] + `\s*$`).FindStringIndex(rest)
+	if end == nil {
+		return nil, errors.New("policy " + name + " does not end")
+	}
+	body := rest[:end[0]]
+	capabilities := map[string][]string{}
+	block := regexp.MustCompile(`(?m)^\s*path\s+"([^"]+)"\s*\{\s*capabilities\s*=\s*\[([^\]]*)\]\s*\}`)
+	for _, found := range block.FindAllStringSubmatch(body, -1) {
+		var granted []string
+		for _, capability := range strings.Split(found[2], ",") {
+			granted = append(granted, strings.Trim(strings.TrimSpace(capability), `"`))
+		}
+		capabilities[found[1]] = granted
+	}
+	if paths := len(regexp.MustCompile(`(?m)^\s*path\s+"`).FindAllString(body, -1)); paths == 0 || paths != len(capabilities) {
+		return nil, errors.New("policy " + name + ": the capabilities of some of its paths were not read")
+	}
+	return capabilities, nil
+}
+
+func TestPolicyCapabilitiesReadsEveryPath(t *testing.T) {
+	capabilities, err := policyCapabilities("  bao policy write p - <<'POLICY'\n"+
+		"    path \"a\" {\n      capabilities = [\"create\", \"read\", \"update\"]\n    }\n"+
+		"    path \"b\" {\n      capabilities = [\"read\", \"delete\"]\n    }\n"+
+		"  POLICY\n", "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(capabilities["a"], []string{"create", "read", "update"}) || !slices.Equal(capabilities["b"], []string{"read", "delete"}) {
+		t.Errorf("want each path's capabilities, got %v", capabilities)
+	}
+	for name, unreadable := range map[string]string{
+		"a block with more than capabilities": "  bao policy write p - <<'POLICY'\n    path \"a\" {\n      capabilities = [\"read\"]\n      allowed_parameters = {}\n    }\n  POLICY\n",
+		"a path declared twice":               "  bao policy write p - <<'POLICY'\n    path \"a\" {\n      capabilities = [\"read\"]\n    }\n    path \"a\" {\n      capabilities = [\"sudo\"]\n    }\n  POLICY\n",
+		"an unterminated policy":              "  bao policy write p - <<'POLICY'\n    path \"a\" {\n      capabilities = [\"read\"]\n    }\n",
+		"no policy":                           "  bao policy write q - <<'POLICY'\n  POLICY\n",
+	} {
+		if _, err := policyCapabilities(unreadable, "p"); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
 }
 
 // jobRoleWrites reads the name of every Kubernetes sign-in role the Job writes.
@@ -168,12 +368,12 @@ func hasExactly(got map[string]bool, want ...string) bool {
 	return true
 }
 
-// The provider's token may change exactly the policies and sign-in roles
-// Crossplane manages: each policy by name under both API paths, each role by
-// name, and nothing else, so it can never rewrite its own grant or the roles
-// that sign in ESO and Crossplane. A policy or role missing from the grant
-// would never sync. The Job no longer writes any of them, so each has one
-// writer.
+// The provider's token may change exactly the policies, sign-in roles and
+// secrets engines Crossplane manages: each policy by name under both API
+// paths, each role by name, each engine object by path, and nothing else, so
+// it can never rewrite its own grant or the roles that sign in ESO and
+// Crossplane. One missing from the grant would never sync. The Job no longer
+// writes any of them, so each has one writer.
 func TestCrossplaneMayChangeExactlyTheManagedPoliciesAndRoles(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(repositoryRoot(), "k8s/bases/infrastructure/openbao/config/job.yaml"))
 	if err != nil {
@@ -188,6 +388,7 @@ func TestCrossplaneMayChangeExactlyTheManagedPoliciesAndRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	managed, roles := crossplaneOpenBao(t)
+	mounts, enginePaths := crossplaneSecretsEngines(t)
 
 	var want []string
 	for name := range managed {
@@ -196,6 +397,7 @@ func TestCrossplaneMayChangeExactlyTheManagedPoliciesAndRoles(t *testing.T) {
 	for name := range roles {
 		want = append(want, roleExternalNamePrefix+name)
 	}
+	want = append(want, enginePaths...)
 	var got []string
 	writtenByJob := map[string]bool{}
 	for found := range grants {
@@ -209,6 +411,17 @@ func TestCrossplaneMayChangeExactlyTheManagedPoliciesAndRoles(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("openbao-crossplane must grant exactly the managed policies and roles.\n got: %v\nwant: %v", got, want)
 	}
+	// Each path is created, read and updated, never deleted, listed or used
+	// with sudo: no managed resource claims Delete.
+	capabilities, err := policyCapabilities(string(data), "openbao-crossplane")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, granted := range capabilities {
+		if !slices.Equal(granted, []string{"create", "read", "update"}) {
+			t.Errorf("openbao-crossplane must grant exactly create, read and update on %s, not %v", path, granted)
+		}
+	}
 
 	for name := range managed {
 		if writtenByJob[name] {
@@ -219,6 +432,9 @@ func TestCrossplaneMayChangeExactlyTheManagedPoliciesAndRoles(t *testing.T) {
 		if jobRoles[name] {
 			t.Errorf("both the Job and Crossplane write role %s", name)
 		}
+	}
+	for _, command := range jobEngineCommands(string(data), mounts) {
+		t.Errorf("both the Job and Crossplane write a secrets engine Crossplane manages: %s", command)
 	}
 	for _, own := range []string{"openbao-crossplane", "crossplane-token-minter"} {
 		if _, ok := managed[own]; ok {
