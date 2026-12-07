@@ -277,8 +277,8 @@ spec:
                   portal_operator_id=c3bc4cc5-443f-4c86-84ae-516e36296451
                   # The portal operator signs in as its verified email, which it shares with
                   # the administrator. ZITADEL requires a distinct username across this
-                  # instance, so the administrator keeps the username FirstInstance gave
-                  # him (helm-release-zitadel.yaml); he signs in only with GitHub.
+                  # instance, so the administrator takes the username FirstInstance gives
+                  # him on a new instance (helm-release-zitadel.yaml); he signs in only with GitHub.
                   portal_operator_username=$ADMIN_EMAIL
                   admin_username=ned
                   admin_github_id=26203420
@@ -1306,7 +1306,9 @@ spec:
                     if ! jq -e --arg login "$portal_operator_username" '.result[0].username == $login' <<<"$users" >/dev/null; then
                       # The operator signs in as its email, which can still be the administrator's
                       # username. He signs in only with GitHub, so he takes $admin_username instead.
-                      # Any other account holding the name stops the run.
+                      # Any other account holding the name stops the run. For a new operator he is
+                      # renamed before CreateUser, so a creation that fails leaves him renamed and
+                      # later runs stop at that creation until its cause is fixed.
                       response=$(connect zitadel.user.v2.UserService/ListUsers "$(jq -nc --arg n "$portal_operator_username" \
                         '{queries:[{userNameQuery:{userName:$n,method:"TEXT_QUERY_METHOD_EQUALS_IGNORE_CASE"}}]}')")
                       holders=$(jq -c '[.result // [] | .[].userId]' <<<"$response")

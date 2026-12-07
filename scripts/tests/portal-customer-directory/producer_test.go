@@ -154,7 +154,10 @@ ADMIN_EMAIL=operator@example.invalid
 portal_operator_username=$ADMIN_EMAIL
 [[ -z $3 ]] || printf '%s' "$3" >"$state/operator"
 printf '%s' "$4" >"$state/admin"
-[[ $mode != held-by-another ]] || printf '%s' "$ADMIN_EMAIL" >"$state/other"
+case $mode in
+  held-by-another) printf '%s' "$ADMIN_EMAIL" >"$state/other" ;;
+  administrators-name-held-by-another) printf '%s' "$admin_username" >"$state/other" ;;
+esac
 : >"$state/writes"
 admins='{"result":[{"human":{"email":{"email":"operator@example.invalid","isVerified":true},"profile":{"givenName":"Test","familyName":"Operator"}}}]}'
 if [[ $mode == unverified-email* ]]; then
@@ -186,7 +189,11 @@ connect() {
         jq -e --arg n "$ADMIN_EMAIL" \
           '.queries == [{userNameQuery:{userName:$n,method:"TEXT_QUERY_METHOD_EQUALS_IGNORE_CASE"}}]' <<<"$2" >/dev/null ||
           fail 'unexpected username search'
-        holds "$ADMIN_EMAIL" | jq -c '{result:map({userId:.})}'
+        if [[ $mode == holder-without-id ]]; then
+          jq -nc --arg n "$ADMIN_EMAIL" '{result:[{username:$n}]}'
+        else
+          holds "$ADMIN_EMAIL" | jq -c '{result:map({userId:.})}'
+        fi
       elif jq -e --arg id "$admin_id" '.queries == [{inUserIdsQuery:{userIds:[$id]}}]' <<<"$2" >/dev/null; then
         jq -nc --arg id "$admin_id" --arg n "$(<"$state/admin")" '{result:[{userId:$id,username:$n}]}'
       else
@@ -209,6 +216,9 @@ connect() {
       id=$(jq -er 'select(keys == ["human","userId","username"] and .human == {}) | .userId' <<<"$2") ||
         fail 'unexpected rename request'
       name=$(jq -er '.username' <<<"$2")
+      # Every attempt is recorded before the mock decides, so a refusal here never
+      # hides a write the script should not have tried.
+      printf 'rename %s %s\n' "$id" "$name" >>"$state/writes"
       case $id in
         "$admin_id") file=$state/admin ;;
         "$portal_operator_id") file=$state/operator ;;
@@ -216,7 +226,6 @@ connect() {
       esac
       [[ $(holds "$name" | jq -c --arg id "$id" 'map(select(. != $id))') == '[]' ]] ||
         fail 'HTTP 409: the username is taken'
-      printf 'rename %s %s\n' "$id" "$name" >>"$state/writes"
       if ! [[ $mode == admin-rename-ignored && $id == "$admin_id" ||
         $mode == operator-rename-ignored && $id == "$portal_operator_id" ]]; then
         printf '%s' "$name" >"$file"
@@ -224,12 +233,12 @@ connect() {
       printf '{}\n'
       ;;
     zitadel.user.v2.UserService/CreateUser)
+      printf 'create %s\n' "$(jq -r '.username // "(no username)"' <<<"$2")" >>"$state/writes"
       jq -e --arg id "$portal_operator_id" --arg name "$ADMIN_EMAIL" \
         '. == {userId:$id,organizationId:"operator-org",username:$name,
         human:{profile:{givenName:"Test",familyName:"Operator"},email:{email:"operator@example.invalid",isVerified:true},
           idpLinks:[{idpId:"approved-provider",userId:"1234",userName:"fictional-owner"}]}}' <<<"$2" >/dev/null || fail 'unexpected portal operator creation request'
       [[ $(holds "$ADMIN_EMAIL") == '[]' ]] || fail 'HTTP 409: the username is taken'
-      printf 'create %s\n' "$ADMIN_EMAIL" >>"$state/writes"
       printf '%s' "$ADMIN_EMAIL" >"$state/operator"
       jq -nc --arg id "$portal_operator_id" '{id:$id}'
       ;;
@@ -249,37 +258,45 @@ connect() {
 		freeName = "rename admin-user ned\n"
 		takeName = "rename 02bf754c-559b-486d-83f7-ed89cfc38d08 operator@example.invalid\n"
 		create   = "create operator@example.invalid\n"
+		identity = "the portal operator account does not match the declared identity"
+		taken    = "another account already signs in as the portal operator's email address"
 	)
+	// writes lists every write the script attempted, refused ones included; refusal
+	// is the message a failing run must end with, and empty for a run that succeeds.
 	for _, tt := range []struct {
-		mode, operator, admin, writes string
-		ok                            bool
+		mode, operator, admin, writes, refusal string
 	}{
-		{"new", "", "ned", create, true},
-		{"new-under-the-administrators-name", "", email, freeName + create, true},
-		{"existing", email, "ned", "", true},
-		{"existing-different-case", "Operator@Example.invalid", "ned", takeName, true},
-		{"legacy-name", legacy, email, freeName + takeName, true},
-		{"legacy-name-already-free", legacy, "ned", takeName, true},
-		{"held-by-another", legacy, "ned", "", false},
-		{"admin-rename-ignored", legacy, email, freeName, false},
-		{"operator-rename-ignored", legacy, "ned", takeName, false},
-		{"customer-org", email, "ned", "", false},
+		{"new", "", "ned", create, ""},
+		{"new-under-the-administrators-name", "", email, freeName + create, ""},
+		{"existing", email, "ned", "", ""},
+		{"existing-different-case", "Operator@Example.invalid", "ned", takeName, ""},
+		{"legacy-name", legacy, email, freeName + takeName, ""},
+		{"legacy-name-already-free", legacy, "ned", takeName, ""},
+		{"held-by-another", legacy, "ned", "", taken},
+		{"holder-without-id", legacy, "ned", "", taken},
+		{"administrators-name-held-by-another", legacy, email, freeName, "HTTP 409: the username is taken"},
+		{"admin-rename-ignored", legacy, email, freeName, "the administrator did not take the sign-in name ned"},
+		{"operator-rename-ignored", legacy, "ned", takeName, identity},
+		{"customer-org", email, "ned", "", "the portal operators organization must be isolated"},
 		// Every identity refusal below would otherwise rename: it must stop the run before any write.
-		{"foreign-user", legacy, email, "", false},
-		{"inactive-operator", legacy, email, "", false},
-		{"unverified-operator", legacy, email, "", false},
-		{"wrong-link", email, "ned", "", false},
-		{"wrong-link-before-renames", legacy, email, "", false},
-		{"unverified-email", "", "ned", "", false},
-		{"unverified-email-before-renames", "", email, "", false},
+		{"foreign-user", legacy, email, "", identity},
+		{"inactive-operator", legacy, email, "", identity},
+		{"unverified-operator", legacy, email, "", identity},
+		{"wrong-link", email, "ned", "", "the portal operator GitHub link does not match the declared identity"},
+		{"wrong-link-before-renames", legacy, email, "", "the portal operator GitHub link does not match the declared identity"},
+		{"unverified-email", "", "ned", "", "the existing administrator address is not verified"},
+		{"unverified-email-before-renames", "", email, "", "the existing administrator address is not verified"},
 	} {
 		t.Run(tt.mode, func(t *testing.T) {
 			state := t.TempDir()
 			cmd := exec.Command("bash", "-s", "--", tt.mode, state, tt.operator, tt.admin)
 			cmd.Stdin = strings.NewReader(harness + script + "\nprepare_portal_operator approved-provider\n")
 			output, err := cmd.CombinedOutput()
-			if (err == nil) != tt.ok {
-				t.Fatalf("expected success=%t, got %v: %s", tt.ok, err, output)
+			if tt.refusal == "" && err != nil {
+				t.Fatalf("expected success, got %v: %s", err, output)
+			}
+			if tt.refusal != "" && (err == nil || strings.TrimSpace(string(output)) != tt.refusal) {
+				t.Fatalf("expected the refusal %q, got %v: %s", tt.refusal, err, output)
 			}
 			writes, err := os.ReadFile(filepath.Join(state, "writes"))
 			if err != nil {
