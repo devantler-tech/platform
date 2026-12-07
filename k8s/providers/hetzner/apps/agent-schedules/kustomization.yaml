@@ -16,37 +16,10 @@ configMapGenerator:
           # failed call.
           PATH="/tools:$PATH"
           api=kagent-controller.kagent.svc.cluster.local:8083
-          # Existing schedules keep their original owner: kagent lists and
-          # deletes only the caller's own. The retired canary's schedule
-          # belongs to the projected Kubernetes workload identity, so its
-          # deletion uses that identity.
-          token_file=$(printenv KAGENT_TOKEN_FILE || true)
-          scheduler_user=$(printenv KAGENT_SCHEDULER_USER || true)
-          header=$(printf 'Authorization: Bearer $%s' '{KAGENT_INVOCATION_TOKEN}')
-          rpc() {
-            if [ -z "$token_file" ]; then
-              grpcurl "$@"
-              return
-            fi
-            token=$(cat "$token_file") || return 1
-            case "$token" in
-              ''|*[!A-Za-z0-9._-]*) return 1 ;;
-            esac
-            # grpcurl expands the placeholder without exposing the token in argv.
-            KAGENT_INVOCATION_TOKEN=$token grpcurl -expand-headers -rpc-header "$header" "$@"
-          }
-          if [ -n "$token_file$scheduler_user" ]; then
-            if [ -z "$token_file" ] || [ -z "$scheduler_user" ] ||
-              ! caller=$(printf '{}\n' | rpc -plaintext -max-time 10 -d @ \
-                "$api" kagent.api.v1.SystemService/GetCurrentUser 2>/dev/null) ||
-              ! printf '%s\n' "$caller" | jq -e --arg user "$scheduler_user" \
-                '.claims.username == $user' >/dev/null; then
-              printf '%s\n' 'Kagent could not verify the configured scheduler identity' >&2
-              exit 1
-            fi
-          fi
+          # kagent lists and deletes only the caller's own schedules, so every
+          # schedule here belongs to the caller this Job always uses.
           call() {
-            rpc -plaintext -emit-defaults -max-time 30 -d @ \
+            grpcurl -plaintext -emit-defaults -max-time 30 -d @ \
               "$api" "kagent.api.v1.ScheduledRunService/$1"
           }
           # Read the terminal status of at most two recent failed tasks. Keep
@@ -60,7 +33,7 @@ configMapGenerator:
                 category=$(
                   request=$(jq -cn --arg tenant "$AGENT_NAMESPACE/$AGENT_NAME" --arg id "$task_id" \
                     '{tenant: $tenant, id: $id, historyLength: 0}') || exit 1
-                  task=$(printf '%s\n' "$request" | rpc -plaintext -max-time 10 -H a2a-version:1.0 -d @ \
+                  task=$(printf '%s\n' "$request" | grpcurl -plaintext -max-time 10 -H a2a-version:1.0 -d @ \
                     "$api" lf.a2a.v1.A2AService/GetTask 2>/dev/null) || exit 1
                   printf '%s\n' "$task" | jq -er --arg task "$task_id" --arg session "$session_id" '
                     def classify:
@@ -111,7 +84,7 @@ configMapGenerator:
               "\($verb) scheduled run \(.id): \(.config.schedule) \(.config.timeZone), paused \(.config.paused), next \(.nextExecutionTime // "none")"'
             report_receipts "$schedule_id"
           }
-          # Every schedule of that user, across pages.
+          # Every schedule of the caller, across pages.
           runs='[]'
           token=''
           while :; do
