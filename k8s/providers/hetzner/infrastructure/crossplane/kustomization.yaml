@@ -9,6 +9,7 @@ resources:
   - provider-upjet-unifi.yaml
   - provider-vault.yaml
   - provider-umami.yaml
+  - provider-healthchecks.yaml
   - deployment-runtime-config.yaml
   - deployment-runtime-config-family-aws.yaml
   - deployment-runtime-config-aws-iam.yaml
@@ -16,9 +17,11 @@ resources:
   - deployment-runtime-config-upjet-unifi.yaml
   - deployment-runtime-config-vault.yaml
   - deployment-runtime-config-umami.yaml
+  - deployment-runtime-config-healthchecks.yaml
   - managed-resource-activation-policy.yaml
   - managed-resource-activation-policy-arc.yaml
   - managed-resource-activation-policy-aws.yaml
   - managed-resource-activation-policy-unifi.yaml
   - managed-resource-activation-policy-vault.yaml
   - managed-resource-activation-policy-umami.yaml
+  - managed-resource-activation-policy-healthchecks.yaml

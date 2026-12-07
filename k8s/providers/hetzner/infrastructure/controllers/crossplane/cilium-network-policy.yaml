@@ -44,6 +44,9 @@ spec:
     #     account's existing region (platform#5481).
     #   api.ui.com — the UniFi Cloud Connector endpoint used by
     #     provider-upjet-unifi for every managed-resource request.
+    #   healthchecks.io — the Healthchecks Management API used by
+    #     devantler-tech-provider-healthchecks for the external uptime check
+    #     (platform#7310).
     - toFQDNs:
         - matchName: "ghcr.io"
         - matchName: "pkg-containers.githubusercontent.com"
@@ -54,6 +57,7 @@ spec:
         - matchName: "iam.amazonaws.com"
         - matchName: "email.eu-central-1.amazonaws.com"
         - matchName: "api.ui.com"
+        - matchName: "healthchecks.io"
       toPorts:
         - ports:
             - port: "443"
@@ -83,6 +87,7 @@ spec:
               - matchName: "iam.amazonaws.com"
               - matchName: "email.eu-central-1.amazonaws.com"
               - matchName: "api.ui.com"
+              - matchName: "healthchecks.io"
               - matchPattern: "*.cluster.local"
     # OpenBao's API, for upbound-provider-vault's policy management
     # (platform#7304). In-cluster because the public OpenBao route is

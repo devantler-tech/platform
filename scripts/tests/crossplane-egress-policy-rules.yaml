@@ -64,7 +64,8 @@ rules:
                 {'matchName': 'sts.eu-central-1.amazonaws.com'},
                 {'matchName': 'iam.amazonaws.com'},
                 {'matchName': 'email.eu-central-1.amazonaws.com'},
-                {'matchName': 'api.ui.com'}
+                {'matchName': 'api.ui.com'},
+                {'matchName': 'healthchecks.io'}
               ],
               'toPorts': [{'ports': [
                 {'port': '443', 'protocol': 'TCP'}
@@ -90,6 +91,7 @@ rules:
                   {'matchName': 'iam.amazonaws.com'},
                   {'matchName': 'email.eu-central-1.amazonaws.com'},
                   {'matchName': 'api.ui.com'},
+                  {'matchName': 'healthchecks.io'},
                   {'matchPattern': '*.cluster.local'}
                 ]}
               }]
