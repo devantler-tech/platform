@@ -89,7 +89,7 @@ case "${1}" in
           --argjson signature_generation "${signature_generation}" '
           {metadata:{generation:1}, spec:{url:"oci://ghcr.io/devantler-tech/platform/manifests",
             verify:{provider:(if $test=="blocked-unverified-protection" or
-              $test=="blocked-infrastructure-unverified-protection" then "generic" else "cosign" end)}},
+              $test=="blocked-infrastructure-unverified-protection" or $test=="blocked-infrastructure-health-unverified-protection" then "generic" else "cosign" end)}},
             status:{observedGeneration:1, artifact:{revision:$revision},
             conditions:[{type:"SourceVerified",status:$signature,observedGeneration:$signature_generation},
                         {type:"Ready",status:"True",observedGeneration:1}]}}'
@@ -119,12 +119,67 @@ case "${1}" in
                 (if $test=="missing-store" and $stage=="infrastructure" then
                   {id:"agentic-engineer_role-store__Service"}
                 elif ($test=="previous-owner-protection" or $test=="apps-duplicate-existing-protection" or
-                  $test=="blocked-duplicate-protection" or $test=="blocked-infrastructure-duplicate-protection") and $stage=="apps" then
+                  $test=="blocked-duplicate-protection" or $test=="blocked-infrastructure-duplicate-protection" or $test=="blocked-infrastructure-health-duplicate-protection") and $stage=="apps" then
                   {id:"agentic-engineer_claude_api.kagent.dev_Harness"}
                 elif ($test|endswith("protection")) and $stage=="infrastructure" then
                   {id:"agentic-engineer_claude_api.kagent.dev_Harness"}
                 else empty end)]}}} |
-            if ($test|startswith("blocked-infrastructure-")) then
+            if ($test|startswith("blocked-infrastructure-health-")) then
+              # Infrastructure applied this revision, then failed or is retrying its health check;
+              # apps waits for it at the revision both last applied (7 December 2026).
+              "latest@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as $prior |
+              (if $test=="blocked-infrastructure-health-other-revision-protection"
+                then "latest@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                else $revision end) as $checked |
+              "Running health checks for revision \($checked) with a timeout of 30m0s" as $running |
+              if $stage=="infrastructure-controllers" then
+                if $test=="blocked-infrastructure-health-stale-controller-protection" then
+                  .status.lastAppliedRevision=$prior
+                else . end
+              elif $stage=="infrastructure" then
+                .spec.dependsOn=(if $test=="blocked-infrastructure-health-no-dependency-protection"
+                  then [] else [{name:"infrastructure-controllers"}] end) |
+                .status.lastAppliedRevision=(if $test=="blocked-infrastructure-health-other-prior-protection"
+                  then "latest@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" else $prior end) |
+                .status.lastAttemptedRevision=(if $test=="blocked-infrastructure-health-unattempted-protection"
+                  then $prior else $revision end) |
+                .status.conditions=(
+                  if ($test|startswith("blocked-infrastructure-health-failed-")) then [
+                    {type:"Ready",status:"False",reason:"HealthCheckFailed",observedGeneration:2,
+                      message:"health check failed after 30m0s: timeout waiting for: [Agent/example/example status: InProgress]"},
+                    {type:"Healthy",status:"False",reason:"HealthCheckFailed",observedGeneration:2,
+                      message:"health check failed after 30m0s"}]
+                  else [
+                    {type:"Reconciling",status:"True",reason:"Progressing",observedGeneration:2,message:$running},
+                    {type:"Ready",status:"Unknown",reason:"Progressing",observedGeneration:2,
+                      message:"Reconciliation in progress"},
+                    (if $test=="blocked-infrastructure-health-applying-protection" then
+                      {type:"Healthy",status:"False",reason:"HealthCheckFailed",observedGeneration:2,
+                        message:"timeout waiting for: [Agent/example/example status: InProgress]"}
+                    else
+                      {type:"Healthy",status:"Unknown",reason:"Progressing",message:$running,
+                        observedGeneration:(if $test=="blocked-infrastructure-health-stale-protection" then 1 else 2 end)}
+                    end)] end)
+              else
+                .spec.dependsOn=[{name:(if $test=="blocked-infrastructure-health-wrong-dependency-protection"
+                  then "infrastructure-controllers" else "infrastructure" end)}] |
+                .status.lastAppliedRevision=$prior |
+                .status.observedGeneration=(if $test=="blocked-infrastructure-health-apps-new-generation-protection"
+                  then 1 else .status.observedGeneration end) |
+                .status.lastAttemptedRevision=(if $test=="blocked-infrastructure-health-apps-attempted-protection"
+                  then $revision
+                  elif $test=="blocked-infrastructure-health-mixed-prior-protection"
+                  then "latest@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                  else $prior end) |
+                .status.conditions=(if $test=="blocked-infrastructure-health-apps-ready-protection" then
+                  [{type:"Ready",status:"True",observedGeneration:2,reason:"ReconciliationSucceeded",
+                    message:"Applied revision: \($prior)"}]
+                  else [{type:"Ready",status:"False",observedGeneration:2,
+                    reason:(if $test=="blocked-infrastructure-health-apps-other-reason-protection"
+                      then "ReconciliationFailed" else "DependencyNotReady" end),
+                    message:"dependency '"'"'flux-system/infrastructure'"'"' is not ready"}] end)
+              end
+            elif ($test|startswith("blocked-infrastructure-")) then
               "latest@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as $prior |
               if $stage=="infrastructure-controllers" then
                 if $test=="blocked-infrastructure-stale-controller-protection" then
@@ -166,6 +221,24 @@ case "${1}" in
                     observedGeneration:(if $test=="blocked-controller-health-stale-protection" then 1 else 2 end)}]
                 end
               else . end
+            elif $stage=="apps" and ($test|startswith("apps-health-checking-")) then
+              # A retry at the same revision: Flux applied and recorded the inventory and now runs
+              # its health checks. While the retry is still applying, Healthy keeps the last failure.
+              (if $test=="apps-health-checking-other-revision-existing-protection"
+                then "latest@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                else $revision end) as $checked |
+              "Running health checks for revision \($checked) with a timeout of 30m0s" as $running |
+              .status.conditions=[
+                {type:"Reconciling",status:"True",reason:"ProgressingWithRetry",observedGeneration:2,message:$running},
+                {type:"Ready",status:"Unknown",reason:"Progressing",observedGeneration:2,
+                  message:"Reconciliation in progress"},
+                (if $test=="apps-health-checking-applying-existing-protection" then
+                  {type:"Healthy",status:"False",reason:"HealthCheckFailed",observedGeneration:2,
+                    message:"timeout waiting for: [User/example/example status: InProgress]"}
+                else
+                  {type:"Healthy",status:"Unknown",reason:"Progressing",message:$running,
+                    observedGeneration:(if $test=="apps-health-checking-stale-existing-protection" then 1 else 2 end)}
+                end)]
             else . end))}'
         ;;
       *' get configmap longhorn-v2-codex-sign-in '*)
@@ -286,11 +359,36 @@ verify before-publish apps-health-failed-existing-protection
 verify after-reconcile already-released-protection
 verify before-publish apps-new-generation-existing-protection
 verify after-reconcile already-released-protection
+verify before-publish apps-health-checking-existing-protection
+verify after-reconcile already-released-protection
 for bad in apps-health-failed-release-protection apps-health-failed-new-store apps-stale-existing-protection \
   apps-unobserved-existing-protection apps-apply-failed-existing-protection apps-duplicate-existing-protection \
-  apps-stale-source-existing-protection apps-stale-infrastructure-existing-protection; do
+  apps-stale-source-existing-protection apps-stale-infrastructure-existing-protection \
+  apps-health-checking-applying-existing-protection apps-health-checking-other-revision-existing-protection \
+  apps-health-checking-stale-existing-protection; do
   if verify before-publish "${bad}"; then
     printf 'Accepted invalid ownership evidence while Apps was unhealthy: %s\n' "${bad}" >&2
+    exit 1
+  fi
+done
+
+# Infrastructure applied this revision, then failed or is retrying its health check, while apps waits
+# at the revision both last applied. Every recovery deploy stopped here on 7 December 2026.
+verify before-publish blocked-infrastructure-health-failed-protection
+verify after-reconcile already-released-protection
+verify before-publish blocked-infrastructure-health-checking-protection
+verify after-reconcile already-released-protection
+for bad in blocked-infrastructure-health-applying-protection blocked-infrastructure-health-other-revision-protection \
+  blocked-infrastructure-health-stale-protection blocked-infrastructure-health-unattempted-protection \
+  blocked-infrastructure-health-other-prior-protection blocked-infrastructure-health-no-dependency-protection \
+  blocked-infrastructure-health-stale-controller-protection blocked-infrastructure-health-apps-attempted-protection \
+  blocked-infrastructure-health-mixed-prior-protection blocked-infrastructure-health-apps-ready-protection \
+  blocked-infrastructure-health-apps-other-reason-protection blocked-infrastructure-health-apps-new-generation-protection \
+  blocked-infrastructure-health-wrong-dependency-protection blocked-infrastructure-health-duplicate-protection \
+  blocked-infrastructure-health-unverified-protection blocked-infrastructure-health-still-protected-protection \
+  blocked-infrastructure-health-missing-store; do
+  if verify before-publish "${bad}"; then
+    printf 'Accepted invalid ownership evidence while Infrastructure was unhealthy: %s\n' "${bad}" >&2
     exit 1
   fi
 done

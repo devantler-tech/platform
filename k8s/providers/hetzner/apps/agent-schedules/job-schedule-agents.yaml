@@ -1,11 +1,13 @@
 ---
-# The Claude subscription's schedules: an Agentic Engineer run every three hours and
-# two Agent Improver runs a day, through the reconciler (kustomization.yaml). A run starts
-# only while the lane's switch issue is open (infrastructure/agents/claude-subscription).
+# The schedules of every provider's Agentic Engineer and Agent Improver Agents but
+# the API-credit lane's (job-schedule.yaml), through the reconciler
+# (kustomization.yaml): for each provider an Agentic Engineer run every three hours
+# and two Agent Improver runs a day. A subscription run starts only while its
+# switch issue is open (infrastructure/agents/claude-subscription).
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: claude-subscription-schedules
+  name: agent-schedules
   namespace: agentic-engineer
   annotations:
     kustomize.toolkit.fluxcd.io/force: enabled
@@ -60,9 +62,10 @@ spec:
               value: agentic-engineer
             - name: TIME_ZONE
               value: Europe/Copenhagen
-            # A run has no time limit, as on the API-credit lane: the plan's own
-            # limits stop it. kagent requires a deadline and cancels a run that
-            # passes it, so it is set to ten years, which no run reaches.
+            # A run has no time limit, as on the API-credit lane: the plan's limits
+            # or the API project's hard limit stop it. kagent requires a deadline
+            # and cancels a run that passes it, so it is set to ten years, which no
+            # run reaches.
             - name: EXECUTION_TIMEOUT
               value: 315360000s
             # name|Agent|schedule|paused. The subscription shares the account's
@@ -71,6 +74,10 @@ spec:
             # Engineer every three hours and the Improver twice a day
             # (maintainer decision, 2026-12-06). It moves to the Claude row of
             # the cadence table once a run skips itself when ahead of the week.
+            # The OpenAI API runs at the same pace until its runs show what they
+            # cost, halfway between the subscription's runs: both providers'
+            # Agents of a role share its memory, and a run waits while the
+            # other holds it.
             # "absent" deletes a schedule whose Agent was replaced: the
             # reconciler never moves one to another Agent.
             - name: SCHEDULE_ENTRIES
@@ -80,6 +87,8 @@ spec:
                 claude-agent-improver|agent-improver-claude|0 0,6,12,18 * * *|absent
                 agentic-engineer-claude-subscription|agentic-engineer-claude-subscription|50 */3 * * *|false
                 agent-improver-claude-subscription|agent-improver-claude-subscription|0 6,18 * * *|false
+                agentic-engineer-openai-api|agentic-engineer-openai-api|20 2,5,8,11,14,17,20,23 * * *|false
+                agent-improver-openai-api|agent-improver-openai-api|0 9,21 * * *|false
             - name: JOB_UID
               valueFrom:
                 fieldRef:
@@ -92,12 +101,12 @@ spec:
               while IFS='|' read -r entry agent schedule paused; do
                 [ -n "$entry" ] || continue
                 case "$agent" in
-                  agentic-engineer-*) role='Agentic Engineer' ;;
-                  agent-improver-*) role='Agent Improver' ;;
+                  agentic-engineer-*) role='Agentic Engineer' id=agentic-engineer ;;
+                  agent-improver-*) role='Agent Improver' id=agent-improver ;;
                   *) echo "no role for Agent $agent" >&2; exit 1 ;;
                 esac
                 prompt="Scheduled run of the devantler-tech $role: kagent schedule \`$entry\`,
-              Agent \`$agent\`. Follow your role as this scheduled run, as AGENTS.md in
+              Agent \`$agent\`. Follow your role, \`$id\`, as this scheduled run, as AGENTS.md in
               the monorepo and its cadence guide say for this schedule; the role is not
               repeated here. Your native memory is the folder named by LANE_MEMORY_DIR,
               in the legacy layout of the durable-memory guide: the harness restores it
@@ -129,6 +138,58 @@ spec:
             - name: schedule
               mountPath: /schedule
               readOnly: true
+        - name: api-state-canary
+          image: docker.io/badouralix/curl-jq:latest@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "/schedule/reconcile-schedule.sh"]
+          env:
+            - name: NAME
+              value: claude-api-improver-state-canary
+            - name: AGENT_NAMESPACE
+              value: agentic-engineer
+            - name: AGENT_NAME
+              value: agent-improver-claude-api
+            - name: SCHEDULE
+              value: "0 0 1 1 *"
+            - name: TIME_ZONE
+              value: UTC
+            - name: PAUSED
+              value: "true"
+            - name: EXECUTION_TIMEOUT
+              value: 180s
+            - name: PROMPT
+              value: "Reply with CLAUDE_API_STATE_CANARY_OK exactly. Do not use any tools."
+            - name: KAGENT_TOKEN_FILE
+              value: /invocation/token
+            - name: KAGENT_SCHEDULER_USER
+              value: system:serviceaccount:agentic-engineer:schedule
+            - name: REQUEST_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['batch.kubernetes.io/controller-uid']
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tools
+              mountPath: /tools
+              readOnly: true
+            - name: schedule
+              mountPath: /schedule
+              readOnly: true
+            - name: invocation-token
+              mountPath: /invocation
+              readOnly: true
       volumes:
         - name: tools
           emptyDir:
@@ -136,3 +197,10 @@ spec:
         - name: schedule
           configMap:
             name: kagent-schedule-reconciler
+        - name: invocation-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: kagent-invocation
+                  expirationSeconds: 600
+                  path: token
