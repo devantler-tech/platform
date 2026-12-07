@@ -140,12 +140,14 @@ stays quiet by design, exactly as the old Alertmanager did.
   without any alert; the one `Completed` backup was a week from expiring when
   it was noticed (#7335).
   `bases/components/coroot-velero-backup-result-alert/cron-job-velero-backup-result-alert.yaml`
-  runs daily at 07:30 UTC, about five hours after the 02:17 schedule and past
-  Velero's four-hour file-system backup timeout. It alerts when the newest
+  runs daily at 11:00 UTC, almost nine hours after the 02:17 schedule and past
+  Velero's own limits for a backup (four hours for file-system volumes and
+  four for the asynchronous data uploads). It alerts when the newest
   `velero-daily-full` backup is anything but `Completed` with no errors,
   including still running, and when that backup is 26 hours old or there is
   none, because the schedule did not run. Each alert names the newest good
-  backup and when it expires: after that a rebuild has no full backup to restore.
+  unexpired backup and when it expires: after that a rebuild has no full backup
+  to restore.
   It repeats daily until a backup completes. Its cross-namespace Role is limited
   to `list` on `backups.velero.io` in `velero`, and `cronjob-failure-alert`
   reports a run of it that fails or stops finishing.

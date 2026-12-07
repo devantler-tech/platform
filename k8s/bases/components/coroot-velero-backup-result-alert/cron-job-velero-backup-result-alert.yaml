@@ -8,10 +8,11 @@
 # failed pod or Job behind. By the time someone looked, the one Completed backup
 # was a week from expiring (#7335).
 #
-# The check runs once a day at 07:30 UTC, about five hours after the 02:17
-# schedule. The slowest recent backup took 4h10m, and Velero gives up on a
-# file-system volume after four hours (its default fs-backup-timeout), so a
-# backup still running then is stuck. A backup older than STALE_SECONDS (26
+# The check runs once a day at 11:00 UTC, almost nine hours after the 02:17
+# schedule. Velero allows a file-system volume four hours (fs-backup-timeout)
+# and the asynchronous data uploads another four (itemOperationTimeout), so a
+# backup still running then has outlived Velero's own limits; recent backups
+# took 34 minutes to 4h10m. A backup older than STALE_SECONDS (26
 # hours) means the schedule did not run. Every alert also names the newest
 # good backup and when it expires: after that a rebuild has no full backup.
 # A finding repeats daily until a backup completes, like the other webhook
@@ -37,18 +38,20 @@ metadata:
     # The parent Kustomization runs Flux substitution, which would blank them.
     kustomize.toolkit.fluxcd.io/substitute: disabled
 spec:
-  schedule: "30 7 * * *"
+  schedule: "0 11 * * *"
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   # A daily check: still run it if the controller was briefly unavailable at
-  # 07:30, instead of skipping that day.
+  # 11:00, instead of skipping that day.
   startingDeadlineSeconds: 3600
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 1
   jobTemplate:
     spec:
       backoffLimit: 0
-      activeDeadlineSeconds: 180
+      # Room for scheduling and the image pull on top of the API read (at most
+      # about 90 seconds) and the webhook delivery (about 66).
+      activeDeadlineSeconds: 300
       template:
         metadata:
           labels:
@@ -124,7 +127,7 @@ spec:
                   # timeouts, connection errors and the statuses --retry calls
                   # transient (408, 429, 500, 502, 503, 504) are retried; a 403
                   # fails at once. No retry starts after 70 seconds, which leaves
-                  # the webhook delivery room within the Job's 180-second deadline.
+                  # the webhook delivery room within the Job's 300-second deadline.
                   code=$(curl -sS --max-time 20 --retry 3 --retry-delay 2 --retry-max-time 70 \
                     --retry-connrefused --retry-all-errors \
                     -o /tmp/body -w '%{http_code}' \

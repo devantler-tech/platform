@@ -84,7 +84,11 @@ pass 'cronjob-failure-alert reports a failed or stalled check'
 
 [ "$(yq eval '.metadata.annotations["kustomize.toolkit.fluxcd.io/substitute"]' "$manifest")" = disabled ] ||
   fail 'CronJob must disable Flux substitution for its shell variables'
-[ "$(yq eval '.spec.schedule' "$manifest")" = '30 7 * * *' ] || fail 'the check must run daily at 07:30'
+# 11:00 is past Velero's own limits for the 02:17 backup (4h file-system
+# volumes, 4h asynchronous data uploads), so a backup still running is stuck.
+[ "$(yq eval '.spec.schedule' "$manifest")" = '0 11 * * *' ] || fail 'the check must run daily at 11:00'
+[ "$(yq eval '.spec.jobTemplate.spec.activeDeadlineSeconds' "$manifest")" -ge 300 ] ||
+  fail 'the Job deadline must leave room for scheduling, the API retries and the delivery retries'
 [ "$(yq eval '.spec.timeZone' "$manifest")" = Etc/UTC ] || fail 'the check schedule must be in UTC, like the backup schedule'
 [ "$(env_value SCHEDULE_NAME)" = "$schedule" ] || fail "the check must read the ${schedule} backups"
 [ "$(env_value STALE_SECONDS)" = "$stale_seconds" ] || fail 'a missing nightly backup must alert after 26 hours'
@@ -105,7 +109,7 @@ pass 'schedule, scope and webhook handling are pinned'
 
 work_root="$(mktemp -d /tmp/velero-backup-result-alert.XXXXXXXXXX)"
 trap 'rm -rf "$work_root"' EXIT
-readonly now_epoch=1796369400 # 2026-12-04T07:30:00Z
+readonly now_epoch=1796382000 # 2026-12-04T11:00:00Z
 
 iso() { jq -rn --argjson t "$1" '$t | todateiso8601'; }
 
@@ -258,9 +262,9 @@ for shell in bash sh; do
   dir="$(setup_scenario "running-${shell}" "$real_webhook")"
   {
     backup velero-daily-full-good Completed 0 $((day + 5 * 3600))
-    backup velero-daily-full-newest InProgress 0 $((5 * 3600))
+    backup velero-daily-full-newest InProgress 0 $((8 * 3600 + 43 * 60))
   } | backup_list >"${dir}/api.body"
-  expect_alert "$dir" "$shell" 'a backup still running five hours after it started alerts' \
+  expect_alert "$dir" "$shell" 'a backup still running at 11:00, past the limits Velero sets itself, alerts' \
     '`velero-daily-full-newest` is InProgress' '`velero-daily-full-good`'
 
   dir="$(setup_scenario "no-phase-${shell}" "$real_webhook")"
