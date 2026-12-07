@@ -123,12 +123,12 @@ func TestContentsReadRefusalsNameTheStepAndTheKind(t *testing.T) {
 		kind   string
 		is     error
 	}{
-		"late answer": {func(http.ResponseWriter, *http.Request) { time.Sleep(time.Second) }, "timeout", errMailboxTransport},
+		"late answer": {func(http.ResponseWriter, *http.Request) { time.Sleep(2 * time.Second) }, "timeout", errMailboxTransport},
 		"late body": {func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Length", "10")
 			_, _ = w.Write([]byte("x"))
 			_ = http.NewResponseController(w).Flush()
-			time.Sleep(time.Second)
+			time.Sleep(2 * time.Second)
 		}, "timeout", errMailboxResponse},
 		"cut body": {func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Length", "10")
@@ -146,12 +146,14 @@ func TestContentsReadRefusalsNameTheStepAndTheKind(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Only the late answers need a short timeout. Reading a 4 MiB answer
-			// can take longer than that under the race detector on a busy runner,
-			// which turns the expected limit refusal into a timeout.
+			// Only the late answers need a short timeout, and it leaves a wide margin
+			// on both sides: the late body's headers must arrive within it, and both
+			// late answers wait twice as long. Under the race detector on a busy
+			// runner, a 200 ms timeout turned a 4 MiB answer's limit refusal into a
+			// timeout.
 			timeout := 10 * time.Second
 			if test.kind == "timeout" {
-				timeout = 200 * time.Millisecond
+				timeout = time.Second
 			}
 			client.account, client.http.Timeout = "company-account", timeout
 			_, err = client.contents(t.Context())
