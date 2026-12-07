@@ -227,11 +227,12 @@ spec:
               subjectRegExp: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-alert-publisher\.yaml@refs/heads/main$
     # Crossplane provider packages (provider-upjet-*, and the native
     # provider-umami and provider-healthchecks named exactly, monorepo#5328):
-    # the crossplane-contrib
-    # reusable publish workflow they use cannot sign, so each provider repo
-    # attaches the keyless signature in its own publish-provider-package.yml
-    # follow-up job (provider-upjet-unifi#12), which is the workflow identity
-    # Fulcio certifies. Their package-runtime Deployments run the package
+    # each provider repo attaches the keyless signature in a follow-up job of
+    # its own publish-provider-package.yml, which is the workflow identity
+    # Fulcio certifies. The upjet providers build with the crossplane-contrib
+    # reusable publish workflow, which cannot sign (provider-upjet-unifi#12);
+    # the native providers build in a job of that same file, which does not
+    # sign either. Their package-runtime Deployments run the package
     # image itself, so without this identity every devantler-tech provider
     # pod is denied at admission (observed on prod 2026-07-02:
     # provider-upjet-unifi stuck 0/1, the whole UniFi Crossplane migration
