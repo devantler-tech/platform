@@ -214,7 +214,16 @@ bootstrap. On a fresh cluster:
    apps' policies and sign-in roles, the Database secrets engine, and the
    maintainer's sign-in through Dex.
 
-No manual steps required.
+No manual steps required, except in one case.
+
+> **If the `oidc` AuthBackend never becomes Ready** and its error says the
+> path is already in use: the provider enabled the sign-in method but could
+> not write its config, usually because Dex's discovery URL was not reachable
+> yet. The provider reads a method without config as missing, so it keeps
+> trying to enable it again, and the `apps` layer's health check fails. Once
+> `https://dex.<domain>` answers, disable the empty method once with an admin
+> token (`bao auth disable oidc`). The provider then creates it again with its
+> config, and the `admin` role after it.
 
 > **Note**: The Docker provider's platform CA key pair is not stored in
 > OpenBao. cert-manager auto-generates it via a self-signed CA Certificate

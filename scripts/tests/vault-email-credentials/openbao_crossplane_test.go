@@ -190,7 +190,9 @@ func crossplaneSecretsEngines(t *testing.T) (map[string]bool, []string) {
 			isKind(document, "jwt", "AuthBackend"), isKind(document, "jwt", "AuthBackendRole"):
 			// crossplaneOpenBao and crossplaneSignInMethods read these.
 			continue
-		case strings.Contains(document.APIVersion, ".vault.m.upbound.io/"):
+		case strings.Contains(document.APIVersion, ".vault.m.upbound.io/"), strings.Contains(document.APIVersion, ".vault.upbound.io/"):
+			// Namespaced kinds this check does not read, and every
+			// cluster-scoped kind, which the platform does not use.
 			t.Fatalf("%s: %s %s is a kind this check does not read; teach it the OpenBao path the kind writes", document.resource, document.Kind, document.Metadata.Name)
 		default:
 			continue
@@ -294,22 +296,33 @@ func crossplaneSignInMethods(t *testing.T) (map[string]bool, map[string][]string
 	return methods, rolePolicies, capabilities
 }
 
+// commandPosition matches the start of an OpenBao CLI command (`bao`, or its
+// `vault` alias) wherever the shell would run one: at the start of a line,
+// after `;`, `&&`, `||`, `|`, `(`, `$(` or a backtick, after `if`, `elif`,
+// `then`, `do` or `!`, and after variable assignments such as `VAR=x bao`.
+// A command inside a comment or a quoted string does not match.
+const commandPosition = `(?m)(?:^|[;&|(` + "`" + `])\s*(?:(?:if|elif|then|do|!)\s+)*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:bao|vault)\s+`
+
+// pathEnd matches where a path named in a command ends: a slash, a quote,
+// whitespace, a shell separator or the end of the line.
+const pathEnd = `(?:/|["'\s;&|)` + "`" + `]|$)`
+
 // jobSignInCommands returns every command in command position that enables,
 // tunes, disables, moves or writes one of the given sign-in methods or a path
 // inside it, so a method Crossplane manages keeps one writer. A command
 // continued with a backslash is read whole.
 func jobSignInCommands(configuration string, methods map[string]bool) []string {
 	configuration = strings.ReplaceAll(configuration, "\\\n", " ")
-	command := regexp.MustCompile(`(?m)^\s*(?:(?:if|elif|then|!)\s+)*bao\s+(write|delete|auth\s+(?:enable|tune|disable|move))\b(.*)$`)
+	command := regexp.MustCompile(commandPosition + `(write|delete|auth\s+(?:enable|tune|disable|move))\b(.*)$`)
 	var found []string
 	for _, match := range command.FindAllStringSubmatch(configuration, -1) {
 		for method := range methods {
 			quoted := regexp.QuoteMeta(method)
 			// A path that names the method, in any API spelling.
-			named := `(?:^|[\s"'=])(?:sys/(?:mounts/)?)?auth/` + quoted + `(?:/|["'\s]|$)`
+			named := `(?:^|[\s"'=])(?:sys/(?:mounts/)?)?auth/` + quoted + pathEnd
 			if strings.HasPrefix(match[1], "auth") {
 				// `bao auth enable oidc`, `-path=oidc`, `bao auth tune oidc/`.
-				named += `|(?:^|[\s"'=])` + quoted + `(?:/|["'\s]|$)`
+				named += `|(?:^|[\s"'=])` + quoted + pathEnd
 			}
 			if regexp.MustCompile(named).MatchString(match[2]) {
 				found = append(found, strings.TrimSpace(match[0]))
@@ -332,6 +345,11 @@ func TestJobSignInCommandsFindsEveryCommandOnAManagedMethod(t *testing.T) {
 		"  bao write sys/auth/oidc type=oidc\n",
 		"  bao write sys/mounts/auth/oidc/tune listing_visibility=hidden\n",
 		"  bao delete auth/oidc/role/admin\n",
+		"  OUT=$(bao write auth/oidc/config oidc_client_id=x)\n",
+		"  true && bao auth enable oidc\n",
+		"  BAO_TOKEN=x bao auth tune -listing-visibility=unauth oidc/\n",
+		"  vault write auth/oidc/role/admin user_claim=email\n",
+		"  for i in 1; do bao auth disable oidc; done\n",
 	} {
 		if found := jobSignInCommands(written, methods); len(found) != 1 {
 			t.Errorf("%q: want one command on the oidc method, got %v", written, found)
@@ -346,6 +364,8 @@ func TestJobSignInCommandsFindsEveryCommandOnAManagedMethod(t *testing.T) {
 		"  bao write auth/oidcs/config x=y\n",
 		"  bao policy write infra-oidc-readonly - <<'POLICY'\n",
 		"  bao write secret/data/infrastructure/oidc/dex client-secret=x\n",
+		"  echo \"bao write auth/oidc/config\"\n",
+		"  kubao write auth/oidc/config x=y\n",
 	} {
 		if found := jobSignInCommands(other, methods); len(found) != 0 {
 			t.Errorf("%q: want no command on the oidc method, got %v", other, found)
@@ -360,11 +380,11 @@ func TestJobSignInCommandsFindsEveryCommandOnAManagedMethod(t *testing.T) {
 // is read whole.
 func jobEngineCommands(configuration string, mounts map[string]bool) []string {
 	configuration = strings.ReplaceAll(configuration, "\\\n", " ")
-	command := regexp.MustCompile(`(?m)^\s*(?:(?:if|elif|then|!)\s+)*bao\s+(?:write|delete|secrets\s+(?:enable|tune|disable|move))\b(.*)$`)
+	command := regexp.MustCompile(commandPosition + `(?:write|delete|secrets\s+(?:enable|tune|disable|move))\b(.*)$`)
 	var found []string
 	for _, match := range command.FindAllStringSubmatch(configuration, -1) {
 		for mount := range mounts {
-			named := regexp.MustCompile(`(?:^|[\s"'=]|sys/mounts/)` + regexp.QuoteMeta(mount) + `(?:/|["'\s]|$)`)
+			named := regexp.MustCompile(`(?:^|[\s"'=]|sys/mounts/)` + regexp.QuoteMeta(mount) + pathEnd)
 			if named.MatchString(match[1]) {
 				found = append(found, strings.TrimSpace(match[0]))
 				break
@@ -386,6 +406,10 @@ func TestJobEngineCommandsFindsEveryCommandInAManagedMount(t *testing.T) {
 		"  bao write sys/mounts/database/tune max_lease_ttl=1h\n",
 		"  bao write sys/remount from=database to=db\n",
 		"  bao write \\\n    database/config/umami-postgres plugin_name=postgresql-database-plugin\n",
+		"  OUT=$(bao write database/config/umami-postgres x=y)\n",
+		"  true && bao secrets enable database\n",
+		"  BAO_TOKEN=x bao delete sys/mounts/database\n",
+		"  vault write database/static-roles/umami x=y\n",
 	} {
 		if found := jobEngineCommands(written, mounts); len(found) != 1 {
 			t.Errorf("%q: want one command in the database mount, got %v", written, found)
@@ -398,6 +422,7 @@ func TestJobEngineCommandsFindsEveryCommandInAManagedMount(t *testing.T) {
 		"  if ! bao secrets list -format=json | grep -q '\"database/\"'; then\n",
 		"  bao write sys/mounts/databases type=kv\n",
 		"  bao delete sys/mounts/secret\n",
+		"  echo \"bao write database/config/umami-postgres\"\n",
 	} {
 		if found := jobEngineCommands(other, mounts); len(found) != 0 {
 			t.Errorf("%q: want no command in the database mount, got %v", other, found)

@@ -49,9 +49,16 @@ one_jwt() {
 method="$(one_jwt AuthBackend oidc)"
 role="$(one_jwt AuthBackendRole admin)"
 
+# Each object's fields are pinned as an exact set, so a field this contract
+# does not name (a token period that renews `vault-admin` without end, a
+# glob bound-claims type, a CIDR binding) fails it rather than passing unread.
 jq -e '
   .metadata.namespace == "openbao" and
   .metadata.annotations["crossplane.io/external-name"] == "oidc" and
+  (.spec.forProvider | keys) == [
+    "defaultRole", "oidcClientId", "oidcClientSecretSecretRef",
+    "oidcDiscoveryUrl", "path", "tune", "type"
+  ] and
   .spec.forProvider.path == "oidc" and
   .spec.forProvider.type == "oidc" and
   .spec.forProvider.oidcDiscoveryUrl == "https://dex.${domain}" and
@@ -61,8 +68,12 @@ jq -e '
     "key": "dex-client-secret"
   } and
   .spec.forProvider.defaultRole == "admin" and
-  (.spec.forProvider.tune | length) == 1 and
-  .spec.forProvider.tune[0].listingVisibility == "unauth"
+  .spec.forProvider.tune == [{
+    "listingVisibility": "unauth",
+    "defaultLeaseTtl": "768h",
+    "maxLeaseTtl": "768h",
+    "tokenType": "default-service"
+  }]
 ' <<<"${method}" >/dev/null ||
   fail 'the oidc method must sign in through the Dex public-client and default to the admin role'
 
@@ -71,6 +82,11 @@ jq -e '
 jq -e '
   .metadata.namespace == "openbao" and
   .metadata.annotations["crossplane.io/external-name"] == "auth/oidc/role/admin" and
+  (.spec.forProvider | keys) == [
+    "allowedRedirectUris", "backend", "boundAudiences", "boundClaims",
+    "groupsClaim", "oidcScopes", "roleName", "roleType", "tokenPolicies",
+    "tokenTtl", "userClaim"
+  ] and
   .spec.forProvider.backend == "oidc" and
   .spec.forProvider.roleName == "admin" and
   .spec.forProvider.roleType == "oidc" and
@@ -79,8 +95,6 @@ jq -e '
     "groups": "devantler-tech:maintainers"
   } and
   ([.spec.forProvider.boundClaims[] | contains(",")] | any | not) and
-  (.spec.forProvider | has("boundClaimsType") | not) and
-  (.spec.forProvider | has("disableBoundClaimsParsing") | not) and
   .spec.forProvider.boundAudiences == ["public-client"] and
   .spec.forProvider.allowedRedirectUris == [
     "https://vault.${domain}/ui/vault/auth/oidc/oidc/callback",
