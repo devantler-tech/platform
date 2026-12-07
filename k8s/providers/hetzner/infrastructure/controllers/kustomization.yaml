@@ -84,6 +84,9 @@ components:
   # the namespace-scoped pod status read. Both controllers are present in this
   # full production composition.
   - ../../../../bases/components/coroot-velero-maintenance-oom-alert
+  # Nightly backup result alert (#7335): Coroot delivers it and Velero owns
+  # the namespace-scoped Backup read. Both controllers are present here.
+  - ../../../../bases/components/coroot-velero-backup-result-alert
   # Reconcile-CronJob failure alert (#2915): Coroot's observability namespace
   # hosts the detector; each watched namespace (umami, owned by the kyverno
   # controller base) carries its read-only Role.

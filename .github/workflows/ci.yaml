@@ -693,6 +693,7 @@ jobs:
               - 'scripts/tests/test-velero-node-agent-priority.sh'
               - 'scripts/tests/test-coroot-reservation-refresh.sh'
               - 'scripts/tests/test-velero-maintenance-oom-alert.sh'
+              - 'scripts/tests/test-velero-backup-result-alert.sh'
               - 'scripts/tests/test-cronjob-failure-alert.sh'
               # That test also asserts the alerting runbook points at the alert's
               # manifest, so a runbook-only edit must still run it.
@@ -2901,6 +2902,14 @@ jobs:
         # Replays an OOMKilled attempt plus a later successful retry against the
         # manifest's real script so BackupRepository readiness cannot mask it.
         run: bash scripts/tests/test-velero-maintenance-oom-alert.sh
+
+      - name: 💾 Validate the nightly Velero backup result alert
+        if: needs.changes.outputs.k8s == 'true'
+        # Replays PartiallyFailed, Failed, running, missing and Completed backups
+        # against the manifest's real script, under bash and POSIX sh (#7335).
+        run: |
+          shellcheck scripts/tests/test-velero-backup-result-alert.sh
+          bash scripts/tests/test-velero-backup-result-alert.sh
 
       - name: 🔁 Validate the reconcile-CronJob failure alert
         if: needs.changes.outputs.k8s == 'true'

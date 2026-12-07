@@ -40,6 +40,8 @@
 #                                                   no longer declared, prod only (platform)
 #   * observability/stranded-volume-attach-alert  — alerts on a pod whose volume has been stuck
 #                                                   attaching for longer than an attach takes (platform)
+#   * observability/velero-backup-result-alert    — alerts when the nightly Velero backup is not Completed,
+#                                                   or the schedule stops creating backups (platform)
 #   * observability/velero-maintenance-oom-alert  — alerts on an out-of-memory-killed Velero repository
 #                                                   maintenance run, even after a retry succeeds (platform)
 #   * openbao/vault-snapshot                      — OpenBao raft-snapshot backup (platform)
@@ -69,7 +71,7 @@ spec:
     cluster, stranded volume attach, stranded autoscaler node, reconcile-CronJob
     failure, Crossplane sync, unhealthy Crossplane provider, posture-scan
     staleness, prune-protected orphans,
-    Velero maintenance OOM) / Coroot reconcilers (alert autosuppression, cloud
+    Velero maintenance OOM, nightly Velero backup result) / Coroot reconcilers (alert autosuppression, cloud
     pricing, application health, risk acceptance), the OpenBao
     raft-snapshot backup, the Umami database-login rotation, the mail server
     drift check, and Umami tenant provisioning.

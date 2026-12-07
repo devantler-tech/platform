@@ -250,6 +250,8 @@ rbac.authorization.k8s.io/v1|RoleBinding|umami|umami-provision-tenants 20000bac0
 
 rbac.authorization.k8s.io/v1|RoleBinding|unifi|unifi-managed-resources 49259ae42075ecd762e85d3e9be0f08836259349d654a418e9cadde4483189e0
 
+rbac.authorization.k8s.io/v1|RoleBinding|velero|velero-backup-result-alert 7e28c47fcb8e15682c870fffa3cd2f1499b866742184366c81b72ff9b14c9923
+
 rbac.authorization.k8s.io/v1|RoleBinding|velero|velero-maintenance-oom-alert 9be353b6be9f4e3c372ac662c91bc6d45d2e38cd30bc8bd245b5c30d77d16a66
 
 rbac.authorization.k8s.io/v1|RoleBinding|vertical-pod-autoscaler|vpa-leader-election b9313fb1cf739b05a897b57fed89c2f869abd9e1b12d2be98c7f62baa76be03a
@@ -300,7 +302,7 @@ rbac.authorization.k8s.io/v1|Role|longhorn-system|kyverno:background-controller:
 
 rbac.authorization.k8s.io/v1|Role|longhorn-system|longhorn-stale-node-cleanup 2ae219faa19d19f529df6ca93c2d3e1d84c4e2ac0f96f432d3184fa3a077aa7f
 
-rbac.authorization.k8s.io/v1|Role|observability|cronjob-failure-alert 91708549be030b87b96699657f57e8fecf360a2e2e2ec12c9b522d1e4c3a3d5b
+rbac.authorization.k8s.io/v1|Role|observability|cronjob-failure-alert 4d5c14f2264c5e78dd0dd2617777bef25f12a624cbb2e89cb725c46168c185ad
 
 rbac.authorization.k8s.io/v1|Role|observability|prune-protected-orphan-alert eb058ca5848d40ebfceb2d4394c412cbfd40565b02497701045ddd830cc8f169
 
@@ -315,6 +317,8 @@ rbac.authorization.k8s.io/v1|Role|umami|kyverno:background-controller:mutate-uma
 rbac.authorization.k8s.io/v1|Role|umami|umami-provision-tenants 7cada6888488915d040c993e30ad60d7418d836ece10e4cebb73cd8f15b1c40b
 
 rbac.authorization.k8s.io/v1|Role|unifi|unifi-managed-resources 2ba58fba4f807aa714bb172bc1cc239760155a8d54c11f6abf44311ac257c5df
+
+rbac.authorization.k8s.io/v1|Role|velero|velero-backup-result-alert c3319d9156d2aadb0a06fe79bb122062380c585d7833c07e58463f70ef5bb28b
 
 rbac.authorization.k8s.io/v1|Role|velero|velero-maintenance-oom-alert 7ac69066fb86ce5363f9935e623c4807fa7f061428dfdc18484b0ac9b08b60f0
 

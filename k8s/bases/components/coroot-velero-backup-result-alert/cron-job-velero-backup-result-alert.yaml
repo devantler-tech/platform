@@ -1,0 +1,230 @@
+# Alerts when the newest nightly `velero-daily-full` backup is not a usable
+# restore point: it is PartiallyFailed, Failed or still running, or the
+# schedule has stopped creating backups.
+#
+# From 24 November 2026 the nightly backup ended PartiallyFailed on all but one
+# night (#4869, #4723), and nothing reported it. The old Prometheus backup rule
+# was dropped in the move to Coroot, and a PartiallyFailed backup leaves no
+# failed pod or Job behind. By the time someone looked, the one Completed backup
+# was a week from expiring (#7335).
+#
+# The check runs once a day at 07:30 UTC, about five hours after the 02:17
+# schedule. The slowest recent backup took 4h10m, and Velero gives up on a
+# file-system volume after four hours (its default fs-backup-timeout), so a
+# backup still running then is stuck. A backup older than STALE_SECONDS (26
+# hours) means the schedule did not run. Every alert also names the newest
+# good backup and when it expires: after that a rebuild has no full backup.
+# A finding repeats daily until a backup completes, like the other webhook
+# alerts.
+#
+# A good backup here is Completed with no errors. The rebuild selector
+# (scripts/select-velero-rebuild-backups.jq) also checks each backup's scope;
+# this check does not repeat that.
+#
+# Runs in observability to reuse the allow-coroot CiliumNetworkPolicy, which
+# permits kube-apiserver, the Slack webhook and DNS. cronjob-failure-alert
+# watches this CronJob, so a check that cannot run is reported too. Delivery
+# and secret handling follow cron-job-velero-maintenance-oom-alert.yaml.
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: velero-backup-result-alert
+  namespace: observability
+  annotations:
+    checkov.io/skip1: "CKV_K8S_38=the check reads its SA token to list Velero Backup objects"
+    # `${SCHEDULE_NAME}` and `${STALE_SECONDS}` below are container variables.
+    # The parent Kustomization runs Flux substitution, which would blank them.
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+spec:
+  schedule: "30 7 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  # A daily check: still run it if the controller was briefly unavailable at
+  # 07:30, instead of skipping that day.
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 180
+      template:
+        metadata:
+          labels:
+            app: velero-backup-result-alert
+        spec:
+          restartPolicy: Never
+          serviceAccountName: velero-backup-result-alert
+          automountServiceAccountToken: true
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: check
+              image: docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
+              imagePullPolicy: IfNotPresent
+              env:
+                - name: SCHEDULE_NAME
+                  value: velero-daily-full
+                - name: STALE_SECONDS
+                  value: "93600"
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  API=https://kubernetes.default.svc
+                  SA=/var/run/secrets/kubernetes.io/serviceaccount
+                  BACKUPS="$API/apis/velero.io/v1/namespaces/velero/backups"
+
+                  WEBHOOK_URL=$(cat /etc/velero-backup-result-alert/url)
+                  if [ "$(printf '%s' "$WEBHOOK_URL" | tr -d '[:cntrl:]')" != "$WEBHOOK_URL" ]; then
+                    echo "ERROR: webhook URL contains control characters" >&2
+                    exit 1
+                  fi
+                  case "$WEBHOOK_URL" in
+                    https://*) ;;
+                    *)
+                      echo "ERROR: webhook URL must use https://" >&2
+                      exit 1
+                      ;;
+                  esac
+                  case "${SCHEDULE_NAME}" in
+                    ''|*[!a-z0-9-]*)
+                      echo "ERROR: SCHEDULE_NAME must be a Velero Schedule name" >&2
+                      exit 1
+                      ;;
+                  esac
+                  case "${STALE_SECONDS}" in
+                    ''|*[!0-9]*)
+                      echo "ERROR: STALE_SECONDS must be a positive integer" >&2
+                      exit 1
+                      ;;
+                  esac
+                  if [ "${STALE_SECONDS}" -le 0 ]; then
+                    echo "ERROR: STALE_SECONDS must be a positive integer" >&2
+                    exit 1
+                  fi
+                  NOW_EPOCH=${NOW_EPOCH:-$(date -u +%s)}
+                  case "$NOW_EPOCH" in
+                    ''|*[!0-9]*)
+                      echo "ERROR: NOW_EPOCH must be a positive integer" >&2
+                      exit 1
+                      ;;
+                  esac
+
+                  code=$(curl -sS -o /tmp/body -w '%{http_code}' \
+                    --get --data-urlencode "labelSelector=velero.io/schedule-name=${SCHEDULE_NAME}" \
+                    --cacert "$SA/ca.crt" \
+                    -H "Authorization: Bearer $(cat "$SA/token")" \
+                    "$BACKUPS")
+                  if [ "$code" != "200" ]; then
+                    echo "ERROR: kube API returned HTTP $code listing Velero backups" >&2
+                    exit 1
+                  fi
+                  if ! jq -e '(.items | type) == "array"' /tmp/body >/dev/null; then
+                    echo "ERROR: unexpected backup-list response shape" >&2
+                    exit 1
+                  fi
+
+                  # The newest backup of the schedule decides the finding; the
+                  # newest good one is the restore point a rebuild would use.
+                  jq --arg schedule "$SCHEDULE_NAME" --argjson now "$NOW_EPOCH" --argjson stale "$STALE_SECONDS" '
+                    def epoch: if type == "string" then (try (sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) catch null) else null end;
+                    def good: .metadata.deletionTimestamp == null and .status.phase == "Completed" and (.status.errors // 0) == 0;
+                    def plural($n; $word): "\($n) \($word)\(if $n == 1 then "" else "s" end)";
+                    [ .items[]
+                      | select(.metadata.labels["velero.io/schedule-name"] == $schedule)
+                      | (.metadata.creationTimestamp | epoch) as $created
+                      | select($created != null)
+                      | . + {created: $created} ]
+                    | sort_by([.created, .metadata.name]) as $backups
+                    | ($backups | last) as $newest
+                    | ([$backups[] | select(good)] | last) as $good
+                    | { checked: ($backups | length),
+                        newest: ($newest.metadata.name // null),
+                        problem:
+                          (if $newest == null then
+                             "No `\($schedule)` backup exists."
+                           elif $now - $newest.created >= $stale then
+                             "No `\($schedule)` backup has started for \(($now - $newest.created) / 3600 | floor) hours. The newest, `\($newest.metadata.name)`, was created at \($newest.metadata.creationTimestamp)."
+                           elif ($newest | good) then
+                             null
+                           else
+                             "`\($newest.metadata.name)` is \($newest.status.phase // "without a phase") with \(plural($newest.status.errors // 0; "error")) and \(plural($newest.status.warnings // 0; "warning")). It was created at \($newest.metadata.creationTimestamp)."
+                           end),
+                        restore_point:
+                          (if $good == null then
+                             "No `\($schedule)` backup is Completed without errors, so a rebuild has no full backup to restore."
+                           else
+                             "The newest good backup is `\($good.metadata.name)`. It expires at \($good.status.expiration // "an unknown time")."
+                           end) }
+                  ' /tmp/body >/tmp/result.json
+
+                  checked=$(jq -r '.checked' /tmp/result.json)
+                  newest=$(jq -r '.newest // "none"' /tmp/result.json)
+                  problem=$(jq -r '.problem // empty' /tmp/result.json)
+                  restore_point=$(jq -r '.restore_point' /tmp/result.json)
+
+                  if [ -z "$problem" ]; then
+                    echo "Checked $checked ${SCHEDULE_NAME} backup(s); the newest, $newest, is Completed with no errors."
+                    exit 0
+                  fi
+
+                  echo "The nightly Velero backup is not a usable restore point:"
+                  echo "$problem"
+                  echo "$restore_point"
+                  text=$(printf '*Nightly Velero backup not Completed*\n\n• %s\n• %s\n\n_See why with `velero backup describe <name> --details` and `velero backup logs <name>`. This repeats daily until a backup completes._' "$problem" "$restore_point")
+                  jq -n --arg t "$text" '{text: $t}' >/tmp/payload.json
+
+                  case "$WEBHOOK_URL" in
+                    https://example.invalid/*)
+                      echo "No Slack webhook configured; alert not delivered."
+                      exit 0
+                      ;;
+                  esac
+
+                  # Keep the webhook token out of argv. The control-character
+                  # check above makes the one-line curl config total.
+                  printf 'url = %s\n' "$WEBHOOK_URL" |
+                    curl -sf --max-time 15 \
+                      --retry 3 --retry-delay 2 --retry-all-errors --retry-connrefused \
+                      -H 'Content-Type: application/json' \
+                      --data @/tmp/payload.json \
+                      --config -
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 65532
+                runAsGroup: 65532
+                seLinuxOptions: {}
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  cpu: 5m
+                  memory: 16Mi
+                limits:
+                  cpu: 100m
+                  memory: 64Mi
+              volumeMounts:
+                - name: webhook
+                  mountPath: /etc/velero-backup-result-alert
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: webhook
+              secret:
+                secretName: velero-backup-result-alert-webhook
+                defaultMode: 288
+            - name: tmp
+              emptyDir: {}
