@@ -7,10 +7,10 @@
 #
 # Every object is found by the id Umami already gave it: each website by the id
 # its tracking snippet uses, each team by the id its websites reported, and the
-# customer login by the id the CronJob logged. No object includes Delete. The
-# CronJob still runs and asserts the same values, so its runs change nothing;
-# the next step drops that work from it, leaving only the admin password
-# rotation.
+# customer login by the id the CronJob logged. No object includes Delete, and the
+# teams do not include Create either. The CronJob still runs and asserts the
+# same values, so while everything exists its runs change nothing; the next step
+# drops that work from it, leaving only the admin password rotation.
 #
 # The apps layer waits for every object here to become Ready, so each one must
 # be able to: an object that can never become Ready holds the layer and every

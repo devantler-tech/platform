@@ -21,8 +21,10 @@
 #     NEVER resets an existing user's password. Rotation is therefore the
 #     customer's own (self-service) plus exception-only admin action on suspected
 #     compromise / offboarding — NOT a schedule, so there is no credential to relay
-#     on a cadence. Offboard by removing the member here (re-provisioning stops)
-#     and deleting the user in the Umami admin UI.
+#     on a cadence. Offboard by removing the member here and its User and
+#     TeamUser objects in apps/umami/ (re-provisioning stops; neither object can
+#     delete anything in Umami), then deleting the user in the Umami admin UI.
+#     Deleting it in the UI first makes the provider create it again.
 #
 # Why a CronJob (not a one-shot Job): provisioning targets an EXTERNAL system —
 # the Umami HTTP API — that may be temporarily unavailable (Umami rolling, or

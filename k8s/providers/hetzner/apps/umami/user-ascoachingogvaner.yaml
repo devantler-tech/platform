@@ -1,7 +1,9 @@
 # The customer's read-only login, adopted by the id Umami gave it. The provider
 # sends the password only when it creates a user, so the customer keeps the
 # password they chose. The Secret holds the initial password, used only if the
-# login has to be created again.
+# login has to be created again. To offboard, remove this object and the
+# TeamUser first: while they exist, a login deleted in the Umami UI is created
+# again within a minute.
 apiVersion: umami.m.crossplane.io/v1alpha1
 kind: User
 metadata:

@@ -8,6 +8,7 @@ metadata:
   annotations:
     crossplane.io/external-name: 78abc0b3-8265-4200-b2a3-ddc7ae531d79/f53681e4-4027-446b-8f05-62310c057ed1
 spec:
+  # No Delete: removing this object never removes the membership.
   managementPolicies: [Observe, Create, Update]
   forProvider:
     teamIdRef:

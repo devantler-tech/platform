@@ -8,8 +8,10 @@ metadata:
   annotations:
     crossplane.io/external-name: 49647db5-7e30-4f32-8fcb-54c64b53ac7c
 spec:
-  # No Delete: removing this object never deletes the team.
-  managementPolicies: [Observe, Create, Update]
+  # Neither Create nor Delete. Umami picks a team's id itself, so a team the
+  # provider created could never carry the id above, and removing this object
+  # never deletes the team.
+  managementPolicies: [Observe, Update]
   forProvider:
     name: devantler-tech
   providerConfigRef:
