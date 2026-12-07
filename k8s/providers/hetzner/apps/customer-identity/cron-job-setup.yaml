@@ -1284,13 +1284,24 @@ spec:
 
                     query=$(jq -nc --arg u "$portal_operator_id" '{queries:[{inUserIdsQuery:{userIds:[$u]}}]}')
                     users=$(connect zitadel.user.v2.UserService/ListUsers "$query")
+                    # Everything but the sign-in name is proved before a run changes any name.
                     if jq -e '(.result // []) != []' <<<"$users" >/dev/null; then
-                      # Everything but the sign-in name, before a run changes any name.
                       jq -e --arg u "$portal_operator_id" --arg o "$operator_org" --arg e "$ADMIN_EMAIL" '
                         .result | length == 1 and (.[0] | .userId == $u and .details.resourceOwner == $o and
                           .state == "USER_STATE_ACTIVE" and .human.email.email == $e and .human.email.isVerified == true)' \
                         <<<"$users" >/dev/null ||
                         fail "the portal operator account does not match the declared identity"
+                      links=$(connect zitadel.user.v2.UserService/ListIDPLinks \
+                        "$(jq -nc --arg u "$portal_operator_id" '{userId:$u}')")
+                      jq -e --arg i "$idp" --arg g "$admin_github_id" '
+                        .result | length == 1 and (.[0] | .idpId == $i and .userId == $g)' <<<"$links" >/dev/null ||
+                        fail "the portal operator GitHub link does not match the declared identity"
+                    else
+                      # This profile comes from the already linked, explicitly approved administrator.
+                      profile=$(jq -ce --arg email "$ADMIN_EMAIL" '.result[0].human
+                        | select(.email.email == $email and .email.isVerified == true)
+                        | .profile | {givenName,familyName}' <<<"$admins") ||
+                        fail "the existing administrator address is not verified"
                     fi
                     if ! jq -e --arg login "$portal_operator_username" '.result[0].username == $login' <<<"$users" >/dev/null; then
                       # The operator signs in as its email, which can still be the administrator's
@@ -1313,11 +1324,6 @@ spec:
                       fi
                     fi
                     if jq -e '(.result // []) == []' <<<"$users" >/dev/null; then
-                      # This profile comes from the already linked, explicitly approved administrator.
-                      profile=$(jq -ce --arg email "$ADMIN_EMAIL" '.result[0].human
-                        | select(.email.email == $email and .email.isVerified == true)
-                        | .profile | {givenName,familyName}' <<<"$admins") ||
-                        fail "the existing administrator address is not verified"
                       response=$(connect zitadel.user.v2.UserService/CreateUser "$(jq -nc \
                         --arg u "$portal_operator_id" --arg o "$operator_org" --arg e "$ADMIN_EMAIL" --argjson p "$profile" \
                         --arg login "$portal_operator_username" \

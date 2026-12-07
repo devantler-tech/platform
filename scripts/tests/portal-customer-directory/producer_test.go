@@ -157,7 +157,7 @@ printf '%s' "$4" >"$state/admin"
 [[ $mode != held-by-another ]] || printf '%s' "$ADMIN_EMAIL" >"$state/other"
 : >"$state/writes"
 admins='{"result":[{"human":{"email":{"email":"operator@example.invalid","isVerified":true},"profile":{"givenName":"Test","familyName":"Operator"}}}]}'
-if [[ $mode == unverified-email ]]; then
+if [[ $mode == unverified-email* ]]; then
   admins=$(jq '.result[0].human.email.isVerified=false' <<<"$admins")
 fi
 fail() { printf '%s\n' "$1" >&2; exit 1; }
@@ -196,8 +196,10 @@ connect() {
           owner=operator-org
           [[ $mode != foreign-user ]] || owner=$customers_org_id
           jq -nc --arg id "$portal_operator_id" --arg owner "$owner" --arg name "$(<"$state/operator")" \
-            '{result:[{userId:$id,details:{resourceOwner:$owner},state:"USER_STATE_ACTIVE",username:$name,
-              human:{email:{email:"operator@example.invalid",isVerified:true}}}]}'
+            --arg active "$([[ $mode == inactive-operator ]] && echo USER_STATE_INACTIVE || echo USER_STATE_ACTIVE)" \
+            --argjson verified "$([[ $mode == unverified-operator ]] && echo false || echo true)" \
+            '{result:[{userId:$id,details:{resourceOwner:$owner},state:$active,username:$name,
+              human:{email:{email:"operator@example.invalid",isVerified:$verified}}}]}'
         else
           printf '%s\n' '{"result":[]}'
         fi
@@ -234,7 +236,7 @@ connect() {
     zitadel.user.v2.UserService/ListIDPLinks)
       jq -e --arg id "$portal_operator_id" '.userId == $id' <<<"$2" >/dev/null
       upstream=$admin_github_id
-      [[ $mode != wrong-link ]] || upstream=5678
+      [[ $mode != wrong-link* ]] || upstream=5678
       jq -nc --arg u "$upstream" '{result:[{idpId:"approved-provider",userId:$u}]}'
       ;;
     *) fail 'unexpected API call' ;;
@@ -262,9 +264,14 @@ connect() {
 		{"admin-rename-ignored", legacy, email, freeName, false},
 		{"operator-rename-ignored", legacy, "ned", takeName, false},
 		{"customer-org", email, "ned", "", false},
+		// Every identity refusal below would otherwise rename: it must stop the run before any write.
 		{"foreign-user", legacy, email, "", false},
+		{"inactive-operator", legacy, email, "", false},
+		{"unverified-operator", legacy, email, "", false},
 		{"wrong-link", email, "ned", "", false},
+		{"wrong-link-before-renames", legacy, email, "", false},
 		{"unverified-email", "", "ned", "", false},
+		{"unverified-email-before-renames", "", email, "", false},
 	} {
 		t.Run(tt.mode, func(t *testing.T) {
 			state := t.TempDir()
