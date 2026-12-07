@@ -96,6 +96,10 @@ inventory_owners() {
               .status.lastAttemptedRevision == $previous[0] and $ready.reason == "DependencyNotReady"
             end);
         # A dry-run failure in infrastructure happens before apply and prune.
+        # So does a build failure: Flux reports BuildFailed only when the
+        # kustomize build, post-build substitution or decryption fails, before
+        # the dry-run. Without it, a revision that cannot build kept every
+        # later deploy, the recovery deploy of main included, from publishing.
         # The controller inventory can already be current while infrastructure
         # and its apps dependent still describe their shared previous revision.
         def prior_inventories_after_infrastructure_dry_run:
@@ -114,9 +118,10 @@ inventory_owners() {
             if .metadata.name == "infrastructure-controllers" then
               ready_inventory and .status.lastAttemptedRevision == $revision
             elif .metadata.name == "infrastructure" then
-              .status.lastAttemptedRevision == $revision and $ready.status == "False" and $ready.reason == "ReconciliationFailed" and
+              .status.lastAttemptedRevision == $revision and $ready.status == "False" and
               any(.spec.dependsOn[]?; .name == "infrastructure-controllers" and (.namespace // "flux-system") == "flux-system") and
-              ($ready.message | type == "string" and test("^[A-Za-z][A-Za-z0-9]*/[^[:space:]]+ dry-run failed:"))
+              ($ready.reason == "BuildFailed" or ($ready.reason == "ReconciliationFailed" and
+                ($ready.message | type == "string" and test("^[A-Za-z][A-Za-z0-9]*/[^[:space:]]+ dry-run failed:"))))
             else
               .status.lastAttemptedRevision == $previous[0] and $ready.status == "False" and $ready.reason == "DependencyNotReady" and
               any(.spec.dependsOn[]?; .name == "infrastructure" and (.namespace // "flux-system") == "flux-system") and
