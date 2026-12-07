@@ -17,4 +17,3 @@ spec:
   apiKeySecretKey: api-key
   openAI:
     apiFormat: responses
-    reasoningEffort: high
