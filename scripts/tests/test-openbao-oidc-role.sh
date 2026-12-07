@@ -49,10 +49,27 @@ one_jwt() {
 method="$(one_jwt AuthBackend oidc)"
 role="$(one_jwt AuthBackendRole admin)"
 
-# Each object's fields are pinned as an exact set, so a field this contract
-# does not name (a token period that renews `vault-admin` without end, a
-# glob bound-claims type, a CIDR binding) fails it rather than passing unread.
-jq -e '
+# These two are the only sign-in objects in the jwt group, and the admin role
+# is the only object that hands out `vault-admin`.
+jq -e -s '
+  ([.[] | select(.apiVersion | startswith("jwt.vault.m.upbound.io/"))] | length) == 2 and
+  ([.[] | select([.spec.forProvider.tokenPolicies[]?, .spec.initProvider.tokenPolicies[]?] | index("vault-admin"))]
+    | map(.kind + "/" + .metadata.name)) == ["AuthBackendRole/admin"]
+' < <(yq eval -o=json -I=0 '.' - <<<"${apps}") >/dev/null ||
+  fail 'only the oidc method and its admin role may sign anyone in as vault-admin'
+
+# Each object's spec is pinned as an exact set, down to every field of
+# forProvider, so a field this contract does not name fails it rather than
+# passing unread: a token period that renews `vault-admin` without end, a glob
+# bound-claims type, a CIDR binding, or any of them in `initProvider`, which
+# the provider writes on create and never compares afterwards.
+spec_frame='
+  (.spec | keys) == ["forProvider", "managementPolicies", "providerConfigRef"] and
+  .spec.managementPolicies == ["Observe", "Create", "Update", "LateInitialize"] and
+  .spec.providerConfigRef == {"kind": "ProviderConfig", "name": "default"}
+'
+
+jq -e "${spec_frame}"' and
   .metadata.namespace == "openbao" and
   .metadata.annotations["crossplane.io/external-name"] == "oidc" and
   (.spec.forProvider | keys) == [
@@ -77,15 +94,15 @@ jq -e '
 ' <<<"${method}" >/dev/null ||
   fail 'the oidc method must sign in through the Dex public-client and default to the admin role'
 
-# bound_claims is a map whose values the provider splits at commas, so a
-# comma in a value would accept a second email or team.
-jq -e '
+# Without disableBoundClaimsParsing the provider splits a bound claim at
+# commas, so a comma in the substituted email would accept a second address.
+jq -e "${spec_frame}"' and
   .metadata.namespace == "openbao" and
   .metadata.annotations["crossplane.io/external-name"] == "auth/oidc/role/admin" and
   (.spec.forProvider | keys) == [
     "allowedRedirectUris", "backend", "boundAudiences", "boundClaims",
-    "groupsClaim", "oidcScopes", "roleName", "roleType", "tokenPolicies",
-    "tokenTtl", "userClaim"
+    "disableBoundClaimsParsing", "groupsClaim", "oidcScopes", "roleName",
+    "roleType", "tokenPolicies", "tokenTtl", "userClaim"
   ] and
   .spec.forProvider.backend == "oidc" and
   .spec.forProvider.roleName == "admin" and
@@ -94,7 +111,7 @@ jq -e '
     "email": "${admin_email}",
     "groups": "devantler-tech:maintainers"
   } and
-  ([.spec.forProvider.boundClaims[] | contains(",")] | any | not) and
+  .spec.forProvider.disableBoundClaimsParsing == true and
   .spec.forProvider.boundAudiences == ["public-client"] and
   .spec.forProvider.allowedRedirectUris == [
     "https://vault.${domain}/ui/vault/auth/oidc/oidc/callback",

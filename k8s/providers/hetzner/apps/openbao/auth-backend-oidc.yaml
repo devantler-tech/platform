@@ -6,9 +6,14 @@
 # the method the Job enabled, and Delete is left out of the management
 # policies, so removing this file leaves the method, and its role, in OpenBao.
 #
-# The tune block lists every value OpenBao reports, the system defaults
-# included: a value left out would differ from what the provider reads back,
-# and it would write the method again on every poll.
+# The tune block lists every value OpenBao reports for the method, so Git
+# holds all of it. Both lease TTLs are OpenBao's system default, 768h; the
+# cluster sets no other.
+#
+# OpenBao never returns the client secret, so the provider cannot see it
+# drift: it writes the secret when it creates or updates the method, and when
+# the Secret below changes while the provider is running. After a rotation of
+# `dex_client_secret`, check that sign-in works (docs/secret-rotation.md).
 apiVersion: jwt.vault.m.upbound.io/v1alpha1
 kind: AuthBackend
 metadata:

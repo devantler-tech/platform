@@ -3,8 +3,11 @@
 #
 # Moved out of the vault-config Job (monorepo#5328). The external name adopts
 # the role the Job wrote, and Delete is left out of the management policies,
-# so removing this file leaves the role in OpenBao. A claim's value is one
-# string; the provider splits it at commas.
+# so removing this file leaves the role in OpenBao.
+#
+# Each bound claim is one exact value, as the Job wrote it. Without
+# `disableBoundClaimsParsing` the provider would split a value at commas, so a
+# comma in the substituted email would accept a second address.
 apiVersion: jwt.vault.m.upbound.io/v1alpha1
 kind: AuthBackendRole
 metadata:
@@ -37,6 +40,7 @@ spec:
     boundClaims:
       email: ${admin_email}
       groups: devantler-tech:maintainers
+    disableBoundClaimsParsing: true
     tokenPolicies:
       - vault-admin
     tokenTtl: 28800

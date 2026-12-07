@@ -223,7 +223,8 @@ No manual steps required, except in one case.
 > trying to enable it again, and the `apps` layer's health check fails. Once
 > `https://dex.<domain>` answers, disable the empty method once with an admin
 > token (`bao auth disable oidc`). The provider then creates it again with its
-> config, and the `admin` role after it.
+> config, and the `admin` role after it. #7359 tracks a fix that needs no
+> manual step.
 
 > **Note**: The Docker provider's platform CA key pair is not stored in
 > OpenBao. cert-manager auto-generates it via a self-signed CA Certificate

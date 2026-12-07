@@ -95,7 +95,11 @@ database and cache rotation separately from server initialization.
 - **OIDC client secrets** — require unifying Dex (provider, currently SOPS) and
   all clients onto OpenBao, then rotating with a short consumer `refreshInterval`
   (or a coordinated job) so Dex and clients converge before the old secret is
-  invalid; otherwise rotation causes an auth-mismatch outage.
+  invalid; otherwise rotation causes an auth-mismatch outage. OpenBao's own
+  sign-in method is one of those clients, and its provider cannot read the
+  secret back: it writes a new `dex_client_secret` only if it is running when
+  the synced Secret changes. A rotation must check that sign-in to OpenBao
+  through Dex still works (#7359).
 - **Provider tokens / roots** — manual or provider-API driven; document a runbook
   and a calendar reminder for the SOPS Age key and OpenBao unseal/root token.
 

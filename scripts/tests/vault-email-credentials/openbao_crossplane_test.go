@@ -298,31 +298,48 @@ func crossplaneSignInMethods(t *testing.T) (map[string]bool, map[string][]string
 
 // commandPosition matches the start of an OpenBao CLI command (`bao`, or its
 // `vault` alias) wherever the shell would run one: at the start of a line,
-// after `;`, `&&`, `||`, `|`, `(`, `$(` or a backtick, after `if`, `elif`,
-// `then`, `do` or `!`, and after variable assignments such as `VAR=x bao`.
-// A command inside a comment or a quoted string does not match.
-const commandPosition = `(?m)(?:^|[;&|(` + "`" + `])\s*(?:(?:if|elif|then|do|!)\s+)*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:bao|vault)\s+`
+// after `;`, `&&`, `||`, `|`, `(`, `$(`, `{` or a backtick, after `if`,
+// `elif`, `then`, `else`, `do`, `while`, `until` or `!`, after `command`,
+// `exec` or `env`, and after variable assignments such as `VAR=x bao`. A
+// command inside a comment or a quoted string does not match.
+const commandPosition = `(?m)(?:^|[;&|({` + "`" + `])\s*(?:(?:if|elif|then|else|do|while|until|!|command|exec|env)\s+)*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:bao|vault)\s+`
+
+// pathStart matches where a path named in a command starts: the start of the
+// arguments, whitespace, a quote or `=`, and then an optional leading slash,
+// which the CLI drops.
+const pathStart = `(?:^|[\s"'=])/?`
 
 // pathEnd matches where a path named in a command ends: a slash, a quote,
 // whitespace, a shell separator or the end of the line.
-const pathEnd = `(?:/|["'\s;&|)` + "`" + `]|$)`
+const pathEnd = `(?:/|["'\s;&|)}` + "`" + `]|$)`
+
+// variableSignInPath matches a path under `auth/`, `sys/auth/` or
+// `sys/mounts/auth/` that the shell completes from a variable. Which method it
+// names is unknown until the Job runs, so it is refused like a managed one.
+var variableSignInPath = regexp.MustCompile(pathStart + `(?:sys/(?:mounts/)?)?auth/[^\s;&|)}` + "`" + `]*\$`)
 
 // jobSignInCommands returns every command in command position that enables,
 // tunes, disables, moves or writes one of the given sign-in methods or a path
-// inside it, so a method Crossplane manages keeps one writer. A command
-// continued with a backslash is read whole.
+// inside it, so a method Crossplane manages keeps one writer. A sign-in path
+// or `bao auth` argument completed from a variable is returned too, because it
+// could name any method. A command continued with a backslash is read whole.
 func jobSignInCommands(configuration string, methods map[string]bool) []string {
 	configuration = strings.ReplaceAll(configuration, "\\\n", " ")
 	command := regexp.MustCompile(commandPosition + `(write|delete|auth\s+(?:enable|tune|disable|move))\b(.*)$`)
 	var found []string
 	for _, match := range command.FindAllStringSubmatch(configuration, -1) {
+		if variableSignInPath.MatchString(match[2]) ||
+			(strings.HasPrefix(match[1], "auth") && strings.Contains(match[2], "$")) {
+			found = append(found, strings.TrimSpace(match[0]))
+			continue
+		}
 		for method := range methods {
 			quoted := regexp.QuoteMeta(method)
 			// A path that names the method, in any API spelling.
-			named := `(?:^|[\s"'=])(?:sys/(?:mounts/)?)?auth/` + quoted + pathEnd
+			named := pathStart + `(?:sys/(?:mounts/)?)?auth/` + quoted + pathEnd
 			if strings.HasPrefix(match[1], "auth") {
 				// `bao auth enable oidc`, `-path=oidc`, `bao auth tune oidc/`.
-				named += `|(?:^|[\s"'=])` + quoted + pathEnd
+				named += `|` + pathStart + quoted + pathEnd
 			}
 			if regexp.MustCompile(named).MatchString(match[2]) {
 				found = append(found, strings.TrimSpace(match[0]))
@@ -350,6 +367,15 @@ func TestJobSignInCommandsFindsEveryCommandOnAManagedMethod(t *testing.T) {
 		"  BAO_TOKEN=x bao auth tune -listing-visibility=unauth oidc/\n",
 		"  vault write auth/oidc/role/admin user_claim=email\n",
 		"  for i in 1; do bao auth disable oidc; done\n",
+		"  until bao write auth/oidc/config oidc_client_id=x; do sleep 1; done\n",
+		"  while ! bao auth enable oidc; do sleep 1; done\n",
+		"  if true; then :; else bao auth enable oidc; fi\n",
+		"  { bao auth disable oidc; }\n",
+		"  bao write /auth/oidc/config oidc_client_id=x\n",
+		"  bao write \"auth/$m/config\" oidc_client_id=x\n",
+		"  bao auth disable \"$m\"\n",
+		"  env BAO_TOKEN=x bao auth enable oidc\n",
+		"  command bao auth enable oidc\n",
 	} {
 		if found := jobSignInCommands(written, methods); len(found) != 1 {
 			t.Errorf("%q: want one command on the oidc method, got %v", written, found)
@@ -384,7 +410,7 @@ func jobEngineCommands(configuration string, mounts map[string]bool) []string {
 	var found []string
 	for _, match := range command.FindAllStringSubmatch(configuration, -1) {
 		for mount := range mounts {
-			named := regexp.MustCompile(`(?:^|[\s"'=]|sys/mounts/)` + regexp.QuoteMeta(mount) + pathEnd)
+			named := regexp.MustCompile(`(?:` + pathStart + `|sys/mounts/)` + regexp.QuoteMeta(mount) + pathEnd)
 			if named.MatchString(match[1]) {
 				found = append(found, strings.TrimSpace(match[0]))
 				break
@@ -410,6 +436,11 @@ func TestJobEngineCommandsFindsEveryCommandInAManagedMount(t *testing.T) {
 		"  true && bao secrets enable database\n",
 		"  BAO_TOKEN=x bao delete sys/mounts/database\n",
 		"  vault write database/static-roles/umami x=y\n",
+		"  until bao write database/config/umami-postgres x=y; do sleep 1; done\n",
+		"  if true; then :; else bao secrets enable database; fi\n",
+		"  { bao secrets disable database; }\n",
+		"  bao write /database/config/umami-postgres x=y\n",
+		"  bao delete /sys/mounts/database\n",
 	} {
 		if found := jobEngineCommands(written, mounts); len(found) != 1 {
 			t.Errorf("%q: want one command in the database mount, got %v", written, found)
@@ -423,6 +454,7 @@ func TestJobEngineCommandsFindsEveryCommandInAManagedMount(t *testing.T) {
 		"  bao write sys/mounts/databases type=kv\n",
 		"  bao delete sys/mounts/secret\n",
 		"  echo \"bao write database/config/umami-postgres\"\n",
+		"  bao write secret/data/infrastructure/database x=y\n",
 	} {
 		if found := jobEngineCommands(other, mounts); len(found) != 0 {
 			t.Errorf("%q: want no command in the database mount, got %v", other, found)
