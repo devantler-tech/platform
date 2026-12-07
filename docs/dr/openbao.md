@@ -69,6 +69,34 @@ downloads only that object. Missing projected credentials or an empty or
 unreachable mirror listing leave the scratch volume empty. When recovery needs
 a snapshot and none is available, the restore guard refuses re-initialization.
 
+## What stays in the `vault-config` Job
+
+The rest of OpenBao's configuration is Crossplane managed resources in
+`k8s/providers/hetzner/apps/openbao/`, which the `apps` layer applies. Flux
+applies `apps` only once `infrastructure` is Ready, so the Job keeps exactly
+what a rebuild needs before then (monorepo#5328):
+
+| What the Job writes | Why it cannot wait for Crossplane |
+| --- | --- |
+| Initialisation, unseal and snapshot restore | Nothing in OpenBao can be read or written before them. |
+| The `secret` KV v2 mount, and the Kubernetes sign-in method with its config | Every store reads through them, and Crossplane signs in through one. |
+| Policies `openbao-crossplane` and `crossplane-token-minter`, Kubernetes role `crossplane-token-minter`, token role `crossplane` | Crossplane's own sign-in: it cannot create the credentials it signs in with. |
+| Role `external-secrets` and policy `vault-seed-write` | The `openbao` ClusterSecretStore and the seed PushSecrets in `infrastructure` use them. |
+| Policies `infra-backup-readonly`, `infra-dns-readonly` and `infra-oidc-readonly` | Readers in `infrastructure-controllers` and `infrastructure` (backups, certificates and DNS, Dex) need them. |
+| Policies `vault-snapshot-readonly` and `recovery-credential-readonly`, roles `vault-snapshot` and `recovery-credential-reader` | `infrastructure` waits for the first snapshot Job, which needs both. |
+| Policy `velero-recovery-readonly` and role `velero-recovery-reader` | Velero's `recovery` SecretStore, prepared for its next backup location, is in `infrastructure`. |
+| Policy `infra-arc-app-readonly` and role `arc-secret-reader` | The Actions runners' SecretStore is in `infrastructure`. |
+
+The Job also writes seed data, which is data rather than configuration: the
+placeholders it writes only where a key is missing, the recovery credential
+copy above, and the deletion of retired roles and policies. A managed resource
+would overwrite the real values with the placeholders.
+
+Four more policies are still in the Job, though nothing in this repository
+reads them: `infra-monitoring-readonly`, `infra-tls-readonly`,
+`infra-hcloud-readonly` and `infra-ghcr-readonly`. They are to be removed, not
+moved (monorepo#5328).
+
 ## Snapshot storage and verification
 
 Production's initial and scheduled snapshot jobs use the retained Longhorn V2
@@ -224,8 +252,9 @@ bootstrap. On a fresh cluster:
 8. Flux deploys `apps` -> upbound-provider-vault creates the rest of
    OpenBao's configuration from `k8s/providers/hetzner/apps/openbao/`: the
    policies and sign-in roles of the apps, the unifi and aws tenants, the
-   GitHub token broker and the mail key readers, the Database secrets engine,
-   and the maintainer's sign-in through Dex.
+   GitHub token broker, the mail key readers and the replacement preflight,
+   the mail aliases reader, the Database secrets engine, and the
+   maintainer's sign-in through Dex with its `vault-admin` policy.
 
 No manual steps required, except in one case.
 
