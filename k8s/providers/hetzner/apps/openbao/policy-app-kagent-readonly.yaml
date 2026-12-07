@@ -1,5 +1,5 @@
-# The shared External Secrets role projects the kagent federation and Claude
-# subscription sign-in records.
+# The shared External Secrets role projects the kagent federation record and the
+# Claude and OpenAI subscriptions' sign-in records.
 #
 # Moved out of the vault-config Job (platform#7304). The external name adopts
 # the policy the Job wrote, and Delete is left out of the management policies,
@@ -24,6 +24,9 @@ spec:
         capabilities = ["read"]
       }
       path "secret/data/apps/kagent/claude-sign-in" {
+        capabilities = ["read"]
+      }
+      path "secret/data/apps/kagent/openai-sign-in" {
         capabilities = ["read"]
       }
   providerConfigRef:

@@ -60,7 +60,7 @@ image="$(object Harness claude-subscription | jq -er '.spec.workload.image')"
 object Harness claude-subscription | holds 'the harness does not use the pinned image, the subscription settings and both role stores' '
   .spec.workload == {"image": $image}
   and ($image | test("^ghcr[.]io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}$"))
-  and .spec.substrate == {"workerPoolRef": {"name": "claude-engineer"},
+  and .spec.substrate == {"workerPoolRef": {"name": "agent-workers"},
     "snapshotPolicy": {"location": "gs://ate-snapshots/claude-subscription/"}}
   and (.spec.env | length) == 8
   and (.spec.env | map({(.name): .value}) | add | .LANE_MEMORY_STORE_BINDINGS |= fromjson) == {
@@ -136,6 +136,20 @@ yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' "${work}/
     all(.[] | select(.kind == "AgentTemplate" and (.spec | has("systemPromptFrom")));
       .spec.systemPromptFrom as $from | $from.key | IN(($maps[$from.name] // [])[]))
   ' >/dev/null || fail 'an Agent or template names something the catalog does not have'
+# kagent's Codex harness compiles an OpenAI model with an address and the Responses API, and refuses
+# anything more (kagent v1.0.1, translator/codex): its Agents would never become ready.
+yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' "${work}/catalog.yaml" |
+  jq -se '
+    (map(select(.kind == "Harness" and (.spec | has("codex"))) | .metadata.name)) as $codex |
+    (map(select(.kind == "AgentTemplate") | {(.metadata.name): .spec.modelConfig.name}) | add) as $models |
+    (map(select(.kind == "ModelConfig") | {(.metadata.name): .spec}) | add) as $specs |
+    [.[] | select(.kind == "Agent" and (.spec.harnessRef.name | IN($codex[])))] as $agents |
+    ($agents | length) > 0 and
+    all($agents[]; $specs[$models[.spec.template.ref.name]] |
+      .provider == "OpenAI" and .openAI.apiFormat == "responses" and
+      (.openAI | keys - ["apiFormat", "baseUrl"]) == [] and
+      (has("defaultHeaders") or has("tls") or has("tokenPassthrough") | not))
+  ' >/dev/null || fail 'a Codex Agent uses a model kagent cannot compile for Codex'
 # The roles act on GitHub with the engineer token, and read the cluster through the read-only view.
 yq -o=json -I=0 'select(.kind == "EgressPolicy" and .metadata.name == "github")' "${work}/catalog.yaml" |
   holds 'GitHub is reached with another token than the engineer one' '
@@ -298,10 +312,13 @@ path "secret/data/apps/kagent/anthropic-federation" {
 path "secret/data/apps/kagent/claude-sign-in" {
   capabilities = ["read"]
 }
+path "secret/data/apps/kagent/openai-sign-in" {
+  capabilities = ["read"]
+}
 POLICY
 )"
 [[ "${kagent_policy}" == "${expected_kagent_policy}" ]] ||
-  fail 'the OpenBao kagent policy must grant read access to exactly the two active records'
+  fail 'the OpenBao kagent policy must grant read access to exactly the three active records'
 
 # The OpenBao rule above grants the projection access to the record. Only the
 # lane may reference the sign-in store itself.

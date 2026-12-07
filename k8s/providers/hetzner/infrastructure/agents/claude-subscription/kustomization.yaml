@@ -12,7 +12,6 @@ resources:
   - deployment.yaml
   - service.yaml
   - cilium-network-policy.yaml
-  - worker-pool.yaml
   - model-config.yaml
   - egress-policy-sign-in.yaml
   - external-secret-sign-in.yaml

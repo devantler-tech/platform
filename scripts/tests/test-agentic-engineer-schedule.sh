@@ -449,13 +449,13 @@ done
 grep -Fq 'bash scripts/tests/test-agentic-engineer-schedule.sh' "${root}/.github/workflows/ci.yaml" ||
   fail 'CI does not run this test'
 
-# The Claude Job gives each subscription schedule its own name, Agent and create request, runs it with
-# no time limit, and deletes the retired schedules by name.
-claude_job="$(yq -o=json -I=0 'select(.kind == "Job" and .metadata.name == "claude-subscription-schedules")' "${work}/manifests.yaml")"
-claude_container="$(jq -cer '.spec.template.spec.containers[] | select(.name == "schedule")' <<<"${claude_job}")"
+# The schedules Job gives each provider's schedule its own name, Agent and create request, names the
+# role in its prompt, runs it with no time limit, and deletes the retired schedules by name.
+schedules_job="$(yq -o=json -I=0 'select(.kind == "Job" and .metadata.name == "agent-schedules")' "${work}/manifests.yaml")"
+schedules_container="$(jq -cer '.spec.template.spec.containers[] | select(.name == "schedule")' <<<"${schedules_job}")"
 jq -e --arg config "${config_map}" 'any(.spec.template.spec.volumes[]; .name == "schedule" and .configMap.name == $config)' \
-  <<<"${claude_job}" >/dev/null || fail 'the Claude Job does not use the shared schedule script'
-cat >"${work}/record-claude-entry.sh" <<'STUB'
+  <<<"${schedules_job}" >/dev/null || fail 'the schedules Job does not use the shared schedule script'
+cat >"${work}/record-entry.sh" <<'STUB'
 set -eu
 jq -cn --arg name "$NAME" --arg agent "$AGENT_NAME" --arg namespace "$AGENT_NAMESPACE" \
   --arg schedule "$SCHEDULE" --arg paused "$PAUSED" --arg zone "$TIME_ZONE" \
@@ -463,17 +463,17 @@ jq -cn --arg name "$NAME" --arg agent "$AGENT_NAME" --arg namespace "$AGENT_NAME
   '{name:$name,agent:$agent,namespace:$namespace,schedule:$schedule,paused:$paused,zone:$zone,
     timeout:$timeout,request:$request,prompt:$prompt}'
 STUB
-claude_entrypoint="$(jq -er '.args[0]' <<<"${claude_container}")"
-shellcheck -s sh - <<<"${claude_entrypoint}"
+schedules_entrypoint="$(jq -er '.args[0]' <<<"${schedules_container}")"
+shellcheck -s sh - <<<"${schedules_entrypoint}"
 reconcile_path=/schedule/reconcile-schedule.sh
 test_reconcile_path="\"\$TEST_RECONCILER\""
-claude_entrypoint="${claude_entrypoint//"${reconcile_path}"/"${test_reconcile_path}"}"
-claude_environment=(JOB_UID=claude-job-1 TEST_RECONCILER="${work}/record-claude-entry.sh")
+schedules_entrypoint="${schedules_entrypoint//"${reconcile_path}"/"${test_reconcile_path}"}"
+schedules_environment=(JOB_UID=schedules-job-1 TEST_RECONCILER="${work}/record-entry.sh")
 for name in AGENT_NAMESPACE TIME_ZONE EXECUTION_TIMEOUT SCHEDULE_ENTRIES; do
-  value="$(jq -er --arg name "${name}" '.env[] | select(.name == $name).value' <<<"${claude_container}")"
-  claude_environment+=("${name}=${value}")
+  value="$(jq -er --arg name "${name}" '.env[] | select(.name == $name).value' <<<"${schedules_container}")"
+  schedules_environment+=("${name}=${value}")
 done
-claude_entries="$(env "${claude_environment[@]}" sh -ec "${claude_entrypoint}")"
+schedules_entries="$(env "${schedules_environment[@]}" sh -ec "${schedules_entrypoint}")"
 # shellcheck disable=SC2016 # The backticks are literal Markdown in the prompt.
 jq -es '
   map([.name,.agent,.schedule,.paused]) == [
@@ -481,16 +481,19 @@ jq -es '
     ["claude-agentic-engineer-2","agentic-engineer-claude","20 * * * *","absent"],
     ["claude-agent-improver","agent-improver-claude","0 0,6,12,18 * * *","absent"],
     ["agentic-engineer-claude-subscription","agentic-engineer-claude-subscription","50 */3 * * *","false"],
-    ["agent-improver-claude-subscription","agent-improver-claude-subscription","0 6,18 * * *","false"]
+    ["agent-improver-claude-subscription","agent-improver-claude-subscription","0 6,18 * * *","false"],
+    ["agentic-engineer-openai-api","agentic-engineer-openai-api","20 2,5,8,11,14,17,20,23 * * *","false"],
+    ["agent-improver-openai-api","agent-improver-openai-api","0 9,21 * * *","false"]
   ] and all(.[]; .name as $name | .agent as $agent |
     (if ($agent | startswith("agent-improver-")) then "Agent Improver" else "Agentic Engineer" end) as $role |
+    (if ($agent | startswith("agent-improver-")) then "agent-improver" else "agentic-engineer" end) as $id |
     .zone == "Europe/Copenhagen" and .namespace == "agentic-engineer" and
-    .request == ("claude-job-1-" + $name) and
+    .request == ("schedules-job-1-" + $name) and
     (.timeout | test("^[0-9]+s$")) and (.timeout | rtrimstr("s") | tonumber) >= 31536000 and
     (.prompt | contains("devantler-tech " + $role + ":") and contains("`" + $name + "`") and
-      contains("`" + $agent + "`") and contains("LANE_MEMORY_DIR")))
-' <<<"${claude_entries}" >/dev/null ||
-  fail "the Claude Job lost a schedule, its Agent, its create request, its prompt or its unlimited run: ${claude_entries}"
+      contains("`" + $agent + "`") and contains("`" + $id + "`") and contains("LANE_MEMORY_DIR")))
+' <<<"${schedules_entries}" >/dev/null ||
+  fail "the schedules Job lost a schedule, its Agent, its create request, its prompt or its unlimited run: ${schedules_entries}"
 
 # The approved API state checks use a separate paused schedule with the projected workload token.
 jq -e '
@@ -508,7 +511,7 @@ jq -e '
       .KAGENT_TOKEN_FILE == "/invocation/token" and
       .KAGENT_SCHEDULER_USER == "system:serviceaccount:agentic-engineer:schedule" and
       .PROMPT == "Reply with CLAUDE_API_STATE_CANARY_OK exactly. Do not use any tools."))
-' <<<"${claude_job}" >/dev/null || fail 'the API canary is missing or can start without its projected scheduler identity'
+' <<<"${schedules_job}" >/dev/null || fail 'the API canary is missing or can start without its projected scheduler identity'
 
 completed=1
 printf 'agentic-engineer schedule: PASS\n'
