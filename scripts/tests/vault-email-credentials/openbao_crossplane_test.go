@@ -300,10 +300,10 @@ func crossplaneSignInMethods(t *testing.T) (map[string]bool, map[string][]string
 // `vault` alias) wherever the shell would run one: at the start of a line,
 // after `;`, `&&`, `||`, `|`, `(`, `$(`, `{` or a backtick, after `if`,
 // `elif`, `then`, `else`, `do`, `while`, `until` or `!`, after `command`,
-// `exec` or `env`, and after variable assignments such as `VAR=x bao` or
-// `BAO_ADDR="$(addr 0)" bao`. A command inside a comment or a quoted string
-// does not match.
-const commandPosition = `(?m)(?:^|[;&|({` + "`" + `])\s*(?:(?:if|elif|then|else|do|while|until|!|command|exec|env)\s+)*(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S)*\s+)*(?:bao|vault)\s+`
+// `exec` or `env`, and after variable assignments such as `VAR=x bao`,
+// `BAO_ADDR="$(addr 0)" bao` or `X=$(addr 0) bao`. A command inside a comment
+// or a quoted string does not match.
+const commandPosition = `(?m)(?:^|[;&|({` + "`" + `])\s*(?:(?:if|elif|then|else|do|while|until|!|command|exec|env)\s+)*(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\$\([^)]*\)|\S)*\s+)*(?:bao|vault)\s+`
 
 // pathStart matches where a path named in a command starts: the start of the
 // arguments, whitespace, a quote or `=`, and then an optional leading slash,
@@ -315,54 +315,52 @@ const pathStart = `(?:^|[\s"'=])/?`
 const pathEnd = `(?:/|["'\s;&|)}` + "`" + `]|$)`
 
 // operands returns a command's arguments that are not flags, and the value of
-// a `-path` flag, up to the first shell separator. Quotes and a leading slash,
-// which the CLI drops, are removed.
+// a `-path` or `--path` flag, up to the first shell separator or comment.
+// Quotes and a leading slash, which the CLI drops, are removed. A flag value
+// given after a space is kept as an operand, which only widens what is read.
 func operands(arguments string) []string {
 	var found []string
 	for _, field := range strings.Fields(arguments) {
-		if strings.ContainsAny(field[:1], ";&|)}") {
+		if strings.ContainsAny(field[:1], ";&|)}#") {
 			break
 		}
-		switch {
-		case strings.HasPrefix(field, "-path="):
-			field = strings.TrimPrefix(field, "-path=")
-		case strings.HasPrefix(field, "-"):
-			continue
+		if strings.HasPrefix(field, "-") {
+			flag := strings.TrimLeft(field, "-")
+			if !strings.HasPrefix(flag, "path=") {
+				continue
+			}
+			field = strings.TrimPrefix(flag, "path=")
 		}
 		found = append(found, strings.TrimPrefix(strings.Trim(field, `"'`), "/"))
 	}
 	return found
 }
 
-// variablePath reports whether the shell completes a command's target from a
-// variable, so which method or mount it names is unknown until the Job runs:
-// for `write` and `delete` a path that starts with a variable or has one
-// inside one of the given prefixes, and for any other subcommand (`auth` or
-// `secrets` enable, tune, disable, move) a variable in any operand. Values
-// such as `ttl="$ttl"` are not targets and are not read.
-func variablePath(subcommand, arguments string, prefixes ...string) bool {
-	targets := operands(arguments)
-	if subcommand != "write" && subcommand != "delete" {
-		for _, target := range targets {
-			if strings.Contains(target, "$") {
-				return true
-			}
-		}
-		return false
+// variableSignInPath and variableMountPath match a path under a sign-in
+// method or a mount that the shell completes from a variable, anywhere in a
+// command's arguments, `from=` and `to=` values included.
+var (
+	variableSignInPath = regexp.MustCompile(pathStart + `(?:sys/(?:mounts/)?)?auth/[^\s;&|)}` + "`" + `]*\$`)
+	variableMountPath  = regexp.MustCompile(pathStart + `sys/mounts/[^\s;&|)}` + "`" + `]*\$|\bsys/remount\b.*\b(?:from|to)=["']?\$`)
+)
+
+// variableTarget reports whether the shell completes a command's target from
+// a variable, so which method or mount it names is unknown until the Job
+// runs: an operand that starts with a variable, a variable in any operand of
+// `auth` or `secrets` enable, tune, disable or move, or a variable inside a
+// path the given pattern matches. A variable in a value or a flag, such as
+// `ttl="$ttl"`, is not a target.
+func variableTarget(subcommand, arguments string, inside *regexp.Regexp) bool {
+	if comment := strings.Index(arguments, " #"); comment >= 0 {
+		arguments = arguments[:comment]
 	}
-	if len(targets) == 0 {
-		return false
-	}
-	path := targets[0]
-	if strings.HasPrefix(path, "$") {
-		return true
-	}
-	for _, prefix := range prefixes {
-		if strings.HasPrefix(path, prefix) && strings.Contains(path, "$") {
+	for _, operand := range operands(arguments) {
+		if strings.HasPrefix(operand, "$") ||
+			(subcommand != "write" && subcommand != "delete" && strings.Contains(operand, "$")) {
 			return true
 		}
 	}
-	return false
+	return inside.MatchString(arguments)
 }
 
 // jobSignInCommands returns every command in command position that enables,
@@ -375,7 +373,7 @@ func jobSignInCommands(configuration string, methods map[string]bool) []string {
 	command := regexp.MustCompile(commandPosition + `(write|delete|auth\s+(?:enable|tune|disable|move))\b(.*)$`)
 	var found []string
 	for _, match := range command.FindAllStringSubmatch(configuration, -1) {
-		if variablePath(strings.Fields(match[1])[0], match[2], "auth/", "sys/auth/", "sys/mounts/auth/") {
+		if variableTarget(strings.Fields(match[1])[0], match[2], variableSignInPath) {
 			found = append(found, strings.TrimSpace(match[0]))
 			continue
 		}
@@ -425,6 +423,12 @@ func TestJobSignInCommandsFindsEveryCommandOnAManagedMethod(t *testing.T) {
 		"  BAO_ADDR=\"$(addr 0)\" bao auth disable oidc\n",
 		"  BAO_ADDR=\"$(addr \"$1\")\" bao write auth/oidc/config x=y\n",
 		"  for p in auth/oidc/config; do bao write \"$p\" x=y; done\n",
+		"  bao write -header=\"X-A: b\" \"auth/$m/config\" x=y\n",
+		"  bao write -format json \"auth/$m/config\" x=y\n",
+		"  bao write sys/remount from=\"auth/$m\" to=auth/x\n",
+		"  bao auth enable --path=\"$p\" jwt\n",
+		"  bao delete -format json \"sys/auth/$m\"\n",
+		"  X=$(addr 0) bao write auth/oidc/config x=y\n",
 	} {
 		if found := jobSignInCommands(written, methods); len(found) != 1 {
 			t.Errorf("%q: want one command on the oidc method, got %v", written, found)
@@ -444,6 +448,7 @@ func TestJobSignInCommandsFindsEveryCommandOnAManagedMethod(t *testing.T) {
 		"  bao auth tune -default-lease-ttl=\"$ttl\" kubernetes/\n",
 		"  bao write auth/kubernetes/config kubernetes_host=\"$KUBERNETES_HOST\"\n",
 		"  BAO_ADDR=\"$(addr 0)\" bao operator unseal \"$TMP_UNSEAL\"\n",
+		"  bao write auth/kubernetes/config x=y # $note\n",
 	} {
 		if found := jobSignInCommands(other, methods); len(found) != 0 {
 			t.Errorf("%q: want no command on the oidc method, got %v", other, found)
@@ -461,7 +466,7 @@ func jobEngineCommands(configuration string, mounts map[string]bool) []string {
 	command := regexp.MustCompile(commandPosition + `(write|delete|secrets\s+(?:enable|tune|disable|move))\b(.*)$`)
 	var found []string
 	for _, match := range command.FindAllStringSubmatch(configuration, -1) {
-		if variablePath(strings.Fields(match[1])[0], match[2], "sys/mounts/") {
+		if variableTarget(strings.Fields(match[1])[0], match[2], variableMountPath) {
 			found = append(found, strings.TrimSpace(match[0]))
 			continue
 		}
@@ -501,6 +506,9 @@ func TestJobEngineCommandsFindsEveryCommandInAManagedMount(t *testing.T) {
 		"  bao write \"$mount/config/umami-postgres\" x=y\n",
 		"  bao secrets disable \"$m\"\n",
 		"  bao delete \"sys/mounts/$m\"\n",
+		"  bao write -format json \"$mount/config/umami-postgres\" x=y\n",
+		"  bao write -header=\"A: b\" \"$m/config/x\" y=z\n",
+		"  bao write sys/remount from=\"$m\" to=x\n",
 	} {
 		if found := jobEngineCommands(written, mounts); len(found) != 1 {
 			t.Errorf("%q: want one command in the database mount, got %v", written, found)

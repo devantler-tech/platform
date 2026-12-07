@@ -48,6 +48,17 @@ openbao_vault="$(vault_documents <<<"${apps}")"
 [[ -n "${openbao_vault}" && "${layer_vault}" == "${openbao_vault}" ]] ||
   fail 'OpenBao configuration must be declared only in providers/hetzner/apps/openbao'
 
+# The same holds for every other Flux layer: no manifest under k8s/ outside
+# apps/openbao declares a provider-vault kind. grep fails closed: a read error
+# exits 2, and finding nothing at all means the search itself is wrong.
+declared="$(cd "${root_dir}" && grep -rlE '^apiVersion: *([a-z0-9-]+\.)?vault\.(m\.)?upbound\.io/' k8s)" ||
+  fail 'the search under k8s/ for provider-vault kinds must find apps/openbao'
+grep -q '^k8s/providers/hetzner/apps/openbao/' <<<"${declared}" ||
+  fail 'the search under k8s/ for provider-vault kinds must find apps/openbao'
+stray="$(grep -v '^k8s/providers/hetzner/apps/openbao/' <<<"${declared}" || true)"
+[[ -z "${stray}" ]] ||
+  fail "OpenBao configuration must be declared only in providers/hetzner/apps/openbao: ${stray//$'\n'/, }"
+
 # Exactly one document of a kind in the jwt group, as JSON.
 one_jwt() {
   local kind="$1" name="$2" found
