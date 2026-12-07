@@ -14,8 +14,8 @@ recoverable:
    reads through the `recovery-credential` SecretStore in the `openbao`
    namespace. That store's role, `recovery-credential-reader`, reads only
    this key. Apart from the operator's `admin` sign-in, the only other role
-   that reaches it is Velero's prepared reader ([velero-cnpg.md](velero-cnpg.md)),
-   which nothing uses yet. While the key is absent,
+   that reaches it is Velero's reader ([velero-cnpg.md](velero-cnpg.md)): Velero's
+   `default` backup location is in the same bucket. While the key is absent,
    the `vault-config` Job copies the credential into it, inside OpenBao, from
    the path `r2_recovery_credential` names; a value already there is never
    replaced, so a rotation writes the key itself ([runbook](runbook.md),
@@ -192,7 +192,13 @@ the Scenario 2 shape:
    to 3 and reconcile, as in Scenario 2 — the `vault-config` Job now hits the
    automated restore path and brings back the pre-incident vault.
 4. ExternalSecrets resume syncing from the restored data; consumers pick up
-   the old (matching) credentials.
+   the old (matching) credentials. The restored `recovery/r2-credential` is
+   the copy from the snapshot's time, and Velero's backup location reads it,
+   so write the current credential to it again, as in step 2, before Velero
+   restores anything (the rebuild workflow does this too). The bootstrap
+   PushSecrets push their SOPS values again when annotated with `force-sync`;
+   an ExternalSecret that syncs one of those keys before its push keeps the
+   restored copy until its next hourly refresh.
 
 **Key point**: a snapshot and the `openbao-unseal` Secret must come from the
 same generation — keys from one era cannot unseal a snapshot from another.

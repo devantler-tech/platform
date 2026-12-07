@@ -150,15 +150,19 @@ rendered_infrastructure="$(mktemp)"
 readonly rendered_infrastructure
 rendered_controllers="$(mktemp)"
 readonly rendered_controllers
+rendered_apps="$(mktemp)"
+readonly rendered_apps
 rendered_effective="$(mktemp)"
 readonly rendered_effective
 substitution_variables="$(mktemp)"
 readonly substitution_variables
-trap 'rm -f "${rendered_infrastructure}" "${rendered_controllers}" "${rendered_effective}" "${substitution_variables}"' EXIT
+trap 'rm -f "${rendered_infrastructure}" "${rendered_controllers}" "${rendered_apps}" "${rendered_effective}" "${substitution_variables}"' EXIT
 kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure" >"${rendered_infrastructure}" ||
   fail 'the production infrastructure overlay did not render'
 kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure/controllers" >"${rendered_controllers}" ||
   fail 'the production infrastructure controllers overlay did not render'
+kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps" >"${rendered_apps}" ||
+  fail 'the production apps overlay did not render'
 
 if ! yq -N -o=json -I0 '
   select(.kind == "HelmRelease" and .metadata.namespace == "velero" and .metadata.name == "velero") |
@@ -234,23 +238,40 @@ if ! sed -n '/^apiVersion: velero.io\/v1$/,/^EOF$/p' <<<"${rebuild_restore}" | s
   fail 'the rebuild must not restore an archived copy of the namespaces it creates itself'
 fi
 # Velero's backup location reads its credentials from OpenBao, so the rebuild
-# restores OpenBao first and only then restores from Velero.
+# restores OpenBao first, then writes the current recovery bucket credential
+# into it again (the restored copy is the one from the snapshot's time), and
+# only then restores from Velero.
 if ! yq -o=json '[.jobs.rebuild.steps[].name]' "${root_dir}/.github/workflows/dr-rebuild.yaml" |
   jq -e '
     (indices("🔐 Restore OpenBao from the R2 snapshot mirror")) as $openbao |
+    (indices("🔑 Give the restored OpenBao the current snapshot bucket credential")) as $seed |
     (indices("💾 Restore the newest completed full Velero backup")) as $velero |
-    (($openbao | length) == 1) and (($velero | length) == 1) and ($openbao[0] < $velero[0])
+    (($openbao | length) == 1) and (($seed | length) == 1) and (($velero | length) == 1) and
+      ($openbao[0] < $seed[0]) and ($seed[0] < $velero[0])
   ' >/dev/null; then
-  fail 'the rebuild must restore OpenBao before it restores from Velero'
+  fail 'the rebuild must restore OpenBao, then give it the current recovery bucket credential, then restore from Velero'
 fi
-# Neither step may run when the one before it failed, or fail without stopping
-# the job.
+# None of these steps may run when the one before it failed, or fail without
+# stopping the job.
 if ! yq -o=json '.jobs.rebuild.steps' "${root_dir}/.github/workflows/dr-rebuild.yaml" | jq -e '
     [.[] | select(.name == "🔐 Restore OpenBao from the R2 snapshot mirror" or
+                  .name == "🔑 Give the restored OpenBao the current snapshot bucket credential" or
                   .name == "💾 Restore the newest completed full Velero backup") |
-      [.if, has("continue-on-error")]] == [["${{ inputs.restore }}", false], ["${{ inputs.restore }}", false]]
+      [.if, has("continue-on-error")]] == [range(3) | ["${{ inputs.restore }}", false]]
   ' >/dev/null; then
   fail 'the rebuild restores OpenBao and Velero only while every earlier step succeeded'
+fi
+# The post-restore write reads the credential from the prod environment into a
+# private memory directory it removes, and stops the job when the script fails.
+rebuild_reseed_step="$(yq -o=json '
+  .jobs.rebuild.steps[] | select(.name == "🔑 Give the restored OpenBao the current snapshot bucket credential")
+' "${root_dir}/.github/workflows/dr-rebuild.yaml")" || fail 'the rebuild post-restore credential step could not be read'
+readonly rebuild_reseed_step
+if ! jq -e '.env == {
+    RECOVERY_R2_ACCESS_KEY_ID: "${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}",
+    RECOVERY_R2_SECRET_ACCESS_KEY: "${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}"
+  }' <<<"${rebuild_reseed_step}" >/dev/null; then
+  fail 'the rebuild post-restore credential step must read exactly the recovery bucket credential'
 fi
 # in_order <script> <line>...: each exact line appears exactly once in the
 # script's top level, in the order given.
@@ -300,8 +321,55 @@ if ! in_order "${rebuild_openbao}" \
   '[[ "$seed_pushed" == true ]] || { echo "::error::The bootstrap backup credential was not pushed to the restored vault."; exit 1; }' \
   'kubectl wait clustersecretstores.external-secrets.io/openbao --for=condition=Ready --timeout=10m ||' \
   '  { echo "::error::The openbao ClusterSecretStore is not Ready against the restored vault."; exit 1; }' \
+  '# Only the backup bucket credential is waited for. The other seed-*' \
+  '# data-mover resource test checks that).' \
   'kubectl annotate externalsecrets --all -A "force-sync=${NOW}" --overwrite --field-manager=dr-resync || true'; then
   fail 'the rebuild must wait for the bootstrap credential to reach the restored vault before ExternalSecrets resync'
+fi
+# Every other seed-* PushSecret that replaces its key was asked to push again,
+# but is not waited for, so a reader of such a key can sync the restored copy
+# first. The comment above bounds how long it keeps that copy at an hour: every
+# such reader must refresh periodically, at most hourly. The keys checked are
+# the bootstrap backup credential's and Wedding's, and Wedding's reader is one
+# of the readers, so an empty selection fails.
+if ! yq -N -o=json -I0 '.' "${rendered_infrastructure}" "${rendered_controllers}" "${rendered_apps}" | jq -e -s '
+  def seconds:
+    if . == null then 3600
+    elif type == "string" and . != "" and test("^([0-9]+h)?([0-9]+m)?([0-9]+s)?$") then
+      [scan("([0-9]+)([hms])")] | map((.[0] | tonumber) * ({"h": 3600, "m": 60, "s": 1}[.[1]])) | add
+    else null end;
+  ([.[] | select(.kind == "PushSecret" and (.metadata.name | startswith("seed-")) and
+      ((.spec.updatePolicy // "Replace") == "Replace")) | .spec.data[].match.remoteRef.remoteKey] | unique) as $keys |
+  [.[] | select(.kind == "ExternalSecret") |
+    select(any((.spec.data // [])[]; .remoteRef.key as $k | $keys | index($k)) or
+      any((.spec.dataFrom // [])[]; .extract.key as $k | $k != null and ($keys | index($k))))] as $readers |
+  ($keys | index("infrastructure/backup/r2")) != null and
+  ($keys | index("apps/wedding-app/backup/r2")) != null and
+  any($readers[]; .metadata.namespace == "wedding-app" and .metadata.name == "wedding-db-backup-r2-dedicated") and
+  all($readers[]; (.spec.refreshPolicy // "Periodic") == "Periodic" and
+    (.spec.refreshInterval | seconds) as $s | $s != null and $s > 0 and $s <= 3600)
+' >/dev/null; then
+  fail 'every reader of a key a seed-* PushSecret replaces must refresh at least hourly, as the rebuild assumes'
+fi
+# The post-restore write uses a private memory directory it removes, and stops
+# the job when the script fails.
+rebuild_reseed="$(jq -r '.run' <<<"${rebuild_reseed_step}")"
+readonly rebuild_reseed
+# shellcheck disable=SC2016 # the line is matched literally
+reseed_call='if ! bash scripts/seed-openbao-recovery-credential.sh "$work"; then'
+readonly reseed_call
+# shellcheck disable=SC2016 # the lines are matched literally
+if ! in_order "${rebuild_reseed}" \
+  'set +x' \
+  'set -euo pipefail' \
+  'umask 077' \
+  'work=$(mktemp -d /dev/shm/openbao-recovery-credential.XXXXXXXX)' \
+  "trap 'rm -rf \"\$work\"' EXIT" \
+  "${reseed_call}" ||
+  [[ "$(grep -F -x -A3 -- "${reseed_call}" <<<"${rebuild_reseed}")" != "$(printf '%s\n%s\n%s\n%s' "${reseed_call}" \
+    '  echo "::error::The restored OpenBao did not receive the current snapshot bucket credential."' \
+    '  exit 1' 'fi')" ]]; then
+  fail 'the rebuild must write the current recovery bucket credential into the restored OpenBao from a private directory, or stop'
 fi
 # The Velero restore first resyncs Velero's ExternalSecrets from the restored
 # vault and waits for them (a script with its own test), then for the location.

@@ -264,7 +264,9 @@ checked **before** changes reach `prod`.
 > set. Enable them first: in
 > `k8s/providers/docker/infrastructure/controllers/kustomization.yaml`
 > uncomment `velero/` + `minio/`, and in `…/infrastructure/kustomization.yaml`
-> uncomment `openbao/backup/` and drop the `velero-r2-credentials` delete-patch.
+> uncomment `velero/` + `openbao/backup/` and drop the `velero-r2-credentials`
+> delete-patch. `default` is reached with the credential and password the
+> `velero/` ExternalSecret writes, so it stays unavailable without it.
 > Then `ksail workload push && ksail workload reconcile`.
 
 ## What it does

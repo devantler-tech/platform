@@ -235,9 +235,18 @@ Flux reconciliation.
 > #    on once the last command shows a different hash and True. Then wait
 > #    for the store and ask every ExternalSecret to resync, so the other
 > #    readers of that credential (the CNPG backups) drop the older copy too.
-> #    The backup location reads its credentials through ExternalSecrets, so
-> #    then resync the ones that refresh from the restored vault and wait
-> #    until each has synced again and is Ready, then wait for the location.
+> #    Only that credential is waited for: the other bootstrap PushSecrets
+> #    push again when annotated, and an ExternalSecret that syncs one of
+> #    their keys first keeps the restored copy until its next hourly refresh.
+> #    Velero's backup location reads the recovery bucket credential, and the
+> #    restored vault holds the copy from the snapshot's time, so write the
+> #    current one again with the RECOVERY_R2_* values set, as before the
+> #    snapshot fetch (openbao.md scenario 3), into a private directory you
+> #    remove afterwards. The location reads its credentials through
+> #    ExternalSecrets, so then resync the ones that refresh from the restored
+> #    vault and wait until each has synced again and is Ready, then wait for
+> #    the location. It holds only backups taken since Velero moved to the
+> #    recovery bucket; if none has completed yet there is nothing to restore.
 > #    The annotations use their own field manager, which Flux leaves alone.
 > kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials \
 >   -o jsonpath='{.status.syncedResourceVersion}{"\n"}'
@@ -248,6 +257,7 @@ Flux reconciliation.
 > kubectl wait clustersecretstores.external-secrets.io/openbao --for=condition=Ready --timeout=10m
 > kubectl annotate externalsecrets --all -A "force-sync=manual-resync-all-$(date -u +%s)" \
 >   --overwrite --field-manager=dr-resync
+> ./scripts/seed-openbao-recovery-credential.sh <private dir>
 > ./scripts/resync-velero-external-secrets.sh "manual-restore-$(date -u +%s)"
 > kubectl -n velero wait backupstoragelocations.velero.io/default \
 >   --for=jsonpath='{.status.phase}'=Available --timeout=15m
@@ -392,7 +402,9 @@ Choose the credential by bucket before editing it:
   steps below.
 
 They are independent identities. Wedding archives through its dedicated token;
-Umami, Coroot, and Velero use the shared platform token. Wedding's access to
+Umami and Coroot use the shared platform token. Velero reads with it only from
+its read-only `previous` location; its backups go to `platform-recovery`, with
+that bucket's own credential (the note after the steps). Wedding's access to
 the shared token is retired (#3253): a dedicated-only isolated restore and the
 `Verify Wedding Backup Denial` access-denial proof both passed first, and the
 `wedding-app` namespace now holds only the dedicated credential.
@@ -494,17 +506,18 @@ kubectl -n velero get backups.velero.io -w
 #    unrelated consumer is not sufficient evidence.
 ```
 
-The **`platform-recovery` bucket credential** (OpenBao's snapshot mirror) is
-not in SOPS, and the `vault-config` Job copies it into `recovery/r2-credential`
+The **`platform-recovery` bucket credential** (OpenBao's snapshot mirror and
+Velero's `default` backup location) is not in SOPS, and the `vault-config` Job copies it into `recovery/r2-credential`
 only while that key is absent, so a value written to the
 `r2_recovery_credential` path alone never reaches the key. To rotate it, write
 the new value with the root token to `secret/recovery/r2-credential`, and to
 `secret/infrastructure/backup/recovery-r2` while that copy still exists; set
 the GitHub `prod` environment secrets `RECOVERY_R2_ACCESS_KEY_ID` and
 `RECOVERY_R2_SECRET_ACCESS_KEY` (`gh secret set <name> --env prod` reads the
-value from stdin); then annotate the `vault-snapshot-r2` ExternalSecret with
-`force-sync` and revoke the old token only after the next `vault-snapshot` run
-mirrors a new snapshot. A cluster whose `r2_recovery_credential` names the
+value from stdin); then annotate the `vault-snapshot-r2` and
+`velero/velero-repo-credentials` ExternalSecrets with `force-sync`, and revoke
+the old token only after the next `vault-snapshot` run mirrors a new snapshot
+and the next Velero backup to `default` has completed. A cluster whose `r2_recovery_credential` names the
 shared credential needs the same write to `recovery/r2-credential` after a
 `platform-backups` rotation.
 

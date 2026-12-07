@@ -22,3 +22,8 @@ data:
   r2_recovery_credential: infrastructure/backup/r2
   cloudflare_zone: devantler.tech
   r2_prefix_velero: velero
+  # Velero's `default` backup location: this prefix in the recovery bucket.
+  # It differs from r2_prefix_velero so the two never meet where both buckets
+  # are the same one, as here; r2_prefix_velero stays the read-only `previous`
+  # location until that location is retired.
+  r2_recovery_prefix_velero: velero-recovery

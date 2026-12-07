@@ -120,14 +120,15 @@ spec:
       seccompProfile:
         type: RuntimeDefault
 
-    # Mount our SOPS-derived R2 credentials secret instead of the chart's
-    # generated one. The chart only consults it; it never writes to it.
+    # Mount the shared bucket's credential instead of the chart's generated
+    # one. The chart only consults it; it never writes to it. Only the
+    # read-only `previous` location below still uses it.
     credentials:
       useSecret: true
       existingSecret: velero-r2-credentials  # checkov:skip=CKV_SECRET_6:names an existing Secret; the value lives in OpenBao
 
-    # Cloudflare R2 backup target. Bucket + endpoint come from the shared
-    # variables-base ConfigMap; prefix is reused per consumer (PR #3).
+    # Cloudflare R2 backup targets. Buckets and the endpoint come from the
+    # variables ConfigMaps.
     configuration:
       # The server and its generated repository-maintenance Jobs run as UID
       # 65532. That image user has no passwd-backed home, so Kopia otherwise
@@ -139,11 +140,41 @@ spec:
         - name: HOME
           value: /scratch
       backupStorageLocation:
+        # Every backup goes here: the recovery bucket, with that bucket's own
+        # credential. Velero reads it from the `cloud` key of
+        # velero-repo-credentials, the Secret that also holds the Kopia
+        # repository password (infrastructure/velero/external-secret.yaml).
+        # External Secrets writes both keys in one update, so this location
+        # can be reached only once the generated password is in place, and no
+        # repository here is ever created with another password.
         - name: default
           provider: aws
+          bucket: ${r2_recovery_bucket}
+          prefix: ${r2_recovery_prefix_velero}
+          default: true
+          credential:
+            name: velero-repo-credentials
+            key: cloud
+          config:
+            region: ${r2_region}
+            s3ForcePathStyle: "true"
+            s3Url: ${r2_endpoint}
+            checksumAlgorithm: ""
+        # The location every backup went to before, kept read-only so its
+        # backups stay listed and their Kubernetes objects stay restorable
+        # until they expire. Velero no longer holds the password their
+        # volume data was written with, so a volume from here restores only
+        # by hand (docs/dr/velero-cnpg.md). Velero deletes nothing in a
+        # read-only location, so these backups are removed explicitly once
+        # their retention has passed.
+        - name: previous
+          provider: aws
+          accessMode: ReadOnly
           bucket: ${r2_bucket}
           prefix: ${r2_prefix_velero}
-          default: true
+          credential:
+            name: velero-r2-credentials
+            key: cloud
           config:
             region: ${r2_region}
             s3ForcePathStyle: "true"

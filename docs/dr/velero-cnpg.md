@@ -30,13 +30,35 @@ The shared `platform-backups` credential is SOPS-encrypted per environment in
 materialised into the Velero and participating CNPG namespaces by
 ExternalSecrets.
 
-Velero has a reader prepared for its next backup location, the recovery
-bucket, and nothing uses it yet. The `recovery` SecretStore in the `velero`
+Velero's `default` backup location is the recovery bucket
+(`r2_recovery_bucket`, under the `r2_recovery_prefix_velero` prefix), reached
+with that bucket's own credential. The `recovery` SecretStore in the `velero`
 namespace (`k8s/bases/infrastructure/velero/`) logs in as the
 `velero-recovery-reader` ServiceAccount, whose OpenBao role reads only the
-recovery bucket credential (`recovery/r2-credential`) and that location's
-generated repository password (`infrastructure/velero/repository`). Velero's
-current repository password stays at `infrastructure/velero/repo`, where its
+recovery bucket credential (`recovery/r2-credential`) and the location's
+generated repository password (`infrastructure/velero/repository`). The
+`velero-repo-credentials` ExternalSecret writes both into Velero's repository
+Secret in one update: the password as `repository-password` and the credential
+as `cloud`, which the location reads. Until it has, the location fails
+validation and Velero opens or creates no repository there, so every repository
+in it is created with the generated password. The rebuild workflow writes the
+current recovery bucket credential into the restored OpenBao before Velero
+reads it (`scripts/seed-openbao-recovery-credential.sh`).
+
+The location every backup went to before, the shared bucket under
+`r2_prefix_velero`, stays as the read-only `previous` location with the shared
+credential (`velero-r2-credentials`). Its backups stay listed and their
+Kubernetes objects can still be restored, but Velero no longer holds the password
+their volume data was written with, so a volume from there restores by hand: with the
+Kopia CLI, using the shared credential and the password at
+`infrastructure/velero/repo` against `<r2_prefix_velero>/kopia/<namespace>/`, or
+by reverting the location change for the length of the restore. Velero deletes
+nothing in a read-only location: once their retention has passed, those backups
+and the location are removed explicitly. A rebuild restores only from `default`,
+so until the first full backup there has completed, a rebuild finds no backup to
+restore.
+
+That password stays at `infrastructure/velero/repo`, where Velero's
 former PushSecret left it. No manifest writes or deletes that path any more:
 the running OpenBao keeps the value, a restore brings it back from any
 snapshot taken while it was there, and a re-initialised OpenBao has none.

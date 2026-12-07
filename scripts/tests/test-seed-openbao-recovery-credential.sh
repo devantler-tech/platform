@@ -322,20 +322,27 @@ script_mutation 'the shared credential is stored unchecked' \
   '/^  stage=source$/,/^fi$/s/^  valid_body || fail$/  true/'
 
 # The wiring: the step that seeds runs before the restore waits on the
-# ExternalSecret, the credential reaches only that step's environment, the
-# restore's, which opens the locked copy of OpenBao's keys with it, and the
-# final lock's, which runs in every rebuild after the restore, and the
-# fetch reads the recovery bucket.
+# ExternalSecret, and a second one writes the current credential into the
+# restored vault before Velero restores anything, since Velero's backup
+# location reads it there. The credential reaches only those steps'
+# environments, the restore's, which opens the locked copy of OpenBao's keys
+# with it, and the final lock's, which runs in every rebuild after the
+# restore, and the fetch reads the recovery bucket.
 wiring() {
   local file=$1
   yq -o=json '.jobs.rebuild.steps' "$file" | jq -e '
     def where(f): [to_entries[] | select(.value | f) | .key];
-    where((.run // "") | contains("bash scripts/seed-openbao-recovery-credential.sh")) as $seed |
+    where((.run // "") | contains("bash scripts/seed-openbao-recovery-credential.sh")) as $calls |
+    where(.id == "seed_recovery_credential") as $seed |
+    where(.id == "reseed_recovery_credential") as $reseed |
     where((.run // "") | contains("kubectl -n openbao wait externalsecret/vault-snapshot-r2")) as $wait |
+    where((.name // "") == "💾 Restore the newest completed full Velero backup") as $velero |
     where((.run // "") | contains("bash scripts/lock-openbao-unseal-key.sh")) as $lock |
     where((.name // "") | startswith("🔑 Refresh CI deploy credentials")) as $refresh |
-    ($seed | length) == 1 and ($wait | length) == 1 and $seed[0] < $wait[0] and
-    (.[$seed[0]] | .if == "${{ inputs.restore }}" and
+    ($seed | length) == 1 and ($reseed | length) == 1 and $calls == $seed + $reseed and
+    ($wait | length) == 1 and ($velero | length) == 1 and
+    $seed[0] < $wait[0] and $wait[0] < $reseed[0] and $reseed[0] < $velero[0] and
+    all(.[$seed[0]], .[$reseed[0]]; .if == "${{ inputs.restore }}" and
       .env == {RECOVERY_R2_ACCESS_KEY_ID: "${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}",
         RECOVERY_R2_SECRET_ACCESS_KEY: "${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}"} and
       (.run | startswith("set +x\n")) and (.run | contains("${{") | not) and
@@ -354,7 +361,7 @@ wiring() {
         OPENBAO_RECOVERY_AGE_KEY: "${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}"} and
       (.run | startswith("set +x\n")) and (.run | contains("${{") | not))
   ' >/dev/null 2>&1 || return 1
-  [[ $(grep -o 'secrets\.RECOVERY_R2_' "$file" | wc -l | tr -d ' ') == 6 ]]
+  [[ $(grep -o 'secrets\.RECOVERY_R2_' "$file" | wc -l | tr -d ' ') == 8 ]]
 }
 wiring "$workflow" || fail 'dr-rebuild.yaml: the seed step is missing, misplaced or widened'
 ok 'dr-rebuild.yaml seeds the credential before the ExternalSecret wait'
@@ -384,6 +391,16 @@ mutate 'secret interpolated into the shell' "($seed | .run) |= \"echo \\\"\${{ s
 mutate 'tracing left on' "($seed | .run) |= sub(\"set \\\\+x\\n\"; \"\")"
 # shellcheck disable=SC2016 # a literal GitHub expression, not a shell one
 mutate 'secret widened to the job' '.jobs.rebuild.env.RECOVERY_R2_ACCESS_KEY_ID = "${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}"'
+reseed='.jobs.rebuild.steps[] | select(.id == "reseed_recovery_credential")'
+mutate 'reseed removed' "del($reseed)"
+mutate 'reseed before the OpenBao restore' \
+  '.jobs.rebuild.steps |= ([.[] | select(.id == "reseed_recovery_credential")] + [.[] | select(.id != "reseed_recovery_credential")])'
+mutate 'reseed after the Velero restore' \
+  '.jobs.rebuild.steps |= ([.[] | select(.id != "reseed_recovery_credential")] + [.[] | select(.id == "reseed_recovery_credential")])'
+mutate 'reseed without the restore condition' "del($reseed | .if)"
+mutate 'reseed tracing left on' "($reseed | .run) |= sub(\"set \\\\+x\\n\"; \"\")"
+mutate 'a seed call in another step' \
+  "(.jobs.rebuild.steps[] | select(.name == \"💾 Restore the newest completed full Velero backup\") | .run) |= . + \"bash scripts/seed-openbao-recovery-credential.sh \\\"\$work\\\"\\n\""
 mutate 'fetch reads the shared bucket' "($restore | .run) |= sub(\"r2_recovery_bucket\"; \"r2_bucket\")"
 mutate 'restore without the recovery key' "del($restore | .env.OPENBAO_RECOVERY_AGE_KEY)"
 mutate 'restore tracing left on' "($restore | .run) |= sub(\"set \\\\+x\\n\"; \"\")"

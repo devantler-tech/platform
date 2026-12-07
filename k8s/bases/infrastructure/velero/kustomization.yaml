@@ -1,11 +1,12 @@
 ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-# Velero's reader for its next backup location. It lives in the
-# `infrastructure` layer, not beside Velero in `infrastructure-controllers`:
-# the SecretStore kind is installed by the External Secrets HelmRelease in that
-# layer, so a store there could not be applied with it, and OpenBao's role for
-# this store is written by the vault-config Job in this layer.
+# Velero's repository Secret and the reader it is written through. They live in
+# the `infrastructure` layer, not beside Velero in `infrastructure-controllers`:
+# the SecretStore and ExternalSecret kinds are installed by the External Secrets
+# HelmRelease in that layer, so they could not be applied with it, and OpenBao's
+# role for this store is written by the vault-config Job in this layer.
 resources:
   - service-account.yaml
   - secret-store.yaml
+  - external-secret.yaml

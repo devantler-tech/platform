@@ -706,13 +706,49 @@ jobs:
           done
           [[ "$seed_pushed" == true ]] || { echo "::error::The bootstrap backup credential was not pushed to the restored vault."; exit 1; }
           # A PushSecret skips the store's readiness gate and an ExternalSecret
-          # does not, so wait until the store has validated against the
-          # restored vault (External Secrets re-checks it every few minutes).
+          # does not, so wait until the store reports Ready. A Ready condition
+          # from before the restore passes at once; the push above already
+          # shows External Secrets can sign in to the restored vault.
           kubectl wait clustersecretstores.external-secrets.io/openbao --for=condition=Ready --timeout=10m ||
             { echo "::error::The openbao ClusterSecretStore is not Ready against the restored vault."; exit 1; }
+          # Only the backup bucket credential is waited for. The other seed-*
+          # PushSecrets were asked to push again above, but an ExternalSecret
+          # that syncs one of their keys first keeps the restored vault's copy
+          # until its next refresh: within the hour, since every reader of a
+          # key they replace refreshes hourly or sooner (the Velero
+          # data-mover resource test checks that).
           kubectl annotate externalsecrets --all -A "force-sync=${NOW}" --overwrite --field-manager=dr-resync || true
           echo "::endgroup::"
           echo "✅ OpenBao restored from the raft snapshot mirror."
+
+      - name: 🔑 Give the restored OpenBao the current snapshot bucket credential
+        id: reseed_recovery_credential
+        if: ${{ inputs.restore }}
+        # The restore brought back the vault's copy of the recovery bucket
+        # credential as it was when the snapshot was taken, and Velero's
+        # `default` backup location reads it from there too. A credential
+        # rotated since then would leave that location unreachable, so write
+        # the current one again, as before the restore: it is the one the
+        # snapshot was just fetched with. This runs after the bootstrap
+        # PushSecret has pushed again, so while r2_recovery_credential names
+        # the shared credential the current copy is read.
+        env:
+          RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
+          RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          if [[ $(findmnt -n -o FSTYPE --target /dev/shm) != tmpfs ]]; then
+            echo "::error::No private memory directory for the recovery bucket credential."
+            exit 1
+          fi
+          work=$(mktemp -d /dev/shm/openbao-recovery-credential.XXXXXXXX)
+          trap 'rm -rf "$work"' EXIT
+          if ! bash scripts/seed-openbao-recovery-credential.sh "$work"; then
+            echo "::error::The restored OpenBao did not receive the current snapshot bucket credential."
+            exit 1
+          fi
 
       - name: 💾 Restore the newest completed full Velero backup
         if: ${{ inputs.restore }}

@@ -52,7 +52,8 @@ resources:
   # Runtime security (add the matching patch below):
   #   - ../../../../bases/infrastructure/controllers/kubescape/   # also infrastructure/cluster-security-exceptions/
   #   - ../../../../bases/infrastructure/controllers/tetragon/    # also infrastructure/tracing-policies/
-  # Backup (Velero + the local R2 stand-in; enables infrastructure/vault-backup/):
+  # Backup (Velero + the local R2 stand-in; also enable infrastructure/velero/
+  # and infrastructure/openbao/backup/):
   #   - ../../../../bases/infrastructure/controllers/velero/
   #   - minio/
   # CloudNativePG cloud backups (Barman plugin):
