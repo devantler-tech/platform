@@ -3,6 +3,9 @@
 # authenticates with the cluster's workload identity (model-proxy/config-map.yaml).
 # No API key exists: kagent requires one, so the placeholder fills the field and
 # the proxy replaces it. Spend is capped by the OpenAI project's hard limit.
+# kagent's Codex harness accepts no OpenAI option but the address and the
+# Responses API: the reasoning effort comes from the harness image's own Codex
+# configuration (scripts/kagent-harness/codex-system.toml).
 apiVersion: api.kagent.dev/v1alpha3
 kind: ModelConfig
 metadata:
@@ -16,4 +19,3 @@ spec:
   openAI:
     baseUrl: http://model-proxy.kagent-credentials.svc.cluster.local:8080/v1
     apiFormat: responses
-    reasoningEffort: high
