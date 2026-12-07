@@ -17,6 +17,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/net/webdav"
 )
 
 func TestStateSurvivesFreshProcess(t *testing.T) {
@@ -387,12 +389,14 @@ type testStore struct {
 	afterSavedBeforeUnlock func()
 	writes                 int
 	releases               int
-	// runs holds what the store keeps under runs/, by path; a folder ends in /.
+	// runs is the store's runs/ folder, served by a real WebDAV handler.
 	// recorded lists each file written there, in order. failRecord refuses those
-	// writes.
-	runs       map[string][]byte
+	// writes, and badListing answers a listing that does not name runs/.
+	runs       webdav.FileSystem
+	runsServer http.Handler
 	recorded   []string
 	failRecord bool
+	badListing bool
 	mu         sync.Mutex
 	// delay holds a method's answer back; a request its client gave up on
 	// gets none and changes nothing.
@@ -402,6 +406,8 @@ type testStore struct {
 func newTestStore(t *testing.T) *testStore {
 	t.Helper()
 	store := &testStore{token: fmt.Sprintf("<%d>", time.Now().Add(-2*time.Minute).Unix()), folder: stateFolder, object: stateObject, name: "memory"}
+	store.runs = webdav.NewMemFS()
+	store.runsServer = &webdav.Handler{FileSystem: store.runs, LockSystem: webdav.NewMemLS()}
 	server := httptest.NewServer(http.HandlerFunc(store.serve))
 	t.Cleanup(server.Close)
 	store.url = server.URL

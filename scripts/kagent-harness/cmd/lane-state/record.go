@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -13,43 +14,57 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 // Each Claude Code or Codex run leaves its record in its role's store, beside
 // the role's memory: its transcript, its subagents' transcripts and a short
 // report, under runs/<UTC date>/, named after the time the run took the role's
-// memory (transcript-<HHMMSS>.jsonl, transcript-<HHMMSS>/agent-<id>.jsonl and
-// report-<HHMMSS>.md). The Agent Improver reads them through the store's
+// memory (transcript-<HHMMSS>.jsonl.gz, transcript-<HHMMSS>/agent-<id>.jsonl.gz
+// and report-<HHMMSS>.md). The Agent Improver reads them through the store's
 // read-only reader (devantler-tech/monorepo#5335), which serves runs/ and
 // nothing else. A run that cannot leave its record does not report success.
 //
-// The runs of one role take its memory one at a time, so no two of them name
-// a record after the same second. The report is written last: a report means
-// the record is whole.
+// The record is saved last, once the run has saved its memory, released the
+// role's lease and saved its sign-in, so a slow or interrupted upload holds
+// none of them. The runs of one role take its memory one at a time, so no two
+// of them name a record after the same second. The report is written last: a
+// report means the record is whole.
 const (
 	runsFolder = "/runs/"
-	// The store keeps a role's records for this many days by their UTC date. Its
-	// memory shares the volume, and a full volume would stop every save.
+	// The store keeps a role's records for this many days by their UTC date.
 	runRetentionDays = 14
 	// The report keeps at most this much of the run's final message.
 	maxFinalMessage = 64 << 10
 	// A run of a Codex root thread spawns its subagents as threads of their own.
 	maxChildThreads = 64
+	// The smallest line of the role's private findings a record leaves out.
+	minPrivateLine = 12
 )
+
+// The role's memory shares the store's volume, and a full volume stops every
+// save of it, so the records together stay under recordBudget bytes. A run
+// that would pass it first removes the oldest days' records, then leaves only
+// its report.
+var recordBudget int64 = 768 << 20
 
 // recordRuns is on in the image (main). The tests that check what a run
 // records turn it on; the others leave the store's runs/ alone.
 var recordRuns = false
 
-// The record is saved even after the run was cancelled, within this time.
-var recordTime = 2 * time.Minute
+// The record is saved within this time. A stopped run is killed seconds after
+// it is told to stop, so it saves only its report, within stoppedRecordTime.
+var (
+	recordTime        = 2 * time.Minute
+	stoppedRecordTime = 5 * time.Second
+)
 
 const (
 	harnessClaude = "claude-code"
@@ -72,6 +87,15 @@ type runRecord struct {
 
 	started, ended time.Time
 	outcome        string
+	leaseLost      bool
+	// turnFailed is a turn that ended without success, which its result says.
+	turnFailed bool
+	// droppedChildren counts the Codex threads past maxChildThreads.
+	droppedChildren int
+	// secrets are the credentials the run was given; private are the lines of
+	// the role's private findings. The record carries neither.
+	secrets []string
+	private []string
 }
 
 var uuidShape = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -80,7 +104,11 @@ var uuidShape = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4
 var subagentName = regexp.MustCompile(`^agent-[0-9a-f]+\.jsonl$`)
 
 func (r *runRecord) addChild(thread string) {
-	if thread == "" || thread == r.Session || slices.Contains(r.Children, thread) || len(r.Children) >= maxChildThreads {
+	if thread == "" || thread == r.Session || slices.Contains(r.Children, thread) {
+		return
+	}
+	if len(r.Children) >= maxChildThreads {
+		r.droppedChildren++
 		return
 	}
 	r.Children = append(r.Children, thread)
@@ -100,19 +128,27 @@ func (r *runRecord) locate() (main string, subagents []transcriptFile, problems 
 	case harnessClaude:
 		home := configHome("CLAUDE_CONFIG_DIR", ".claude")
 		matches, _ := filepath.Glob(filepath.Join(home, "projects", "*", r.Session+".jsonl"))
+		found := regularFiles(matches)
 		if len(matches) != 1 {
 			return "", nil, []string{fmt.Sprintf("Claude Code's transcript of session %s was found %d times, not once.", r.Session, len(matches))}
 		}
-		main = matches[0]
+		if len(found) != 1 {
+			return "", nil, []string{fmt.Sprintf("Claude Code's transcript of session %s is not a plain file.", r.Session)}
+		}
+		main = found[0]
 		// Claude Code keeps a session's subagents beside it, one file each, already
 		// named as the reader expects.
-		found, _ := filepath.Glob(filepath.Join(filepath.Dir(main), r.Session, "subagents", "*.jsonl"))
-		for _, file := range found {
+		listed, _ := filepath.Glob(filepath.Join(filepath.Dir(main), r.Session, "subagents", "*.jsonl"))
+		files := regularFiles(listed)
+		for _, file := range files {
 			if name := filepath.Base(file); subagentName.MatchString(name) {
 				subagents = append(subagents, transcriptFile{file, name})
 			} else {
 				problems = append(problems, "A subagent transcript with an unexpected name was left out.")
 			}
+		}
+		if left := len(listed) - len(files); left != 0 {
+			problems = append(problems, fmt.Sprintf("%d subagent transcripts that are not plain files were left out.", left))
 		}
 	case harnessCodex:
 		sessions := filepath.Join(configHome("CODEX_HOME", ".codex"), "sessions")
@@ -129,8 +165,22 @@ func (r *runRecord) locate() (main string, subagents []transcriptFile, problems 
 				subagents = append(subagents, transcriptFile{file, name})
 			}
 		}
+		if r.droppedChildren != 0 {
+			problems = append(problems, fmt.Sprintf("%d subagent threads past the first %d were left out.", r.droppedChildren, maxChildThreads))
+		}
 	}
 	return main, subagents, problems
+}
+
+// regularFiles keeps the paths that are plain files, not links or anything else.
+func regularFiles(paths []string) []string {
+	var files []string
+	for _, file := range paths {
+		if info, err := os.Lstat(file); err == nil && info.Mode().IsRegular() {
+			files = append(files, file)
+		}
+	}
+	return files
 }
 
 func configHome(variable, folder string) string {
@@ -157,6 +207,48 @@ func codexRollout(sessions, thread string) (string, []string) {
 	return found[0], nil
 }
 
+// privateLines are the lines of the role's private findings in its memory
+// folder. A transcript holds what its run read and wrote, so these lines are
+// left out of the record wherever they appear, as they are and as JSON writes
+// them. Only the same words are caught: a run that put them otherwise is not.
+func privateLines(workspace string) []string {
+	var lines []string
+	for _, name := range []string{"private-findings.md", filepath.Join("memory", "private-findings.md")} {
+		file := filepath.Join(workspace, name)
+		if info, err := os.Lstat(file); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			line = strings.TrimSpace(line)
+			for _, marker := range []string{"- ", "* ", "+ "} {
+				line = strings.TrimPrefix(line, marker)
+			}
+			if utf8.RuneCountInString(line) < minPrivateLine {
+				continue
+			}
+			lines = append(lines, line, jsonText(line))
+		}
+	}
+	return lines
+}
+
+// jsonText is text as a JSON string holds it, without its quotes: what
+// Claude Code and Codex write into their transcripts.
+func jsonText(text string) string {
+	var encoded bytes.Buffer
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetEscapeHTML(false)
+	if encoder.Encode(text) != nil {
+		return text
+	}
+	quoted := bytes.TrimSuffix(encoded.Bytes(), []byte("\n"))
+	return string(quoted[1 : len(quoted)-1])
+}
+
 // redactor drops what is shaped like an Anthropic sign-in or key, as
 // lane-redact does for what Claude Code prints, and every secret the run was
 // given, such as a ChatGPT sign-in's tokens, wherever they appear.
@@ -177,7 +269,7 @@ func newRedactor(secrets ...string) redactor {
 		return redactor{}
 	}
 	// A longer secret goes first, so one inside another is never left in part.
-	slices.SortFunc(known, func(a, b string) int { return len(b) - len(a) })
+	slices.SortStableFunc(known, func(a, b string) int { return len(b) - len(a) })
 	pairs := make([]string, 0, 2*len(known))
 	for _, secret := range known {
 		pairs = append(pairs, secret, redacted)
@@ -276,18 +368,47 @@ func (r *runRecord) report(transcript string, subagents int, problems []string) 
 		final = "(none)"
 	}
 	if len(final) > maxFinalMessage {
-		final = final[:maxFinalMessage] + "\n\n(cut at " + fmt.Sprint(maxFinalMessage) + " bytes)"
+		final = strings.ToValidUTF8(final[:maxFinalMessage], "") + "\n\n(cut at " + fmt.Sprint(maxFinalMessage) + " bytes)"
 	}
 	text.WriteString(final + "\n")
 	return text.String()
 }
 
-// saveRecord uploads the run's record to its role's store, then removes the
-// records the store no longer keeps. scratch is a private folder for the
-// redacted copies.
-func (s *stateStore) saveRecord(ctx context.Context, record *runRecord, scratch string, secrets redactor, notice io.Writer) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTime)
+// saveRunRecord saves the record of a run that has ended with runErr, if the
+// run's harness keeps one.
+func saveRunRecord(ctx context.Context, store *stateStore, record *runRecord, runErr error, notice io.Writer) error {
+	if !recordRuns || record.Harness == "" {
+		return nil
+	}
+	record.outcome = outcomeOf(ctx, runErr, record.leaseLost, record.turnFailed)
+	budget, reportOnly := recordTime, false
+	if ctx.Err() != nil {
+		budget, reportOnly = stoppedRecordTime, true
+	}
+	if err := store.saveRecord(ctx, record, budget, reportOnly, notice); err != nil {
+		return fmt.Errorf("record the run: %w", err)
+	}
+	return nil
+}
+
+// recordFile is a redacted, compressed copy of one transcript, ready to upload.
+type recordFile struct {
+	path, target string
+	size         int64
+}
+
+// saveRecord uploads the run's record to its role's store within budget. A
+// reportOnly record is the report alone.
+func (s *stateStore) saveRecord(ctx context.Context, record *runRecord, budget time.Duration, reportOnly bool, notice io.Writer) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
 	defer cancel()
+	scratch, err := os.MkdirTemp("", "lane-record.")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(scratch) }()
+	secrets := newRedactor(append(slices.Clone(record.secrets), record.private...)...)
+
 	date := record.started.Format("2006-01-02")
 	stamp := record.started.Format("150405")
 	folder := runsFolder + date + "/"
@@ -297,25 +418,44 @@ func (s *stateStore) saveRecord(ctx context.Context, record *runRecord, scratch 
 		}
 	}
 
-	main, subagents, problems := record.locate()
-	transcript := ""
-	if main != "" {
-		name := "transcript-" + stamp + ".jsonl"
-		if err := s.upload(ctx, main, folder+name, scratch, secrets); err != nil {
-			return fmt.Errorf("save the transcript: %w", err)
+	var problems []string
+	var files []recordFile
+	transcript, saved := "", 0
+	if reportOnly {
+		problems = append(problems, "The run was stopped, so it saved this report and no transcript.")
+	} else {
+		var prepared []string
+		files, transcript, prepared = prepareRecord(record, folder, stamp, scratch, secrets, notice)
+		problems = append(problems, prepared...)
+		var needed int64
+		for _, file := range files {
+			needed += file.size
 		}
-		transcript = name
+		fits, err := s.makeRoom(ctx, record.started, needed)
+		switch {
+		case err != nil:
+			_, _ = fmt.Fprintf(notice, "lane-state: the store's records were not checked: %v\n", err)
+			problems = append(problems, "The store's records could not be checked for space, so no transcript was saved.")
+			files, transcript = nil, ""
+		case !fits:
+			problems = append(problems, "The store's space for records is full, so no transcript was saved.")
+			files, transcript = nil, ""
+		}
 	}
-	saved := 0
-	if len(subagents) != 0 {
-		subfolder := folder + "transcript-" + stamp + "/"
-		if err := s.makeFolder(ctx, subfolder); err != nil {
-			return fmt.Errorf("make the subagents' folder: %w", err)
-		}
-		for _, subagent := range subagents {
-			if err := s.upload(ctx, subagent.path, subfolder+subagent.name, scratch, secrets); err != nil {
-				return fmt.Errorf("save a subagent's transcript: %w", err)
+	subfolder := folder + "transcript-" + stamp + "/"
+	madeSubfolder := false
+	for _, file := range files {
+		subagent := strings.HasPrefix(file.target, subfolder)
+		if subagent && !madeSubfolder {
+			if err := s.makeFolder(ctx, subfolder); err != nil {
+				return fmt.Errorf("make the subagents' folder: %w", err)
 			}
+			madeSubfolder = true
+		}
+		if err := s.upload(ctx, file); err != nil {
+			return fmt.Errorf("save %s: %w", strings.TrimPrefix(file.target, folder), err)
+		}
+		if subagent {
 			saved++
 		}
 	}
@@ -323,12 +463,51 @@ func (s *stateStore) saveRecord(ctx context.Context, record *runRecord, scratch 
 	if err := s.put(ctx, folder+"report-"+stamp+".md", strings.NewReader(report), "text/markdown"); err != nil {
 		return fmt.Errorf("save the report: %w", err)
 	}
-	// A record the store keeps too long only costs space, so a failed clean-up
-	// is a notice, not a failed run.
-	if err := s.pruneRecords(ctx, record.started); err != nil {
-		_, _ = fmt.Fprintf(notice, "lane-state: old run records were not removed: %v\n", err)
-	}
 	return nil
+}
+
+// prepareRecord makes the redacted, compressed copies of the run's
+// transcripts in scratch. It names the main transcript's file, and what it
+// could not prepare goes into the report.
+func prepareRecord(record *runRecord, folder, stamp, scratch string, secrets redactor, notice io.Writer) (files []recordFile, transcript string, problems []string) {
+	main, subagents, problems := record.locate()
+	if main != "" {
+		name := "transcript-" + stamp + ".jsonl.gz"
+		if file, err := compress(main, folder+name, scratch, secrets); err != nil {
+			_, _ = fmt.Fprintf(notice, "lane-state: the transcript was not copied: %v\n", err)
+			problems = append(problems, "The run's transcript could not be read.")
+		} else {
+			files, transcript = append(files, file), name
+		}
+	}
+	for _, subagent := range subagents {
+		target := folder + "transcript-" + stamp + "/" + subagent.name + ".gz"
+		file, err := compress(subagent.path, target, scratch, secrets)
+		if err != nil {
+			_, _ = fmt.Fprintf(notice, "lane-state: a subagent transcript was not copied: %v\n", err)
+			problems = append(problems, "A subagent transcript could not be read.")
+			continue
+		}
+		files = append(files, file)
+	}
+	return files, transcript, problems
+}
+
+// compress writes a redacted, gzipped copy of source into scratch.
+func compress(source, target, scratch string, secrets redactor) (recordFile, error) {
+	file, err := os.CreateTemp(scratch, "record.")
+	if err != nil {
+		return recordFile{}, err
+	}
+	zipped := gzip.NewWriter(file)
+	copyErr := secrets.copy(source, zipped)
+	err = errors.Join(copyErr, zipped.Close())
+	info, statErr := file.Stat()
+	err = errors.Join(err, statErr, file.Close())
+	if err != nil {
+		return recordFile{}, err
+	}
+	return recordFile{path: file.Name(), target: target, size: info.Size()}, nil
 }
 
 func (s *stateStore) makeFolder(ctx context.Context, folder string) error {
@@ -336,24 +515,18 @@ func (s *stateStore) makeFolder(ctx context.Context, folder string) error {
 	if err != nil {
 		return err
 	}
-	// 405: the folder is there already.
+	// rclone answers 201 for a folder that is there already; WebDAV's own
+	// answer is 405.
 	return closeResponse(response, http.StatusCreated, http.StatusMethodNotAllowed)
 }
 
-func (s *stateStore) upload(ctx context.Context, source, target, scratch string, secrets redactor) error {
-	file, err := os.CreateTemp(scratch, "record.")
+func (s *stateStore) upload(ctx context.Context, file recordFile) error {
+	in, err := os.Open(file.path)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = errors.Join(file.Close(), os.Remove(file.Name())) }()
-	if err := secrets.copy(source, file); err != nil {
-		return err
-	}
-	info, err := file.Stat()
-	if err != nil {
-		return err
-	}
-	return s.put(ctx, target, io.NewSectionReader(file, 0, info.Size()), "application/jsonl")
+	defer func() { _ = in.Close() }()
+	return s.put(ctx, file.target, io.NewSectionReader(in, 0, file.size), "application/gzip")
 }
 
 // put writes one file outside memory/, which needs no lease.
@@ -365,56 +538,101 @@ func (s *stateStore) put(ctx context.Context, target string, body io.Reader, con
 	return closeResponse(response, http.StatusCreated, http.StatusNoContent)
 }
 
-// pruneRecords removes each date folder of runs/ more than runRetentionDays
-// before the run's own date. It touches nothing else in runs/.
-func (s *stateStore) pruneRecords(ctx context.Context, now time.Time) error {
-	response, err := s.request(ctx, "PROPFIND", runsFolder, nil, http.Header{"Depth": {"1"}})
+// makeRoom removes each date folder of runs/ more than runRetentionDays
+// before the run's own date, then, while the records and needed more bytes
+// would pass recordBudget, the oldest date folder before the run's own. It
+// says whether needed more bytes now fit. It touches nothing else in runs/,
+// and what it cannot read is an error, never room.
+func (s *stateStore) makeRoom(ctx context.Context, now time.Time, needed int64) (bool, error) {
+	days, total, err := s.listRecords(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if response.StatusCode != http.StatusMultiStatus {
-		return closeResponse(response, http.StatusMultiStatus)
+	today := now.UTC().Format("2006-01-02")
+	cutoff := now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -runRetentionDays).Format("2006-01-02")
+	names := make([]string, 0, len(days))
+	for name := range days {
+		names = append(names, name)
 	}
-	var listing struct {
-		Responses []struct {
-			Href string `xml:"href"`
-		} `xml:"response"`
-	}
-	decodeErr := xml.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&listing)
-	if err := errors.Join(decodeErr, closeResponse(response, http.StatusMultiStatus)); err != nil {
-		return err
-	}
-	cutoff := now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -runRetentionDays)
-	var errs error
-	for _, entry := range listing.Responses {
-		location, err := url.Parse(entry.Href)
-		if err != nil || !strings.HasSuffix(location.Path, "/") {
-			continue
+	slices.Sort(names)
+	for _, name := range names {
+		if name >= today || (name >= cutoff && total+needed <= recordBudget) {
+			break
 		}
-		name := path.Base(location.Path)
-		day, err := time.Parse("2006-01-02", name)
-		if err != nil || location.Path != runsFolder+name+"/" || !day.Before(cutoff) {
-			continue
-		}
-		response, err := s.request(ctx, http.MethodDelete, location.Path, nil, nil)
+		response, err := s.request(ctx, http.MethodDelete, runsFolder+name+"/", nil, nil)
 		if err == nil {
 			err = closeResponse(response, http.StatusNoContent, http.StatusOK)
 		}
 		if err != nil {
-			errs = errors.Join(errs, fmt.Errorf("remove %s: %w", location.Path, err))
+			return false, fmt.Errorf("remove %s: %w", name, err)
+		}
+		total -= days[name]
+	}
+	return total+needed <= recordBudget, nil
+}
+
+// listRecords reads the size of every date folder of runs/ and of all runs/
+// holds.
+func (s *stateStore) listRecords(ctx context.Context) (map[string]int64, int64, error) {
+	response, err := s.request(ctx, "PROPFIND", runsFolder, nil, http.Header{"Depth": {"infinity"}})
+	if err != nil {
+		return nil, 0, err
+	}
+	if response.StatusCode != http.StatusMultiStatus {
+		return nil, 0, closeResponse(response, http.StatusMultiStatus)
+	}
+	var listing struct {
+		Responses []struct {
+			Href   string `xml:"href"`
+			Length string `xml:"propstat>prop>getcontentlength"`
+		} `xml:"response"`
+	}
+	decodeErr := xml.NewDecoder(io.LimitReader(response.Body, 64<<20)).Decode(&listing)
+	if err := errors.Join(decodeErr, closeResponse(response, http.StatusMultiStatus)); err != nil {
+		return nil, 0, err
+	}
+	days := map[string]int64{}
+	var total int64
+	listed := false
+	for _, entry := range listing.Responses {
+		location, err := url.Parse(entry.Href)
+		if err != nil {
+			return nil, 0, fmt.Errorf("read the listing of runs/: %w", err)
+		}
+		if location.Path == runsFolder {
+			listed = true
+			continue
+		}
+		rest, ok := strings.CutPrefix(location.Path, runsFolder)
+		if !ok {
+			return nil, 0, fmt.Errorf("the listing of runs/ names %s", location.Path)
+		}
+		var size int64
+		if entry.Length != "" {
+			if size, err = strconv.ParseInt(entry.Length, 10, 64); err != nil || size < 0 {
+				return nil, 0, fmt.Errorf("the listing of runs/ gives %s a size of %q", location.Path, entry.Length)
+			}
+		}
+		total += size
+		day, _, _ := strings.Cut(rest, "/")
+		if _, err := time.Parse("2006-01-02", day); err == nil && strings.Contains(rest, "/") {
+			days[day] += size
 		}
 	}
-	return errs
+	if !listed {
+		return nil, 0, errors.New("the listing of runs/ does not name runs/")
+	}
+	return days, total, nil
 }
 
 // outcomeOf names how the run ended for its report.
-func outcomeOf(ctx context.Context, success bool, processErr, leaseErr error) string {
+func outcomeOf(ctx context.Context, runErr error, leaseLost, turnFailed bool) string {
 	switch {
-	case leaseErr != nil:
+	case leaseLost:
 		return "failed: the run lost its role's memory"
 	case ctx.Err() != nil:
 		return "cancelled"
-	case success && processErr == nil:
+	case runErr == nil && !turnFailed:
 		return "completed"
 	default:
 		return "failed"

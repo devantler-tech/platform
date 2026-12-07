@@ -152,9 +152,19 @@ for role in agentic-engineer agent-improver; do
     fail "the ${role} reader's scratch space is not its own empty folder"
   [[ "$(q "${role_deployment}" '[.spec.template.spec.containers[] | select(.name != "reader") | .volumeMounts[] | select(.name == "reader-tmp")] | length')" == 0 ]] ||
     fail "the ${role} reader shares its scratch space with the store"
-  # The folder exists before the reader mounts it, made by the store's own user.
-  [[ "$(q "${role_deployment}" '[.spec.template.spec.initContainers[] | .name + " " + (.args | join(" "))] | join(";")')" == 'make-runs-folder mkdir /data/runs --config=/tmp/rclone.conf' ]] ||
-    fail "the ${role} store does not make runs/ before its reader starts"
+  # The folder exists before the reader mounts it, made by the store's own user, with anything
+  # else in its place (a file, a link) moved aside first.
+  init_names="$(q "${role_deployment}" '[.spec.template.spec.initContainers[].name] | join(",")')"
+  [[ "${init_names}" == make-runs-folder ]] || fail "the ${role} store runs other init containers: ${init_names}"
+  init_script="$(q "${role_deployment}" '.spec.template.spec.initContainers[0] | (.command | join(" ")) + " " + (.args | join(" "))')"
+  [[ "${init_script}" == '/bin/sh -c if [ -L /data/runs ] || { [ -e /data/runs ] && [ ! -d /data/runs ]; }; then mv -f /data/runs /data/runs.displaced; fi; mkdir -p /data/runs' ]] ||
+    fail "the ${role} store does not make runs/ a folder before its reader starts: ${init_script}"
+  [[ "$(q "${role_deployment}" '[.spec.template.spec.initContainers[0].volumeMounts[] | .name + ":" + .mountPath + ":" + ((.readOnly // false) | tostring)] | sort | join(",")')" == 'data:/data:false,tmp:/tmp:false' ]] ||
+    fail "the ${role} store's init container mounts more than the store's volume and scratch space"
+  # The reader sees a new run within seconds, and its probes need no listing of the store.
+  grep -qx -- '--dir-cache-time=10s' <<<"$(role_container reader '.args[]')" || fail "the ${role} reader keeps folders cached"
+  [[ "$(role_container reader '[.readinessProbe, .livenessProbe] | map(.tcpSocket.port) | join(",")')" == reader,reader ]] ||
+    fail "the ${role} reader is not probed on its port alone"
   for container in reader make-runs-folder; do
     [[ "$(q "${role_deployment}" "[.spec.template.spec.initContainers[], .spec.template.spec.containers[]] | map(select(.name == \"${container}\")) | .[0].image")" == "$(role_container webdav '.image')" ]] ||
       fail "the ${role} ${container} does not run the store's own image"

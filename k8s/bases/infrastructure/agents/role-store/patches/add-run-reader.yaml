@@ -3,19 +3,23 @@
 # view (run-reader in role-stores/). The reader sees only runs/: it mounts the
 # store's runs/ folder alone, so memory/ is not there to serve. The init
 # container makes the folder as the store's own user before the reader mounts
-# it. Both take the store's own rclone image (replacements in
-# kustomization.yaml). The reader has its own /tmp, so nothing the store keeps
-# there is in its reach either.
+# it, and moves aside to runs.displaced anything else found in its place, such
+# as a file or a link, which the reader could not mount or should not follow.
+# Both take the store's own rclone image (replacements in kustomization.yaml).
+# The reader has its own /tmp, so nothing the store keeps there is in its reach
+# either, and it looks again at a folder after ten seconds, so a new run shows.
 ---
 - op: add
   path: /spec/template/spec/initContainers
   value:
     - name: make-runs-folder
       imagePullPolicy: IfNotPresent
+      command: ["/bin/sh", "-c"]
       args:
-        - mkdir
-        - /data/runs
-        - --config=/tmp/rclone.conf
+        - >-
+          if [ -L /data/runs ] || { [ -e /data/runs ] && [ ! -d /data/runs ]; };
+          then mv -f /data/runs /data/runs.displaced; fi;
+          mkdir -p /data/runs
       resources:
         requests:
           cpu: 5m
@@ -47,18 +51,17 @@
       - --read-only
       - --config=/tmp/rclone.conf
       - --cache-dir=/tmp/cache
+      - --dir-cache-time=10s
     ports:
       - name: reader
         containerPort: 8081
         protocol: TCP
     readinessProbe:
-      httpGet:
-        path: /
+      tcpSocket:
         port: reader
       periodSeconds: 10
     livenessProbe:
-      httpGet:
-        path: /
+      tcpSocket:
         port: reader
       periodSeconds: 30
     resources:
