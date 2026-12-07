@@ -166,6 +166,24 @@ case "${1}" in
                     observedGeneration:(if $test=="blocked-controller-health-stale-protection" then 1 else 2 end)}]
                 end
               else . end
+            elif $stage=="apps" and ($test|startswith("apps-health-checking-")) then
+              # A retry at the same revision: Flux applied and recorded the inventory and now runs
+              # its health checks. While the retry is still applying, Healthy keeps the last failure.
+              (if $test=="apps-health-checking-other-revision-existing-protection"
+                then "latest@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                else $revision end) as $checked |
+              "Running health checks for revision \($checked) with a timeout of 30m0s" as $running |
+              .status.conditions=[
+                {type:"Reconciling",status:"True",reason:"ProgressingWithRetry",observedGeneration:2,message:$running},
+                {type:"Ready",status:"Unknown",reason:"Progressing",observedGeneration:2,
+                  message:"Reconciliation in progress"},
+                (if $test=="apps-health-checking-applying-existing-protection" then
+                  {type:"Healthy",status:"False",reason:"HealthCheckFailed",observedGeneration:2,
+                    message:"timeout waiting for: [User/example/example status: InProgress]"}
+                else
+                  {type:"Healthy",status:"Unknown",reason:"Progressing",message:$running,
+                    observedGeneration:(if $test=="apps-health-checking-stale-existing-protection" then 1 else 2 end)}
+                end)]
             else . end))}'
         ;;
       *' get configmap longhorn-v2-codex-sign-in '*)
@@ -286,9 +304,13 @@ verify before-publish apps-health-failed-existing-protection
 verify after-reconcile already-released-protection
 verify before-publish apps-new-generation-existing-protection
 verify after-reconcile already-released-protection
+verify before-publish apps-health-checking-existing-protection
+verify after-reconcile already-released-protection
 for bad in apps-health-failed-release-protection apps-health-failed-new-store apps-stale-existing-protection \
   apps-unobserved-existing-protection apps-apply-failed-existing-protection apps-duplicate-existing-protection \
-  apps-stale-source-existing-protection apps-stale-infrastructure-existing-protection; do
+  apps-stale-source-existing-protection apps-stale-infrastructure-existing-protection \
+  apps-health-checking-applying-existing-protection apps-health-checking-other-revision-existing-protection \
+  apps-health-checking-stale-existing-protection; do
   if verify before-publish "${bad}"; then
     printf 'Accepted invalid ownership evidence while Apps was unhealthy: %s\n' "${bad}" >&2
     exit 1

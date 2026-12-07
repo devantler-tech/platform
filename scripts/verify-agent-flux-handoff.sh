@@ -46,13 +46,22 @@ inventory_owners() {
             (($allow_apps_health_failure|not) or ($generation != null and .observedGeneration == $generation)));
         # Flux records the inventory after apply and prune, before health checks.
         # The conditions observe the failed generation even when status keeps
-        # the last successful generation.
+        # the last successful generation. A retry at the same revision applies
+        # again and records the inventory before it reports a running health
+        # check for that revision, so that state is the same evidence. While a
+        # retry is still applying, Healthy keeps the last failure and Ready is
+        # Unknown, so neither form accepts it (#7347).
         def apps_inventory_applied:
           .metadata.generation as $generation |
           $allow_apps_health_failure and .metadata.name == "apps" and $generation != null and
           .status.lastAttemptedRevision == $revision and
-          ([.status.conditions[] | select(.observedGeneration == $generation and .status == "False" and
-            .reason == "HealthCheckFailed") | .type] | sort) == ["Healthy", "Ready"];
+          ([.status.conditions[] | select(.observedGeneration == $generation)] as $current |
+            ([$current[] | select(.status == "False" and .reason == "HealthCheckFailed") | .type] | sort) ==
+              ["Healthy", "Ready"] or
+            (([$current[] | select(.status == "Unknown" and .reason == "Progressing") | .type] | sort) ==
+              ["Healthy", "Ready"] and
+              any($current[]; .type == "Healthy" and (.message | type == "string" and
+                startswith("Running health checks for revision \($revision) ")))));
         # A controller root can fail before apply or after apply during
         # health checks. In either case, both dependent roots must still
         # report their common prior revision. This evidence is only for

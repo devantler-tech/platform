@@ -8,6 +8,8 @@ The shared deployment checks freshness before changing production. Disaster reco
 
 The production lock, artifact evidence checks, rollout guards and orphaned-object check remain required. Freshness is checked at each boundary; the GitHub ref read and registry promotion are separate operations. A passing freshness check does not replace the exact published-revision convergence receipt or prove cleanup succeeded.
 
+Before it publishes, the deployment's agent handoff check (`scripts/verify-agent-flux-handoff.sh before-publish`) reads the Flux inventories. When the stranded revision keeps `apps` failing its health check, the check accepts `apps` in two states at the source revision: while it reports `HealthCheckFailed`, and while it retries that health check, because Flux records the inventory before either. It still refuses while a retry is applying, and at another revision or a stale generation. A recovery that reaches the check during the few seconds of a retry's apply stops before publishing, and the next attempt proceeds (#7347).
+
 ## Hold production without wedging the deploy lane
 
 Never hold production with a required reviewer, or any other approval, on the `prod` environment.
