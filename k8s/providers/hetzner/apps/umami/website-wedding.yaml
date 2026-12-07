@@ -1,0 +1,16 @@
+# Observed only, by the id the site's tracking snippet uses.
+apiVersion: umami.m.crossplane.io/v1alpha1
+kind: Website
+metadata:
+  name: wedding
+  namespace: umami
+  annotations:
+    crossplane.io/external-name: 814417b8-13cd-427f-93b0-4aba673c511c
+spec:
+  managementPolicies: [Observe]
+  forProvider:
+    name: Wedding
+    domain: wedding.platform.devantler.tech
+  providerConfigRef:
+    kind: ProviderConfig
+    name: umami
