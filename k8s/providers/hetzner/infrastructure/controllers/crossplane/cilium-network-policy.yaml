@@ -96,3 +96,15 @@ spec:
         - ports:
             - port: "8200"
               protocol: TCP
+    # Umami's API, in-cluster, for devantler-tech-provider-umami's management
+    # of Umami's teams, websites and logins (monorepo#5328). The umami-umami
+    # Service sends to the primary pods on 3000; Umami's own ingress policy
+    # admits only that provider's pods from this namespace.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: umami
+            app.kubernetes.io/name: umami-primary
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP
