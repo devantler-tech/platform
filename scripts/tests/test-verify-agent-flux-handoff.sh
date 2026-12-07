@@ -164,6 +164,8 @@ case "${1}" in
                 .spec.dependsOn=[{name:(if $test=="blocked-infrastructure-health-wrong-dependency-protection"
                   then "infrastructure-controllers" else "infrastructure" end)}] |
                 .status.lastAppliedRevision=$prior |
+                .status.observedGeneration=(if $test=="blocked-infrastructure-health-apps-new-generation-protection"
+                  then 1 else .status.observedGeneration end) |
                 .status.lastAttemptedRevision=(if $test=="blocked-infrastructure-health-apps-attempted-protection"
                   then $revision
                   elif $test=="blocked-infrastructure-health-mixed-prior-protection"
@@ -173,7 +175,9 @@ case "${1}" in
                   [{type:"Ready",status:"True",observedGeneration:2,reason:"ReconciliationSucceeded",
                     message:"Applied revision: \($prior)"}]
                   else [{type:"Ready",status:"False",observedGeneration:2,
-                    reason:"DependencyNotReady",message:"dependency '"'"'flux-system/infrastructure'"'"' is not ready"}] end)
+                    reason:(if $test=="blocked-infrastructure-health-apps-other-reason-protection"
+                      then "ReconciliationFailed" else "DependencyNotReady" end),
+                    message:"dependency '"'"'flux-system/infrastructure'"'"' is not ready"}] end)
               end
             elif ($test|startswith("blocked-infrastructure-")) then
               "latest@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as $prior |
@@ -379,6 +383,7 @@ for bad in blocked-infrastructure-health-applying-protection blocked-infrastruct
   blocked-infrastructure-health-other-prior-protection blocked-infrastructure-health-no-dependency-protection \
   blocked-infrastructure-health-stale-controller-protection blocked-infrastructure-health-apps-attempted-protection \
   blocked-infrastructure-health-mixed-prior-protection blocked-infrastructure-health-apps-ready-protection \
+  blocked-infrastructure-health-apps-other-reason-protection blocked-infrastructure-health-apps-new-generation-protection \
   blocked-infrastructure-health-wrong-dependency-protection blocked-infrastructure-health-duplicate-protection \
   blocked-infrastructure-health-unverified-protection blocked-infrastructure-health-still-protected-protection \
   blocked-infrastructure-health-missing-store; do

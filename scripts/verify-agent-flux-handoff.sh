@@ -46,11 +46,11 @@ inventory_owners() {
             (($allow_apps_health_failure|not) or ($generation != null and .observedGeneration == $generation)));
         # Flux records the inventory after apply and prune, before health checks.
         # The conditions observe the failed generation even when status keeps
-        # the last successful generation. A retry at the same revision applies
-        # again and records the inventory before it reports a running health
-        # check for that revision, so that state is the same evidence. While a
-        # retry is still applying, Healthy keeps the last failure and Ready is
-        # Unknown, so neither form accepts it (#7347).
+        # the last successful generation. Every attempt at a revision, the
+        # first or a retry, applies and records the inventory before it reports
+        # a running health check for that revision, so that state is the same
+        # evidence. While a retry is still applying, Healthy keeps the last
+        # failure and Ready is Unknown, so neither form accepts it (#7347).
         def inventory_applied_during_health_check:
           .metadata.generation as $generation |
           $allow_apps_health_failure and $generation != null and
@@ -121,7 +121,10 @@ inventory_owners() {
         # Infrastructure can apply and prune, then fail or retry its health
         # check. Its inventory then describes this revision. Apps waits for it
         # and has not attempted this revision, so its inventory still describes
-        # the last revision both applied.
+        # the last revision both applied. As with the two prior-revision paths
+        # above, if the infrastructure check passes before the source moves on,
+        # apps applies this revision, whose apps objects are never read here;
+        # a check that is still running makes that likelier.
         def prior_apps_after_infrastructure_health_check:
           (map(select(.metadata.name == "apps") | .status.lastAppliedRevision) | unique) as $previous |
           $allow_apps_health_failure and $verified_production_source and ($previous | length) == 1 and
