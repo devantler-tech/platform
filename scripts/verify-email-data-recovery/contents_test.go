@@ -146,7 +146,14 @@ func TestContentsReadRefusalsNameTheStepAndTheKind(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			client.account, client.http.Timeout = "company-account", 200*time.Millisecond
+			// Only the late answers need a short timeout. Reading a 4 MiB answer
+			// can take longer than that under the race detector on a busy runner,
+			// which turns the expected limit refusal into a timeout.
+			timeout := 10 * time.Second
+			if test.kind == "timeout" {
+				timeout = 200 * time.Millisecond
+			}
+			client.account, client.http.Timeout = "company-account", timeout
 			_, err = client.contents(t.Context())
 			if err == nil || err.Error() != "contents-read-query-"+test.kind {
 				t.Fatal(err)
