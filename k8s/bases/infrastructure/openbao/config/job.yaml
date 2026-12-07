@@ -790,6 +790,7 @@ spec:
                 echo "Retired: the Velero repository password now lives only at secret/infrastructure/velero/repo."
               else
                 echo "WARNING: secret/infrastructure/velero/repo does not hold the password -- leaving the old copy at secret/infrastructure/backup/velero-repo in place."
+                echo "To retire it, copy that copy's repository-password field to secret/infrastructure/velero/repo as vault-admin, without printing it; the next run of this Job then removes the old copy."
               fi
 
               # --- 1g. Retire Crossview's generated credentials ---
