@@ -40,8 +40,13 @@ generated repository password (`infrastructure/velero/repository`). The
 `velero-repo-credentials` ExternalSecret writes both into Velero's repository
 Secret in one update: the password as `repository-password` and the credential
 as `cloud`, which the location reads. Until it has, the location fails
-validation and Velero opens or creates no repository there, so every repository
-in it is created with the generated password. The rebuild workflow writes the
+validation and Velero opens or creates no repository there. Velero reads the
+password and the credential separately, so a repository prepared in the same
+instant as that update could still be created with the earlier password. The
+window is a fraction of a millisecond. The first backup at the location would
+show it: that namespace's volumes fail, because its repository cannot be opened
+with the generated password. Point `r2_recovery_prefix_velero` at a new prefix
+then; nothing needs deleting. The rebuild workflow writes the
 current recovery bucket credential into the restored OpenBao before Velero
 reads it (`scripts/seed-openbao-recovery-credential.sh`).
 

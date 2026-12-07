@@ -145,8 +145,9 @@ spec:
         # velero-repo-credentials, the Secret that also holds the Kopia
         # repository password (infrastructure/velero/external-secret.yaml).
         # External Secrets writes both keys in one update, so this location
-        # can be reached only once the generated password is in place, and no
-        # repository here is ever created with another password.
+        # can be reached only once the generated password is in place. Velero
+        # reads the two keys separately, which leaves one narrow exception
+        # (docs/dr/velero-cnpg.md).
         - name: default
           provider: aws
           bucket: ${r2_recovery_bucket}
