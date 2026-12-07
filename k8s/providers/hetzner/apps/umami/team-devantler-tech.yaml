@@ -1,0 +1,17 @@
+# The team that owns the personal sites, adopted by the id Umami gave it.
+# Umami does not require unique team names, so the id, not the name, finds it.
+apiVersion: umami.m.crossplane.io/v1alpha1
+kind: Team
+metadata:
+  name: devantler-tech
+  namespace: umami
+  annotations:
+    crossplane.io/external-name: 49647db5-7e30-4f32-8fcb-54c64b53ac7c
+spec:
+  # No Delete: removing this object never deletes the team.
+  managementPolicies: [Observe, Create, Update]
+  forProvider:
+    name: devantler-tech
+  providerConfigRef:
+    kind: ProviderConfig
+    name: umami

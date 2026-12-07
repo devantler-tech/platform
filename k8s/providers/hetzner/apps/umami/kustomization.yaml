@@ -5,21 +5,25 @@
 # umami-provision-tenants CronJob's script (monorepo#5328). It lives in the apps
 # layer because the provider's CRDs are installed one layer earlier.
 #
-# First step: the provider only observes. Each website is found by the id its
-# tracking snippet already uses, which shows the id of the team that owns it.
-# The next step adopts the two teams and the customer login by their ids,
-# manages everything, and drops the same work from the CronJob, which keeps
-# only the admin password rotation.
+# Every object is found by the id Umami already gave it: each website by the id
+# its tracking snippet uses, each team by the id its websites reported, and the
+# customer login by the id the CronJob logged. No object includes Delete. The
+# CronJob still runs and asserts the same values, so its runs change nothing;
+# the next step drops that work from it, leaving only the admin password
+# rotation.
 #
 # The apps layer waits for every object here to become Ready, so each one must
 # be able to: an object that can never become Ready holds the layer and every
-# deploy after it (platform#7346). That is why the login is not declared here
-# until its id is known.
+# deploy after it (platform#7346).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - external-secret.yaml
   - provider-config.yaml
+  - team-devantler-tech.yaml
+  - team-ascoachingogvaner.yaml
+  - user-ascoachingogvaner.yaml
+  - team-user-ascoachingogvaner.yaml
   - website-devantler-tech.yaml
   - website-ksail-docs.yaml
   - website-wedding.yaml

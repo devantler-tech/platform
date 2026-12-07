@@ -1,0 +1,20 @@
+# The customer's login is a view-only member of their team. The external name is
+# <team id>/<user id>.
+apiVersion: umami.m.crossplane.io/v1alpha1
+kind: TeamUser
+metadata:
+  name: ascoachingogvaner
+  namespace: umami
+  annotations:
+    crossplane.io/external-name: 78abc0b3-8265-4200-b2a3-ddc7ae531d79/f53681e4-4027-446b-8f05-62310c057ed1
+spec:
+  managementPolicies: [Observe, Create, Update]
+  forProvider:
+    teamIdRef:
+      name: ascoachingogvaner
+    userIdRef:
+      name: ascoachingogvaner
+    role: team-view-only
+  providerConfigRef:
+    kind: ProviderConfig
+    name: umami
