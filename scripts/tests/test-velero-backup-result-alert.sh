@@ -229,6 +229,9 @@ for shell in bash sh; do
     '`velero-daily-full-good`' "expires at ${good_old}"
   grep -Fq -- '--data-urlencode labelSelector=velero.io/schedule-name=velero-daily-full' "${dir}/curl-argv.log" ||
     fail "the API read did not select the schedule's backups (${shell})"
+  # A transient API failure must not cost the day's check.
+  grep -Fq -- '--max-time 20 --retry 3 --retry-delay 2 --retry-max-time 70' "${dir}/curl-argv.log" ||
+    fail "the API read does not retry a transient failure within the Job deadline (${shell})"
 
   # The newest is decided by creation time, not by list order.
   dir="$(setup_scenario "healthy-${shell}" "$real_webhook")"
@@ -250,7 +253,7 @@ for shell in bash sh; do
   dir="$(setup_scenario "failed-${shell}" "$real_webhook")"
   backup velero-daily-full-newest Failed 0 $((5 * 3600)) | backup_list >"${dir}/api.body"
   expect_alert "$dir" "$shell" 'a Failed backup alerts and says there is no good backup' \
-    '`velero-daily-full-newest` is Failed' 'No `velero-daily-full` backup is Completed without errors'
+    '`velero-daily-full-newest` is Failed' 'No unexpired `velero-daily-full` backup is Completed without errors'
 
   dir="$(setup_scenario "running-${shell}" "$real_webhook")"
   {
@@ -281,7 +284,19 @@ for shell in bash sh; do
     backup velero-daily-full-newest Completed 0 $((5 * 3600)) "$schedule" deleting
   } | backup_list >"${dir}/api.body"
   expect_alert "$dir" "$shell" 'a backup that is being deleted is not a restore point' \
-    'No `velero-daily-full` backup is Completed without errors'
+    '`velero-daily-full-newest` is being deleted' \
+    'No unexpired `velero-daily-full` backup is Completed without errors'
+
+  # A good backup past its expiration is about to be garbage-collected, so it is
+  # no restore point either.
+  dir="$(setup_scenario "expired-${shell}" "$real_webhook")"
+  {
+    backup velero-daily-full-expired Completed 0 $((15 * day))
+    backup velero-daily-full-newest PartiallyFailed 1 $((5 * 3600))
+  } | backup_list >"${dir}/api.body"
+  expect_alert "$dir" "$shell" 'an expired good backup is not named as the restore point' \
+    '`velero-daily-full-newest` is PartiallyFailed' \
+    'No unexpired `velero-daily-full` backup is Completed without errors'
 
   # Another schedule's newer, Completed backup must not hide the nightly result.
   dir="$(setup_scenario "other-schedule-${shell}" "$real_webhook")"
@@ -295,7 +310,7 @@ for shell in bash sh; do
 
   dir="$(setup_scenario "none-${shell}" "$real_webhook")"
   expect_alert "$dir" "$shell" 'no nightly backup at all alerts' \
-    'No `velero-daily-full` backup exists.' 'No `velero-daily-full` backup is Completed without errors'
+    'No `velero-daily-full` backup exists.' 'No unexpired `velero-daily-full` backup is Completed without errors'
 
   # The schedule stopped: the newest backup is Completed but more than 26 hours
   # old. The boundary is inclusive; one second younger stays quiet.

@@ -119,7 +119,15 @@ spec:
                       ;;
                   esac
 
-                  code=$(curl -sS -o /tmp/body -w '%{http_code}' \
+                  # Retry a transient API failure: the check runs once a day.
+                  # Without --fail an HTTP status is not a curl error, so only
+                  # timeouts, connection errors and the statuses --retry calls
+                  # transient (408, 429, 500, 502, 503, 504) are retried; a 403
+                  # fails at once. No retry starts after 70 seconds, which leaves
+                  # the webhook delivery room within the Job's 180-second deadline.
+                  code=$(curl -sS --max-time 20 --retry 3 --retry-delay 2 --retry-max-time 70 \
+                    --retry-connrefused --retry-all-errors \
+                    -o /tmp/body -w '%{http_code}' \
                     --get --data-urlencode "labelSelector=velero.io/schedule-name=${SCHEDULE_NAME}" \
                     --cacert "$SA/ca.crt" \
                     -H "Authorization: Bearer $(cat "$SA/token")" \
@@ -138,6 +146,7 @@ spec:
                   jq --arg schedule "$SCHEDULE_NAME" --argjson now "$NOW_EPOCH" --argjson stale "$STALE_SECONDS" '
                     def epoch: if type == "string" then (try (sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) catch null) else null end;
                     def good: .metadata.deletionTimestamp == null and .status.phase == "Completed" and (.status.errors // 0) == 0;
+                    def unexpired: (.status.expiration | epoch) as $expires | ($expires == null or $expires > $now);
                     def plural($n; $word): "\($n) \($word)\(if $n == 1 then "" else "s" end)";
                     [ .items[]
                       | select(.metadata.labels["velero.io/schedule-name"] == $schedule)
@@ -146,7 +155,7 @@ spec:
                       | . + {created: $created} ]
                     | sort_by([.created, .metadata.name]) as $backups
                     | ($backups | last) as $newest
-                    | ([$backups[] | select(good)] | last) as $good
+                    | ([$backups[] | select(good and unexpired)] | last) as $good
                     | { checked: ($backups | length),
                         newest: ($newest.metadata.name // null),
                         problem:
@@ -156,12 +165,14 @@ spec:
                              "No `\($schedule)` backup has started for \(($now - $newest.created) / 3600 | floor) hours. The newest, `\($newest.metadata.name)`, was created at \($newest.metadata.creationTimestamp)."
                            elif ($newest | good) then
                              null
+                           elif $newest.metadata.deletionTimestamp != null then
+                             "`\($newest.metadata.name)` is being deleted. It was created at \($newest.metadata.creationTimestamp)."
                            else
                              "`\($newest.metadata.name)` is \($newest.status.phase // "without a phase") with \(plural($newest.status.errors // 0; "error")) and \(plural($newest.status.warnings // 0; "warning")). It was created at \($newest.metadata.creationTimestamp)."
                            end),
                         restore_point:
                           (if $good == null then
-                             "No `\($schedule)` backup is Completed without errors, so a rebuild has no full backup to restore."
+                             "No unexpired `\($schedule)` backup is Completed without errors, so a rebuild has no full backup to restore."
                            else
                              "The newest good backup is `\($good.metadata.name)`. It expires at \($good.status.expiration // "an unknown time")."
                            end) }
