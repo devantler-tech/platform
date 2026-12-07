@@ -17,13 +17,13 @@ import (
 
 func emailStoragePolicy(t *testing.T) (string, map[string]any) {
 	t.Helper()
-	return emailReaderPolicy(t, "infra-email-storage-readonly", "email-storage")
+	return readerPolicyAndRole(t, "infra-email-storage-readonly", "email-storage")
 }
 
-// emailReaderPolicy reads an email key reader's OpenBao policy and the
+// readerPolicyAndRole reads a reader's OpenBao policy and the
 // forProvider of its Kubernetes sign-in role. Both are Crossplane resources
 // that the openbao apps kustomization deploys (monorepo#5328).
-func emailReaderPolicy(t *testing.T, policyName, roleName string) (string, map[string]any) {
+func readerPolicyAndRole(t *testing.T, policyName, roleName string) (string, map[string]any) {
 	t.Helper()
 	var policy, roleFile string
 	for _, document := range openbaoDocuments(t) {
@@ -41,7 +41,7 @@ func emailReaderPolicy(t *testing.T, policyName, roleName string) (string, map[s
 		}
 	}
 	if policy == "" || roleFile == "" {
-		t.Fatal("declared Email key policy or role is missing")
+		t.Fatal("declared reader policy or role is missing")
 	}
 	data, err := os.ReadFile(filepath.Join(repositoryRoot(), "k8s/providers/hetzner/apps/openbao", roleFile))
 	if err != nil {
@@ -53,13 +53,13 @@ func emailReaderPolicy(t *testing.T, policyName, roleName string) (string, map[s
 		} `yaml:"spec"`
 	}
 	if err := yaml.Unmarshal(data, &role); err != nil || role.Spec.ForProvider == nil {
-		t.Fatal("declared Email reader role cannot be read")
+		t.Fatal("declared reader role cannot be read")
 	}
 	return policy, role.Spec.ForProvider
 }
 
 func TestEmailDriftKeyRoleReadsOnlyOneRecord(t *testing.T) {
-	policy, role := emailReaderPolicy(t, "infra-email-drift-readonly", "email-drift-check")
+	policy, role := readerPolicyAndRole(t, "infra-email-drift-readonly", "email-drift-check")
 	wantPolicy := `
 		path "secret/data/infrastructure/email/drift-check" {
 			capabilities = ["read"]
