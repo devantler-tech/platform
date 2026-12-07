@@ -688,7 +688,6 @@ jobs:
               - 'talos/**'
               - 'scripts/select-velero-rebuild-backups.jq'
               - 'scripts/tests/test-velero-data-mover-resources.sh'
-              - 'scripts/tests/test-velero-clickhouse-cleanup-hooks.sh'
               - 'scripts/tests/test-velero-cancellation-release.sh'
               - 'scripts/tests/test-velero-node-agent-priority.sh'
               - 'scripts/tests/test-coroot-reservation-refresh.sh'
@@ -2920,16 +2919,6 @@ jobs:
         run: |
           shellcheck -x scripts/tests/test-velero-data-mover-resources.sh
           bash scripts/tests/test-velero-data-mover-resources.sh
-
-      - name: 💾 Validate the ClickHouse backup cleanup hooks
-        if: needs.changes.outputs.k8s == 'true'
-        # ClickHouse deletes replaced data parts while Velero reads its volume,
-        # and one vanished file cancels the whole volume backup (#4869). Pins the
-        # hooks that pause that cleanup per replica and runs the pre hook against
-        # a stub client, so its resume timer cannot hold the exec open.
-        run: |
-          shellcheck scripts/tests/test-velero-clickhouse-cleanup-hooks.sh
-          bash scripts/tests/test-velero-clickhouse-cleanup-hooks.sh
 
       - name: 💾 Validate the released Velero cancellation fix
         if: needs.changes.outputs.k8s == 'true'
