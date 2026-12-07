@@ -144,10 +144,12 @@ Job restore the newest snapshot:
 6. If `dex_client_secret` was rotated after the snapshot was taken, the
    restored `oidc` sign-in method holds the old secret, and the provider
    cannot see that (#7359). Check that sign-in to OpenBao through Dex works.
-   If it does not, write the method's config once with an admin token: the
-   four values in `providers/hetzner/apps/openbao/auth-backend-oidc.yaml`,
-   with the client secret read from a file (`oidc_client_secret=@<file>`)
-   holding the `dex-client-secret` key of the `vault-config-oidc` Secret. The
+   If it does not, write the method's config once with an admin token. Use
+   the values in `providers/hetzner/apps/openbao/auth-backend-oidc.yaml`,
+   with the cluster's domain in place of `${domain}` in the discovery URL.
+   Read the client secret from a file (`oidc_client_secret=@<file>`) that
+   holds the `dex-client-secret` key of the `vault-config-oidc` Secret and no
+   trailing newline, which is what `base64 -d` of the key's data writes. The
    provider then reads a method that matches Git and leaves it.
 
 Only if **no snapshot exists** (PVC also lost and the R2 mirror is empty) does

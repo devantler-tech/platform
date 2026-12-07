@@ -314,24 +314,61 @@ const pathStart = `(?:^|[\s"'=])/?`
 // whitespace, a shell separator or the end of the line.
 const pathEnd = `(?:/|["'\s;&|)}` + "`" + `]|$)`
 
-// operands returns a command's arguments that are not flags, and the value of
-// a `-path` or `--path` flag, up to the first shell separator or comment.
-// Quotes and a leading slash, which the CLI drops, are removed. A flag value
-// given after a space is kept as an operand, which only widens what is read.
+// shellWords splits a command's arguments into words as the shell does, as
+// far as these scans need: at whitespace outside quotes, with the quotes
+// removed, up to a word that starts outside quotes with a shell separator or
+// a comment. A `#` or separator inside quotes or inside a word does not end
+// the scan, so a later command on the line is read too, which only widens
+// what is refused.
+func shellWords(arguments string) []string {
+	var words []string
+	var word strings.Builder
+	inWord := false
+	var quote rune
+	for _, r := range arguments {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				word.WriteRune(r)
+			}
+		case r == '"' || r == '\'':
+			quote, inWord = r, true
+		case r == ' ' || r == '\t':
+			if inWord {
+				words = append(words, word.String())
+				word.Reset()
+				inWord = false
+			}
+		case !inWord && strings.ContainsRune(";&|)}#", r):
+			return words
+		default:
+			word.WriteRune(r)
+			inWord = true
+		}
+	}
+	if inWord {
+		words = append(words, word.String())
+	}
+	return words
+}
+
+// operands returns a command's words that are not flags, and the value of a
+// `-path` or `--path` flag, without the leading slash the CLI drops. A flag
+// value given after a space is kept as an operand, which only widens what is
+// read.
 func operands(arguments string) []string {
 	var found []string
-	for _, field := range strings.Fields(arguments) {
-		if strings.ContainsAny(field[:1], ";&|)}#") {
-			break
-		}
-		if strings.HasPrefix(field, "-") {
-			flag := strings.TrimLeft(field, "-")
+	for _, word := range shellWords(arguments) {
+		if strings.HasPrefix(word, "-") {
+			flag := strings.TrimLeft(word, "-")
 			if !strings.HasPrefix(flag, "path=") {
 				continue
 			}
-			field = strings.TrimPrefix(flag, "path=")
+			word = strings.TrimPrefix(flag, "path=")
 		}
-		found = append(found, strings.TrimPrefix(strings.Trim(field, `"'`), "/"))
+		found = append(found, strings.TrimPrefix(word, "/"))
 	}
 	return found
 }
@@ -351,9 +388,6 @@ var (
 // path the given pattern matches. A variable in a value or a flag, such as
 // `ttl="$ttl"`, is not a target.
 func variableTarget(subcommand, arguments string, inside *regexp.Regexp) bool {
-	if comment := strings.Index(arguments, " #"); comment >= 0 {
-		arguments = arguments[:comment]
-	}
 	for _, operand := range operands(arguments) {
 		if strings.HasPrefix(operand, "$") ||
 			(subcommand != "write" && subcommand != "delete" && strings.Contains(operand, "$")) {
@@ -429,6 +463,9 @@ func TestJobSignInCommandsFindsEveryCommandOnAManagedMethod(t *testing.T) {
 		"  bao auth enable --path=\"$p\" jwt\n",
 		"  bao delete -format json \"sys/auth/$m\"\n",
 		"  X=$(addr 0) bao write auth/oidc/config x=y\n",
+		"  bao auth enable -description=\"team #1\" -path=\"$p\" jwt\n",
+		"  bao write -header=\"X-Note: #1\" \"auth/$m/config\" x=y\n",
+		"  bao auth tune -description='a; b' \"$m\"\n",
 	} {
 		if found := jobSignInCommands(written, methods); len(found) != 1 {
 			t.Errorf("%q: want one command on the oidc method, got %v", written, found)
@@ -509,6 +546,8 @@ func TestJobEngineCommandsFindsEveryCommandInAManagedMount(t *testing.T) {
 		"  bao write -format json \"$mount/config/umami-postgres\" x=y\n",
 		"  bao write -header=\"A: b\" \"$m/config/x\" y=z\n",
 		"  bao write sys/remount from=\"$m\" to=x\n",
+		"  bao secrets enable -description=\"team #1\" -path=\"$m\" kv\n",
+		"  bao write -header=\"X-Note: #1\" \"$m/config/x\" y=z\n",
 	} {
 		if found := jobEngineCommands(written, mounts); len(found) != 1 {
 			t.Errorf("%q: want one command in the database mount, got %v", written, found)
