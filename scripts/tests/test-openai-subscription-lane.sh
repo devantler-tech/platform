@@ -116,15 +116,17 @@ yq -o=json -I=0 . "${lane}/external-secret-sign-in.yaml" | holds 'the sign-in co
   .metadata.namespace == "kagent-credentials" and .spec == {"refreshInterval": "10m",
   "secretStoreRef": {"kind": "ClusterSecretStore", "name": "openbao"}, "target": {"name": "openai-sign-in", "creationPolicy": "Owner"},
   "data": [{"secretKey": "auth.json", "remoteRef": {"key": "apps/kagent/openai-sign-in", "property": "auth.json"}}]}'
-object PersistentVolumeClaim openai-sign-in | holds 'removing the store from Git would delete the sign-in' \
-  '.metadata.annotations["kustomize.toolkit.fluxcd.io/prune"] == "disabled"'
+object PersistentVolumeClaim openai-sign-in | holds 'removing the store from Git would delete the sign-in, or backups would copy it' \
+  '.metadata.annotations["kustomize.toolkit.fluxcd.io/prune"] == "disabled"
+  and .metadata.labels["velero.io/exclude-from-backup"] == "true"'
 object CiliumNetworkPolicy allow-openai-sign-in | holds 'something but the egress gateway reaches the store, or it connects out' '
   .spec.endpointSelector == {"matchLabels": {"app.kubernetes.io/name": "openai-sign-in"}}
   and .spec.enableDefaultDeny == {"ingress": true, "egress": true} and (.spec | has("egress") | not)
   and .spec.ingress == [{"fromEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "ate-system", "app": "atenet-egress"}}],
     "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}]}]'
-object Deployment openai-sign-in | holds 'the store asks for a credential, serves the seed record, or misses its seed' '
+object Deployment openai-sign-in | holds 'the store asks for a credential, serves the seed record, misses its seed, or is backed up' '
   .metadata.annotations["reloader.stakater.com/auto"] == "true" and .spec.strategy == {"type": "Recreate"}
+  and .spec.template.metadata.annotations["backup.velero.io/backup-volumes-excludes"] == "data"
   and (.spec.template.spec.containers | length) == 1 and (.spec.template.spec.initContainers | map(.name)) == ["seed"]
   and (.spec.template.spec.containers[0].args[0:4] == ["serve", "webdav", "/data/store", "--addr=:8080"])
   and all(.spec.template.spec.containers[0].args[]; test("htpasswd|--user|--pass") | not)
@@ -144,7 +146,11 @@ store_args=()
 while IFS= read -r arg; do store_args+=("${arg}"); done < <(jq -er '.spec.template.spec.containers[0].args[]' <<<"${deployment}")
 mkdir -p "${work}/data" "${work}/seed" "${work}/memory" "${work}/codex-home"
 seed() {
+  # The pod mounts the Secret read-only for its owner and group (defaultMode 0440).
+  # Rewritten in place: a new file behind the bind mount can read as missing in the container.
+  [[ ! -e "${work}/seed/auth.json" ]] || chmod 0640 "${work}/seed/auth.json"
   printf '%s' "$1" >"${work}/seed/auth.json"
+  chmod 0440 "${work}/seed/auth.json"
   docker run --rm --user "$(id -u):$(id -g)" --read-only --cap-drop ALL --security-opt no-new-privileges \
     --mount "type=bind,src=${work}/data,dst=/data" --mount "type=bind,src=${work}/seed,dst=/seed,readonly" \
     "${seed_image}" /bin/sh -ec "${seed_script}" >/dev/null

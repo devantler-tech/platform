@@ -13,9 +13,10 @@
 # seed step takes a new sign-in from OpenBao (external-secret-sign-in.yaml) only
 # when it differs from the last one it took, which it records in /data, out of
 # the runs' reach: a restart never puts back a copy a run has already spent.
-# Reloader restarts the store when a new sign-in arrives, which also releases a
-# run's lease. Until a sign-in is stored there is nothing to restore, and every
-# run of the subscription's Agents fails before Codex starts.
+# Reloader restarts the store when the sign-in changes, which also releases a
+# run's lease. It does not for the first one, whose Secret is new: the store is
+# restarted by hand then (README.md). Until a sign-in is stored there is nothing
+# to restore, and every run of the subscription's Agents fails before Codex starts.
 #
 # One replica on a ReadWriteOnce volume.
 apiVersion: apps/v1
@@ -37,6 +38,9 @@ spec:
       app.kubernetes.io/name: openai-sign-in
   template:
     metadata:
+      # The sign-in stays out of backups (persistent-volume-claim.yaml).
+      annotations:
+        backup.velero.io/backup-volumes-excludes: data
       labels:
         app.kubernetes.io/name: openai-sign-in
     spec:
@@ -61,7 +65,10 @@ spec:
               test -s /seed/auth.json || exit 0
               seed="$(sha256sum /seed/auth.json | cut -d ' ' -f 1)"
               test "${seed}" != "$(cat /data/seeded-sha 2>/dev/null || true)" || exit 0
-              cp /seed/auth.json /data/store/sign-in/auth.json.new
+              # A copy would keep the mounted 0440 and leave the store unable
+              # to write back the refreshed sign-in; a new file is 0600.
+              rm -f /data/store/sign-in/auth.json.new
+              cat /seed/auth.json >/data/store/sign-in/auth.json.new
               mv -f /data/store/sign-in/auth.json.new /data/store/sign-in/auth.json
               printf '%s\n' "${seed}" >/data/seeded-sha
               echo 'seed: took the new sign-in'

@@ -1,11 +1,14 @@
 # The plan's one sign-in, which Codex refreshes in place and the runs save back
 # (deployment.yaml). Kept if the store is ever removed from Git: losing it means
-# a new sign-in on the maintainer's machine.
+# a new sign-in on the maintainer's machine. Kept out of backups, which would
+# hold the live refresh token and could only ever put back a spent one.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: openai-sign-in
   namespace: kagent-credentials
+  labels:
+    velero.io/exclude-from-backup: "true"
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:

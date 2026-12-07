@@ -35,7 +35,9 @@ lane too.
   and removes it from the run's files.
 - **Seed:** the store takes a new sign-in from OpenBao only when it differs from the last one it took. It
   records which one in a file the runs cannot reach, so a restart never puts back a copy a run has already
-  spent. Reloader restarts the store when a new sign-in arrives.
+  spent. Reloader restarts the store when the sign-in changes; the first one needs a restart by hand
+  (*Give it its sign-in*). The store keeps the sign-in out of backups, which would hold the live refresh
+  token and could only ever put back a spent one.
 
 ## What cannot be prevented
 
@@ -62,15 +64,19 @@ these Agents fails before Codex starts.
    and two copies that refresh apart end each other.
 5. Say that it is there. The External Secret that brings it into the cluster
    ([external-secret-sign-in.yaml](external-secret-sign-in.yaml)) joins [kustomization.yaml](kustomization.yaml)
-   then, not before: one without its value would hold up production deploys. Then unpause the schedules once
-   the plan's limits allow.
+   then, not before: one without its value would hold up production deploys.
+6. Once the Secret `openai-sign-in` is in `kagent-credentials`, restart the store:
+   `kubectl -n kagent-credentials rollout restart deployment openai-sign-in`. Reloader restarts it when the
+   sign-in changes, but not for the first one, whose Secret is new. Then unpause the schedules once the
+   plan's limits allow.
 
-A new sign-in follows the same steps. The store takes it at its next restart, which Reloader starts within
+A new sign-in follows steps 1 to 4. The store takes it at its next restart, which Reloader starts within
 about ten minutes.
 
 ## End the sign-in
 
 1. Pause the schedules, as under *Stop it*.
-2. Take the External Secret out of Git, then delete the Secret `openai-sign-in` it made in
-   `kagent-credentials`, the store's copy (`sign-in/auth.json` on its volume) and the value in OpenBao.
+2. Delete the External Secret `openai-sign-in` in `kagent-credentials` and take it out of Git: Flux keeps
+   an External Secret that leaves Git, and it would make the Secret again. Then delete the Secret
+   `openai-sign-in`, the store's copy (`sign-in/auth.json` on its volume) and the value in OpenBao.
 3. In the ChatGPT account, sign out of all sessions.
