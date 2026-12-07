@@ -75,12 +75,16 @@ setup() {
 
 # The location's credential refreshes hourly; the generated password syncs
 # once, and one more is CreatedOnce. Only the first is annotated and waited on.
-before_ok="$(es velero-r2-credentials 1h - 1-aaa 2026-12-07T05:00:00Z True; \
-  es generated-velero-repository 0 - 1-bbb 2026-12-07T05:00:00Z True; \
-  es once - CreatedOnce 1-ccc - True)"
-after_ok="$(es velero-r2-credentials 1h - 1-ddd "$token" True; \
-  es generated-velero-repository 0 - 1-bbb 2026-12-07T05:00:00Z True; \
-  es once - CreatedOnce 1-ccc - True)"
+before_ok="$(
+  es velero-r2-credentials 1h - 1-aaa 2026-12-07T05:00:00Z True
+  es generated-velero-repository 0 - 1-bbb 2026-12-07T05:00:00Z True
+  es once - CreatedOnce 1-ccc - True
+)"
+after_ok="$(
+  es velero-r2-credentials 1h - 1-ddd "$token" True
+  es generated-velero-repository 0 - 1-bbb 2026-12-07T05:00:00Z True
+  es once - CreatedOnce 1-ccc - True
+)"
 
 setup synced "$before_ok" "$after_ok"
 run synced "$script"
@@ -108,7 +112,10 @@ expect_failure annotated-not-synced "$before_ok" "$(es velero-r2-credentials 1h 
 expect_failure not-ready "$before_ok" "$(es velero-r2-credentials 1h - 1-ddd "$token" False)" 'it synced but is not Ready'
 expect_failure other-value "$before_ok" "$(es velero-r2-credentials 1h - 1-ddd other-value True)" 'it carries another call'"'"'s value'
 expect_failure vanished "$before_ok" "$(es generated-velero-repository 0 - 1-bbb - True)" 'it disappeared'
-expect_failure only-one-shot "$(es generated-velero-repository 0 - 1-bbb - True; es g2 0s - 1-x - True)" '' 'nothing in the namespace refreshes'
+expect_failure only-one-shot "$(
+  es generated-velero-repository 0 - 1-bbb - True
+  es g2 0s - 1-x - True
+)" '' 'nothing in the namespace refreshes'
 expect_failure empty '' '' 'the namespace has no ExternalSecret'
 expect_failure annotate-error "$before_ok" "$after_ok" 'the annotation is refused' annotate-fails
 [[ ! -e "$tmp/only-one-shot/annotate.log" ]] || fail 'nothing may be annotated when nothing refreshes'
