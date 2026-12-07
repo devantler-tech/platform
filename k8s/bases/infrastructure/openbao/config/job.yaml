@@ -764,31 +764,29 @@ spec:
               # The Velero kopia repository password used to be mirrored to
               # secret/infrastructure/backup/velero-repo, which the broad
               # infra-backup-readonly policy grants read on. It now lands at
-              # secret/infrastructure/velero/repo instead (see the PushSecret in
-              # vault-seed/), but a PushSecret only writes the new path -- it never
-              # migrates or removes the old one. Left in place, the old entry stays
-              # readable by every infra-backup-readonly holder, so the isolation
-              # would not actually have happened.
+              # secret/infrastructure/velero/repo instead. Nothing writes either
+              # path any more: the PushSecret that kept the second one is
+              # retired, and the value it wrote stays there. A PushSecret never
+              # migrated or removed the old entry, so this step retires it.
               #
-              # Destroy the old entry, but ONLY once the new path is confirmed to
-              # hold the password, so a run that happens before ESO has synced can
-              # never leave the platform with neither copy. `kv metadata delete`
-              # removes every version plus the metadata (a plain `kv delete` only
-              # soft-deletes the latest version and is trivially undeleted, which
-              # would not remove the exposure). Both branches are idempotent, so a
-              # later Job re-run is a no-op once the migration has completed.
+              # Destroy the old entry, but ONLY while the newer path holds the
+              # password, so no run can leave the platform with neither copy.
+              # `kv metadata delete` removes every version plus the metadata (a
+              # plain `kv delete` only soft-deletes the latest version, which can
+              # be undeleted). Deleting absent metadata succeeds, so a later run
+              # is a no-op; any other error fails the Job (set -e) instead of
+              # reading as "already retired". A failed read of the newer path
+              # keeps the old entry and warns, as an absent or empty field does:
+              # `-field` exits 0 for an empty value, so grep requires at least
+              # one character, and the value never reaches the log.
               if bao kv get -mount=secret -field=repository-password \
-                   infrastructure/velero/repo >/dev/null 2>&1; then
-                if bao kv metadata get -mount=secret \
-                     infrastructure/backup/velero-repo >/dev/null 2>&1; then
-                  echo "Retiring pre-isolation copy at secret/infrastructure/backup/velero-repo..."
-                  bao kv metadata delete -mount=secret infrastructure/backup/velero-repo
-                  echo "Retired: the Velero repository password now lives only at secret/infrastructure/velero/repo."
-                else
-                  echo "No pre-isolation Velero repository password copy present (already retired)."
-                fi
+                   infrastructure/velero/repo 2>/dev/null | grep -q .; then
+                echo "Retiring any pre-isolation copy at secret/infrastructure/backup/velero-repo..."
+                bao kv metadata delete -mount=secret infrastructure/backup/velero-repo
+                echo "No pre-isolation copy remains: the Velero repository password lives at secret/infrastructure/velero/repo."
               else
-                echo "WARNING: secret/infrastructure/velero/repo is not populated yet -- leaving the old copy at secret/infrastructure/backup/velero-repo in place until the PushSecret has synced."
+                echo "WARNING: secret/infrastructure/velero/repo does not hold the Velero repository password, so any copy at secret/infrastructure/backup/velero-repo stays in place."
+                echo "If that copy exists, copy its repository-password field to secret/infrastructure/velero/repo as vault-admin, without printing it; the next run of this Job then removes the old copy."
               fi
 
               # --- 1g. Retire Crossview's generated credentials ---
@@ -1023,11 +1021,33 @@ spec:
               POLICY
 
               # The recovery bucket credential (step 1h) and nothing else: read
-              # on its one key, which no other policy reaches. Its role adds no
-              # default policy, so the two token paths External Secrets uses to
-              # validate the store and end the session are here.
+              # on its one key, which only this policy,
+              # velero-recovery-readonly below and the operator's vault-admin
+              # reach. Its role adds no default
+              # policy, so the two token paths External Secrets uses to validate
+              # the store and end the session are here.
               bao policy write recovery-credential-readonly - <<'POLICY'
               path "secret/data/recovery/r2-credential" {
+                capabilities = ["read"]
+              }
+              path "auth/token/lookup-self" {
+                capabilities = ["read"]
+              }
+              path "auth/token/revoke-self" {
+                capabilities = ["update"]
+              }
+              POLICY
+
+              # Velero's reader for its next backup location, prepared before
+              # Velero uses it: read on the recovery bucket credential and on the
+              # repository password that location will use, and nothing else.
+              # Its role adds no default policy, so the two token paths External
+              # Secrets uses to validate the store and end the session are here.
+              bao policy write velero-recovery-readonly - <<'POLICY'
+              path "secret/data/recovery/r2-credential" {
+                capabilities = ["read"]
+              }
+              path "secret/data/infrastructure/velero/repository" {
                 capabilities = ["read"]
               }
               path "auth/token/lookup-self" {
@@ -1608,6 +1628,23 @@ spec:
                 "token_max_ttl": 600
               }
               RECOVERY_CREDENTIAL_ROLE
+
+              # Velero's prepared reader: the velero namespace's
+              # `velero-recovery-reader` ServiceAccount, which only the
+              # `recovery` SecretStore (infrastructure/velero/) uses. Its token
+              # carries only `velero-recovery-readonly`, no default policy, and
+              # is bound to the `vault` audience.
+              bao write auth/kubernetes/role/velero-recovery-reader - <<'VELERO_RECOVERY_ROLE'
+              {
+                "audience": "vault",
+                "bound_service_account_names": ["velero-recovery-reader"],
+                "bound_service_account_namespaces": ["velero"],
+                "token_policies": ["velero-recovery-readonly"],
+                "token_no_default_policy": true,
+                "token_ttl": 600,
+                "token_max_ttl": 600
+              }
+              VELERO_RECOVERY_ROLE
 
               # Minted per run by the protected replacement preflight (#5836);
               # no default policy, and a token that outlives a run expires fast.
