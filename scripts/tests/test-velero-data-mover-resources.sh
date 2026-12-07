@@ -247,12 +247,15 @@ in_order() {
   done
 }
 # Flux leaves a scaled-down StatefulSet at zero servers (drift detection ignores
-# replicas), so the OpenBao restore reads the declared count before it scales
-# down, stops any running vault-config Job before the servers return, and
-# scales them back up after it deletes their data volumes.
+# replicas), so the OpenBao restore reads the declared count and refuses one
+# that is not a positive number before it scales down (an empty read would
+# otherwise fail only after the data volumes are gone), stops any running
+# vault-config Job before the servers return, and scales them back up after it
+# deletes their data volumes.
 # shellcheck disable=SC2016 # the lines are matched literally
 if ! in_order "${rebuild_openbao}" \
   "openbao_replicas=\$(kubectl -n openbao get helmrelease openbao -o jsonpath='{.spec.values.server.ha.replicas}')" \
+  'if [[ ! "$openbao_replicas" =~ ^[1-9][0-9]*$ ]]; then' \
   'kubectl -n openbao scale statefulset openbao --replicas=0' \
   'kubectl -n openbao delete job vault-config --ignore-not-found --cascade=foreground --timeout=5m' \
   "kubectl -n openbao get pvc -o name | grep '/data-openbao-' \\" \

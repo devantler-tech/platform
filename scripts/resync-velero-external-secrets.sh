@@ -11,7 +11,10 @@
 # synced, an ExternalSecret with refreshPolicy CreatedOnce never syncs again,
 # and neither does a Periodic one (the default) whose refresh interval is zero
 # or negative, so both are left out; at least one must remain. OnChange syncs
-# on every change, whatever its interval.
+# on every change, whatever its interval. Of those left out, one that never
+# synced is waited for until it has synced and is Ready, and one that synced
+# and reads a store (not a generator) fails the call, since nothing would
+# replace the value it read.
 #
 # The annotation is written under its own field manager. Flux takes over and
 # removes fields written by a manager whose name starts with "kubectl", which
@@ -47,6 +50,25 @@ if ! before=$(jq -ce '
   echo "::error::No ExternalSecret in $namespace refreshes from its store." >&2
   exit 1
 fi
+# Every other ExternalSecret syncs at most once more. One that synced and reads
+# a store (anything but a generator) keeps the value it read, which can be the
+# fresh vault's, and no resync replaces it, so the call fails. One that never
+# synced syncs now, from the restored vault: it is waited for until Ready.
+if ! stale=$(jq -r --argjson before "$before" '
+  .items[] | select(.metadata.name as $name | $before | has($name) | not) |
+  select((.status.syncedResourceVersion // "") != "") |
+  select(any((.spec.data // [])[], (.spec.dataFrom // [])[]; .sourceRef.generatorRef == null)) |
+  .metadata.name' <<<"$all") ||
+  ! pending=$(jq -ce --argjson before "$before" '
+  [.items[] | select(.metadata.name as $name | $before | has($name) | not) |
+    select((.status.syncedResourceVersion // "") == "") | .metadata.name]' <<<"$all"); then
+  echo "::error::Could not read the ExternalSecrets in $namespace." >&2
+  exit 1
+fi
+if [[ -n "$stale" ]]; then
+  echo "::error::$(tr '\n' ' ' <<<"$stale")in $namespace read a store but never sync again, so they may keep the fresh vault's values." >&2
+  exit 1
+fi
 
 while IFS= read -r name; do
   if ! kubectl -n "$namespace" annotate externalsecrets.external-secrets.io "$name" \
@@ -57,17 +79,20 @@ while IFS= read -r name; do
 done < <(jq -r 'keys[]' <<<"$before")
 
 for ((i = 1; i <= attempts; i++)); do
-  if list | jq -e --argjson before "$before" --arg token "$token" '
+  if list | jq -e --argjson before "$before" --argjson pending "$pending" --arg token "$token" '
     ([.items[] | {key: .metadata.name, value: .}] | from_entries) as $now |
-    $before | to_entries | all(
+    ($before | to_entries | all(
       $now[.key] as $es |
       ($es != null) and
       (($es.metadata.annotations["force-sync"] // "") == $token) and
       (($es.status.syncedResourceVersion // "") != "") and
       (($es.status.syncedResourceVersion // "") != .value) and
       any($es.status.conditions[]?; .type == "Ready" and .status == "True")
-    )' >/dev/null; then
-    echo "RESYNCED namespace=$namespace externalsecrets=$(jq -r 'keys | join(",")' <<<"$before")"
+    )) and ($pending | all(
+      $now[.] as $es |
+      ($es != null) and (($es.status.syncedResourceVersion // "") != "") and any($es.status.conditions[]?; .type == "Ready" and .status == "True")
+    ))' >/dev/null; then
+    echo "RESYNCED namespace=$namespace externalsecrets=$(jq -r 'keys | join(",")' <<<"$before") synced-once=$(jq -r 'join(",")' <<<"$pending")"
     exit 0
   fi
   echo "  ...waiting for $namespace's ExternalSecrets to sync again (${i}/${attempts})"
