@@ -16,8 +16,10 @@ configMapGenerator:
           # failed call.
           PATH="/tools:$PATH"
           api=kagent-controller.kagent.svc.cluster.local:8083
-          # Existing schedules keep their original owner. The canary uses
-          # the projected Kubernetes workload identity for its own schedule.
+          # Existing schedules keep their original owner: kagent lists and
+          # deletes only the caller's own. The retired canary's schedule
+          # belongs to the projected Kubernetes workload identity, so its
+          # deletion uses that identity.
           token_file=$(printenv KAGENT_TOKEN_FILE || true)
           scheduler_user=$(printenv KAGENT_SCHEDULER_USER || true)
           header=$(printf 'Authorization: Bearer $%s' '{KAGENT_INVOCATION_TOKEN}')

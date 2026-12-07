@@ -495,7 +495,8 @@ jq -es '
 ' <<<"${schedules_entries}" >/dev/null ||
   fail "the schedules Job lost a schedule, its Agent, its create request, its prompt or its unlimited run: ${schedules_entries}"
 
-# The approved API state checks use a separate paused schedule with the projected workload token.
+# The retired API state canary's schedule belongs to the projected workload
+# identity, so only that identity can delete it: the canary entry is absent.
 jq -e '
   .spec.template.spec |
   .serviceAccountName == "schedule" and .automountServiceAccountToken == false and
@@ -505,13 +506,35 @@ jq -e '
   all(.containers[] | select(.name != "api-state-canary") | .volumeMounts[]?; .name != "invocation-token") and
   any(.containers[]; .name == "api-state-canary" and
     any(.volumeMounts[]; .name == "invocation-token" and .mountPath == "/invocation" and .readOnly == true) and
-    (.env | map({key:.name,value:.value}) | from_entries |
-      .AGENT_NAME == "agent-improver-claude-api" and .PAUSED == "true" and
-      .TIME_ZONE == "UTC" and .EXECUTION_TIMEOUT == "180s" and
-      .KAGENT_TOKEN_FILE == "/invocation/token" and
-      .KAGENT_SCHEDULER_USER == "system:serviceaccount:agentic-engineer:schedule" and
-      .PROMPT == "Reply with CLAUDE_API_STATE_CANARY_OK exactly. Do not use any tools."))
-' <<<"${schedules_job}" >/dev/null || fail 'the API canary is missing or can start without its projected scheduler identity'
+    (.env | map({key:.name,value:.value}) | from_entries ==
+      {NAME: "claude-api-improver-state-canary", PAUSED: "absent",
+        KAGENT_TOKEN_FILE: "/invocation/token",
+        KAGENT_SCHEDULER_USER: "system:serviceaccount:agentic-engineer:schedule"}))
+' <<<"${schedules_job}" >/dev/null || fail 'the retired API canary schedule is kept, or deleted without its projected scheduler identity'
+
+# With only its own environment, the canary container verifies its identity and
+# deletes the schedule that identity owns.
+dir="$(scenario canary-deletion)"
+jq -cn --arg user "${scheduler_user}" '{claims:{username:$user}}' >"${dir}/user.json"
+jq -c '.config.name = "claude-api-improver-state-canary" | {scheduledRuns: [.], page: {nextPageToken: ""}}' \
+  <<<"$(schedule "${want}" canary-1)" >"${dir}/list-1.json"
+printf '{}' >"${dir}/delete.json"
+canary_environment=(PATH="${work}/bin:${PATH}" STUB_DIR="${dir}" STUB_REQUIRE_INVOCATION=1)
+while IFS= read -r variable; do
+  case "${variable}" in
+    KAGENT_TOKEN_FILE=*) canary_environment+=("KAGENT_TOKEN_FILE=${token_file}") ;;
+    *) canary_environment+=("${variable}") ;;
+  esac
+done < <(jq -r '.spec.template.spec.containers[] | select(.name == "api-state-canary") | .env[] |
+  "\(.name)=\(.value)"' <<<"${schedules_job}")
+canary_status=0
+env -i "${canary_environment[@]}" sh -e "${work}/schedule.sh" >"${dir}/out" 2>&1 || canary_status=$?
+[[ "${canary_status}" == 0 && "$(head -n 1 "${dir}/calls")" == GetCurrentUser &&
+"$(calls canary-deletion DeleteScheduledRun)" == 1 &&
+"$(request canary-deletion DeleteScheduledRun)" == '{"scheduledRunId":"canary-1"}' ]] ||
+  fail "the canary container did not delete its schedule with its own environment: $(cat "${dir}/out")"
+grep -qx 'deleted scheduled run claude-api-improver-state-canary' "${dir}/out" ||
+  fail 'the canary deletion was not reported'
 
 completed=1
 printf 'agentic-engineer schedule: PASS\n'

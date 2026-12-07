@@ -138,6 +138,11 @@ spec:
             - name: schedule
               mountPath: /schedule
               readOnly: true
+        # Deletes the retired Claude API state canary's paused schedule. kagent
+        # lists and deletes only the caller's own schedules, and this one
+        # belongs to the projected workload identity, so only it can. Remove
+        # this container, its token and the reconciler's identity path once
+        # a Job has logged the deletion.
         - name: api-state-canary
           image: docker.io/badouralix/curl-jq:latest@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
           imagePullPolicy: IfNotPresent
@@ -145,28 +150,12 @@ spec:
           env:
             - name: NAME
               value: claude-api-improver-state-canary
-            - name: AGENT_NAMESPACE
-              value: agentic-engineer
-            - name: AGENT_NAME
-              value: agent-improver-claude-api
-            - name: SCHEDULE
-              value: "0 0 1 1 *"
-            - name: TIME_ZONE
-              value: UTC
             - name: PAUSED
-              value: "true"
-            - name: EXECUTION_TIMEOUT
-              value: 180s
-            - name: PROMPT
-              value: "Reply with CLAUDE_API_STATE_CANARY_OK exactly. Do not use any tools."
+              value: absent
             - name: KAGENT_TOKEN_FILE
               value: /invocation/token
             - name: KAGENT_SCHEDULER_USER
               value: system:serviceaccount:agentic-engineer:schedule
-            - name: REQUEST_ID
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.labels['batch.kubernetes.io/controller-uid']
           resources:
             requests:
               cpu: 5m
