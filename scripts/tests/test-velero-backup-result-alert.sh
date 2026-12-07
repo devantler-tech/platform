@@ -95,9 +95,20 @@ pass 'cronjob-failure-alert reports a failed or stalled check'
 [ "$(yq eval '.spec.schedule' "$manifest")" = '0 11 * * *' ] || fail 'the check must run daily at 11:00'
 [ "$(yq eval '.spec.values.schedules["daily-full"].schedule' "$velero_release")" = '17 2 * * *' ] ||
   fail 'the nightly backup moved: move the 11:00 check with it'
-if grep -Eiq 'fs-?backup-?timeout|item-?operation-?timeout' <<<"$(sed 's/#.*//' "$velero_release")"; then
-  fail 'Velero backup timeouts are set: the 11:00 check assumes the 4h defaults'
-fi
+# The base and every provider overlay of Velero: a patch can move the schedule
+# or set a timeout as well as the base can.
+velero_files=0
+while IFS= read -r file; do
+  velero_files=$((velero_files + 1))
+  if grep -Fvxq -e '' -e '17 2 * * *' <<<"$(yq eval '.spec.values.schedules["daily-full"].schedule // ""' "$file")"; then
+    fail "the nightly backup moved in ${file#"${root_dir}"/}: move the 11:00 check with it"
+  fi
+  if grep -Eiq 'fs-?backup-?timeout|item-?operation-?timeout' <<<"$(sed 's/#.*//' "$file")"; then
+    fail "a Velero backup timeout is set in ${file#"${root_dir}"/}: the 11:00 check assumes the 4h defaults"
+  fi
+done < <(find "${root_dir}/k8s/bases/infrastructure/controllers/velero" \
+  "${root_dir}"/k8s/providers/*/infrastructure/controllers/velero -name '*.yaml' | sort)
+[ "$velero_files" -ge 2 ] || fail 'found no Velero base and overlay files to check'
 [ "$(yq eval '.spec.jobTemplate.spec.activeDeadlineSeconds' "$manifest")" -ge 300 ] ||
   fail 'the Job deadline must leave room for scheduling, the API retries and the delivery retries'
 [ "$(yq eval '.spec.timeZone' "$manifest")" = Etc/UTC ] || fail 'the check schedule must be in UTC, like the backup schedule'
@@ -247,6 +258,7 @@ for shell in bash sh; do
     backup velero-daily-full-newest PartiallyFailed 1 $((5 * 3600))
   } | backup_list >"${dir}/api.body"
   expect_alert "$dir" "$shell" 'a PartiallyFailed newest backup alerts and names the last good one' \
+    '*Nightly Velero backup is not a usable restore point*' \
     '`velero-daily-full-newest` is PartiallyFailed with 1 error and 2 warnings' \
     '`velero-daily-full-good`' "expires at ${good_old}"
   grep -Fq -- '--data-urlencode labelSelector=velero.io/schedule-name=velero-daily-full' "${dir}/curl-argv.log" ||
@@ -344,7 +356,7 @@ for shell in bash sh; do
   dir="$(setup_scenario "synced-stale-${shell}" "$real_webhook")"
   backup velero-daily-full-newest Completed 0 $((3 * day)) | synced 60 | backup_list >"${dir}/api.body"
   expect_alert "$dir" "$shell" 'after a rebuild, a schedule that stopped still alerts' \
-    'No `velero-daily-full` backup has started for 72 hours'
+    'No new `velero-daily-full` backup has started in 72 hours'
 
   # Another schedule's newer, Completed backup must not hide the nightly result.
   dir="$(setup_scenario "other-schedule-${shell}" "$real_webhook")"
@@ -365,7 +377,7 @@ for shell in bash sh; do
   dir="$(setup_scenario "stale-${shell}" "$real_webhook")"
   backup velero-daily-full-newest Completed 0 "$stale_seconds" | backup_list >"${dir}/api.body"
   expect_alert "$dir" "$shell" 'a nightly backup 26 hours old alerts that the schedule did not run' \
-    'No `velero-daily-full` backup has started for 26 hours' '`velero-daily-full-newest`' 'and is Completed'
+    'No new `velero-daily-full` backup has started in 26 hours' '`velero-daily-full-newest`' 'and is Completed'
   dir="$(setup_scenario "fresh-${shell}" "$real_webhook")"
   backup velero-daily-full-newest Completed 0 "$((stale_seconds - 1))" | backup_list >"${dir}/api.body"
   expect_quiet "$dir" "$shell" 'a nightly backup one second younger than 26 hours stays quiet'
@@ -379,7 +391,17 @@ for shell in bash sh; do
       jq -c '.status.startTimestamp = "not-a-time"'
   } | backup_list >"${dir}/api.body"
   expect_error "$dir" "$shell" 'a backup with an unreadable time fails loudly' \
-    'cannot read the start or creation time of backup(s): velero-daily-full-newest'
+    'cannot read the start, creation or expiration time of backup(s): velero-daily-full-newest'
+
+  # An expiration that is present but unreadable must not make a backup the
+  # restore point "forever".
+  dir="$(setup_scenario "unreadable-expiration-${shell}" "$real_webhook")"
+  {
+    backup velero-daily-full-good Completed 0 $((day + 5 * 3600)) | jq -c '.status.expiration = "bogus"'
+    backup velero-daily-full-newest PartiallyFailed 1 $((5 * 3600))
+  } | backup_list >"${dir}/api.body"
+  expect_error "$dir" "$shell" 'a backup with an unreadable expiration fails loudly' \
+    'cannot read the start, creation or expiration time of backup(s): velero-daily-full-good'
 
   dir="$(setup_scenario "malformed-${shell}" "$real_webhook")"
   printf '%s' '{"items":{}}' >"${dir}/api.body"
