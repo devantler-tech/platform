@@ -109,13 +109,6 @@ configMapGenerator:
               "\($verb) scheduled run \(.id): \(.config.schedule) \(.config.timeZone), paused \(.config.paused), next \(.nextExecutionTime // "none")"'
             report_receipts "$schedule_id"
           }
-          want=$(jq -n --arg name "$NAME" --arg schedule "$SCHEDULE" \
-            --arg timeZone "$TIME_ZONE" --arg prompt "$PROMPT" \
-            --argjson paused "$PAUSED" --arg timeout "$EXECUTION_TIMEOUT" \
-            '{name: $name, schedule: $schedule, timeZone: $timeZone,
-              prompt: $prompt, paused: $paused, executionTimeout: $timeout}')
-          agent=$(jq -n --arg namespace "$AGENT_NAMESPACE" --arg name "$AGENT_NAME" \
-            '{namespace: $namespace, name: $name}')
           # Every schedule of that user, across pages.
           runs='[]'
           token=''
@@ -129,6 +122,29 @@ configMapGenerator:
           done
           matches=$(printf '%s' "$runs" | jq -c --arg name "$NAME" '[.[] | select(.config.name == $name)]')
           count=$(printf '%s' "$matches" | jq length)
+          # A retired schedule is deleted, whatever it targets: kagent keeps no
+          # schedule for an Agent that is gone.
+          if [ "$PAUSED" = absent ]; then
+            case "$count" in
+              0) printf 'absent scheduled run %s\n' "$NAME" ;;
+              1)
+                printf '%s' "$matches" | jq '{scheduledRunId: .[0].id}' | call DeleteScheduledRun >/dev/null
+                printf 'deleted scheduled run %s\n' "$NAME"
+                ;;
+              *)
+                echo "found $count scheduled runs named $NAME: delete all but one in the kagent UI" >&2
+                exit 1
+                ;;
+            esac
+            exit 0
+          fi
+          want=$(jq -n --arg name "$NAME" --arg schedule "$SCHEDULE" \
+            --arg timeZone "$TIME_ZONE" --arg prompt "$PROMPT" \
+            --argjson paused "$PAUSED" --arg timeout "$EXECUTION_TIMEOUT" \
+            '{name: $name, schedule: $schedule, timeZone: $timeZone,
+              prompt: $prompt, paused: $paused, executionTimeout: $timeout}')
+          agent=$(jq -n --arg namespace "$AGENT_NAMESPACE" --arg name "$AGENT_NAME" \
+            '{namespace: $namespace, name: $name}')
           case "$count" in
             0)
               created=$(jq -n --argjson agent "$agent" --arg id "$REQUEST_ID" --argjson config "$want" \
