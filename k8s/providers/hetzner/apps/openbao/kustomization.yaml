@@ -35,12 +35,17 @@ resources:
   - policy-app-wedding-readonly.yaml
   - policy-app-world-at-ruin.yaml
   - policy-business-site-smtp-seed.yaml
+  - policy-infra-aws-readonly.yaml
+  - policy-infra-email-drift-readonly.yaml
+  - policy-infra-email-storage-readonly.yaml
+  - policy-infra-github-broker.yaml
   - policy-infra-unifi-readonly.yaml
   - policy-umami-db-rotator.yaml
   # One file per Kubernetes sign-in role. Each is also granted, by path, in
   # the Job's `openbao-crossplane` policy; the same test keeps the two lists equal.
   - auth-backend-role-app-world-at-ruin.yaml
   - auth-backend-role-ascoachingogvaner.yaml
+  - auth-backend-role-aws.yaml
   - auth-backend-role-bookkeeper-dev.yaml
   - auth-backend-role-bookkeeper-prod.yaml
   - auth-backend-role-business-site-icloud-calendar.yaml
@@ -49,8 +54,12 @@ resources:
   - auth-backend-role-business-site-smtp-seed.yaml
   - auth-backend-role-business-site-stalwart-calendar.yaml
   - auth-backend-role-business-site.yaml
+  - auth-backend-role-email-drift-check.yaml
+  - auth-backend-role-email-storage.yaml
+  - auth-backend-role-github-broker.yaml
   - auth-backend-role-umami-db-rotated.yaml
   - auth-backend-role-umami-db-rotator.yaml
+  - auth-backend-role-unifi.yaml
   - auth-backend-role-wedding-app.yaml
   # The Database secrets engine that rotates Umami's PostgreSQL logins: its
   # mount, the connection with the administrator password it uses, and the

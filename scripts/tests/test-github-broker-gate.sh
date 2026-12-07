@@ -173,7 +173,10 @@ named_elsewhere() {
     grep -vFx -e k8s/providers/hetzner/apps/kustomization.yaml -e k8s/clusters/prod/kustomization.yaml \
       -e k8s/clusters/prod/flux-kustomization-github-broker.yaml -e k8s/bases/infrastructure/openbao/config/job.yaml \
       -e k8s/bases/infrastructure/cluster-security-exceptions/github-broker-gate.yaml \
-      -e k8s/bases/infrastructure/cluster-security-exceptions/kustomization.yaml || true
+      -e k8s/bases/infrastructure/cluster-security-exceptions/kustomization.yaml \
+      -e k8s/providers/hetzner/apps/openbao/kustomization.yaml \
+      -e k8s/providers/hetzner/apps/openbao/auth-backend-role-github-broker.yaml \
+      -e k8s/providers/hetzner/apps/openbao/policy-infra-github-broker.yaml || true
 }
 [[ -z "$(placeholders "${root}")" ]] || fail "the broker's files have a placeholder besides the domain: $(placeholders "${root}")"
 [[ -z "$(named_elsewhere "${root}")" ]] || fail "another file names the broker: $(named_elsewhere "${root}")"

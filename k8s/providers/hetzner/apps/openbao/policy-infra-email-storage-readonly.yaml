@@ -1,0 +1,37 @@
+# The mail server's node-storage key, for its encrypted-storage SecretStore
+# (apps/mail/encrypted-storage/), through its OpenBao role `email-storage`.
+# Neither account credentials nor metadata enumeration or writes belong to
+# this identity. Its role adds no default policy, so the two token paths
+# External Secrets uses to validate the store and end the session are here.
+#
+# Moved out of the vault-config Job (monorepo#5328). The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: infra-email-storage-readonly
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: infra-email-storage-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: infra-email-storage-readonly
+    policy: |
+      path "secret/data/infrastructure/email/storage" {
+        capabilities = ["read"]
+      }
+      path "auth/token/lookup-self" {
+        capabilities = ["read"]
+      }
+      path "auth/token/revoke-self" {
+        capabilities = ["update"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
