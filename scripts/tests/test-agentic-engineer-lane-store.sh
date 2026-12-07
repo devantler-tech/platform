@@ -68,7 +68,7 @@ service_port="$(q "${service}" '.spec.ports[0].port')"
 # policy for it. Both lists are checked to be there first, so an empty render cannot pass.
 origin="http://lane-store.agentic-engineer.svc.cluster.local:${service_port}"
 [[ -n "$(yq 'select(.kind == "EgressPolicy") | .metadata.name' "${work}/lane.yaml")" &&
-  -n "$(yq 'select(.kind == "Agent") | .metadata.name' "${work}/lane.yaml")" ]] ||
+-n "$(yq 'select(.kind == "Agent") | .metadata.name' "${work}/lane.yaml")" ]] ||
   fail 'the agents render no egress policy or no Agent'
 [[ -z "$(origin="${origin}" yq 'select(.kind == "EgressPolicy") | .spec.destinations[].origin | select(. == strenv(origin))' "${work}/lane.yaml")" ]] ||
   fail "an egress policy still names the store at ${origin}"

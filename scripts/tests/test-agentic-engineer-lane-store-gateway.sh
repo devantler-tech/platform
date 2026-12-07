@@ -66,7 +66,11 @@ grep -Fq 'opening, err := s.request(ctx, http.MethodOptions, "/", nil, nil)' \
   "${root}/scripts/kagent-harness/cmd/lane-state/store.go" ||
   fail 'lane-state no longer opens its WebDAV connections with an OPTIONS'
 A='Authorization: Basic kagent-credential-injected'
-dav() { m=$1 p=$2; shift 2; curl -sS -o /dev/null -X OPTIONS -H "$A" "$S/" --next -sS -D - -X "$m" -H "$A" "$@" "$S/$p"; }
+dav() {
+  m=$1 p=$2
+  shift 2
+  curl -sS -o /dev/null -X OPTIONS -H "$A" "$S/" --next -sS -D - -X "$m" -H "$A" "$@" "$S/$p"
+}
 lockinfo='<lockinfo xmlns="DAV:"><lockscope><exclusive/></lockscope><locktype><write/></locktype><owner>OWNER</owner></lockinfo>'
 
 # The store's image and arguments, without the credential: the gateway's egress policy adds that,
