@@ -30,7 +30,7 @@ WORKDIR /src
 COPY cmd/lane-state/ ./lane-state/
 RUN CGO_ENABLED=0 go build -trimpath -o /lane-state \
     ./lane-state/api_canary.go ./lane-state/archive.go ./lane-state/bindings.go ./lane-state/codex.go \
-    ./lane-state/main.go ./lane-state/store.go
+    ./lane-state/main.go ./lane-state/signin.go ./lane-state/store.go
 
 FROM go AS native-claude
 
@@ -119,6 +119,11 @@ COPY --from=tools /usr/local/ /usr/local/
 RUN --mount=type=bind,source=install-tools.sh,target=/tmp/install-tools.sh sh /tmp/install-tools.sh
 RUN install -d -m 0755 /etc/codex /opt/kagent-lane
 COPY --chmod=0644 codex-system.toml /etc/codex/config.toml
+# Codex reads its requirements, the layer above the provider kagent names for
+# each thread, only from this path. lane-state writes the file for a run that
+# signs in with a ChatGPT plan and removes it for every other run, and Codex
+# reads a missing file as no requirements.
+RUN ln -s /tmp/codex-requirements.toml /etc/codex/requirements.toml
 COPY --from=go /lane-state /usr/local/bin/lane-state
 COPY --chmod=0755 codex /usr/local/sbin/codex
 COPY --chmod=0644 kubeconfig /opt/kagent-lane/kubeconfig

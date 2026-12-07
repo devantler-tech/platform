@@ -868,6 +868,37 @@ done
   fail "a run without a sign-in address got other arguments: $(args unset)"
 if grep -Eq '^(lane_|arg=|prompt=)' "${work}/unset/env"; then fail 'a run without a sign-in address got a new variable'; fi
 
+# The image's `codex` wrapper runs a bound app-server through lane-state with its role's store, and
+# with the sign-in's store when the binding names one; every other call reaches Codex unchanged.
+cat >"${work}/codex-lane-state" <<'SH'
+#!/bin/sh
+if [ "$1" = --resolve-binding ]; then
+  printf '%s\n' "${STUB_BINDING}"
+  exit 0
+fi
+printf '%s|' lane-state "$@" >"${STUB_ARGS}"
+SH
+cat >"${work}/codex-real" <<'SH'
+#!/bin/sh
+printf '%s|' codex "$@" >"${STUB_ARGS}"
+SH
+chmod +x "${work}/codex-lane-state" "${work}/codex-real"
+sed -e "s|/usr/local/bin/lane-state|${work}/codex-lane-state|g" -e "s|/usr/local/bin/codex|${work}/codex-real|g" \
+  "${context}/codex" >"${work}/codex"
+grep -q "${work}/codex-real" "${work}/codex" || fail 'the stub could not stand in for Codex'
+role_store=http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080
+sign_in_store=http://openai-sign-in.kagent-credentials.svc.cluster.local:8080
+codex_call() {
+  STUB_ARGS="${work}/codex-args" sh "${work}/codex" "$@" || fail "the Codex wrapper failed: $*"
+  cat "${work}/codex-args"
+}
+[[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agentic-engineer ${role_store}" codex_call app-server --stdio)" == "lane-state|${role_store}|--codex-stdio|${work}/codex-real|app-server|--stdio|" ]] ||
+  fail 'an API binding did not run app-server through its role store alone'
+[[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agent-improver ${role_store} ${sign_in_store}" codex_call app-server --stdio)" == "lane-state|${role_store}|--codex-stdio|--sign-in|${sign_in_store}|${work}/codex-real|app-server|--stdio|" ]] ||
+  fail 'a plan binding did not run app-server with its sign-in store'
+[[ "$(LANE_MEMORY_STORE_BINDINGS='[]' codex_call --version)" == "codex|--version|" ]] ||
+  fail 'a call other than app-server did not reach Codex unchanged'
+
 grep -Fq 'bash scripts/tests/test-kagent-claude-harness-wrapper.sh' "${root}/.github/workflows/ci.yaml" ||
   fail 'CI does not run this test'
 
