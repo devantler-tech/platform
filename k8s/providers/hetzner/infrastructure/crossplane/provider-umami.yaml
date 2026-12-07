@@ -1,8 +1,9 @@
 # Native Crossplane provider for Umami (devantler-tech/provider-umami). It
 # manages Umami's teams, websites, logins and team memberships, in place of the
 # umami-provision-tenants CronJob's script (monorepo#5328). The managed
-# resources and their ProviderConfig live in the apps layer
-# (apps/umami/), because this layer installs their CRDs.
+# resources and their ProviderConfig go in the apps layer, because this layer
+# installs their CRDs, and in a later change: a new provider deploys before any
+# object of its kinds (AGENTS.md, "A new Crossplane provider deploys alone").
 #
 # The name is the one Crossplane derives from the package (<org>-<repo>), as
 # scripts/guard-crossplane-provider-name-parity.sh requires of a new provider.
