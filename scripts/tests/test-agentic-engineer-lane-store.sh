@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Prove the Agentic Engineer lane's store is wired end to end, and reachable only as intended.
+# Prove the first lane store keeps its runs' history and is reachable only as intended.
 #
-# A kagent run starts in a fresh sandbox, so the lane keeps its memory and transcripts in an
-# in-cluster WebDAV store (devantler-tech/monorepo#4869, #4870). The agent reaches it only through
-# Substrate's egress gateway, which swaps its placeholder for the store credential; the maintainer
-# and the Agent Improver read it only through the Kubernetes API. This renders the lane and the
-# Substrate base and checks every link: the EgressPolicy names the store's real address and the
-# credential the store checks, the Agent uses it, the gateway may reach it, and nothing else may.
+# The first kagent lane kept its memory and transcripts in an in-cluster WebDAV store
+# (devantler-tech/monorepo#4869, #4870). Each role now keeps its memory in its own store
+# (role-stores/), so no Agent writes to this one any more: the maintainer and the Agent Improver read
+# its history through the Kubernetes API. This renders the agents and the Substrate base and checks
+# that no egress policy names the store, that it still requires its credential, that its reader only
+# reads, and that only the gateway and the API server may reach it.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -30,8 +30,8 @@ for tool in yq kubectl; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
 
-kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents/claude-api" >"${work}/lane.yaml" ||
-  fail 'the lane does not render'
+kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents" >"${work}/lane.yaml" ||
+  fail 'the agents do not render'
 kubectl kustomize "${root}/k8s/bases/infrastructure/substrate" >"${work}/substrate.yaml" ||
   fail 'the Substrate base does not render'
 # doc <file> <kind> <name>: one rendered document as JSON, or nothing.
@@ -42,16 +42,13 @@ q() { yq -p=json -r "$2" <<<"$1"; }
 deployment="$(doc lane.yaml Deployment lane-store)"
 service="$(doc lane.yaml Service lane-store)"
 reader_service="$(doc lane.yaml Service lane-store-reader)"
-policy="$(doc lane.yaml EgressPolicy lane-store)"
 secret="$(doc lane.yaml ExternalSecret lane-store)"
 network="$(doc lane.yaml CiliumNetworkPolicy allow-lane-store)"
 workers="$(doc lane.yaml CiliumNetworkPolicy allow-agentic-engineer)"
 role="$(doc lane.yaml Role lane-store-reader)"
 binding="$(doc lane.yaml RoleBinding lane-store-reader)"
-agent="$(doc lane.yaml Agent agentic-engineer)"
-template="$(doc lane.yaml AgentTemplate agentic-engineer)"
 gateway="$(doc substrate.yaml CiliumNetworkPolicy allow-egress-gateway)"
-for name in deployment service reader_service policy secret network workers role binding agent template gateway; do
+for name in deployment service reader_service secret network workers role binding gateway; do
   [[ -n "${!name}" ]] || fail "the ${name//_/ } is not rendered"
 done
 
@@ -67,22 +64,19 @@ reader_ports="$(q "${reader_service}" '[.spec.ports[] | .name // ""] | join(",")
 [[ "${reader_ports}" == "" ]] || fail "the reader Service port is named (${reader_ports}), so the proxy path cannot reach it"
 service_port="$(q "${service}" '.spec.ports[0].port')"
 
-# The agent's way in: the EgressPolicy names the Service's real address, the Agent uses the
-# policy, and the system prompt tells the agent that address.
+# No Agent writes to the store any more: no egress policy names its address, and no Agent names a
+# policy for it. Both lists are checked to be there first, so an empty render cannot pass.
 origin="http://lane-store.agentic-engineer.svc.cluster.local:${service_port}"
-destinations="$(q "${policy}" '[.spec.destinations[].origin] | join(",")')"
-[[ "${destinations}" == "${origin}" ]] || fail "the EgressPolicy does not name the store at ${origin} alone: ${destinations}"
-grep -qx lane-store <<<"$(q "${agent}" '.spec.egressPolicyRefs[].name')" || fail 'the Agent does not use the store EgressPolicy'
-grep -Fq "${origin}" <<<"$(q "${template}" '.spec.systemPrompt')" || fail "the system prompt does not give the store at ${origin}"
+[[ -n "$(yq 'select(.kind == "EgressPolicy") | .metadata.name' "${work}/lane.yaml")" &&
+  -n "$(yq 'select(.kind == "Agent") | .metadata.name' "${work}/lane.yaml")" ]] ||
+  fail 'the agents render no egress policy or no Agent'
+[[ -z "$(origin="${origin}" yq 'select(.kind == "EgressPolicy") | .spec.destinations[].origin | select(. == strenv(origin))' "${work}/lane.yaml")" ]] ||
+  fail "an egress policy still names the store at ${origin}"
+[[ -z "$(yq 'select(.kind == "Agent") | .spec.egressPolicyRefs[].name | select(. == "lane-store")' "${work}/lane.yaml")" ]] ||
+  fail 'an Agent still names the store policy'
 
-# One credential: the gateway sends the policy's key, the store checks the htpasswd key, and both
-# come from the same generated password and user. ESO's htpasswd takes the hash as a third argument.
-[[ "$(q "${policy}" '.spec.destinations[0].authentication.secretKeyRef.name')" == "$(q "${secret}" '.spec.target.name')" ]] ||
-  fail 'the EgressPolicy does not use the store Secret'
-key="$(q "${policy}" '.spec.destinations[0].authentication.secretKeyRef.key')"
-[[ "$(q "${policy}" '.spec.destinations[0].authentication.prefix')" == 'Basic ' ]] || fail 'the gateway does not send Basic credentials'
-[[ "$(q "${secret}" ".spec.target.template.data.${key}")" == '{{ printf "agentic-engineer:%s" .password | b64enc }}' ]] ||
-  fail "the gateway's ${key} key is not the store user's Basic credential"
+# The store still requires its one credential: a bcrypt htpasswd entry for its user, from a password
+# generated in-cluster. ESO's htpasswd takes the hash as a third argument.
 [[ "$(q "${secret}" '.spec.target.template.data.htpasswd')" == '{{ htpasswd "agentic-engineer" .password "bcrypt" }}' ]] ||
   fail 'the store does not check a bcrypt htpasswd entry for the same user'
 grep -qx -- '--htpasswd=/etc/lane-store/htpasswd' <<<"$(container webdav '.args[]')" || fail 'the WebDAV listener does not require the credential'

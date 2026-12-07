@@ -1,4 +1,3 @@
----
 apiVersion: api.kagent.dev/v1alpha3
 kind: Agent
 metadata:
@@ -7,8 +6,10 @@ metadata:
 spec:
   template:
     ref:
-      name: agent-improver-claude-api
+      name: claude-api
   harnessRef:
-    name: claude-api-improver
+    name: claude-api
   egressPolicyRefs:
-    - name: agent-improver-claude-api-lane-store
+    - name: github
+    - name: cluster-reader
+    - name: agent-improver-lane-store

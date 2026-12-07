@@ -1,9 +1,9 @@
 ---
-# The schedules of every provider's Agentic Engineer and Agent Improver Agents but
-# the API-credit lane's (job-schedule.yaml), through the reconciler
-# (kustomization.yaml): for each provider an Agentic Engineer run every three hours
-# and two Agent Improver runs a day. A subscription run starts only while its
-# switch issue is open (infrastructure/agents/claude-subscription).
+# The schedules of every provider's Agentic Engineer and Agent Improver Agents,
+# through the reconciler (kustomization.yaml): for each provider an Agentic
+# Engineer run every three hours and two Agent Improver runs a day. A
+# subscription run starts only while its switch issue is open
+# (infrastructure/agents/claude-subscription).
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -77,7 +77,9 @@ spec:
             # The OpenAI API runs at the same pace until its runs show what they
             # cost, halfway between the subscription's runs: both providers'
             # Agents of a role share its memory, and a run waits while the
-            # other holds it.
+            # other holds it. The Claude API's schedules wait, paused, for the
+            # Anthropic workspace's credit, used up until its next billing cycle,
+            # at the same pace a quarter of the cycle before the subscription's.
             # "absent" deletes a schedule whose Agent was replaced: the
             # reconciler never moves one to another Agent.
             - name: SCHEDULE_ENTRIES
@@ -85,6 +87,9 @@ spec:
                 claude-daily-ai-assistant|agentic-engineer-claude|50 * * * *|absent
                 claude-agentic-engineer-2|agentic-engineer-claude|20 * * * *|absent
                 claude-agent-improver|agent-improver-claude|0 0,6,12,18 * * *|absent
+                agentic-engineer-daily|agentic-engineer-claude-api|15 5,17 * * *|absent
+                agentic-engineer-claude-api|agentic-engineer-claude-api|5 0,3,6,9,12,15,18,21 * * *|true
+                agent-improver-claude-api|agent-improver-claude-api|0 0,12 * * *|true
                 agentic-engineer-claude-subscription|agentic-engineer-claude-subscription|50 */3 * * *|false
                 agent-improver-claude-subscription|agent-improver-claude-subscription|0 6,18 * * *|false
                 agentic-engineer-openai-api|agentic-engineer-openai-api|20 2,5,8,11,14,17,20,23 * * *|false

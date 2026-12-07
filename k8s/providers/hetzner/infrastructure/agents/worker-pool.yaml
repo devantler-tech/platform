@@ -1,6 +1,6 @@
-# The gVisor workers of every provider's scheduled runs but the API-credit
-# lane's (claude-api/worker-pool.yaml). One worker holds one run, so three let
-# the Engineer and the Improver of two providers overlap without waiting long.
+# The gVisor workers of every provider's scheduled runs. One worker holds one
+# run, so three let the Engineer and the Improver of two providers overlap
+# without waiting long.
 # kagent starts a run for every due firing, so a run that outlasts its role's
 # next firing takes another worker and waits for the role's lease; a run that
 # finds no free worker waits for one. A worker holds no credential: the gateway
