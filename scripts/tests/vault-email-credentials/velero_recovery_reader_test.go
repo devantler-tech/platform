@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -105,6 +106,17 @@ func TestVeleroRecoveryReaderReadsOnlyItsTwoKeys(t *testing.T) {
 	// No other role binds the reader's ServiceAccount name.
 	if bound := regexp.MustCompile(`(?m)^.*bound_service_account_names.*\b`+veleroRecoveryIdentity+`\b.*$`).FindAll(data, -1); len(bound) != 1 {
 		t.Fatalf("only Velero's reader role may bind %s, found %d roles", veleroRecoveryIdentity, len(bound))
+	}
+	// Crossplane also writes sign-in roles; none of them may carry the policy,
+	// bind the reader's identity or take over its role.
+	_, managed := crossplaneOpenBao(t)
+	if _, ok := managed[veleroRecoveryRole]; ok {
+		t.Errorf("Crossplane must not manage role %s", veleroRecoveryRole)
+	}
+	for name, role := range managed {
+		if slices.Contains(role.Policies, veleroRecoveryPolicy) || slices.Contains(role.ServiceAccounts, veleroRecoveryIdentity) {
+			t.Errorf("Crossplane role %s carries %s or binds %s", name, veleroRecoveryPolicy, veleroRecoveryIdentity)
+		}
 	}
 }
 
