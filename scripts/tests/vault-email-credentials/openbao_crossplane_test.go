@@ -316,17 +316,23 @@ const pathEnd = `(?:/|["'\s;&|)}` + "`" + `]|$)`
 
 // shellWords splits a command's arguments into words as the shell does, as
 // far as these scans need: at whitespace outside quotes, with the quotes
-// removed, up to a word that starts outside quotes with a shell separator or
-// a comment. A `#` or separator inside quotes or inside a word does not end
-// the scan, so a later command on the line is read too, which only widens
-// what is refused.
+// removed and a backslash outside single quotes taking the next character
+// literally, up to a word that starts outside quotes with a shell separator
+// or a comment. A `#` or separator inside quotes or inside a word does not
+// end the scan, so a later command on the line is read too, which only
+// widens what is refused.
 func shellWords(arguments string) []string {
 	var words []string
 	var word strings.Builder
-	inWord := false
+	inWord, escaped := false, false
 	var quote rune
 	for _, r := range arguments {
 		switch {
+		case escaped:
+			word.WriteRune(r)
+			escaped = false
+		case r == '\\' && quote != '\'':
+			escaped, inWord = true, true
 		case quote != 0:
 			if r == quote {
 				quote = 0
@@ -466,6 +472,8 @@ func TestJobSignInCommandsFindsEveryCommandOnAManagedMethod(t *testing.T) {
 		"  bao auth enable -description=\"team #1\" -path=\"$p\" jwt\n",
 		"  bao write -header=\"X-Note: #1\" \"auth/$m/config\" x=y\n",
 		"  bao auth tune -description='a; b' \"$m\"\n",
+		"  bao write -header=\"a \\\" b\" \"$p\" x=y\n",
+		"  bao auth enable -description=it\\'s -path=\"$p\" jwt\n",
 	} {
 		if found := jobSignInCommands(written, methods); len(found) != 1 {
 			t.Errorf("%q: want one command on the oidc method, got %v", written, found)
@@ -548,6 +556,7 @@ func TestJobEngineCommandsFindsEveryCommandInAManagedMount(t *testing.T) {
 		"  bao write sys/remount from=\"$m\" to=x\n",
 		"  bao secrets enable -description=\"team #1\" -path=\"$m\" kv\n",
 		"  bao write -header=\"X-Note: #1\" \"$m/config/x\" y=z\n",
+		"  bao secrets enable -description=it\\'s -path=\"$m\" kv\n",
 	} {
 		if found := jobEngineCommands(written, mounts); len(found) != 1 {
 			t.Errorf("%q: want one command in the database mount, got %v", written, found)
