@@ -9,19 +9,21 @@ contents, and Postgres data.
 ## Architecture
 
 ```
-                ┌─────────────────────────────────────┐
-                │  Cloudflare R2                      │
-                │  bucket: <your-bucket>              │
-                │    velero/<env>/   (this layer)     │
-                │    cnpg/<env>/     (this layer)     │
-                └─────────────────────────────────────┘
-                              ▲           ▲
-                              │           │
-                       ┌──────┴───┐  ┌────┴───────────────┐
-                       │ Velero   │  │ CloudNativePG      │
-                       │ Kopia    │  │ Cluster + Barman   │
-                       │ uploader │  │ (per-Cluster)      │
-                       └──────────┘  └────────────────────┘
+ ┌─────────────────────────────┐   ┌─────────────────────────────┐
+ │ R2 recovery bucket          │   │ R2 shared bucket            │
+ │ (r2_recovery_bucket)        │   │ (r2_bucket)                 │
+ │   velero-recovery/          │   │   velero/<env>/             │
+ │     Velero `default`        │   │     Velero `previous`,      │
+ │                             │   │     read-only               │
+ │                             │   │   cnpg/<env>/               │
+ └─────────────────────────────┘   └─────────────────────────────┘
+              ▲                          ▲              ▲
+              │ writes                   │ reads        │ writes
+         ┌────┴─────┐                    │     ┌────────┴───────────┐
+         │ Velero   ├────────────────────┘     │ CloudNativePG      │
+         │ Kopia    │                          │ Cluster + Barman   │
+         │ uploader │                          │ (per-Cluster)      │
+         └──────────┘                          └────────────────────┘
 ```
 
 The shared `platform-backups` credential is SOPS-encrypted per environment in
@@ -43,10 +45,18 @@ as `cloud`, which the location reads. Until it has, the location fails
 validation and Velero opens or creates no repository there. Velero reads the
 password and the credential separately, so a repository prepared in the same
 instant as that update could still be created with the earlier password. The
-window is a fraction of a millisecond. The first backup at the location would
-show it: that namespace's volumes fail, because its repository cannot be opened
-with the generated password. Point `r2_recovery_prefix_velero` at a new prefix
-then; nothing needs deleting. The rebuild workflow writes the
+window is a fraction of a millisecond. Such a repository cannot be opened with
+the generated password, so every volume backup in its namespace fails. After the
+switch, check that each BackupRepository of `default` (its `volumeNamespace`)
+has a Completed PodVolumeBackup or DataUpload from a later backup. One that no
+backup has used yet stays unproven until one does; if it fails then, the
+`velero-daily-full` backup is not Completed and the daily backup result alert
+reports it ([alerting.md](./alerting.md)). To repair one, delete that
+namespace's objects under `<r2_recovery_prefix_velero>/kopia/<namespace>/` in
+the recovery bucket, then its BackupRepository. The repository holds no backup
+data, since every backup failed to open it, and the next backup creates it again
+with the generated password. Other backups at the location stay listed. The
+rebuild workflow writes the
 current recovery bucket credential into the restored OpenBao before Velero
 reads it (`scripts/seed-openbao-recovery-credential.sh`).
 
@@ -136,7 +146,10 @@ Use **Verify Wedding Shared Backup Coverage** to confirm the prefix is still emp
 - Chart: `vmware-tanzu/velero` (HelmRepository at
   `https://vmware-tanzu.github.io/helm-charts`), Velero 1.18.
 - Namespace: `velero`.
-- BackupStorageLocation: `default` → R2, prefix `velero/<env>`.
+- BackupStorageLocations: `default` → the recovery bucket
+  (`r2_recovery_bucket`), prefix `r2_recovery_prefix_velero`
+  (`velero-recovery`); `previous` → the shared bucket, prefix
+  `r2_prefix_velero` (`velero/<env>`), read-only.
 - Daily schedule `daily-full` at 02:17, 14-day TTL, all namespaces except
   `kube-system`, `velero`, `flux-system` and the disposable `longhorn-benchmark`.
   A rebuild creates `flux-system` from Git and the cluster bootstrap, so no

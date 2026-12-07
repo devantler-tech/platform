@@ -496,10 +496,13 @@ gh run view "$run_id" --repo devantler-tech/platform --log |
 #    token's refusal by platform-backups is unproven. Never project the shared
 #    credential back into the tenant namespace to run the proof.
 
-# For a platform-backups credential rotation, observe a new successful Velero
-# backup plus new backups and WAL archives from Umami and Coroot before
-# revocation. Wedding no longer uses that credential.
-kubectl -n velero get backups.velero.io -w
+# For a platform-backups credential rotation, observe Velero's read-only
+# `previous` location validated again after the swap and still Available
+# (Velero's backups now go to the recovery bucket), plus new backups and WAL
+# archives from Umami and Coroot before revocation. Wedding no longer uses
+# that credential.
+kubectl -n velero get backupstoragelocations.velero.io previous \
+  -o jsonpath='{.status.phase} {.status.lastValidationTime}{"\n"}'
 
 # 8. Revoke the old token only after the checks for its active bucket succeed.
 #    A queued workflow, an old backup, or a healthy
