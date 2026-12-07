@@ -28,7 +28,7 @@ admissionregistration.k8s.io/v1|MutatingAdmissionPolicy||gateway-receiver 3d1786
 
 admissionregistration.k8s.io/v1|MutatingAdmissionPolicy||longhorn-v1-benchmark-runtime 44dd0633a1b795f0a72bef70f184d2cf1623a532ec014c5330913cf1e2c7b169
 
-admissionregistration.k8s.io/v1|MutatingAdmissionPolicy||velero-pod-volume-backup-scheduling 003a7b12e91a1386d07f3a6571db2f40706413d8fc780edd47adb4f120915d41
+admissionregistration.k8s.io/v1|MutatingAdmissionPolicy||velero-pod-volume-backup-scheduling b3174b2c84b00dcadc140cbb0aec85227bede0c470119295787ff209ea9dc86d
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||gateway-receiver 29e79442ac77ce0d72eff55f1ed0056b3f1ee2812e5a10cfc420de8c02bcdbda
 
@@ -138,7 +138,7 @@ rbac.authorization.k8s.io/v1|ClusterRole||certificates:kubelet-serving-cert-appr
 
 rbac.authorization.k8s.io/v1|ClusterRole||cilium-tenant-edit f2dd30a9fd208a46a7aaf7b25aa5237af582e3e40e112a943f9ad90e371d6200
 
-rbac.authorization.k8s.io/v1|ClusterRole||cluster-reader e2cc93515cd6b901140d6979288a1eff54752789d3455ad3432a5c9eeb5e0f61
+rbac.authorization.k8s.io/v1|ClusterRole||cluster-reader 24f44e1990a71ac5a50ceb129c52866a2a15b0baff27a0cd2fec9939d22c231b
 
 rbac.authorization.k8s.io/v1|ClusterRole||cnpg-degraded-alert 4beeb78556593c6f9f065d5b45d62ac16a25162223010013435a88b5dff485cf
 
@@ -183,8 +183,6 @@ rbac.authorization.k8s.io/v1|ClusterRole||tenant-external-dns 89706f4cb07eed4dff
 rbac.authorization.k8s.io/v1|ClusterRole||tenant-external-dns-global c53a5dbf6d243cf4cac1fddc704f6c0d7c2748d677c746ebed52d83f145b7642
 
 rbac.authorization.k8s.io/v1|ClusterRole||vpa-updater-event-writer 7106233f38657f6b35ee7847f0ff1b701430bc829bd07a20d963167fc07cd07b
-
-rbac.authorization.k8s.io/v1|RoleBinding|agentic-engineer|claude-github-token-writer 94daf117bd580b0371d5a3e4cd7dea3d18b7395bbfcc7380562b11c152861896
 
 rbac.authorization.k8s.io/v1|RoleBinding|agentic-engineer|github-token-writer 414fa8866a43ce3af56a9c132e9880bde24d59d103a217bccf0fc7c71c9b42ba
 
@@ -261,8 +259,6 @@ rbac.authorization.k8s.io/v1|RoleBinding|wedding-app|wedding-app c5fbcb141c2d94f
 rbac.authorization.k8s.io/v1|RoleBinding|world-at-ruin|world-at-ruin 8b2cb844948a784dfac6e256f0072c1c8d15f6297c4065ced99a7dbf098080a0
 
 rbac.authorization.k8s.io/v1|RoleBinding|world-at-ruin|world-at-ruin-zone-trial-operator 9e4c965617fbd9c6785776d8d740da09c1dc92a8da18445036e288a33ddc513f
-
-rbac.authorization.k8s.io/v1|Role|agentic-engineer|claude-github-token-writer 1b4afa7fa81542395a4f8f0e30050af481dffefc96c0328680aae8a69f1188be
 
 rbac.authorization.k8s.io/v1|Role|agentic-engineer|github-token-writer f0cd532df6903b26e2725bd40100eb6b1666a6339c2a1039767d20fedc6d8964
 

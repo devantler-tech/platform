@@ -12,7 +12,10 @@
 # when it is missing, so Kopia would back up an empty folder and report
 # success. The policy sets the type to Directory: a missing folder then
 # fails the mount, and the volume backup fails visibly at the prepare
-# timeout.
+# timeout. It also handles a pod whose source already has type Directory,
+# in case a later Velero release sets it. Any other type leaves the pod as
+# Velero made it: some types would create a missing folder, so moving
+# the pin would bring the empty backup back.
 #
 # The tolerations match what spec.nodeName already allowed: a pod bound by
 # name ignores NoSchedule taints, such as a cordon. NoExecute taints still
@@ -60,13 +63,18 @@ spec:
         size(object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms) == 1 &&
         !has(object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields)
     # Velero names the source volume, its first volume, after the backup's UID.
-    - name: reads-an-untyped-host-path
+    - name: reads-an-untyped-or-directory-host-path
       expression: |-
         has(object.metadata.ownerReferences) && size(object.metadata.ownerReferences) == 1 &&
         has(object.spec.volumes) && size(object.spec.volumes) > 0 &&
         object.spec.volumes[0].name == object.metadata.ownerReferences[0].uid &&
         has(object.spec.volumes[0].hostPath) &&
-        (!has(object.spec.volumes[0].hostPath.type) || object.spec.volumes[0].hostPath.type == '')
+        (!has(object.spec.volumes[0].hostPath.type) || object.spec.volumes[0].hostPath.type in ['', 'Directory'])
+  # A patch value never holds a list of Object initializers. Kubernetes
+  # before 1.36.5 (production runs 1.36.4) panics while converting such a
+  # list to JSON, and the API server then fails the pod's creation instead of
+  # ignoring the policy. Each list is added empty and filled one object at a
+  # time.
   mutations:
     - patchType: JSONPatch
       jsonPatch:
@@ -75,25 +83,25 @@ spec:
             JSONPatch{
               op: 'add',
               path: '/spec/affinity/nodeAffinity/requiredDuringSchedulingIgnoredDuringExecution/nodeSelectorTerms/0/matchFields',
-              value: [
-                Object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms.matchFields{
-                  key: 'metadata.name',
-                  operator: 'In',
-                  values: [object.spec.nodeName]
-                }
-              ]
+              value: []
             },
-            has(object.spec.tolerations) ?
-              JSONPatch{
-                op: 'add',
-                path: '/spec/tolerations/-',
-                value: Object.spec.tolerations{operator: 'Exists', effect: 'NoSchedule'}
-              } :
-              JSONPatch{
-                op: 'add',
-                path: '/spec/tolerations',
-                value: [Object.spec.tolerations{operator: 'Exists', effect: 'NoSchedule'}]
-              },
+            JSONPatch{
+              op: 'add',
+              path: '/spec/affinity/nodeAffinity/requiredDuringSchedulingIgnoredDuringExecution/nodeSelectorTerms/0/matchFields/-',
+              value: Object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms.matchFields{
+                key: 'metadata.name',
+                operator: 'In',
+                values: [object.spec.nodeName]
+              }
+            }
+          ] +
+          (has(object.spec.tolerations) ? [] : [JSONPatch{op: 'add', path: '/spec/tolerations', value: []}]) +
+          [
+            JSONPatch{
+              op: 'add',
+              path: '/spec/tolerations/-',
+              value: Object.spec.tolerations{operator: 'Exists', effect: 'NoSchedule'}
+            },
             JSONPatch{op: 'add', path: '/spec/volumes/0/hostPath/type', value: 'Directory'},
             JSONPatch{op: 'remove', path: '/spec/nodeName'}
           ]
