@@ -13,8 +13,9 @@ This document covers the remaining rotation designs.
 ## Current state
 
 - **OpenBao = KV v2, Kubernetes auth, OIDC (Dex) auth and the Database secrets
-  engine.** The `vault-config` Job sets up KV and the auth methods; the engine
-  is declared in `k8s/providers/hetzner/apps/openbao/`. It holds static roles
+  engine.** The `vault-config` Job sets up KV and Kubernetes auth; the OIDC
+  sign-in and the engine are declared in `k8s/providers/hetzner/apps/openbao/`.
+  The engine holds static roles
   `umami`, `umami-blue` and `umami-green` on the `umami-postgres` connection.
 - **Two sourcing paths coexist (mid-migration):**
   - **OpenBao → ESO**: generators (the `password-*` files in `k8s/bases/infrastructure/openbao/seed/`) seed OpenBao KV
@@ -94,7 +95,11 @@ database and cache rotation separately from server initialization.
 - **OIDC client secrets** — require unifying Dex (provider, currently SOPS) and
   all clients onto OpenBao, then rotating with a short consumer `refreshInterval`
   (or a coordinated job) so Dex and clients converge before the old secret is
-  invalid; otherwise rotation causes an auth-mismatch outage.
+  invalid; otherwise rotation causes an auth-mismatch outage. OpenBao's own
+  sign-in method is one of those clients, and its provider cannot read the
+  secret back: it writes a new `dex_client_secret` only if it is running when
+  the synced Secret changes. A rotation must check that sign-in to OpenBao
+  through Dex still works (#7359).
 - **Provider tokens / roots** — manual or provider-API driven; document a runbook
   and a calendar reminder for the SOPS Age key and OpenBao unseal/root token.
 

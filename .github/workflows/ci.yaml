@@ -2394,8 +2394,10 @@ jobs:
 
       - name: 🔐 Validate OpenBao OIDC admin role
         if: needs.changes.outputs.k8s == 'true'
-        # bound_claims is a map. Passing JSON-looking text as one CLI argument
-        # serializes it as a string and leaves the role unenforced.
+        # Pins every field of the Crossplane-managed sign-in method and role
+        # that decides who signs in to OpenBao as vault-admin. The provider
+        # splits a bound claim at commas, so a comma would accept a second
+        # email or team.
         run: bash scripts/tests/test-openbao-oidc-role.sh
 
       - name: 🔐 Validate business disclosure reader
