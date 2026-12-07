@@ -1,10 +1,11 @@
 # The Claude engineer lane on the subscription
 
 Claude Code in kagent, signed in with the subscription and never billed per token
-([devantler-tech/monorepo#4940](https://github.com/devantler-tech/monorepo/issues/4940), ADR 0015). It
-has paused schedules for Agentic Engineer and Agent Improver. The original canary can be started by
-hand in kagent's UI; it does only what its message asks. The subscription binding has read access
-to one repository and handles no client work or client data.
+([devantler-tech/monorepo#4940](https://github.com/devantler-tech/monorepo/issues/4940), ADR 0015). Two
+Agents, `agentic-engineer-claude-subscription` and `agent-improver-claude-subscription`, share one
+template and one harness and run on their kagent schedules ([agent-schedules](../../../apps/agent-schedules/)).
+Until a run can skip itself when it is ahead of the week, the lane runs at a low pace: the Engineer every
+three hours and the Improver at 06:00 and 18:00.
 
 ## Stop it
 
@@ -88,13 +89,8 @@ Only the maintainer does this. Before it, the store answers 404 and the wrapper 
 
 It was made on 30 November and 1 December 2026 and held both times ([devantler-tech/monorepo#4940](https://github.com/devantler-tech/monorepo/issues/4940)):
 a run that was switched off ended, one with the switch closed was refused, and one bounded run was good in
-every line. Its schedules stay paused until devantler-tech/platform#7312 starts them with the final
-Agents. From then on each scheduled run is the check: it ends with the outcome of the role's normal
-work, the account's usage page shows it on the subscription, and the API workspace shows nothing.
-Until then, a run started by hand in kagent's UI has no role, so only the usage page and the API
-workspace check it, and it runs the harness image pinned today, not this wrapper: the wrapper's
-launch is checked again on the first run after devantler-tech/platform#7312 pins the image it
-publishes.
+every line. Now each scheduled run is the check: it ends with the outcome of the role's normal work,
+the account's usage page shows it on the subscription, and the API workspace shows nothing.
 
 ## End the sign-in
 

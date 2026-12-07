@@ -1,12 +1,12 @@
 ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-namePrefix: agentic-engineer-claude-
+namePrefix: agentic-engineer-
 resources:
-  - ../../../../../../../bases/infrastructure/agents/role-store/
+  - ../../../../../../bases/infrastructure/agents/role-store/
 labels:
   - pairs:
-      app.kubernetes.io/name: agentic-engineer-claude-lane-store
+      app.kubernetes.io/name: agentic-engineer-lane-store
     includeSelectors: true
     includeTemplates: true
 patches:
@@ -16,7 +16,7 @@ patches:
     patch: |-
       - op: replace
         path: /spec/destinations/0/origin
-        value: http://agentic-engineer-claude-lane-store.agentic-engineer.svc.cluster.local:8080
+        value: http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080
   - target:
       kind: CiliumNetworkPolicy
       name: lane-store
@@ -24,7 +24,7 @@ patches:
     patch: |-
       - op: replace
         path: /spec/endpointSelector/matchLabels/app.kubernetes.io~1name
-        value: agentic-engineer-claude-lane-store
+        value: agentic-engineer-lane-store
   - target:
       kind: CiliumNetworkPolicy
       name: lane-store
@@ -32,7 +32,7 @@ patches:
     patch: |-
       - op: replace
         path: /spec/egress/0/toEndpoints/0/matchLabels/app.kubernetes.io~1name
-        value: agentic-engineer-claude-lane-store
+        value: agentic-engineer-lane-store
 replacements:
   - source:
       kind: ExternalSecret
