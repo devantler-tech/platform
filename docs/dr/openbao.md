@@ -209,6 +209,10 @@ bootstrap. On a fresh cluster:
 6. ExternalSecrets sync secrets to consumer namespaces, overwriting
    placeholder Secrets.
 7. Reloader restarts Dex, OAuth2-proxy with real secrets.
+8. Flux deploys `apps` -> upbound-provider-vault creates the rest of
+   OpenBao's configuration from `k8s/providers/hetzner/apps/openbao/`: the
+   apps' policies and sign-in roles, the Database secrets engine, and the
+   maintainer's sign-in through Dex.
 
 No manual steps required.
 

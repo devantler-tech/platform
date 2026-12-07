@@ -44,6 +44,7 @@ type openbaoDocument struct {
 			BoundServiceAccountNamespaces []string `yaml:"boundServiceAccountNamespaces"`
 			TokenPolicies                 []string `yaml:"tokenPolicies"`
 			Path                          string   `yaml:"path"`
+			Type                          string   `yaml:"type"`
 			DBName                        string   `yaml:"dbName"`
 		} `yaml:"forProvider"`
 	} `yaml:"spec"`
@@ -83,6 +84,12 @@ func openbaoDocuments(t *testing.T) []openbaoDocument {
 		}
 	}
 	return documents
+}
+
+// isKind reports whether a document is the given kind in the given
+// upbound-provider-vault API group, such as "kubernetes" or "jwt".
+func isKind(document openbaoDocument, group, kind string) bool {
+	return document.Kind == kind && strings.HasPrefix(document.APIVersion, group+".vault.m.upbound.io/")
 }
 
 // leavesDelete reports whether a managed resource lists its management
@@ -179,7 +186,11 @@ func crossplaneSecretsEngines(t *testing.T) (map[string]bool, []string) {
 			path = forProvider.Backend + "/static-roles/" + forProvider.Name
 			backends[document.resource] = forProvider.Backend
 			databases[document.resource] = forProvider.Backend + "/" + forProvider.DBName
-		case strings.Contains(document.APIVersion, ".vault.m.upbound.io/") && document.Kind != "Policy" && document.Kind != "AuthBackendRole":
+		case isKind(document, "vault", "Policy"), isKind(document, "kubernetes", "AuthBackendRole"),
+			isKind(document, "jwt", "AuthBackend"), isKind(document, "jwt", "AuthBackendRole"):
+			// crossplaneOpenBao and crossplaneSignInMethods read these.
+			continue
+		case strings.Contains(document.APIVersion, ".vault.m.upbound.io/"):
 			t.Fatalf("%s: %s %s is a kind this check does not read; teach it the OpenBao path the kind writes", document.resource, document.Kind, document.Metadata.Name)
 		default:
 			continue
@@ -209,6 +220,137 @@ func crossplaneSecretsEngines(t *testing.T) (map[string]bool, []string) {
 		t.Fatal("no Crossplane-managed secrets engine was read")
 	}
 	return mounts, paths
+}
+
+// createReadUpdate is what the provider's token may do on a path it manages.
+var createReadUpdate = []string{"create", "read", "update"}
+
+// crossplaneSignInMethods reads the JWT and OIDC sign-in methods Crossplane
+// manages in OpenBao, and the roles in them. It returns the managed method
+// paths, each method role's policies keyed by its path, and the capabilities
+// the provider needs on every OpenBao path it touches for them.
+//
+// A method is read at `sys/mounts/auth/<path>`, tuned at
+// `sys/mounts/auth/<path>/tune` and configured at `auth/<path>/config`.
+// Enabling it again, if it is ever gone, takes update and `sudo` on
+// `sys/auth/<path>`. Each external name must be the path the Job wrote, so it
+// adopts it, and none may claim Delete: disabling a method deletes its roles.
+func crossplaneSignInMethods(t *testing.T) (map[string]bool, map[string][]string, map[string][]string) {
+	t.Helper()
+	methods := map[string]bool{}
+	rolePolicies := map[string][]string{}
+	capabilities := map[string][]string{}
+	add := func(path string, granted []string) {
+		if _, twice := capabilities[path]; twice {
+			t.Fatalf("%s is declared twice", path)
+		}
+		capabilities[path] = granted
+	}
+	backends := map[string]string{}
+	for _, document := range openbaoDocuments(t) {
+		forProvider := document.Spec.ForProvider
+		name := document.Metadata.Name
+		externalName := document.Metadata.Annotations["crossplane.io/external-name"]
+		switch {
+		case isKind(document, "jwt", "AuthBackend"):
+			path := forProvider.Path
+			if path == "" || strings.Contains(path, "/") || externalName != path || name != path {
+				t.Fatalf("%s: AuthBackend %s must name one path segment and use it as its name and its external name", document.resource, name)
+			}
+			if forProvider.Type != "oidc" && forProvider.Type != "jwt" {
+				t.Fatalf("%s: AuthBackend %s must be of type oidc or jwt, not %q", document.resource, name, forProvider.Type)
+			}
+			methods[path] = true
+			add("sys/auth/"+path, []string{"update", "sudo"})
+			add("sys/mounts/auth/"+path, []string{"read"})
+			add("sys/mounts/auth/"+path+"/tune", createReadUpdate)
+			add("auth/"+path+"/config", createReadUpdate)
+		case isKind(document, "jwt", "AuthBackendRole"):
+			path := "auth/" + forProvider.Backend + "/role/" + name
+			if forProvider.RoleName != name || forProvider.Backend == "" || externalName != path {
+				t.Fatalf("%s: AuthBackendRole %s must use its own name as roleName and %s as its external name", document.resource, name, path)
+			}
+			if len(forProvider.TokenPolicies) == 0 {
+				t.Fatalf("%s: AuthBackendRole %s must carry a policy", document.resource, name)
+			}
+			backends[document.resource] = forProvider.Backend
+			rolePolicies[path] = forProvider.TokenPolicies
+			add(path, createReadUpdate)
+		default:
+			continue
+		}
+		if !leavesDelete(document) {
+			t.Fatalf("%s: %s %s must leave Delete out of its management policies", document.resource, document.Kind, name)
+		}
+	}
+	for resource, backend := range backends {
+		if !methods[backend] {
+			t.Fatalf("%s: its sign-in method %q is not a managed AuthBackend", resource, backend)
+		}
+	}
+	if len(methods) == 0 {
+		t.Fatal("no Crossplane-managed sign-in method was read")
+	}
+	return methods, rolePolicies, capabilities
+}
+
+// jobSignInCommands returns every command in command position that enables,
+// tunes, disables, moves or writes one of the given sign-in methods or a path
+// inside it, so a method Crossplane manages keeps one writer. A command
+// continued with a backslash is read whole.
+func jobSignInCommands(configuration string, methods map[string]bool) []string {
+	configuration = strings.ReplaceAll(configuration, "\\\n", " ")
+	command := regexp.MustCompile(`(?m)^\s*(?:(?:if|elif|then|!)\s+)*bao\s+(write|delete|auth\s+(?:enable|tune|disable|move))\b(.*)$`)
+	var found []string
+	for _, match := range command.FindAllStringSubmatch(configuration, -1) {
+		for method := range methods {
+			quoted := regexp.QuoteMeta(method)
+			// A path that names the method, in any API spelling.
+			named := `(?:^|[\s"'=])(?:sys/(?:mounts/)?)?auth/` + quoted + `(?:/|["'\s]|$)`
+			if strings.HasPrefix(match[1], "auth") {
+				// `bao auth enable oidc`, `-path=oidc`, `bao auth tune oidc/`.
+				named += `|(?:^|[\s"'=])` + quoted + `(?:/|["'\s]|$)`
+			}
+			if regexp.MustCompile(named).MatchString(match[2]) {
+				found = append(found, strings.TrimSpace(match[0]))
+				break
+			}
+		}
+	}
+	return found
+}
+
+func TestJobSignInCommandsFindsEveryCommandOnAManagedMethod(t *testing.T) {
+	methods := map[string]bool{"oidc": true}
+	for _, written := range []string{
+		"  bao auth enable oidc\n",
+		"  bao auth enable -path=oidc oidc\n",
+		"  if bao write auth/oidc/config \\\n    oidc_client_id=\"public-client\"; then\n",
+		"  bao write auth/oidc/role/admin - <<'OIDC_ROLE_JSON'\n",
+		"  bao auth tune -listing-visibility=unauth oidc/\n",
+		"  bao auth disable oidc\n",
+		"  bao write sys/auth/oidc type=oidc\n",
+		"  bao write sys/mounts/auth/oidc/tune listing_visibility=hidden\n",
+		"  bao delete auth/oidc/role/admin\n",
+	} {
+		if found := jobSignInCommands(written, methods); len(found) != 1 {
+			t.Errorf("%q: want one command on the oidc method, got %v", written, found)
+		}
+	}
+	for _, other := range []string{
+		"  bao auth enable kubernetes\n",
+		"  bao write auth/kubernetes/role/oidc-reader ttl=1h\n",
+		"  bao write auth/kubernetes/config kubernetes_host=https://oidc.example\n",
+		"  # bao write auth/oidc/config\n",
+		"  if ! bao auth list -format=json | grep -q '\"oidc/\"'; then\n",
+		"  bao write auth/oidcs/config x=y\n",
+		"  bao policy write infra-oidc-readonly - <<'POLICY'\n",
+		"  bao write secret/data/infrastructure/oidc/dex client-secret=x\n",
+	} {
+		if found := jobSignInCommands(other, methods); len(found) != 0 {
+			t.Errorf("%q: want no command on the oidc method, got %v", other, found)
+		}
+	}
 }
 
 // jobEngineCommands returns every command in command position that enables,
@@ -389,6 +531,7 @@ func TestCrossplaneMayChangeExactlyTheManagedPoliciesAndRoles(t *testing.T) {
 	}
 	managed, roles := crossplaneOpenBao(t)
 	mounts, enginePaths := crossplaneSecretsEngines(t)
+	methods, methodRolePolicies, methodCapabilities := crossplaneSignInMethods(t)
 
 	var want []string
 	for name := range managed {
@@ -398,6 +541,9 @@ func TestCrossplaneMayChangeExactlyTheManagedPoliciesAndRoles(t *testing.T) {
 		want = append(want, roleExternalNamePrefix+name)
 	}
 	want = append(want, enginePaths...)
+	for path := range methodCapabilities {
+		want = append(want, path)
+	}
 	var got []string
 	writtenByJob := map[string]bool{}
 	for found := range grants {
@@ -411,15 +557,21 @@ func TestCrossplaneMayChangeExactlyTheManagedPoliciesAndRoles(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("openbao-crossplane must grant exactly the managed policies and roles.\n got: %v\nwant: %v", got, want)
 	}
-	// Each path is created, read and updated, never deleted, listed or used
-	// with sudo: no managed resource claims Delete.
+	// Each path is created, read and updated, never deleted or listed: no
+	// managed resource claims Delete. The one exception is a sign-in method's
+	// own two paths, which crossplaneSignInMethods names: `sudo` only where
+	// enabling the method needs it.
 	capabilities, err := policyCapabilities(string(data), "openbao-crossplane")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for path, granted := range capabilities {
-		if !slices.Equal(granted, []string{"create", "read", "update"}) {
-			t.Errorf("openbao-crossplane must grant exactly create, read and update on %s, not %v", path, granted)
+		expected := createReadUpdate
+		if method, ok := methodCapabilities[path]; ok {
+			expected = method
+		}
+		if !slices.Equal(granted, expected) {
+			t.Errorf("openbao-crossplane must grant exactly %v on %s, not %v", expected, path, granted)
 		}
 	}
 
@@ -435,6 +587,21 @@ func TestCrossplaneMayChangeExactlyTheManagedPoliciesAndRoles(t *testing.T) {
 	}
 	for _, command := range jobEngineCommands(string(data), mounts) {
 		t.Errorf("both the Job and Crossplane write a secrets engine Crossplane manages: %s", command)
+	}
+	for _, command := range jobSignInCommands(string(data), methods) {
+		t.Errorf("both the Job and Crossplane write a sign-in method Crossplane manages: %s", command)
+	}
+	// A method's role may hand out only a policy something writes, never the
+	// provider's own grant.
+	for path, policies := range methodRolePolicies {
+		for _, policy := range policies {
+			if policy == "openbao-crossplane" || policy == "crossplane-token-minter" {
+				t.Errorf("role %s must not carry %s", path, policy)
+			}
+			if _, ok := managed[policy]; !ok && !writtenByJob[policy] {
+				t.Errorf("role %s carries policy %s, which nothing writes", path, policy)
+			}
+		}
 	}
 	for _, own := range []string{"openbao-crossplane", "crossplane-token-minter"} {
 		if _, ok := managed[own]; ok {

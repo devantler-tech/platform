@@ -1,0 +1,42 @@
+# OpenBao's sign-in method for people: OpenID Connect through Dex, shown on
+# the login page. Only the `admin` role (jwt-auth-backend-role-admin.yaml)
+# signs anyone in.
+#
+# Moved out of the vault-config Job (monorepo#5328). The external name adopts
+# the method the Job enabled, and Delete is left out of the management
+# policies, so removing this file leaves the method, and its role, in OpenBao.
+#
+# The tune block lists every value OpenBao reports, the system defaults
+# included: a value left out would differ from what the provider reads back,
+# and it would write the method again on every poll.
+apiVersion: jwt.vault.m.upbound.io/v1alpha1
+kind: AuthBackend
+metadata:
+  name: oidc
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: oidc
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    path: oidc
+    type: oidc
+    oidcDiscoveryUrl: https://dex.${domain}
+    oidcClientId: public-client
+    # Synced from OpenBao by infrastructure/openbao/config/external-secret.yaml.
+    oidcClientSecretSecretRef:
+      name: vault-config-oidc
+      key: dex-client-secret
+    defaultRole: admin
+    tune:
+      - listingVisibility: unauth
+        defaultLeaseTtl: 768h
+        maxLeaseTtl: 768h
+        tokenType: default-service
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
