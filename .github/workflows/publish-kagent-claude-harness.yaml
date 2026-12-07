@@ -148,7 +148,8 @@ jobs:
             done
             test "$(go env GOTOOLCHAIN)" = local
             # The entrypoint is the rebuilt harness with the role lane, not the one of the base image.
-            "$(go env GOTOOLDIR)/nm" /app | grep -Fq "github.com/kagent-dev/kagent/go/adk/internal/lane.(*executor).Execute"
+            # Go keeps function names in the binary for its runtime, stripped or not; the image has no nm.
+            grep -Fq "github.com/kagent-dev/kagent/go/adk/internal/lane.(*executor).Execute" /app
             test -s /usr/share/licenses/kagent/LICENSE
             grep -Fq native-lane.patch /usr/share/licenses/kagent/IMAGE-NOTICE
             test -z "${OPENAI_API_KEY:-}${ANTHROPIC_API_KEY:-}${GH_TOKEN:-}"

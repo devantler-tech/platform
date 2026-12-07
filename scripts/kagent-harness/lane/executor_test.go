@@ -218,7 +218,7 @@ func TestATurnThatCannotTakeTheMemoryDoesNotRun(t *testing.T) {
 // must then stop: another run may already hold the role's memory.
 func TestALostLeaseStopsTheTurn(t *testing.T) {
 	stopped := make(chan struct{})
-	j, h, harness := newTurn(t, func(ctx context.Context, execCtx *a2asrv.ExecutorContext, yield func(a2a.Event, error) bool) {
+	j, h, harness := newTurn(t, func(ctx context.Context, _ *a2asrv.ExecutorContext, yield func(a2a.Event, error) bool) {
 		if !yield(status(a2a.TaskStateWorking), nil) {
 			return
 		}
@@ -294,8 +294,13 @@ func TestEventsAfterTheTurnEndedPassThrough(t *testing.T) {
 // The memory's folder is in the process environment, which every turn shares.
 func TestTurnsHoldTheMemoryOneAtATime(t *testing.T) {
 	j := &journal{}
+	entered := make(chan struct{}, 2)
 	release := make(chan struct{})
+	// A failed assertion must not leave the turns waiting.
+	letGo := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(letGo)
 	harness := &fakeHarness{journal: j, turn: func(_ context.Context, _ *a2asrv.ExecutorContext, yield func(a2a.Event, error) bool) {
+		entered <- struct{}{}
 		<-release
 		yield(status(a2a.TaskStateCompleted), nil)
 	}}
@@ -305,11 +310,17 @@ func TestTurnsHoldTheMemoryOneAtATime(t *testing.T) {
 	for range 2 {
 		turns.Go(func() { drain(j, e) })
 	}
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no turn reached the harness")
+	}
+	// Give a second turn the chance to take the memory too, which it must not.
 	time.Sleep(50 * time.Millisecond)
 	if got := j.list(); !slices.Equal(got, []string{"take", "harness sees " + h.workspace}) {
 		t.Fatalf("a second turn took the memory while the first held it: %q", got)
 	}
-	close(release)
+	letGo()
 	turns.Wait()
 	got := j.list()
 	if len(got) != 8 || got[3] != "server gets "+string(a2a.TaskStateCompleted) || got[4] != "take" {

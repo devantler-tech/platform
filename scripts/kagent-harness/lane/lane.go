@@ -108,8 +108,14 @@ func bind(ctx context.Context, command, agentID, skillsDirectory string) (*Role,
 // skill to a model choosing among skills: this one is always in force.
 func skillBody(skill string) string {
 	if rest, ok := strings.CutPrefix(skill, "---\n"); ok {
+		// The front matter ends at the next line that is only ---, which may be
+		// the first line or the last.
+		rest = "\n" + rest
 		if _, body, ok := strings.Cut(rest, "\n---\n"); ok {
 			return strings.TrimSpace(body)
+		}
+		if strings.HasSuffix(rest, "\n---") {
+			return ""
 		}
 	}
 	return strings.TrimSpace(skill)

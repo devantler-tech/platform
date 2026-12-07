@@ -20,7 +20,7 @@ type laneSession struct {
 	ended     chan error
 }
 
-func startSession(t *testing.T, ctx context.Context, store *testStore) *laneSession {
+func startSession(ctx context.Context, t *testing.T, store *testStore) *laneSession {
 	t.Helper()
 	input, commands := io.Pipe()
 	output, writer := io.Pipe()
@@ -74,7 +74,7 @@ func TestSessionHandsOverRestoredStateUnderTheLease(t *testing.T) {
 	}
 	store.archive = archive
 
-	session := startSession(t, t.Context(), store)
+	session := startSession(t.Context(), t, store)
 	// The workspace arrives only once the lease is held and the state restored.
 	store.mu.Lock()
 	locked := store.locked
@@ -92,7 +92,7 @@ func TestSessionHandsOverRestoredStateUnderTheLease(t *testing.T) {
 
 func TestSessionSavesWhenAskedAndTheNextSessionSeesIt(t *testing.T) {
 	store := newTestStore(t)
-	session := startSession(t, t.Context(), store)
+	session := startSession(t.Context(), t, store)
 	if err := os.WriteFile(filepath.Join(session.workspace, "cursor"), []byte("first"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestSessionSavesWhenAskedAndTheNextSessionSeesIt(t *testing.T) {
 		t.Errorf("the ended session left its workspace behind: %v", err)
 	}
 
-	next := startSession(t, t.Context(), store)
+	next := startSession(t.Context(), t, store)
 	if got, err := os.ReadFile(filepath.Join(next.workspace, "cursor")); err != nil || string(got) != "first" {
 		t.Fatalf("the next session did not restore the saved state: %q %v", got, err)
 	}
@@ -120,7 +120,7 @@ func TestSessionSavesWhenAskedAndTheNextSessionSeesIt(t *testing.T) {
 
 func TestSessionReleaseKeepsTheStoredState(t *testing.T) {
 	store := newTestStore(t)
-	session := startSession(t, t.Context(), store)
+	session := startSession(t.Context(), t, store)
 	if err := os.WriteFile(filepath.Join(session.workspace, "cursor"), []byte("discarded"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestSessionWithoutACommandReleasesWithoutSaving(t *testing.T) {
 	for name, command := range map[string]string{"closed input": "", "unknown command": "commit\n"} {
 		t.Run(name, func(t *testing.T) {
 			store := newTestStore(t)
-			session := startSession(t, t.Context(), store)
+			session := startSession(t.Context(), t, store)
 			if err := os.WriteFile(filepath.Join(session.workspace, "cursor"), []byte("discarded"), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -169,7 +169,7 @@ func TestSessionEndsWhenTheLeaseIsLost(t *testing.T) {
 	leaseRenewal = 20 * time.Millisecond
 	t.Cleanup(func() { leaseRenewal = renewal })
 	store := newTestStore(t)
-	session := startSession(t, t.Context(), store)
+	session := startSession(t.Context(), t, store)
 	store.mu.Lock()
 	store.token = "<1>" // Another holder's lease: renewals with this run's token fail.
 	store.mu.Unlock()
@@ -193,7 +193,7 @@ func TestSessionCancellationReleasesTheLease(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	store := newTestStore(t)
-	session := startSession(t, ctx, store)
+	session := startSession(ctx, t, store)
 	cancel()
 	select {
 	case err := <-session.ended:

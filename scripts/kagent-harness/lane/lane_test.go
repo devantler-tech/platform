@@ -236,12 +236,14 @@ func skills(t *testing.T, role, content string) string {
 
 const roleSkill = "---\nname: agentic-engineer\ndescription: The portfolio's engineer.\n---\n\n# Agentic Engineer\n\nOperate, then advance.\n"
 
+// Bind is what the image's harness calls. Without bindings it must not start
+// lane-state, which the test machine does not have.
 func TestAnAgentWithoutBindingsKeepsItsHarness(t *testing.T) {
-	command, _ := helper(t, "resolve-fail")
-	if _, set := os.LookupEnv(bindingsVariable); set {
-		t.Skip("the test environment binds roles")
+	t.Setenv(bindingsVariable, "")
+	if err := os.Unsetenv(bindingsVariable); err != nil {
+		t.Fatal(err)
 	}
-	role, err := bind(context.Background(), command, "agentic-engineer/claude-api", "")
+	role, err := Bind(context.Background(), "agentic-engineer/claude-api", "")
 	if err != nil || role != nil {
 		t.Fatalf("role=%v err=%v, want no role and no error", role, err)
 	}
@@ -275,15 +277,19 @@ func TestABindingThatCannotBeHonouredStopsTheHarness(t *testing.T) {
 		"no identity":    {part: "resolve", binding: "agentic-engineer http://store:8080", role: "agentic-engineer"},
 		"no role skill":  {part: "resolve", binding: "agentic-engineer http://store:8080", agent: "agentic-engineer/claude-api", role: "agent-improver"},
 		"an empty skill": {part: "resolve", binding: "agent-improver http://store:8080", agent: "agentic-engineer/claude-api", role: "agent-improver"},
-		"a skill path":   {part: "resolve", binding: "../skills/agentic-engineer http://store:8080", agent: "agentic-engineer/claude-api", role: "agentic-engineer"},
+		"an empty skill ending in its front matter": {part: "resolve", binding: "agent-improver http://store:8080", agent: "agentic-engineer/claude-api", role: "agent-improver"},
+		"a skill path": {part: "resolve", binding: "../skills/agentic-engineer http://store:8080", agent: "agentic-engineer/claude-api", role: "agentic-engineer"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			command, _ := helper(t, c.part)
 			t.Setenv(bindingsVariable, `[]`)
 			t.Setenv("LANE_TEST_BINDING", c.binding)
 			content := roleSkill
-			if name == "an empty skill" {
+			switch name {
+			case "an empty skill":
 				content = "---\nname: agent-improver\n---\n"
+			case "an empty skill ending in its front matter":
+				content = "---\nname: agent-improver\n---"
 			}
 			role, err := bind(context.Background(), command, c.agent, skills(t, c.role, content))
 			if err == nil {
