@@ -15,6 +15,21 @@ import (
 
 func producerFunction(t *testing.T, name string) string {
 	t.Helper()
+	script := producerScript(t)
+	start := name + "() {"
+	begin := strings.Index(script, start)
+	if begin < 0 {
+		t.Fatalf("missing producer function %s", name)
+	}
+	end := strings.Index(script[begin:], "\n}")
+	if end < 0 {
+		t.Fatal("unterminated producer reconciliation")
+	}
+	return script[begin : begin+end+2]
+}
+
+func producerScript(t *testing.T) string {
+	t.Helper()
 	doc := manifest(t, "k8s/providers/hetzner/apps/customer-identity/cron-job-setup.yaml")
 	containers, ok := field(t, doc, "spec", "jobTemplate", "spec", "template", "spec", "containers").([]any)
 	if !ok || len(containers) == 0 {
@@ -32,16 +47,7 @@ func producerFunction(t *testing.T, name string) string {
 	if !ok {
 		t.Fatal("producer script is not a string")
 	}
-	start := name + "() {"
-	begin := strings.Index(script, start)
-	if begin < 0 {
-		t.Fatalf("missing producer function %s", name)
-	}
-	end := strings.Index(script[begin:], "\n}")
-	if end < 0 {
-		t.Fatal("unterminated producer reconciliation")
-	}
-	return script[begin : begin+end+2]
+	return script
 }
 
 func reconcileOrganization(t *testing.T, initialOrg, actualOrg, patchMode string) (map[string]string, string, error) {
@@ -128,58 +134,106 @@ func TestOrganizationReconciliationRequiresAReadback(t *testing.T) {
 
 func TestPortalOperatorProvisioningIsIsolatedAndUsesTheExactLink(t *testing.T) {
 	script := producerFunction(t, "prepare_portal_operator")
-	for _, mode := range []string{"new", "existing", "customer-org", "foreign-user", "wrong-username", "wrong-link", "unverified-email"} {
-		t.Run(mode, func(t *testing.T) {
-			harness := `set -euo pipefail
+	// The harness keeps each account's username in a file under the state
+	// directory and refuses a name another account holds, ignoring case, as
+	// ZITADEL does across an instance whose login names carry no org domain.
+	const harness = `set -euo pipefail
 mode=$1
+state=$2
 changes=()
 org_id=instance-admin-org
 customers_org_id=customer-org
 portal_operators_org='Portal operators'
 portal_operators_domain=portal-operators.example.invalid
 portal_operator_id=02bf754c-559b-486d-83f7-ed89cfc38d08
-portal_operator_username=portal-operator-02bf754c-559b-486d-83f7-ed89cfc38d08
 admin_github_login=fictional-owner
 admin_github_id=1234
+admin_id=admin-user
+admin_username=ned
 ADMIN_EMAIL=operator@example.invalid
+portal_operator_username=$ADMIN_EMAIL
+[[ -z $3 ]] || printf '%s' "$3" >"$state/operator"
+printf '%s' "$4" >"$state/admin"
+[[ $mode != held-by-another ]] || printf '%s' "$ADMIN_EMAIL" >"$state/other"
+: >"$state/writes"
 admins='{"result":[{"human":{"email":{"email":"operator@example.invalid","isVerified":true},"profile":{"givenName":"Test","familyName":"Operator"}}}]}'
 if [[ $mode == unverified-email ]]; then
   admins=$(jq '.result[0].human.email.isVerified=false' <<<"$admins")
 fi
-state=$2
 fail() { printf '%s\n' "$1" >&2; exit 1; }
+lower() { tr '[:upper:]' '[:lower:]' <<<"$1"; }
+# holds NAME: the IDs of the accounts whose username is NAME, as a JSON array.
+holds() {
+  local entry file
+  for entry in "$portal_operator_id:operator" "$admin_id:admin" "other-user:other"; do
+    file=$state/${entry#*:}
+    if [[ -e $file && $(lower "$(<"$file")") == "$(lower "$1")" ]]; then
+      printf '%s\n' "${entry%%:*}"
+    fi
+  done | jq -Rnc '[inputs]'
+}
 connect() {
+  local id name file owner upstream
   case $1 in
     zitadel.org.v2.OrganizationService/ListOrganizations)
       jq -e '.queries == [{nameQuery:{name:"Portal operators",method:"TEXT_QUERY_METHOD_EQUALS"}}]' <<<"$2" >/dev/null
-      local id=operator-org
+      id=operator-org
       [[ $mode != customer-org ]] || id=$customers_org_id
       jq -nc --arg id "$id" '{result:[{id:$id,primaryDomain:"portal-operators.example.invalid"}]}'
       ;;
     zitadel.user.v2.UserService/ListUsers)
-      jq -e --arg id "$portal_operator_id" '.queries == [{inUserIdsQuery:{userIds:[$id]}}]' <<<"$2" >/dev/null
-      if [[ $mode != new && $mode != unverified-email || -e $state ]]; then
-        local owner=operator-org name=$portal_operator_username
-        [[ $mode != foreign-user ]] || owner=$customers_org_id
-        [[ $mode != wrong-username ]] || name=$ADMIN_EMAIL
-        jq -nc --arg id "$portal_operator_id" --arg owner "$owner" --arg name "$name" \
-          '{result:[{userId:$id,details:{resourceOwner:$owner},state:"USER_STATE_ACTIVE",username:$name,
-            human:{email:{email:"operator@example.invalid",isVerified:true}}}]}'
+      if jq -e '.queries[0] | has("userNameQuery")' <<<"$2" >/dev/null; then
+        jq -e --arg n "$ADMIN_EMAIL" \
+          '.queries == [{userNameQuery:{userName:$n,method:"TEXT_QUERY_METHOD_EQUALS_IGNORE_CASE"}}]' <<<"$2" >/dev/null ||
+          fail 'unexpected username search'
+        holds "$ADMIN_EMAIL" | jq -c '{result:map({userId:.})}'
+      elif jq -e --arg id "$admin_id" '.queries == [{inUserIdsQuery:{userIds:[$id]}}]' <<<"$2" >/dev/null; then
+        jq -nc --arg id "$admin_id" --arg n "$(<"$state/admin")" '{result:[{userId:$id,username:$n}]}'
       else
-        printf '%s\n' '{"result":[]}'
+        jq -e --arg id "$portal_operator_id" '.queries == [{inUserIdsQuery:{userIds:[$id]}}]' <<<"$2" >/dev/null ||
+          fail 'unexpected user search'
+        if [[ -e $state/operator ]]; then
+          owner=operator-org
+          [[ $mode != foreign-user ]] || owner=$customers_org_id
+          jq -nc --arg id "$portal_operator_id" --arg owner "$owner" --arg name "$(<"$state/operator")" \
+            '{result:[{userId:$id,details:{resourceOwner:$owner},state:"USER_STATE_ACTIVE",username:$name,
+              human:{email:{email:"operator@example.invalid",isVerified:true}}}]}'
+        else
+          printf '%s\n' '{"result":[]}'
+        fi
       fi
       ;;
+    zitadel.user.v2.UserService/UpdateUser)
+      id=$(jq -er 'select(keys == ["human","userId","username"] and .human == {}) | .userId' <<<"$2") ||
+        fail 'unexpected rename request'
+      name=$(jq -er '.username' <<<"$2")
+      case $id in
+        "$admin_id") file=$state/admin ;;
+        "$portal_operator_id") file=$state/operator ;;
+        *) fail 'rename of an unexpected account' ;;
+      esac
+      [[ $(holds "$name" | jq -c --arg id "$id" 'map(select(. != $id))') == '[]' ]] ||
+        fail 'HTTP 409: the username is taken'
+      printf 'rename %s %s\n' "$id" "$name" >>"$state/writes"
+      if ! [[ $mode == admin-rename-ignored && $id == "$admin_id" ||
+        $mode == operator-rename-ignored && $id == "$portal_operator_id" ]]; then
+        printf '%s' "$name" >"$file"
+      fi
+      printf '{}\n'
+      ;;
     zitadel.user.v2.UserService/CreateUser)
-      jq -e --arg id "$portal_operator_id" --arg name "$portal_operator_username" \
+      jq -e --arg id "$portal_operator_id" --arg name "$ADMIN_EMAIL" \
         '. == {userId:$id,organizationId:"operator-org",username:$name,
         human:{profile:{givenName:"Test",familyName:"Operator"},email:{email:"operator@example.invalid",isVerified:true},
           idpLinks:[{idpId:"approved-provider",userId:"1234",userName:"fictional-owner"}]}}' <<<"$2" >/dev/null || fail 'unexpected portal operator creation request'
-      touch "$state"
+      [[ $(holds "$ADMIN_EMAIL") == '[]' ]] || fail 'HTTP 409: the username is taken'
+      printf 'create %s\n' "$ADMIN_EMAIL" >>"$state/writes"
+      printf '%s' "$ADMIN_EMAIL" >"$state/operator"
       jq -nc --arg id "$portal_operator_id" '{id:$id}'
       ;;
     zitadel.user.v2.UserService/ListIDPLinks)
       jq -e --arg id "$portal_operator_id" '.userId == $id' <<<"$2" >/dev/null
-      local upstream=$admin_github_id
+      upstream=$admin_github_id
       [[ $mode != wrong-link ]] || upstream=5678
       jq -nc --arg u "$upstream" '{result:[{idpId:"approved-provider",userId:$u}]}'
       ;;
@@ -187,19 +241,63 @@ connect() {
   esac
 }
 `
-			state := filepath.Join(t.TempDir(), "created")
-			cmd := exec.Command("bash", "-s", "--", mode, state)
+	const (
+		email    = "operator@example.invalid"
+		legacy   = "portal-operator-02bf754c-559b-486d-83f7-ed89cfc38d08"
+		freeName = "rename admin-user ned\n"
+		takeName = "rename 02bf754c-559b-486d-83f7-ed89cfc38d08 operator@example.invalid\n"
+		create   = "create operator@example.invalid\n"
+	)
+	for _, tt := range []struct {
+		mode, operator, admin, writes string
+		ok                            bool
+	}{
+		{"new", "", "ned", create, true},
+		{"new-under-the-administrators-name", "", email, freeName + create, true},
+		{"existing", email, "ned", "", true},
+		{"existing-different-case", "Operator@Example.invalid", "ned", takeName, true},
+		{"legacy-name", legacy, email, freeName + takeName, true},
+		{"legacy-name-already-free", legacy, "ned", takeName, true},
+		{"held-by-another", legacy, "ned", "", false},
+		{"admin-rename-ignored", legacy, email, freeName, false},
+		{"operator-rename-ignored", legacy, "ned", takeName, false},
+		{"customer-org", email, "ned", "", false},
+		{"foreign-user", legacy, email, "", false},
+		{"wrong-link", email, "ned", "", false},
+		{"unverified-email", "", "ned", "", false},
+	} {
+		t.Run(tt.mode, func(t *testing.T) {
+			state := t.TempDir()
+			cmd := exec.Command("bash", "-s", "--", tt.mode, state, tt.operator, tt.admin)
 			cmd.Stdin = strings.NewReader(harness + script + "\nprepare_portal_operator approved-provider\n")
 			output, err := cmd.CombinedOutput()
-			wantOK := mode == "new" || mode == "existing"
-			if (err == nil) != wantOK {
-				t.Fatalf("expected success=%t, got %v: %s", wantOK, err, output)
+			if (err == nil) != tt.ok {
+				t.Fatalf("expected success=%t, got %v: %s", tt.ok, err, output)
 			}
-			_, writeErr := os.Stat(state)
-			if (writeErr == nil) != (mode == "new") {
-				t.Fatalf("unexpected provisioning write: %v", writeErr)
+			writes, err := os.ReadFile(filepath.Join(state, "writes"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(writes) != tt.writes {
+				t.Fatalf("writes = %q, want %q: %s", writes, tt.writes, output)
 			}
 		})
+	}
+}
+
+func TestPortalOperatorSignsInAsItsEmailBesideTheAdministratorsFirstName(t *testing.T) {
+	script := producerScript(t)
+	if !regexp.MustCompile(`(?m)^portal_operator_username=\$ADMIN_EMAIL$`).MatchString(script) {
+		t.Fatal("the portal operator must sign in as the declared administrator email")
+	}
+	declared := regexp.MustCompile(`(?m)^admin_username=(\S+)$`).FindAllStringSubmatch(script, -1)
+	if len(declared) != 1 {
+		t.Fatalf("want one administrator username declaration, got %d", len(declared))
+	}
+	doc := manifest(t, "k8s/providers/hetzner/apps/customer-identity/helm-release-zitadel.yaml")
+	first := field(t, doc, "spec", "values", "zitadel", "configmapConfig", "FirstInstance", "Org", "Human", "UserName")
+	if declared[0][1] != first {
+		t.Fatalf("administrator username %q differs from the FirstInstance username %v", declared[0][1], first)
 	}
 }
 
