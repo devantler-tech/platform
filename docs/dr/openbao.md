@@ -141,6 +141,9 @@ Job restore the newest snapshot:
    snapshot cadence).
 5. ExternalSecrets resume syncing; PushSecrets top up anything newer than the
    snapshot on their next refresh.
+6. If `dex_client_secret` was rotated after the snapshot was taken, the
+   restored `oidc` sign-in method holds the old secret, and the provider
+   cannot see that (#7359). Check that sign-in to OpenBao through Dex works.
 
 Only if **no snapshot exists** (PVC also lost and the R2 mirror is empty) does
 the Job abort with the data-loss guard; acknowledge the loss explicitly with

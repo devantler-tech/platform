@@ -9,7 +9,8 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
-readonly openbao_apps_dir="${root_dir}/k8s/providers/hetzner/apps/openbao"
+readonly hetzner_apps_dir="${root_dir}/k8s/providers/hetzner/apps"
+readonly openbao_apps_dir="${hetzner_apps_dir}/openbao"
 readonly vault_config_dir="${root_dir}/k8s/bases/infrastructure/openbao/config"
 readonly dex_release="${root_dir}/k8s/bases/infrastructure/controllers/dex/helm-release.yaml"
 readonly ci_workflow="${root_dir}/.github/workflows/ci.yaml"
@@ -31,6 +32,21 @@ grep -Fq \
 
 apps="$(kubectl kustomize "${openbao_apps_dir}")" ||
   fail 'the openbao apps kustomization must render'
+
+# OpenBao's configuration lives only in apps/openbao, where the checks below
+# and the provider's grant read it. Any other directory of the apps layer
+# could otherwise declare a sign-in role this contract never sees.
+vault_documents() {
+  yq eval -N '
+    select(.apiVersion | test("^([a-z0-9-]+\.)?vault\.(m\.)?upbound\.io/")) |
+    .apiVersion + "|" + .kind + "|" + .metadata.namespace + "|" + .metadata.name
+  ' - | LC_ALL=C sort
+}
+layer_vault="$(kubectl kustomize "${hetzner_apps_dir}" | vault_documents)" ||
+  fail 'the hetzner apps layer must render'
+openbao_vault="$(vault_documents <<<"${apps}")"
+[[ -n "${openbao_vault}" && "${layer_vault}" == "${openbao_vault}" ]] ||
+  fail 'OpenBao configuration must be declared only in providers/hetzner/apps/openbao'
 
 # Exactly one document of a kind in the jwt group, as JSON.
 one_jwt() {
