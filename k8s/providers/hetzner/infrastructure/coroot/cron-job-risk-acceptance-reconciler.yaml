@@ -98,6 +98,7 @@ spec:
                   AWS_SESV2_PROVIDER_PATTERN='^crossplane-system:Deployment:upbound-provider-aws-sesv2-[0-9a-f]{12}\z'
                   VAULT_PROVIDER_PATTERN='^crossplane-system:Deployment:upbound-provider-vault-[0-9a-f]{12}\z'
                   UMAMI_PROVIDER_PATTERN='^crossplane-system:Deployment:devantler-tech-provider-umami-[0-9a-f]{12}\z'
+                  HEALTHCHECKS_PROVIDER_PATTERN='^crossplane-system:Deployment:devantler-tech-provider-healthchecks-[0-9a-f]{12}\z'
                   jq -e --arg instance_manager_pattern "$LONGHORN_INSTANCE_MANAGER_PATTERN" \
                     --arg github_provider_pattern "$GITHUB_PROVIDER_PATTERN" \
                     --arg unifi_provider_pattern "$UNIFI_PROVIDER_PATTERN" \
@@ -105,7 +106,8 @@ spec:
                     --arg aws_family_provider_pattern "$AWS_FAMILY_PROVIDER_PATTERN" \
                     --arg aws_sesv2_provider_pattern "$AWS_SESV2_PROVIDER_PATTERN" \
                     --arg vault_provider_pattern "$VAULT_PROVIDER_PATTERN" \
-                    --arg umami_provider_pattern "$UMAMI_PROVIDER_PATTERN" '
+                    --arg umami_provider_pattern "$UMAMI_PROVIDER_PATTERN" \
+                    --arg healthchecks_provider_pattern "$HEALTHCHECKS_PROVIDER_PATTERN" '
                     type == "array" and
                     all(.[];
                       ((has("application") and (has("application_pattern") | not) and
@@ -128,13 +130,15 @@ spec:
                          (.application_pattern == $vault_provider_pattern and
                           (.reason | startswith("platform#7304: "))) or
                          (.application_pattern == $umami_provider_pattern and
-                          (.reason | startswith("platform#7332: ")))))) and
+                          (.reason | startswith("platform#7332: "))) or
+                         (.application_pattern == $healthchecks_provider_pattern and
+                          (.reason | startswith("platform#7310: ")))))) and
                       .category == "Availability" and
                       (.type as $type |
                         ["single-instance-app", "single-node-app", "single-az-app", "spot-only-app", "unreplicated-database"] |
                         index($type) != null)
                     ) and
-                    ([.[] | select(has("application_pattern"))] | length <= 8) and
+                    ([.[] | select(has("application_pattern"))] | length <= 9) and
                     ([.[] | [(.application // .application_pattern), .category, .type] | @tsv] | length) ==
                       ([.[] | [(.application // .application_pattern), .category, .type] | @tsv] | unique | length)
                   ' "$ACCEPTANCES_FILE" >/dev/null || {

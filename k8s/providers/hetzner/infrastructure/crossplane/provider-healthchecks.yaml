@@ -1,0 +1,17 @@
+# Native Crossplane provider for Healthchecks.io (devantler-tech/provider-healthchecks).
+# It manages the external uptime check that the platform's heartbeat pings, in
+# place of the check created by hand (platform#7310, monorepo#5328). The check
+# and its ProviderConfig go in the apps layer, because this layer installs their
+# CRDs, and in a later change: a new provider deploys before any object of its
+# kinds (AGENTS.md, "A new Crossplane provider deploys alone").
+#
+# The name is the one Crossplane derives from the package (<org>-<repo>), as
+# scripts/guard-crossplane-provider-name-parity.sh requires of a new provider.
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: devantler-tech-provider-healthchecks
+spec:
+  package: ghcr.io/devantler-tech/provider-healthchecks:v1.0.0
+  runtimeConfigRef:
+    name: provider-healthchecks

@@ -83,6 +83,7 @@ rules:
       - github.m.upbound.io
       - github.upbound.io
       - groupsnapshot.storage.k8s.io
+      - healthchecks.m.crossplane.io
       - hostdata.kubescape.cloud
       - iam.aws.m.upbound.io
       - image.toolkit.fluxcd.io

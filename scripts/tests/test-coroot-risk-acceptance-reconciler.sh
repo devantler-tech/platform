@@ -39,7 +39,7 @@ acceptances_file="${work_root}/risks.json"
 yq e -r '.data."risks.json"' "${acceptances_manifest}" >"${acceptances_file}"
 
 jq -e '
-  type == "array" and length == 40 and
+  type == "array" and length == 41 and
   all(.[] | select(has("application"));
     (.application | type == "string") and
     (.application | split(":") | length == 3) and
@@ -47,7 +47,7 @@ jq -e '
     (.type | IN("single-instance-app", "unreplicated-database")) and
     (.reason | startswith("platform#3812: "))
   ) and
-  ([.[] | select(has("application_pattern"))] | length == 8) and
+  ([.[] | select(has("application_pattern"))] | length == 9) and
   any(.[]; .application_pattern? == "^longhorn-system:InstanceManager:instance-manager-[0-9a-f]{32}\\z" and
     .category == "Availability" and .type == "single-instance-app" and
     (.reason | startswith("platform#4117: "))) and
@@ -63,6 +63,9 @@ jq -e '
   any(.[]; .application_pattern? == "^crossplane-system:Deployment:devantler-tech-provider-umami-[0-9a-f]{12}\\z" and
     .category == "Availability" and .type == "single-instance-app" and
     (.reason | startswith("platform#7332: "))) and
+  any(.[]; .application_pattern? == "^crossplane-system:Deployment:devantler-tech-provider-healthchecks-[0-9a-f]{12}\\z" and
+    .category == "Availability" and .type == "single-instance-app" and
+    (.reason | startswith("platform#7310: "))) and
   any(.[]; .application_pattern? == "^crossplane-system:Deployment:provider-aws-iam-[0-9a-f]{12}\\z" and
     .category == "Availability" and .type == "single-instance-app" and
     (.reason | startswith("platform#3812: "))) and
@@ -75,7 +78,7 @@ jq -e '
   ([.[] | [(.application // .application_pattern), .category, .type] | @tsv] | length) ==
     ([.[] | [(.application // .application_pattern), .category, .type] | @tsv] | unique | length)
 ' "${acceptances_file}" >/dev/null ||
-  fail 'the availability acceptance allowlist must contain exact entries and eight narrow generated-name patterns'
+  fail 'the availability acceptance allowlist must contain exact entries and nine narrow generated-name patterns'
 
 expected_applications=(
   'actual-budget:Deployment:actual-budget-actualbudget'
