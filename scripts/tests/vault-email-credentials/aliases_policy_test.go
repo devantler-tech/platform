@@ -29,7 +29,8 @@ func TestEmailAliasesPolicyIsAnExactReadOnTheSharedRole(t *testing.T) {
 		if isKind(document, "vault", "Policy") && document.Metadata.Name == "infra-email-aliases-readonly" {
 			policies = append(policies, document.Spec.ForProvider.Policy)
 		}
-		if isKind(document, "kubernetes", "AuthBackendRole") && slices.Contains(document.Spec.ForProvider.TokenPolicies, "infra-email-aliases-readonly") {
+		// Any sign-in method's role, in any letter case, as OpenBao matches names.
+		if document.Kind == "AuthBackendRole" && slices.ContainsFunc(document.Spec.ForProvider.TokenPolicies, sameName("infra-email-aliases-readonly")) {
 			t.Fatalf("only the shared External Secrets role may carry the aliases reader, not %s", document.Metadata.Name)
 		}
 	}
@@ -46,10 +47,22 @@ func TestEmailAliasesPolicyIsAnExactReadOnTheSharedRole(t *testing.T) {
 	if !reflect.DeepEqual(lines, want) {
 		t.Fatalf("aliases policy must read exactly the alias key; got %q", lines)
 	}
+	// The Job writes roles in two forms: `policies=a,b` and JSON `token_policies`.
 	holders := 0
+	var lists []string
 	for _, role := range regexp.MustCompile(`(?m)\s+policies=([^ \\\n]+)`).FindAllSubmatch(data, -1) {
-		for _, policy := range strings.Split(string(role[1]), ",") {
-			if policy == "infra-email-aliases-readonly" {
+		lists = append(lists, string(role[1]))
+	}
+	flat := len(lists)
+	for _, role := range regexp.MustCompile(`"token_policies":\s*\[([^\]]*)\]`).FindAllSubmatch(data, -1) {
+		lists = append(lists, strings.NewReplacer(`"`, "", " ", "").Replace(string(role[1])))
+	}
+	if flat == 0 || len(lists) == flat {
+		t.Fatal("the Job's roles were not read in both forms")
+	}
+	for _, list := range lists {
+		for _, policy := range strings.Split(list, ",") {
+			if sameName("infra-email-aliases-readonly")(policy) {
 				holders++
 			}
 		}
