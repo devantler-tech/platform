@@ -62,7 +62,7 @@ spec:
       reloader.stakater.com/auto: "true"
     image:
       repository: ghcr.io/zitadel/zitadel
-      tag: v4.20.3@sha256:1b30fea7ed88826dc0a98dacee4e2f2c8b05201fd26f5e4cb5386615b29f7638
+      tag: v4.20.8@sha256:0e7230f53b34ae65a846ab77eddf7c9ec804715de44076f133a09933b7b2659d
     login:
       enabled: false
     # Only the `zitadel` phase of `zitadel init` (its schemas and tables),
