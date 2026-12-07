@@ -59,7 +59,7 @@ store=http://openai-sign-in.kagent-credentials.svc.cluster.local:8080
 object ModelConfig openai-subscription | holds 'the model has an address or a key that could be real' '
   .metadata.namespace == "agentic-engineer" and .spec == {"provider": "OpenAI", "model": "gpt-6.2-sol",
     "apiKeySecret": "model-placeholder", "apiKeySecretKey": "api-key",
-    "openAI": {"apiFormat": "responses", "reasoningEffort": "high"}}'
+    "openAI": {"apiFormat": "responses"}}'
 placeholder="$(yq -o=json -I=0 '.spec' "${agents}/claude-api/external-secret-model-placeholder.yaml")"
 holds 'the key kagent requires is not a random one' '.dataFrom[0].sourceRef.generatorRef.kind == "Password" and (has("data") | not) and (has("secretStoreRef") | not)' <<<"${placeholder}"
 # The template is the OpenAI API's with the subscription's model: the same context and native package.
