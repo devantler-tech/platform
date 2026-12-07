@@ -32,6 +32,7 @@ var deployEntrypoints = []string{
 	"scripts/lock-openbao-unseal-key.sh",
 	"scripts/open-openbao-unseal-copy.sh",
 	"scripts/restart-uncapped-talos-coredns.sh",
+	"scripts/resync-velero-external-secrets.sh",
 	"scripts/run-ksail-prod.sh",
 	"scripts/seed-openbao-recovery-credential.sh",
 	"scripts/select-velero-rebuild-backups.jq",
