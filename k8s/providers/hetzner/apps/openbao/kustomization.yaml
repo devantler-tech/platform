@@ -18,6 +18,8 @@ resources:
   - policy-app-actual-budget-readonly.yaml
   - policy-app-ascoachingogvaner-readonly.yaml
   - policy-app-ascoachingogvaner.yaml
+  - policy-app-bookkeeper-dev-readonly.yaml
+  - policy-app-bookkeeper-prod-readonly.yaml
   - policy-app-business-site-disclosure-readonly.yaml
   - policy-app-business-site-icloud-calendar-readonly.yaml
   - policy-app-business-site-preview-dex-readonly.yaml
@@ -35,3 +37,18 @@ resources:
   - policy-business-site-smtp-seed.yaml
   - policy-infra-unifi-readonly.yaml
   - policy-umami-db-rotator.yaml
+  # One file per Kubernetes sign-in role. Each is also granted, by path, in
+  # the Job's `openbao-crossplane` policy; the same test keeps the two lists equal.
+  - auth-backend-role-app-world-at-ruin.yaml
+  - auth-backend-role-ascoachingogvaner.yaml
+  - auth-backend-role-bookkeeper-dev.yaml
+  - auth-backend-role-bookkeeper-prod.yaml
+  - auth-backend-role-business-site-icloud-calendar.yaml
+  - auth-backend-role-business-site-preview-dex.yaml
+  - auth-backend-role-business-site-preview.yaml
+  - auth-backend-role-business-site-smtp-seed.yaml
+  - auth-backend-role-business-site-stalwart-calendar.yaml
+  - auth-backend-role-business-site.yaml
+  - auth-backend-role-umami-db-rotated.yaml
+  - auth-backend-role-umami-db-rotator.yaml
+  - auth-backend-role-wedding-app.yaml

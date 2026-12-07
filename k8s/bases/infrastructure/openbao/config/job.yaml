@@ -1264,12 +1264,14 @@ spec:
               #
               # `openbao-crossplane` is what the provider may change: each
               # policy that has moved out of this Job, by name, under both API
-              # paths. Never a wildcard: that would let the provider's token
-              # rewrite `openbao-crossplane` or `crossplane-token-minter`
-              # and grant itself any secret. Delete is left out because the
-              # managed resources never claim it. Add a name here in the same
-              # change that moves a policy to providers/hetzner/apps/openbao/;
-              # scripts/tests/vault-email-credentials keeps the two lists equal.
+              # paths, and each Kubernetes sign-in role that has moved, by
+              # name. Never a wildcard: that would let the provider's token
+              # rewrite `openbao-crossplane` or `crossplane-token-minter`, or
+              # the roles that sign in ESO and Crossplane, and grant itself any
+              # secret. Delete is left out because the managed resources never
+              # claim it. Add a name here in the same change that moves a
+              # policy or a role to providers/hetzner/apps/openbao/;
+              # scripts/tests/vault-email-credentials keeps the lists equal.
               bao policy write openbao-crossplane - <<'POLICY'
               path "sys/policy/app-actual-budget-readonly" {
                 capabilities = ["create", "read", "update"]
@@ -1287,6 +1289,18 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policies/acl/app-ascoachingogvaner" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-bookkeeper-dev-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-bookkeeper-dev-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-bookkeeper-prod-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-bookkeeper-prod-readonly" {
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policy/app-business-site-disclosure-readonly" {
@@ -1391,6 +1405,45 @@ spec:
               path "sys/policies/acl/umami-db-rotator" {
                 capabilities = ["create", "read", "update"]
               }
+              path "auth/kubernetes/role/app-world-at-ruin" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/ascoachingogvaner" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/bookkeeper-dev" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/bookkeeper-prod" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/business-site" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/business-site-icloud-calendar" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/business-site-preview" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/business-site-preview-dex" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/business-site-smtp-seed" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/business-site-stalwart-calendar" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/umami-db-rotated" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/umami-db-rotator" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/wedding-app" {
+                capabilities = ["create", "read", "update"]
+              }
               POLICY
 
               # `crossplane-token-minter` may only mint tokens from the
@@ -1403,44 +1456,9 @@ spec:
               POLICY
 
               # --- 5. Create auth roles ---
+              # The apps' roles are Crossplane AuthBackendRoles now
+              # (providers/hetzner/apps/openbao/, monorepo#5328).
               echo "Writing Kubernetes auth roles..."
-
-              # Collector environments have separate mailbox/company credentials.
-              # Neither identity can read the other's entry or acquire a default policy.
-              configure_bookkeeper_secrets() {
-                for collector_environment in prod dev; do
-                  collector_namespace=business-site
-                  if [ "$collector_environment" = dev ]; then
-                    collector_namespace=business-site-dev
-                  fi
-                  bao policy write "app-bookkeeper-$collector_environment-readonly" - <<BOOKKEEPER_POLICY
-              {
-                "path": {
-                  "secret/data/apps/bookkeeper/$collector_environment": {
-                    "capabilities": ["read"]
-                  },
-                  "auth/token/lookup-self": {
-                    "capabilities": ["read"]
-                  },
-                  "auth/token/revoke-self": {
-                    "capabilities": ["update"]
-                  }
-                }
-              }
-              BOOKKEEPER_POLICY
-                  bao write "auth/kubernetes/role/bookkeeper-$collector_environment" - <<BOOKKEEPER_ROLE
-              {
-                "bound_service_account_names": ["bookkeeper-secret-reader"],
-                "bound_service_account_namespaces": ["$collector_namespace"],
-                "token_policies": ["app-bookkeeper-$collector_environment-readonly"],
-                "token_no_default_policy": true,
-                "token_ttl": 3600,
-                "token_max_ttl": 3600
-              }
-              BOOKKEEPER_ROLE
-                done
-              }
-              configure_bookkeeper_secrets
 
               # ESO needs broad read access for ExternalSecrets + write for PushSecrets.
               # This role is bound to the ESO controller's own SA via the
@@ -1449,15 +1467,6 @@ spec:
                 bound_service_account_names=external-secrets \
                 bound_service_account_namespaces=external-secrets \
                 policies=infra-backup-readonly,infra-dns-readonly,infra-monitoring-readonly,infra-hcloud-readonly,infra-tls-readonly,infra-ghcr-readonly,app-fleetdm-readonly,app-wedding-readonly,app-umami-readonly,app-kagent-readonly,app-customer-identity-readonly,app-actual-budget-readonly,app-ascoachingogvaner-readonly,infra-oidc-readonly,infra-email-aliases-readonly,app-business-site-smtp-readonly,vault-seed-write \
-                ttl=1h
-
-              # Dedicated role for the umami VaultDynamicSecret generator (the
-              # `external-secrets` SA in the umami namespace, per ESO #4629).
-              # Scoped to the umami DB static-creds read.
-              bao write auth/kubernetes/role/umami-db-rotated \
-                bound_service_account_names=external-secrets \
-                bound_service_account_namespaces=umami \
-                policies=app-umami-db-readonly \
                 ttl=1h
 
               # Dedicated role for the GitHub token broker. Authenticates the
@@ -1538,18 +1547,6 @@ spec:
               }
               EMAIL_STORAGE_ROLE
 
-              bao write auth/kubernetes/role/business-site-smtp-seed - <<'BUSINESS_SITE_SMTP_SEED_ROLE'
-              {
-                "audience": "vault",
-                "bound_service_account_names": ["business-site-smtp-seed"],
-                "bound_service_account_namespaces": ["aws"],
-                "token_policies": ["business-site-smtp-seed"],
-                "token_no_default_policy": true,
-                "token_ttl": 600,
-                "token_max_ttl": 600
-              }
-              BUSINESS_SITE_SMTP_SEED_ROLE
-
               bao write auth/kubernetes/role/email-drift-check - <<'EMAIL_DRIFT_ROLE'
               {
                 "bound_service_account_names": ["private-mail-drift-check"],
@@ -1560,98 +1557,6 @@ spec:
                 "token_max_ttl": 3600
               }
               EMAIL_DRIFT_ROLE
-
-              bao write auth/kubernetes/role/business-site-stalwart-calendar - <<'BUSINESS_SITE_STALWART_ROLE'
-              {
-                "audience": "vault",
-                "bound_service_account_names": ["business-site-stalwart-calendar"],
-                "bound_service_account_namespaces": ["business-site"],
-                "token_policies": ["app-business-site-stalwart-calendar-readonly"],
-                "token_no_default_policy": true,
-                "token_ttl": 600,
-                "token_max_ttl": 600
-              }
-              BUSINESS_SITE_STALWART_ROLE
-
-              # The source-owned SecretStore uses only this namespaced identity.
-              # Explicit JSON preserves array/boolean types; no default policy is
-              # added to the exact-entry reader. The tenant owner supplies values.
-              bao write auth/kubernetes/role/business-site - <<'BUSINESS_SITE_ROLE'
-              {
-                "bound_service_account_names": ["business-site"],
-                "bound_service_account_namespaces": ["business-site"],
-                "token_policies": ["app-business-site-disclosure-readonly"],
-                "token_no_default_policy": true,
-                "token_ttl": 3600,
-                "token_max_ttl": 3600
-              }
-              BUSINESS_SITE_ROLE
-
-              bao write auth/kubernetes/role/business-site-preview - <<'BUSINESS_SITE_PREVIEW_ROLE'
-              {
-                "bound_service_account_names": ["business-site-preview-secrets"],
-                "bound_service_account_namespaces": ["business-site-dev"],
-                "token_policies": ["app-business-site-preview-readonly"],
-                "token_no_default_policy": true,
-                "token_ttl": 3600,
-                "token_max_ttl": 3600
-              }
-              BUSINESS_SITE_PREVIEW_ROLE
-
-              bao write auth/kubernetes/role/business-site-preview-dex - <<'BUSINESS_SITE_PREVIEW_DEX_ROLE'
-              {
-                "bound_service_account_names": ["business-site-preview-dex-secrets"],
-                "bound_service_account_namespaces": ["customer-identity"],
-                "token_policies": ["app-business-site-preview-dex-readonly"],
-                "token_no_default_policy": true,
-                "token_ttl": 3600,
-                "token_max_ttl": 3600
-              }
-              BUSINESS_SITE_PREVIEW_DEX_ROLE
-
-              bao write auth/kubernetes/role/business-site-icloud-calendar - <<'BUSINESS_SITE_ICLOUD_ROLE'
-              {
-                "audience": "vault",
-                "bound_service_account_names": ["business-site-icloud-calendar"],
-                "bound_service_account_namespaces": ["business-site"],
-                "token_policies": ["app-business-site-icloud-calendar-readonly"],
-                "token_no_default_policy": true,
-                "token_ttl": 600,
-                "token_max_ttl": 600
-              }
-              BUSINESS_SITE_ICLOUD_ROLE
-
-              # Dedicated tenant role for wedding-app. Authenticates the tenant's
-              # own `wedding-app` ServiceAccount (used by its namespaced
-              # SecretStore + deploy/ ExternalSecret) and carries ONLY the
-              # path-scoped `app-wedding-app` policy — never the broad
-              # `external-secrets` bundle — so the tenant is confined to
-              # secret/{data,metadata}/apps/wedding-app/*. This is what lets
-              # wedding-app source its app secrets from OpenBao via a namespaced
-              # store instead of SOPS, with per-tenant Vault isolation.
-              bao write auth/kubernetes/role/wedding-app \
-                bound_service_account_names=wedding-app \
-                bound_service_account_namespaces=wedding-app \
-                policies=app-wedding-app \
-                ttl=1h
-
-              bao write auth/kubernetes/role/app-world-at-ruin \
-                bound_service_account_names=world-at-ruin \
-                bound_service_account_namespaces=world-at-ruin \
-                policies=app-world-at-ruin \
-                ttl=1h
-
-              # Dedicated tenant role for ascoachingogvaner — same shape as
-              # wedding-app above. Authenticates the tenant's own
-              # `ascoachingogvaner` ServiceAccount (used by its namespaced
-              # SecretStore + deploy/ ExternalSecret) and carries ONLY the
-              # path-scoped `app-ascoachingogvaner` policy, confining the
-              # tenant to secret/{data,metadata}/apps/ascoachingogvaner/*.
-              bao write auth/kubernetes/role/ascoachingogvaner \
-                bound_service_account_names=ascoachingogvaner \
-                bound_service_account_namespaces=ascoachingogvaner \
-                policies=app-ascoachingogvaner \
-                ttl=1h
 
               # Snapshot CronJob needs health check read
               bao write auth/kubernetes/role/vault-snapshot \
@@ -1706,13 +1611,6 @@ spec:
                 "token_max_ttl": 300
               }
               REPLACEMENT_OBSERVER_ROLE
-
-              # Weekly umami blue/green credential rotation (#4107).
-              bao write auth/kubernetes/role/umami-db-rotator \
-                bound_service_account_names=umami-db-rotator \
-                bound_service_account_namespaces=openbao \
-                policies=umami-db-rotator \
-                ttl=15m
 
               # --- 6. Enable OIDC auth (Dex) ---
               if ! bao auth list -format=json | grep -q '"oidc/"'; then

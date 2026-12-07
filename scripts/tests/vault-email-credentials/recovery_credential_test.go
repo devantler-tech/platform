@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -82,6 +83,17 @@ func TestRecoveryCredentialReaderReadsOnlyItsKey(t *testing.T) {
 	if len(grants) != 1 || strings.TrimSpace(string(grants[0])) != `"token_policies": ["`+recoveryPolicy+`"],` {
 		t.Fatalf("only the recovery credential role may carry %s, found %d grants", recoveryPolicy, len(grants))
 	}
+	// Crossplane also writes sign-in roles; none of them may carry the policy,
+	// bind the reader's identity or take over its role.
+	_, managed := crossplaneOpenBao(t)
+	if _, ok := managed[recoveryRole]; ok {
+		t.Errorf("Crossplane must not manage role %s", recoveryRole)
+	}
+	for name, role := range managed {
+		if slices.Contains(role.Policies, recoveryPolicy) || slices.Contains(role.ServiceAccounts, recoveryIdentity) {
+			t.Errorf("Crossplane role %s carries %s or binds %s", name, recoveryPolicy, recoveryIdentity)
+		}
+	}
 }
 
 // Every policy the Job or Crossplane writes is scanned. Only the maintainer's
@@ -93,7 +105,8 @@ func TestNoOtherPolicyReachesTheRecoveryCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, text := range crossplanePolicies(t) {
+	policies, _ := crossplaneOpenBao(t)
+	for name, text := range policies {
 		paths, err := policyPaths(name, text)
 		if err != nil {
 			t.Fatal(err)
