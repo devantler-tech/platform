@@ -66,26 +66,30 @@ func sameName(name string) func(string) bool {
 }
 
 // reachesUnder reports whether an OpenBao policy path can match any path below
-// prefix, which ends in "/". As in OpenBao, a "+" segment matches any one
-// segment and a trailing "*" matches any remainder, so the path reaches the
+// prefix, which ends in "/", or list the keys there. As in OpenBao, a leading
+// "/" is dropped, a "+" segment matches any one segment and a trailing "*"
+// matches any remainder. policyGrants writes each shell variable as "+", so any
+// segment holding one is read as matching any segment. The path reaches the
 // subtree when each of its segments agrees with prefix's as far as both go and
-// it goes past the prefix or ends in "*" there.
+// it goes past the prefix, ends in "*" there, or names the folder itself: a LIST
+// below it is checked against the path without its trailing "/".
 func reachesUnder(path, prefix string) bool {
-	body, glob := strings.CutSuffix(path, "*")
+	body, glob := strings.CutSuffix(strings.TrimPrefix(path, "/"), "*")
 	want := strings.Split(strings.TrimSuffix(prefix, "/"), "/")
 	segments := strings.Split(body, "/")
+	wild := func(segment string) bool { return strings.Contains(segment, "+") }
 	for i, segment := range segments {
 		if i >= len(want) {
 			return true
 		}
 		if i == len(segments)-1 && glob {
-			return segment == "+" || strings.HasPrefix(want[i], segment)
+			return wild(segment) || strings.HasPrefix(want[i], segment)
 		}
-		if segment != "+" && segment != want[i] {
+		if !wild(segment) && segment != want[i] {
 			return false
 		}
 	}
-	return false
+	return len(segments) == len(want)
 }
 
 func TestReachesUnderFollowsOpenBaoPolicyPaths(t *testing.T) {
@@ -103,9 +107,15 @@ func TestReachesUnderFollowsOpenBaoPolicyPaths(t *testing.T) {
 		"secret/+/recovery/r2-credential":     true,
 		"+/+/+/+":                             true,
 		"secr*":                               true,
-		"secret/data/recovery":                false,
+		"/secret/data/recovery/*":             true,
+		"/secret/+/recovery/r2-credential":    true,
+		"secret/data/rec+/*":                  true,
+		"secret/data/+-x/any-key":             true,
+		"secret/data/recovery":                true,
+		"secret/data/+":                       true,
+		"secret/data":                         false,
 		"secret/data/recovery*x":              false,
-		"secret/data/+":                       false,
+		"/secret/data/infrastructure/*":       false,
 		"secret/data/infrastructure/backup/*": false,
 		"secret/metadata/recovery/*":          false,
 		"secret/data/reco/*":                  false,
