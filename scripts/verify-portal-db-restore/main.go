@@ -347,15 +347,24 @@ func (k client) pause() error {
 const inventorySQL = `BEGIN READ ONLY; SELECT json_build_object('databaseOwner',(SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname=current_database()),'ledgerPresent',to_regclass('public.portal_schema_version') IS NOT NULL,'appliedMigrations',CASE WHEN to_regclass('public.portal_schema_version') IS NULL THEN 0 ELSE (xpath('/row/n/text()',query_to_xml('SELECT count(*) AS n FROM public.portal_schema_version',false,true,'')))[1]::text::bigint END,'highestVersion',CASE WHEN to_regclass('public.portal_schema_version') IS NULL THEN 0 ELSE (xpath('/row/n/text()',query_to_xml('SELECT coalesce(max(version),0) AS n FROM public.portal_schema_version',false,true,'')))[1]::text::bigint END,'tables',(SELECT coalesce(json_object_agg(c.relname,(xpath('/row/n/text()',query_to_xml(format('SELECT count(*) AS n FROM %I.%I',n.nspname,c.relname),false,true,'')))[1]::text::bigint ORDER BY c.relname),'{}'::json) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p'))); COMMIT;`
 
 func (k client) inventory(ns, primary string) (inventory, error) {
-	if !regexp.MustCompile(`^(business-site-portal-db|restore)-[1-9][0-9]*$`).MatchString(primary) {
-		return inventory{}, errRefused
-	}
-	b, err := k.call(ns, nil, "exec", primary, "--container=postgres", "--", "psql", "--username=postgres", "--dbname="+databaseName, "--set=ON_ERROR_STOP=1", "--tuples-only", "--no-align", "--quiet", "--command="+inventorySQL)
+	b, err := k.portalSQL(ns, primary, inventorySQL)
 	var result inventory
 	if err != nil || json.Unmarshal(bytes.TrimSpace(b), &result) != nil {
 		return inventory{}, errRefused
 	}
 	return result, nil
+}
+
+func (k client) portalSQL(ns, primary, statement string) ([]byte, error) {
+	if ns == sourceNamespace {
+		if !instancePattern.MatchString(primary) || (statement != inventorySQL && statement != sourceWorkFenceSQL) {
+			return nil, errRefused
+		}
+	} else if run, ok := strings.CutPrefix(ns, restorePrefix); !ok || !digits.MatchString(run) || !restoreInstancePattern.MatchString(primary) {
+		return nil, errRefused
+	}
+	return k.call(ns, nil, "exec", primary, "--container=postgres", "--", "psql", "--username=postgres",
+		"--dbname="+databaseName, "--set=ON_ERROR_STOP=1", "--tuples-only", "--no-align", "--quiet", "--command="+statement)
 }
 
 // backup takes the fresh online backup and waits up to twenty minutes for it.
@@ -578,6 +587,14 @@ func prove(k client, run, sha string) (result object, err error) {
 	if err = k.archiveSnapshot(primary); err != nil {
 		return nil, err
 	}
+	var workFence int64
+	if before.Highest >= workLeaseSchemaVersion {
+		phase = "work-lease-source"
+		workFence, err = k.readWorkFence(primary)
+		if err != nil {
+			return nil, err
+		}
+	}
 	phase = "namespace"
 	items := resources(run, state, backup.BackupID)
 	if _, err = k.create(items[0]); err != nil {
@@ -682,7 +699,18 @@ func prove(k client, run, sha string) (result object, err error) {
 	if err = k.verifyIsolation(ns, run, policyUID, items[1]); err != nil {
 		return nil, errRefused
 	}
-	result = object{"sourceSHA": sha, "backupTaken": true, "restoreCompleted": true, "isolationProven": true, "isolationPolicyVerified": true, "aggregatesMatched": true, "cleanupVerified": true, "productionClusterStable": true, "backupName": backup.Name, "backupID": backup.BackupID, "endWal": backup.EndWAL, "ledgerEmpty": empty, "recovered": recovered}
+	leaseRecoveryVerified := false
+	if recovered.Highest >= workLeaseSchemaVersion {
+		phase = "work-lease-recovery"
+		if err = k.proveWorkLeaseRecovery(run, str(restored, "status", "currentPrimary"), workFence); err != nil {
+			return nil, err
+		}
+		if verified, err := k.source(); err != nil || verified != state {
+			return nil, errRefused
+		}
+		leaseRecoveryVerified = true
+	}
+	result = object{"sourceSHA": sha, "workLeaseRecoveryVerified": leaseRecoveryVerified, "backupTaken": true, "restoreCompleted": true, "isolationProven": true, "isolationPolicyVerified": true, "aggregatesMatched": true, "cleanupVerified": true, "productionClusterStable": true, "backupName": backup.Name, "backupID": backup.BackupID, "endWal": backup.EndWAL, "ledgerEmpty": empty, "recovered": recovered}
 	if empty {
 		result["note"] = "The migration ledger is empty: the portal migration Job has not run yet, so no migrated schema was compared. The proof compared the database owner and an empty table set."
 	}
