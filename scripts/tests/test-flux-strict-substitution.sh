@@ -66,13 +66,15 @@ readonly unresolved_references='.[]
 
 # The check itself must catch the reference that took production down, and pass
 # the forms Flux leaves alone.
-found="$(jq -r --argjson defined '["known"]' "${unresolved_references}" <<'EOF' | sort
+found="$(
+  jq -r --argjson defined '["known"]' "${unresolved_references}" <<'EOF' | sort
 [{"kind": "Deployment", "metadata": {"name": "fixture", "namespace": "test"}, "spec": {
   "script": "a=${seed}; b=$seed; c=$${seed}; d=${seed:=x}; e=${seed:-x}; f=${known}; g=${#other}; h=${third#./}; i=${fourth:0:1}",
   "${keyed}": "x"}}]
 EOF
 )"
-expected="$(sort <<'EOF'
+expected="$(
+  sort <<'EOF'
 Deployment/test/fixture: ${fourth}
 Deployment/test/fixture: ${keyed}
 Deployment/test/fixture: ${other}
