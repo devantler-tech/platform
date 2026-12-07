@@ -126,7 +126,8 @@ captured. *How* each volume is captured depends on its storage backend:
 | ---------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------ |
 | Longhorn (`longhorn` SC) | CSI snapshot → Kopia data mover → R2 | Crash-consistent; also backs up PVCs of scaled-to-zero apps (no running pod needed). |
 | hcloud + `backup.platform.devantler.tech/volume-data=independently-mirrored` (`openbao/vault-snapshots` only) | Skipped by Velero; the OpenBao CronJob mirrors raft snapshots directly to R2 | The PVC is unmounted during Velero's window, so FSB cannot read it, and Hetzner block storage has no CSI snapshot support. |
-| other hcloud claims (OpenBao data/audit and Coroot telemetry) | File-system backup (Kopia) → R2 | hcloud-csi has no snapshot support; mounted controller-created claims use the fail-safe FSB path. The copy is file-level and taken while ClickHouse runs, so Coroot telemetry restores best-effort only ([#3673](https://github.com/devantler-tech/platform/issues/3673)). |
+| Coroot ClickHouse data and Keeper claims (any class, matched by the Coroot operator's labels) | Skipped by Velero; the claim objects are still backed up | They hold only logs, traces and profiles, of which Coroot keeps less than a day. A file-level read of these busy disks failed on most nights, so the maintainer chose to leave them out (2026-12-07). After a restore ClickHouse starts empty. |
+| other hcloud claims (OpenBao data/audit, Coroot's Prometheus) | File-system backup (Kopia) → R2 | hcloud-csi has no snapshot support; mounted controller-created claims use the fail-safe FSB path. |
 | Pending (unbound) claims of any class (prod) | Data skipped; the claim object is still backed up | A Pending claim has no volume and holds no data. Without the rule, the CSI action fails on it and the nightly backup ends `PartiallyFailed`. The rule does not match Lost claims; the other rules still apply to them. |
 | anything else / new PVCs | File-system backup (Kopia) → R2 | Fail-safe default. |
 
@@ -141,34 +142,25 @@ The routing is declarative through storage attributes, not per-pod annotations:
   carries `backup.platform.devantler.tech/volume-data=independently-mirrored`.
   Only `openbao/vault-snapshots` carries the marker; its CronJob mirrors every
   raft snapshot directly to R2, and no pod mounts it during Velero's window.
-  OpenBao data/audit storage, Coroot telemetry storage, future hcloud claims,
+  OpenBao data/audit storage, Coroot's Prometheus, future hcloud claims,
   and unknown storage classes retain the fail-safe FSB fallback.
   `snapshotMoveData: true` makes the Longhorn data mover upload CSI snapshots to
   R2 (so they are not tied to Longhorn at restore time).
-- **prod only: ClickHouse keeps replaced parts during its read.** Kopia stops a
-  volume backup at the first file that vanishes mid-read (Velero always sets
-  fail-fast). ClickHouse deletes data parts that a merge replaced, so its
-  volume backup was canceled on most nights (#4869). The `daily-full` schedule
-  has backup hooks on the Coroot ClickHouse pods. Just before Velero reads a
-  replica's volume, the pre hook runs `SYSTEM STOP CLEANUP` on that replica,
-  so replaced parts stay on disk. After the read, the post hook runs
-  `SYSTEM START CLEANUP`. Merges and inserts keep running, so telemetry
-  ingestion is not affected, but the paused replica's disk fills with
-  replaced parts at its merge rate (about 14 GB an hour, measured in December
-  2026). A watchdog from the pre hook therefore resumes cleanup as soon as
-  less than 15% of the disk is free, and after four hours (the file-system
-  backup timeout) if the post hook never runs. A read cut short this way can
-  fail as before. While a replica is paused, Coroot's space manager can drop
-  its oldest telemetry partition earlier than it otherwise would. The stop is
-  held in memory and ends if the server restarts. A failed hook does not stop
-  the backup, but Velero counts it as an error, so the backup ends
-  `PartiallyFailed`. Files can still vanish in a few rare cases: the
-  temporary directories of inserts, fetches and merges, query spill files,
-  a part rolled back after a failed Keeper commit, and a cleanup pass that
-  was already running when the pause began. None has been seen so far. A
-  manual backup from this schedule within four hours of the nightly one can
-  see cleanup resume mid-read. Test:
-  `scripts/tests/test-velero-clickhouse-cleanup-hooks.sh`.
+- **prod only: Coroot's ClickHouse telemetry is not backed up.** The nightly
+  policy skips the Coroot ClickHouse data and Keeper claims by the labels the
+  Coroot operator sets. Kopia stops a volume backup at the first file that
+  vanishes mid-read (Velero always sets fail-fast), and ClickHouse deletes
+  data parts while it merges, so that read was canceled on most nights
+  (#4869). Pausing ClickHouse's cleanup during the read was tried and is not
+  enough: Coroot writes about 40 GB a day into each 35 GiB disk, so a paused
+  disk fills before a long read ends. The disks hold only logs, traces and
+  profiles, of which Coroot keeps less than a day, so the maintainer chose on
+  2026-12-07 to leave them out. Coroot's metrics (Prometheus) and settings
+  (`coroot-db`) are still backed up. After a restore ClickHouse starts empty
+  and fills again as telemetry arrives. Keeper is skipped together with the
+  data: its replication records without the matching data would stop
+  ClickHouse from creating its replicated tables again. Test:
+  `scripts/tests/test-velero-data-mover-resources.sh`.
 - **local/CI:** no Volume Policy and no CSI (the docker `local-path` provider
   cannot snapshot) → every mounted volume uses FSB, so the CI restore drill
   still regression-tests the production fallback path.

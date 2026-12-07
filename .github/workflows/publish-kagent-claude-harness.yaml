@@ -3,7 +3,8 @@ name: Publish kagent harnesses and plugins
 
 # Agentic Engineer and Agent Improver share tools and a reviewed role plugin.
 # Pull requests build the artifacts. Main publishes and signs the images
-# for the native Claude and Codex harnesses and the common OCI plugin.
+# for the native Claude and Codex harnesses, kagent's native harness with the
+# role lane, and the common OCI plugin.
 "on":
   pull_request:
     branches: [main]
@@ -140,10 +141,15 @@ jobs:
             set -eu
             test "$(id -u):$(id -g)" = 65532:65532
             test -x /app
-            for tool in bash git gh jq yq curl kubectl go node npm perl ksail flux; do
+            for tool in bash git gh jq yq curl kubectl go node npm perl ksail flux lane-state; do
               command -v "${tool}" >/dev/null
             done
             test "$(go env GOTOOLCHAIN)" = local
+            # The entrypoint is the rebuilt harness with the role lane, not the one of the base image.
+            # Go keeps function names in the binary for its runtime, stripped or not; the image has no nm.
+            grep -Fq "github.com/kagent-dev/kagent/go/adk/internal/lane.(*executor).Execute" /app
+            test -s /usr/share/licenses/kagent/LICENSE
+            grep -Fq native-lane.patch /usr/share/licenses/kagent/IMAGE-NOTICE
             test -z "${OPENAI_API_KEY:-}${ANTHROPIC_API_KEY:-}${GH_TOKEN:-}"
             test "${KUBECONFIG}" = /opt/kagent-lane/kubeconfig
             test "$(kubectl config view -o jsonpath="{.contexts[*].context.cluster}")" = prod

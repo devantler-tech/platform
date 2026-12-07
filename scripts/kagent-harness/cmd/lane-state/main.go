@@ -41,17 +41,25 @@ func main() {
 
 func run(ctx context.Context, address string, args []string, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 	runTurn := runClaude
-	codex, signInOrigin := false, ""
-	if len(args) > 0 && args[0] == "--codex-stdio" {
-		runTurn, args, codex = runCodex, args[1:], true
-		if len(args) > 0 && args[0] == "--sign-in" {
-			if len(args) < 2 || args[1] == "" {
-				return errors.New("--sign-in requires the sign-in store's origin")
+	codex, session, signInOrigin := false, false, ""
+	if len(args) > 0 {
+		switch args[0] {
+		case "--session":
+			runTurn, args, session = runSession, args[1:], true
+		case "--codex-stdio":
+			runTurn, args, codex = runCodex, args[1:], true
+			if len(args) > 0 && args[0] == "--sign-in" {
+				if len(args) < 2 || args[1] == "" {
+					return errors.New("--sign-in requires the sign-in store's origin")
+				}
+				signInOrigin, args = args[1], args[2:]
 			}
-			signInOrigin, args = args[1], args[2:]
 		}
 	}
-	if len(args) == 0 {
+	switch {
+	case session && len(args) != 0:
+		return errors.New("a session runs no harness command")
+	case !session && len(args) == 0:
 		return errors.New("missing harness command")
 	}
 	store, err := newStore(address)

@@ -693,21 +693,21 @@ spec:
                     // onboarding without breaking re-runs.
                     let userId = await findUserId(token, m.username);
                     if (userId) {
-                      console.log('user exists:', m.username);
+                      console.log('user exists:', m.username, userId);
                     } else {
                       const password = readSecretFile(m.passwordFile);
                       if (!password) throw new Error('cannot create member ' + m.username + ': bootstrap password file ' + SECRETS_DIR + '/' + m.passwordFile + ' is missing or empty');
                       const c = await fetchRetry(base + '/api/users', { method: 'POST', headers: H(token), body: JSON.stringify({ username: m.username, password, role: m.accountRole || 'user' }) });
                       if (c.ok) {
                         userId = (await c.json()).id;
-                        console.log('user created:', m.username);
+                        console.log('user created:', m.username, userId);
                       } else {
                         const body = await c.text();
                         // Created by a racing run between our lookup and this POST: re-resolve.
                         if (c.status === 400 && /exist/i.test(body)) {
                           userId = await findUserId(token, m.username);
                           if (!userId) throw new Error('user ' + m.username + ' exists but id not resolvable');
-                          console.log('user exists:', m.username);
+                          console.log('user exists:', m.username, userId);
                         } else {
                           throw new Error('create user ' + m.username + ' failed: ' + c.status + ' ' + body);
                         }
