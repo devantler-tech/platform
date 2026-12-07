@@ -122,10 +122,11 @@ func TestVeleroRecoveryReaderReadsOnlyItsTwoKeys(t *testing.T) {
 	}
 }
 
-// renderLayer renders one Flux layer the way the static validation does. A
-// layer may render nothing (a test layer with no tests yet); the checks that
-// read the render count what they need, so an empty scan still fails them.
-func renderLayer(t *testing.T, layer string) []map[string]any {
+// renderLayer renders one Flux layer the way the static validation does, and
+// returns its objects and its text. A layer may render nothing (a test layer
+// with no tests yet); the checks that read the render count what they need, so
+// an empty scan still fails them.
+func renderLayer(t *testing.T, layer string) ([]map[string]any, []byte) {
 	t.Helper()
 	command := exec.Command("kubectl", "kustomize", layer)
 	command.Dir = repositoryRoot()
@@ -144,7 +145,7 @@ func renderLayer(t *testing.T, layer string) []map[string]any {
 		}
 		objects = append(objects, object)
 	}
-	return objects
+	return objects, raw
 }
 
 // productionRoot is what production's FluxInstance syncs. Its Flux
@@ -177,15 +178,19 @@ func productionLayers(t *testing.T, root []map[string]any) []string {
 	return layers
 }
 
-// renderProduction renders the production root and every layer it applies.
-func renderProduction(t *testing.T) []map[string]any {
+// renderProduction renders the production root and every layer it applies, and
+// returns their objects and their text.
+func renderProduction(t *testing.T) ([]map[string]any, []byte) {
 	t.Helper()
-	root := renderLayer(t, productionRoot)
+	root, text := renderLayer(t, productionRoot)
 	objects := slices.Clone(root)
+	text = slices.Clone(text)
 	for _, layer := range productionLayers(t, root)[1:] {
-		objects = append(objects, renderLayer(t, layer)...)
+		layerObjects, layerText := renderLayer(t, layer)
+		objects = append(objects, layerObjects...)
+		text = append(append(text, '\n'), layerText...)
 	}
-	return objects
+	return objects, text
 }
 
 func identify(object map[string]any) (kind, namespace, name string) {
@@ -196,57 +201,26 @@ func identify(object map[string]any) (kind, namespace, name string) {
 	return kind, namespace, name
 }
 
-// usesVeleroReader reports whether a store names the reader's role or
-// ServiceAccount, in any namespace and of either store kind.
-func usesVeleroReader(object map[string]any) bool {
-	spec, _ := object["spec"].(map[string]any)
-	provider, _ := spec["provider"].(map[string]any)
-	vault, _ := provider["vault"].(map[string]any)
-	auth, _ := vault["auth"].(map[string]any)
-	kubernetes, _ := auth["kubernetes"].(map[string]any)
-	account, _ := kubernetes["serviceAccountRef"].(map[string]any)
-	return kubernetes["role"] == veleroRecoveryRole || account["name"] == veleroRecoveryIdentity
-}
-
-// runsAs reports whether any serviceAccountName or serviceAccount field, at any
-// depth of an object (a pod template, a CronJob, Helm values), names identity.
-func runsAs(value any, identity string) bool {
-	switch typed := value.(type) {
-	case map[string]any:
-		for key, child := range typed {
-			if (key == "serviceAccountName" || key == "serviceAccount") && child == identity {
-				return true
-			}
-			if runsAs(child, identity) {
-				return true
-			}
-		}
-	case []any:
-		for _, child := range typed {
-			if runsAs(child, identity) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // Production renders exactly one ServiceAccount of that name, in the velero
-// namespace, that nothing mounts or runs as, and one store that logs in only as
-// it. No other store in any layer, a ClusterSecretStore included, names the
-// reader.
+// namespace, that only External Secrets requests a token for, and one store in
+// that namespace, which logs in only as it. Outside comments, nothing else in
+// any layer names the reader or its policy, so nothing else can run as the
+// reader, request its token or log in as it, whatever field or form it uses.
 func TestVeleroRecoveryReaderHasOnlyItsOwnStore(t *testing.T) {
+	objects, text := renderProduction(t)
+	if found := mentions(text, veleroRecoveryIdentity); found != 5 {
+		t.Fatalf("production names %s %d times outside comments, want 5: the ServiceAccount, the store's role and ServiceAccount, and the vault-config Job's role path and binding", veleroRecoveryIdentity, found)
+	}
+	if found := mentions(text, veleroRecoveryPolicy); found != 2 {
+		t.Fatalf("production names %s %d times outside comments, want 2: the vault-config Job's write and Velero's reader role", veleroRecoveryPolicy, found)
+	}
 	var identities, stores []map[string]any
-	for _, object := range renderProduction(t) {
+	for _, object := range objects {
 		kind, namespace, name := identify(object)
-		if runsAs(object, veleroRecoveryIdentity) {
-			t.Errorf("%s %s/%s runs as %s, which only External Secrets may request a token for", kind, namespace, name, veleroRecoveryIdentity)
-		}
 		if kind == "ServiceAccount" && name == veleroRecoveryIdentity {
 			identities = append(identities, object)
 		}
-		isStore := kind == "SecretStore" || kind == "ClusterSecretStore"
-		if isStore && (namespace == "velero" || usesVeleroReader(object)) {
+		if (kind == "SecretStore" || kind == "ClusterSecretStore") && namespace == "velero" {
 			stores = append(stores, object)
 		}
 	}
@@ -257,7 +231,7 @@ func TestVeleroRecoveryReaderHasOnlyItsOwnStore(t *testing.T) {
 		t.Fatal("Velero's reader must be one ServiceAccount in the velero namespace that only External Secrets requests a token for")
 	}
 	if len(stores) != 1 {
-		t.Fatalf("production renders %d stores in the velero namespace or naming its reader, want 1", len(stores))
+		t.Fatalf("production renders %d stores in the velero namespace, want 1", len(stores))
 	}
 	want := map[string]any{"provider": map[string]any{"vault": map[string]any{
 		"server":  "http://openbao-active.openbao.svc.cluster.local:8200",
@@ -295,7 +269,8 @@ func openBaoKey(remoteKey any) string {
 // keys in a form this check does not read, so none may use it.
 func TestNothingReplacesAStoredVeleroRepositoryPassword(t *testing.T) {
 	writers, pushSecrets := 0, 0
-	for _, object := range renderProduction(t) {
+	objects, _ := renderProduction(t)
+	for _, object := range objects {
 		kind, namespace, name := identify(object)
 		if kind != "PushSecret" {
 			continue

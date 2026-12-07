@@ -778,19 +778,18 @@ spec:
               # password, so no run can leave the platform with neither copy.
               # `kv metadata delete` removes every version plus the metadata (a
               # plain `kv delete` only soft-deletes the latest version, which can
-              # be undeleted). Every branch is idempotent, so a later Job re-run
-              # is a no-op once the migration has completed.
-              if ! bao kv metadata get -mount=secret \
-                   infrastructure/backup/velero-repo >/dev/null 2>&1; then
-                echo "No pre-isolation Velero repository password copy present (already retired)."
-              elif bao kv get -mount=secret -field=repository-password \
+              # be undeleted). Deleting absent metadata succeeds, so a later run
+              # is a no-op; any other error fails the Job (set -e) instead of
+              # reading as "already retired". A failed read of the newer path
+              # keeps the old entry and warns, as an empty one does.
+              if bao kv get -mount=secret -field=repository-password \
                    infrastructure/velero/repo >/dev/null 2>&1; then
-                echo "Retiring pre-isolation copy at secret/infrastructure/backup/velero-repo..."
+                echo "Retiring any pre-isolation copy at secret/infrastructure/backup/velero-repo..."
                 bao kv metadata delete -mount=secret infrastructure/backup/velero-repo
-                echo "Retired: the Velero repository password now lives only at secret/infrastructure/velero/repo."
+                echo "No pre-isolation copy remains: the Velero repository password lives at secret/infrastructure/velero/repo."
               else
-                echo "WARNING: secret/infrastructure/velero/repo does not hold the password -- leaving the old copy at secret/infrastructure/backup/velero-repo in place."
-                echo "To retire it, copy that copy's repository-password field to secret/infrastructure/velero/repo as vault-admin, without printing it; the next run of this Job then removes the old copy."
+                echo "WARNING: secret/infrastructure/velero/repo does not hold the Velero repository password, so any copy at secret/infrastructure/backup/velero-repo stays in place."
+                echo "If that copy exists, copy its repository-password field to secret/infrastructure/velero/repo as vault-admin, without printing it; the next run of this Job then removes the old copy."
               fi
 
               # --- 1g. Retire Crossview's generated credentials ---
