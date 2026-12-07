@@ -4,14 +4,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
 
 // Four infrastructure readers that nothing read were retired (monorepo#5328).
-// The Job deletes each one and writes none of them, no role names them in the
-// Job or as a Crossplane resource, and the seed policy no longer reaches the
-// monitoring or TLS values that only they read.
+// The Job deletes each one and writes none of them, no Crossplane resource names
+// them, no policy reaches the monitoring or TLS values that only they read, and
+// the seed-hcloud PushSecret keeps its write access to the Hetzner Cloud token.
 func TestUnusedInfrastructureReadersStayRetired(t *testing.T) {
 	root := repositoryRoot()
 	data, err := os.ReadFile(filepath.Join(root, "k8s/bases/infrastructure/openbao/config/job.yaml"))
@@ -20,24 +21,22 @@ func TestUnusedInfrastructureReadersStayRetired(t *testing.T) {
 	}
 	job := string(data)
 
+	// Every file the openbao apps kustomization deploys, as it lists them. The
+	// managed policies and roles must be among them, or this fails.
+	managed, _ := crossplaneOpenBao(t)
 	crossplaneDir := filepath.Join(root, "k8s/providers/hetzner/apps/openbao")
-	entries, err := os.ReadDir(crossplaneDir)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var crossplane strings.Builder
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".yaml") {
+	read := map[string]bool{}
+	for _, document := range openbaoDocuments(t) {
+		if read[document.resource] {
 			continue
 		}
-		content, err := os.ReadFile(filepath.Join(crossplaneDir, entry.Name()))
+		read[document.resource] = true
+		content, err := os.ReadFile(filepath.Join(crossplaneDir, document.resource))
 		if err != nil {
 			t.Fatal(err)
 		}
 		crossplane.Write(content)
-	}
-	if crossplane.Len() == 0 {
-		t.Fatal("no Crossplane OpenBao resources were read")
 	}
 
 	for _, policy := range []string{
@@ -60,10 +59,69 @@ func TestUnusedInfrastructureReadersStayRetired(t *testing.T) {
 		})
 	}
 
-	if paths := regexp.MustCompile(`secret/(data|metadata)/infrastructure/(monitoring|tls)/`).FindAllString(job, -1); len(paths) != 0 {
-		t.Fatalf("no policy may reach the retired monitoring or TLS values, found %q", paths)
+	// Every path of every policy, those the Job writes and those Crossplane
+	// manages, read as OpenBao reads it: `+` for one segment, `*` for the rest.
+	grants, err := policyGrants(job)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(job, `path "secret/data/infrastructure/hcloud/*"`) {
-		t.Fatal("the seed policy must keep writing the Hetzner Cloud token")
+	if !grants[grant{"vault-seed-write", "secret/data/infrastructure/hcloud/*"}] {
+		t.Fatal("the scan did not see the seed policy")
+	}
+	for name, text := range managed {
+		paths, err := policyPaths(name, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range paths {
+			grants[grant{name, path}] = true
+		}
+	}
+	if !grants[grant{"app-fleetdm-readonly", "secret/data/apps/fleetdm/*"}] {
+		t.Fatal("the scan did not see the Crossplane-managed policies")
+	}
+	for found := range grants {
+		// vault-admin grants every path by design, and is the only policy that
+		// may (TestVaultAdminIsTheOnlyPolicyOnEveryPath).
+		if found.policy == "vault-admin" {
+			continue
+		}
+		for _, key := range []string{
+			"secret/data/infrastructure/monitoring/value",
+			"secret/metadata/infrastructure/monitoring/value",
+			"secret/data/infrastructure/tls/value",
+			"secret/metadata/infrastructure/tls/value",
+		} {
+			if covers(strings.TrimPrefix(found.path, "/"), key) {
+				t.Errorf("policy %s reaches the retired %s through %q", found.policy, key, found.path)
+			}
+		}
+	}
+
+	// The seed-hcloud PushSecret writes through the shared external-secrets
+	// role, which carries vault-seed-write. A PushSecret creates, reads and
+	// updates both the value and its metadata.
+	seed := regexp.MustCompile(`(?ms)^ +bao policy write vault-seed-write - <<'POLICY'\n(.*?)^ +POLICY\n`).FindStringSubmatch(job)
+	if len(seed) != 2 {
+		t.Fatal("the seed policy is missing")
+	}
+	for _, path := range []string{"secret/data/infrastructure/hcloud/*", "secret/metadata/infrastructure/hcloud/*"} {
+		block := regexp.MustCompile(`path "` + regexp.QuoteMeta(path) + `" \{\s*capabilities = \[([^\]]*)\]`).FindStringSubmatch(seed[1])
+		if len(block) != 2 {
+			t.Fatalf("the seed policy must keep %s for the seed-hcloud PushSecret", path)
+		}
+		for _, capability := range []string{"create", "update", "read"} {
+			if !strings.Contains(block[1], `"`+capability+`"`) {
+				t.Fatalf("the seed policy must keep %q on %s", capability, path)
+			}
+		}
+	}
+	esoRole := regexp.MustCompile(`(?ms)^ +bao write auth/kubernetes/role/external-secrets \\\n(.*?)^ +ttl=1h\n`).FindStringSubmatch(job)
+	if len(esoRole) != 2 {
+		t.Fatal("the shared external-secrets role is missing")
+	}
+	bound := regexp.MustCompile(`policies=([^\s]+)`).FindStringSubmatch(esoRole[1])
+	if len(bound) != 2 || !slices.Contains(strings.Split(bound[1], ","), "vault-seed-write") {
+		t.Fatal("the shared external-secrets role must keep the seed policy")
 	}
 }
