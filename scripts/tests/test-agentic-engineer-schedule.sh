@@ -483,7 +483,7 @@ jq -e '
   all(.volumes[]; has("projected") | not) and
   ([.containers[].name] == ["schedule"])
 ' <<<"${schedules_job}" >/dev/null || fail 'the schedules Job mounts a token or runs another container'
-! grep -Eiq 'KAGENT_TOKEN_FILE|KAGENT_SCHEDULER_USER|GetCurrentUser|expand-headers|rpc-header|reflect-header|Authorization|Bearer' \
+! grep -Eiq 'KAGENT_TOKEN_FILE|KAGENT_SCHEDULER_USER|GetCurrentUser|expand-headers|rpc-header|reflect-header|Authorization|Bearer|X-User-Id' \
   "${work}/schedule.sh" ||
   fail 'the schedule script sends a credential or has a second caller identity'
 
