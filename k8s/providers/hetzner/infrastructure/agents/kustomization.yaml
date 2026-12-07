@@ -15,6 +15,7 @@ resources:
   - codex-subscription/
   - model-proxy/
   - openai-api/
+  - openai-subscription/
   # Register before binding paused templates. The workload and its claim are
   # added together after the resulting Agent identities have been verified.
   - portfolio-memory/remote-mcp-server.yaml
