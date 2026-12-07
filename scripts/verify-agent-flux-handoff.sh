@@ -18,6 +18,10 @@ metadata='{{.metadata.uid}}|'
 metadata+='{{with .metadata.labels}}{{index . "kustomize.toolkit.fluxcd.io/namespace"}}|{{index . "kustomize.toolkit.fluxcd.io/name"}}{{else}}<no value>|<no value>{{end}}|'
 metadata+='{{with .metadata.annotations}}{{index . "kustomize.toolkit.fluxcd.io/prune"}}{{else}}<no value>{{end}}'
 
+live_metadata() {
+  kubectl --context admin@prod --request-timeout=10s "$@" -o "go-template=${metadata}"
+}
+
 # A live NotFound alone cannot distinguish a new object from one that has
 # disappeared. Use the complete inventories of the currently verified source.
 inventory_owners() {
@@ -64,10 +68,15 @@ inventory_owners() {
                 startswith("Running health checks for revision \($revision) ")))));
         def apps_inventory_applied:
           .metadata.name == "apps" and inventory_applied_during_health_check;
-        # A controller root can fail before apply or after apply during
-        # health checks. In either case, both dependent roots must still
-        # report their common prior revision. This evidence is only for
-        # an already unprotected object that still has its settled owner.
+        # A controller root can fail in its build, before it applies
+        # anything; in a dry-run, after its earlier apply stages; or after
+        # apply during health checks. In every case both dependent roots must
+        # still report their common prior revision. This evidence is only for
+        # an already unprotected object that still has its settled owner. The
+        # caller reads these inventories only for objects that infrastructure
+        # owns and requires that exactly infrastructure lists them, so the
+        # inventory of the failed root counts only by not listing them,
+        # whichever revision it describes (see below).
         def prior_inventories_after_controller_failure:
           (map(.status.lastAppliedRevision) | unique) as $previous |
           $allow_apps_health_failure and $verified_production_source and ($previous | length) == 1 and
@@ -85,15 +94,28 @@ inventory_owners() {
               .status.lastAttemptedRevision == $revision and
               (($ready.reason == "ReconciliationFailed" and
                 ($ready.message | type == "string" and test("^[A-Za-z][A-Za-z0-9]*/[^[:space:]]+ dry-run failed:"))) or
+              $ready.reason == "BuildFailed" or
               ($ready.reason == "HealthCheckFailed" and .status.observedGeneration == $generation and
                 ([.status.conditions[] | select(.observedGeneration == $generation and .status == "False" and
                   .reason == "HealthCheckFailed") | .type] | sort) == ["Healthy", "Ready"]))
             else
               .status.lastAttemptedRevision == $previous[0] and $ready.reason == "DependencyNotReady"
             end);
-        # A dry-run failure in infrastructure happens before apply and prune.
-        # The controller inventory can already be current while infrastructure
-        # and its apps dependent still describe their shared previous revision.
+        # Flux builds the manifests and substitutes their variables, then
+        # applies them in stages: cluster definitions such as CRDs, Namespaces
+        # and ClusterRoles, then class definitions, then any custom staged
+        # kinds, then the rest, each dry-run first. It records the inventory
+        # only after every stage applied. A build failure (BuildFailed) thus
+        # applies nothing in the attempt that reports it, and a refused dry-run
+        # records no inventory, though earlier stages can already be applied.
+        # Neither proves the inventory still describes the prior revision: an
+        # earlier attempt, at this revision or at one the source has since
+        # moved past, can have applied and pruned and then failed its health
+        # check. The inventory is still the one Flux diffs against next, and
+        # the caller compares it with the live owner of each object whose
+        # ownership it settles, so this holds either way. The controller
+        # inventory can already be current while infrastructure and its apps
+        # dependent still report their shared previous revision.
         def prior_inventories_after_infrastructure_dry_run:
           (map(select(.metadata.name != "infrastructure-controllers") | .status.lastAppliedRevision) | unique) as $previous |
           $allow_apps_health_failure and $verified_production_source and ($previous | length) == 1 and
@@ -110,9 +132,10 @@ inventory_owners() {
             if .metadata.name == "infrastructure-controllers" then
               ready_inventory and .status.lastAttemptedRevision == $revision
             elif .metadata.name == "infrastructure" then
-              .status.lastAttemptedRevision == $revision and $ready.status == "False" and $ready.reason == "ReconciliationFailed" and
+              .status.lastAttemptedRevision == $revision and $ready.status == "False" and
               any(.spec.dependsOn[]?; .name == "infrastructure-controllers" and (.namespace // "flux-system") == "flux-system") and
-              ($ready.message | type == "string" and test("^[A-Za-z][A-Za-z0-9]*/[^[:space:]]+ dry-run failed:"))
+              ($ready.reason == "BuildFailed" or ($ready.reason == "ReconciliationFailed" and
+                ($ready.message | type == "string" and test("^[A-Za-z][A-Za-z0-9]*/[^[:space:]]+ dry-run failed:"))))
             else
               .status.lastAttemptedRevision == $previous[0] and $ready.status == "False" and $ready.reason == "DependencyNotReady" and
               any(.spec.dependsOn[]?; .name == "infrastructure" and (.namespace // "flux-system") == "flux-system") and
@@ -261,11 +284,19 @@ for cohort in kagent-crds substrate-crds agents; do
     if [[ "${phase}" == before-publish && "${cohort}" == agents && "${copied_sign_in}" == false ]]; then
       args+=(--ignore-not-found)
     fi
-    result="$(kubectl --context admin@prod --request-timeout=10s "${args[@]}" -o "go-template=${metadata}")"
+    result="$(live_metadata "${args[@]}")"
     if [[ -z "${result}" && "${phase}" == before-publish && "${cohort}" == agents && "${copied_sign_in}" == false ]]; then
       owners="$(inventory_owners "${inventory_id}")"
       if [[ -n "${owners}" ]]; then
         printf 'Missing inventoried agent object %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
+        exit 1
+      fi
+      # Flux saves the conditions of a running health check before the inventory it
+      # applied, so an inventory read between those writes is the previous one.
+      # The apply came first, so a live read after the inventory read shows it.
+      reread="$(live_metadata "${args[@]}")"
+      if [[ -n "${reread}" ]]; then
+        printf 'Agent object %s %s/%s appeared while its owner was verified\n' "${kind}" "${namespace}" "${name}" >&2
         exit 1
       fi
       printf '%s\t%s\t%s\tnew\n' "${version}" "${kind}" "${namespace}/${name}" >>"${work}/uids"
@@ -294,6 +325,13 @@ for cohort in kagent-crds substrate-crds agents; do
         allow_apps_health_failure=true
       fi
       owners="$(inventory_owners "${inventory_id}" "${allow_apps_health_failure}")"
+      # As above: an object a layer applied after the first live read must not
+      # pass on an inventory read before that layer saved its new inventory.
+      reread="$(live_metadata "${args[@]}")"
+      if [[ "${reread}" != "${result}" ]]; then
+        printf 'The Flux owner changed while it was verified for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
+        exit 1
+      fi
       if [[ "${owners}" != "${stage}" || "${owner}" != "${stage}" ||
         ("${protection}" != disabled && "${protection}" != -) ]]; then
         printf 'The Flux owner has not settled for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2

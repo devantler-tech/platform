@@ -13,7 +13,9 @@ recoverable:
    `recovery/r2-credential`, which the `vault-snapshot-r2` ExternalSecret
    reads through the `recovery-credential` SecretStore in the `openbao`
    namespace. That store's role, `recovery-credential-reader`, reads only
-   this key, and no other policy reaches this key. While the key is absent,
+   this key. Apart from the operator's `admin` sign-in, the only other role
+   that reaches it is Velero's prepared reader ([velero-cnpg.md](velero-cnpg.md)),
+   which nothing uses yet. While the key is absent,
    the `vault-config` Job copies the credential into it, inside OpenBao, from
    the path `r2_recovery_credential` names; a value already there is never
    replaced, so a rotation writes the key itself ([runbook](runbook.md),
@@ -141,6 +143,16 @@ Job restore the newest snapshot:
    snapshot cadence).
 5. ExternalSecrets resume syncing; PushSecrets top up anything newer than the
    snapshot on their next refresh.
+6. If `dex_client_secret` was rotated after the snapshot was taken, the
+   restored `oidc` sign-in method holds the old secret, and the provider
+   cannot see that (#7359). Check that sign-in to OpenBao through Dex works.
+   If it does not, write the method's config once with an admin token. Use
+   the values in `providers/hetzner/apps/openbao/auth-backend-oidc.yaml`,
+   with the cluster's domain in place of `${domain}` in the discovery URL.
+   Read the client secret from a file (`oidc_client_secret=@<file>`) that
+   holds the `dex-client-secret` key of the `vault-config-oidc` Secret and no
+   trailing newline, which is what `base64 -d` of the key's data writes. The
+   provider then reads a method that matches Git and leaves it.
 
 Only if **no snapshot exists** (PVC also lost and the R2 mirror is empty) does
 the Job abort with the data-loss guard; acknowledge the loss explicitly with
@@ -209,8 +221,22 @@ bootstrap. On a fresh cluster:
 6. ExternalSecrets sync secrets to consumer namespaces, overwriting
    placeholder Secrets.
 7. Reloader restarts Dex, OAuth2-proxy with real secrets.
+8. Flux deploys `apps` -> upbound-provider-vault creates the rest of
+   OpenBao's configuration from `k8s/providers/hetzner/apps/openbao/`: the
+   apps' policies and sign-in roles, the Database secrets engine, and the
+   maintainer's sign-in through Dex.
 
-No manual steps required.
+No manual steps required, except in one case.
+
+> **If the `oidc` AuthBackend never becomes Ready** and its error says the
+> path is already in use: the provider enabled the sign-in method but could
+> not write its config, usually because Dex's discovery URL was not reachable
+> yet. The provider reads a method without config as missing, so it keeps
+> trying to enable it again, and the `apps` layer's health check fails. Once
+> `https://dex.<domain>` answers, disable the empty method once with an admin
+> token (`bao auth disable oidc`). The provider then creates it again with its
+> config, and the `admin` role after it. #7359 tracks a fix that needs no
+> manual step.
 
 > **Note**: The Docker provider's platform CA key pair is not stored in
 > OpenBao. cert-manager auto-generates it via a self-signed CA Certificate

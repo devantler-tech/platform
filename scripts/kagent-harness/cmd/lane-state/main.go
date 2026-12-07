@@ -42,9 +42,11 @@ func main() {
 func run(ctx context.Context, address string, args []string, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 	runTurn := runClaude
 	var canary *apiCanary
-	codex, signInOrigin := false, ""
+	codex, session, signInOrigin := false, false, ""
 	if len(args) > 0 {
 		switch args[0] {
+		case "--session":
+			runTurn, args, session = runSession, args[1:], true
 		case "--codex-stdio":
 			runTurn, args, codex = runCodex, args[1:], true
 			if len(args) > 0 && args[0] == "--sign-in" {
@@ -69,7 +71,10 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 			args = args[1:]
 		}
 	}
-	if len(args) == 0 {
+	switch {
+	case session && len(args) != 0:
+		return errors.New("a session runs no harness command")
+	case !session && len(args) == 0:
 		return errors.New("missing harness command")
 	}
 	store, err := newStore(address)

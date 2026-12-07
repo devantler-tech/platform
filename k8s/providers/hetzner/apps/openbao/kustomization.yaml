@@ -52,3 +52,18 @@ resources:
   - auth-backend-role-umami-db-rotated.yaml
   - auth-backend-role-umami-db-rotator.yaml
   - auth-backend-role-wedding-app.yaml
+  # The Database secrets engine that rotates Umami's PostgreSQL logins: its
+  # mount, the connection with the administrator password it uses, and the
+  # three static roles. Each is also granted, by path, in the Job's
+  # `openbao-crossplane` policy; the same test keeps the two lists equal.
+  - mount-database.yaml
+  - external-secret-umami-db-superuser.yaml
+  - secret-backend-connection-umami-postgres.yaml
+  - secret-backend-static-role-umami.yaml
+  - secret-backend-static-role-umami-blue.yaml
+  - secret-backend-static-role-umami-green.yaml
+  # The maintainer's sign-in through Dex: the OIDC method and its one role.
+  # Each OpenBao path they write is also granted in the Job's
+  # `openbao-crossplane` policy; the same test keeps the two lists equal.
+  - auth-backend-oidc.yaml
+  - auth-backend-role-oidc-admin.yaml

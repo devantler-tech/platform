@@ -14,7 +14,8 @@
 # - kubectl for the lane's read-only cluster view.
 #
 # The final stages supply the runtime-specific settings. Claude's native harness
-# is rebuilt with scheduler proof. Coding CLIs stay at their pinned versions.
+# is rebuilt with scheduler proof, and kagent's own native harness with the role
+# lane. Coding CLIs stay at their pinned versions.
 
 # kubectl, from the image the platform's own jobs and the cluster-reader proxy
 # run, pinned by digest.
@@ -30,12 +31,13 @@ WORKDIR /src
 COPY cmd/lane-state/ ./lane-state/
 RUN CGO_ENABLED=0 go build -trimpath -o /lane-state \
     ./lane-state/api_canary.go ./lane-state/archive.go ./lane-state/bindings.go ./lane-state/codex.go \
-    ./lane-state/main.go ./lane-state/signin.go ./lane-state/store.go
+    ./lane-state/main.go ./lane-state/session.go ./lane-state/signin.go ./lane-state/store.go
 
-FROM go AS native-claude
+FROM go AS kagent-source
 
-# Use the controller publisher's source revision so the two binaries agree on
-# the scheduled invocation protocol. The 1.0.0 and 1.0.1 Claude harness sources match.
+# Use the controller publisher's source revision so the binaries agree with it on
+# the scheduled invocation protocol. The 1.0.0 and 1.0.1 Claude harness sources
+# match, and the native harness is the one the 1.0.1 golang-adk image runs.
 ARG KAGENT_SOURCE_REVISION=558e3d761d8ed2b0d23bfef1867a9d1915210121
 # hadolint ignore=DL3018
 RUN apk add --no-cache git
@@ -43,10 +45,21 @@ RUN git init -q /upstream && \
     git -C /upstream fetch -q --depth 1 https://github.com/kagent-dev/kagent.git "${KAGENT_SOURCE_REVISION}" && \
     git -C /upstream checkout -q FETCH_HEAD && \
     test "$(git -C /upstream rev-parse HEAD)" = "${KAGENT_SOURCE_REVISION}"
-COPY scheduled-invocation.patch /tmp/scheduled-invocation.patch
 WORKDIR /upstream/go
+
+FROM kagent-source AS native-claude
+COPY scheduled-invocation.patch /tmp/scheduled-invocation.patch
 RUN git -C /upstream apply --unidiff-zero --whitespace=error-all /tmp/scheduled-invocation.patch && \
     CGO_ENABLED=0 go build -trimpath -o /kagent-claude ./harness/claude/cmd
+
+# The native harness, rebuilt so an Agent bound to a role store runs as its role
+# with the role's memory held for each turn. The lane package is copied into
+# kagent's module, so it builds with the A2A SDK kagent pins.
+FROM kagent-source AS native-lane
+COPY native-lane.patch /tmp/native-lane.patch
+COPY lane/ ./adk/internal/lane/
+RUN git -C /upstream apply --whitespace=error-all /tmp/native-lane.patch && \
+    CGO_ENABLED=0 go build -trimpath -o /kagent-native ./adk/cmd
 
 # ksail and the Flux CLI from their own release images, pinned by digest;
 # Renovate moves them. Both binaries are static, so they run on Alpine.
@@ -102,8 +115,14 @@ COPY --from=kubectl /usr/bin/kubectl /usr/local/bin/kubectl
 FROM ghcr.io/kagent-dev/kagent/golang-adk@sha256:d3b1151d39c529a6f921a58a995ff699963012001d2e5075f69bf613abebc24d AS native
 
 USER 0
+# The rebuilt harness takes the base image's place at its entrypoint, and runs
+# lane-state for each turn of an Agent bound to a role store.
+COPY --from=native-lane /kagent-native /app
+COPY --from=native-lane /upstream/LICENSE /usr/share/licenses/kagent/LICENSE
+COPY --chmod=0644 NATIVE-HARNESS-NOTICE /usr/share/licenses/kagent/IMAGE-NOTICE
 COPY --from=tools /usr/local/ /usr/local/
 RUN --mount=type=bind,source=install-tools.sh,target=/tmp/install-tools.sh sh /tmp/install-tools.sh
+COPY --from=go /lane-state /usr/local/bin/lane-state
 # The read-only cluster view, as in the Claude image. The file holds no credential:
 # a run reaches the view only when its egress policy names it.
 RUN install -d -m 0755 /opt/kagent-lane

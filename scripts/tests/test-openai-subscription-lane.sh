@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# Prove the OpenAI subscription lane's limits (devantler-tech/monorepo#4853).
+#
+# 1. Its rendered manifests: both roles' Agents on the provider's template and the OpenAI providers'
+#    shared harness, a model with no address and a key that is none, the plan's addresses without a
+#    credential, each role's own store, and a sign-in store kagent cannot read.
+# 2. The sign-in store, in its own images: the seed step takes a new sign-in once and never puts back
+#    one it took before, and lane-state's sign-in client restores, refreshes and saves the sign-in
+#    against the store as it runs, with no credential.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+agents="${root}/k8s/providers/hetzner/infrastructure/agents"
+lane="${agents}/openai-subscription"
+# An explicit template also makes BSD mktemp honor a Docker-visible TMPDIR.
+work="$(mktemp -d "${TMPDIR:-/tmp}/openai-subscription-lane.XXXXXX")"
+containers=()
+completed=0
+# Remove everything on exit, and fail any exit that did not reach the final PASS.
+cleanup() {
+  local name
+  for name in "${containers[@]}"; do
+    docker rm -f "${name}" >/dev/null 2>&1 || true
+  done
+  rm -rf "${work}"
+  if [[ "${completed}" != 1 ]]; then
+    printf 'FAIL: OpenAI subscription lane: aborted before completion\n' >&2
+    exit 1
+  fi
+}
+trap cleanup EXIT
+# Print one failure reason and stop.
+fail() {
+  printf 'FAIL: OpenAI subscription lane: %s\n' "$1" >&2
+  exit 1
+}
+for tool in curl docker go jq kubectl yq; do
+  command -v "${tool}" >/dev/null || fail "${tool} is required"
+done
+
+kubectl kustomize "${lane}" >"${work}/rendered.yaml"
+kubectl kustomize "${agents}" >"${work}/catalog.yaml"
+# Print one rendered object, by kind and name, as JSON.
+object() { kind="$1" name="$2" yq -o=json -I=0 'select(.kind == strenv(kind) and .metadata.name == strenv(name))' "${work}/rendered.yaml"; }
+# The same from the whole agent catalog.
+shared() { kind="$1" name="$2" yq -o=json -I=0 'select(.kind == strenv(kind) and .metadata.name == strenv(name))' "${work}/catalog.yaml"; }
+# Fail unless a jq condition holds for the object on standard input.
+holds() {
+  local reason="$1" condition="$2"
+  shift 2
+  jq -e "$@" "${condition}" >/dev/null || fail "${reason}"
+}
+store=http://openai-sign-in.kagent-credentials.svc.cluster.local:8080
+
+[[ "$(yq -N '.kind + "/" + .metadata.name' "${work}/rendered.yaml" | sort | paste -sd ' ' -)" == 'Agent/agent-improver-openai-subscription Agent/agentic-engineer-openai-subscription AgentTemplate/openai-subscription CiliumNetworkPolicy/allow-openai-sign-in Deployment/openai-sign-in EgressPolicy/openai-sign-in ModelConfig/openai-subscription PersistentVolumeClaim/openai-sign-in Service/openai-sign-in' ]] ||
+  fail 'the lane has another object than its Agents, template, model, plan addresses and sign-in store'
+
+# The model names no address, so a run reaches no per-token endpoint of its own, and its key is none.
+object ModelConfig openai-subscription | holds 'the model has an address or a key that could be real' '
+  .metadata.namespace == "agentic-engineer" and .spec == {"provider": "OpenAI", "model": "gpt-6.2-sol",
+    "apiKeySecret": "model-placeholder", "apiKeySecretKey": "api-key",
+    "openAI": {"apiFormat": "responses"}}'
+placeholder="$(yq -o=json -I=0 '.spec' "${agents}/claude-api/external-secret-model-placeholder.yaml")"
+holds 'the key kagent requires is not a random one' '.dataFrom[0].sourceRef.generatorRef.kind == "Password" and (has("data") | not) and (has("secretStoreRef") | not)' <<<"${placeholder}"
+# The template is the OpenAI API's with the subscription's model: the same context and native package.
+api_template="$(shared AgentTemplate openai-api)"
+# shellcheck disable=SC2016 # $api is a jq argument.
+object AgentTemplate openai-subscription | holds 'the template differs from the API one in more than its model' '
+  .spec.modelConfig == {"name": "openai-subscription"} and (.spec | del(.modelConfig)) == ($api.spec | del(.modelConfig))
+  and .spec.systemPromptFrom == {"name": "agent-context", "key": "system-prompt"}
+' --argjson api "${api_template}"
+# The plan's addresses, reached with the sign-in the run holds: the gateway adds nothing.
+# shellcheck disable=SC2016 # $store is a jq argument.
+object EgressPolicy openai-sign-in | holds 'the plan or its store is reached another way, or with a credential' \
+  '.metadata.namespace == "agentic-engineer" and .spec == {"destinations": [{"origin": $store}, {"origin": "https://chatgpt.com"}, {"origin": "https://auth.openai.com"}]}' \
+  --arg store "${store}"
+# Both roles share the template and the harness, each reaches only its own role store, and neither
+# reaches the API's model proxy.
+for role in agentic-engineer agent-improver; do
+  # shellcheck disable=SC2016 # $state is a jq argument.
+  object Agent "${role}-openai-subscription" | holds "${role} does not use the shared template and harness, or reaches another store" '
+    .metadata.namespace == "agentic-engineer" and (.spec | keys == ["egressPolicyRefs", "harnessRef", "template"])
+    and .spec.template == {"ref": {"name": "openai-subscription"}} and .spec.harnessRef == {"name": "openai"}
+    and .spec.egressPolicyRefs == [{"name": "openai-sign-in"}, {"name": "github"}, {"name": "cluster-reader"}, {"name": $state}]
+  ' --arg state "${role}-lane-store"
+done
+# Only the subscription's Agents name its sign-in, and every policy an Agent names is in the catalog.
+yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' "${work}/catalog.yaml" |
+  jq -se '
+    (map(select(.kind == "EgressPolicy") | .metadata.name)) as $policies |
+    ([.[] | select(.kind == "Agent" and any(.spec.egressPolicyRefs[]; .name == "openai-sign-in")) | .metadata.name] | sort)
+      == ["agent-improver-openai-subscription", "agentic-engineer-openai-subscription"] and
+    all(.[] | select(.kind == "Agent" and (.metadata.name | endswith("-openai-subscription"))); all(.spec.egressPolicyRefs[].name; IN($policies[])))
+  ' >/dev/null || fail 'another Agent names the sign-in, or an Agent names a policy the catalog lacks'
+
+# The shared harness gives each OpenAI Agent its role's store, and the subscription's its sign-in.
+(cd "${root}" && go build -o "${work}/lane-state" ./scripts/kagent-harness/cmd/lane-state)
+bindings="$(shared Harness openai | jq -er '.spec.env[] | select(.name == "LANE_MEMORY_STORE_BINDINGS").value')"
+for agent in agentic-engineer-openai-api agent-improver-openai-api agentic-engineer-openai-subscription agent-improver-openai-subscription; do
+  role="${agent%-openai-*}"
+  want="${role} http://${role}-lane-store.agentic-engineer.svc.cluster.local:8080"
+  [[ "${agent}" == *-subscription ]] && want="${want} ${store}"
+  got="$(OTEL_RESOURCE_ATTRIBUTES="gen_ai.main_agent.id=agentic-engineer/${agent}" LANE_MEMORY_STORE_BINDINGS="${bindings}" \
+    "${work}/lane-state" --resolve-binding)" || fail "the harness has no valid binding for ${agent}"
+  [[ "${got}" == "${want}" ]] || fail "${agent} resolves to '${got}', not '${want}'"
+done
+
+# kagent may read every Secret of the lane's namespace, so the sign-in and its store are in another.
+for kind in Deployment Service PersistentVolumeClaim CiliumNetworkPolicy; do
+  [[ "$(yq "select(.kind == \"${kind}\").metadata.namespace" "${work}/rendered.yaml")" == kagent-credentials ]] ||
+    fail "the store's ${kind} is not in kagent-credentials"
+done
+# The sign-in's External Secret is rendered only once the maintainer has stored the
+# sign-in (README.md): one without its value would hold up production deploys.
+yq -o=json -I=0 . "${lane}/external-secret-sign-in.yaml" | holds 'the sign-in comes from elsewhere, or goes elsewhere' '
+  .metadata.namespace == "kagent-credentials" and .spec == {"refreshInterval": "10m",
+  "secretStoreRef": {"kind": "ClusterSecretStore", "name": "openbao"}, "target": {"name": "openai-sign-in", "creationPolicy": "Owner"},
+  "data": [{"secretKey": "auth.json", "remoteRef": {"key": "apps/kagent/openai-sign-in", "property": "auth.json"}}]}'
+object PersistentVolumeClaim openai-sign-in | holds 'removing the store from Git would delete the sign-in, or backups would copy it' \
+  '.metadata.annotations["kustomize.toolkit.fluxcd.io/prune"] == "disabled"
+  and .metadata.labels["velero.io/exclude-from-backup"] == "true"'
+object CiliumNetworkPolicy allow-openai-sign-in | holds 'something but the egress gateway reaches the store, or it connects out' '
+  .spec.endpointSelector == {"matchLabels": {"app.kubernetes.io/name": "openai-sign-in"}}
+  and .spec.enableDefaultDeny == {"ingress": true, "egress": true} and (.spec | has("egress") | not)
+  and .spec.ingress == [{"fromEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "ate-system", "app": "atenet-egress"}}],
+    "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}]}]'
+object Deployment openai-sign-in | holds 'the store asks for a credential, serves the seed record, misses its seed, or is backed up' '
+  .metadata.annotations["reloader.stakater.com/auto"] == "true" and .spec.strategy == {"type": "Recreate"}
+  and .spec.template.metadata.annotations["backup.velero.io/backup-volumes-excludes"] == "data"
+  and (.spec.template.spec.containers | length) == 1 and (.spec.template.spec.initContainers | map(.name)) == ["seed"]
+  and (.spec.template.spec.containers[0].args[0:4] == ["serve", "webdav", "/data/store", "--addr=:8080"])
+  and all(.spec.template.spec.containers[0].args[]; test("htpasswd|--user|--pass") | not)
+  and any(.spec.template.spec.volumes[]; .name == "seed" and .secret.secretName == "openai-sign-in" and .secret.optional == true)
+  and any(.spec.template.spec.volumes[]; .name == "data" and .persistentVolumeClaim.claimName == "openai-sign-in")'
+# Only the lane, the shared harness and the OpenBao rule that projects the record name the store.
+outside="$(grep -rlF 'openai-sign-in' "${root}/k8s" | grep -v -e "^${lane}/" -e "^${agents}/harness-openai.yaml$" \
+  -e "^${root}/k8s/providers/hetzner/apps/openbao/policy-app-kagent-readonly.yaml$" || true)"
+[[ -z "${outside}" ]] || fail "something outside the lane names the sign-in store: ${outside}"
+
+# The store in its own images. The seed step runs as the store's pod runs it.
+deployment="$(object Deployment openai-sign-in)"
+seed_image="$(jq -er '.spec.template.spec.initContainers[0].image' <<<"${deployment}")"
+seed_script="$(jq -er '.spec.template.spec.initContainers[0].args[0]' <<<"${deployment}")"
+store_image="$(jq -er '.spec.template.spec.containers[0].image' <<<"${deployment}")"
+store_args=()
+while IFS= read -r arg; do store_args+=("${arg}"); done < <(jq -er '.spec.template.spec.containers[0].args[]' <<<"${deployment}")
+mkdir -p "${work}/data" "${work}/seed" "${work}/memory" "${work}/codex-home"
+seed() {
+  # The pod mounts the Secret read-only for its owner and group (defaultMode 0440).
+  # Rewritten in place: a new file behind the bind mount can read as missing in the container.
+  [[ ! -e "${work}/seed/auth.json" ]] || chmod 0640 "${work}/seed/auth.json"
+  printf '%s' "$1" >"${work}/seed/auth.json"
+  chmod 0440 "${work}/seed/auth.json"
+  docker run --rm --user "$(id -u):$(id -g)" --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --mount "type=bind,src=${work}/data,dst=/data" --mount "type=bind,src=${work}/seed,dst=/seed,readonly" \
+    "${seed_image}" /bin/sh -ec "${seed_script}" >/dev/null
+}
+# Test values in the shape of a Codex sign-in; none is a real credential.
+first='{"tokens":{"access_token":"first","refresh_token":"first-refresh"}}'
+refreshed='{"tokens":{"access_token":"refreshed","refresh_token":"refreshed-refresh"}}'
+second='{"tokens":{"access_token":"second","refresh_token":"second-refresh"}}'
+seed "${first}"
+[[ "$(cat "${work}/data/store/sign-in/auth.json")" == "${first}" ]] || fail 'the seed step did not take the first sign-in'
+[[ ! -e "${work}/data/store/seeded-sha" && -s "${work}/data/seeded-sha" ]] || fail 'the seed record is missing or within the runs'\'' reach'
+[[ "$(find "${work}/data/store/sign-in/auth.json" -perm 600)" != '' ]] || fail 'the seeded sign-in is not private'
+
+# Start a store and print its address. It runs in a command substitution, so the caller registers
+# the container for cleanup.
+serve() {
+  local name="$1" data="$2"
+  shift 2
+  docker run -d --name "${name}" --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp --cap-drop ALL \
+    --security-opt no-new-privileges --mount "type=bind,src=${data},dst=/data" -p 127.0.0.1::8080 \
+    "${store_image}" "$@" >/dev/null
+  local address='' attempt
+  for attempt in $(seq 1 30); do
+    address="$(docker port "${name}" 8080/tcp 2>/dev/null | head -n 1 || true)"
+    if [[ -n "${address}" ]] &&
+      [[ "$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' -X OPTIONS "http://${address}/" 2>/dev/null || true)" == 200 ]]; then
+      printf 'http://%s' "${address}"
+      return
+    fi
+    sleep 1
+  done
+  fail "the store ${name} did not answer after ${attempt} tries: $(docker logs "${name}" 2>&1 | tail -c 600)"
+}
+suffix="$$-${RANDOM}"
+containers+=("openai-sign-in-${suffix}" "openai-memory-${suffix}")
+sign_in_url="$(serve "openai-sign-in-${suffix}" "${work}/data" "${store_args[@]}")"
+memory_url="$(serve "openai-memory-${suffix}" "${work}/memory" serve webdav /data --addr=:8080)"
+# The store asks for no credential, and takes the placeholder lane-state always sends.
+[[ "$(curl -sS -o /dev/null -w '%{http_code}' -H 'Authorization: Basic kagent-credential-injected' "${sign_in_url}/sign-in/auth.json")" == 200 ]] ||
+  fail 'the store refuses the placeholder the gateway passes on'
+# A stand-in for Codex: it finds the stored sign-in, refreshes it in place and completes its turn.
+cat >"${work}/codex.sh" <<CODEX
+IFS= read -r request
+test "\$(cat "\$CODEX_HOME/auth.json")" = '${first}'
+printf '%s' '${refreshed}' >"\$CODEX_HOME/auth.json"
+printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"turn":{"id":"main"}}}' \
+  '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"root","turn":{"id":"main","status":"completed"}}}'
+CODEX
+start='{"jsonrpc":"2.0","id":3,"method":"turn/start","params":{"threadId":"root","input":[]}}'
+output="$(CODEX_HOME="${work}/codex-home" "${work}/lane-state" "${memory_url}" --codex-stdio --sign-in "${sign_in_url}" \
+  /bin/sh -e "${work}/codex.sh" <<<"${start}")" || fail 'the sign-in run failed against the store'
+[[ "${output}" == *'"status":"completed"'* ]] || fail 'the sign-in run did not report its completed turn'
+[[ "$(cat "${work}/data/store/sign-in/auth.json")" == "${refreshed}" ]] || fail 'the refreshed sign-in was not saved to the store'
+[[ ! -e "${work}/codex-home/auth.json" ]] || fail 'the run left the sign-in in its files'
+
+# A restart with the same seed keeps the sign-in the run refreshed; a new login replaces it.
+seed "${first}"
+[[ "$(cat "${work}/data/store/sign-in/auth.json")" == "${refreshed}" ]] || fail 'a restart put back a sign-in a run had already spent'
+seed "${second}"
+[[ "$(cat "${work}/data/store/sign-in/auth.json")" == "${second}" ]] || fail 'a new login did not replace the stored sign-in'
+
+grep -Fq 'bash scripts/tests/test-openai-subscription-lane.sh' "${root}/.github/workflows/ci.yaml" ||
+  fail 'CI does not run this test'
+
+completed=1
+printf 'PASS: OpenAI subscription lane\n'

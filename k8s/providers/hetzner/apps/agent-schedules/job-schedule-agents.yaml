@@ -2,8 +2,8 @@
 # The schedules of every provider's Agentic Engineer and Agent Improver Agents but
 # the API-credit lane's (job-schedule.yaml), through the reconciler
 # (kustomization.yaml): for each provider an Agentic Engineer run every three hours
-# and two Agent Improver runs a day. A subscription run starts only while its
-# switch issue is open (infrastructure/agents/claude-subscription).
+# and two Agent Improver runs a day. A Claude subscription run starts only while
+# its switch issue is open (infrastructure/agents/claude-subscription).
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -78,6 +78,11 @@ spec:
             # cost, halfway between the subscription's runs: both providers'
             # Agents of a role share its memory, and a run waits while the
             # other holds it.
+            # The OpenAI subscription takes the third slot of each three hours,
+            # between the other two providers' Engineer runs, and its Improver
+            # runs halfway between its Engineer runs, because both its Agents hold
+            # the plan's one sign-in for a whole run. Both stay paused until the
+            # maintainer has stored the sign-in and the plan's limits have reset.
             # "absent" deletes a schedule whose Agent was replaced: the
             # reconciler never moves one to another Agent.
             - name: SCHEDULE_ENTRIES
@@ -89,6 +94,8 @@ spec:
                 agent-improver-claude-subscription|agent-improver-claude-subscription|0 6,18 * * *|false
                 agentic-engineer-openai-api|agentic-engineer-openai-api|20 2,5,8,11,14,17,20,23 * * *|false
                 agent-improver-openai-api|agent-improver-openai-api|0 9,21 * * *|false
+                agentic-engineer-openai-subscription|agentic-engineer-openai-subscription|35 1,4,7,10,13,16,19,22 * * *|true
+                agent-improver-openai-subscription|agent-improver-openai-subscription|5 3,15 * * *|true
             - name: JOB_UID
               valueFrom:
                 fieldRef:

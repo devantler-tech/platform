@@ -29,3 +29,5 @@ resources:
   # Weekly blue/green rotation of Umami's DB login (#4107).
   - openbao/db-rotation/
   - openbao/seed/
+  # Velero's reader for its next backup location (needs controllers/velero/).
+  - velero/

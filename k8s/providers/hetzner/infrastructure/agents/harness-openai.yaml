@@ -5,7 +5,9 @@
 # policies, so the providers need no harness of their own. The wrapper finds each
 # run's Agent in the identity kagent stamps on it, and from
 # LANE_MEMORY_STORE_BINDINGS that Agent's role and the role's store, the one
-# every provider of the role shares (role-stores/).
+# every provider of the role shares (role-stores/). A subscription Agent's entry
+# also names its sign-in store: the run holds that sign-in for the whole run and
+# uses it in place of the API's provider (openai-subscription/).
 #
 # GH_TOKEN is a placeholder, not a credential: gh sends it in the Authorization
 # header and Substrate's gateway replaces it with the role's GitHub token.
@@ -17,7 +19,7 @@ metadata:
 spec:
   codex: {}
   workload:
-    image: ghcr.io/devantler-tech/platform-kagent-codex-harness@sha256:273e7500e543684ea4e12b80437000a389a37f202d3763a894998733e8b21f9f
+    image: ghcr.io/devantler-tech/platform-kagent-codex-harness@sha256:388922f272d05ab39f9361f1559e0b95a550b58fc24e251812a6d8af5806cdc2
   substrate:
     workerPoolRef:
       name: agent-workers
@@ -32,5 +34,7 @@ spec:
       value: >-
         [
           {"agent":"agentic-engineer/agentic-engineer-openai-api","role":"agentic-engineer","origin":"http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080"},
-          {"agent":"agentic-engineer/agent-improver-openai-api","role":"agent-improver","origin":"http://agent-improver-lane-store.agentic-engineer.svc.cluster.local:8080"}
+          {"agent":"agentic-engineer/agent-improver-openai-api","role":"agent-improver","origin":"http://agent-improver-lane-store.agentic-engineer.svc.cluster.local:8080"},
+          {"agent":"agentic-engineer/agentic-engineer-openai-subscription","role":"agentic-engineer","origin":"http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080","signIn":"http://openai-sign-in.kagent-credentials.svc.cluster.local:8080"},
+          {"agent":"agentic-engineer/agent-improver-openai-subscription","role":"agent-improver","origin":"http://agent-improver-lane-store.agentic-engineer.svc.cluster.local:8080","signIn":"http://openai-sign-in.kagent-credentials.svc.cluster.local:8080"}
         ]
