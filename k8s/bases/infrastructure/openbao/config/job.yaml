@@ -1334,6 +1334,12 @@ spec:
               path "sys/policies/acl/infra-github-broker" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/infra-healthchecks-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/infra-healthchecks-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/infra-unifi-readonly" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1398,6 +1404,9 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/github-broker" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/healthchecks" {
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/openbao-replacement-observer" {

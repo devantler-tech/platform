@@ -1,0 +1,34 @@
+# The healthchecks tenant's source: the deploy/ folder of
+# devantler-tech/healthchecks, which that repository's own cd.yaml publishes as
+# a signed OCI artifact on every release tag. It follows the newest stable
+# release (ADR 0019), so a check change reaches Healthchecks with no Platform
+# change.
+#
+# Trust is the signature, not a pin: the artifact must be keylessly signed by a
+# workflow directly in .github/workflows/ of devantler-tech/healthchecks on a
+# strict `v<semver>` release tag (ADR 0017). cosign's keyless verification
+# rejects multiple identity entries, so keep exactly one.
+#
+# Emergency pin: replace the range with one exact release (`semver: "1.2.3"`)
+# in a reviewed Platform change, and remove it once a fixed release exists.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: healthchecks
+  namespace: healthchecks
+  labels:
+    platform.devantler.tech/tenant-source: "true"
+spec:
+  interval: 1m
+  ref:
+    semver: ">=0.0.0"
+    # Stable releases only (`X.Y.Z`).
+    semverFilter: '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+  # No secretRef: the package is public and holds no secrets (the API key
+  # comes from OpenBao, see external-secret.yaml), so it is pulled anonymously.
+  url: oci://ghcr.io/devantler-tech/healthchecks/manifests
+  verify:
+    provider: cosign
+    matchOIDCIdentity:
+      - issuer: '^https://token\.actions\.githubusercontent\.com$'
+        subject: '^https://github\.com/devantler-tech/healthchecks/\.github/workflows/cd\.yaml@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$'
