@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"os/exec"
+	"path"
 	"reflect"
 	"regexp"
 	"slices"
@@ -98,14 +99,15 @@ func TestVeleroRecoveryReaderReadsOnlyItsTwoKeys(t *testing.T) {
 	if !reflect.DeepEqual(role, wantRole) {
 		t.Fatal("Velero's reader role must bind only its one ServiceAccount in the velero namespace and its exact policy")
 	}
-	// No other role or token role is given the policy.
-	carriers := regexp.MustCompile(`(?m)^.*(?:policies=|"token_policies":).*`+veleroRecoveryPolicy+`.*$`).FindAll(data, -1)
-	if len(carriers) != 1 || strings.TrimSpace(string(carriers[0])) != `"token_policies": ["`+veleroRecoveryPolicy+`"],` {
-		t.Fatalf("only Velero's reader role may carry %s, found %d grants", veleroRecoveryPolicy, len(carriers))
+	// No other role or token role is given the policy, and no other role binds
+	// the reader's ServiceAccount: outside comments, the Job names the policy
+	// only where it writes it and in the role above, and the ServiceAccount (the
+	// role's name too) only in that role's path and binding.
+	if found := mentions(data, veleroRecoveryPolicy); found != 2 {
+		t.Fatalf("the vault-config Job names %s %d times outside comments, want 2: its write and Velero's reader role", veleroRecoveryPolicy, found)
 	}
-	// No other role binds the reader's ServiceAccount name.
-	if bound := regexp.MustCompile(`(?m)^.*bound_service_account_names.*\b`+veleroRecoveryIdentity+`\b.*$`).FindAll(data, -1); len(bound) != 1 {
-		t.Fatalf("only Velero's reader role may bind %s, found %d roles", veleroRecoveryIdentity, len(bound))
+	if found := mentions(data, veleroRecoveryIdentity); found != 2 {
+		t.Fatalf("the vault-config Job names %s %d times outside comments, want 2: the role's path and its binding", veleroRecoveryIdentity, found)
 	}
 	// Crossplane also writes sign-in roles; none of them may carry the policy,
 	// bind the reader's identity or take over its role.
@@ -120,14 +122,16 @@ func TestVeleroRecoveryReaderReadsOnlyItsTwoKeys(t *testing.T) {
 	}
 }
 
-// renderLayer renders one Flux layer the way the static validation does.
-func renderLayer(t *testing.T, path string) []map[string]any {
+// renderLayer renders one Flux layer the way the static validation does. A
+// layer may render nothing (a test layer with no tests yet); the checks that
+// read the render count what they need, so an empty scan still fails them.
+func renderLayer(t *testing.T, layer string) []map[string]any {
 	t.Helper()
-	command := exec.Command("kubectl", "kustomize", path)
+	command := exec.Command("kubectl", "kustomize", layer)
 	command.Dir = repositoryRoot()
 	raw, err := command.Output()
 	if err != nil {
-		t.Fatalf("cannot render %s", path)
+		t.Fatalf("cannot render %s", layer)
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(raw))
 	var objects []map[string]any
@@ -136,33 +140,49 @@ func renderLayer(t *testing.T, path string) []map[string]any {
 		if err := decoder.Decode(&object); err == io.EOF {
 			break
 		} else if err != nil {
-			t.Fatalf("cannot decode the render of %s", path)
+			t.Fatalf("cannot decode the render of %s", layer)
 		}
 		objects = append(objects, object)
-	}
-	if len(objects) == 0 {
-		t.Fatalf("the render of %s is empty", path)
 	}
 	return objects
 }
 
-// productionLayers are the paths production's Flux Kustomizations apply on
-// Hetzner.
-var productionLayers = []string{
-	"k8s/providers/hetzner/bootstrap",
-	"k8s/providers/hetzner/infrastructure/controllers",
-	"k8s/providers/hetzner/infrastructure",
-	"k8s/providers/hetzner/apps",
-	"k8s/providers/hetzner/apps/github-broker/server",
-	"k8s/providers/hetzner/github-tokens",
-	"k8s/providers/hetzner/health",
+// productionRoot is what production's FluxInstance syncs. Its Flux
+// Kustomizations name, relative to k8s/, every other path production applies.
+const productionRoot = "k8s/clusters/prod"
+
+// productionLayers reads the paths from the Flux Kustomizations the production
+// root renders, so a layer added there is checked without a change here.
+func productionLayers(t *testing.T, root []map[string]any) []string {
+	t.Helper()
+	layers := []string{productionRoot}
+	for _, object := range root {
+		apiVersion, _ := object["apiVersion"].(string)
+		if kind, _, _ := identify(object); kind != "Kustomization" || !strings.HasPrefix(apiVersion, "kustomize.toolkit.fluxcd.io/") {
+			continue
+		}
+		spec, _ := object["spec"].(map[string]any)
+		source, _ := spec["sourceRef"].(map[string]any)
+		layer, _ := spec["path"].(string)
+		if source["name"] != "flux-system" || layer == "" || path.IsAbs(layer) || strings.HasPrefix(path.Clean(layer), "..") {
+			t.Fatalf("a production Flux Kustomization applies %q from %v, which this check cannot render", layer, source["name"])
+		}
+		layers = append(layers, path.Join("k8s", layer))
+	}
+	// The root names the bootstrap, controller, infrastructure and apps layers
+	// at least, so fewer means the paths were not read.
+	if len(layers) < 5 {
+		t.Fatalf("the production root names %d layers, want at least 4 besides itself", len(layers)-1)
+	}
+	return layers
 }
 
-// renderProduction renders every production layer.
+// renderProduction renders the production root and every layer it applies.
 func renderProduction(t *testing.T) []map[string]any {
 	t.Helper()
-	var objects []map[string]any
-	for _, layer := range productionLayers {
+	root := renderLayer(t, productionRoot)
+	objects := slices.Clone(root)
+	for _, layer := range productionLayers(t, root)[1:] {
 		objects = append(objects, renderLayer(t, layer)...)
 	}
 	return objects
@@ -188,13 +208,40 @@ func usesVeleroReader(object map[string]any) bool {
 	return kubernetes["role"] == veleroRecoveryRole || account["name"] == veleroRecoveryIdentity
 }
 
+// runsAs reports whether any serviceAccountName or serviceAccount field, at any
+// depth of an object (a pod template, a CronJob, Helm values), names identity.
+func runsAs(value any, identity string) bool {
+	switch typed := value.(type) {
+	case map[string]any:
+		for key, child := range typed {
+			if (key == "serviceAccountName" || key == "serviceAccount") && child == identity {
+				return true
+			}
+			if runsAs(child, identity) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range typed {
+			if runsAs(child, identity) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Production renders exactly one ServiceAccount of that name, in the velero
-// namespace, that nothing mounts, and one store that logs in only as it. No
-// other store in any layer, a ClusterSecretStore included, names the reader.
+// namespace, that nothing mounts or runs as, and one store that logs in only as
+// it. No other store in any layer, a ClusterSecretStore included, names the
+// reader.
 func TestVeleroRecoveryReaderHasOnlyItsOwnStore(t *testing.T) {
 	var identities, stores []map[string]any
 	for _, object := range renderProduction(t) {
 		kind, namespace, name := identify(object)
+		if runsAs(object, veleroRecoveryIdentity) {
+			t.Errorf("%s %s/%s runs as %s, which only External Secrets may request a token for", kind, namespace, name, veleroRecoveryIdentity)
+		}
 		if kind == "ServiceAccount" && name == veleroRecoveryIdentity {
 			identities = append(identities, object)
 		}
@@ -228,6 +275,19 @@ func TestVeleroRecoveryReaderHasOnlyItsOwnStore(t *testing.T) {
 	}
 }
 
+// openBaoKey returns the key a PushSecret's remoteKey writes through a store
+// with path "secret" and version "v2", as External Secrets v2.15.0's Vault
+// buildPath resolves it: a leading "secret/" is dropped, then a leading
+// "data/". Cleaning the result folds the other spellings of the same key, a
+// leading or doubled slash among them, so none of them escapes the check.
+func openBaoKey(remoteKey any) string {
+	key, _ := remoteKey.(string)
+	if rest, mounted := strings.CutPrefix(key, "secret/"); mounted {
+		key = strings.TrimPrefix(rest, "data/")
+	}
+	return strings.TrimPrefix(path.Clean("/"+key), "/")
+}
+
 // Every PushSecret production renders that writes under infrastructure/velero/
 // is create-only and leaves its value when removed, so nothing can replace a
 // repository password that backups were written with. Exactly one writes the
@@ -249,7 +309,7 @@ func TestNothingReplacesAStoredVeleroRepositoryPassword(t *testing.T) {
 		for _, entry := range data {
 			match, _ := entry.(map[string]any)["match"].(map[string]any)
 			remote, _ := match["remoteRef"].(map[string]any)
-			key, _ := remote["remoteKey"].(string)
+			key := openBaoKey(remote["remoteKey"])
 			if !strings.HasPrefix(key, "infrastructure/velero/") {
 				continue
 			}

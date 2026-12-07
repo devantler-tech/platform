@@ -36,6 +36,29 @@ func vaultConfigJob(t *testing.T) []byte {
 	return data
 }
 
+// mentions counts the places outside a comment line where the vault-config Job
+// names a policy, role or ServiceAccount, in any form: a JSON array on one line
+// or several, a key=value argument, a variable assignment. A check that wants a
+// name in exactly the places it inspects compares this count, so a grant it does
+// not parse still adds a mention and fails.
+func mentions(data []byte, name string) int {
+	outsideName := func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' && r != '-'
+	}
+	count := 0
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		for _, field := range strings.FieldsFunc(line, outsideName) {
+			if field == name {
+				count++
+			}
+		}
+	}
+	return count
+}
+
 func TestRecoveryCredentialReaderReadsOnlyItsKey(t *testing.T) {
 	data := vaultConfigJob(t)
 	extract := func(pattern string) string {
@@ -78,10 +101,15 @@ func TestRecoveryCredentialReaderReadsOnlyItsKey(t *testing.T) {
 	if !reflect.DeepEqual(role, wantRole) {
 		t.Fatal("the recovery credential role must bind only its namespaced identity and exact policy")
 	}
-	// No other role or token role is given the policy.
-	grants := regexp.MustCompile(`(?m)^.*(?:policies=|"token_policies":).*`+recoveryPolicy+`.*$`).FindAll(data, -1)
-	if len(grants) != 1 || strings.TrimSpace(string(grants[0])) != `"token_policies": ["`+recoveryPolicy+`"],` {
-		t.Fatalf("only the recovery credential role may carry %s, found %d grants", recoveryPolicy, len(grants))
+	// No other role or token role is given the policy, and no other role binds
+	// the reader's identity: outside comments, the Job names the policy only
+	// where it writes it and in the role above, and the identity only in that
+	// role's path and binding.
+	if found := mentions(data, recoveryPolicy); found != 2 {
+		t.Fatalf("the vault-config Job names %s %d times outside comments, want 2: its write and the recovery credential role", recoveryPolicy, found)
+	}
+	if found := mentions(data, recoveryIdentity); found != 2 {
+		t.Fatalf("the vault-config Job names %s %d times outside comments, want 2: the role's path and its binding", recoveryIdentity, found)
 	}
 	// Crossplane also writes sign-in roles; none of them may carry the policy,
 	// bind the reader's identity or take over its role.
