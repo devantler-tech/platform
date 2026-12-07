@@ -65,6 +65,59 @@ func sameName(name string) func(string) bool {
 	return func(other string) bool { return strings.EqualFold(other, name) }
 }
 
+// reachesUnder reports whether an OpenBao policy path can match any path below
+// prefix, which ends in "/". As in OpenBao, a "+" segment matches any one
+// segment and a trailing "*" matches any remainder, so the path reaches the
+// subtree when each of its segments agrees with prefix's as far as both go and
+// it goes past the prefix or ends in "*" there.
+func reachesUnder(path, prefix string) bool {
+	body, glob := strings.CutSuffix(path, "*")
+	want := strings.Split(strings.TrimSuffix(prefix, "/"), "/")
+	segments := strings.Split(body, "/")
+	for i, segment := range segments {
+		if i >= len(want) {
+			return true
+		}
+		if i == len(segments)-1 && glob {
+			return segment == "+" || strings.HasPrefix(want[i], segment)
+		}
+		if segment != "+" && segment != want[i] {
+			return false
+		}
+	}
+	return false
+}
+
+func TestReachesUnderFollowsOpenBaoPolicyPaths(t *testing.T) {
+	const prefix = "secret/data/recovery/"
+	for path, want := range map[string]bool{
+		"*":                                   true,
+		"secret/*":                            true,
+		"secret/data/*":                       true,
+		"secret/data/rec*":                    true,
+		"secret/data/+*":                      true,
+		"secret/data/recovery/":               true,
+		"secret/data/recovery/*":              true,
+		"secret/data/recovery/any-key":        true,
+		"secret/data/+/private":               true,
+		"secret/+/recovery/r2-credential":     true,
+		"+/+/+/+":                             true,
+		"secr*":                               true,
+		"secret/data/recovery":                false,
+		"secret/data/recovery*x":              false,
+		"secret/data/+":                       false,
+		"secret/data/infrastructure/backup/*": false,
+		"secret/metadata/recovery/*":          false,
+		"secret/data/reco/*":                  false,
+		"auth/token/lookup-self":              false,
+		"sys/storage/raft/snapshot":           false,
+	} {
+		if reachesUnder(path, prefix) != want {
+			t.Errorf("reachesUnder(%q, %q) must be %v", path, prefix, want)
+		}
+	}
+}
+
 func TestRecoveryCredentialReaderReadsOnlyItsKey(t *testing.T) {
 	data := vaultConfigJob(t)
 	extract := func(pattern string) string {
@@ -162,11 +215,8 @@ func TestNoOtherPolicyReachesTheRecoveryCredential(t *testing.T) {
 			continue
 		}
 		for _, api := range []string{"data", "metadata", "delete", "destroy", "undelete"} {
-			prefix := "secret/" + api + "/recovery/"
-			for _, key := range []string{prefix + strings.TrimPrefix(recoveryKey, "recovery/"), prefix + "any-key"} {
-				if covers(found.path, key) || strings.HasPrefix(found.path, prefix) {
-					t.Errorf("policy %s reaches %s through %s", found.policy, key, found.path)
-				}
+			if prefix := "secret/" + api + "/recovery/"; reachesUnder(found.path, prefix) {
+				t.Errorf("policy %s reaches keys under %s through %s", found.policy, prefix, found.path)
 			}
 		}
 	}
