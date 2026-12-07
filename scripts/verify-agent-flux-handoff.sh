@@ -72,7 +72,9 @@ inventory_owners() {
         # dry-run, or after apply during health checks. In either case, both
         # dependent roots must still report their common prior revision. This
         # evidence is only for an already unprotected object that still has
-        # its settled owner.
+        # its settled owner. The inventory of a failed root is the one Flux
+        # recorded last, which need not be that of the prior revision (see
+        # below); the caller requires the live owner and that inventory to agree.
         def prior_inventories_after_controller_failure:
           (map(.status.lastAppliedRevision) | unique) as $previous |
           $allow_apps_health_failure and $verified_production_source and ($previous | length) == 1 and
@@ -97,11 +99,19 @@ inventory_owners() {
             else
               .status.lastAttemptedRevision == $previous[0] and $ready.reason == "DependencyNotReady"
             end);
-        # A build or dry-run failure in infrastructure happens before apply and
-        # prune: Flux builds the manifests, substitutes their variables, then
-        # dry-runs and applies them. A build failure reports BuildFailed.
-        # The controller inventory can already be current while infrastructure
-        # and its apps dependent still describe their shared previous revision.
+        # Flux builds the manifests, substitutes their variables, then dry-runs
+        # and applies them, and records the inventory only after a successful
+        # apply. A build failure (BuildFailed) therefore changes nothing in the
+        # attempt that reports it, and a dry-run failure records no inventory,
+        # though it can follow an applied CRD and Namespace stage. Neither
+        # proves the inventory still describes the prior revision: an earlier
+        # attempt at this revision can have applied and pruned, then failed its
+        # health check, before the build of a retry failed on a substitution source
+        # that changed meanwhile. The inventory is still the one Flux diffs
+        # against next, so the caller, which compares the live owner of each object
+        # with it, holds either way. The controller inventory can already be
+        # current while infrastructure and its apps dependent still report
+        # their shared previous revision.
         def prior_inventories_after_infrastructure_dry_run:
           (map(select(.metadata.name != "infrastructure-controllers") | .status.lastAppliedRevision) | unique) as $previous |
           $allow_apps_health_failure and $verified_production_source and ($previous | length) == 1 and

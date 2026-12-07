@@ -197,7 +197,8 @@ case "${1}" in
                   .status.lastAppliedRevision=$prior
                 else . end
               elif $stage=="infrastructure" then
-                .spec.dependsOn=[{name:"infrastructure-controllers"}] |
+                .spec.dependsOn=(if $test=="blocked-infrastructure-no-dependency-protection" then []
+                  else [{name:"infrastructure-controllers"}] end) |
                 .status.lastAppliedRevision=$prior |
                 .status.lastAttemptedRevision=(if $test=="blocked-infrastructure-build-other-revision-protection"
                   then "latest@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
@@ -229,14 +230,19 @@ case "${1}" in
               "latest@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as $prior |
               .status.lastAppliedRevision=(if $test=="blocked-mixed-protection" and $stage=="infrastructure"
                 then $revision else $prior end) |
-              .status.lastAttemptedRevision=(if $stage=="infrastructure-controllers" then $revision else $prior end) |
+              .status.lastAttemptedRevision=(if $stage!="infrastructure-controllers" then $prior
+                elif $test=="blocked-controller-build-other-revision-protection"
+                then "latest@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                else $revision end) |
               .status.observedGeneration=1 |
               .status.conditions=[{type:"Ready",status:"False",
-                observedGeneration:(if $test=="blocked-stale-protection" and $stage=="apps" then 1 else 2 end),
+                observedGeneration:(if ($test=="blocked-stale-protection" and $stage=="apps") or
+                  ($test=="blocked-controller-build-stale-protection" and $stage=="infrastructure-controllers")
+                  then 1 else 2 end),
                 reason:(if $stage!="infrastructure-controllers" then "DependencyNotReady"
-                  elif $test=="blocked-controller-build-protection" then "BuildFailed"
+                  elif ($test|startswith("blocked-controller-build-")) then "BuildFailed"
                   else "ReconciliationFailed" end),
-                message:(if $stage=="infrastructure-controllers" and $test=="blocked-controller-build-protection"
+                message:(if $stage=="infrastructure-controllers" and ($test|startswith("blocked-controller-build-"))
                   then "post build failed for CronJob.v1.batch/example: envsubst error: variable not set (strict mode)"
                   elif $stage=="infrastructure-controllers" and $test!="blocked-non-dry-run-protection"
                   then "CronJob/test/example dry-run failed: admission denied" else "dependency is not ready" end)}] |
@@ -348,11 +354,12 @@ verify after-reconcile already-released-protection
 for bad in blocked-mixed-protection blocked-duplicate-protection blocked-stale-protection \
   blocked-unverified-protection blocked-non-dry-run-protection blocked-still-protected-protection \
   blocked-missing-store blocked-controller-health-no-healthy-protection \
+  blocked-controller-build-other-revision-protection blocked-controller-build-stale-protection \
   blocked-controller-health-stale-protection blocked-infrastructure-mixed-prior-protection \
   blocked-infrastructure-stale-controller-protection blocked-infrastructure-wrong-dependency-protection \
   blocked-infrastructure-not-dry-run-protection blocked-infrastructure-duplicate-protection \
   blocked-infrastructure-build-other-revision-protection blocked-infrastructure-build-stale-protection \
-  blocked-infrastructure-artifact-protection \
+  blocked-infrastructure-artifact-protection blocked-infrastructure-no-dependency-protection \
   blocked-infrastructure-still-protected-protection blocked-infrastructure-unverified-protection \
   blocked-infrastructure-missing-store; do
   if verify before-publish "${bad}"; then
