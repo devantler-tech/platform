@@ -30,7 +30,7 @@ WORKDIR /src
 COPY cmd/lane-state/ ./lane-state/
 RUN CGO_ENABLED=0 go build -trimpath -o /lane-state \
     ./lane-state/api_canary.go ./lane-state/archive.go ./lane-state/bindings.go ./lane-state/codex.go \
-    ./lane-state/main.go ./lane-state/signin.go ./lane-state/store.go
+    ./lane-state/main.go ./lane-state/session.go ./lane-state/signin.go ./lane-state/store.go
 
 FROM go AS native-claude
 
