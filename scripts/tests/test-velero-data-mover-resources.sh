@@ -127,6 +127,25 @@ if ! yq -o=json '.data["policy.yaml"] | from_yaml' "${volume_policy}" | jq -e '
   fail 'the nightly volume policy must skip only Pending claims, in its first rule'
 fi
 
+# The maintainer chose on 2026-12-07 to leave Coroot's ClickHouse telemetry out
+# of the nightly backup (#4869). Data and Keeper volumes go together, by the
+# labels the Coroot operator sets, and no other Coroot volume may be skipped:
+# Prometheus holds the metrics.
+if ! yq -o=json '.data["policy.yaml"] | from_yaml' "${volume_policy}" | jq -e '
+  def coroot($component): {
+    conditions: {pvcLabels: {
+      "app.kubernetes.io/component": $component,
+      "app.kubernetes.io/managed-by": "coroot-operator",
+      "app.kubernetes.io/part-of": "coroot"
+    }},
+    action: {type: "skip"}
+  };
+  .volumePolicies[1:3] == [coroot("clickhouse"), coroot("clickhouse-keeper")] and
+  ([.volumePolicies[] | select(.conditions.pvcLabels."app.kubernetes.io/part-of" == "coroot")] | length) == 2
+' >/dev/null; then
+  fail 'the nightly volume policy must skip exactly the Coroot ClickHouse data and Keeper volumes, right after the Pending rule'
+fi
+
 rendered_infrastructure="$(mktemp)"
 readonly rendered_infrastructure
 rendered_controllers="$(mktemp)"
