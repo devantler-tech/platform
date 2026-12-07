@@ -10,6 +10,10 @@ The production lock, artifact evidence checks, rollout guards and orphaned-objec
 
 Before it publishes, the deployment's agent handoff check (`scripts/verify-agent-flux-handoff.sh before-publish`) reads the Flux inventories. When the stranded revision keeps `apps` failing its health check, the check accepts `apps` in two states at the source revision: while it reports `HealthCheckFailed`, and while it retries that health check, because Flux records the inventory before either. It still refuses while a retry is applying, and at another revision or a stale generation. A recovery that reaches the check during the few seconds of a retry's apply stops before publishing, and the next attempt proceeds (#7347).
 
+The same holds one layer earlier. When the stranded revision keeps `infrastructure` failing its health check, `apps` waits for it and never attempts that revision. The check accepts this state when `infrastructure-controllers` is ready at the source revision, `infrastructure` reports either health-check state at that revision, and `apps` still reports `DependencyNotReady` on `infrastructure` at the revision both last applied. It refuses when `apps` has attempted the stranded revision, when `infrastructure` and `apps` name different prior revisions, when the source is not verified, and when the object is still listed by both layers.
+
+Kustomize-controller does not cancel a running health check when a new revision arrives. A recovery that publishes during one is applied when that check times out, at most 30 minutes later, so its own convergence wait can fail even though production recovers. Check the `infrastructure` layer's applied revision before starting another recovery.
+
 ## Hold production without wedging the deploy lane
 
 Never hold production with a required reviewer, or any other approval, on the `prod` environment.
