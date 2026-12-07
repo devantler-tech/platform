@@ -37,9 +37,10 @@ namespace (`k8s/bases/infrastructure/velero/`) logs in as the
 recovery bucket credential (`recovery/r2-credential`) and that location's
 generated repository password (`infrastructure/velero/repository`). Velero's
 current repository password stays at `infrastructure/velero/repo`, where its
-former PushSecret left it. No manifest writes that path any more, so it holds
-a value only while OpenBao is restored from a snapshot, never after OpenBao
-is re-initialised. Wedding's tenant-isolated destination uses a separate
+former PushSecret left it. No manifest writes or deletes that path any more:
+the running OpenBao keeps the value, a restore brings it back from any
+snapshot taken while it was there, and a re-initialised OpenBao has none.
+Wedding's tenant-isolated destination uses a separate
 `wedding-db-backups` bucket and credential, with
 `secret-wedding-db-backup-r2.enc.yaml`, the `seed-wedding-db-backup-r2`
 PushSecret, and the dedicated `apps/wedding-app/backup/r2` OpenBao path. The two
