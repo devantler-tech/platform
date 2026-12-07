@@ -53,8 +53,8 @@ lane too.
 
 ## Give it its sign-in
 
-Only the maintainer does this, on his own machine. Until then the store holds no sign-in and every run of
-these Agents fails before Codex starts.
+Only the maintainer does this, on his own machine. Without it the store holds no sign-in and every run of
+these Agents fails before Codex starts. The first sign-in was stored on 7 December 2026.
 
 1. Check in the ChatGPT account that no paid Codex credits can be bought automatically.
 2. In a terminal: `export CODEX_HOME="$(mktemp -d)"` and `codex login`, and approve it in the browser.
@@ -62,21 +62,22 @@ these Agents fails before Codex starts.
    `auth.json`. Never paste it anywhere else.
 4. Delete the folder (`rm -rf "$CODEX_HOME"`), and never use that copy again: the store's copy is the only one,
    and two copies that refresh apart end each other.
-5. Say that it is there. The External Secret that brings it into the cluster
-   ([external-secret-sign-in.yaml](external-secret-sign-in.yaml)) joins [kustomization.yaml](kustomization.yaml)
-   then, not before: one without its value would hold up production deploys.
-6. Once the Secret `openai-sign-in` is in `kagent-credentials`, restart the store:
-   `kubectl -n kagent-credentials rollout restart deployment openai-sign-in`. Reloader restarts it when the
-   sign-in changes, but not for the first one, whose Secret is new. Then unpause the schedules once the
-   plan's limits allow.
 
-A new sign-in follows steps 1 to 4. The store takes it at its next restart, which Reloader starts within
-about ten minutes.
+The External Secret ([external-secret-sign-in.yaml](external-secret-sign-in.yaml)) brings a new sign-in into the
+Secret `openai-sign-in` in `kagent-credentials` within ten minutes. Reloader then restarts the store, which takes
+it. Reloader restarts the store when the Secret changes, but not when it is created, so when the Secret is new
+(the first sign-in, or the first after *End the sign-in*), restart the store by hand once the Secret is there:
+`kubectl -n kagent-credentials rollout restart deployment openai-sign-in`.
+
+After *End the sign-in*, the External Secret goes back into [kustomization.yaml](kustomization.yaml) only after
+step 4: one without its value would hold up production deploys.
 
 ## End the sign-in
 
 1. Pause the schedules, as under *Stop it*.
-2. Delete the External Secret `openai-sign-in` in `kagent-credentials` and take it out of Git: Flux keeps
-   an External Secret that leaves Git, and it would make the Secret again. Then delete the Secret
-   `openai-sign-in`, the store's copy (`sign-in/auth.json` on its volume) and the value in OpenBao.
+2. Take the External Secret out of [kustomization.yaml](kustomization.yaml) first: while it is in Git, Flux puts
+   back one that is deleted. Once that is deployed, delete the External Secret `openai-sign-in` in
+   `kagent-credentials`, which Flux keeps when it leaves Git and which would make the Secret again. Then delete
+   the Secret `openai-sign-in` if it is still there, the store's copy (`sign-in/auth.json` on its volume) and the
+   value in OpenBao.
 3. In the ChatGPT account, sign out of all sessions.
