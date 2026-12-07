@@ -113,6 +113,12 @@ jq -es '
   fail "the schedules Job lost a schedule, its Agent, its name, its create request, its prompt or its unlimited run: ${schedules_entries}"
 jq -es 'map(.name) | length == (unique | length)' <<<"${schedules_entries}" >/dev/null ||
   fail 'two schedules share a name'
+# Every Agent in the catalog has a schedule, and every schedule an Agent there.
+catalog_agents="$(kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents" |
+  yq -N 'select(.kind == "Agent" and .metadata.namespace == "agentic-engineer") | .metadata.name' | sort)"
+[[ -n "${catalog_agents}" ]] || fail 'the agents catalog renders no Agent'
+[[ "$(jq -r 'select(.paused != "absent") | .agent' <<<"${schedules_entries}" | sort)" == "${catalog_agents}" ]] ||
+  fail "the schedules and the catalog's Agents differ: ${catalog_agents//$'\n'/ }"
 # kagent requires five cron fields and a fixed IANA zone, and a schedule is paused, running or absent.
 jq -es 'all(.[]; (.schedule | test("^[^ ]+( [^ ]+){4}$")) and (.paused | IN("true", "false", "absent")) and
   .zone != "" and .zone != "Local")' <<<"${schedules_entries}" >/dev/null ||
@@ -470,15 +476,16 @@ grep -Fq 'bash scripts/tests/test-agentic-engineer-schedule.sh' "${root}/.github
   fail 'CI does not run this test'
 
 # Every schedule belongs to the one caller the Job uses: it mounts no Kubernetes token, and its
-# script sends no credential (the header check above).
+# script sends no credential.
 jq -e '
   .spec.template.spec |
   .serviceAccountName == "schedule" and .automountServiceAccountToken == false and
   all(.volumes[]; has("projected") | not) and
   ([.containers[].name] == ["schedule"])
 ' <<<"${schedules_job}" >/dev/null || fail 'the schedules Job mounts a token or runs another container'
-! grep -Eq 'KAGENT_TOKEN_FILE|KAGENT_SCHEDULER_USER|GetCurrentUser|expand-headers' "${work}/schedule.sh" ||
-  fail 'the schedule script still has a second caller identity'
+! grep -Eiq 'KAGENT_TOKEN_FILE|KAGENT_SCHEDULER_USER|GetCurrentUser|expand-headers|rpc-header|reflect-header|Authorization|Bearer' \
+  "${work}/schedule.sh" ||
+  fail 'the schedule script sends a credential or has a second caller identity'
 
 completed=1
 printf 'agentic-engineer schedule: PASS\n'
