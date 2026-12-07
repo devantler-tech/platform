@@ -60,7 +60,7 @@ func TestVeleroRecoveryReaderReadsOnlyItsTwoKeys(t *testing.T) {
 	// The last write of a policy wins, so a second write in any form would
 	// replace the one checked above. Count every write in command position and
 	// read every path any of them grants.
-	if writes := regexp.MustCompile(`(?m)^\s*bao policy write "?`+veleroRecoveryPolicy+`"?\s`).FindAll(data, -1); len(writes) != 1 {
+	if writes := regexp.MustCompile(`(?mi)^\s*bao policy write "?`+veleroRecoveryPolicy+`"?\s`).FindAll(data, -1); len(writes) != 1 {
 		t.Fatalf("the vault-config Job writes %s %d times, want 1", veleroRecoveryPolicy, len(writes))
 	}
 	grants, err := policyGrants(string(data))
@@ -69,7 +69,7 @@ func TestVeleroRecoveryReaderReadsOnlyItsTwoKeys(t *testing.T) {
 	}
 	paths := map[string]bool{}
 	for found := range grants {
-		if found.policy == veleroRecoveryPolicy {
+		if strings.EqualFold(found.policy, veleroRecoveryPolicy) {
 			paths[found.path] = true
 		}
 	}
@@ -116,7 +116,7 @@ func TestVeleroRecoveryReaderReadsOnlyItsTwoKeys(t *testing.T) {
 		t.Errorf("Crossplane must not manage role %s", veleroRecoveryRole)
 	}
 	for name, role := range managed {
-		if slices.Contains(role.Policies, veleroRecoveryPolicy) || slices.Contains(role.ServiceAccounts, veleroRecoveryIdentity) {
+		if slices.ContainsFunc(role.Policies, sameName(veleroRecoveryPolicy)) || slices.Contains(role.ServiceAccounts, veleroRecoveryIdentity) {
 			t.Errorf("Crossplane role %s carries %s or binds %s", name, veleroRecoveryPolicy, veleroRecoveryIdentity)
 		}
 	}
@@ -204,8 +204,10 @@ func identify(object map[string]any) (kind, namespace, name string) {
 // Production renders exactly one ServiceAccount of that name, in the velero
 // namespace, that only External Secrets requests a token for, and one store in
 // that namespace, which logs in only as it. Outside comments, nothing else in
-// any layer names the reader or its policy, so nothing else can run as the
-// reader, request its token or log in as it, whatever field or form it uses.
+// any layer names the reader or its policy, in any letter case and any field,
+// so nothing else the manifests declare can run as the reader, request its
+// token or log in as it. Values a chart renders from its templates, Flux
+// substitutes or SOPS encrypts are outside the text this reads.
 func TestVeleroRecoveryReaderHasOnlyItsOwnStore(t *testing.T) {
 	objects, text := renderProduction(t)
 	if found := mentions(text, veleroRecoveryIdentity); found != 5 {

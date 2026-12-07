@@ -40,7 +40,8 @@ func vaultConfigJob(t *testing.T) []byte {
 // names a policy, role or ServiceAccount, in any form: a JSON array on one line
 // or several, a key=value argument, a variable assignment. A check that wants a
 // name in exactly the places it inspects compares this count, so a grant it does
-// not parse still adds a mention and fails.
+// not parse still adds a mention and fails. OpenBao lowercases policy names,
+// so a name counts in any letter case.
 func mentions(data []byte, name string) int {
 	outsideName := func(r rune) bool {
 		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' && r != '-'
@@ -51,12 +52,17 @@ func mentions(data []byte, name string) int {
 			continue
 		}
 		for _, field := range strings.FieldsFunc(line, outsideName) {
-			if field == name {
+			if strings.EqualFold(field, name) {
 				count++
 			}
 		}
 	}
 	return count
+}
+
+// sameName matches a policy name the way OpenBao does: in any letter case.
+func sameName(name string) func(string) bool {
+	return func(other string) bool { return strings.EqualFold(other, name) }
 }
 
 func TestRecoveryCredentialReaderReadsOnlyItsKey(t *testing.T) {
@@ -118,7 +124,7 @@ func TestRecoveryCredentialReaderReadsOnlyItsKey(t *testing.T) {
 		t.Errorf("Crossplane must not manage role %s", recoveryRole)
 	}
 	for name, role := range managed {
-		if slices.Contains(role.Policies, recoveryPolicy) || slices.Contains(role.ServiceAccounts, recoveryIdentity) {
+		if slices.ContainsFunc(role.Policies, sameName(recoveryPolicy)) || slices.Contains(role.ServiceAccounts, recoveryIdentity) {
 			t.Errorf("Crossplane role %s carries %s or binds %s", name, recoveryPolicy, recoveryIdentity)
 		}
 	}
@@ -152,7 +158,7 @@ func TestNoOtherPolicyReachesTheRecoveryCredential(t *testing.T) {
 		}
 	}
 	for found := range grants {
-		if found == admin || found.policy == recoveryPolicy || found == velero {
+		if found == admin || strings.EqualFold(found.policy, recoveryPolicy) || found == velero {
 			continue
 		}
 		for _, api := range []string{"data", "metadata", "delete", "destroy", "undelete"} {
@@ -165,7 +171,7 @@ func TestNoOtherPolicyReachesTheRecoveryCredential(t *testing.T) {
 		}
 	}
 	for found := range grants {
-		if found.policy == recoveryPolicy && found != own && !strings.HasPrefix(found.path, "auth/token/") {
+		if strings.EqualFold(found.policy, recoveryPolicy) && found != own && !strings.HasPrefix(found.path, "auth/token/") {
 			t.Errorf("the recovery credential reader also reaches %s", found.path)
 		}
 	}
