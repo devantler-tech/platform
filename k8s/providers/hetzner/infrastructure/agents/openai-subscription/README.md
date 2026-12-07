@@ -7,7 +7,7 @@ on their kagent schedules ([agent-schedules](../../../apps/agent-schedules/)). T
 the public repositories too (6 December 2026), although OpenAI's guide for unattended Codex sign-ins is written
 for private automation.
 
-The schedules are paused until the sign-in is stored and the plan's limits have reset. Then they run at the low
+The schedules are paused until the plan's limits have reset. Then they run at the low
 pace of the other providers: the Engineer every three hours at `:35` from 01:35, and the Improver at 03:05 and
 15:05 (Europe/Copenhagen).
 
@@ -35,7 +35,7 @@ lane too.
   and removes it from the run's files.
 - **Seed:** the store takes a new sign-in from OpenBao only when it differs from the last one it took. It
   records which one in a file the runs cannot reach, so a restart never puts back a copy a run has already
-  spent. Reloader restarts the store when the sign-in changes; the first one needs a restart by hand
+  spent. Reloader restarts the store when the sign-in changes; a new Secret needs a restart by hand
   (*Give it its sign-in*). The store keeps the sign-in out of backups, which would hold the live refresh
   token and could only ever put back a spent one.
 
@@ -74,10 +74,12 @@ step 4: one without its value would hold up production deploys.
 
 ## End the sign-in
 
-1. Pause the schedules, as under *Stop it*.
-2. Take the External Secret out of [kustomization.yaml](kustomization.yaml) first: while it is in Git, Flux puts
-   back one that is deleted. Once that is deployed, delete the External Secret `openai-sign-in` in
-   `kagent-credentials`, which Flux keeps when it leaves Git and which would make the Secret again. Then delete
-   the Secret `openai-sign-in` if it is still there, the store's copy (`sign-in/auth.json` on its volume) and the
-   value in OpenBao.
-3. In the ChatGPT account, sign out of all sessions.
+1. In the ChatGPT account, sign out of all sessions. This alone makes every copy useless, so do it first,
+   above all when the sign-in may have leaked.
+2. Pause the schedules, as under *Stop it*.
+3. Take the External Secret out of [kustomization.yaml](kustomization.yaml), and out of the object list and the
+   prune check in [test-openai-subscription-lane.sh](../../../../../../scripts/tests/test-openai-subscription-lane.sh):
+   while it is in Git, Flux puts back one that is deleted. Once that is deployed, delete the External Secret
+   `openai-sign-in` in `kagent-credentials`, which Flux keeps when it leaves Git and which would make the Secret
+   again. Then delete the Secret `openai-sign-in` if it is still there, the store's copy (`sign-in/auth.json` on
+   its volume) and the value in OpenBao.
