@@ -17,8 +17,9 @@
 #      vault-config Job's automated snapshot-restore path bring the old vault
 #      back (docs/dr/openbao.md scenario 2/3)
 #   4. (restore=true) Velero resource restore from the newest Completed
-#      backup synced from R2. It runs after step 3, so its backup location
-#      reads the restored vault's credentials and repository password.
+#      backup synced from R2. It runs after step 3 and waits until Velero's
+#      ExternalSecrets have synced from the restored vault, so its backup
+#      location uses the restored vault's credentials.
 #   5. Optionally refresh the KUBE_CONFIG / TALOS_CONFIG environment secrets
 #      (requires a DR_GH_ADMIN_TOKEN secret with environment-secrets write;
 #      without it the step prints the manual Scenario 9 instructions)
@@ -423,6 +424,8 @@ jobs:
             --from-literal=bucket="${R2_BUCKET}" \
             --from-literal=cutoff="${snapshot_cutoff}" \
             --dry-run=client -o yaml | kubectl apply -f -
+          # A copy left by a failed run must not come back from a backup.
+          kubectl -n openbao label configmap dr-r2-target velero.io/exclude-from-backup=true --overwrite
 
           kubectl -n openbao delete pod dr-snapshot-fetch --ignore-not-found
           # Labelled app: vault-snapshot so the pod reuses the CronJob's
@@ -584,9 +587,12 @@ jobs:
           # Create the selection before resetting any vault data. The normal
           # vault-config Job reads the exact immutable object into both
           # snapshot init containers instead of rediscovering the newest file.
+          # Velero leaves it out of backups, so a selection a failed run kept
+          # never comes back with a later restore.
           if ! selection_uid=$(jq -n --arg name "$snapshot_name" --arg sha "$snapshot_sha" '{
             apiVersion:"v1",kind:"ConfigMap",
-            metadata:{name:"dr-openbao-snapshot-selection",namespace:"openbao"},
+            metadata:{name:"dr-openbao-snapshot-selection",namespace:"openbao",
+                      labels:{"velero.io/exclude-from-backup":"true"}},
             immutable:true,data:{name:$name,sha256:$sha}
           }' | kubectl create -f - -o json |
             jq -e --arg name "$snapshot_name" --arg sha "$snapshot_sha" '
@@ -605,6 +611,13 @@ jobs:
           # Suspend the HelmRelease first so drift detection cannot fight the
           # scale-down below.
           kubectl -n openbao patch helmrelease openbao --type merge -p '{"spec":{"suspend":true}}'
+          # Flux does not restore the server count after the reset below: its
+          # drift detection ignores StatefulSet replicas. Keep it to scale back.
+          openbao_replicas=$(kubectl -n openbao get statefulset openbao -o jsonpath='{.spec.replicas}')
+          if [[ ! "$openbao_replicas" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::OpenBao's StatefulSet has no server count to restore after the reset."
+            exit 1
+          fi
           kubectl -n openbao scale statefulset openbao --replicas=0
           kubectl -n openbao wait pod -l app.kubernetes.io/name=openbao \
             --for=delete --timeout=5m || true
@@ -639,6 +652,9 @@ jobs:
           # vault-config Job's automated restore path (docs/dr/openbao.md).
           kubectl -n openbao get pvc -o name | grep '/data-openbao-' \
             | xargs -r kubectl -n openbao delete
+          # Start the servers again on empty volumes (docs/dr/openbao.md
+          # scenario 2, step 3); a Flux reconcile would leave none running.
+          kubectl -n openbao scale statefulset openbao --replicas="$openbao_replicas"
           kubectl -n openbao patch helmrelease openbao --type merge -p '{"spec":{"suspend":false}}'
           # Force the (already-completed) vault-config Job to re-run: delete it
           # and let the infrastructure Kustomization re-apply it.
@@ -671,11 +687,34 @@ jobs:
 
       - name: 💾 Restore the newest completed full Velero backup
         if: ${{ inputs.restore }}
-        # Runs after the OpenBao restore, so the backup location reads the
-        # restored vault's credentials and repository password, which the
-        # force-sync above brings into the cluster, not a fresh vault's.
+        # Runs after the OpenBao restore. Velero reads its backup location's
+        # credentials through ExternalSecrets in its namespace, so it must use
+        # the restored vault's values, not a fresh vault's.
         run: |
           set -euo pipefail
+          echo "Waiting for Velero's ExternalSecrets to sync from the restored vault..."
+          # The OpenBao restore above annotated every ExternalSecret with
+          # force-sync=<time>. Each one here must be Ready and have synced at or
+          # after that time; one the annotation missed never passes.
+          synced=false
+          for i in $(seq 1 60); do
+            if kubectl -n velero get externalsecrets.external-secrets.io -o json | jq -e '
+                (.items | length) > 0 and (.items | all(
+                  (.metadata.annotations["force-sync"] // "") != "" and
+                  (.status.refreshTime // "") >= .metadata.annotations["force-sync"] and
+                  any(.status.conditions[]?; .type == "Ready" and .status == "True")))
+              ' >/dev/null; then
+              synced=true
+              break
+            fi
+            echo "  ...not every Velero ExternalSecret has synced since the restore (${i}/60)"
+            sleep 10
+          done
+          if [ "${synced}" != true ]; then
+            echo "::error::Velero's ExternalSecrets did not sync from the restored vault."
+            exit 1
+          fi
+
           echo "Waiting for the BackupStorageLocation to be Available (Velero syncs old backups from R2)..."
           # Velero resource names are fully qualified throughout: CNPG also
           # defines a `backups` resource and kubectl resolves the unqualified

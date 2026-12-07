@@ -224,6 +224,33 @@ if ! yq -o=json '[.jobs.rebuild.steps[].name]' "${root_dir}/.github/workflows/dr
   ' >/dev/null; then
   fail 'the rebuild must restore OpenBao before it restores from Velero'
 fi
+# Neither step may run when the one before it failed, or fail without stopping
+# the job.
+if ! yq -o=json '.jobs.rebuild.steps' "${root_dir}/.github/workflows/dr-rebuild.yaml" | jq -e '
+    [.[] | select(.name == "🔐 Restore OpenBao from the R2 snapshot mirror" or
+                  .name == "💾 Restore the newest completed full Velero backup") |
+      [.if, has("continue-on-error")]] == [["${{ inputs.restore }}", false], ["${{ inputs.restore }}", false]]
+  ' >/dev/null; then
+  fail 'the rebuild restores OpenBao and Velero only while every earlier step succeeded'
+fi
+# Flux leaves a scaled-down StatefulSet at zero servers (drift detection ignores
+# replicas), so the OpenBao restore scales the servers back up after it deletes
+# their data volumes.
+pvc_line="$({ grep -n -F -x "kubectl -n openbao get pvc -o name | grep '/data-openbao-' \\" <<<"${rebuild_openbao}" || true; } | cut -d: -f1)"
+scale_up_line="$({ grep -n -F -x 'kubectl -n openbao scale statefulset openbao --replicas="$openbao_replicas"' \
+  <<<"${rebuild_openbao}" || true; } | cut -d: -f1)"
+if [[ ! "${pvc_line}" =~ ^[0-9]+$ || ! "${scale_up_line}" =~ ^[0-9]+$ ]] || ((scale_up_line <= pvc_line)); then
+  fail 'the rebuild must scale OpenBao back up after it resets the data volumes'
+fi
+# The Velero restore first waits until Velero's ExternalSecrets have synced
+# since the OpenBao restore's force-sync, then for the backup location.
+sync_line="$({ grep -n -F '  (.status.refreshTime // "") >= .metadata.annotations["force-sync"] and' \
+  <<<"${rebuild_restore}" || true; } | cut -d: -f1)"
+location_line="$({ grep -n -F -x 'kubectl -n velero wait backupstoragelocations.velero.io/default \' \
+  <<<"${rebuild_restore}" || true; } | cut -d: -f1)"
+if [[ ! "${sync_line}" =~ ^[0-9]+$ || ! "${location_line}" =~ ^[0-9]+$ ]] || ((location_line <= sync_line)); then
+  fail 'the Velero restore must wait for its ExternalSecrets to sync from the restored vault'
+fi
 
 rebuild_selector="${root_dir}/scripts/select-velero-rebuild-backups.jq"
 rebuild_cutoff='2026-11-22T07:30:00Z'

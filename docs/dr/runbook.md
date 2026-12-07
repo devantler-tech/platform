@@ -229,8 +229,14 @@ Flux reconciliation.
 > # Fallback only: update A/AAAA records for ${domain} at your DNS provider.
 >
 > # 6. Restore Velero backups (apps + PVCs), after the OpenBao recovery
-> #    (openbao.md scenario 3): the backup location reads its credentials
-> #    from the vault, so wait until it is Available again.
+> #    (openbao.md scenario 3). The backup location reads its credentials
+> #    through ExternalSecrets, so resync them from the restored vault, check
+> #    that each one's SYNCED time is after the annotation and READY is True,
+> #    then wait for the location.
+> kubectl -n velero annotate externalsecrets.external-secrets.io --all \
+>   "force-sync=$(date -u +%Y-%m-%dT%H:%M:%SZ)" --overwrite
+> kubectl -n velero get externalsecrets.external-secrets.io \
+>   -o custom-columns='NAME:.metadata.name,SYNCED:.status.refreshTime,READY:.status.conditions[?(@.type=="Ready")].status'
 > kubectl -n velero wait backupstoragelocations.velero.io/default \
 >   --for=jsonpath='{.status.phase}'=Available --timeout=15m
 > kubectl -n velero create -f - <<EOF
