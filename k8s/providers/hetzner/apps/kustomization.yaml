@@ -31,6 +31,10 @@ resources:
   # reconciled by upbound-provider-vault, whose CRDs the infrastructure layer
   # installs. Prod-only, like the provider.
   - openbao/
+  # Umami's teams, websites and logins as managed resources of
+  # devantler-tech-provider-umami, whose CRDs the infrastructure layer installs
+  # (monorepo#5328). Prod-only, like the provider.
+  - umami/
   # Prod-only tenant: AWS-as-code via the upbound Crossplane family providers
   # (providers/hetzner/apps/aws/ — platform#2325). Credential plumbing only for
   # now (namespace, SecretStore, bootstrap-IAM ExternalSecret, ProviderConfig);
