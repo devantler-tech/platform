@@ -1,5 +1,5 @@
 # OpenBao's sign-in method for people: OpenID Connect through Dex, shown on
-# the login page. Only the `admin` role (jwt-auth-backend-role-admin.yaml)
+# the login page. Only the `admin` role (auth-backend-role-oidc-admin.yaml)
 # signs anyone in.
 #
 # Moved out of the vault-config Job (monorepo#5328). The external name adopts

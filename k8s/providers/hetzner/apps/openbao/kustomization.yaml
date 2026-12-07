@@ -65,5 +65,5 @@ resources:
   # The maintainer's sign-in through Dex: the OIDC method and its one role.
   # Each OpenBao path they write is also granted in the Job's
   # `openbao-crossplane` policy; the same test keeps the two lists equal.
-  - jwt-auth-backend-oidc.yaml
-  - jwt-auth-backend-role-admin.yaml
+  - auth-backend-oidc.yaml
+  - auth-backend-role-oidc-admin.yaml
