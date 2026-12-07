@@ -27,8 +27,9 @@ for now.
 | --- | --- |
 | [Claude API](claude-api/) | Agentic Engineer and Agent Improver on kagent's native harness, sharing one template and one harness. Their schedules are paused until the Anthropic workspace's credit returns. |
 | [Claude subscription](claude-subscription/) | Agentic Engineer and Agent Improver on their kagent schedules, sharing one template and one harness. |
-| [Codex subscription](codex-subscription/) | Suspended ChatGPT sign-in and execution canary. The shared roles still need a production Codex binding. |
+| [Codex subscription](codex-subscription/) | Suspended ChatGPT sign-in and execution canary from before the OpenAI subscription. It stays until that lane has run. |
 | [OpenAI API](openai-api/) | Agentic Engineer and Agent Improver on their kagent schedules, sharing one template and one Codex harness. It signs in through the shared model proxy. |
+| [OpenAI subscription](openai-subscription/) | Agentic Engineer and Agent Improver on paused kagent schedules, sharing one template and the OpenAI API's Codex harness. A run holds the ChatGPT plan's one sign-in for the whole run. |
 
 The providers' scheduled runs share one [pool of gVisor workers](worker-pool.yaml). A worker
 holds no credential: the gateway adds each Agent's own at egress.
@@ -62,6 +63,6 @@ plugin from their workload image.
 The deployed plugin revision has separate Claude and Codex manifests. Kagent
 loads `.claude-plugin/plugin.json` as a whole plugin on Claude. Its native
 Codex adapter uses an API-key-backed provider and requires the Agent Plugins
-format for selected skills. A Codex subscription binding still requires a
-subscription-aware adapter and proof of the complete role.
+format for selected skills. An OpenAI subscription run replaces that provider
+with OpenAI's own, signed in with the plan; no run has proved the complete role yet.
 [Kagent harness guide](https://kagent.dev/docs/kagent/latest/agents/agent-harness/)

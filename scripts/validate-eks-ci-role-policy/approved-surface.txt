@@ -138,7 +138,7 @@ rbac.authorization.k8s.io/v1|ClusterRole||certificates:kubelet-serving-cert-appr
 
 rbac.authorization.k8s.io/v1|ClusterRole||cilium-tenant-edit f2dd30a9fd208a46a7aaf7b25aa5237af582e3e40e112a943f9ad90e371d6200
 
-rbac.authorization.k8s.io/v1|ClusterRole||cluster-reader 24f44e1990a71ac5a50ceb129c52866a2a15b0baff27a0cd2fec9939d22c231b
+rbac.authorization.k8s.io/v1|ClusterRole||cluster-reader 70680225dbcfb1f58462ca2705d4c914fb95bb5cf4fa9ad146bff998aab6fe37
 
 rbac.authorization.k8s.io/v1|ClusterRole||cnpg-degraded-alert 4beeb78556593c6f9f065d5b45d62ac16a25162223010013435a88b5dff485cf
 

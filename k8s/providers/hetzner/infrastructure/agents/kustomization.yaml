@@ -15,6 +15,7 @@ resources:
   - codex-subscription/
   - model-proxy/
   - openai-api/
+  - openai-subscription/
 transformers:
   - annotations-transformer-flux-handoff.yaml
 patches:

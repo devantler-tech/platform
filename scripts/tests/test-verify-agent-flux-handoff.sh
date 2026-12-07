@@ -199,9 +199,22 @@ case "${1}" in
               elif $stage=="infrastructure" then
                 .spec.dependsOn=[{name:"infrastructure-controllers"}] |
                 .status.lastAppliedRevision=$prior |
-                .status.conditions=[{type:"Ready",status:"False",observedGeneration:2,
-                  reason:"ReconciliationFailed",message:(if $test=="blocked-infrastructure-not-dry-run-protection"
-                    then "server-side apply did not complete" else "Deployment/test/example dry-run failed: admission denied" end)}]
+                .status.lastAttemptedRevision=(if $test=="blocked-infrastructure-build-other-revision-protection"
+                  then "latest@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                  else .status.lastAttemptedRevision end) |
+                # A build failure (7 December 2026): Flux could not substitute a variable, so it
+                # applied nothing and the inventory still describes the prior revision.
+                .status.conditions=(if ($test|startswith("blocked-infrastructure-build-")) then
+                  [{type:"Ready",status:"False",
+                    observedGeneration:(if $test=="blocked-infrastructure-build-stale-protection" then 1 else 2 end),
+                    reason:"BuildFailed",
+                    message:"post build failed for Deployment.v1.apps/example: envsubst error: variable not set (strict mode)"}]
+                  else [{type:"Ready",status:"False",observedGeneration:2,
+                    reason:(if $test=="blocked-infrastructure-artifact-protection" then "ArtifactFailed" else "ReconciliationFailed" end),
+                    message:(if $test=="blocked-infrastructure-not-dry-run-protection" or
+                      $test=="blocked-infrastructure-artifact-protection"
+                      then "server-side apply did not complete" else "Deployment/test/example dry-run failed: admission denied" end)}]
+                  end)
               else
                 .spec.dependsOn=[{name:(if $test=="blocked-infrastructure-wrong-dependency-protection"
                   then "infrastructure-controllers" else "infrastructure" end)}] |
@@ -220,8 +233,12 @@ case "${1}" in
               .status.observedGeneration=1 |
               .status.conditions=[{type:"Ready",status:"False",
                 observedGeneration:(if $test=="blocked-stale-protection" and $stage=="apps" then 1 else 2 end),
-                reason:(if $stage=="infrastructure-controllers" then "ReconciliationFailed" else "DependencyNotReady" end),
-                message:(if $stage=="infrastructure-controllers" and $test!="blocked-non-dry-run-protection"
+                reason:(if $stage!="infrastructure-controllers" then "DependencyNotReady"
+                  elif $test=="blocked-controller-build-protection" then "BuildFailed"
+                  else "ReconciliationFailed" end),
+                message:(if $stage=="infrastructure-controllers" and $test=="blocked-controller-build-protection"
+                  then "post build failed for CronJob.v1.batch/example: envsubst error: variable not set (strict mode)"
+                  elif $stage=="infrastructure-controllers" and $test!="blocked-non-dry-run-protection"
                   then "CronJob/test/example dry-run failed: admission denied" else "dependency is not ready" end)}] |
               if $stage=="infrastructure-controllers" and ($test|startswith("blocked-controller-health-")) then
                 .status.observedGeneration=2 |
@@ -322,6 +339,10 @@ verify before-publish blocked-apply-failed-protection
 verify after-reconcile already-released-protection
 verify before-publish blocked-infrastructure-dry-run-protection
 verify after-reconcile already-released-protection
+verify before-publish blocked-infrastructure-build-protection
+verify after-reconcile already-released-protection
+verify before-publish blocked-controller-build-protection
+verify after-reconcile already-released-protection
 verify before-publish blocked-controller-health-settled-protection
 verify after-reconcile already-released-protection
 for bad in blocked-mixed-protection blocked-duplicate-protection blocked-stale-protection \
@@ -330,6 +351,8 @@ for bad in blocked-mixed-protection blocked-duplicate-protection blocked-stale-p
   blocked-controller-health-stale-protection blocked-infrastructure-mixed-prior-protection \
   blocked-infrastructure-stale-controller-protection blocked-infrastructure-wrong-dependency-protection \
   blocked-infrastructure-not-dry-run-protection blocked-infrastructure-duplicate-protection \
+  blocked-infrastructure-build-other-revision-protection blocked-infrastructure-build-stale-protection \
+  blocked-infrastructure-artifact-protection \
   blocked-infrastructure-still-protected-protection blocked-infrastructure-unverified-protection \
   blocked-infrastructure-missing-store; do
   if verify before-publish "${bad}"; then
