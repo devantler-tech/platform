@@ -68,10 +68,11 @@ inventory_owners() {
                 startswith("Running health checks for revision \($revision) ")))));
         def apps_inventory_applied:
           .metadata.name == "apps" and inventory_applied_during_health_check;
-        # A controller root can fail before apply or after apply during
-        # health checks. In either case, both dependent roots must still
-        # report their common prior revision. This evidence is only for
-        # an already unprotected object that still has its settled owner.
+        # A controller root can fail before apply, in its build or its
+        # dry-run, or after apply during health checks. In either case, both
+        # dependent roots must still report their common prior revision. This
+        # evidence is only for an already unprotected object that still has
+        # its settled owner.
         def prior_inventories_after_controller_failure:
           (map(.status.lastAppliedRevision) | unique) as $previous |
           $allow_apps_health_failure and $verified_production_source and ($previous | length) == 1 and
@@ -89,13 +90,16 @@ inventory_owners() {
               .status.lastAttemptedRevision == $revision and
               (($ready.reason == "ReconciliationFailed" and
                 ($ready.message | type == "string" and test("^[A-Za-z][A-Za-z0-9]*/[^[:space:]]+ dry-run failed:"))) or
+              $ready.reason == "BuildFailed" or
               ($ready.reason == "HealthCheckFailed" and .status.observedGeneration == $generation and
                 ([.status.conditions[] | select(.observedGeneration == $generation and .status == "False" and
                   .reason == "HealthCheckFailed") | .type] | sort) == ["Healthy", "Ready"]))
             else
               .status.lastAttemptedRevision == $previous[0] and $ready.reason == "DependencyNotReady"
             end);
-        # A dry-run failure in infrastructure happens before apply and prune.
+        # A build or dry-run failure in infrastructure happens before apply and
+        # prune: Flux builds the manifests, substitutes their variables, then
+        # dry-runs and applies them. A build failure reports BuildFailed.
         # The controller inventory can already be current while infrastructure
         # and its apps dependent still describe their shared previous revision.
         def prior_inventories_after_infrastructure_dry_run:
@@ -114,9 +118,10 @@ inventory_owners() {
             if .metadata.name == "infrastructure-controllers" then
               ready_inventory and .status.lastAttemptedRevision == $revision
             elif .metadata.name == "infrastructure" then
-              .status.lastAttemptedRevision == $revision and $ready.status == "False" and $ready.reason == "ReconciliationFailed" and
+              .status.lastAttemptedRevision == $revision and $ready.status == "False" and
               any(.spec.dependsOn[]?; .name == "infrastructure-controllers" and (.namespace // "flux-system") == "flux-system") and
-              ($ready.message | type == "string" and test("^[A-Za-z][A-Za-z0-9]*/[^[:space:]]+ dry-run failed:"))
+              ($ready.reason == "BuildFailed" or ($ready.reason == "ReconciliationFailed" and
+                ($ready.message | type == "string" and test("^[A-Za-z][A-Za-z0-9]*/[^[:space:]]+ dry-run failed:"))))
             else
               .status.lastAttemptedRevision == $previous[0] and $ready.status == "False" and $ready.reason == "DependencyNotReady" and
               any(.spec.dependsOn[]?; .name == "infrastructure" and (.namespace // "flux-system") == "flux-system") and
