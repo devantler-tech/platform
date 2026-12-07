@@ -233,23 +233,39 @@ if ! yq -o=json '.jobs.rebuild.steps' "${root_dir}/.github/workflows/dr-rebuild.
   ' >/dev/null; then
   fail 'the rebuild restores OpenBao and Velero only while every earlier step succeeded'
 fi
+# in_order <script> <line>...: each exact line appears exactly once in the
+# script's top level, in the order given.
+in_order() {
+  local text="$1" previous=0 line count number
+  shift
+  for line in "$@"; do
+    count="$(grep -c -F -x -- "${line}" <<<"${text}" || true)"
+    [[ "${count}" == 1 ]] || return 1
+    number="$(grep -n -F -x -- "${line}" <<<"${text}" | cut -d: -f1)"
+    ((number > previous)) || return 1
+    previous="${number}"
+  done
+}
 # Flux leaves a scaled-down StatefulSet at zero servers (drift detection ignores
-# replicas), so the OpenBao restore scales the servers back up after it deletes
-# their data volumes.
-pvc_line="$({ grep -n -F -x "kubectl -n openbao get pvc -o name | grep '/data-openbao-' \\" <<<"${rebuild_openbao}" || true; } | cut -d: -f1)"
-scale_up_line="$({ grep -n -F -x 'kubectl -n openbao scale statefulset openbao --replicas="$openbao_replicas"' \
-  <<<"${rebuild_openbao}" || true; } | cut -d: -f1)"
-if [[ ! "${pvc_line}" =~ ^[0-9]+$ || ! "${scale_up_line}" =~ ^[0-9]+$ ]] || ((scale_up_line <= pvc_line)); then
-  fail 'the rebuild must scale OpenBao back up after it resets the data volumes'
+# replicas), so the OpenBao restore reads the declared count before it scales
+# down, stops any running vault-config Job before the servers return, and
+# scales them back up after it deletes their data volumes.
+# shellcheck disable=SC2016 # the lines are matched literally
+if ! in_order "${rebuild_openbao}" \
+  "openbao_replicas=\$(kubectl -n openbao get helmrelease openbao -o jsonpath='{.spec.values.server.ha.replicas}')" \
+  'kubectl -n openbao scale statefulset openbao --replicas=0' \
+  'kubectl -n openbao delete job vault-config --ignore-not-found --cascade=foreground --timeout=5m' \
+  "kubectl -n openbao get pvc -o name | grep '/data-openbao-' \\" \
+  'kubectl -n openbao scale statefulset openbao --replicas="$openbao_replicas"' \
+  "kubectl -n flux-system annotate kustomization infrastructure \\"; then
+  fail 'the rebuild must stop vault-config, reset the volumes and bring the declared OpenBao servers back, in that order'
 fi
-# The Velero restore first waits until Velero's ExternalSecrets have synced
-# since the OpenBao restore's force-sync, then for the backup location.
-sync_line="$({ grep -n -F '  (.status.refreshTime // "") >= .metadata.annotations["force-sync"] and' \
-  <<<"${rebuild_restore}" || true; } | cut -d: -f1)"
-location_line="$({ grep -n -F -x 'kubectl -n velero wait backupstoragelocations.velero.io/default \' \
-  <<<"${rebuild_restore}" || true; } | cut -d: -f1)"
-if [[ ! "${sync_line}" =~ ^[0-9]+$ || ! "${location_line}" =~ ^[0-9]+$ ]] || ((location_line <= sync_line)); then
-  fail 'the Velero restore must wait for its ExternalSecrets to sync from the restored vault'
+# The Velero restore first resyncs Velero's ExternalSecrets from the restored
+# vault and waits for them (a script with its own test), then for the location.
+if ! in_order "${rebuild_restore}" \
+  "bash scripts/resync-velero-external-secrets.sh \"velero-restore-\${GITHUB_RUN_ID}-\${GITHUB_RUN_ATTEMPT}\"" \
+  "kubectl -n velero wait backupstoragelocations.velero.io/default \\"; then
+  fail 'the Velero restore must resync its ExternalSecrets from the restored vault before it waits for the location'
 fi
 
 rebuild_selector="${root_dir}/scripts/select-velero-rebuild-backups.jq"

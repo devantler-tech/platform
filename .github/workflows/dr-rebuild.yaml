@@ -612,10 +612,12 @@ jobs:
           # scale-down below.
           kubectl -n openbao patch helmrelease openbao --type merge -p '{"spec":{"suspend":true}}'
           # Flux does not restore the server count after the reset below: its
-          # drift detection ignores StatefulSet replicas. Keep it to scale back.
-          openbao_replicas=$(kubectl -n openbao get statefulset openbao -o jsonpath='{.spec.replicas}')
+          # drift detection ignores StatefulSet replicas. Read the declared
+          # count from the HelmRelease, which an earlier attempt that stopped
+          # at zero servers cannot have changed.
+          openbao_replicas=$(kubectl -n openbao get helmrelease openbao -o jsonpath='{.spec.values.server.ha.replicas}')
           if [[ ! "$openbao_replicas" =~ ^[1-9][0-9]*$ ]]; then
-            echo "::error::OpenBao's StatefulSet has no server count to restore after the reset."
+            echo "::error::OpenBao's HelmRelease declares no server count to restore after the reset."
             exit 1
           fi
           kubectl -n openbao scale statefulset openbao --replicas=0
@@ -650,15 +652,18 @@ jobs:
           echo "::group::Reset the fresh vault and trigger the automated snapshot restore"
           # Empty data volumes + surviving keys + available snapshot = the
           # vault-config Job's automated restore path (docs/dr/openbao.md).
+          # Stop any vault-config run first: one already running would find the
+          # empty servers and initialize them instead of restoring the snapshot.
+          # Foreground deletion returns only once its pods are gone.
+          kubectl -n openbao delete job vault-config --ignore-not-found --cascade=foreground --timeout=5m
           kubectl -n openbao get pvc -o name | grep '/data-openbao-' \
             | xargs -r kubectl -n openbao delete
           # Start the servers again on empty volumes (docs/dr/openbao.md
           # scenario 2, step 3); a Flux reconcile would leave none running.
           kubectl -n openbao scale statefulset openbao --replicas="$openbao_replicas"
           kubectl -n openbao patch helmrelease openbao --type merge -p '{"spec":{"suspend":false}}'
-          # Force the (already-completed) vault-config Job to re-run: delete it
-          # and let the infrastructure Kustomization re-apply it.
-          kubectl -n openbao delete job vault-config --ignore-not-found
+          # Let the infrastructure Kustomization re-apply the vault-config Job,
+          # which now restores the selected snapshot.
           kubectl -n flux-system annotate kustomization infrastructure \
             "reconcile.fluxcd.io/requestedAt=$(date -u +%Y-%m-%dT%H:%M:%SZ)" --overwrite
           for i in $(seq 1 90); do
@@ -692,28 +697,11 @@ jobs:
         # the restored vault's values, not a fresh vault's.
         run: |
           set -euo pipefail
-          echo "Waiting for Velero's ExternalSecrets to sync from the restored vault..."
-          # The OpenBao restore above annotated every ExternalSecret with
-          # force-sync=<time>. Each one here must be Ready and have synced at or
-          # after that time; one the annotation missed never passes.
-          synced=false
-          for i in $(seq 1 60); do
-            if kubectl -n velero get externalsecrets.external-secrets.io -o json | jq -e '
-                (.items | length) > 0 and (.items | all(
-                  (.metadata.annotations["force-sync"] // "") != "" and
-                  (.status.refreshTime // "") >= .metadata.annotations["force-sync"] and
-                  any(.status.conditions[]?; .type == "Ready" and .status == "True")))
-              ' >/dev/null; then
-              synced=true
-              break
-            fi
-            echo "  ...not every Velero ExternalSecret has synced since the restore (${i}/60)"
-            sleep 10
-          done
-          if [ "${synced}" != true ]; then
-            echo "::error::Velero's ExternalSecrets did not sync from the restored vault."
-            exit 1
-          fi
+          echo "Resyncing Velero's ExternalSecrets from the restored vault..."
+          # Asks each ExternalSecret that refreshes to sync again with a value
+          # unique to this run, and waits until each has synced since and is
+          # Ready (scripts/resync-velero-external-secrets.sh).
+          bash scripts/resync-velero-external-secrets.sh "velero-restore-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
           echo "Waiting for the BackupStorageLocation to be Available (Velero syncs old backups from R2)..."
           # Velero resource names are fully qualified throughout: CNPG also
