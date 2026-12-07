@@ -46,13 +46,24 @@ inventory_owners() {
             (($allow_apps_health_failure|not) or ($generation != null and .observedGeneration == $generation)));
         # Flux records the inventory after apply and prune, before health checks.
         # The conditions observe the failed generation even when status keeps
-        # the last successful generation.
-        def apps_inventory_applied:
+        # the last successful generation. Every attempt at a revision, the
+        # first or a retry, applies and records the inventory before it reports
+        # a running health check for that revision, so that state is the same
+        # evidence. While a retry is still applying, Healthy keeps the last
+        # failure and Ready is Unknown, so neither form accepts it (#7347).
+        def inventory_applied_during_health_check:
           .metadata.generation as $generation |
-          $allow_apps_health_failure and .metadata.name == "apps" and $generation != null and
+          $allow_apps_health_failure and $generation != null and
           .status.lastAttemptedRevision == $revision and
-          ([.status.conditions[] | select(.observedGeneration == $generation and .status == "False" and
-            .reason == "HealthCheckFailed") | .type] | sort) == ["Healthy", "Ready"];
+          ([.status.conditions[] | select(.observedGeneration == $generation)] as $current |
+            ([$current[] | select(.status == "False" and .reason == "HealthCheckFailed") | .type] | sort) ==
+              ["Healthy", "Ready"] or
+            (([$current[] | select(.status == "Unknown" and .reason == "Progressing") | .type] | sort) ==
+              ["Healthy", "Ready"] and
+              any($current[]; .type == "Healthy" and (.message | type == "string" and
+                startswith("Running health checks for revision \($revision) ")))));
+        def apps_inventory_applied:
+          .metadata.name == "apps" and inventory_applied_during_health_check;
         # A controller root can fail before apply or after apply during
         # health checks. In either case, both dependent roots must still
         # report their common prior revision. This evidence is only for
@@ -107,12 +118,42 @@ inventory_owners() {
               any(.spec.dependsOn[]?; .name == "infrastructure" and (.namespace // "flux-system") == "flux-system") and
               ($ready.message | type == "string" and test("(^|[^[:alnum:]-])flux-system/infrastructure([^[:alnum:]-]|$)"))
             end);
+        # Infrastructure can apply and prune, then fail or retry its health
+        # check. Its inventory then describes this revision. Apps waits for it
+        # and has not attempted this revision, so its inventory still describes
+        # the last revision both applied. As with the two prior-revision paths
+        # above, if the infrastructure check passes before the source moves on,
+        # apps applies this revision, whose apps objects are never read here;
+        # a check that is still running makes that likelier.
+        def prior_apps_after_infrastructure_health_check:
+          (map(select(.metadata.name == "apps") | .status.lastAppliedRevision) | unique) as $previous |
+          $allow_apps_health_failure and $verified_production_source and ($previous | length) == 1 and
+          ($previous[0] | type == "string" and test("^latest@sha256:[0-9a-f]{64}$")) and $previous[0] != $revision and
+          all(.[];
+            .metadata.generation as $generation |
+            [.status.conditions[] | select(.type == "Ready")] as $ready_conditions |
+            $ready_conditions[0] as $ready |
+            .metadata.namespace == "flux-system" and .metadata.deletionTimestamp == null and (.spec.suspend // false) == false and
+            .spec.sourceRef.kind == "OCIRepository" and .spec.sourceRef.name == "flux-system" and
+            (.spec.sourceRef.namespace // "flux-system") == "flux-system" and $generation != null and
+            ($ready_conditions | length) == 1 and $ready.observedGeneration == $generation and
+            if .metadata.name == "infrastructure-controllers" then
+              .status.observedGeneration == $generation and ready_inventory and .status.lastAttemptedRevision == $revision
+            elif .metadata.name == "infrastructure" then
+              inventory_applied_during_health_check and .status.lastAppliedRevision == $previous[0] and
+              any(.spec.dependsOn[]?; .name == "infrastructure-controllers" and (.namespace // "flux-system") == "flux-system")
+            else
+              .status.observedGeneration == $generation and .status.lastAttemptedRevision == $previous[0] and
+              $ready.status == "False" and $ready.reason == "DependencyNotReady" and
+              any(.spec.dependsOn[]?; .name == "infrastructure" and (.namespace // "flux-system") == "flux-system") and
+              ($ready.message | type == "string" and test("(^|[^[:alnum:]-])flux-system/infrastructure([^[:alnum:]-]|$)"))
+            end);
         .items |
         if (map(.metadata.name) | sort) == ["apps", "infrastructure", "infrastructure-controllers"] and
           all(.[]; (.status.inventory.entries | type == "array" and length > 0 and
             all(.[]; .id | type == "string" and length > 0))) and
           (all(.[]; ready_inventory or apps_inventory_applied) or prior_inventories_after_controller_failure or
-            prior_inventories_after_infrastructure_dry_run) then
+            prior_inventories_after_infrastructure_dry_run or prior_apps_after_infrastructure_health_check) then
           map({key:.metadata.name, value:[.status.inventory.entries[].id]}) | from_entries
         else error("agent handoff requires current Flux inventories") end
       ' >"${inventories}" || return 1

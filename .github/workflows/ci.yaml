@@ -677,6 +677,7 @@ jobs:
               - 'scripts/tests/test-claude-engineer-lane.sh'
               - 'scripts/tests/test-codex-engineer-lane.sh'
               - 'scripts/tests/test-verify-agent-flux-handoff.sh'
+              - 'scripts/verify-agent-flux-handoff.sh'
               - 'scripts/tests/test-codex-egress-proxy.sh'
               - 'scripts/tests/test-kagent-gateway-paths.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
