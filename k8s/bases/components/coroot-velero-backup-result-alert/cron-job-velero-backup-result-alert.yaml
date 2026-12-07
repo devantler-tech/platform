@@ -11,8 +11,9 @@
 # The check runs once a day at 11:00 UTC, almost nine hours after the 02:17
 # schedule. Velero allows a file-system volume four hours (fs-backup-timeout)
 # and the asynchronous data uploads another four (itemOperationTimeout), so a
-# backup still running then has outlived Velero's own limits; recent backups
-# took 34 minutes to 4h10m. A backup older than STALE_SECONDS (26
+# backup still running then has outlived Velero's own limits, unless it
+# started late behind another backup (the alert gives its start time); recent
+# backups took 34 minutes to 4h10m. A backup older than STALE_SECONDS (26
 # hours) means the schedule did not run. Every alert also names the newest
 # good backup and when it expires: after that a rebuild has no full backup.
 # A finding repeats daily until a backup completes, like the other webhook
@@ -145,7 +146,8 @@ spec:
                   fi
 
                   # The newest backup of the schedule decides the finding; the
-                  # newest good one is the restore point a rebuild would use.
+                  # newest good one is the likely restore point (the rebuild
+                  # selector also checks each backup's scope).
                   # Backups are ordered by when they started, as the rebuild
                   # selector does: after a rebuild Velero recreates every Backup
                   # object from the bucket, so their creationTimestamp is the

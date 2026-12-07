@@ -95,8 +95,9 @@ pass 'cronjob-failure-alert reports a failed or stalled check'
 [ "$(yq eval '.spec.schedule' "$manifest")" = '0 11 * * *' ] || fail 'the check must run daily at 11:00'
 [ "$(yq eval '.spec.values.schedules["daily-full"].schedule' "$velero_release")" = '17 2 * * *' ] ||
   fail 'the nightly backup moved: move the 11:00 check with it'
-# The base and every provider overlay of Velero: a patch can move the schedule
-# or set a timeout as well as the base can.
+# The base and every provider overlay of Velero, and the provider controller
+# kustomizations: a patch can move the schedule or set a timeout as well as the
+# base can, and an inline patch in a kustomization.yaml names the schedule.
 velero_files=0
 while IFS= read -r file; do
   velero_files=$((velero_files + 1))
@@ -106,9 +107,13 @@ while IFS= read -r file; do
   if grep -Eiq 'fs-?backup-?timeout|item-?operation-?timeout' <<<"$(sed 's/#.*//' "$file")"; then
     fail "a Velero backup timeout is set in ${file#"${root_dir}"/}: the 11:00 check assumes the 4h defaults"
   fi
+  if [ "${file##*/}" = kustomization.yaml ] && grep -q 'daily-full' <<<"$(sed 's/#.*//' "$file")"; then
+    fail "an inline patch in ${file#"${root_dir}"/} changes the nightly backup: check the 11:00 time against it"
+  fi
 done < <(find "${root_dir}/k8s/bases/infrastructure/controllers/velero" \
-  "${root_dir}"/k8s/providers/*/infrastructure/controllers/velero -name '*.yaml' | sort)
-[ "$velero_files" -ge 2 ] || fail 'found no Velero base and overlay files to check'
+  "${root_dir}"/k8s/providers/*/infrastructure/controllers/velero \
+  "${root_dir}"/k8s/providers/*/infrastructure/controllers/kustomization.yaml -name '*.yaml' | sort)
+[ "$velero_files" -ge 4 ] || fail 'found no Velero base, overlay and provider kustomization files to check'
 [ "$(yq eval '.spec.jobTemplate.spec.activeDeadlineSeconds' "$manifest")" -ge 300 ] ||
   fail 'the Job deadline must leave room for scheduling, the API retries and the delivery retries'
 [ "$(yq eval '.spec.timeZone' "$manifest")" = Etc/UTC ] || fail 'the check schedule must be in UTC, like the backup schedule'
