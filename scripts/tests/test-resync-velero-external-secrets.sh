@@ -76,12 +76,16 @@ setup() {
 
 # The location's credential refreshes hourly; the generated password syncs
 # once, and one more is CreatedOnce. Only the first is annotated and waited on.
-before_ok="$(es velero-r2-credentials 1h - 1-aaa 2026-12-07T05:00:00Z True; \
-  es generated-velero-repository 0 - 1-bbb 2026-12-07T05:00:00Z True; \
-  es once - CreatedOnce 1-ccc - True)"
-after_ok="$(es velero-r2-credentials 1h - 1-ddd "$token" True; \
-  es generated-velero-repository 0 - 1-bbb 2026-12-07T05:00:00Z True; \
-  es once - CreatedOnce 1-ccc - True)"
+before_ok="$(
+  es velero-r2-credentials 1h - 1-aaa 2026-12-07T05:00:00Z True
+  es generated-velero-repository 0 - 1-bbb 2026-12-07T05:00:00Z True
+  es once - CreatedOnce 1-ccc - True
+)"
+after_ok="$(
+  es velero-r2-credentials 1h - 1-ddd "$token" True
+  es generated-velero-repository 0 - 1-bbb 2026-12-07T05:00:00Z True
+  es once - CreatedOnce 1-ccc - True
+)"
 
 readonly annotation="externalsecrets.external-secrets.io velero-r2-credentials force-sync=$token --overwrite --field-manager=dr-resync"
 setup synced "$before_ok" "$after_ok"
@@ -108,8 +112,13 @@ ok 'resyncs an OnChange ExternalSecret whatever its interval'
 
 # Nothing here syncs again: zero intervals in several spellings, a negative one,
 # and CreatedOnce whatever its interval.
-one_shot="$(es generated-velero-repository 0 - 1-bbb - True; es g2 0s - 1-x - True; \
-  es g3 0m0s Periodic 1-y - True; es g4 -1h - 1-z - True; es g5 1h CreatedOnce 1-w - True)"
+one_shot="$(
+  es generated-velero-repository 0 - 1-bbb - True
+  es g2 0s - 1-x - True
+  es g3 0m0s Periodic 1-y - True
+  es g4 -1h - 1-z - True
+  es g5 1h CreatedOnce 1-w - True
+)"
 
 expect_failure() { # <case> <before> <after> <message> [annotate-fails|get-fails]
   setup "$1" "$2" "$3"
