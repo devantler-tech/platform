@@ -179,7 +179,10 @@ connect() {
   local id name file owner upstream
   case $1 in
     zitadel.org.v2.OrganizationService/ListOrganizations)
-      jq -e '.queries == [{nameQuery:{name:"Portal operators",method:"TEXT_QUERY_METHOD_EQUALS"}}]' <<<"$2" >/dev/null
+      # connect mostly runs inside $(...), where a failed command stops nothing, so every
+      # request check below ends in fail.
+      jq -e '.queries == [{nameQuery:{name:"Portal operators",method:"TEXT_QUERY_METHOD_EQUALS"}}]' <<<"$2" >/dev/null ||
+        fail 'unexpected organization search'
       id=operator-org
       [[ $mode != customer-org ]] || id=$customers_org_id
       jq -nc --arg id "$id" '{result:[{id:$id,primaryDomain:"portal-operators.example.invalid"}]}'
@@ -243,10 +246,11 @@ connect() {
       jq -nc --arg id "$portal_operator_id" '{id:$id}'
       ;;
     zitadel.user.v2.UserService/ListIDPLinks)
-      jq -e --arg id "$portal_operator_id" '.userId == $id' <<<"$2" >/dev/null
+      jq -e --arg id "$portal_operator_id" '. == {userId:$id}' <<<"$2" >/dev/null || fail 'unexpected link search'
       upstream=$admin_github_id
       [[ $mode != wrong-link* ]] || upstream=5678
-      jq -nc --arg u "$upstream" '{result:[{idpId:"approved-provider",userId:$u}]}'
+      jq -nc --arg u "$upstream" --argjson extra "$([[ $mode == extra-link* ]] && echo true || echo false)" \
+        '{result:([{idpId:"approved-provider",userId:$u}] + if $extra then [{idpId:"other-provider",userId:"9999"}] else [] end)}'
       ;;
     *) fail 'unexpected API call' ;;
   esac
@@ -284,6 +288,7 @@ connect() {
 		{"unverified-operator", legacy, email, "", identity},
 		{"wrong-link", email, "ned", "", "the portal operator GitHub link does not match the declared identity"},
 		{"wrong-link-before-renames", legacy, email, "", "the portal operator GitHub link does not match the declared identity"},
+		{"extra-link-before-renames", legacy, email, "", "the portal operator GitHub link does not match the declared identity"},
 		{"unverified-email", "", "ned", "", "the existing administrator address is not verified"},
 		{"unverified-email-before-renames", "", email, "", "the existing administrator address is not verified"},
 	} {
