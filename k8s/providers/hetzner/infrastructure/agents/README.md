@@ -16,7 +16,13 @@ how they reach what they may use, and the rules every run keeps. Every
 provider's template reads it. The ModelConfig reference is part of an AgentTemplate, so each provider
 has one template, which both roles' Agents use. Each role keeps its memory in one
 [store](role-stores/), which every provider of that role restores before a run
-and saves after it. The GitHub egress, the read-only cluster view, the credentials
+and saves after it. The Claude subscription and Codex harnesses also leave each
+run's record there, under `runs/<UTC date>/`: the run's transcript, its
+subagents' transcripts and a short report, kept for 14 days
+([lane-state](../../../../../scripts/kagent-harness/cmd/lane-state/record.go)). A
+read-only reader in each store serves `runs/` and nothing else, through the
+Kubernetes service proxy, to the maintainer and the lane's read-only cluster
+view ([run-reader](role-stores/role-run-reader.yaml)). The GitHub egress, the read-only cluster view, the credentials
 namespace and the workers' identity every provider uses are kept in [claude-api](claude-api/)
 for now.
 [kagent base](../../../../bases/infrastructure/agents/kagent/) ·

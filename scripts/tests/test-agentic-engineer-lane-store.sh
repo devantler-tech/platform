@@ -6,7 +6,10 @@
 # (role-stores/), so no Agent writes to this one any more: the maintainer and the Agent Improver read
 # its history through the Kubernetes API. This renders the agents and the Substrate base and checks
 # that no egress policy names the store, that it still requires its credential, that its reader only
-# reads, and that only the gateway and the API server may reach it.
+# reads, and that only the gateway and the API server may reach it. Each role's store has a reader
+# too, for the runs the harness records there (devantler-tech/monorepo#5335): this also checks that
+# it only reads, that it can reach nothing of the store but runs/, and that only the API server may
+# reach it.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -121,6 +124,53 @@ grant="$(q "${role}" '[.rules[] | (.resources | join(",")) + "|" + (.resourceNam
 holders="$(q "${binding}" '.roleRef.name + "|" + ([.subjects[].name] | join(","))')"
 # shellcheck disable=SC2016 # Flux substitutes the maintainer's address after this render
 [[ "${holders}" == 'lane-store-reader|oidc:${admin_email}' ]] || fail "the reader grant is not bound to the maintainer alone: ${holders}"
+
+# Each role store's reader serves runs/ and nothing else of the store. Its only mount of the store's
+# volume is runs/, read-only, so memory/ is not there to serve; it mounts no credential and shares
+# no scratch space with the store. Who may read it is checked with the cluster reader
+# (test-agentic-engineer-cluster-reader.sh).
+for role in agentic-engineer agent-improver; do
+  store="${role}-lane-store"
+  role_deployment="$(doc lane.yaml Deployment "${store}")"
+  role_reader_service="$(doc lane.yaml Service "${store}-reader")"
+  role_network="$(doc lane.yaml CiliumNetworkPolicy "${store}")"
+  [[ -n "${role_deployment}" && -n "${role_reader_service}" && -n "${role_network}" ]] ||
+    fail "the ${role} store, its reader Service or its policy is not rendered"
+  # role_container <name> <expression>: one value from a container of this role's store.
+  role_container() { q "${role_deployment}" ".spec.template.spec.containers[] | select(.name == \"$1\") | $2"; }
+  [[ "$(q "${role_deployment}" '[.spec.template.spec.containers[].name] | sort | join(",")')" == reader,webdav ]] ||
+    fail "the ${role} store does not run exactly its WebDAV listener and its reader"
+  grep -qx -- '--read-only' <<<"$(role_container reader '.args[]')" || fail "the ${role} reader is not read-only"
+  [[ "$(role_container reader '[.args[]] | .[0:3] | join(" ")')" == 'serve http /data' ]] ||
+    fail "the ${role} reader does not serve its mounted folder"
+  data_volume="$(q "${role_deployment}" '.spec.template.spec.volumes[] | select(.persistentVolumeClaim) | .name')"
+  [[ "${data_volume}" == data ]] || fail "the ${role} store's volume is not the one checked here: ${data_volume}"
+  reader_mounts="$(role_container reader '[.volumeMounts[] | .name + ":" + .mountPath + ":" + (.subPath // "") + ":" + ((.readOnly // false) | tostring)] | sort | join(",")')"
+  [[ "${reader_mounts}" == 'data:/data/runs:runs:true,reader-tmp:/tmp::false' ]] ||
+    fail "the ${role} reader mounts more of the store than runs/, read-only: ${reader_mounts}"
+  [[ "$(q "${role_deployment}" '.spec.template.spec.volumes[] | select(.name == "reader-tmp") | has("emptyDir")')" == true ]] ||
+    fail "the ${role} reader's scratch space is not its own empty folder"
+  [[ "$(q "${role_deployment}" '[.spec.template.spec.containers[] | select(.name != "reader") | .volumeMounts[] | select(.name == "reader-tmp")] | length')" == 0 ]] ||
+    fail "the ${role} reader shares its scratch space with the store"
+  # The folder exists before the reader mounts it, made by the store's own user.
+  [[ "$(q "${role_deployment}" '[.spec.template.spec.initContainers[] | .name + " " + (.args | join(" "))] | join(";")')" == 'make-runs-folder mkdir /data/runs --config=/tmp/rclone.conf' ]] ||
+    fail "the ${role} store does not make runs/ before its reader starts"
+  for container in reader make-runs-folder; do
+    [[ "$(q "${role_deployment}" "[.spec.template.spec.initContainers[], .spec.template.spec.containers[]] | map(select(.name == \"${container}\")) | .[0].image")" == "$(role_container webdav '.image')" ]] ||
+      fail "the ${role} ${container} does not run the store's own image"
+  done
+  [[ "$(q "${role_reader_service}" '.spec.selector."app.kubernetes.io/name"')" == "${store}" ]] ||
+    fail "the ${role} reader Service does not select the ${role} store"
+  [[ "$(q "${role_reader_service}" '[.spec.ports[] | (.name // "") + ":" + (.targetPort | tostring)] | join(",")')" == ':reader' ]] ||
+    fail "the ${role} reader Service does not front exactly the reader on one unnamed port"
+  role_reader_port="$(role_container reader '.ports[] | select(.name == "reader") | .containerPort')"
+  [[ "$(q "${role_network}" '[.spec.ingress[] | select(.fromEntities) | .fromEntities | sort | join(",")] | join(";")')" == host,kube-apiserver,remote-node ]] ||
+    fail "the ${role} reader port admits more than the API server"
+  [[ "$(q "${role_network}" "[.spec.ingress[] | select(.fromEntities) | .toPorts[].ports[] | (.port | tostring) + \"/\" + .protocol] | join(\",\")")" == "${role_reader_port}/TCP" ]] ||
+    fail "the ${role} API server rule admits other ports"
+  [[ "$(q "${role_network}" "[.spec.ingress[] | select(.fromEndpoints) | .toPorts[].ports[] | (.port | tostring)] | join(\",\")")" != *"${role_reader_port}"* ]] ||
+    fail "the ${role} egress gateway may reach the reader"
+done
 
 grep -Fq 'bash scripts/tests/test-agentic-engineer-lane-store.sh' "${root}/.github/workflows/ci.yaml" ||
   fail 'CI does not run this test'

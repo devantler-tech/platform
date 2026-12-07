@@ -92,7 +92,7 @@ func TestCancelledRunDoesNotWaitForInheritedOutputPipes(t *testing.T) {
 		// A helper may inherit Claude's output descriptors and outlive Claude.
 		// It exits on its own after the test's cancellation deadline.
 		command := `sleep 5 & printf '%s\n' '{"type":"assistant"}'; wait`
-		_, _, err := runClaude(ctx, []string{"sh", "-ec", command}, nil, turnOutputSignal(started), io.Discard, workspace)
+		_, _, err := runClaude(ctx, []string{"sh", "-ec", command}, nil, turnOutputSignal(started), io.Discard, workspace, &runRecord{})
 		ended <- err
 	}()
 	select {
@@ -387,7 +387,13 @@ type testStore struct {
 	afterSavedBeforeUnlock func()
 	writes                 int
 	releases               int
-	mu                     sync.Mutex
+	// runs holds what the store keeps under runs/, by path; a folder ends in /.
+	// recorded lists each file written there, in order. failRecord refuses those
+	// writes.
+	runs       map[string][]byte
+	recorded   []string
+	failRecord bool
+	mu         sync.Mutex
 	// delay holds a method's answer back; a request its client gave up on
 	// gets none and changes nothing.
 	delay map[string]time.Duration
@@ -415,6 +421,10 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		}
+	}
+	if strings.HasPrefix(r.URL.Path, runsFolder) {
+		s.serveRuns(w, r)
+		return
 	}
 	switch r.Method {
 	case http.MethodOptions:

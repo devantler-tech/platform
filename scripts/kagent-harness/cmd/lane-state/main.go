@@ -31,6 +31,8 @@ func main() {
 		fmt.Fprintln(os.Stderr, "lane-state: expected a state origin and a harness command")
 		os.Exit(2)
 	}
+	// The image's runs leave their records in their role's store (record.go).
+	recordRuns = true
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1], os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
@@ -139,11 +141,26 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 			cancelProcess()
 		}
 	}()
-	terminal, success, processErr := runTurn(processCtx, args, stdin, stdout, stderr, workspace)
+	started := time.Now().UTC()
+	record := &runRecord{}
+	terminal, success, processErr := runTurn(processCtx, args, stdin, stdout, stderr, workspace, record)
+	ended := time.Now().UTC()
 	stopKeeping()
-	if err := <-leaseResult; err != nil {
+	leaseErr := <-leaseResult
+	// The record goes to runs/, which the lease does not fence, so it is saved
+	// whatever the outcome, before the sign-in the run may hold is removed.
+	var recordErr error
+	if recordRuns && record.Harness != "" {
+		record.started, record.ended = started, ended
+		record.outcome = outcomeOf(ctx, success, processErr, leaseErr)
+		secrets := newRedactor(append(signIn.secrets(), os.Getenv("CLAUDE_CODE_OAUTH_TOKEN"))...)
+		if err := store.saveRecord(ctx, record, scratch, secrets, stderr); err != nil {
+			recordErr = fmt.Errorf("record the run: %w", err)
+		}
+	}
+	if leaseErr != nil {
 		release = false
-		return fmt.Errorf("keep state lease: %w", err)
+		return errors.Join(fmt.Errorf("keep state lease: %w", leaseErr), recordErr)
 	}
 	if !success {
 		// The driver stops the process within seconds of a turn's last frame,
@@ -151,12 +168,12 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 		closed := signIn.close(ctx)
 		if len(terminal) != 0 {
 			_, writeErr := stdout.Write(terminal)
-			return errors.Join(processErr, closed, writeErr)
+			return errors.Join(processErr, closed, recordErr, writeErr)
 		}
-		return errors.Join(processErr, closed)
+		return errors.Join(processErr, closed, recordErr)
 	}
 	if processErr != nil {
-		return processErr
+		return errors.Join(processErr, recordErr)
 	}
 
 	updated, err := writeArchive(workspace, archive)
@@ -182,6 +199,10 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 	// A run reports success only once the sign-in it refreshed is saved.
 	if err := signIn.close(ctx); err != nil {
 		return err
+	}
+	// ... and once its record is saved.
+	if recordErr != nil {
+		return recordErr
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -209,7 +230,8 @@ func keepLease(ctx context.Context, lease *stateLease) error {
 	}
 }
 
-func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, workspace string) ([]byte, bool, error) {
+func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, workspace string, record *runRecord) ([]byte, bool, error) {
+	record.Harness = harnessClaude
 	command := exec.CommandContext(ctx, args[0], args[1:]...)
 	command.WaitDelay = time.Second
 	// Give Claude Code's tools access to this turn's workspace. The restored files
@@ -242,7 +264,8 @@ func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		_ = writer.Close()
 		waited <- err
 	}()
-	terminal, success, readErr := readTurn(stream, stdout)
+	terminal, success, readErr := readTurn(stream, stdout, record)
+	claudeFacts(record, terminal)
 	if readErr != nil {
 		// Unblock the copier when the parser stopped before the child.
 		_ = stream.Close()
@@ -255,7 +278,7 @@ func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	return terminal, success, errors.Join(readErr, waitErr)
 }
 
-func readTurn(stream io.Reader, stdout io.Writer) ([]byte, bool, error) {
+func readTurn(stream io.Reader, stdout io.Writer, record *runRecord) ([]byte, bool, error) {
 	var terminal []byte
 	var success bool
 	lines := bufio.NewScanner(stream)
@@ -266,11 +289,17 @@ func readTurn(stream io.Reader, stdout io.Writer) ([]byte, bool, error) {
 			Type    string `json:"type"`
 			Subtype string `json:"subtype"`
 			IsError bool   `json:"is_error"`
+			Session string `json:"session_id"`
 			Origin  struct {
 				Kind string `json:"kind"`
 			} `json:"origin"`
 		}
-		if json.Unmarshal(line, &result) == nil && result.Type == "result" && result.Origin.Kind != "task-notification" {
+		parsed := json.Unmarshal(line, &result) == nil
+		// Every frame names the session; the first that does names it for the record.
+		if parsed && record.Session == "" {
+			record.Session = result.Session
+		}
+		if parsed && result.Type == "result" && result.Origin.Kind != "task-notification" {
 			if terminal != nil {
 				return nil, false, errors.New("more than one terminal Claude result")
 			}
