@@ -51,7 +51,7 @@ deployment="$(doc lane.yaml Deployment cluster-reader)"
 service="$(doc lane.yaml Service cluster-reader)"
 network="$(doc lane.yaml CiliumNetworkPolicy allow-cluster-reader)"
 policy="$(doc lane.yaml EgressPolicy cluster-reader)"
-agent="$(doc lane.yaml Agent agentic-engineer)"
+agent="$(doc lane.yaml Agent agentic-engineer-claude-api)"
 gateway="$(doc substrate.yaml CiliumNetworkPolicy allow-egress-gateway)"
 for name in account cluster_role role deployment service network policy agent gateway; do
   [[ -n "${!name}" ]] || fail "the ${name//_/ } is not rendered"

@@ -41,7 +41,6 @@ func main() {
 
 func run(ctx context.Context, address string, args []string, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 	runTurn := runClaude
-	var canary *apiCanary
 	codex, session, signInOrigin := false, false, ""
 	if len(args) > 0 {
 		switch args[0] {
@@ -55,20 +54,6 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 				}
 				signInOrigin, args = args[1], args[2:]
 			}
-		case "--claude-api-canary":
-			now := time.Now()
-			canary, err = newAPICanary(os.Getenv("LANE_CLAUDE_API_CANARY_STARTS"), now)
-			if err != nil {
-				return err
-			}
-			deadline, err := canary.invocationDeadline(os.Getenv("KAGENT_SCHEDULED_INVOCATION"), os.Getenv("LANE_CLAUDE_API_CANARY_SCHEDULE_ID"), now)
-			if err != nil {
-				return err
-			}
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithDeadline(ctx, deadline)
-			defer cancel()
-			args = args[1:]
 		}
 	}
 	switch {
@@ -139,11 +124,6 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 	if err := store.restore(ctx, workspace); err != nil {
 		return fmt.Errorf("restore state: %w", err)
 	}
-	if canary != nil {
-		if err := canary.admit(ctx, lease, workspace); err != nil {
-			return fmt.Errorf("admit Claude API canary: %w", err)
-		}
-	}
 	archive := filepath.Join(scratch, "state.tar")
 	original, err := writeArchive(workspace, archive)
 	if err != nil {
@@ -177,14 +157,6 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 	}
 	if processErr != nil {
 		return processErr
-	}
-	if canary != nil {
-		if err := checkAPICanaryReply(terminal); err != nil {
-			return err
-		}
-		if err := canary.saveReceipt(workspace); err != nil {
-			return fmt.Errorf("write Claude API canary receipt: %w", err)
-		}
 	}
 
 	updated, err := writeArchive(workspace, archive)
@@ -244,8 +216,8 @@ func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	// are role data, so Claude must not load instruction files from this path: no
 	// CLAUDE.md, and the archive never holds a .claude (checkStateEntry).
 	command.Args = append(command.Args, "--add-dir", workspace)
-	// Admission has already consumed this proof. The model process has no use
-	// for it, including when another Claude role shares this executable.
+	// The model process has no use for the scheduler's invocation proof,
+	// including when another Claude role shares this executable.
 	environment := slices.DeleteFunc(os.Environ(), func(entry string) bool {
 		return strings.HasPrefix(entry, "KAGENT_SCHEDULED_INVOCATION=")
 	})

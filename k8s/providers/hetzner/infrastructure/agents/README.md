@@ -6,33 +6,33 @@ a reviewed role from its pinned plugin. The manifests here bind those roles to
 provider-specific sign-in, model configuration, permissions, workers, and state.
 An app can use an existing agent by referencing its namespace and name.
 The [schedule reconciler](../../apps/agent-schedules/) applies provider and role bindings to
-the kagent schedule records and is shared by the API and subscription Jobs.
+the kagent schedule records for the one Job that schedules every provider's runs.
 
 The kagent base supplies the Agent and AgentTemplate skeletons. The Claude
 base adds the Harness runtime type. Each provider sets
 its own model, runtime image, credentials, permissions, and snapshot storage.
 The shared agent context is a template's system prompt: who the agents are,
-how they reach what they may use, and the rules every run keeps. The Claude
-subscription's and both OpenAI providers' templates read it today, and the Claude API
-moves to it next. The ModelConfig reference is part of an AgentTemplate, so each provider
+how they reach what they may use, and the rules every run keeps. Every
+provider's template reads it. The ModelConfig reference is part of an AgentTemplate, so each provider
 has one template, which both roles' Agents use. Each role keeps its memory in one
 [store](role-stores/), which every provider of that role restores before a run
-and saves after it. The Claude API lane is the exception until it moves to them:
-it keeps a template and a memory store per role in [claude-api](claude-api/).
+and saves after it. The GitHub egress, the read-only cluster view, the credentials
+namespace and the workers' identity every provider uses are kept in [claude-api](claude-api/)
+for now.
 [kagent base](../../../../bases/infrastructure/agents/kagent/) ·
 [Claude base](../../../../bases/infrastructure/agents/claude/) ·
 [Agent context](../../../../bases/infrastructure/agents/context/)
 
 | Provider | Current production configuration |
 | --- | --- |
-| [Claude API](claude-api/) | Agentic Engineer on the active kagent credit schedule. |
+| [Claude API](claude-api/) | Agentic Engineer and Agent Improver on kagent's native harness, sharing one template and one harness. Their schedules are paused until the Anthropic workspace's credit returns. |
 | [Claude subscription](claude-subscription/) | Agentic Engineer and Agent Improver on their kagent schedules, sharing one template and one harness. |
 | [Codex subscription](codex-subscription/) | Suspended ChatGPT sign-in and execution canary from before the OpenAI subscription. It stays until that lane has run. |
 | [OpenAI API](openai-api/) | Agentic Engineer and Agent Improver on their kagent schedules, sharing one template and one Codex harness. It signs in through the shared model proxy. |
 | [OpenAI subscription](openai-subscription/) | Agentic Engineer and Agent Improver on paused kagent schedules, sharing one template and the OpenAI API's Codex harness. A run holds the ChatGPT plan's one sign-in for the whole run. |
 
-The providers' scheduled runs share one [pool of gVisor workers](worker-pool.yaml), apart from the
-Claude API lane's. A worker holds no credential: the gateway adds each Agent's own at egress.
+The providers' scheduled runs share one [pool of gVisor workers](worker-pool.yaml). A worker
+holds no credential: the gateway adds each Agent's own at egress.
 
 The [model proxy](model-proxy/) carries the API lanes' model calls without an API key. Its
 refresher exchanges the proxy's own service-account token with OpenAI's workload identity

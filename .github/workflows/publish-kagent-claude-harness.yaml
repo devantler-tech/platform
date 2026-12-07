@@ -4,8 +4,7 @@ name: Publish kagent harnesses and plugins
 # Agentic Engineer and Agent Improver share tools and a reviewed role plugin.
 # Pull requests build the artifacts. Main publishes and signs the images
 # for the native Claude and Codex harnesses, kagent's native harness with the
-# role lane, the common OCI plugin, the bounded Claude API canary gate and the
-# shared memory service.
+# role lane, and the common OCI plugin.
 "on":
   pull_request:
     branches: [main]
@@ -35,8 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        target:
-          [claude, codex, agent-plugin, canary-gate, portfolio-memory, native]
+        target: [claude, codex, agent-plugin, native]
     env:
       BUILD_TARGET: ${{ matrix.target }}
     permissions:
@@ -157,32 +155,6 @@ jobs:
             test "$(kubectl config view -o jsonpath="{.contexts[*].context.cluster}")" = prod
             test ! -e /opt/agent-plugins'
 
-      - name: Set up the repository Go toolchain
-        if: matrix.target == 'canary-gate'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: scripts/kagent-harness/runtime-services/go.mod
-          cache: false
-
-      - name: Verify the native Claude API canary gate
-        if: matrix.target == 'canary-gate'
-        run: |
-          set -euo pipefail
-          go -C scripts/kagent-harness/runtime-services test -race ./...
-          if refusal=$(docker run --rm --network none --read-only kagent-canary-gate:pr 2>&1); then
-            exit 1
-          fi
-          test "${refusal}" = "usage: kagent-canary-gate /path/to/config.json"
-
-      - name: Smoke-test the shared memory service
-        if: matrix.target == 'portfolio-memory'
-        run: |
-          set -euo pipefail
-          if refusal=$(docker run --rm --network none --read-only kagent-portfolio-memory:pr 2>&1); then
-            exit 1
-          fi
-          test "${refusal}" = "usage: kagent-portfolio-memory /path/to/config.json"
-
   publish:
     name: Publish and sign ${{ matrix.artifact }}
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -201,12 +173,6 @@ jobs:
             version: 1.0.1
           - target: agent-plugin
             artifact: agentic-engineering-plugin
-            version: 1.0.0
-          - target: canary-gate
-            artifact: claude-api-canary-gate
-            version: 1.0.0
-          - target: portfolio-memory
-            artifact: portfolio-memory
             version: 1.0.0
     env:
       IMAGE: ghcr.io/devantler-tech/platform-kagent-${{ matrix.artifact }}
