@@ -173,6 +173,8 @@ spec:
                              "No `\($schedule)` backup exists."
                            elif $now - $newest.created >= $stale then
                              "No `\($schedule)` backup has started for \(($now - $newest.created) / 3600 | floor) hours. The newest, `\($newest.metadata.name)`, started at \($newest.started) and is \($newest.status.phase // "without a phase")."
+                           elif ($newest | good) and ($newest | unexpired | not) then
+                             "`\($newest.metadata.name)` expired at \($newest.status.expiration). It started at \($newest.started)."
                            elif ($newest | good) then
                              null
                            elif $newest.metadata.deletionTimestamp != null then

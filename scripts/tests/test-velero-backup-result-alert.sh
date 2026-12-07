@@ -320,6 +320,16 @@ for shell in bash sh; do
     '`velero-daily-full-newest` is PartiallyFailed' \
     'No unexpired `velero-daily-full` backup is Completed without errors'
 
+  # A newest backup that is Completed but already expired (a TTL under 26 hours,
+  # or an edited expiration) is no restore point, so it must not read as healthy.
+  dir="$(setup_scenario "expired-newest-${shell}" "$real_webhook")"
+  backup velero-daily-full-newest Completed 0 $((5 * 3600)) |
+    jq -c --arg expired "$(iso "$((now_epoch - 60))")" '.status.expiration = $expired' |
+    backup_list >"${dir}/api.body"
+  expect_alert "$dir" "$shell" 'an expired newest backup alerts' \
+    '`velero-daily-full-newest` expired at' \
+    'No unexpired `velero-daily-full` backup is Completed without errors'
+
   # After a rebuild every Backup object is recreated, in no particular order:
   # the newest is the one that started last, not the one synced last.
   dir="$(setup_scenario "synced-${shell}" "$real_webhook")"
