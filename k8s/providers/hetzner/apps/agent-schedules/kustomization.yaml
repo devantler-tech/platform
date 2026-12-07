@@ -84,7 +84,7 @@ configMapGenerator:
               "\($verb) scheduled run \(.id): \(.config.schedule) \(.config.timeZone), paused \(.config.paused), next \(.nextExecutionTime // "none")"'
             report_receipts "$schedule_id"
           }
-          # Every schedule of that user, across pages.
+          # Every schedule of the caller, across pages.
           runs='[]'
           token=''
           while :; do
