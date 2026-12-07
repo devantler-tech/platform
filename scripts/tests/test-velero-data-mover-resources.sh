@@ -251,17 +251,30 @@ in_order() {
 # that is not a positive number before it scales down (an empty read would
 # otherwise fail only after the data volumes are gone), stops any running
 # vault-config Job before the servers return, and scales them back up after it
-# deletes their data volumes.
+# deletes their data volumes. The refusal is one line, so its exit is pinned too.
 # shellcheck disable=SC2016 # the lines are matched literally
 if ! in_order "${rebuild_openbao}" \
   "openbao_replicas=\$(kubectl -n openbao get helmrelease openbao -o jsonpath='{.spec.values.server.ha.replicas}')" \
-  'if [[ ! "$openbao_replicas" =~ ^[1-9][0-9]*$ ]]; then' \
+  "[[ \"\$openbao_replicas\" =~ ^[1-9][0-9]*\$ ]] || { echo \"::error::OpenBao's HelmRelease declares no server count to restore after the reset.\"; exit 1; }" \
   'kubectl -n openbao scale statefulset openbao --replicas=0' \
   'kubectl -n openbao delete job vault-config --ignore-not-found --cascade=foreground --timeout=5m' \
   "kubectl -n openbao get pvc -o name | grep '/data-openbao-' \\" \
   'kubectl -n openbao scale statefulset openbao --replicas="$openbao_replicas"' \
   "kubectl -n flux-system annotate kustomization infrastructure \\"; then
   fail 'the rebuild must stop vault-config, reset the volumes and bring the declared OpenBao servers back, in that order'
+fi
+# The restored vault can hold an older copy of the backup bucket credential than
+# the bootstrap Secret, so the bootstrap PushSecret pushes it again, and the step
+# waits for a successful push since then (or fails) before any ExternalSecret
+# resyncs.
+# shellcheck disable=SC2016 # the lines are matched literally
+if ! in_order "${rebuild_openbao}" \
+  'kubectl annotate pushsecrets --all -A "force-sync=${NOW}" --overwrite || true' \
+  '  kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials -o json |' \
+  "    jq -e --arg since \"\$NOW\" '(.status.refreshTime // \"\") >= \$since and any(.status.conditions[]?; .type == \"Ready\" and .status == \"True\")' >/dev/null && break" \
+  '  ((i < 30)) || { echo "::error::The bootstrap backup credential was not pushed to the restored vault."; exit 1; }' \
+  'kubectl annotate externalsecrets --all -A "force-sync=${NOW}" --overwrite || true'; then
+  fail 'the rebuild must wait for the bootstrap credential to reach the restored vault before ExternalSecrets resync'
 fi
 # The Velero restore first resyncs Velero's ExternalSecrets from the restored
 # vault and waits for them (a script with its own test), then for the location.

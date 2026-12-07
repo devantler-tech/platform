@@ -616,10 +616,7 @@ jobs:
           # count from the HelmRelease, which an earlier attempt that stopped
           # at zero servers cannot have changed.
           openbao_replicas=$(kubectl -n openbao get helmrelease openbao -o jsonpath='{.spec.values.server.ha.replicas}')
-          if [[ ! "$openbao_replicas" =~ ^[1-9][0-9]*$ ]]; then
-            echo "::error::OpenBao's HelmRelease declares no server count to restore after the reset."
-            exit 1
-          fi
+          [[ "$openbao_replicas" =~ ^[1-9][0-9]*$ ]] || { echo "::error::OpenBao's HelmRelease declares no server count to restore after the reset."; exit 1; }
           kubectl -n openbao scale statefulset openbao --replicas=0
           kubectl -n openbao wait pod -l app.kubernetes.io/name=openbao \
             --for=delete --timeout=5m || true
@@ -685,8 +682,20 @@ jobs:
 
           echo "::group::Force ExternalSecrets + PushSecrets to resync against the restored vault"
           NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          kubectl annotate externalsecrets --all -A "force-sync=${NOW}" --overwrite || true
           kubectl annotate pushsecrets --all -A "force-sync=${NOW}" --overwrite || true
+          # The restored vault can hold an older copy of the backup bucket
+          # credential than the bootstrap Secret. Wait until the bootstrap
+          # PushSecret has pushed it again before any ExternalSecret resyncs,
+          # so none of them, Velero's included, reads the older copy. A
+          # successful push records when its reconcile started, in whole seconds.
+          for i in $(seq 1 30); do
+            kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials -o json |
+              jq -e --arg since "$NOW" '(.status.refreshTime // "") >= $since and any(.status.conditions[]?; .type == "Ready" and .status == "True")' >/dev/null && break
+            ((i < 30)) || { echo "::error::The bootstrap backup credential was not pushed to the restored vault."; exit 1; }
+            echo "  ...waiting for seed-r2-credentials to push to the restored vault (${i}/30)"
+            sleep 10
+          done
+          kubectl annotate externalsecrets --all -A "force-sync=${NOW}" --overwrite || true
           echo "::endgroup::"
           echo "✅ OpenBao restored from the raft snapshot mirror."
 

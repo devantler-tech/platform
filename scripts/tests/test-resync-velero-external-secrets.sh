@@ -180,25 +180,51 @@ done
 ok 'fails before annotating when a one-shot ExternalSecret synced from a store key or extract'
 
 # A one-shot ExternalSecret that never synced syncs once, from the restored
-# vault: the call waits until it has synced and is Ready, and does not annotate it.
+# vault, even one that reads a store: the call waits until it has synced and is
+# Ready, and does not annotate it.
 before_first="$(
   es velero-r2-credentials 1h - 1-aaa - True
-  es first-sync 0 - '' - False generator
+  es first-sync 0 - '' - False store
 )"
 after_first="$(
   es velero-r2-credentials 1h - 1-ddd "$token" True
-  es first-sync 0 - 1-hhh - True generator
+  es first-sync 0 - 1-hhh - True store
 )"
 not_ready_first="$(
   es velero-r2-credentials 1h - 1-ddd "$token" True
-  es first-sync 0 - '' - False generator
+  es first-sync 0 - 1-hhh - False store
+)"
+unsynced_first="$(
+  es velero-r2-credentials 1h - 1-ddd "$token" True
+  es first-sync 0 - '' - True store
 )"
 setup first-sync "$before_first" "$after_first"
 run first-sync "$script"
 [[ $status == 0 && "$(cat "$tmp/first-sync/annotate.log")" == "$annotation" && "$output" == *"synced-once=first-sync"* ]] ||
   fail "a one-shot ExternalSecret that never synced must be waited for, not annotated: $output"
 ok 'waits for a one-shot ExternalSecret that never synced, without annotating it'
-expect_failure first-sync-not-ready "$before_first" "$not_ready_first" 'a one-shot ExternalSecret that never synced does not become Ready'
+expect_failure first-sync-not-ready "$before_first" "$not_ready_first" 'a one-shot ExternalSecret synced for the first time but is not Ready'
+expect_failure first-sync-unsynced "$before_first" "$unsynced_first" 'a one-shot ExternalSecret that never synced reports Ready'
+
+# Every ExternalSecret that refreshes must sync again, not just one of them.
+before_two="$(
+  es velero-r2-credentials 1h - 1-aaa - True
+  es velero-repo-credentials 1h - 1-iii - True
+)"
+after_two="$(
+  es velero-r2-credentials 1h - 1-ddd "$token" True
+  es velero-repo-credentials 1h - 1-jjj "$token" True
+)"
+one_of_two="$(
+  es velero-r2-credentials 1h - 1-ddd "$token" True
+  es velero-repo-credentials 1h - 1-iii "$token" True
+)"
+setup two "$before_two" "$after_two"
+run two "$script"
+[[ $status == 0 && "$(wc -l <"$tmp/two/annotate.log" | tr -d ' ')" == 2 ]] ||
+  fail "two ExternalSecrets that refresh must both be annotated and pass once both synced: $output"
+ok 'annotates and waits for every ExternalSecret that refreshes'
+expect_failure one-of-two "$before_two" "$one_of_two" 'only one of two ExternalSecrets that refresh synced again'
 
 # Mutations of the script must each fail a control above.
 mutant() { # <name> <perl substitution>
@@ -230,8 +256,13 @@ mutant() { # <name> <perl substitution>
   setup "m-$1-first" "$before_first" "$after_first"
   run "m-$1-first" "$copy"
   [[ $status == 0 ]] || survived=false
-  setup "m-$1-first-not-ready" "$before_first" "$not_ready_first"
-  run "m-$1-first-not-ready" "$copy"
+  for case in first-not-ready:"$not_ready_first" first-unsynced:"$unsynced_first"; do
+    setup "m-$1-${case%%:*}" "$before_first" "${case#*:}"
+    run "m-$1-${case%%:*}" "$copy"
+    [[ $status != 0 ]] || survived=false
+  done
+  setup "m-$1-one-of-two" "$before_two" "$one_of_two"
+  run "m-$1-one-of-two" "$copy"
   [[ $status != 0 ]] || survived=false
   [[ $survived == false ]] || fail "mutation $1 survived every control"
   ok "mutation $1 is caught"
@@ -254,6 +285,10 @@ mutant() { # <name> <perl substitution>
   mutant stale-accepted 's/if \[\[ -n "\$stale" \]\]; then/if false; then/'
   mutant generator-is-store 's/; \.sourceRef\.generatorRef == null\)/; true)/'
   mutant first-sync-not-waited 's/--argjson pending "\$pending"/--argjson pending "[]"/'
+  mutant any-resynced 's/\(\$before \| to_entries \| all\(/(\$before | to_entries | any(/'
+  mutant first-sync-ready-dropped 's/(\(\$es != null\) and \(\(\$es\.status\.syncedResourceVersion \/\/ ""\) != ""\)) and any\(\$es\.status\.conditions\[\]\?; \.type == "Ready" and \.status == "True"\)/$1/'
+  mutant first-sync-hash-dropped 's/\(\$es != null\) and \(\(\$es\.status\.syncedResourceVersion \/\/ ""\) != ""\) and any/(\$es != null) and any/'
+  mutant never-synced-is-stale 's/  select\(\(\.status\.syncedResourceVersion \/\/ ""\) != ""\) \|\n//'
 }
 
 printf 'PASS: %d resync-velero-external-secrets checks\n' "$passed"
