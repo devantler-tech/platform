@@ -118,8 +118,9 @@ and workloads consume the values **from OpenBao via `ExternalSecret`s**.
   (mirror `policy-app-wedding-app.yaml`), and grant its name to Crossplane in the
   `openbao-crossplane` policy of
   [the OpenBao configuration job](../k8s/bases/infrastructure/openbao/config/job.yaml).
-  In the same job, add a dedicated `auth/kubernetes/role/<tenant>` bound to the
-  tenant SA (mirror the `wedding-app` role). The
+  Beside the policy, add a dedicated `AuthBackendRole` bound to the tenant SA
+  (mirror `auth-backend-role-wedding-app.yaml`), and grant its path
+  `auth/kubernetes/role/<tenant>` in the same `openbao-crossplane` policy. The
   tenant ships its own namespaced `secretstore.yaml` (`kind: SecretStore`, named
   `openbao`) in its `deploy/` — its `edit` RoleBinding aggregates
   `external-secrets-tenant-edit`, so it owns the store too. The store can never

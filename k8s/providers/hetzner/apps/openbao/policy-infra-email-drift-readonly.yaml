@@ -1,0 +1,36 @@
+# The mail drift check's key, for its own SecretStore
+# (apps/mail/server/secret-store-drift-key.yaml), through its OpenBao role
+# `email-drift-check`. Its role adds no default policy, so the two token paths
+# External Secrets uses to validate the store and end the session are here.
+#
+# Moved out of the vault-config Job (monorepo#5328). The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: infra-email-drift-readonly
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: infra-email-drift-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: infra-email-drift-readonly
+    policy: |
+      path "secret/data/infrastructure/email/drift-check" {
+        capabilities = ["read"]
+      }
+      path "auth/token/lookup-self" {
+        capabilities = ["read"]
+      }
+      path "auth/token/revoke-self" {
+        capabilities = ["update"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
