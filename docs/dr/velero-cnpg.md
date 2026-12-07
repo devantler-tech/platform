@@ -40,11 +40,12 @@ current repository password stays at `infrastructure/velero/repo`, where its
 former PushSecret left it. No manifest writes or deletes that path any more:
 the running OpenBao keeps the value, a restore brings it back from any
 snapshot taken while it was there, and a re-initialised OpenBao has none.
+
 Wedding's tenant-isolated destination uses a separate
 `wedding-db-backups` bucket and credential, with
 `secret-wedding-db-backup-r2.enc.yaml`, the `seed-wedding-db-backup-r2`
-PushSecret, and the dedicated `apps/wedding-app/backup/r2` OpenBao path. The two
-credential branches rotate independently. The tenant source selects
+PushSecret, and the dedicated `apps/wedding-app/backup/r2` OpenBao path. The shared
+and Wedding credentials rotate independently. The tenant source selects
 `wedding-db-dedicated` for the live Wedding Cluster; the platform's production
 tenant patch preserves its `wedding-db-20260909` archive identity. That dedicated
 credential is the only backup credential in the `wedding-app` namespace: the shared `wedding-db`

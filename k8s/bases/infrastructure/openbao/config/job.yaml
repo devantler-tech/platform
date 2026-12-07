@@ -781,9 +781,11 @@ spec:
               # be undeleted). Deleting absent metadata succeeds, so a later run
               # is a no-op; any other error fails the Job (set -e) instead of
               # reading as "already retired". A failed read of the newer path
-              # keeps the old entry and warns, as an empty one does.
+              # keeps the old entry and warns, as an absent or empty field does:
+              # `-field` exits 0 for an empty value, so grep requires at least
+              # one character, and the value never reaches the log.
               if bao kv get -mount=secret -field=repository-password \
-                   infrastructure/velero/repo >/dev/null 2>&1; then
+                   infrastructure/velero/repo 2>/dev/null | grep -q .; then
                 echo "Retiring any pre-isolation copy at secret/infrastructure/backup/velero-repo..."
                 bao kv metadata delete -mount=secret infrastructure/backup/velero-repo
                 echo "No pre-isolation copy remains: the Velero repository password lives at secret/infrastructure/velero/repo."
