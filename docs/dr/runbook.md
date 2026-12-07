@@ -161,8 +161,9 @@ Flux reconciliation.
 > **One-button path:** run the **`DR - Rebuild Prod`** workflow
 > (`.github/workflows/dr-rebuild.yaml`, `workflow_dispatch`, confirmation
 > phrase `REBUILD-PROD`). It executes every step below from the CI runner —
-> cluster create, Flux convergence, the Velero resource restore, and the
-> OpenBao raft-snapshot recovery ([openbao.md](openbao.md) scenario 3) — and
+> cluster create, Flux convergence, the OpenBao raft-snapshot recovery
+> ([openbao.md](openbao.md) scenario 3), and then the Velero resource restore,
+> whose backup location reads its credentials from the restored vault — and
 > needs none of the (stale-after-rebuild) `KUBE_CONFIG`/`TALOS_CONFIG`
 > secrets, because `ksail cluster create` writes fresh configs on the runner.
 > The manual procedure below is the fallback when GitHub Actions itself is
@@ -227,7 +228,29 @@ Flux reconciliation.
 >   -o jsonpath='{.status.loadBalancer.ingress[0].ip}'
 > # Fallback only: update A/AAAA records for ${domain} at your DNS provider.
 >
-> # 6. Restore Velero backups (apps + PVCs)
+> # 6. Restore Velero backups (apps + PVCs), after the OpenBao recovery
+> #    (openbao.md scenario 3). The restored vault can hold an older copy of
+> #    the backup bucket credential than the bootstrap Secret, so push that
+> #    again first: note the hash the first command shows, annotate, and go
+> #    on once the last command shows a different hash and True. Then wait
+> #    for the store and ask every ExternalSecret to resync, so the other
+> #    readers of that credential (the CNPG backups) drop the older copy too.
+> #    The backup location reads its credentials through ExternalSecrets, so
+> #    then resync the ones that refresh from the restored vault and wait
+> #    until each has synced again and is Ready, then wait for the location.
+> #    The annotations use their own field manager, which Flux leaves alone.
+> kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials \
+>   -o jsonpath='{.status.syncedResourceVersion}{"\n"}'
+> kubectl -n flux-system annotate pushsecrets.external-secrets.io seed-r2-credentials \
+>   "force-sync=manual-restore-$(date -u +%s)" --overwrite --field-manager=dr-resync
+> kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials \
+>   -o jsonpath='{.status.syncedResourceVersion} {.status.conditions[?(@.type=="Ready")].status}{"\n"}'
+> kubectl wait clustersecretstores.external-secrets.io/openbao --for=condition=Ready --timeout=10m
+> kubectl annotate externalsecrets --all -A "force-sync=manual-resync-all-$(date -u +%s)" \
+>   --overwrite --field-manager=dr-resync
+> ./scripts/resync-velero-external-secrets.sh "manual-restore-$(date -u +%s)"
+> kubectl -n velero wait backupstoragelocations.velero.io/default \
+>   --for=jsonpath='{.status.phase}'=Available --timeout=15m
 > kubectl -n velero create -f - <<EOF
 > apiVersion: velero.io/v1
 > kind: Restore
