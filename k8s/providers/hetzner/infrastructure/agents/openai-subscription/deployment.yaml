@@ -64,13 +64,13 @@ spec:
               mkdir -p /data/store/sign-in
               test -s /seed/auth.json || exit 0
               seed="$(sha256sum /seed/auth.json | cut -d ' ' -f 1)"
-              test "${seed}" != "$(cat /data/seeded-sha 2>/dev/null || true)" || exit 0
+              test "$seed" != "$(cat /data/seeded-sha 2>/dev/null || true)" || exit 0
               # A copy would keep the mounted 0440 and leave the store unable
               # to write back the refreshed sign-in; a new file is 0600.
               rm -f /data/store/sign-in/auth.json.new
               cat /seed/auth.json >/data/store/sign-in/auth.json.new
               mv -f /data/store/sign-in/auth.json.new /data/store/sign-in/auth.json
-              printf '%s\n' "${seed}" >/data/seeded-sha
+              printf '%s\n' "$seed" >/data/seeded-sha
               echo 'seed: took the new sign-in'
           resources:
             requests:
