@@ -43,6 +43,9 @@ spec:
   healthChecks:
     - apiVersion: pkg.crossplane.io/v1
       kind: Provider
+      name: devantler-tech-provider-anthropic
+    - apiVersion: pkg.crossplane.io/v1
+      kind: Provider
       name: devantler-tech-provider-healthchecks
     - apiVersion: pkg.crossplane.io/v1
       kind: Provider
