@@ -135,7 +135,7 @@ shared Harness claude-api | holds 'the API harness is not the native one on its 
   }' --argjson bindings "${api_bindings}"
 shared ModelConfig claude-api | holds 'the API model is not the approved one behind its proxy, with a key that is none' '.spec == {
   provider:"Anthropic", model:"claude-opus-5-5", apiKeySecret:"model-placeholder", apiKeySecretKey:"api-key",
-  anthropic:{baseUrl:"http://anthropic-proxy.kagent-credentials.svc.cluster.local:8080"}}'
+  anthropic:{baseUrl:"http://model-proxy.kagent-credentials.svc.cluster.local:8081"}}'
 openai_plugins="$(shared AgentTemplate openai-api | jq -c '.spec.plugins')"
 # shellcheck disable=SC2016 # $-names are jq arguments.
 shared AgentTemplate claude-api | holds 'the API template uses another model, context or plugin package than the roles need' '
