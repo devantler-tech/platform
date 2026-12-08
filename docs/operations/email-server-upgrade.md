@@ -144,12 +144,16 @@ check, as `kubectl -n velero get backups.velero.io` lists it:
 backup=<backup name>
 uid=$(kubectl --context oidc@prod -n private-mail get pvc email-data-encrypted-1x -o jsonpath='{.metadata.uid}')
 backup_uid=$(kubectl --context oidc@prod -n velero get backups.velero.io "$backup" -o jsonpath='{.metadata.uid}')
+kubectl --context oidc@prod -n velero get backups.velero.io "$backup" \
+  -o custom-columns='BACKUP:.metadata.name,LOCATION:.spec.storageLocation,PHASE:.status.phase,ERRORS:.status.errors'
 kubectl --context oidc@prod -n velero get podvolumebackups.velero.io \
   -l "velero.io/pvc-uid=$uid,velero.io/backup-uid=$backup_uid" \
   -o custom-columns='BACKUP:.spec.tags.backup,LOCATION:.spec.backupStorageLocation,VOLUME:.spec.volume,PHASE:.status.phase,DONE:.status.completionTimestamp,BYTES:.status.progress.bytesDone,TOTAL:.status.progress.totalBytes'
 ```
 
-The backup needs one receipt, of volume `data-1x` at location `default`, that is
+The backup itself must be at location `default` and `Completed`, with `ERRORS` `<none>` or
+`0`: a backup that only partly failed can still hold a completed receipt, and a rebuild
+does not use it. It then needs one receipt, of volume `data-1x` at location `default`, that is
 `Completed`, with `BYTES` equal to `TOTAL` and not zero. There is none of `v2-data`, and the
 recovery proof needs none.
 
@@ -233,7 +237,8 @@ Each is a change of its own, and each removal of a claim takes two.
    copy back to 0.16 is wanted, and only after someone saw the served mark
    (`.private-mail-served`) on the claim: without it, this state is all by which the setup
    accepts the store. Backups at `default` that hold it expire by themselves. Those at
-   `previous` stay until they are removed on purpose, so remove them once no copy is wanted.
+   `previous` hold every other workload too, so they are not removed for mail: they go only
+   with the whole location, in a change and on a decision of their own.
 3. 30 days after the switch: `email-data-encrypted` and `private-mail-data`, which is not
    encrypted, and after them `email-data-encrypted-v2`.
 4. Then the 0.16.27 profile, image, tests and `select-mail-store`. The 1.x pins move to the
