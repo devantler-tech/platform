@@ -174,10 +174,11 @@ ksail cluster delete
 
 Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail owns the full lifecycle: Talos boot, Hetzner CCM + CSI install, kubeconfig handoff, and workload push. The committed `ksail.prod.yaml` also drives the KSail-managed Cluster Autoscaler and pins the Talos version/ISO.
 
-Merging through the merge queue runs `deploy-prod` in `ci.yaml`; a direct push to `main` is deployed
-by running the `CD` workflow. Both publish a signed manifest digest to GHCR, promote it to `latest`
-and wait for Flux to apply it. The steps, the dual-provider model and how production differs from the
-local cluster are in [docs/ci-cd.md](docs/ci-cd.md#production-deployment).
+Merging through the merge queue runs `deploy-prod` in `ci.yaml` when the change matches the `k8s` path
+filter. It publishes nothing when the change touches no production input (`production=false`). A
+direct push to `main` is deployed by running the `CD` workflow. A deploy publishes a signed manifest
+digest to GHCR, promotes it to `latest` and waits for Flux to apply it. The steps, the dual-provider
+model and how production differs from the local cluster are in [docs/ci-cd.md](docs/ci-cd.md#production-deployment).
 
 ## CI/CD Pipelines
 
@@ -334,6 +335,7 @@ add a row here.
 | [docs/feature-flags.md](docs/feature-flags.md) | adding or changing a feature flag |
 | [docs/operator-bundles.md](docs/operator-bundles.md) | refreshing the CDI, KubeVirt or kubelet-serving-cert-approver bundles |
 | [docs/local-development.md](docs/local-development.md) | running or changing the local test-bed |
+| [docs/manifest-naming.md](docs/manifest-naming.md) | adding, moving or renaming a manifest, or running the naming check locally |
 
 ## Maintenance
 
@@ -368,7 +370,7 @@ merge-group deploy, or retire anything stateful:
 - Never hold production with an approval on the `prod` environment. Use the fail-fast rule in the
   recovery runbook instead.
 - Retire a PVC, HelmRelease or Namespace in two revisions: deploy its protection first, remove the
-  manifest in a later PR.
+  manifest in a later PR, then delete the leftover object by hand once nothing depends on it.
 - A new Crossplane provider deploys alone, before any object of its kinds.
 - Retiring controller-created claims is an explicit, reviewed deletion, not a manifest removal.
 

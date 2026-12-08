@@ -96,15 +96,19 @@ Heavier/optional infrastructure (observability, progressive delivery, autoscalin
 ## Known Limitations and Workarounds
 
 ### macOS Port Exposure
+
 - LoadBalancer / virtual IPs are not directly reachable from macOS Docker Desktop (Docker VM isolation).
 - Port mappings in `ksail.yaml` under `spec.cluster.talos.extraPortMappings` expose ports 80 and 443 from the Talos Docker container to the host.
 - The `hosts` file maps the `*.platform.lan` names to `127.0.0.1`.
 
 ### SOPS Decryption Requirements
-- Existing secrets cannot be decrypted without the proper Age keys.
-- **Workaround:** fork the repository and use your own Age keys; re-encrypt every `*.enc.yaml` with your key.
+
+- Existing secrets cannot be decrypted without the maintained instance's Age keys.
+- **Workaround:** fork the repository, create your own Age keys, and replace every `*.enc.yaml` file
+  with your own values encrypted for your key, as in [Prepare your instance](#prepare-your-instance).
 
 ### CNI Configuration
+
 - The Talos cluster starts with its default CNI disabled (via `talos-local/cluster/disable-default-cni-and-kube-proxy.yaml`).
 - Nodes stay `NotReady` until Cilium is installed by KSail.
 - This is expected — KSail handles CNI installation automatically.
