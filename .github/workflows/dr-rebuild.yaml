@@ -898,7 +898,7 @@ jobs:
             echo "::error::The new OpenBao did not receive the snapshot bucket credential. Its snapshots are not mirrored and Velero's backup location stays unavailable until it does."
             exit 1
           fi
-          kubectl -n velero annotate externalsecrets.external-secrets.io velero-repo-credentials \
+          kubectl -n velero --request-timeout=25s annotate externalsecrets.external-secrets.io velero-repo-credentials \
             "force-sync=new-vault-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --overwrite --field-manager=dr-resync ||
             echo "::warning::Velero's repository Secret was not asked to sync again; its backup location validates after External Secrets' next retry."
 
@@ -914,10 +914,9 @@ jobs:
           echo "## DR rebuild summary"
           echo "- Load balancer IP: ${IP:-<pending>}"
           if [ "${RESTORED}" != "true" ] && [ "${CLUSTER_SETTLED}" = "success" ]; then
-            if [ "${NEW_VAULT_SEEDED}" = "success" ]; then
-              echo "- Velero: this vault's new repository password cannot open the repositories already under r2_recovery_prefix_velero, so point that setting at a new prefix (docs/dr/velero-cnpg.md)."
-            else
-              echo "- OpenBao: the new vault has no recovery bucket credential, so its snapshots are not mirrored and Velero's backup location stays unavailable. Lock its keys first (Lock OpenBao Unseal Key workflow), then write the credential with scripts/seed-openbao-recovery-credential.sh."
+            echo "- Velero: this vault's new repository password cannot open the repositories already under r2_recovery_prefix_velero, so point that setting at a new prefix (docs/dr/velero-cnpg.md)."
+            if [ "${NEW_VAULT_SEEDED}" != "success" ]; then
+              echo "- OpenBao: the new vault has no recovery bucket credential, so its snapshots are not mirrored and Velero's backup location stays unavailable. Once its keys are locked (run the Lock OpenBao Unseal Key workflow if the lock above did not succeed), write the credential with scripts/seed-openbao-recovery-credential.sh, then annotate velero/velero-repo-credentials with force-sync."
             fi
           fi
           echo "- DNS: external-dns (policy: sync) repoints the Cloudflare records automatically once HTTPRoutes are Ready — verify with: kubectl -n external-dns logs deploy/external-dns"

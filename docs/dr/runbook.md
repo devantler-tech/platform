@@ -514,21 +514,25 @@ sync_state() { # <namespace> <resource> <name>: "<hash> <Ready>"
 }
 resync() { # <namespace> <resource> <name>: annotate, then wait up to 5 minutes
   local before after
-  before=$(sync_state "$1" "$2" "$3")
+  before=$(sync_state "$1" "$2" "$3") && [[ -n ${before%% *} ]] ||
+    { echo "could not read $1/$3" >&2; return 1; }
   kubectl -n "$1" annotate "$2" "$3" "force-sync=rotate-r2-$(date -u +%s)" \
-    --overwrite --field-manager=dr-resync
+    --overwrite --field-manager=dr-resync || return 1
   for _ in $(seq 60); do
-    after=$(sync_state "$1" "$2" "$3")
-    [[ ${after%% *} != "${before%% *}" && ${after##* } == True ]] && return 0
+    after=$(sync_state "$1" "$2" "$3") || after=''
+    [[ -n ${after%% *} && ${after%% *} != "${before%% *}" && ${after##* } == True ]] && return 0
     sleep 5
   done
   echo "$1/$3 did not sync again" >&2
   return 1
 }
-resync flux-system pushsecrets.external-secrets.io seed-r2-credentials
-for es in "${consumers[@]}"; do
-  resync "${es%/*}" externalsecrets.external-secrets.io "${es#*/}"
-done
+refresh_all() { # the PushSecret first; stop at the first one that fails
+  resync flux-system pushsecrets.external-secrets.io seed-r2-credentials || return 1
+  for es in "${consumers[@]}"; do
+    resync "${es%/*}" externalsecrets.external-secrets.io "${es#*/}" || return 1
+  done
+}
+refresh_all
 for es in "${consumers[@]}"; do # each refresh time, for the checks below
   kubectl -n "${es%/*}" get externalsecrets.external-secrets.io "${es#*/}" \
     -o jsonpath='{.metadata.name} {.status.refreshTime}{"\n"}'
