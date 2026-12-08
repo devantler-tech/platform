@@ -106,9 +106,11 @@ jobs:
           printf '%s' "$kube_config" > "$KUBECONFIG" || fail
           unset kube_config
           stage=stable-api
-          if ! HCLOUD_TOKEN="$hcloud_token" ./scripts/use-prod-stable-api-endpoint.sh >/dev/null; then
+          export HCLOUD_TOKEN="$hcloud_token"
+          unset hcloud_token
+          if ! ./scripts/use-prod-stable-api-endpoint.sh >/dev/null; then
             fail
           fi
-          unset hcloud_token
+          unset HCLOUD_TOKEN
           SOPS_AGE_KEY="$sops_age_key" SYNC_TOKEN="sync-flux-sops-key-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             bash scripts/sync-flux-sops-key.sh "$work"
