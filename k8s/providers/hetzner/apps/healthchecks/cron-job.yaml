@@ -1,38 +1,32 @@
-# Cluster-level dead-man's-switch. Every 5 minutes a pod pings the external
-# heartbeat monitor (${alertmanager_heartbeat_url}, e.g. healthchecks.io);
-# the monitor alerts out-of-band when the pings STOP. A successful ping
-# proves the cluster as a whole is alive — a node, the scheduler, kubelet,
-# the CNI, DNS and egress all worked — which is the one failure in-cluster
-# alerting can never report about itself.
+# Cluster-level dead-man's-switch. Every 5 minutes a pod pings the
+# `cluster-heartbeat` Healthchecks check, which the devantler-tech/healthchecks
+# tenant declares as a Crossplane Check in this namespace. Healthchecks alerts
+# out-of-band when the pings STOP. A successful ping proves the cluster as a
+# whole is alive: a node, the scheduler, kubelet, the CNI, DNS and egress all
+# worked. That is the one failure in-cluster alerting can never report about
+# itself.
 #
-# The ping is deliberately UNCONDITIONAL. It is NOT gated on any component
-# (it used to require Coroot's bundled Prometheus to answer /-/healthy):
+# The ping is deliberately UNCONDITIONAL. It is not gated on any component:
 # component health is alerted on in-cluster by Coroot's own notification
-# integrations and is checked by connecting to the cluster — gating the
-# ping on a component conflates a component outage with "the cluster is
-# down", which is the only thing this switch exists to signal.
+# integrations, and gating the ping on a component conflates a component outage
+# with "the cluster is down", which is the only thing this switch exists to
+# signal.
 #
-# Cadence: the documented external check is a ~5 min period / ~10 min grace
-# (docs/dr/alerting.md), and a dead-man monitor alarms on period+grace
-# elapsing since the LAST ping — pinging more often than the period cannot
-# detect an outage any faster. */5 matches the check while avoiding a
-# pod-churn every minute (each run costs scheduling, admission webhooks, a
-# Cilium endpoint and a SPIRE identity; 1440 pods/day at the old cadence).
+# Cadence: the Check's timeout is 5 minutes with a 10 minute grace, and a
+# dead-man monitor alarms on timeout+grace elapsing since the LAST ping, so
+# pinging more often cannot detect an outage any faster. */5 matches the Check
+# while avoiding pod churn every minute.
 #
-# Lives in the observability namespace to reuse the allow-coroot
-# CiliumNetworkPolicy's world:443 + DNS egress; it does not depend on
-# Coroot itself.
-#
-# The URL is injected by Flux substitution into a SECRET
-# (secret-cluster-heartbeat.yaml), which this Job mounts read-only -- not into
-# this spec. Substituting it here would persist a live third-party credential
-# in an object that any holder of the built-in `view` ClusterRole can read.
-# Unset (local/CI) it defaults to an invalid URL so the ping reaches nowhere.
+# The ping URL is the Check's own capability: anyone who has it can report the
+# cluster alive. The provider writes it to the Check's connection Secret,
+# `cluster-heartbeat-ping`, in this namespace, and this Job mounts it read-only.
+# It is never in Git, never substituted into a spec, and the built-in `view`
+# ClusterRole bound to the OIDC identity grants no Secrets.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: cluster-heartbeat
-  namespace: observability
+  namespace: healthchecks
 spec:
   schedule: "*/5 * * * *"
   concurrencyPolicy: Forbid
@@ -72,17 +66,15 @@ spec:
             # fsGroup is what makes the mounted URL readable at all. Secret volume
             # files are owned by root:root unless fsGroup is set, so a non-root
             # container reading a mode-0440 file gets EACCES and the heartbeat stops
-            # -- which an external dead-man monitor reports as the CLUSTER being
+            # -- which the external dead-man monitor reports as the CLUSTER being
             # down. Setting fsGroup makes kubelet chown the volume to root:65532,
             # which the group-readable mode then opens to this container and nothing
             # else.
             fsGroup: 65532
-            # fsGroupChangePolicy and seLinuxOptions are the two non-privilege C-0211
-            # fields the cluster-wide add-security-context mutation cannot supply
-            # here: observability is excluded from it, and the namespace opt-in
-            # mutates the running POD, while Kubescape scores the STORED workload
-            # spec (#3239). Writing them into the template is the only route that
-            # moves both surfaces. Values match add-security-context.yaml.
+            # fsGroupChangePolicy and seLinuxOptions are written into the template
+            # because Kubescape scores the STORED workload spec, while the
+            # add-security-context mutation changes only the running pod (#3239).
+            # Values match add-security-context.yaml.
             fsGroupChangePolicy: OnRootMismatch
             seccompProfile:
               type: RuntimeDefault
@@ -95,11 +87,6 @@ spec:
                 - |
                   set -eu
 
-                  # Read from the mounted Secret rather than a substituted spec
-                  # value: anything that can `get cronjob` in this namespace could
-                  # otherwise read the live monitor URL straight off the object
-                  # (the built-in `view` ClusterRole grants batch, and is bound to
-                  # the OIDC identity). Secrets are deliberately not granted there.
                   HEARTBEAT_URL=$(cat /etc/cluster-heartbeat/url)
 
                   # The value becomes a curl CONFIG directive below, where a
@@ -114,8 +101,7 @@ spec:
                   fi
 
                   # Passed via --config on stdin, not as an argv element, so the
-                  # URL never appears in /proc/<pid>/cmdline. Matches
-                  # cron-job-cnpg-degraded-alert.yaml.
+                  # URL never appears in /proc/<pid>/cmdline.
                   #
                   # `|| true` is retained deliberately: the alarm signal is the
                   # ABSENCE of pings observed externally, never this Job's exit
@@ -152,20 +138,25 @@ spec:
                   cpu: 50m
                   memory: 32Mi
           volumes:
+            # The Check's connection Secret. The provider publishes the ping URL
+            # under the key `pingURL`; only that key is projected, as `url`.
+            #
             # 288 is 0440: readable by root and by the pod's fsGroup (65532, set
             # above), rather than by anything else that lands in this pod. It must
             # carry the GROUP bit: kubelet owns secret-volume files root:fsGroup,
             # never uid:fsGroup, so an owner-only 0400 is unreadable by the
-            # container's own non-root user. The Secret is the one
-            # secret-cluster-heartbeat.yaml creates from the per-cluster Flux
-            # substitution.
+            # container's own non-root user.
             #
-            # Written in DECIMAL deliberately, matching cron-job-cnpg-degraded-alert.yaml:
-            # an unquoted `0440` is read as octal 288 by Kubernetes' own parser
-            # (sigs.k8s.io/yaml, which is YAML 1.1) and as decimal 440 -- mode 0670 --
-            # by every YAML 1.2 reader, yq and kyaml included. The two disagree
-            # silently and nothing validates the difference.
+            # Written in DECIMAL deliberately: an unquoted `0440` is read as octal
+            # 288 by Kubernetes' own parser (sigs.k8s.io/yaml, which is YAML 1.1)
+            # and as decimal 440 -- mode 0670 -- by every YAML 1.2 reader, yq and
+            # kyaml included. The two disagree silently and nothing validates the
+            # difference.
             - name: heartbeat-url
               secret:
-                secretName: cluster-heartbeat-url
+                secretName: cluster-heartbeat-ping
                 defaultMode: 288
+                items:
+                  - key: pingURL
+                    path: url
+                    mode: 288

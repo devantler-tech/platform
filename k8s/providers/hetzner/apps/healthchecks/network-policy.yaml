@@ -1,8 +1,9 @@
 # Default-deny NetworkPolicy mirroring the runtime Kyverno-generated
 # CiliumNetworkPolicy (cluster-policies/best-practices/add-default-deny.yaml), so
 # the static Kubescape scan sees this namespace as network-restricted (C-0054).
-# The healthchecks tenant runs no pods: the provider runs in crossplane-system,
-# Flux in flux-system and ESO in external-secrets.
+# The provider runs in crossplane-system, Flux in flux-system and ESO in
+# external-secrets. The cluster-heartbeat CronJob's only egress is allowed by
+# cilium-network-policy.yaml.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
