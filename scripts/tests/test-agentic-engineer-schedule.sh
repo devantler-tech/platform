@@ -92,8 +92,8 @@ schedules_entries="$(env "${schedules_environment[@]}" sh -ec "${schedules_entry
 # shellcheck disable=SC2016 # The backticks are literal Markdown in the prompt.
 jq -es '
   map([.name,.agent,.schedule,.paused]) == [
-    ["agentic-engineer-claude-api","agentic-engineer-claude-api","5 0,3,6,9,12,15,18,21 * * *","true"],
-    ["agent-improver-claude-api","agent-improver-claude-api","0 0,12 * * *","true"],
+    ["agentic-engineer-claude-api","agentic-engineer-claude-api","5 0 * * *","false"],
+    ["agent-improver-claude-api","agent-improver-claude-api","0 12 * * 1","false"],
     ["agentic-engineer-claude-subscription","agentic-engineer-claude-subscription","50 */3 * * *","false"],
     ["agent-improver-claude-subscription","agent-improver-claude-subscription","0 6,18 * * *","false"],
     ["agentic-engineer-openai-api","agentic-engineer-openai-api","20 2,5,8,11,14,17,20,23 * * *","false"],

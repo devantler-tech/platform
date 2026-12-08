@@ -77,23 +77,24 @@ spec:
             # The OpenAI API runs at the same pace until its runs show what they
             # cost, halfway between the subscription's runs: both providers'
             # Agents of a role share its memory, and a run waits while the
-            # other holds it. The Claude API's schedules wait, paused, for the
-            # Anthropic workspace's credit, used up until its next billing cycle,
-            # at the same pace: its Engineer a quarter of the cycle before the
-            # subscription's, and its Improver halfway between the subscription's.
-            # The OpenAI subscription's Engineer runs halfway between the Claude
-            # subscription's and the OpenAI API's, and its Improver runs halfway
-            # between its Engineer runs, because both its Agents hold the plan's
-            # one sign-in for a whole run. They are not paused: while the plan's
-            # limits are spent, the plan refuses the runs and each ends at once,
-            # and the lane works again as soon as the limits reset (maintainer
-            # decision, 2026-12-08). Each schedule is named after its Agent, one
+            # other holds it. The Claude API's credit ran out early in December
+            # at two runs a day, so its Engineer runs once a day, a quarter of the
+            # cycle before the subscription's, and its Improver once a week,
+            # halfway between the subscription's. The OpenAI subscription's
+            # Engineer runs halfway between the Claude subscription's and the
+            # OpenAI API's, and its Improver runs halfway between its Engineer
+            # runs, because both its Agents hold the plan's one sign-in for a
+            # whole run. No schedule is paused: while the Anthropic workspace's
+            # credit is used up, or the ChatGPT plan's limits are spent, the
+            # provider refuses that lane's runs and each ends at once, and the
+            # lane works again as soon as the provider allows it (maintainer
+            # decisions, 2026-12-08). Each schedule is named after its Agent, one
             # per Agent. "absent" deletes a schedule whose Agent was replaced: the
             # reconciler never moves one to another Agent.
             - name: SCHEDULE_ENTRIES
               value: |
-                agentic-engineer-claude-api|agentic-engineer-claude-api|5 0,3,6,9,12,15,18,21 * * *|true
-                agent-improver-claude-api|agent-improver-claude-api|0 0,12 * * *|true
+                agentic-engineer-claude-api|agentic-engineer-claude-api|5 0 * * *|false
+                agent-improver-claude-api|agent-improver-claude-api|0 12 * * 1|false
                 agentic-engineer-claude-subscription|agentic-engineer-claude-subscription|50 */3 * * *|false
                 agent-improver-claude-subscription|agent-improver-claude-subscription|0 6,18 * * *|false
                 agentic-engineer-openai-api|agentic-engineer-openai-api|20 2,5,8,11,14,17,20,23 * * *|false
