@@ -17,6 +17,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/net/webdav"
 )
 
 func TestStateSurvivesFreshProcess(t *testing.T) {
@@ -92,7 +94,7 @@ func TestCancelledRunDoesNotWaitForInheritedOutputPipes(t *testing.T) {
 		// A helper may inherit Claude's output descriptors and outlive Claude.
 		// It exits on its own after the test's cancellation deadline.
 		command := `sleep 5 & printf '%s\n' '{"type":"assistant"}'; wait`
-		_, _, err := runClaude(ctx, []string{"sh", "-ec", command}, nil, turnOutputSignal(started), io.Discard, workspace)
+		_, _, err := runClaude(ctx, []string{"sh", "-ec", command}, nil, turnOutputSignal(started), io.Discard, workspace, &runRecord{})
 		ended <- err
 	}()
 	select {
@@ -387,7 +389,15 @@ type testStore struct {
 	afterSavedBeforeUnlock func()
 	writes                 int
 	releases               int
-	mu                     sync.Mutex
+	// runs is the store's runs/ folder, served by a real WebDAV handler.
+	// recorded lists each file written there, in order. failRecord refuses those
+	// writes, and badListing answers a listing that does not name runs/.
+	runs       webdav.FileSystem
+	runsServer http.Handler
+	recorded   []string
+	failRecord bool
+	badListing bool
+	mu         sync.Mutex
 	// delay holds a method's answer back; a request its client gave up on
 	// gets none and changes nothing.
 	delay map[string]time.Duration
@@ -396,6 +406,8 @@ type testStore struct {
 func newTestStore(t *testing.T) *testStore {
 	t.Helper()
 	store := &testStore{token: fmt.Sprintf("<%d>", time.Now().Add(-2*time.Minute).Unix()), folder: stateFolder, object: stateObject, name: "memory"}
+	store.runs = webdav.NewMemFS()
+	store.runsServer = &webdav.Handler{FileSystem: store.runs, LockSystem: webdav.NewMemLS()}
 	server := httptest.NewServer(http.HandlerFunc(store.serve))
 	t.Cleanup(server.Close)
 	store.url = server.URL
@@ -415,6 +427,10 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		}
+	}
+	if strings.HasPrefix(r.URL.Path, runsFolder) {
+		s.serveRuns(w, r)
+		return
 	}
 	switch r.Method {
 	case http.MethodOptions:

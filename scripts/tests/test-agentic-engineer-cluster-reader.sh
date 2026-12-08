@@ -3,8 +3,9 @@
 #
 # A run's sandbox has no Kubernetes credential and no route to the API. Its live-health check reads
 # the cluster through the lane's cluster-reader proxy instead: `kubectl proxy`, running as a service
-# account that may only get and list what that check reads, reachable only from Substrate's egress
-# gateway, and named by the one kubeconfig the harness image carries. This renders the lane and the
+# account that may only get and list what that check reads and get the role stores' recorded runs,
+# reachable only from Substrate's egress gateway, and named by the one kubeconfig the harness image
+# carries. This renders the lane and the
 # Substrate base and checks every link, then runs the proxy's own image with its own arguments and
 # proves it refuses every method but GET and HEAD, any other Host, and exec, before the API sees it.
 set -euo pipefail
@@ -74,16 +75,41 @@ rules() { jq -cS '[.rules[] | {apiGroups: (.apiGroups | sort), resources: (.reso
 [[ "$(q "${role}" '.metadata.namespace')" == flux-system ]] || fail 'the Flux controllers role is not in flux-system'
 [[ "$(rules "${role}")" == '[{"apiGroups":["apps"],"resources":["deployments"],"verbs":["get","list"]}]' ]] ||
   fail "the flux-system role grants more than reading Deployments: $(rules "${role}")"
-# The service account holds those two grants and nothing else in the lane.
+# The service account holds those two grants and the role stores' run reader, and nothing else in
+# any provider's lane: the whole agents layer is rendered for this, so a grant added beside another
+# provider is seen too.
+kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents" >"${work}/agents.yaml" ||
+  fail 'the agents do not render'
 bound="$(yq -o=json -I=0 'select((.kind == "RoleBinding" or .kind == "ClusterRoleBinding") and
   ([.subjects[] | select(.kind == "ServiceAccount" and .name == "cluster-reader" and .namespace == "agentic-engineer")] | length) > 0)
-  | .kind + "/" + .roleRef.kind + "/" + .roleRef.name' "${work}/lane.yaml" | tr -d '"' | sort | tr '\n' ' ')"
-[[ "${bound}" == 'ClusterRoleBinding/ClusterRole/agentic-engineer-cluster-reader RoleBinding/Role/agentic-engineer-cluster-reader ' ]] ||
+  | .kind + "/" + .roleRef.kind + "/" + .roleRef.name' "${work}/agents.yaml" | tr -d '"' | sort | tr '\n' ' ')"
+[[ "${bound}" == 'ClusterRoleBinding/ClusterRole/agentic-engineer-cluster-reader RoleBinding/Role/agentic-engineer-cluster-reader RoleBinding/Role/run-reader ' ]] ||
   fail "the cluster-reader account is bound to something else: ${bound}"
 for binding in ClusterRoleBinding RoleBinding; do
   subjects="$(q "$(doc lane.yaml "${binding}" agentic-engineer-cluster-reader)" '[.subjects[] | .kind + "/" + .namespace + "/" + .name] | join(" ")')"
   [[ "${subjects}" == 'ServiceAccount/agentic-engineer/cluster-reader' ]] || fail "the ${binding} binds more than the reader: ${subjects}"
 done
+# The run reader: get on the two role stores' run readers' proxies, which serve runs/ only
+# (test-agentic-engineer-lane-store.sh), in the lane's namespace, for this account and the
+# maintainer. Not the first lane store's reader, which serves that store's whole volume.
+run_role="$(doc agents.yaml Role run-reader)"
+run_binding="$(doc agents.yaml RoleBinding run-reader)"
+[[ -n "${run_role}" && -n "${run_binding}" ]] || fail 'the run reader grant is not rendered'
+expect_ns() { [[ "$(q "$1" '.metadata.namespace')" == agentic-engineer ]] || fail "the run reader $2 is not in the lane's namespace"; }
+expect_ns "${run_role}" Role
+expect_ns "${run_binding}" RoleBinding
+run_grant="$(q "${run_role}" '[.rules[] | (.apiGroups | join(",")) + "|" + (.resources | join(",")) + "|" +
+  (.resourceNames // [] | sort | join(",")) + "|" + (.verbs | join(","))] | join(";")')"
+[[ "${run_grant}" == '|services/proxy|agent-improver-lane-store-reader,agentic-engineer-lane-store-reader|get' ]] ||
+  fail "the run reader grants more than get on the role stores' run readers: ${run_grant}"
+for reader in agent-improver-lane-store-reader agentic-engineer-lane-store-reader; do
+  [[ -n "$(doc agents.yaml Service "${reader}")" ]] || fail "the run reader names ${reader}, which is not rendered"
+done
+run_holders="$(q "${run_binding}" '.roleRef.kind + "/" + .roleRef.name + "|" +
+  ([.subjects[] | .kind + "/" + (.namespace // "") + "/" + .name] | sort | join(","))')"
+# shellcheck disable=SC2016 # Flux substitutes the maintainer's address after this render
+[[ "${run_holders}" == 'Role/run-reader|ServiceAccount/agentic-engineer/cluster-reader,User//oidc:${admin_email}' ]] ||
+  fail "the run reader is bound to more than this account and the maintainer: ${run_holders}"
 
 [[ "$(q "${account}" '.metadata.namespace')" == agentic-engineer ]] || fail 'the cluster-reader account is not in the lane'
 

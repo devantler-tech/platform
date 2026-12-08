@@ -8,6 +8,9 @@ resources:
   # One memory store per role, shared by every provider of that role.
   - role-stores/agentic-engineer/
   - role-stores/agent-improver/
+  # Who may read both stores' recorded runs.
+  - role-stores/role-run-reader.yaml
+  - role-stores/role-binding-run-reader.yaml
   # The gVisor workers the providers' scheduled runs share.
   - worker-pool.yaml
   # The Codex harness every OpenAI provider's Agents share.

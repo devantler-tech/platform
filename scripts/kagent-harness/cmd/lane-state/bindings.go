@@ -21,9 +21,9 @@ type roleStoreBinding struct {
 	SignIn string `json:"signIn,omitempty"`
 }
 
-func resolveRoleStore(attributes, configuration string) (roleStoreBinding, error) {
-	// Both native kagent adapters stamp the compiled identity on the child.
-	// This selects a destination. The Agent's egress policy grants access.
+// compiledAgentID is the Agent's identity, namespace/name, which both native
+// kagent adapters stamp on the child.
+func compiledAgentID(attributes string) (string, error) {
 	var agentID string
 	for field := range strings.SplitSeq(attributes, ",") {
 		key, value, _ := strings.Cut(strings.TrimSpace(field), "=")
@@ -32,12 +32,21 @@ func resolveRoleStore(attributes, configuration string) (roleStoreBinding, error
 		}
 		decoded, err := url.PathUnescape(value)
 		if err != nil || decoded == "" || agentID != "" {
-			return roleStoreBinding{}, errors.New("invalid or ambiguous compiled agent identity")
+			return "", errors.New("invalid or ambiguous compiled agent identity")
 		}
 		agentID = decoded
 	}
 	if agentID == "" {
-		return roleStoreBinding{}, errors.New("compiled agent identity is missing")
+		return "", errors.New("compiled agent identity is missing")
+	}
+	return agentID, nil
+}
+
+func resolveRoleStore(attributes, configuration string) (roleStoreBinding, error) {
+	// The identity selects a destination. The Agent's egress policy grants access.
+	agentID, err := compiledAgentID(attributes)
+	if err != nil {
+		return roleStoreBinding{}, err
 	}
 
 	// A misspelt field would drop a sign-in silently, so the table has no
