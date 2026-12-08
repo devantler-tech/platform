@@ -1,5 +1,10 @@
 // Package unsealstdin checks that every shell path that unseals OpenBao hands
-// the unseal key to `bao` on standard input, never as a process argument.
+// the unseal key to `bao` on standard input, never as one of its arguments.
+//
+// The scripts feed that pipe with the shell's builtin printf, so no other
+// process gets the key as an argument either. That part rests on the images'
+// shell (Alpine busybox ash, built with CONFIG_ASH_PRINTF=y), not on this test:
+// it runs the scripts under the host's sh and sees only `bao`'s arguments.
 package unsealstdin
 
 import (
@@ -119,7 +124,7 @@ func run(t *testing.T, script, state string, reject, snapshot bool) result {
 	}
 	for _, line := range r.calls {
 		if strings.Contains(line, temporaryKey) || strings.Contains(line, storedKey) {
-			t.Fatalf("an unseal key was passed as a process argument: %q", line)
+			t.Fatalf("an unseal key was passed to bao as an argument: %q", line)
 		}
 	}
 	if strings.Contains(r.output, temporaryKey) || strings.Contains(r.output, storedKey) {
@@ -235,11 +240,12 @@ func TestConfigJobUnsealsOnStdin(t *testing.T) {
 		}
 	})
 
-	// A rejected temporary key still stops the Job before the restore.
+	// A rejected temporary key still stops the Job at once: before the
+	// restore, and before it starts waiting for a leader.
 	t.Run("restore-temporary-key-rejected", func(t *testing.T) {
 		r := run(t, script, "empty", true, true)
-		if r.err == nil {
-			t.Fatalf("a rejected temporary key must stop the Job:\n%s", r.output)
+		if r.err == nil || strings.Contains(r.output, "never became the active node") {
+			t.Fatalf("a rejected temporary key must stop the Job at once: %v\n%s", r.err, r.output)
 		}
 		equal(t, "calls", r.calls, []string{initCall, call})
 		if r.stdin != temporaryKey+"\n" {
