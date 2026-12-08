@@ -15,6 +15,9 @@
 # The apps layer waits for every object here to become Ready, so each one must
 # be able to: an object that can never become Ready holds the layer and every
 # deploy after it (platform#7346).
+#
+# How to add a website, team or customer login, and how to offboard one:
+# docs/operations/umami.md.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
