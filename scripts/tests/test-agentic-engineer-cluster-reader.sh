@@ -91,7 +91,7 @@ for binding in ClusterRoleBinding RoleBinding; do
 done
 # The run reader: get on the two role stores' run readers' proxies, which serve runs/ only
 # (test-agentic-engineer-lane-store.sh), in the lane's namespace, for this account and the
-# maintainer. Not the first lane store's reader, which serves that store's whole volume.
+# maintainer.
 run_role="$(doc agents.yaml Role run-reader)"
 run_binding="$(doc agents.yaml RoleBinding run-reader)"
 [[ -n "${run_role}" && -n "${run_binding}" ]] || fail 'the run reader grant is not rendered'
