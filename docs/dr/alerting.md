@@ -218,26 +218,31 @@ The node-agent fans each alert out to **both destinations** (wired in
 ## Dead-man's-switch (off-cluster heartbeat)
 
 In-cluster alerting cannot tell you the cluster is down — it's down too. A tiny
-`cluster-heartbeat` CronJob (`observability` namespace, every 5 minutes) covers
-that: it pings an **external** monitor unconditionally. A successful ping
-proves the cluster as a whole is alive — a node, the scheduler, kubelet, the
-CNI, DNS and egress all worked. If the cluster dies, the pings stop and the
-monitor notifies Slack out-of-band.
+`cluster-heartbeat` CronJob (`healthchecks` namespace, every 5 minutes) covers
+that: it pings an **external** [Healthchecks](https://healthchecks.io) check
+unconditionally. A successful ping proves the cluster as a whole is alive — a
+node, the scheduler, kubelet, the CNI, DNS and egress all worked. If the
+cluster dies, the pings stop and Healthchecks opens an issue in
+`devantler-tech/platform` through its GitHub integration, out-of-band.
 
 The ping is deliberately not gated on any component: component health (Coroot,
 Prometheus, …) is alerted on in-cluster by Coroot's notification integrations
 and checked by connecting to the cluster. This switch signals exactly one
 thing — "the cluster as a whole stopped".
 
-Recommended monitor: [healthchecks.io](https://healthchecks.io) (free,
-open-source, native Slack integration). Create a check with a ~5 min period and
-~10 min grace, connect it to Slack, and put its ping URL in
-`alertmanager_heartbeat_url` (below — the variable name is retained from the old
-stack for compatibility). Flux substitutes the URL into the
-`cluster-heartbeat-url` Secret, which the Job mounts read-only, so it is not
-readable from the CronJob spec. Unset, it defaults to an invalid URL, so
-local/CI simply never heartbeat — harmless (`|| true` keeps the Job from
-flapping).
+The check is declared in Git, not in the Healthchecks UI. The
+[`devantler-tech/healthchecks`](https://github.com/devantler-tech/healthchecks)
+tenant publishes it as a Crossplane `Check` (5 minute timeout, 10 minute grace,
+the GitHub integration as its channel), and the platform applies that release
+into the `healthchecks` namespace (`k8s/providers/hetzner/apps/healthchecks/`).
+The provider creates the check and writes its ping URL to the Check's
+connection Secret, `cluster-heartbeat-ping`, which the Job mounts read-only. The
+ping URL is the check's credential: it is never in Git, never substituted into
+a spec, and the read-only identities cannot read Secrets or Checks. Local
+clusters do not deploy the tenant, so they never heartbeat.
+
+To change the check, change the tenant's `Check` and release it. Never edit the
+check in the Healthchecks UI: the provider puts the declared settings back.
 
 ## Off-cluster backup
 
@@ -254,29 +259,29 @@ starts empty and fills again as telemetry arrives. See
 
 ## Per-environment setup
 
-**No new setup** — both values are inherited from the previous stack, already
-present in the per-cluster `secret.enc.yaml` (under
-`bootstrap/`) and injected by Flux `substituteFrom`:
+One value is inherited from the previous stack, already present in the
+per-cluster `secret.enc.yaml` (under `bootstrap/`) and injected by Flux
+`substituteFrom`:
 
 - `alertmanager_webhook_url` — Slack incoming-webhook, reused by Coroot's
   webhook integration (prod-only).
-- `alertmanager_heartbeat_url` — external heartbeat monitor, reused by the
-  `cluster-heartbeat` CronJob via the `cluster-heartbeat-url` Secret it mounts.
 
-| Env   | `alertmanager_webhook_url`        | `alertmanager_heartbeat_url`     |
-| ----- | --------------------------------- | -------------------------------- |
-| local | placeholder (Slack stays quiet)   | unset → invalid (no heartbeat)   |
-| prod  | Slack `#platform-alerts` webhook  | healthchecks.io ping URL         |
+| Env   | `alertmanager_webhook_url`        |
+| ----- | --------------------------------- |
+| local | placeholder (Slack stays quiet)   |
+| prod  | Slack `#platform-alerts` webhook  |
 
-To change either, `sops --set` it in the prod secret, e.g.:
+To change it, `sops set` it in the prod secret without decrypting the file:
 
 ```bash
-sops --set '["stringData"]["alertmanager_heartbeat_url"] "https://hc-ping.com/<uuid>"' \
-  k8s/clusters/prod/bootstrap/secret.enc.yaml
+sops set k8s/clusters/prod/bootstrap/secret.enc.yaml \
+  '["stringData"]["alertmanager_webhook_url"]' '"https://hooks.slack.com/services/<path>"'
 ```
 
-Recommended heartbeat monitor: [healthchecks.io](https://healthchecks.io) — a
-~5 min period / ~10 min grace check with its Slack integration connected.
+The heartbeat needs no SOPS value: its ping URL comes from the Healthchecks
+provider (see [Dead-man's-switch](#dead-mans-switch-off-cluster-heartbeat)).
+The provider reads its Healthchecks API key from OpenBao at
+`infrastructure/healthchecks/api`.
 
 ## On-call: inspect
 

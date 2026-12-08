@@ -78,7 +78,7 @@ kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|github-tokens a7e49c559
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure 9f1a9d875f4c26786c23c805bfce054f5fe7b12614c07afc9efaeb9019dd6232
 
-kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-controllers 0bca289c996db852fce22f61296381ff9c120a0f7630e2427314de27fc773294
+kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-controllers d2b7e76954a7df66518effb07e2bff49fe0ddcda30a3247fde927b6a3652e434
 
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-daemonset 3a8fd7f2958d7f002cf566c616d54b21750f030a6c87f722733e5fd10f829331
 
@@ -337,5 +337,3 @@ v1|ConfigMap|flux-system|variables-cluster 9da80569522498a8ff83bf6603c468beb7055
 v1|Secret|flux-system|variables-cluster 8dd7ccd4f402743ccc1a3163cf46b0e8fc94ed8b692585329fd7f2139d7bb8b9
 
 v1|Secret|flux-system|variables-gateway-receiver b020f1466f1849694c2d15a9577e1923192a780f15eaac45c206d8495faa0deb
-
-v1|Secret|flux-system|variables-heartbeat 1ae01ab68307178f8a0d330b313612ceb0a10ca06b5f953415749ca2aea9c81c
