@@ -531,12 +531,13 @@ refresh_all() { # the PushSecret first; stop at the first one that fails
   for es in "${consumers[@]}"; do
     resync "${es%/*}" externalsecrets.external-secrets.io "${es#*/}" || return 1
   done
+  for es in "${consumers[@]}"; do # each refresh time, for the checks below
+    kubectl -n "${es%/*}" get externalsecrets.external-secrets.io "${es#*/}" \
+      -o jsonpath='{.metadata.name} {.status.refreshTime}{"\n"}' || return 1
+  done
 }
-refresh_all
-for es in "${consumers[@]}"; do # each refresh time, for the checks below
-  kubectl -n "${es%/*}" get externalsecrets.external-secrets.io "${es#*/}" \
-    -o jsonpath='{.metadata.name} {.status.refreshTime}{"\n"}'
-done
+refresh_all ||
+  echo "Rotation incomplete: keep the old token, fix the failure above, and run refresh_all again." >&2
 # Then require Velero's read-only `previous` location to have validated after
 # velero-r2-credentials' refresh time and to be Available (Velero's backups
 # go to the recovery bucket), and a new backup and WAL archive from each

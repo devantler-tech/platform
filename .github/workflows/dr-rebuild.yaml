@@ -843,6 +843,7 @@ jobs:
           echo "✅ prod environment secrets refreshed from this rebuild's fresh configs."
 
       - name: 🔒 Lock the rebuilt vault's keys
+        id: lock_rebuilt_vault_keys
         # A rebuild without restore initialises a vault with new keys, and the
         # next snapshot is sealed with them. A rebuild picks the newest locked
         # copy named at or before its snapshot, so the new keys must be locked
@@ -906,17 +907,23 @@ jobs:
         if: always()
         env:
           RESTORED: ${{ inputs.restore }}
-          CLUSTER_SETTLED: ${{ steps.wait_flux.outcome }}
+          KEYS_LOCKED: ${{ steps.lock_rebuilt_vault_keys.outcome }}
           NEW_VAULT_SEEDED: ${{ steps.seed_new_vault_recovery_credential.outcome }}
         run: |
           set +e
           IP=$(kubectl -n kube-system get svc cilium-gateway-platform -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null)
           echo "## DR rebuild summary"
           echo "- Load balancer IP: ${IP:-<pending>}"
-          if [ "${RESTORED}" != "true" ] && [ "${CLUSTER_SETTLED}" = "success" ]; then
-            echo "- Velero: this vault's new repository password cannot open the repositories already under r2_recovery_prefix_velero, so point that setting at a new prefix (docs/dr/velero-cnpg.md)."
+          # Without a restore the cluster keeps a new vault, so these show as
+          # annotations on the run page, not only in this log.
+          if [ "${RESTORED}" != "true" ]; then
+            echo "::warning::Velero: the new vault's repository password cannot open the repositories already under r2_recovery_prefix_velero, so point that setting at a new prefix (docs/dr/velero-cnpg.md)."
             if [ "${NEW_VAULT_SEEDED}" != "success" ]; then
-              echo "- OpenBao: the new vault has no recovery bucket credential, so its snapshots are not mirrored and Velero's backup location stays unavailable. Once its keys are locked (run the Lock OpenBao Unseal Key workflow if the lock above did not succeed), write the credential with scripts/seed-openbao-recovery-credential.sh, then annotate velero/velero-repo-credentials with force-sync."
+              first=''
+              if [ "${KEYS_LOCKED}" != "success" ]; then
+                first='Run the Lock OpenBao Unseal Key workflow first, since the lock above did not succeed. '
+              fi
+              echo "::warning::OpenBao: the new vault has no recovery bucket credential, so its snapshots are not mirrored and Velero's backup location stays unavailable. ${first}Run scripts/seed-openbao-recovery-credential.sh with a private tmpfs directory as its argument and RECOVERY_R2_ACCESS_KEY_ID and RECOVERY_R2_SECRET_ACCESS_KEY set, and then scripts/resync-velero-external-secrets.sh with a value unique to the call."
             fi
           fi
           echo "- DNS: external-dns (policy: sync) repoints the Cloudflare records automatically once HTTPRoutes are Ready — verify with: kubectl -n external-dns logs deploy/external-dns"

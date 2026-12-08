@@ -326,7 +326,9 @@ script_mutation 'the shared credential is stored unchecked' \
 # restored vault before Velero restores anything. A rebuild without a restore
 # keeps its new vault, which the snapshot mirror and Velero's backup location
 # read, and seeds it last, after the credential refresh and the final lock, so
-# a failed seed cannot stop either. The credential reaches only those steps'
+# a failed seed cannot stop either. The summary, which runs in every rebuild,
+# reads the outcomes of that seed and that lock by their step ids to say what
+# is left to do. The credential reaches only those steps'
 # environments, the restore's, which opens the locked copy of OpenBao's keys
 # with it, and the final lock's, which runs in every rebuild after the
 # restore, and the fetch reads the recovery bucket.
@@ -342,6 +344,7 @@ wiring() {
     where((.name // "") == "💾 Restore the newest completed full Velero backup") as $velero |
     where((.run // "") | contains("bash scripts/lock-openbao-unseal-key.sh")) as $lock |
     where((.name // "") | startswith("🔑 Refresh CI deploy credentials")) as $refresh |
+    where((.name // "") == "📋 Post-rebuild summary") as $summary |
     ($seed | length) == 1 and ($reseed | length) == 1 and ($fresh | length) == 1 and
     $calls == $seed + $reseed + $fresh and
     ($wait | length) == 1 and ($velero | length) == 1 and
@@ -362,7 +365,11 @@ wiring() {
       (.run | contains("r2_bucket") | not)) and
     ($lock | length) == 1 and ($refresh | length) == 1 and $lock[0] > $refresh[0] and $refresh[0] > $wait[0] and
     $fresh[0] > $lock[0] and
-    (.[$lock[0]] | (has("if") | not) and
+    ($summary | length) == 1 and $summary[0] > $fresh[0] and
+    (.[$summary[0]] | .if == "always()" and .env.RESTORED == "${{ inputs.restore }}" and
+      .env.KEYS_LOCKED == "${{ steps.lock_rebuilt_vault_keys.outcome }}" and
+      .env.NEW_VAULT_SEEDED == "${{ steps.seed_new_vault_recovery_credential.outcome }}") and
+    (.[$lock[0]] | .id == "lock_rebuilt_vault_keys" and (has("if") | not) and
       .env == {RECOVERY_R2_ACCESS_KEY_ID: "${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}",
         RECOVERY_R2_SECRET_ACCESS_KEY: "${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}",
         OPENBAO_RECOVERY_AGE_KEY: "${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}"} and
@@ -424,5 +431,12 @@ mutate 'final lock before the credential refresh' \
   '.jobs.rebuild.steps |= ([.[] | select(.name | test("^🔒 Lock the rebuilt|^🔑 Refresh CI deploy|^📋 Post-rebuild") | not)] +
     [.[] | select(.name | test("^🔒 Lock the rebuilt"))] + [.[] | select(.name | test("^🔑 Refresh CI deploy"))] +
     [.[] | select(.name | test("^📋 Post-rebuild"))])'
+summary='.jobs.rebuild.steps[] | select(.name == "📋 Post-rebuild summary")'
+mutate 'final lock without the id the summary reads' "del($lock | .id)"
+# shellcheck disable=SC2016 # a literal GitHub expression, not a shell one
+mutate 'summary reads another seed step' \
+  "($summary | .env.NEW_VAULT_SEEDED) = \"\${{ steps.seed_recovery_credential.outcome }}\""
+mutate 'summary reads no lock outcome' "del($summary | .env.KEYS_LOCKED)"
+mutate 'summary only after a success' "del($summary | .if)"
 
 printf 'PASS: %d seed-openbao-recovery-credential checks\n' "$passed"
