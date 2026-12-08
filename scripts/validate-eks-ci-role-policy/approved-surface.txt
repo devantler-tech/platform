@@ -330,7 +330,7 @@ rbac.authorization.k8s.io/v1|Role|vertical-pod-autoscaler|vpa-leader-election 45
 
 rbac.authorization.k8s.io/v1|Role|world-at-ruin|world-at-ruin-zone-trial-operator a84d5e4c58a7f112154c55ce2f68360193bd00b596556c183905dfcd5d99cb52
 
-v1|ConfigMap|flux-system|variables-base 0585578c175404b4c3b69a42f64dd5fef8045d4c165678f89b9bd42bb2ebd608
+v1|ConfigMap|flux-system|variables-base a9f4c9e73f374bf0179d7ad880d7bec3f72f6ff6011cdea7b69f39f0080fe3f2
 
 v1|ConfigMap|flux-system|variables-cluster 9da80569522498a8ff83bf6603c468beb70554aa0583f862b53d5400f2e5d511
 
