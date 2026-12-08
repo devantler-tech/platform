@@ -19,14 +19,6 @@ resources:
   - github-token
   - password-model-placeholder.yaml
   - external-secret-model-placeholder.yaml
-  # The first lane store, which no Agent writes to any more: kept for the
-  # history of its runs, which its reader serves (service-lane-store-reader.yaml).
-  - password-lane-store.yaml
-  - external-secret-lane-store.yaml
-  - lane-store/
-  - service-lane-store-reader.yaml
-  - role-lane-store-reader.yaml
-  - role-binding-lane-store-reader.yaml
   - service-account-cluster-reader.yaml
   - cluster-role-agentic-engineer-cluster-reader.yaml
   - cluster-role-binding-agentic-engineer-cluster-reader.yaml
@@ -36,7 +28,6 @@ resources:
   - service-cluster-reader.yaml
   - egress-policy-cluster-reader.yaml
   - cilium-network-policy-agents.yaml
-  - cilium-network-policy-lane-store.yaml
   - cilium-network-policy-cluster-reader.yaml
 patches:
   # Every provider's Agents use this policy, and they can upload releases: the
