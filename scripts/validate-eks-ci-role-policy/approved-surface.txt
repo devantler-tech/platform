@@ -246,8 +246,6 @@ rbac.authorization.k8s.io/v1|RoleBinding|umami|cronjob-failure-alert 5690e39bf27
 
 rbac.authorization.k8s.io/v1|RoleBinding|umami|kyverno:background-controller:mutate-umami-primary 3f31d907bde666aff69c0dc7af3f80379b781374b6c0f9e5cfd826aefaa9d0d2
 
-rbac.authorization.k8s.io/v1|RoleBinding|umami|umami-provision-tenants 20000bac03ab95a3bd4d14f0d72ef4eb4b100ce68566f80245548f272593bf59
-
 rbac.authorization.k8s.io/v1|RoleBinding|unifi|unifi-managed-resources 49259ae42075ecd762e85d3e9be0f08836259349d654a418e9cadde4483189e0
 
 rbac.authorization.k8s.io/v1|RoleBinding|velero|velero-backup-result-alert 7e28c47fcb8e15682c870fffa3cd2f1499b866742184366c81b72ff9b14c9923
@@ -313,8 +311,6 @@ rbac.authorization.k8s.io/v1|Role|private-mail|cronjob-failure-alert b3aec38eeea
 rbac.authorization.k8s.io/v1|Role|umami|cronjob-failure-alert 8215bddf80a876380901d2d6f53302dbe0145072c7839cd0cfd86be60d27367d
 
 rbac.authorization.k8s.io/v1|Role|umami|kyverno:background-controller:mutate-umami-primary 08600aa53b2a698a338e08f94b937d4ce04e76ad2991d897410f6cbc4bd7179d
-
-rbac.authorization.k8s.io/v1|Role|umami|umami-provision-tenants 7cada6888488915d040c993e30ad60d7418d836ece10e4cebb73cd8f15b1c40b
 
 rbac.authorization.k8s.io/v1|Role|unifi|unifi-managed-resources 2ba58fba4f807aa714bb172bc1cc239760155a8d54c11f6abf44311ac257c5df
 

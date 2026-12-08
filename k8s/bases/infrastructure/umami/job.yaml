@@ -1,4 +1,6 @@
-# Immediate, one-shot run of the scheduled Umami tenant provisioner.
+# Immediate, one-shot run of the scheduled Umami admin password rotation
+# (cron-job.yaml), so a new cluster does not wait for the first scheduled tick
+# before devantler-tech-provider-umami can log in.
 #
 # Kustomize copies the CronJob's pod template into this Job so the bootstrap and
 # scheduled workloads cannot drift. Controller policy differs deliberately:
@@ -6,7 +8,7 @@
 # bootstrap must not become permanently Failed on an image-pull or node-level
 # startup outage. Its effectively non-exhaustible controller retry budget keeps
 # it recoverable across later Flux reconciliations. The completed Job remains in
-# the cluster: deleting it with a TTL would make Flux recreate it on every apps
+# the cluster: deleting it with a TTL would make Flux recreate it on every
 # reconciliation. A force-enabled template change still replaces it and performs
 # one fresh bootstrap against the new desired state.
 apiVersion: batch/v1

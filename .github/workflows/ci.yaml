@@ -2462,7 +2462,7 @@ jobs:
           shellcheck scripts/tests/test-arc-retirement-fence.sh
           bash scripts/tests/test-arc-retirement-fence.sh
 
-      - name: 🔒 Validate Umami provisioning serialization
+      - name: 🔒 Validate Umami admin password rotation
         if: needs.changes.outputs.k8s == 'true'
         timeout-minutes: 4
         env:

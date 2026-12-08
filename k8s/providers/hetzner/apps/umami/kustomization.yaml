@@ -1,16 +1,16 @@
 ---
 # Umami's teams, websites and logins as Crossplane managed resources,
 # reconciled by devantler-tech-provider-umami
-# (infrastructure/crossplane/provider-umami.yaml), in place of the
-# umami-provision-tenants CronJob's script (monorepo#5328). It lives in the apps
-# layer because the provider's CRDs are installed one layer earlier.
+# (infrastructure/crossplane/provider-umami.yaml). They took over this work from
+# the script of the umami-provision-tenants CronJob, which now only rotates
+# Umami's default admin password to the one the provider logs in with
+# (monorepo#5328). This folder lives in the apps layer because the provider's CRDs
+# are installed one layer earlier.
 #
 # Every object is found by the id Umami already gave it: each website by the id
 # its tracking snippet uses, each team by the id its websites reported, and the
 # customer login by the id the CronJob logged. No object includes Delete, and the
-# teams do not include Create either. The CronJob still runs and asserts the
-# same values, so while everything exists its runs change nothing; the next step
-# drops that work from it, leaving only the admin password rotation.
+# teams do not include Create either.
 #
 # The apps layer waits for every object here to become Ready, so each one must
 # be able to: an object that can never become Ready holds the layer and every

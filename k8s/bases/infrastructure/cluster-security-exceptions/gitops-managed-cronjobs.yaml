@@ -48,7 +48,8 @@
 #   * openbao/umami-db-rotation                   — weekly blue/green rotation of Umami's DB login (platform)
 #   * private-mail/private-mail-drift-check       — compares the mail server's serving configuration with
 #                                                   the declared one (platform)
-#   * umami/umami-provision-tenants               — provisions Umami tenant websites (platform)
+#   * umami/umami-provision-tenants               — rotates Umami's default admin password to the managed
+#                                                   value (platform)
 #
 # SCOPE — deliberately namespace-scoped, NOT cluster-wide. C-0026 is a "watch for
 # unexpected CronJobs" control, so it is exempted ONLY in the platform-infrastructure
@@ -74,7 +75,7 @@ spec:
     Velero maintenance OOM, nightly Velero backup result) / Coroot reconcilers (alert autosuppression, cloud
     pricing, application health, risk acceptance), the OpenBao
     raft-snapshot backup, the Umami database-login rotation, the mail server
-    drift check, and Umami tenant provisioning.
+    drift check, and the Umami admin password rotation.
     Namespace-scoped to the infrastructure namespaces that run these, so a CronJob
     in any unexpected namespace still surfaces for review.
   posture:
