@@ -84,7 +84,7 @@ what a rebuild needs before then (monorepo#5328):
 | Role `external-secrets` and policy `vault-seed-write` | The `openbao` ClusterSecretStore and the seed PushSecrets in `infrastructure` use them. |
 | Policies `infra-backup-readonly`, `infra-dns-readonly` and `infra-oidc-readonly` | Readers in `infrastructure-controllers` and `infrastructure` (backups, certificates and DNS, Dex) need them. |
 | Policies `vault-snapshot-readonly` and `recovery-credential-readonly`, roles `vault-snapshot` and `recovery-credential-reader` | `infrastructure` waits for the first snapshot Job, which needs both. |
-| Policy `velero-recovery-readonly` and role `velero-recovery-reader` | Velero's `recovery` SecretStore, prepared for its next backup location, is in `infrastructure`. |
+| Policy `velero-recovery-readonly` and role `velero-recovery-reader` | Velero's `recovery` SecretStore, which its `default` backup location reads, is in `infrastructure`. |
 | Policy `infra-arc-app-readonly` and role `arc-secret-reader` | The Actions runners' SecretStore is in `infrastructure`. |
 
 The Job also writes seed data, which is data rather than configuration: the
