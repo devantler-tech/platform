@@ -67,6 +67,8 @@ first="$(yq -r 'select(.metadata.name == "lane-store" or .metadata.name == "lane
   fail 'an egress policy still names the first store'
 [[ -z "$(yq 'select(.kind == "Agent") | .spec.egressPolicyRefs[].name | select(. == "lane-store")' "${work}/lane.yaml")" ]] ||
   fail 'an Agent still names the first store policy'
+[[ "$(q "${workers}" '[.spec.endpointSelector.matchExpressions[] | select(.key == "app.kubernetes.io/name")] | length')" == 0 ]] ||
+  fail "the namespace's worker policy still leaves out the first store by name"
 
 # The namespace's worker policy leaves every role's store to that store's own policy.
 [[ "$(q "${workers}" '[.spec.endpointSelector.matchExpressions[] | select(.key == "app.kubernetes.io/component" and .operator == "NotIn") | .values[]] | join(" ")')" == role-state-store ]] ||

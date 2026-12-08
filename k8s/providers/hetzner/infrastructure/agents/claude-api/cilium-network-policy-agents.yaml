@@ -12,9 +12,6 @@ spec:
       - key: app
         operator: NotIn
         values: [agentic-engineer-schedule]
-      - key: app.kubernetes.io/name
-        operator: NotIn
-        values: [lane-store]
       - key: app.kubernetes.io/component
         operator: NotIn
         values: [role-state-store]
