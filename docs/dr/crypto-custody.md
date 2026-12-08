@@ -228,6 +228,20 @@ make no model calls, and the token broker refuses the platform's own workloads
 
 5. Confirm both of the model proxy's token refreshers, `openai-token-refresher`
    and `anthropic-token-refresher`, log `exchanged a rotated identity token`.
+   The Crossplane provider retries on its own: confirm the four
+   `anthropic.m.crossplane.io` resources in namespace `anthropic` show `SYNCED`
+   `True` again.
+
+**The provider's sign-in IDs** live in OpenBao at `secret/infrastructure/anthropic/federation`,
+properties `organization_id` and `federation_rule_id` (the provider's `org:admin` rule). They
+identify but grant nothing, and the `anthropic` ExternalSecret copies them to the
+`anthropic-federation` Secret. If that rule is ever re-created in the Console, or the record is
+lost, write it again with a token that may write there:
+
+```sh
+bao kv put -mount=secret infrastructure/anthropic/federation \
+  organization_id=<organization ID> federation_rule_id=<fdrl_… rule ID>
+```
 
 **The token broker's gate pins the same public key**, as `local_jwks` of the
 `platform` provider in `k8s/providers/hetzner/apps/github-broker/server/config-map-gate.yaml`,
@@ -254,7 +268,12 @@ key, the agents' and Crossplane's tokens are refused and GitHub's callers go on.
 
 A leaked signing key lets its holder mint service-account tokens, including
 ones the federation accepts, so it is the same cluster-rebuild event as a
-leaked talosconfig. Re-register only the new cluster's keys.
+leaked talosconfig. One of those tokens signs in through the provider's `org:admin`
+rule, so its holder can act as an Anthropic organization admin. **First**, in the
+Anthropic Console, remove the leaked key from the issuer `platform-prod`; every
+Anthropic exchange then fails, which stops the lanes' Claude calls and the provider,
+until the new cluster's keys are registered. Then rebuild, and re-register only the
+new cluster's keys.
 
 ---
 
