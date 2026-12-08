@@ -14,6 +14,6 @@ kind: Provider
 metadata:
   name: devantler-tech-provider-umami
 spec:
-  package: ghcr.io/devantler-tech/provider-umami:v1.0.0
+  package: ghcr.io/devantler-tech/provider-umami:v1.0.1
   runtimeConfigRef:
     name: provider-umami
