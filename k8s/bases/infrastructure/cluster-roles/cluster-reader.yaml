@@ -22,6 +22,10 @@
 # confirming the group's custom resources cannot persist substituted or inline
 # secrets. Keep the set sorted; review candidates with:
 #   kubectl api-resources -o name | sed 's/^[^.]*//;s/^\.//' | grep . | sort -u
+#
+# healthchecks.m.crossplane.io is deliberately NOT listed: a Check's UUID is its
+# ping URL, and the provider writes it to the object's external-name annotation
+# and status, so anyone who can read a Check could report it as alive.
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -83,7 +87,6 @@ rules:
       - github.m.upbound.io
       - github.upbound.io
       - groupsnapshot.storage.k8s.io
-      - healthchecks.m.crossplane.io
       - hostdata.kubescape.cloud
       - iam.aws.m.upbound.io
       - image.toolkit.fluxcd.io
