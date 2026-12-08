@@ -51,7 +51,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Install the repository-approved Kubernetes client and age-keygen
+      - name: Install the repository-approved Kubernetes client, age and age-keygen
         shell: bash
         env:
           AGE_VERSION: v1.3.2
@@ -71,7 +71,8 @@ jobs:
             --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 \
             "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz" -o "$age_archive"
           printf '%s  %s\n' "$AGE_SHA256" "$age_archive" | sha256sum --check
-          tar -xzf "$age_archive" -C "$RUNNER_TEMP" age/age-keygen
+          tar -xzf "$age_archive" -C "$RUNNER_TEMP" age/age age/age-keygen
+          install -m 0755 "$RUNNER_TEMP/age/age" "$tools/age"
           install -m 0755 "$RUNNER_TEMP/age/age-keygen" "$tools/age-keygen"
           printf '%s\n' "$tools" >> "$GITHUB_PATH"
           yq --version >/dev/null

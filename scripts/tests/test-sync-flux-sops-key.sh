@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Offline controls for scripts/sync-flux-sops-key.sh. A fake kubectl stands in
-# for the cluster and a fake age-keygen derives a stand-in public key from each
-# identity; the script itself runs unchanged against fixture encrypted files.
+# for the cluster, a fake age-keygen derives a stand-in public key from each
+# identity, and a fake age opens a fixture envelope only for the identity whose
+# key it was written for; the script itself runs unchanged against fixture
+# encrypted files.
 set -euo pipefail
 
 root_dir="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -29,6 +31,21 @@ while IFS= read -r line; do
   printf 'age1fake%s\n' "$(printf '%s' "$line" | cksum | cut -d' ' -f1)"
 done <"$2"
 EOF
+# An envelope is the line "wrapped-for: <recipient>"; it opens when an identity
+# in the file derives that recipient, and its data key goes to stdout.
+cat >"$bin/age" <<'EOF'
+#!/usr/bin/env bash
+[[ $# == 3 && $1 == --decrypt && $2 == --identity ]] || exit 3
+want=$(sed -n 's/^wrapped-for: //p')
+[[ -n $want ]] || exit 1
+while IFS= read -r line; do
+  if [[ age1fake$(printf '%s' "$line" | cksum | cut -d' ' -f1) == "$want" ]]; then
+    printf 'data-key\n'
+    exit 0
+  fi
+done <"$3"
+exit 1
+EOF
 cat >"$bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 # Only the production context and namespace: anything else exits 3.
@@ -52,9 +69,10 @@ case "$*" in
     fi
     ;;
   "get kustomizations.kustomize.toolkit.fluxcd.io -o json")
-    jq -n --arg names "${FAKE_DECRYPTING-$names}" '{items: (
-      [$names | split(" ")[] | select(. != "") | {metadata: {name: .}, spec: {decryption: {provider: "sops", secretRef: {name: "sops-age"}}}}]
-      + [{metadata: {name: "infrastructure"}, spec: {}}])}'
+    jq -n --arg names "${FAKE_DECRYPTING-$names}" --arg suspended "${FAKE_SUSPENDED:-}" '{items: (
+      [$names | split(" ")[] | select(. != "") | {metadata: {name: .}, spec: ({decryption: {provider: "sops",
+        secretRef: {name: "sops-age"}}} + (if . == $suspended then {suspend: true} else {} end))}]
+      + [{metadata: {name: "infrastructure"}, spec: {suspend: true}}])}'
     ;;
   "annotate --overwrite --field-manager=sync-flux-sops-key kustomizations.kustomize.toolkit.fluxcd.io/"*" reconcile.fluxcd.io/requestedAt="*)
     name=${4#kustomizations.kustomize.toolkit.fluxcd.io/}
@@ -67,25 +85,35 @@ case "$*" in
     [[ -n ${FAKE_NEVER_HANDLED:-} || ! -f $state/requested-$name ]] || handled=$(<"$state/requested-$name")
     ready=True reason=ReconciliationSucceeded
     [[ $name != "${FAKE_FAILED:-}" ]] || { ready=False; reason=BuildFailed; }
+    # The layer named in FAKE_WAITING waits for a dependency, the one in
+    # FAKE_RECONCILING is still at work, each for its first FAKE_POLLS reads.
+    polls=$(($(cat "$state/polls-$name" 2>/dev/null || echo 0) + 1))
+    echo "$polls" >"$state/polls-$name"
+    if ((polls <= ${FAKE_POLLS:-2})); then
+      [[ $name != "${FAKE_WAITING:-}" ]] || { ready=False; reason=DependencyNotReady; }
+      [[ $name != "${FAKE_RECONCILING:-}" ]] || { ready=Unknown; reason=Progressing; }
+    fi
     jq -n --arg h "$handled" --arg s "$ready" --arg r "$reason" \
       '{status: {lastHandledReconcileAt: $h, conditions: [{type: "Ready", status: $s, reason: $r}]}}'
     ;;
   *) exit 3 ;;
 esac
 EOF
-chmod +x "$bin/age-keygen" "$bin/kubectl"
+chmod +x "$bin/age" "$bin/age-keygen" "$bin/kubectl"
 
 # A repository root holding the script and fixture encrypted files only.
 repo="$tmp/repo"
 mkdir -p "$repo/scripts"
 cp "$root_dir/scripts/sync-flux-sops-key.sh" "$repo/scripts/"
-write_file() { # <path> <recipient>...
-  local path="$repo/$1"
+write_file() { # <path> <recipient>[/<recipient its envelope was written for>]...
+  local path="$repo/$1" r
   shift
   mkdir -p "$(dirname "$path")"
   {
     printf 'apiVersion: v1\nkind: Secret\nstringData:\n  key: ENC[AES256_GCM,data:x,type:str]\nsops:\n  age:\n'
-    for r in "$@"; do printf '    - recipient: %s\n      enc: |\n        x\n' "$r"; done
+    for r in "$@"; do
+      printf '    - recipient: %s\n      enc: |\n        wrapped-for: %s\n' "${r%%/*}" "${r#*/}"
+    done
   } >"$path"
 }
 reset_files() {
@@ -127,14 +155,19 @@ grep -qx 'annotate bootstrap sync-flux-sops-key-1-1' "$last_state/calls" || fail
 [[ $(head -1 "$last_state/calls") == replace ]] || fail "synced: annotated before writing the Secret"
 
 # The cluster must open every production file; the local overlay is not checked.
-run_case new-only-before-switch 2 'stage=coverage$' SOPS_AGE_KEY="$new_key"
+bootstrap='stage=coverage file=k8s/clusters/prod/bootstrap/secret.enc.yaml$'
+run_case new-only-before-switch 2 "$bootstrap" SOPS_AGE_KEY="$new_key"
 ! grep -q replace "$last_state/calls" || fail "new-only-before-switch: wrote the Secret"
 run_case old-only 0 "recipients=$old_recipient kustomizations=" SOPS_AGE_KEY="$old_key"
 write_file k8s/clusters/prod/bootstrap/secret.enc.yaml "$new_recipient"
 run_case new-only-after-switch 0 "recipients=$new_recipient kustomizations=" SOPS_AGE_KEY="$new_key"
-run_case old-only-after-switch 2 'stage=coverage$' SOPS_AGE_KEY="$old_key"
+run_case old-only-after-switch 2 "$bootstrap" SOPS_AGE_KEY="$old_key"
+# A recipient edited by hand: listed as the new key, still wrapped for the old.
+write_file k8s/clusters/prod/bootstrap/secret.enc.yaml "$new_recipient/$old_recipient"
+run_case recipient-without-envelope 2 "$bootstrap" SOPS_AGE_KEY="$new_key"
+! grep -q replace "$last_state/calls" || fail "recipient-without-envelope: wrote the Secret"
 write_file k8s/clusters/prod/bootstrap/secret.enc.yaml
-run_case file-without-recipients 2 'stage=coverage$'
+run_case file-without-recipients 2 "$bootstrap"
 rm -rf "$repo/k8s/clusters/prod" "$repo/k8s/providers/hetzner"
 run_case no-production-files 2 'stage=coverage$'
 reset_files
@@ -150,8 +183,16 @@ run_case no-key 2 'stage=input$' SOPS_AGE_KEY=
 run_case extra-field 2 'stage=write$' FAKE_EXTRA_FIELD=1
 grep -q annotate "$last_state/calls" && fail "extra-field: reconciled after a failed read-back"
 run_case altered 2 'stage=write$' FAKE_ALTERED=1
-run_case nothing-decrypts 2 'stage=reconcile$' FAKE_DECRYPTING=
+run_case nothing-decrypts 2 'stage=consumers$' FAKE_DECRYPTING=
+! grep -q replace "$last_state/calls" || fail "nothing-decrypts: wrote the Secret"
+# A suspended layer keeps its old Ready condition, so it could prove nothing.
+run_case suspended 2 'stage=consumers suspended=apps$' FAKE_SUSPENDED=apps
+! grep -q replace "$last_state/calls" || fail "suspended: wrote the Secret"
 run_case build-failed 2 'stage=decrypt kustomization=bootstrap reason=BuildFailed$' FAKE_FAILED=bootstrap
 run_case never-handled 2 'stage=decrypt timeout$' FAKE_NEVER_HANDLED=1
+# Waiting for a dependency, or still reconciling, is not a result yet.
+run_case dependency-waits 0 'FLUX_SOPS_KEY=SYNCED' FAKE_WAITING=infrastructure-controllers SYNC_WAIT_SECONDS=60
+run_case still-reconciling 0 'FLUX_SOPS_KEY=SYNCED' FAKE_RECONCILING=apps SYNC_WAIT_SECONDS=60
+run_case dependency-never-ready 2 'stage=decrypt timeout$' FAKE_WAITING=infrastructure-controllers FAKE_POLLS=1000
 
-printf 'PASS: sync-flux-sops-key (%s cases)\n' 18
+printf 'PASS: sync-flux-sops-key (%s cases)\n' 23

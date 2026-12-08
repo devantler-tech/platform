@@ -5,12 +5,13 @@
 # it creates the cluster. Run this after changing SOPS_AGE_KEY, for example to
 # add a key or to retire one.
 #
-# Nothing is written unless every production encrypted file in this checkout
-# lists a recipient whose key SOPS_AGE_KEY holds, so the cluster can always
-# decrypt what main deploys. The Secret is replaced as a whole, then read back
-# and compared. Every Flux Kustomization that decrypts with it is then asked to
-# reconcile, and the run waits until each has handled that request and is
-# Ready, which proves the cluster decrypts with the keys it now holds.
+# Nothing is written unless SOPS_AGE_KEY opens the data key of every production
+# encrypted file in this checkout, so the cluster can always decrypt what main
+# deploys, and unless no Flux Kustomization that decrypts is suspended. The
+# Secret is replaced as a whole, then read back and compared. Every Flux
+# Kustomization that decrypts with it is then asked to reconcile, and the run
+# waits until each has handled that request and is Ready, which proves the
+# cluster decrypts with the keys it now holds.
 #
 # Usage: sync-flux-sops-key.sh <work dir>
 #   The work dir is a private tmpfs directory the caller removes. It reads:
@@ -33,7 +34,7 @@ root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 work=${1:-}
 [[ $# == 1 && -d $work && ! -L $work && ${KUBECONFIG:-} == "$work/kubeconfig" && -f $KUBECONFIG ]] || fail
 [[ -n ${SOPS_AGE_KEY:-} && ${SYNC_TOKEN:-} =~ ^[a-z0-9-]{1,63}$ ]] || fail
-for tool in kubectl jq yq age-keygen base64 cmp; do command -v "$tool" >/dev/null 2>&1 || fail; done
+for tool in kubectl jq yq age age-keygen base64 cmp; do command -v "$tool" >/dev/null 2>&1 || fail; done
 k() { kubectl --context=admin@prod -n flux-system --request-timeout=25s "$@"; }
 
 stage=keys
@@ -55,14 +56,42 @@ recipients=$(age-keygen -y "$keys")
 [[ $(sort -u <<<"$recipients" | grep -c .) == "$(grep -c . <<<"$recipients")" ]] || fail
 
 stage=coverage
-# Every production encrypted file must open with one of these keys.
-mapfile -t files < <(find "$root/k8s/clusters/prod" "$root/k8s/providers/hetzner" -type f -name '*.enc.yaml' | sort)
+# Every production encrypted file must open with one of these keys: one of its
+# age envelopes must give up the file's data key, which is discarded. A listed
+# recipient alone proves nothing, since its envelope may still need another key.
+find "$root/k8s/clusters/prod" "$root/k8s/providers/hetzner" -type f -name '*.enc.yaml' | sort >"$work/files"
+files=()
+while IFS= read -r file; do files+=("$file"); done <"$work/files"
 ((${#files[@]} > 0)) || fail
 for file in "${files[@]}"; do
-  listed=$(yq -r '.sops.age[].recipient' "$file")
-  [[ -n $listed ]] || fail
-  grep -qxF -f <(printf '%s\n' "$recipients") <<<"$listed" || fail
+  stage="coverage file=${file#"$root"/}"
+  count=$(yq -r '.sops.age | length' "$file")
+  [[ $count =~ ^[1-9][0-9]*$ ]] || fail
+  opened=0
+  for ((i = 0; i < count; i++)); do
+    if yq -r ".sops.age[$i].enc" "$file" | age --decrypt --identity "$keys" >/dev/null 2>&1; then
+      opened=1
+      break
+    fi
+  done
+  ((opened == 1)) || fail
 done
+
+# Every Flux Kustomization that decrypts with the Secret must be able to prove
+# the new keys: a suspended one would keep its old Ready condition.
+stage=consumers
+k get kustomizations.kustomize.toolkit.fluxcd.io -o json >"$work/kustomizations.json"
+jq -r '.items[] | select(.spec.decryption.secretRef.name == "sops-age") | .metadata.name' \
+  "$work/kustomizations.json" | sort >"$work/names"
+names=()
+while IFS= read -r name; do names+=("$name"); done <"$work/names"
+((${#names[@]} > 0)) || fail
+jq -j '[.items[] | select(.spec.decryption.secretRef.name == "sops-age" and .spec.suspend == true) |
+  .metadata.name] | sort | join(",")' "$work/kustomizations.json" >"$work/suspended"
+[[ ! -s $work/suspended ]] || {
+  stage="consumers suspended=$(<"$work/suspended")"
+  fail
+}
 
 stage='write'
 manifest="$work/secret.json"
@@ -79,9 +108,6 @@ cmp -s "$keys" "$work/stored" || fail
 rm -f "$work/stored" "$manifest"
 
 stage=reconcile
-mapfile -t names < <(k get kustomizations.kustomize.toolkit.fluxcd.io -o json |
-  jq -r '.items[] | select(.spec.decryption.secretRef.name == "sops-age") | .metadata.name' | sort)
-((${#names[@]} > 0)) || fail
 for name in "${names[@]}"; do
   k annotate --overwrite --field-manager=sync-flux-sops-key \
     "kustomizations.kustomize.toolkit.fluxcd.io/$name" "reconcile.fluxcd.io/requestedAt=$SYNC_TOKEN" >/dev/null
@@ -92,10 +118,13 @@ deadline=$((SECONDS + ${SYNC_WAIT_SECONDS:-900}))
 while :; do
   pending=0
   for name in "${names[@]}"; do
+    # A layer waiting for a dependency, or still reconciling, has no result yet.
     state=$(k get "kustomizations.kustomize.toolkit.fluxcd.io/$name" -o json | jq -r --arg t "$SYNC_TOKEN" '
+      ([.status.conditions[]? | select(.type == "Ready")] | first // {}) as $ready |
       if .status.lastHandledReconcileAt != $t then "pending"
       elif ([.status.conditions[]? | select(.type == "Ready" and .status == "True")] | length) == 1 then "ready"
-      else "failed:" + ([.status.conditions[]? | select(.type == "Ready") | .reason] | first // "none") end')
+      elif $ready.status == "Unknown" or $ready.reason == "DependencyNotReady" then "pending"
+      else "failed:" + ($ready.reason // "none") end')
     case $state in
       ready) ;;
       pending) pending=1 ;;
