@@ -74,7 +74,9 @@ the Kopia CLI, using the shared credential and the password at
 Velero deletes nothing in a read-only location: once their retention has passed,
 those backups and the location are removed explicitly. A rebuild restores only
 from `default`, so until the first full backup there has completed, a rebuild
-finds no backup to restore. A rebuild that does not restore OpenBao starts with a
+finds no backup to restore: its Velero step fails, after OpenBao is restored,
+the deploy credentials are refreshed and the keys are locked. A rebuild that
+does not restore OpenBao starts with a
 new generated password, which cannot open the repositories already in the
 recovery bucket: point `r2_recovery_prefix_velero` at a new prefix for that
 cluster (the rebuild's summary says so). A rebuild that restores writes the

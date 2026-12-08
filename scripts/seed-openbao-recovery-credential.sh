@@ -159,5 +159,5 @@ rm -f "$work/body.json" "$work/response.json"
 
 stage=resync
 kubectl -n openbao --request-timeout=25s annotate externalsecret vault-snapshot-r2 \
-  "force-sync=$(date -u +%Y-%m-%dT%H:%M:%SZ)" --overwrite >/dev/null 2>&1 || fail
+  "force-sync=$(date -u +%Y-%m-%dT%H:%M:%SZ)" --overwrite --field-manager=dr-resync >/dev/null 2>&1 || fail
 printf 'OPENBAO_RECOVERY_CREDENTIAL=SEEDED path=%s source=%s\n' "$key" "$source"

@@ -87,7 +87,9 @@ case "$*" in
     printf '%s\n' "$$" >"$FAKE_DIR/forward.pid"
     exec /bin/sleep 60
     ;;
-  '-n openbao --request-timeout=25s annotate externalsecret vault-snapshot-r2 force-sync='*' --overwrite')
+  # Flux removes annotations written by a manager named kubectl*, so the
+  # request must use its own.
+  '-n openbao --request-timeout=25s annotate externalsecret vault-snapshot-r2 force-sync='*' --overwrite --field-manager=dr-resync')
     [[ $* =~ \ force-sync=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\  ]] || exit 3
     [[ -z ${FAKE_FAIL_ANNOTATE:-} ]] || exit 1
     : >"$FAKE_DIR/annotated"
@@ -314,6 +316,7 @@ script_mutation() {
   fi
   ok "shared checks reject: $name"
 }
+script_mutation 'the sync request uses kubectl'\''s field manager' 's/ --field-manager=dr-resync//'
 # shellcheck disable=SC2016 # literal script text, not shell expansions
 script_mutation 'the shared setting stores the environment'\''s values' \
   '/^  rm -f "\$work\/body\.json"$/d; s/^if \[\[ \$source == shared \]\]; then$/if false; then/'
@@ -353,10 +356,11 @@ wiring() {
     $seed[0] < $wait[0] and $wait[0] < $reseed[0] and $reseed[0] < $velero[0] and
     (.[$seed[0]] | .if == "${{ inputs.restore }}") and (.[$reseed[0]] | .if == "${{ inputs.restore }}") and
     (.[$fresh[0]] | .if == "${{ !inputs.restore }}" and
-      ((.run | index("startswith(\"vault-snapshot\")")) as $wait_pods |
+      ((.run | index("get pods -l app=vault-snapshot -o json")) as $wait_pods |
         (.run | index("if ! bash scripts/seed-openbao-recovery-credential.sh")) as $seed_call |
         $wait_pods != null and $seed_call != null and $wait_pods < $seed_call and
-        (.run | contains("select(.status.phase == \"Pending\" or .status.phase == \"Running\")")))) and
+        (.run | contains("select(.status.phase != \"Succeeded\" and .status.phase != \"Failed\")")) and
+        (.run | contains("deadline=$((SECONDS + 600))")))) and
     all(.[$seed[0]], .[$reseed[0]], .[$fresh[0]];
       .env == {RECOVERY_R2_ACCESS_KEY_ID: "${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}",
         RECOVERY_R2_SECRET_ACCESS_KEY: "${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}"} and
@@ -370,7 +374,7 @@ wiring() {
       ([.run | scan("\\{\\.data\\.r2_recovery_bucket\\}")] | length) == 2 and
       (.run | contains("r2_bucket") | not)) and
     ($lock | length) == 1 and ($refresh | length) == 1 and $lock[0] > $refresh[0] and $refresh[0] > $wait[0] and
-    $fresh[0] > $lock[0] and
+    $fresh[0] > $lock[0] and $velero[0] > $lock[0] and
     ($summary | length) == 1 and $summary[0] > $fresh[0] and
     (.[$summary[0]] | .if == "always()" and .env.RESTORED == "${{ inputs.restore }}" and
       .env.KEYS_LOCKED == "${{ steps.lock_rebuilt_vault_keys.outcome }}" and
@@ -425,12 +429,19 @@ mutate 'new-vault seed before the final lock' \
   '.jobs.rebuild.steps |= ([.[] | select(.id == "seed_new_vault_recovery_credential")] + [.[] | select(.id != "seed_new_vault_recovery_credential")])'
 mutate 'new-vault seed in every rebuild' "del($fresh | .if)"
 mutate 'new-vault seed tracing left on' "($fresh | .run) |= sub(\"set \\\\+x\\n\"; \"\")"
-mutate 'new-vault seed without the snapshot pod wait' \
-  "($fresh | .run) |= sub(\"startswith\\\\(\\\"vault-snapshot\\\"\\\\)\"; \"startswith(\\\"none\\\")\")"
-mutate 'new-vault seed waits only for pending snapshot pods' \
-  "($fresh | .run) |= sub(\" or .status.phase == \\\"Running\\\"\"; \"\")"
+mutate 'new-vault seed waits for other pods' \
+  "($fresh | .run) |= sub(\"-l app=vault-snapshot\"; \"-l app=none\")"
+mutate 'new-vault seed ignores pods in phase Unknown' \
+  "($fresh | .run) |= sub(\" and .status.phase != \\\"Failed\\\"\"; \" and .status.phase != \\\"Failed\\\" and .status.phase != \\\"Unknown\\\"\")"
+mutate 'new-vault seed waits by attempts, not time' \
+  "($fresh | .run) |= sub(\"SECONDS \\\\+ 600\"; \"SECONDS + 1500\")"
 mutate 'new-vault seed before the snapshot pod wait' \
-  "($fresh | .run) |= sub(\"for attempt in\"; \"if ! bash scripts/seed-openbao-recovery-credential.sh \\\"\\\$work\\\"; then exit 1; fi\\nfor attempt in\")"
+  "($fresh | .run) |= sub(\"deadline=\"; \"if ! bash scripts/seed-openbao-recovery-credential.sh \\\"\\\$work\\\"; then exit 1; fi\\ndeadline=\")"
+mutate 'Velero restore before the final lock' \
+  '.jobs.rebuild.steps |= ([.[] | select(.name | test("^💾 Restore the newest|^🔑 Refresh CI deploy|^🔒 Lock the rebuilt|^🔑 Give the new OpenBao|^📋 Post-rebuild") | not)] +
+    [.[] | select(.name | test("^💾 Restore the newest"))] + [.[] | select(.name | test("^🔑 Refresh CI deploy"))] +
+    [.[] | select(.name | test("^🔒 Lock the rebuilt"))] + [.[] | select(.name | test("^🔑 Give the new OpenBao"))] +
+    [.[] | select(.name | test("^📋 Post-rebuild"))])'
 mutate 'a seed call in another step' \
   "(.jobs.rebuild.steps[] | select(.name == \"💾 Restore the newest completed full Velero backup\") | .run) |= . + \"bash scripts/seed-openbao-recovery-credential.sh \\\"\$work\\\"\\n\""
 mutate 'fetch reads the shared bucket' "($restore | .run) |= sub(\"r2_recovery_bucket\"; \"r2_bucket\")"
