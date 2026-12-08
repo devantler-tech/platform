@@ -164,6 +164,12 @@ Every backup expires 14 days after it was made:
 - `email-data-encrypted` and `private-mail-data`: in every night's backup up to the last one
   before this label was deployed, for 14 days from that one.
 
+On 8 December 2026 Velero's backups moved to a new location. Every backup made before then,
+all of the above included, is listed under the read-only `previous` location: Velero restores
+its objects, but its volume data restores only by hand
+([velero-cnpg.md](../dr/velero-cnpg.md)). The first backup Velero can restore volume data from
+is the nightly one of 9 December 2026.
+
 After that the live claims, retained and protected from pruning, are the only copies of the
 earlier stores. If a live claim or its volume is lost, so is that copy.
 

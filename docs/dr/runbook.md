@@ -303,9 +303,14 @@ step 3 with the rotation flow in Scenario 6 first.
 Quick path for "I deleted the wrong PVC" or "this Postgres database needs
 to roll back to last night".
 
+Pick a backup whose storage location is `default`. A backup listed under
+the read-only `previous` location restores its Kubernetes objects, but not
+its volume data: that restores by hand ([velero-cnpg.md](velero-cnpg.md)).
+
 ```bash
-# Find the relevant backup
-kubectl -n velero get backups
+# Find the relevant backup and its storage location
+kubectl -n velero get backups \
+  -o custom-columns=NAME:.metadata.name,LOCATION:.spec.storageLocation,PHASE:.status.phase
 velero backup get   # if velero CLI installed locally
 
 # Namespace restore
