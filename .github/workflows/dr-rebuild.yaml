@@ -23,6 +23,10 @@
 #   5. Optionally refresh the KUBE_CONFIG / TALOS_CONFIG environment secrets
 #      (requires a DR_GH_ADMIN_TOKEN secret with environment-secrets write;
 #      without it the step prints the manual Scenario 9 instructions)
+#   6. Lock the rebuilt vault's keys in the recovery bucket
+#   7. (restore=false) give the new vault, which stays, the recovery bucket's
+#      credential, so its snapshots are mirrored and Velero's backup location
+#      validates; the summary says what is left to do
 #
 # Known limits (documented in the runbook):
 #   * Per-app PVC data (actual-budget) is NOT rehydrated into
@@ -874,7 +878,9 @@ jobs:
         # Velero's backup location read recovery/r2-credential from it. It is
         # written last, so a failure here cannot stop the credential refresh
         # or the lock above, and no snapshot is mirrored before its keys are
-        # locked.
+        # locked. When this step does not run, the summary says so. The seed
+        # asks only the snapshot mirror's ExternalSecret to sync again, so
+        # Velero's repository Secret is asked here.
         env:
           RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
           RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
@@ -892,18 +898,27 @@ jobs:
             echo "::error::The new OpenBao did not receive the snapshot bucket credential. Its snapshots are not mirrored and Velero's backup location stays unavailable until it does."
             exit 1
           fi
+          kubectl -n velero annotate externalsecrets.external-secrets.io velero-repo-credentials \
+            "force-sync=new-vault-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --overwrite --field-manager=dr-resync ||
+            echo "::warning::Velero's repository Secret was not asked to sync again; its backup location validates after External Secrets' next retry."
 
       - name: 📋 Post-rebuild summary
         if: always()
         env:
           RESTORED: ${{ inputs.restore }}
+          CLUSTER_SETTLED: ${{ steps.wait_flux.outcome }}
+          NEW_VAULT_SEEDED: ${{ steps.seed_new_vault_recovery_credential.outcome }}
         run: |
           set +e
           IP=$(kubectl -n kube-system get svc cilium-gateway-platform -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null)
           echo "## DR rebuild summary"
           echo "- Load balancer IP: ${IP:-<pending>}"
-          if [ "${RESTORED}" != "true" ]; then
-            echo "- Velero: this vault's new repository password cannot open the repositories already under r2_recovery_prefix_velero, so point that setting at a new prefix (docs/dr/velero-cnpg.md)."
+          if [ "${RESTORED}" != "true" ] && [ "${CLUSTER_SETTLED}" = "success" ]; then
+            if [ "${NEW_VAULT_SEEDED}" = "success" ]; then
+              echo "- Velero: this vault's new repository password cannot open the repositories already under r2_recovery_prefix_velero, so point that setting at a new prefix (docs/dr/velero-cnpg.md)."
+            else
+              echo "- OpenBao: the new vault has no recovery bucket credential, so its snapshots are not mirrored and Velero's backup location stays unavailable. Lock its keys first (Lock OpenBao Unseal Key workflow), then write the credential with scripts/seed-openbao-recovery-credential.sh."
+            fi
           fi
           echo "- DNS: external-dns (policy: sync) repoints the Cloudflare records automatically once HTTPRoutes are Ready — verify with: kubectl -n external-dns logs deploy/external-dns"
           echo "- CNPG databases (umami-db): recover from barman/R2 per docs/dr/runbook.md Scenario 5 (kubectl cnpg restore)."

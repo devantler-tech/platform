@@ -501,33 +501,38 @@ gh run view "$run_id" --repo devantler-tech/platform --log |
 # until it is revoked, so a check passes on it until every consumer holds the
 # new one. Once the merge has deployed, push the new value to OpenBao, then
 # refresh each consumer's ExternalSecret instead of waiting up to two hours.
-# Read each status before and after its annotation, repeating the read until
-# the hash differs from the one before and Ready is True; refresh the consumers
-# only once the PushSecret has. The annotations use their own field manager,
-# which Flux leaves alone. Wedding no longer uses this credential.
+# Each one is annotated and waited for until its hash has changed and Ready
+# is True, the PushSecret first, so no consumer reads OpenBao before the new
+# value is there. The annotations use their own field manager, which Flux
+# leaves alone. Wedding no longer uses this credential.
 consumers=(velero/velero-r2-credentials umami/umami-db-backup-r2
   observability/coroot-db-backup-r2 business-site/business-site-portal-db-backup-r2
   customer-identity/customer-identity-db-backup-r2)
-push_status() {
-  kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials \
-    -o jsonpath='{.status.syncedResourceVersion} {.status.conditions[?(@.type=="Ready")].status}{"\n"}'
+sync_state() { # <namespace> <resource> <name>: "<hash> <Ready>"
+  kubectl -n "$1" get "$2" "$3" \
+    -o jsonpath='{.status.syncedResourceVersion} {.status.conditions[?(@.type=="Ready")].status}'
 }
-consumer_status() {
-  for es in "${consumers[@]}"; do
-    kubectl -n "${es%/*}" get externalsecrets.external-secrets.io "${es#*/}" \
-      -o jsonpath='{.metadata.name} {.status.syncedResourceVersion} {.status.conditions[?(@.type=="Ready")].status} {.status.refreshTime}{"\n"}'
+resync() { # <namespace> <resource> <name>: annotate, then wait up to 5 minutes
+  local before after
+  before=$(sync_state "$1" "$2" "$3")
+  kubectl -n "$1" annotate "$2" "$3" "force-sync=rotate-r2-$(date -u +%s)" \
+    --overwrite --field-manager=dr-resync
+  for _ in $(seq 60); do
+    after=$(sync_state "$1" "$2" "$3")
+    [[ ${after%% *} != "${before%% *}" && ${after##* } == True ]] && return 0
+    sleep 5
   done
+  echo "$1/$3 did not sync again" >&2
+  return 1
 }
-push_status
-kubectl -n flux-system annotate pushsecrets.external-secrets.io seed-r2-credentials \
-  "force-sync=rotate-r2-$(date -u +%s)" --overwrite --field-manager=dr-resync
-push_status
-consumer_status
+resync flux-system pushsecrets.external-secrets.io seed-r2-credentials
 for es in "${consumers[@]}"; do
-  kubectl -n "${es%/*}" annotate externalsecrets.external-secrets.io "${es#*/}" \
-    "force-sync=rotate-r2-$(date -u +%s)" --overwrite --field-manager=dr-resync
+  resync "${es%/*}" externalsecrets.external-secrets.io "${es#*/}"
 done
-consumer_status
+for es in "${consumers[@]}"; do # each refresh time, for the checks below
+  kubectl -n "${es%/*}" get externalsecrets.external-secrets.io "${es#*/}" \
+    -o jsonpath='{.metadata.name} {.status.refreshTime}{"\n"}'
+done
 # Then require Velero's read-only `previous` location to have validated after
 # velero-r2-credentials' refresh time and to be Available (Velero's backups
 # go to the recovery bucket), and a new backup and WAL archive from each
