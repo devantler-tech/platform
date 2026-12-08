@@ -333,3 +333,5 @@ v1|ConfigMap|flux-system|variables-cluster 9da80569522498a8ff83bf6603c468beb7055
 v1|Secret|flux-system|variables-cluster 8dd7ccd4f402743ccc1a3163cf46b0e8fc94ed8b692585329fd7f2139d7bb8b9
 
 v1|Secret|flux-system|variables-gateway-receiver b020f1466f1849694c2d15a9577e1923192a780f15eaac45c206d8495faa0deb
+
+v1|Secret|flux-system|variables-heartbeat 1ae01ab68307178f8a0d330b313612ceb0a10ca06b5f953415749ca2aea9c81c
