@@ -17,7 +17,7 @@ confirm it and stops.
 ## What is declared
 
 | Kind | Objects | Management policies |
-|---|---|---|
+| --- | --- | --- |
 | `ProviderConfig` | `umami`: the admin login, rendered by the `umami-provider-credentials` ExternalSecret | — |
 | `Team` | `devantler-tech`, `ascoachingogvaner` | `Observe`, `Update` |
 | `Website` | one per tracked site, each owned by a team | `Observe`, `Create`, `Update` |
