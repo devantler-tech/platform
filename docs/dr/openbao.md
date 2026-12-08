@@ -337,21 +337,31 @@ outside the Secret and the recovery bucket. It runs only outside 01:30–05:45
 UTC (the nightly backups and snapshot), shares its lock with **Lock OpenBao
 Unseal Key** and with every deploy, and refuses to start unless every server
 is ready, unsealed and on one revision, exactly one is active, no Job in
-`openbao` is running and no key rotation or root token generation is open.
+`openbao` is running and no key rotation is open.
 
-It prints one line and never a key or token:
+It prints one line and never a key, token or nonce. Every call to OpenBao
+carries the current root token, and keys, tokens and nonces reach the server
+pod on standard input, never as arguments:
 
 1. It locks the current pair into the recovery bucket.
 2. It starts a rotation of the root key with verification (one new share,
-   threshold one) and submits the current unseal key.
-3. It stores the new unseal key in `openbao-unseal` and reads it back. Only
-   then does it verify the new key, which makes OpenBao use it. A step that
-   fails before that cancels the rotation and puts the old pair back.
-4. It locks the new pair, then rotates the keyring so new writes use a new term.
-5. It creates a new orphan root token, checks that it has the root policy and
-   no expiry, stores it and reads it back. It then revokes the old token and
-   requires OpenBao to refuse it.
-6. It locks the final pair and waits until every server is unsealed and its
+   threshold one) and submits the current unseal key. OpenBao returns the new
+   key without using it yet.
+3. It stores the new unseal key in `openbao-unseal`, reads it back and locks
+   the new pair, so both keys have a locked copy. Only then does it verify the
+   new key, which makes OpenBao use it. A failure or a stop before that
+   cancels the rotation and puts the old pair back, in the Secret and in the
+   newest locked copy.
+4. If the verification gives no clear answer, it cancels whatever is open and
+   asks OpenBao which key is current, by starting a rotation with each key and
+   cancelling it. It goes on when the new key is in use and undoes the rotation
+   when the old one still is.
+5. It rotates the keyring so new writes use a new term.
+6. It creates a new orphan root token with an id it chose, checks that it has
+   the root policy and no expiry, stores it and reads it back. It then revokes
+   the old token without the tokens it created and requires OpenBao to refuse
+   it.
+7. It locks the final pair and waits until every server is unsealed and its
    mounted Secret holds the new key, so a restarted server unseals itself.
 
 `OPENBAO_KEYS=CHANGED term=<n>` is the only success. On failure the line names
@@ -359,11 +369,14 @@ the stage and what had changed by then:
 
 | `changed=` | State |
 | --- | --- |
-| `none` | OpenBao and the Secret still use the old pair. |
+| `none` | OpenBao, the Secret and the newest locked copy hold the old pair. |
+| `rotation-open` | A rotation could not be cancelled. OpenBao still uses the old key. Cancel it before a rerun. |
+| `secret-unconfirmed` | The old pair could not be put back in the Secret. OpenBao still uses the old key, which is locked. Compare the Secret with the newest locked copies before anything else. |
+| `lock-unconfirmed` | The Secret holds the old pair again, but the newest locked copy may hold the unused new key. Run **Lock OpenBao Unseal Key**. |
 | `unseal-key`, `…keyring` | The new key is in use and stored, the old token still works. Rerun the workflow. |
+| `unseal-key-unconfirmed` | OpenBao answered for neither key. The Secret holds the new key, and the two newest locked copies hold the new and the old key: one of them unseals OpenBao. |
 | `…root-token` | Both are new and stored. At stage `revoke-old-token` the old token may still work: rerun the workflow. |
-| `unseal-key-unconfirmed` | The verification's answer was lost. The new key is in the Secret and the old pair is in the newest locked copy before this run; one of them unseals OpenBao. |
-| `secret-unconfirmed`, `root-token-unconfirmed` | The Secret could not be read back. Compare it with the newest locked copies before anything else. |
+| `…root-token-unconfirmed` | The Secret could not be read back after the new token was stored. Compare it with the newest locked copies before anything else. |
 | `…stray-token` | A root token this run created could not be revoked. Revoke it by its accessor (`bao list auth/token/accessors`). |
 
 Earlier locked copies stay in the bucket: a snapshot taken before the change

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Offline controls for scripts/change-openbao-keys.sh. A fake kubectl keeps the
 # openbao-unseal Secret and runs the script's own in-pod shell against a fake
-# bao, which models OpenBao's unseal key, rotation, keyring term and tokens. A
-# fake lock script records which pair the Secret held at each lock. Every case
-# checks what the run left behind, not only its result line.
+# bao, which models OpenBao's unseal key, rotation with verification, keyring
+# term and tokens, and requires a root token and an exact JSON body for every
+# rotation and token call. A fake lock script records which pair the Secret
+# held at each lock. Every case checks what the run left behind, not only its
+# result line.
 set -euo pipefail
 
 root_dir="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -16,11 +18,12 @@ fail() {
 
 # Fixture keys and tokens are assembled from parts, so the source holds no
 # key-shaped literal for the repository's secret scanner to flag.
-export FAKE_OLD_KEY FAKE_NEW_KEY FAKE_OLD_TOKEN FAKE_NEW_TOKEN
+export FAKE_OLD_KEY FAKE_NEW_KEY FAKE_PROBE_KEY FAKE_OLD_TOKEN FAKE_NEW_TOKEN
 FAKE_OLD_KEY="$(printf '%s%s' 'AbCdEfGhIjKlMnOpQrStUvWxYz' '0123456789+/AbCdE=')"
 FAKE_NEW_KEY="$(printf '%s%s' 'ZyXwVuTsRqPoNmLkJiHgFeDcBa' '9876543210+/ZyXwV=')"
+FAKE_PROBE_KEY="$(printf '%s%s' 'PrObEkEyPrObEkEyPrObEkEyPr' '0011223344+/PrObE=')"
 FAKE_OLD_TOKEN="$(printf '%s%s' 's.' 'OldRootTokenFixture01')"
-FAKE_NEW_TOKEN="$(printf '%s%s' 's.' 'NewRootTokenFixture02')"
+FAKE_NEW_TOKEN="$(printf '%s%s%s' '0f1e2d3c4b5a6978' '8796a5b4c3d2e1f0' '0a1b2c3d4e5f6071')"
 
 export FAKE_DIR="$tmp/fake"
 state="$FAKE_DIR/state"
@@ -58,6 +61,12 @@ cat >"$bin/date" <<'EOF'
 printf '%s\n' "${FAKE_TIME:-1200}"
 EOF
 
+cat >"$bin/openssl" <<'EOF'
+#!/usr/bin/env bash
+[[ $* == "rand -hex 24" ]] || exit 3
+printf '%s\n' "${FAKE_ID:-$FAKE_NEW_TOKEN}"
+EOF
+
 cat >"$bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -92,6 +101,8 @@ case "$1 ${2:-}" in
     jq -j '.data["unseal-key"] | @base64d' "$3" >"$s/secret-unseal"
     jq -j '.data["root-token"] | @base64d' "$3" >"$s/secret-root"
     echo "$(($(<"$s/rv") + 1))" >"$s/rv"
+    # The write lands, but its answer does not.
+    [[ ${FAKE_REPLACE_LOST_AT:-0} != "$n" ]] || exit 1
     ;;
   "exec -i")
     [[ $# == 10 && $4 == -c && $5 == openbao && $6 == -- && $7 == sh && $8 == -ec ]] || exit 3
@@ -103,6 +114,8 @@ case "$1 ${2:-}" in
         cp "$s/secret-unseal" "$s/mount/unseal-key"
       fi
     fi
+    # A stop signal arrives while this call runs; the call still completes.
+    [[ ${10} != "${FAKE_SIGNAL_AT:-}" ]] || kill -TERM "$PPID"
     script=${9//\/openbao\/unseal\//$s/mount/}
     FAKE_POD=$3 PATH="$FAKE_DIR/pod-bin:$PATH" exec sh -ec "$script" "${10}"
     ;;
@@ -117,8 +130,7 @@ s=$FAKE_DIR/state
 [[ ${BAO_ADDR:-} == http://127.0.0.1:8200 ]] || exit 5
 printf '%s %s\n' "$FAKE_POD" "$*" >>"$FAKE_DIR/argv"
 failing() { [[ ${FAKE_FAIL_OP:-} == "$1" ]]; }
-authorized() {
-  [[ -n ${BAO_TOKEN:-} && -f $s/tokens/$BAO_TOKEN ]] && return 0
+refuse() {
   if [[ -n ${FAKE_REFUSAL_UNREADABLE:-} ]]; then
     printf 'Error: dial tcp 127.0.0.1:8200: connect: connection refused\n' >&2
   else
@@ -126,6 +138,23 @@ authorized() {
   fi
   exit 2
 }
+authorized() { [[ -n ${BAO_TOKEN:-} && -f $s/tokens/$BAO_TOKEN ]] || refuse; }
+root_only() {
+  authorized
+  jq -e '.policies == ["root"]' "$s/tokens/$BAO_TOKEN" >/dev/null || refuse
+}
+# The request body on stdin must be exactly one JSON object with these keys.
+body() {
+  cat >"$s/body"
+  jq -se --arg k "$1" 'length == 1 and (.[0] | type == "object" and (keys | join(",")) == $k)' "$s/body" >/dev/null || exit 4
+}
+field() { jq -jr --arg f "$1" '.[$f]' "$s/body"; }
+commit() {
+  cp "$s/rot-pending" "$s/active-key"
+  rm -f "$s"/rot-*
+}
+# A verification still in flight commits before the next rotation call.
+settle_late() { [[ ! -f $s/rot-late ]] || commit; }
 case "$*" in
   "status -format=json")
     sealed=false
@@ -135,12 +164,6 @@ case "$*" in
     jq -n --argjson s "$sealed" --argjson i "$self" '{initialized: true, sealed: $s, is_self: $i, ha_enabled: true}'
     [[ $sealed == false ]] || exit 2
     ;;
-  "operator rotate-keys -status -format=json")
-    started=false
-    [[ ! -f $s/rotation-nonce ]] || started=true
-    jq -n --argjson v "$started" '{started: $v}'
-    ;;
-  "operator generate-root -status -format=json") jq -n --argjson v "${FAKE_ROOT_GENERATION:-false}" '{started: $v}' ;;
   "token lookup -format=json")
     authorized
     jq '{data: .}' "$s/tokens/$BAO_TOKEN"
@@ -149,52 +172,109 @@ case "$*" in
     authorized
     jq -n --argjson t "$(<"$s/term")" '{data: {term: $t}}'
     ;;
-  "operator rotate-keys -init -key-shares=1 -key-threshold=1 -verify -format=json")
-    [[ ! -f $s/rotation-nonce ]] || exit 2
+  "read -format=json sys/rotate/root/init")
+    root_only
+    settle_late
+    started=false
+    [[ ! -f $s/rot-nonce ]] || started=true
+    jq -n --argjson v "$started" '{data: {started: $v}}'
+    ;;
+  "write -format=json sys/rotate/root/init -")
+    root_only
+    body require_verification,secret_shares,secret_threshold
+    jq -e '.secret_shares == 1 and .secret_threshold == 1 and .require_verification == true' "$s/body" >/dev/null || exit 4
+    settle_late
+    [[ ! -f $s/rot-nonce ]] || exit 2
+    n=$(($(<"$s/rotations") + 1))
+    echo "$n" >"$s/rotations"
     ! failing rotate-init || exit 1
-    printf 'nonce-0001' >"$s/rotation-nonce"
-    jq -n '{nonce: "nonce-0001", started: true, t: 1, n: 1, progress: 0, required: 1, verification_required: true}'
+    [[ -z ${FAKE_PROBE_FAILS:-} ]] || ((n == 1)) || exit 1
+    nonce=$(printf 'nonce-%04d' "$n")
+    printf '%s' "$nonce" >"$s/rot-nonce"
+    echo "$nonce" >>"$s/issued"
+    jq -n --arg n "$nonce" '{data: {nonce: $n, started: true, t: 1, n: 1, progress: 0, required: 1,
+      verification_required: true}}'
     ;;
-  "operator rotate-keys -nonce=nonce-0001 -format=json -")
-    key=$(cat)
-    [[ -f $s/rotation-nonce && $key == "$(<"$s/active-key")" ]] || exit 2
+  "write -format=json sys/rotate/root/update -")
+    root_only
+    body key,nonce
+    settle_late
+    [[ -f $s/rot-nonce && $(field nonce) == "$(<"$s/rot-nonce")" ]] || exit 2
+    if [[ $(field key) != "$(<"$s/active-key")" ]]; then
+      printf 'Error: failed to recover root key: invalid key\n' >&2
+      exit 2
+    fi
     ! failing rotate-update || exit 1
-    printf 'verify-0001' >"$s/rotation-verify"
-    jq -n --arg k "$FAKE_NEW_KEY" '{nonce: "nonce-0001", complete: true, keys_base64: [$k],
-      verification_required: true, verification_nonce: "verify-0001"}'
+    key=$FAKE_PROBE_KEY
+    (($(<"$s/rotations") > 1)) || key=$FAKE_NEW_KEY
+    printf '%s' "$key" >"$s/rot-pending"
+    verify=$(printf 'verify-%04d' "$(<"$s/rotations")")
+    printf '%s' "$verify" >"$s/rot-verify"
+    echo "$verify" >>"$s/issued"
+    jq -n --arg n "$(<"$s/rot-nonce")" --arg k "$key" --arg v "$verify" '{data: {nonce: $n, complete: true,
+      keys_base64: [$k], verification_required: true, verification_nonce: $v}}'
     ;;
-  "operator rotate-keys -verify -nonce=verify-0001 -format=json -")
-    key=$(cat)
-    [[ -f $s/rotation-verify && $key == "$FAKE_NEW_KEY" ]] || exit 2
-    ! failing rotate-verify || exit 1
-    printf '%s' "$key" >"$s/active-key"
-    rm -f "$s/rotation-nonce" "$s/rotation-verify"
-    ! failing rotate-verify-lost || exit 1
-    jq -n '{nonce: "verify-0001", complete: true}'
+  "write -format=json sys/rotate/root/verify -")
+    root_only
+    body key,nonce
+    settle_late
+    [[ -f $s/rot-verify && $(field nonce) == "$(<"$s/rot-verify")" && $(field key) == "$(<"$s/rot-pending")" ]] || exit 2
+    case ${FAKE_FAIL_OP:-} in
+      rotate-verify) exit 1 ;;
+      rotate-verify-lost)
+        commit
+        exit 1
+        ;;
+      rotate-verify-late)
+        touch "$s/rot-late"
+        exit 1
+        ;;
+    esac
+    commit
+    jq -n '{data: {complete: true}}'
     ;;
-  "operator rotate-keys -cancel") rm -f "$s/rotation-nonce" "$s/rotation-verify" ;;
+  "delete sys/rotate/root/init")
+    root_only
+    [[ -z ${FAKE_CANCEL_FAILS:-} ]] || exit 1
+    settle_late
+    rm -f "$s"/rot-nonce "$s"/rot-pending "$s"/rot-verify
+    printf 'Success! Data deleted (if it existed) at: sys/rotate/root/init\n'
+    ;;
   "operator rotate -format=json")
-    authorized
+    root_only
     ! failing keyring || exit 1
     [[ -n ${FAKE_TERM_STUCK:-} ]] || echo "$(($(<"$s/term") + 1))" >"$s/term"
     jq -n --argjson t "$(<"$s/term")" '{term: $t}'
     ;;
-  "token create -orphan -policy=root -no-default-policy -format=json")
-    authorized
+  "write -format=json auth/token/create-orphan -")
+    root_only
+    body id,no_default_policy,policies
+    jq -e '.policies == ["root"] and .no_default_policy == true and (.id | test("^[^.]{8,}$")) and
+      (.id | startswith("s.") | not)' "$s/body" >/dev/null || exit 4
     ! failing create-root || exit 1
+    id=$(field id)
     jq -n --argjson ttl "${FAKE_CREATE_TTL:-0}" '{policies: ["root"], accessor: "acc-new", orphan: true, ttl: $ttl}' \
-      >"$s/tokens/$FAKE_NEW_TOKEN"
-    jq -n --arg t "$FAKE_NEW_TOKEN" '{auth: {client_token: $t, policies: ["root"]}}'
+      >"$s/tokens/$id"
+    ! failing create-root-lost || exit 1
+    jq -n --arg t "$id" '{auth: {client_token: $t, policies: ["root"]}}'
+    ;;
+  "write auth/token/revoke-orphan -")
+    root_only
+    body token
+    ! failing revoke || exit 1
+    [[ -f $s/tokens/$(field token) ]] || exit 2
+    [[ -n ${FAKE_REVOKE_IGNORED:-} ]] || rm -f "$s/tokens/$(field token)"
+    printf 'Success! Data written to: auth/token/revoke-orphan\n'
     ;;
   "token revoke -self")
     authorized
-    ! failing revoke || exit 1
-    [[ -n ${FAKE_REVOKE_IGNORED:-} ]] || rm -f "$s/tokens/$BAO_TOKEN"
+    [[ -z ${FAKE_REVOKE_SELF_FAILS:-} ]] || exit 1
+    rm -f "$s/tokens/$BAO_TOKEN"
     ;;
   *) exit 3 ;;
 esac
 EOF
-chmod +x "$repo/scripts/lock-openbao-unseal-key.sh" "$bin/date" "$bin/kubectl" "$FAKE_DIR/pod-bin/bao"
+chmod +x "$repo/scripts/lock-openbao-unseal-key.sh" "$bin/date" "$bin/openssl" "$bin/kubectl" "$FAKE_DIR/pod-bin/bao"
 
 reset_state() {
   rm -rf "$state"
@@ -204,21 +284,29 @@ reset_state() {
   printf '%s' "$FAKE_OLD_TOKEN" >"$state/secret-root"
   echo 7 >"$state/rv"
   echo 1 >"$state/term"
+  echo 0 >"$state/rotations"
   echo 0 >"$state/replaces"
   echo 0 >"$state/locks-count"
   echo 0 >"$state/mount-reads"
   printf '%s' "$FAKE_OLD_KEY" >"$state/mount/unseal-key"
   : >"$state/locks"
+  : >"$state/issued"
   : >"$FAKE_DIR/argv"
   jq -n '{policies: ["root"], accessor: "acc-old", orphan: true, ttl: 0}' >"$state/tokens/$FAKE_OLD_TOKEN"
 }
 
 # run_case <name> <want exit> <want output> <active key> <Secret pair> <old token valid> <locks> [env...]
 #   <Secret pair> and each lock are <unseal>/<token> as old or new; locks are space-separated.
+#   FAKE_ROTATION_OPEN=1 among the env starts with someone else's rotation open.
 run_case() {
   local name=$1 want=$2 pattern=$3 active=$4 pair=$5 old_valid=$6 locks=$7
   shift 7
   reset_state
+  local open_before=0
+  if [[ " $* " == *" FAKE_ROTATION_OPEN=1 "* ]]; then
+    open_before=1
+    printf 'nonce-other' >"$state/rot-nonce"
+  fi
   local work="$tmp/work-$name" out="$tmp/out-$name" code=0
   mkdir -p "$work"
   : >"$work/kubeconfig"
@@ -234,9 +322,9 @@ run_case() {
     fail "$name: output is not one line matching $pattern"
   fi
   local value
-  for value in "$FAKE_OLD_KEY" "$FAKE_NEW_KEY" "$FAKE_OLD_TOKEN" "$FAKE_NEW_TOKEN"; do
-    ! grep -qF -- "$value" "$out" || fail "$name: printed a key or token"
-    ! grep -qF -- "$value" "$FAKE_DIR/argv" || fail "$name: passed a key or token as an argument"
+  for value in "$FAKE_OLD_KEY" "$FAKE_NEW_KEY" "$FAKE_PROBE_KEY" "$FAKE_OLD_TOKEN" "$FAKE_NEW_TOKEN" $(<"$state/issued"); do
+    ! grep -qF -- "$value" "$out" || fail "$name: printed a key, token or nonce"
+    ! grep -qF -- "$value" "$FAKE_DIR/argv" || fail "$name: passed a key, token or nonce as an argument"
   done
   local key unseal root
   key=$([[ $(<"$state/active-key") == "$FAKE_OLD_KEY" ]] && echo old || echo new)
@@ -246,52 +334,75 @@ run_case() {
   [[ $unseal/$root == "$pair" ]] || fail "$name: the Secret holds $unseal/$root, want $pair"
   [[ $([[ -f $state/tokens/$FAKE_OLD_TOKEN ]] && echo yes || echo no) == "$old_valid" ]] ||
     fail "$name: old token valid is not $old_valid"
-  [[ ! -f $state/rotation-nonce ]] || fail "$name: left a rotation open"
+  if [[ -f $state/rot-nonce ]] && ((open_before == 0)) && [[ $pattern != *rotation-open* ]]; then
+    fail "$name: left a rotation open"
+  fi
   [[ $(paste -sd' ' "$state/locks") == "$locks" ]] || fail "$name: locks $(paste -sd' ' "$state/locks"), want $locks"
-  [[ -f $state/tokens/$FAKE_NEW_TOKEN && $root != new ]] && fail "$name: left an unrecorded root token valid"
+  if [[ -f $state/tokens/$FAKE_NEW_TOKEN && $root != new && $pattern != *stray-token* ]]; then
+    fail "$name: left an unrecorded root token valid"
+  fi
   return 0
 }
 
 changed='OPENBAO_KEYS=CHANGED term=2'
 refused() { printf 'OPENBAO_KEYS=UNVERIFIED stage=%s changed=%s' "$1" "${2:-none}"; }
+all='old/old new/old new/new'
 
-run_case changes-all 0 "$changed" new new/new no 'old/old new/old new/new'
+run_case changes-all 0 "$changed" new new/new no "$all"
 run_case backup-window 2 "$(refused window)" old old/old yes '' FAKE_TIME=0300
 run_case window-edge 2 "$(refused window)" old old/old yes '' FAKE_TIME=0545
-run_case after-window 0 "$changed" new new/new no 'old/old new/old new/new' FAKE_TIME=0546
+run_case after-window 0 "$changed" new new/new no "$all" FAKE_TIME=0546
 run_case not-ready 2 "$(refused preflight)" old old/old yes '' FAKE_READY=2
 run_case rolling 2 "$(refused preflight)" old old/old yes '' FAKE_UPDATE_REVISION=rev-2
 run_case sealed 2 "$(refused preflight)" old old/old yes '' FAKE_SEALED=openbao-2
 run_case two-active 2 "$(refused preflight)" old old/old yes '' FAKE_ALSO_ACTIVE=openbao-0
 run_case none-active 2 "$(refused preflight)" old old/old yes '' FAKE_ACTIVE=openbao-9
 run_case job-running 2 "$(refused preflight)" old old/old yes '' FAKE_ACTIVE_JOBS=1
-run_case root-generation-open 2 "$(refused preflight)" old old/old yes '' FAKE_ROOT_GENERATION=true
+run_case rotation-already-open 2 "$(refused current-keys)" old old/old yes '' FAKE_ROTATION_OPEN=1
 run_case first-lock-fails 2 "$(refused lock-before)" old old/old yes '' FAKE_LOCK_FAIL_AT=1
 run_case init-fails 2 "$(refused rotate-init)" old old/old yes 'old/old' FAKE_FAIL_OP=rotate-init
 run_case update-fails 2 "$(refused rotate-update)" old old/old yes 'old/old' FAKE_FAIL_OP=rotate-update
+run_case cancel-fails 2 "$(refused rotate-update rotation-open)" old old/old yes 'old/old' \
+  FAKE_FAIL_OP=rotate-update FAKE_CANCEL_FAILS=1
+run_case stopped-while-rotating 2 "$(refused rotate-update)" old old/old yes 'old/old' FAKE_SIGNAL_AT=rotate-update
 run_case store-fails 2 "$(refused store-unseal-key)" old old/old yes 'old/old' FAKE_REPLACE_FAIL_FROM=1
-run_case verify-fails 2 "$(refused rotate-verify)" old old/old yes 'old/old' FAKE_FAIL_OP=rotate-verify
-run_case verify-fails-restore-fails 2 "$(refused rotate-verify secret-unconfirmed)" old new/old yes 'old/old' \
+run_case store-answer-lost 2 "$(refused store-unseal-key)" old old/old yes 'old/old' FAKE_REPLACE_LOST_AT=1
+run_case pending-lock-fails 2 "$(refused lock-pending)" old old/old yes 'old/old old/old' FAKE_LOCK_FAIL_AT=2
+run_case verify-fails 2 "$(refused rotate-verify)" old old/old yes 'old/old new/old old/old' FAKE_FAIL_OP=rotate-verify
+run_case verify-fails-restore-fails 2 "$(refused rotate-verify secret-unconfirmed)" old new/old yes 'old/old new/old' \
   FAKE_FAIL_OP=rotate-verify FAKE_REPLACE_FAIL_FROM=2
-run_case verify-answer-lost 2 "$(refused rotate-verify unseal-key-unconfirmed)" new new/old yes 'old/old' \
-  FAKE_FAIL_OP=rotate-verify-lost
-run_case second-lock-fails 2 "$(refused lock-new-key unseal-key)" new new/old yes 'old/old' FAKE_LOCK_FAIL_AT=2
+run_case verify-fails-relock-fails 2 "$(refused rotate-verify lock-unconfirmed)" old old/old yes 'old/old new/old' \
+  FAKE_FAIL_OP=rotate-verify FAKE_LOCK_FAIL_AT=3
+run_case verify-answer-lost 0 "$changed" new new/new no "$all" FAKE_FAIL_OP=rotate-verify-lost
+run_case verify-commits-late 0 "$changed" new new/new no "$all" FAKE_FAIL_OP=rotate-verify-late
+run_case verify-unknown 2 "$(refused rotate-verify unseal-key-unconfirmed)" old new/old yes 'old/old new/old' \
+  FAKE_FAIL_OP=rotate-verify FAKE_PROBE_FAILS=1
+run_case stopped-while-verifying 2 "$(refused rotate-verify unseal-key)" new new/old yes 'old/old new/old' \
+  FAKE_SIGNAL_AT=rotate-verify
 run_case keyring-fails 2 "$(refused keyring unseal-key)" new new/old yes 'old/old new/old' FAKE_FAIL_OP=keyring
 run_case term-unchanged 2 "$(refused keyring unseal-key)" new new/old yes 'old/old new/old' FAKE_TERM_STUCK=1
+run_case bad-token-id 2 "$(refused create-root unseal-key,keyring)" new new/old yes 'old/old new/old' FAKE_ID=short
 run_case create-fails 2 "$(refused create-root unseal-key,keyring)" new new/old yes 'old/old new/old' FAKE_FAIL_OP=create-root
+run_case create-answer-lost 2 "$(refused create-root unseal-key,keyring)" new new/old yes 'old/old new/old' \
+  FAKE_FAIL_OP=create-root-lost
+run_case stray-token 2 "$(refused create-root unseal-key,keyring,stray-token)" new new/old yes 'old/old new/old' \
+  FAKE_FAIL_OP=create-root-lost FAKE_REVOKE_SELF_FAILS=1
 run_case token-expires 2 "$(refused create-root unseal-key,keyring)" new new/old yes 'old/old new/old' FAKE_CREATE_TTL=3600
+run_case stopped-after-create 2 "$(refused create-root unseal-key,keyring)" new new/old yes 'old/old new/old' \
+  FAKE_SIGNAL_AT=create-root
 run_case token-store-fails 2 "$(refused store-root-token unseal-key,keyring)" new new/old yes 'old/old new/old' \
   FAKE_REPLACE_FAIL_FROM=2
-run_case revoke-fails 2 "$(refused revoke-old-token unseal-key,keyring)" new new/new yes 'old/old new/old' FAKE_FAIL_OP=revoke
+run_case token-store-answer-lost 2 "$(refused store-root-token unseal-key,keyring,root-token-unconfirmed)" new new/new \
+  yes 'old/old new/old' FAKE_REPLACE_LOST_AT=2
+run_case revoke-fails 2 "$(refused revoke-old-token unseal-key,keyring,root-token)" new new/new yes 'old/old new/old' \
+  FAKE_FAIL_OP=revoke
 run_case old-token-still-works 2 "$(refused revoke-old-token unseal-key,keyring,root-token)" new new/new yes \
   'old/old new/old' FAKE_REVOKE_IGNORED=1
 run_case refusal-unreadable 2 "$(refused revoke-old-token unseal-key,keyring,root-token)" new new/new no \
   'old/old new/old' FAKE_REFUSAL_UNREADABLE=1
 run_case final-lock-fails 2 "$(refused lock-final unseal-key,keyring,root-token)" new new/new no 'old/old new/old' \
   FAKE_LOCK_FAIL_AT=3
-run_case mount-stale 2 "$(refused pods unseal-key,keyring,root-token)" new new/new no 'old/old new/old new/new' \
-  FAKE_MOUNT_STALE=1
-run_case mount-refreshes-late 0 "$changed" new new/new no 'old/old new/old new/new' FAKE_MOUNT_LAG=4 \
-  OPENBAO_KEYS_MOUNT_WAIT_SECONDS=60
+run_case mount-stale 2 "$(refused pods unseal-key,keyring,root-token)" new new/new no "$all" FAKE_MOUNT_STALE=1
+run_case mount-refreshes-late 0 "$changed" new new/new no "$all" FAKE_MOUNT_LAG=4 OPENBAO_KEYS_MOUNT_WAIT_SECONDS=60
 
-printf 'change-openbao-keys: 30 cases passed\n'
+printf 'change-openbao-keys: 42 cases passed\n'
