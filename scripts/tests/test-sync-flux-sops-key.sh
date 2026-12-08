@@ -158,7 +158,8 @@ grep -qx 'annotate bootstrap sync-flux-sops-key-1-1' "$last_state/calls" || fail
 ! grep -q 'annotate infrastructure ' "$last_state/calls" || fail "synced: a Kustomization without decryption was annotated"
 [[ $(head -1 "$last_state/calls") == replace ]] || fail "synced: annotated before writing the Secret"
 
-# The cluster must open every production file; the local overlay is not checked.
+# The cluster must open every encrypted file outside the local cluster's
+# directory, which alone is not encrypted to the production key.
 bootstrap='stage=coverage file=k8s/clusters/prod/bootstrap/secret.enc.yaml$'
 run_case new-only-before-switch 2 "$bootstrap" SOPS_AGE_KEY="$new_key"
 ! grep -q replace "$last_state/calls" || fail "new-only-before-switch: wrote the Secret"
@@ -172,11 +173,25 @@ run_case recipient-without-envelope 2 "$bootstrap" SOPS_AGE_KEY="$new_key"
 ! grep -q replace "$last_state/calls" || fail "recipient-without-envelope: wrote the Secret"
 write_file k8s/clusters/prod/bootstrap/secret.enc.yaml
 run_case file-without-recipients 2 "$bootstrap"
+# A file after the first one that does not open stops the run too.
+reset_files
+write_file k8s/clusters/prod/bootstrap/secret.enc.yaml "$new_recipient"
+write_file k8s/providers/hetzner/apps/mail/secret.enc.yaml "$old_recipient"
+run_case later-file 2 'stage=coverage file=k8s/providers/hetzner/apps/mail/secret.enc.yaml$' SOPS_AGE_KEY="$new_key"
+! grep -q replace "$last_state/calls" || fail "later-file: wrote the Secret"
+# A base, which production builds, encrypted by the catch-all rule as .enc.yml.
+reset_files
+write_file k8s/bases/apps/example/secret.enc.yml age1fakeother
+run_case base-file 2 'stage=coverage file=k8s/bases/apps/example/secret.enc.yml$'
+! grep -q replace "$last_state/calls" || fail "base-file: wrote the Secret"
+reset_files
 rm -rf "$repo/k8s/clusters/prod" "$repo/k8s/providers/hetzner"
 run_case no-production-files 2 'stage=coverage$'
+! grep -q replace "$last_state/calls" || fail "no-production-files: wrote the Secret"
 reset_files
 
-run_case foreign-line 2 'stage=keys$' SOPS_AGE_KEY="$(printf '%s\nnot-a-key\n' "$old_key")"
+# The refused line holds an identity, so printing it would fail the leak check.
+run_case foreign-line 2 'stage=keys$' SOPS_AGE_KEY="$(printf '%s\n  %s\n' "$old_key" "$new_key")"
 ! grep -q replace "$last_state/calls" || fail "foreign-line: wrote the Secret"
 run_case comments-only 2 'stage=keys$' SOPS_AGE_KEY='# nothing here'
 run_case duplicate 2 'stage=keys$' SOPS_AGE_KEY="$(printf '%s\n%s\n' "$old_key" "$old_key")"
@@ -200,4 +215,4 @@ run_case dependency-waits 0 'FLUX_SOPS_KEY=SYNCED' FAKE_WAITING=infrastructure-c
 run_case still-reconciling 0 'FLUX_SOPS_KEY=SYNCED' FAKE_RECONCILING=apps SYNC_WAIT_SECONDS=60
 run_case dependency-never-ready 2 'stage=decrypt timeout$' FAKE_WAITING=infrastructure-controllers FAKE_POLLS=1000
 
-printf 'PASS: sync-flux-sops-key (%s cases)\n' 24
+printf 'PASS: sync-flux-sops-key (%s cases)\n' 26

@@ -60,9 +60,10 @@ Both keys also wrap files that are not cluster-scoped (`k8s/bases/**/*.enc.yaml`
    - **Printed paper** — `age-keygen` produces a 74-character private key. Print it on an air-gapped printer and store in a safe. Cheap, reliable, slow.
 4. **GitHub Actions secret** (`SOPS_AGE_KEY` in the `prod` environment) —
    set by the maintainer and changed whenever the key rotates. Deploys and a
-   rebuild read it. The cluster's own copy, `flux-system/sops-age`, changes
-   only when the **Sync Flux SOPS Key** workflow copies this secret into it
-   (Scenario 6 in [runbook.md](runbook.md)).
+   rebuild read it. The cluster's own copy, `flux-system/sops-age`, is written
+   from it too: by KSail when it creates the cluster or sets Flux up again, and
+   by the **Sync Flux SOPS Key** workflow, which brings a rotation to the
+   running cluster (Scenario 6 in [runbook.md](runbook.md)).
 
 ### Rotation hygiene
 
@@ -70,11 +71,13 @@ After every rotation, **run `sops updatekeys` on every encrypted file**.
 Skipping a file leaves the retired recipient still wrapped in its data key,
 and any holder of the retired private half can still decrypt that file. The
 gitleaks workflow added in [PR #1616](https://github.com/devantler-tech/platform/pull/1616)
-does not catch this — it's an Age-specific failure mode. There is a
-maintenance script suggested in [runbook.md Scenario 6, step 6](runbook.md):
+does not catch this — it's an Age-specific failure mode.
+[runbook.md Scenario 6, step 4](runbook.md) does this for the files
+production reads. For every encrypted file, with one call per file because
+`sops updatekeys` takes a single file:
 
 ```sh
-sops updatekeys --yes $(git ls-files '*.enc.yaml')
+git ls-files '*.enc.yaml' '*.enc.yml' | xargs -n1 sops updatekeys --yes
 ```
 
 Run it as the final step of every rotation. If you forget, the periodic

@@ -21,7 +21,7 @@ jobs:
   sync:
     name: Copy the SOPS key into the cluster and prove Flux decrypts
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     environment: prod
     # The same lock as every deploy, so no deploy reconciles while the key changes.
     concurrency:
@@ -90,21 +90,25 @@ jobs:
           ulimit -c 0
           stage=workspace
           fail() { printf 'FLUX_SOPS_KEY=UNVERIFIED stage=%s\n' "$stage" >&2; exit 2; }
+          # Each secret moves into an unexported variable, so only the command
+          # that needs it receives it.
+          kube_config=$KUBE_CONFIG hcloud_token=$HCLOUD_TOKEN sops_age_key=$SOPS_AGE_KEY
+          unset KUBE_CONFIG HCLOUD_TOKEN SOPS_AGE_KEY
           [[ $(id -u) != 0 && $(findmnt -n -o FSTYPE --target /dev/shm) == tmpfs ]] || fail
           stage=current-source
           latest=$(git ls-remote --exit-code https://github.com/devantler-tech/platform.git refs/heads/main) || fail
           [[ "$latest" == "$GITHUB_SHA"$'\trefs/heads/main' ]] || fail
-          work=$(mktemp -d /dev/shm/flux-sops-key.XXXXXXXX)
+          work=$(mktemp -d /dev/shm/flux-sops-key.XXXXXXXX) || fail
           trap 'rm -rf "$work"' EXIT
           stage=private-inputs
-          [[ -n "$KUBE_CONFIG" && ${#KUBE_CONFIG} -le 1048576 ]] || fail
+          [[ -n "$kube_config" && ${#kube_config} -le 1048576 ]] || fail
           export KUBECONFIG="$work/kubeconfig"
-          printf '%s' "$KUBE_CONFIG" > "$KUBECONFIG"
-          unset KUBE_CONFIG
+          printf '%s' "$kube_config" > "$KUBECONFIG" || fail
+          unset kube_config
           stage=stable-api
-          if ! ./scripts/use-prod-stable-api-endpoint.sh >/dev/null; then
+          if ! HCLOUD_TOKEN="$hcloud_token" ./scripts/use-prod-stable-api-endpoint.sh >/dev/null; then
             fail
           fi
-          unset HCLOUD_TOKEN
-          SYNC_TOKEN="sync-flux-sops-key-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+          unset hcloud_token
+          SOPS_AGE_KEY="$sops_age_key" SYNC_TOKEN="sync-flux-sops-key-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             bash scripts/sync-flux-sops-key.sh "$work"

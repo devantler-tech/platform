@@ -370,16 +370,18 @@ kubectl cnpg restore <new-cluster-name> \
 
 ## Scenario 6 — SOPS Age key rotation
 
-Flux decrypts with the Secret `flux-system/sops-age`. KSail writes it only when it
-creates the cluster, so a deploy does not change it. The **Sync Flux SOPS Key**
-workflow copies the `prod` environment's `SOPS_AGE_KEY` into it. It writes nothing
-unless those keys open every production encrypted file on `main` and no Flux layer
-that decrypts is suspended, and it passes only when every such layer has reconciled
-and is Ready. A rebuild reads
+Flux decrypts with the Secret `flux-system/sops-age`. KSail writes it from
+`SOPS_AGE_KEY` when it creates the cluster or sets Flux up again; an ordinary deploy
+does not change it. The **Sync Flux SOPS Key** workflow copies the `prod`
+environment's `SOPS_AGE_KEY` into it. It writes nothing unless those keys open every
+encrypted file on `main` outside `k8s/clusters/local` and no Flux layer that
+decrypts is suspended, and it passes only when every such layer has reconciled and
+is Ready. A rebuild reads
 `SOPS_AGE_KEY` itself, so it works at every step below.
 
 1. Make the new key on your own machine and keep it in your password manager. Only
-   its public half leaves the machine:
+   its public half goes into the repository; the private key goes only into the
+   `prod` environment's secret:
 
    ```bash
    umask 077; age-keygen -o ~/prod-new.agekey
@@ -392,20 +394,21 @@ and is Ready. A rebuild reads
    other file that is not encrypted (`git grep -l` the old public key). Leave the
    `sops:` block of each `*.enc.yaml` file alone: `sops updatekeys` rewrites a file's
    recipients and their key envelopes together, and skips a file whose recipients
-   already match. Then re-encrypt each production file, one `sops` call per file,
-   since `sops updatekeys` takes a single file. This needs the old key on your
-   machine and prints no value:
+   already match. Then re-encrypt every file production reads (every encrypted file
+   outside `k8s/clusters/local`), one `sops` call per file, since `sops updatekeys`
+   takes a single file. This needs the old key on your machine and prints no value:
 
    ```bash
-   git ls-files 'k8s/clusters/prod/*.enc.yaml' 'k8s/providers/hetzner/*.enc.yaml' |
+   git ls-files 'k8s/*.enc.yaml' 'k8s/*.enc.yml' ':!k8s/clusters/local/' |
      xargs -n1 sops updatekeys --yes
    ```
 
    Its deploy proves Flux decrypts the re-encrypted files.
-5. Set `SOPS_AGE_KEY` to the new key only and dispatch the workflow again. Its pass
-   proves the cluster decrypts with the new key alone.
+5. Once that deploy has passed, set `SOPS_AGE_KEY` to the new key only and dispatch
+   the workflow again. Its pass proves the cluster decrypts with the new key alone.
 6. Delete the old key everywhere it was kept, including `~/.config/sops/age/keys.txt`.
-   Add the new key there, so local `sops` commands keep working.
+   Add the new key there, so local `sops` commands keep working, then delete the
+   `~/prod-new.agekey` file from step 1.
 
 Values encrypted under the old key stay readable to whoever holds it, in this
 repository's history too. Replacing a value is its own change.

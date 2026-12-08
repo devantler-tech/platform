@@ -5,9 +5,10 @@
 # it creates the cluster. Run this after changing SOPS_AGE_KEY, for example to
 # add a key or to retire one.
 #
-# Nothing is written unless SOPS_AGE_KEY opens the data key of every production
-# encrypted file in this checkout, so the cluster can always decrypt what main
-# deploys, and unless no Flux Kustomization that decrypts is suspended. The
+# Nothing is written unless SOPS_AGE_KEY opens the data key of every encrypted
+# file in this checkout outside k8s/clusters/local, so the cluster can always
+# decrypt what main deploys, and unless no Flux Kustomization that decrypts is
+# suspended. The
 # Secret is replaced as a whole, then read back and compared. Every Flux
 # Kustomization that decrypts with it is then asked to reconcile, and the run
 # waits until each has handled that request and is Ready, which proves the
@@ -51,15 +52,23 @@ while IFS= read -r line || [[ -n $line ]]; do
 done <<<"$SOPS_AGE_KEY"
 unset SOPS_AGE_KEY
 [[ -s $keys ]] || fail
-recipients=$(age-keygen -y "$keys")
-[[ $(grep -c . <<<"$recipients") == "$(grep -c . "$keys")" ]] || fail
-[[ $(sort -u <<<"$recipients" | grep -c .) == "$(grep -c . <<<"$recipients")" ]] || fail
+# age-keygen's error for a malformed identity can quote part of it, and this
+# log is public, so its stderr is dropped; the stage still fails.
+recipients=$(age-keygen -y "$keys" 2>/dev/null)
+key_count=$(grep -c . "$keys")
+recipient_count=$(grep -c . <<<"$recipients")
+unique_count=$(sort -u <<<"$recipients" | grep -c .)
+[[ $recipient_count == "$key_count" && $unique_count == "$recipient_count" ]] || fail
 
 stage=coverage
-# Every production encrypted file must open with one of these keys: one of its
-# age envelopes must give up the file's data key, which is discarded. A listed
-# recipient alone proves nothing, since its envelope may still need another key.
-find "$root/k8s/clusters/prod" "$root/k8s/providers/hetzner" -type f -name '*.enc.yaml' | sort >"$work/files"
+# Every encrypted file production can read must open with one of these keys:
+# one of its age envelopes must give up the file's data key, which is
+# discarded. A listed recipient alone proves nothing, since its envelope may
+# still need another key. .sops.yaml encrypts every file outside
+# k8s/clusters/local to the production key, bases included, so only that
+# directory is left out.
+find "$root/k8s" -path "$root/k8s/clusters/local" -prune -o \
+  -type f \( -name '*.enc.yaml' -o -name '*.enc.yml' \) -print | sort >"$work/files"
 files=()
 while IFS= read -r file; do files+=("$file"); done <"$work/files"
 ((${#files[@]} > 0)) || fail
@@ -114,7 +123,9 @@ for name in "${names[@]}"; do
 done
 
 stage=decrypt
-deadline=$((SECONDS + ${SYNC_WAIT_SECONDS:-900}))
+# Production layers may take up to 30 minutes each to become Ready, health
+# checks included; the deploy chain is sized to 35 minutes, and so is this.
+deadline=$((SECONDS + ${SYNC_WAIT_SECONDS:-2100}))
 while :; do
   pending=0
   for name in "${names[@]}"; do
