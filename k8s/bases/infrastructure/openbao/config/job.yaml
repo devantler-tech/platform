@@ -949,9 +949,9 @@ spec:
               }
               POLICY
 
-              # Velero's reader for its next backup location, prepared before
-              # Velero uses it: read on the recovery bucket credential and on the
-              # repository password that location will use, and nothing else.
+              # Velero's reader for its `default` backup location: read on the
+              # recovery bucket credential and on that location's repository
+              # password, and nothing else.
               # Its role adds no default policy, so the two token paths External
               # Secrets uses to validate the store and end the session are here.
               bao policy write velero-recovery-readonly - <<'POLICY'
@@ -992,7 +992,10 @@ spec:
               path "secret/data/infrastructure/git/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/data/infrastructure/velero/*" {
+              # Velero's repository password, seeded once by a create-only
+              # PushSecret. Exact key only: no seed reaches another Velero key,
+              # such as the earlier password at infrastructure/velero/repo.
+              path "secret/data/infrastructure/velero/repository" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/data/apps/fleetdm/*" {
@@ -1086,7 +1089,7 @@ spec:
               path "secret/metadata/infrastructure/git/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/metadata/infrastructure/velero/*" {
+              path "secret/metadata/infrastructure/velero/repository" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/apps/fleetdm/*" {
