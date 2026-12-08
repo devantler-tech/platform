@@ -137,17 +137,20 @@ it. Looking at the queue in `/admin` right before queueing is the simpler half.
 
 ### Check the first backup
 
-The daily backup starts at 02:17 UTC. Afterwards, read-only:
+The daily backup starts at 02:17 UTC. Afterwards, read-only, with the name of the backup to
+check, as `kubectl -n velero get backups.velero.io` lists it:
 
 ```bash
+backup=<backup name>
 uid=$(kubectl --context oidc@prod -n private-mail get pvc email-data-encrypted-1x -o jsonpath='{.metadata.uid}')
-kubectl --context oidc@prod -n velero get podvolumebackups -l "velero.io/pvc-uid=$uid" \
-  --sort-by=.metadata.creationTimestamp \
-  -o custom-columns='VOLUME:.spec.volume,PHASE:.status.phase,DONE:.status.completionTimestamp,BYTES:.status.progress.bytesDone,TOTAL:.status.progress.totalBytes' | tail -n 2
+kubectl --context oidc@prod -n velero get podvolumebackups.velero.io \
+  -l "velero.io/pvc-uid=$uid,velero.io/backup-name=$backup" \
+  -o custom-columns='BACKUP:.spec.tags.backup,LOCATION:.spec.backupStorageLocation,VOLUME:.spec.volume,PHASE:.status.phase,DONE:.status.completionTimestamp,BYTES:.status.progress.bytesDone,TOTAL:.status.progress.totalBytes'
 ```
 
-The night needs one receipt, of volume `data-1x`, that is `Completed`, with `BYTES` equal
-to `TOTAL` and not zero. There is none of `v2-data`, and the recovery proof needs none.
+The backup needs one receipt, of volume `data-1x` at location `default`, that is
+`Completed`, with `BYTES` equal to `TOTAL` and not zero. There is none of `v2-data`, and the
+recovery proof needs none.
 
 ### What the backups hold
 
@@ -225,10 +228,11 @@ Each is a change of its own, and each removal of a claim takes two.
    backups of the old store expired, because it deletes no data: reverting it brings the
    containers back. With both marks in place they copy nothing. With one lost they keep the
    served copy or refuse, and never discard it.
-2. Later the migration's state, which holds settings and credentials, and the backups that
-   hold it expire by themselves. It may only go when no copy back to 0.16 is wanted, and
-   only after someone saw the served mark (`.private-mail-served`) on the claim: without
-   it, this state is all by which the setup accepts the store.
+2. Later the migration's state, which holds settings and credentials. It may only go when no
+   copy back to 0.16 is wanted, and only after someone saw the served mark
+   (`.private-mail-served`) on the claim: without it, this state is all by which the setup
+   accepts the store. Backups at `default` that hold it expire by themselves. Those at
+   `previous` stay until they are removed on purpose, so remove them once no copy is wanted.
 3. 30 days after the switch: `email-data-encrypted` and `private-mail-data`, which is not
    encrypted, and after them `email-data-encrypted-v2`.
 4. Then the 0.16.27 profile, image, tests and `select-mail-store`. The 1.x pins move to the
