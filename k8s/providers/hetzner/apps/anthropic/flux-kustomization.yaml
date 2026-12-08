@@ -1,0 +1,26 @@
+---
+# Applies every release devantler-tech/anthropic publishes, as the tenant's
+# own ServiceAccount, into this namespace. No patch narrows the management
+# policies: each resource declares its own in the source, and the source
+# keeps Delete out of the objects the model proxy depends on.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: anthropic
+  namespace: anthropic
+  labels:
+    app.kubernetes.io/managed-by: ksail
+  annotations:
+    ksail.devantler.tech/reconcile-exclude: "true"
+spec:
+  interval: 1m
+  timeout: 5m
+  retryInterval: 2m
+  path: ./
+  prune: true
+  wait: true
+  serviceAccountName: anthropic
+  sourceRef:
+    kind: OCIRepository
+    name: anthropic
+  targetNamespace: anthropic
