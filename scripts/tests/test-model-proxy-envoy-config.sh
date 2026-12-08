@@ -118,14 +118,15 @@ printf 'model-proxy bootstrap: OK\n'
 # outer loop with the same identity token, as when nothing rotates. The stand-in curl records each
 # request and answers as $MODE says. The stand-in sleep records each wait and stops the refresher at
 # its second 30-second wait for a rotation, or at any wait the script does not have. Both stop it
-# through the container's init process, and curl also stops it after ten requests, so a refresher
-# that never waits cannot hang this test.
+# through the container's init process and then block, so the refresher takes no further step
+# before the signal lands; curl also stops it after ten requests, so a refresher that retries
+# without waiting cannot hang this test.
 stub="${work}/stub"
 mkdir -p "${stub}"
 cat >"${stub}/curl" <<'STUB'
 #!/bin/sh
 n=$(($(ls /out | grep -c '[.]url$') + 1))
-[ "$n" -le 10 ] || { kill 1; exit 7; }
+[ "$n" -le 10 ] || { kill 1; exec /bin/sleep 60; }
 for argument; do last=$argument; done
 printf '%s\n' "$last" >"/out/$n.url"
 cat >"/out/$n.json"
@@ -141,8 +142,8 @@ cat >"${stub}/sleep" <<'STUB'
 printf '%s\n' "$1" >>/out/sleeps
 case "$1" in
   10 | 20) ;;
-  30) [ "$(grep -c '^30$' /out/sleeps)" -lt 2 ] || kill 1 ;;
-  *) kill 1 ;;
+  30) [ "$(grep -c '^30$' /out/sleeps)" -lt 2 ] || { kill 1; exec /bin/sleep 60; } ;;
+  *) kill 1; exec /bin/sleep 60 ;;
 esac
 STUB
 chmod 0755 "${stub}/curl" "${stub}/sleep"
