@@ -106,8 +106,14 @@ run_case() { # <name> <expected exit> <expected output pattern> [env...]
     SOPS_AGE_KEY="$(printf '# created: fixture\n%s\n\n%s\n' "$old_key" "$new_key")" SYNC_TOKEN=sync-flux-sops-key-1-1 \
     SYNC_WAIT_SECONDS=0 SYNC_POLL_SECONDS=0 "$@" \
     bash "$repo/scripts/sync-flux-sops-key.sh" "$work" >"$out" 2>&1 || code=$?
-  [[ $code == "$want" ]] || { cat "$out" >&2; fail "$name: exit $code, want $want"; }
-  grep -qE -- "$pattern" "$out" || { cat "$out" >&2; fail "$name: output does not match $pattern"; }
+  [[ $code == "$want" ]] || {
+    cat "$out" >&2
+    fail "$name: exit $code, want $want"
+  }
+  grep -qE -- "$pattern" "$out" || {
+    cat "$out" >&2
+    fail "$name: output does not match $pattern"
+  }
   ! grep -q 'SECRET-KEY' "$out" || fail "$name: printed an identity"
   last_state=$state
 }

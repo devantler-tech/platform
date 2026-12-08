@@ -99,14 +99,23 @@ while :; do
     case $state in
       ready) ;;
       pending) pending=1 ;;
-      *) stage="decrypt kustomization=$name reason=${state#failed:}"; fail ;;
+      *)
+        stage="decrypt kustomization=$name reason=${state#failed:}"
+        fail
+        ;;
     esac
   done
   ((pending == 0)) && break
-  ((SECONDS < deadline)) || { stage="decrypt timeout"; fail; }
+  ((SECONDS < deadline)) || {
+    stage="decrypt timeout"
+    fail
+  }
   sleep "${SYNC_POLL_SECONDS:-10}"
 done
 
 trap - ERR
 printf 'FLUX_SOPS_KEY=SYNCED recipients=%s kustomizations=%s\n' \
-  "$(paste -sd, - <<<"$recipients")" "$(IFS=,; printf '%s' "${names[*]}")"
+  "$(paste -sd, - <<<"$recipients")" "$(
+    IFS=,
+    printf '%s' "${names[*]}"
+  )"
