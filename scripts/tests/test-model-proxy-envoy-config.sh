@@ -8,7 +8,8 @@
 # ConfigMap's bootstrap with the Deployment's own pinned Envoy image, against placeholder tokens in
 # the shape the token refresher writes, and checks that dropping the node identity fails the same
 # validation. It then runs the shared refresher for each provider against a stand-in token
-# endpoint, and Envoy's routes against stand-in model APIs.
+# endpoint, checks that each listener forwards only to its own provider with its own token, and runs
+# Envoy's routes against stand-in model APIs.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -101,14 +102,30 @@ grep -q "node 'id' and 'cluster' are required" <<<"${out}" ||
   fail "the node-less bootstrap failed for another reason: $(tail -c 600 <<<"${out}")"
 printf 'model-proxy bootstrap: OK\n'
 
-# The refresher, run for one provider against a stand-in token endpoint. The stand-in curl records
-# each request and answers as $MODE says; the stand-in sleep ends the refresher at its 30-second
-# wait for the next rotation, so one run covers exactly one identity token.
+# Each refresher gets only its own provider's identifiers: OpenAI's from its own environment, and
+# Anthropic's, all four of them, from the Secret its ExternalSecret writes.
+[[ "$(yq -o=json -I=0 '.spec.template.spec.initContainers[] | select(.name == "openai-token-refresher") |
+  {"env": [.env[].name], "envFrom": .envFrom}' "${deployment}")" == '{"env":["OPENAI_IDENTITY_PROVIDER_ID","OPENAI_SERVICE_ACCOUNT_ID"],"envFrom":null}' ]] ||
+  fail 'openai: the refresher does not get exactly the OpenAI identifiers'
+[[ "$(yq -o=json -I=0 '.spec.template.spec.initContainers[] | select(.name == "anthropic-token-refresher") |
+  {"env": .env, "envFrom": .envFrom}' "${deployment}")" == '{"env":null,"envFrom":[{"secretRef":{"name":"anthropic-federation","optional":true}}]}' ]] ||
+  fail 'anthropic: the refresher does not get exactly the optional anthropic-federation Secret'
+[[ "$(yq -o=json -I=0 'select(.kind == "ExternalSecret") | [.metadata.name, .spec.target.name, ([.spec.data[].secretKey] | sort)]' \
+  "${proxy_dir}/external-secret-anthropic-federation.yaml")" == '["anthropic-federation","anthropic-federation",["FEDERATION_RULE_ID","ORGANIZATION_ID","SERVICE_ACCOUNT_ID","WORKSPACE_ID"]]' ]] ||
+  fail 'anthropic: the anthropic-federation Secret does not hold the four identifiers the exchange names'
+
+# The refresher, run for one provider against a stand-in token endpoint, over two passes of its
+# outer loop with the same identity token, as when nothing rotates. The stand-in curl records each
+# request and answers as $MODE says. The stand-in sleep records each wait and stops the refresher at
+# its second 30-second wait for a rotation, or at any wait the script does not have. Both stop it
+# through the container's init process, and curl also stops it after ten requests, so a refresher
+# that never waits cannot hang this test.
 stub="${work}/stub"
 mkdir -p "${stub}"
 cat >"${stub}/curl" <<'STUB'
 #!/bin/sh
 n=$(($(ls /out | grep -c '[.]url$') + 1))
+[ "$n" -le 10 ] || { kill 1; exit 7; }
 for argument; do last=$argument; done
 printf '%s\n' "$last" >"/out/$n.url"
 cat >"/out/$n.json"
@@ -121,26 +138,38 @@ esac
 STUB
 cat >"${stub}/sleep" <<'STUB'
 #!/bin/sh
-[ "$1" != 30 ] || kill "$PPID"
+printf '%s\n' "$1" >>/out/sleeps
+case "$1" in
+  10 | 20) ;;
+  30) [ "$(grep -c '^30$' /out/sleeps)" -lt 2 ] || kill 1 ;;
+  *) kill 1 ;;
+esac
 STUB
 chmod 0755 "${stub}/curl" "${stub}/sleep"
 mkdir -p "${work}/refresh-config"
 yq '.data["refresh.sh"]' "${config_map}" >"${work}/refresh-config/refresh.sh"
 chmod -R a+rX "${work}/stub" "${work}/refresh-config"
 
-# refresh <provider> <mode>: runs one rotation in a fresh directory, which it prints.
+# refresh <provider> <mode>: runs the refresher in a fresh directory, which it prints. The
+# container gets only that provider's identifiers.
 refresh() {
   local dir
+  local -a identifiers
+  case "$1" in
+    openai) identifiers=(-e OPENAI_IDENTITY_PROVIDER_ID=idp_stand_in -e OPENAI_SERVICE_ACCOUNT_ID=user-stand-in) ;;
+    anthropic)
+      identifiers=(-e ORGANIZATION_ID=org-stand-in -e WORKSPACE_ID=wrkspc-stand-in
+        -e SERVICE_ACCOUNT_ID=svac-stand-in -e FEDERATION_RULE_ID=fdrl-stand-in)
+      ;;
+  esac
   dir="$(mktemp -d "${work}/refresh-$1-$2.XXXXXX")"
   mkdir -p "${dir}/identity" "${dir}/out" "${dir}/sds"
   printf 'identity-jwt' >"${dir}/identity/token"
   chmod -R a+rwX "${dir}"
-  # --init: a shell that is the container's first process ignores the stand-in sleep's signal.
+  # --init: the stand-ins stop the refresher by signalling the init process, which passes the
+  # signal on; a shell that is itself the container's first process would ignore it.
   docker run --rm --init --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 65532:65532 \
-    -e MODE="$2" -e PATH=/stub:/usr/local/bin:/usr/bin:/bin \
-    -e OPENAI_IDENTITY_PROVIDER_ID=idp_stand_in -e OPENAI_SERVICE_ACCOUNT_ID=user-stand-in \
-    -e ORGANIZATION_ID=org-stand-in -e WORKSPACE_ID=wrkspc-stand-in -e SERVICE_ACCOUNT_ID=svac-stand-in \
-    -e FEDERATION_RULE_ID=fdrl-stand-in \
+    -e MODE="$2" -e PATH=/stub:/usr/local/bin:/usr/bin:/bin "${identifiers[@]}" \
     --mount "type=bind,src=${work}/stub,dst=/stub,readonly" \
     --mount "type=bind,src=${work}/refresh-config,dst=/etc/model-proxy,readonly" \
     --mount "type=bind,src=${dir}/identity,dst=/var/run/secrets/$1.com,readonly" \
@@ -151,6 +180,8 @@ refresh() {
 }
 # requests <dir>: how many token requests the refresher made.
 requests() { find "$1/out" -name '*.url' | wc -l | tr -d ' '; }
+# waits <dir>: the refresher's waits, in order, on one line.
+waits() { tr '\n' ' ' <"$1/out/sleeps" | sed 's/ $//'; }
 
 # exchange <provider>: the token endpoint and the request body the provider expects.
 exchange() {
@@ -186,17 +217,43 @@ for provider in openai anthropic; do
   fi
 done
 
-# Retries follow each provider's rule. A judged token is never presented again: OpenAI judges a
-# token with a complete 4xx answer other than a rate limit, while Anthropic spends a token on any
-# answer and so gets it once. A connection that fails is tried three times.
-for expectation in 'openai denied 1' 'openai limited 3' 'openai down 3' \
-  'anthropic denied 1' 'anthropic limited 1' 'anthropic down 3'; do
-  read -r provider mode count <<<"${expectation}"
+# Retries follow each provider's rule, over two passes with the same identity token. A judged token
+# is never presented again: OpenAI judges a token with a complete 4xx answer other than a rate
+# limit, while Anthropic spends a token on any answer, and on a connection that failed three times.
+# Anything else OpenAI tries three times in each pass, waiting 10 and then 20 seconds between.
+for expectation in 'openai ok 1|30 30' 'openai denied 1|30 30' 'openai limited 6|10 20 30 10 20 30' \
+  'openai down 6|10 20 30 10 20 30' 'anthropic ok 1|30 30' 'anthropic denied 1|30 30' \
+  'anthropic limited 1|30 30' 'anthropic down 3|10 20 30 30'; do
+  read -r provider mode count <<<"${expectation%%|*}"
   dir="$(refresh "${provider}" "${mode}")"
   [[ "$(requests "${dir}")" == "${count}" ]] ||
     fail "${provider}: a ${mode} exchange was tried $(requests "${dir}") times, not ${count}: $(cat "${dir}/log")"
+  [[ "$(waits "${dir}")" == "${expectation#*|}" ]] ||
+    fail "${provider}: a ${mode} exchange waited $(waits "${dir}"), not ${expectation#*|}"
 done
 printf 'model-proxy refreshers: OK\n'
+
+# Each listener carries only its own provider's token, to only that provider: every forwarded route
+# goes to the provider's cluster under its host name, the listener injects the provider's secret
+# from the provider's file, and the provider's cluster connects to, and verifies, the provider's host.
+envoy_json="$(yq '.data["envoy.yaml"]' "${config_map}" | yq -o=json -I=0 '.')"
+[[ "$(jq -c '[.static_resources.listeners[] | {name, port: .address.socket_address.port_value,
+    routes: ([.. | objects | select(has("route")) | .route | {cluster, host: .host_rewrite_literal}] | unique),
+    secrets: [.. | objects | select(has("sds_config")) | {name, path: .sds_config.path_config_source.path}]}]' \
+  <<<"${envoy_json}")" == '[{"name":"openai","port":8080,"routes":[{"cluster":"openai","host":"api.openai.com"}],"secrets":[{"name":"openai-authorization","path":"/sds/openai.yaml"}]},{"name":"anthropic","port":8081,"routes":[{"cluster":"anthropic","host":"api.anthropic.com"}],"secrets":[{"name":"anthropic-authorization","path":"/sds/anthropic.yaml"}]}]' ]] ||
+  fail 'a listener forwards to another provider, under another host, or with another provider'"'"'s token'
+[[ "$(jq -c '[.static_resources.clusters[] | {name,
+    addresses: [.load_assignment.endpoints[].lb_endpoints[].endpoint.address.socket_address | "\(.address):\(.port_value)"],
+    sni: .transport_socket.typed_config.sni,
+    names: [.transport_socket.typed_config.common_tls_context.validation_context.match_typed_subject_alt_names[].matcher.exact]}]' \
+  <<<"${envoy_json}")" == '[{"name":"openai","addresses":["api.openai.com:443"],"sni":"api.openai.com","names":["api.openai.com"]},{"name":"anthropic","addresses":["api.anthropic.com:443"],"sni":"api.anthropic.com","names":["api.anthropic.com"]}]' ]] ||
+  fail 'a provider'"'"'s cluster connects to or verifies another host'
+[[ "$(yq -o=json -I=0 '[.spec.template.spec.containers[] | select(.name == "envoy") | .ports[] | [.name, .containerPort]]' \
+  "${deployment}")" == '[["openai",8080],["anthropic",8081]]' ]] ||
+  fail 'the Envoy container does not name each provider'"'"'s port'
+[[ "$(yq -o=json -I=0 '[.spec.ports[] | [.name, .port, .targetPort]]' "${proxy_dir}/service.yaml")" == '[["openai",8080,"openai"],["anthropic",8081,"anthropic"]]' ]] ||
+  fail 'the Service does not carry each provider'"'"'s port to the same provider'"'"'s listener'
+printf 'model-proxy providers: OK\n'
 
 # Each provider's token reaches only its model API. On the OpenAI port it rides only on model calls
 # and reads of the model list, and no header may choose another project or turn a model call into

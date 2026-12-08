@@ -86,9 +86,13 @@ spec:
           imagePullPolicy: IfNotPresent
           restartPolicy: Always
           command: ["/bin/sh", "/etc/model-proxy/refresh.sh", "anthropic"]
+          # Optional, so OpenAI's port never waits on Anthropic's identifiers:
+          # without them every Anthropic exchange is refused and Envoy keeps
+          # the placeholder.
           envFrom:
             - secretRef:
                 name: anthropic-federation
+                optional: true
           startupProbe:
             exec:
               command: ["test", "-s", "/sds/anthropic.yaml"]
