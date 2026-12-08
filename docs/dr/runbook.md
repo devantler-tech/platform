@@ -370,28 +370,39 @@ kubectl cnpg restore <new-cluster-name> \
 
 ## Scenario 6 — SOPS Age key rotation
 
-```bash
-# 1. Generate a new key
-age-keygen -o new-key.txt
-NEW_PUB=$(grep '^# public key' new-key.txt | cut -d: -f2 | tr -d ' ')
+Flux decrypts with the Secret `flux-system/sops-age`. KSail writes it only when it
+creates the cluster, so a deploy does not change it. The **Sync Flux SOPS Key**
+workflow copies the `prod` environment's `SOPS_AGE_KEY` into it. It writes nothing
+unless those keys open every production encrypted file on `main`, and it passes only
+when every Flux layer that decrypts has reconciled and is Ready. A rebuild reads
+`SOPS_AGE_KEY` itself, so it works at every step below.
 
-# 2. Add the new pub key as a recipient *before* removing the old one
-#    (gives you a window where both keys can decrypt).
-yq -i ".creation_rules[].age += \",\n$NEW_PUB\"" .sops.yaml
+1. Make the new key on your own machine and keep it in your password manager. Only
+   its public half leaves the machine:
 
-# 3. Re-encrypt every SOPS file with the new recipient list
-find . -name '*.enc.yaml' -print0 | xargs -0 -n1 sops updatekeys --yes
+   ```bash
+   umask 077; age-keygen -o ~/prod-new.agekey
+   ```
 
-# 4. Commit + merge. Verify Flux still decrypts (no errors in
-#    flux-system pods).
+2. Set the `prod` environment's `SOPS_AGE_KEY` to the old and the new key, one per line.
+3. Dispatch **Sync Flux SOPS Key** on `main` with `sync-flux-sops-key`. The cluster
+   now holds both keys.
+4. In one PR, replace the old public key with the new one in `.sops.yaml` and wherever
+   else it is named (`git grep` the old public key), then re-encrypt each production
+   file. This needs the old key on your machine and prints no value:
 
-# 5. Rotate the new key into your secret store, distribute to operators.
+   ```bash
+   sops updatekeys --yes $(git ls-files 'k8s/clusters/prod/*.enc.yaml' 'k8s/providers/hetzner/*.enc.yaml')
+   ```
 
-# 6. Once everyone is on the new key, drop the old one from .sops.yaml
-#    and re-run sops updatekeys --yes one more time.
+   Its deploy proves Flux decrypts the re-encrypted files.
+5. Set `SOPS_AGE_KEY` to the new key only and dispatch the workflow again. Its pass
+   proves the cluster decrypts with the new key alone.
+6. Delete the old key everywhere it was kept, including `~/.config/sops/age/keys.txt`.
+   Add the new key there, so local `sops` commands keep working.
 
-# 7. Securely destroy old-key.txt copies.
-```
+Values encrypted under the old key stay readable to whoever holds it, in this
+repository's history too. Replacing a value is its own change.
 
 ---
 

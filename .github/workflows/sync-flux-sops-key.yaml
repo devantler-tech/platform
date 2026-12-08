@@ -1,0 +1,109 @@
+# Copy the prod environment's SOPS_AGE_KEY into the cluster's
+# flux-system/sops-age Secret (scripts/sync-flux-sops-key.sh). A deploy does not
+# rewrite that Secret: KSail writes it only when it creates the cluster. Run
+# this after changing SOPS_AGE_KEY. It writes nothing unless the keys open every
+# production encrypted file on main, and passes only when every Flux layer that
+# decrypts with the Secret has reconciled and is Ready. It prints public keys
+# only. See docs/dr/crypto-custody.md for changing the key.
+name: Sync Flux SOPS Key
+
+"on":
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly: sync-flux-sops-key"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  sync:
+    name: Copy the SOPS key into the cluster and prove Flux decrypts
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: prod
+    # The same lock as every deploy, so no deploy reconciles while the key changes.
+    concurrency:
+      group: prod-deploy
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+    steps:
+      - name: Require a confirmed first-attempt main dispatch by the maintainer
+        shell: bash
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main || "$GITHUB_REPOSITORY" != devantler-tech/platform ||
+            "$GITHUB_RUN_ATTEMPT" != 1 || "$RUNNER_ENVIRONMENT" != github-hosted ||
+            "$GITHUB_EVENT_NAME" != workflow_dispatch || "$CONFIRM" != sync-flux-sops-key ||
+            "$GITHUB_ACTOR" != devantler || "$TRIGGERING_ACTOR" != devantler ]]; then
+            printf '%s\n' 'FLUX_SOPS_KEY=UNVERIFIED stage=dispatch' >&2
+            exit 2
+          fi
+
+      - name: Check out the confirmed immutable revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install the repository-approved Kubernetes client and age-keygen
+        shell: bash
+        env:
+          AGE_VERSION: v1.3.2
+          AGE_SHA256: cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/flux-sops-key-tools"
+          mkdir -p "$tools"
+          kubectl_path="$RUNNER_TEMP/flux-sops-key-kubectl"
+          curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-redirs 3 \
+            --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 \
+            https://dl.k8s.io/release/v1.36.2/bin/linux/amd64/kubectl -o "$kubectl_path"
+          printf '%s  %s\n' 1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82 "$kubectl_path" | sha256sum --check
+          install -m 0755 "$kubectl_path" "$tools/kubectl"
+          age_archive="$RUNNER_TEMP/flux-sops-key-age.tar.gz"
+          curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-redirs 3 \
+            --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 \
+            "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz" -o "$age_archive"
+          printf '%s  %s\n' "$AGE_SHA256" "$age_archive" | sha256sum --check
+          tar -xzf "$age_archive" -C "$RUNNER_TEMP" age/age-keygen
+          install -m 0755 "$RUNNER_TEMP/age/age-keygen" "$tools/age-keygen"
+          printf '%s\n' "$tools" >> "$GITHUB_PATH"
+          yq --version >/dev/null
+
+      - name: Copy the key and prove Flux decrypts with it
+        shell: bash
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          SOPS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          ulimit -c 0
+          stage=workspace
+          fail() { printf 'FLUX_SOPS_KEY=UNVERIFIED stage=%s\n' "$stage" >&2; exit 2; }
+          [[ $(id -u) != 0 && $(findmnt -n -o FSTYPE --target /dev/shm) == tmpfs ]] || fail
+          stage=current-source
+          latest=$(git ls-remote --exit-code https://github.com/devantler-tech/platform.git refs/heads/main) || fail
+          [[ "$latest" == "$GITHUB_SHA"$'\trefs/heads/main' ]] || fail
+          work=$(mktemp -d /dev/shm/flux-sops-key.XXXXXXXX)
+          trap 'rm -rf "$work"' EXIT
+          stage=private-inputs
+          [[ -n "$KUBE_CONFIG" && ${#KUBE_CONFIG} -le 1048576 ]] || fail
+          export KUBECONFIG="$work/kubeconfig"
+          printf '%s' "$KUBE_CONFIG" > "$KUBECONFIG"
+          unset KUBE_CONFIG
+          stage=stable-api
+          if ! ./scripts/use-prod-stable-api-endpoint.sh >/dev/null; then
+            fail
+          fi
+          unset HCLOUD_TOKEN
+          SYNC_TOKEN="sync-flux-sops-key-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            bash scripts/sync-flux-sops-key.sh "$work"

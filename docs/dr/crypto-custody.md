@@ -59,8 +59,10 @@ Both keys also wrap files that are not cluster-scoped (`k8s/bases/**/*.enc.yaml`
    - **Hardware-backed Age key via [`age-plugin-yubikey`](https://github.com/str4d/age-plugin-yubikey)** — a YubiKey 5 series generates the X25519 key on-device and never exports it; `.sops.yaml` records the `age1yubikey1…` identity. Loss of the YubiKey = key loss, so always provision *two* (primary + cold backup) and add both as recipients. SOPS supports any number of recipients.
    - **Printed paper** — `age-keygen` produces a 74-character private key. Print it on an air-gapped printer and store in a safe. Cheap, reliable, slow.
 4. **GitHub Actions secret** (`SOPS_AGE_KEY` in the `prod` environment) —
-   automatically populated; rotated whenever the key rotates (Scenario 6
-   in [runbook.md](runbook.md)).
+   set by the maintainer and changed whenever the key rotates. Deploys and a
+   rebuild read it. The cluster's own copy, `flux-system/sops-age`, changes
+   only when the **Sync Flux SOPS Key** workflow copies this secret into it
+   (Scenario 6 in [runbook.md](runbook.md)).
 
 ### Rotation hygiene
 
