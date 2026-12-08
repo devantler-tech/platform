@@ -24,8 +24,9 @@ spec:
     semver: ">=0.0.0"
     # Stable releases only (`X.Y.Z`).
     semverFilter: '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
-  # No secretRef: the package is public and holds no secrets (the API key
-  # comes from OpenBao, see external-secret.yaml), so it is pulled anonymously.
+  # No secretRef: the package is public and holds no secrets (the provider
+  # signs in with its own pod's identity, and the IDs it needs come from
+  # OpenBao, see external-secret.yaml), so it is pulled anonymously.
   url: oci://ghcr.io/devantler-tech/anthropic/manifests
   verify:
     provider: cosign
