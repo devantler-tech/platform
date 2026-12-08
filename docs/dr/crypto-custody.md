@@ -176,7 +176,8 @@ the existing cluster keeps serving traffic until DNS cuts over.
 
 The cluster secret bundle also holds the key that signs every service-account
 token. Two parties outside the cluster trust it: the Anthropic and OpenAI workload
-identity federations of the agents' kagent lanes. Each trusts the
+identity federations. Anthropic's serves the agents' kagent lanes and the Anthropic
+Crossplane provider's own sign-in; OpenAI's serves the kagent lanes. Each trusts the
 cluster's issuer, `https://oidc.platform.devantler.tech`, with the issuer's public
 keys **registered inline**. Both compare the issuer's name as text and
 fetch nothing, and each rule or provider binds one issuer, so the registered name must be
@@ -204,10 +205,15 @@ make no model calls, and the token broker refuses the platform's own workloads
    kubectl get --raw /openid/v1/jwks
    ```
 
-2. In the Anthropic Console, replace the federation issuer's inline keys with
-   that JWKS. The rule's subject
-   (`system:serviceaccount:kagent-credentials:model-proxy`) and
-   audience (`https://api.anthropic.com`) stay as they are.
+2. In the Anthropic Console, replace the inline keys of the federation issuer
+   `platform-prod` with that JWKS. Two rules use it, and their subjects and
+   audience (`https://api.anthropic.com`) stay as they are: the model proxy's
+   (`system:serviceaccount:kagent-credentials:model-proxy`) and the Crossplane
+   provider's `org:admin` sign-in rule
+   (`system:serviceaccount:crossplane-system:provider-anthropic`). Only the
+   Console can change this issuer, because an `org:admin` rule uses it. Then put
+   the same key in `deploy/federation-issuer.yaml` of `devantler-tech/anthropic`,
+   so that the observed issuer matches Git again.
 3. In the OpenAI dashboard (Settings, Organization, Security, Workload Identity
    Provider), replace the `platform` provider's uploaded keys with the same JWKS.
    Its issuer and audience (`https://api.openai.com/v1`) and the mapping's subject
