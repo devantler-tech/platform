@@ -130,12 +130,16 @@ while :; do
   pending=0
   for name in "${names[@]}"; do
     # A layer suspended since the check above keeps its old Ready condition, so
-    # it proves nothing. One waiting for a dependency, or still reconciling, has
-    # no result yet.
+    # it proves nothing. Flux also records the request when it returns early for
+    # a suspended layer, so a layer suspended and resumed between two polls shows
+    # the request handled with its old Ready condition; resuming changes its
+    # generation, so a Ready condition from an older generation is no result yet.
+    # Neither is one waiting for a dependency, or still reconciling.
     state=$(k get "kustomizations.kustomize.toolkit.fluxcd.io/$name" -o json | jq -r --arg t "$SYNC_TOKEN" '
       ([.status.conditions[]? | select(.type == "Ready")] | first // {}) as $ready |
       if .spec.suspend == true then "failed:Suspended"
       elif .status.lastHandledReconcileAt != $t then "pending"
+      elif $ready.observedGeneration != .metadata.generation then "pending"
       elif ([.status.conditions[]? | select(.type == "Ready" and .status == "True")] | length) == 1 then "ready"
       elif $ready.status == "Unknown" or $ready.reason == "DependencyNotReady" then "pending"
       else "failed:" + ($ready.reason // "none") end')

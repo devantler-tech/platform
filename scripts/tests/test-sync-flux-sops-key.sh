@@ -86,19 +86,25 @@ case "$*" in
     ready=True reason=ReconciliationSucceeded
     [[ $name != "${FAKE_FAILED:-}" ]] || { ready=False; reason=BuildFailed; }
     # The layer named in FAKE_WAITING waits for a dependency, the one in
-    # FAKE_RECONCILING is still at work, each for its first FAKE_POLLS reads.
+    # FAKE_RECONCILING is still at work, and the one in FAKE_RESUMED was
+    # suspended and resumed between polls, so it shows the request handled with
+    # a Ready=True from an older generation; each for its first FAKE_POLLS reads.
     polls=$(($(cat "$state/polls-$name" 2>/dev/null || echo 0) + 1))
     echo "$polls" >"$state/polls-$name"
+    generation=4 ready_generation=4
     if ((polls <= ${FAKE_POLLS:-2})); then
       [[ $name != "${FAKE_WAITING:-}" ]] || { ready=False; reason=DependencyNotReady; }
       [[ $name != "${FAKE_RECONCILING:-}" ]] || { ready=Unknown; reason=Progressing; }
+      [[ $name != "${FAKE_RESUMED:-}" ]] || ready_generation=2
     fi
     # FAKE_SUSPENDED_LATER is suspended after the listing, yet still reports
     # the request handled and its old Ready=True.
     suspend=false
     [[ $name != "${FAKE_SUSPENDED_LATER:-}" ]] || suspend=true
     jq -n --arg h "$handled" --arg s "$ready" --arg r "$reason" --argjson suspend "$suspend" \
-      '{spec: {suspend: $suspend}, status: {lastHandledReconcileAt: $h, conditions: [{type: "Ready", status: $s, reason: $r}]}}'
+      --argjson g "$generation" --argjson rg "$ready_generation" \
+      '{metadata: {generation: $g}, spec: {suspend: $suspend}, status: {lastHandledReconcileAt: $h,
+        conditions: [{type: "Ready", status: $s, reason: $r, observedGeneration: $rg}]}}'
     ;;
   *) exit 3 ;;
 esac
@@ -208,6 +214,9 @@ run_case nothing-decrypts 2 'stage=consumers$' FAKE_DECRYPTING=
 run_case suspended 2 'stage=consumers suspended=apps$' FAKE_SUSPENDED=apps
 ! grep -q replace "$last_state/calls" || fail "suspended: wrote the Secret"
 run_case suspended-later 2 'stage=decrypt kustomization=apps reason=Suspended$' FAKE_SUSPENDED_LATER=apps
+# Suspended and resumed between polls: an older generation's Ready is no proof.
+run_case resumed-then-reconciled 0 'FLUX_SOPS_KEY=SYNCED' FAKE_RESUMED=apps SYNC_WAIT_SECONDS=60
+run_case resumed-never-reconciled 2 'stage=decrypt timeout$' FAKE_RESUMED=apps FAKE_POLLS=1000
 run_case build-failed 2 'stage=decrypt kustomization=bootstrap reason=BuildFailed$' FAKE_FAILED=bootstrap
 run_case never-handled 2 'stage=decrypt timeout$' FAKE_NEVER_HANDLED=1
 # Waiting for a dependency, or still reconciling, is not a result yet.
@@ -215,4 +224,4 @@ run_case dependency-waits 0 'FLUX_SOPS_KEY=SYNCED' FAKE_WAITING=infrastructure-c
 run_case still-reconciling 0 'FLUX_SOPS_KEY=SYNCED' FAKE_RECONCILING=apps SYNC_WAIT_SECONDS=60
 run_case dependency-never-ready 2 'stage=decrypt timeout$' FAKE_WAITING=infrastructure-controllers FAKE_POLLS=1000
 
-printf 'PASS: sync-flux-sops-key (%s cases)\n' 26
+printf 'PASS: sync-flux-sops-key (%s cases)\n' 28
