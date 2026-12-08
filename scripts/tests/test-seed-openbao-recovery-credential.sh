@@ -326,7 +326,9 @@ script_mutation 'the shared credential is stored unchecked' \
 # restored vault before Velero restores anything. A rebuild without a restore
 # keeps its new vault, which the snapshot mirror and Velero's backup location
 # read, and seeds it last, after the credential refresh and the final lock, so
-# a failed seed cannot stop either. The summary, which runs in every rebuild,
+# a failed seed cannot stop either. It first waits until no snapshot pod is
+# pending or running, since one may have taken its snapshot before the lock and
+# would then mirror it as the newest. The summary, which runs in every rebuild,
 # reads the outcomes of that seed and that lock by their step ids to say what
 # is left to do. The credential reaches only those steps'
 # environments, the restore's, which opens the locked copy of OpenBao's keys
@@ -350,7 +352,11 @@ wiring() {
     ($wait | length) == 1 and ($velero | length) == 1 and
     $seed[0] < $wait[0] and $wait[0] < $reseed[0] and $reseed[0] < $velero[0] and
     (.[$seed[0]] | .if == "${{ inputs.restore }}") and (.[$reseed[0]] | .if == "${{ inputs.restore }}") and
-    (.[$fresh[0]] | .if == "${{ !inputs.restore }}") and
+    (.[$fresh[0]] | .if == "${{ !inputs.restore }}" and
+      ((.run | index("startswith(\"vault-snapshot\")")) as $wait_pods |
+        (.run | index("if ! bash scripts/seed-openbao-recovery-credential.sh")) as $seed_call |
+        $wait_pods != null and $seed_call != null and $wait_pods < $seed_call and
+        (.run | contains("select(.status.phase == \"Pending\" or .status.phase == \"Running\")")))) and
     all(.[$seed[0]], .[$reseed[0]], .[$fresh[0]];
       .env == {RECOVERY_R2_ACCESS_KEY_ID: "${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}",
         RECOVERY_R2_SECRET_ACCESS_KEY: "${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}"} and
@@ -419,6 +425,12 @@ mutate 'new-vault seed before the final lock' \
   '.jobs.rebuild.steps |= ([.[] | select(.id == "seed_new_vault_recovery_credential")] + [.[] | select(.id != "seed_new_vault_recovery_credential")])'
 mutate 'new-vault seed in every rebuild' "del($fresh | .if)"
 mutate 'new-vault seed tracing left on' "($fresh | .run) |= sub(\"set \\\\+x\\n\"; \"\")"
+mutate 'new-vault seed without the snapshot pod wait' \
+  "($fresh | .run) |= sub(\"startswith\\\\(\\\"vault-snapshot\\\"\\\\)\"; \"startswith(\\\"none\\\")\")"
+mutate 'new-vault seed waits only for pending snapshot pods' \
+  "($fresh | .run) |= sub(\" or .status.phase == \\\"Running\\\"\"; \"\")"
+mutate 'new-vault seed before the snapshot pod wait' \
+  "($fresh | .run) |= sub(\"for attempt in\"; \"if ! bash scripts/seed-openbao-recovery-credential.sh \\\"\\\$work\\\"; then exit 1; fi\\nfor attempt in\")"
 mutate 'a seed call in another step' \
   "(.jobs.rebuild.steps[] | select(.name == \"💾 Restore the newest completed full Velero backup\") | .run) |= . + \"bash scripts/seed-openbao-recovery-credential.sh \\\"\$work\\\"\\n\""
 mutate 'fetch reads the shared bucket' "($restore | .run) |= sub(\"r2_recovery_bucket\"; \"r2_bucket\")"

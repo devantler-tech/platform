@@ -878,10 +878,16 @@ jobs:
         # Without a restore this vault stays, and the snapshot mirror and
         # Velero's backup location read recovery/r2-credential from it. It is
         # written last, so a failure here cannot stop the credential refresh
-        # or the lock above, and no snapshot is mirrored before its keys are
-        # locked. When this step does not run, the summary says so. The seed
-        # asks only the snapshot mirror's ExternalSecret to sync again, so
-        # Velero's repository Secret is asked here.
+        # or the lock above. A rebuild pairs the newest mirrored snapshot with
+        # the newest locked copy named at or before it, so that snapshot must
+        # be taken after the lock. The mirror uploads every snapshot on its
+        # volume, the ones taken before the lock too, but only after its own
+        # pod's snapshot. A pod that is still running may have taken that
+        # snapshot before the lock, so the credential is written only once
+        # none is: every later pod snapshots after the lock first. When this
+        # step does not run, the summary says so. The seed asks only the
+        # snapshot mirror's ExternalSecret to sync again, so Velero's
+        # repository Secret is asked here.
         env:
           RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
           RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
@@ -895,6 +901,17 @@ jobs:
           fi
           work=$(mktemp -d /dev/shm/openbao-recovery-credential.XXXXXXXX)
           trap 'rm -rf "$work"' EXIT
+          for attempt in $(seq 60); do
+            running=$(kubectl -n openbao --request-timeout=25s get pods -o json |
+              jq '[.items[] | select((.metadata.labels["job-name"] // "") | startswith("vault-snapshot")) |
+                select(.status.phase == "Pending" or .status.phase == "Running")] | length') || running=''
+            [[ $running == 0 ]] && break
+            if (( attempt == 60 )); then
+              echo "::error::An OpenBao snapshot pod is still running after 10 minutes, so the new vault did not receive the snapshot bucket credential."
+              exit 1
+            fi
+            sleep 10
+          done
           if ! bash scripts/seed-openbao-recovery-credential.sh "$work"; then
             echo "::error::The new OpenBao did not receive the snapshot bucket credential. Its snapshots are not mirrored and Velero's backup location stays unavailable until it does."
             exit 1
