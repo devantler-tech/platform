@@ -143,8 +143,9 @@ check, as `kubectl -n velero get backups.velero.io` lists it:
 ```bash
 backup=<backup name>
 uid=$(kubectl --context oidc@prod -n private-mail get pvc email-data-encrypted-1x -o jsonpath='{.metadata.uid}')
+backup_uid=$(kubectl --context oidc@prod -n velero get backups.velero.io "$backup" -o jsonpath='{.metadata.uid}')
 kubectl --context oidc@prod -n velero get podvolumebackups.velero.io \
-  -l "velero.io/pvc-uid=$uid,velero.io/backup-name=$backup" \
+  -l "velero.io/pvc-uid=$uid,velero.io/backup-uid=$backup_uid" \
   -o custom-columns='BACKUP:.spec.tags.backup,LOCATION:.spec.backupStorageLocation,VOLUME:.spec.volume,PHASE:.status.phase,DONE:.status.completionTimestamp,BYTES:.status.progress.bytesDone,TOTAL:.status.progress.totalBytes'
 ```
 
