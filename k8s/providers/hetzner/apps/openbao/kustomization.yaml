@@ -36,6 +36,7 @@ resources:
   - policy-app-wedding-readonly.yaml
   - policy-app-world-at-ruin.yaml
   - policy-business-site-smtp-seed.yaml
+  - policy-infra-anthropic-readonly.yaml
   - policy-infra-aws-readonly.yaml
   - policy-infra-email-aliases-readonly.yaml
   - policy-infra-email-drift-readonly.yaml
@@ -48,6 +49,7 @@ resources:
   - policy-vault-admin.yaml
   # One file per Kubernetes sign-in role. Each is also granted, by path, in
   # the Job's `openbao-crossplane` policy; the same test keeps the two lists equal.
+  - auth-backend-role-anthropic.yaml
   - auth-backend-role-app-world-at-ruin.yaml
   - auth-backend-role-ascoachingogvaner.yaml
   - auth-backend-role-aws.yaml

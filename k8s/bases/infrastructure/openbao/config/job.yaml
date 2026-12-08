@@ -1307,6 +1307,12 @@ spec:
               path "sys/policies/acl/business-site-smtp-seed" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/infra-anthropic-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/infra-anthropic-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/infra-aws-readonly" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1365,6 +1371,9 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policies/acl/vault-admin" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/anthropic" {
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/app-world-at-ruin" {
