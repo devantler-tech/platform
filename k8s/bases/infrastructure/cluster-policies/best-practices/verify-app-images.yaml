@@ -226,7 +226,8 @@ spec:
             - issuer: https://token.actions.githubusercontent.com
               subjectRegExp: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-alert-publisher\.yaml@refs/heads/main$
     # Crossplane provider packages (provider-upjet-*, and the native
-    # provider-umami and provider-healthchecks named exactly, monorepo#5328):
+    # provider-umami, provider-healthchecks and provider-anthropic named
+    # exactly, monorepo#5328):
     # each provider repo attaches the keyless signature in a follow-up job of
     # its own publish-provider-package.yml, which is the workflow identity
     # Fulcio certifies. The upjet providers build with the crossplane-contrib
@@ -237,8 +238,8 @@ spec:
     # pod is denied at admission (observed on prod 2026-07-02:
     # provider-upjet-unifi stuck 0/1, the whole UniFi Crossplane migration
     # stalled). Kept as a SEPARATE attestor, verified only against
-    # provider-upjet-*, provider-umami and provider-healthchecks images in the
-    # validations below — folding it into
+    # provider-upjet-*, provider-umami, provider-healthchecks and
+    # provider-anthropic images in the validations below — folding it into
     # publishapp would let a provider-workflow signature satisfy
     # verification for ANY app image (identities within one attestor are
     # OR'd per image).
@@ -264,7 +265,7 @@ spec:
         keyless:
           identities:
             - issuer: https://token.actions.githubusercontent.com
-              subjectRegExp: ^https://github\.com/devantler-tech/(provider-upjet-[a-z0-9-]+|provider-umami|provider-healthchecks)/\.github/workflows/publish-provider-package\.yml@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$
+              subjectRegExp: ^https://github\.com/devantler-tech/(provider-upjet-[a-z0-9-]+|provider-umami|provider-healthchecks|provider-anthropic)/\.github/workflows/publish-provider-package\.yml@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$
     # ksail images are signed by ksail's OWN release pipeline (cd.yaml). The
     # ref is pinned to the release-tag GRAMMAR, not merely to `v*`: cd.yaml
     # signs on any `v*` tag push and checks nothing about the tag itself, so a
@@ -291,7 +292,10 @@ spec:
           image != 'ghcr.io/devantler-tech/provider-healthchecks' &&
           !image.startsWith('ghcr.io/devantler-tech/provider-healthchecks:') &&
           !image.startsWith('ghcr.io/devantler-tech/provider-healthchecks@') &&
-          image != 'ghcr.io/devantler-tech/world-at-ruin/zone' &&
+          image != 'ghcr.io/devantler-tech/provider-anthropic' &&
+          !image.startsWith('ghcr.io/devantler-tech/provider-anthropic:') &&
+          !image.startsWith('ghcr.io/devantler-tech/provider-anthropic@') &&
+          image !='ghcr.io/devantler-tech/world-at-ruin/zone' &&
           !image.startsWith('ghcr.io/devantler-tech/world-at-ruin/zone:') &&
           !image.startsWith('ghcr.io/devantler-tech/world-at-ruin/zone@') &&
           image != 'ghcr.io/devantler-tech/business-site-identity' &&
@@ -565,7 +569,10 @@ spec:
           image.startsWith('ghcr.io/devantler-tech/provider-umami@') ||
           image == 'ghcr.io/devantler-tech/provider-healthchecks' ||
           image.startsWith('ghcr.io/devantler-tech/provider-healthchecks:') ||
-          image.startsWith('ghcr.io/devantler-tech/provider-healthchecks@'))
+          image.startsWith('ghcr.io/devantler-tech/provider-healthchecks@') ||
+          image == 'ghcr.io/devantler-tech/provider-anthropic' ||
+          image.startsWith('ghcr.io/devantler-tech/provider-anthropic:') ||
+          image.startsWith('ghcr.io/devantler-tech/provider-anthropic@'))
         .map(image, verifyImageSignatures(image, [attestors.publishprovider]))
         .all(e, e > 0)
       message: >-
