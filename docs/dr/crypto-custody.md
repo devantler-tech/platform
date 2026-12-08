@@ -271,9 +271,13 @@ ones the federation accepts, so it is the same cluster-rebuild event as a
 leaked talosconfig. One of those tokens signs in through the provider's `org:admin`
 rule, so its holder can act as an Anthropic organization admin. **First**, in the
 Anthropic Console, remove the leaked key from the issuer `platform-prod`; every
-Anthropic exchange then fails, which stops the lanes' Claude calls and the provider,
-until the new cluster's keys are registered. Then rebuild, and re-register only the
-new cluster's keys.
+new Anthropic exchange then fails, which stops the lanes' Claude calls and the
+provider, until the new cluster's keys are registered. This does not end access
+through tokens already issued: each stays valid until it expires, at most the
+rule's token lifetime (3,600 seconds unless the rule sets another). Treat changes
+in the organization during that window as possibly the holder's, and check its
+workspaces, service accounts, keys and federation rules once it has passed. Then
+rebuild, and re-register only the new cluster's keys.
 
 ---
 
