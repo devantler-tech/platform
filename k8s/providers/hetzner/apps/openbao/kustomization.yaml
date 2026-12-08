@@ -41,6 +41,7 @@ resources:
   - policy-infra-email-drift-readonly.yaml
   - policy-infra-email-storage-readonly.yaml
   - policy-infra-github-broker.yaml
+  - policy-infra-healthchecks-readonly.yaml
   - policy-infra-unifi-readonly.yaml
   - policy-openbao-replacement-observer.yaml
   - policy-umami-db-rotator.yaml
@@ -61,6 +62,7 @@ resources:
   - auth-backend-role-email-drift-check.yaml
   - auth-backend-role-email-storage.yaml
   - auth-backend-role-github-broker.yaml
+  - auth-backend-role-healthchecks.yaml
   - auth-backend-role-openbao-replacement-observer.yaml
   - auth-backend-role-umami-db-rotated.yaml
   - auth-backend-role-umami-db-rotator.yaml
