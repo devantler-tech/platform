@@ -167,11 +167,15 @@ Every backup expires 14 days after it was made:
 On 8 December 2026 Velero's backups moved to a new location. Every backup made before then,
 all of the above included, is listed under the read-only `previous` location: Velero restores
 its objects, but its volume data restores only by hand
-([velero-cnpg.md](../dr/velero-cnpg.md)). The first backup Velero can restore volume data from
-is the nightly one of 9 December 2026.
+([velero-cnpg.md](../dr/velero-cnpg.md)). Velero deletes nothing there, so those backups stay
+past their expiry until they are removed on purpose. Velero restores volume data only from a
+backup at `default`: a scheduled nightly one from 9 December 2026 on, or one made by hand, such
+as the backup the recovery proof below makes. Before relying on one, check its
+[whole receipt](#check-the-first-backup).
 
-After that the live claims, retained and protected from pruning, are the only copies of the
-earlier stores. If a live claim or its volume is lost, so is that copy.
+Once those earlier backups are removed, the live claims, retained and protected from pruning,
+are the only copies of the earlier stores. If a live claim or its volume is lost, so is that
+copy.
 
 ### After a rebuild
 

@@ -308,8 +308,9 @@ the read-only `previous` location restores its Kubernetes objects, but not
 its volume data: that restores by hand ([velero-cnpg.md](velero-cnpg.md)).
 
 ```bash
-# Find the relevant backup and its storage location
-kubectl -n velero get backups \
+# Find the relevant backup and its storage location (a plain `backups` can
+# resolve to CloudNativePG's Backup kind)
+kubectl -n velero get backups.velero.io \
   -o custom-columns=NAME:.metadata.name,LOCATION:.spec.storageLocation,PHASE:.status.phase
 velero backup get   # if velero CLI installed locally
 
