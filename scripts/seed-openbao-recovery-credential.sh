@@ -18,10 +18,11 @@
 #     vault does not hold, so it comes from the GitHub prod environment.
 # Either way it is checked, written to recovery/r2-credential with the root
 # token held in openbao-unseal, read back and compared, and External Secrets is
-# asked to sync again. The rebuild runs it twice: on the fresh vault, so the
-# snapshot can be fetched, and again on the restored vault, whose copy is the
-# one from the snapshot's time and could predate a rotation. Velero's backup
-# location reads the key too.
+# asked to sync again. A rebuild that restores runs it twice: on the fresh
+# vault, so the snapshot can be fetched, and again on the restored vault, whose
+# copy is the one from the snapshot's time and could predate a rotation. A
+# rebuild without a restore runs it once, last, on the new vault that stays.
+# Velero's backup location reads the key too.
 #
 # Usage: seed-openbao-recovery-credential.sh <work dir>
 #   The work dir is a private tmpfs directory the caller removes. It reads:

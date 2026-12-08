@@ -77,7 +77,13 @@ from `default`, so until the first full backup there has completed, a rebuild
 finds no backup to restore. A rebuild that does not restore OpenBao starts with a
 new generated password, which cannot open the repositories already in the
 recovery bucket: point `r2_recovery_prefix_velero` at a new prefix for that
-cluster.
+cluster (the rebuild's summary says so). A rebuild that restores writes the
+credential into the fresh vault first, to fetch the snapshot, so until its
+Velero step resyncs from the restored vault, `default` is reachable with the
+fresh vault's password. A backup in that window fails in a namespace that
+already has a repository, and in one that has none creates a repository the
+restored password cannot open. The only schedule runs at 02:17 UTC, so after a
+restoring rebuild that spanned it, run the repository check above.
 
 Reverting the location change is not a quick switch back. Removing the
 ExternalSecret deletes Velero's repository Secret with it, and Velero recreates

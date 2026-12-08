@@ -347,16 +347,16 @@ jobs:
 
       - name: 🔑 Give the fresh OpenBao the snapshot bucket credential
         id: seed_recovery_credential
+        if: ${{ inputs.restore }}
         # The snapshots live in the bucket r2_recovery_bucket names, and
         # vault-snapshot-r2 reads its credential from its own OpenBao key,
         # recovery/r2-credential. A fresh vault's vault-config Job runs before
         # anything holds the credential it copies there, so the fetch below
-        # could never authenticate. This writes that key in the fresh vault:
-        # from the shared credential the fresh vault holds while
-        # r2_recovery_credential names it, otherwise from the prod
-        # environment. It runs in every rebuild. A restore below resets this
-        # vault and writes the key again; without one, this vault stays, and
-        # the snapshot mirror and Velero's backup location read the key here.
+        # could never authenticate. This writes that key in the fresh vault,
+        # which the restore below resets: from the shared credential the
+        # fresh vault holds while r2_recovery_credential names it, otherwise
+        # from the prod environment. A rebuild without a restore writes it
+        # after its keys are locked (seed_new_vault_recovery_credential).
         env:
           RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
           RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
@@ -867,13 +867,44 @@ jobs:
             exit 1
           fi
 
+      - name: 🔑 Give the new OpenBao the snapshot bucket credential
+        id: seed_new_vault_recovery_credential
+        if: ${{ !inputs.restore }}
+        # Without a restore this vault stays, and the snapshot mirror and
+        # Velero's backup location read recovery/r2-credential from it. It is
+        # written last, so a failure here cannot stop the credential refresh
+        # or the lock above, and no snapshot is mirrored before its keys are
+        # locked.
+        env:
+          RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
+          RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          if [[ $(findmnt -n -o FSTYPE --target /dev/shm) != tmpfs ]]; then
+            echo "::error::No private memory directory for the recovery bucket credential."
+            exit 1
+          fi
+          work=$(mktemp -d /dev/shm/openbao-recovery-credential.XXXXXXXX)
+          trap 'rm -rf "$work"' EXIT
+          if ! bash scripts/seed-openbao-recovery-credential.sh "$work"; then
+            echo "::error::The new OpenBao did not receive the snapshot bucket credential. Its snapshots are not mirrored and Velero's backup location stays unavailable until it does."
+            exit 1
+          fi
+
       - name: 📋 Post-rebuild summary
         if: always()
+        env:
+          RESTORED: ${{ inputs.restore }}
         run: |
           set +e
           IP=$(kubectl -n kube-system get svc cilium-gateway-platform -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null)
           echo "## DR rebuild summary"
           echo "- Load balancer IP: ${IP:-<pending>}"
+          if [ "${RESTORED}" != "true" ]; then
+            echo "- Velero: this vault's new repository password cannot open the repositories already under r2_recovery_prefix_velero, so point that setting at a new prefix (docs/dr/velero-cnpg.md)."
+          fi
           echo "- DNS: external-dns (policy: sync) repoints the Cloudflare records automatically once HTTPRoutes are Ready — verify with: kubectl -n external-dns logs deploy/external-dns"
           echo "- CNPG databases (umami-db): recover from barman/R2 per docs/dr/runbook.md Scenario 5 (kubectl cnpg restore)."
           echo "- Per-app PVC data (actual-budget): already-running pods keep their fresh volumes; use the per-app reset dance from runbook Scenario 5 if old data is needed."
