@@ -295,7 +295,7 @@ spec:
           image != 'ghcr.io/devantler-tech/provider-anthropic' &&
           !image.startsWith('ghcr.io/devantler-tech/provider-anthropic:') &&
           !image.startsWith('ghcr.io/devantler-tech/provider-anthropic@') &&
-          image !='ghcr.io/devantler-tech/world-at-ruin/zone' &&
+          image != 'ghcr.io/devantler-tech/world-at-ruin/zone' &&
           !image.startsWith('ghcr.io/devantler-tech/world-at-ruin/zone:') &&
           !image.startsWith('ghcr.io/devantler-tech/world-at-ruin/zone@') &&
           image != 'ghcr.io/devantler-tech/business-site-identity' &&
