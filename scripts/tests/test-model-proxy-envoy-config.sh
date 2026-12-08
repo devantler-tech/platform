@@ -167,8 +167,10 @@ refresh() {
   printf 'identity-jwt' >"${dir}/identity/token"
   chmod -R a+rwX "${dir}"
   # --init: the stand-ins stop the refresher by signalling the init process, which passes the
-  # signal on; a shell that is itself the container's first process would ignore it.
-  docker run --rm --init --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 65532:65532 \
+  # signal on; a shell that is itself the container's first process would ignore it. It runs as
+  # this test's own user: the refresher writes with umask 077, and on a Linux host a file another
+  # user owns could not be read back here.
+  docker run --rm --init --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
     -e MODE="$2" -e PATH=/stub:/usr/local/bin:/usr/bin:/bin "${identifiers[@]}" \
     --mount "type=bind,src=${work}/stub,dst=/stub,readonly" \
     --mount "type=bind,src=${work}/refresh-config,dst=/etc/model-proxy,readonly" \
