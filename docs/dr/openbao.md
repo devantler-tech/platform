@@ -329,6 +329,47 @@ comes first so the claims can be deleted and then recreated empty. A
 StatefulSet uses the `OnDelete` update strategy, so a restart changes the
 pod template but recreates no pod.
 
+## Change the unseal key and root token
+
+Dispatch **Change OpenBao Keys** from current `main` with the confirmation
+`change-openbao-keys` to replace both, for example when a copy may exist
+outside the Secret and the recovery bucket. It runs only outside 01:30–05:45
+UTC (the nightly backups and snapshot), shares its lock with **Lock OpenBao
+Unseal Key** and with every deploy, and refuses to start unless every server
+is ready, unsealed and on one revision, exactly one is active, no Job in
+`openbao` is running and no key rotation or root token generation is open.
+
+It prints one line and never a key or token:
+
+1. It locks the current pair into the recovery bucket.
+2. It starts a rotation of the root key with verification (one new share,
+   threshold one) and submits the current unseal key.
+3. It stores the new unseal key in `openbao-unseal` and reads it back. Only
+   then does it verify the new key, which makes OpenBao use it. A step that
+   fails before that cancels the rotation and puts the old pair back.
+4. It locks the new pair, then rotates the keyring so new writes use a new term.
+5. It creates a new orphan root token, checks that it has the root policy and
+   no expiry, stores it and reads it back. It then revokes the old token and
+   requires OpenBao to refuse it.
+6. It locks the final pair and waits until every server is unsealed and its
+   mounted Secret holds the new key, so a restarted server unseals itself.
+
+`OPENBAO_KEYS=CHANGED term=<n>` is the only success. On failure the line names
+the stage and what had changed by then:
+
+| `changed=` | State |
+|---|---|
+| `none` | OpenBao and the Secret still use the old pair. |
+| `unseal-key`, `…keyring` | The new key is in use and stored, the old token still works. Rerun the workflow. |
+| `…root-token` | Both are new and stored. At stage `revoke-old-token` the old token may still work: rerun the workflow. |
+| `unseal-key-unconfirmed` | The verification's answer was lost. The new key is in the Secret and the old pair is in the newest locked copy before this run; one of them unseals OpenBao. |
+| `secret-unconfirmed`, `root-token-unconfirmed` | The Secret could not be read back. Compare it with the newest locked copies before anything else. |
+| `…stray-token` | A root token this run created could not be revoked. Revoke it by its accessor (`bao list auth/token/accessors`). |
+
+Earlier locked copies stay in the bucket: a snapshot taken before the change
+still needs the key that was current then. Values already stored in OpenBao
+are unchanged.
+
 ## Prove recovery before moving Email credentials
 
 After the snapshot repair has deployed and its replacement-storage job has

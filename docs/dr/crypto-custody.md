@@ -264,6 +264,9 @@ completeness:
   new Velero backups leave the keys out; older backups age out after 14 days.
 - **Root token** is stored in the same Secret; it should be revoked after
   every cluster bootstrap and re-minted only on demand via the unseal key.
+- **Changing both**: the **Change OpenBao Keys** workflow replaces the unseal
+  key and the root token, revokes the old token and starts a new keyring term,
+  printing neither ([openbao.md](openbao.md#change-the-unseal-key-and-root-token)).
 - Future direction (planned in Phase 1.4 of the hardening series): migrate
   to **transit auto-unseal** so the unseal key lives in a second, narrowly
   scoped Bao that is itself sealed by an HSM-style root. That eliminates
