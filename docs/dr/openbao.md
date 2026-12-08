@@ -358,7 +358,7 @@ It prints one line and never a key or token:
 the stage and what had changed by then:
 
 | `changed=` | State |
-|---|---|
+| --- | --- |
 | `none` | OpenBao and the Secret still use the old pair. |
 | `unseal-key`, `…keyring` | The new key is in use and stored, the old token still works. Rerun the workflow. |
 | `…root-token` | Both are new and stored. At stage `revoke-old-token` the old token may still work: rerun the workflow. |

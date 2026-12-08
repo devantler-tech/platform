@@ -170,7 +170,10 @@ undo() {
   elif ! read_secret check || ! put_secret old old; then
     left+=(secret-unconfirmed)
   fi
-  changed=$(IFS=,; printf '%s' "${left[*]:-none}")
+  changed=$(
+    IFS=,
+    printf '%s' "${left[*]:-none}"
+  )
   fail
 }
 
