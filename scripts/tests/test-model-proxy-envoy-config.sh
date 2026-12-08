@@ -46,14 +46,12 @@ config_path="$(yq '.spec.template.spec.containers[] | select(.name == "envoy") |
 
 # Each provider has one refresher, which runs the shared script for that provider and reads the
 # identity token projected with the provider's audience; Envoy reads the secret it writes.
-[[ "$(yq -o=json -I=0 '[.spec.template.spec.initContainers[].name]' "${deployment}")" == \
-  '["openai-token-refresher","anthropic-token-refresher"]' ]] ||
+[[ "$(yq -o=json -I=0 '[.spec.template.spec.initContainers[].name]' "${deployment}")" == '["openai-token-refresher","anthropic-token-refresher"]' ]] ||
   fail 'the refreshers are not exactly one for OpenAI and one for Anthropic'
 curl_image=""
 for provider in openai anthropic; do
   refresher=".spec.template.spec.initContainers[] | select(.name == \"${provider}-token-refresher\")"
-  [[ "$(yq -o=json -I=0 "${refresher} | .command" "${deployment}")" == \
-    "[\"/bin/sh\",\"/etc/model-proxy/refresh.sh\",\"${provider}\"]" ]] ||
+  [[ "$(yq -o=json -I=0 "${refresher} | .command" "${deployment}")" == "[\"/bin/sh\",\"/etc/model-proxy/refresh.sh\",\"${provider}\"]" ]] ||
     fail "${provider}: the refresher does not run the shared script for its provider"
   image="$(yq "${refresher} | .image" "${deployment}")"
   [[ -z "${curl_image}" || "${image}" == "${curl_image}" ]] || fail 'the refreshers run different images'
@@ -61,8 +59,7 @@ for provider in openai anthropic; do
   volume="$(yq "${refresher} | .volumeMounts[] | select(.mountPath == \"/var/run/secrets/${provider}.com\") | .name" \
     "${deployment}")"
   [[ "${volume}" == "${provider}-identity" ]] || fail "${provider}: the refresher does not read its identity token"
-  [[ "$(yq "${refresher} | .startupProbe.exec.command | join(\" \")" "${deployment}")" == \
-    "test -s /sds/${provider}.yaml" ]] || fail "${provider}: the refresher's startup does not wait for its secret"
+  [[ "$(yq "${refresher} | .startupProbe.exec.command | join(\" \")" "${deployment}")" == "test -s /sds/${provider}.yaml" ]] || fail "${provider}: the refresher's startup does not wait for its secret"
 done
 [[ "$(yq '.spec.template.spec.volumes[] | select(.name == "openai-identity") | .projected.sources[0].serviceAccountToken.audience' \
   "${deployment}")" == https://api.openai.com/v1 ]] || fail 'openai: the identity token has another audience'
