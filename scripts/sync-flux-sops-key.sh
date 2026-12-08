@@ -118,10 +118,13 @@ deadline=$((SECONDS + ${SYNC_WAIT_SECONDS:-900}))
 while :; do
   pending=0
   for name in "${names[@]}"; do
-    # A layer waiting for a dependency, or still reconciling, has no result yet.
+    # A layer suspended since the check above keeps its old Ready condition, so
+    # it proves nothing. One waiting for a dependency, or still reconciling, has
+    # no result yet.
     state=$(k get "kustomizations.kustomize.toolkit.fluxcd.io/$name" -o json | jq -r --arg t "$SYNC_TOKEN" '
       ([.status.conditions[]? | select(.type == "Ready")] | first // {}) as $ready |
-      if .status.lastHandledReconcileAt != $t then "pending"
+      if .spec.suspend == true then "failed:Suspended"
+      elif .status.lastHandledReconcileAt != $t then "pending"
       elif ([.status.conditions[]? | select(.type == "Ready" and .status == "True")] | length) == 1 then "ready"
       elif $ready.status == "Unknown" or $ready.reason == "DependencyNotReady" then "pending"
       else "failed:" + ($ready.reason // "none") end')

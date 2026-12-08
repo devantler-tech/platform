@@ -392,11 +392,13 @@ and is Ready. A rebuild reads
    other file that is not encrypted (`git grep -l` the old public key). Leave the
    `sops:` block of each `*.enc.yaml` file alone: `sops updatekeys` rewrites a file's
    recipients and their key envelopes together, and skips a file whose recipients
-   already match. Then re-encrypt each production file. This needs the old key on
-   your machine and prints no value:
+   already match. Then re-encrypt each production file, one `sops` call per file,
+   since `sops updatekeys` takes a single file. This needs the old key on your
+   machine and prints no value:
 
    ```bash
-   sops updatekeys --yes $(git ls-files 'k8s/clusters/prod/*.enc.yaml' 'k8s/providers/hetzner/*.enc.yaml')
+   git ls-files 'k8s/clusters/prod/*.enc.yaml' 'k8s/providers/hetzner/*.enc.yaml' |
+     xargs -n1 sops updatekeys --yes
    ```
 
    Its deploy proves Flux decrypts the re-encrypted files.

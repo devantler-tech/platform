@@ -93,8 +93,12 @@ case "$*" in
       [[ $name != "${FAKE_WAITING:-}" ]] || { ready=False; reason=DependencyNotReady; }
       [[ $name != "${FAKE_RECONCILING:-}" ]] || { ready=Unknown; reason=Progressing; }
     fi
-    jq -n --arg h "$handled" --arg s "$ready" --arg r "$reason" \
-      '{status: {lastHandledReconcileAt: $h, conditions: [{type: "Ready", status: $s, reason: $r}]}}'
+    # FAKE_SUSPENDED_LATER is suspended after the listing, yet still reports
+    # the request handled and its old Ready=True.
+    suspend=false
+    [[ $name != "${FAKE_SUSPENDED_LATER:-}" ]] || suspend=true
+    jq -n --arg h "$handled" --arg s "$ready" --arg r "$reason" --argjson suspend "$suspend" \
+      '{spec: {suspend: $suspend}, status: {lastHandledReconcileAt: $h, conditions: [{type: "Ready", status: $s, reason: $r}]}}'
     ;;
   *) exit 3 ;;
 esac
@@ -188,6 +192,7 @@ run_case nothing-decrypts 2 'stage=consumers$' FAKE_DECRYPTING=
 # A suspended layer keeps its old Ready condition, so it could prove nothing.
 run_case suspended 2 'stage=consumers suspended=apps$' FAKE_SUSPENDED=apps
 ! grep -q replace "$last_state/calls" || fail "suspended: wrote the Secret"
+run_case suspended-later 2 'stage=decrypt kustomization=apps reason=Suspended$' FAKE_SUSPENDED_LATER=apps
 run_case build-failed 2 'stage=decrypt kustomization=bootstrap reason=BuildFailed$' FAKE_FAILED=bootstrap
 run_case never-handled 2 'stage=decrypt timeout$' FAKE_NEVER_HANDLED=1
 # Waiting for a dependency, or still reconciling, is not a result yet.
@@ -195,4 +200,4 @@ run_case dependency-waits 0 'FLUX_SOPS_KEY=SYNCED' FAKE_WAITING=infrastructure-c
 run_case still-reconciling 0 'FLUX_SOPS_KEY=SYNCED' FAKE_RECONCILING=apps SYNC_WAIT_SECONDS=60
 run_case dependency-never-ready 2 'stage=decrypt timeout$' FAKE_WAITING=infrastructure-controllers FAKE_POLLS=1000
 
-printf 'PASS: sync-flux-sops-key (%s cases)\n' 23
+printf 'PASS: sync-flux-sops-key (%s cases)\n' 24
