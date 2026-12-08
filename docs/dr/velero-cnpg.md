@@ -51,12 +51,16 @@ switch, check that each BackupRepository of `default` (its `volumeNamespace`)
 has a Completed PodVolumeBackup or DataUpload from a later backup. One that no
 backup has used yet stays unproven until one does; if it fails then, the
 `velero-daily-full` backup is not Completed and the daily backup result alert
-reports it ([alerting.md](./alerting.md)). To repair one, delete that
+reports it ([alerting.md](./alerting.md)). That alert reports any failure, so
+it does not show that a repository is affected. Repair one only when all of
+these hold: its PodVolumeBackups or DataUploads failed because the repository
+could not be opened with its password; no PodVolumeBackup or DataUpload in that
+namespace has ever Completed at `default`, so it holds no backup data; and the
+maintainer has approved the deletion, which cannot be undone. Then delete that
 namespace's objects under `<r2_recovery_prefix_velero>/kopia/<namespace>/` in
-the recovery bucket, then its BackupRepository. The repository holds no backup
-data, since every backup failed to open it, and the next backup creates it again
-with the generated password. Other backups at the location stay listed. The
-rebuild workflow writes the
+the recovery bucket, then its BackupRepository. The next backup creates it
+again with the generated password. Other backups at the location stay listed.
+The rebuild workflow writes the
 current recovery bucket credential into the restored OpenBao before Velero
 reads it (`scripts/seed-openbao-recovery-credential.sh`).
 

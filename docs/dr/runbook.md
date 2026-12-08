@@ -402,7 +402,8 @@ Choose the credential by bucket before editing it:
   steps below.
 
 They are independent identities. Wedding archives through its dedicated token;
-Umami and Coroot use the shared platform token. Velero reads with it only from
+the Umami, Coroot, business site portal and customer identity databases use the
+shared platform token. Velero reads with it only from
 its read-only `previous` location; its backups go to `platform-recovery`, with
 that bucket's own credential (the note after the steps). Wedding's access to
 the shared token is retired (#3253): a dedicated-only isolated restore and the
@@ -496,11 +497,32 @@ gh run view "$run_id" --repo devantler-tech/platform --log |
 #    token's refusal by platform-backups is unproven. Never project the shared
 #    credential back into the tenant namespace to run the proof.
 
-# For a platform-backups credential rotation, observe Velero's read-only
-# `previous` location validated again after the swap and still Available
-# (Velero's backups now go to the recovery bucket), plus new backups and WAL
-# archives from Umami and Coroot before revocation. Wedding no longer uses
-# that credential.
+# For a platform-backups credential rotation, the old token keeps working
+# until it is revoked, so a check passes on it until every consumer holds the
+# new one. Once the merge has deployed, push the new value to OpenBao, then
+# refresh each consumer's ExternalSecret instead of waiting up to two hours.
+# Read each one's hash before and after its annotation: the second must
+# differ and Ready must be True. The annotations use their own field manager,
+# which Flux leaves alone. Wedding no longer uses this credential.
+consumers='velero/velero-r2-credentials umami/umami-db-backup-r2
+  observability/coroot-db-backup-r2 business-site/business-site-portal-db-backup-r2
+  customer-identity/customer-identity-db-backup-r2'
+kubectl -n flux-system annotate pushsecrets.external-secrets.io seed-r2-credentials \
+  "force-sync=rotate-r2-$(date -u +%s)" --overwrite --field-manager=dr-resync
+kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials \
+  -o jsonpath='{.status.syncedResourceVersion} {.status.conditions[?(@.type=="Ready")].status}{"\n"}'
+for es in $consumers; do
+  kubectl -n "${es%/*}" annotate externalsecrets.external-secrets.io "${es#*/}" \
+    "force-sync=rotate-r2-$(date -u +%s)" --overwrite --field-manager=dr-resync
+done
+for es in $consumers; do
+  kubectl -n "${es%/*}" get externalsecrets.external-secrets.io "${es#*/}" \
+    -o jsonpath='{.metadata.name} {.status.syncedResourceVersion} {.status.conditions[?(@.type=="Ready")].status} {.status.refreshTime}{"\n"}'
+done
+# Then require Velero's read-only `previous` location to have validated after
+# velero-r2-credentials' refresh time and to be Available (Velero's backups
+# go to the recovery bucket), and a new backup and WAL archive from each
+# database after its ExternalSecret's refresh time, before revocation.
 kubectl -n velero get backupstoragelocations.velero.io previous \
   -o jsonpath='{.status.phase} {.status.lastValidationTime}{"\n"}'
 
