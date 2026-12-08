@@ -180,16 +180,14 @@ cluster's issuer, `https://oidc.platform.devantler.tech`, with the issuer's publ
 keys **registered inline**. Both compare the issuer's name as text and
 fetch nothing, and each rule or provider binds one issuer, so the registered name must be
 exactly the one the API server signs with
-(`talos/control-planes/accept-public-token-issuer.yaml`, first value). Each lane's model proxy exchanges a
+(`talos/control-planes/accept-public-token-issuer.yaml`, first value). The model proxy exchanges a
 service-account token for each model access token, so the registered keys must
 match the cluster's.
 
-**When the two names differ** every exchange is rejected (HTTP 401). A running Anthropic proxy
-stays ready, but one that starts anew never does, so the `apps` layer is not ready
-and every production deploy waits for it, the one that would fix the name too.
-Restore the registered name in the Claude Console first, then restart the proxy
-(step 4 below), and deploys go through again. The shared model proxy starts on a placeholder
-token instead, so an OpenAI rejection fails only the OpenAI model calls.
+**When the two names differ** every exchange is rejected (HTTP 401). The model proxy starts on
+a placeholder token for each provider, so a rejection fails only that provider's model calls
+and never holds up a production deploy. Restore the registered name, then restart the proxy
+(step 4 below).
 
 **Re-register the issuer's keys after anything that replaces the cluster secret
 bundle:** a rebuild from zero, a restore into a new cluster, or a
@@ -207,21 +205,22 @@ make no model calls, and the token broker refuses the platform's own workloads
 
 2. In the Anthropic Console, replace the federation issuer's inline keys with
    that JWKS. The rule's subject
-   (`system:serviceaccount:kagent-credentials:anthropic-federation`) and
+   (`system:serviceaccount:kagent-credentials:model-proxy`) and
    audience (`https://api.anthropic.com`) stay as they are.
 3. In the OpenAI dashboard (Settings, Organization, Security, Workload Identity
    Provider), replace the `platform` provider's uploaded keys with the same JWKS.
    Its issuer and audience (`https://api.openai.com/v1`) and the mapping's subject
    (`system:serviceaccount:kagent-credentials:model-proxy`) stay as they are.
-4. Restart both proxies, so each exchanges at once. After a rejection a refresher
-   waits for its next identity token, which can take most of an hour:
+4. Restart the model proxy, so both its refreshers exchange at once. After a
+   rejection a refresher waits for its next identity token, which can take most
+   of an hour:
 
    ```sh
-   kubectl -n kagent-credentials rollout restart deployment/anthropic-proxy deployment/model-proxy
+   kubectl -n kagent-credentials rollout restart deployment/model-proxy
    ```
 
-5. Confirm each proxy's token refresher logs a successful exchange: the
-   anthropic-proxy's, and the model-proxy's `exchanged a rotated identity token`.
+5. Confirm both of the model proxy's token refreshers, `openai-token-refresher`
+   and `anthropic-token-refresher`, log `exchanged a rotated identity token`.
 
 **The token broker's gate pins the same public key**, as `local_jwks` of the
 `platform` provider in `k8s/providers/hetzner/apps/github-broker/server/config-map-gate.yaml`,

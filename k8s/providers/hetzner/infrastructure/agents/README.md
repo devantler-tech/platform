@@ -1,4 +1,4 @@
-# Shared agent infrastructure
+sharing one template and one harness. It signs in through the shared model proxy. Their schedules are paused until the Anthropic workspace's credit returns. |# Shared agent infrastructure
 
 The [agentic-engineering plugin](https://github.com/devantler-tech/agent-plugins/tree/main/plugins/agentic-engineering/agents)
 owns the definitions of Agentic Engineer and Agent Improver. The harness selects
@@ -34,12 +34,12 @@ for now.
 The providers' scheduled runs share one [pool of gVisor workers](worker-pool.yaml). A worker
 holds no credential: the gateway adds each Agent's own at egress.
 
-The [model proxy](model-proxy/) carries the API lanes' model calls without an API key. Its
-refresher exchanges the proxy's own service-account token with OpenAI's workload identity
-federation for an access token, which Envoy puts on each model call and each read of the model
-list. No other endpoint of the project is reachable through it, though a model call can still name
-the project's stored files or earlier responses by ID. The Claude API lane still has its own
-Anthropic proxy in [claude-api](claude-api/) until it moves here.
+The [model proxy](model-proxy/) carries the API lanes' model calls without an API key: OpenAI's on
+port 8080 and Anthropic's on 8081. A refresher for each provider exchanges the proxy's own
+service-account token with that provider's workload identity federation for an access token,
+which Envoy puts on the provider's model calls. On the OpenAI port it also reads the model list;
+no other endpoint of the project is reachable, though a model call can still name the project's
+stored files or earlier responses by ID. The Anthropic port reaches only the Messages API.
 
 The [kagent](../../../../bases/infrastructure/controllers/kagent/) and
 [Substrate](../../../../bases/infrastructure/controllers/substrate/) CRD

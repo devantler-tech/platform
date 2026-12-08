@@ -1,9 +1,9 @@
 # The Claude API: Agentic Engineer and Agent Improver on the provider's template
 # and kagent's native harness, funded by the Anthropic workspace's credit. The
-# model, its proxy and the proxy's workload identity are the provider's own;
-# each role's memory store (../role-stores/) and the shared context are the
-# roles'. GitHub, the read-only cluster view, the credentials namespace and the
-# workers' identity are kept here for every provider.
+# model is the provider's own and signs in through the shared model proxy
+# (../model-proxy/); each role's memory store (../role-stores/) and the shared
+# context are the roles'. GitHub, the read-only cluster view, the credentials
+# namespace and the workers' identity are kept here for every provider.
 ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -15,12 +15,7 @@ resources:
   - agent-agent-improver.yaml
   - ../../../../../bases/infrastructure/agents/github-egress/
   - namespace-credentials.yaml
-  - service-account-anthropic-federation.yaml
   - service-account-workers.yaml
-  - external-secret-anthropic-federation.yaml
-  - config-map-anthropic-proxy.yaml
-  - deployment-anthropic-proxy.yaml
-  - service-anthropic-proxy.yaml
   - github-token
   - password-model-placeholder.yaml
   - external-secret-model-placeholder.yaml
@@ -41,7 +36,6 @@ resources:
   - service-cluster-reader.yaml
   - egress-policy-cluster-reader.yaml
   - cilium-network-policy-agents.yaml
-  - cilium-network-policy-credentials.yaml
   - cilium-network-policy-lane-store.yaml
   - cilium-network-policy-cluster-reader.yaml
 patches:
