@@ -7,7 +7,10 @@ a synthetic metrics server. The
 provisions the versioned dashboard definitions twice, checks persisted configurations and
 an unrelated dashboard, queries every panel through Coroot using the same
 five-minute relative time range as the browser, and captures all
-three real browser pages with the pinned Playwright CLI. HAR files verify the
+three real browser pages with the pinned Playwright CLI. The browser step
+installs that CLI package once, before the first capture, with npm's retries
+widened; a registry error stops it there with its own message and keeps npm's
+output as `playwright-install.log`. HAR files verify the
 page's panel requests returned HTTP 200. A diagnostic screenshot, full HAR and
 Playwright protocol log (kept out of public stdout)
 are captured before the first strict canvas wait, preserving evidence even if
