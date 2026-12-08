@@ -38,7 +38,7 @@ for now.
 
 | Provider | Current production configuration |
 | --- | --- |
-| [Claude API](claude-api/) | Agentic Engineer and Agent Improver on kagent's native harness, sharing one template and one harness. It signs in through the shared model proxy. Its runs are refused, and end at once, until the Anthropic workspace's credit returns. |
+| [Claude API](claude-api/) | Agentic Engineer and Agent Improver on kagent's native harness, sharing one template and one harness. It signs in through the shared model proxy. Their schedules are paused until the Anthropic workspace's credit returns. |
 | [Claude subscription](claude-subscription/) | Agentic Engineer and Agent Improver on their kagent schedules, sharing one template and one harness. |
 | [Codex subscription](codex-subscription/) | Suspended ChatGPT sign-in and execution canary from before the OpenAI subscription. It stays until that lane has run. |
 | [OpenAI API](openai-api/) | Agentic Engineer and Agent Improver on their kagent schedules, sharing one template and one Codex harness. It signs in through the shared model proxy. |
