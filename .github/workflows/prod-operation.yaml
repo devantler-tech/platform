@@ -77,7 +77,8 @@ jobs:
       # this repository's Actions logs are public. It is the maintainer-held SOPS
       # recipient (.sops.yaml); read a run with
       # `go run ./scripts/read-prod-operation-output <run-id>`.
-      PROD_OPERATION_RECIPIENT: "age1pq10k6q3qkp3uz83wny93ymgf4l6pme2pq4fxt2z3z6xgyek5z2ve9m98y30ev8w5vp327zk9kvwzjj8rtpz94vsqc7wauks\
+      PROD_OPERATION_RECIPIENT:
+        "age1pq10k6q3qkp3uz83wny93ymgf4l6pme2pq4fxt2z3z6xgyek5z2ve9m98y30ev8w5vp327zk9kvwzjj8rtpz94vsqc7wauks\
         yawvvy9sa8e8yxpq5jhnsvcjk7gjd93gpnjxftz24hd437y9a5c8tttfstyxr200f6vksgwn5c3pnx8fxgz8qvew0c0ugpegxp4d\
         lqqvepsht5pppu0utqmkc5zfeck6gq5h7en3rkj6z5903ktcwncrwufq2whh249qenz2w9clggpajjhjyjz5zech96zvuxqe23md\
         wlkrzjf3jt76azqef59gyr4ya7m9xh9xuj9p0qgy6vh039u3fh3098vdspgs5pszwnj9xqq862tg9nlk2x626tuewjscjt8k5hxk\
