@@ -110,8 +110,10 @@ A customer login is a `User` with role `view-only` and a `TeamUser` that makes i
 
 ## Offboard a customer
 
-1. Remove the customer's `TeamUser` and `User` objects from Git and merge. While they exist, a
-   login deleted in the Umami UI is created again within a minute.
+1. Delete `user-<customer>.yaml` and `team-user-<customer>.yaml`, remove both from
+   `kustomization.yaml`, and merge. A file `kustomization.yaml` still lists fails the build, and
+   Flux then removes nothing. While the objects exist, a login deleted in the Umami UI is created
+   again within a minute.
 2. Wait until Flux has removed both objects. Both of these should answer `NotFound`:
 
    ```bash
