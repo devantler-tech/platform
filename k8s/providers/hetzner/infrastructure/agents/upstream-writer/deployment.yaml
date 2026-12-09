@@ -1,0 +1,78 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: github-upstream-writer
+  namespace: github-upstream-writer
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: github-upstream-writer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: github-upstream-writer
+    spec:
+      automountServiceAccountToken: false
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "1"
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: writer
+          image: ghcr.io/devantler-tech/platform-github-upstream-writer:unpublished
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: policy
+              mountPath: /etc/upstream-writer
+              readOnly: true
+            - name: token
+              mountPath: /run/github-upstream
+              readOnly: true
+            - name: proof
+              mountPath: /run/upstream-gate
+              readOnly: true
+      volumes:
+        - name: policy
+          configMap:
+            name: github-upstream-writer-repos
+        - name: token
+          secret:
+            secretName: github-upstream-writer
+            defaultMode: 0440
+            items:
+              - key: token
+                path: token
+        - name: proof
+          secret:
+            secretName: github-upstream-writer
+            defaultMode: 0440
+            items:
+              - key: gate
+                path: key

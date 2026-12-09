@@ -1,0 +1,12 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: github-upstream-writer
+  namespace: github-upstream-writer
+spec:
+  selector:
+    app.kubernetes.io/name: github-upstream-writer
+  ports:
+    - port: 8080
+      targetPort: http

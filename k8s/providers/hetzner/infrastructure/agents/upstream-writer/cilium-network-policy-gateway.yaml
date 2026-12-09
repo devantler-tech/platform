@@ -1,0 +1,19 @@
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: github-upstream-writer
+  namespace: ate-system
+spec:
+  endpointSelector:
+    matchLabels:
+      app: atenet-egress
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: github-upstream-writer
+            k8s:app.kubernetes.io/name: github-upstream-writer
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP

@@ -1,0 +1,21 @@
+---
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: github-upstream-writer
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: github-upstream-writer
+spec:
+  forProvider:
+    name: github-upstream-writer
+    policy: |
+      path "secret/data/infrastructure/github/classic-personal-access-tokens/kagent-upstream" {
+        capabilities = ["read"]
+      }
+      path "secret/data/infrastructure/github/upstream-writer/kagent-gate" {
+        capabilities = ["read"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
