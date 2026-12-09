@@ -1,29 +1,43 @@
-# On-demand kagent GitHub upstream access
+# kagent GitHub upstream access
 
-Use `agentic-engineer/agentic-engineer-upstream` for maintainer-requested
-upstream work. It uses the existing OpenAI subscription harness and has no
-schedule. Its `github-upstream` policy injects the `devantler` PAT for
-`https://api.github.com`. Git over HTTPS still uses Botantler. The scheduled
-Agents and internal broker are unchanged. There is no new Deployment, image,
-secondary credential, or automatic fallback.
+Each kagent Agent in the `agentic-engineer` catalog has both policies:
 
-The maintainer accepted the direct, origin-wide PAT grant on 2026-12-09.
-This is an exception to monorepo ADR 0020's App-only external credential design,
-not a change to the internal broker. The gateway does not restrict API paths,
-methods, or repositories: GitHub enforces the PAT's permissions. `public_repo`
-can do more than issue and pull request work. Use the profile only for the
-upstream contribution requested by the maintainer; do not use it for routine
-portfolio changes or add it to a schedule. Do not bind `github` alongside
-`github-upstream`; both would claim `https://api.github.com`.
+- `github` uses Botantler for normal `gh`, GitHub API, and Git over HTTPS calls.
+- `github-upstream` uses the `devantler` PAT only on an explicit call to
+  `http://github-upstream.kagent-credentials.svc.cluster.local:8082`.
 
-The namespaced SecretStore can read only the dedicated OpenBao KV record at
-`secret/infrastructure/github/classic-personal-access-tokens/kagent-upstream`.
-External Secrets syncs its `token` field to the credential read by the gateway. Do not
-put the PAT into a task, environment, shell argument, or run report.
+Use the PAT route for maintainer-authorized contributions when the App cannot
+write upstream. It supports the GitHub API, including work on forks and branches,
+pull requests, issues, reviews, and follow-up comments. Use normal API paths and
+the egress placeholder; never follow redirects from this route. Do not use it
+for routine portfolio operations or automatically retry failed Botantler calls with it.
 
-After reconciliation, verify the ExternalSecret and the Agent's
-`EgressPoliciesApplied` status without viewing Secret data. In an explicitly
-requested upstream task, run `gh api user --jq .login` to verify `devantler`
-before making a write. Check that scheduled Agents still use their `github`
-policy. To disable the upstream grant, remove the profile and policy through
-GitOps; revoke the PAT in GitHub immediately if exposure is suspected.
+kagent cannot bind two different `Authorization` credentials for one origin on
+the same Agent. The private origin is a dedicated listener on the existing
+Envoy Deployment. Only Substrate's egress gateway can reach it. Envoy forwards
+to `api.github.com` over TLS with certificate and hostname verification. The PAT
+is injected by Substrate; Envoy does not mount or store it. No additional Agent,
+schedule, or Deployment is required. The existing Envoy pods roll out the config.
+
+This maintainer-approved exception to monorepo ADR 0020 does not change the
+internal token broker. The route is not an API path, method, or repository
+allowlist. GitHub enforces the PAT's permissions, which extend beyond issues
+and pull requests. The SecretStore can read only the dedicated OpenBao KV record
+at `secret/infrastructure/github/classic-personal-access-tokens/kagent-upstream`.
+External Secrets syncs its `token` field for Substrate. Do not put the token
+value into a prompt, environment variable, shell argument, or run report.
+
+After reconciliation, check ExternalSecret readiness and each Agent's
+`EgressPoliciesApplied` condition without reading Secret data. From a kagent
+session authorized for upstream work, verify the PAT login before making writes:
+
+```bash
+curl --fail --silent --show-error \
+  -H 'Authorization: Bearer kagent-credential-injected' \
+  http://github-upstream.kagent-credentials.svc.cluster.local:8082/user |
+  jq -e '.login == "devantler"'
+```
+
+Verify normal `gh` calls still use the existing `github` policy. To disable the
+route, remove its Agent policy references and gateway configuration through
+GitOps. Revoke the token in GitHub immediately if exposure is suspected.

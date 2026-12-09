@@ -113,12 +113,38 @@ jq -es '
   fail "the schedules Job lost a schedule, its Agent, its name, its create request, its prompt or its unlimited run: ${schedules_entries}"
 jq -es 'map(.name) | length == (unique | length)' <<<"${schedules_entries}" >/dev/null ||
   fail 'two schedules share a name'
-catalog_agents="$(kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents" |
-  yq -N 'select(.kind == "Agent" and .metadata.namespace == "agentic-engineer") | .metadata.name' | sort)"
+catalog="$(kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents")"
+catalog_agents="$(yq -N 'select(.kind == "Agent" and .metadata.namespace == "agentic-engineer") | .metadata.name' <<<"${catalog}" | sort)"
 [[ -n "${catalog_agents}" ]] || fail 'the agents catalog renders no Agent'
-grep -Fxq 'agentic-engineer-upstream' <<<"${catalog_agents}" || fail 'the on-demand upstream Agent is missing'
-[[ "$(jq -r 'select(.paused != "absent") | .agent' <<<"${schedules_entries}" | sort)" == "$(grep -Fxv 'agentic-engineer-upstream' <<<"${catalog_agents}")" ]] ||
+[[ "$(jq -r 'select(.paused != "absent") | .agent' <<<"${schedules_entries}" | sort)" == "${catalog_agents}" ]] ||
   fail "the schedules and the catalog's Agents differ: ${catalog_agents//$'\n'/ }"
+yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' <<<"${catalog}" |
+  jq -es '
+    all(.[] | select(.kind == "Agent");
+      ([.spec.egressPolicyRefs[].name | select(IN("github", "github-upstream"))] | sort) == ["github", "github-upstream"]) and
+    ([.[] | select(.kind == "EgressPolicy" and .metadata.name == "github") |
+      .spec.destinations[] | select(.origin == "https://api.github.com" or .origin == "https://github.com") |
+      .authentication.secretKeyRef] | sort_by(.key)) ==
+      [{"name":"brokered-github-token","key":"basic"}, {"name":"brokered-github-token","key":"token"}] and
+    [.[] | select(.kind == "EgressPolicy" and .metadata.name == "github-upstream") | .spec.destinations] == [[{
+      "origin": "http://github-upstream.kagent-credentials.svc.cluster.local:8082",
+      "authentication": {"header":"Authorization","prefix":"Bearer ","secretKeyRef":{"name":"github-upstream-pat","key":"token"}}
+    }]]
+  ' >/dev/null || fail 'the Agents no longer keep Botantler as default alongside the separate upstream PAT origin'
+yq -N 'select(.kind == "ConfigMap" and .metadata.namespace == "kagent-credentials" and .metadata.name == "model-proxy") | .data["envoy.yaml"]' <<<"${catalog}" |
+  yq -N -o=json '.' | jq -e '
+    [.static_resources.listeners[] | select(.name == "github-upstream") |
+      .filter_chains[].filters[].typed_config.route_config.virtual_hosts[].routes[].route] ==
+      [{"cluster":"github-upstream","host_rewrite_literal":"api.github.com"}] and
+    [.static_resources.clusters[] | select(.name == "github-upstream") |
+      .load_assignment.endpoints[].lb_endpoints[].endpoint.address.socket_address] ==
+      [{"address":"api.github.com","port_value":443}] and
+    [.static_resources.clusters[] | select(.name == "github-upstream") |
+      .transport_socket.typed_config |
+      select(.sni == "api.github.com" and .common_tls_context.validation_context.trusted_ca.filename != null) |
+      .common_tls_context.validation_context.match_typed_subject_alt_names[]] ==
+      [{"san_type":"DNS","matcher":{"exact":"api.github.com"}}]
+  ' >/dev/null || fail 'the upstream PAT proxy no longer pins its route and TLS verification to api.github.com'
 # kagent requires five cron fields and a fixed IANA zone, and a schedule is paused, running or absent.
 jq -es 'all(.[]; (.schedule | test("^[^ ]+( [^ ]+){4}$")) and (.paused | IN("true", "false", "absent")) and
   .zone != "" and .zone != "Local")' <<<"${schedules_entries}" >/dev/null ||

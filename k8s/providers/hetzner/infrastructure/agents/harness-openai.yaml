@@ -35,7 +35,6 @@ spec:
         [
           {"agent":"agentic-engineer/agentic-engineer-openai-api","role":"agentic-engineer","origin":"http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080"},
           {"agent":"agentic-engineer/agent-improver-openai-api","role":"agent-improver","origin":"http://agent-improver-lane-store.agentic-engineer.svc.cluster.local:8080"},
-          {"agent":"agentic-engineer/agentic-engineer-upstream","role":"agentic-engineer","origin":"http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080","signIn":"http://openai-sign-in.kagent-credentials.svc.cluster.local:8080"},
           {"agent":"agentic-engineer/agentic-engineer-openai-subscription","role":"agentic-engineer","origin":"http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080","signIn":"http://openai-sign-in.kagent-credentials.svc.cluster.local:8080"},
           {"agent":"agentic-engineer/agent-improver-openai-subscription","role":"agent-improver","origin":"http://agent-improver-lane-store.agentic-engineer.svc.cluster.local:8080","signIn":"http://openai-sign-in.kagent-credentials.svc.cluster.local:8080"}
         ]

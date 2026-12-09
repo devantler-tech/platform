@@ -6,7 +6,7 @@ metadata:
   namespace: agentic-engineer
 spec:
   destinations:
-    - origin: https://api.github.com
+    - origin: http://github-upstream.kagent-credentials.svc.cluster.local:8082
       authentication:
         header: Authorization
         prefix: "Bearer "
