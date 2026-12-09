@@ -40,7 +40,9 @@ recoverable:
    GitHub `prod` environment (`OPENBAO_RECOVERY_AGE_KEY`); the operator keeps
    a second copy in the operator vault ([runbook.md](runbook.md)) for a
    recovery without Actions. Copies are never replaced, and
-   a new one is stored whenever the keys change. It runs every night at 00:50
+   a new one is stored whenever the keys change, under a name that sorts after
+   the newest copy (a second lock in the same second waits for the next
+   second). It runs every night at 00:50
    UTC, before the 03:30 snapshot, and the rebuild workflow runs the same lock
    when it finishes. After anything else that changes the keys (a manual
    re-initialisation or rekey), run it by hand before the next snapshot: a

@@ -113,7 +113,19 @@ if [[ -n $newest && -z $kind ]]; then
 fi
 
 stage=lock
-object="openbao-unseal/${kind:+pending-}$(date -u +%Y%m%d-%H%M%S).age"
+lock_name() { printf 'openbao-unseal/%s%s.age' "${kind:+pending-}" "$(date -u +%Y%m%d-%H%M%S)"; }
+object=$(lock_name) || fail
+# A snapshot pairs with the newest copy, and a copy is never replaced, so an
+# ordinary copy must sort after the newest one. Two locks within one second
+# would share a name: wait for the next second.
+if [[ -z $kind && -n $newest ]]; then
+  for _ in 1 2 3; do
+    [[ $object > "$newest" ]] && break
+    sleep 1
+    object=$(lock_name) || fail
+  done
+  [[ $object > "$newest" ]] || fail
+fi
 age --encrypt --recipient "$recipient" --output "$work/unseal.age" "$work/unseal" 2>/dev/null || fail
 stage=store
 # Create-only: a copy that already exists is never replaced.

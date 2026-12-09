@@ -151,17 +151,22 @@ case "$1 ${2:-}" in
     ;;
   "exec -i")
     [[ $# == 10 && $4 == -c && $5 == openbao && $6 == -- && $7 == sh && $8 == -ec ]] || exit 3
-    # The kubelet's copy of the Secret refreshes after FAKE_MOUNT_LAG mount
-    # checks, or never when the test holds it back.
+    # Each pod's kubelet copy of the Secret refreshes after FAKE_MOUNT_LAG of
+    # that pod's mount checks (only openbao's named by FAKE_MOUNT_LAG_POD lags
+    # when it is set), or never for a pod FAKE_MOUNT_STALE names.
+    pod=$3
     if [[ ${10} == mounted ]]; then
-      echo "$(($(<"$s/mount-reads") + 1))" >"$s/mount-reads"
-      if [[ -z ${FAKE_MOUNT_STALE:-} ]] && (($(<"$s/mount-reads") > ${FAKE_MOUNT_LAG:-0})); then
-        cp "$s/secret-unseal" "$s/mount/unseal-key"
+      reads=$(($(<"$s/mount-reads-$pod") + 1))
+      echo "$reads" >"$s/mount-reads-$pod"
+      lag=${FAKE_MOUNT_LAG:-0}
+      [[ -z ${FAKE_MOUNT_LAG_POD:-} || $FAKE_MOUNT_LAG_POD == "$pod" ]] || lag=0
+      if [[ " ${FAKE_MOUNT_STALE:-} " != *" $pod "* ]] && ((reads > lag)); then
+        cp "$s/secret-unseal" "$s/mount-$pod/unseal-key"
       fi
     fi
     # A stop signal arrives while this call runs; the call still completes.
     [[ ${10} != "${FAKE_SIGNAL_AT:-}" ]] || kill -TERM "$PPID"
-    script=${9//\/openbao\/unseal\//$s/mount/}
+    script=${9//\/openbao\/unseal\//$s/mount-$pod/}
     FAKE_POD=$3 PATH="$FAKE_DIR/pod-bin:$PATH" exec sh -ec "$script" "${10}"
     ;;
   *) exit 3 ;;
@@ -327,7 +332,13 @@ chmod +x "$repo/scripts/lock-openbao-unseal-key.sh" "$bin/date" "$bin/openssl" "
 
 reset_state() {
   rm -rf "$state"
-  mkdir -p "$state/tokens" "$state/mount"
+  mkdir -p "$state/tokens"
+  local pod
+  for pod in openbao-0 openbao-1 openbao-2; do
+    mkdir -p "$state/mount-$pod"
+    echo 0 >"$state/mount-reads-$pod"
+    printf '%s' "$FAKE_OLD_KEY" >"$state/mount-$pod/unseal-key"
+  done
   printf '%s' "$FAKE_OLD_KEY" >"$state/active-key"
   printf '%s' "$FAKE_OLD_KEY" >"$state/secret-unseal"
   printf '%s' "$FAKE_OLD_TOKEN" >"$state/secret-root"
@@ -339,8 +350,6 @@ reset_state() {
   echo 0 >"$state/rotations"
   echo 0 >"$state/replaces"
   echo 0 >"$state/locks-count"
-  echo 0 >"$state/mount-reads"
-  printf '%s' "$FAKE_OLD_KEY" >"$state/mount/unseal-key"
   : >"$state/locks"
   : >"$state/issued"
   : >"$FAKE_DIR/argv"
@@ -549,6 +558,7 @@ run_case token-store-lands-before-fence 2 "$(refused store-root-token unseal-key
 token_valid "$FAKE_NEW_TOKEN" yes token-store-lands-before-fence
 run_case final-lock-fails 2 "$(refused lock-final unseal-key,keyring,root-token)" new new/new+old yes "$three" \
   FAKE_LOCK_FAIL_AT=4
+token_valid "$FAKE_NEW_TOKEN" yes final-lock-fails
 run_case revoke-fails 2 "$(refused revoke-old-token unseal-key,keyring,root-token)" new new/new+old yes "$all" \
   FAKE_FAIL_OP=revoke
 run_case old-token-still-works 2 "$(refused revoke-old-token unseal-key,keyring,root-token)" new new/new+old yes \
@@ -557,7 +567,12 @@ run_case refusal-unreadable 2 "$(refused revoke-old-token unseal-key,keyring,roo
   "$all" FAKE_REFUSAL_UNREADABLE=1
 run_case forget-fails 2 "$(refused forget-old-token unseal-key,keyring,root-token)" new new/new+old no "$all" \
   FAKE_REPLACE_FAIL_AT=3
-run_case mount-stale 2 "$(refused pods unseal-key,keyring,root-token)" new new/new no "$all" FAKE_MOUNT_STALE=1
+run_case mount-stale 2 "$(refused pods unseal-key,keyring,root-token)" new new/new no "$all" \
+  FAKE_MOUNT_STALE='openbao-0 openbao-1 openbao-2'
+run_case one-mount-stale 2 "$(refused pods unseal-key,keyring,root-token)" new new/new no "$all" \
+  FAKE_MOUNT_STALE=openbao-2
 run_case mount-refreshes-late 0 "$changed" new new/new no "$all" FAKE_MOUNT_LAG=4 OPENBAO_KEYS_MOUNT_WAIT_SECONDS=60
+run_case one-mount-refreshes-late 0 "$changed" new new/new no "$all" FAKE_MOUNT_LAG=4 FAKE_MOUNT_LAG_POD=openbao-2 \
+  OPENBAO_KEYS_MOUNT_WAIT_SECONDS=60
 
 printf 'change-openbao-keys: %d cases passed\n' "$cases"

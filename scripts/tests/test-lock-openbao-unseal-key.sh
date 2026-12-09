@@ -99,6 +99,22 @@ case $1 in
   *) exit 3 ;;
 esac
 EOF
+# With FAKE_DATE_SEQ, date answers each call with the next value of the list
+# (the last one repeats) and sleep only counts; otherwise both are the real ones.
+cat >"$bin/date" <<'EOF'
+#!/usr/bin/env bash
+[[ -n ${FAKE_DATE_SEQ:-} ]] || exec /bin/date "$@"
+read -ra seq <<<"$FAKE_DATE_SEQ"
+n=$(cat "$FAKE_DIR/date-count" 2>/dev/null || echo 0)
+printf '%s\n' $((n + 1)) >"$FAKE_DIR/date-count"
+((n < ${#seq[@]})) || n=$((${#seq[@]} - 1))
+printf '%s\n' "${seq[$n]}"
+EOF
+cat >"$bin/sleep" <<'EOF'
+#!/usr/bin/env bash
+[[ -n ${FAKE_DATE_SEQ:-} ]] || exec /bin/sleep "$@"
+printf '%s\n' $(($(cat "$FAKE_DIR/sleeps" 2>/dev/null || echo 0) + 1)) >"$FAKE_DIR/sleeps"
+EOF
 chmod +x "$bin"/*
 
 run() {
@@ -229,5 +245,27 @@ expect 2 '^OPENBAO_UNSEAL_LOCK=UNVERIFIED stage=unconfirmed$' 'a key marked unco
 [[ $(objects) == $((before + 2)) ]] || fail 'a marked Secret must write nothing'
 run FAKE_UNSEAL="$key_b"
 expect 0 'state=stored$' 'an unmarked key must be locked again'
+
+# An ordinary copy must sort after the newest one. Two locks within one second
+# would share a name, so the second waits for the next second; a clock behind
+# the newest copy stores nothing. A pending copy is never compared, so it
+# never waits.
+newest_ts=$(find "$fake/bucket/openbao-unseal" -type f -name '[0-9]*.age' -exec basename {} .age \; | sort | tail -n 1)
+[[ $newest_ts =~ ^[0-9]{8}-[0-9]{6}$ ]] || fail 'the newest copy has no time name'
+before=$(objects)
+timed() {
+  rm -f "$fake/date-count" "$fake/sleeps"
+  run FAKE_DATE_SEQ="$1" FAKE_UNSEAL="$key_a"
+  sleeps=$(cat "$fake/sleeps" 2>/dev/null || echo 0)
+}
+timed 20200101-000000
+expect 2 '^OPENBAO_UNSEAL_LOCK=UNVERIFIED stage=lock$' 'a clock behind the newest copy must stop the lock'
+[[ $sleeps == 3 && $(objects) == "$before" ]] || fail "a clock behind the newest copy must wait three times and write nothing (slept $sleeps)"
+lock_kind=pending timed 20200101-000000
+expect 0 'object=openbao-unseal/pending-20200101-000000\.age state=stored$' 'a pending copy must not wait for the newest copy'
+[[ $sleeps == 0 ]] || fail "a pending copy must not wait (slept $sleeps)"
+timed "$newest_ts 99991231-235959"
+expect 0 'object=openbao-unseal/99991231-235959\.age state=stored$' 'a lock in the second of the newest copy must take the next second'
+[[ $sleeps == 1 ]] || fail "a lock in the second of the newest copy must wait once (slept $sleeps)"
 
 printf '%s\n' 'OpenBao unseal key lock controls passed.'
