@@ -202,8 +202,10 @@ craft 20260301-000000 "$(pair "$root_c" "$key_c")"
 printf 'unrelated' >"$store/notes.txt"
 craft 20260215-000000.age "$(pair "$root_c" "$key_c")"
 craft 2026021-000000 "$(pair "$root_c" "$key_c")"
+# A key the key change locked before OpenBao used it never pairs with a snapshot.
+craft pending-20260210-000000 "$(pair "$root_c" "$key_c")"
 run 20260215-120000
-opened 20260201-000000 "$key_b" "$root_b" 'a later copy or an unrelated name must not be chosen'
+opened 20260201-000000 "$key_b" "$root_b" 'a later copy, a pending copy or an unrelated name must not be chosen'
 run 20260201-000000
 opened 20260201-000000 "$key_b" "$root_b" 'a copy named in the snapshot second pairs with it'
 run 20260131-235959

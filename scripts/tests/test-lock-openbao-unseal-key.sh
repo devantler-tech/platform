@@ -41,8 +41,10 @@ cat >"$bin/kubectl" <<'EOF'
 [[ -z ${FAKE_FAIL_KUBECTL:-} ]] || exit 1
 # Only the production context's Secret: a read without the pin exits 3.
 [[ "$*" == "--context=admin@prod -n openbao --request-timeout=25s get secret openbao-unseal -o json" ]] || exit 3
-printf '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"openbao-unseal","namespace":"openbao"},"data":{"unseal-key":"%s","root-token":"%s"}}\n' \
-  "$(printf '%s' "$FAKE_UNSEAL" | base64 | tr -d '\n')" \
+annotations=
+[[ -z ${FAKE_MARK:-} ]] || annotations=",\"annotations\":{\"platform.devantler.tech/openbao-unseal-key\":\"$FAKE_MARK\"}"
+printf '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"openbao-unseal","namespace":"openbao"%s},"data":{"unseal-key":"%s","root-token":"%s"}}\n' \
+  "$annotations" "$(printf '%s' "$FAKE_UNSEAL" | base64 | tr -d '\n')" \
   "$(printf '%s' "${FAKE_ROOT-s.RootTokenFixture0123}" | base64 | tr -d '\n')"
 EOF
 cat >"$bin/aws" <<'EOF'
@@ -97,6 +99,22 @@ case $1 in
   *) exit 3 ;;
 esac
 EOF
+# With FAKE_DATE_SEQ, date answers each call with the next value of the list
+# (the last one repeats) and sleep only counts; otherwise both are the real ones.
+cat >"$bin/date" <<'EOF'
+#!/usr/bin/env bash
+[[ -n ${FAKE_DATE_SEQ:-} ]] || exec /bin/date "$@"
+read -ra seq <<<"$FAKE_DATE_SEQ"
+n=$(cat "$FAKE_DIR/date-count" 2>/dev/null || echo 0)
+printf '%s\n' $((n + 1)) >"$FAKE_DIR/date-count"
+((n < ${#seq[@]})) || n=$((${#seq[@]} - 1))
+printf '%s\n' "${seq[$n]}"
+EOF
+cat >"$bin/sleep" <<'EOF'
+#!/usr/bin/env bash
+[[ -n ${FAKE_DATE_SEQ:-} ]] || exec /bin/sleep "$@"
+printf '%s\n' $(($(cat "$FAKE_DIR/sleeps" 2>/dev/null || echo 0) + 1)) >"$FAKE_DIR/sleeps"
+EOF
 chmod +x "$bin"/*
 
 run() {
@@ -109,7 +127,7 @@ run() {
     FAKE_IDENTITY_RECIPIENT="${identity_recipient:-$recipient}" \
     RECOVERY_R2_ACCESS_KEY_ID=access RECOVERY_R2_SECRET_ACCESS_KEY=secret \
     OPENBAO_RECOVERY_AGE_KEY=AGE-SECRET-KEY-TEST "$@" \
-    bash "$repo/scripts/lock-openbao-unseal-key.sh" "$work" >"$tmp/out" 2>&1
+    bash "$repo/scripts/lock-openbao-unseal-key.sh" "$work" ${lock_kind:+"$lock_kind"} >"$tmp/out" 2>&1
   status=$?
   set -e
   if grep -Fq -e "$key_a" -e "$key_b" -e RootToken "$tmp/out"; then fail 'the output carries a key'; fi
@@ -195,5 +213,59 @@ expect 2 'stage=configuration$' 'a missing recipient must stop the run'
 write_config
 run FAKE_UNSEAL="$key_a" RECOVERY_R2_ACCESS_KEY_ID=
 expect 2 'stage=input$' 'a missing bucket credential must stop the run'
+
+# A key OpenBao does not use yet is locked under a pending name. It is always
+# stored, and a later lock never takes it for the newest copy of the current key.
+sleep 1
+run FAKE_UNSEAL="$key_a"
+expect 0 'state=stored$' 'a key that differs from the newest copy must be stored'
+sleep 1
+before=$(objects)
+lock_kind=pending run FAKE_UNSEAL="$key_b"
+expect 0 '^OPENBAO_UNSEAL_LOCK=VERIFIED object=openbao-unseal/pending-[0-9]{8}-[0-9]{6}\.age state=stored$' \
+  'a pending key must be stored under its own name'
+[[ $(objects) == $((before + 1)) ]] || fail 'a pending key must add exactly one copy'
+run FAKE_UNSEAL="$key_a"
+expect 0 'state=unchanged$' 'a later lock must compare with the newest copy, not the pending one'
+sleep 1
+lock_kind=pending run FAKE_UNSEAL="$key_a"
+expect 0 'object=openbao-unseal/pending-[0-9]{8}-[0-9]{6}\.age state=stored$' \
+  'a pending key must be stored even when the newest copy holds it'
+[[ $(objects) == $((before + 2)) ]] || fail 'every pending lock must add a copy'
+lock_kind=later run FAKE_UNSEAL="$key_a"
+expect 2 '^OPENBAO_UNSEAL_LOCK=UNVERIFIED stage=input$' 'an unknown lock kind must stop the run'
+[[ $(objects) == $((before + 2)) ]] || fail 'an unknown lock kind must write nothing'
+
+# A key the key change could not confirm in use is never locked, in either kind.
+sleep 1
+run FAKE_UNSEAL="$key_b" FAKE_MARK=unconfirmed
+expect 2 '^OPENBAO_UNSEAL_LOCK=UNVERIFIED stage=unconfirmed$' 'a key marked unconfirmed must not be locked'
+lock_kind=pending run FAKE_UNSEAL="$key_b" FAKE_MARK=unconfirmed
+expect 2 '^OPENBAO_UNSEAL_LOCK=UNVERIFIED stage=unconfirmed$' 'a key marked unconfirmed must not be locked as pending'
+[[ $(objects) == $((before + 2)) ]] || fail 'a marked Secret must write nothing'
+run FAKE_UNSEAL="$key_b"
+expect 0 'state=stored$' 'an unmarked key must be locked again'
+
+# An ordinary copy must sort after the newest one. Two locks within one second
+# would share a name, so the second waits for the next second; a clock behind
+# the newest copy stores nothing. A pending copy is never compared, so it
+# never waits.
+newest_ts=$(find "$fake/bucket/openbao-unseal" -type f -name '[0-9]*.age' -exec basename {} .age \; | sort | tail -n 1)
+[[ $newest_ts =~ ^[0-9]{8}-[0-9]{6}$ ]] || fail 'the newest copy has no time name'
+before=$(objects)
+timed() {
+  rm -f "$fake/date-count" "$fake/sleeps"
+  run FAKE_DATE_SEQ="$1" FAKE_UNSEAL="$key_a"
+  sleeps=$(cat "$fake/sleeps" 2>/dev/null || echo 0)
+}
+timed 20200101-000000
+expect 2 '^OPENBAO_UNSEAL_LOCK=UNVERIFIED stage=lock$' 'a clock behind the newest copy must stop the lock'
+[[ $sleeps == 3 && $(objects) == "$before" ]] || fail "a clock behind the newest copy must wait three times and write nothing (slept $sleeps)"
+lock_kind=pending timed 20200101-000000
+expect 0 'object=openbao-unseal/pending-20200101-000000\.age state=stored$' 'a pending copy must not wait for the newest copy'
+[[ $sleeps == 0 ]] || fail "a pending copy must not wait (slept $sleeps)"
+timed "$newest_ts 99991231-235959"
+expect 0 'object=openbao-unseal/99991231-235959\.age state=stored$' 'a lock in the second of the newest copy must take the next second'
+[[ $sleeps == 1 ]] || fail "a lock in the second of the newest copy must wait once (slept $sleeps)"
 
 printf '%s\n' 'OpenBao unseal key lock controls passed.'
