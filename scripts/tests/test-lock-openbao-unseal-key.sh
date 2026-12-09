@@ -109,7 +109,7 @@ run() {
     FAKE_IDENTITY_RECIPIENT="${identity_recipient:-$recipient}" \
     RECOVERY_R2_ACCESS_KEY_ID=access RECOVERY_R2_SECRET_ACCESS_KEY=secret \
     OPENBAO_RECOVERY_AGE_KEY=AGE-SECRET-KEY-TEST "$@" \
-    bash "$repo/scripts/lock-openbao-unseal-key.sh" "$work" >"$tmp/out" 2>&1
+    bash "$repo/scripts/lock-openbao-unseal-key.sh" "$work" ${lock_kind:+"$lock_kind"} >"$tmp/out" 2>&1
   status=$?
   set -e
   if grep -Fq -e "$key_a" -e "$key_b" -e RootToken "$tmp/out"; then fail 'the output carries a key'; fi
@@ -195,5 +195,27 @@ expect 2 'stage=configuration$' 'a missing recipient must stop the run'
 write_config
 run FAKE_UNSEAL="$key_a" RECOVERY_R2_ACCESS_KEY_ID=
 expect 2 'stage=input$' 'a missing bucket credential must stop the run'
+
+# A key OpenBao does not use yet is locked under a pending name. It is always
+# stored, and a later lock never takes it for the newest copy of the current key.
+sleep 1
+run FAKE_UNSEAL="$key_a"
+expect 0 'state=stored$' 'a key that differs from the newest copy must be stored'
+sleep 1
+before=$(objects)
+lock_kind=pending run FAKE_UNSEAL="$key_b"
+expect 0 '^OPENBAO_UNSEAL_LOCK=VERIFIED object=openbao-unseal/pending-[0-9]{8}-[0-9]{6}\.age state=stored$' \
+  'a pending key must be stored under its own name'
+[[ $(objects) == $((before + 1)) ]] || fail 'a pending key must add exactly one copy'
+run FAKE_UNSEAL="$key_a"
+expect 0 'state=unchanged$' 'a later lock must compare with the newest copy, not the pending one'
+sleep 1
+lock_kind=pending run FAKE_UNSEAL="$key_a"
+expect 0 'object=openbao-unseal/pending-[0-9]{8}-[0-9]{6}\.age state=stored$' \
+  'a pending key must be stored even when the newest copy holds it'
+[[ $(objects) == $((before + 2)) ]] || fail 'every pending lock must add a copy'
+lock_kind=later run FAKE_UNSEAL="$key_a"
+expect 2 '^OPENBAO_UNSEAL_LOCK=UNVERIFIED stage=input$' 'an unknown lock kind must stop the run'
+[[ $(objects) == $((before + 2)) ]] || fail 'an unknown lock kind must write nothing'
 
 printf '%s\n' 'OpenBao unseal key lock controls passed.'

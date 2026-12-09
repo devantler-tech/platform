@@ -12,7 +12,10 @@
 # the recovery key and compares it with the cluster's keys. A run that finds the
 # newest stored copy already opens to the current keys stores nothing.
 #
-# Usage: lock-openbao-unseal-key.sh <work dir>
+# Usage: lock-openbao-unseal-key.sh <work dir> [pending]
+#   pending locks a key OpenBao does not use yet, under
+#   openbao-unseal/pending-<time>.age. It is always stored, and neither a
+#   rebuild nor a later lock takes it for the current key.
 #   The work dir is a private tmpfs directory the caller removes. It reads:
 #   KUBECONFIG                     kubeconfig inside the work dir
 #   RECOVERY_R2_ACCESS_KEY_ID      recovery bucket credential
@@ -32,7 +35,8 @@ trap 'fail' ERR
 
 root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 work=${1:-}
-[[ $# == 1 && -d $work && ! -L $work && ${KUBECONFIG:-} == "$work/kubeconfig" && -f $KUBECONFIG ]] || fail
+kind=${2:-}
+[[ ($# == 1 || ($# == 2 && $kind == pending)) && -d $work && ! -L $work && ${KUBECONFIG:-} == "$work/kubeconfig" && -f $KUBECONFIG ]] || fail
 [[ -n ${RECOVERY_R2_ACCESS_KEY_ID:-} && -n ${RECOVERY_R2_SECRET_ACCESS_KEY:-} && -n ${OPENBAO_RECOVERY_AGE_KEY:-} ]] || fail
 for tool in kubectl jq aws age age-keygen base64 cmp; do command -v "$tool" >/dev/null 2>&1 || fail; done
 
@@ -89,7 +93,7 @@ stage=list
 s3 list-objects-v2 --bucket "$bucket" --prefix openbao-unseal/ >"$work/list.json" 2>/dev/null || fail
 jq -e '(.IsTruncated // false)==false and ((.Contents // []) | type)=="array"' "$work/list.json" >/dev/null || fail
 newest=$(jq -r '[(.Contents // [])[].Key | select(test("^openbao-unseal/[0-9]{8}-[0-9]{6}\\.age$"))] | sort | last // ""' "$work/list.json")
-if [[ -n $newest ]]; then
+if [[ -n $newest && -z $kind ]]; then
   stage=compare
   status=0
   matches "$newest" || status=$?
@@ -104,7 +108,7 @@ if [[ -n $newest ]]; then
 fi
 
 stage=lock
-object="openbao-unseal/$(date -u +%Y%m%d-%H%M%S).age"
+object="openbao-unseal/${kind:+pending-}$(date -u +%Y%m%d-%H%M%S).age"
 age --encrypt --recipient "$recipient" --output "$work/unseal.age" "$work/unseal" 2>/dev/null || fail
 stage=store
 # Create-only: a copy that already exists is never replaced.
