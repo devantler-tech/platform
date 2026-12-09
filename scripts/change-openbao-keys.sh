@@ -293,7 +293,11 @@ undo() {
   if ((stored_new)); then
     for attempt in 1 2 3; do
       read_secret check && put_secret old old && break
-      ((attempt < 3)) || left+=(secret-unconfirmed)
+      if ((attempt == 3)); then
+        # The Secret may still hold the new key, which OpenBao does not use.
+        left+=(secret-unconfirmed)
+        mark_unconfirmed || left+=(unmarked)
+      fi
     done
   fi
   changed=$(

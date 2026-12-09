@@ -141,7 +141,9 @@ case "$1 ${2:-}" in
       exit 1
     fi
     [[ ! -f $s/late.json ]] || touch "$s/late-armed"
-    if [[ -n ${FAKE_REPLACE_FAIL_FROM:-} ]] && ((n >= FAKE_REPLACE_FAIL_FROM)); then exit 1; fi
+    # Writes fail from FAKE_REPLACE_FAIL_FROM on, through FAKE_REPLACE_FAIL_UNTIL when set.
+    if [[ -n ${FAKE_REPLACE_FAIL_FROM:-} ]] && ((n >= FAKE_REPLACE_FAIL_FROM)) &&
+      ((n <= ${FAKE_REPLACE_FAIL_UNTIL:-n})); then exit 1; fi
     [[ ${FAKE_REPLACE_FAIL_AT:-0} != "$n" ]] || exit 1
     apply "$3" || exit 1
     # The write lands, but its answer does not.
@@ -419,7 +421,8 @@ run_case() {
   local marked=no want_marked=no
   ! jq -e '.["platform.devantler.tech/openbao-unseal-key"] == "unconfirmed"' "$state/secret-annotations" >/dev/null ||
     marked=yes
-  if ((marked_before)) || [[ $pattern == *unseal-key-unconfirmed* && $pattern != *unmarked* ]]; then
+  if ((marked_before)) || [[ ($pattern == *unseal-key-unconfirmed* || $pattern == *secret-unconfirmed*) &&
+    $pattern != *unmarked* ]]; then
     want_marked=yes
   fi
   [[ $marked == "$want_marked" ]] || fail "$name: the Secret marked unconfirmed is $marked, want $want_marked"
@@ -487,8 +490,11 @@ run_case cancel-fails 2 "$(refused rotate-update rotation-open)" old old/old yes
   FAKE_FAIL_OP=rotate-update FAKE_CANCEL_FAILS=1
 run_case stopped-while-rotating 2 "$(refused rotate-update)" old old/old yes 'old/old' FAKE_SIGNAL_AT=rotate-update
 run_case store-fails 2 "$(refused store-unseal-key)" old old/old yes 'old/old' FAKE_REPLACE_FAIL_AT=1
+# Writes 1-4 are the store and the three restores; write 5 is the mark.
 run_case store-and-restore-fail 2 "$(refused store-unseal-key secret-unconfirmed)" old old/old yes 'old/old' \
-  FAKE_REPLACE_FAIL_FROM=1
+  FAKE_REPLACE_FAIL_FROM=1 FAKE_REPLACE_FAIL_UNTIL=4
+run_case store-restore-and-mark-fail 2 "$(refused store-unseal-key secret-unconfirmed,unmarked)" old old/old yes \
+  'old/old' FAKE_REPLACE_FAIL_FROM=1
 run_case store-answer-lost 2 "$(refused store-unseal-key)" old old/old yes 'old/old' FAKE_REPLACE_LOST_AT=1
 run_case store-lands-late 2 "$(refused store-unseal-key)" old old/old yes 'old/old' FAKE_REPLACE_LATE_AT=1
 # The late store lands between the restore's read and its write: the write
@@ -498,7 +504,9 @@ run_case store-lands-before-restore 2 "$(refused store-unseal-key)" old old/old 
 run_case pending-lock-fails 2 "$(refused lock-pending)" old old/old yes 'old/old' FAKE_LOCK_FAIL_AT=2
 run_case verify-fails 2 "$(refused rotate-verify)" old old/old yes 'old/old p:new/old' FAKE_FAIL_OP=rotate-verify
 run_case verify-fails-restore-fails 2 "$(refused rotate-verify secret-unconfirmed)" old new/old yes 'old/old p:new/old' \
-  FAKE_FAIL_OP=rotate-verify FAKE_REPLACE_FAIL_FROM=2
+  FAKE_FAIL_OP=rotate-verify FAKE_REPLACE_FAIL_FROM=2 FAKE_REPLACE_FAIL_UNTIL=4
+run_case verify-fails-restore-and-mark-fail 2 "$(refused rotate-verify secret-unconfirmed,unmarked)" old new/old yes \
+  'old/old p:new/old' FAKE_FAIL_OP=rotate-verify FAKE_REPLACE_FAIL_FROM=2
 run_case verify-answer-lost 0 "$changed" new new/new no "$all" FAKE_FAIL_OP=rotate-verify-lost
 run_case verify-commits-late 0 "$changed" new new/new no "$all" FAKE_FAIL_OP=rotate-verify-late
 run_case verify-unknown 2 "$(refused rotate-verify unseal-key-unconfirmed)" old new/old yes 'old/old p:new/old' \
