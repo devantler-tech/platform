@@ -31,11 +31,10 @@ installation needs its owner or a separately scoped App to prepare the branch.
 1. Review the implementation, the initial target list, and the ADR exception.
    Test the writer against a fake GitHub server with
    `go test -race ./scripts/github-upstream-writer` (cgo required).
-2. Build the binary from the reviewed source (`CGO_ENABLED=0 go build -trimpath
-   -o github-upstream-writer ./scripts/github-upstream-writer`). Package it
-   using `scripts/github-upstream-writer/Dockerfile`, with the binary in the
-   build context, and publish through the approved signed-image process. Pin
-   the verified image digest in `deployment.yaml`; do not deploy `:unpublished`.
+2. After the source PR merges, the main-branch image workflow builds, signs and
+   verifies the writer image. Kyverno accepts only that workflow's signature
+   for this image. Use the verified digest in the publish job summary to update
+   `deployment.yaml` in the activation PR; do not deploy `:unpublished`.
 3. An operator provisions the classic PAT under the `secret` KV v2 mount at
    `infrastructure/github/classic-personal-access-tokens/kagent-upstream`,
    field `token`. Separately provision a random gateway proof (at least 32

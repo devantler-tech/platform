@@ -1,0 +1,99 @@
+---
+name: Publish GitHub upstream writer
+
+"on":
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/publish-github-upstream-writer.yaml
+      - scripts/github-upstream-writer/**
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/publish-github-upstream-writer.yaml
+      - scripts/github-upstream-writer/**
+
+permissions: {}
+
+env:
+  IMAGE: ghcr.io/devantler-tech/platform-github-upstream-writer
+
+jobs:
+  verify:
+    name: Verify upstream writer
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - name: Check out platform
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Test and build the image
+        run: |
+          set -euo pipefail
+          go test -race ./scripts/github-upstream-writer
+          context="${RUNNER_TEMP}/upstream-writer"
+          mkdir -p "${context}"
+          CGO_ENABLED=0 go build -trimpath -o "${context}/github-upstream-writer" ./scripts/github-upstream-writer
+          cp scripts/github-upstream-writer/Dockerfile "${context}/"
+          docker build --platform linux/amd64 --tag "${IMAGE}:${GITHUB_SHA}" "${context}"
+          docker save --output "${RUNNER_TEMP}/upstream-writer.tar" "${IMAGE}:${GITHUB_SHA}"
+      - name: Retain the verified image for this run
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: upstream-writer-image
+          path: ${{ runner.temp }}/upstream-writer.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish and sign upstream writer
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'devantler-tech/platform'
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - name: Check out tool pins
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore the verified image from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: upstream-writer-image
+          path: ${{ runner.temp }}/upstream-writer-release
+      - name: Install checksum-verified supply-chain tooling
+        run: bash .github/scripts/setup-supply-chain-tools.sh
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push and sign the immutable image
+        run: |
+          set -euo pipefail
+          docker load --input "${RUNNER_TEMP}/upstream-writer-release/upstream-writer.tar"
+          docker push "${IMAGE}:${GITHUB_SHA}"
+          digest_ref=$(docker image inspect --format '{{json .RepoDigests}}' "${IMAGE}:${GITHUB_SHA}" | jq -er --arg prefix "${IMAGE}@sha256:" 'map(select(startswith($prefix))) | if length == 1 then .[0] else error("ambiguous digest") end')
+          identity=https://github.com/devantler-tech/platform/.github/workflows/publish-github-upstream-writer.yaml@refs/heads/main
+          cosign sign --yes "${digest_ref}"
+          cosign verify --certificate-identity "${identity}" --certificate-oidc-issuer https://token.actions.githubusercontent.com "${digest_ref}" >/dev/null
+          printf 'Verified upstream writer image: `%s`\n' "${digest_ref}" >>"${GITHUB_STEP_SUMMARY}"

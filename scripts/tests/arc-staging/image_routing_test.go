@@ -122,6 +122,8 @@ func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 		{"ghcr.io/devantler-tech/platform-kyverno-background-other", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/platform-dex", "publishdexsecurity", "https://github.com/devantler-tech/platform/.github/workflows/publish-dex-security-image.yaml@refs/heads/main"},
 		{"ghcr.io/devantler-tech/platform-dex-other", "publishapp", appPublisher},
+		{"ghcr.io/devantler-tech/platform-github-upstream-writer", "publishgithubupstreamwriter", "https://github.com/devantler-tech/platform/.github/workflows/publish-github-upstream-writer.yaml@refs/heads/main"},
+		{"ghcr.io/devantler-tech/platform-github-upstream-writer-other", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/platform-kagent-controller", "publishkagentcontroller", "https://github.com/devantler-tech/platform/.github/workflows/publish-kagent-controller.yaml@refs/heads/main"},
 		{"ghcr.io/devantler-tech/platform-kagent-controller-other", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/platform-mail-submission", "publishmailsubmission", senderPublisher},
