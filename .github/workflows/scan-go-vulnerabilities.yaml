@@ -128,7 +128,7 @@ jobs:
         id: scan
         continue-on-error: true
         timeout-minutes: 30
-        uses: devantler-tech/.github/.github/actions/govulncheck@8c19afb14188c91fcf089b4ed04c2b033d7a66f8 # v26.9.0
+        uses: devantler-tech/.github/.github/actions/govulncheck@c929dddd4700fef536fa235377534e0d27e055b9 # v26.10.2
         with:
           work-dir: ${{ matrix.directory }}
           go-version-file: ${{ matrix.directory }}/go.mod
