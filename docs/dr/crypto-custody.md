@@ -35,14 +35,14 @@ The rest of this document walks each row in detail.
 
 ## SOPS Age keys
 
-**What:** an X25519 keypair per environment, used by SOPS to wrap the
+**What:** an age keypair per environment, used by SOPS to wrap the
 per-file data key in every `*.enc.yaml` matching the corresponding
 `creation_rules` entry in [`.sops.yaml`](../../.sops.yaml).
 
 Current recipients (public halves are in `.sops.yaml`):
 
 - `age14skmde…ushfn5uq` — **local** (`k8s/clusters/local/**`)
-- `age1rk6fs67…sk8wgs6` — **prod** (`k8s/clusters/prod/**`, `k8s/providers/hetzner/**`)
+- `age1pq10k6q3…6e6xvkczc5p` — **prod**, a post-quantum hybrid key since December 2026 (`k8s/clusters/prod/**`, `k8s/providers/hetzner/**`)
 
 Both keys also wrap files that are not cluster-scoped (`k8s/bases/**/*.enc.yaml`,
 `k8s/bases/bootstrap/*.enc.yaml`), so either key can decrypt those.
