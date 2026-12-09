@@ -175,7 +175,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@8c19afb14188c91fcf089b4ed04c2b033d7a66f8 # v26.9.0
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@c929dddd4700fef536fa235377534e0d27e055b9 # v26.10.2
     with:
       apply-signed-fixes: false
       # Same measured eight-slot bound as the helper regression job above;
@@ -3873,7 +3873,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@8c19afb14188c91fcf089b4ed04c2b033d7a66f8 # v26.9.0
+        uses: devantler-tech/.github/actions/validate-naming@c929dddd4700fef536fa235377534e0d27e055b9 # v26.10.2
 
       - name: Confirm naming validation completed
         env:
@@ -4942,7 +4942,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@8c19afb14188c91fcf089b4ed04c2b033d7a66f8 # v26.9.0
+        uses: devantler-tech/.github/actions/aggregate-job-checks@c929dddd4700fef536fa235377534e0d27e055b9 # v26.10.2
         with:
           check-workflow-startup: "true"
           job-results: >-
