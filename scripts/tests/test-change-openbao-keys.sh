@@ -354,6 +354,9 @@ reset_state() {
 #   FAKE_PREVIOUS=valid|revoked|same starts with an old token an earlier run
 #   left in the Secret: one that still works, one already revoked, or the
 #   current root token itself.
+#   FAKE_MARKED=1 starts with the Secret marked unconfirmed. Every case checks
+#   the mark: it must be there after unseal-key-unconfirmed (unless the run
+#   says unmarked) or when the case started with it, and nowhere else.
 cases=0
 label() {
   case "$(<"$1")" in
@@ -376,6 +379,11 @@ run_case() {
     *" FAKE_PREVIOUS=revoked "*) printf '%s' "$FAKE_PREV_TOKEN" >"$state/secret-previous" ;;
     *" FAKE_PREVIOUS=same "*) printf '%s' "$FAKE_OLD_TOKEN" >"$state/secret-previous" ;;
   esac
+  local marked_before=0
+  if [[ " $* " == *" FAKE_MARKED=1 "* ]]; then
+    marked_before=1
+    jq -nS '{"platform.devantler.tech/openbao-unseal-key": "unconfirmed"}' >"$state/secret-annotations"
+  fi
   local open_before=0
   if [[ " $* " == *" FAKE_ROTATION_OPEN=1 "* ]]; then
     open_before=1
@@ -408,6 +416,13 @@ run_case() {
   [[ ! -s $state/secret-previous ]] || held=$held+$(label "$state/secret-previous")
   [[ $key == "$active" ]] || fail "$name: OpenBao uses the $key key, want $active"
   [[ $held == "$pair" ]] || fail "$name: the Secret holds $held, want $pair"
+  local marked=no want_marked=no
+  ! jq -e '.["platform.devantler.tech/openbao-unseal-key"] == "unconfirmed"' "$state/secret-annotations" >/dev/null ||
+    marked=yes
+  if ((marked_before)) || [[ $pattern == *unseal-key-unconfirmed* && $pattern != *unmarked* ]]; then
+    want_marked=yes
+  fi
+  [[ $marked == "$want_marked" ]] || fail "$name: the Secret marked unconfirmed is $marked, want $want_marked"
   [[ $([[ -f $state/tokens/$FAKE_OLD_TOKEN ]] && echo yes || echo no) == "$old_valid" ]] ||
     fail "$name: old token valid is not $old_valid"
   if [[ -f $state/rot-nonce ]] && ((open_before == 0)) && [[ $pattern != *rotation-open* ]]; then
@@ -452,6 +467,7 @@ run_case job-running 2 "$(refused preflight)" old old/old yes '' FAKE_ACTIVE_JOB
 # quote a value, is printed.
 run_case status-garbled 2 "$(refused preflight)" old old/old yes '' FAKE_STATUS_GARBLED=openbao-1
 run_case rotation-already-open 2 "$(refused current-keys)" old old/old yes '' FAKE_ROTATION_OPEN=1
+run_case marked-unconfirmed 2 "$(refused current-keys)" old old/old yes '' FAKE_MARKED=1
 run_case first-lock-fails 2 "$(refused lock-before)" old old/old yes '' FAKE_LOCK_FAIL_AT=1
 # An earlier run stored its new token and stopped before the old one was
 # revoked: this run revokes that one first.
@@ -487,6 +503,10 @@ run_case verify-answer-lost 0 "$changed" new new/new no "$all" FAKE_FAIL_OP=rota
 run_case verify-commits-late 0 "$changed" new new/new no "$all" FAKE_FAIL_OP=rotate-verify-late
 run_case verify-unknown 2 "$(refused rotate-verify unseal-key-unconfirmed)" old new/old yes 'old/old p:new/old' \
   FAKE_FAIL_OP=rotate-verify FAKE_PROBE_FAILS=1
+run_case verify-unknown-unmarked 2 "$(refused rotate-verify unseal-key-unconfirmed,unmarked)" old new/old yes \
+  'old/old p:new/old' FAKE_FAIL_OP=rotate-verify FAKE_PROBE_FAILS=1 FAKE_REPLACE_FAIL_FROM=2
+run_case stopped-unknown 2 "$(refused rotate-verify unseal-key-unconfirmed)" old new/old yes 'old/old p:new/old' \
+  FAKE_SIGNAL_AT=rotate-verify FAKE_FAIL_OP=rotate-verify FAKE_PROBE_FAILS=1
 run_case stopped-while-verifying 2 "$(refused rotate-verify unseal-key)" new new/old yes 'old/old p:new/old' \
   FAKE_SIGNAL_AT=rotate-verify
 run_case committed-lock-fails 2 "$(refused lock-committed unseal-key)" new new/old yes 'old/old p:new/old' \

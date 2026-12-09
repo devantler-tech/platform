@@ -45,9 +45,11 @@ recoverable:
    when it finishes. After anything else that changes the keys (a manual
    re-initialisation or rekey), run it by hand before the next snapshot: a
    copy is named by when it was locked, so a snapshot taken before the new
-   keys are locked pairs with the older copy and will not unseal. A snapshot
-   is only usable together with the keys that were current when it was taken:
-   the newest copy stored at or before the snapshot's time.
+   keys are locked pairs with the older copy and will not unseal. It refuses a
+   Secret marked `platform.devantler.tech/openbao-unseal-key: unconfirmed`
+   (see [Change the unseal key and root token](#change-the-unseal-key-and-root-token)).
+   A snapshot is only usable together with the keys that were current when it
+   was taken: the newest copy stored at or before the snapshot's time.
    `scripts/open-openbao-unseal-copy.sh` opens that copy. The locked copies
    are the only backup of the keys: the `vault-config` Job and the rebuild
    label the Secret `velero.io/exclude-from-backup=true`, so new Velero
@@ -377,12 +379,12 @@ the stage and what had changed by then:
 
 | `changed=` | State |
 | --- | --- |
-| `none` | This run recorded no change: OpenBao, the Secret and the newest locked copy hold the pair they held before it. At stage `previous-token` the Secret still keeps an earlier run's old token: rerun the workflow, and if it stops there again, revoke that token as for `…stray-token`. |
+| `none` | This run recorded no change to the current unseal key or root token. That alone does not show that OpenBao, the Secret and the newest locked copy agree. At stage `previous-token` the Secret still keeps an earlier run's old token: rerun the workflow, and if it stops there again, revoke that token as for `…stray-token`. |
 | `rotation-open` | A rotation could not be cancelled. OpenBao still uses the old key. Cancel it before a rerun. |
 | `secret-unconfirmed` | The run could not confirm that the Secret holds the old pair again. OpenBao still uses the old key, which the newest locked copy holds. Compare the Secret with that copy before anything else. |
 | `unseal-key` | The new key is in use and stored, and the old token still works. The newest locked copy may still hold the old key: run **Lock OpenBao Unseal Key** at once, then rerun the workflow. |
 | `unseal-key,keyring-unconfirmed`, `unseal-key,keyring` | The new key is in use, stored and locked, and the old token still works. The keyring may have started a new term, or has. Rerun the workflow. |
-| `unseal-key-unconfirmed` | OpenBao answered for neither key. The Secret and the newest pending copy hold the new key, and the newest locked copy holds the old one: one of them unseals OpenBao. |
+| `unseal-key-unconfirmed` | OpenBao answered for neither key. The Secret and the newest pending copy hold the new key, and the newest locked copy holds the old one: one of them unseals OpenBao. The Secret is marked `platform.devantler.tech/openbao-unseal-key: unconfirmed`, which **Lock OpenBao Unseal Key** and this workflow refuse, so no snapshot is paired with a key nobody confirmed. Once you know which key OpenBao uses, put that pair in the Secret, remove the mark and run **Lock OpenBao Unseal Key**. With `,unmarked` the mark could not be written: add it before anything else (`kubectl -n openbao annotate secret openbao-unseal platform.devantler.tech/openbao-unseal-key=unconfirmed`). |
 | `…root-token` | Both are new and stored. Before stage `pods` the Secret still keeps the old token to revoke: rerun the workflow, which revokes it first. At stage `pods` the old token is revoked, and a server was sealed or did not see the new key in time. |
 | `…root-token-unconfirmed` | The run could not settle whether the Secret holds the new token, so it kept that token. Compare the Secret with the newest locked copies before anything else, and revoke a root token the Secret does not hold by its accessor (`bao list auth/token/accessors`). |
 | `…stray-token` | A root token this run created could not be revoked. Revoke it by its accessor (`bao list auth/token/accessors`). |

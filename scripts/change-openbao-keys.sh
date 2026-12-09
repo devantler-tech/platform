@@ -19,7 +19,8 @@
 #  3. Verifying the new key commits it, and the pair is locked at once as the
 #     current one. When the answer is unclear, the run cancels whatever is open
 #     and asks OpenBao which key is current, by starting and cancelling a
-#     rotation with each key; it never guesses.
+#     rotation with each key; it never guesses. When neither key answers, the
+#     Secret is marked so that no lock takes its key for the current one.
 #  4. The keyring term is rotated. A new orphan root token with an id this run
 #     chose is created, proven and stored, and the Secret keeps the old token as
 #     the one to revoke. The pair is locked, the old token is revoked without
@@ -243,6 +244,7 @@ refused() {
 
 stage=current-keys
 read_secret old || stop
+jq -e '.metadata.annotations["platform.devantler.tech/openbao-unseal-key"] == null' "$work/keys-secret.json" >/dev/null 2>&1 || stop
 bao_op "$active" lookup < <(send keys-old-root) >"$work/keys-lookup.json" 2>/dev/null || stop
 jq -e '.data.policies == ["root"]' "$work/keys-lookup.json" >/dev/null 2>&1 || stop
 jq -er '.data.accessor | select(type == "string" and length > 0)' "$work/keys-lookup.json" >"$work/keys-old-accessor" 2>/dev/null || stop
@@ -314,9 +316,21 @@ probe() {
   close_rotation || true
   return 1
 }
+# Marks the Secret's key as not confirmed in use. Lock OpenBao Unseal Key and
+# this run refuse a marked Secret, so no snapshot is paired with that key until
+# someone settles which key OpenBao uses (docs/dr/openbao.md).
+mark_unconfirmed() {
+  read_secret check &&
+    jq '.metadata.annotations["platform.devantler.tech/openbao-unseal-key"] = "unconfirmed" |
+      .metadata.annotations["platform.devantler.tech/openbao-keys-replaced-version"] = .metadata.resourceVersion |
+      del(.metadata.managedFields)' "$work/keys-secret.json" >"$work/keys-put.json" 2>/dev/null &&
+    k replace -f "$work/keys-put.json" >/dev/null 2>&1 && read_secret check &&
+    jq -e '.metadata.annotations["platform.devantler.tech/openbao-unseal-key"] == "unconfirmed"' \
+      "$work/keys-secret.json" >/dev/null 2>&1
+}
 # After a verification without a clear answer: 0 when the new key is in use.
 # When the old one still is, the rotation is undone; when neither answers, the
-# Secret keeps the new key, which is locked as pending.
+# Secret keeps the new key, which is locked as pending, and is marked.
 settle() {
   probe keys-new-unseal && return 0
   if probe keys-old-unseal; then
@@ -324,6 +338,7 @@ settle() {
   else
     changed=unseal-key-unconfirmed
     close_rotation || changed=$changed,rotation-open
+    mark_unconfirmed || changed=$changed,unmarked
   fi
   return 1
 }

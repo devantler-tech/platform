@@ -41,8 +41,10 @@ cat >"$bin/kubectl" <<'EOF'
 [[ -z ${FAKE_FAIL_KUBECTL:-} ]] || exit 1
 # Only the production context's Secret: a read without the pin exits 3.
 [[ "$*" == "--context=admin@prod -n openbao --request-timeout=25s get secret openbao-unseal -o json" ]] || exit 3
-printf '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"openbao-unseal","namespace":"openbao"},"data":{"unseal-key":"%s","root-token":"%s"}}\n' \
-  "$(printf '%s' "$FAKE_UNSEAL" | base64 | tr -d '\n')" \
+annotations=
+[[ -z ${FAKE_MARK:-} ]] || annotations=",\"annotations\":{\"platform.devantler.tech/openbao-unseal-key\":\"$FAKE_MARK\"}"
+printf '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"openbao-unseal","namespace":"openbao"%s},"data":{"unseal-key":"%s","root-token":"%s"}}\n' \
+  "$annotations" "$(printf '%s' "$FAKE_UNSEAL" | base64 | tr -d '\n')" \
   "$(printf '%s' "${FAKE_ROOT-s.RootTokenFixture0123}" | base64 | tr -d '\n')"
 EOF
 cat >"$bin/aws" <<'EOF'
@@ -217,5 +219,15 @@ expect 0 'object=openbao-unseal/pending-[0-9]{8}-[0-9]{6}\.age state=stored$' \
 lock_kind=later run FAKE_UNSEAL="$key_a"
 expect 2 '^OPENBAO_UNSEAL_LOCK=UNVERIFIED stage=input$' 'an unknown lock kind must stop the run'
 [[ $(objects) == $((before + 2)) ]] || fail 'an unknown lock kind must write nothing'
+
+# A key the key change could not confirm in use is never locked, in either kind.
+sleep 1
+run FAKE_UNSEAL="$key_b" FAKE_MARK=unconfirmed
+expect 2 '^OPENBAO_UNSEAL_LOCK=UNVERIFIED stage=unconfirmed$' 'a key marked unconfirmed must not be locked'
+lock_kind=pending run FAKE_UNSEAL="$key_b" FAKE_MARK=unconfirmed
+expect 2 '^OPENBAO_UNSEAL_LOCK=UNVERIFIED stage=unconfirmed$' 'a key marked unconfirmed must not be locked as pending'
+[[ $(objects) == $((before + 2)) ]] || fail 'a marked Secret must write nothing'
+run FAKE_UNSEAL="$key_b"
+expect 0 'state=stored$' 'an unmarked key must be locked again'
 
 printf '%s\n' 'OpenBao unseal key lock controls passed.'

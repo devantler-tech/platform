@@ -65,6 +65,11 @@ stage=unseal-key
 # another cluster, whose key would then be locked as production's.
 kubectl --context=admin@prod -n openbao --request-timeout=25s get secret openbao-unseal -o json \
   >"$work/secret.json" 2>/dev/null || fail
+# A key the key change could not confirm in use is never locked: a snapshot
+# would be paired with it (docs/dr/openbao.md, unseal-key-unconfirmed).
+stage=unconfirmed
+jq -e '.metadata.annotations["platform.devantler.tech/openbao-unseal-key"] == null' "$work/secret.json" >/dev/null 2>&1 || fail
+stage=unseal-key
 jq -cjS 'select(.apiVersion=="v1" and .kind=="Secret" and .metadata.name=="openbao-unseal" and
     .metadata.namespace=="openbao" and .metadata.deletionTimestamp==null) |
   .data | {"unseal-key": (.["unseal-key"] | @base64d), "root-token": (.["root-token"] | @base64d)} |
