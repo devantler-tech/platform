@@ -1,0 +1,12 @@
+# Activates the four devantler-tech-provider-anthropic kinds, which the
+# anthropic tenant will manage in the apps layer.
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: anthropic
+spec:
+  activate:
+    - workspaces.anthropic.m.crossplane.io
+    - serviceaccounts.anthropic.m.crossplane.io
+    - federationissuers.anthropic.m.crossplane.io
+    - federationrules.anthropic.m.crossplane.io

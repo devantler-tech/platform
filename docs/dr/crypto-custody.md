@@ -59,8 +59,11 @@ Both keys also wrap files that are not cluster-scoped (`k8s/bases/**/*.enc.yaml`
    - **Hardware-backed Age key via [`age-plugin-yubikey`](https://github.com/str4d/age-plugin-yubikey)** — a YubiKey 5 series generates the X25519 key on-device and never exports it; `.sops.yaml` records the `age1yubikey1…` identity. Loss of the YubiKey = key loss, so always provision *two* (primary + cold backup) and add both as recipients. SOPS supports any number of recipients.
    - **Printed paper** — `age-keygen` produces a 74-character private key. Print it on an air-gapped printer and store in a safe. Cheap, reliable, slow.
 4. **GitHub Actions secret** (`SOPS_AGE_KEY` in the `prod` environment) —
-   automatically populated; rotated whenever the key rotates (Scenario 6
-   in [runbook.md](runbook.md)).
+   set by the maintainer and changed whenever the key rotates. Deploys and a
+   rebuild read it. The cluster's own copy, `flux-system/sops-age`, is written
+   from it too: by KSail when it creates the cluster or sets Flux up again, and
+   by the **Sync Flux SOPS Key** workflow, which brings a rotation to the
+   running cluster (Scenario 6 in [runbook.md](runbook.md)).
 
 ### Rotation hygiene
 
@@ -68,11 +71,13 @@ After every rotation, **run `sops updatekeys` on every encrypted file**.
 Skipping a file leaves the retired recipient still wrapped in its data key,
 and any holder of the retired private half can still decrypt that file. The
 gitleaks workflow added in [PR #1616](https://github.com/devantler-tech/platform/pull/1616)
-does not catch this — it's an Age-specific failure mode. There is a
-maintenance script suggested in [runbook.md Scenario 6, step 6](runbook.md):
+does not catch this — it's an Age-specific failure mode.
+[runbook.md Scenario 6, step 4](runbook.md) does this for the files
+production reads. For every encrypted file, with one call per file because
+`sops updatekeys` takes a single file:
 
 ```sh
-sops updatekeys --yes $(git ls-files '*.enc.yaml')
+git ls-files '*.enc.yaml' '*.enc.yml' | xargs -n1 sops updatekeys --yes
 ```
 
 Run it as the final step of every rotation. If you forget, the periodic
@@ -176,7 +181,8 @@ the existing cluster keeps serving traffic until DNS cuts over.
 
 The cluster secret bundle also holds the key that signs every service-account
 token. Two parties outside the cluster trust it: the Anthropic and OpenAI workload
-identity federations of the agents' kagent lanes. Each trusts the
+identity federations. Anthropic's serves the agents' kagent lanes and the Anthropic
+Crossplane provider's own sign-in; OpenAI's serves the kagent lanes. Each trusts the
 cluster's issuer, `https://oidc.platform.devantler.tech`, with the issuer's public
 keys **registered inline**. Both compare the issuer's name as text and
 fetch nothing, and each rule or provider binds one issuer, so the registered name must be
@@ -204,10 +210,15 @@ make no model calls, and the token broker refuses the platform's own workloads
    kubectl get --raw /openid/v1/jwks
    ```
 
-2. In the Anthropic Console, replace the federation issuer's inline keys with
-   that JWKS. The rule's subject
-   (`system:serviceaccount:kagent-credentials:model-proxy`) and
-   audience (`https://api.anthropic.com`) stay as they are.
+2. In the Anthropic Console, replace the inline keys of the federation issuer
+   `platform-prod` with that JWKS. Two rules use it, and their subjects and
+   audience (`https://api.anthropic.com`) stay as they are: the model proxy's
+   (`system:serviceaccount:kagent-credentials:model-proxy`) and the Crossplane
+   provider's `org:admin` sign-in rule
+   (`system:serviceaccount:crossplane-system:provider-anthropic`). Only the
+   Console can change this issuer, because an `org:admin` rule uses it. Then put
+   the same key in `deploy/federation-issuer.yaml` of `devantler-tech/anthropic`,
+   so that the observed issuer matches Git again.
 3. In the OpenAI dashboard (Settings, Organization, Security, Workload Identity
    Provider), replace the `platform` provider's uploaded keys with the same JWKS.
    Its issuer and audience (`https://api.openai.com/v1`) and the mapping's subject
@@ -222,6 +233,20 @@ make no model calls, and the token broker refuses the platform's own workloads
 
 5. Confirm both of the model proxy's token refreshers, `openai-token-refresher`
    and `anthropic-token-refresher`, log `exchanged a rotated identity token`.
+   The Crossplane provider retries on its own: confirm the four
+   `anthropic.m.crossplane.io` resources in namespace `anthropic` show `SYNCED`
+   `True` again.
+
+**The provider's sign-in IDs** live in OpenBao at `secret/infrastructure/anthropic/federation`,
+properties `organization_id` and `federation_rule_id` (the provider's `org:admin` rule). They
+identify but grant nothing, and the `anthropic` ExternalSecret copies them to the
+`anthropic-federation` Secret. If that rule is ever re-created in the Console, or the record is
+lost, write it again with a token that may write there:
+
+```sh
+bao kv put -mount=secret infrastructure/anthropic/federation \
+  organization_id=<organization ID> federation_rule_id=<fdrl_… rule ID>
+```
 
 **The token broker's gate pins the same public key**, as `local_jwks` of the
 `platform` provider in `k8s/providers/hetzner/apps/github-broker/server/config-map-gate.yaml`,
@@ -248,7 +273,16 @@ key, the agents' and Crossplane's tokens are refused and GitHub's callers go on.
 
 A leaked signing key lets its holder mint service-account tokens, including
 ones the federation accepts, so it is the same cluster-rebuild event as a
-leaked talosconfig. Re-register only the new cluster's keys.
+leaked talosconfig. One of those tokens signs in through the provider's `org:admin`
+rule, so its holder can act as an Anthropic organization admin. **First**, in the
+Anthropic Console, remove the leaked key from the issuer `platform-prod`; every
+new Anthropic exchange then fails, which stops the lanes' Claude calls and the
+provider, until the new cluster's keys are registered. This does not end access
+through tokens already issued: each stays valid until it expires, at most the
+rule's token lifetime (3,600 seconds unless the rule sets another). Treat changes
+in the organization during that window as possibly the holder's, and check its
+workspaces, service accounts, keys and federation rules once it has passed. Then
+rebuild, and re-register only the new cluster's keys.
 
 ---
 

@@ -65,7 +65,8 @@ rules:
                 {'matchName': 'iam.amazonaws.com'},
                 {'matchName': 'email.eu-central-1.amazonaws.com'},
                 {'matchName': 'api.ui.com'},
-                {'matchName': 'healthchecks.io'}
+                {'matchName': 'healthchecks.io'},
+                {'matchName': 'api.anthropic.com'}
               ],
               'toPorts': [{'ports': [
                 {'port': '443', 'protocol': 'TCP'}
@@ -92,6 +93,7 @@ rules:
                   {'matchName': 'email.eu-central-1.amazonaws.com'},
                   {'matchName': 'api.ui.com'},
                   {'matchName': 'healthchecks.io'},
+                  {'matchName': 'api.anthropic.com'},
                   {'matchPattern': '*.cluster.local'}
                 ]}
               }]

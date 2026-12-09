@@ -326,6 +326,9 @@ jobs:
               - '.github/workflows/change-openbao-keys.yaml'
               - 'scripts/change-openbao-keys.sh'
               - 'scripts/tests/test-change-openbao-keys.sh'
+              - '.github/workflows/sync-flux-sops-key.yaml'
+              - 'scripts/sync-flux-sops-key.sh'
+              - 'scripts/tests/test-sync-flux-sops-key.sh'
               - 'scripts/open-openbao-unseal-copy.sh'
               - 'scripts/tests/test-open-openbao-unseal-copy.sh'
               - 'scripts/seed-openbao-recovery-credential.sh'
@@ -2216,6 +2219,15 @@ jobs:
         run: |
           shellcheck -x scripts/change-openbao-keys.sh scripts/tests/test-change-openbao-keys.sh
           bash scripts/tests/test-change-openbao-keys.sh
+
+      - name: 🔐 Validate copying the SOPS key into the cluster
+        if: needs.changes.outputs.k8s == 'true'
+        # The copy writes nothing unless its keys open every production
+        # encrypted file, reads the Secret back, proves Flux decrypts, and never
+        # prints a key.
+        run: |
+          shellcheck -x scripts/sync-flux-sops-key.sh scripts/tests/test-sync-flux-sops-key.sh
+          bash scripts/tests/test-sync-flux-sops-key.sh
 
       - name: 🔐 Validate opening the locked OpenBao unseal key
         if: needs.changes.outputs.k8s == 'true'

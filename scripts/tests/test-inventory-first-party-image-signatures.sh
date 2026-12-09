@@ -310,6 +310,7 @@ expected_globs="$(printf '%s\n' \
   'ghcr.io/devantler-tech/platform-alert-publisher' \
   'ghcr.io/devantler-tech/provider-umami' \
   'ghcr.io/devantler-tech/provider-healthchecks' \
+  'ghcr.io/devantler-tech/provider-anthropic' \
   'ghcr.io/devantler-tech/*')"
 if [ "$real_globs" != "$expected_globs" ]; then
   echo "FAIL  the real image routes differ from the expected order"
@@ -579,11 +580,11 @@ else
   echo "ok    provider identity: Talos and Kyverno carry the same regex and issuer"
 fi
 
-# The native Umami and Healthchecks providers (platform#7332, platform#7310) are not provider-upjet-*
-# packages, so Talos names each in a rule of its own. Each rule must carry the same identity and
-# issuer as Kyverno's provider attestor, and the shared identity must accept only the provider
-# repositories' own publisher.
-for native_provider in provider-umami provider-healthchecks; do
+# The native Umami, Healthchecks and Anthropic providers (platform#7332, platform#7310,
+# platform#7417) are not provider-upjet-* packages, so Talos names each in a rule of its own. Each
+# rule must carry the same identity and issuer as Kyverno's provider attestor, and the shared
+# identity must accept only the provider repositories' own publisher.
+for native_provider in provider-umami provider-healthchecks provider-anthropic; do
   native_identity="$(NATIVE_IMAGE="ghcr.io/devantler-tech/${native_provider}" yq -r '.rules[] | select(.image == strenv(NATIVE_IMAGE)) | .keyless.subjectRegex' "$real")"
   native_issuer="$(NATIVE_IMAGE="ghcr.io/devantler-tech/${native_provider}" yq -r '.rules[] | select(.image == strenv(NATIVE_IMAGE)) | .keyless.issuer' "$real")"
   if [ -z "$native_identity" ] || [ "$native_identity" = "null" ] || [ "$native_identity" != "$kyverno_identity" ] ||
@@ -597,9 +598,11 @@ for native_provider in provider-umami provider-healthchecks; do
   fi
 done
 repository_failures=0
-for tc in 'accept provider-umami' 'accept provider-healthchecks' 'accept provider-upjet-unifi' \
+for tc in 'accept provider-umami' 'accept provider-healthchecks' 'accept provider-anthropic' \
+  'accept provider-upjet-unifi' \
   'reject provider-umami-other' 'reject provider-umamix' 'reject umami' \
   'reject provider-healthchecks-other' 'reject provider-healthchecksx' 'reject healthchecks' \
+  'reject provider-anthropic-other' 'reject provider-anthropicx' 'reject anthropic' \
   'reject provider-upjet-' 'reject platform'; do
   want="${tc%% *}"
   repository="${tc##* }"

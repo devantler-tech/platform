@@ -47,6 +47,9 @@ rules:
       - acme.cert-manager.io
       - actions.github.m.upbound.io
       - admissionregistration.k8s.io
+      # Names, IDs and public keys only: the provider writes a rule's
+      # connection details to a Secret, never to the object.
+      - anthropic.m.crossplane.io
       - apiextensions.crossplane.io
       - apiextensions.k8s.io
       - apiregistration.k8s.io

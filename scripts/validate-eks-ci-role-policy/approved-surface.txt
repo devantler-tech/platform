@@ -138,7 +138,7 @@ rbac.authorization.k8s.io/v1|ClusterRole||certificates:kubelet-serving-cert-appr
 
 rbac.authorization.k8s.io/v1|ClusterRole||cilium-tenant-edit f2dd30a9fd208a46a7aaf7b25aa5237af582e3e40e112a943f9ad90e371d6200
 
-rbac.authorization.k8s.io/v1|ClusterRole||cluster-reader 6cd4f1a1d512c2fa5ad1cbedf915d19be8b4d06a0a5280fa4ad94f6c27936b47
+rbac.authorization.k8s.io/v1|ClusterRole||cluster-reader ab5ee03219d15d12594050cdc871d492b72d70961a92467c342ec26165d05f5a
 
 rbac.authorization.k8s.io/v1|ClusterRole||cnpg-degraded-alert 4beeb78556593c6f9f065d5b45d62ac16a25162223010013435a88b5dff485cf
 
@@ -186,9 +186,9 @@ rbac.authorization.k8s.io/v1|ClusterRole||vpa-updater-event-writer 7106233f38657
 
 rbac.authorization.k8s.io/v1|RoleBinding|agentic-engineer|github-token-writer 414fa8866a43ce3af56a9c132e9880bde24d59d103a217bccf0fc7c71c9b42ba
 
-rbac.authorization.k8s.io/v1|RoleBinding|agentic-engineer|lane-store-reader b12e4a6442cee6ac2e745785430ed909963d2d1c3a0407c04b0ee4e5d426d426
-
 rbac.authorization.k8s.io/v1|RoleBinding|agentic-engineer|run-reader 69e954a2d283154739b3cacd97c52d76061b79cc476b6ccabbd4fa241bceeb9b
+
+rbac.authorization.k8s.io/v1|RoleBinding|anthropic|anthropic-managed-resources 5e2a5d6be44384f239f6ed1bd1a6acee02c139e73f744b0b7c0cb418f14f2c8c
 
 rbac.authorization.k8s.io/v1|RoleBinding|ascoachingogvaner|ascoachingogvaner 8274a39255824643103df536878b268c4912fc73751ea5cd44b2a05f561e63e4
 
@@ -266,9 +266,9 @@ rbac.authorization.k8s.io/v1|RoleBinding|world-at-ruin|world-at-ruin-zone-trial-
 
 rbac.authorization.k8s.io/v1|Role|agentic-engineer|github-token-writer f0cd532df6903b26e2725bd40100eb6b1666a6339c2a1039767d20fedc6d8964
 
-rbac.authorization.k8s.io/v1|Role|agentic-engineer|lane-store-reader a8dd0204b0c1daa8d7614aa74df81630c2604a7943b1d4c03350f21bdf008da6
-
 rbac.authorization.k8s.io/v1|Role|agentic-engineer|run-reader d5a7ec434ae27b4738b9c7f11400488cb670d0126c5aecf4ff9317934c138dc2
+
+rbac.authorization.k8s.io/v1|Role|anthropic|anthropic-managed-resources 62a9b9eb5b1b46da4374926c995c296c8da6d12a67bb8a3ee4351a02aa166f51
 
 rbac.authorization.k8s.io/v1|Role|ascoachingogvaner|ascoachingogvaner-dns-records 913e6cc529185c49dc1ef24cd54b66b5741ef80715898391999cf8ba97ea9ac8
 

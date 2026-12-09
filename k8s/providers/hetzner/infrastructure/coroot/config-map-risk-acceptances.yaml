@@ -223,6 +223,12 @@ data:
         "reason": "platform#7310: provider revision names rotate; a singleton remains off the serving path and prevents duplicate Healthchecks writes"
       },
       {
+        "application_pattern": "^crossplane-system:Deployment:devantler-tech-provider-anthropic-[0-9a-f]{12}\\z",
+        "category": "Availability",
+        "type": "single-instance-app",
+        "reason": "platform#7417: provider revision names rotate; a singleton remains off the serving path and prevents duplicate Anthropic writes"
+      },
+      {
         "application": "flux-system:Deployment:source-controller",
         "category": "Availability",
         "type": "single-instance-app",
