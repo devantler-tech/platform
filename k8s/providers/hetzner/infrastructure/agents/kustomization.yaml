@@ -19,6 +19,7 @@ resources:
   - model-proxy/
   - openai-api/
   - openai-subscription/
+  - github-upstream/
 transformers:
   - annotations-transformer-flux-handoff.yaml
 patches:

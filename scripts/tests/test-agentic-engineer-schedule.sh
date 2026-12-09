@@ -113,11 +113,11 @@ jq -es '
   fail "the schedules Job lost a schedule, its Agent, its name, its create request, its prompt or its unlimited run: ${schedules_entries}"
 jq -es 'map(.name) | length == (unique | length)' <<<"${schedules_entries}" >/dev/null ||
   fail 'two schedules share a name'
-# Every Agent in the catalog has a schedule, and every schedule an Agent there.
 catalog_agents="$(kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents" |
   yq -N 'select(.kind == "Agent" and .metadata.namespace == "agentic-engineer") | .metadata.name' | sort)"
 [[ -n "${catalog_agents}" ]] || fail 'the agents catalog renders no Agent'
-[[ "$(jq -r 'select(.paused != "absent") | .agent' <<<"${schedules_entries}" | sort)" == "${catalog_agents}" ]] ||
+grep -Fxq 'agentic-engineer-upstream' <<<"${catalog_agents}" || fail 'the on-demand upstream Agent is missing'
+[[ "$(jq -r 'select(.paused != "absent") | .agent' <<<"${schedules_entries}" | sort)" == "$(grep -Fxv 'agentic-engineer-upstream' <<<"${catalog_agents}")" ]] ||
   fail "the schedules and the catalog's Agents differ: ${catalog_agents//$'\n'/ }"
 # kagent requires five cron fields and a fixed IANA zone, and a schedule is paused, running or absent.
 jq -es 'all(.[]; (.schedule | test("^[^ ]+( [^ ]+){4}$")) and (.paused | IN("true", "false", "absent")) and

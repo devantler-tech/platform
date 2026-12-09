@@ -2,20 +2,20 @@
 apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
 kind: AuthBackendRole
 metadata:
-  name: github-upstream-writer
+  name: github-upstream
   namespace: openbao
   annotations:
-    crossplane.io/external-name: auth/kubernetes/role/github-upstream-writer
+    crossplane.io/external-name: auth/kubernetes/role/github-upstream
 spec:
   forProvider:
     backend: kubernetes
-    roleName: github-upstream-writer
+    roleName: github-upstream
     boundServiceAccountNames:
-      - upstream-secret-reader
+      - github-upstream-secret-reader
     boundServiceAccountNamespaces:
-      - github-upstream-writer
+      - agentic-engineer
     tokenPolicies:
-      - github-upstream-writer
+      - github-upstream
     tokenTtl: 900
   providerConfigRef:
     kind: ProviderConfig

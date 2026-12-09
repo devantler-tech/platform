@@ -84,22 +84,25 @@ for role in agentic-engineer agent-improver; do
     and .spec.egressPolicyRefs == [{"name": "openai-sign-in"}, {"name": "github"}, {"name": "cluster-reader"}, {"name": $state}]
   ' --arg state "${role}-lane-store"
 done
-# Only the subscription's Agents name its sign-in, and every policy an Agent names is in the catalog.
 yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' "${work}/catalog.yaml" |
   jq -se '
     (map(select(.kind == "EgressPolicy") | .metadata.name)) as $policies |
     ([.[] | select(.kind == "Agent" and any(.spec.egressPolicyRefs[]; .name == "openai-sign-in")) | .metadata.name] | sort)
-      == ["agent-improver-openai-subscription", "agentic-engineer-openai-subscription"] and
+      == ["agent-improver-openai-subscription", "agentic-engineer-openai-subscription", "agentic-engineer-upstream"] and
+    ([.[] | select(.kind == "Agent" and any(.spec.egressPolicyRefs[]; .name == "github-upstream")) | .metadata.name] == ["agentic-engineer-upstream"]) and
+    all(.[] | select(.kind == "Agent" and .metadata.name == "agentic-engineer-upstream");
+      (.spec.egressPolicyRefs | map(.name)) == ["openai-sign-in", "github-upstream", "github-botantler-git", "cluster-reader", "agentic-engineer-lane-store"]) and
     all(.[] | select(.kind == "Agent" and (.metadata.name | endswith("-openai-subscription"))); all(.spec.egressPolicyRefs[].name; IN($policies[])))
   ' >/dev/null || fail 'another Agent names the sign-in, or an Agent names a policy the catalog lacks'
 
 # The shared harness gives each OpenAI Agent its role's store, and the subscription's its sign-in.
 (cd "${root}" && go build -o "${work}/lane-state" ./scripts/kagent-harness/cmd/lane-state)
 bindings="$(shared Harness openai | jq -er '.spec.env[] | select(.name == "LANE_MEMORY_STORE_BINDINGS").value')"
-for agent in agentic-engineer-openai-api agent-improver-openai-api agentic-engineer-openai-subscription agent-improver-openai-subscription; do
+for agent in agentic-engineer-openai-api agent-improver-openai-api agentic-engineer-openai-subscription agent-improver-openai-subscription agentic-engineer-upstream; do
   role="${agent%-openai-*}"
+  [[ "${agent}" != agentic-engineer-upstream ]] || role=agentic-engineer
   want="${role} http://${role}-lane-store.agentic-engineer.svc.cluster.local:8080"
-  [[ "${agent}" == *-subscription ]] && want="${want} ${store}"
+  [[ "${agent}" == *-subscription || "${agent}" == agentic-engineer-upstream ]] && want="${want} ${store}"
   got="$(OTEL_RESOURCE_ATTRIBUTES="gen_ai.main_agent.id=agentic-engineer/${agent}" LANE_MEMORY_STORE_BINDINGS="${bindings}" \
     "${work}/lane-state" --resolve-binding)" || fail "the harness has no valid binding for ${agent}"
   [[ "${got}" == "${want}" ]] || fail "${agent} resolves to '${got}', not '${want}'"

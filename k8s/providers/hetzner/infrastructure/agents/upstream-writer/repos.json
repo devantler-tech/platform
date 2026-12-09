@@ -1,5 +1,0 @@
-{
-  "longhorn/cli": {"id": 691946294, "fork": "devantler/cli"},
-  "longhorn/longhorn": {"id": 88298561, "fork": "devantler/longhorn"},
-  "longhorn/longhorn-manager": {"id": 90179690, "fork": "devantler/longhorn-manager"}
-}

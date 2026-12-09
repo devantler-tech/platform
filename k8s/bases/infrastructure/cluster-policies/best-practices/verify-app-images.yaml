@@ -211,12 +211,6 @@ spec:
           identities:
             - issuer: https://token.actions.githubusercontent.com
               subjectRegExp: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-kagent-controller\.yaml@refs/heads/main$
-    - name: publishgithubupstreamwriter
-      cosign:
-        keyless:
-          identities:
-            - issuer: https://token.actions.githubusercontent.com
-              subjectRegExp: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-github-upstream-writer\.yaml@refs/heads/main$
     # The automated company sender has its own main-only publisher. Its
     # signature cannot satisfy any other image class (platform#5400).
     - name: publishmailsubmission
@@ -313,9 +307,6 @@ spec:
           image != 'ghcr.io/devantler-tech/platform-kagent-controller' &&
           !image.startsWith('ghcr.io/devantler-tech/platform-kagent-controller:') &&
           !image.startsWith('ghcr.io/devantler-tech/platform-kagent-controller@') &&
-          image != 'ghcr.io/devantler-tech/platform-github-upstream-writer' &&
-          !image.startsWith('ghcr.io/devantler-tech/platform-github-upstream-writer:') &&
-          !image.startsWith('ghcr.io/devantler-tech/platform-github-upstream-writer@') &&
           image != 'ghcr.io/devantler-tech/platform-longhorn-instance-manager' &&
           !image.startsWith('ghcr.io/devantler-tech/platform-longhorn-instance-manager:') &&
           !image.startsWith('ghcr.io/devantler-tech/platform-longhorn-instance-manager@') &&
@@ -404,17 +395,6 @@ spec:
         .all(e, e > 0)
       message: >-
         Dex image is not signed by the platform repository's dedicated
-        main-branch publisher (keyless cosign)
-    - expression: |-
-        (images.containers + images.initContainers + images.ephemeralContainers)
-        .filter(image,
-          image == 'ghcr.io/devantler-tech/platform-github-upstream-writer' ||
-          image.startsWith('ghcr.io/devantler-tech/platform-github-upstream-writer:') ||
-          image.startsWith('ghcr.io/devantler-tech/platform-github-upstream-writer@'))
-        .map(image, verifyImageSignatures(image, [attestors.publishgithubupstreamwriter]))
-        .all(e, e > 0)
-      message: >-
-        GitHub upstream writer image is not signed by the dedicated
         main-branch publisher (keyless cosign)
     - expression: |-
         (images.containers + images.initContainers + images.ephemeralContainers)
