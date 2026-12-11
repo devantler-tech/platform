@@ -17,6 +17,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/net/webdav"
 )
 
 func TestStateSurvivesFreshProcess(t *testing.T) {
@@ -92,7 +94,7 @@ func TestCancelledRunDoesNotWaitForInheritedOutputPipes(t *testing.T) {
 		// A helper may inherit Claude's output descriptors and outlive Claude.
 		// It exits on its own after the test's cancellation deadline.
 		command := `sleep 5 & printf '%s\n' '{"type":"assistant"}'; wait`
-		_, _, err := runClaude(ctx, []string{"sh", "-ec", command}, nil, turnOutputSignal(started), io.Discard, workspace)
+		_, _, err := runClaude(ctx, []string{"sh", "-ec", command}, nil, turnOutputSignal(started), io.Discard, workspace, &runRecord{})
 		ended <- err
 	}()
 	select {
@@ -160,17 +162,130 @@ func (s turnOutputSignal) Write(data []byte) (int, error) {
 }
 
 func TestBusyStorePreventsAgentStart(t *testing.T) {
+	shortLeaseWait(t, 50*time.Millisecond)
 	store := newTestStore(t)
 	store.locked = true
 	marker := filepath.Join(t.TempDir(), "started")
 	err := run(context.Background(), store.url,
 		[]string{"sh", "-ec", `printf started >"$1"`, "lane-state-test", marker}, nil, io.Discard, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "lease") {
-		t.Fatalf("got %v, want a lease refusal", err)
+	if err == nil || !strings.Contains(err.Error(), "lease") || !strings.Contains(err.Error(), "busy") {
+		t.Fatalf("got %v, want a lease refusal once the wait ends", err)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) || store.releases != 0 {
 		t.Fatalf("agent started or the helper unlocked someone else's lease: %v", err)
 	}
+}
+
+// Every provider's Agent of a role shares the role's store, so a run that finds
+// another run's lease waits for it rather than failing, and then starts from
+// the state that run saved.
+func TestBusyStoreStartsTheAgentOnceReleased(t *testing.T) {
+	shortLeaseWait(t, time.Minute)
+	store := newTestStore(t)
+	store.locked = true
+	// The other run saves while this one waits, and then releases its lease.
+	held := t.TempDir()
+	if err := os.WriteFile(filepath.Join(held, "cursor"), []byte("saved by the other run"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	saved := filepath.Join(t.TempDir(), "state.tar")
+	if _, err := writeArchive(held, saved); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := os.ReadFile(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		store.mu.Lock()
+		store.archive = archive
+		store.mu.Unlock()
+		time.Sleep(100 * time.Millisecond)
+		store.mu.Lock()
+		store.locked = false
+		store.mu.Unlock()
+	}()
+	var notice bytes.Buffer
+	script := `test "$(cat "$LANE_MEMORY_DIR/cursor")" = "saved by the other run"; printf '%s\n' '{"type":"result","subtype":"success"}'`
+	if err := run(context.Background(), store.url, []string{"sh", "-ec", script}, nil, io.Discard, &notice); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(notice.String(), "another run holds the role's memory") != 1 {
+		t.Fatalf("stderr=%q, want one line saying the run waits", notice.String())
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if store.releases != 1 || store.locked {
+		t.Fatalf("releases=%d locked=%v, want the waiting run's own lease released", store.releases, store.locked)
+	}
+}
+
+// The wait ends when the other run's lease would have lapsed, so both come
+// from one length.
+func TestTheWaitIsTheLeaseLength(t *testing.T) {
+	if leaseTime != "Second-14400" || leaseWait != 4*time.Hour {
+		t.Fatalf("leaseTime=%s leaseWait=%s, want four hours each", leaseTime, leaseWait)
+	}
+}
+
+func TestCancellationEndsTheWaitForALease(t *testing.T) {
+	shortLeaseWait(t, time.Hour)
+	// A wait between attempts that ignored the cancellation would hold the run
+	// for this long, past kagent's grace period for ending it.
+	leaseRetry = time.Hour
+	store := newTestStore(t)
+	store.locked = true
+	// Cancel the run once it says it waits, so the cancellation lands in the wait.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	marker := filepath.Join(t.TempDir(), "started")
+	ended := make(chan error, 1)
+	go func() {
+		ended <- run(ctx, store.url,
+			[]string{"sh", "-ec", `printf started >"$1"`, "lane-state-test", marker}, nil, io.Discard, cancelOnWrite(cancel))
+	}()
+	select {
+	case err := <-ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("got %v, want the cancellation", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the wait did not end at the cancellation")
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if _, err := os.Stat(marker); !os.IsNotExist(err) || store.releases != 0 {
+		t.Fatalf("agent started or the helper unlocked someone else's lease: %v", err)
+	}
+}
+
+// A lease freed after the last full interval but before the deadline is still
+// taken: the wait ends with an attempt, not with a sleep.
+func TestALeaseFreedBeforeTheDeadlineIsTaken(t *testing.T) {
+	// Attempts fall at 0, 1.2 s and the deadline at 2 s; the lease is freed at
+	// 1.6 s, 400 ms from either side, so a loaded runner does not move it across.
+	shortLeaseWait(t, 2*time.Second)
+	leaseRetry = 1200 * time.Millisecond
+	store := newTestStore(t)
+	store.locked = true
+	go func() {
+		time.Sleep(1600 * time.Millisecond)
+		store.mu.Lock()
+		store.locked = false
+		store.mu.Unlock()
+	}()
+	script := `printf '%s\n' '{"type":"result","subtype":"success"}'`
+	if err := run(context.Background(), store.url, []string{"sh", "-ec", script}, nil, io.Discard, io.Discard); err != nil {
+		t.Fatalf("got %v, want the lease taken at the end of the wait", err)
+	}
+}
+
+func shortLeaseWait(t *testing.T, limit time.Duration) {
+	t.Helper()
+	retry, wait := leaseRetry, leaseWait
+	leaseRetry, leaseWait = 10*time.Millisecond, limit
+	t.Cleanup(func() { leaseRetry, leaseWait = retry, wait })
 }
 
 func TestTruncatedArchivePreventsAgentStart(t *testing.T) {
@@ -184,6 +299,46 @@ func TestTruncatedArchivePreventsAgentStart(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) || store.writes != 0 {
 		t.Fatalf("agent started or the helper wrote to the damaged archive: %v", err)
+	}
+}
+
+// Claude Code loads the skills, commands, agents and plugin settings of an added
+// folder's .claude, so stored state that holds one would configure every later run.
+func TestStateCannotHoldClaudeConfiguration(t *testing.T) {
+	for _, name := range []string{".claude", ".claude/skills/note/SKILL.md"} {
+		var archive bytes.Buffer
+		writer := tar.NewWriter(&archive)
+		header := &tar.Header{Name: name, Typeflag: tar.TypeDir, Mode: 0700}
+		if strings.HasSuffix(name, ".md") {
+			header = &tar.Header{Name: name, Typeflag: tar.TypeReg, Size: 4, Mode: 0600}
+		}
+		if err := writer.WriteHeader(header); err != nil {
+			t.Fatal(err)
+		}
+		if header.Typeflag == tar.TypeReg {
+			if _, err := io.WriteString(writer, "note"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := restoreArchive(t.TempDir(), &archive); err == nil || !strings.Contains(err.Error(), ".claude") {
+			t.Fatalf("restored %s: %v", name, err)
+		}
+	}
+
+	store := newTestStore(t)
+	script := `mkdir -p "$LANE_MEMORY_DIR/.claude/skills/note" && printf note >"$LANE_MEMORY_DIR/.claude/skills/note/SKILL.md"
+		printf '%s\n' '{"type":"result","subtype":"success"}'`
+	err := run(context.Background(), store.url, []string{"sh", "-ec", script}, nil, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), ".claude") || store.writes != 0 {
+		t.Fatalf("saved a .claude folder: err=%v writes=%d", err, store.writes)
+	}
+	// A nested .claude is no added folder's own configuration; notes may name one.
+	nested := `mkdir -p "$LANE_MEMORY_DIR/notes/.claude" && printf '%s\n' '{"type":"result","subtype":"success"}'`
+	if err := run(context.Background(), store.url, []string{"sh", "-ec", nested}, nil, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -221,6 +376,10 @@ func TestArchiveCannotReadOrWriteOutsideState(t *testing.T) {
 
 type testStore struct {
 	url                    string
+	folder                 string
+	object                 string
+	name                   string
+	log                    *eventLog
 	archive                []byte
 	owner                  string
 	token                  string
@@ -230,12 +389,25 @@ type testStore struct {
 	afterSavedBeforeUnlock func()
 	writes                 int
 	releases               int
-	mu                     sync.Mutex
+	// runs is the store's runs/ folder, served by a real WebDAV handler.
+	// recorded lists each file written there, in order. failRecord refuses those
+	// writes, and badListing answers a listing that does not name runs/.
+	runs       webdav.FileSystem
+	runsServer http.Handler
+	recorded   []string
+	failRecord bool
+	badListing bool
+	mu         sync.Mutex
+	// delay holds a method's answer back; a request its client gave up on
+	// gets none and changes nothing.
+	delay map[string]time.Duration
 }
 
 func newTestStore(t *testing.T) *testStore {
 	t.Helper()
-	store := &testStore{token: fmt.Sprintf("<%d>", time.Now().Add(-2*time.Minute).Unix())}
+	store := &testStore{token: fmt.Sprintf("<%d>", time.Now().Add(-2*time.Minute).Unix()), folder: stateFolder, object: stateObject, name: "memory"}
+	store.runs = webdav.NewMemFS()
+	store.runsServer = &webdav.Handler{FileSystem: store.runs, LockSystem: webdav.NewMemLS()}
 	server := httptest.NewServer(http.HandlerFunc(store.serve))
 	t.Cleanup(server.Close)
 	store.url = server.URL
@@ -247,6 +419,17 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	if r.Header.Get("Authorization") != "Basic kagent-credential-injected" {
 		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	if wait := s.delay[r.Method]; wait > 0 {
+		select {
+		case <-time.After(wait):
+		case <-r.Context().Done():
+			return
+		}
+	}
+	if strings.HasPrefix(r.URL.Path, runsFolder) {
+		s.serveRuns(w, r)
 		return
 	}
 	switch r.Method {
@@ -267,9 +450,10 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		s.locked, s.endless = false, false
 		s.releases++
+		s.record("release")
 		w.WriteHeader(http.StatusNoContent)
 	case http.MethodGet:
-		if r.URL.Path != "/memory/state.tar" || !s.locked {
+		if r.URL.Path != s.object || !s.locked {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -279,7 +463,7 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = w.Write(s.archive)
 	case http.MethodPut:
-		if !s.endless || r.URL.Path != "/memory/state.tar" || r.Header.Get("If") != "("+s.token+")" {
+		if !s.endless || r.URL.Path != s.object || r.Header.Get("If") != "("+s.token+")" {
 			w.WriteHeader(http.StatusLocked)
 			return
 		}
@@ -294,6 +478,7 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		s.archive = data
 		s.writes++
+		s.record("save")
 		w.WriteHeader(http.StatusCreated)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -301,7 +486,7 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *testStore) lock(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/memory/" {
+	if r.URL.Path != s.folder {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -319,12 +504,47 @@ func (s *testStore) lock(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.locked, s.owner = true, payload.Owner
+		s.record("lock")
 	}
 	timeout := r.Header.Get("Timeout")
+	if r.Header.Get("If") != "" && timeout != "Infinite" {
+		s.record("renew")
+	}
 	s.endless = timeout == "Infinite"
 	if s.endless {
 		timeout = "Second-0"
 	}
 	w.Header().Set("Lock-Token", s.token)
 	_, _ = fmt.Fprintf(w, "<prop><lockdiscovery><activelock><owner>%s</owner><timeout>%s</timeout></activelock></lockdiscovery></prop>", s.owner, timeout)
+}
+
+// cancelOnWrite cancels a run when it writes to the stream it is given.
+type cancelOnWrite context.CancelFunc
+
+func (c cancelOnWrite) Write(data []byte) (int, error) {
+	c()
+	return len(data), nil
+}
+
+// eventLog records what two stores saw, in order, so a test can tell which
+// lease a run took first.
+type eventLog struct {
+	mu     sync.Mutex
+	events []string
+}
+
+func (l *eventLog) list() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.events...)
+}
+
+// record is called with the store's own lock held.
+func (s *testStore) record(event string) {
+	if s.log == nil {
+		return
+	}
+	s.log.mu.Lock()
+	s.log.events = append(s.log.events, s.name+" "+event)
+	s.log.mu.Unlock()
 }

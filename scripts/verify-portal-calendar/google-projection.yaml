@@ -1,0 +1,26 @@
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: RUN_RESOURCE_NAME
+  namespace: business-site
+spec:
+  refreshPolicy: CreatedOnce
+  secretStoreRef:
+    name: openbao
+    kind: SecretStore
+  target:
+    name: RUN_RESOURCE_NAME
+    creationPolicy: Owner
+    template:
+      engineVersion: v2
+      data:
+        google-calendar.json: '{{ dict "calendarId" .calendar_id "serviceAccount" (mustFromJson .service_account_json) | mustToJson }}'
+  data:
+    - secretKey: calendar_id
+      remoteRef:
+        key: apps/business-site/portal-calendar-google
+        property: calendar-id
+    - secretKey: service_account_json
+      remoteRef:
+        key: apps/business-site/portal-calendar-google
+        property: service-account-json
