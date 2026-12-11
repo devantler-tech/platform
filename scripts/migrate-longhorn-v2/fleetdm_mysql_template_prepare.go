@@ -39,7 +39,7 @@ func qualifyFleetDMTemplatePlan(ctx context.Context, c client, cutover fleetDMCu
 	if err := sourceCurrent(ctx, c.run, source); err != nil {
 		return record, err
 	}
-	finished, err := readFinishedMigrationRun(ctx, c, cutover.AttemptRun, cutover.AttemptSource)
+	finished, err := readFinishedMigrationRun(ctx, c, cutover.AttemptRun, cutover.workflowSource())
 	if err != nil || finished.Attempt != 1 || finished.Conclusion != "success" {
 		return record, errors.Join(err, errFleetDMTemplateAdoption)
 	}

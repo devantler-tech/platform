@@ -4,9 +4,69 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestFleetDMTemplateAdoptionUsesTheCompletedWorkflowDispatchRevision(t *testing.T) {
+	record, _ := fleetDMPendingRecoveryFixture(t, "cutover-completed", "")
+	record.AttemptRun = "7100004"
+	record.AttemptSource = strings.Repeat("b", 40)
+	record.Rebind.Binding = benchmarkResource{Name: record.Rebind.Policy.Name, UID: "10000000-0000-0000-0000-000000000036"}
+	record.Rebind.Claim = benchmarkResource{Name: fleetDMMySQLClaim, Namespace: fleetDMNamespace, UID: "10000000-0000-0000-0000-000000000037"}
+	currentMain := strings.Repeat("c", 40)
+	dispatch := strings.Repeat("d", 40)
+	servingRead := errors.New("stop at the first serving-state read")
+
+	for _, trial := range []struct {
+		name, dispatchSource, runSource string
+		admitted                        bool
+	}{
+		{"ordinary cutover", "", record.AttemptSource, true},
+		{"rebound cutover", dispatch, dispatch, true},
+		{"wrong dispatch revision", dispatch, record.AttemptSource, false},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			cutover := record
+			cutover.AttemptDispatchSource = trial.dispatchSource
+			if !cutover.valid() {
+				t.Fatal("fixture must be a completed and owner-bound cutover")
+			}
+			c := client{
+				context: "admin@prod",
+				readProviderVolume: func(context.Context, string) (object, error) {
+					t.Fatal("provider inspection came before serving-state verification")
+					return nil, nil
+				},
+				run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+					if data != nil {
+						t.Fatalf("unexpected input before adoption qualification: %s %v", program, args)
+					}
+					switch {
+					case program == "git" && slices.Equal(args, []string{"ls-remote", "--exit-code", "https://github.com/devantler-tech/platform.git", "refs/heads/main"}):
+						return []byte(currentMain + "\trefs/heads/main\n"), nil
+					case program == "gh" && slices.Equal(args, []string{"api", "repos/devantler-tech/platform/actions/runs/7100004"}):
+						return json.Marshal(finishedMigrationRun{
+							ID: 7100004, Status: "completed", Conclusion: "success",
+							Source: trial.runSource, Branch: "main", Event: "workflow_dispatch", Attempt: 1,
+							Path: ".github/workflows/prepare-longhorn-v2-node.yaml",
+						})
+					case program == "kubectl" && slices.Contains(args, "get") && slices.Contains(args, fleetDMMySQLController):
+						return nil, servingRead
+					default:
+						t.Fatalf("unexpected command before adoption qualification: %s %v", program, args)
+						return nil, nil
+					}
+				},
+			}
+			_, err := qualifyFleetDMTemplatePlan(t.Context(), c, cutover, "7100005", currentMain, nil)
+			if errors.Is(err, servingRead) != trial.admitted || err == nil {
+				t.Fatalf("serving-state admission=%t, want %t (error: %v)", errors.Is(err, servingRead), trial.admitted, err)
+			}
+		})
+	}
+}
 
 func TestFleetDMTemplateAuthorizationRequiresTheProtectedMainWorkflowAndOneRun(t *testing.T) {
 	for _, trial := range []struct {
