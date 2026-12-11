@@ -1,20 +1,21 @@
 #!/usr/bin/env bash
-# Prove the kagent lane reaches its store's WebDAV methods through Substrate's egress gateway.
+# Prove a run reaches its role store's WebDAV methods through Substrate's egress gateway.
 #
-# A run reaches the lane store only through Substrate's egress gateway, agentgateway in AUTO mode.
+# A run reaches its role store only through Substrate's egress gateway, agentgateway in AUTO mode.
 # It decides whether a plaintext connection is HTTP from the connection's first bytes, and knows
 # only nine standard methods there (crates/agentgateway/src/proxy/gateway.rs, `METHODS`). A
 # PROPFIND, MKCOL, LOCK or UNLOCK that opens a connection is taken for opaque TCP and dropped, so the
 # lane's first full run stopped at its first store request with an empty reply. After that first
-# request the gateway parses every request on the connection as HTTP, whatever its method. The run
-# message therefore sends each WebDAV method through a `dav` helper that opens its connection with
-# an OPTIONS.
+# request the gateway parses every request on the connection as HTTP, whatever its method. So
+# lane-state, which takes a run's lease and restores and saves its memory, opens the connection of
+# each WebDAV method with an OPTIONS.
 #
 # This runs the gateway image Substrate deploys, with the AUTO bind Substrate configures for its
 # plaintext egress, in front of the store's own pinned rclone, and proves:
-# - a WebDAV method that opens a connection gets no reply at all, which is why the helper exists;
-# - the run message's own helper reaches PROPFIND, MKCOL, LOCK and UNLOCK through the gateway, with
-#   their real statuses, headers and bodies, and a standard PUT that carries the lease's token lands.
+# - a WebDAV method that opens a connection gets no reply at all, which is why lane-state sends an OPTIONS first;
+# - opened the same way, PROPFIND, MKCOL, LOCK and UNLOCK reach the store through the gateway, with
+#   their real statuses, headers and bodies, and a standard PUT that carries the lease's token lands;
+# - lane-state itself saves a run's memory through the gateway and restores it in a later run.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -59,19 +60,18 @@ chart="$(yq '.spec.ref.tag' "${root}/k8s/bases/infrastructure/substrate/oci-repo
 [[ "${chart}" == "${gateway_chart}" ]] ||
   fail "Substrate's chart is ${chart}, not ${gateway_chart}: pin the gateway image that chart deploys as atenet-egress here"
 
-# The run message's store address, header and helper, exactly as a run defines them.
-prompt="$(yq '.spec.template.spec.containers[] | select(.name == "schedule") | .env[] |
-  select(.name == "PROMPT") | .value' "${root}/k8s/providers/hetzner/apps/agent-schedules/job-schedule.yaml")"
-helper="$(grep -E '^ *(S=|A=|dav\(\) )' <<<"${prompt}" || true)"
-[[ "$(grep -c . <<<"${helper}")" == 3 ]] || fail "the run message does not define S, A and dav exactly once: ${helper}"
-[[ "${helper}" == *'S=http://lane-store.agentic-engineer.svc.cluster.local:8080'* ]] ||
-  fail 'the helper does not address the lane store'
-[[ "${helper}" == *"A='Authorization: Basic kagent-credential-injected'"* ]] ||
-  fail "the helper does not send the placeholder the store's egress policy replaces"
-[[ "${helper}" == *'-X OPTIONS'*'--next'* ]] || fail 'the helper does not open its connection with an OPTIONS'
-pattern='(<[?]xml [^`]*</D:lockinfo>)'
-[[ "${prompt}" =~ ${pattern} ]] || fail 'the run message gives no lock body'
-lockinfo="${BASH_REMATCH[1]}"
+# A run reaches its store through lane-state, which opens the connection of each WebDAV method it sends
+# with an OPTIONS. This helper does the same with curl, so each method's own reply shows what passes.
+grep -Fq 'opening, err := s.request(ctx, http.MethodOptions, "/", nil, nil)' \
+  "${root}/scripts/kagent-harness/cmd/lane-state/store.go" ||
+  fail 'lane-state no longer opens its WebDAV connections with an OPTIONS'
+A='Authorization: Basic kagent-credential-injected'
+dav() {
+  m=$1 p=$2
+  shift 2
+  curl -sS -o /dev/null -X OPTIONS -H "$A" "$S/" --next -sS -D - -X "$m" -H "$A" "$@" "$S/$p"
+}
+lockinfo='<lockinfo xmlns="DAV:"><lockscope><exclusive/></lockscope><locktype><write/></locktype><owner>OWNER</owner></lockinfo>'
 
 # The store's image and arguments, without the credential: the gateway's egress policy adds that,
 # and it has no part in which methods pass.
@@ -138,8 +138,7 @@ curl -sS --max-time 20 -o /dev/null -X PROPFIND -H 'Depth: 0' "${url}/" 2>"${wor
 [[ "${status}" == 52 ]] ||
   fail "a PROPFIND that opens a connection now gets a reply (curl ${status}): the gateway may pass WebDAV methods, so revisit the helper"
 
-# The run message's helper, pointed at this gateway in place of the cluster's. The helper reads S.
-eval "${helper}"
+# The helper, pointed at this gateway in place of the cluster's. The helper reads S.
 # shellcheck disable=SC2034
 S="${url}"
 # reply <name> <dav arguments...>: runs the helper, keeps its output as <name>, prints the status.
@@ -152,7 +151,7 @@ reply() {
 # header <name> <header>: one header of a kept reply.
 header() { awk -v h="$2" 'BEGIN {h = tolower(h) ":"} tolower(substr($0, 1, length(h))) == h {
   sub(/^[^:]*:[[:space:]]*/, ""); print; exit}' "${work}/$1"; }
-owner='agentic-engineer 2026-11-11T05:15:00Z 0123456789abcdef'
+owner='lane-0123456789abcdef0123456789abcdef'
 
 [[ "$(reply missing PROPFIND memory/ -H 'Depth: 0')" == 404 ]] || fail "PROPFIND of a missing memory/ did not answer 404: $(head -c 300 "${work}/missing")"
 [[ "$(reply created MKCOL memory/)" == 201 ]] || fail "MKCOL did not create memory/: $(head -c 300 "${work}/created")"

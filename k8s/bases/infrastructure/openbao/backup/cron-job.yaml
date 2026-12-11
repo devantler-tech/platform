@@ -15,7 +15,8 @@
 # mirror as the main container, so the upload only ever runs after a NEW
 # snapshot succeeded (containers in one pod run in parallel; init -> main
 # gives strict ordering). The mirror copies the PVC's snapshots to the
-# S3 backup target (Cloudflare R2 in prod, in-cluster MinIO locally) —
+# recovery bucket (the r2_recovery_bucket variable; Cloudflare R2 in prod,
+# with a credential of its own, in-cluster MinIO locally) —
 # Velero's file-system backup CANNOT carry this PVC off-cluster, because
 # FSB only backs up volumes mounted by RUNNING pods and nothing mounts
 # this PVC outside the CronJob's own brief run. Without the mirror, a
@@ -289,7 +290,7 @@ spec:
                   mc alias set backup "${r2_endpoint}" \
                     "$(cat /r2/access_key_id)" "$(cat /r2/secret_access_key)" \
                     > /dev/null 2>"$MC_CONFIG_DIR/error" || fail authentication
-                  remote="backup/${r2_bucket}/openbao-snapshots"
+                  remote="backup/${r2_recovery_bucket}/openbao-snapshots"
                   # Copy-only: never remove remote history because a local volume is empty.
                   mc mirror --overwrite /snapshots/ "$remote/" \
                     > /dev/null 2>"$MC_CONFIG_DIR/error" || fail upload

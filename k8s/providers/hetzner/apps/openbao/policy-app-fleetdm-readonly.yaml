@@ -1,0 +1,28 @@
+# Read access to FleetDM's own secrets, for its ExternalSecrets through the
+# shared `external-secrets` ClusterSecretStore role.
+#
+# Moved out of the vault-config Job (platform#7304). The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: app-fleetdm-readonly
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: app-fleetdm-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: app-fleetdm-readonly
+    policy: |
+      path "secret/data/apps/fleetdm/*" {
+        capabilities = ["read"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

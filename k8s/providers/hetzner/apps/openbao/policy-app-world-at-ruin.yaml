@@ -1,0 +1,31 @@
+# The private zone trial seeds and reads only its own admission key, through
+# the `app-world-at-ruin` role in the vault-config Job.
+#
+# Moved out of the vault-config Job (platform#7304). The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: app-world-at-ruin
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: app-world-at-ruin
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: app-world-at-ruin
+    policy: |
+      path "secret/data/apps/world-at-ruin/*" {
+        capabilities = ["create", "update", "read"]
+      }
+      path "secret/metadata/apps/world-at-ruin/*" {
+        capabilities = ["create", "update", "read"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

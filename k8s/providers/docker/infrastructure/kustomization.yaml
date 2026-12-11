@@ -30,6 +30,10 @@ resources:
   #   - ../../../bases/infrastructure/tracing-policies/     # Tetragon TracingPolicy — needs controllers/tetragon
   # OpenBao raft-snapshot backups (needs controllers/velero + minio):
   #   - ../../../bases/infrastructure/openbao/backup/
+  # Velero's repository Secret and its reader. Enable together with
+  # controllers/velero: without it Velero's `default` location stays
+  # unreachable and no backup runs.
+  #   - ../../../bases/infrastructure/velero/
   # KRO RGDs — Tenant (#1932) / WebApp (#1933) (needs controllers/kro):
   #   - ../../../bases/infrastructure/resource-graph-definitions/
 components:

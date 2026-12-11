@@ -327,6 +327,28 @@ func TestCommittedWebApp(t *testing.T) {
 				t.Fatalf("expected actual API validation refusal, not success or an operational error: %v", err)
 			}
 		}
+		t.Run("admits the extra company test credential files only for the runtime projection", func(t *testing.T) {
+			keys := []string{"disclosure", "portal-settings", "portal-client-secret", "portal-database-ca",
+				"smtp-username", "smtp-password", "portal-zitadel-token", "portal-stalwart-booking",
+				"portal-company-stripe-key", "portal-company-stripe-webhook-secret"}
+			items := make([]interface{}, len(keys))
+			for i, key := range keys {
+				items[i] = map[string]interface{}{"key": key, "path": key}
+			}
+			withProjection := func(secret string, selected []interface{}) *unstructured.Unstructured {
+				input := candidate()
+				projection := map[string]interface{}{"secretName": secret, "items": selected}
+				input.Object["spec"].(map[string]interface{})["secretProjections"] = []interface{}{projection}
+				return input
+			}
+			if err := admit(withProjection("business-site-runtime", items)); err != nil {
+				t.Fatal(err)
+			}
+			refused(t, withProjection("another-secret", items))
+			refused(t, withProjection("business-site-runtime", items[:9]))
+			items[8].(map[string]interface{})["path"] = "another-path"
+			refused(t, withProjection("business-site-runtime", items))
+		})
 		t.Run("omitted inputs keep effective defaults and no projection", func(t *testing.T) {
 			input := candidate()
 			spec := input.Object["spec"].(map[string]interface{})

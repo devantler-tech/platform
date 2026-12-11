@@ -4,6 +4,10 @@ Testkube exercises a running Platform component from a consumer entry point.
 GitHub Actions runs lint, manifest and policy validation, and Go and SMTP
 package tests in their repository CI jobs.
 
+The [Coroot infrastructure suite](../../scripts/tests/coroot-security-native/README.md)
+exercises dashboard persistence, native panel queries, and Chromium rendering
+against the released Coroot image in a disposable fixture.
+
 | Suite | Running system | Trigger |
 | --- | --- | --- |
 | [WebApp HTTP journey](../../k8s/bases/apps/tests/webapp) | A signed WebApp deployed by the real KRO controller in a disposable Kind cluster. The [HTTP suite](../e2e/webapp-smoke.sh) reaches the generated Kubernetes Service and opens the English and Danish company pages. It also checks the health response and the public app's refusal of the private path. | The WebApp job in [required CI](../../.github/workflows/ci.yaml). [Validate Main](../../.github/workflows/validate-main.yaml) reuses the successful report for the same merge-queue revision, and runs its own fixture when a report is unavailable. Run it independently from [WebApp End-to-End Tests](../../.github/workflows/testkube-webapp.yaml). |

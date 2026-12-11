@@ -64,7 +64,9 @@ rules:
                 {'matchName': 'sts.eu-central-1.amazonaws.com'},
                 {'matchName': 'iam.amazonaws.com'},
                 {'matchName': 'email.eu-central-1.amazonaws.com'},
-                {'matchName': 'api.ui.com'}
+                {'matchName': 'api.ui.com'},
+                {'matchName': 'healthchecks.io'},
+                {'matchName': 'api.anthropic.com'}
               ],
               'toPorts': [{'ports': [
                 {'port': '443', 'protocol': 'TCP'}
@@ -90,9 +92,29 @@ rules:
                   {'matchName': 'iam.amazonaws.com'},
                   {'matchName': 'email.eu-central-1.amazonaws.com'},
                   {'matchName': 'api.ui.com'},
+                  {'matchName': 'healthchecks.io'},
+                  {'matchName': 'api.anthropic.com'},
                   {'matchPattern': '*.cluster.local'}
                 ]}
               }]
+            },
+            {
+              'toEndpoints': [{'matchLabels': {
+                'k8s:io.kubernetes.pod.namespace': 'openbao',
+                'app.kubernetes.io/name': 'openbao'
+              }}],
+              'toPorts': [{'ports': [
+                {'port': '8200', 'protocol': 'TCP'}
+              ]}]
+            },
+            {
+              'toEndpoints': [{'matchLabels': {
+                'k8s:io.kubernetes.pod.namespace': 'umami',
+                'app.kubernetes.io/name': 'umami-primary'
+              }}],
+              'toPorts': [{'ports': [
+                {'port': '3000', 'protocol': 'TCP'}
+              ]}]
             }
           ]
         }

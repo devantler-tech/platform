@@ -34,7 +34,7 @@ spec:
             sizeLimit: 1Mi
       containers:
         - name: postgres-ready
-          image: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:bd21f0fc02b23e32e05f17102d6facd6c55c5fcde38687b2c1ccbeebd306788f
+          image: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:12865265f2a0f5bb63c3acd644bc8dc6c3bdf688e7c8a6cf77978d69bfbfca28
           imagePullPolicy: IfNotPresent
           command: ["/bin/sh", "-ec"]
           args:
