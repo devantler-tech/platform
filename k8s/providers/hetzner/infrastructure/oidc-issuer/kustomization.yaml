@@ -6,5 +6,3 @@ resources:
   - ../../../../bases/infrastructure/oidc-issuer
   - http-route.yaml
   - cilium-network-policy.yaml
-transformers:
-  - annotations-transformer-flux-handoff.yaml

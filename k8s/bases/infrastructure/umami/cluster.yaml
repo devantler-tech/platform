@@ -88,7 +88,8 @@ spec:
         # context (the app role cannot CREATE EXTENSION). Harmless if unused.
         - CREATE EXTENSION IF NOT EXISTS pgcrypto
   # OpenBao's Database secrets engine owns and rotates the `umami` role's password
-  # (external-secret-db-rotated.yaml + vault-config), and CNPG ENFORCES that same
+  # (external-secret-db-rotated.yaml; its static role is declared in
+  # providers/hetzner/apps/openbao/), and CNPG ENFORCES that same
   # value by declaring the OpenBao-synced `umami-db-rotated` Secret as the managed
   # role's passwordSecret. History of why enforcement (not abstinence) is needed:
   #   - 2026-06-03: with the default wiring (passwordSecret umami-db-app), CNPG
