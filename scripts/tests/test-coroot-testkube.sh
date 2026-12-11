@@ -5,6 +5,11 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 workflow=.github/workflows/validate-coroot-security-progress.yaml
 suite=k8s/bases/infrastructure/tests/coroot-security
 scope=$PWD/.github/scripts/scope-coroot-testkube.sh
+playwright_version=$(jq -er '.dependencies.playwright | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' "$suite/package.json")
+jq -e --arg version "$playwright_version" '
+  .packages["node_modules/playwright"].version == $version
+  and .packages["node_modules/playwright-core"].version == $version
+' "$suite/package-lock.json" >/dev/null
 
 cmp <(yq -N '.["on"].pull_request.paths[]' "$workflow") <(yq -N '.["on"].push.paths[]' "$workflow")
 for job in runtime-tools native-coroot; do
@@ -39,11 +44,14 @@ if [[ $(yq -N '.jobs["native-coroot"].steps[] | select(.uses | test("^kubeshop/s
 fi
 
 kubectl kustomize "$suite" | yq -N -o=json 'select(.kind == "TestWorkflow")' |
-  jq -es '
+  jq -es --arg version "$playwright_version" '
     length == 1 and (.[0] | .metadata.name == "platform-coroot-security-e2e"
       and (.spec.container.image | contains("@sha256:"))
+      and .spec.content.tarball == [{"url":"http://coroot-browser-fixture:18082/playwright.tar.gz","path":"/data/browser-tools"}]
       and [.spec.steps[] | select(.run != null) | .name] ==
         ["Check persisted dashboards through the Coroot API", "Render the dashboards in Chromium"]
+      and any(.spec.steps[]; .name == "Render the dashboards in Chromium"
+        and (.container.image | startswith("mcr.microsoft.com/playwright:v" + $version + "-noble@sha256:")))
       and any(.spec.steps[]; .condition == "always" and .artifacts.paths != null))
   ' >/dev/null
 test -z "$(yq -N '.jobs["runtime-tools"].steps[] | select(.uses | test("^kubeshop/setup-testkube@")) | .name' "$workflow")"

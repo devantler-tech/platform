@@ -20,6 +20,9 @@ spec:
         - k8s/bases/infrastructure/tests/coroot-security/
         - k8s/bases/infrastructure/coroot/components/security-progress/
       cone: false
+    tarball:
+      - url: http://coroot-browser-fixture:18082/playwright.tar.gz
+        path: /data/browser-tools
   container:
     image: docker.io/alpine/k8s:1.37.2@sha256:7a82aeefea3d554a43a8676b137f2b88bae6c1fe11c13862b191b3a086cc28c0
     workingDir: /data/repo
@@ -62,8 +65,6 @@ spec:
         env:
           - name: HOME
             value: /tmp
-          - name: PLAYWRIGHT_VERSION
-            value: "1.56.1"
         resources:
           requests:
             cpu: "250m"
