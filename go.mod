@@ -2,6 +2,8 @@ module github.com/devantler-tech/platform
 
 go 1.26.12
 
+toolchain go1.27.5
+
 require (
 	cel.dev/cel-go v0.33.4
 	github.com/blang/semver/v4 v4.0.0 // indirect
