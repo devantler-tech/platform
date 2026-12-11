@@ -20,6 +20,11 @@ type detachedV1Source struct {
 	Bytes         int64
 }
 
+type detachedV1SourceObjects struct {
+	pv, claim, volume, tickets object
+	pods, attachments          []object
+}
+
 func authorizeDetachedV1Source(getenv func(string) string) (string, error) {
 	confirmation := getenv("LONGHORN_V2_CONFIRM")
 	name, valid := strings.CutPrefix(confirmation, detachedV1SourceOperation+":pvc-")
@@ -128,7 +133,15 @@ func emptyDetachedV1Tickets(raw any) bool {
 }
 
 func (c client) readDetachedV1Source(ctx context.Context, pvName string) (detachedV1Source, error) {
-	var zero detachedV1Source
+	observed, err := c.readDetachedV1SourceObjects(ctx, pvName)
+	if err != nil {
+		return detachedV1Source{}, err
+	}
+	return bindDetachedV1Source(observed.pv, observed.claim, observed.volume, observed.tickets, observed.pods, observed.attachments)
+}
+
+func (c client) readDetachedV1SourceObjects(ctx context.Context, pvName string) (detachedV1SourceObjects, error) {
+	var zero detachedV1SourceObjects
 	pv, err := c.get(ctx, "persistentvolume", "", pvName, false)
 	if err != nil || text(pv, "metadata", "name") != pvName {
 		return zero, errDetachedV1Source
@@ -161,7 +174,7 @@ func (c client) readDetachedV1Source(ctx context.Context, pvName string) (detach
 			return zero, err
 		}
 	}
-	return bindDetachedV1Source(pv, claim, volume, tickets, pods, attachments)
+	return detachedV1SourceObjects{pv: pv, claim: claim, volume: volume, tickets: tickets, pods: pods, attachments: attachments}, nil
 }
 
 func (c client) observeDetachedV1Source(ctx context.Context, source, pvName string) (detachedV1Source, error) {

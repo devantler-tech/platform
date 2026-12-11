@@ -52,7 +52,8 @@ readonly org_id=178524219
 readonly platform_host='oidc.${domain}'
 readonly workload=system:serviceaccount:kagent-credentials:github-token-refresher
 readonly crossplane=system:serviceaccount:github-config:github-token-refresher
-readonly claude=system:serviceaccount:claude-credentials:github-token-refresher
+# The Claude lane's read-only token is retired: its refresher is no caller any more.
+readonly retired_claude=system:serviceaccount:claude-credentials:github-token-refresher
 readonly publisher=system:serviceaccount:observability:github-token-refresher
 
 # --- 1. Static wiring -------------------------------------------------------
@@ -126,7 +127,7 @@ rbac="${filters}[] | select(.name == \"envoy.filters.http.rbac\") | .typed_confi
 [[ "$(yq "${rbac} | .action" "${work}/shipped.yaml")" == ALLOW ]] || fail 'the caller check must be an allow list'
 # Pin every matcher, issuer and exact subject.
 allowed="$(yq -o=json -I=0 "[$rbac | .policies | to_entries[] | {\"policy\": .key, \"principals\": .value.principals}]" "$work/shipped.yaml" | jq -cS .)"
-expected="$(jq -cnS --arg org "$org_id" --arg agent "$workload" --arg claude "$claude" \
+expected="$(jq -cnS --arg org "$org_id" --arg agent "$workload" \
   --arg crossplane "$crossplane" --arg publisher "$publisher" '
   def principal($issuer; $claim; $exact): {sourced_metadata:{
     metadata_source:"DYNAMIC",metadata_matcher:{
@@ -134,7 +135,7 @@ expected="$(jq -cnS --arg org "$org_id" --arg agent "$workload" --arg claude "$c
     }
   }};
   [{policy:"devantler-tech-workflows",principals:[principal("github_actions";"repository_owner_id";$org)]},
-   {policy:"platform-workloads",principals:([$agent,$claude,$crossplane,$publisher] | map(principal("platform";"sub";.)))}]
+   {policy:"platform-workloads",principals:([$agent,$crossplane,$publisher] | map(principal("platform";"sub";.)))}]
 ')"
 [[ "$allowed" == "$expected" ]] || fail "the allowed callers changed: $allowed"
 
@@ -175,6 +176,9 @@ named_elsewhere() {
       -e k8s/clusters/prod/flux-kustomization-github-broker.yaml -e k8s/bases/infrastructure/openbao/config/job.yaml \
       -e k8s/bases/infrastructure/cluster-security-exceptions/github-broker-gate.yaml \
       -e k8s/bases/infrastructure/cluster-security-exceptions/kustomization.yaml \
+      -e k8s/providers/hetzner/apps/openbao/kustomization.yaml \
+      -e k8s/providers/hetzner/apps/openbao/auth-backend-role-github-broker.yaml \
+      -e k8s/providers/hetzner/apps/openbao/policy-infra-github-broker.yaml \
       -e k8s/bases/apps/tests/github-broker/kustomization.yaml \
       -e k8s/bases/apps/tests/github-broker/service-account.yaml \
       -e k8s/bases/apps/tests/github-broker/test-workflow.yaml || true
@@ -409,9 +413,7 @@ expect 200 admitted "the alert publisher's dedicated refresher" "$exchange" -H "
 expect 403 'RBAC: access denied' "the mail alert detector's service account" "$exchange" -H "$(workload_bearer '.sub = "system:serviceaccount:observability:cronjob-failure-alert"')"
 expect 200 admitted 'the named platform workload' "${exchange}" -H "$(workload_bearer .)"
 expect 200 admitted "Crossplane's named workload" "${exchange}" -H "$(workload_bearer ".sub = \"${crossplane}\"")"
-expect 200 admitted "the Claude lane's named workload" "${exchange}" -H "$(workload_bearer ".sub = \"${claude}\"")"
-expect 403 'RBAC: access denied' "the Claude lane's workload with a suffix" "${exchange}" -H "$(workload_bearer ".sub = \"${claude}-x\"")"
-expect 403 'RBAC: access denied' "the Claude lane's name in another namespace" "${exchange}" -H "$(workload_bearer '.sub = "system:serviceaccount:x-claude-credentials:github-token-refresher"')"
+expect 403 'RBAC: access denied' "the retired Claude lane's workload" "${exchange}" -H "$(workload_bearer ".sub = \"${retired_claude}\"")"
 expect 403 'RBAC: access denied' "another service account in Crossplane's namespace" "${exchange}" -H "$(workload_bearer '.sub = "system:serviceaccount:github-config:github-config"')"
 expect 403 'RBAC: access denied' "Crossplane's workload with a suffix" "${exchange}" -H "$(workload_bearer ".sub = \"${crossplane}-x\"")"
 expect 403 'RBAC: access denied' 'another service account in the same namespace' "${exchange}" -H "$(workload_bearer '.sub = "system:serviceaccount:kagent-credentials:default"')"

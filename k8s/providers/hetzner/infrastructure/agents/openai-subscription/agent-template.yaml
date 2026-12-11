@@ -1,0 +1,27 @@
+# What the OpenAI subscription's Agents are: the shared context, and the roles
+# from the agentic-engineering plugin's native package. kagent installs only the
+# skills listed: both roles and the procedures they load. The schedule's prompt
+# names the role of each run.
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: openai-subscription
+  namespace: agentic-engineer
+spec:
+  modelConfig:
+    name: openai-subscription
+  systemPromptFrom:
+    name: agent-context
+    key: system-prompt
+  plugins:
+    - source:
+        oci: ghcr.io/devantler-tech/platform-kagent-agentic-engineering-plugin@sha256:760d86be78d9b97e43f778e211a2f65f2eaac75b7659b0ac52063f0d4415efe9
+        path: opt/agent-plugins/agentic-engineering-native
+      skills:
+        - agentic-engineer
+        - agent-improver
+        - portfolio-maintenance
+        - product-engineering
+        - product-documentation
+        - self-improvement
+        - agent-improvement

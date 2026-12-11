@@ -1,0 +1,311 @@
+---
+# The proxy the agents' model traffic goes through, shared by the API lanes:
+# OpenAI's on port 8080, Anthropic's on 8081.
+#
+# Why a proxy: the lanes authenticate with workload identity federation, so no
+# API key exists. kagent's Substrate gateway injects a model credential from a
+# Secret, and a federated access token lives at most an hour. So each lane's
+# ModelConfig points the harness at this proxy: Envoy replaces the placeholder
+# credential the gateway sets with the provider's current federated token. The
+# token never enters the agent's sandbox, kagent or a Kubernetes Secret.
+#
+# refresh.sh runs beside Envoy once for each provider. The kubelet rotates the
+# provider's projected identity token at 80% of its lifetime; each rotated token
+# is exchanged once at the provider's token endpoint for an access token, which
+# is written atomically to the directory Envoy watches.
+# Do not use braced shell variables here: Flux substitutes them.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: model-proxy
+  namespace: kagent-credentials
+data:
+  refresh.sh: |
+    #!/bin/sh
+    # refresh.sh <openai|anthropic>: keeps /sds/<provider>.yaml holding the
+    # provider's current access token.
+    set -eu
+    provider=$1
+    case "$provider" in
+      openai | anthropic) ;;
+      *) echo "unknown provider: $provider" >&2; exit 1 ;;
+    esac
+    identity=/var/run/secrets/$provider.com/token
+    out=/sds/$provider.yaml
+    # write <token>: replaces the secret Envoy reads, atomically.
+    write() {
+      umask 077
+      printf 'resources:\n- "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret\n  name: %s-authorization\n  generic_secret:\n    secret:\n      inline_string: "Bearer %s"\n' "$provider" "$1" > "/sds/.$provider.yaml"
+      mv "/sds/.$provider.yaml" "$out"
+    }
+    # Envoy starts on a placeholder until the first exchange succeeds: the
+    # infrastructure layer waits for this pod, so a failed exchange must fail
+    # the model calls, never every production deploy.
+    [ -s "$out" ] || write unavailable
+    exchanged=""
+    while true; do
+      jwt=$(cat "$identity")
+      if [ "$jwt" != "$exchanged" ]; then
+        if [ "$provider" = openai ]; then
+          endpoint=https://auth.openai.com/oauth/token
+          body=$(jq -n --arg subject "$jwt" \
+            '{grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+              subject_token_type: "urn:ietf:params:oauth:token-type:jwt", subject_token: $subject,
+              identity_provider_id: env.OPENAI_IDENTITY_PROVIDER_ID,
+              service_account_id: env.OPENAI_SERVICE_ACCOUNT_ID}')
+        else
+          endpoint=https://api.anthropic.com/v1/oauth/token
+          body=$(jq -n --arg assertion "$jwt" \
+            '{grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: $assertion,
+              federation_rule_id: env.FEDERATION_RULE_ID, organization_id: env.ORGANIZATION_ID,
+              service_account_id: env.SERVICE_ACCOUNT_ID, workspace_id: env.WORKSPACE_ID}')
+        fi
+        attempt=0
+        while :; do
+          attempt=$((attempt + 1))
+          status=0
+          response=$(printf '%s' "$body" | curl -sS --max-time 30 -w '\n%{http_code}' \
+            -H 'content-type: application/json' --data-binary @- "$endpoint") || status=$?
+          code=$(printf '%s' "$response" | tail -n 1)
+          payload=$(printf '%s' "$response" | sed '$d')
+          if [ "$status" -eq 0 ] && [ "$code" = 200 ]; then
+            exchanged=$jwt
+            if token=$(printf '%s' "$payload" | jq -er .access_token); then
+              write "$token"
+              echo "exchanged a rotated identity token; access token valid for $(printf '%s' "$payload" | jq -r '.expires_in')s"
+            else
+              echo "token exchange answered HTTP 200 without an access token; waiting for the next rotation" >&2
+            fi
+            break
+          fi
+          echo "token exchange failed (curl $status, HTTP $code): $(printf '%s' "$payload" | jq -c '{error, error_description}' 2>/dev/null || true)" >&2
+          if [ "$provider" = anthropic ]; then
+            # Anthropic rejects a reused token ID, so any HTTP answer may have
+            # spent the token, and so may a connection that failed three times:
+            # wait for the next rotation.
+            if [ "$code" != 000 ] || [ "$attempt" -ge 3 ]; then
+              exchanged=$jwt
+              break
+            fi
+          else
+            # A complete 4xx answer other than a rate limit means OpenAI judged
+            # the token: wait for the next rotation rather than present it
+            # again. Anything else did not judge it, a connection that failed or
+            # broke off after the status line included, so the same token is
+            # tried again until it is judged or rotated.
+            if [ "$status" -eq 0 ] && [ "$code" != 429 ]; then
+              case "$code" in
+                4[0-9][0-9]) exchanged=$jwt; break ;;
+              esac
+            fi
+            [ "$attempt" -lt 3 ] || break
+          fi
+          sleep $((attempt * 10))
+        done
+      fi
+      sleep 30
+    done
+  envoy.yaml: |
+    # A file-based SDS secret needs a node identity, or Envoy exits at startup.
+    node:
+      id: model-proxy
+      cluster: model-proxy
+    static_resources:
+      listeners:
+        - name: openai
+          address:
+            socket_address: {address: 0.0.0.0, port_value: 8080}
+          filter_chains:
+            - filters:
+                - name: envoy.filters.network.http_connection_manager
+                  typed_config:
+                    "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                    stat_prefix: openai
+                    # Routes match the path as OpenAI resolves it: dot segments and
+                    # doubled slashes are resolved first, and an encoded slash is
+                    # refused, so no path reaches another endpoint with the token.
+                    normalize_path: true
+                    merge_slashes: true
+                    path_with_escaped_slashes_action: REJECT_REQUEST
+                    # Model responses stream for minutes.
+                    request_timeout: 0s
+                    stream_idle_timeout: 900s
+                    route_config:
+                      virtual_hosts:
+                        - name: openai
+                          domains: ["*"]
+                          # No header may choose another project or turn a model call
+                          # into another method.
+                          request_headers_to_remove:
+                            - openai-organization
+                            - openai-project
+                            - x-http-method-override
+                            - x-http-method
+                            - x-method-override
+                          # Only the model APIs carry the token: no file, batch,
+                          # fine-tuning or other endpoint of the project. The model
+                          # list and a model are only read, and a model call is only
+                          # made: a GET of the chat path would list stored chats.
+                          routes:
+                            - match:
+                                path: /v1/models
+                                headers: [{name: ":method", string_match: {exact: GET}}]
+                              route:
+                                cluster: openai
+                                host_rewrite_literal: api.openai.com
+                            - match:
+                                safe_regex: {regex: "/v1/models/[A-Za-z0-9._:-]+"}
+                                headers: [{name: ":method", string_match: {exact: GET}}]
+                              route:
+                                cluster: openai
+                                host_rewrite_literal: api.openai.com
+                            - match:
+                                path: /v1/responses
+                                headers: [{name: ":method", string_match: {exact: POST}}]
+                              route:
+                                cluster: openai
+                                host_rewrite_literal: api.openai.com
+                                timeout: 0s
+                                idle_timeout: 900s
+                            - match:
+                                path: /v1/responses/compact
+                                headers: [{name: ":method", string_match: {exact: POST}}]
+                              route:
+                                cluster: openai
+                                host_rewrite_literal: api.openai.com
+                                timeout: 0s
+                                idle_timeout: 900s
+                            - match:
+                                path: /v1/chat/completions
+                                headers: [{name: ":method", string_match: {exact: POST}}]
+                              route:
+                                cluster: openai
+                                host_rewrite_literal: api.openai.com
+                                timeout: 0s
+                                idle_timeout: 900s
+                            - match: {prefix: /}
+                              direct_response:
+                                status: 403
+                                body: {inline_string: "only the model APIs are proxied\n"}
+                    http_filters:
+                      - name: envoy.filters.http.credential_injector
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.credential_injector.v3.CredentialInjector
+                          overwrite: true
+                          credential:
+                            name: envoy.http.injected_credentials.generic
+                            typed_config:
+                              "@type": type.googleapis.com/envoy.extensions.http.injected_credentials.generic.v3.Generic
+                              header: Authorization
+                              credential:
+                                name: openai-authorization
+                                sds_config:
+                                  path_config_source:
+                                    path: /sds/openai.yaml
+                                    watched_directory: {path: /sds}
+                      - name: envoy.filters.http.router
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+        # Anthropic sends the federated token as `Authorization: Bearer`, while
+        # the gateway sets its placeholder as `x-api-key`: Envoy drops that and
+        # adds the token.
+        - name: anthropic
+          address:
+            socket_address: {address: 0.0.0.0, port_value: 8081}
+          filter_chains:
+            - filters:
+                - name: envoy.filters.network.http_connection_manager
+                  typed_config:
+                    "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                    stat_prefix: anthropic
+                    # Model responses stream for minutes.
+                    request_timeout: 0s
+                    stream_idle_timeout: 900s
+                    route_config:
+                      virtual_hosts:
+                        - name: anthropic
+                          domains: ["*"]
+                          request_headers_to_remove: [x-api-key]
+                          # Only the Messages API carries the token: a batch or
+                          # file job would outlive the trigger's per-run cap.
+                          routes:
+                            - match: {path: /v1/messages}
+                              route:
+                                cluster: anthropic
+                                host_rewrite_literal: api.anthropic.com
+                                timeout: 0s
+                                idle_timeout: 900s
+                            - match: {path: /v1/messages/count_tokens}
+                              route:
+                                cluster: anthropic
+                                host_rewrite_literal: api.anthropic.com
+                                timeout: 0s
+                                idle_timeout: 900s
+                            - match: {prefix: /}
+                              direct_response:
+                                status: 403
+                                body: {inline_string: "only the Messages API is proxied\n"}
+                    http_filters:
+                      - name: envoy.filters.http.credential_injector
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.credential_injector.v3.CredentialInjector
+                          overwrite: true
+                          credential:
+                            name: envoy.http.injected_credentials.generic
+                            typed_config:
+                              "@type": type.googleapis.com/envoy.extensions.http.injected_credentials.generic.v3.Generic
+                              header: Authorization
+                              credential:
+                                name: anthropic-authorization
+                                sds_config:
+                                  path_config_source:
+                                    path: /sds/anthropic.yaml
+                                    watched_directory: {path: /sds}
+                      - name: envoy.filters.http.router
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+      clusters:
+        - name: openai
+          type: LOGICAL_DNS
+          dns_lookup_family: V4_ONLY
+          connect_timeout: 10s
+          load_assignment:
+            cluster_name: openai
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address: {address: api.openai.com, port_value: 443}
+          transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+              sni: api.openai.com
+              common_tls_context:
+                validation_context:
+                  trusted_ca: {filename: /etc/ssl/certs/ca-certificates.crt}
+                  match_typed_subject_alt_names:
+                    - san_type: DNS
+                      matcher: {exact: api.openai.com}
+        - name: anthropic
+          type: LOGICAL_DNS
+          dns_lookup_family: V4_ONLY
+          connect_timeout: 10s
+          load_assignment:
+            cluster_name: anthropic
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address: {address: api.anthropic.com, port_value: 443}
+          transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+              sni: api.anthropic.com
+              common_tls_context:
+                validation_context:
+                  trusted_ca: {filename: /etc/ssl/certs/ca-certificates.crt}
+                  match_typed_subject_alt_names:
+                    - san_type: DNS
+                      matcher: {exact: api.anthropic.com}
