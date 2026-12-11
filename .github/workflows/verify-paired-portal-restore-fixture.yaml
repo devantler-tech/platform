@@ -289,7 +289,8 @@ jobs:
             "$image" --seed-paired-removal-fixture-projection=/run/fixture-journal.json
           rm -f -- "$writer"
           trap - EXIT
-          jq -n --slurpfile imported "${RUNNER_TEMP}/paired-fixture-import.json" --arg scope "$scope" +            '{import: $imported[0], journalScopeSha256: $scope}' |
+          jq -n --slurpfile imported "${RUNNER_TEMP}/paired-fixture-import.json" --arg scope "$scope" \
+            '{import: $imported[0], journalScopeSha256: $scope}' |
             "$verifier" --verify-paired-fixture-journal-reader
           jq -n --slurpfile imported "${RUNNER_TEMP}/paired-fixture-import.json" \
             --slurpfile identity "${RUNNER_TEMP}/paired-fixture-identity.json" \

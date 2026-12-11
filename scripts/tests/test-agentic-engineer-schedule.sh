@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# Prove the Agentic Engineer lane's schedule Job keeps kagent's scheduled run equal to its manifest.
+# Prove the agents' schedule Job keeps kagent's scheduled runs equal to its manifest.
 #
-# kagent keeps scheduled runs in its database, so the Job writes the daily run through kagent's
-# ScheduledRunService: it creates the schedule when it is missing, updates it when it differs,
-# leaves an equal one alone, and fails rather than guess when the schedules it finds are
-# ambiguous or a call fails. This runs the Job's real script under `sh`, against a stub `grpcurl`
-# that plays the API, and checks the manifest's decisions: a run has no time limit (maintainer
-# decision, 2026-11-09), Flux recreates the Job on every change, and kagent serves reflection.
+# kagent keeps scheduled runs in its database, so the Job writes each provider's runs through kagent's
+# ScheduledRunService: for every entry it creates the schedule when it is missing, updates it when it
+# differs, leaves an equal one alone, deletes a retired one, and fails rather than guess when the
+# schedules it finds are ambiguous or a call fails. This runs the Job's real script under `sh`, with
+# the environment the Job's own loop gives one of its entries, against a stub `grpcurl` that plays the
+# API, and checks the manifest's decisions: every schedule is the reviewed one, a run has no time
+# limit (maintainer decision, 2026-11-09), Flux recreates the Job on every change, and kagent serves
+# reflection.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 lane="${root}/k8s/providers/hetzner/apps/agent-schedules"
-job="${lane}/job-schedule.yaml"
+job="${lane}/job-schedule-agents.yaml"
 release="${root}/k8s/bases/infrastructure/kagent/helm-release-control-plane.yaml"
 work="$(mktemp -d)"
 completed=0
@@ -33,20 +35,18 @@ for tool in jq kubectl sh shellcheck yq; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
 
-container='.spec.template.spec.containers[] | select(.name == "schedule")'
-# env <name>: the literal value the manifest gives one environment variable.
-env_value() { yq "${container} | .env[] | select(.name == \"$1\") | .value" "${job}"; }
-
 kubectl kustomize "${lane}" >"${work}/manifests.yaml"
-job_name=agentic-engineer-schedule
-rendered_job="$(NAME="${job_name}" yq -o=json -I=0 \
+job_name=agent-schedules
+schedules_job="$(NAME="${job_name}" yq -o=json -I=0 \
   'select(.kind == "Job" and .metadata.name == strenv(NAME))' "${work}/manifests.yaml")"
-[[ "$(jq -cer '[.spec.template.spec.containers[] | select(.name == "schedule") | .command, .args]' <<<"${rendered_job}")" == '[["/bin/sh"],["/schedule/reconcile-schedule.sh"]]' ]] ||
-  fail 'the Job must run the shared schedule script'
-jq -e '.spec.template.spec.containers[] | select(.name == "schedule") |
-  any(.volumeMounts[]; .name == "schedule" and .mountPath == "/schedule" and .readOnly == true)' \
-  <<<"${rendered_job}" >/dev/null || fail 'the shared schedule script is not mounted read-only'
-config_map="$(jq -er '.spec.template.spec.volumes[] | select(.name == "schedule") | .configMap.name' <<<"${rendered_job}")"
+[[ "$(yq 'select(.kind == "Job") | .metadata.name' "${work}/manifests.yaml")" == "${job_name}" ]] ||
+  fail 'the lane has another schedule Job than the one for every provider'
+schedules_container="$(jq -cer '.spec.template.spec.containers[] | select(.name == "schedule")' <<<"${schedules_job}")"
+[[ "$(jq -c .command <<<"${schedules_container}")" == '["/bin/sh","-ec"]' ]] ||
+  fail 'the schedules Job does not run its entries with sh'
+jq -e 'any(.volumeMounts[]; .name == "schedule" and .mountPath == "/schedule" and .readOnly == true)' \
+  <<<"${schedules_container}" >/dev/null || fail 'the shared schedule script is not mounted read-only'
+config_map="$(jq -er '.spec.template.spec.volumes[] | select(.name == "schedule") | .configMap.name' <<<"${schedules_job}")"
 NAME="${config_map}" yq -r \
   'select(.kind == "ConfigMap" and .metadata.name == strenv(NAME) and .metadata.namespace == "agentic-engineer") |
   .data."reconcile-schedule.sh"' "${work}/manifests.yaml" >"${work}/schedule.sh"
@@ -63,6 +63,79 @@ changed_config_map="$(jq -er '.spec.template.spec.volumes[] | select(.name == "s
 [[ "${changed_config_map}" != "${config_map}" ]] ||
   fail 'a script change did not change the Job template'
 
+# The schedules Job gives each Agent one schedule named after it, with its own create request, names
+# the role in its prompt, and runs it with no time limit. Its loop
+# runs here as the Job runs it, with a stub in place of the shared script that records each entry's
+# environment.
+cat >"${work}/record-entry.sh" <<'STUB'
+set -eu
+jq -cn --arg name "$NAME" --arg agent "$AGENT_NAME" --arg namespace "$AGENT_NAMESPACE" \
+  --arg schedule "$SCHEDULE" --arg paused "$PAUSED" --arg zone "$TIME_ZONE" \
+  --arg timeout "$EXECUTION_TIMEOUT" --arg request "$REQUEST_ID" --arg prompt "$PROMPT" \
+  '{name:$name,agent:$agent,namespace:$namespace,schedule:$schedule,paused:$paused,zone:$zone,
+    timeout:$timeout,request:$request,prompt:$prompt}'
+STUB
+schedules_entrypoint="$(jq -er '.args[0]' <<<"${schedules_container}")"
+shellcheck -s sh - <<<"${schedules_entrypoint}"
+reconcile_path=/schedule/reconcile-schedule.sh
+[[ "${schedules_entrypoint}" == *"/bin/sh ${reconcile_path}"* ]] ||
+  fail 'the schedules Job does not run the shared schedule script'
+test_reconcile_path="\"\$TEST_RECONCILER\""
+schedules_entrypoint="${schedules_entrypoint//"${reconcile_path}"/"${test_reconcile_path}"}"
+schedules_environment=(JOB_UID=schedules-job-1 TEST_RECONCILER="${work}/record-entry.sh")
+for name in AGENT_NAMESPACE TIME_ZONE EXECUTION_TIMEOUT SCHEDULE_ENTRIES; do
+  value="$(jq -er --arg name "${name}" '.env[] | select(.name == $name).value' <<<"${schedules_container}")"
+  schedules_environment+=("${name}=${value}")
+done
+schedules_entries="$(env "${schedules_environment[@]}" sh -ec "${schedules_entrypoint}")"
+# The pace decides what each provider spends, so only the reviewed schedules pass.
+# shellcheck disable=SC2016 # The backticks are literal Markdown in the prompt.
+jq -es '
+  map([.name,.agent,.schedule,.paused]) == [
+    ["agentic-engineer-claude-api","agentic-engineer-claude-api","5 0 * * *","false"],
+    ["agent-improver-claude-api","agent-improver-claude-api","0 12 * * 1","false"],
+    ["agentic-engineer-claude-subscription","agentic-engineer-claude-subscription","50 */3 * * *","false"],
+    ["agent-improver-claude-subscription","agent-improver-claude-subscription","0 6,18 * * *","false"],
+    ["agentic-engineer-openai-api","agentic-engineer-openai-api","20 * * * *","false"],
+    ["agent-improver-openai-api","agent-improver-openai-api","0 1,7,13,19 * * *","false"],
+    ["agentic-engineer-openai-subscription","agentic-engineer-openai-subscription","35 1,4,7,10,13,16,19,22 * * *","false"],
+    ["agent-improver-openai-subscription","agent-improver-openai-subscription","5 3,15 * * *","false"]
+  ] and all(.[]; .name as $name | .agent as $agent |
+    (if ($agent | startswith("agent-improver-")) then "Agent Improver" else "Agentic Engineer" end) as $role |
+    (if ($agent | startswith("agent-improver-")) then "agent-improver" else "agentic-engineer" end) as $id |
+    .zone == "Europe/Copenhagen" and .namespace == "agentic-engineer" and
+    (.paused == "absent" or $name == $agent) and
+    .request == ("schedules-job-1-" + $name) and
+    (.timeout | test("^[0-9]+s$")) and (.timeout | rtrimstr("s") | tonumber) >= 31536000 and
+    (.prompt | contains("devantler-tech " + $role + ":") and contains("`" + $name + "`") and
+      contains("`" + $agent + "`") and contains("`" + $id + "`") and contains("LANE_MEMORY_DIR")))
+' <<<"${schedules_entries}" >/dev/null ||
+  fail "the schedules Job lost a schedule, its Agent, its name, its create request, its prompt or its unlimited run: ${schedules_entries}"
+jq -es 'map(.name) | length == (unique | length)' <<<"${schedules_entries}" >/dev/null ||
+  fail 'two schedules share a name'
+# Every Agent in the catalog has a schedule, and every schedule an Agent there.
+catalog_agents="$(kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents" |
+  yq -N 'select(.kind == "Agent" and .metadata.namespace == "agentic-engineer") | .metadata.name' | sort)"
+[[ -n "${catalog_agents}" ]] || fail 'the agents catalog renders no Agent'
+[[ "$(jq -r 'select(.paused != "absent") | .agent' <<<"${schedules_entries}" | sort)" == "${catalog_agents}" ]] ||
+  fail "the schedules and the catalog's Agents differ: ${catalog_agents//$'\n'/ }"
+# kagent requires five cron fields and a fixed IANA zone, and a schedule is paused, running or absent.
+jq -es 'all(.[]; (.schedule | test("^[^ ]+( [^ ]+){4}$")) and (.paused | IN("true", "false", "absent")) and
+  .zone != "" and .zone != "Local")' <<<"${schedules_entries}" >/dev/null ||
+  fail 'a schedule is not five cron fields, a fixed zone and a paused state kagent accepts'
+
+# The scenarios below run the shared script with one entry's environment from the Job's own loop.
+entry="$(jq -ce 'select(.name == "agentic-engineer-claude-api")' <<<"${schedules_entries}")" ||
+  fail 'the Job has no entry to run the scenarios with'
+scenario_name="$(jq -r .name <<<"${entry}")"
+scenario_agent="$(jq -r .agent <<<"${entry}")"
+# env_value <name>: the value the Job's loop gives that entry's script for one environment variable.
+env_value() {
+  jq -er --arg name "$1" '{NAME: .name, AGENT_NAMESPACE: .namespace, AGENT_NAME: .agent,
+    SCHEDULE: .schedule, TIME_ZONE: .zone, PAUSED: .paused, EXECUTION_TIMEOUT: .timeout,
+    PROMPT: .prompt}[$name] // error("no \($name)")' <<<"${entry}"
+}
+
 # The manifest's decisions.
 [[ -z "$(find "${lane}" -name '*.yaml' -exec grep -l '^kind: CronJob$' {} +)" ]] ||
   fail 'the lane still has a CronJob; kagent schedules the run'
@@ -77,18 +150,9 @@ timeout="$(env_value EXECUTION_TIMEOUT)"
 [[ "${timeout}" =~ ^[0-9]+s$ ]] || fail "the execution timeout ${timeout} is not a whole number of seconds"
 # kagent cancels a run at its deadline; a deadline under a year would be a run time limit.
 ((${timeout%s} >= 31536000)) || fail "the execution timeout ${timeout} would cut a run off"
-[[ "$(env_value PAUSED)" =~ ^(true|false)$ ]] || fail 'PAUSED is not a boolean'
-[[ "$(env_value SCHEDULE)" =~ ^[^[:space:]]+([[:space:]][^[:space:]]+){4}$ ]] ||
-  fail 'the schedule is not five cron fields, which kagent requires'
-# The pace decides what the lane spends, so only the reviewed one passes: 05:15 and 17:15 every day (the
-# monorepo's cadence guide, The kagent lane; #6834).
-[[ "$(env_value SCHEDULE)" == '15 5,17 * * *' ]] ||
-  fail "the schedule $(env_value SCHEDULE) is not the reviewed pace"
-[[ -n "$(env_value TIME_ZONE)" && "$(env_value TIME_ZONE)" != Local ]] ||
-  fail 'the time zone is not a fixed IANA zone, which kagent requires'
-request_id="$(yq "${container} | .env[] | select(.name == \"REQUEST_ID\") | .valueFrom.fieldRef.fieldPath" "${job}")"
-[[ "${request_id}" == "metadata.labels['batch.kubernetes.io/controller-uid']" ]] ||
-  fail 'the create request ID is not the Job uid, so a retried create could make a second schedule'
+job_uid="$(jq -r '.env[] | select(.name == "JOB_UID") | .valueFrom.fieldRef.fieldPath' <<<"${schedules_container}")"
+[[ "${job_uid}" == "metadata.labels['batch.kubernetes.io/controller-uid']" ]] ||
+  fail 'the create request IDs do not start with the Job uid, so a retried create could make a second schedule'
 [[ "$(yq '.spec.values.config.server.grpcReflection' "${release}")" == true ]] ||
   fail 'kagent does not serve gRPC reflection, which grpcurl needs to read its API'
 
@@ -105,20 +169,11 @@ method="${method##*/}"
 printf '%s\n' "$*" >>"${dir}/flags"
 printf '%s\n' "${method}" >>"${dir}/calls"
 jq -c . >>"${dir}/requests"
-if [[ "${STUB_REQUIRE_INVOCATION:-}" == 1 ]]; then
-  [[ "${KAGENT_INVOCATION_TOKEN:-}" == projected.token.fixture &&
-    " $* " == *' -expand-headers -rpc-header Authorization: Bearer ${KAGENT_INVOCATION_TOKEN} '* ]] ||
-    { printf '%s\n' 'missing scheduler workload authorization' >&2; exit 1; }
-fi
 case "${method}" in
-  GetCurrentUser)
-    [[ " $* " == *' -expand-headers '* && " $* " == *' -rpc-header Authorization: Bearer ${KAGENT_INVOCATION_TOKEN} '* ]]
-    [[ "${KAGENT_INVOCATION_TOKEN:-}" == projected.token.fixture ]]
-    reply="${dir}/user.json"
-    ;;
   ListScheduledRuns) reply="${dir}/list-$(grep -c '^ListScheduledRuns$' "${dir}/calls").json" ;;
   CreateScheduledRun) reply="${dir}/create.json" ;;
   UpdateScheduledRun) reply="${dir}/update.json" ;;
+  DeleteScheduledRun) reply="${dir}/delete.json" ;;
   GetTask)
     [[ " $* " == *' -H a2a-version:1.0 '* ]] || {
       printf 'missing A2A 1.0 protocol version\n' >&2
@@ -165,10 +220,10 @@ request() {
 }
 # scenario <name>: makes a scenario's directory and prints its path.
 scenario() { mkdir -p "${work}/$1" && printf '%s' "${work}/$1"; }
-# schedule <config>: a ScheduledRun as the API returns it, for the lane's agent.
+# schedule <config>: a ScheduledRun as the API returns it, for the scenarios' Agent.
 schedule() {
-  jq -cn --argjson config "$1" --arg id "${2:-run-1}" '{id: $id, creator: "admin@kagent.dev",
-    agent: {namespace: "agentic-engineer", name: "agentic-engineer"}, config: $config,
+  jq -cn --argjson config "$1" --arg id "${2:-run-1}" --arg agent "${scenario_agent}" '{id: $id, creator: "admin@kagent.dev",
+    agent: {namespace: "agentic-engineer", name: $agent}, config: $config,
     etag: "etag-1", nextExecutionTime: null}'
 }
 # reply <schedule>: a create or update reply carrying one schedule.
@@ -177,7 +232,7 @@ reply() { jq -c '{scheduledRun: .}' <<<"$1"; }
 # A missing schedule is created, once, with the manifest's config and the Job's request ID.
 dir="$(scenario missing)"
 printf '{"scheduledRuns":[],"page":{"nextPageToken":""}}' >"${dir}/list-1.json"
-want_placeholder='{"name":"agentic-engineer-daily"}'
+want_placeholder="$(jq -cn --arg name "${scenario_name}" '{name: $name}')"
 reply "$(schedule "${want_placeholder}")" >"${dir}/create.json"
 [[ "$(run missing)" == 0 ]] || fail "a missing schedule was not created: $(cat "${dir}/out")"
 [[ "$(calls missing CreateScheduledRun)" == 1 && "$(calls missing UpdateScheduledRun)" == 0 ]] ||
@@ -190,38 +245,10 @@ expected="$(jq -cn --arg name "$(env_value NAME)" --arg schedule "$(env_value SC
   '{name: $name, schedule: $schedule, timeZone: $timeZone, prompt: $prompt, paused: $paused,
     executionTimeout: $timeout}')"
 [[ "${want}" == "${expected}" ]] || fail "the created config is not the manifest's: ${want}"
-[[ "$(jq -c .agent <<<"${created}")" == '{"namespace":"agentic-engineer","name":"agentic-engineer"}' ]] ||
+[[ "$(jq -c .agent <<<"${created}")" == "$(jq -cn --arg name "${scenario_agent}" '{namespace: "agentic-engineer", name: $name}')" ]] ||
   fail "the schedule does not target the lane's agent: ${created}"
 [[ "$(jq -r .requestId <<<"${created}")" == job-uid-1 ]] || fail 'the create did not carry the Job uid'
 grep -q '^created scheduled run run-1: ' "${dir}/out" || fail "a create was not reported: $(cat "${dir}/out")"
-
-token_file="${work}/scheduler-token"
-printf '%s\n' 'projected.token.fixture' >"${token_file}"
-scheduler_user=system:serviceaccount:agentic-engineer:schedule
-dir="$(scenario workload-owner)"
-jq -cn --arg user "${scheduler_user}" '{claims:{username:$user}}' >"${dir}/user.json"
-printf '%s\n' '{"scheduledRuns":[]}' >"${dir}/list-1.json"
-reply "$(schedule "${want}")" >"${dir}/create.json"
-[[ "$(run workload-owner STUB_REQUIRE_INVOCATION=1 "KAGENT_TOKEN_FILE=${token_file}" \
-  "KAGENT_SCHEDULER_USER=${scheduler_user}")" == 0 ]] ||
-  fail "a verified scheduler could not reconcile its schedule: $(cat "${dir}/out")"
-[[ "$(calls workload-owner GetCurrentUser)" == 1 &&
-"$(head -n 1 "${dir}/calls")" == GetCurrentUser &&
-"$(calls workload-owner CreateScheduledRun)" == 1 ]] || fail 'the workload did not verify its identity before creating'
-! grep -Fq 'projected.token.fixture' "${dir}/flags" "${dir}/out" ||
-  fail 'the projected token reached the command arguments or output'
-
-dir="$(scenario wrong-workload-owner)"
-printf '%s\n' '{"claims":{"username":"different"}}' >"${dir}/user.json"
-[[ "$(run wrong-workload-owner STUB_REQUIRE_INVOCATION=1 "KAGENT_TOKEN_FILE=${token_file}" \
-  "KAGENT_SCHEDULER_USER=${scheduler_user}")" != 0 &&
-"$(calls wrong-workload-owner GetCurrentUser)" == 1 &&
-"$(calls wrong-workload-owner ListScheduledRuns)" == 0 ]] ||
-  fail 'a different caller was allowed to reconcile schedules'
-
-[[ "$(run workload-owner-no-token "KAGENT_SCHEDULER_USER=${scheduler_user}")" != 0 &&
-! -s "${work}/workload-owner-no-token/calls" ]] ||
-  fail 'the workload without a projected token fell back to the default caller'
 
 # An equal schedule is left alone.
 dir="$(scenario equal)"
@@ -238,8 +265,8 @@ JSON
 grep -q '^unchanged scheduled run run-1: ' "${dir}/out" || fail "an unchanged schedule was not reported: $(cat "${dir}/out")"
 [[ "$(request equal ListScheduledRunExecutions)" == '{"scheduledRunId":"run-1","page":{"limit":20}}' ]] ||
   fail 'the history read was not bounded to the reconciled schedule'
-sed -n 's/^Scheduler receipt //p' "${dir}/out" | jq -se '. == [{
-  schedule: "agentic-engineer-daily", scheduleId: "run-1", executionId: "native-1",
+sed -n 's/^Scheduler receipt //p' "${dir}/out" | jq -se --arg name "${scenario_name}" '. == [{
+  schedule: $name, scheduleId: "run-1", executionId: "native-1",
   scheduledTime: "2026-12-03T16:15:00Z", state: "SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED",
   completedAt: "2026-12-03T17:10:00Z", sessionId: "session-1", taskId: "task-1"
 }]' >/dev/null || fail 'the job did not report exactly the scheduled firing metadata'
@@ -252,7 +279,7 @@ dir="$(scenario history-unavailable)"
 cp "${work}/equal/list-1.json" "${dir}/list-1.json"
 printf 'fail' >"${dir}/executions.json"
 [[ "$(run history-unavailable)" == 0 ]] || fail 'the receipt read invalidated reconciliation'
-grep -q '^Scheduler history unavailable for agentic-engineer-daily$' "${dir}/out" ||
+grep -qx "Scheduler history unavailable for ${scenario_name}" "${dir}/out" ||
   fail 'the failed receipt read was not identified'
 ! grep -q '^Scheduler receipt ' "${dir}/out" || fail 'a failed read emitted a receipt'
 
@@ -261,7 +288,7 @@ dir="$(scenario history-foreign)"
 cp "${work}/equal/list-1.json" "${dir}/list-1.json"
 jq '.executions[0].scheduledRunId = "run-2"' "${work}/equal/executions.json" >"${dir}/executions.json"
 [[ "$(run history-foreign)" == 0 ]] || fail 'foreign history invalidated reconciliation'
-grep -q '^Scheduler history unavailable for agentic-engineer-daily$' "${dir}/out" ||
+grep -qx "Scheduler history unavailable for ${scenario_name}" "${dir}/out" ||
   fail 'the foreign history was not identified'
 ! grep -q '^Scheduler receipt ' "${dir}/out" || fail 'the job reported a firing from another schedule'
 
@@ -274,7 +301,7 @@ cat >"${dir}/task.json" <<'JSON'
 {"id":"task-1","contextId":"session-1","status":{"state":"TASK_STATE_FAILED","message":{"parts":[{"text":"API Error: 400 {\"error\":{\"details\":{\"error_code\":\"claude_code_version_too_old\"}}} private-task-result"}]}}}
 JSON
 [[ "$(run task-error)" == 0 ]] || fail 'the error read invalidated reconciliation'
-[[ "$(request task-error GetTask)" == '{"tenant":"agentic-engineer/agentic-engineer","id":"task-1","historyLength":0}' ]] ||
+[[ "$(request task-error GetTask)" == "{\"tenant\":\"agentic-engineer/${scenario_agent}\",\"id\":\"task-1\",\"historyLength\":0}" ]] ||
   fail 'the task read did not request exactly the linked task without its history'
 grep -q '^Scheduler task failure native-1: claude-client-version$' "${dir}/out" ||
   fail 'the native failure did not have the expected classification'
@@ -309,9 +336,18 @@ grep -q '^Scheduler task failure native-1: credit-or-spend-limit$' "${dir}/out" 
   fail 'the final provider message did not classify the generic task failure'
 ! grep -q 'private-provider-message' "${dir}/out" || fail 'the job logged provider message text'
 
+dir="$(scenario task-provider-credit-balance)"
+cp "${work}/task-error/list-1.json" "${work}/task-error/executions.json" "${dir}/"
+jq '.artifacts[-1].parts = [{"text":"Credit balance "},{"text":"is too low"}]' \
+  "${work}/task-provider-artifact/task.json" >"${dir}/task.json"
+[[ "$(run task-provider-credit-balance)" == 0 ]] || fail 'the credit failure invalidated reconciliation'
+grep -q '^Scheduler task failure native-1: credit-or-spend-limit$' "${dir}/out" ||
+  fail 'a plain Claude credit error was not classified'
+! grep -q 'Credit balance' "${dir}/out" || fail 'the job logged provider message text'
+
 dir="$(scenario task-ordinary-artifact)"
 cp "${work}/task-error/list-1.json" "${work}/task-error/executions.json" "${dir}/"
-jq '.artifacts[-1].parts[0].text = "Troubleshooting notes: claude_code_version_too_old"' \
+jq '.artifacts[-1].parts[0].text = "Troubleshooting notes: Credit balance is too low or claude_code_version_too_old"' \
   "${work}/task-provider-artifact/task.json" >"${dir}/task.json"
 [[ "$(run task-ordinary-artifact)" == 0 ]] || fail 'the ordinary artifact invalidated reconciliation'
 grep -q '^Scheduler task failure native-1: unclassified$' "${dir}/out" ||
@@ -381,11 +417,34 @@ dir="$(scenario duplicated)"
 jq -cn --argjson a "$(schedule "${want}")" --argjson b "$(schedule "${want}" run-3)" \
   '{scheduledRuns: [$a, $b], page: {nextPageToken: ""}}' >"${dir}/list-1.json"
 [[ "$(run duplicated)" == 1 ]] || fail "duplicate schedules did not fail the Job: $(cat "${dir}/out")"
-grep -q 'found 2 scheduled runs named agentic-engineer-daily' "${dir}/out" || fail 'duplicates were not named'
+grep -q "found 2 scheduled runs named ${scenario_name}" "${dir}/out" || fail 'duplicates were not named'
 dir="$(scenario foreign)"
 jq -c '.agent.name = "someone-else" | {scheduledRuns: [.], page: {nextPageToken: ""}}' \
   <<<"$(schedule "${want}")" >"${dir}/list-1.json"
 [[ "$(run foreign)" == 1 ]] || fail "a schedule for another agent did not fail the Job: $(cat "${dir}/out")"
+
+# A retired schedule is deleted by its id whatever Agent it targets, an absent one is left alone, and
+# two with its name fail without a write.
+dir="$(scenario retired)"
+jq -c '.agent.name = "replaced-agent" | {scheduledRuns: [.], page: {nextPageToken: ""}}' \
+  <<<"$(schedule "${want}" run-9)" >"${dir}/list-1.json"
+printf '{}' >"${dir}/delete.json"
+[[ "$(run retired PAUSED=absent)" == 0 ]] || fail "a retired schedule was not deleted: $(cat "${dir}/out")"
+[[ "$(calls retired DeleteScheduledRun)" == 1 && "$(request retired DeleteScheduledRun)" == '{"scheduledRunId":"run-9"}' ]] ||
+  fail "the retired schedule was not deleted exactly once by its id: $(request retired DeleteScheduledRun)"
+[[ "$(calls retired CreateScheduledRun)" == 0 && "$(calls retired UpdateScheduledRun)" == 0 ]] ||
+  fail 'a retired schedule was written'
+grep -qx "deleted scheduled run ${scenario_name}" "${dir}/out" || fail 'the deletion was not reported'
+dir="$(scenario retired-absent)"
+printf '{"scheduledRuns":[],"page":{"nextPageToken":""}}' >"${dir}/list-1.json"
+[[ "$(run retired-absent PAUSED=absent)" == 0 && "$(calls retired-absent DeleteScheduledRun)" == 0 &&
+"$(calls retired-absent CreateScheduledRun)" == 0 ]] || fail 'an absent retired schedule was written or failed'
+dir="$(scenario retired-duplicated)"
+cp "${work}/duplicated/list-1.json" "${dir}/list-1.json"
+[[ "$(run retired-duplicated PAUSED=absent)" == 1 && "$(calls retired-duplicated DeleteScheduledRun)" == 0 ]] ||
+  fail 'two retired schedules with one name were deleted or passed'
+printf 'fail' >"${work}/retired/delete.json"
+[[ "$(run retired PAUSED=absent)" != 0 ]] || fail 'a refused deletion did not fail the Job'
 
 # A failed call fails the Job: before a write, during one, and when a write returns no schedule.
 dir="$(scenario unreachable)"
@@ -416,79 +475,17 @@ done
 grep -Fq 'bash scripts/tests/test-agentic-engineer-schedule.sh' "${root}/.github/workflows/ci.yaml" ||
   fail 'CI does not run this test'
 
-# A paused subscription rollout gives each Claude task its own schedule and create request.
-claude_job="$(yq -o=json -I=0 'select(.kind == "Job" and .metadata.name == "claude-subscription-schedules")' "${work}/manifests.yaml")"
-claude_container="$(jq -cer '.spec.template.spec.containers[] | select(.name == "schedule")' <<<"${claude_job}")"
-jq -e --arg config "${config_map}" 'any(.spec.template.spec.volumes[]; .name == "schedule" and .configMap.name == $config)' \
-  <<<"${claude_job}" >/dev/null || fail 'the Claude Job does not use the shared schedule script'
-cat >"${work}/record-claude-entry.sh" <<'STUB'
-set -eu
-jq -cn --arg name "$NAME" --arg agent "$AGENT_NAME" --arg namespace "$AGENT_NAMESPACE" \
-  --arg schedule "$SCHEDULE" --argjson paused "$PAUSED" --arg zone "$TIME_ZONE" \
-  --arg request "$REQUEST_ID" --arg prompt "$PROMPT" \
-  '{name:$name,agent:$agent,namespace:$namespace,schedule:$schedule,paused:$paused,zone:$zone,request:$request,prompt:$prompt}'
-STUB
-claude_entrypoint="$(jq -er '.args[0]' <<<"${claude_container}")"
-shellcheck -s sh - <<<"${claude_entrypoint}"
-reconcile_path=/schedule/reconcile-schedule.sh
-test_reconcile_path="\"\$TEST_RECONCILER\""
-claude_entrypoint="${claude_entrypoint//"${reconcile_path}"/"${test_reconcile_path}"}"
-claude_environment=(JOB_UID=claude-job-1 TEST_RECONCILER="${work}/record-claude-entry.sh")
-for name in AGENT_NAMESPACE TIME_ZONE SCHEDULE_ENTRIES; do
-  value="$(jq -er --arg name "${name}" '.env[] | select(.name == $name).value' <<<"${claude_container}")"
-  claude_environment+=("${name}=${value}")
-done
-claude_entries="$(env "${claude_environment[@]}" sh -ec "${claude_entrypoint}")"
-jq -es '
-  map([.name,.agent,.schedule]) == [
-    ["claude-daily-ai-assistant","agentic-engineer-claude","50 * * * *"],
-    ["claude-agentic-engineer-2","agentic-engineer-claude","20 * * * *"],
-    ["claude-agent-improver","agent-improver-claude","0 0,6,12,18 * * *"]
-  ] and all(.[]; (.name | sub("^claude-"; "")) as $entry |
-    .paused and .zone == "Europe/Copenhagen" and .namespace == "agentic-engineer" and
-    (.request == ("claude-job-1-" + $entry)) and (.prompt | contains($entry)))
-' <<<"${claude_entries}" >/dev/null || fail 'the Claude Job changed a schedule, enabled a dispatch, or lost its task identity'
-
-# The approved API state checks use a separate paused schedule with the projected workload token.
+# Every schedule belongs to the one caller the Job uses: it mounts no Kubernetes token, and its
+# script sends no credential.
 jq -e '
   .spec.template.spec |
   .serviceAccountName == "schedule" and .automountServiceAccountToken == false and
-  any(.volumes[]; .name == "invocation-token" and
-    .projected.sources == [{serviceAccountToken:{audience:"kagent-invocation",expirationSeconds:600,path:"token"}}]) and
-  all(.initContainers[] | .volumeMounts[]?; .name != "invocation-token") and
-  all(.containers[] | select(.name != "api-state-canary") | .volumeMounts[]?; .name != "invocation-token") and
-  any(.containers[]; .name == "api-state-canary" and
-    any(.volumeMounts[]; .name == "invocation-token" and .mountPath == "/invocation" and .readOnly == true) and
-    (.env | map({key:.name,value:.value}) | from_entries |
-      .AGENT_NAME == "agent-improver-claude-api" and .PAUSED == "true" and
-      .TIME_ZONE == "UTC" and .EXECUTION_TIMEOUT == "180s" and
-      .KAGENT_TOKEN_FILE == "/invocation/token" and
-      .KAGENT_SCHEDULER_USER == "system:serviceaccount:agentic-engineer:schedule" and
-      .PROMPT == "Reply with CLAUDE_API_STATE_CANARY_OK exactly. Do not use any tools."))
-' <<<"${claude_job}" >/dev/null || fail 'the API canary is missing or can start without its projected scheduler identity'
-
-run_claude_probe() {
-  local entry="$1" directory="$2" command
-  # shellcheck disable=SC2016 # The Markdown code fences must stay literal.
-  command="$(jq -er --arg name "claude-${entry}" 'select(.name == $name).prompt' <<<"${claude_entries}" |
-    sed -n '/^```sh$/,/^```$/{ /^```/d; p; }')"
-  [[ -n "${command}" ]] || fail "${entry} is missing the state check"
-  LANE_MEMORY_DIR="${directory}" sh -ec "${command}"
-}
-
-mkdir "${work}/engineer-memory" "${work}/improver-memory"
-first="$(run_claude_probe daily-ai-assistant "${work}/engineer-memory")"
-grep -qx 'previous: none' <<<"${first}" || fail 'a new Engineer store reported an earlier run'
-witness="$(sed -n 's/^current: //p' <<<"${first}")"
-[[ "${witness}" =~ ^daily-ai-assistant\ [a-f0-9]{32}$ ]] || fail 'the first Engineer entry did not write its witness'
-second="$(run_claude_probe agentic-engineer-2 "${work}/engineer-memory")"
-grep -Fqx "previous: ${witness}" <<<"${second}" || fail 'the other Engineer entry did not read the previous witness'
-improver="$(run_claude_probe agent-improver "${work}/improver-memory")"
-grep -qx 'previous: none' <<<"${improver}" || fail 'the Improver reported the Engineer witness'
-improver_witness="$(sed -n 's/^current: //p' <<<"${improver}")"
-[[ "${improver_witness}" =~ ^agent-improver\ [a-f0-9]{32}$ ]] || fail 'the Improver did not write its witness'
-improver_next="$(run_claude_probe agent-improver "${work}/improver-memory")"
-grep -Fqx "previous: ${improver_witness}" <<<"${improver_next}" || fail 'the Improver did not read its own witness'
+  all(.volumes[]; has("projected") | not) and
+  ([.containers[].name] == ["schedule"])
+' <<<"${schedules_job}" >/dev/null || fail 'the schedules Job mounts a token or runs another container'
+! grep -Eiq 'KAGENT_TOKEN_FILE|KAGENT_SCHEDULER_USER|GetCurrentUser|expand-headers|rpc-header|reflect-header|Authorization|Bearer|X-User-Id' \
+  "${work}/schedule.sh" ||
+  fail 'the schedule script sends a credential or has a second caller identity'
 
 completed=1
 printf 'agentic-engineer schedule: PASS\n'

@@ -4,13 +4,11 @@ kind: Kustomization
 resources:
   - actual-budget/
   - ascoachingogvaner/
-  - data-product-controller/
   # Declarative GitHub org management: the devantler-tech/.github repo's deploy/
   # artifact (Crossplane managed resources) onboarded as a normal app/tenant.
   # Prod-only in practice (its Crossplane provider is Hetzner-only); the docker
   # provider deploys no apps, so it is naturally excluded from local clusters.
   - github-config/
   - homepage/
-  - umami/
   - wedding-app/
   - whoami/
