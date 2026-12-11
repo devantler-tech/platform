@@ -1,0 +1,12 @@
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: RemoteMCPServer
+metadata:
+  name: portfolio-schedule-memory
+  namespace: agentic-engineer
+spec:
+  description: Read and record approved operational notes shared by the scheduled portfolio agents.
+  url: https://portfolio-memory.internal-agents.${domain}/mcp
+  protocol: STREAMABLE_HTTP
+  actorJwt:
+    audiences: [portfolio-schedule-memory, kagent-agent-info]
