@@ -51,6 +51,20 @@ A verified run has one complete transfer for the exact claim and source Pod
 and observes the original writer still serving. Independent V2 restore and
 the writer handoff are separate migration steps.
 
+## Back up one OpenBao audit member
+
+Run the protected **Prepare Longhorn V2 Migration** workflow from `main`
+with operation `observe-openbao-audit-backup` and confirmation
+`observe-openbao-audit-backup:openbao-0`, selecting the member you intend
+to back up. The read checks the serving audit claim and its current member
+and returns a `confirmation` value on the `OPENBAO_AUDIT_BACKUP_SOURCE=OBSERVED`
+line.
+
+Run the workflow again with operation `backup-openbao-audit` and use that
+entire confirmation value. If the member or its storage changed, obtain a
+fresh observation. A successful backup verifies one audit transfer. An
+isolated restore and data readback are required before retiring any source.
+
 ## Retire a completed database recovery copy
 
 Select `customer-identity-db`, `umami-db` or `wedding-db` on protected

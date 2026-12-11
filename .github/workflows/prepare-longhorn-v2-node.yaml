@@ -116,6 +116,8 @@ name: Prepare Longhorn V2 Migration
             observe-lane-store-v2,
             backup-lane-store-v1,
             observe-openbao-audit-archive,
+            observe-openbao-audit-backup,
+            backup-openbao-audit,
             copy-codex-sign-in-v2,
           ]
       node:
@@ -495,6 +497,14 @@ jobs:
             backup-lane-store-v1)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^backup-lane-store-v1:[0-9a-f]{64}$ ]]
+              ;;
+            observe-openbao-audit-backup)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-openbao-audit-backup:openbao-[012]$ ]]
+              ;;
+            backup-openbao-audit)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^backup-openbao-audit:openbao-[012]:[0-9a-f]{64}$ ]]
               ;;
             retain-provider-source)
               existing_targets='(observability|openbao|kube-system|customer-identity|business-site)/[a-z0-9][-a-z0-9.]*'
