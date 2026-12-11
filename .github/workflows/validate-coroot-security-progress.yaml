@@ -19,6 +19,7 @@ name: Validate Coroot Security Progress
       - scripts/generate-coroot-security-config/**
       - scripts/check-kubescape-result-coverage.sh
       - tests/testkube/install-runner.sh
+      - tests/testkube/runner-values.yaml
       - k8s/providers/hetzner/infrastructure/kustomization.yaml
   push:
     branches: [main]
@@ -37,6 +38,7 @@ name: Validate Coroot Security Progress
       - scripts/generate-coroot-security-config/**
       - scripts/check-kubescape-result-coverage.sh
       - tests/testkube/install-runner.sh
+      - tests/testkube/runner-values.yaml
       - k8s/providers/hetzner/infrastructure/kustomization.yaml
   merge_group:
     types: [checks_requested]

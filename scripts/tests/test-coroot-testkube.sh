@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 workflow=.github/workflows/validate-coroot-security-progress.yaml
 suite=k8s/bases/infrastructure/tests/coroot-security
+runner_values=tests/testkube/runner-values.yaml
 scope=$PWD/.github/scripts/scope-coroot-testkube.sh
 playwright_version=$(jq -er '.dependencies.playwright | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' "$suite/package.json")
 jq -e --arg version "$playwright_version" '
@@ -19,8 +20,9 @@ done
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 git -C "$fixture" init --quiet
-mkdir -p "$fixture/$(dirname "$workflow")" "$fixture/$suite"
+mkdir -p "$fixture/$(dirname "$workflow")" "$fixture/$suite" "$fixture/$(dirname "$runner_values")"
 cp "$workflow" "$fixture/$workflow"
+cp "$runner_values" "$fixture/$runner_values"
 fixture_commit() {
   git -C "$fixture" add -- "$@"
   git -C "$fixture" -c user.name=Fixture -c user.email=fixture@example.invalid \
@@ -28,7 +30,7 @@ fixture_commit() {
   git -C "$fixture" rev-parse HEAD
 }
 scope_fixture() { (cd "$fixture" && bash "$scope" "$@"); }
-base=$(fixture_commit "$workflow")
+base=$(fixture_commit "$workflow" "$runner_values")
 touch "$fixture/README.md"
 unrelated=$(fixture_commit README.md)
 [[ $(scope_fixture "$base" "$unrelated") == 'relevant=false' ]]
@@ -37,6 +39,12 @@ touch "$fixture/$suite/browser-test.sh"
 relevant=$(fixture_commit "$suite/browser-test.sh")
 [[ $(scope_fixture "$base" "$relevant") == 'relevant=true' ]]
 [[ $(scope_fixture "$base" "$unrelated") == 'relevant=true' ]]
+printf '\n# Test fixture change\n' >>"$fixture/$runner_values"
+runner_update=$(fixture_commit "$runner_values")
+if [[ $(scope_fixture "$relevant" "$runner_update") != 'relevant=true' ]]; then
+  printf '%s\n' 'A Testkube runner values change must select the Coroot suite' >&2
+  exit 1
+fi
 
 if [[ $(yq -N '.jobs["native-coroot"].steps[] | select(.uses | test("^kubeshop/setup-testkube@[a-f0-9]{40}$")) | .name' "$workflow") != 'Set up the Testkube CLI' ]]; then
   printf '%s\n' 'The Coroot dashboard journey must run through the pinned Testkube setup action' >&2
