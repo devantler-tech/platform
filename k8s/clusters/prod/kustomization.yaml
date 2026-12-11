@@ -28,9 +28,7 @@ patches:
   # Prod has heavier components (Longhorn, Coroot's operator + ClickHouse +
   # Prometheus, etc.) that need more time to reconcile than the 3m base
   # timeout allows; adding margin gives the full chain
-  # (infrastructure-controllers → infrastructure → apps) room to complete
-  # within the ksail connection.timeout (35m). `apps` itself inherits the base
-  # 30m recovery window required by the retained Umami bootstrap Job.
+  # room to complete within the KSail connection timeout (35m).
   - patch: |
       apiVersion: kustomize.toolkit.fluxcd.io/v1
       kind: Kustomization
@@ -39,21 +37,6 @@ patches:
         namespace: flux-system
       spec:
         timeout: 25m
-  # The approved heartbeat handoff is production-only. Keep it last so it
-  # overrides the legacy cluster value, and require it rather than falling back.
-  - target:
-      group: kustomize.toolkit.fluxcd.io
-      version: v1
-      kind: Kustomization
-      name: infrastructure-controllers
-      namespace: flux-system
-    patch: |
-      - op: add
-        path: /spec/postBuild/substituteFrom/-
-        value:
-          kind: Secret
-          name: variables-heartbeat
-          optional: false
   - patch: |
       apiVersion: kustomize.toolkit.fluxcd.io/v1
       kind: Kustomization
@@ -61,7 +44,8 @@ patches:
         name: infrastructure
         namespace: flux-system
       spec:
-        timeout: 20m
+        # Give the retained Umami bootstrap Job its full recovery window.
+        timeout: 30m
   - target:
       group: kustomize.toolkit.fluxcd.io
       version: v1

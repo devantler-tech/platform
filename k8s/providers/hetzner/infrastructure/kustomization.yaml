@@ -3,15 +3,20 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../../bases/infrastructure/
+  - oidc-issuer/
   - fleetdm/
   # Production mail service, with its storage, DNS and Gateway routes.
   - stalwart/
+  # Production analytics, including its database and one-shot provisioning.
+  - umami/
   # Apply the OIDC-dependent release with the Gateway. Its namespace, signed
   # source, policy and route remain in controllers, which must finish first.
   - ../../../bases/infrastructure/ksail-operator/
   # The releases depend on the databases, certificates and secrets in this stage.
   - ../../../bases/infrastructure/substrate/
   - ../../../bases/infrastructure/kagent/
+  # Production-only controller and routes reconcile alongside the Gateway.
+  - ../../../bases/infrastructure/controllers/khoist/
   - agents/
   # Verify the copied sign-in with a separate Job that Flux can prune on rollback.
   - agents/codex-subscription/probe-v2/
@@ -124,6 +129,10 @@ resources:
   # are established first — see volume-snapshot-classes/longhorn.yaml. (hcloud
   # block storage has no snapshot support, so openbao stays on FSB.)
   - volume-snapshot-classes/
+  # Opt-in proof for user namespaces and Longhorn idmapped mounts (#2599).
+  # Enable for a bounded trial, capture the Job result, then remove the entry
+  # so its ephemeral PVC and Longhorn volume are garbage-collected.
+  # - longhorn-userns-smoke/
   # Prod-only over-provisioning ("spare room") buffer: the native Cluster
   # Autoscaler CapacityBuffer + its PodTemplate. KSail installs the CRD +
   # controller when ksail.prod.yaml's autoscaler.node.capacityBuffers: true is
@@ -182,6 +191,8 @@ components:
   - ../../../bases/components/helmrelease-drift-detection
   - ../../../bases/components/helmrelease-flux-defaults
   - ../../../bases/components/longhorn-v1-workload-headroom
+  # Remove after the temporary migration placement retires (#6432).
+  - ../../../bases/components/longhorn-v2-client-probe-headroom
 patches:
   # Temporary rollout headroom for the storage migration (#6073). This
   # single-writer metrics collector keeps its existing Recreate strategy.

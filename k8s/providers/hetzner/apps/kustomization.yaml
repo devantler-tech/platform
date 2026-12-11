@@ -9,9 +9,8 @@ resources:
   # The product owns deploy/documentation; this production-only tenant registers
   # the signed source and an identity limited to its DNS endpoint resources.
   - khoist-documentation/
-  # Fetch/verify the exact reviewed publication only; no tenant application.
+  # Business-site tenant registration, platform inputs, and isolated practice database.
   - business-site/
-  - business-site-preview/
   # Customer sign-in for the business-site portal (ZITADEL, business-site#302).
   - customer-identity/
   # Actual Budget on Longhorn V2 (#5809).
@@ -19,16 +18,31 @@ resources:
   # The GitHub token broker (octo-sts, devantler-tech/monorepo ADR 0020): a
   # third-party app, so production only (ADR 0016).
   - github-broker/
-  # The Secret that Crossplane's GitHub token refresher fills (#6606).
-  - github-config-token/
-  # The public token issuer's documents (ADR 0020, #6606): dark, with no route yet.
-  - oidc-issuer/
+  # Prod-only tenant: the Anthropic organization (workspaces, service accounts
+  # and federation), declared in devantler-tech/anthropic and reconciled by
+  # provider-anthropic, whose CRDs the infrastructure layer installs
+  # (providers/hetzner/apps/anthropic/).
+  - anthropic/
+  # Hetzner credentials for the GitHub configuration tenant (#6606).
+  - github-config/
+  # Prod-only tenant: the Healthchecks.io checks, declared in
+  # devantler-tech/healthchecks and reconciled by provider-healthchecks, whose
+  # CRDs the infrastructure layer installs (providers/hetzner/apps/healthchecks/).
+  - healthchecks/
   # Prod-only tenant: the UniFi network managed declaratively through Crossplane
   # Managed Resources (providers/hetzner/apps/unifi/). Lives in the hetzner apps
   # overlay because its provider and the controller API it reaches are
   # Hetzner-only. Reconciled by the shared `apps` Flux Kustomization like any
   # tenant.
   - unifi/
+  # OpenBao configuration as Crossplane managed resources (platform#7304),
+  # reconciled by upbound-provider-vault, whose CRDs the infrastructure layer
+  # installs. Prod-only, like the provider.
+  - openbao/
+  # Umami's teams, websites and logins as managed resources of
+  # devantler-tech-provider-umami, whose CRDs the infrastructure layer installs
+  # (monorepo#5328). Prod-only, like the provider.
+  - umami/
   # Prod-only tenant: AWS-as-code via the upbound Crossplane family providers
   # (providers/hetzner/apps/aws/ — platform#2325). Credential plumbing only for
   # now (namespace, SecretStore, bootstrap-IAM ExternalSecret, ProviderConfig);
@@ -38,72 +52,21 @@ resources:
   # Owner-only scripted zone trial; public packages need no registry credential fanout.
   - world-at-ruin/
   - agent-schedules/
-  # Default-off disposable proof for user namespaces + Longhorn idmapped mounts
-  # (platform#2599). Activate in a short-lived PR by uncommenting this resource,
-  # capture the completed Job's logs, then remove it again so its generic
-  # ephemeral PVC and Longhorn volume are garbage-collected.
-  # - userns-longhorn-smoke/
-  # Prod-only Coroot Postgres integrations for platform-owned databases:
-  # the Cluster patches below configure CNPG annotations, roles and extensions.
-  # Additive CiliumNetworkPolicies let only the observability cluster-agent
-  # scrape each database on 5432.
-  # coroot-db needs none — it is intra-namespace to the agent and already
-  # covered by the base allow-coroot policy. The wedding-app TENANT owns its own
-  # equivalent in its repo's deploy/ (cluster.yaml + networkpolicy.yaml), since
-  # tenant DB instrumentation is tenant self-description, not a platform patch.
-  - umami/cilium-network-policy.yaml
-  - umami/password-coroot-monitor.yaml
-  - umami/external-secret-coroot-monitor.yaml
 components:
   - ../../../bases/components/annotations-transformers
   # Platform-wide HelmRelease drift detection (mode: enabled) — see
   # bases/components/helmrelease-drift-detection.
   - ../../../bases/components/helmrelease-drift-detection
   - ../../../bases/components/helmrelease-flux-defaults
-  # Remove after the temporary migration placement retires (#6432).
-  - ../../../bases/components/longhorn-v2-client-probe-headroom
 # Strategic-merge patch files self-identify (apiVersion/kind/name/namespace), so
 # they need only a path — no redundant `target:` selector. JSON6902 patches have
 # no embedded identity and keep an explicit target.
 patches:
-  # Request a controlled CNPG rollout for the existing platform databases.
-  # Pod priority is immutable: CREATE admission alone cannot protect them.
-  - target:
-      group: postgresql.cnpg.io
-      kind: Cluster
-      name: umami-db
-    patch: |
-      - op: add
-        path: /spec/priorityClassName
-        value: hcloud-volume-workload
-      # CNPG 1.30.1 compares container environments, but not priorityClassName.
-      # This stable marker rolls every old template, regardless of creation time.
-      - op: add
-        path: /spec/env
-        value:
-          - name: PLATFORM_DATABASE_PRIORITY_CLASS
-            value: hcloud-volume-workload
   - path: wedding-app/patches/flux-kustomization-protect-wedding-db.yaml
-  # Prod-only Coroot Postgres integration for the in-repo CNPG DBs (strategic
-  # merge: inheritedMetadata scrape annotations + pg_stat_statements params).
-  # These self-identify, so no target.
-  - path: umami/patches/enable-coroot-monitoring.yaml
-  # umami's dedicated pg_monitor role is a JSON6902 append onto the existing
-  # managed.roles list (so it doesn't replace / desync the OpenBao-rotation enforcer); a
-  # JSON6902 patch has no embedded identity, so it keeps an explicit target.
-  - target:
-      group: postgresql.cnpg.io
-      version: v1
-      kind: Cluster
-      name: umami-db
-      namespace: umami
-    path: umami/patches/grant-pg-monitor.yaml
   # User namespaces (hostUsers: false) — enabled for the proven prod apps. These
   # namespace-label patches opt proven-stateless workloads into the
   # add-security-context Kyverno rule. Local/CI stays out, and so do stateful
-  # workloads apart from Actual Budget below; in mixed
-  # namespaces (umami) the rule itself excludes the
-  # CNPG database pods via their cnpg.io/cluster label.
+  # workloads apart from Actual Budget below.
   - path: whoami/patches/enable-user-namespaces.yaml
   - path: homepage/patches/enable-user-namespaces.yaml
   - target:

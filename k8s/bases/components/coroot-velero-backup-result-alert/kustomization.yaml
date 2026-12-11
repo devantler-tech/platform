@@ -1,0 +1,13 @@
+---
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+# Cross-controller alert bundle, like coroot-velero-maintenance-oom-alert. The
+# ServiceAccount, Secret and CronJob run in Coroot's observability namespace
+# while the Role and RoleBinding live in the Velero namespace. Consumers must
+# enable this component only when both bases are present.
+resources:
+  - service-account-velero-backup-result-alert.yaml
+  - secret-velero-backup-result-alert.yaml
+  - role-velero-backup-result-alert.yaml
+  - role-binding-velero-backup-result-alert.yaml
+  - cron-job-velero-backup-result-alert.yaml

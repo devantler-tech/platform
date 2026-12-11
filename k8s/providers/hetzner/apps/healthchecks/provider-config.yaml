@@ -1,0 +1,20 @@
+# Namespaced ProviderConfig (Crossplane v2): authenticates provider-healthchecks
+# against the Healthchecks.io project. The Checks in this namespace select it
+# with providerConfigRef {kind: ProviderConfig, name: healthchecks}. Applied by
+# the platform's `apps` Kustomization, alongside its credential ExternalSecret,
+# not by the tenant SA.
+#
+# spec.credentials.secretRef.namespace is required by the CRD even though a
+# namespaced ProviderConfig reads only from its own namespace.
+apiVersion: healthchecks.m.crossplane.io/v1alpha1
+kind: ProviderConfig
+metadata:
+  name: healthchecks
+  namespace: healthchecks
+spec:
+  credentials:
+    source: Secret
+    secretRef:
+      namespace: healthchecks
+      name: healthchecks-credentials
+      key: credentials

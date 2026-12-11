@@ -1,0 +1,94 @@
+# Each role's runs are read through the Kubernetes service proxy, at
+# .../proxy/runs/<path>, by the maintainer and by the lane's read-only cluster
+# view (run-reader in role-stores/). The reader sees only runs/: it mounts the
+# store's runs/ folder alone, so memory/ is not there to serve. The init
+# container makes the folder as the store's own user before the reader mounts
+# it, and moves aside to runs.displaced anything else found in its place, such
+# as a file or a link, which the reader could not mount or should not follow.
+# Both take the store's own rclone image (replacements in kustomization.yaml).
+# The reader has its own /tmp, so nothing the store keeps there is in its reach
+# either, and it looks again at a folder after ten seconds, so a new run shows.
+---
+- op: add
+  path: /spec/template/spec/initContainers
+  value:
+    - name: make-runs-folder
+      imagePullPolicy: IfNotPresent
+      command: ["/bin/sh", "-c"]
+      args:
+        - >-
+          set -e;
+          if [ -L /data/runs ] || { [ -e /data/runs ] && [ ! -d /data/runs ]; };
+          then mv /data/runs "$(mktemp -d /data/runs.displaced.XXXXXX)/"; fi;
+          mkdir -p /data/runs;
+          [ -d /data/runs ] && [ ! -L /data/runs ]
+      resources:
+        requests:
+          cpu: 5m
+          memory: 32Mi
+        limits:
+          cpu: 200m
+          memory: 128Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        runAsNonRoot: true
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      volumeMounts:
+        - name: data
+          mountPath: /data
+        - name: tmp
+          mountPath: /tmp
+- op: add
+  path: /spec/template/spec/containers/-
+  value:
+    name: reader
+    imagePullPolicy: IfNotPresent
+    args:
+      - serve
+      - http
+      - /data
+      - --addr=:8081
+      - --read-only
+      - --config=/tmp/rclone.conf
+      - --cache-dir=/tmp/cache
+      - --dir-cache-time=10s
+    ports:
+      - name: reader
+        containerPort: 8081
+        protocol: TCP
+    readinessProbe:
+      tcpSocket:
+        port: reader
+      periodSeconds: 10
+    livenessProbe:
+      tcpSocket:
+        port: reader
+      periodSeconds: 30
+    resources:
+      requests:
+        cpu: 5m
+        memory: 32Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+    securityContext:
+      allowPrivilegeEscalation: false
+      runAsNonRoot: true
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: [ALL]
+    volumeMounts:
+      - name: data
+        mountPath: /data/runs
+        subPath: runs
+        readOnly: true
+      - name: reader-tmp
+        mountPath: /tmp
+- op: add
+  path: /spec/template/spec/volumes/-
+  value:
+    name: reader-tmp
+    emptyDir:
+      sizeLimit: 64Mi
