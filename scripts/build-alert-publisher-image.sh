@@ -6,7 +6,12 @@ image="${1:?usage: build-alert-publisher-image.sh image-tag}"
 [[ $# == 1 && "$(uname -sm)" == 'Linux x86_64' ]]
 [[ "${GITHUB_SHA:?}" =~ ^[0-9a-f]{40}$ ]]
 export GOTOOLCHAIN=local GOWORK=off GOENV=off GOFLAGS=
-[[ "$(go env GOVERSION)" == "go$(awk '$1 == "go" { print $2 }' "$root/go.mod")" ]]
+expected_go="$(go -C "$root" mod edit -json |
+  jq -er 'if (.Toolchain // "") | startswith("go") then .Toolchain else "go" + .Go end')"
+if [[ "$(go env GOVERSION)" != "$expected_go" ]]; then
+  printf 'The alert publisher build requires %s from go.mod.\n' "$expected_go" >&2
+  exit 1
+fi
 export DOCKER_BUILDKIT=1
 
 packaged="$(mktemp -d "${RUNNER_TEMP:?}/alert-publisher-verify.XXXXXXXX")"
