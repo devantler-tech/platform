@@ -102,27 +102,22 @@ reduction in merge-queue latency. The merge-group Go suite, production validatio
 deployment and recovery remain mandatory. Compare hosted feedback and occupied
 runner time separately under #5495 after delivery.
 
-`Measure CI Runtime` compares settings on one immutable event revision.
-Run `measure-ci-runtime.yaml` on `main` with confirmation `measure current main`.
-Changes to that workflow also run the comparison as PR validation, before it is
-promoted. Both entrypoints check out the event's exact commit.
-It runs the existing complete Go suite with four and eight test workers, then
-the complete nine publication fixtures on one runner with two and four workers. Only one
-standard runner is used at a time; each arm has its own checkout and Go setup
-with cache restoration disabled, read-only contents permission, the approved native tools, and a finite
-30-minute job limit. The complete Go command retains its 20-minute deadline.
-The normal required CI and deployment jobs keep their existing commands.
+The completed worker-count experiment used one source revision and the same
+four-CPU runner image for all arms. The full Go test steps took 557 seconds
+with four test workers and 521 seconds with eight. The then-required publication
+fixtures took 601 seconds with two workers and 354 seconds with four.
+[Benchmark run](https://github.com/devantler-tech/platform/actions/runs/41444254391)
 
-Compare each suite's two arms only when source, runner image, architecture, CPU
-count and tool versions agree and both arms complete with the same test coverage.
-Check the benchmark's tool pins against current CI before interpreting the result.
-Keep failed, skipped or incomplete arms as adverse evidence, never a speedup.
-Logs retain Go's native JSON results, every publication fixture's own result,
-and the standard wall/user/system timing. A measured validation gain still
-requires separate comparable protected-pipeline and production verification
-under #5495; the experiment does not deploy anything. GitHub documents
-[manual dispatch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
-and [bounded matrix concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/run-job-variations).
+Use the protected workflow's own job and step timestamps to measure current CI.
+Compare successful merge-group runs with equivalent checks, runner types and tool
+versions. Track the initial runner wait, validation, the wait for the deployment
+turn and deployment separately. Measure overall elapsed time from run creation
+to the completion of the last job.
+
+```bash
+gh run view 48508650226 --repo devantler-tech/platform \
+  --json headSha,event,conclusion,createdAt,jobs
+```
 
 Successful protected run [41312932796](https://github.com/devantler-tech/platform/actions/runs/41312932796)
 spent 675 seconds in repository guards before deployment started. The seven
