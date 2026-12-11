@@ -75,7 +75,7 @@ func run(binary, scanner, advisory, web string) error {
 			netVersion = dep.Version
 		}
 	}
-	if revision != upstreamRevision || modified != "true" || netVersion != "v0.60.0" {
+	if revision != upstreamRevision || modified != "true" || netVersion != "v0.64.0" {
 		return errors.New("executable does not bind the reviewed patched release")
 	}
 	scanInfo, err := buildinfo.ReadFile(scanner)
