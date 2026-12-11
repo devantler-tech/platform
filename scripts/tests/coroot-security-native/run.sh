@@ -20,13 +20,14 @@ gateway=$(docker network inspect kind --format '{{json .IPAM.Config}}' | jq -er 
   | select(length == 1) | .[0]
 ')
 component="${root}/k8s/bases/infrastructure/coroot/components/security-progress"
+suite="${root}/k8s/bases/infrastructure/tests/coroot-security"
 artifacts="${NATIVE_ARTIFACT_DIR:?NATIVE_ARTIFACT_DIR is required}"
 mkdir -p "${artifacts}"
 artifacts="$(cd "${artifacts}" && pwd)"
 tmp="$(mktemp -d)"
 chmod 755 "${tmp}"
 prefix="coroot-native-$$"
-containers=("${prefix}-coroot" "${prefix}-prometheus" "${prefix}-metrics")
+containers=("${prefix}-coroot" "${prefix}-prometheus" "${prefix}-metrics" "${prefix}-playwright")
 cleanup() {
   result=$?
   trap - EXIT
@@ -55,7 +56,19 @@ docker image inspect "${COROOT_IMAGE}" --format '{{json .Config.Entrypoint}}' |
 docker image inspect "${COROOT_IMAGE}" "${PROMETHEUS_IMAGE}" "${SERVER_IMAGE}" \
   --format '{{json .RepoDigests}}' >"${artifacts}/image-digests.jsonl"
 
-mkdir "${tmp}/metrics"
+mkdir "${tmp}/metrics" "${tmp}/playwright"
+for package in playwright playwright-core; do
+  curl --disable --proto '=https' --fail --silent --show-error --max-time 30 \
+    --retry 4 --retry-all-errors --retry-max-time 120 \
+    "https://registry.npmjs.org/$package/-/$package-1.56.1.tgz" -o "$tmp/playwright/$package.tgz"
+done
+(cd "$tmp/playwright" && sha512sum --check "$suite/playwright-packages.sha512")
+chmod 755 "$tmp/playwright"
+chmod 644 "$tmp/playwright/playwright.tgz" "$tmp/playwright/playwright-core.tgz"
+docker run --detach --name "${prefix}-playwright" --network host --read-only --user 65532:65532 \
+  --volume "$tmp/playwright:/playwright:ro" "$SERVER_IMAGE" \
+  httpd -f -p "$gateway:18082" -h /playwright >/dev/null
+
 sed "s/@SNAPSHOT_TIMESTAMP@/$(date +%s)/g" \
   "${root}/scripts/tests/coroot-security-native/synthetic.prom" >"${tmp}/metrics/metrics"
 cat >"${tmp}/prometheus.yml" <<'YAML'
@@ -132,6 +145,9 @@ spec:
     - name: http
       port: 18080
       targetPort: 18080
+    - name: playwright
+      port: 18082
+      targetPort: 18082
 ---
 apiVersion: discovery.k8s.io/v1
 kind: EndpointSlice
@@ -145,12 +161,15 @@ ports:
   - name: http
     port: 18080
     protocol: TCP
+  - name: playwright
+    port: 18082
+    protocol: TCP
 endpoints:
   - addresses: ["$gateway"]
     conditions:
       ready: true
 RELAY
-"${kube[@]}" apply -k "$root/k8s/bases/infrastructure/tests/coroot-security"
+"${kube[@]}" apply -k "$suite"
 testkube run testworkflow platform-coroot-security-e2e --namespace testkube --watch \
   --tag "git-sha=$GITHUB_SHA" --config "revision=$GITHUB_SHA" \
   --download-artifacts --download-dir "$artifacts/suite"

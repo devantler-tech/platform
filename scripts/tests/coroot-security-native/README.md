@@ -7,7 +7,11 @@ a synthetic metrics server. The
 provisions the versioned dashboard definitions twice, checks persisted configurations and
 an unrelated dashboard, queries every panel through Coroot using the same
 five-minute relative time range as the browser, and captures all
-three real browser pages with the pinned Playwright CLI. HAR files verify the
+three real browser pages with the pinned Playwright CLI. The hosted runner
+fetches both Playwright packages and serves the checksum-verified archives
+on the disposable Kind bridge. The browser step verifies them again before
+loading the CLI, so it only needs the fixture Service for package downloads.
+HAR files verify the
 page's panel requests returned HTTP 200. A diagnostic screenshot, full HAR and
 Playwright protocol log (kept out of public stdout)
 are captured before the first strict canvas wait, preserving evidence even if
@@ -49,8 +53,9 @@ Sources checked for the exact runtime contract:
 - [Playwright 1.56.1 CLI](https://github.com/microsoft/playwright/blob/v1.56.1/packages/playwright-core/src/cli/program.ts)
 - [Pinned Playwright registry metadata](https://registry.npmjs.org/playwright/1.56.1)
 
-Coroot binds port `18080` on the disposable Kind Docker bridge. The
-TestWorkflow reaches it through a Service in the runner namespace.
+Coroot and the Playwright archives bind ports `18080` and `18082` on the
+disposable Kind Docker bridge. The TestWorkflow reaches them through a
+Service in the runner namespace.
 Prometheus and the synthetic metrics endpoint bind to the hosted runner's
 loopback. Coroot usage statistics and update checks are disabled. The workflow
 removes the fixture containers, temporary files, and cluster. It retains

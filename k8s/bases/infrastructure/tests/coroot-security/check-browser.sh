@@ -6,6 +6,24 @@ artifacts=${NATIVE_ARTIFACT_DIR:?NATIVE_ARTIFACT_DIR is required}
 base=http://coroot-browser-fixture:18080
 pid=$(cat "$artifacts/project.txt")
 [[ -n "$pid" && -s "$artifacts/browser-plan.tsv" ]]
+suite=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+cli_dir=$(mktemp -d)
+trap 'rm -rf "$cli_dir"' EXIT
+
+# The hosted runner provides the reviewed packages through the fixture Service.
+# Verify both archives before extracting anything into the browser container.
+for package in playwright playwright-core; do
+  curl --disable --noproxy '*' --fail --silent --show-error --max-time 30 \
+    "http://coroot-browser-fixture:18082/$package.tgz" -o "$cli_dir/$package.tgz"
+done
+(cd "$cli_dir" && sha512sum --check "$suite/playwright-packages.sha512")
+for package in playwright playwright-core; do
+  mkdir -p "$cli_dir/node_modules/$package"
+  tar -xzf "$cli_dir/$package.tgz" --strip-components=1 -C "$cli_dir/node_modules/$package"
+done
+playwright=(node "$cli_dir/node_modules/playwright/cli.js")
+[[ "$("${playwright[@]}" --version)" == "Version $PLAYWRIGHT_VERSION" ]]
+
 while IFS=$'\t' read -r dashboard_index id panel_count name; do
   screenshot="${artifacts}/dashboard-${dashboard_index}.png"
   har="${artifacts}/dashboard-${dashboard_index}.har"
@@ -13,7 +31,7 @@ while IFS=$'\t' read -r dashboard_index id panel_count name; do
   # actual rendered page and its full network evidence first, so a frontend
   # failure can be diagnosed without weakening the canvas requirement below.
   if [ "${dashboard_index}" = 1 ]; then
-    DEBUG=pw:protocol npx --yes "playwright@${PLAYWRIGHT_VERSION}" screenshot --browser chromium \
+    DEBUG=pw:protocol "${playwright[@]}" screenshot --browser chromium \
       --lang en-US --viewport-size '1600,1200' --full-page --timeout 30000 --wait-for-timeout 10000 \
       --save-har "${artifacts}/dashboard-1-diagnostic.har" \
       "${base}/p/${pid}/dashboards/${id}?from=now-5m&to=now" \
@@ -21,7 +39,7 @@ while IFS=$'\t' read -r dashboard_index id panel_count name; do
   fi
   # CLI only: no authored browser JavaScript and no local desktop automation.
   # The hosted runner's en-US@posix default is not a valid Intl language tag.
-  npx --yes "playwright@${PLAYWRIGHT_VERSION}" screenshot --browser chromium \
+  "${playwright[@]}" screenshot --browser chromium \
     --lang en-US --viewport-size '1600,1200' --full-page --timeout 60000 \
     --wait-for-selector '.dashboard .grid-stack-item canvas' --wait-for-timeout 5000 \
     --save-har "${har}" --save-har-glob '**/api/project/**' \
