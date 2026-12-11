@@ -1,5 +1,5 @@
-# Lets the aws tenant's own ServiceAccount (apps/aws/) read its bootstrap IAM
-# access key, and nothing else.
+# Lets the mail drift check's ServiceAccount read its key, and nothing else:
+# no default policy.
 #
 # Moved out of the vault-config Job (monorepo#5328). The external name adopts
 # the role the Job wrote, and Delete is left out of the management policies,
@@ -7,10 +7,12 @@
 apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
 kind: AuthBackendRole
 metadata:
-  name: aws
+  name: email-drift-check
   namespace: openbao
   annotations:
-    crossplane.io/external-name: auth/kubernetes/role/aws
+    # Keep this object while Flux transfers it to the infrastructure tenant stage.
+    kustomize.toolkit.fluxcd.io/prune: disabled
+    crossplane.io/external-name: auth/kubernetes/role/email-drift-check
 spec:
   managementPolicies:
     - Observe
@@ -19,14 +21,16 @@ spec:
     - LateInitialize
   forProvider:
     backend: kubernetes
-    roleName: aws
+    roleName: email-drift-check
     boundServiceAccountNames:
-      - aws
+      - private-mail-drift-check
     boundServiceAccountNamespaces:
-      - aws
+      - private-mail
     tokenPolicies:
-      - infra-aws-readonly
+      - infra-email-drift-readonly
     tokenTtl: 3600
+    tokenMaxTtl: 3600
+    tokenNoDefaultPolicy: true
   providerConfigRef:
     kind: ProviderConfig
     name: default

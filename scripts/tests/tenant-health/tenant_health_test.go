@@ -87,6 +87,49 @@ func tenantStageResources(t *testing.T, spec map[string]any) []map[string]any {
 	return render(t, filepath.Join("k8s", path))
 }
 
+func TestInfrastructureTenantCredentialsMustReconcile(t *testing.T) {
+	spec := tenantStage(t, "infrastructure-tenants")
+	resources := tenantStageResources(t, spec)
+	for _, check := range []struct {
+		apiGroup, kind, namespace, name string
+	}{
+		{"external-secrets.io", "ExternalSecret", "openbao", "crossplane-provider-vault"},
+		{"external-secrets.io", "SecretStore", "aws", "openbao"},
+		{"external-secrets.io", "SecretStore", "unifi", "openbao"},
+		{"external-secrets.io", "PushSecret", "aws", "email-smtp-credentials"},
+		{"kubernetes.vault.m.upbound.io", "AuthBackendRole", "openbao", "email-storage"},
+		{"vault.vault.m.upbound.io", "Policy", "openbao", "infra-email-storage-readonly"},
+	} {
+		t.Run(check.kind+"/"+check.namespace+"/"+check.name, func(t *testing.T) {
+			for _, object := range resources {
+				metadata, _ := object["metadata"].(map[string]any)
+				if group(object["apiVersion"]) != check.apiGroup || object["kind"] != check.kind ||
+					metadata["namespace"] != check.namespace || metadata["name"] != check.name {
+					continue
+				}
+				pending := map[string]any{"status": map[string]any{}}
+				if result := healthOf(t, spec, check.apiGroup, check.kind, pending); result != "InProgress" {
+					t.Errorf("before the controller reports status: got %s, want InProgress", result)
+				}
+				unready := map[string]any{"status": map[string]any{
+					"conditions": []any{map[string]any{"type": "Ready", "status": "False"}},
+				}}
+				if result := healthOf(t, spec, check.apiGroup, check.kind, unready); result != "InProgress" {
+					t.Errorf("with Ready=False: got %s, want InProgress", result)
+				}
+				ready := map[string]any{"status": map[string]any{
+					"conditions": []any{map[string]any{"type": "Ready", "status": "True"}},
+				}}
+				if result := healthOf(t, spec, check.apiGroup, check.kind, ready); result != "Current" {
+					t.Errorf("with Ready=True: got %s, want Current", result)
+				}
+				return
+			}
+			t.Fatal("the infrastructure tenant stage must render this prerequisite")
+		})
+	}
+}
+
 // healthOf evaluates the stage's health expressions for one object the way Flux does:
 // inProgress, then failed, then current; the first that holds decides.
 func healthOf(t *testing.T, spec map[string]any, apiGroup, kind string, object map[string]any) string {

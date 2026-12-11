@@ -34,8 +34,8 @@ Broadening coverage (VLANs/WLANs/firewall) and a cross-resource reference for
 | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | Provider install (prod): `Provider` + `DeploymentRuntimeConfig` + `ManagedResourceActivationPolicy`                                                       | `k8s/bases/infrastructure/crossplane/` |
 | Tenant (ns, SA/RBAC, netpol, namespaced `SecretStore`, `ProviderConfig`, credential + WireGuard `ExternalSecret`s, `OCIRepository`, Flux `Kustomization`) | `k8s/bases/infrastructure/tenants/unifi/` |
-| OpenBao read policy (`infra-unifi-readonly`), as a Crossplane `Policy`                                                                                    | `k8s/providers/hetzner/apps/openbao/`              |
-| Dedicated `unifi` auth role, as a Crossplane `AuthBackendRole`                                                                                            | `k8s/providers/hetzner/apps/openbao/`              |
+| OpenBao read policy (`infra-unifi-readonly`), as a Crossplane `Policy`                                                                                    | `k8s/bases/infrastructure/openbao/infrastructure-access/` |
+| Dedicated `unifi` auth role, as a Crossplane `AuthBackendRole`                                                                                            | `k8s/bases/infrastructure/openbao/infrastructure-access/` |
 | Placeholder seeding (Job)                                                                                                                                 | `k8s/bases/infrastructure/openbao/config/job.yaml` |
 | Selected in the production infrastructure tenants | `k8s/providers/hetzner/infrastructure/tenants/kustomization.yaml` |
 

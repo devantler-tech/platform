@@ -10,6 +10,8 @@ metadata:
   name: email-storage
   namespace: openbao
   annotations:
+    # Keep this object while Flux transfers it to the infrastructure tenant stage.
+    kustomize.toolkit.fluxcd.io/prune: disabled
     crossplane.io/external-name: auth/kubernetes/role/email-storage
 spec:
   managementPolicies:

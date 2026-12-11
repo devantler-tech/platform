@@ -1,5 +1,5 @@
-# Lets the mail drift check's ServiceAccount read its key, and nothing else:
-# no default policy.
+# Lets the infrastructure UniFi tenant's own ServiceAccount read its UniFi
+# controller credentials and WireGuard keys, and nothing else.
 #
 # Moved out of the vault-config Job (monorepo#5328). The external name adopts
 # the role the Job wrote, and Delete is left out of the management policies,
@@ -7,10 +7,12 @@
 apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
 kind: AuthBackendRole
 metadata:
-  name: email-drift-check
+  name: unifi
   namespace: openbao
   annotations:
-    crossplane.io/external-name: auth/kubernetes/role/email-drift-check
+    # Keep this object while Flux transfers it to the infrastructure tenant stage.
+    kustomize.toolkit.fluxcd.io/prune: disabled
+    crossplane.io/external-name: auth/kubernetes/role/unifi
 spec:
   managementPolicies:
     - Observe
@@ -19,16 +21,14 @@ spec:
     - LateInitialize
   forProvider:
     backend: kubernetes
-    roleName: email-drift-check
+    roleName: unifi
     boundServiceAccountNames:
-      - private-mail-drift-check
+      - unifi
     boundServiceAccountNamespaces:
-      - private-mail
+      - unifi
     tokenPolicies:
-      - infra-email-drift-readonly
+      - infra-unifi-readonly
     tokenTtl: 3600
-    tokenMaxTtl: 3600
-    tokenNoDefaultPolicy: true
   providerConfigRef:
     kind: ProviderConfig
     name: default
