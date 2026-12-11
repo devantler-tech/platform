@@ -7,7 +7,6 @@ spec:
   name: business-site
   externalDns: false
   webApp: false
-  sops: false
   # The platform's namespace policy generates the standard quota.
   source:
     reconcileApplication: false

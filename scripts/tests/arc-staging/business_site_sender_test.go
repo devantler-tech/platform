@@ -58,7 +58,22 @@ func TestBusinessSiteSenderCredentialIsExactAndSendOnly(t *testing.T) {
 		}
 	}
 
-	_, scopedPolicy := captureBaoWrite(t, "bao", "policy", "write", "business-site-smtp-seed")
+	// Crossplane writes the seed identity's policy (platform#7304);
+	// vault-email-credentials checks that the Job no longer does.
+	openbao := readYAML(t, "k8s/providers/hetzner/apps/openbao/kustomization.yaml")
+	if !slices.Contains(mailField[[]any](t, openbao, "resources"), any("policy-business-site-smtp-seed.yaml")) {
+		t.Fatal("the seed identity's policy must be deployed")
+	}
+	seedPolicy := readYAML(t, "k8s/providers/hetzner/apps/openbao/policy-business-site-smtp-seed.yaml")
+	equal(t, mailField[string](t, seedPolicy, "kind"), "Policy")
+	for _, name := range [][]string{
+		{"metadata", "name"},
+		{"metadata", "annotations", "crossplane.io/external-name"},
+		{"spec", "forProvider", "name"},
+	} {
+		equal(t, mailField[string](t, seedPolicy, name...), "business-site-smtp-seed")
+	}
+	scopedPolicy := mailField[string](t, seedPolicy, "spec", "forProvider", "policy")
 	wantPolicy := `
 		path "secret/data/apps/business-site/smtp" { capabilities = ["create", "read"] }
 		path "auth/token/revoke-self" { capabilities = ["update"] }
@@ -66,19 +81,26 @@ func TestBusinessSiteSenderCredentialIsExactAndSendOnly(t *testing.T) {
 	if !slices.Equal(strings.Fields(scopedPolicy), strings.Fields(wantPolicy)) {
 		t.Fatal("the seed identity must only create and read SMTP data and manage its own session")
 	}
-	_, roleBody := captureBaoWrite(t, "bao", "write", "auth/kubernetes/role/business-site-smtp-seed")
-	var role map[string]any
-	if err := json.Unmarshal([]byte(roleBody), &role); err != nil {
-		t.Fatal(err)
+	// Crossplane writes the seed identity's sign-in role too (monorepo#5328);
+	// vault-email-credentials checks that the Job no longer does.
+	if !slices.Contains(mailField[[]any](t, openbao, "resources"), any("auth-backend-role-business-site-smtp-seed.yaml")) {
+		t.Fatal("the seed identity's role must be deployed")
 	}
+	seedRole := readYAML(t, "k8s/providers/hetzner/apps/openbao/auth-backend-role-business-site-smtp-seed.yaml")
+	equal(t, mailField[string](t, seedRole, "kind"), "AuthBackendRole")
+	equal(t, mailField[string](t, seedRole, "metadata", "name"), "business-site-smtp-seed")
+	equal(t, mailField[string](t, seedRole, "metadata", "annotations", "crossplane.io/external-name"), "auth/kubernetes/role/business-site-smtp-seed")
+	role := mailField[map[string]any](t, seedRole, "spec", "forProvider")
 	wantRole := map[string]any{
-		"audience":                         "vault",
-		"bound_service_account_names":      []any{"business-site-smtp-seed"},
-		"bound_service_account_namespaces": []any{"aws"},
-		"token_policies":                   []any{"business-site-smtp-seed"},
-		"token_no_default_policy":          true,
-		"token_ttl":                        float64(600),
-		"token_max_ttl":                    float64(600),
+		"backend":                       "kubernetes",
+		"roleName":                      "business-site-smtp-seed",
+		"audience":                      "vault",
+		"boundServiceAccountNames":      []any{"business-site-smtp-seed"},
+		"boundServiceAccountNamespaces": []any{"aws"},
+		"tokenPolicies":                 []any{"business-site-smtp-seed"},
+		"tokenNoDefaultPolicy":          true,
+		"tokenTtl":                      600,
+		"tokenMaxTtl":                   600,
 	}
 	if !reflect.DeepEqual(role, wantRole) {
 		t.Fatal("the seed role must bind only its AWS namespaced identity and exact policy")

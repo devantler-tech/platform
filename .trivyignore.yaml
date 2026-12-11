@@ -118,10 +118,11 @@ misconfigurations:
       secrets in the key name, not secret material.
   - id: KSV-0109
     paths:
-      - k8s/providers/hetzner/infrastructure/agents/claude-api/config-map-anthropic-proxy.yaml
+      - k8s/providers/hetzner/infrastructure/agents/model-proxy/config-map.yaml
     statement: >-
-      The ConfigMap embeds the token-refresher script and Envoy configuration. Trivy matches the
-      printf template that writes the fetched token to a file at runtime, not credential values.
+      The agents' shared model-proxy ConfigMap embeds its token-refresher script and Envoy
+      configuration. Trivy matches the printf template that writes the exchanged token to an
+      in-memory file at runtime, not credential values.
 
   # KSV-01010 "ConfigMap with sensitive content" is a SEPARATE check from KSV-0109 above, not that
   # check renumbered — verified with a with/without-ignorefile ablation rather than assumed. With
@@ -572,16 +573,6 @@ misconfigurations:
       brokered-github-credentials. So the identity cannot get, list, watch, create or delete any
       Secret, and cannot change another. It sees that one's contents, which it wrote itself,
       because the answer to a patch is the whole object.
-  - id: KSV-0113
-    paths:
-      - k8s/providers/hetzner/infrastructure/agents/claude-subscription/github-token/role.yaml
-    statement: >-
-      This is a namespaced Role in the agentic-engineer namespace, bound to the
-      claude-credentials/github-token-refresher ServiceAccount that keeps the Claude lane's GitHub
-      token fresh. Its one rule grants patch alone, scoped by resourceNames to the one Secret
-      it fills, brokered-claude-github-token. So the identity cannot get, list, watch, create or
-      delete any Secret, and cannot change another. It sees that one's contents, which it wrote
-      itself, because the answer to a patch is the whole object.
   # KSV-0020 "runs with UID <= 10000" on the vault-config Job — 2 findings, both LOW.
   #
   # UID 100 is the identity the openbao image itself DEFINES — measured against the pinned

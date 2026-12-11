@@ -175,7 +175,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@73d720d85264c473fdbeb5881910b092d336d757 # v23.15.0
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@c397bbc3bee9ec3fc5c87570ec957664f2a39df9 # v26.10.3
     with:
       apply-signed-fixes: false
       # Same measured eight-slot bound as the helper regression job above;
@@ -320,6 +320,21 @@ jobs:
               - 'scripts/check-business-disclosure-reader/**'
               - 'scripts/tests/vault-backup-recovery/**'
               - 'scripts/openbao-backup-recovery/**'
+              - '.github/workflows/lock-openbao-unseal-key.yaml'
+              - 'scripts/lock-openbao-unseal-key.sh'
+              - 'scripts/tests/test-lock-openbao-unseal-key.sh'
+              - '.github/workflows/change-openbao-keys.yaml'
+              - 'scripts/change-openbao-keys.sh'
+              - 'scripts/tests/test-change-openbao-keys.sh'
+              - '.github/workflows/sync-flux-sops-key.yaml'
+              - 'scripts/sync-flux-sops-key.sh'
+              - 'scripts/tests/test-sync-flux-sops-key.sh'
+              - 'scripts/open-openbao-unseal-copy.sh'
+              - 'scripts/tests/test-open-openbao-unseal-copy.sh'
+              - 'scripts/seed-openbao-recovery-credential.sh'
+              - 'scripts/tests/test-seed-openbao-recovery-credential.sh'
+              - 'scripts/resync-velero-external-secrets.sh'
+              - 'scripts/tests/test-resync-velero-external-secrets.sh'
               - 'internal/emailreaderinputs/**'
               - 'scripts/run-openbao-backup-sandbox.sh'
               - 'scripts/tests/test-openbao-standby-canary.sh'
@@ -668,6 +683,8 @@ jobs:
               - 'scripts/tests/test-agentic-engineer-lane-store-gateway.sh'
               - 'scripts/tests/test-agentic-engineer-cluster-reader.sh'
               - 'scripts/tests/test-claude-engineer-lane.sh'
+              - 'scripts/tests/test-openai-subscription-lane.sh'
+              - 'scripts/tests/test-flux-strict-substitution.sh'
               - 'scripts/tests/test-codex-engineer-lane.sh'
               - 'scripts/tests/test-verify-agent-flux-handoff.sh'
               - 'scripts/verify-flux-handoff.sh'
@@ -675,8 +692,7 @@ jobs:
               - 'scripts/tests/test-kagent-gateway-paths.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
               - 'scripts/kagent-harness/**'
-              - 'scripts/tests/claude-lane-sandbox/**'
-              - 'scripts/tests/test-anthropic-proxy-envoy-config.sh'
+              - 'scripts/tests/test-model-proxy-envoy-config.sh'
               - 'scripts/tests/test-github-broker-gate.sh'
               - 'scripts/tests/github-broker-gate.reviewed.json'
               - 'scripts/tests/test-oidc-issuer.sh'
@@ -687,6 +703,7 @@ jobs:
               - 'scripts/tests/test-velero-node-agent-priority.sh'
               - 'scripts/tests/test-coroot-reservation-refresh.sh'
               - 'scripts/tests/test-velero-maintenance-oom-alert.sh'
+              - 'scripts/tests/test-velero-backup-result-alert.sh'
               - 'scripts/tests/test-cronjob-failure-alert.sh'
               # That test also asserts the alerting runbook points at the alert's
               # manifest, so a runbook-only edit must still run it.
@@ -883,7 +900,7 @@ jobs:
     permissions: {}
     steps:
       - name: "\U0001F6E1️ Harden runner"
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
       - name: "\U0001F4D1 Download immutable recovery source"
@@ -1458,13 +1475,6 @@ jobs:
           shellcheck scripts/tests/test-controller-helm-sdk-renovate-pin.sh
           bash scripts/tests/test-controller-helm-sdk-renovate-pin.sh
 
-      # The Kopia reader follows Velero's own fork pin, a pseudo-version that
-      # semver ranks below every older tag, so Renovate must not offer it.
-      - name: 📌 Validate the Velero Kopia Renovate pin
-        run: |
-          shellcheck scripts/tests/test-velero-kopia-renovate-pin.sh
-          bash scripts/tests/test-velero-kopia-renovate-pin.sh
-
       # The web-app compiler check requires the KRO Go module to match the
       # controller's chart tag, so Renovate must move both together (#5204).
       - name: 📌 Validate the KRO Renovate group
@@ -1554,6 +1564,18 @@ jobs:
         env:
           GATEWAY_RECEIVER_NATIVE_TEST: "1"
         run: go -C scripts/tests/gateway-receiver-admission test -timeout 8m ./...
+
+      # Velero binds each file-system backup transfer pod to its node by name,
+      # so a node that is full for a moment refuses it and the volume backup
+      # is canceled (#4723). Runs the reviewed policy that hands the pod to
+      # the scheduler instead, through the admission engine's own compiler:
+      # once on the newest Kubernetes libraries and once on the minor release
+      # production runs, whose admission code can differ (1.36.4 panicked on a
+      # list of Object initializers that 1.37 converts).
+      - name: 💾 Validate the Velero transfer-pod scheduling policy
+        run: |
+          go -C scripts/tests/velero-transfer-admission test -timeout 8m ./...
+          go -C scripts/tests/velero-transfer-admission test -mod=readonly -modfile=production.mod -timeout 8m ./...
 
       # The authorization gate's verdict and its moved-entry diagnostics are two
       # commands in one step, and a real aggregate mismatch fails BOTH — so a step
@@ -2181,6 +2203,58 @@ jobs:
           shellcheck -x .github/scripts/setup-supply-chain-tools.sh scripts/tests/test-setup-supply-chain-tools.sh
           bash scripts/tests/test-setup-supply-chain-tools.sh
 
+      - name: 🔐 Validate the OpenBao unseal key lock
+        if: needs.changes.outputs.k8s == 'true'
+        # The lock stores a copy only an independent recovery key opens, never
+        # replaces one, and proves each new copy by opening it again.
+        run: |
+          shellcheck -x scripts/lock-openbao-unseal-key.sh scripts/tests/test-lock-openbao-unseal-key.sh
+          bash scripts/tests/test-lock-openbao-unseal-key.sh
+
+      - name: 🔐 Validate changing the OpenBao keys
+        if: needs.changes.outputs.k8s == 'true'
+        # The new unseal key is stored before OpenBao uses it, a failed step is
+        # undone or reported as unconfirmed, the old root token must be refused
+        # afterwards, and no key or token is printed or passed as an argument.
+        run: |
+          shellcheck -x scripts/change-openbao-keys.sh scripts/tests/test-change-openbao-keys.sh
+          bash scripts/tests/test-change-openbao-keys.sh
+
+      - name: 🔐 Validate copying the SOPS key into the cluster
+        if: needs.changes.outputs.k8s == 'true'
+        # The copy writes nothing unless its keys open every production
+        # encrypted file, reads the Secret back, proves Flux decrypts, and never
+        # prints a key.
+        run: |
+          shellcheck -x scripts/sync-flux-sops-key.sh scripts/tests/test-sync-flux-sops-key.sh
+          bash scripts/tests/test-sync-flux-sops-key.sh
+
+      - name: 🔐 Validate opening the locked OpenBao unseal key
+        if: needs.changes.outputs.k8s == 'true'
+        # A rebuild and the recovery proofs open the newest copy stored at or
+        # before their cutoff, with the recovery key the repository locks to,
+        # and never print a key.
+        run: |
+          shellcheck -x scripts/open-openbao-unseal-copy.sh scripts/tests/test-open-openbao-unseal-copy.sh
+          bash scripts/tests/test-open-openbao-unseal-copy.sh
+
+      - name: 🔐 Validate the rebuild's snapshot bucket credential seed
+        if: needs.changes.outputs.k8s == 'true'
+        # A rebuild gives the fresh OpenBao the recovery bucket's credential
+        # before it waits on vault-snapshot-r2, never on a command line, and
+        # fails closed at every stage.
+        run: |
+          shellcheck -x scripts/seed-openbao-recovery-credential.sh scripts/tests/test-seed-openbao-recovery-credential.sh
+          bash scripts/tests/test-seed-openbao-recovery-credential.sh
+
+      - name: 🔐 Validate the rebuild's Velero ExternalSecret resync
+        if: needs.changes.outputs.k8s == 'true'
+        # After OpenBao is restored, a rebuild resyncs Velero's ExternalSecrets
+        # that refresh and waits until each has synced again and is Ready.
+        run: |
+          shellcheck -x scripts/resync-velero-external-secrets.sh scripts/tests/test-resync-velero-external-secrets.sh
+          bash scripts/tests/test-resync-velero-external-secrets.sh
+
       - name: 🔐 Validate the shared release-asset download
         if: needs.changes.outputs.k8s == 'true'
         run: |
@@ -2340,8 +2414,10 @@ jobs:
 
       - name: 🔐 Validate OpenBao OIDC admin role
         if: needs.changes.outputs.k8s == 'true'
-        # bound_claims is a map. Passing JSON-looking text as one CLI argument
-        # serializes it as a string and leaves the role unenforced.
+        # Pins every field of the Crossplane-managed sign-in method and role
+        # that decides who signs in to OpenBao as vault-admin. The provider
+        # splits a bound claim at commas, so a comma would accept a second
+        # email or team.
         run: bash scripts/tests/test-openbao-oidc-role.sh
 
       - name: 🔐 Validate business disclosure reader
@@ -2403,7 +2479,7 @@ jobs:
           shellcheck scripts/tests/test-arc-retirement-fence.sh
           bash scripts/tests/test-arc-retirement-fence.sh
 
-      - name: 🔒 Validate Umami provisioning serialization
+      - name: 🔒 Validate Umami admin password rotation
         if: needs.changes.outputs.k8s == 'true'
         timeout-minutes: 4
         env:
@@ -2803,7 +2879,7 @@ jobs:
         # prompt run gets the whole agentic-engineering plugin once, every other
         # call passes through, and the plugin is pinned by commit.
         run: |
-          shellcheck scripts/tests/test-kagent-claude-harness-wrapper.sh scripts/kagent-harness/claude scripts/kagent-harness/lane-* scripts/tests/claude-lane-sandbox/*.sh
+          shellcheck scripts/tests/test-kagent-claude-harness-wrapper.sh scripts/kagent-harness/claude scripts/kagent-harness/codex scripts/kagent-harness/lane-*
           bash scripts/tests/test-kagent-claude-harness-wrapper.sh
 
       - name: 🤖 Validate the Claude engineer lane
@@ -2813,6 +2889,22 @@ jobs:
         run: |
           shellcheck scripts/tests/test-claude-engineer-lane.sh
           bash scripts/tests/test-claude-engineer-lane.sh
+
+      - name: 🤖 Validate the OpenAI subscription lane
+        if: needs.changes.outputs.k8s == 'true'
+        # Checks the lane's rendered limits, and runs its sign-in store: the seed
+        # step takes a new sign-in once, and a run saves the one Codex refreshed.
+        run: |
+          shellcheck scripts/tests/test-openai-subscription-lane.sh
+          bash scripts/tests/test-openai-subscription-lane.sh
+
+      - name: 🧩 Validate Flux strict substitution
+        if: needs.changes.outputs.k8s == 'true'
+        # Renders each cluster the way Flux applies it and fails on a `${name}` that
+        # no substitution source defines: strict substitution fails the whole layer.
+        run: |
+          shellcheck -x scripts/tests/test-flux-strict-substitution.sh
+          bash scripts/tests/test-flux-strict-substitution.sh
 
       - name: 🤖 Validate the Codex engineer lane
         if: needs.changes.outputs.k8s == 'true'
@@ -2826,14 +2918,14 @@ jobs:
           shellcheck scripts/tests/test-codex-egress-proxy.sh
           bash scripts/tests/test-codex-egress-proxy.sh
 
-      - name: 🔑 Validate the Anthropic proxy's Envoy bootstrap
+      - name: 🔑 Validate the model proxies' Envoy bootstraps
         if: needs.changes.outputs.k8s == 'true'
-        # The proxy crash-looped on a bootstrap Envoy rejects at startup (#5905).
-        # Validates it with the Deployment's pinned Envoy image, and proves the
+        # A proxy crash-looped on a bootstrap Envoy rejects at startup (#5905).
+        # Validates each with its Deployment's pinned Envoy image, and proves the
         # check catches a bootstrap without its node identity.
         run: |
-          shellcheck scripts/tests/test-anthropic-proxy-envoy-config.sh
-          bash scripts/tests/test-anthropic-proxy-envoy-config.sh
+          shellcheck scripts/tests/test-model-proxy-envoy-config.sh
+          bash scripts/tests/test-model-proxy-envoy-config.sh
 
       - name: 🔑 Validate the GitHub token broker's caller gate
         if: needs.changes.outputs.k8s == 'true'
@@ -2857,6 +2949,14 @@ jobs:
         # Replays an OOMKilled attempt plus a later successful retry against the
         # manifest's real script so BackupRepository readiness cannot mask it.
         run: bash scripts/tests/test-velero-maintenance-oom-alert.sh
+
+      - name: 💾 Validate the nightly Velero backup result alert
+        if: needs.changes.outputs.k8s == 'true'
+        # Replays PartiallyFailed, Failed, running, missing and Completed backups
+        # against the manifest's real script, under bash and POSIX sh (#7335).
+        run: |
+          shellcheck scripts/tests/test-velero-backup-result-alert.sh
+          bash scripts/tests/test-velero-backup-result-alert.sh
 
       - name: 🔁 Validate the reconcile-CronJob failure alert
         if: needs.changes.outputs.k8s == 'true'
@@ -3774,7 +3874,7 @@ jobs:
       contents: read # checkout repository
     steps:
       - name: 🛡️ Harden runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -3785,7 +3885,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@73d720d85264c473fdbeb5881910b092d336d757 # v23.15.0
+        uses: devantler-tech/.github/actions/validate-naming@c397bbc3bee9ec3fc5c87570ec957664f2a39df9 # v26.10.3
 
       - name: Confirm naming validation completed
         env:
@@ -4854,7 +4954,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@73d720d85264c473fdbeb5881910b092d336d757 # v23.15.0
+        uses: devantler-tech/.github/actions/aggregate-job-checks@c397bbc3bee9ec3fc5c87570ec957664f2a39df9 # v26.10.3
         with:
           check-workflow-startup: "true"
           job-results: >-

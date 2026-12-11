@@ -1,0 +1,33 @@
+# Lets bookkeeper's production collector read only its own mailbox and company credentials.
+#
+# Moved out of the vault-config Job (monorepo#5328). The external name adopts
+# the role the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the role in OpenBao.
+apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
+kind: AuthBackendRole
+metadata:
+  name: bookkeeper-prod
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: auth/kubernetes/role/bookkeeper-prod
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    backend: kubernetes
+    roleName: bookkeeper-prod
+    boundServiceAccountNames:
+      - bookkeeper-secret-reader
+    boundServiceAccountNamespaces:
+      - business-site
+    tokenPolicies:
+      - app-bookkeeper-prod-readonly
+    tokenTtl: 3600
+    tokenMaxTtl: 3600
+    tokenNoDefaultPolicy: true
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

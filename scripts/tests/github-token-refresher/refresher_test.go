@@ -87,13 +87,6 @@ var workloads = []workload{
 			return map[string]string{"credentials": b64(`{"token":"` + t + `","owner":"devantler-tech"}`)}
 		},
 	},
-	{
-		leaf + "/claude-engineer", agents + "claude-subscription/github-token", "claude-engineer", "agentic-engineer", "claude-credentials",
-		"brokered-claude-github-token", `{token: .token, basic: ("x-access-token:" + .token | @base64)}`,
-		func(t string) map[string]string {
-			return map[string]string{"token": b64(t), "basic": b64(b64("x-access-token:" + t))}
-		},
-	},
 }
 
 // build renders one directory as Flux does.
@@ -579,7 +572,6 @@ func TestTokensOutliveTheirUse(t *testing.T) {
 	const lifetime = 3600
 	use := map[string]int64{
 		"agentic-engineer": 300, // the gateway keeps a credential for five minutes (agentgateway v1.7.0)
-		"claude-engineer":  300, // through the same gateway
 		// provider-upjet-github v0.23.0 keeps a client for 30 minutes (tfSetupCacheTTL).
 		"crossplane-github": 1800,
 	}
@@ -768,7 +760,6 @@ func TestManifests(t *testing.T) {
 	}
 	for file, entry := range map[string]string{
 		agents + "claude-api/kustomization.yaml":                "\n  - github-token\n",
-		agents + "claude-subscription/kustomization.yaml":       "\n  - github-token\n",
 		infraTenants + "/kustomization.yaml":                    "\n  - ../../../../bases/infrastructure/tenants/\n",
 		k8s + "bases/infrastructure/tenants/kustomization.yaml": "\n  - github-config/\n",
 	} {

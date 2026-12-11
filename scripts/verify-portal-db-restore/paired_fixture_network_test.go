@@ -1,5 +1,7 @@
 package main
 
+// cspell:words ciliumnetworkpolicies networkpolicies
+
 import (
 	"context"
 	"encoding/json"
@@ -73,6 +75,18 @@ func TestPairedFixtureNetworkInventoryRefusesUnplannedIngress(t *testing.T) {
 			}
 		})
 	}
+}
+
+func heldFixtureTestPolicyObjects(binding pairedRestoreBinding, extra ...object) []object {
+	live := append(pairedFixtureHeldPolicyPlan(binding.Run, fixturePairedNamespace), extra...)
+	for index, policy := range live {
+		meta := policy["metadata"].(object)
+		meta["uid"], meta["generation"] = brokerTestUID(60+index), 1
+		if str(policy, "metadata", "name") == isolationPolicy {
+			meta["uid"], meta["generation"] = binding.Policy.UID, binding.Policy.Generation
+		}
+	}
+	return live
 }
 
 func generatedFixtureTestPolicies(t *testing.T, binding pairedRestoreBinding) []object {

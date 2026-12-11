@@ -1,0 +1,19 @@
+# Found by the id the site's tracking snippet uses, and owned by its team.
+apiVersion: umami.m.crossplane.io/v1alpha1
+kind: Website
+metadata:
+  name: wedding
+  namespace: umami
+  annotations:
+    crossplane.io/external-name: 814417b8-13cd-427f-93b0-4aba673c511c
+spec:
+  # No Delete: removing this object never deletes the website or its data.
+  managementPolicies: [Observe, Create, Update]
+  forProvider:
+    name: Wedding
+    domain: wedding.platform.devantler.tech
+    teamIdRef:
+      name: devantler-tech
+  providerConfigRef:
+    kind: ProviderConfig
+    name: umami

@@ -128,7 +128,7 @@ func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 	}
 	const on = `{"defaultVariant":"on","variants":[{"name":"on","value":true}]}`
 	want := []string{
-		"PORTAL_IDENTITY_FLAG", "PORTAL_SUPPORT_FLAG", "PORTAL_REQUESTS_FLAG", "PORTAL_TRIAGE_FLAG",
+		"PORTAL_IDENTITY_FLAG", "PORTAL_SUPPORT_FLAG", "PORTAL_ISSUE_REPORTS_FLAG", "PORTAL_REQUESTS_FLAG", "PORTAL_TRIAGE_FLAG",
 		"PORTAL_PROPOSALS_FLAG", "PORTAL_PROPOSAL_SHARING_FLAG", "PORTAL_PROPOSAL_ACCEPTANCE_FLAG",
 		"PORTAL_REQUEST_CANCELLATION_FLAG", "PORTAL_INTERNAL_ORDERING_FLAG",
 	}
@@ -140,6 +140,15 @@ func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 	}
 	for name := range got {
 		t.Errorf("%s is set without a decision", name)
+	}
+}
+
+func TestCompanyTestPaymentProjectionsStartEmpty(t *testing.T) {
+	doc := manifest(t, "k8s/providers/hetzner/apps/business-site/external-secret-runtime.yaml")
+	for _, file := range []string{"portal-company-stripe-key", "portal-company-stripe-webhook-secret"} {
+		if got := field(t, doc, "spec", "target", "template", "data", file); got != "" {
+			t.Errorf("%s must be reserved without a credential", file)
+		}
 	}
 }
 

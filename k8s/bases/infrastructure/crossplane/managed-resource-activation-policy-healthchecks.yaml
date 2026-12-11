@@ -1,0 +1,9 @@
+# Activates the one devantler-tech-provider-healthchecks kind, the check the
+# platform's heartbeat pings, which will be managed in the apps layer.
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: healthchecks
+spec:
+  activate:
+    - checks.healthchecks.m.crossplane.io
