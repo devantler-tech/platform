@@ -35,7 +35,7 @@ lane_plugin_directory() (
   fi
   hash="$(printf '%s' "$1" | sha256sum)"
   mount="/run/kagent/artifacts/${hash%% *}"
-  plugin="${mount}/opt/agent-plugins/agentic-engineering"
+  mounted_plugin="${mount}/opt/agent-plugins/agentic-engineering"
   # Check the volume's mount flags. A caller can lack write access on a writable
   # volume, and that would give weaker custody of the installed plugin.
   if ! awk -v mount="${mount}" '
@@ -45,11 +45,11 @@ lane_plugin_directory() (
     echo 'agent bootstrap: the native plugin volume is missing or writable' >&2
     exit 1
   fi
-  if [ "$(realpath -- "${plugin}" 2>/dev/null)" != "${plugin}" ] ||
-    [ -e "${plugin}/plugin.json" ] ||
-    ! jq -e '.name == "agentic-engineering"' "${plugin}/.claude-plugin/plugin.json" >/dev/null 2>&1; then
+  if [ "$(realpath -- "${mounted_plugin}" 2>/dev/null)" != "${mounted_plugin}" ] ||
+    [ -e "${mounted_plugin}/plugin.json" ] ||
+    ! jq -e '.name == "agentic-engineering"' "${mounted_plugin}/.claude-plugin/plugin.json" >/dev/null 2>&1; then
     echo 'agent bootstrap: the volume does not contain the complete plugin' >&2
     exit 1
   fi
-  printf '%s\n' "${plugin}"
+  printf '%s\n' "${mounted_plugin}"
 )
