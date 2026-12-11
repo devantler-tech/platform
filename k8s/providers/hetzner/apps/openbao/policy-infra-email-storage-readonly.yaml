@@ -14,6 +14,8 @@ metadata:
   name: infra-email-storage-readonly
   namespace: openbao
   annotations:
+    # Keep this object while Flux transfers it to the infrastructure tenant stage.
+    kustomize.toolkit.fluxcd.io/prune: disabled
     crossplane.io/external-name: infra-email-storage-readonly
 spec:
   managementPolicies:
