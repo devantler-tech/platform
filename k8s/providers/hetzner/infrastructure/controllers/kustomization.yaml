@@ -84,6 +84,9 @@ components:
   # the namespace-scoped pod status read. Both controllers are present in this
   # full production composition.
   - ../../../../bases/components/coroot-velero-maintenance-oom-alert
+  # Nightly backup result alert (#7335): Coroot delivers it and Velero owns
+  # the namespace-scoped Backup read. Both controllers are present here.
+  - ../../../../bases/components/coroot-velero-backup-result-alert
   # Reconcile-CronJob failure alert (#2915): Coroot's observability namespace
   # hosts the detector; each watched namespace (umami, owned by the kyverno
   # controller base) carries its read-only Role.
@@ -212,10 +215,6 @@ patches:
   - path: cilium/patches/allow-relay-cache-eviction.yaml
   # Prod-only: receive PROXY traffic from the Hetzner load balancer — see file.
   - path: cilium/patches/accept-proxy-protocol.yaml
-  # Dormant prod-only SPIRE storage values. Authentication/SPIRE stay disabled
-  # until a narrow policy consumer lands; if re-enabled, keep the datastore off
-  # Longhorn to avoid the SPIRE <-> Longhorn <-> mTLS cycle — see file.
-  - path: cilium/patches/store-spire-data-on-hcloud.yaml
   # Prod-only: switch Velero to a MIXED backup model — CSI volume snapshots +
   # data movement for Longhorn-backed PVCs (→ R2), file-system (Kopia) backup
   # for openbao + any non-Longhorn PVC. The base tier stays all-FSB because the

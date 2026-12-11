@@ -4,15 +4,19 @@ Status: **partly implemented**. Goal: automated rotation of platform secrets,
 preferring **OpenBao-native** mechanisms. The OpenBao Database secrets engine
 rotates the umami PostgreSQL credentials today (weekly blue/green handover by the
 `umami-db-rotation` CronJob in `k8s/bases/infrastructure/openbao/db-rotation/`).
+The engine's mount, its connection to the umami database and its static roles
+are declared in Git as Crossplane managed resources
+(`k8s/providers/hetzner/apps/openbao/`); no setup step configures them by hand.
 FleetDM uses credentials synchronized from OpenBao KV.
 This document covers the remaining rotation designs.
 
 ## Current state
 
 - **OpenBao = KV v2, Kubernetes auth, OIDC (Dex) auth and the Database secrets
-  engine**, all configured by the `vault-config` Job. The engine holds static
-  roles `umami`, `umami-blue` and `umami-green` on the `umami-postgres`
-  connection.
+  engine.** The `vault-config` Job sets up KV and Kubernetes auth; the OIDC
+  sign-in and the engine are declared in `k8s/providers/hetzner/apps/openbao/`.
+  The engine holds static roles
+  `umami`, `umami-blue` and `umami-green` on the `umami-postgres` connection.
 - **Two sourcing paths coexist (mid-migration):**
   - **OpenBao → ESO**: generators (the `password-*` files in `k8s/bases/infrastructure/openbao/seed/`) seed OpenBao KV
     once; `ExternalSecret`s sync to consumer namespaces (1h refresh). Used by
@@ -91,7 +95,11 @@ database and cache rotation separately from server initialization.
 - **OIDC client secrets** — require unifying Dex (provider, currently SOPS) and
   all clients onto OpenBao, then rotating with a short consumer `refreshInterval`
   (or a coordinated job) so Dex and clients converge before the old secret is
-  invalid; otherwise rotation causes an auth-mismatch outage.
+  invalid; otherwise rotation causes an auth-mismatch outage. OpenBao's own
+  sign-in method is one of those clients, and its provider cannot read the
+  secret back: it writes a new `dex_client_secret` only if it is running when
+  the synced Secret changes. A rotation must check that sign-in to OpenBao
+  through Dex still works (#7359).
 - **Provider tokens / roots** — manual or provider-API driven; document a runbook
   and a calendar reminder for the SOPS Age key and OpenBao unseal/root token.
 

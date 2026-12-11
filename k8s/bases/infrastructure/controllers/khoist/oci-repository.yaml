@@ -9,9 +9,9 @@ spec:
   interval: 10m
   url: oci://ghcr.io/devantler-tech/charts/khoist
   ref:
-    # v9.0.15. Pin the content digest so a moved registry tag cannot change the
+    # v10.0.0. Pin the content digest so a moved registry tag cannot change the
     # chart Flux installs.
-    digest: sha256:56bcec6934e9ae1564928de6b0e145a18c7948c3566de5abd676782506f6037f
+    digest: sha256:da18494ef80891c4ec09c002b7c6a02e52bf5cb867453b7464716f7215ca9ba3
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy

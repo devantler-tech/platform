@@ -73,10 +73,12 @@ func TestProductionRecoveryRefusesBranchBeforeCheckoutOrCredentials(t *testing.T
 	if strings.Contains(run.Run, "go build") || !strings.Contains(job.Steps[3].Run, "go build") {
 		t.Fatal("the build must run before the production credential environment is injected")
 	}
-	if len(run.Env) != 2 || run.Env["KUBE_CONFIG"] != "${{ secrets.KUBE_CONFIG }}" || run.Env["HCLOUD_TOKEN"] != "${{ secrets.HCLOUD_TOKEN }}" || strings.Contains(run.Run, "upload-artifact") {
+	if len(run.Env) != 5 || run.Env["KUBE_CONFIG"] != "${{ secrets.KUBE_CONFIG }}" || run.Env["HCLOUD_TOKEN"] != "${{ secrets.HCLOUD_TOKEN }}" ||
+		run.Env["RECOVERY_R2_ACCESS_KEY_ID"] != "${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}" || run.Env["RECOVERY_R2_SECRET_ACCESS_KEY"] != "${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}" ||
+		run.Env["OPENBAO_RECOVERY_AGE_KEY"] != "${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}" || strings.Contains(run.Run, "upload-artifact") || strings.Contains(run.Run, "${{") {
 		t.Fatal("recovery reader credential boundary changed")
 	}
-	for _, required := range []string{"/dev/shm", "OPENBAO_RECOVERY_DIR", "service/openbao-active 38200:8200", "run-openbao-backup-sandbox.sh verify", "OPENBAO_BACKUP_RESTORE=PASS records=3 version=2.7.3"} {
+	for _, required := range []string{"/dev/shm", "OPENBAO_RECOVERY_DIR", "service/openbao-active 38200:8200", "bash scripts/open-openbao-unseal-copy.sh \"$proof_dir\"", "run-openbao-backup-sandbox.sh verify", "OPENBAO_BACKUP_RESTORE=PASS records=3 version=2.7.3"} {
 		if !strings.Contains(run.Run, required) {
 			t.Fatal("missing private isolated recovery boundary")
 		}

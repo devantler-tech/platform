@@ -238,6 +238,12 @@ subject's confirmed removal and the control customer's surviving membership unde
 the runtime role, observing fresh ingress denials at all three listeners, and
 verifying the replay receipt again. Both sign-in paths stay closed.
 
+`--plan-paired-fixture-sign-in` rechecks the replay and observes another denied
+connection at each listener. It returns a service account with token mounting
+disabled and policies scoped to a dedicated sign-in probe in the restore
+namespace. Those policies cover only the fixture gateway, broker, and identity
+listener. The existing denial probe retains its separate identity and access.
+
 Account removal activation requires the protected replay, registered deletion
 journal and verified sign-in after the hold is lifted.
 
@@ -258,7 +264,12 @@ checked **before** changes reach `prod`.
 > set. Enable them first: in
 > `k8s/providers/docker/infrastructure/controllers/kustomization.yaml`
 > uncomment `velero/` + `minio/`, and in `…/infrastructure/kustomization.yaml`
-> uncomment `openbao/backup/` and drop the `velero-r2-credentials` delete-patch.
+> uncomment `velero/` + `openbao/backup/`, and drop the `velero-r2-credentials`
+> delete-patch and the three for the generated repository password
+> (`velero-repository`, `generated-velero-repository`,
+> `push-velero-repository`). `default` is reached with the credential and
+> password the `velero/` ExternalSecret writes, so it stays unavailable without
+> them.
 > Then `ksail workload push && ksail workload reconcile`.
 
 ## What it does

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 )
 
 func writeArchive(workspace, destination string) ([sha256.Size]byte, error) {
@@ -24,6 +25,9 @@ func writeArchive(workspace, destination string) ([sha256.Size]byte, error) {
 		err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil || name == "." {
 				return walkErr
+			}
+			if err := checkStateEntry(name); err != nil {
+				return err
 			}
 			if entry.IsDir() {
 				return writer.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeDir, Mode: 0700})
@@ -41,6 +45,16 @@ func writeArchive(workspace, destination string) ([sha256.Size]byte, error) {
 	var digest [sha256.Size]byte
 	copy(digest[:], hash.Sum(nil))
 	return digest, nil
+}
+
+// checkStateEntry refuses a top-level .claude. The state folder is added to Claude
+// Code with --add-dir, which loads that folder's skills, commands, agents and plugin
+// settings, so state holding one would configure every later run of the role.
+func checkStateEntry(name string) error {
+	if name == ".claude" || strings.HasPrefix(name, ".claude/") {
+		return errors.New("state cannot contain .claude: Claude Code would load it as configuration")
+	}
+	return nil
 }
 
 func writeFile(writer *tar.Writer, root *os.Root, name string) (err error) {
@@ -82,6 +96,9 @@ func restoreArchive(workspace string, stream io.Reader) (err error) {
 		}
 		if !fs.ValidPath(entry.Name) || entry.Name == "." || !filepath.IsLocal(entry.Name) {
 			return errors.New("state archive contains an invalid entry path")
+		}
+		if err := checkStateEntry(entry.Name); err != nil {
+			return err
 		}
 		switch entry.Typeflag {
 		case tar.TypeDir:

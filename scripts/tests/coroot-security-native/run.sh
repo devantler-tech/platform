@@ -1,13 +1,24 @@
 #!/usr/bin/env bash
-# Hosted-only real binary/API/browser integration. All listeners bind loopback;
-# every sample, database, container and screenshot belongs to this invocation.
+# Provision the native fixture for a disposable hosted Testkube cluster.
 set -Eeuo pipefail
 trap 'echo "Native Coroot integration failed at line ${LINENO}" >&2' ERR
 [ "${CI:-}" = true ] || {
   echo 'Run this browser integration only in hosted CI.' >&2
   exit 2
 }
+[[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${KUBE_CONTEXT:-}" == kind-platform-testkube && -s "${KUBECONFIG:-}" ]]
+test "$(kubectl --kubeconfig "$KUBECONFIG" config current-context)" = "$KUBE_CONTEXT"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+test "$(git -C "$root" rev-parse --verify HEAD)" = "$GITHUB_SHA"
+kube=(kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" --namespace testkube --request-timeout=10s)
+bash "$root/tests/testkube/install-runner.sh" "$KUBE_CONTEXT"
+"${kube[@]}" label namespace testkube \
+  pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=latest --overwrite
+docker inspect platform-testkube-control-plane --format '{{json .NetworkSettings.Networks}}' | jq -e 'has("kind")' >/dev/null
+gateway=$(docker network inspect kind --format '{{json .IPAM.Config}}' | jq -er '
+  [.[] | .Gateway | strings | select(test("^(10\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|192\\.168\\.)[0-9.]+$"))]
+  | select(length == 1) | .[0]
+')
 component="${root}/k8s/bases/infrastructure/coroot/components/security-progress"
 artifacts="${NATIVE_ARTIFACT_DIR:?NATIVE_ARTIFACT_DIR is required}"
 mkdir -p "${artifacts}"
@@ -28,8 +39,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-: "${COROOT_IMAGE:?}" "${PROMETHEUS_IMAGE:?}" "${SERVER_IMAGE:?}" "${PLAYWRIGHT_VERSION:?}"
-base=http://127.0.0.1:18080
+: "${COROOT_IMAGE:?}" "${PROMETHEUS_IMAGE:?}" "${SERVER_IMAGE:?}"
+# Coroot listens only on the dedicated Kind bridge so the TestWorkflow can
+# reach it. Prometheus and synthetic metrics remain on the host's loopback.
+base="http://$gateway:18080"
 prom=http://127.0.0.1:19090
 printf '%s\n' 'SYNTHETIC INTEGRATION EVIDENCE ONLY: no production resources, credentials or health claims.' >"${artifacts}/README.txt"
 # Verified against coroot/coroot v1.28.1 Dockerfile, config/flags.go,
@@ -66,7 +79,7 @@ docker run --detach --name "${prefix}-prometheus" --network host --read-only --u
   --web.listen-address=127.0.0.1:19090 >/dev/null
 docker run --detach --name "${prefix}-coroot" --network host --read-only \
   --tmpfs /data:rw,uid=65534,gid=65534,mode=700 --tmpfs /tmp:rw,uid=65534,gid=65534,mode=700 \
-  "${COROOT_IMAGE}" --listen=127.0.0.1:18080 --grpc-disabled --data-dir=/data \
+  "${COROOT_IMAGE}" --listen="$gateway:18080" --grpc-disabled --data-dir=/data \
   --global-prometheus-url="${prom}" --global-refresh-interval=5s \
   --auth-anonymous-role=Admin --disable-usage-statistics --do-not-check-for-updates >/dev/null
 
@@ -80,25 +93,6 @@ wait_json() {
     sleep 1
   done
   echo "Timed out waiting for native fixture: ${url}" >&2
-  return 1
-}
-wait_native_panel() {
-  local panel=$1 output=$2
-  # prom/http.go truncates range endpoints to the refresh step. Instant-query
-  # readiness can precede the first labeled sample at that truncated endpoint.
-  # Wait for the actual Coroot chart, preserving the same strict assertion used
-  # below, rather than assuming a fixed startup delay is sufficient.
-  for ((attempt = 0; attempt < 30; attempt++)); do
-    if curl --silent --fail --connect-timeout 2 --max-time 5 --get \
-      --data-urlencode "query=${panel}" --data-urlencode 'from=now-5m' --data-urlencode 'to=now' \
-      "${base}/api/project/${pid}/panel/data" >"${output}" &&
-      jq -e '.chart.series | type == "array" and any(.[]?; ([.data[]? | select(type == "number")] | length) >= 2)' \
-        "${output}" >/dev/null; then
-      return
-    fi
-    sleep 1
-  done
-  echo 'Timed out waiting for actual Coroot range-query fixture series' >&2
   return 1
 }
 wait_json "${prom}/api/v1/query?query=platform_security_policy_total" \
@@ -127,100 +121,44 @@ chmod 644 "${tmp}/metrics/next"
 mv "${tmp}/metrics/next" "${tmp}/metrics/metrics"
 wait_json "${prom}/api/v1/query?query=platform_security_policy_total%7Bcoroot_project_id%3D%22${project_id}%22%7D" \
   '.status == "success" and (.data.result | length) == 5' "${artifacts}/prom-project-ready.json"
-pid="$(jq -r '.projects[0].id | @uri' "${artifacts}/user.json")"
-collection="${base}/api/project/${pid}/dashboards"
-wait_json "${collection}" '.data | type == "array"' "${tmp}/list-ready.json"
-wait_native_panel "$(jq -c '.[0].config.groups[0].panels[0]' "${component}/dashboards.json")" \
-  "${artifacts}/native-range-ready.json"
 
-code="$(curl --silent --show-error --max-time 30 --output "${tmp}/unmanaged-id" --write-out '%{http_code}' \
-  --header 'content-type: application/json' --data '{"action":"create","name":"Synthetic unmanaged dashboard","description":"Synthetic operator-owned state; must survive reconciliation."}' "${collection}")"
-[ "${code}" = 201 ]
-unmanaged_id="$(jq -sRr 'rtrimstr("\n") | @uri' "${tmp}/unmanaged-id")"
-curl --silent --show-error --fail --max-time 30 --header 'content-type: application/json' \
-  --data '{"name":"Synthetic unmanaged dashboard","config":{"groups":[]}}' "${collection}/${unmanaged_id}" >/dev/null
-curl --silent --show-error --fail --max-time 30 "${collection}/${unmanaged_id}" >"${tmp}/unmanaged-before.json"
+"${kube[@]}" apply -f - <<RELAY
+apiVersion: v1
+kind: Service
+metadata:
+  name: coroot-browser-fixture
+spec:
+  ports:
+    - name: http
+      port: 18080
+      targetPort: 18080
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: coroot-browser-fixture
+  labels:
+    kubernetes.io/service-name: coroot-browser-fixture
+    endpointslice.kubernetes.io/managed-by: platform-coroot-browser-fixture
+addressType: IPv4
+ports:
+  - name: http
+    port: 18080
+    protocol: TCP
+endpoints:
+  - addresses: ["$gateway"]
+    conditions:
+      ready: true
+RELAY
+"${kube[@]}" apply -k "$root/k8s/bases/infrastructure/tests/coroot-security"
+testkube run testworkflow platform-coroot-security-e2e --namespace testkube --watch \
+  --tag "git-sha=$GITHUB_SHA" --config "revision=$GITHUB_SHA" \
+  --download-artifacts --download-dir "$artifacts/suite"
 
-for pass in 1 2; do
-  COROOT_URL="${base}" COROOT_PROJECT=default DASHBOARDS_FILE="${component}/dashboards.json" \
-    sh "${component}/reconcile.sh" >"${artifacts}/reconcile-${pass}.log" 2>&1
-  curl --silent --show-error --fail --max-time 30 "${collection}" >"${artifacts}/dashboards-${pass}.json"
-  jq -e --slurpfile desired "${component}/dashboards.json" '
-    .data as $live | ($live | length) == 4 and all($desired[0][];
-      . as $wanted | any($live[]; .name == $wanted.name and .description == $wanted.description))
-  ' "${artifacts}/dashboards-${pass}.json" >/dev/null
-done
-jq -S '.data | sort_by(.id)' "${artifacts}/dashboards-1.json" >"${tmp}/first.json"
-jq -S '.data | sort_by(.id)' "${artifacts}/dashboards-2.json" >"${tmp}/second.json"
-cmp "${tmp}/first.json" "${tmp}/second.json"
-curl --silent --show-error --fail --max-time 30 "${collection}/${unmanaged_id}" >"${tmp}/unmanaged-after.json"
-jq -e --slurpfile before "${tmp}/unmanaged-before.json" '.data == $before[0].data' "${tmp}/unmanaged-after.json" >/dev/null
-
-# Test every actual configured panel through Coroot, not direct PromQL alone.
-# The two 1-day net-change panels legitimately have no history in this short
-# fixture. All other panels must return real chart series, including unknowns.
-dashboard_index=0
-while IFS= read -r definition; do
-  dashboard_index=$((dashboard_index + 1))
-  name="$(jq -r '.name' <<<"${definition}")"
-  id="$(jq -r --arg name "${name}" '.data[] | select(.name == $name) | .id | @uri' "${artifacts}/dashboards-2.json")"
-  curl --silent --show-error --fail --max-time 30 "${collection}/${id}" >"${artifacts}/dashboard-${dashboard_index}.json"
-  jq -e --argjson desired "${definition}" '.data.name == $desired.name and (.data.config | del(.. | .scope? | select(. == ""))) == $desired.config' \
-    "${artifacts}/dashboard-${dashboard_index}.json" >/dev/null
-  panel_index=0
-  while IFS= read -r panel; do
-    panel_index=$((panel_index + 1))
-    printf 'Checking native dashboard %s panel %s: %s\n' \
-      "${dashboard_index}" "${panel_index}" "$(jq -r '.name' <<<"${panel}")"
-    output="${artifacts}/panel-${dashboard_index}-${panel_index}.json"
-    curl --silent --show-error --fail --max-time 30 --get --data-urlencode "query=${panel}" \
-      --data-urlencode 'from=now-5m' --data-urlencode 'to=now' \
-      "${base}/api/project/${pid}/panel/data" >"${output}"
-    if jq -e '.name | startswith("Daily net change")' <<<"${panel}" >/dev/null; then
-      jq -e 'type == "object"' "${output}" >/dev/null
-    else
-      jq -e '.chart.series | type == "array" and length > 0' "${output}" >/dev/null
-    fi
-  done < <(jq -c '.config.groups[].panels[]' <<<"${definition}")
-  printf 'Native API dashboard %s: %s; validated panels=%s\n' \
-    "${dashboard_index}" "${name}" "${panel_index}" >>"${artifacts}/README.txt"
-done < <(jq -c '.[]' "${component}/dashboards.json")
-
-# Complete every configured native API check before any browser work, so a
-# frontend bootstrap failure cannot hide evidence from later dashboards.
-dashboard_index=0
-while IFS= read -r definition; do
-  dashboard_index=$((dashboard_index + 1))
-  name="$(jq -r '.name' <<<"${definition}")"
-  id="$(jq -r --arg name "${name}" '.data[] | select(.name == $name) | .id | @uri' "${artifacts}/dashboards-2.json")"
-  panel_count="$(jq '[.config.groups[].panels[]] | length' <<<"${definition}")"
-  screenshot="${artifacts}/dashboard-${dashboard_index}.png"
-  har="${artifacts}/dashboard-${dashboard_index}.har"
-  # A selector timeout exits the CLI before its HAR is flushed. Preserve one
-  # actual rendered page and its full network evidence first, so a frontend
-  # failure can be diagnosed without weakening the canvas requirement below.
-  if [ "${dashboard_index}" = 1 ]; then
-    DEBUG=pw:protocol npx --yes "playwright@${PLAYWRIGHT_VERSION}" screenshot --browser chromium \
-      --lang en-US --viewport-size '1600,1200' --full-page --timeout 30000 --wait-for-timeout 10000 \
-      --save-har "${artifacts}/dashboard-1-diagnostic.har" \
-      "${base}/p/${pid}/dashboards/${id}?from=now-5m&to=now" \
-      "${artifacts}/dashboard-1-diagnostic.png" 2>"${artifacts}/dashboard-1-protocol.log"
-  fi
-  # CLI only: no authored browser JavaScript and no local desktop automation.
-  # The hosted runner's en-US@posix default is not a valid Intl language tag.
-  npx --yes "playwright@${PLAYWRIGHT_VERSION}" screenshot --browser chromium \
-    --lang en-US --viewport-size '1600,1200' --full-page --timeout 60000 \
-    --wait-for-selector '.dashboard .grid-stack-item canvas' --wait-for-timeout 5000 \
-    --save-har "${har}" --save-har-glob '**/api/project/**' \
-    "${base}/p/${pid}/dashboards/${id}?from=now-5m&to=now" "${screenshot}"
-  [ -s "${screenshot}" ]
-  # HAR validates the requests made by the actual page. Screenshot pixels still
-  # need human inspection; a successful CLI exit alone is not visual acceptance.
-  jq -e --argjson expected "${panel_count}" '
-    [.log.entries[] | select(.request.url | contains("/panel/data"))] as $panels
-    | ($panels | length) >= $expected and all($panels[]; .response.status == 200)
-  ' "${har}" >/dev/null
-  printf 'Dashboard %s: %s; native panels=%s; screenshot=%s\n' \
-    "${dashboard_index}" "${name}" "${panel_count}" "${screenshot##*/}" >>"${artifacts}/README.txt"
-done < <(jq -c '.[]' "${component}/dashboards.json")
-printf '%s\n' 'Native API persistence and browser capture completed. One-day trend panels intentionally lack fixture history; inspect screenshots before accepting UI quality.' >>"${artifacts}/README.txt"
+revision=$(find "$artifacts/suite" -name revision.txt -type f -print -quit)
+test -n "$revision"
+suite_results=$(dirname "$revision")
+test "$(cat "$revision")" = "$GITHUB_SHA"
+test "$(cat "$suite_results/project.txt")" = "$project_id"
+dashboard_count=$(jq -er 'length | select(. > 0)' "$component/dashboards.json")
+test "$(find "$suite_results" -name 'dashboard-[0-9]*.png' ! -name '*-diagnostic.png' -type f | wc -l | tr -d '[:space:]')" = "$dashboard_count"
