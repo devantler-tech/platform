@@ -11,7 +11,7 @@ results="$RUNNER_TEMP/testkube-results/webapp-e2e"
 mkdir -p "$results"
 bash "$root/tests/testkube/install-runner.sh" "$context" 2>&1 | tee "$results/runner.log"
 kubectl --kubeconfig "$KUBECONFIG" --context "$context" --namespace testkube \
-  apply -k "$root/k8s/bases/tests/webapp"
+  apply -k "$root/k8s/bases/apps/tests/webapp"
 testkube run testworkflow platform-webapp-e2e --namespace testkube --watch --tag "git-sha=$GITHUB_SHA" \
   --config "revision=$GITHUB_SHA" --config "expectedRevision=$GITHUB_SHA" \
   --download-artifacts --download-dir "$results" 2>&1 | tee "$results/console.log"
