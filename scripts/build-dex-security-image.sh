@@ -14,12 +14,12 @@ git -C "$source_dir" apply --check --unidiff-zero "$root/k8s/bases/infrastructur
 git -C "$source_dir" apply --unidiff-zero "$root/k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-network.patch"
 git -C "$source_dir" diff --check
 git -C "$source_dir" add -- go.mod go.sum
-[[ $(git -C "$source_dir" write-tree) == 98ae3b3eec57921a214b77df4356895f72a733ec ]]
+[[ $(git -C "$source_dir" write-tree) == 6ea571d9e43b30677bcf1b37895edd2781397cb2 ]]
 mail_profile_patch="$root/k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-mail-administration.patch"
 git -C "$source_dir" apply --index --check --unidiff-zero "$mail_profile_patch"
 git -C "$source_dir" apply --index --unidiff-zero "$mail_profile_patch"
 git -C "$source_dir" diff --cached --check
-[[ $(git -C "$source_dir" write-tree) == 38f80ab704984bea6d726fd8c937c5d0b833e6d4 ]]
+[[ $(git -C "$source_dir" write-tree) == 95a9e0845d8453c7a68fab12f94cf2d8bb6c7c1e ]]
 
 export GOTOOLCHAIN=local GOWORK=off
 export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOVCS='*:off'

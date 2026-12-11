@@ -58,7 +58,7 @@ func run(binary, scanner, advisory, web string) error {
 	if info.GoVersion != "go1.27.5" || info.Path != "github.com/dexidp/dex/cmd/dex" {
 		return errors.New("unexpected executable or compiler")
 	}
-	revision, modified, netVersion := "", "", ""
+	revision, modified, netVersion, joseVersion := "", "", "", ""
 	for _, setting := range info.Settings {
 		switch setting.Key {
 		case "vcs.revision":
@@ -68,14 +68,20 @@ func run(binary, scanner, advisory, web string) error {
 		}
 	}
 	for _, dep := range info.Deps {
-		if dep.Path == "golang.org/x/net" {
+		switch dep.Path {
+		case "golang.org/x/net":
 			if dep.Replace != nil {
 				return errors.New("unexpected networking module replacement")
 			}
 			netVersion = dep.Version
+		case "github.com/go-jose/go-jose/v4":
+			if dep.Replace != nil {
+				return errors.New("unexpected JOSE module replacement")
+			}
+			joseVersion = dep.Version
 		}
 	}
-	if revision != upstreamRevision || modified != "true" || netVersion != "v0.64.0" {
+	if revision != upstreamRevision || modified != "true" || netVersion != "v0.64.0" || joseVersion != "v4.1.6" {
 		return errors.New("executable does not bind the reviewed patched release")
 	}
 	scanInfo, err := buildinfo.ReadFile(scanner)
