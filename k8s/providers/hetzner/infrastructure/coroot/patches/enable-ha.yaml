@@ -34,9 +34,9 @@ spec:
   # expands it through every search suffix before the successful query. The
   # targeted Pod resolver policy also protects the rest of the Coroot stack,
   # while this name avoids amplification even before that admission mutation.
-  # sslmode: require matches the platform's
-  # established CNPG connection posture (vault-config connects to umami-db the
-  # same way) — encrypt in-cluster without pinning CNPG's self-signed CA.
+  # sslmode: require matches the platform's established CNPG connection
+  # posture (OpenBao's Database engine connects to umami-db the same way) —
+  # encrypt in-cluster without pinning CNPG's self-signed CA.
   postgres:
     host: coroot-db-rw
     port: 5432

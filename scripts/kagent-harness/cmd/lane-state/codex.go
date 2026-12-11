@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -67,7 +68,8 @@ func (i *codexInvocation) identity() (string, string) {
 	return i.threadID, i.startID
 }
 
-func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, workspace string) ([]byte, bool, error) {
+func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, workspace string, record *runRecord) ([]byte, bool, error) {
+	record.Harness = harnessCodex
 	command := exec.CommandContext(ctx, args[0], args[1:]...)
 	command.WaitDelay = time.Second
 	command.Env = append(os.Environ(), "LANE_MEMORY_DIR="+workspace)
@@ -105,7 +107,10 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		_ = writer.Close()
 		waited <- err
 	}()
-	terminal, success, readErr := readCodex(stream, stdout, invocation, func() { _ = input.Close() })
+	terminal, success, readErr := readCodex(stream, stdout, invocation, func() { _ = input.Close() }, record)
+	// The root thread is known once the turn started; it is no subagent.
+	record.Session, _ = invocation.identity()
+	record.Children = slices.DeleteFunc(record.Children, func(thread string) bool { return thread == record.Session })
 	if readErr != nil {
 		_ = stream.Close()
 		_ = command.Process.Kill()
@@ -123,7 +128,7 @@ func codexFrames(in io.Reader) *bufio.Scanner {
 	return frames
 }
 
-func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop func()) ([]byte, bool, error) {
+func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop func(), record *runRecord) ([]byte, bool, error) {
 	var acknowledgedTurn string
 	var completed codexTurn
 	var terminal []byte
@@ -151,9 +156,19 @@ func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop fu
 			var params struct {
 				ThreadID string
 				Turn     codexTurn
+				Item     struct {
+					Type string
+					Text string
+				}
 			}
 			if err := json.Unmarshal(frame.Params, &params); err != nil {
 				return nil, false, errors.New("invalid app-server notification")
+			}
+			// For the record: the threads the run spawned, and the root's last message.
+			if params.ThreadID != rootThread {
+				record.addChild(params.ThreadID)
+			} else if frame.Method == "item/completed" && params.Item.Type == "agentMessage" {
+				record.Final = params.Item.Text
 			}
 			if terminal != nil && params.ThreadID == rootThread {
 				return nil, false, errors.New("activity after app-server completion")
@@ -185,5 +200,6 @@ func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop fu
 	if terminal == nil || acknowledgedTurn == "" {
 		return nil, false, errors.New("app-server ended without root turn completion")
 	}
+	record.Facts = append(record.Facts, "Codex turn status: "+completed.Status)
 	return terminal, completed.Status == "completed", nil
 }

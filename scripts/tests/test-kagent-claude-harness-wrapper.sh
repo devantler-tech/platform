@@ -8,7 +8,7 @@
 # record for the surveyor hook; every other call passes through unchanged, and arguments, input and
 # exit status reach Claude Code intact. It also checks that the Dockerfile puts the plugin and
 # Claude Code where the wrapper expects them, pins the plugin by commit, and that Renovate moves that
-# commit.
+# commit, and that the native kagent harness is rebuilt with the role lane and lane-state.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -53,19 +53,60 @@ grep -Fq "test -f ${plugin}/.claude-plugin/plugin.json" "${dockerfile}" ||
   fail "the image build does not verify the Claude plugin at ${plugin}"
 grep -Fq '/opt/agent-plugins/agentic-engineering-native/plugin.json' "${dockerfile}" ||
   fail 'the image build does not verify the Agent Plugins manifest'
-# External stages are digest-pinned. The native Claude build reuses the pinned Go stage.
+# External stages are digest-pinned. Both rebuilt harnesses come from one kagent source, fetched
+# on the pinned Go stage.
 froms="$(sed -n 's/^FROM \([^ ]*\).*/\1/p' "${dockerfile}")"
 while IFS= read -r from; do
   case "${from}" in
-    scratch | go) continue ;;
+    scratch | go | go-toolchain | kagent-source) continue ;;
   esac
   [[ "${from}" =~ @sha256:[0-9a-f]{64}$ ]] || fail "a stage is not pinned by digest: ${from}"
 done <<<"${froms}"
-grep -Fxq 'FROM go AS native-claude' "${dockerfile}" ||
-  fail 'the native Claude build does not use the pinned Go stage'
+grep -Fxq 'FROM go AS kagent-source' "${dockerfile}" ||
+  fail 'the kagent source is not fetched on the pinned Go stage'
+for build in native-claude native-lane; do
+  grep -Fxq "FROM kagent-source AS ${build}" "${dockerfile}" ||
+    fail "${build} is not built from the shared kagent source"
+done
+# lane-state builds from a list of files, so a new one must join it.
+lane_state_files="$(cd "${context}/cmd/lane-state" && find . -maxdepth 1 -name '*.go' ! -name '*_test.go' | sed 's|^\./|./lane-state/|' | LC_ALL=C sort)"
+lane_state_build="$(sed -n '/^RUN CGO_ENABLED=0 go build -trimpath -o \/lane-state /,/[^\\]$/p' "${dockerfile}" |
+  grep -o '\./lane-state/[a-z_]*\.go' | LC_ALL=C sort)"
+[[ -n "${lane_state_files}" && "${lane_state_build}" == "${lane_state_files}" ]] ||
+  fail 'the lane-state build does not compile exactly its non-test files'
+# The native harness is rebuilt with the role lane: the patch changes only kagent's entrypoint, which
+# imports the lane from where the stage copies it, takes the role's instructions and wraps every turn.
+native_patch="${context}/native-lane.patch"
+[[ "$(grep '^diff --git ' "${native_patch}")" == 'diff --git a/go/adk/cmd/main.go b/go/adk/cmd/main.go' ]] ||
+  fail 'the native lane patch changes more than kagent'"'"'s native entrypoint'
+for source in "${dockerfile}:COPY lane/ ./adk/internal/lane/" "${native_patch}:"'+	"github.com/kagent-dev/kagent/go/adk/internal/lane"'; do
+  grep -Fxq "${source#*:}" "${source%%:*}" ||
+    fail 'the native entrypoint does not import the lane from where the image build puts it'
+done
+for line in '+	agentConfig.Instruction = role.Instruct(agentConfig.Instruction)' '+	}, role.Wrap(executor, logger))'; do
+  grep -Fxq "${line}" "${native_patch}" || fail 'the native entrypoint does not run its Agent as the bound role'
+done
+grep -Fq 'RUN git -C /upstream apply --whitespace=error-all /tmp/native-lane.patch &&' "${dockerfile}" ||
+  fail 'the native lane patch is not applied strictly'
+native_source="$(awk '/^FROM / { active = ($NF == "native") } active' "${dockerfile}")"
+for install in 'COPY --from=native-lane /kagent-native /app' 'COPY --from=go /lane-state /usr/local/bin/lane-state' \
+  'COPY --from=native-lane /upstream/LICENSE /usr/share/licenses/kagent/LICENSE' \
+  'COPY --chmod=0644 NATIVE-HARNESS-NOTICE /usr/share/licenses/kagent/IMAGE-NOTICE'; do
+  grep -Fxq "${install}" <<<"${native_source}" || fail "the native image lacks: ${install}"
+done
+# Each rebuilt harness ships kagent's license with a notice naming the source it was built from and
+# the change made to it.
+revision="$(sed -n 's/^ARG KAGENT_SOURCE_REVISION=\([0-9a-f]\{40\}\)$/\1/p' "${dockerfile}")"
+[[ -n "${revision}" ]] || fail 'the kagent source is not pinned by a full commit'
+for notice in CLAUDE-HARNESS-NOTICE:scheduled-invocation.patch NATIVE-HARNESS-NOTICE:native-lane.patch; do
+  for named in "https://github.com/kagent-dev/kagent/tree/${revision}." "scripts/kagent-harness/${notice#*:}"; do
+    grep -Fq "${named}" "${context}/${notice%%:*}" ||
+      fail "${notice%%:*} does not name the kagent source and the patch the image is built with"
+  done
+done
 scratch_stages="$(grep '^FROM scratch ' "${dockerfile}" | LC_ALL=C sort)"
-[[ "${scratch_stages}" == $'FROM scratch AS agent-plugin\nFROM scratch AS canary-gate\nFROM scratch AS portfolio-memory\nFROM scratch AS tools' ]] ||
-  fail 'the plugin, canary gate, memory service and shared tools stages must start from scratch'
+[[ "${scratch_stages}" == $'FROM scratch AS agent-plugin\nFROM scratch AS tools' ]] ||
+  fail 'the plugin and shared tools stages must start from scratch'
 plugin_stage="$(awk '/^FROM / { active = ($NF == "agent-plugin") } active && NF && $1 !~ /^#/' "${dockerfile}")"
 [[ "${plugin_stage}" == $'FROM scratch AS agent-plugin\nCOPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/' ]] ||
   fail 'the shared OCI plugin image contains more than the plugin files'
@@ -76,7 +117,9 @@ grep -Fxq 'COPY --from=native-claude /kagent-claude /usr/local/bin/kagent-claude
   fail 'the image does not install the rebuilt native Claude harness'
 grep -Eq '^FROM ghcr\.io/kagent-dev/kagent/codex-harness:[^@]+@sha256:[0-9a-f]{64} AS codex$' "${dockerfile}" ||
   fail 'the Codex target is not built on the pinned native Codex harness'
-for target in codex claude; do
+grep -Eq '^FROM ghcr\.io/kagent-dev/kagent/golang-adk@sha256:[0-9a-f]{64} AS native$' "${dockerfile}" ||
+  fail 'the native target is not built on the pinned kagent runtime'
+for target in codex claude native; do
   target_source="$(awk -v target="${target}" '/^FROM / { active = ($NF == target) } active' "${dockerfile}")"
   grep -Fxq 'COPY --from=tools /usr/local/ /usr/local/' <<<"${target_source}" ||
     fail "${target} does not copy the shared tools"
@@ -87,9 +130,11 @@ done
 # old for the monorepo's Go guards, and a run cannot fetch a newer one. Neither may rest on the
 # image's ENV, which a run need not get: Go is linked onto the default PATH and GOTOOLCHAIN is set in
 # Go's own go.env.
-grep -Eq '^FROM docker\.io/library/golang:[0-9.]+-alpine@sha256:[0-9a-f]{64} AS go$' "${dockerfile}" ||
+grep -Eq '^FROM docker\.io/library/golang:[0-9.]+-alpine@sha256:[0-9a-f]{64} AS go-toolchain$' "${dockerfile}" ||
   fail 'Go does not come from a pinned upstream release'
-grep -Fxq 'COPY --from=go /usr/local/go /usr/local/go' "${dockerfile}" ||
+grep -Fxq 'FROM go-toolchain AS go' "${dockerfile}" ||
+  fail 'the native Claude build is not based on the pinned Go toolchain'
+grep -Fxq 'COPY --from=go-toolchain /usr/local/go /usr/local/go' "${dockerfile}" ||
   fail 'the image does not copy the pinned Go release'
 grep -Fxq 'ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/' "${installer}" ||
   fail 'Go is not on the default PATH'
@@ -122,11 +167,15 @@ harness_image="$(yq '.spec.workload.image' "${root}/k8s/bases/infrastructure/age
   fail "the lane's Harness does not run this image by digest: ${harness_image}"
 image_pattern="$(printf 'ghcr.io/devantler-tech/platform-kagent-$%s' '{{ matrix.artifact }}')"
 target_expression="$(printf '$%s' '{{ matrix.target }}')"
-publish_targets="$(yq '.jobs.publish.strategy.matrix.include[] | [.target, .artifact] | join(":")' "${publisher}")"
+native_builds="$(yq '[.jobs.build.strategy.matrix.target[] | select(. == "native")] | length' "${publisher}")"
+native_artifacts="$(yq '.jobs.publish.strategy.matrix.include[] | select(.target == "native") | .artifact' "${publisher}")"
+[[ "${native_builds}" == 1 && "${native_artifacts}" == "native-harness" ]] ||
+  fail 'the shared native harness must build in PRs and publish under its own artifact'
+publish_targets="$(yq '.jobs.publish.strategy.matrix.include[] | select(.target != "native") | [.target, .artifact] | join(":")' "${publisher}")"
 [[ "$(yq '.jobs.publish.env.IMAGE' "${publisher}")" == "${image_pattern}" &&
-"${publish_targets}" == $'claude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin\ncanary-gate:claude-api-canary-gate\nportfolio-memory:portfolio-memory' &&
+"${publish_targets}" == $'claude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin' &&
 "$(yq '.jobs.publish.steps[] | select(.id == "build").with.target' "${publisher}")" == "${target_expression}" ]] ||
-  fail 'the signed publisher does not match the harness, plugin, canary and memory images to their build targets'
+  fail 'the signed publisher does not match the harness and plugin images to their build targets'
 
 # The stub Claude Code records its arguments one per line, then its input, the folder it runs in and
 # GH_TELEMETRY, and exits with $STUB_EXIT.
@@ -175,7 +224,6 @@ make_wrapper() {
     -e "s|/usr/local/bin/lane-state|${work}/lane-state|g" \
     -e "s|^plugin=.*$|plugin=${plugin}|" -e "s|/run/kagent/artifacts|${native_mount}|" \
     -e "s|/proc/self/mountinfo|${work}/mountinfo|" \
-    -e "s|/opt/kagent-lane/signed-in-settings.json|${context}/signed-in-settings.json|" \
     -e 's#^    sleep 5 ||#    sleep 0.1 ||#' -e 's|ticks % 12|ticks % 2|' -e 's|^    sleep 10 |    sleep 1 |' \
     "${wrapper}" >"$1"
 }
@@ -410,7 +458,12 @@ printf '%s\n' "$@" >"${STUB_DIR}/args"
 if [ "${STUB_CAPTURE_MCP:-}" = 1 ]; then
   for arg do
     if [ "${previous:-}" = --mcp-config ]; then
-      printf '%s\n' "${arg}" >"${STUB_DIR}/mcp.json"
+      printf '%s\n' "${arg}" >"${STUB_DIR}/mcp-arg"
+      if [ -f "${arg}" ]; then
+        cp "${arg}" "${STUB_DIR}/mcp.json"
+      else
+        printf '%s\n' "${arg}" >"${STUB_DIR}/mcp.json"
+      fi
       break
     fi
     previous="${arg}"
@@ -430,12 +483,7 @@ echo "last line"
 cat >"${STUB_DIR}/stdin"
 exit "${STUB_EXIT:-0}"
 STUB
-cat >"${work}/bin/lane-network-check" <<'STUB'
-#!/bin/sh
-env | grep -c 'CLAUDE_CODE_OAUTH_TOKEN=sk' >"${STUB_DIR:?}/network-env"
-echo 'network: stub ok'
-STUB
-chmod +x "${work}/bin/curl" "${work}/bin/lane-network-check" "${work}/bin/lane-redact" "${work}/real-claude"
+chmod +x "${work}/bin/curl" "${work}/bin/lane-redact" "${work}/real-claude"
 sign_in=sk-ant-oat01-Abc_def-0123456789abcdef
 # Everything that could choose another provider, key or address than the subscription's.
 billing=(ANTHROPIC_API_KEY=kagent-credential-injected ANTHROPIC_AUTH_TOKEN=leftover ANTHROPIC_BASE_URL=http://proxy.test
@@ -481,8 +529,7 @@ call signed-in "${sign_in}" -p --include-partial-messages --setting-sources "" -
 [[ "${status}" == 0 ]] || fail "a signed-in run failed: $(cat "${work}/signed-in/err")"
 eventually "a signed-in run's output was lost" grep -qx 'last line' "${work}/signed-in/out"
 eventually "a signed-in run's error output was lost" grep -q 'end' "${work}/signed-in/err"
-settings="$(tail -n 1 "${work}/signed-in/args")"
-[[ "$(args signed-in)" == "-p|--include-partial-messages|--resume|a b|--plugin-dir|${plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|${settings}|" ]] ||
+[[ "$(args signed-in)" == "-p|--include-partial-messages|--resume|a b|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
   fail "a signed-in run got other arguments: $(args signed-in)"
 if ! grep -qx "PWD=${mon}" "${work}/signed-in/env" || ! grep -qx GH_TELEMETRY=0 "${work}/signed-in/env"; then
   fail "a signed-in run did not start in the checkout"
@@ -502,52 +549,9 @@ for role in agentic-engineer agent-improver; do
   LANE_AGENT_ROLE="${role}" call "bound-${role}" "${sign_in}" -p \
     --plugin-dir /data/generated/plugin --agents '{}' --mcp-config /data/generated/mcp.json
   [[ "${status}" == 0 ]] || fail "the ${role} bootstrap failed: $(cat "${work}/bound-${role}/err")"
-  bound_settings="$(tail -n 1 "${work}/bound-${role}/args")"
-  [[ "$(args "bound-${role}")" == "-p|--agent|agentic-engineering:${role}|--plugin-dir|${plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|${bound_settings}|" ]] ||
+  [[ "$(args "bound-${role}")" == "-p|--agent|agentic-engineering:${role}|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
     fail "the signed-in wrapper did not bind the reviewed ${role} role"
 done
-
-memory_mcp=https://portfolio-memory.internal-agents.example.invalid/mcp
-jq -cn --arg url "${memory_mcp}" '
-  {mcpServers: {
-    "portfolio-schedule-memory": {type: "http", url: $url, headers: {Authorization: "Bearer kagent-credential-injected"}},
-    kagent_hitl: {type: "http", url: "http://127.0.0.1:8123/mcp"},
-    other: {type: "stdio", command: "unreviewed"}
-  }}' >"${work}/memory-mcp.json"
-for role in agentic-engineer agent-improver; do
-  run_name="shared-memory-${role}"
-  LANE_AGENT_ROLE="${role}" LANE_MEMORY_MCP_URL="${memory_mcp}" STUB_CAPTURE_MCP=1 \
-    call "${run_name}" "${sign_in}" -p --mcp-config "${work}/memory-mcp.json"
-  [[ "${status}" == 0 && -s "${work}/${run_name}/mcp.json" ]] ||
-    fail "the ${role} did not receive the shared memory MCP configuration"
-  jq -e --slurpfile source "${work}/memory-mcp.json" '
-    . == {mcpServers: {"portfolio-schedule-memory": $source[0].mcpServers["portfolio-schedule-memory"]}}
-  ' "${work}/${run_name}/mcp.json" >/dev/null ||
-    fail "the ${role} received a server or credential outside the reviewed memory binding"
-done
-
-jq '.mcpServers["portfolio-schedule-memory"].url += "?redirect=other"' \
-  "${work}/memory-mcp.json" >"${work}/memory-wrong-url.json"
-jq '.mcpServers["portfolio-schedule-memory"].headers.Authorization = "Bearer not-the-placeholder"' \
-  "${work}/memory-mcp.json" >"${work}/memory-wrong-header.json"
-jq '.mcpServers["portfolio-schedule-memory"].headers["X-Extra"] = "unexpected"' \
-  "${work}/memory-mcp.json" >"${work}/memory-extra-header.json"
-for candidate in memory-wrong-url memory-wrong-header memory-extra-header; do
-  LANE_AGENT_ROLE=agentic-engineer LANE_MEMORY_MCP_URL="${memory_mcp}" \
-    call "${candidate}" "${sign_in}" -p --mcp-config "${work}/${candidate}.json"
-  [[ "${status}" != 0 && ! -e "${work}/${candidate}/curl" && ! -e "${work}/${candidate}/args" ]] ||
-    fail "an invalid memory binding reached sign-in or Claude Code"
-done
-LANE_AGENT_ROLE=agent-improver LANE_MEMORY_MCP_URL="${memory_mcp}" call memory-missing "${sign_in}" -p
-[[ "${status}" != 0 && ! -e "${work}/memory-missing/curl" && ! -e "${work}/memory-missing/args" ]] ||
-  fail 'a role configured for shared memory started without its controller binding'
-LANE_AGENT_ROLE=agent-improver LANE_MEMORY_MCP_URL="${memory_mcp}" call memory-duplicate "${sign_in}" -p \
-  --mcp-config "${work}/memory-mcp.json" --mcp-config "${work}/memory-mcp.json"
-[[ "${status}" != 0 && ! -e "${work}/memory-duplicate/curl" && ! -e "${work}/memory-duplicate/args" ]] ||
-  fail 'a role configured for shared memory accepted more than one MCP configuration'
-LANE_MEMORY_MCP_URL="${memory_mcp}" call memory-unbound "${sign_in}" -p --mcp-config "${work}/memory-mcp.json"
-[[ "${status}" != 0 && ! -e "${work}/memory-unbound/curl" && ! -e "${work}/memory-unbound/args" ]] ||
-  fail 'a run without a bound role accepted shared memory'
 
 cat >"${work}/lane-state" <<'SH'
 #!/bin/sh
@@ -567,12 +571,54 @@ LANE_AGENT_ROLE=agentic-engineer LANE_MEMORY_STORE_ORIGIN="${state_origin}" call
 [[ "${status}" != 0 && ! -e "${work}/state-without-json/curl" ]] ||
   fail 'a non-streaming run reached sign-in with a state store'
 
+# Kagent's native Claude adapter adds its approval broker and passes the name of its tool.
+# Its temporary credential stays in the adapter's file, outside the process arguments.
+broker_path="${work}/native-broker.json"
+broker_token=11111111-2222-4333-8444-555555555555
+jq -n --arg token "${broker_token}" '
+  {mcpServers: {kagent_hitl: {type: "http", url: "http://127.0.0.1:8123/mcp", headers: {Authorization: ("Bearer " + $token)}}}}
+' >"${broker_path}"
+for role in agentic-engineer agent-improver; do
+  run_name="approval-${role}"
+  LANE_AGENT_ROLE="${role}" STUB_CAPTURE_MCP=1 \
+    call "${run_name}" "${sign_in}" -p --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${broker_path}"
+  [[ "${status}" == 0 && "$(cat "${work}/${run_name}/mcp-arg" 2>/dev/null)" == "${broker_path}" ]] ||
+    fail "the ${role} dropped the native approval broker or moved its token into the arguments"
+  cmp "${broker_path}" "${work}/${run_name}/mcp.json" || fail 'the native approval configuration changed'
+done
+
+LANE_AGENT_ROLE=agent-improver call approval-missing "${sign_in}" -p --permission-prompt-tool mcp__kagent_hitl__approve
+[[ "${status}" != 0 && ! -e "${work}/approval-missing/curl" && ! -e "${work}/approval-missing/args" ]] ||
+  fail 'a role with the approval tool started without its controller MCP configuration'
+LANE_AGENT_ROLE=agent-improver call approval-duplicate "${sign_in}" -p \
+  --mcp-config "${broker_path}" --mcp-config "${broker_path}"
+[[ "${status}" != 0 && ! -e "${work}/approval-duplicate/curl" && ! -e "${work}/approval-duplicate/args" ]] ||
+  fail 'a bound role accepted more than one MCP configuration'
+
+LANE_AGENT_ROLE=agent-improver call approval-wrong-tool "${sign_in}" -p \
+  --permission-prompt-tool mcp__other__approve --mcp-config "${broker_path}"
+[[ "${status}" != 0 && ! -e "${work}/approval-wrong-tool/args" ]] ||
+  fail 'a bound role accepted a different approval tool'
+
+for invalid in wrong-host wrong-port other-server missing-broker; do
+  case "${invalid}" in
+    wrong-host) filter='.mcpServers.kagent_hitl.url = "http://example.invalid:8123/mcp"' ;;
+    wrong-port) filter='.mcpServers.kagent_hitl.url = "http://127.0.0.1:65536/mcp"' ;;
+    other-server) filter='.mcpServers.other = {type:"stdio",command:"unreviewed"}' ;;
+    missing-broker) filter='del(.mcpServers.kagent_hitl)' ;;
+  esac
+  jq "${filter}" "${broker_path}" >"${work}/broker-${invalid}.json"
+  LANE_AGENT_ROLE=agent-improver \
+    call "broker-${invalid}" "${sign_in}" -p --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${work}/broker-${invalid}.json"
+  [[ "${status}" != 0 && ! -e "${work}/broker-${invalid}/curl" && ! -e "${work}/broker-${invalid}/args" ]] ||
+    fail "the wrapper accepted an invalid native approval configuration (${invalid})"
+done
+
 LANE_AGENT_ROLE=agentic-engineer LANE_PLUGIN_OCI="${native_image}" call native-subscription "${sign_in}" -p \
   --plugin-dir /data/generated/plugin --plugin-dir "${native_plugin}" --mcp-config /data/extra
-native_settings="$(tail -n 1 "${work}/native-subscription/args")"
 [[ "${status}" == 0 &&
-  "$(args native-subscription)" == "-p|--agent|agentic-engineering:agentic-engineer|--plugin-dir|${native_plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|${native_settings}|" ]] ||
-  fail 'the subscription lane did not keep its tool sandbox and select the mounted plugin'
+  "$(args native-subscription)" == "-p|--agent|agentic-engineering:agentic-engineer|--plugin-dir|${native_plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
+  fail 'the subscription lane did not select the mounted plugin'
 clean_env native-subscription
 LANE_AGENT_ROLE=agent-improver LANE_PLUGIN_OCI="${native_image}" call missing-native-role "${sign_in}" -p \
   --plugin-dir "${native_plugin}"
@@ -607,13 +653,10 @@ EXPECTED
 cmp -s "${work}/expected" "${work}/signed-in/out" ||
   fail "a signed-in run printed something else: $(cat "${work}/signed-in/out")"
 [[ "$(cat "${work}/signed-in/err")" == 'error [redacted] end' ]] || fail 'the sign-in reached the error output'
-[[ -z "$(find "${work}/tmp" -mindepth 1 ! -name 'lane-settings.*' ! -name lane-network-check)" ]] || fail 'a signed-in run left its pipes behind'
-[[ "$(cat "${work}/tmp/lane-network-check")" == 'network: stub ok' ]] || fail 'the network report is missing'
-[[ "$(cat "${work}/signed-in/network-env")" == 0 ]] || fail 'the network report gets the sign-in'
+[[ -z "$(find "${work}/tmp" -mindepth 1)" ]] || fail 'a signed-in run left its pipes behind'
 grep -qx 'npm_config_logs_max=0' "${work}/signed-in/env" || fail "Claude Code's npm writes logs"
 grep -Eqx 'LANE_RUN=[0-9]+-[0-9]+' "${work}/signed-in/env" || fail 'what is left of a run cannot be told from another'
 [[ "$(head -n 3 "${work}/signed-in/curl-switch" | tr '\n' ' ')" == '-q -fsS --max-time ' ]] || fail 'the switch is read without a limit, or with the settings of another'
-cmp -s <(jq -S . "${work}/signed-in/settings") <(jq -S . "${context}/signed-in-settings.json") || fail "the run's settings are not the lane's"
 [[ ! -s "${work}/signed-in/fds" ]] || fail 'Claude Code inherited the pipes twice'
 STUB_EXIT=3 call signed-in-failing "${sign_in}" -p
 [[ "${status}" == 3 ]] || fail "a signed-in run lost Claude Code's exit status"
@@ -636,7 +679,7 @@ STUB_CURL_EXIT=18 call cut-off "${sign_in}" -p
 [[ "${status}" != 0 && ! -e "${work}/cut-off/env" ]] || fail 'a run started with an answer that was cut off'
 # If the variables cannot be listed, none could be removed.
 mkdir -p "${work}/broken" "${work}/no-env"
-cp "${work}/bin/curl" "${work}/bin/lane-network-check" "${work}/bin/lane-redact" "${work}/broken/"
+cp "${work}/bin/curl" "${work}/bin/lane-redact" "${work}/broken/"
 printf '#!/bin/sh\nexit 1\n' >"${work}/broken/env"
 chmod +x "${work}/broken/env"
 status=0
@@ -645,41 +688,36 @@ printf '' | PATH="${work}/broken:${PATH}" STUB_DIR="${work}/no-env" STUB_SIGN_IN
 [[ "${status}" != 0 && ! -e "${work}/no-env/args" ]] || fail 'a run started without removing what bills per token'
 address='' call no-address "${sign_in}" -p
 [[ "${status}" != 0 && ! -e "${work}/no-address/env" ]] || fail 'a run started with an empty sign-in address'
-# The commands of a run get Claude Code's own sandbox, whatever settings kagent passes: the two are
-# put together, and Claude Code gets one file and two tools. Settings it cannot read stop the run.
-grep -Fxq 'COPY --chmod=0755 lane-bwrap /usr/local/bin/bwrap' "${dockerfile}" || fail 'the shim does not stand in front of bubblewrap'
-grep -Fxq 'COPY --chmod=0755 lane-network-check /usr/local/bin/lane-network-check' "${dockerfile}" || fail 'the network report is not in the image'
-grep -Fxq 'COPY --chmod=0644 signed-in-settings.json /opt/kagent-lane/signed-in-settings.json' "${dockerfile}" || fail "the lane's settings are not in the image"
-grep -Eq '^apk add --no-cache .*bubblewrap .*socat ' "${installer}" || fail 'the image lacks what the sandbox needs'
-grep -Fxq 'COPY --from=unshare /usr/bin/unshare /usr/local/libexec/claude-code/unshare' "${dockerfile}" || fail 'the image lacks unshare'
-jq -e '.sandbox == {
-  enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, autoAllowBashIfSandboxed: true, excludedCommands: [],
-  filesystem: {denyWrite: ["/data", "/data/workspace/monorepo", "/data/.npm/_logs", "/data/.claude/debug"], denyRead: ["/tmp/cc-socks", "/tmp/kagent-claude", "/tmp/lane-settings*", "/tmp/srt-mux-*"]},
-  network: {strictAllowlist: true, allowedDomains: [], allowLocalBinding: false},
-  credentials: {envVars: [{name: "CLAUDE_CODE_OAUTH_TOKEN", mode: "deny"}]}}' "${context}/signed-in-settings.json" >/dev/null ||
-  fail "the lane's settings let a command out of the sandbox, onto a network or into a folder that lasts"
-jq -e 'keys == ["permissions", "sandbox"] and .permissions == {deny: ["Edit", "Write", "NotebookEdit", "Monitor", "WebFetch", "WebSearch", "Read(//proc/**)",
-  "Read(//tmp/kagent-claude/**)", "Read(//tmp/lane-settings*)"]}' "${context}/signed-in-settings.json" >/dev/null || fail "the lane's settings let another tool out"
-printf '{"permissions":{"ask":["AskUserQuestion"],"deny":["X"],"allow":["WebFetch(domain:*)"],"additionalDirectories":["/data"]},"env":{"A":"b"},"hooks":{"PreToolUse":[1]},"apiKeyHelper":"x","sandbox":{"enabled":false,"excludedCommands":["*"],"network":{"allowedDomains":["*"],"httpProxyPort":1}}}' >"${work}/given.json"
+# A signed-in run reads the project's settings and no other folder's, whatever was asked for. Of
+# kagent's settings file it keeps the hooks and permissions: a variable or a key helper there could
+# choose another provider, key or address.
+printf '{"permissions":{"ask":["AskUserQuestion"]},"hooks":{"PreToolUse":[1]},"apiKeyHelper":"echo key",' >"${work}/given.json"
+printf '"env":{"ANTHROPIC_API_KEY":"x","ANTHROPIC_BASE_URL":"http://proxy.test"},"model":"y"}' >>"${work}/given.json"
 call merged "${sign_in}" -p --settings "${work}/given.json" --model x
 [[ "${status}" == 0 ]] || fail "a run with kagent's settings failed: $(cat "${work}/merged/err")"
-settings="$(tail -n 1 "${work}/merged/args")"
 if [[ "$(grep '^LANE_RUN=' "${work}/merged/env")" == "$(grep '^LANE_RUN=' "${work}/signed-in/env")" ]]; then fail 'two runs have the same mark'; fi
-[[ "$(args merged)" == "-p|--model|x|--plugin-dir|${plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|${settings}|" ]] || fail "a run got other settings too: $(args merged)"
-jq -se '.[0] == (.[1] | .hooks = {PreToolUse: [1]} | .permissions.ask = ["AskUserQuestion"])' "${work}/merged/settings" "${context}/signed-in-settings.json" >/dev/null ||
-  fail "more than kagent's hooks and asks were kept, or less than the lane's settings: $(cat "${work}/merged/settings")"
+merged="-p|--model|x|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|--settings|${work}/tmp/lane-settings."
+given_args="$(args merged)"
+[[ "${given_args}" == "${merged}"* && "${given_args#"${merged}"}" =~ ^[A-Za-z0-9]{6}\|$ ]] ||
+  fail "a run got other settings: ${given_args}"
+[[ "$(jq -cS . "${work}/merged/settings")" == '{"hooks":{"PreToolUse":[1]},"permissions":{"ask":["AskUserQuestion"]}}' ]] ||
+  fail "more of kagent's settings than its hooks and permissions reached Claude Code: $(cat "${work}/merged/settings")"
 [[ "$(find "${work}/merged/settings" -perm 600)" == "${work}/merged/settings" ]] || fail "others can read the run's settings"
-# No settings of a folder are read, whatever was asked for: its hooks would run outside the sandbox.
+no_settings_copy() { [[ -z "$(find "${work}/tmp" -name 'lane-settings.*')" ]]; }
+eventually "a run left its copy of kagent's settings behind" no_settings_copy
+for given in '[{"hooks":{}}]' '"hooks"' '{"hooks":' '{} {}' 'null'; do
+  printf '%s' "${given}" >"${work}/bad.json"
+  call bad-settings "${sign_in}" -p --settings "${work}/bad.json"
+  [[ "${status}" != 0 && ! -e "${work}/bad-settings/env" ]] || fail "a run started with kagent's settings ${given}"
+done
+call missing-settings "${sign_in}" -p --settings "${work}/missing.json"
+[[ "${status}" != 0 && ! -e "${work}/missing-settings/env" ]] || fail "a run started with kagent's settings missing"
+no_settings_copy || fail "a refused run left its copy of kagent's settings behind"
 call sources "${sign_in}" -p --setting-sources project --strict-mcp-config --model x --setting-sources user,project,local
-[[ "$(args sources)" == "-p|--model|x|--plugin-dir|${plugin}|--strict-mcp-config|--tools|Bash,Read|--setting-sources||--settings|$(tail -n 1 "${work}/sources/args")|" ]] ||
-  fail "a signed-in run reads the settings of a folder: $(args sources)"
-printf '[]' >"${work}/array.json"
-printf '{' >"${work}/half.json"
-printf "{} {}" >"${work}/two.json"
-printf null >"${work}/null.json"
+[[ "$(args sources)" == "-p|--model|x|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
+  fail "a signed-in run reads the settings of another folder: $(args sources)"
 refused=0
-for given in "--settings ${work}/missing.json" "--settings ${work}/array.json" "--settings ${work}/half.json" "--settings ${work}/two.json" "--settings=${work}/given.json" \
-  "--settings ${work}/given.json --settings ${work}/given.json" "--settings ${work}/null.json" --settings --setting-sources \
+for given in "--settings=${work}/given.json" "--settings ${work}/given.json --settings ${work}/given.json" --settings --setting-sources \
   -- '--tools Write' '--allowedTools Write' '--add-dir /data' '--setting-sources=project' '--mcp-debug' '--model' 'a-prompt' '--bare' \
   '--resume --tools=Write --resume x' '--resume --tools=Write' '--model --' '--resume x --resume y' '--plugin-dir -x' '--settings -x'; do
   refused=$((refused + 1))
@@ -796,57 +834,7 @@ sleep 0.3
 kill -TERM -- "-${group}" 2>/dev/null || fail 'the run has no group of its own'
 wait "${group}" 2>/dev/null || true
 eventually 'the last words of a run that was cancelled were lost' grep -qx 'last words' "${work}/group/out"
-# The shim: exactly one network of its own, made before bubblewrap, no sign-in inside, nothing that lasts
-# writable, and what hides something stays. Only the options it knows, and never a value taken for one.
-mkdir -p "${work}/shim"
-# shellcheck disable=SC2016 # the stub expands them
-printf '#!/bin/sh\nprintf "%%s\\n" "$0" "$@" "token=${CLAUDE_CODE_OAUTH_TOKEN-none}"\n' >"${work}/shim/unshare"
-cp "${work}/shim/unshare" "${work}/shim/bwrap"
-# Every path is there and is itself, but for a link into what lasts, a name for its root, and one that is not there.
-cat >"${work}/shim/realpath" <<'STUB'
-#!/bin/sh
-case "$2" in
-  /tmp/link | /tmp/link/) echo /data/workspace ;;
-  /tmp/root) echo / ;;
-  /tmp/gone) exit 1 ;;
-  /*/) printf '%s\n' "${2%/}" ;;
-  *) printf '%s\n' "$2" ;;
-esac
-STUB
-chmod +x "${work}/shim/unshare" "${work}/shim/bwrap" "${work}/shim/realpath"
-# shellcheck disable=SC2016 # a literal line of the shim
-grep -Fq 'exec /usr/local/libexec/claude-code/unshare --user --map-current-user --net -- /usr/bin/bwrap "$@"' "${context}/lane-bwrap" || fail 'the shim starts something else'
-sed -e "s|/usr/local/libexec/claude-code/unshare|${work}/shim/unshare|; s|/usr/bin/bwrap|${work}/shim/bwrap|g; s|/usr/bin/realpath|${work}/shim/realpath|" "${context}/lane-bwrap" >"${work}/shim/shim"
-shim() { CLAUDE_CODE_OAUTH_TOKEN="${sign_in}" sh "${work}/shim/shim" "$@" 2>/dev/null | tr '\n' '|'; }
-started="${work}/shim/unshare|--user|--map-current-user|--net|--|${work}/shim/bwrap"
-# given <what bubblewrap gets> <the shim's arguments...>
-given() {
-  local want="$1" got
-  shift
-  got="$(shim "$@")"
-  [[ "${got}" == "${started}|${want}|token=none|" ]] || fail "the shim made something else of $*: ${got}"
-}
-given '--new-session|--die-with-parent|--unshare-user|--unshare-pid|--unsetenv|A|--setenv|B|c d|--ro-bind|/|/|--tmpfs|/data/.claude/x|--bind|/tmp/a|/tmp/b|--dev|/dev|--proc|/proc|--cap-drop|ALL|--|/bin/bash|-c|x --unshare-net' \
-  --new-session --die-with-parent --unshare-net --unshare-user --unshare-pid --unsetenv A --setenv B 'c d' --ro-bind / / --tmpfs /data/.claude/x \
-  --bind /tmp/a /tmp/b --dev /dev --proc /proc --cap-drop ALL -- /bin/bash -c 'x --unshare-net'
-given '--|cmd|--unshare-net|--' --unshare-net -- cmd --unshare-net --
-given '--setenv|A|--unshare-net|--setenv|--|--bind|--|x' --setenv A --unshare-net --unshare-net --setenv -- --bind -- x
-for place in /data /data/ /data/.npm/_logs /data/workspace/monorepo / /tmp/link /tmp/link/ /tmp/root; do
-  given "--ro-bind|${place}|${place}|--|x" --unshare-net --bind "${place}" "${place}" -- x
-  given "--ro-bind|${place}|/tmp/a|--|x" --unshare-net --bind "${place}" /tmp/a -- x
-  given "--ro-bind|/tmp/a|${place}|--|x" --unshare-net --bind /tmp/a "${place}" -- x
-done
-given '--bind|/database|/database|--|x' --unshare-net --bind /database /database -- x
-for call_without in '--ro-bind / / -- x' '--unshare-net --unshare-net -- x' '--unshare-net --share-net -- x' '--unshare-all -- x' '--unshare-net --ro-bind / /' \
-  '--unshare-net --' '--unshare-net x' '--unshare-net --bind /a' '--unshare-net --bind /a -- x' '--unshare-net --setenv A' '--unshare-net --dev-bind /data /data -- x' \
-  '--unshare-net --bind-try /data /data -- x' '--unshare-net --overlay /a /b /data -- x' '--unshare-net --bind /tmp/../data /data -- x' '--unshare-net --bind /a //data -- x' \
-  '--unshare-net --bind /a /tmp/.. -- x' '--unshare-net --bind a b -- x' '--unshare-net --bind /a /./data -- x' '--unshare-net --bind /. /mnt -- x' \
-  '--unshare-net --bind /tmp/gone /mnt -- x' '--setenv A --unshare-net -- x' ''; do
-  # shellcheck disable=SC2086 # the words are the arguments
-  [[ -z "$(shim ${call_without})" ]] || fail "the shim ran a command with ${call_without:-nothing}"
-done
 grep -Fxq "  trap '' HUP INT TERM" "${wrapper}" || fail 'a cancel of the group ends the watch'
-[[ "$(shim --version)" == "${work}/shim/bwrap|--version|token=none|" ]] || fail "the shim's version probe was changed"
 
 # The long form is a prompt run too, and a call that is none never reads the sign-in or keeps a key.
 call long-form "${sign_in}" --print
@@ -873,6 +861,37 @@ done
 [[ "$(args unset)" == "-p|--include-partial-messages|--plugin-dir|${plugin}|" ]] ||
   fail "a run without a sign-in address got other arguments: $(args unset)"
 if grep -Eq '^(lane_|arg=|prompt=)' "${work}/unset/env"; then fail 'a run without a sign-in address got a new variable'; fi
+
+# The image's `codex` wrapper runs a bound app-server through lane-state with its role's store, and
+# with the sign-in's store when the binding names one; every other call reaches Codex unchanged.
+cat >"${work}/codex-lane-state" <<'SH'
+#!/bin/sh
+if [ "$1" = --resolve-binding ]; then
+  printf '%s\n' "${STUB_BINDING}"
+  exit 0
+fi
+printf '%s|' lane-state "$@" >"${STUB_ARGS}"
+SH
+cat >"${work}/codex-real" <<'SH'
+#!/bin/sh
+printf '%s|' codex "$@" >"${STUB_ARGS}"
+SH
+chmod +x "${work}/codex-lane-state" "${work}/codex-real"
+sed -e "s|/usr/local/bin/lane-state|${work}/codex-lane-state|g" -e "s|/usr/local/bin/codex|${work}/codex-real|g" \
+  "${context}/codex" >"${work}/codex"
+grep -q "${work}/codex-real" "${work}/codex" || fail 'the stub could not stand in for Codex'
+role_store=http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080
+sign_in_store=http://openai-sign-in.kagent-credentials.svc.cluster.local:8080
+codex_call() {
+  STUB_ARGS="${work}/codex-args" sh "${work}/codex" "$@" || fail "the Codex wrapper failed: $*"
+  cat "${work}/codex-args"
+}
+[[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agentic-engineer ${role_store}" codex_call app-server --stdio)" == "lane-state|${role_store}|--codex-stdio|${work}/codex-real|app-server|--stdio|" ]] ||
+  fail 'an API binding did not run app-server through its role store alone'
+[[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agent-improver ${role_store} ${sign_in_store}" codex_call app-server --stdio)" == "lane-state|${role_store}|--codex-stdio|--sign-in|${sign_in_store}|${work}/codex-real|app-server|--stdio|" ]] ||
+  fail 'a plan binding did not run app-server with its sign-in store'
+[[ "$(LANE_MEMORY_STORE_BINDINGS='[]' codex_call --version)" == "codex|--version|" ]] ||
+  fail 'a call other than app-server did not reach Codex unchanged'
 
 grep -Fq 'bash scripts/tests/test-kagent-claude-harness-wrapper.sh' "${root}/.github/workflows/ci.yaml" ||
   fail 'CI does not run this test'
