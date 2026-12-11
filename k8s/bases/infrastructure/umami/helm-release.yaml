@@ -177,8 +177,8 @@ spec:
     database:
       # External-PostgreSQL path pointed at the CloudNativePG cluster in
       # postgres-cluster.yaml. The login is OWNED AND ROTATED by OpenBao's
-      # Database secrets engine (blue/green static roles — see vault-config and
-      # the umami-db-rotation CronJob), surfaced by external-secret-db-active.yaml
+      # Database secrets engine (blue/green static roles — see
+      # providers/hetzner/apps/openbao/ and the umami-db-rotation CronJob), surfaced by external-secret-db-active.yaml
       # as the `umami-db-active` Secret (not CNPG's static umami-db-app).
       external:
         host: umami-db-rw.umami.svc.cluster.local

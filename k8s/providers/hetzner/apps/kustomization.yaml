@@ -19,14 +19,31 @@ resources:
   # The GitHub token broker (octo-sts, devantler-tech/monorepo ADR 0020): a
   # third-party app, so production only (ADR 0016).
   - github-broker/
+  # Prod-only tenant: the Anthropic organization (workspaces, service accounts
+  # and federation), declared in devantler-tech/anthropic and reconciled by
+  # provider-anthropic, whose CRDs the infrastructure layer installs
+  # (providers/hetzner/apps/anthropic/).
+  - anthropic/
   # Hetzner credentials for the GitHub configuration tenant (#6606).
   - github-config/
+  # Prod-only tenant: the Healthchecks.io checks, declared in
+  # devantler-tech/healthchecks and reconciled by provider-healthchecks, whose
+  # CRDs the infrastructure layer installs (providers/hetzner/apps/healthchecks/).
+  - healthchecks/
   # Prod-only tenant: the UniFi network managed declaratively through Crossplane
   # Managed Resources (providers/hetzner/apps/unifi/). Lives in the hetzner apps
   # overlay because its provider and the controller API it reaches are
   # Hetzner-only. Reconciled by the shared `apps` Flux Kustomization like any
   # tenant.
   - unifi/
+  # OpenBao configuration as Crossplane managed resources (platform#7304),
+  # reconciled by upbound-provider-vault, whose CRDs the infrastructure layer
+  # installs. Prod-only, like the provider.
+  - openbao/
+  # Umami's teams, websites and logins as managed resources of
+  # devantler-tech-provider-umami, whose CRDs the infrastructure layer installs
+  # (monorepo#5328). Prod-only, like the provider.
+  - umami/
   # Prod-only tenant: AWS-as-code via the upbound Crossplane family providers
   # (providers/hetzner/apps/aws/ — platform#2325). Credential plumbing only for
   # now (namespace, SecretStore, bootstrap-IAM ExternalSecret, ProviderConfig);

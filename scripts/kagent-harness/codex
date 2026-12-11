@@ -2,8 +2,14 @@
 set -eu
 
 if [ "${1:-}" = app-server ] && [ "${LANE_MEMORY_STORE_BINDINGS+x}" = x ]; then
+  # The role, its store and, for a provider that signs in with a plan, the sign-in's store.
   lane_binding="$(/usr/local/bin/lane-state --resolve-binding)"
-  exec /usr/local/bin/lane-state "${lane_binding#* }" --codex-stdio /usr/local/bin/codex "$@"
+  lane_stores="${lane_binding#* }"
+  lane_origin="${lane_stores%% *}"
+  if [ "${lane_origin}" != "${lane_stores}" ]; then
+    exec /usr/local/bin/lane-state "${lane_origin}" --codex-stdio --sign-in "${lane_stores#* }" /usr/local/bin/codex "$@"
+  fi
+  exec /usr/local/bin/lane-state "${lane_origin}" --codex-stdio /usr/local/bin/codex "$@"
 fi
 if [ "${1:-}" = app-server ] && [ "${LANE_MEMORY_STORE_ORIGIN+x}" = x ]; then
   if [ -z "${LANE_AGENT_ROLE:-}" ] || [ -z "${LANE_MEMORY_STORE_ORIGIN}" ]; then
