@@ -22,6 +22,10 @@
 # confirming the group's custom resources cannot persist substituted or inline
 # secrets. Keep the set sorted; review candidates with:
 #   kubectl api-resources -o name | sed 's/^[^.]*//;s/^\.//' | grep . | sort -u
+#
+# healthchecks.m.crossplane.io is deliberately NOT listed: a Check's UUID is its
+# ping URL, and the provider writes it to the object's external-name annotation
+# and status, so anyone who can read a Check could report it as alive.
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -43,6 +47,9 @@ rules:
       - acme.cert-manager.io
       - actions.github.m.upbound.io
       - admissionregistration.k8s.io
+      # Names, IDs and public keys only: the provider writes a rule's
+      # connection details to a Secret, never to the object.
+      - anthropic.m.crossplane.io
       - apiextensions.crossplane.io
       - apiextensions.k8s.io
       - apiregistration.k8s.io
@@ -124,10 +131,43 @@ rules:
       - storage.k8s.io
       - team.github.m.upbound.io
       - trust.cert-manager.io
+      - umami.m.crossplane.io
       - unifi.crossplane.io
       - unifi.m.crossplane.io
       - velero.io
       - vpn.unifi.m.crossplane.io
       - wgpolicyk8s.io
     resources: ["*"]
+    verbs: ["get", "list", "watch"]
+  # upbound-provider-vault (OpenBao's configuration, platform#7304): only the
+  # kinds the platform uses, not whole groups. The ProviderConfig holds a
+  # secretRef only, a Policy holds policy text, an AuthBackendRole names who
+  # may sign in, and the sign-in method, the mount and the database
+  # connection name their secrets by reference only, but other kinds in these
+  # groups can hold a key (an Audit's free-form options, a Kubernetes
+  # AuthBackendConfig's reviewer token).
+  - apiGroups: ["vault.m.upbound.io"]
+    resources:
+      - clusterproviderconfigs
+      - providerconfigs
+      - providerconfigusages
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["vault.vault.m.upbound.io"]
+    resources:
+      - mounts
+      - policies
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["kubernetes.vault.m.upbound.io"]
+    resources:
+      - authbackendroles
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["jwt.vault.m.upbound.io"]
+    resources:
+      - authbackendroles
+      - authbackends
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["database.vault.m.upbound.io"]
+    resources:
+      - secretbackendconnections
+      - secretbackendstaticroles
     verbs: ["get", "list", "watch"]

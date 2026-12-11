@@ -1,0 +1,19 @@
+# Native Crossplane provider for the Anthropic Admin API
+# (devantler-tech/provider-anthropic). It manages the workspace, service account,
+# federation issuer and federation rule behind the model proxy's Claude API
+# access, in place of the objects created by hand in the Claude Console
+# (platform#7417, monorepo#5328). Their tenant and ClusterProviderConfig go in
+# the apps layer, because this layer installs their CRDs, and in a later
+# change: a new provider deploys before any object of its kinds (AGENTS.md, "A
+# new Crossplane provider deploys alone").
+#
+# The name is the one Crossplane derives from the package (<org>-<repo>), as
+# scripts/guard-crossplane-provider-name-parity.sh requires of a new provider.
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: devantler-tech-provider-anthropic
+spec:
+  package: ghcr.io/devantler-tech/provider-anthropic:v1.0.0
+  runtimeConfigRef:
+    name: provider-anthropic

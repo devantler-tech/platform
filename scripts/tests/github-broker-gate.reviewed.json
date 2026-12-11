@@ -1,6 +1,32 @@
 {
   "apps": [
     {
+      "apiVersion": "kubernetes.vault.m.upbound.io/v1alpha1",
+      "kind": "AuthBackendRole",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/external-name": "auth/kubernetes/role/github-broker"
+        },
+        "name": "github-broker",
+        "namespace": "openbao"
+      },
+      "spec": {
+        "forProvider": {
+          "backend": "kubernetes",
+          "boundServiceAccountNames": ["github-broker"],
+          "boundServiceAccountNamespaces": ["github-broker"],
+          "roleName": "github-broker",
+          "tokenPolicies": ["infra-github-broker"],
+          "tokenTtl": 3600
+        },
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "default"
+        }
+      }
+    },
+    {
       "apiVersion": "cilium.io/v2",
       "kind": "CiliumNetworkPolicy",
       "metadata": {
@@ -239,6 +265,28 @@
             "app.kubernetes.io/instance": "github-broker",
             "app.kubernetes.io/name": "github-broker"
           }
+        }
+      }
+    },
+    {
+      "apiVersion": "vault.vault.m.upbound.io/v1alpha1",
+      "kind": "Policy",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/external-name": "infra-github-broker"
+        },
+        "name": "infra-github-broker",
+        "namespace": "openbao"
+      },
+      "spec": {
+        "forProvider": {
+          "name": "infra-github-broker",
+          "policy": "path \"secret/data/infrastructure/github/apps/botantler-1\" {\n  capabilities = [\"read\"]\n}\npath \"secret/data/infrastructure/github/apps/botantler-2\" {\n  capabilities = [\"read\"]\n}\n"
+        },
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "default"
         }
       }
     },
@@ -511,16 +559,6 @@
           "                                    value:",
           "                                      string_match:",
           "                                        exact: system:serviceaccount:kagent-credentials:github-token-refresher",
-          "                              - sourced_metadata:",
-          "                                  metadata_source: DYNAMIC",
-          "                                  metadata_matcher:",
-          "                                    filter: envoy.filters.http.jwt_authn",
-          "                                    path:",
-          "                                      - key: platform",
-          "                                      - key: sub",
-          "                                    value:",
-          "                                      string_match:",
-          "                                        exact: system:serviceaccount:claude-credentials:github-token-refresher",
           "                              - sourced_metadata:",
           "                                  metadata_source: DYNAMIC",
           "                                  metadata_matcher:",

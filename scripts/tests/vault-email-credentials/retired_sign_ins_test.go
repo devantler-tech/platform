@@ -38,12 +38,38 @@ func TestCoversFollowsOpenBaoPolicyPaths(t *testing.T) {
 
 type grant struct{ policy, path string }
 
+// policyPaths reads the paths one policy grants. OpenBao accepts a policy as
+// HCL or as JSON, and the platform writes both. A policy it cannot read in
+// full is an error, never a policy without paths.
+func policyPaths(name, text string) ([]string, error) {
+	text = strings.TrimSpace(text)
+	var paths []string
+	if strings.HasPrefix(text, "{") {
+		var policy struct {
+			Path map[string]json.RawMessage `json:"path"`
+		}
+		if err := json.Unmarshal([]byte(text), &policy); err != nil {
+			return nil, fmt.Errorf("policy %s: %w", name, err)
+		}
+		for path := range policy.Path {
+			paths = append(paths, path)
+		}
+	} else {
+		for _, found := range regexp.MustCompile(`(?m)^\s*path\s+"([^"]+)"\s*\{`).FindAllStringSubmatch(text, -1) {
+			paths = append(paths, found[1])
+		}
+	}
+	if len(paths) == 0 {
+		return nil, fmt.Errorf("policy %s was not read", name)
+	}
+	return paths, nil
+}
+
 // policyGrants reads every path of every policy the configuration writes. OpenBao
 // accepts a policy as HCL or as JSON, and the configuration holds both. A policy
 // it cannot read in full is an error, never a policy without paths.
 func policyGrants(configuration string) (map[grant]bool, error) {
 	write := regexp.MustCompile(`^\s*bao policy write (\S+) - <<'?([A-Z_]+)'?$`)
-	hcl := regexp.MustCompile(`(?m)^\s*path\s+"([^"]+)"\s*\{`)
 	variable := regexp.MustCompile(`\$\{?[A-Za-z_]+\}?`)
 	grants := map[grant]bool{}
 	lines := strings.Split(configuration, "\n")
@@ -63,25 +89,12 @@ func policyGrants(configuration string) (map[grant]bool, error) {
 			}
 			body = append(body, lines[i])
 		}
-		text := strings.TrimSpace(strings.Join(body, "\n"))
-		var paths []string
-		if strings.HasPrefix(text, "{") {
-			var policy struct {
-				Path map[string]json.RawMessage `json:"path"`
-			}
-			if err := json.Unmarshal([]byte(text), &policy); err != nil {
-				return nil, fmt.Errorf("policy %s: %w", name, err)
-			}
-			for path := range policy.Path {
-				paths = append(paths, path)
-			}
-		} else {
-			for _, found := range hcl.FindAllStringSubmatch(text, -1) {
-				paths = append(paths, found[1])
-			}
-		}
-		if !closed || len(paths) == 0 {
+		if !closed {
 			return nil, fmt.Errorf("policy %s was not read", name)
+		}
+		paths, err := policyPaths(name, strings.Join(body, "\n"))
+		if err != nil {
+			return nil, err
 		}
 		for _, path := range paths {
 			// A shell variable can hold any one segment.
@@ -136,14 +149,28 @@ func TestNoWorkloadPolicyReachesTheRetiredHistoryCopySignIns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Crossplane writes the policies and roles that have moved out of the Job.
+	managed, roles := crossplaneOpenBao(t)
+	for name, text := range managed {
+		paths, err := policyPaths(name, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range paths {
+			grants[grant{name, path}] = true
+		}
+	}
 	// The maintainer's own sign-in administers every path, and the scan must
-	// see the policies it judges, in both forms.
+	// see the policies it judges, in both forms and from both writers.
 	admin := grant{"vault-admin", "*"}
 	for _, known := range []grant{
 		admin,
-		{"infra-email-aliases-readonly", "secret/data/infrastructure/email/aliases"},
+		// The Job, in HCL.
+		{"infra-oidc-readonly", "secret/data/infrastructure/oidc/*"},
+		// Crossplane, in HCL and in JSON.
+		{"app-wedding-app", "secret/metadata/apps/wedding-app/*"},
 		{"app-business-site-preview-dex-readonly", "secret/data/apps/business-site-dev/oidc"},
-		{"app-bookkeeper-$collector_environment-readonly", "secret/data/apps/bookkeeper/+"},
+		{"app-bookkeeper-prod-readonly", "secret/data/apps/bookkeeper/prod"},
 	} {
 		if !grants[known] {
 			t.Fatalf("the policy scan did not see %v", known)
@@ -162,6 +189,9 @@ func TestNoWorkloadPolicyReachesTheRetiredHistoryCopySignIns(t *testing.T) {
 		if strings.Contains(string(data), "write "+name) {
 			t.Errorf("the configuration must not recreate %s", name)
 		}
+	}
+	if _, ok := roles["email-history-import"]; ok {
+		t.Error("Crossplane must not recreate the role email-history-import")
 	}
 	for _, retired := range []string{"bao delete auth/kubernetes/role/email-history-import", "bao policy delete infra-icloud-readonly"} {
 		if got := len(regexp.MustCompile(`(?m)^ +`+regexp.QuoteMeta(retired)+`$`).FindAll(data, -1)); got != 1 {

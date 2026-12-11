@@ -1,0 +1,19 @@
+# Found by the id the site's tracking snippet uses, and owned by its team.
+apiVersion: umami.m.crossplane.io/v1alpha1
+kind: Website
+metadata:
+  name: ascoachingogvaner
+  namespace: umami
+  annotations:
+    crossplane.io/external-name: 5e76b00b-67e5-4aef-b4df-17fca43e9a33
+spec:
+  # No Delete: removing this object never deletes the website or its data.
+  managementPolicies: [Observe, Create, Update]
+  forProvider:
+    name: "AS - Coaching, vaner og ro"
+    domain: ascoachingogvaner.dk
+    teamIdRef:
+      name: ascoachingogvaner
+  providerConfigRef:
+    kind: ProviderConfig
+    name: umami

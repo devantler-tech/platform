@@ -192,6 +192,17 @@ spec:
             # The offline OpenBao storage copy also preserves ownership of
             # retained source files. Other security defaults still apply.
             preconditions:
+              all:
+                # The archive reader mounts the exact retained source read-only.
+                # Its destination initializer sets its own group independently.
+                - key: >-
+                    {{ request.object.metadata.name == 'copy-archive' &&
+                    request.object.metadata.namespace == join('', ['longhorn-archive-', request.object.metadata.labels."storage.platform.devantler.tech/released-v1-archive-run" || '']) &&
+                    regex_match('^[1-9][0-9]{0,18}:[a-f0-9]{40}$', request.object.metadata.annotations."storage.platform.devantler.tech/released-v1-archive" || '') &&
+                    split(request.object.metadata.annotations."storage.platform.devantler.tech/released-v1-archive" || ':', ':')[0] == request.object.metadata.labels."storage.platform.devantler.tech/released-v1-archive-run" &&
+                    length(request.object.spec.volumes[?name == 'original' && persistentVolumeClaim.claimName == 'original-v1' && persistentVolumeClaim.readOnly == `true`] || `[]`) == `1` }}
+                  operator: Equals
+                  value: false
               any:
                 - key: "{{ request.object.metadata.namespace || '' }}"
                   operator: NotEquals

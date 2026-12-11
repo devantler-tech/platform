@@ -24,5 +24,3 @@ resources:
   - role-readiness-observer.yaml
   - role-binding-readiness-observer.yaml
   - cilium-network-policy-contract-probe.yaml
-transformers:
-  - annotations-transformer-flux-handoff.yaml
