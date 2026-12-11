@@ -7,6 +7,7 @@ name: Validate Coroot Security Progress
     paths:
       - .github/workflows/validate-coroot-security-progress.yaml
       - .github/scripts/find-testkube-merge-proof.sh
+      - .github/scripts/scope-coroot-testkube.sh
       - k8s/bases/infrastructure/tests/coroot-security/**
       - scripts/tests/test-coroot-testkube.sh
       - k8s/bases/infrastructure/coroot/components/security-progress/**
@@ -17,12 +18,14 @@ name: Validate Coroot Security Progress
       - scripts/tests/security-progress-metrics/**
       - scripts/generate-coroot-security-config/**
       - scripts/check-kubescape-result-coverage.sh
+      - tests/testkube/install-runner.sh
       - k8s/providers/hetzner/infrastructure/kustomization.yaml
   push:
     branches: [main]
     paths:
       - .github/workflows/validate-coroot-security-progress.yaml
       - .github/scripts/find-testkube-merge-proof.sh
+      - .github/scripts/scope-coroot-testkube.sh
       - k8s/bases/infrastructure/tests/coroot-security/**
       - scripts/tests/test-coroot-testkube.sh
       - k8s/bases/infrastructure/coroot/components/security-progress/**
@@ -33,14 +36,46 @@ name: Validate Coroot Security Progress
       - scripts/tests/security-progress-metrics/**
       - scripts/generate-coroot-security-config/**
       - scripts/check-kubescape-result-coverage.sh
+      - tests/testkube/install-runner.sh
       - k8s/providers/hetzner/infrastructure/kustomization.yaml
   merge_group:
+    types: [checks_requested]
 
 permissions: {}
 
 jobs:
+  scope:
+    name: Select Coroot checks for the queued change
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      relevant: ${{ steps.scope.outputs.relevant }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Check out the queued revision and its base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check whether Coroot inputs changed
+        id: scope
+        env:
+          QUEUE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          QUEUE_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: bash .github/scripts/scope-coroot-testkube.sh "$QUEUE_BASE_SHA" "$QUEUE_HEAD_SHA" >> "$GITHUB_OUTPUT"
+
   runtime-tools:
     name: Exercise pinned security dashboard helpers
+    needs: scope
+    if: always() && !cancelled() && needs.scope.outputs.relevant != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -150,6 +185,8 @@ jobs:
 
   native-coroot:
     name: Exercise released Coroot dashboards and capture browser evidence
+    needs: scope
+    if: always() && !cancelled() && needs.scope.outputs.relevant != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:

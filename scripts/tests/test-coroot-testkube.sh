@@ -4,6 +4,35 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 workflow=.github/workflows/validate-coroot-security-progress.yaml
 suite=k8s/bases/infrastructure/tests/coroot-security
+scope=$PWD/.github/scripts/scope-coroot-testkube.sh
+
+cmp <(yq -N '.["on"].pull_request.paths[]' "$workflow") <(yq -N '.["on"].push.paths[]' "$workflow")
+for job in runtime-tools native-coroot; do
+  JOB="$job" yq --exit-status '.jobs[strenv(JOB)].needs == "scope"' "$workflow" >/dev/null
+done
+
+fixture=$(mktemp -d)
+trap 'rm -rf -- "$fixture"' EXIT
+git -C "$fixture" init --quiet
+mkdir -p "$fixture/$(dirname "$workflow")" "$fixture/$suite"
+cp "$workflow" "$fixture/$workflow"
+fixture_commit() {
+  git -C "$fixture" add -- "$@"
+  git -C "$fixture" -c user.name=Fixture -c user.email=fixture@example.invalid \
+    -c commit.gpgsign=false commit --quiet -m fixture
+  git -C "$fixture" rev-parse HEAD
+}
+scope_fixture() { (cd "$fixture" && bash "$scope" "$@"); }
+base=$(fixture_commit "$workflow")
+touch "$fixture/README.md"
+unrelated=$(fixture_commit README.md)
+[[ $(scope_fixture "$base" "$unrelated") == 'relevant=false' ]]
+[[ $(scope_fixture invalid "$unrelated") == 'relevant=true' ]]
+touch "$fixture/$suite/browser-test.sh"
+relevant=$(fixture_commit "$suite/browser-test.sh")
+[[ $(scope_fixture "$base" "$relevant") == 'relevant=true' ]]
+[[ $(scope_fixture "$base" "$unrelated") == 'relevant=true' ]]
+
 if [[ $(yq -N '.jobs["native-coroot"].steps[] | select(.uses | test("^kubeshop/setup-testkube@[a-f0-9]{40}$")) | .name' "$workflow") != 'Set up the Testkube CLI' ]]; then
   printf '%s\n' 'The Coroot dashboard journey must run through the pinned Testkube setup action' >&2
   exit 1
