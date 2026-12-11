@@ -99,6 +99,21 @@ unset LONGHORN_V2_DATABASE
 export FIXTURE_VERIFIED=false
 must_refuse "an unverified main commit"
 unset FIXTURE_VERIFIED
+export LONGHORN_V2_OPERATION=resume-fleetdm-mysql-v2 LONGHORN_V2_CONFIRM=resume-fleetdm-mysql-v2:12345678901
+compatible="$(git -C "$upstream" rev-parse HEAD)"
+[[ "$(select_source)" == "$compatible" ]]
+[[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$compatible" ]]
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+printf 'PASS: FleetDM resume can bind an unrelated current release\n'
+mkdir -p "$upstream/k8s/bases/infrastructure/fleetdm"
+printf 'changed FleetDM\n' >"$upstream/k8s/bases/infrastructure/fleetdm/storage.yaml"
+git -C "$upstream" add -- k8s/bases/infrastructure/fleetdm/storage.yaml
+git -C "$upstream" commit -qm change-fleetdm
+must_refuse "changed FleetDM production input"
+git -C "$upstream" rm -q -- k8s/bases/infrastructure/fleetdm/storage.yaml
+git -C "$upstream" commit -qm restore-fleetdm
+export LONGHORN_V2_CONFIRM=resume-fleetdm-mysql-v2
+must_refuse "FleetDM resume without an exact previous run"
 export LONGHORN_V2_OPERATION=retain-provider-source LONGHORN_V2_CONFIRM=retain-provider-source
 must_refuse "a storage mutation operation"
 export LONGHORN_V2_OPERATION=inventory-v1-runtime LONGHORN_V2_CONFIRM=inventory-v1-runtime

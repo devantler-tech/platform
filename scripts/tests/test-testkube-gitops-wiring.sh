@@ -21,6 +21,19 @@ yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "testkube")
   jq -es 'length == 1 and (.[0].spec | .dependsOn == [{"name":"testkube-dependencies"}] and .wait == true)' >/dev/null
 yq -N -o=json 'select(.kind == "Cluster" and .metadata.name == "testkube-db")' "$scratch/dependencies.yaml" |
   jq -es 'length == 1 and .[0].spec.storage.storageClass == "longhorn-v2"' >/dev/null
+yq -N -o=json 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "testkube-image-metadata")' "$scratch/dependencies.yaml" |
+  jq -es '
+    length == 1 and
+    (.[0] | .metadata.namespace == "testkube"
+      and .spec.endpointSelector.matchLabels == {
+        "k8s:app.kubernetes.io/name":"api-server", "k8s:app.kubernetes.io/instance":"testkube"}
+      and any(.spec.egress[]; any(.toFQDNs[]?; .matchName == "index.docker.io")
+        and any(.toFQDNs[]?; .matchName == "production.cloudfront.docker.com")
+        and any(.toPorts[].ports[]; .port == "443" and .protocol == "TCP")))
+  ' >/dev/null || {
+  printf '%s\n' 'Testkube API image metadata egress must allow the Docker Hub registry and config CDN over HTTPS' >&2
+  exit 1
+}
 test "$(yq -N 'select(.kind == "ExternalSecret" and .metadata.name == "testkube-storage") | .metadata.namespace' "$scratch/dependencies.yaml")" = testkube
 yq -N -o=json 'select(.kind == "Job" and .metadata.name == "testkube-postgres-ready")' "$scratch/dependencies.yaml" |
   jq -es '
@@ -70,7 +83,7 @@ yq -N -o=json 'select(.kind == "Role")' "$scratch/apps.yaml" |
 test -z "$(yq -N 'select(.kind == "TestTrigger") | .metadata.name' "$scratch/apps.yaml")"
 
 trigger_flags=$(yq -N -o=json 'select(.kind == "CronJob") | .spec.jobTemplate.spec.template.spec.containers[0].env' "$scratch/apps.yaml")
-declaration=k8s/bases/apps/data-product-controller
+declaration=k8s/bases/infrastructure/controllers/khoist
 domain=$(yq -er '.data.domain' k8s/clusters/prod/bootstrap/config-map.yaml)
 releases=$(yq -r '.spec.values.demoProduct.ksailReleases.enabled // false' "$declaration/helm-release.yaml")
 publisher=$(yq -r '([.spec.template.spec.containers[0].env[] | select(.name == "PUBLISHER_PREFLIGHT_ENABLED") | .value] | .[0]) // "false"' \

@@ -79,17 +79,10 @@ var workloads = []workload{
 		},
 	},
 	{
-		leaf + "/crossplane-github", apps + "github-config-token", "crossplane-github", "github-config", "github-config",
+		leaf + "/crossplane-github", apps + "github-config", "crossplane-github", "github-config", "github-config",
 		"brokered-github-credentials", `{credentials: ({token: .token, owner: "devantler-tech"} | tojson)}`,
 		func(t string) map[string]string {
 			return map[string]string{"credentials": b64(`{"token":"` + t + `","owner":"devantler-tech"}`)}
-		},
-	},
-	{
-		leaf + "/claude-engineer", agents + "claude-subscription/github-token", "claude-engineer", "agentic-engineer", "claude-credentials",
-		"brokered-claude-github-token", `{token: .token, basic: ("x-access-token:" + .token | @base64)}`,
-		func(t string) map[string]string {
-			return map[string]string{"token": b64(t), "basic": b64(b64("x-access-token:" + t))}
 		},
 	},
 }
@@ -577,7 +570,6 @@ func TestTokensOutliveTheirUse(t *testing.T) {
 	const lifetime = 3600
 	use := map[string]int64{
 		"agentic-engineer": 300, // the gateway keeps a credential for five minutes (agentgateway v1.7.0)
-		"claude-engineer":  300, // through the same gateway
 		// provider-upjet-github v0.23.0 keeps a client for 30 minutes (tfSetupCacheTTL).
 		"crossplane-github": 1800,
 	}
@@ -737,16 +729,15 @@ func TestManifests(t *testing.T) {
 		t.Error("did not read the layers", layers)
 	}
 	for file, entry := range map[string]string{
-		agents + "claude-api/kustomization.yaml":          "\n  - github-token\n",
-		agents + "claude-subscription/kustomization.yaml": "\n  - github-token\n",
-		apps + "kustomization.yaml":                       "\n  - github-config-token/\n",
+		agents + "claude-api/kustomization.yaml": "\n  - github-token\n",
+		apps + "kustomization.yaml":              "\n  - github-config/\n",
 	} {
 		if raw, err := os.ReadFile(file); err != nil || !bytes.Contains(raw, []byte(entry)) {
 			t.Errorf("%s does not deploy %s (%v)", file, strings.TrimSpace(entry), err)
 		}
 	}
 	// Crossplane's provider would work anonymously with a missing key or a document without a token.
-	for _, doc := range build(t, apps+"github-config-token") {
+	for _, doc := range build(t, apps+"github-config") {
 		if doc["kind"] == "Secret" {
 			data, _ := doc["stringData"].(map[string]any)
 			first, ok := data["credentials"].(string)

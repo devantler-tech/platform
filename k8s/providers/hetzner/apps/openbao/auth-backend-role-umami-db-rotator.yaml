@@ -1,0 +1,31 @@
+# Lets the umami-db-rotation CronJob rotate the idle colour of Umami's database login.
+#
+# Moved out of the vault-config Job (monorepo#5328). The external name adopts
+# the role the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the role in OpenBao.
+apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
+kind: AuthBackendRole
+metadata:
+  name: umami-db-rotator
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: auth/kubernetes/role/umami-db-rotator
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    backend: kubernetes
+    roleName: umami-db-rotator
+    boundServiceAccountNames:
+      - umami-db-rotator
+    boundServiceAccountNamespaces:
+      - openbao
+    tokenPolicies:
+      - umami-db-rotator
+    tokenTtl: 900
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

@@ -36,6 +36,8 @@ resources:
   - role-cronjob-failure-alert.yaml
   - role-binding-mail-alert-publisher.yaml
   - role-binding-cronjob-failure-alert.yaml
+transformers:
+  - annotations-transformer-flux-handoff.yaml
 patches:
   # Production has retained credential custody. Never infer a fresh installation
   # from missing records while an older backup is being restored.

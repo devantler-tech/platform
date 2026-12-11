@@ -8,9 +8,8 @@
 # type, or a new application therefore stays active for investigation, except
 # for the reviewed node-scoped Longhorn and Crossplane provider revision patterns.
 #
-# Four initial warnings are deliberately absent: Alertmanager and the Longhorn
-# CSI snapshotter get warm replicas, Origin CA Issuer is disabled, and #3818
-# removes the superseded OpenCost usage scraper.
+# Alertmanager and the Longhorn CSI snapshotter have warm replicas. The Origin
+# CA controller and the superseded OpenCost usage scraper have been retired.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -204,6 +203,30 @@ data:
         "category": "Availability",
         "type": "single-instance-app",
         "reason": "platform#3812: provider revision names rotate; a singleton remains off the serving path and prevents duplicate UniFi writes"
+      },
+      {
+        "application_pattern": "^crossplane-system:Deployment:upbound-provider-vault-[0-9a-f]{12}\\z",
+        "category": "Availability",
+        "type": "single-instance-app",
+        "reason": "platform#7304: provider revision names rotate; a singleton remains off the serving path and prevents duplicate OpenBao writes"
+      },
+      {
+        "application_pattern": "^crossplane-system:Deployment:devantler-tech-provider-umami-[0-9a-f]{12}\\z",
+        "category": "Availability",
+        "type": "single-instance-app",
+        "reason": "platform#7332: provider revision names rotate; a singleton remains off the serving path and prevents duplicate Umami writes"
+      },
+      {
+        "application_pattern": "^crossplane-system:Deployment:devantler-tech-provider-healthchecks-[0-9a-f]{12}\\z",
+        "category": "Availability",
+        "type": "single-instance-app",
+        "reason": "platform#7310: provider revision names rotate; a singleton remains off the serving path and prevents duplicate Healthchecks writes"
+      },
+      {
+        "application_pattern": "^crossplane-system:Deployment:devantler-tech-provider-anthropic-[0-9a-f]{12}\\z",
+        "category": "Availability",
+        "type": "single-instance-app",
+        "reason": "platform#7417: provider revision names rotate; a singleton remains off the serving path and prevents duplicate Anthropic writes"
       },
       {
         "application": "flux-system:Deployment:source-controller",

@@ -16,8 +16,8 @@
 # vault, and OnFailure + backoffLimit keep retrying until then.
 #
 # Pod layout mirrors cron-job.yaml: snapshot as initContainer, off-cluster
-# mirror as the main container — the baseline snapshot reaches the S3
-# backup target immediately instead of waiting for the nightly mirror,
+# mirror as the main container — the baseline snapshot reaches the
+# recovery bucket immediately instead of waiting for the nightly mirror,
 # which matters because the deploy-time baseline is often the ONLY
 # snapshot during a change's first 24 hours.
 apiVersion: batch/v1
@@ -281,7 +281,7 @@ spec:
               mc alias set backup "${r2_endpoint}" \
                 "$(cat /r2/access_key_id)" "$(cat /r2/secret_access_key)" \
                 > /dev/null 2>"$MC_CONFIG_DIR/error" || fail authentication
-              remote="backup/${r2_bucket}/openbao-snapshots"
+              remote="backup/${r2_recovery_bucket}/openbao-snapshots"
               # Copy-only: never remove remote history because a local volume is empty.
               mc mirror --overwrite /snapshots/ "$remote/" \
                 > /dev/null 2>"$MC_CONFIG_DIR/error" || fail upload

@@ -13,12 +13,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const fixtureBundleUID = "f75759ba-2d74-4227-8033-a255cd544258"
-
 // platformNamespaceFixture holds what production adds to every namespace
-// besides the four generated network policies, in the shapes read on
-// 2026-11-25: Kyverno's LimitRange and ResourceQuota and trust-manager's CA
-// bundle ConfigMap.
+// besides the four generated network policies: Kyverno's LimitRange and ResourceQuota.
 func platformNamespaceFixture(namespace, namespaceUID string) []object {
 	generated := func(policy, rule string) object {
 		return object{"app.kubernetes.io/managed-by": "kyverno", "generate.kyverno.io/policy-name": policy, "generate.kyverno.io/policy-namespace": "", "generate.kyverno.io/rule-name": rule, "generate.kyverno.io/trigger-group": "", "generate.kyverno.io/trigger-kind": "Namespace", "generate.kyverno.io/trigger-namespace": "", "generate.kyverno.io/trigger-uid": namespaceUID, "generate.kyverno.io/trigger-version": "v1"}
@@ -26,7 +22,6 @@ func platformNamespaceFixture(namespace, namespaceUID string) []object {
 	return []object{
 		{"apiVersion": "v1", "kind": "LimitRange", "metadata": object{"name": "default-limitrange", "namespace": namespace, "uid": "generated-limitrange", "labels": generated("add-default-limitrange", "generate-limitrange"), "annotations": object{"generate.kyverno.io/provenance": "{}"}}, "spec": object{"limits": []any{object{"default": object{"cpu": "500m", "memory": "512Mi"}, "defaultRequest": object{"cpu": "15m", "memory": "128Mi"}, "type": "Container"}}}},
 		{"apiVersion": "v1", "kind": "ResourceQuota", "metadata": object{"name": "default-resourcequota", "namespace": namespace, "uid": "generated-resourcequota", "labels": generated("add-ns-quota", "generate-resourcequota"), "annotations": object{"generate.kyverno.io/provenance": "{}"}}, "spec": object{"hard": object{"requests.cpu": "8", "requests.memory": "16Gi"}}, "status": object{}},
-		{"apiVersion": "v1", "kind": "ConfigMap", "metadata": object{"name": "cloudflare-origin-ca", "namespace": namespace, "uid": "trust-bundle-configmap", "labels": object{"trust.cert-manager.io/bundle": "cloudflare-origin-ca"}, "annotations": object{"trust.cert-manager.io/hash": "fixture"}, "ownerReferences": []any{object{"apiVersion": "trust.cert-manager.io/v1alpha1", "kind": "Bundle", "name": "cloudflare-origin-ca", "uid": fixtureBundleUID, "controller": true, "blockOwnerDeletion": true}}}, "data": object{"ca-certificates.crt": "-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----\n"}},
 	}
 }
 
@@ -39,7 +34,6 @@ func platformCleanupFixture(t *testing.T) (*recoveryDriver, *cleanupAPI, context
 	for _, o := range objects {
 		api.objects[cleanupKey(text(o, "kind"), d.i.namespace, text(child(o, "metadata"), "name"))] = o
 	}
-	api.objects[cleanupKey("bundles.trust.cert-manager.io", "", trustBundle)] = object{"apiVersion": "trust.cert-manager.io/v1alpha1", "kind": "Bundle", "metadata": object{"name": trustBundle, "uid": fixtureBundleUID}}
 	return d, api, ctx
 }
 
@@ -53,10 +47,40 @@ func TestCleanupRecognizesWhatThePlatformAddsToEveryNamespace(t *testing.T) {
 	}
 }
 
+func TestRecoveryRetainsNamespaceWithRetiredTrustBundleCopy(t *testing.T) {
+	d, api, ctx := platformCleanupFixture(t)
+	const name = "cloudflare-origin-ca"
+	const bundleUID = "f75759ba-2d74-4227-8033-a255cd544258"
+	key := cleanupKey("ConfigMap", d.i.namespace, name)
+	api.objects[key] = object{
+		"apiVersion": "v1", "kind": "ConfigMap",
+		"metadata": object{
+			"name": name, "namespace": d.i.namespace, "uid": "retired-bundle-copy",
+			"labels": object{"trust.cert-manager.io/bundle": name},
+			"ownerReferences": []any{object{
+				"apiVersion": "trust.cert-manager.io/v1alpha1", "kind": "Bundle", "name": name,
+				"uid": bundleUID, "controller": true,
+			}},
+		},
+		"data": object{"ca-certificates.crt": "fixture"},
+	}
+	api.objects[cleanupKey("bundles.trust.cert-manager.io", "", name)] = object{
+		"apiVersion": "trust.cert-manager.io/v1alpha1", "kind": "Bundle",
+		"metadata": object{"name": name, "uid": bundleUID},
+	}
+	if err := d.cleanupRestore(ctx); err == nil {
+		t.Fatal("typed inventory allowed cleanup with a retired trust bundle copy")
+	}
+	for _, retained := range []string{key, cleanupKey("Namespace", "", d.i.namespace), cleanupKey("Secret", d.i.namespace, "storage-key")} {
+		if _, exists := api.objects[retained]; !exists {
+			t.Fatal("cleanup removed an uncertain object or the recovery custody")
+		}
+	}
+}
+
 func TestCleanupRetainsChangedPlatformObjects(t *testing.T) {
 	limit := cleanupKey("LimitRange", "", "default-limitrange")
 	quota := cleanupKey("ResourceQuota", "", "default-resourcequota")
-	bundle := cleanupKey("ConfigMap", "", trustBundle)
 	mutations := map[string]struct {
 		target string
 		mutate func(object)
@@ -77,17 +101,6 @@ func TestCleanupRetainsChangedPlatformObjects(t *testing.T) {
 			child(child(o, "metadata"), "labels")["generate.kyverno.io/rule-name"] = "generate-limitrange"
 		}},
 		"quota-with-unknown-content": {quota, func(o object) { o["data"] = object{"unexpected": "value"} }},
-		"bundle-with-another-key":    {bundle, func(o object) { child(o, "data")["extra"] = "value" }},
-		"bundle-with-binary-data":    {bundle, func(o object) { o["binaryData"] = object{"blob": "AA=="} }},
-		"bundle-of-another-owner": {bundle, func(o object) {
-			items(child(o, "metadata"), "ownerReferences")[0]["uid"] = "another-bundle-uid"
-		}},
-		"bundle-without-controller": {bundle, func(o object) {
-			items(child(o, "metadata"), "ownerReferences")[0]["controller"] = false
-		}},
-		"bundle-with-another-label": {bundle, func(o object) {
-			child(child(o, "metadata"), "labels")["app"] = "foreign"
-		}},
 	}
 	for name, mutation := range mutations {
 		t.Run(name, func(t *testing.T) {
@@ -105,13 +118,6 @@ func TestCleanupRetainsChangedPlatformObjects(t *testing.T) {
 			}
 		})
 	}
-	t.Run("missing-bundle", func(t *testing.T) {
-		d, api, ctx := platformCleanupFixture(t)
-		delete(api.objects, cleanupKey("bundles.trust.cert-manager.io", "", trustBundle))
-		if d.cleanupRestore(ctx) == nil {
-			t.Fatal("a CA bundle ConfigMap without its Bundle allowed namespace disposal")
-		}
-	})
 }
 
 // The generated-limit table must name the rules the repository declares, so a
@@ -211,6 +217,7 @@ func TestCompleteInventoryAcceptsOwnedAndPlatformObjectsOnly(t *testing.T) {
 		"another-limit-range":     foreign("LimitRange", "limitranges", "another-limitrange", "foreign"),
 		"limit-from-another-api":  foreign("LimitRange", "limitranges.example.io", "default-limitrange", "foreign"),
 		"another-config-map":      foreign("ConfigMap", "configmaps", "another", "foreign"),
+		"retired-bundle-copy":     foreign("ConfigMap", "configmaps", "cloudflare-origin-ca", "foreign"),
 		"another-service-account": foreign("ServiceAccount", "serviceaccounts", "reader", "foreign"),
 		"report-on-unknown-uid":   foreign("PolicyReport", "policyreports.wgpolicyk8s.io", "11111111-1111-4111-8111-111111111111", "foreign"),
 		"report-on-a-report":      foreign("PolicyReport", "policyreports.wgpolicyk8s.io", "report-uid", "foreign"),

@@ -1,0 +1,37 @@
+# Read the OpenBao-rotated PostgreSQL credential for the umami app user
+# (Database secrets engine static role). Consumed by ESO via the
+# VaultDynamicSecret generator in the umami namespace. umami-blue and
+# umami-green are the two login colours the umami-db-rotation CronJob
+# alternates between (#4107).
+#
+# Moved out of the vault-config Job (platform#7304). The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: app-umami-db-readonly
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: app-umami-db-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: app-umami-db-readonly
+    policy: |
+      path "database/static-creds/umami" {
+        capabilities = ["read"]
+      }
+      path "database/static-creds/umami-blue" {
+        capabilities = ["read"]
+      }
+      path "database/static-creds/umami-green" {
+        capabilities = ["read"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
