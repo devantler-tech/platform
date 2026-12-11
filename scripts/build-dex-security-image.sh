@@ -6,7 +6,7 @@ source_dir="${1:?usage: build-dex-security-image.sh upstream-directory image-tag
 image="${2:?usage: build-dex-security-image.sh upstream-directory image-tag}"
 source_dir="$(cd "$source_dir" && pwd)"
 [[ $# == 2 && $(uname -s) == Linux && $(uname -m) == x86_64 ]]
-[[ $(go env GOVERSION) == go1.27.4 ]]
+[[ $(go env GOVERSION) == go1.27.5 ]]
 [[ $(git -C "$source_dir" rev-parse HEAD) == 75eb19238e10fc4750e7efb05a4031b254b04029 ]]
 [[ -z $(git -C "$source_dir" status --porcelain) ]]
 git -C "$source_dir" merge-base --is-ancestor 5bbdb4420254ba73b9c4df4775fe7bdacf233b17 HEAD
@@ -47,7 +47,7 @@ mkdir "$source_dir/dist"
 CC=musl-gcc CGO_ENABLED=1 go -C "$source_dir" build -mod=readonly -trimpath -tags netgo,osusergo \
   -ldflags '-X main.version=v2.46.1-devantler.1 -linkmode external -extldflags "-static"' \
   -o "$source_dir/dist/dex" ./cmd/dex
-file "$source_dir/dist/dex" | grep -q 'statically linked'
+file "$source_dir/dist/dex" | grep 'statically linked' >/dev/null
 mkdir -p "${RUNNER_TEMP:?}/dex-tools"
 GOBIN="$RUNNER_TEMP/dex-tools" go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
