@@ -53,7 +53,7 @@
 # nothing changes.
 set -eu
 # shellcheck source=scripts/kagent-harness/lane-bootstrap
-. /usr/local/libexec/kagent-lane-bootstrap
+. /opt/kagent-lane/bootstrap
 lane_provider_names='(ANTHROPIC|AWS|AZURE|CLAUDE_CODE_USE|CLAUDE_CODE_SKIP|CLOUD_ML|GOOGLE|GCLOUD|OPENAI|VERTEX)_[A-Za-z0-9_]*|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_API_[A-Za-z0-9_]*'
 lane_prepare_prompt_run() {
   plugin_id=agentic-engineering@devantler-plugins

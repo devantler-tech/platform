@@ -139,7 +139,7 @@ jobs:
             check "unbound state store is refused" test "${refusal}" = "codex: a state store requires a bound role and a configured origin"
             check "read-only cluster configuration path" test "${KUBECONFIG}" = /opt/kagent-lane/kubeconfig
             check "read-only cluster context" test "$(kubectl config view -o jsonpath="{.contexts[*].context.cluster}")" = prod
-            check "shared bootstrap is readable" test -r /usr/local/libexec/kagent-lane-bootstrap
+            check "shared bootstrap is readable" test -r /opt/kagent-lane/bootstrap
             check "plugin alias points to runtime state" test "$(readlink /opt/agent-plugins/agentic-engineering)" = /data/kagent/agentic-engineering
             check "plugin alias has no bundled contents" test ! -e /opt/agent-plugins/agentic-engineering
             check "only the plugin alias is present" test "$(find /opt/agent-plugins -mindepth 1 -maxdepth 1 | wc -l)" -eq 1

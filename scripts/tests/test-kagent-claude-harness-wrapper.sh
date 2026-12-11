@@ -226,7 +226,7 @@ make_wrapper() {
     -e "s|^  repo_url=${repo_url}\$|  repo_url=$3|" \
     -e "s|/usr/local/bin/lane-state|${work}/lane-state|g" \
     -e "s|^plugin=.*$|plugin=${plugin}|" \
-    -e "s|/usr/local/libexec/kagent-lane-bootstrap|${work}/lane-bootstrap|g" \
+    -e "s|/opt/kagent-lane/bootstrap|${work}/lane-bootstrap|g" \
     -e 's#^    sleep 5 ||#    sleep 0.1 ||#' -e 's|ticks % 12|ticks % 2|' -e 's|^    sleep 10 |    sleep 1 |' \
     "${wrapper}" >"$1"
 }
@@ -885,7 +885,7 @@ chmod +x "${work}/codex-lane-state" "${work}/codex-real"
 codex_checkout="${work}/codex-workspace/monorepo"
 codex_plugin="${work}/codex-data/kagent/agentic-engineering"
 sed -e "s|/usr/local/bin/lane-state|${work}/codex-lane-state|g" -e "s|/usr/local/bin/codex|${work}/codex-real|g" \
-  -e "s|/usr/local/libexec/kagent-lane-bootstrap|${work}/lane-bootstrap|g" \
+  -e "s|/opt/kagent-lane/bootstrap|${work}/lane-bootstrap|g" \
   -e "s|/data/workspace/monorepo|${codex_checkout}|g" -e "s|/data/kagent/agentic-engineering|${codex_plugin}|g" \
   -e "s|https://github.com/devantler-tech/monorepo.git|file://${work}/source|g" \
   "${context}/codex" >"${work}/codex"

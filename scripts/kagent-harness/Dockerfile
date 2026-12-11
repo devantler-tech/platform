@@ -146,7 +146,7 @@ COPY --chmod=0644 codex-system.toml /etc/codex/config.toml
 RUN ln -s /tmp/codex-requirements.toml /etc/codex/requirements.toml
 COPY --from=go /lane-state /usr/local/bin/lane-state
 COPY --chmod=0755 codex /usr/local/sbin/codex
-COPY --chmod=0644 lane-bootstrap /usr/local/libexec/kagent-lane-bootstrap
+COPY --chmod=0644 lane-bootstrap /opt/kagent-lane/bootstrap
 RUN install -d -m 0755 /opt/agent-plugins && \
     ln -s /data/kagent/agentic-engineering /opt/agent-plugins/agentic-engineering
 COPY --chmod=0644 kubeconfig /opt/kagent-lane/kubeconfig
@@ -174,7 +174,7 @@ COPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/
 RUN mkdir -p /usr/local/libexec/claude-code && \
     mv /usr/local/bin/claude /usr/local/libexec/claude-code/claude
 COPY --chmod=0755 claude /usr/local/bin/claude
-COPY --chmod=0644 lane-bootstrap /usr/local/libexec/kagent-lane-bootstrap
+COPY --chmod=0644 lane-bootstrap /opt/kagent-lane/bootstrap
 COPY --from=go /lane-state /usr/local/bin/lane-state
 COPY --chmod=0755 lane-redact /usr/local/bin/lane-redact
 # The wrapper clones the monorepo with git and edits the plugin registry with jq.
