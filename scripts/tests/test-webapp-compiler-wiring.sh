@@ -28,9 +28,10 @@ if grep -Fq "$fixture_token" "$work/preamble.log"; then fail 'hosted credential 
 # Lint runs separately so only the runtime script receives the CI credential.
 check_job() {
   local input="$1" selection="$2"
-  jq -e --arg selection "${selection}" '
+  jq -e --arg selection "${selection}" --arg main_fixture "steps.merge-webapp-proof.outputs.reusable != 'true'" '
     .jobs["validate-webapp-compiler"] as $job
-    | $job != null and $job.permissions == {"contents":"read"}
+    | $job != null
+      and $job.permissions == (if $selection == "" then {"contents":"read","actions":"read"} else {"contents":"read"} end)
       and ($job["continue-on-error"] // false) == false
       and ($job["timeout-minutes"] > 0 and $job["timeout-minutes"] <= 25)
       and (if $selection == "" then ($job | has("if") | not)
@@ -45,7 +46,8 @@ check_job() {
              and (.[0]["continue-on-error"] // false) == false
              and .[0].run == "shellcheck scripts/tests/test-webapp-compiled-scan.sh\nbash scripts/tests/test-webapp-compiled-scan.sh\n")
       and ([ $job.steps[] | select((.run // "") | contains("bash scripts/tests/test-webapp-runtime-hosted.sh")) ]
-           | length == 1 and (.[0] | has("if") | not)
+           | length == 1
+             and (if $selection == "" then .[0].if == $main_fixture else (.[0] | has("if") | not) end)
              and (.[0]["continue-on-error"] // false) == false
              and .[0].run == "bash scripts/tests/test-webapp-runtime-hosted.sh"
              and .[0].env == {PREBUILT_CI_READ_TOKEN:"${{ github.token }}"})
@@ -53,10 +55,18 @@ check_job() {
         | [$job.steps | to_entries[] | select(.value.id == "webapp-runtime")] as $runtime
         | ($cli | length) == 1 and ($runtime | length) == 1 and $cli[0].key < $runtime[0].key
           and ($cli[0].value.uses | test("^kubeshop/setup-testkube@[a-f0-9]{40}( |$)"))
-          and ($cli[0].value | has("if") | not)
+          and (if $selection == "" then $cli[0].value.if == $main_fixture else ($cli[0].value | has("if") | not) end)
           and ($cli[0].value["continue-on-error"] // false) == false
           and $cli[0].value.with.namespace == "testkube"
           and $runtime[0].value.run == "bash scripts/tests/test-webapp-runtime-hosted.sh")
+      and (if $selection == "" then
+        [$job.steps | to_entries[] | select(.value.id == "merge-webapp-proof")] as $proof |
+        [$job.steps | to_entries[] | select((.value.uses // "") | startswith("kubeshop/setup-testkube@"))] as $cli |
+        ($proof | length) == 1 and ($cli | length) == 1 and $proof[0].key < $cli[0].key
+          and $proof[0].value.if == "github.event_name == '\''push'\''"
+          and $proof[0].value.env == {GH_TOKEN:"${{ github.token }}"}
+          and $proof[0].value.run == "bash .github/scripts/find-testkube-merge-proof.sh webapp"
+        else ([$job.steps[] | select(.id == "merge-webapp-proof")] | length) == 0 end)
       and ([ $job.steps[] | select((.run // "") | contains("shellcheck scripts/tests/test-webapp-runtime-hosted.sh")) ]
            | length == 1 and (.[0] | has("if") | not)
              and (.[0]["continue-on-error"] // false) == false
@@ -129,6 +139,7 @@ jq -e '
   and index("scripts/tests/test-webapp-runtime-hosted.sh") != null
   and index("tests/e2e/webapp-smoke.sh") != null
   and index("tests/testkube/run-webapp-e2e.sh") != null
+  and index("tests/testkube/install-runner.sh") != null
   and index("tests/testkube/runner-values.yaml") != null
   and index("k8s/**") != null
   and index("scripts/tests/test-webapp-compiled-scan.sh") != null

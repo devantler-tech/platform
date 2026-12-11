@@ -13,7 +13,10 @@ import (
 )
 
 func probeNativeRestoreReclaimPV(ctx context.Context, direct *http.Client, endpoint *url.URL, state nativeRestoreState, pv object, policy object) error {
-	id := state.Resources["PersistentVolume"]
+	return probeRetainedCSIReclaimPV(ctx, direct, endpoint, state.Run, state.Resources["PersistentVolume"], pv, policy)
+}
+
+func probeRetainedCSIReclaimPV(ctx context.Context, direct *http.Client, endpoint *url.URL, run string, id benchmarkResource, pv object, policy object) error {
 	version := text(pv, "metadata", "resourceVersion")
 	if benchmarkIdentity(pv) != id || version == "" {
 		return errNativeRestoreEvidence
@@ -30,7 +33,7 @@ func probeNativeRestoreReclaimPV(ctx context.Context, direct *http.Client, endpo
 	if err != nil || !nativeReclaimAdmitted(status, response, id, spec) {
 		return nativeReclaimProbeFailure("pv-original-update", status)
 	}
-	name := "lh-reclaim-probe-" + state.Run
+	name := "lh-reclaim-probe-" + run
 	alias := object{"apiVersion": "v1", "kind": "PersistentVolume", "metadata": object{"name": name}, "spec": spec}
 	status, response, err = benchmarkAdmissionRequest(ctx, direct, endpoint, collection, http.MethodPost, "application/json", alias)
 	policyName := text(policy, "metadata", "name")
@@ -41,25 +44,28 @@ func probeNativeRestoreReclaimPV(ctx context.Context, direct *http.Client, endpo
 }
 
 func probeNativeRestoreReclaimClaim(ctx context.Context, direct *http.Client, endpoint *url.URL, state nativeRestoreState, claim object, policy object) error {
-	id := state.Resources["PersistentVolumeClaim"]
+	return probeRetainedCSIReclaimClaim(ctx, direct, endpoint, state.Run, state.Resources["PersistentVolume"].Name, state.Resources["PersistentVolumeClaim"], claim, policy)
+}
+
+func probeRetainedCSIReclaimClaim(ctx context.Context, direct *http.Client, endpoint *url.URL, run, pv string, id benchmarkResource, claim object, policy object) error {
 	version := text(claim, "metadata", "resourceVersion")
 	if benchmarkIdentity(claim) != id || version == "" {
 		return errNativeRestoreEvidence
 	}
-	collection := "/api/v1/namespaces/" + benchmarkNamespace + "/persistentvolumeclaims"
+	collection := "/api/v1/namespaces/" + id.Namespace + "/persistentvolumeclaims"
 	operations := []object{
 		{"op": "test", "path": "/metadata/uid", "value": id.UID},
 		{"op": "test", "path": "/metadata/resourceVersion", "value": version},
-		{"op": "replace", "path": "/spec/volumeName", "value": state.Resources["PersistentVolume"].Name},
+		{"op": "replace", "path": "/spec/volumeName", "value": pv},
 	}
 	status, response, err := benchmarkAdmissionDryRun(ctx, direct, endpoint, collection+"/"+id.Name, operations)
 	spec := valueObject(claim, "spec")
 	if err != nil || !nativeReclaimAdmitted(status, response, id, spec) {
 		return nativeReclaimProbeFailure("pvc-original-update", status)
 	}
-	name := "lh-reclaim-probe-" + state.Run
+	name := "lh-reclaim-probe-" + run
 	alias := object{"apiVersion": "v1", "kind": "PersistentVolumeClaim",
-		"metadata": object{"name": name, "namespace": benchmarkNamespace}, "spec": spec}
+		"metadata": object{"name": name, "namespace": id.Namespace}, "spec": spec}
 	status, response, err = benchmarkAdmissionRequest(ctx, direct, endpoint, collection, http.MethodPost, "application/json", alias)
 	policyName := text(policy, "metadata", "name")
 	if err != nil || !benchmarkDenialMatches(status, response, "", "persistentvolumeclaims", name, policyName, policyName, benchmarkReferenceFenceMessage) {

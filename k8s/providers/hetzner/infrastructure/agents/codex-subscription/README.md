@@ -30,9 +30,9 @@ host that takes text. No other credential is there to leak.
 
 ## Check without a sign-in
 
-The Job `codex-engineer-probe` runs when it is deployed and prints what the pod can reach:
-`kubectl -n codex-engineer logs job/codex-engineer-probe`. It also binds the claim, which the apps
-layer waits for. Raise its `probe-revision` to run it again.
+The Job `codex-engineer-probe-v2` checks what the pod can reach and binds the Longhorn V2 sign-in
+claim. Read the result with `kubectl -n codex-engineer logs job/codex-engineer-probe-v2`.
+Raise its `probe-revision` to run it again.
 
 **Resume the lane only when its log ends in `every check holds`.** When an allowed host is not
 reachable, keep it suspended and find out why.
@@ -82,5 +82,6 @@ text could write it beside the sign-in, and the sign-in would be kept.
 3. Until one of them is confirmed, treat a copied sign-in as valid until its tokens expire. Suspending
    the lane, or deleting the file or the claim, does not end a copy.
 
-To remove the file without a next run, delete the claim in two stages, as the repository's `AGENTS.md`
-says under *Persistence retirement is always two-stage*.
+To remove the file without a next run, delete the claim in two stages, as the repository's
+[production-lane guide](../../../../../../docs/production-lane.md) says under *Persistence retirement
+is always two-stage*.

@@ -201,6 +201,14 @@ func TestCommittedTenant(t *testing.T) {
 	admit := func(input *unstructured.Unstructured) error {
 		return apiClient.Create(ctx, input, &client.CreateOptions{FieldValidation: "Strict", DryRun: []string{metav1.DryRunAll}})
 	}
+	t.Run("legacy-sops-input-is-ignored", func(t *testing.T) {
+		input := instance("tenant-fixture", map[string]interface{}{"sops": true})
+		if err := admit(input); err != nil {
+			t.Fatalf("admit the historical Tenant field: %v", err)
+		}
+		objects, ignored := desiredTenant(t, engine, &definition, input)
+		assertTenantChildren(t, objects, ignored, true)
+	})
 	t.Run("preview-isolated-and-source-only", func(t *testing.T) {
 		var prod unstructured.Unstructured
 		readYAML(t, filepath.Join(root, "k8s/providers/hetzner/apps/business-site/tenant.yaml"), &prod)
@@ -209,7 +217,7 @@ func TestCommittedTenant(t *testing.T) {
 			t.Fatal(err)
 		}
 		var preview unstructured.Unstructured
-		readYAML(t, filepath.Join(root, "k8s/providers/hetzner/apps/business-site/tenant-preview.yaml"), &preview)
+		readYAML(t, filepath.Join(root, "k8s/providers/hetzner/apps/business-site/practice/tenant.yaml"), &preview)
 		preview.SetNamespace("default")
 		if err := admit(&preview); err != nil {
 			t.Fatal(err)
@@ -225,49 +233,44 @@ func TestCommittedTenant(t *testing.T) {
 		}
 		assertPreviewSourceVerifier(t, root, previewChildren["ociRepository"])
 		productChildren, _ := desiredTenant(t, engine, &definition, &prod)
-		for _, sops := range []bool{false, true} {
-			input := preview.DeepCopy()
-			// Even an admitted object that asks for these capabilities must render only
-			// the isolated source. The admission policy also rejects those requests.
-			for _, field := range [][]string{{"source", "reconcileApplication"}, {"externalDns"}, {"webApp"}, {"resourceQuota", "enabled"}} {
-				if err := unstructured.SetNestedField(input.Object, true, append([]string{"spec"}, field...)...); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := unstructured.SetNestedField(input.Object, sops, "spec", "sops"); err != nil {
+		input := preview.DeepCopy()
+		// Even an admitted object that asks for these capabilities must render only
+		// the isolated source. The admission policy also rejects those requests.
+		for _, field := range [][]string{{"source", "reconcileApplication"}, {"externalDns"}, {"webApp"}, {"resourceQuota", "enabled"}} {
+			if err := unstructured.SetNestedField(input.Object, true, append([]string{"spec"}, field...)...); err != nil {
 				t.Fatal(err)
 			}
-			if err := admit(input); err != nil {
-				t.Fatal(err)
-			}
-			children, _ := desiredTenant(t, engine, &definition, input)
-			namespace := children["tenantNamespace"]
-			if namespace == nil || namespace.GetName() != "business-site-dev" {
-				t.Fatalf("preview and production share a namespace: %v", namespace)
-			}
-			for id, child := range children {
-				switch id {
-				case "tenantNamespace":
-					continue
-				case "defaultDeny", "resourceQuota", "limitRange", "ociRepository":
-					if child.GetNamespace() != namespace.GetName() {
-						t.Fatalf("preview child %s left the preview namespace", id)
-					}
-				default:
-					t.Fatalf("source-only preview rendered %s", id)
+		}
+		if err := admit(input); err != nil {
+			t.Fatal(err)
+		}
+		children, _ := desiredTenant(t, engine, &definition, input)
+		namespace := children["tenantNamespace"]
+		if namespace == nil || namespace.GetName() != "business-site-dev" {
+			t.Fatalf("preview and production share a namespace: %v", namespace)
+		}
+		for id, child := range children {
+			switch id {
+			case "tenantNamespace":
+				continue
+			case "defaultDeny", "resourceQuota", "limitRange", "ociRepository":
+				if child.GetNamespace() != namespace.GetName() {
+					t.Fatalf("preview child %s left the preview namespace", id)
 				}
+			default:
+				t.Fatalf("source-only preview rendered %s", id)
 			}
-			for _, id := range []string{"defaultDeny", "resourceQuota", "ociRepository"} {
-				if children[id] == nil {
-					t.Fatalf("missing preview child %s", id)
-				}
+		}
+		for _, id := range []string{"defaultDeny", "resourceQuota", "ociRepository"} {
+			if children[id] == nil {
+				t.Fatalf("missing preview child %s", id)
 			}
-			for _, field := range []string{"url", "ref", "verify"} {
-				production, present, err := unstructured.NestedFieldNoCopy(productChildren["ociRepository"].Object, "spec", field)
-				value, found, valueErr := unstructured.NestedFieldNoCopy(children["ociRepository"].Object, "spec", field)
-				if err != nil || valueErr != nil || !present || !found || !reflect.DeepEqual(production, value) {
-					t.Fatalf("preview changed the signed release source %s", field)
-				}
+		}
+		for _, field := range []string{"url", "ref", "verify"} {
+			production, present, err := unstructured.NestedFieldNoCopy(productChildren["ociRepository"].Object, "spec", field)
+			value, found, valueErr := unstructured.NestedFieldNoCopy(children["ociRepository"].Object, "spec", field)
+			if err != nil || valueErr != nil || !present || !found || !reflect.DeepEqual(production, value) {
+				t.Fatalf("preview changed the signed release source %s", field)
 			}
 		}
 	})
@@ -301,117 +304,108 @@ func TestCommittedTenant(t *testing.T) {
 			}
 		}
 	})
-	for _, sops := range []bool{false, true} {
-		t.Run(fmt.Sprintf("omitted-source-sops-%t", sops), func(t *testing.T) {
-			input := instance("default-fixture", map[string]interface{}{"sops": sops})
-			if err := admit(input); err != nil {
-				t.Fatal(err)
-			}
-			objects, ignored := desiredTenant(t, engine, &definition, input)
-			assertTenantChildren(t, objects, ignored, true, sops)
-			source := objects["ociRepository"]
-			ref, _, _ := unstructured.NestedMap(source.Object, "spec", "ref")
-			if !reflect.DeepEqual(ref, releaseRef()) {
-				t.Fatalf("omitted source must follow every stable release: %v", ref)
-			}
-			assertTenantIdentity(t, source, defaultTenantSubject)
-			assertDefaultSubjectRefusesSharedPublishers(t, source)
-			assertDefaultSubjectTrustsOnlyOwnRelease(t, source, "tenant-fixture")
-			writeTenantFixture(t, fmt.Sprintf("default-%t", sops), objects)
+	t.Run("omitted-source", func(t *testing.T) {
+		input := instance("default-fixture", map[string]interface{}{})
+		if err := admit(input); err != nil {
+			t.Fatal(err)
+		}
+		objects, ignored := desiredTenant(t, engine, &definition, input)
+		assertTenantChildren(t, objects, ignored, true)
+		source := objects["ociRepository"]
+		ref, _, _ := unstructured.NestedMap(source.Object, "spec", "ref")
+		if !reflect.DeepEqual(ref, releaseRef()) {
+			t.Fatalf("omitted source must follow every stable release: %v", ref)
+		}
+		assertTenantIdentity(t, source, defaultTenantSubject)
+		assertDefaultSubjectRefusesSharedPublishers(t, source)
+		assertDefaultSubjectTrustsOnlyOwnRelease(t, source, "tenant-fixture")
+		writeTenantFixture(t, "default", objects)
+	})
+	t.Run("source-only", func(t *testing.T) {
+		input := instance("source-only-fixture", map[string]interface{}{
+			"source": map[string]interface{}{"reconcileApplication": false},
 		})
-		t.Run(fmt.Sprintf("source-only-sops-%t", sops), func(t *testing.T) {
-			input := instance("source-only-fixture", map[string]interface{}{
-				"sops":   sops,
-				"source": map[string]interface{}{"reconcileApplication": false},
-			})
-			if err := admit(input); err != nil {
-				t.Fatalf("valid source-only input must be admitted: %v", err)
-			}
-			objects, ignored := desiredTenant(t, engine, &definition, input)
-			assertTenantChildren(t, objects, ignored, false, sops)
-			if !sops {
-				t.Run("controller-ownership", func(t *testing.T) {
-					assertTenantNetworkFloor(ctx, t, config, root, objects)
-				})
-			}
-			source := objects["ociRepository"]
-			ref, _, _ := unstructured.NestedMap(source.Object, "spec", "ref")
-			if !reflect.DeepEqual(ref, releaseRef()) {
-				t.Fatalf("source-only tenant must still follow every stable release: %v", ref)
-			}
-			assertTenantIdentity(t, source, defaultTenantSubject)
+		if err := admit(input); err != nil {
+			t.Fatalf("valid source-only input must be admitted: %v", err)
+		}
+		objects, ignored := desiredTenant(t, engine, &definition, input)
+		assertTenantChildren(t, objects, ignored, false)
+		t.Run("controller-ownership", func(t *testing.T) {
+			assertTenantNetworkFloor(ctx, t, config, root, objects)
 		})
-		// The own-release alternative is built from the tenant name, regex-escaped. A
-		// name carrying `.` must not become a wildcard. The graph refuses such a name at
-		// admission (#6306); compile one directly to check the subject on its own.
-		t.Run(fmt.Sprintf("own-release-escapes-tenant-name-sops-%t", sops), func(t *testing.T) {
-			input := instance("escaped-fixture", map[string]interface{}{"sops": sops})
-			// Admission supplies the schema defaults the graph reads.
-			if err := admit(input); err != nil {
-				t.Fatal(err)
+		source := objects["ociRepository"]
+		ref, _, _ := unstructured.NestedMap(source.Object, "spec", "ref")
+		if !reflect.DeepEqual(ref, releaseRef()) {
+			t.Fatalf("source-only tenant must still follow every stable release: %v", ref)
+		}
+		assertTenantIdentity(t, source, defaultTenantSubject)
+	})
+	// The own-release alternative is built from the tenant name, regex-escaped. A
+	// name carrying `.` must not become a wildcard. The graph refuses such a name at
+	// admission (#6306); compile one directly to check the subject on its own.
+	t.Run("own-release-escapes-tenant-name", func(t *testing.T) {
+		input := instance("escaped-fixture", map[string]interface{}{})
+		// Admission supplies the schema defaults the graph reads.
+		if err := admit(input); err != nil {
+			t.Fatal(err)
+		}
+		refused := instance("escaped-refusal", map[string]interface{}{})
+		if err := unstructured.SetNestedField(refused.Object, "tenant.fixture", "spec", "name"); err != nil {
+			t.Fatal(err)
+		}
+		if err := admit(refused); !apierrors.IsInvalid(err) || !strings.Contains(err.Error(), "spec.name") {
+			t.Fatalf("the graph must refuse a dotted tenant name itself: %v", err)
+		}
+		if err := unstructured.SetNestedField(input.Object, "tenant.fixture", "spec", "name"); err != nil {
+			t.Fatal(err)
+		}
+		objects, _ := desiredTenant(t, engine, &definition, input)
+		matcher := compiledSubject(t, objects["ociRepository"])
+		for identity, want := range map[string]bool{
+			"https://github.com/devantler-tech/tenant.fixture/.github/workflows/cd.yaml@refs/tags/v1.2.3": true,
+			"https://github.com/devantler-tech/tenantXfixture/.github/workflows/cd.yaml@refs/tags/v1.2.3": false,
+			"https://github.com/devantler-tech/tenant-fixture/.github/workflows/cd.yaml@refs/tags/v1.2.3": false,
+		} {
+			if got := matcher.MatchString(identity); got != want {
+				t.Fatalf("compiled subject for a dotted tenant name accepts %s = %t, want %t", identity, got, want)
 			}
-			refused := instance("escaped-refusal", map[string]interface{}{"sops": sops})
-			if err := unstructured.SetNestedField(refused.Object, "tenant.fixture", "spec", "name"); err != nil {
-				t.Fatal(err)
-			}
-			if err := admit(refused); !apierrors.IsInvalid(err) || !strings.Contains(err.Error(), "spec.name") {
-				t.Fatalf("the graph must refuse a dotted tenant name itself: %v", err)
-			}
-			if err := unstructured.SetNestedField(input.Object, "tenant.fixture", "spec", "name"); err != nil {
-				t.Fatal(err)
-			}
-			objects, _ := desiredTenant(t, engine, &definition, input)
-			matcher := compiledSubject(t, objects["ociRepository"])
-			for identity, want := range map[string]bool{
-				"https://github.com/devantler-tech/tenant.fixture/.github/workflows/cd.yaml@refs/tags/v1.2.3": true,
-				"https://github.com/devantler-tech/tenantXfixture/.github/workflows/cd.yaml@refs/tags/v1.2.3": false,
-				"https://github.com/devantler-tech/tenant-fixture/.github/workflows/cd.yaml@refs/tags/v1.2.3": false,
-			} {
-				if got := matcher.MatchString(identity); got != want {
-					t.Fatalf("compiled subject for a dotted tenant name accepts %s = %t, want %t", identity, got, want)
+		}
+	})
+	t.Run("all-opt-ins", func(t *testing.T) {
+		input := instance("opt-in-fixture", map[string]interface{}{
+			"externalDns": true, "webApp": true,
+			"resourceQuota": map[string]interface{}{"enabled": true},
+			"limitRange":    map[string]interface{}{"enabled": true},
+		})
+		if err := admit(input); err != nil {
+			t.Fatal(err)
+		}
+		objects, ignored := desiredTenant(t, engine, &definition, input)
+		optional := []string{"externalDnsGateway", "externalDnsHttproutes", "externalDnsNamespaces", "limitRange", "resourceQuota", "webAppBinding"}
+		want := append([]string{"defaultDeny", "ociRepository", "roleBinding", "serviceAccount", "tenantNamespace"}, optional...)
+		want = append(want, "kustomization")
+		slices.Sort(want)
+		var got []string
+		for id := range objects {
+			got = append(got, id)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) || len(ignored) != 0 {
+			t.Fatalf("opt-ins included=%v ignored=%v; want included=%v ignored=[]", got, ignored, want)
+		}
+		assertTenantControllerMetadata(t, objects)
+		for _, id := range append(optional, "kustomization") {
+			t.Run("reject-obsolete-ownership-"+id, func(t *testing.T) {
+				changed := objects[id].DeepCopy()
+				labels := changed.GetLabels()
+				labels["app.kubernetes.io/managed-by"] = "ksail"
+				changed.SetLabels(labels)
+				if tenantControllerMetadataError(map[string]*unstructured.Unstructured{id: changed}) == nil {
+					t.Fatal("obsolete ownership was not detected on the actual compiled child")
 				}
-			}
-		})
-		t.Run(fmt.Sprintf("all-opt-ins-sops-%t", sops), func(t *testing.T) {
-			input := instance("opt-in-fixture", map[string]interface{}{
-				"sops": sops, "externalDns": true, "webApp": true,
-				"resourceQuota": map[string]interface{}{"enabled": true},
-				"limitRange":    map[string]interface{}{"enabled": true},
 			})
-			if err := admit(input); err != nil {
-				t.Fatal(err)
-			}
-			objects, ignored := desiredTenant(t, engine, &definition, input)
-			optional := []string{"externalDnsGateway", "externalDnsHttproutes", "externalDnsNamespaces", "limitRange", "resourceQuota", "webAppBinding"}
-			want := append([]string{"defaultDeny", "ociRepository", "roleBinding", "serviceAccount", "tenantNamespace"}, optional...)
-			active, inactive := "kustomization", "kustomizationSops"
-			if sops {
-				active, inactive = inactive, active
-			}
-			want = append(want, active)
-			slices.Sort(want)
-			var got []string
-			for id := range objects {
-				got = append(got, id)
-			}
-			slices.Sort(got)
-			if !slices.Equal(got, want) || !slices.Equal(ignored, []string{inactive}) {
-				t.Fatalf("opt-ins included=%v ignored=%v; want included=%v ignored=[%s]", got, ignored, want, inactive)
-			}
-			assertTenantControllerMetadata(t, objects)
-			for _, id := range append(optional, active) {
-				t.Run("reject-obsolete-ownership-"+id, func(t *testing.T) {
-					changed := objects[id].DeepCopy()
-					labels := changed.GetLabels()
-					labels["app.kubernetes.io/managed-by"] = "ksail"
-					changed.SetLabels(labels)
-					if tenantControllerMetadataError(map[string]*unstructured.Unstructured{id: changed}) == nil {
-						t.Fatal("obsolete ownership was not detected on the actual compiled child")
-					}
-				})
-			}
-		})
-	}
+		}
+	})
 	for _, tc := range []struct {
 		name string
 		spec map[string]interface{}
@@ -526,7 +520,7 @@ func TestCommittedTenant(t *testing.T) {
 			t.Fatal(err)
 		}
 		objects, ignored := desiredTenant(t, engine, &definition, input)
-		assertTenantChildren(t, objects, ignored, true, false)
+		assertTenantChildren(t, objects, ignored, true)
 		ref, _, _ := unstructured.NestedMap(objects["ociRepository"].Object, "spec", "ref")
 		if !reflect.DeepEqual(ref, releaseRef()) {
 			t.Fatal("activation must not change the selected source")
@@ -623,7 +617,7 @@ func TestCommittedTenant(t *testing.T) {
 			}
 		}
 		objects, ignored := desiredTenant(t, engine, &definition, desired)
-		assertTenantChildren(t, objects, ignored, true, false)
+		assertTenantChildren(t, objects, ignored, true)
 		assertTenantIdentity(t, objects["ociRepository"], defaultTenantSubject)
 
 		ensureSourceRules(legacy)
@@ -692,7 +686,7 @@ func TestCommittedTenant(t *testing.T) {
 			t.Fatal(err)
 		}
 		objects, ignored := desiredTenant(t, engine, &definition, input)
-		assertTenantChildren(t, objects, ignored, true, false)
+		assertTenantChildren(t, objects, ignored, true)
 		if err := unstructured.SetNestedMap(input.Object, map[string]interface{}{"reconcileApplication": false}, "spec", "source"); err != nil {
 			t.Fatal(err)
 		}
@@ -723,7 +717,7 @@ func completeTenant(compiled *graph.Graph) error {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	want := []string{"defaultDeny", "externalDnsGateway", "externalDnsHttproutes", "externalDnsNamespaces", "kustomization", "kustomizationSops", "limitRange", "ociRepository", "resourceQuota", "roleBinding", "serviceAccount", "tenantNamespace", "webAppBinding"}
+	want := []string{"defaultDeny", "externalDnsGateway", "externalDnsHttproutes", "externalDnsNamespaces", "kustomization", "limitRange", "ociRepository", "resourceQuota", "roleBinding", "serviceAccount", "tenantNamespace", "webAppBinding"}
 	if !slices.Equal(ids, want) {
 		return fmt.Errorf("incomplete Tenant graph: %v", ids)
 	}
@@ -737,21 +731,15 @@ func desiredTenant(t *testing.T, engine *gecompiler.Compiler, definition *kroapi
 	return resolveChildren(t, engine, definition, input)
 }
 
-func assertTenantChildren(t *testing.T, objects map[string]*unstructured.Unstructured, ignored []string, reconcile, sops bool) {
+func assertTenantChildren(t *testing.T, objects map[string]*unstructured.Unstructured, ignored []string, reconcile bool) {
 	t.Helper()
 	assertTenantControllerMetadata(t, objects)
 	want := []string{"defaultDeny", "ociRepository", "roleBinding", "serviceAccount", "tenantNamespace"}
 	wantIgnored := []string{"externalDnsGateway", "externalDnsHttproutes", "externalDnsNamespaces", "limitRange", "resourceQuota", "webAppBinding"}
 	if reconcile {
-		if sops {
-			want = append(want, "kustomizationSops")
-			wantIgnored = append(wantIgnored, "kustomization")
-		} else {
-			want = append(want, "kustomization")
-			wantIgnored = append(wantIgnored, "kustomizationSops")
-		}
+		want = append(want, "kustomization")
 	} else {
-		wantIgnored = append(wantIgnored, "kustomization", "kustomizationSops")
+		wantIgnored = append(wantIgnored, "kustomization")
 	}
 	slices.Sort(want)
 	slices.Sort(wantIgnored)
@@ -772,14 +760,15 @@ func assertTenantChildren(t *testing.T, objects map[string]*unstructured.Unstruc
 			t.Fatalf("child %s escaped the exact tenant namespace", id)
 		}
 	}
-	for _, id := range []string{"kustomization", "kustomizationSops"} {
-		if object := objects[id]; object != nil {
-			prune, _, _ := unstructured.NestedBool(object.Object, "spec", "prune")
-			force, _, _ := unstructured.NestedBool(object.Object, "spec", "force")
-			sa, _, _ := unstructured.NestedString(object.Object, "spec", "serviceAccountName")
-			if !prune || force || sa != "tenant-fixture" {
-				t.Fatal("activation changed prune, force or impersonation")
-			}
+	if object := objects["kustomization"]; object != nil {
+		prune, _, _ := unstructured.NestedBool(object.Object, "spec", "prune")
+		force, _, _ := unstructured.NestedBool(object.Object, "spec", "force")
+		sa, _, _ := unstructured.NestedString(object.Object, "spec", "serviceAccountName")
+		if !prune || force || sa != "tenant-fixture" {
+			t.Fatal("activation changed prune, force or impersonation")
+		}
+		if _, present, _ := unstructured.NestedMap(object.Object, "spec", "decryption"); present {
+			t.Fatal("tenant reconciliation should use ordinary manifests")
 		}
 	}
 }

@@ -83,7 +83,7 @@ func TestCorootApplicationDetachedCopiesRequireQualifiedPlacement(t *testing.T) 
 	}
 	t.Run("qualified", func(t *testing.T) {
 		replicas, disks := makeCopies()
-		if !corootApplicationStagedCopies(volume, replicas, disks) {
+		if !healthyStoppedV2Copies(volume, replicas, disks) {
 			t.Fatal("three detached, qualified copies were refused")
 		}
 	})
@@ -111,7 +111,7 @@ func TestCorootApplicationDetachedCopiesRequireQualifiedPlacement(t *testing.T) 
 		t.Run(test, func(t *testing.T) {
 			replicas, disks := makeCopies()
 			alter(replicas, disks)
-			if corootApplicationStagedCopies(volume, replicas, disks) {
+			if healthyStoppedV2Copies(volume, replicas, disks) {
 				t.Fatal("an unsafe detached placement was accepted")
 			}
 		})

@@ -16,9 +16,13 @@ def projection:
   only(["secretName", "items"]) and has("secretName") and has("items") and
   (.secretName | text and length <= 253 and
     test("^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$")) and
-  (.items | type == "array" and length >= 1 and length <= 8 and all(.[]; item) and
+  (.items | type == "array" and length >= 1 and all(.[]; item) and
     ((map(.key) | unique | length) == length) and
-    ((map(.path) | unique | length) == length));
+    ((map(.path) | unique | length) == length)) and
+  ((.items | length <= 8) or
+    (.secretName == "business-site-runtime" and (.items | length == 10 and
+      any(.[]; .key == "portal-company-stripe-key" and .path == .key) and
+      any(.[]; .key == "portal-company-stripe-webhook-secret" and .path == .key))));
 def spec:
   only(["name", "image", "host", "port", "replicas", "probePath",
     "cpuRequest", "memoryRequest", "cpuLimit", "memoryLimit", "args",

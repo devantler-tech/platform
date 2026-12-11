@@ -3,8 +3,8 @@
 # anchor to real files.
 #
 # WHY THIS EXISTS. Kubescape reports paths relative to the directory it scanned,
-# not to the repository root: a finding in k8s/bases/apps/umami/cron-job.yaml
-# arrives as bases/apps/umami/cron-job.yaml. Code Scanning resolves an alert's
+# not to the repository root: a finding in k8s/bases/infrastructure/umami/cron-job.yaml
+# arrives as bases/infrastructure/umami/cron-job.yaml. Code Scanning resolves an alert's
 # location against the repository root, so an un-prefixed uri produces an alert
 # pointing at a path that does not exist — the alert is created, looks correct in
 # the API, and is unclickable. Measured on devantler-tech/platform#2830: the

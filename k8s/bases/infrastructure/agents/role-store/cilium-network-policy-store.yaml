@@ -1,4 +1,7 @@
 ---
+# The store takes the agent's traffic only from Substrate's egress gateway,
+# which adds the store credential, and its read-only runs view only from the
+# Kubernetes API server, which checks the run-reader services/proxy grant.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -23,4 +26,15 @@ spec:
       toPorts:
         - ports:
             - port: "8080"
+              protocol: TCP
+    # The API server runs on the control-plane nodes' host network, so its
+    # proxied requests can arrive as the node, as for the platform's webhooks.
+    # Only host-network system pods share that identity.
+    - fromEntities:
+        - kube-apiserver
+        - remote-node
+        - host
+      toPorts:
+        - ports:
+            - port: "8081"
               protocol: TCP

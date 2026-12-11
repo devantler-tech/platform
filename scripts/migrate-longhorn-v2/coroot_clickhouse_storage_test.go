@@ -291,6 +291,60 @@ func TestCorootClickHouseQuietQueueRechecksTheErrorLedger(t *testing.T) {
 	}
 }
 
+func TestCorootClickHouseRechecksWorkQueuedAfterTheKeeperError(t *testing.T) {
+	members := [2]string{corootClickHouseController + "-0", corootClickHouseController + "-1"}
+	member := corootClickHouseSource{Pod: benchmarkResource{
+		Name: members[0], Namespace: corootClickHouseNamespace, UID: "a61cc896-ab5f-498f-b1fc-b55febb32b66",
+	}}
+	for _, trial := range []struct {
+		name      string
+		drains    bool
+		snapshots int
+	}{
+		{name: "the observed work drains", drains: true, snapshots: 2},
+		{name: "the observed work does not drain", snapshots: 4},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			reads := 0
+			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+				if data != nil || program != "kubectl" || args[2] != "exec" || args[3] != member.Pod.Name ||
+					!slices.Contains(args, "--readonly=1") || reads >= 2*trial.snapshots {
+					t.Fatal("expected only bounded read-only SQL on the original member")
+				}
+				snapshot := reads / 2
+				reads++
+				observed := uint64(112 + 2*snapshot)
+				sql := args[len(args)-1]
+				if reads%2 == 0 && sql == corootClickHouseKeeperErrorQuery {
+					return json.Marshal(corootClickHouseKeeperError{LastErrorUnix: 100, ReadAtUnix: observed + 1, Count: 1})
+				}
+				if reads%2 == 1 && sql == corootClickHouseReplicasQuery {
+					row := corootClickHouseReplica{
+						Database: "app", Name: "events", Engine: "ReplicatedMergeTree", Replica: members[0],
+						KeeperPath: "/app/events", ReadOnly: "0", SessionExpired: "0", PartsToCheck: "0",
+						ActiveReplicas: 2, TotalReplicas: 2, ActiveReplicaNames: members[:], DelaySeconds: "0",
+						KeeperErrorAbsent: 1, QueueErrorCode: 999, QueueDepth: "1", FutureParts: "0", LostParts: "0",
+						LastQueueUpdateUnix: 110, LogMaximum: 51, LogPointer: 52, KeeperReadAtUnix: observed,
+					}
+					if trial.drains && snapshot > 0 {
+						row.QueueDepth = "0"
+					}
+					return json.Marshal(row)
+				}
+				t.Fatalf("unexpected query %d in a replica snapshot", reads)
+				return nil, nil
+			}}
+			rows, err := c.readCorootClickHouseReplicas(t.Context(), member, members, "")
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("could not read the original replica: %v", err)
+			}
+			if accepted := rows[0].queueHoldReason() == ""; accepted != trial.drains || reads != 2*trial.snapshots {
+				t.Fatalf("accepted = %v after %d queries, want %v after %d queries", accepted, reads, trial.drains, 2*trial.snapshots)
+			}
+		})
+	}
+}
+
 func TestCorootClickHouseEmptyKeeperChecksBothSnapshots(t *testing.T) {
 	members := [2]string{corootClickHouseController + "-0", corootClickHouseController + "-1"}
 	member := corootClickHouseSource{Pod: benchmarkResource{

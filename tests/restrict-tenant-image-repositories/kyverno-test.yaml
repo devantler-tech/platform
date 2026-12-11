@@ -20,6 +20,8 @@ results:
       - business-site/third-party-only
       - wedding-app/own-image-volume
       - business-site-dev/preview-release-image
+      - business-site/bookkeeper-release
+      - business-site-dev/bookkeeper-release
     kind: Pod
     result: pass
   # Another tenant's or the platform's first-party image is reported, including
@@ -39,6 +41,13 @@ results:
       - future-tenant/unlisted-tenant-first-party
       - business-site-dev/preview-mutable-image
       - business-site-dev/preview-wrong-repository-image
+      - business-site-dev/bookkeeper-tag
+      - business-site/unowned-bookkeeper
+      - business-site/bookkeeper-mounted-token
+      - wedding-app/bookkeeper-other-tenant
+      - business-site/bookkeeper-init-image
+      - business-site/bookkeeper-ephemeral-image
+      - business-site-dev/bookkeeper-image-volume
     kind: Pod
     result: fail
   # Platform namespaces are outside the boundary.

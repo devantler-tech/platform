@@ -58,7 +58,6 @@ resources:
   - cluster-roles/kyverno-reports-read-nodes.yaml
   - kubelet-serving-cert-approver/
   - longhorn/
-  - origin-ca-issuer/
   # cert-manager DNS01 solver for simply.com-hosted zones (ascoachingogvaner.dk).
   - simply-dns-webhook/
   - snapshot-controller/
@@ -72,6 +71,7 @@ resources:
   # prod-only ConfigMap, and the patch below rewires the HelmRelease.
   - velero/
   - openbao/transport/
+  - openbao/config-map-v2-template-adoption.yaml
   # Opt-in game-day chaos engineering — uncomment to enable, re-comment when the
   # game day ends (see docs/chaos-engineering.md). Left off by default: the
   # chaos-daemon is a permanently-privileged DaemonSet, so it ships only while
@@ -84,6 +84,9 @@ components:
   # the namespace-scoped pod status read. Both controllers are present in this
   # full production composition.
   - ../../../../bases/components/coroot-velero-maintenance-oom-alert
+  # Nightly backup result alert (#7335): Coroot delivers it and Velero owns
+  # the namespace-scoped Backup read. Both controllers are present here.
+  - ../../../../bases/components/coroot-velero-backup-result-alert
   # Reconcile-CronJob failure alert (#2915): Coroot's observability namespace
   # hosts the detector; each watched namespace (umami, owned by the kyverno
   # controller base) carries its read-only Role.
@@ -135,6 +138,13 @@ components:
   # CI then also needs scripts/tests/test-cilium-ebpf-host-routing-activation.sh
   # reverted. The HelmRelease has no authorization ledger entry (#6270).
   - cilium/components/ebpf-host-routing/
+configMapGenerator:
+  - name: openbao-v2-template-adoption-receipt
+    namespace: openbao
+    literals:
+      - purpose=openbao-v2-template-adoption
+    options:
+      disableNameSuffixHash: true
 patches:
   - path: cilium/patches/keep-hubble-ready-during-drains.yaml
   # Keep the two stateless canary-test endpoints on qualified workers during
@@ -159,7 +169,8 @@ patches:
                   - key: storage.platform.devantler.tech/migration-pool
                     operator: In
                     values: [v2]
-  - path: openbao/patches/store-data-on-hcloud.yaml
+  - path: openbao/patches/store-data-on-longhorn-v2.yaml
+  - path: openbao/patches/protect-claim-template-transition.yaml
   # Prod-only: HARD-pin OpenBao to the static baseline workers so its hcloud
   # block volumes never ride a node the autoscaler can reclaim (#2363) — see file.
   - path: openbao/patches/keep-off-autoscale-nodes.yaml
@@ -204,10 +215,6 @@ patches:
   - path: cilium/patches/allow-relay-cache-eviction.yaml
   # Prod-only: receive PROXY traffic from the Hetzner load balancer — see file.
   - path: cilium/patches/accept-proxy-protocol.yaml
-  # Dormant prod-only SPIRE storage values. Authentication/SPIRE stay disabled
-  # until a narrow policy consumer lands; if re-enabled, keep the datastore off
-  # Longhorn to avoid the SPIRE <-> Longhorn <-> mTLS cycle — see file.
-  - path: cilium/patches/store-spire-data-on-hcloud.yaml
   # Prod-only: switch Velero to a MIXED backup model — CSI volume snapshots +
   # data movement for Longhorn-backed PVCs (→ R2), file-system (Kopia) backup
   # for openbao + any non-Longhorn PVC. The base tier stays all-FSB because the

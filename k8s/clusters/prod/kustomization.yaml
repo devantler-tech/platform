@@ -3,6 +3,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../base
+  - tests/
   # Production-only leaf health signal; nothing depends on it (platform#6269).
   - flux-kustomization-platform-health.yaml
   # Production-only leaf that applies the GitHub token broker's pods, so a
@@ -27,9 +28,7 @@ patches:
   # Prod has heavier components (Longhorn, Coroot's operator + ClickHouse +
   # Prometheus, etc.) that need more time to reconcile than the 3m base
   # timeout allows; adding margin gives the full chain
-  # (infrastructure-controllers → infrastructure → apps) room to complete
-  # within the ksail connection.timeout (35m). `apps` itself inherits the base
-  # 30m recovery window required by the retained Umami bootstrap Job.
+  # room to complete within the KSail connection timeout (35m).
   - patch: |
       apiVersion: kustomize.toolkit.fluxcd.io/v1
       kind: Kustomization
@@ -38,21 +37,6 @@ patches:
         namespace: flux-system
       spec:
         timeout: 25m
-  # The approved heartbeat handoff is production-only. Keep it last so it
-  # overrides the legacy cluster value, and require it rather than falling back.
-  - target:
-      group: kustomize.toolkit.fluxcd.io
-      version: v1
-      kind: Kustomization
-      name: infrastructure-controllers
-      namespace: flux-system
-    patch: |
-      - op: add
-        path: /spec/postBuild/substituteFrom/-
-        value:
-          kind: Secret
-          name: variables-heartbeat
-          optional: false
   - patch: |
       apiVersion: kustomize.toolkit.fluxcd.io/v1
       kind: Kustomization
@@ -60,7 +44,8 @@ patches:
         name: infrastructure
         namespace: flux-system
       spec:
-        timeout: 20m
+        # Give the retained Umami bootstrap Job its full recovery window.
+        timeout: 30m
   - target:
       group: kustomize.toolkit.fluxcd.io
       version: v1
@@ -90,6 +75,8 @@ replacements:
           # bootstrap uses a __CLUSTER__ path (rewritten by cluster_name below),
           # not a __PROVIDER__ path, so exclude it from the provider rewrite.
           - name: bootstrap
+          # Test layers and their runner already point at specific overlays.
+          - name: (testkube|.*-tests)
         fieldPaths:
           - spec.path
         options:

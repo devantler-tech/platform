@@ -26,7 +26,7 @@
 #   own runAsUser still overrides this pod-level default for that container (so e.g.
 #   homepage's container keeps runAsUser:1000, auth-proxy keeps 65532, etc.).
 # - EXEMPTIONS — images with a baked-in non-1000 UID and no chart-set runAsUser must
-#   NOT be forced to 1000 (cert-manager / trust-manager / origin-ca-issuer and
+#   NOT be forced to 1000 (cert-manager, trust-manager and
 #   keda run as 65532; tofu-controller tf-runner takes its UID from its
 #   runnerPodTemplate). They are excluded from add-pod-security-context and handled by
 #   add-imageuid-pod-security-context below, which supplies pod-level seccomp,
@@ -140,7 +140,7 @@ spec:
                 - ate-system
                 - agentic-engineer
           # Workloads with an image-baked non-1000 UID and no chart-set runAsUser
-          # (cert-manager/trust-manager/origin-ca-issuer and keda run as 65532).
+          # (cert-manager, trust-manager and keda run as 65532).
           # Forcing pod-level runAsUser:1000 would override their
           # image UID; instead they are handled by add-imageuid-pod-security-context
           # below, which omits runAsUser/runAsGroup so they keep their UID and the
@@ -166,10 +166,43 @@ spec:
                   +(runAsNonRoot): true
                   +(runAsUser): 1000
                   +(runAsGroup): 1000
-          - list: "[request.object]"
-            # The offline OpenBao storage copy must keep ownership of the
-            # retained source files. Preserve the other security defaults.
+          # A FleetDM destination recheck mounts only the retained stage
+          # read-only. Ownership defaults must never relabel its filesystem.
+          - list: >-
+              [request.object][? !(
+                metadata.namespace == 'fleetdm' &&
+                metadata.name == join('', ['fleetdm-mysql-recheck-', metadata.labels."storage.platform.devantler.tech/fleetdm-mysql-stage-run" || '']) &&
+                regex_match('^[1-9][0-9]{0,18}:[a-f0-9]{40}$', metadata.annotations."storage.platform.devantler.tech/fleetdm-destination-recheck" || '') &&
+                split(metadata.annotations."storage.platform.devantler.tech/fleetdm-destination-recheck" || ':', ':')[0] ==
+                  metadata.labels."storage.platform.devantler.tech/fleetdm-mysql-stage-run" &&
+                spec.automountServiceAccountToken == `false` &&
+                length(spec.volumes || `[]`) == `1` &&
+                spec.volumes[0].name == 'destination' &&
+                regex_match('^fleetdm-mysql-v2-[1-9][0-9]{0,18}$', spec.volumes[0].persistentVolumeClaim.claimName || '') &&
+                spec.volumes[0].persistentVolumeClaim.readOnly == `true` &&
+                length(spec.containers || `[]`) == `1` &&
+                spec.containers[0].name == 'verify' &&
+                length(spec.containers[0].volumeMounts || `[]`) == `1` &&
+                spec.containers[0].volumeMounts[0].name == 'destination' &&
+                spec.containers[0].volumeMounts[0].mountPath == '/destination' &&
+                spec.containers[0].volumeMounts[0].readOnly == `true` &&
+                length(spec.initContainers || `[]`) == `0` &&
+                length(spec.ephemeralContainers || `[]`) == `0`
+              )]
+            # The offline OpenBao storage copy also preserves ownership of
+            # retained source files. Other security defaults still apply.
             preconditions:
+              all:
+                # The archive reader mounts the exact retained source read-only.
+                # Its destination initializer sets its own group independently.
+                - key: >-
+                    {{ request.object.metadata.name == 'copy-archive' &&
+                    request.object.metadata.namespace == join('', ['longhorn-archive-', request.object.metadata.labels."storage.platform.devantler.tech/released-v1-archive-run" || '']) &&
+                    regex_match('^[1-9][0-9]{0,18}:[a-f0-9]{40}$', request.object.metadata.annotations."storage.platform.devantler.tech/released-v1-archive" || '') &&
+                    split(request.object.metadata.annotations."storage.platform.devantler.tech/released-v1-archive" || ':', ':')[0] == request.object.metadata.labels."storage.platform.devantler.tech/released-v1-archive-run" &&
+                    length(request.object.spec.volumes[?name == 'original' && persistentVolumeClaim.claimName == 'original-v1' && persistentVolumeClaim.readOnly == `true`] || `[]`) == `1` }}
+                  operator: Equals
+                  value: false
               any:
                 - key: "{{ request.object.metadata.namespace || '' }}"
                   operator: NotEquals

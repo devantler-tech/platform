@@ -75,7 +75,9 @@ func TestCustodyCopyRequiresRecoveryBeforeAnyCopy(t *testing.T) {
 			step = candidate
 		}
 	}
-	if step.Run == "" || len(step.Env) != 2 || step.Env["KUBE_CONFIG"] != "${{ secrets.KUBE_CONFIG }}" || step.Env["HCLOUD_TOKEN"] != "${{ secrets.HCLOUD_TOKEN }}" {
+	if step.Run == "" || len(step.Env) != 5 || step.Env["KUBE_CONFIG"] != "${{ secrets.KUBE_CONFIG }}" || step.Env["HCLOUD_TOKEN"] != "${{ secrets.HCLOUD_TOKEN }}" ||
+		step.Env["RECOVERY_R2_ACCESS_KEY_ID"] != "${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}" || step.Env["RECOVERY_R2_SECRET_ACCESS_KEY"] != "${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}" ||
+		step.Env["OPENBAO_RECOVERY_AGE_KEY"] != "${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}" {
 		t.Fatal("copy must use only its fixed existing deployment credentials")
 	}
 	if runtime.GOOS != "linux" {
@@ -88,6 +90,8 @@ func TestCustodyCopyRequiresRecoveryBeforeAnyCopy(t *testing.T) {
 		{"three copied", "success", true, true},
 		{"three existing", "existing", true, true},
 		{"mixed", "mixed", true, true},
+		{"failed unseal copy", "unseal-copy-failure", false, false},
+		{"malformed unseal copy", "unseal-copy-format", false, false},
 		{"failed collection", "collection-failure", false, false},
 		{"malformed collection", "collection-format", false, false},
 		{"failed restore", "restore-failure", false, false},
@@ -115,13 +119,26 @@ case "$*" in
  collect)
    [[ $OPENBAO_RECOVERY_DIR == /dev/shm/email-custody-copy.* && -s $KUBECONFIG ]] || exit 91
    printf '%s' "$OPENBAO_RECOVERY_DIR" > "$SYNTHETIC_CASE_DIR/scratch"
+   [[ -s $OPENBAO_RECOVERY_DIR/root-token && -s $OPENBAO_RECOVERY_DIR/unseal-key ]] || exit 91
+   [[ -z ${OPENBAO_RECOVERY_AGE_KEY:-} && -z ${RECOVERY_R2_ACCESS_KEY_ID:-} && -z ${RECOVERY_R2_SECRET_ACCESS_KEY:-} ]] || exit 91
    [[ $SYNTHETIC_CASE != collection-failure ]] || exit 7
-   printf '%s' synthetic-recovered-root > "$OPENBAO_RECOVERY_DIR/root-token"
    printf '%s' synthetic-verified-records > "$OPENBAO_RECOVERY_DIR/expected.json"
    if [[ $SYNTHETIC_CASE == collection-format ]]; then printf '%s\n' synthetic-private-input; else printf '%s\n' OPENBAO_BACKUP_INPUTS=PASS; fi;;
  image) printf '%s\n' synthetic-pinned-server;;
  *) exit 91;;
 esac
+`,
+				"scripts/open-openbao-unseal-copy.sh": `#!/bin/bash
+set -eu
+[[ $# == 2 && $1 == /dev/shm/email-custody-copy.*/recovery && -d $1 && $2 =~ ^[0-9]{8}-[0-9]{6}$ && ! -e $1/root-token ]] || exit 91
+[[ $OPENBAO_RECOVERY_AGE_KEY == synthetic-recovery-key && $RECOVERY_R2_ACCESS_KEY_ID == synthetic-bucket-id && $RECOVERY_R2_SECRET_ACCESS_KEY == synthetic-bucket-secret ]] || exit 91
+printf '%s' "$1" > "$SYNTHETIC_CASE_DIR/scratch"
+[[ $SYNTHETIC_CASE != unseal-copy-failure ]] || exit 2
+printf '%s' synthetic-recovered-root > "$1/root-token"
+printf '%s' synthetic-recovered-key > "$1/unseal-key"
+if [[ $SYNTHETIC_CASE == unseal-copy-format ]]; then printf '%s\n' synthetic-private-copy-result; else
+ printf '%s\n' 'OPENBAO_UNSEAL_COPY=OPENED object=openbao-unseal/20260101-000000.age'
+fi
 `,
 				"scripts/run-openbao-backup-sandbox.sh": `#!/bin/bash
 set -eu
@@ -155,7 +172,7 @@ esac
 			}
 			command := exec.Command("bash", "-eu", "-c", step.Run)
 			command.Dir = dir
-			command.Env = []string{"PATH=" + filepath.Join(dir, "bin") + ":" + os.Getenv("PATH"), "HOME=" + dir, "RUNNER_TEMP=" + dir, "KUBE_CONFIG=synthetic-kubeconfig", "HCLOUD_TOKEN=synthetic-provider", "SYNTHETIC_CASE_DIR=" + dir, "SYNTHETIC_CASE=" + test.mode}
+			command.Env = []string{"PATH=" + filepath.Join(dir, "bin") + ":" + os.Getenv("PATH"), "HOME=" + dir, "RUNNER_TEMP=" + dir, "KUBE_CONFIG=synthetic-kubeconfig", "HCLOUD_TOKEN=synthetic-provider", "RECOVERY_R2_ACCESS_KEY_ID=synthetic-bucket-id", "RECOVERY_R2_SECRET_ACCESS_KEY=synthetic-bucket-secret", "OPENBAO_RECOVERY_AGE_KEY=synthetic-recovery-key", "SYNTHETIC_CASE_DIR=" + dir, "SYNTHETIC_CASE=" + test.mode}
 			out, err := command.CombinedOutput()
 			if (err == nil) != test.allowed {
 				t.Fatalf("copy accepted incomplete recovery or refused a complete proof: %v %s", err, out)
