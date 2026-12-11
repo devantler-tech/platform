@@ -45,11 +45,14 @@ func TestBookkeeperReceiptRoutingUsesVerifiedInboundMail(t *testing.T) {
 		`"${env.dmarc.result}" "pass"`,
 		`"${env.spam.is_spam}" "0"`,
 		`is_intersect(env.dkim.domains, [receipt_domain])`,
-		`addheader "X-Bookkeeper-Supplier-Verified" "${receipt_domain}";`,
+		`eval "add_header('X-Bookkeeper-Supplier-Verified', receipt_domain)";`,
 	} {
 		if !strings.Contains(inbound, check) {
 			t.Fatalf("inbound receipt script lacks %q", check)
 		}
+	}
+	if strings.Contains(inbound, `addheader "X-Bookkeeper-Supplier-Verified"`) {
+		t.Fatal("inbound receipt marking must not reserialize the signed message")
 	}
 }
 

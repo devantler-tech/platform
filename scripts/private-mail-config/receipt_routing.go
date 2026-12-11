@@ -31,7 +31,7 @@ func bookkeeperReceiptRouting(v inputs) (map[string]any, map[string]any) {
 ) {
   set :lower "receipt_domain" "${1}";
   if eval "is_intersect(env.dkim.domains, [receipt_domain])" {
-    addheader "X-Bookkeeper-Supplier-Verified" "${receipt_domain}";
+    eval "add_header('X-Bookkeeper-Supplier-Verified', receipt_domain)";
   }
 }`
 	authenticated := replyThreading()
