@@ -447,3 +447,33 @@ ACTION_ZIZMOR_UNSECURED_ENV_VARIABLES:
 # having examined anything. More time keeps the full scan; nothing is excluded or downgraded.
 # The key is `_TIMEOUT_SECONDS`: the `_TIMEOUT_SEC` name in the timeout message is not in the schema.
 REPOSITORY_GRYPE_TIMEOUT_SECONDS: 900
+
+# MegaLinter 10.2.0 bundles a scanner built with Go 1.26. Keep its scan scope
+# and arguments while using an upstream Go 1.27 build until MegaLinter updates (#6156).
+REPOSITORY_OSV_SCANNER_CLI_EXECUTABLE:
+  - /tmp/platform-osv-scanner/osv-scanner
+REPOSITORY_OSV_SCANNER_PRE_COMMANDS:
+  - command: |
+      set -eu
+      go version >/dev/null
+      umask 077
+      case "$(uname -m)" in
+        x86_64)
+          asset=osv-scanner_linux_amd64
+          digest=fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+          ;;
+        aarch64)
+          asset=osv-scanner_linux_arm64
+          digest=983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81
+          ;;
+        *) printf 'Unsupported OSV-Scanner architecture\n' >&2; exit 1 ;;
+      esac
+      mkdir /tmp/platform-osv-scanner
+      cd /tmp/platform-osv-scanner
+      curl --fail --silent --show-error --location --proto '=https' --max-time 120 \
+        --output osv-scanner "https://github.com/google/osv-scanner/releases/download/v2.7.1/$asset"
+      printf '%s  osv-scanner\n' "$digest" | sha256sum -c -
+      chmod 0700 osv-scanner
+    cwd: root
+    continue_if_failed: false
+    secured_env: true
