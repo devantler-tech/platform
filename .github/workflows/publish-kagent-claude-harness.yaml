@@ -130,7 +130,10 @@ jobs:
             test "${refusal}" = "codex: a state store requires a bound role and a configured origin"
             test "${KUBECONFIG}" = /opt/kagent-lane/kubeconfig
             test "$(kubectl config view -o jsonpath="{.contexts[*].context.cluster}")" = prod
-            test ! -e /opt/agent-plugins
+            test -r /usr/local/libexec/kagent-lane-bootstrap
+            test "$(readlink /opt/agent-plugins/agentic-engineering)" = /data/kagent/agentic-engineering
+            test ! -e /opt/agent-plugins/agentic-engineering
+            test "$(find /opt/agent-plugins -mindepth 1 -maxdepth 1 | wc -l)" -eq 1
             test -z "${OPENAI_API_KEY:-}"
             test -z "${ANTHROPIC_API_KEY:-}"'
 
