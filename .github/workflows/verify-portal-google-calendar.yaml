@@ -1,11 +1,11 @@
 ---
-name: Verify Portal Google Calendar
+name: Verify Portal Calendar
 
 "on":
   workflow_dispatch:
     inputs:
       confirm:
-        description: "Type verify-portal-google-calendar"
+        description: "Type verify-portal-google-calendar or verify-portal-icloud-calendar"
         required: true
         type: string
 
@@ -26,13 +26,19 @@ jobs:
       queue: max
     steps:
       - name: Require an authorized dispatch
+        id: dispatch
         shell: bash
         env:
           CONFIRM: ${{ inputs.confirm }}
         run: |
           set -euo pipefail
           [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_ACTOR" == devantler &&
-             "$CONFIRM" == verify-portal-google-calendar && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+             "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          case "$CONFIRM" in
+            verify-portal-google-calendar) printf 'provider=google\n' >> "$GITHUB_OUTPUT" ;;
+            verify-portal-icloud-calendar) printf 'provider=icloud\n' >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
 
       - name: Check out the selected immutable source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,7 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           go test ./scripts/verify-portal-calendar -count=1 -timeout=90s
-          go build -trimpath -o "$RUNNER_TEMP/verify-portal-google-calendar" ./scripts/verify-portal-calendar
+          go build -trimpath -o "$RUNNER_TEMP/verify-portal-calendar" ./scripts/verify-portal-calendar
 
       - name: Recheck the current signed main source
         shell: bash
@@ -64,9 +70,10 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/commits/main" |
             jq -e --arg sha "$GITHUB_SHA" '.sha == $sha and .commit.verification.verified == true' >/dev/null
 
-      - name: Check Google free/busy and remove the temporary resources
+      - name: Check free/busy and remove the temporary resources
         shell: bash
         env:
+          PROVIDER: ${{ steps.dispatch.outputs.provider }}
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
         run: |
@@ -82,4 +89,4 @@ jobs:
             exit 1
           fi
           unset HCLOUD_TOKEN
-          "$RUNNER_TEMP/verify-portal-google-calendar"
+          "$RUNNER_TEMP/verify-portal-calendar" "$PROVIDER"

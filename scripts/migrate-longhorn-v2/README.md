@@ -30,6 +30,20 @@ identity, empty storage, healthy replicas on surviving workers, and backends
 for every route recorded before drain. It verifies the placement fences and provider protections while
 they are still active. The observation leaves both protections in place.
 
+## Historical Wedding volume archive
+
+Select `archive-released-wedding-v1` from reviewed main with
+`archive-released-wedding-v1:pvc-<original claim UID>:<source digest>:<worker>`.
+Use an `observe-detached-v1-source` receipt for the exact released 2 GiB Wedding
+volume. The operation initializes a retained V2 destination and temporarily
+binds the V1 volume inside an isolated namespace. The copy mounts the original
+read-only and verifies both content and filesystem metadata.
+
+After detachment, the operation restores the original PV's full claim reference
+and preserves the V2 archive. A new confirmed dispatch can recover a terminal
+attempt using the same volume, digest and worker. The protected journal records
+the current binding and the copy pod's network isolation before release.
+
 ## Codex sign-in copy
 
 Select `copy-codex-sign-in-v2` from reviewed main with

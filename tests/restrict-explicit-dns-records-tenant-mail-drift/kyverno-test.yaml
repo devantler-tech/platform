@@ -1,0 +1,17 @@
+---
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-explicit-dns-records-tenant-mail-drift
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-explicit-dns-records.yaml
+resources:
+  - resources.yaml
+variables: ../restrict-explicit-dns-records-create/values.yaml
+results:
+  # Another mail host requires a reviewed allow-list change.
+  - policy: restrict-explicit-dns-records
+    resources:
+      - ascoachingogvaner/mail
+    kind: DNSEndpoint
+    result: fail

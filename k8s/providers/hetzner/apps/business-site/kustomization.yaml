@@ -30,8 +30,10 @@ resources:
   - cilium-network-policy-portal-db.yaml
   - cilium-network-policy-portal-db-coroot.yaml
   - cilium-network-policy-portal-egress.yaml
+  - cilium-network-policy-icloud-calendar-verifier.yaml
   - cilium-network-policy-portal-migration.yaml
   - practice/
+  - bookkeeper-sandbox/
   # The WebApp's one projected Secret: disclosure and the portal's inputs.
   - external-secret-runtime.yaml
   - service-account-icloud-calendar.yaml

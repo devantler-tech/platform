@@ -1,0 +1,32 @@
+# Keeps the customer Dex's preview reader confined to the one shared value,
+# through the `business-site-preview-dex` role in the vault-config Job.
+#
+# Moved out of the vault-config Job (platform#7304). The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: app-business-site-preview-dex-readonly
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: app-business-site-preview-dex-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: app-business-site-preview-dex-readonly
+    policy: |
+      {
+        "path": {
+          "secret/data/apps/business-site-dev/oidc": {"capabilities": ["read"]},
+          "auth/token/lookup-self": {"capabilities": ["read"]},
+          "auth/token/revoke-self": {"capabilities": ["update"]}
+        }
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
