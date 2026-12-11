@@ -10,6 +10,12 @@ func TestClickHouseStagingClaimIsExcludedFromVelero(t *testing.T) {
 	if text(claim, "metadata", "labels", "velero.io/exclude-from-backup") != "true" {
 		t.Fatal("Velero can snapshot the empty migration claim and reserve another copy of its storage")
 	}
+	probe := corootClickHouseStagingPod("12345678901", strings.Repeat("a", 40), "prod-worker-1", text(claim, "metadata", "name"))
+	volumes := value(probe, "spec", "volumes").([]any)
+	if len(volumes) != 1 || text(volumes[0].(object), "name") != "destination" ||
+		text(probe, "metadata", "annotations", "backup.velero.io/backup-volumes-excludes") != "destination" {
+		t.Fatal("Velero must skip the staging probe's destination in filesystem backups")
+	}
 }
 
 func TestClickHouseStageConfirmationChecksOperationAndOrdinal(t *testing.T) {

@@ -38,6 +38,7 @@ sleep 300
 `
 	meta := corootClickHouseStagingMetadata(run, source, "coroot-clickhouse-stage-"+run)
 	meta["labels"] = object{corootClickHouseCopyLabel: run}
+	valueObject(meta, "annotations")["backup.velero.io/backup-volumes-excludes"] = "destination"
 	return object{
 		"apiVersion": "v1", "kind": "Pod", "metadata": meta,
 		"spec": object{
