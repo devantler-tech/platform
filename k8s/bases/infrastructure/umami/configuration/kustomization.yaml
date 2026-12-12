@@ -4,17 +4,16 @@
 # (infrastructure/crossplane/provider-umami.yaml). They took over this work from
 # the script of the umami-provision-tenants CronJob, which now only rotates
 # Umami's default admin password to the one the provider logs in with
-# (monorepo#5328). This folder lives in the apps layer because the provider's CRDs
-# are installed one layer earlier.
+# (monorepo#5328). The infrastructure tenant stage applies this package after
+# the infrastructure stage installs Umami and the provider's CRDs.
 #
 # Every object is found by the id Umami already gave it: each website by the id
 # its tracking snippet uses, each team by the id its websites reported, and the
 # customer login by the id the CronJob logged. No object includes Delete, and the
 # teams do not include Create either.
 #
-# The apps layer waits for every object here to become Ready, so each one must
-# be able to: an object that can never become Ready holds the layer and every
-# deploy after it (platform#7346).
+# The infrastructure tenant stage waits for every object here to become Ready
+# before apps can start (platform#7346).
 #
 # How to add a website, team or customer login, and how to offboard one:
 # docs/operations/umami.md.

@@ -202,7 +202,7 @@ yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/catalog.yaml" |
       ($role_stores | map({(.): ["http://" + . + ".agentic-engineer.svc.cluster.local:8080"]}) | add)
   ' >/dev/null || fail 'a role store is missing from the catalog or reached at another origin'
 # The lane has no GitHub token of its own: the read-only one it had before it did real work is retired.
-[[ -z "$(find "${lane}" "${root}/k8s/providers/hetzner/github-tokens" -name '*.yaml' -exec grep -l -e brokered-claude-github-token -e claude-credentials {} +)" ]] ||
+[[ -z "$(find "${lane}" "${root}/k8s/bases/apps/github-credentials/runtime/tokens" -name '*.yaml' -exec grep -l -e brokered-claude-github-token -e claude-credentials {} +)" ]] ||
   fail 'the retired read-only GitHub token or its namespace is back'
 [[ -z "$(yq 'select(.kind == "GithubAccessToken").metadata.name' "${work}/rendered.yaml")" ]] ||
   fail 'the lane mints a GitHub token of its own again'

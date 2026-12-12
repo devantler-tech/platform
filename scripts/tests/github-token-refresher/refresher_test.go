@@ -41,7 +41,7 @@ const (
 	crossplaneCredentials = k8s + "bases/apps/github-credentials/crossplane"
 	agents                = k8s + "providers/hetzner/infrastructure/agents/"
 	infra                 = k8s + "providers/hetzner/infrastructure/"
-	leaf                  = k8s + "providers/hetzner/github-tokens"
+	leaf                  = k8s + "bases/apps/github-credentials/runtime/tokens"
 	credentialStage       = "apps-github-credentials"
 	token                 = "ghs_ExampleInstallationToken0123456789"
 	identity              = "header.broker-identity.ABCXYZ019_-z"

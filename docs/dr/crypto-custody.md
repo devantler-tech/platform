@@ -249,7 +249,7 @@ bao kv put -mount=secret infrastructure/anthropic/federation \
 ```
 
 **The token broker's gate pins the same public key**, as `local_jwks` of the
-`platform` provider in `k8s/providers/hetzner/apps/github-broker/server/config-map-gate.yaml`,
+`platform` provider in `k8s/bases/apps/github-credentials/runtime/broker/config-map-gate.yaml`,
 together with `scripts/tests/github-broker-gate.reviewed.json`. It trusts that key
 until the pin changes, whatever the cluster signs with, and octo-sts keeps every key
 it has once seen until it restarts. So after a **leak**:
@@ -422,7 +422,7 @@ OpenBao is its custody of record: an existing value is never replaced, and
 
 ## ZITADEL setup user key
 
-The setup CronJob (`k8s/providers/hetzner/apps/customer-identity/cron-job-setup.yaml`) reaches
+The setup CronJob (`k8s/bases/apps/customer-identity/cron-job-setup.yaml`) reaches
 ZITADEL's APIs as the system API user `zitadel-setup`, whose only role is `IAM_OWNER` on the instance.
 ZITADEL trusts the public key in cert-manager's certificate `customer-identity/zitadel-setup-key`.
 It mounts only `tls.crt`; only the CronJob's signer container mounts `tls.key`, and no Role grants

@@ -4,7 +4,7 @@
 # the GitHub token, and the Flux source/sync that pull the org's
 # desired state from the devantler-tech/.github repo's published artifact.
 # In production its one pod keeps the provider's GitHub token fresh
-# (providers/hetzner/github-tokens), with a network policy of its own beside the
+# (bases/apps/github-credentials/runtime/tokens), with a network policy of its own beside the
 # default-deny one that the add-default-deny Kyverno policy generates.
 apiVersion: v1
 kind: Namespace

@@ -234,7 +234,7 @@ The check is declared in Git, not in the Healthchecks UI. The
 [`devantler-tech/healthchecks`](https://github.com/devantler-tech/healthchecks)
 tenant publishes it as a Crossplane `Check` (5 minute timeout, 10 minute grace,
 the GitHub integration as its channel), and the platform applies that release
-into the `healthchecks` namespace (`k8s/providers/hetzner/apps/healthchecks/`).
+into the `healthchecks` namespace (`k8s/bases/infrastructure/tenants/healthchecks/`).
 The provider creates the check and writes its ping URL to the Check's
 connection Secret, `cluster-heartbeat-ping`, which the Job mounts read-only. The
 ping URL is the check's credential: it is never in Git, never substituted into

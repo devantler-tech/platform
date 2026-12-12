@@ -5,7 +5,7 @@
 # CNPG creates the `zitadel` database and its owner login with the generated
 # password (external-secret-db-zitadel.yaml). ZITADEL connects as that owner
 # and creates its own schemas (`zitadel init zitadel`, then `zitadel setup`),
-# so no ZITADEL step needs a superuser (helm-release.yaml).
+# so no ZITADEL step needs a superuser (helm-release-zitadel.yaml).
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
@@ -17,23 +17,9 @@ spec:
   # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
   imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie
   instances: 2
-  # The platform's storage tier for database pods (as every production
-  # database declares). CNPG ignores a priorityClassName change, so the
-  # matching env var is what rolls the instances when it changes.
-  priorityClassName: hcloud-volume-workload
-  env:
-    - name: PLATFORM_DATABASE_PRIORITY_CLASS
-      value: hcloud-volume-workload
-  # Members run on Longhorn V2. CNPG removes the highest-numbered standby when
-  # this count drops and deletes its claim; the Hetzner volumes they leave behind
-  # keep their Retain policy and are not deleted.
   storage:
     size: 10Gi
-    storageClass: longhorn-v2
     resizeInUseVolumes: false
-  affinity:
-    nodeSelector:
-      platform.devantler.tech/baseline-worker: "true"
   # Coroot's Postgres integration, as every platform database has. CNPG
   # copies these annotations onto the instance pods, where Coroot's
   # cluster-agent discovers them; it logs in as the coroot_monitor role below,

@@ -13,7 +13,7 @@ set -euo pipefail
 
 root="${1:-.}"
 cd "${root}"
-route=k8s/providers/hetzner/apps/github-broker/http-route.yaml
+route=k8s/bases/apps/github-credentials/http-route.yaml
 cluster_variables=k8s/clusters/prod/bootstrap/config-map.yaml
 
 unknown() {

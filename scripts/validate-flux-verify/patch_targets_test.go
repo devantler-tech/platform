@@ -1,8 +1,6 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -272,23 +270,11 @@ func TestPatchTargetsRejectATargetThatSelectsNothing(t *testing.T) {
 	}
 }
 
-// TestCommittedFluxInstancesPatchOnlyGeneratedResources pins both providers'
-// real FluxInstances, including the docker one CI does not pass on the command
-// line.
+// TestCommittedFluxInstancesPatchOnlyGeneratedResources covers the shared
+// default and the production overlay used by protected recovery.
 func TestCommittedFluxInstancesPatchOnlyGeneratedResources(t *testing.T) {
-	paths, err := filepath.Glob(filepath.Join("..", "..", "k8s", "providers", "*", "infrastructure", "controllers", "flux-instance", "flux-instance.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(paths) < 2 {
-		t.Fatalf("found %d committed FluxInstances, want both providers: %v", len(paths), paths)
-	}
-	for _, path := range paths {
-		manifest, err := os.ReadFile(path) //nolint:gosec // Repository path from a fixed glob.
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := validatePatchTargets(manifest); err != nil {
+	for _, path := range []string{"../../k8s/bases/bootstrap/flux-instance", productionFluxOverlay} {
+		if err := validatePatchTargets(renderFluxInstance(t, path)); err != nil {
 			t.Errorf("%s: %v", path, err)
 		}
 	}
