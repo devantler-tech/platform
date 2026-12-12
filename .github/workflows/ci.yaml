@@ -1164,9 +1164,8 @@ jobs:
           go test ./scripts/validate-ksail-pins
           go run ./scripts/validate-ksail-pins
 
-      # The read-only shared-catalogue coverage proof still uses this evaluator.
-      - name: 💒 Validate Wedding backup catalogue evaluator
-        run: go test ./scripts/mirror-wedding-backup-catalogue
+      - name: 💒 Validate Wedding backup coverage evaluator
+        run: go test ./scripts/evaluate-wedding-backup-coverage
 
       - name: 💒 Validate isolated Wedding bootstrap proof
         run: go test ./scripts/verify-wedding-backup-bootstrap

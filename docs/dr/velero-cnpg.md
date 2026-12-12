@@ -122,10 +122,8 @@ every shared consumer's backups, so it must not return to a tenant namespace.
 `Verify Wedding Backup Denial` runs in the platform's observability namespace,
 using its existing shared credential and a run-owned copy of only the dedicated
 keys. It can be rerun after a rotation without restoring shared tenant access.
-The completed catalogue-copy and incident-specific recovery workflows are
-removed. Their catalogue evaluator remains because the read-only coverage
-proof uses it. The predecessor Wedding catalogue was removed from the shared
-bucket on 26 October 2026 (#4481); recovery uses only the dedicated bucket.
+Wedding recovery uses the dedicated bucket. The predecessor catalogue was
+removed from the shared bucket on 26 October 2026 (#4481).
 Dispatch `Verify Wedding Shared Backup Coverage` on `main` with
 `confirm=verify-wedding-shared-backup-coverage`. The workflow lists the retired
 prefix using the shared credential in `umami` and reports `EMPTY` after a
