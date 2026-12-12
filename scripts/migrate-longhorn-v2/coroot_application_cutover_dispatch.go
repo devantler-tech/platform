@@ -172,7 +172,7 @@ func corootApplicationKubernetesReadAllowed(args []string) bool {
 	if args[2] != "get" || !slices.Contains([]string{
 		"node", "nodes", "nodes.longhorn.io", "volumes.longhorn.io", "replicas.longhorn.io", "engines.longhorn.io",
 		"volumeattachments.longhorn.io", "orphans.longhorn.io", "settings.longhorn.io", "instancemanagers.longhorn.io",
-		"pod", "pods", "configmap", "statefulset", "poddisruptionbudget", "service", "coroots.coroot.com",
+		"pod", "pods", "configmap", "deployment", "statefulset", "poddisruptionbudget", "service", "coroots.coroot.com",
 		"persistentvolume", "persistentvolumeclaim", "storageclass", "storageclasses.storage.k8s.io",
 		"volumeattachments.storage.k8s.io", "endpointslices.discovery.k8s.io", "backupstoragelocations.velero.io",
 		"backuprepositories.velero.io", "podvolumebackups.velero.io", "backups.velero.io",

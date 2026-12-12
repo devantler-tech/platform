@@ -871,6 +871,15 @@ func main() {
 		}
 		fmt.Println(result)
 		return
+	case observeCorootApplicationTemplate, adoptCorootApplicationTemplate:
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		result, err := dispatchCorootApplicationTemplate(ctx, c, os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(result)
+		return
 	}
 	if operation == releasedV1ArchiveOperation {
 		input, err := authorizeReleasedV1Archive(os.Getenv)

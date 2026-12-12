@@ -77,6 +77,8 @@ name: Prepare Longhorn V2 Migration
             observe-coroot-v2-application-interruption,
             resume-coroot-application-v2,
             rollback-coroot-application-v2,
+            observe-coroot-application-v2-template,
+            adopt-coroot-application-v2-template,
             migrate-coroot-keeper-v2,
             transfer-coroot-keeper-leadership-to-v2,
             observe-coroot-keeper-v2-template,
@@ -340,6 +342,13 @@ jobs:
             resume-coroot-application-v2|rollback-coroot-application-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:[01]:[a-f0-9]{64}:[1-9][0-9]{0,18}$ ]]
+              ;;
+            observe-coroot-application-v2-template)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
+              ;;
+            adopt-coroot-application-v2-template)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^adopt-coroot-application-v2-template:[a-f0-9]{64}$ ]]
               ;;
             migrate-coroot-keeper-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
@@ -726,6 +735,7 @@ jobs:
               inputs.operation != 'recover-coroot-v2-application-stage' && inputs.operation != 'observe-coroot-v2-application-cutover' &&
               inputs.operation != 'migrate-coroot-application-v2' && inputs.operation != 'observe-coroot-v2-application-interruption' &&
               inputs.operation != 'resume-coroot-application-v2' && inputs.operation != 'rollback-coroot-application-v2' &&
+              inputs.operation != 'observe-coroot-application-v2-template' && inputs.operation != 'adopt-coroot-application-v2-template' &&
               inputs.operation != 'replace-provider-cnpg-v2-standby' && inputs.operation != 'resume-retained-provider-cnpg-v2-standby' &&
               inputs.operation != 'recover-provider-cnpg-standby-name' && inputs.operation != 'switch-provider-cnpg-primary-to-v2' &&
               inputs.operation != 'migrate-openbao-v2-pair' && inputs.operation != 'resume-openbao-v2-pair' &&
@@ -832,7 +842,8 @@ jobs:
         if: >-
           ${{ inputs.operation == 'observe-coroot-v2-application-cutover' || inputs.operation == 'migrate-coroot-application-v2' ||
               inputs.operation == 'observe-coroot-v2-application-interruption' || inputs.operation == 'resume-coroot-application-v2' ||
-              inputs.operation == 'rollback-coroot-application-v2' }}
+              inputs.operation == 'rollback-coroot-application-v2' || inputs.operation == 'observe-coroot-application-v2-template' ||
+              inputs.operation == 'adopt-coroot-application-v2-template' }}
         env:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
