@@ -16,10 +16,9 @@ func corootApplicationCopyGateMatches(gate object, record corootApplicationCutov
 		reflect.DeepEqual(value(gate, "data"), object{"state": state})
 }
 
-func (j *corootApplicationCutoverJournal) verifyAndRunCopy(ctx context.Context, disks []cnpgRecoveryDiskBinding,
-	verifyCopyInputs func(context.Context) error) error {
+func (j *corootApplicationCutoverJournal) verifyAndRunCopy(ctx context.Context, disks []cnpgRecoveryDiskBinding) error {
 	r := j.record
-	if j.client.context != "admin@prod" || !r.valid() || verifyCopyInputs == nil ||
+	if j.client.context != "admin@prod" || !r.valid() ||
 		(r.Phase != "copy-pod-created" && r.Phase != "copy-permitted") {
 		return errCorootApplicationCopy
 	}
@@ -40,8 +39,8 @@ func (j *corootApplicationCutoverJournal) verifyAndRunCopy(ctx context.Context, 
 				text(corootKeeperCopyStatus(pod), "state", "running", "startedAt") == "" {
 				return errors.Join(err, errCorootApplicationCopy)
 			}
-			if err := verifyCopyInputs(ctx); err != nil {
-				return errors.Join(errReadinessTerminal, err)
+			if err := j.verifyCopyInputs(ctx, disks); err != nil {
+				return err
 			}
 			r.Isolation, err = sealCorootClickHouseIsolation(isolation)
 			return err
@@ -53,7 +52,7 @@ func (j *corootApplicationCutoverJournal) verifyAndRunCopy(ctx context.Context, 
 			return err
 		}
 	}
-	if err := j.openCopyGate(ctx, disks, verifyCopyInputs); err != nil {
+	if err := j.openCopyGate(ctx, disks); err != nil {
 		return err
 	}
 	if err := waitReadyWithin(ctx, 30*time.Minute, func(ctx context.Context) error {
@@ -68,7 +67,7 @@ func (j *corootApplicationCutoverJournal) verifyAndRunCopy(ctx context.Context, 
 		if r.Checksum == "" {
 			return errCorootApplicationCopy
 		}
-		return verifyCopyInputs(ctx)
+		return j.verifyCopyInputs(ctx, disks)
 	}); err != nil {
 		return err
 	}
@@ -76,8 +75,7 @@ func (j *corootApplicationCutoverJournal) verifyAndRunCopy(ctx context.Context, 
 	return j.advance(ctx, r)
 }
 
-func (j corootApplicationCutoverJournal) openCopyGate(ctx context.Context, disks []cnpgRecoveryDiskBinding,
-	verifyCopyInputs func(context.Context) error) error {
+func (j corootApplicationCutoverJournal) openCopyGate(ctx context.Context, disks []cnpgRecoveryDiskBinding) error {
 	r := j.record
 	if r.Phase != "copy-permitted" {
 		return errCorootApplicationCopy
@@ -101,7 +99,7 @@ func (j corootApplicationCutoverJournal) openCopyGate(ctx context.Context, disks
 		text(corootKeeperCopyStatus(pod), "state", "running", "startedAt") == "" {
 		return errors.Join(err, errCorootApplicationCopy)
 	}
-	if err := verifyCopyInputs(ctx); err != nil {
+	if err := j.verifyCopyInputs(ctx, disks); err != nil {
 		return err
 	}
 	if _, err := j.read(ctx, r); err != nil {

@@ -31,3 +31,41 @@ func TestCorootApplicationCopyGateRequiresExactOwnedState(t *testing.T) {
 		})
 	}
 }
+
+func TestCorootApplicationCopyRejectsAnotherMountOrAttachment(t *testing.T) {
+	record := corootApplicationCutoverPlanFixture(t)
+	member := record.Stage.Before.Members[0]
+	id := benchmarkResource{Name: corootApplicationCopyPodPrefix + record.Run,
+		Namespace: corootApplicationNamespace, UID: rustFSFixtureUID(137)}
+	pod := func(id benchmarkResource, claims ...string) object {
+		var volumes []any
+		for _, name := range claims {
+			volumes = append(volumes, object{"persistentVolumeClaim": object{"claimName": name}})
+		}
+		return object{"apiVersion": "v1", "kind": "Pod",
+			"metadata": object{"name": id.Name, "namespace": id.Namespace, "uid": id.UID, "resourceVersion": "1"},
+			"spec":     object{"volumes": volumes}}
+	}
+	source, destination := member.Source.Claim, record.Stage.Claim.Name
+	copy := pod(id, source, destination)
+	extra := benchmarkResource{Name: "other", Namespace: id.Namespace, UID: rustFSFixtureUID(138)}
+	if !corootApplicationCopySoleConsumer([]object{copy}, id, source, destination) ||
+		corootApplicationCopySoleConsumer([]object{copy, pod(extra, source)}, id, source, destination) ||
+		corootApplicationCopySoleConsumer([]object{copy, pod(extra, destination)}, id, source, destination) {
+		t.Fatal("the sole consumer check accepted an ambiguous claim mount")
+	}
+	attach := func(name, pv, driver, node, uid string) object {
+		return object{"apiVersion": "storage.k8s.io/v1", "kind": "VolumeAttachment",
+			"metadata": object{"name": name, "uid": uid, "resourceVersion": "1"},
+			"spec":     object{"source": object{"persistentVolumeName": pv}, "attacher": driver, "nodeName": node},
+			"status":   object{"attached": true}}
+	}
+	original := attach("original", member.Source.PV, hetznerCSIDriver, member.Node.Name, rustFSFixtureUID(139))
+	target := attach("destination", record.Stage.PV.Name, "driver.longhorn.io", member.Node.Name, rustFSFixtureUID(140))
+	unexpected := attach("duplicate", member.Source.PV, hetznerCSIDriver, "other-node", rustFSFixtureUID(141))
+	if !corootApplicationCopyAttachments([]object{original, target}, member, record.Stage) ||
+		corootApplicationCopyAttachments([]object{original, target, unexpected}, member, record.Stage) ||
+		corootApplicationCopyAttachments([]object{target}, member, record.Stage) {
+		t.Fatal("the native attachments do not identify the exact two volumes on one worker")
+	}
+}
