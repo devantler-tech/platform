@@ -25,6 +25,8 @@ type settings struct {
 	AgentAliases         []string `json:"agentAliases,omitempty"`
 	UseForwardedClientIP bool     `json:"useForwardedClientIP,omitempty"`
 	UseProxyClientIP     bool     `json:"useProxyClientIP,omitempty"`
+
+	BookkeeperReceiptRouting bool `json:"bookkeeperReceiptRouting,omitempty"`
 }
 type inputs struct {
 	settings
@@ -105,6 +107,9 @@ const relayHost = "email-smtp.eu-central-1.amazonaws.com"
 func render(v inputs) ([]byte, error) {
 	profile, err := schemaFor(v.RuntimeVersion)
 	if err != nil {
+		return nil, errConfiguration
+	}
+	if v.BookkeeperReceiptRouting && !profile.v1 {
 		return nil, errConfiguration
 	}
 	if v.UseForwardedClientIP && v.UseProxyClientIP {
@@ -266,9 +271,14 @@ func render(v inputs) ([]byte, error) {
 		// Implicit-TLS submission (RFC 8314), served on 465.
 		listeners["submissions"] = mailListener(implicitSubmissionListener, "smtp", "0.0.0.0:1465", true)
 	}
+	systemScripts := map[string]any{replyThreadingName: replyThreading()}
+	dataScript := replyThreadingStage()
+	if v.BookkeeperReceiptRouting {
+		systemScripts, dataScript = bookkeeperReceiptRouting(v)
+	}
 	stageData := map[string]any{
 		"addAuthResultsHeader": inbound("true", "false"), "addReceivedHeader": inbound("true", "false"),
-		"addReturnPathHeader": inbound("true", "false"), "script": replyThreadingStage(),
+		"addReturnPathHeader": inbound("true", "false"), "script": dataScript,
 	}
 	senderChecks := senderAuth(inbound, v.mailProxySource != "")
 	// The server signs nothing it sends; Amazon SES signs every relayed message.
@@ -367,7 +377,7 @@ func render(v inputs) ([]byte, error) {
 		// so webmail can attach files and save filters (uploadRule).
 		update("Http", httpSettings(v, profile)),
 		upsert("Application", []string{"description"}, map[string]any{"webadmin": webAdmin}),
-		upsert("SieveSystemScript", []string{"name"}, map[string]any{"reply-threading": replyThreading()}),
+		upsert("SieveSystemScript", []string{"name"}, systemScripts),
 		// Upstream keys these on local port 25; the inbound listener is 1025.
 		update("MtaStageData", stageData),
 		update("MtaStageEhlo", map[string]any{"rejectNonFqdn": inbound("true", "false")}),

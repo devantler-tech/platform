@@ -24,9 +24,9 @@ const replyThreadingName = "reply-threading"
 //
 // The server trims a stored script, so this text neither starts nor ends with
 // white space.
-const replyThreadingText = `require ["variables", "regex", "vnd.stalwart.expressions"];
+const replyThreadingText = `require ["variables", "regex", "vnd.stalwart.expressions"];` + "\n\n" + replyThreadingBody
 
-if allof (
+const replyThreadingBody = `if allof (
   not exists "References",
   string :regex "${header.message-id[*].raw}" "^ ?<[!-;=?-~]{1,900}>$"
 ) {

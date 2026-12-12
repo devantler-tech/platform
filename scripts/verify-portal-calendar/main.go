@@ -37,6 +37,7 @@ const (
 	probeLogLimit        = 1024
 	googleRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:4be08773120bf666e3deb503ccfa83057dd5d60be7454abcd63554d2dada30d6"
 	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:4716ce3855fa6dd5b06b183448d84e1695151c7b521e6edcde7195610476b727"
+	stalwartRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:4a2345d7e516ef12f609891c91a58058e8bdd2f8c6d5cb02c6693b3bdc7eb8ab"
 )
 
 //go:embed resources.yaml
@@ -47,6 +48,9 @@ var googleProjectionYAML string
 
 //go:embed icloud-projection.yaml
 var iCloudProjectionYAML string
+
+//go:embed stalwart-projection.yaml
+var stalwartProjectionYAML string
 
 var (
 	errCalendarCheckFailed = errors.New("calendar check failed")
@@ -70,6 +74,8 @@ func selectCalendarCheck(provider string) (calendarCheck, error) {
 		return calendarCheck{provider, googleRuntimeImage, googleProjectionYAML}, nil
 	case "icloud":
 		return calendarCheck{provider, iCloudRuntimeImage, iCloudProjectionYAML}, nil
+	case "stalwart":
+		return calendarCheck{provider, stalwartRuntimeImage, stalwartProjectionYAML}, nil
 	default:
 		return calendarCheck{}, errors.New("unknown calendar check")
 	}
@@ -83,6 +89,10 @@ func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+	if os.Args[1] == "stalwart" {
+		fmt.Println("Stalwart availability, appointment creation and cleanup verified")
+		return
 	}
 	fmt.Println("Calendar free/busy verified and temporary resources removed")
 }

@@ -11,6 +11,8 @@ metadata:
   name: infra-aws-readonly
   namespace: openbao
   annotations:
+    # Keep this object while Flux transfers it to the infrastructure tenant stage.
+    kustomize.toolkit.fluxcd.io/prune: disabled
     crossplane.io/external-name: infra-aws-readonly
 spec:
   managementPolicies:

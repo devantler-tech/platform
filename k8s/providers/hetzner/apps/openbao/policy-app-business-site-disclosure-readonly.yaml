@@ -1,8 +1,8 @@
-# The business site reads five exact entries: its owner-maintained public
+# The business site reads six exact entries: its owner-maintained public
 # disclosure, its send-only SES SMTP credential seeded by the protected
 # workflow (platform#5400), and the portal's owner-maintained Numina and Stripe
-# billing keys (platform#6337) and its owner-maintained Google Calendar
-# credential. It has no value writer, metadata listing or shared
+# billing keys (platform#6337), its separate Stripe Test mode record, and its
+# Google Calendar credential. It has no value writer, metadata listing or shared
 # infrastructure policy. Bound to the `business-site` role in the
 # vault-config Job.
 #
@@ -37,6 +37,9 @@ spec:
             "capabilities": ["read"]
           },
           "secret/data/apps/business-site/stripe": {
+            "capabilities": ["read"]
+          },
+          "secret/data/apps/business-site/stripe-test": {
             "capabilities": ["read"]
           },
           "secret/data/apps/business-site/portal-calendar-google": {

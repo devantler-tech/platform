@@ -77,12 +77,12 @@ func benchmarkMachines(s inventory, phase string) (map[string]benchmarkMachine, 
 			return nil, errors.New("benchmark must precede migration or follow complete engine migration")
 		}
 	}
-	for _, r := range s.replicas {
-		if _, ok := result[text(r, "spec", "nodeID")]; !ok {
-			return nil, errors.New("replicas must be back on the permanent workers for the benchmark")
-		}
-	}
 	if phase == "v1" {
+		for _, r := range s.replicas {
+			if _, ok := result[text(r, "spec", "nodeID")]; !ok {
+				return nil, errors.New("V1 baseline replicas must reside on the permanent workers")
+			}
+		}
 		for name, lh := range storage {
 			if _, permanent := result[name]; !permanent && value(lh, "spec", "allowScheduling") == true {
 				return nil, errors.New("capture V1 baseline before enabling temporary replica storage")
@@ -596,13 +596,20 @@ func verifyBenchmarkClientMemory(s inventory, pod object) error {
 	return nil
 }
 
-// scratchReplicas names each of the volume's replicas with the time it became healthy. A
-// rebuild changes one or the other, even when it finished before anything looked.
-func scratchReplicas(s inventory, volume string) map[string]string {
-	replicas := map[string]string{}
+type benchmarkReplica struct {
+	Name, Node, Disk, HealthyAt string
+}
+
+// Track each scratch replica and its actual placement. A replacement or move
+// invalidates the comparison even if the same object name becomes healthy again.
+func scratchReplicas(s inventory, volume string) map[string]benchmarkReplica {
+	replicas := map[string]benchmarkReplica{}
 	for _, r := range s.replicas {
 		if text(r, "spec", "volumeName") == volume {
-			replicas[text(r, "metadata", "name")] = text(r, "spec", "healthyAt")
+			replicas[text(r, "metadata", "uid")] = benchmarkReplica{
+				Name: text(r, "metadata", "name"), Node: text(r, "spec", "nodeID"),
+				Disk: text(r, "spec", "diskID"), HealthyAt: text(r, "spec", "healthyAt"),
+			}
 		}
 	}
 	return replicas
@@ -629,13 +636,21 @@ func judgeTrialSample(unproven *int, readErr error, verify func() error) error {
 }
 
 // verifyTrialComparable holds a measurement taken while storage was not as it started.
-func verifyTrialComparable(s inventory, phase string, machines map[string]benchmarkMachine, volume string, replicas map[string]string) error {
+func verifyTrialComparable(s inventory, phase string, machines map[string]benchmarkMachine, volume string, replicas map[string]benchmarkReplica) error {
 	current, err := benchmarkMachines(s, phase)
 	if err != nil || !reflect.DeepEqual(current, machines) {
 		return errors.New("worker configuration or volume health changed during the benchmark")
 	}
-	if !reflect.DeepEqual(scratchReplicas(s, volume), replicas) {
+	observed := scratchReplicas(s, volume)
+	if len(observed) != len(machines) || !reflect.DeepEqual(observed, replicas) {
 		return errScratchRebuilt
+	}
+	occupied := make(map[string]bool, len(machines))
+	for _, replica := range observed {
+		if _, ok := machines[replica.Node]; !ok || occupied[replica.Node] || replica.Disk == "" {
+			return errScratchRebuilt
+		}
+		occupied[replica.Node] = true
 	}
 	return nil
 }

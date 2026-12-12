@@ -3351,8 +3351,9 @@ jobs:
 
       - name: Verify the Flux Testkube layers and trigger ownership
         run: |
-          shellcheck scripts/tests/test-testkube-gitops-wiring.sh
+          shellcheck scripts/tests/test-testkube-gitops-wiring.sh scripts/tests/test-github-broker-testkube.sh
           bash scripts/tests/test-testkube-gitops-wiring.sh
+          bash scripts/tests/test-github-broker-testkube.sh
 
       - name: ✉️ Prove the disabled mail service's preparation runtime
         if: needs.changes.outputs.k8s == 'true'

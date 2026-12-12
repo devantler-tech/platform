@@ -52,6 +52,8 @@ name: Production Operation
         required: true
       HCLOUD_TOKEN:
         required: true
+      EMAIL_DRIFT_WRITER_API_KEY:
+        required: false
 
 permissions: {}
 
@@ -124,6 +126,13 @@ jobs:
           [[ "${PROD_OPERATION_CONFIRM}" == "${PROD_OPERATION}" ]] || refuse 'the typed confirmation does not equal the operation name'
           [[ "${PROD_OPERATION_PROGRAM}" =~ ${program_pattern} ]] || refuse 'program is not a scripts/ directory'
           [[ "${PROD_OPERATION_ARGS}" =~ ${args_pattern} ]] || refuse 'arguments are not plain words'
+          drift_workflow_ref='devantler-tech/platform/.github/workflows/verify-scheduled-mail-drift.yaml@refs/heads/main'
+          if [[ "${PROD_OPERATION}" == verify-scheduled-mail-drift || "${GITHUB_WORKFLOW_REF:-}" == "${drift_workflow_ref}" ]]; then
+            [[ "${PROD_OPERATION}" == verify-scheduled-mail-drift &&
+               "${GITHUB_WORKFLOW_REF:-}" == "${drift_workflow_ref}" &&
+               "${PROD_OPERATION_PROGRAM}" == scripts/diagnose-email-startup &&
+               "${PROD_OPERATION_ARGS}" == verify-scheduled-mail-drift ]] || refuse 'mail drift requires its fixed workflow, program and arguments'
+          fi
           exit "${refused}"
 
       - name: Checkout the reviewed dispatch revision
@@ -191,10 +200,23 @@ jobs:
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
           KEEP_HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
+          EMAIL_DRIFT_WRITER_API_KEY: ${{ inputs.operation == 'verify-scheduled-mail-drift' && github.workflow_ref == 'devantler-tech/platform/.github/workflows/verify-scheduled-mail-drift.yaml@refs/heads/main' && secrets.EMAIL_DRIFT_WRITER_API_KEY || '' }}
         run: |
           set +x
           set -euo pipefail
           umask 077
+          mail_drift_writer_key="${EMAIL_DRIFT_WRITER_API_KEY:-}"
+          unset EMAIL_DRIFT_WRITER_API_KEY
+          if [[ "${PROD_OPERATION:-}" == verify-scheduled-mail-drift || -n "${mail_drift_writer_key}" ]]; then
+            if [[ "${PROD_OPERATION:-}" != verify-scheduled-mail-drift ||
+                  "${GITHUB_WORKFLOW_REF:-}" != devantler-tech/platform/.github/workflows/verify-scheduled-mail-drift.yaml@refs/heads/main ||
+                  "${PROD_OPERATION_PROGRAM:-}" != scripts/diagnose-email-startup ||
+                  "${PROD_OPERATION_ARGS:-}" != verify-scheduled-mail-drift ||
+                  -z "${mail_drift_writer_key}" ]]; then
+              printf '%s\n' 'PROD_OPERATION=UNVERIFIED'
+              exit 2
+            fi
+          fi
           if [[ -z "${KUBE_CONFIG}" || ${#KUBE_CONFIG} -gt 1048576 ]]; then
             printf '%s\n' 'PROD_OPERATION=UNVERIFIED'
             exit 2
@@ -220,12 +242,56 @@ jobs:
           # This guards against accidents, not a hostile program: it runs as the
           # runner user, so only reviewed programs under scripts/ may run here.
           output_cap=4194304
+          capture_pipe="${credential_dir}/capture"
+          mkfifo "${capture_pipe}"
+          { head -c "${output_cap}" >"${credential_dir}/output"; wc -c >"${credential_dir}/overflow"; } <"${capture_pipe}" &
+          capture_pid=$!
+          operation_pid=
+          cancel_status=0
+          cancel_operation() {
+            if (( cancel_status == 0 )); then
+              cancel_status="$1"
+            fi
+            if [[ -n "${operation_pid}" ]]; then
+              kill -TERM "${operation_pid}" 2>/dev/null || true
+            fi
+          }
+          # Actions signals this Bash process, not its children. Wait on the
+          # operation directly so it gets the first signal and can restore state.
+          trap 'cancel_operation 130' INT
+          trap 'cancel_operation 143' TERM
           set +e
-          env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_STATE \
-            "${RUNNER_TEMP}/prod-operation" ${operation_args[@]+"${operation_args[@]}"} 2>&1 |
-            { head -c "${output_cap}" >"${credential_dir}/output"; wc -c >"${credential_dir}/overflow"; }
-          status=${PIPESTATUS[0]}
+          (
+            if [[ -n "${mail_drift_writer_key}" ]]; then
+              export EMAIL_DRIFT_WRITER_API_KEY="${mail_drift_writer_key}"
+            fi
+            exec env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_STATE \
+              "${RUNNER_TEMP}/prod-operation" ${operation_args[@]+"${operation_args[@]}"}
+          ) >"${capture_pipe}" 2>&1 &
+          operation_pid=$!
+          # A signal immediately before the child PID was available still
+          # cancels the child.
+          if (( cancel_status != 0 )); then
+            cancel_operation "${cancel_status}"
+          fi
+          wait "${operation_pid}"
+          status=$?
+          if (( cancel_status != 0 )); then
+            wait "${operation_pid}"
+          fi
+          wait "${capture_pid}"
+          capture_status=$?
+          if (( cancel_status != 0 )); then
+            wait "${capture_pid}"
+            capture_status=$?
+            status=${cancel_status}
+          fi
+          trap - INT TERM
           set -e
+          if (( capture_status != 0 )); then
+            printf '%s\n' 'PROD_OPERATION=UNVERIFIED'
+            exit 2
+          fi
           overflow="$(tr -d '[:space:]' <"${credential_dir}/overflow")"
           if [[ "${overflow}" != 0 ]]; then
             printf '\n[output truncated at 4 MiB; %s more bytes not kept]\n' "${overflow}" >>"${credential_dir}/output"

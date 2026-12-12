@@ -3,6 +3,9 @@ kind: CronJob
 metadata:
   name: bookkeeper
   namespace: business-site-dev
+  annotations:
+    # Keep the suspended job while the tenant's signed package adopts it.
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   concurrencyPolicy: Forbid
   failedJobsHistoryLimit: 3

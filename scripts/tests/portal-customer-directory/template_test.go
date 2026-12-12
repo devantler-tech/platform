@@ -3,9 +3,11 @@ package portaldirectory
 import (
 	"bytes"
 	"encoding/base64"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"text/template"
@@ -41,21 +43,35 @@ func field(t *testing.T, doc map[string]any, keys ...string) any {
 
 func render(t *testing.T, source string) string {
 	t.Helper()
+	return renderWithInputs(t, source, nil)
+}
+
+func renderWithInputs(t *testing.T, source string, overrides map[string]string) string {
+	t.Helper()
 	funcs := template.FuncMap{
 		"b64enc": func(value string) string { return base64.StdEncoding.EncodeToString([]byte(value)) },
+		"regexMatch": func(pattern, value string) bool {
+			matched, _ := regexp.MatchString(pattern, value)
+			return matched
+		},
 	}
 	tpl, err := template.New("runtime").Funcs(funcs).Option("missingkey=error").Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	if err := tpl.Execute(&output, map[string]string{
-		"portal_web_password":         "synthetic-password",
-		"portal_zitadel_org_id":       "123456789",
-		"portal_zitadel_token":        "synthetic-token",
-		"portal_preview_web_password": previewFixturePassword,
-		"portal_preview_database_ca":  previewFixtureCA,
-	}); err != nil {
+	inputs := map[string]string{
+		"portal_web_password":           "synthetic-password",
+		"portal_zitadel_org_id":         "123456789",
+		"portal_zitadel_token":          "synthetic-token",
+		"portal_preview_web_password":   previewFixturePassword,
+		"portal_preview_database_ca":    previewFixtureCA,
+		"company_stripe_key":            "rk_test_fixture",
+		"company_stripe_webhook_secret": "whsec_fixture",
+		"company_stripe_tax_rate":       "txr_fixture",
+	}
+	maps.Copy(inputs, overrides)
+	if err := tpl.Execute(&output, inputs); err != nil {
 		t.Fatal(err)
 	}
 	return output.String()
@@ -131,6 +147,7 @@ func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 		"PORTAL_IDENTITY_FLAG", "PORTAL_SUPPORT_FLAG", "PORTAL_ISSUE_REPORTS_FLAG", "PORTAL_REQUESTS_FLAG", "PORTAL_TRIAGE_FLAG",
 		"PORTAL_PROPOSALS_FLAG", "PORTAL_PROPOSAL_SHARING_FLAG", "PORTAL_PROPOSAL_ACCEPTANCE_FLAG",
 		"PORTAL_REQUEST_CANCELLATION_FLAG", "PORTAL_INTERNAL_ORDERING_FLAG",
+		"PORTAL_COMPANY_STRIPE_TEST_FLAG",
 	}
 	for _, name := range want {
 		if got[name] != on {
@@ -143,12 +160,65 @@ func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 	}
 }
 
-func TestCompanyTestPaymentProjectionsStartEmpty(t *testing.T) {
+func TestCompanyTestPaymentUsesOnlyItsDedicatedVaultRecord(t *testing.T) {
 	doc := manifest(t, "k8s/providers/hetzner/apps/business-site/external-secret-runtime.yaml")
-	for _, file := range []string{"portal-company-stripe-key", "portal-company-stripe-webhook-secret"} {
-		if got := field(t, doc, "spec", "target", "template", "data", file); got != "" {
-			t.Errorf("%s must be reserved without a credential", file)
+	const record = "apps/business-site/stripe-test"
+	want := map[string]string{"company_stripe_key": "api-key", "company_stripe_webhook_secret": "webhook-secret", "company_stripe_tax_rate": "tax-rate-id"}
+	items, ok := field(t, doc, "spec", "data").([]any)
+	if !ok {
+		t.Fatal("missing ExternalSecret data")
+	}
+	for _, item := range items {
+		entry := item.(map[string]any)
+		key, _ := entry["secretKey"].(string)
+		if property, selected := want[key]; selected {
+			if field(t, entry, "remoteRef", "key") != record || field(t, entry, "remoteRef", "property") != property ||
+				field(t, entry, "sourceRef", "storeRef", "name") != "openbao" || field(t, entry, "sourceRef", "storeRef", "kind") != "SecretStore" {
+				t.Errorf("%s does not read the intended property through the tenant's namespaced store", key)
+			}
+			delete(want, key)
+		} else if field(t, entry, "remoteRef", "key") == record {
+			t.Errorf("unexpected reader for the company Stripe test record: %s", key)
 		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing company Stripe test inputs: %v", want)
+	}
+	for file, input := range map[string]string{
+		"portal-company-stripe-key": "rk_test_fixture", "portal-company-stripe-webhook-secret": "whsec_fixture",
+	} {
+		source := field(t, doc, "spec", "target", "template", "data", file).(string)
+		if render(t, source) != input {
+			t.Errorf("%s reads the wrong credential", file)
+		}
+	}
+}
+
+func TestCompanyTestPaymentStartsOnlyWithWellFormedInputs(t *testing.T) {
+	doc := manifest(t, "k8s/providers/hetzner/apps/business-site/external-secret-runtime.yaml")
+	source := field(t, doc, "spec", "target", "template", "data", "portal-settings").(string)
+	settings := render(t, source)
+	for _, expected := range []string{
+		"PORTAL_COMPANY_STRIPE_KEY_FILE=/run/webapp-inputs/portal-company-stripe-key\n",
+		"PORTAL_COMPANY_STRIPE_WEBHOOK_SECRET_FILE=/run/webapp-inputs/portal-company-stripe-webhook-secret\n",
+		"PORTAL_COMPANY_STRIPE_TAX_RATE=txr_fixture\n",
+	} {
+		if !strings.Contains(settings, expected) {
+			t.Errorf("company settings omitted %q", expected)
+		}
+	}
+	for name, overrides := range map[string]map[string]string{
+		"live key":           {"company_stripe_key": "rk_live_fixture"},
+		"unrestricted key":   {"company_stripe_key": "sk_test_fixture"},
+		"empty endpoint key": {"company_stripe_webhook_secret": "whsec_"},
+		"malformed tax ID":   {"company_stripe_tax_rate": "txr_fixture\nPORTAL_CARD_BILLING_FLAG=unexpected"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			settings := renderWithInputs(t, source, overrides)
+			if strings.Contains(settings, "PORTAL_COMPANY_STRIPE_") || strings.Contains(settings, "PORTAL_CARD_BILLING_FLAG") || !strings.Contains(settings, "PORTAL_IDENTITY_FLAG=") {
+				t.Fatal("invalid Stripe test details changed enabled runtime settings")
+			}
+		})
 	}
 }
 

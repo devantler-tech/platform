@@ -1,0 +1,29 @@
+---
+name: Verify Scheduled Mail Drift
+
+"on":
+  # checkov:skip=CKV_GHA_7: The existing production interlock checks the typed confirmation.
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly: verify-scheduled-mail-drift"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  exercise:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+      EMAIL_DRIFT_WRITER_API_KEY: ${{ secrets.EMAIL_DRIFT_WRITER_API_KEY }}
+    with:
+      operation: verify-scheduled-mail-drift
+      confirm: ${{ inputs.confirm }}
+      program: scripts/diagnose-email-startup
+      args: verify-scheduled-mail-drift
+      timeout-minutes: 15

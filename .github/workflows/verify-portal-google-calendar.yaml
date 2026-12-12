@@ -5,7 +5,7 @@ name: Verify Portal Calendar
   workflow_dispatch:
     inputs:
       confirm:
-        description: "Type verify-portal-google-calendar or verify-portal-icloud-calendar"
+        description: "Type verify-portal-google-calendar, verify-portal-icloud-calendar, or verify-portal-stalwart-calendar"
         required: true
         type: string
 
@@ -37,6 +37,7 @@ jobs:
           case "$CONFIRM" in
             verify-portal-google-calendar) printf 'provider=google\n' >> "$GITHUB_OUTPUT" ;;
             verify-portal-icloud-calendar) printf 'provider=icloud\n' >> "$GITHUB_OUTPUT" ;;
+            verify-portal-stalwart-calendar) printf 'provider=stalwart\n' >> "$GITHUB_OUTPUT" ;;
             *) exit 1 ;;
           esac
 
@@ -70,7 +71,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/commits/main" |
             jq -e --arg sha "$GITHUB_SHA" '.sha == $sha and .commit.verification.verified == true' >/dev/null
 
-      - name: Check free/busy and remove the temporary resources
+      - name: Verify the selected calendar and remove temporary resources
         shell: bash
         env:
           PROVIDER: ${{ steps.dispatch.outputs.provider }}
