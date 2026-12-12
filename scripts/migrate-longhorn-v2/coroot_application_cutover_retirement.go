@@ -19,36 +19,53 @@ func (j *corootApplicationCutoverJournal) retireCopy(ctx context.Context, disks 
 	if err := j.verifyServingPeer(ctx, disks); err != nil {
 		return err
 	}
-	const namespacePath = "/api/v1/namespaces/" + corootApplicationNamespace
-	pod, err := j.client.get(ctx, "pod", r.CopyPod.Namespace, r.CopyPod.Name, true)
-	if err != nil {
+	if err := j.removeCopyPod(ctx); err != nil {
 		return err
-	}
-	if pod != nil {
-		if benchmarkIdentity(pod) != r.CopyPod || text(pod, "metadata", "annotations", corootApplicationCopyOwner) != r.Run+":"+r.Source {
-			return errCorootApplicationCutover
-		}
-		if err := removeScratch(ctx, j.client, r.AttemptSource, "pod", r.CopyPod.Namespace, namespacePath+"/pods/"+r.CopyPod.Name, pod); err != nil {
-			return err
-		}
 	}
 	if err := j.waitForReleasableClaims(ctx, disks, 2); err != nil {
 		return err
 	}
-	gate, err := j.client.get(ctx, "configmap", r.CopyGate.Namespace, r.CopyGate.Name, true)
+	if err := j.removeCopyControls(ctx); err != nil {
+		return err
+	}
+	r.Phase = "copy-retired"
+	return j.advance(ctx, r)
+}
+
+func (j corootApplicationCutoverJournal) removeCopyPod(ctx context.Context) error {
+	r := j.record
+	name := corootApplicationCopyPodPrefix + r.Run
+	pod, err := j.client.get(ctx, "pod", corootApplicationNamespace, name, true)
+	if err != nil || pod == nil {
+		return err
+	}
+	if benchmarkIdentity(pod) != r.CopyPod || text(pod, "metadata", "annotations", corootApplicationCopyOwner) != r.Run+":"+r.Source {
+		return errCorootApplicationCutover
+	}
+	return removeScratch(ctx, j.client, r.AttemptSource, "pod", corootApplicationNamespace,
+		"/api/v1/namespaces/"+corootApplicationNamespace+"/pods/"+name, pod)
+}
+
+func (j corootApplicationCutoverJournal) removeCopyControls(ctx context.Context) error {
+	r := j.record
+	gateName := corootApplicationCopyGatePrefix + r.Run
+	gate, err := j.client.get(ctx, "configmap", corootApplicationNamespace, gateName, true)
 	if err != nil {
 		return err
 	}
 	if gate != nil {
-		if !corootApplicationCopyGateMatches(gate, r, r.Run+":"+r.Source) {
+		if !corootApplicationCopyGateMatches(gate, r, r.Run+":"+r.Source) &&
+			(r.Rollback != "requested" || !corootApplicationCopyGateMatches(gate, r, "hold")) {
 			return errCorootApplicationCutover
 		}
-		if err := removeScratch(ctx, j.client, r.AttemptSource, "configmap", r.CopyGate.Namespace, namespacePath+"/configmaps/"+r.CopyGate.Name, gate); err != nil {
+		path := "/api/v1/namespaces/" + corootApplicationNamespace + "/configmaps/" + gateName
+		if err := removeScratch(ctx, j.client, r.AttemptSource, "configmap", corootApplicationNamespace, path, gate); err != nil {
 			return err
 		}
 	}
 	const kind = "ciliumnetworkpolicy.cilium.io"
-	policy, err := j.client.get(ctx, kind, r.CopyPolicy.Namespace, r.CopyPolicy.Name, true)
+	policyName := corootApplicationCopyIsolation.Prefix + r.Run
+	policy, err := j.client.get(ctx, kind, corootApplicationNamespace, policyName, true)
 	if err != nil {
 		return err
 	}
@@ -65,8 +82,7 @@ func (j *corootApplicationCutoverJournal) retireCopy(ctx context.Context, disks 
 			return err
 		}
 	}
-	r.Phase = "copy-retired"
-	return j.advance(ctx, r)
+	return nil
 }
 
 func (j *corootApplicationCutoverJournal) releaseCopiedClaims(ctx context.Context, disks []cnpgRecoveryDiskBinding) error {

@@ -12,7 +12,7 @@ var errCorootApplicationCutover = errors.New("the Coroot application cutover jou
 
 type corootApplicationCutoverRecord struct {
 	Run, Source, AttemptRun, AttemptSource string
-	Phase, Creating, Executor              string
+	Phase, Creating, Executor, Rollback    string
 	Stage                                  corootApplicationStageRecord
 	Backup                                 corootApplicationBackup
 	Owner, Peer                            benchmarkResource
@@ -22,7 +22,7 @@ type corootApplicationCutoverRecord struct {
 	CopyPod, CopyPolicy, CopyGate          benchmarkResource
 	Isolation                              corootClickHouseIsolationReceipt
 	Checksum                               string
-	Replacement, Serving                   benchmarkResource
+	Replacement, Serving, Restored         benchmarkResource
 }
 
 var corootApplicationCutoverPhases = [...]string{
@@ -52,6 +52,10 @@ func (r corootApplicationCutoverRecord) valid() bool {
 		return false
 	}
 	reached := func(name string) bool { return phase >= slices.Index(corootApplicationCutoverPhases[:], name) }
+	if r.Rollback != "" && (r.Creating != "" || reached("release-requested") ||
+		(r.Rollback != "requested" && r.Rollback != "pod-fence-released" && r.Rollback != "original-serving")) {
+		return false
+	}
 	member := r.Stage.Before.Members[r.Stage.Ordinal]
 	started, err := time.Parse(time.RFC3339Nano, r.Process.StartedAt)
 	if err != nil || !postgresContainerID.MatchString(r.Process.Container) || !r.Backup.matches(member) ||
@@ -107,13 +111,21 @@ func (r corootApplicationCutoverRecord) valid() bool {
 			return false
 		}
 	}
+	if r.Rollback == "original-serving" {
+		if !stageResourceMatches(r.Restored, member.Pod.Name, corootApplicationNamespace) ||
+			(r.Restored != member.Pod && seen[r.Restored.UID]) {
+			return false
+		}
+	} else if r.Restored != (benchmarkResource{}) {
+		return false
+	}
 	return (reached("copy-permitted") && r.Isolation.valid() || !reached("copy-permitted") && r.Isolation == (corootClickHouseIsolationReceipt{})) &&
 		(reached("copy-verified") && retentionDigest.MatchString(r.Checksum) || !reached("copy-verified") && r.Checksum == "")
 }
 
 func (r corootApplicationCutoverRecord) canAdvance(next corootApplicationCutoverRecord) bool {
 	phase := slices.Index(corootApplicationCutoverPhases[:], r.Phase)
-	if !r.valid() || !next.valid() || phase+1 == len(corootApplicationCutoverPhases) {
+	if !r.valid() || !next.valid() || r.Rollback != "" || next.Rollback != "" || phase+1 == len(corootApplicationCutoverPhases) {
 		return false
 	}
 	if r.Creating == "" && next.Creating != "" {
@@ -151,6 +163,23 @@ func (r corootApplicationCutoverRecord) canAdvance(next corootApplicationCutover
 		r.Serving = next.Serving
 	}
 	r.Phase, r.Creating = next.Phase, ""
+	return r == next
+}
+
+func (r corootApplicationCutoverRecord) canRollback(next corootApplicationCutoverRecord) bool {
+	if !r.valid() || !next.valid() {
+		return false
+	}
+	switch r.Rollback {
+	case "":
+		r.Rollback = "requested"
+	case "requested":
+		r.Rollback = "pod-fence-released"
+	case "pod-fence-released":
+		r.Rollback, r.Restored = "original-serving", next.Restored
+	default:
+		return false
+	}
 	return r == next
 }
 

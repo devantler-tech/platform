@@ -9,7 +9,7 @@ import (
 )
 
 func corootApplicationResumeScope(r corootApplicationCutoverRecord) (string, error) {
-	if !r.valid() || r.Phase == "serving-v2" {
+	if !r.valid() || r.Phase == "serving-v2" || r.Rollback == "original-serving" {
 		return "", errCorootApplicationCutover
 	}
 	data, err := json.Marshal(r)
@@ -30,7 +30,7 @@ func readCorootApplicationInterrupted(ctx context.Context, c client, ordinal int
 		return zero, err
 	}
 	r, err := readCorootApplicationCutoverRecord(cm, ordinal)
-	if err != nil || r.Phase == "serving-v2" {
+	if err != nil || r.Phase == "serving-v2" || r.Rollback == "original-serving" {
 		return zero, errors.Join(err, errCorootApplicationCutover)
 	}
 	current, err := readFinishedMigrationRun(ctx, c, r.AttemptRun, r.AttemptSource)
@@ -48,42 +48,78 @@ func readCorootApplicationInterrupted(ctx context.Context, c client, ordinal int
 func resumeCorootApplicationCutover(ctx context.Context, c client, mounts providerTalosMountAPI,
 	run, source string, ordinal int, priorRun, confirmation string) (corootApplicationCutoverRecord, error) {
 	var zero corootApplicationCutoverRecord
-	if !validBenchmarkOwner(run, source) || mounts == nil || !retentionDigest.MatchString(confirmation) {
+	if mounts == nil {
 		return zero, errCorootApplicationCutover
+	}
+	journal, disks, err := claimCorootApplicationInterruption(ctx, c, run, source, ordinal, priorRun, confirmation, false)
+	if err != nil {
+		return zero, err
+	}
+	if err := journal.continueCutover(ctx, mounts, disks); err != nil {
+		return zero, err
+	}
+	return journal.record, nil
+}
+
+func rollbackCorootApplicationCutover(ctx context.Context, c client,
+	run, source string, ordinal int, priorRun, confirmation string) (corootApplicationCutoverRecord, error) {
+	var zero corootApplicationCutoverRecord
+	journal, disks, err := claimCorootApplicationInterruption(ctx, c, run, source, ordinal, priorRun, confirmation, true)
+	if err != nil {
+		return zero, err
+	}
+	if err := journal.restoreOriginal(ctx, disks); err != nil {
+		return zero, err
+	}
+	return journal.record, nil
+}
+
+func claimCorootApplicationInterruption(ctx context.Context, c client, run, source string, ordinal int,
+	priorRun, confirmation string, rollback bool) (corootApplicationCutoverJournal, []cnpgRecoveryDiskBinding, error) {
+	var zero corootApplicationCutoverJournal
+	if !validBenchmarkOwner(run, source) || !retentionDigest.MatchString(confirmation) {
+		return zero, nil, errCorootApplicationCutover
 	}
 	journal, err := readCorootApplicationInterrupted(ctx, c, ordinal)
 	if err != nil {
-		return zero, err
+		return zero, nil, err
 	}
 	r := journal.record
 	scope, err := corootApplicationResumeScope(r)
 	if err != nil || scope != confirmation || r.AttemptRun != priorRun || priorRun == run || r.Run == run {
-		return zero, errors.Join(err, errCorootApplicationCutover)
+		return zero, nil, errors.Join(err, errCorootApplicationCutover)
+	}
+	if rollback && r.Rollback == "" {
+		requested := r
+		requested.Rollback = "requested"
+		if !r.canRollback(requested) {
+			return zero, nil, errCorootApplicationCutover
+		}
+	}
+	if !rollback && r.Rollback != "" {
+		return zero, nil, errCorootApplicationCutover
 	}
 	if err := sourceCurrent(ctx, c.run, source); err != nil {
-		return zero, err
+		return zero, nil, err
 	}
 	if err := verifyCorootApplicationResumeInputs(ctx, c, r.AttemptSource, source); err != nil {
-		return zero, err
+		return zero, nil, err
 	}
 	executor, err := corootKeeperFenceUser(ctx, c)
 	if err != nil || executor != r.Executor {
-		return zero, errors.Join(err, errCorootApplicationCutover)
+		return zero, nil, errors.Join(err, errCorootApplicationCutover)
 	}
 	native := temporaryV2Activation{c: c, source: source, owner: run, pools: c.inventoryPools}
 	storage, err := native.observeRecoveryStorage(ctx, nil)
 	if err != nil {
-		return zero, err
+		return zero, nil, err
 	}
 	next := r
 	next.AttemptRun, next.AttemptSource = run, source
 	if err := journal.write(ctx, next); err != nil {
-		return zero, err
+		return zero, nil, err
 	}
-	if err := journal.continueCutover(ctx, mounts, storage.Disks); err != nil {
-		return zero, err
-	}
-	return journal.record, nil
+	return journal, storage.Disks, nil
 }
 
 func verifyCorootApplicationResumeInputs(ctx context.Context, c client, previous, current string) error {

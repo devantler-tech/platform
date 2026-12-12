@@ -138,7 +138,7 @@ func (j corootApplicationCutoverJournal) verifyEvictable(ctx context.Context, mo
 func (j *corootApplicationCutoverJournal) continueCutover(ctx context.Context, mounts providerTalosMountAPI, disks []cnpgRecoveryDiskBinding) error {
 	for j.record.Phase != "serving-v2" {
 		r := j.record
-		if !r.valid() || !commandContextActive(ctx) {
+		if !r.valid() || r.Rollback != "" || !commandContextActive(ctx) {
 			return errCorootApplicationCutover
 		}
 		var err error

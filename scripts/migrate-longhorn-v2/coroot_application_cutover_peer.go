@@ -34,34 +34,12 @@ func corootApplicationCutoverServiceMatches(service, controller object, expected
 }
 
 func (j corootApplicationCutoverJournal) verifyServingPeer(ctx context.Context, disks []cnpgRecoveryDiskBinding) error {
-	r := j.record
-	if !r.valid() {
-		return errCorootApplicationPeer
-	}
-	sources := r.Stage.Before
-	controller, err := j.client.get(ctx, "statefulset", corootApplicationNamespace, corootApplication, false)
-	if err != nil || (!corootApplicationCutoverControllerMatches(controller, r, 1) &&
-		!corootApplicationCutoverControllerMatches(controller, r, 2)) {
-		return errors.Join(err, errCorootApplicationPeer)
-	}
-	service, err := j.client.get(ctx, "service", corootApplicationNamespace, corootApplication, false)
-	if err != nil || !corootApplicationCutoverServiceMatches(service, controller, sources.Service) {
-		return errors.Join(err, errCorootApplicationPeer)
-	}
-	ordinal := 1 - r.Stage.Ordinal
-	originalPeer := sources.Members[ordinal]
-	if r.Peer == originalPeer.Pod {
-		observed, err := readCorootApplicationMember(ctx, j.client, sources, ordinal)
-		if err != nil {
-			return err
-		}
-		observed.Source.ClaimVersion, observed.Source.PVVersion = originalPeer.Source.ClaimVersion, originalPeer.Source.PVVersion
-		if observed != originalPeer {
-			return errCorootApplicationPeer
-		}
-	} else if err := j.verifyEarlierV2Peer(ctx, ordinal, disks); err != nil {
+	controller, err := j.readServingPeerStorage(ctx, disks)
+	if err != nil {
 		return err
 	}
+	r := j.record
+	sources := r.Stage.Before
 	if r.Serving.UID != "" {
 		if !corootApplicationCutoverControllerMatches(controller, r, 2) ||
 			!verifyCorootApplicationEndpoints(ctx, j.client, sources.Service, r.Serving, r.Peer) {
@@ -75,6 +53,38 @@ func (j corootApplicationCutoverJournal) verifyServingPeer(ctx context.Context, 
 		return errCorootApplicationPeer
 	}
 	return nil
+}
+
+func (j corootApplicationCutoverJournal) readServingPeerStorage(ctx context.Context, disks []cnpgRecoveryDiskBinding) (object, error) {
+	r := j.record
+	if !r.valid() {
+		return nil, errCorootApplicationPeer
+	}
+	sources := r.Stage.Before
+	controller, err := j.client.get(ctx, "statefulset", corootApplicationNamespace, corootApplication, false)
+	if err != nil || (!corootApplicationCutoverControllerMatches(controller, r, 1) &&
+		!corootApplicationCutoverControllerMatches(controller, r, 2)) {
+		return nil, errors.Join(err, errCorootApplicationPeer)
+	}
+	service, err := j.client.get(ctx, "service", corootApplicationNamespace, corootApplication, false)
+	if err != nil || !corootApplicationCutoverServiceMatches(service, controller, sources.Service) {
+		return nil, errors.Join(err, errCorootApplicationPeer)
+	}
+	ordinal := 1 - r.Stage.Ordinal
+	originalPeer := sources.Members[ordinal]
+	if r.Peer == originalPeer.Pod {
+		observed, err := readCorootApplicationMember(ctx, j.client, sources, ordinal)
+		if err != nil {
+			return nil, err
+		}
+		observed.Source.ClaimVersion, observed.Source.PVVersion = originalPeer.Source.ClaimVersion, originalPeer.Source.PVVersion
+		if observed != originalPeer {
+			return nil, errCorootApplicationPeer
+		}
+	} else if err := j.verifyEarlierV2Peer(ctx, ordinal, disks); err != nil {
+		return nil, err
+	}
+	return controller, nil
 }
 
 func (j corootApplicationCutoverJournal) verifyEarlierV2Peer(ctx context.Context, ordinal int, disks []cnpgRecoveryDiskBinding) error {

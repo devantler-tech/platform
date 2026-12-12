@@ -131,6 +131,21 @@ func TestCorootApplicationCutoverJournalCannotSkipStorageAndPeerProof(t *testing
 	if gateIntent.canAdvance(wrongGate) {
 		t.Fatal("the copy gate accepted the policy's UID")
 	}
+	rollback := copied
+	rollback.Rollback = "requested"
+	if !copied.canRollback(rollback) || rollback.canAdvance(retired) {
+		t.Fatal("an early rollback must prevent further forward mutation")
+	}
+	tooLate := releasing
+	tooLate.Rollback = "requested"
+	if releasing.canRollback(tooLate) {
+		t.Fatal("the original claim release prevents the pre-release rollback")
+	}
+	unknownAsset := podIntent
+	unknownAsset.Rollback = "requested"
+	if podIntent.canRollback(unknownAsset) {
+		t.Fatal("rollback accepted unresolved creation intent")
+	}
 	changed = serving
 	changed.Replacement.UID = stage.Before.Members[0].Source.ClaimUID
 	if verified.canAdvance(changed) {

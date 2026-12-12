@@ -59,6 +59,13 @@ func (j *corootApplicationCutoverJournal) advance(ctx context.Context, next coro
 	return j.write(ctx, next)
 }
 
+func (j *corootApplicationCutoverJournal) advanceRollback(ctx context.Context, next corootApplicationCutoverRecord) error {
+	if !j.record.canRollback(next) {
+		return errCorootApplicationCutover
+	}
+	return j.write(ctx, next)
+}
+
 func (j *corootApplicationCutoverJournal) write(ctx context.Context, next corootApplicationCutoverRecord) error {
 	if j.client.context != "admin@prod" || !next.valid() || next.name() != j.identity.Name {
 		return errCorootApplicationCutover
