@@ -38,7 +38,7 @@ for(const store of ['wedding-db-dedicated','tenant-selected-archive'])test('prod
  assert.equal(rendered.metadata.annotations['kustomize.toolkit.fluxcd.io/prune'],'disabled');
  assert.notEqual(rendered.metadata.annotations['kustomize.toolkit.fluxcd.io/force'],'enabled');
  // Flux has no per-resource force opt-out: the owning layer must disable it.
- assert.equal(yaml('k8s/clusters/base/flux-kustomization-apps.yaml').spec.force,false);
+ assert.equal(yaml('k8s/clusters/base/flux-kustomization-apps-deploy.yaml').spec.force,false);
 });
 // Test-only resolution of scalar context references; the production proposal
 // contains no expression language beyond these direct input/step handoffs.

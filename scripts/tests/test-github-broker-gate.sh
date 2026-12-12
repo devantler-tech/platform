@@ -164,7 +164,7 @@ reviewed() {
 # included, other than the domain. One with a default, or one spread over lines, could delete what is
 # between its ends.
 placeholders() {
-  grep -rnE '[$][{]' "$1/k8s/providers/hetzner/apps/github-broker" "$1/k8s/clusters/prod/flux-kustomization-github-broker.yaml" |
+  grep -rnE '[$][{]' "$1/k8s/providers/hetzner/apps/github-broker" "$1/k8s/clusters/prod/flux-kustomization-apps-github-broker.yaml" |
     sed 's/[$][{]domain[}]//g' | grep -E '[$][{]' || true
 }
 # named_elsewhere <repository>: the files outside the broker's own that name it, beyond the reviewed ones.
@@ -173,7 +173,7 @@ placeholders() {
 named_elsewhere() {
   grep -rl 'github-broker' "$1/k8s" | sed "s#^$1/##" | grep -v '^k8s/providers/hetzner/apps/github-broker/' |
     grep -vFx -e k8s/providers/hetzner/apps/kustomization.yaml -e k8s/clusters/prod/kustomization.yaml \
-      -e k8s/clusters/prod/flux-kustomization-github-broker.yaml -e k8s/bases/infrastructure/openbao/config/job.yaml \
+      -e k8s/clusters/prod/flux-kustomization-apps-github-broker.yaml -e k8s/bases/infrastructure/openbao/config/job.yaml \
       -e k8s/bases/infrastructure/cluster-security-exceptions/github-broker-gate.yaml \
       -e k8s/bases/infrastructure/cluster-security-exceptions/kustomization.yaml \
       -e k8s/providers/hetzner/apps/openbao/kustomization.yaml \
@@ -274,13 +274,13 @@ server/kustomization.yaml	object	.images = [{"name": "ghcr.io/octo-sts/app", "ne
 server/kustomization.yaml	object	.images = [{"name": "docker.io/envoyproxy/envoy", "newName": "ghcr.io/other/envoy"}]
 server/kustomization.yaml	object	.commonAnnotations = {"a": "b"}
 k8s/clusters/prod/kustomization.yaml	object	.patches += [{"target": {"kind": "Kustomization"}, "patch": "- op: add\n  path: /spec/images\n  value: [{name: ghcr.io/octo-sts/app, newName: ghcr.io/other/app}]"}]
-k8s/clusters/base/flux-kustomization-apps.yaml	object	.spec.patches = [{"target": {"kind": "CiliumNetworkPolicy"}, "patch": "x"}]
-k8s/clusters/base/flux-kustomization-apps.yaml	object	.spec.postBuild.substitute = {"domain": "example.com"}
+k8s/clusters/base/flux-kustomization-apps-deploy.yaml	object	.spec.patches = [{"target": {"kind": "CiliumNetworkPolicy"}, "patch": "x"}]
+k8s/clusters/base/flux-kustomization-apps-deploy.yaml	object	.spec.postBuild.substitute = {"domain": "example.com"}
 k8s/providers/hetzner/apps/kustomization.yaml	object	.patches += [{"target": {"kind": "CiliumNetworkPolicy", "name": "allow-github-broker"}, "patch": "- op: remove\n  path: /spec/egress"}]
-k8s/clusters/prod/flux-kustomization-github-broker.yaml	object	.spec.patches = [{"patch": "x"}]
-k8s/clusters/prod/flux-kustomization-github-broker.yaml	object	.spec.images = [{"name": "ghcr.io/octo-sts/app", "newName": "ghcr.io/other/app"}]
-k8s/clusters/prod/flux-kustomization-github-broker.yaml	object	.spec.path = "elsewhere"
-k8s/clusters/prod/flux-kustomization-github-broker.yaml	object	.spec.postBuild.substitute = {"domain": "example.com"}
+k8s/clusters/prod/flux-kustomization-apps-github-broker.yaml	object	.spec.patches = [{"patch": "x"}]
+k8s/clusters/prod/flux-kustomization-apps-github-broker.yaml	object	.spec.images = [{"name": "ghcr.io/octo-sts/app", "newName": "ghcr.io/other/app"}]
+k8s/clusters/prod/flux-kustomization-apps-github-broker.yaml	object	.spec.path = "elsewhere"
+k8s/clusters/prod/flux-kustomization-apps-github-broker.yaml	object	.spec.postBuild.substitute = {"domain": "example.com"}
 k8s/providers/hetzner/infrastructure/open.yaml	new	kind: CiliumNetworkPolicy\nmetadata: {name: open, namespace: github-broker}\n
 CASES
 ((loosenings == 57)) || fail "only ${loosenings} loosenings were tried"
