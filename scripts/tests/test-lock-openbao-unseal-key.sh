@@ -82,11 +82,19 @@ case $verb in
   *) exit 3 ;;
 esac
 EOF
+# One recipient per key in the file, as age-keygen -y prints them; the test
+# key stands for the current recovery key and the -PREVIOUS one for the key it
+# replaced.
 cat >"$bin/age-keygen" <<'EOF'
 #!/usr/bin/env bash
-[[ $1 == -y ]] || exit 3
-[[ $(cat "$2") == AGE-SECRET-KEY-TEST ]] && printf '%s\n' "$FAKE_IDENTITY_RECIPIENT" && exit 0
-exit 1
+[[ $1 == -y && -s $2 ]] || exit 3
+while IFS= read -r key; do
+  case $key in
+    AGE-SECRET-KEY-TEST) printf '%s\n' "$FAKE_IDENTITY_RECIPIENT" ;;
+    AGE-SECRET-KEY-TEST-PREVIOUS) printf '%s\n' "${FAKE_PREVIOUS_RECIPIENT:?}" ;;
+    *) exit 1 ;;
+  esac
+done <"$2"
 EOF
 cat >"$bin/age" <<'EOF'
 #!/usr/bin/env bash
@@ -97,7 +105,8 @@ case $1 in
     ;;
   --decrypt)
     [[ $2 == --identity && $4 == --output && $# == 6 ]] || exit 3
-    [[ $(head -n 1 "$6") == "$(age-keygen -y "$3")" ]] || exit 1
+    recipients=$(age-keygen -y "$3") || exit 1
+    grep -qxF -- "$(head -n 1 "$6")" <<<"$recipients" || exit 1
     tail -n +2 "$6" | base64 -d >"$5" 2>/dev/null || exit 1
     ;;
   *) exit 3 ;;
@@ -128,7 +137,7 @@ run() {
   printf 'kubeconfig' >"$work/kubeconfig"
   set +e
   env PATH="$bin:$PATH" FAKE_DIR="$fake" KUBECONFIG="$work/kubeconfig" \
-    FAKE_IDENTITY_RECIPIENT="${identity_recipient:-$recipient}" \
+    FAKE_IDENTITY_RECIPIENT="${identity_recipient:-$recipient}" FAKE_PREVIOUS_RECIPIENT="$other_recipient" \
     RECOVERY_R2_ACCESS_KEY_ID=access RECOVERY_R2_SECRET_ACCESS_KEY=secret \
     OPENBAO_RECOVERY_AGE_KEY=AGE-SECRET-KEY-TEST "$@" \
     bash "$repo/scripts/lock-openbao-unseal-key.sh" "$work" ${lock_kind:+"$lock_kind"} >"$tmp/out" 2>&1
@@ -177,6 +186,33 @@ sleep 1
 run FAKE_UNSEAL="$key_b"
 expect 0 'state=stored$' 'a copy the recovery key cannot open must be replaced by a new copy'
 [[ $(objects) == 4 ]] || fail 'the unopenable copy must be kept'
+
+# While the recovery key is replaced, the previous key stands beside it. The
+# previous key still opens a copy locked to it, but only the key the repository
+# locks to may judge the newest copy, so a new copy is stored.
+newest=$(find "$fake/bucket/openbao-unseal" -type f | sort | tail -n 1)
+sed -i.bak "1s/.*/$other_recipient/" "$newest" && rm -f "$newest.bak"
+both=$'# previous\nAGE-SECRET-KEY-TEST-PREVIOUS\n\nAGE-SECRET-KEY-TEST\r\n'
+sleep 1
+run FAKE_UNSEAL="$key_b" OPENBAO_RECOVERY_AGE_KEY="$both"
+expect 0 'state=stored$' 'a copy only the previous key opens must be replaced'
+[[ $(objects) == 5 ]] || fail 'the copy locked to the previous key must be kept'
+newest=$(find "$fake/bucket/openbao-unseal" -type f | sort | tail -n 1)
+[[ $(head -n 1 "$newest") == "$recipient" ]] || fail 'the new copy must be locked to the repository recipient'
+run FAKE_UNSEAL="$key_b" OPENBAO_RECOVERY_AGE_KEY=$'AGE-SECRET-KEY-TEST\nAGE-SECRET-KEY-TEST-PREVIOUS'
+expect 0 'state=unchanged$' 'the current key must judge its own copy, whichever line it is on'
+[[ $(objects) == 5 ]] || fail 'an unchanged copy must not be stored again'
+run FAKE_UNSEAL="$key_b" OPENBAO_RECOVERY_AGE_KEY=AGE-SECRET-KEY-TEST-PREVIOUS
+expect 2 'stage=recovery-key$' 'the previous key alone must be refused'
+run FAKE_UNSEAL="$key_b" OPENBAO_RECOVERY_AGE_KEY=$'AGE-SECRET-KEY-TEST\nAGE-SECRET-KEY-TEST'
+expect 2 'stage=recovery-key$' 'the current key given twice must be refused'
+run FAKE_UNSEAL="$key_b" OPENBAO_RECOVERY_AGE_KEY=$'AGE-SECRET-KEY-TEST\nnot a key'
+expect 2 'stage=recovery-key$' 'a line that is not a key must be refused'
+run FAKE_UNSEAL="$key_b" OPENBAO_RECOVERY_AGE_KEY=$'AGE-SECRET-KEY-TEST\nAGE-SECRET-KEY-UNREADABLE'
+expect 2 'stage=recovery-key$' 'a key age cannot read must be refused'
+run FAKE_UNSEAL="$key_b" OPENBAO_RECOVERY_AGE_KEY=$'# only a comment\n'
+expect 2 'stage=recovery-key$' 'a recovery key with no key in it must be refused'
+[[ $(objects) == 5 ]] || fail 'a refused recovery key must write nothing'
 
 run FAKE_UNSEAL="$key_b" FAKE_FAIL_GET=1
 expect 2 'stage=compare$' 'an unreadable newest copy must stop the run'

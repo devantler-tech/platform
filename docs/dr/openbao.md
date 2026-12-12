@@ -422,23 +422,30 @@ file too.
    `k8s/clusters/prod/bootstrap/config-map.yaml` to the new public key
    (`age-keygen -y ~/openbao-recovery.agekey`).
 3. As soon as it merges, set the `prod` environment's
-   `OPENBAO_RECOVERY_AGE_KEY` to the new file. Until then, every workflow that
-   locks or opens a copy stops at `stage=recovery-key`, because the key no
-   longer matches the recipient, and writes nothing.
+   `OPENBAO_RECOVERY_AGE_KEY` to the new key and the previous key, one per
+   line; lines starting with `#` are ignored. Until then, every workflow that
+   locks or opens a copy stops at `stage=recovery-key` and writes nothing,
+   because no key given matches the recipient.
+
+   ```bash
+   cat ~/openbao-recovery.agekey ~/openbao-recovery-previous.agekey |
+     gh secret set OPENBAO_RECOVERY_AGE_KEY --env prod --repo devantler-tech/platform
+   ```
+
+4. Dispatch **Lock OpenBao Unseal Key** outside 01:30–05:45 UTC. Only the key
+   the recipient names judges the newest copy. That copy is locked to the
+   previous key, so the run stores a new copy locked to the new key and reports
+   `state=stored`.
+5. A snapshot pairs with the newest copy named at or before it, so every
+   snapshot taken before step 4 pairs with a copy locked to the previous key.
+   Opening a copy tries every key given, so those snapshots still restore.
+   Snapshots are kept for 14 days. Fourteen days after step 4, set
+   `OPENBAO_RECOVERY_AGE_KEY` to the new key alone and delete the previous key
+   from your password manager.
 
    ```bash
    gh secret set OPENBAO_RECOVERY_AGE_KEY --env prod --repo devantler-tech/platform < ~/openbao-recovery.agekey
    ```
-
-4. Dispatch **Lock OpenBao Unseal Key** outside 01:30–05:45 UTC. The newest
-   copy no longer opens with the new key, so the run stores a new copy locked
-   to it and reports `state=stored`.
-5. A snapshot pairs with the newest copy named at or before it, so every
-   snapshot taken before step 4 still pairs with a copy locked to the previous
-   key. Until the next nightly snapshot at 03:30 UTC, that includes the newest
-   one. To restore such a snapshot, set `OPENBAO_RECOVERY_AGE_KEY` to the
-   previous key for that run. Delete the previous key only when no snapshot
-   you might restore is older than step 4.
 
 ## Prove recovery before moving Email credentials
 
