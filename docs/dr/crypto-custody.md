@@ -70,9 +70,11 @@ Skipping a file leaves the retired recipient still wrapped in its data key,
 and any holder of the retired private half can still decrypt that file. The
 gitleaks workflow added in [PR #1616](https://github.com/devantler-tech/platform/pull/1616)
 does not catch this — it's an Age-specific failure mode.
-[runbook.md Scenario 6, step 4](runbook.md) does this for the files
-production reads. For every encrypted file, with one call per file because
-`sops updatekeys` takes a single file:
+The production rotation covers the files Flux reads. For a rotation covering
+all encrypted files, run the command below. It runs `sops updatekeys` once per
+file because older versions such as SOPS v3.8.1 process only the first file
+argument. [Production rotation](runbook.md#scenario-6--sops-age-key-rotation) ·
+[SOPS v3.8.1 source](https://github.com/getsops/sops/blob/v3.8.1/cmd/sops/main.go#L509-L519)
 
 ```sh
 git ls-files '*.enc.yaml' '*.enc.yml' | xargs -n1 sops updatekeys --yes

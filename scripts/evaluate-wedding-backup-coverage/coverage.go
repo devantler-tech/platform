@@ -1,14 +1,12 @@
 package main
 
-// The coverage evaluation decides whether the dedicated Wedding bucket holds
-// everything the stale shared copy of the catalogue holds (#4481). It only
-// reads: it is the evidence a person needs before deciding to delete the shared
-// copy, and it deletes nothing itself.
+// The evaluator checks whether the dedicated Wedding bucket covers objects
+// found under the retired shared prefix. It reads catalogue and checksum files.
 //
 // Usage:
 //
-//	mirror-wedding-backup-catalogue coverage-multipart-keys <shared-bucket> <shared> <dedicated>
-//	mirror-wedding-backup-catalogue evaluate-coverage <shared-bucket> <shared> <dedicated> <shared-sums> <dedicated-sums>
+//	evaluate-wedding-backup-coverage coverage-multipart-keys <shared-bucket> <shared> <dedicated>
+//	evaluate-wedding-backup-coverage evaluate-coverage <shared-bucket> <shared> <dedicated> <shared-sums> <dedicated-sums>
 //
 // The two listings come from two pods, because after #3253 no namespace holds
 // both credentials. coverage-multipart-keys prints the shared keys whose content
@@ -275,11 +273,11 @@ func readCoverageListings(sharedBucket, sharedName, dedicatedName string) (Listi
 	if sharedBucket == "" || sharedBucket == destinationBucket {
 		return Listing{}, Listing{}, fmt.Errorf("%w: shared bucket %q", ErrWrongSource, sharedBucket)
 	}
-	shared, err := readListing(sharedName, sharedBucket+"/"+sourcePrefix)
+	shared, err := readListing(sharedName, sharedBucket+"/"+cataloguePrefix)
 	if err != nil {
 		return Listing{}, Listing{}, fmt.Errorf("%s: %w", sharedName, err)
 	}
-	dedicated, err := readListing(dedicatedName, destinationBucket+"/"+destinationPrefix)
+	dedicated, err := readListing(dedicatedName, destinationBucket+"/"+cataloguePrefix)
 	if err != nil {
 		return Listing{}, Listing{}, fmt.Errorf("%s: %w", dedicatedName, err)
 	}

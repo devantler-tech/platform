@@ -250,3 +250,21 @@ func TestRunEvaluateCoverageEndToEnd(t *testing.T) {
 		t.Fatal("run(evaluate-coverage, missing sums) = nil, want an error")
 	}
 }
+
+func TestRetiredCatalogueCommandsAreRefused(t *testing.T) {
+	missingListing := filepath.Join(t.TempDir(), "listing")
+	const timeArg = "2026-09-13T10:00:00Z"
+	for _, args := range [][]string{
+		{"validate-plan", "platform-backups", "cnpg/wedding-db", "wedding-db-backup-r2", "wedding-db-backups", "cnpg/wedding-db", "wedding-db-backup-r2-dedicated"},
+		{"evaluate", timeArg, "platform-backups", missingListing, missingListing, missingListing},
+		{"evaluate-catch-up", timeArg, "wedding-db", "platform-backups", missingListing, missingListing, missingListing},
+		{"validate-switch-time", timeArg},
+	} {
+		t.Run(args[0], func(t *testing.T) {
+			var out bytes.Buffer
+			if err := run(args, &out); err == nil || !strings.HasPrefix(err.Error(), "usage:") || out.Len() != 0 {
+				t.Fatalf("retired command %s reached its handler: %v", args[0], err)
+			}
+		})
+	}
+}
