@@ -68,16 +68,15 @@ inventory_owners() {
                 startswith("Running health checks for revision \($revision) ")))));
         def apps_inventory_applied:
           .metadata.name == "apps" and inventory_applied_during_health_check;
-        # A controller root can fail in its build, before it applies
-        # anything; in a dry-run, after its earlier apply stages; or after
-        # apply during health checks. In every case both dependent roots must
-        # still report their common prior revision. This evidence is only for
+        # The controller root can fail during the build or a dry-run, or finish
+        # applying and report a failed or running health check. In each case both
+        # dependent roots must still report their common prior revision. This evidence is only for
         # an already unprotected object that still has its settled owner. The
         # caller reads these inventories only for objects that infrastructure
         # owns and requires that exactly infrastructure lists them, so the
         # inventory of the failed root counts only by not listing them,
         # whichever revision it describes (see below).
-        def prior_inventories_after_controller_failure:
+        def prior_inventories_while_controllers_block_dependents:
           (map(.status.lastAppliedRevision) | unique) as $previous |
           $allow_apps_health_failure and $verified_production_source and ($previous | length) == 1 and
           ($previous[0] | type == "string" and test("^latest@sha256:[0-9a-f]{64}$")) and $previous[0] != $revision and
@@ -88,18 +87,17 @@ inventory_owners() {
             .metadata.namespace == "flux-system" and .metadata.deletionTimestamp == null and (.spec.suspend // false) == false and
             .spec.sourceRef.kind == "OCIRepository" and .spec.sourceRef.name == "flux-system" and
             (.spec.sourceRef.namespace // "flux-system") == "flux-system" and $generation != null and
-            ($ready_conditions | length) == 1 and
-            $ready.observedGeneration == $generation and $ready.status == "False" and
+            ($ready_conditions | length) == 1 and $ready.observedGeneration == $generation and
             if .metadata.name == "infrastructure-controllers" then
               .status.lastAttemptedRevision == $revision and
-              (($ready.reason == "ReconciliationFailed" and
-                ($ready.message | type == "string" and test("^[A-Za-z][A-Za-z0-9]*/[^[:space:]]+ dry-run failed:"))) or
-              $ready.reason == "BuildFailed" or
-              ($ready.reason == "HealthCheckFailed" and .status.observedGeneration == $generation and
-                ([.status.conditions[] | select(.observedGeneration == $generation and .status == "False" and
-                  .reason == "HealthCheckFailed") | .type] | sort) == ["Healthy", "Ready"]))
+              (($ready.status == "False" and
+                ($ready.reason == "BuildFailed" or
+                  ($ready.reason == "ReconciliationFailed" and
+                    ($ready.message | type == "string" and test("^[A-Za-z][A-Za-z0-9]*/[^[:space:]]+ dry-run failed:"))))) or
+                (.status.observedGeneration == $generation and inventory_applied_during_health_check))
             else
-              .status.lastAttemptedRevision == $previous[0] and $ready.reason == "DependencyNotReady"
+              .status.lastAttemptedRevision == $previous[0] and $ready.status == "False" and
+              $ready.reason == "DependencyNotReady"
             end);
         # Flux builds the manifests and substitutes their variables, then
         # applies them in stages: cluster definitions such as CRDs, Namespaces
@@ -175,7 +173,7 @@ inventory_owners() {
         if (map(.metadata.name) | sort) == ["apps", "infrastructure", "infrastructure-controllers"] and
           all(.[]; (.status.inventory.entries | type == "array" and length > 0 and
             all(.[]; .id | type == "string" and length > 0))) and
-          (all(.[]; ready_inventory or apps_inventory_applied) or prior_inventories_after_controller_failure or
+          (all(.[]; ready_inventory or apps_inventory_applied) or prior_inventories_while_controllers_block_dependents or
             prior_inventories_after_infrastructure_dry_run or prior_apps_after_infrastructure_health_check) then
           map({key:.metadata.name, value:[.status.inventory.entries[].id]}) | from_entries
         else error("agent handoff requires current Flux inventories") end

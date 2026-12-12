@@ -248,11 +248,25 @@ case "${1}" in
                   then "CronJob/test/example dry-run failed: admission denied" else "dependency is not ready" end)}] |
               if $stage=="infrastructure-controllers" and ($test|startswith("blocked-controller-health-")) then
                 .status.observedGeneration=2 |
-                .status.conditions[0].reason="HealthCheckFailed" |
-                .status.conditions[0].message="health check failed after apply" |
-                if $test=="blocked-controller-health-no-healthy-protection" then . else
-                  .status.conditions += [{type:"Healthy",status:"False",reason:"HealthCheckFailed",
-                    observedGeneration:(if $test=="blocked-controller-health-stale-protection" then 1 else 2 end)}]
+                if ($test|startswith("blocked-controller-health-checking-")) then
+                  (if $test=="blocked-controller-health-checking-other-revision-protection"
+                    then $prior else $revision end) as $checked |
+                  .status.conditions=[
+                    {type:"Ready",status:"Unknown",reason:"Progressing",observedGeneration:2},
+                    (if $test=="blocked-controller-health-checking-applying-protection" then
+                      {type:"Healthy",status:"False",reason:"HealthCheckFailed",observedGeneration:2}
+                    else
+                      {type:"Healthy",status:"Unknown",reason:"Progressing",
+                        observedGeneration:(if $test=="blocked-controller-health-checking-stale-protection" then 1 else 2 end),
+                        message:"Running health checks for revision \($checked) with a timeout of 25m0s"}
+                    end)]
+                else
+                  .status.conditions[0].reason="HealthCheckFailed" |
+                  .status.conditions[0].message="health check failed after apply" |
+                  if $test=="blocked-controller-health-no-healthy-protection" then . else
+                    .status.conditions += [{type:"Healthy",status:"False",reason:"HealthCheckFailed",
+                      observedGeneration:(if $test=="blocked-controller-health-stale-protection" then 1 else 2 end)}]
+                  end
                 end
               else . end
             elif $stage=="apps" and ($test|startswith("apps-health-checking-")) then
@@ -351,11 +365,15 @@ verify before-publish blocked-controller-build-protection
 verify after-reconcile already-released-protection
 verify before-publish blocked-controller-health-settled-protection
 verify after-reconcile already-released-protection
+verify before-publish blocked-controller-health-checking-protection
+verify after-reconcile already-released-protection
 for bad in blocked-mixed-protection blocked-duplicate-protection blocked-stale-protection \
   blocked-unverified-protection blocked-non-dry-run-protection blocked-still-protected-protection \
   blocked-missing-store blocked-controller-health-no-healthy-protection \
   blocked-controller-build-other-revision-protection blocked-controller-build-stale-protection \
-  blocked-controller-health-stale-protection blocked-infrastructure-mixed-prior-protection \
+  blocked-controller-health-stale-protection blocked-controller-health-checking-applying-protection \
+  blocked-controller-health-checking-stale-protection blocked-controller-health-checking-other-revision-protection \
+  blocked-infrastructure-mixed-prior-protection \
   blocked-infrastructure-stale-controller-protection blocked-infrastructure-wrong-dependency-protection \
   blocked-infrastructure-not-dry-run-protection blocked-infrastructure-duplicate-protection \
   blocked-infrastructure-build-other-revision-protection blocked-infrastructure-build-stale-protection \
