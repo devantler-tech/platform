@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func rustFSDetachedCopyFixture() rustFSStageRecord {
@@ -42,7 +45,8 @@ func TestRustFSCopyBindsOnlyRetainedV1AndQualifiedV2(t *testing.T) {
 		value(mounts[0].(object), "readOnly") != true || text(mounts[0].(object), "mountPath") != "/source" ||
 		text(volumes[1].(object), "persistentVolumeClaim", "claimName") != record.Claim.Name ||
 		text(mounts[1].(object), "mountPath") != "/destination" ||
-		text(runner, "image") != fleetDMMySQLImage || value(runner, "securityContext", "allowPrivilegeEscalation") != false ||
+		text(runner, "image") != fleetDMMySQLImage || text(runner, "terminationMessagePath") != "/dev/termination-log" ||
+		text(runner, "terminationMessagePolicy") != "File" || value(runner, "securityContext", "allowPrivilegeEscalation") != false ||
 		value(runner, "securityContext", "readOnlyRootFilesystem") != true ||
 		value(pod, "spec", "securityContext", "runAsUser") != float64(10001) ||
 		value(pod, "spec", "securityContext", "fsGroup") != nil ||
@@ -53,6 +57,65 @@ func TestRustFSCopyBindsOnlyRetainedV1AndQualifiedV2(t *testing.T) {
 	record.Detached = false
 	if _, err := rustFSCopyPod(record, run, source); err == nil {
 		t.Fatal("an unqualified or still attached V2 stage cannot be copied to")
+	}
+}
+
+func TestRustFSCopyReadbackUsesTheBoundTerminationMessage(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	receipt := "RUSTFS_COPY=VERIFIED checksum=" + digest + "\n"
+	for _, trial := range []string{"exact copy", "other Pod UID", "changed policy", "missing receipt", "failed copy", "restarted copy"} {
+		t.Run(trial, func(t *testing.T) {
+			_, r, pod := rustFSUnreceiptedCopyFixture(t)
+			desired, err := rustFSCopyPod(r.Stage, r.Run, r.Source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			owner := benchmarkIdentity(pod)
+			valueObject(pod, "spec")["nodeName"] = r.Stage.Node
+			valueObject(pod, "metadata", "labels")["topology.kubernetes.io/zone"] = "zone-a"
+			node := rustFSObject("v1", "Node", "", r.Stage.Node, 25, nil, nil)
+			valueObject(node, "metadata")["labels"] = object{
+				"kubernetes.io/hostname": r.Stage.Node, "topology.kubernetes.io/zone": "zone-a",
+			}
+			terminated := object{"exitCode": float64(0), "message": receipt}
+			status := object{"name": "copy", "imageID": fleetDMMySQLImage, "restartCount": float64(0),
+				"state": object{"terminated": terminated}}
+			pod["status"] = object{"phase": "Succeeded", "containerStatuses": []any{status}}
+			switch trial {
+			case "other Pod UID":
+				valueObject(pod, "metadata")["uid"] = rustFSFixtureUID(29)
+			case "changed policy":
+				value(pod, "spec", "containers").([]any)[0].(object)["terminationMessagePolicy"] = "FallbackToLogsOnError"
+			case "missing receipt":
+				delete(terminated, "message")
+			case "failed copy":
+				terminated["exitCode"] = float64(1)
+			case "restarted copy":
+				status["restartCount"] = float64(1)
+			}
+			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+				if program != "kubectl" || data != nil {
+					t.Fatalf("unexpected command: %s %v", program, args)
+				}
+				switch strings.Join(args[2:], " ") {
+				case "get pod " + owner.Name + " --output=json --namespace=ate-system":
+					return json.Marshal(pod)
+				case "get node " + r.Stage.Node + " --output=json":
+					return json.Marshal(node)
+				default:
+					t.Fatalf("readback must not need Pod logs or make a write: %v", args)
+					return nil, nil
+				}
+			}}
+			_, output, err := c.awaitRustFSCopyWorkload(t.Context(), desired, owner, "copy", time.Second)
+			if trial == "exact copy" {
+				if err != nil || output != receipt {
+					t.Fatalf("output %q, error %v", output, err)
+				}
+			} else if err == nil || output != "" {
+				t.Fatalf("accepted unsafe receipt %q, error %v", output, err)
+			}
+		})
 	}
 }
 

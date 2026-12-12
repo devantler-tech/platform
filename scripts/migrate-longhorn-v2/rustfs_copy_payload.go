@@ -27,7 +27,11 @@ func rustFSCopyPod(r rustFSStageRecord, run, source string) (object, error) {
 		object{"name": "source", "persistentVolumeClaim": object{"claimName": r.Original.Name, "readOnly": true}},
 		object{"name": "destination", "persistentVolumeClaim": object{"claimName": r.Claim.Name}},
 	}
-	return rustFSFilePod("copy", r.Node, run, source, rustFSCopyScript, 1200, mounts, volumes), nil
+	pod := rustFSFilePod("copy", r.Node, run, source, rustFSCopyScript, 1200, mounts, volumes)
+	container := value(pod, "spec", "containers").([]any)[0].(object)
+	container["terminationMessagePath"] = "/dev/termination-log"
+	container["terminationMessagePolicy"] = "File"
+	return pod, nil
 }
 
 func rustFSDataCopyPod(r rustFSCopyRecord) (object, error) {

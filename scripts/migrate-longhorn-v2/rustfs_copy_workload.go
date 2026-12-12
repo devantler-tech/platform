@@ -140,6 +140,14 @@ func (c client) awaitRustFSCopyWorkload(ctx context.Context, desired object, own
 			value(status, "state", "terminated", "exitCode") != float64(0) {
 			return errors.Join(errReadinessTerminal, errRustFSCopy)
 		}
+		if role == "copy" {
+			message := text(status, "state", "terminated", "message")
+			if _, err := rustFSCopyDigest(message); err != nil {
+				return errors.Join(errReadinessTerminal, err)
+			}
+			completed, output = pod, message
+			return nil
+		}
 		raw, err := c.kubectl(ctx, nil, "logs", owner.Name, "--namespace="+rustFSNamespace, "--container="+role)
 		if err != nil {
 			return err

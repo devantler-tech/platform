@@ -80,4 +80,5 @@ pack /source | tar --numeric-owner --same-owner --same-permissions --acls --xatt
 original=$(pack /source | sha256sum)
 restored=$(pack /destination | sha256sum)
 [[ "$original" == "$restored" ]]
+printf 'RUSTFS_COPY=VERIFIED checksum=%s\n' "${original%% *}" > /dev/termination-log
 printf 'RUSTFS_COPY=VERIFIED checksum=%s\n' "${original%% *}"
