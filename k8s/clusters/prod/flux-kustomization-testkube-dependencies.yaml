@@ -8,7 +8,7 @@ spec:
   interval: 60m
   retryInterval: 2m
   timeout: 10m
-  path: providers/hetzner/tests/runner/dependencies
+  path: providers/hetzner/infrastructure/controllers/testkube/dependencies
   sourceRef:
     kind: OCIRepository
     name: flux-system
