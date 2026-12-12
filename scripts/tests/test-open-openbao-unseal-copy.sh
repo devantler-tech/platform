@@ -26,8 +26,12 @@ key_c="$(printf '%s%s' 'QwErTyUiOpAsDfGhJkLzXcVbNm' '0123456789+/QwErT=')"
 root_a='s.RootTokenFixture0123'
 root_b='s.RootTokenFixture4567'
 root_c='s.RootTokenFixture8901'
-recipient='age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsqx6jlm'
-other_recipient='age1zyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsqx6jlm'
+# Synthetic post-quantum recipients: "age1pq1" and 1952 characters of the
+# recipient alphabet, 1959 in all, the length of an ML-KEM-768 + X25519 key.
+pq_recipient() { printf 'age1pq1%s' "$(printf "%1952s" "" | tr ' ' "$1")"; }
+recipient=$(pq_recipient q)
+other_recipient=$(pq_recipient z)
+classic_recipient='age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsqx6jlm'
 endpoint='https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com'
 
 fake="$tmp/fake"
@@ -298,6 +302,16 @@ refused configuration 'the shared bucket must never be read for the copy'
 write_config "$endpoint" platform-recovery ''
 run 20260101-000000
 refused configuration 'a missing recipient must stop the run'
+# Only a post-quantum recipient is opened with, even when the key matches it.
+write_config "$endpoint" platform-recovery "$classic_recipient"
+identity_recipient="$classic_recipient" run 20260101-000000
+refused configuration 'a classic recipient must stop the run'
+write_config "$endpoint" platform-recovery "${recipient}q"
+identity_recipient="${recipient}q" run 20260101-000000
+refused configuration 'a recipient of the wrong length must stop the run'
+write_config "$endpoint" platform-recovery "${recipient%q}b"
+identity_recipient="${recipient%q}b" run 20260101-000000
+refused configuration 'a recipient outside the alphabet must stop the run'
 write_config
 run 20260101-000000
 opened 20260101-000000 "$key_a" "$root_a" 'the restored configuration must open the copy again'

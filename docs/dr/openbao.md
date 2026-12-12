@@ -35,8 +35,9 @@ recoverable:
 2. **`openbao-unseal` Secret** — unseal key + root token. The **Lock OpenBao
    Unseal Key** workflow (`scripts/lock-openbao-unseal-key.sh`) keeps a locked
    copy of both beside the snapshots, under `openbao-unseal/` in the recovery
-   bucket. Each copy is encrypted to the recovery key that
-   `openbao_recovery_recipient` names. Workflows read that key only from the
+   bucket. Each copy is encrypted to the post-quantum recovery key that
+   `openbao_recovery_recipient` names ([Replace the recovery
+   key](#replace-the-recovery-key)). Workflows read that key only from the
    GitHub `prod` environment (`OPENBAO_RECOVERY_AGE_KEY`); the operator keeps
    a second copy in the operator vault ([runbook.md](runbook.md)) for a
    recovery without Actions. Copies are never replaced, and
@@ -398,6 +399,46 @@ Earlier locked copies stay in the bucket: a snapshot taken before the change
 still needs the key that was current then. Pending copies stay as well; only
 the `unseal-key-unconfirmed` case above needs one. Values already stored in
 OpenBao are unchanged.
+
+## Replace the recovery key
+
+The recovery key must be post-quantum. The lock and open scripts refuse an
+`openbao_recovery_recipient` that is not a 1959-character `age1pq1…`
+recipient, because age is retiring encryption to classic X25519 keys. The
+`devantler-tech/cloudflare` repository encrypts its recovery packages to the
+same key (`.github/dns-recovery-recipient.txt`), so a replacement changes that
+file too.
+
+1. Generate the key on your own machine with age 1.3 or later and keep the
+   whole file in your password manager. Keep the previous recovery key there
+   as well, until step 5 says it can go.
+
+   ```bash
+   umask 077
+   age-keygen -pq -o ~/openbao-recovery.agekey
+   ```
+
+2. In one PR, set `openbao_recovery_recipient` in
+   `k8s/clusters/prod/bootstrap/config-map.yaml` to the new public key
+   (`age-keygen -y ~/openbao-recovery.agekey`).
+3. As soon as it merges, set the `prod` environment's
+   `OPENBAO_RECOVERY_AGE_KEY` to the new file. Until then, every workflow that
+   locks or opens a copy stops at `stage=recovery-key`, because the key no
+   longer matches the recipient, and writes nothing.
+
+   ```bash
+   gh secret set OPENBAO_RECOVERY_AGE_KEY --env prod --repo devantler-tech/platform < ~/openbao-recovery.agekey
+   ```
+
+4. Dispatch **Lock OpenBao Unseal Key** outside 01:30–05:45 UTC. The newest
+   copy no longer opens with the new key, so the run stores a new copy locked
+   to it and reports `state=stored`.
+5. A snapshot pairs with the newest copy named at or before it, so every
+   snapshot taken before step 4 still pairs with a copy locked to the previous
+   key. Until the next nightly snapshot at 03:30 UTC, that includes the newest
+   one. To restore such a snapshot, set `OPENBAO_RECOVERY_AGE_KEY` to the
+   previous key for that run. Delete the previous key only when no snapshot
+   you might restore is older than step 4.
 
 ## Prove recovery before moving Email credentials
 

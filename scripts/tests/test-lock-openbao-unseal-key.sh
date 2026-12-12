@@ -17,8 +17,12 @@ fail() {
 # script sees are unchanged.
 key_a="$(printf '%s%s' 'AbCdEfGhIjKlMnOpQrStUvWxYz' '0123456789+/AbCdE=')"
 key_b="$(printf '%s%s' 'ZyXwVuTsRqPoNmLkJiHgFeDcBa' '9876543210+/ZyXwV=')"
-recipient='age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsqx6jlm'
-other_recipient='age1zyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsqx6jlm'
+# Synthetic post-quantum recipients: "age1pq1" and 1952 characters of the
+# recipient alphabet, 1959 in all, the length of an ML-KEM-768 + X25519 key.
+pq_recipient() { printf 'age1pq1%s' "$(printf "%1952s" "" | tr ' ' "$1")"; }
+recipient=$(pq_recipient q)
+other_recipient=$(pq_recipient z)
+classic_recipient='age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsqx6jlm'
 endpoint='https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com'
 
 fake="$tmp/fake"
@@ -208,6 +212,16 @@ expect 2 'stage=configuration$' 'the shared bucket must never hold the copy'
 write_config "$endpoint" platform-recovery ''
 run FAKE_UNSEAL="$key_a"
 expect 2 'stage=configuration$' 'a missing recipient must stop the run'
+# Only a post-quantum recipient is locked to, even when the key matches it.
+write_config "$endpoint" platform-recovery "$classic_recipient"
+identity_recipient="$classic_recipient" run FAKE_UNSEAL="$key_a"
+expect 2 'stage=configuration$' 'a classic recipient must stop the run'
+write_config "$endpoint" platform-recovery "${recipient}q"
+identity_recipient="${recipient}q" run FAKE_UNSEAL="$key_a"
+expect 2 'stage=configuration$' 'a recipient of the wrong length must stop the run'
+write_config "$endpoint" platform-recovery "${recipient%q}b"
+identity_recipient="${recipient%q}b" run FAKE_UNSEAL="$key_a"
+expect 2 'stage=configuration$' 'a recipient outside the alphabet must stop the run'
 [[ $(objects) == "$before" ]] || fail 'a refused configuration must write nothing'
 
 write_config
@@ -267,5 +281,12 @@ expect 0 'object=openbao-unseal/pending-20200101-000000\.age state=stored$' 'a p
 timed "$newest_ts 99991231-235959"
 expect 0 'object=openbao-unseal/99991231-235959\.age state=stored$' 'a lock in the second of the newest copy must take the next second'
 [[ $sleeps == 1 ]] || fail "a lock in the second of the newest copy must wait once (slept $sleeps)"
+
+# The recipient committed for production must pass the lock's own check, or
+# every lock and open in production would stop at stage=configuration.
+committed=$(sed -n 's/^  openbao_recovery_recipient: *//p' "$root_dir/k8s/clusters/prod/bootstrap/config-map.yaml")
+write_config "$endpoint" platform-recovery "$committed"
+identity_recipient="$committed" run FAKE_UNSEAL="$key_a"
+expect 0 'state=(stored|unchanged)$' 'the committed production recovery recipient must pass the lock'
 
 printf '%s\n' 'OpenBao unseal key lock controls passed.'
