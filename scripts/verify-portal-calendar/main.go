@@ -306,7 +306,8 @@ func probeFailure(ctx context.Context, kube dynamic.Interface, job *unstructured
 }
 
 func calendarFailureMessage(provider, output string) error {
-	banner := "could not verify Google Calendar free/busy: "
+	const google = "could not verify Google Calendar free/busy: "
+	banner := google
 	if provider == "icloud" {
 		banner = "could not verify iCloud Calendar free/busy: "
 	}
@@ -318,6 +319,14 @@ func calendarFailureMessage(provider, output string) error {
 		return fmt.Errorf("%w: calendar configuration rejected", errCalendarCheckFailed)
 	case banner + "availability query failed":
 		return fmt.Errorf("%w: availability query failed", errCalendarCheckFailed)
+	case google + "calendar ID rejected":
+		if provider == "google" {
+			return fmt.Errorf("%w: calendar ID rejected", errCalendarCheckFailed)
+		}
+	case google + "service-account key rejected":
+		if provider == "google" {
+			return fmt.Errorf("%w: service-account key rejected", errCalendarCheckFailed)
+		}
 	case "could not verify iCloud Calendar free/busy: expected busy interval absent":
 		if provider == "icloud" {
 			return fmt.Errorf("%w: expected busy interval absent", errCalendarCheckFailed)
