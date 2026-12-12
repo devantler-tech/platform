@@ -1,0 +1,157 @@
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestRustFSRepointPreservesTheStoppedWriterBoundary(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(object, *rustFSCopyRecord)
+	}{
+		{name: "owned zero-replica writer"},
+		{name: "prior phase", change: func(_ object, r *rustFSCopyRecord) { r.Phase = "copy-verified" }},
+		{name: "another Deployment", change: func(dep object, _ *rustFSCopyRecord) {
+			valueObject(dep, "metadata")["uid"] = rustFSFixtureUID(25)
+		}},
+		{name: "original still terminating", change: func(dep object, _ *rustFSCopyRecord) {
+			valueObject(dep, "status")["terminatingReplicas"] = float64(1)
+		}},
+		{name: "another owner on the template", change: func(dep object, _ *rustFSCopyRecord) {
+			valueObject(dep, "spec", "template", "metadata", "annotations")[rustFSCopyOwner] = "different"
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dep, record := rustFSActivationFixture(t)
+			if tt.change != nil {
+				tt.change(dep, &record)
+			}
+			changes, err := rustFSRepointDeploymentChanges(dep, record)
+			if tt.change != nil {
+				if err == nil || len(changes) != 0 {
+					t.Fatal("an unsafe writer admitted a repoint")
+				}
+				return
+			}
+			if err != nil || len(changes) != 6 || text(changes[0], "op") != "test" ||
+				text(changes[0], "path") != "/spec/replicas" || value(changes[0], "value") != 0 ||
+				text(changes[3], "value") != rustFSTarget || text(changes[4], "value", "type") != "Recreate" ||
+				text(changes[5], "value", "example.test/preserve") != "yes" {
+				t.Fatalf("the patch must repoint only the exact stopped writer: %v", err)
+			}
+		})
+	}
+}
+
+func TestRustFSCopyJournalRequiresAnOwnedWriterBeforeV2Start(t *testing.T) {
+	_, current := rustFSActivationFixture(t)
+	start := current
+	start.Phase = "v2-start-requested"
+	if current.accepts(start) {
+		t.Fatal("the target must not start before the exact writer and fence are recorded")
+	}
+	writer := current
+	writer.ActivationReplicaSet = benchmarkResource{Name: "rustfs-new-template", UID: rustFSFixtureUID(25), Namespace: rustFSNamespace}
+	if !current.accepts(writer) {
+		t.Fatal("the exact new ReplicaSet should be recordable")
+	}
+	policy := writer
+	policy.ActivationFence.PolicyUID = rustFSFixtureUID(26)
+	bound := policy
+	bound.ActivationFence.BindingUID = rustFSFixtureUID(27)
+	start = bound
+	start.Phase = "v2-start-requested"
+	if !writer.accepts(policy) || !policy.accepts(bound) || !bound.accepts(start) {
+		t.Fatal("record the owner, policy and binding before the first V2 write")
+	}
+	serving := start
+	serving.Phase = "serving-v2"
+	serving.ServingPod = benchmarkResource{Name: "rustfs-new-template-abcde", UID: rustFSFixtureUID(28), Namespace: rustFSNamespace}
+	if bound.accepts(serving) || !start.accepts(serving) {
+		t.Fatal("the explicit start receipt must precede serving confirmation")
+	}
+	restore := bound
+	restore.Restore.Requested = true
+	if !bound.accepts(restore) {
+		t.Fatal("the stopped original may be restored before the V2 start receipt")
+	}
+	restore = start
+	restore.Restore.Requested = true
+	if rustFSCanRestoreStoppedOriginal(start) || start.accepts(restore) {
+		t.Fatal("an uncertain or completed first V2 write must forbid original activation")
+	}
+	otherAttempt := serving
+	otherAttempt.AttemptRun = "12345678908"
+	if serving.accepts(otherAttempt) {
+		t.Fatal("a terminal serving receipt must not be rearmed")
+	}
+}
+
+func TestRustFSOriginalRecoveryCannotRepointAnActiveWriter(t *testing.T) {
+	dep, record := rustFSActivationFixture(t)
+	record.Restore.Requested = true
+	changes, err := rustFSOriginalRestoreTemplateChanges(dep, record)
+	if err != nil || len(changes) != 5 || text(changes[2], "value") != rustFSClaim ||
+		text(changes[4], "value", rustFSOriginalRestoreOwner) != record.Run+":"+record.Source {
+		t.Fatalf("the stopped original must target only its retained claim: %v", err)
+	}
+	valueObject(dep, "spec")["replicas"] = float64(1)
+	if _, err := rustFSOriginalRestoreTemplateChanges(dep, record); err == nil {
+		t.Fatal("a running writer must block original recovery repointing")
+	}
+}
+
+func rustFSActivationFixture(t *testing.T) (object, rustFSCopyRecord) {
+	t.Helper()
+	fixture := rustFSServingFixture()
+	original, err := rustFSSourceIdentity(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, source := "12345678907", strings.Repeat("c", 40)
+	stage := rustFSStageFixture()
+	stage.Claim = benchmarkResource{Name: rustFSTarget, Namespace: rustFSNamespace, UID: rustFSFixtureUID(11)}
+	stage.Probe = benchmarkResource{Name: stage.probeName(), Namespace: rustFSNamespace, UID: rustFSFixtureUID(12)}
+	stage.ProbeRun = stage.AttemptRun
+	volume := "pvc-" + stage.Claim.UID
+	stage.PV = benchmarkResource{Name: volume, UID: rustFSFixtureUID(13)}
+	stage.Volume = benchmarkResource{Name: volume, Namespace: "longhorn-system", UID: rustFSFixtureUID(14)}
+	stage.Detached = true
+	epoch, err := time.Parse(time.RFC3339, original.StartedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := rustFSCopyRecord{
+		Run: run, Source: source, AttemptRun: run, AttemptSource: source, Stage: stage, Original: original,
+		StageID:    benchmarkResource{Name: rustFSStageRecordName, Namespace: "longhorn-system", UID: rustFSFixtureUID(15)},
+		Marker:     benchmarkResource{Name: "rustfs-v2-marker-" + run, Namespace: rustFSNamespace, UID: rustFSFixtureUID(16)},
+		Copy:       benchmarkResource{Name: "rustfs-v2-copy-" + run, Namespace: rustFSNamespace, UID: rustFSFixtureUID(17)},
+		MarkerTime: epoch.Unix(), StopRequested: epoch.Unix() + 1, Exited: epoch.Unix() + 2,
+		ShutdownFence: benchmarkFenceReceipt{PolicyUID: rustFSFixtureUID(18), BindingUID: rustFSFixtureUID(19)},
+		ConsumerFence: benchmarkFenceReceipt{PolicyUID: rustFSFixtureUID(20), BindingUID: rustFSFixtureUID(21)},
+		Digest:        strings.Repeat("d", 64), ObjectWitness: strings.Repeat("e", 64), Phase: "activation-requested",
+		ReleaseSpec: strings.Repeat("f", 64),
+		Backup: rustFSBackupReceipt{
+			Transfer:       benchmarkResource{Name: "rustfs-transfer", UID: rustFSFixtureUID(22), Namespace: "velero"},
+			Parent:         benchmarkResource{Name: "rustfs-backup", UID: rustFSFixtureUID(23), Namespace: "velero"},
+			Repository:     benchmarkResource{Name: "rustfs-repository", UID: rustFSFixtureUID(24), Namespace: "velero"},
+			RepositorySpec: strings.Repeat("b", 64), Snapshot: strings.Repeat("a", 64), Bytes: 4096,
+		},
+	}
+	if !record.valid() {
+		t.Fatal("the test requires a complete, verified copy receipt")
+	}
+	dep := fixture.deployment
+	valueObject(dep, "metadata")["annotations"] = rustFSCopyAnnotations(dep, run, source)
+	valueObject(dep, "metadata")["generation"] = float64(2)
+	dep["status"] = object{"observedGeneration": float64(2)}
+	spec := valueObject(dep, "spec")
+	spec["replicas"] = float64(0)
+	spec["strategy"] = object{"type": "RollingUpdate", "rollingUpdate": object{"maxSurge": float64(1)}}
+	valueObject(spec, "template")["metadata"] = object{"annotations": object{"example.test/preserve": "yes"}}
+	return dep, record
+}

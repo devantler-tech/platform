@@ -256,7 +256,10 @@ func (c client) advanceRustFSStage(ctx context.Context, cm object, record rustFS
 }
 
 func (c client) verifyRustFSStageAdmission(ctx context.Context, record rustFSStageRecord) error {
-	desired := rustFSStageProbe(record)
+	return c.verifyRustFSWorkloadAdmission(ctx, rustFSStageProbe(record), rustFSStageOwner, errRustFSStage)
+}
+
+func (c client) verifyRustFSWorkloadAdmission(ctx context.Context, desired object, ownerAnnotation string, refused error) error {
 	body, err := json.Marshal(desired)
 	if err != nil {
 		return err
@@ -266,8 +269,8 @@ func (c client) verifyRustFSStageAdmission(ctx context.Context, record rustFSSta
 	if err != nil || len(raw) > 65536 || json.Unmarshal(raw, &admitted) != nil ||
 		value(admitted, "spec", "nodeName") != nil ||
 		!reflect.DeepEqual(value(admitted, "spec", "nodeSelector"), value(desired, "spec", "nodeSelector")) ||
-		!matchStorageCopyVolumePodShape(admitted, desired, rustFSNamespace, rustFSStageOwner) {
-		return errors.Join(err, errRustFSStage)
+		!matchStorageCopyVolumePodShape(admitted, desired, rustFSNamespace, ownerAnnotation) {
+		return errors.Join(err, refused)
 	}
 	return nil
 }

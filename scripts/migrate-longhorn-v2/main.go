@@ -90,6 +90,8 @@ func main() {
 		authorization = authorizeRustFSObservation(os.Getenv)
 	case rustFSStageOperation:
 		_, authorization = authorizeRustFSStage(os.Getenv)
+	case rustFSCopyOperation, rustFSResumeOperation, rustFSRestoreOperation:
+		_, authorization = authorizeRustFSCopy(os.Getenv)
 	case observeLaneStoreOperation, backupLaneStoreOperation:
 		_, authorization = authorizeLaneStoreBackup(os.Getenv, operation)
 	case observeOpenBaoAuditArchiveOperation:
@@ -557,6 +559,27 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("RUSTFS_V2_STAGE=VERIFIED size=10Gi target=DETACHED original=UNCHANGED")
+		return
+	}
+	if operation == rustFSCopyOperation || operation == rustFSResumeOperation || operation == rustFSRestoreOperation {
+		input, err := authorizeRustFSCopy(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			if operation == rustFSRestoreOperation {
+				err = runRustFSOriginalRestore(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), input)
+			} else {
+				err = runRustFSCopy(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), input)
+			}
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if operation == rustFSRestoreOperation {
+			fmt.Println("RUSTFS_ORIGINAL_SERVING=VERIFIED authenticatedObjectRead=MATCHED destination=DETACHED")
+		} else {
+			fmt.Println("RUSTFS_V2_SERVING=VERIFIED replicaDomains=3 authenticatedObjectRead=MATCHED original=RETAINED")
+		}
 		return
 	}
 	if operation == observeLaneStoreOperation || operation == backupLaneStoreOperation {
