@@ -76,6 +76,24 @@ export LONGHORN_V2_OPERATION=observe-fleetdm-mysql-v2 LONGHORN_V2_CONFIRM=observ
 printf 'PASS: FleetDM can observe the current main after an unrelated queued change\n'
 git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
 
+rustfs_digest=$(printf 'b%.0s' {1..64})
+export LONGHORN_V2_OPERATION=stage-rustfs-v2 LONGHORN_V2_CONFIRM=stage-rustfs-v2:$rustfs_digest
+[[ "$(select_source)" == "$current" ]]
+[[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
+printf 'PASS: RustFS staging follows an unrelated signed change\n'
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+export LONGHORN_V2_CONFIRM=stage-rustfs-v2:invalid
+must_refuse "RustFS staging without a verified observation digest"
+export LONGHORN_V2_CONFIRM=stage-rustfs-v2:$rustfs_digest
+mkdir -p "$upstream/k8s/bases/infrastructure/substrate"
+printf 'changed RustFS placement\n' >"$upstream/k8s/bases/infrastructure/substrate/storage.yaml"
+git -C "$upstream" add -- k8s/bases/infrastructure/substrate/storage.yaml
+git -C "$upstream" commit -qm change-rustfs-placement
+must_refuse "changed RustFS production inputs"
+git -C "$upstream" rm -q -- k8s/bases/infrastructure/substrate/storage.yaml
+git -C "$upstream" commit -qm restore-rustfs-placement
+current="$(git -C "$upstream" rev-parse HEAD)"
+
 export LONGHORN_V2_OPERATION=observe-cnpg-proof-retirement LONGHORN_V2_DATABASE=customer-identity-db
 export LONGHORN_V2_CONFIRM=observe-cnpg-proof-retirement:customer-identity-db
 [[ "$(select_source)" == "$current" ]]

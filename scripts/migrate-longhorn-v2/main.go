@@ -588,10 +588,10 @@ func main() {
 		return
 	}
 	if operation == rustFSStageOperation {
-		confirmation, err := authorizeRustFSStage(os.Getenv)
+		input, err := authorizeRustFSStage(os.Getenv)
 		if err == nil {
 			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
-			err = runRustFSStage(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), confirmation)
+			err = runRustFSStage(ctx, c, os.Getenv("GITHUB_RUN_ID"), input)
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
