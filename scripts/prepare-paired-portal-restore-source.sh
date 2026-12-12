@@ -93,7 +93,7 @@ result_owned=true
 
 postgres_image=docker.io/library/postgres@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
 helper_image=docker.io/library/node@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
-identity_image=ghcr.io/zitadel/zitadel@sha256:1b30fea7ed88826dc0a98dacee4e2f2c8b05201fd26f5e4cb5386615b29f7638
+identity_image=ghcr.io/zitadel/zitadel@sha256:0e7230f53b34ae65a846ab77eddf7c9ec804715de44076f133a09933b7b2659d
 database_host="source-db-$run_id"
 identity_host="accounts-restore.portal-recovery-$run_id.svc.cluster.local"
 guard_host="guard-restore.portal-recovery-$run_id.svc.cluster.local"
