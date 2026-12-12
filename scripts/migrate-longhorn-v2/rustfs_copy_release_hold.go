@@ -98,7 +98,13 @@ func (c client) verifyRustFSCopyNoReadyEndpoint(ctx context.Context) error {
 		if text(slice, "metadata", "labels", "kubernetes.io/service-name") != rustFSWorkload {
 			continue
 		}
-		entries, ok := value(slice, "endpoints").([]any)
+		rawEndpoints, present := slice["endpoints"]
+		// Native EndpointSlices with no endpoints can round-trip through
+		// API storage as an explicit JSON null rather than an empty array.
+		if present && rawEndpoints == nil && recoveredNativeObject(slice, "discovery.k8s.io/v1", "EndpointSlice", rustFSNamespace) {
+			continue
+		}
+		entries, ok := rawEndpoints.([]any)
 		if !ok {
 			return errRustFSCopy
 		}
