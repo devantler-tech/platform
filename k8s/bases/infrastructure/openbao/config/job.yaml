@@ -1068,12 +1068,6 @@ spec:
               path "secret/data/infrastructure/email/ses-smtp" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/data/apps/actual-budget/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/data/flux/*" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/metadata/infrastructure/backup/*" {
                 capabilities = ["create", "update", "read"]
               }
@@ -1144,12 +1138,6 @@ spec:
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/infrastructure/email/ses-smtp" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/apps/actual-budget/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/flux/*" {
                 capabilities = ["create", "update", "read"]
               }
               POLICY

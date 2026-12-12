@@ -1,0 +1,32 @@
+# Read access to the UniFi controller API credentials and WireGuard keys, for
+# the `unifi` tenant's ExternalSecrets (apps/unifi/), through its OpenBao role
+# `unifi`. Not bootstrap-critical: the network keeps serving while the
+# reconcile waits.
+#
+# The first policy moved out of the vault-config Job. The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: infra-unifi-readonly
+  namespace: openbao
+  annotations:
+    # Keep this object while Flux transfers it to the infrastructure tenant stage.
+    kustomize.toolkit.fluxcd.io/prune: disabled
+    crossplane.io/external-name: infra-unifi-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: infra-unifi-readonly
+    policy: |
+      path "secret/data/infrastructure/unifi/*" {
+        capabilities = ["read"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

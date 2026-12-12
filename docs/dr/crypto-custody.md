@@ -39,13 +39,9 @@ The rest of this document walks each row in detail.
 per-file data key in every `*.enc.yaml` matching the corresponding
 `creation_rules` entry in [`.sops.yaml`](../../.sops.yaml).
 
-Current recipients (public halves are in `.sops.yaml`):
-
-- `age14skmde…ushfn5uq` — **local** (`k8s/clusters/local/**`)
-- `age1pq10k6q3…6e6xvkczc5p` — **prod**, a post-quantum hybrid key since December 2026 (`k8s/clusters/prod/**`, `k8s/providers/hetzner/**`)
-
-Both keys also wrap files that are not cluster-scoped (`k8s/bases/**/*.enc.yaml`,
-`k8s/bases/bootstrap/*.enc.yaml`), so either key can decrypt those.
+The local cluster uses its own recipient. Production and Hetzner provider
+manifests share a post-quantum hybrid recipient. The fallback rule includes both
+recipients for encrypted YAML outside those areas.
 
 ### Custody recommendations
 
@@ -57,7 +53,9 @@ Both keys also wrap files that are not cluster-scoped (`k8s/bases/**/*.enc.yaml`
 3. **Cold backup:** offline. Two non-trivial options, in order of
    preference:
    - **Hardware-backed Age key via [`age-plugin-yubikey`](https://github.com/str4d/age-plugin-yubikey)** — a YubiKey 5 series generates the X25519 key on-device and never exports it; `.sops.yaml` records the `age1yubikey1…` identity. Loss of the YubiKey = key loss, so always provision *two* (primary + cold backup) and add both as recipients. SOPS supports any number of recipients.
-   - **Printed paper** — `age-keygen` produces a 74-character private key. Print it on an air-gapped printer and store in a safe. Cheap, reliable, slow.
+   - **Printed paper** — print the complete identity on an air-gapped printer and
+     store it in a safe. The production identity starts with
+     `AGE-SECRET-KEY-PQ-1`.
 4. **GitHub Actions secret** (`SOPS_AGE_KEY` in the `prod` environment) —
    set by the maintainer and changed whenever the key rotates. Deploys and a
    rebuild read it. The cluster's own copy, `flux-system/sops-age`, is written
@@ -72,9 +70,11 @@ Skipping a file leaves the retired recipient still wrapped in its data key,
 and any holder of the retired private half can still decrypt that file. The
 gitleaks workflow added in [PR #1616](https://github.com/devantler-tech/platform/pull/1616)
 does not catch this — it's an Age-specific failure mode.
-[runbook.md Scenario 6, step 4](runbook.md) does this for the files
-production reads. For every encrypted file, with one call per file because
-`sops updatekeys` takes a single file:
+The production rotation covers the files Flux reads. For a rotation covering
+all encrypted files, run the command below. It runs `sops updatekeys` once per
+file because older versions such as SOPS v3.8.1 process only the first file
+argument. [Production rotation](runbook.md#scenario-6--sops-age-key-rotation) ·
+[SOPS v3.8.1 source](https://github.com/getsops/sops/blob/v3.8.1/cmd/sops/main.go#L509-L519)
 
 ```sh
 git ls-files '*.enc.yaml' '*.enc.yml' | xargs -n1 sops updatekeys --yes

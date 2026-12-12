@@ -28,6 +28,10 @@ cat >"$bin/age-keygen" <<'EOF'
 #!/usr/bin/env bash
 [[ $# == 2 && $1 == -y ]] || exit 3
 while IFS= read -r line; do
+  if [[ $line == *MALFORMED-FIXTURE ]]; then
+    printf 'age-keygen: rejected identity %s\n' "$line" >&2
+    exit 1
+  fi
   printf 'age1fake%s\n' "$(printf '%s' "$line" | cksum | cut -d' ' -f1)"
 done <"$2"
 EOF
@@ -153,6 +157,9 @@ run_case() { # <name> <expected exit> <expected output pattern> [env...]
     fail "$name: output does not match $pattern"
   }
   ! grep -q 'SECRET-KEY' "$out" || fail "$name: printed an identity"
+  if [[ $want == 2 ]]; then
+    [[ $(grep -c '^FLUX_SOPS_KEY=UNVERIFIED ' "$out") == 1 ]] || fail "$name: expected one failure summary"
+  fi
   last_state=$state
 }
 
@@ -199,6 +206,8 @@ reset_files
 # The refused line holds an identity, so printing it would fail the leak check.
 run_case foreign-line 2 'stage=keys$' SOPS_AGE_KEY="$(printf '%s\n  %s\n' "$old_key" "$new_key")"
 ! grep -q replace "$last_state/calls" || fail "foreign-line: wrote the Secret"
+run_case malformed-identity 2 'stage=keys$' SOPS_AGE_KEY="$(printf '%s%s' 'AGE-SECRET-KEY-' 'MALFORMED-FIXTURE')"
+! grep -q replace "$last_state/calls" || fail "malformed-identity: wrote the Secret"
 run_case comments-only 2 'stage=keys$' SOPS_AGE_KEY='# nothing here'
 run_case duplicate 2 'stage=keys$' SOPS_AGE_KEY="$(printf '%s\n%s\n' "$old_key" "$old_key")"
 run_case crlf 0 'FLUX_SOPS_KEY=SYNCED' SOPS_AGE_KEY="$(printf '%s\r\n%s\r\n' "$old_key" "$new_key")"
@@ -224,4 +233,4 @@ run_case dependency-waits 0 'FLUX_SOPS_KEY=SYNCED' FAKE_WAITING=infrastructure-c
 run_case still-reconciling 0 'FLUX_SOPS_KEY=SYNCED' FAKE_RECONCILING=apps SYNC_WAIT_SECONDS=60
 run_case dependency-never-ready 2 'stage=decrypt timeout$' FAKE_WAITING=infrastructure-controllers FAKE_POLLS=1000
 
-printf 'PASS: sync-flux-sops-key (%s cases)\n' 28
+printf 'PASS: sync-flux-sops-key (%s cases)\n' 29

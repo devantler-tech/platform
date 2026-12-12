@@ -11,6 +11,7 @@ metadata:
   name: infra-healthchecks-readonly
   namespace: openbao
   annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
     crossplane.io/external-name: infra-healthchecks-readonly
 spec:
   managementPolicies:

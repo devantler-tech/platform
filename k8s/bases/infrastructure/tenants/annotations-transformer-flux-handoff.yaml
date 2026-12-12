@@ -1,0 +1,58 @@
+apiVersion: builtin
+kind: AnnotationsTransformer
+metadata:
+  name: protect-infrastructure-tenant-handoff
+annotations:
+  kustomize.toolkit.fluxcd.io/prune: disabled
+fieldSpecs:
+  - kind: AccessKey
+    path: metadata/annotations
+    create: true
+  - kind: DNSEndpoint
+    path: metadata/annotations
+    create: true
+  - kind: ExternalSecret
+    path: metadata/annotations
+    create: true
+  - kind: Kustomization
+    path: metadata/annotations
+    create: true
+  - kind: Namespace
+    path: metadata/annotations
+    create: true
+  - kind: NetworkPolicy
+    path: metadata/annotations
+    create: true
+  - kind: OCIRepository
+    path: metadata/annotations
+    create: true
+  - kind: Policy
+    path: metadata/annotations
+    create: true
+  - kind: ProviderConfig
+    path: metadata/annotations
+    create: true
+  - kind: PushSecret
+    path: metadata/annotations
+    create: true
+  - kind: Role
+    path: metadata/annotations
+    create: true
+  - kind: RoleBinding
+    path: metadata/annotations
+    create: true
+  - kind: Secret
+    path: metadata/annotations
+    create: true
+  - kind: SecretStore
+    path: metadata/annotations
+    create: true
+  - kind: ServiceAccount
+    path: metadata/annotations
+    create: true
+  - kind: User
+    path: metadata/annotations
+    create: true
+  - kind: UserPolicyAttachment
+    path: metadata/annotations
+    create: true

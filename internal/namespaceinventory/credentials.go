@@ -18,61 +18,16 @@ import (
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
-var credentialPath = regexp.MustCompile(`^/dev/shm/longhorn-namespace-inventory\.[A-Za-z0-9]+/kubeconfig$`)
 var benchmarkCredentialPath = regexp.MustCompile(`^/dev/shm/longhorn-v2\.[A-Za-z0-9]+/kubeconfig$`)
 var sourcePattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 var runPattern = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 var cnpgNameRecoveryPattern = regexp.MustCompile(`^(recover-(?:umami|wedding|provider-cnpg)-standby-name):((?:umami|wedding|customer-identity|business-site-portal)-db)-[1-9][0-9]*:([1-9][0-9]{0,18}):[0-9a-f]{40}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:[1-9][0-9]{0,18}:[0-9a-f]{40}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::[1-9][0-9]{0,18})?$`)
 
-// Dispatch is the verified source commit and run of a protected observation.
-type Dispatch struct{ Source, Run string }
-
-// AuthorizeProtectedDispatch accepts only the confirmed first attempt of the
-// observation workflow on main, on a GitHub-hosted runner.
-func AuthorizeProtectedDispatch(getenv func(string) string) (Dispatch, error) {
-	for key, want := range map[string]string{
-		"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
-		"GITHUB_REPOSITORY": "devantler-tech/platform", "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ENVIRONMENT": "github-hosted",
-		"GITHUB_WORKFLOW_REF":        "devantler-tech/platform/.github/workflows/observe-longhorn-namespace-inventory.yaml@refs/heads/main",
-		"LONGHORN_NAMESPACE_CONFIRM": "observe-longhorn-namespace-inventory",
-	} {
-		if getenv(key) != want {
-			return Dispatch{}, errors.New("protected namespace observation dispatch is unverified")
-		}
-	}
-	if !sourcePattern.MatchString(getenv("GITHUB_SHA")) || !runPattern.MatchString(getenv("GITHUB_RUN_ID")) {
-		return Dispatch{}, errors.New("namespace observation source and run are required")
-	}
-	return Dispatch{getenv("GITHUB_SHA"), getenv("GITHUB_RUN_ID")}, nil
-}
-
-// LoadProtectedClient reads only the private memory-backed credential created
-// by the confirmed first-attempt workflow. It never loads an ambient context,
-// credential file named by kubeconfig content, or authentication plugin.
-func LoadProtectedClient(getenv func(string) string) (*http.Client, *url.URL, error) {
-	if _, err := AuthorizeProtectedDispatch(getenv); err != nil {
-		return nil, nil, err
-	}
-	path := getenv("KUBECONFIG")
-	if !credentialPath.MatchString(path) || filepath.Clean(path) != path {
-		return nil, nil, errors.New("fixed memory-backed kubeconfig is required")
-	}
-	raw, err := readPrivateKubeconfig(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	config, err := clientcmd.Load(raw)
-	if err != nil {
-		return nil, nil, errors.New("protected kubeconfig could not be decoded")
-	}
-	return newProductionClient(config)
-}
-
 var emailRecoveryCredentialPath = regexp.MustCompile(`^/dev/shm/email-data-recovery\.[A-Za-z0-9]+/kubeconfig$`)
 
 // LoadEmailRecoveryClient reads only the private memory-backed credential of
-// the confirmed first-attempt Email recovery dispatch. It shares credential
-// validation, never authorization, with the benchmark observer.
+// the confirmed first-attempt Email recovery dispatch. It validates the
+// dispatch before loading its explicitly scoped client configuration.
 func LoadEmailRecoveryClient(getenv func(string) string) (*http.Client, *url.URL, error) {
 	for key, want := range map[string]string{
 		"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
@@ -131,6 +86,18 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		if fields == nil || fields[1] != originalRun || originalRun == getenv("GITHUB_RUN_ID") {
 			return nil, nil, errors.New("protected OpenBao stage retirement admission dispatch is unverified")
 		}
+	case getenv("LONGHORN_V2_OPERATION") == "replay-openbao-audit":
+		operation, confirmation = "replay-openbao-audit", getenv("LONGHORN_V2_CONFIRM")
+		fields := openBaoAuditReplayConfirm.FindStringSubmatch(confirmation)
+		if originalRun != "" || fields == nil || fields[1] == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected OpenBao audit replay admission dispatch is unverified")
+		}
+	case getenv("LONGHORN_V2_OPERATION") == "recover-openbao-audit-replay":
+		operation, confirmation = "recover-openbao-audit-replay", getenv("LONGHORN_V2_CONFIRM")
+		fields := openBaoAuditRecoveryConfirm.FindStringSubmatch(confirmation)
+		if fields == nil || fields[1] != originalRun || originalRun == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected OpenBao audit replay recovery inventory is unverified")
+		}
 	case getenv("LONGHORN_V2_OPERATION") == "copy-codex-sign-in-v2":
 		operation, confirmation = "copy-codex-sign-in-v2", getenv("LONGHORN_V2_CONFIRM")
 		if originalRun != "" || !codexSignInCopyConfirm.MatchString(confirmation) {
@@ -146,6 +113,17 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		fields := pattern.FindStringSubmatch(confirmation)
 		if originalRun != "" || fields == nil || fields[1] == getenv("GITHUB_RUN_ID") {
 			return nil, nil, errors.New("protected FleetDM admission dispatch is unverified")
+		}
+	case getenv("LONGHORN_V2_OPERATION") == "migrate-coroot-clickhouse-v2":
+		operation, confirmation = "migrate-coroot-clickhouse-v2", getenv("LONGHORN_V2_CONFIRM")
+		if originalRun != "" || !clickHouseCutoverConfirm.MatchString(confirmation) {
+			return nil, nil, errors.New("protected ClickHouse admission dispatch is unverified")
+		}
+	case getenv("LONGHORN_V2_OPERATION") == "resume-coroot-clickhouse-v2":
+		operation, confirmation = "resume-coroot-clickhouse-v2", getenv("LONGHORN_V2_CONFIRM")
+		fields := clickHouseResumeConfirm.FindStringSubmatch(confirmation)
+		if originalRun != "" || fields == nil || fields[1] == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected ClickHouse admission dispatch is unverified")
 		}
 	case originalRun != "":
 		if !runPattern.MatchString(originalRun) || originalRun == getenv("GITHUB_RUN_ID") {
@@ -218,10 +196,16 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		}
 	case "migrate-coroot-keeper-v2":
 		scope = directKeeperCreate
+	case "migrate-coroot-clickhouse-v2", "resume-coroot-clickhouse-v2":
+		scope = directClickHouseCreate
 	case "migrate-openbao-v2-pair", "resume-openbao-v2-pair":
 		scope = directOpenBaoCreate
 	case "retire-openbao-stage":
 		scope = directOpenBaoStageRetirement
+	case "replay-openbao-audit":
+		scope = directCreateScope(openBaoAuditReplayScopePrefix + getenv("GITHUB_RUN_ID"))
+	case "recover-openbao-audit-replay":
+		scope = directOpenBaoAuditRecoveryRead
 	case "copy-codex-sign-in-v2":
 		scope = directCodexSignInCopy
 	case "migrate-fleetdm-mysql-v2", "resume-fleetdm-mysql-v2":
@@ -291,23 +275,33 @@ func newProductionClient(raw *clientcmdapi.Config) (*http.Client, *url.URL, erro
 
 type directCreateScope string
 
+const directClickHouseCreate directCreateScope = "clickhouse"
+
 const (
-	directReclaimCreate          directCreateScope = "reclaim"
-	directUmamiCreate            directCreateScope = "umami"
-	directWeddingCreate          directCreateScope = "wedding-app"
-	directKeeperCreate           directCreateScope = "keeper"
-	directIdentityCreate         directCreateScope = "customer-identity"
-	directPortalCreate           directCreateScope = "business-site"
-	directOpenBaoCreate          directCreateScope = "openbao"
-	directOpenBaoStageRetirement directCreateScope = "openbao-stage-retirement"
-	directCodexSignInCopy        directCreateScope = "codex-sign-in"
-	directFleetDMCreate          directCreateScope = "fleetdm"
+	directReclaimCreate            directCreateScope = "reclaim"
+	directUmamiCreate              directCreateScope = "umami"
+	directWeddingCreate            directCreateScope = "wedding-app"
+	directKeeperCreate             directCreateScope = "keeper"
+	directIdentityCreate           directCreateScope = "customer-identity"
+	directPortalCreate             directCreateScope = "business-site"
+	directOpenBaoCreate            directCreateScope = "openbao"
+	directOpenBaoStageRetirement   directCreateScope = "openbao-stage-retirement"
+	directCodexSignInCopy          directCreateScope = "codex-sign-in"
+	directFleetDMCreate            directCreateScope = "fleetdm"
+	directOpenBaoAuditRecoveryRead directCreateScope = "openbao-audit-recovery-read"
 )
 
 var corootKeeperCutoverConfirm = regexp.MustCompile(`^migrate-coroot-keeper-v2:[0-2]:[a-f0-9]{64}$`)
+var clickHouseCutoverConfirm = regexp.MustCompile(`^migrate-coroot-clickhouse-v2:[01]:[a-f0-9]{64}$`)
+var clickHouseResumeConfirm = regexp.MustCompile(`^resume-coroot-clickhouse-v2:[01]:[a-f0-9]{64}:([1-9][0-9]{0,18})$`)
 var openBaoPairCutoverConfirm = regexp.MustCompile(`^migrate-openbao-v2-pair:openbao-[0-2]:[a-f0-9]{64}(?::([1-9][0-9]{0,18}))?$`)
 var openBaoPairResumeConfirm = regexp.MustCompile(`^resume-openbao-v2-pair:openbao-[0-2]:[a-f0-9]{64}:([1-9][0-9]{0,18})$`)
 var openBaoStageRetirementConfirm = regexp.MustCompile(`^retire-openbao-stage:openbao-[0-2]:([1-9][0-9]{0,18}):(data|audit)$`)
+var openBaoAuditReplayConfirm = regexp.MustCompile(`^replay-openbao-audit:openbao-[0-2]:([1-9][0-9]{0,18}):[a-f0-9]{64}$`)
+var openBaoAuditRecoveryConfirm = regexp.MustCompile(`^recover-openbao-audit-replay:([1-9][0-9]{0,18}):[a-f0-9]{40}:[a-f0-9]{64}$`)
+
+const openBaoAuditReplayScopePrefix = "openbao-audit-replay:"
+
 var openBaoStageReclaimPV = regexp.MustCompile(`^/api/v1/persistentvolumes/pvc-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
 var codexSignInCopyConfirm = regexp.MustCompile(`^copy-codex-sign-in-v2:[a-f0-9]{64}:prod-worker-[123]$`)
 var fleetDMCutoverConfirm = regexp.MustCompile(`^migrate-fleetdm-mysql-v2:([1-9][0-9]{0,18}):[a-f0-9]{40}:[a-f0-9]{64}$`)
@@ -397,7 +391,7 @@ func (scope directCreateScope) permits(path string) bool {
 	case directUmamiCreate, directWeddingCreate, directIdentityCreate, directPortalCreate:
 		base := "/api/v1/namespaces/" + string(scope)
 		return path == base+"/pods" || path == base+"/persistentvolumeclaims" || path == "/apis/batch/v1/namespaces/"+string(scope)+"/jobs"
-	case directKeeperCreate:
+	case directKeeperCreate, directClickHouseCreate:
 		return path == "/api/v1/namespaces/observability/pods" || path == "/api/v1/namespaces/observability/persistentvolumeclaims"
 	case directOpenBaoCreate:
 		return path == "/api/v1/namespaces/openbao/pods" || path == "/api/v1/namespaces/openbao/persistentvolumeclaims"
@@ -408,7 +402,8 @@ func (scope directCreateScope) permits(path string) bool {
 	case directFleetDMCreate:
 		return path == "/api/v1/namespaces/fleetdm/pods" || path == "/api/v1/namespaces/fleetdm/persistentvolumeclaims"
 	default:
-		return false
+		run, audit := strings.CutPrefix(string(scope), openBaoAuditReplayScopePrefix)
+		return audit && runPattern.MatchString(run) && path == "/api/v1/namespaces/openbao-audit-restore-"+run+"/pods"
 	}
 }
 

@@ -9,6 +9,7 @@ metadata:
   name: healthchecks
   namespace: openbao
   annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
     crossplane.io/external-name: auth/kubernetes/role/healthchecks
 spec:
   managementPolicies:

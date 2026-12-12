@@ -48,10 +48,9 @@ yq -N -o=json '.' "$workflow" |
     (.on | keys) == ["schedule", "workflow_dispatch"]
     and [.on.schedule[].cron] == ["17 5 * * *"]
     and .on.workflow_dispatch == null
+    and (.jobs | keys) == ["smoke"]
     and .jobs.smoke.permissions == {"contents":"read","id-token":"write"}
-    and (.jobs.smoke.if | contains("github.ref == '\''refs/heads/main'\''"))
-    and (.jobs.smoke.if | endswith("github.event_name == '\''workflow_dispatch'\''"))
-    and (.jobs["native-smoke"].if | endswith("github.event_name == '\''schedule'\''"))
+    and .jobs.smoke.if == "github.repository == '\''devantler-tech/platform'\'' && github.ref == '\''refs/heads/main'\''"
     and ([.jobs.smoke.steps[].run? | select(. != null)] | any(contains("run-github-broker-e2e.sh")))
     and ([.jobs.smoke.steps[] | select(.run == "kind delete cluster --name platform-testkube") | .if] == ["always()"])
   ' >/dev/null

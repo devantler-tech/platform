@@ -114,12 +114,6 @@ expected_rules='[{"group":"gateway.networking.k8s.io","resource":"httproutes","o
 selector_values="$(yq -r '.spec.matchConstraints.namespaceSelector.matchExpressions[] | select(.key == "app.kubernetes.io/managed-by") | .values[]' "${policy}" | sort | tr '\n' ' ')"
 [ "${selector_values}" = "kro ksail " ] ||
   fail "restrict-tenant-route-hostnames must select namespaces managed by ksail or kro (found: '${selector_values}')"
-for tenant in wedding-app ascoachingogvaner; do
-  namespace_file="${repo_root}/k8s/bases/apps/${tenant}/namespace.yaml"
-  owner="$(yq -r '.metadata.labels."app.kubernetes.io/managed-by" // ""' "${namespace_file}")"
-  [ "${owner}" = "ksail" ] ||
-    fail "${namespace_file} must carry app.kubernetes.io/managed-by: ksail or its routes escape restrict-tenant-route-hostnames (found: '${owner}')"
-done
 
 # Homepage must remain attached only to the shared Gateway's HTTPS port while
 # its listener name changes. A name-only parent would lose the apex route when
@@ -129,6 +123,14 @@ done
 apps_render="${workdir}/apps.yaml"
 kubectl kustomize "${repo_root}/k8s/providers/hetzner/apps" >"${apps_render}" 2>"${workdir}/apps.err" ||
   fail "prod apps overlay failed to build: $(tail -5 "${workdir}/apps.err")"
+for tenant in wedding-app ascoachingogvaner; do
+  owner="$(TENANT="${tenant}" yq -N -r '
+    select(.kind == "Namespace" and .metadata.name == strenv(TENANT)) |
+    .metadata.labels."app.kubernetes.io/managed-by" // ""
+  ' "${apps_render}")"
+  [ "${owner}" = "ksail" ] ||
+    fail "production Namespace ${tenant} must carry app.kubernetes.io/managed-by: ksail for restrict-tenant-route-hostnames (found: '${owner}')"
+done
 for route_input in "${repo_root}/k8s/bases/apps/homepage/http-route.yaml" "${apps_render}"; do
   homepage_count="$(yq -o=json -I=0 'select(.kind == "HTTPRoute" and .metadata.namespace == "homepage" and .metadata.name == "homepage")' "${route_input}" | jq -s 'length')"
   [ "${homepage_count}" = 1 ] || fail "expected exactly one Homepage route in ${route_input}"

@@ -1,6 +1,6 @@
 ---
 # Applied by the production-only `platform-health` Flux Kustomization
-# (k8s/clusters/prod/flux-kustomization-platform-health.yaml), which exists to
+# (k8s/clusters/prod/flux-kustomization-apps-platform-health.yaml), which exists to
 # health-check objects other layers own. The layer carries one inert ConfigMap
 # that records what it checks.
 apiVersion: kustomize.config.k8s.io/v1beta1

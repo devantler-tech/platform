@@ -80,6 +80,8 @@ kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure 9f1a9d87
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-controllers d2b7e76954a7df66518effb07e2bff49fe0ddcda30a3247fde927b6a3652e434
 
+kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-tenants 2d3c7eddbd6cee598675358b846ec06b09ba562e9054c3c9ada493a215667f7b
+
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-daemonset 3a8fd7f2958d7f002cf566c616d54b21750f030a6c87f722733e5fd10f829331
 
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-deployment 83527cea55b7f0d7500c7816717257b3cf8f619175a13174791d4eb020795a35
@@ -332,7 +334,7 @@ rbac.authorization.k8s.io/v1|Role|world-at-ruin|world-at-ruin-zone-trial-operato
 
 v1|ConfigMap|flux-system|variables-base a9f4c9e73f374bf0179d7ad880d7bec3f72f6ff6011cdea7b69f39f0080fe3f2
 
-v1|ConfigMap|flux-system|variables-cluster 9da80569522498a8ff83bf6603c468beb70554aa0583f862b53d5400f2e5d511
+v1|ConfigMap|flux-system|variables-cluster da6ff867bb240ddb3ae7936ad3e0b0e10ace592dbd3e233ebcea101b431ff349
 
 v1|Secret|flux-system|variables-cluster 53181e7a9689698c4a8835b5219ad7fdb4550fa345a2e5683b11900846679b95
 

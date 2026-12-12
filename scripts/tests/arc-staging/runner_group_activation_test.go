@@ -68,7 +68,7 @@ func TestActivatedRunnerGroupKeepsSyncExporterCoverage(t *testing.T) {
 }
 
 func TestARCResourceIsExplicitlyActivated(t *testing.T) {
-	const component = "k8s/providers/hetzner/infrastructure/crossplane/"
+	const component = "k8s/bases/infrastructure/crossplane/"
 	policy := readYAML(t, component+arcActivationFile)
 	resources := field(t, readYAML(t, component+"kustomization.yaml"), "resources").([]any)
 	if err := validateARCActivation(policy, resources); err != nil {

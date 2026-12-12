@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -12,18 +13,29 @@ import (
 
 const rustFSStageOperation = "stage-rustfs-v2"
 
-func authorizeRustFSStage(getenv func(string) string) (string, error) {
-	raw := getenv("LONGHORN_V2_CONFIRM")
-	digest, ok := strings.CutPrefix(raw, rustFSStageOperation+":")
-	if !ok || !retentionDigest.MatchString(digest) || getenv("LONGHORN_V2_OPERATION") != rustFSStageOperation ||
-		getenv("LONGHORN_V2_NODE") != "" || getenv("LONGHORN_V2_DATABASE") != "" {
-		return "", errRustFSStage
-	}
-	return digest, authorizeWorkflow(getenv, raw)
+type rustFSStageInput struct {
+	Source, DispatchSource, AppliedDigest, Confirmation string
 }
 
-func runRustFSStage(ctx context.Context, c client, run, source, confirmation string) error {
-	if c.context != "admin@prod" || !validBenchmarkOwner(run, source) || !retentionDigest.MatchString(confirmation) {
+func authorizeRustFSStage(getenv func(string) string) (rustFSStageInput, error) {
+	raw := getenv("LONGHORN_V2_CONFIRM")
+	confirmation, ok := strings.CutPrefix(raw, rustFSStageOperation+":")
+	run, dispatch := getenv("GITHUB_RUN_ID"), getenv("GITHUB_SHA")
+	source, digest := getenv("LONGHORN_RUSTFS_STAGE_SOURCE"), getenv("LONGHORN_RUSTFS_STAGE_DIGEST")
+	if !ok || !retentionDigest.MatchString(confirmation) || getenv("LONGHORN_V2_OPERATION") != rustFSStageOperation ||
+		getenv("LONGHORN_V2_NODE") != "" || getenv("LONGHORN_V2_DATABASE") != "" ||
+		!validBenchmarkOwner(run, source) || !validBenchmarkOwner(run, dispatch) || !validFleetDMAppliedDigest(digest) {
+		return rustFSStageInput{}, fmt.Errorf("RustFS staging inputs: %w", errRustFSStage)
+	}
+	input := rustFSStageInput{Source: source, AppliedDigest: digest, Confirmation: confirmation}
+	if dispatch != source {
+		input.DispatchSource = dispatch
+	}
+	return input, authorizeWorkflow(getenv, raw)
+}
+
+func runRustFSStage(ctx context.Context, c client, run string, input rustFSStageInput) error {
+	if c.context != "admin@prod" || !validBenchmarkOwner(run, input.Source) || !retentionDigest.MatchString(input.Confirmation) {
 		return errRustFSStage
 	}
 	ctx, cancel := context.WithTimeout(ctx, 16*time.Minute)
@@ -31,16 +43,23 @@ func runRustFSStage(ctx context.Context, c client, run, source, confirmation str
 	if err := verifyLonghornV2RetainClass(ctx, c); err != nil {
 		return err
 	}
-	current, digest, err := observeRustFS(ctx, c, source)
-	if err != nil || digest != confirmation {
-		return errors.Join(err, errRustFSStage)
+	current, digest, err := observeRustFS(ctx, c, input.Source)
+	if err != nil {
+		return fmt.Errorf("RustFS staging source observation: %w", errors.Join(err, errRustFSStage))
+	}
+	if digest != input.Confirmation {
+		return fmt.Errorf("RustFS staging source observation differs from the confirmation: %w", errRustFSStage)
+	}
+	if err := c.verifyStorageMigrationRelease(ctx, input.AppliedDigest); err != nil {
+		return err
 	}
 	initial := rustFSStageRecord{
-		Run: run, Source: source, AttemptRun: run, AttemptSource: source, Confirmation: confirmation,
+		Run: run, Source: input.Source, AttemptRun: run, AttemptSource: input.Source,
+		AttemptDispatchSource: input.DispatchSource, Confirmation: input.Confirmation,
 		Original: current.Claim, OriginalPV: current.PV, OriginalVolume: current.Volume,
 	}
 	if err := c.openRustFSStage(ctx, initial, current.Node); err != nil {
-		return err
+		return fmt.Errorf("RustFS staging reservation: %w", err)
 	}
 	for range 6 {
 		cm, err := c.get(ctx, "configmap", "longhorn-system", rustFSStageRecordName, false)
@@ -48,15 +67,16 @@ func runRustFSStage(ctx context.Context, c client, run, source, confirmation str
 			return err
 		}
 		record, err := readRustFSStageRecord(cm)
-		if err != nil || record.AttemptRun != run || record.AttemptSource != source || record.Confirmation != confirmation {
+		if err != nil || record.AttemptRun != run || record.AttemptSource != input.Source ||
+			record.AttemptDispatchSource != input.DispatchSource || record.Confirmation != input.Confirmation {
 			return errors.Join(err, errRustFSStage)
 		}
 		if record.Detached {
 			if err := c.verifyRustFSStageDetached(ctx, record); err != nil {
 				return err
 			}
-			after, observed, err := observeRustFS(ctx, c, source)
-			if err != nil || after != current || observed != confirmation {
+			after, observed, err := observeRustFS(ctx, c, input.Source)
+			if err != nil || after != current || observed != input.Confirmation {
 				return errors.Join(err, errRustFSStage)
 			}
 			return nil
@@ -76,13 +96,13 @@ func (c client) openRustFSStage(ctx context.Context, initial rustFSStageRecord, 
 	if cm == nil {
 		claim, err := c.get(ctx, "persistentvolumeclaim", rustFSNamespace, rustFSTarget, true)
 		if err != nil || claim != nil {
-			return errors.Join(err, errRustFSStage)
+			return fmt.Errorf("the staging claim is not proven absent: %w", errors.Join(err, errRustFSStage))
 		}
 		size := rustFSSize
 		activation := temporaryV2Activation{c: c, source: initial.Source, owner: initial.Run, pools: c.inventoryPools}
 		capacity, err := activation.observeRecoveryStorage(ctx, &size)
 		if err != nil || len(capacity.Disks) != 3 {
-			return errors.Join(err, errRustFSStage)
+			return fmt.Errorf("the three staging disks are unverified: %w", errors.Join(err, errRustFSStage))
 		}
 		initial.Node = capacity.Disks[0].Node
 		if slices.ContainsFunc(capacity.Disks, func(d cnpgRecoveryDiskBinding) bool { return d.Node == currentNode }) {
@@ -96,13 +116,13 @@ func (c client) openRustFSStage(ctx context.Context, initial rustFSStageRecord, 
 		}
 		desired, err := initial.object()
 		if err != nil {
-			return err
+			return fmt.Errorf("the staging journal input is unverified: %w", err)
 		}
 		_, writeErr := c.create(ctx, initial.Source, desired)
 		seen, err := c.get(ctx, "configmap", "longhorn-system", rustFSStageRecordName, false)
 		stored, decodeErr := readRustFSStageRecord(seen)
 		if err != nil || decodeErr != nil || stored != initial {
-			return errors.Join(err, decodeErr, writeErr, errRustFSStage)
+			return fmt.Errorf("the staging journal was not read back exactly: %w", errors.Join(err, decodeErr, writeErr, errRustFSStage))
 		}
 		return nil
 	}
@@ -111,9 +131,9 @@ func (c client) openRustFSStage(ctx context.Context, initial rustFSStageRecord, 
 		record.OriginalVolume != initial.OriginalVolume || record.AttemptRun == initial.Run {
 		return errors.Join(err, errRustFSStage)
 	}
-	previous, err := previousMigrationRun(ctx, c, record.AttemptRun, record.AttemptSource)
-	if err != nil {
-		return err
+	previous, err := previousMigrationRun(ctx, c, record.AttemptRun, record.workflowSource())
+	if err != nil || text(previous, "path") != ".github/workflows/prepare-longhorn-v2-node.yaml" {
+		return errors.Join(err, errRustFSStage)
 	}
 	switch text(previous, "conclusion") {
 	case "failure", "cancelled", "timed_out":
@@ -138,6 +158,7 @@ func (c client) openRustFSStage(ctx context.Context, initial rustFSStageRecord, 
 		}
 	}
 	next.AttemptRun, next.AttemptSource = initial.Run, initial.Source
+	next.AttemptDispatchSource = initial.AttemptDispatchSource
 	next.Confirmation = initial.Confirmation
 	return c.writeRustFSStage(ctx, cm, record, next)
 }
@@ -180,6 +201,9 @@ func (c client) advanceRustFSStage(ctx context.Context, cm object, record rustFS
 	capacity, err := activation.observeRecoveryStorage(ctx, reservation)
 	if err != nil {
 		return err
+	}
+	if !slices.ContainsFunc(capacity.Disks, func(d cnpgRecoveryDiskBinding) bool { return d.Node == record.Node }) {
+		return fmt.Errorf("the recorded staging worker is no longer enrolled: %w", errRustFSStage)
 	}
 	if err := verifyKeeperCopyHostname(ctx, c, record.Node); err != nil {
 		return err
@@ -262,12 +286,19 @@ func (c client) verifyRustFSStageAdmission(ctx context.Context, record rustFSSta
 		return err
 	}
 	raw, err := c.kubectl(ctx, body, "create", "--filename=/dev/stdin", "--dry-run=server", "--output=json")
+	if err != nil {
+		return fmt.Errorf("RustFS staging Pod admission request: %w", errors.Join(err, errRustFSStage))
+	}
 	var admitted object
-	if err != nil || len(raw) > 65536 || json.Unmarshal(raw, &admitted) != nil ||
-		value(admitted, "spec", "nodeName") != nil ||
-		!reflect.DeepEqual(value(admitted, "spec", "nodeSelector"), value(desired, "spec", "nodeSelector")) ||
-		!matchStorageCopyVolumePodShape(admitted, desired, rustFSNamespace, rustFSStageOwner) {
-		return errors.Join(err, errRustFSStage)
+	if len(raw) > 65536 || json.Unmarshal(raw, &admitted) != nil {
+		return fmt.Errorf("RustFS staging Pod admission returned invalid JSON: %w", errRustFSStage)
+	}
+	if value(admitted, "spec", "nodeName") != nil ||
+		!reflect.DeepEqual(value(admitted, "spec", "nodeSelector"), value(desired, "spec", "nodeSelector")) {
+		return fmt.Errorf("RustFS staging Pod admission changed the node placement: %w", errRustFSStage)
+	}
+	if field := storageCopyVolumePodShapeMismatch(admitted, desired, rustFSNamespace, rustFSStageOwner); field != "" {
+		return fmt.Errorf("RustFS staging Pod admission changed %s: %w", field, errRustFSStage)
 	}
 	return nil
 }

@@ -39,7 +39,7 @@ spec:
   # Two replicas with the PDB keep one broker serving through a node drain.
   # Without its App keys (placeholders after a rebuild from an empty OpenBao)
   # octo-sts cannot start; this Deployment is applied by its own Flux
-  # Kustomization (k8s/clusters/prod/flux-kustomization-github-broker.yaml) so
+  # Kustomization (k8s/clusters/prod/flux-kustomization-apps-github-broker.yaml) so
   # that never gates `apps`.
   replicas: 2
   strategy:

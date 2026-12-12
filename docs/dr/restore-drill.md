@@ -244,6 +244,23 @@ disabled and policies scoped to a dedicated sign-in probe in the restore
 namespace. Those policies cover only the fixture gateway, broker, and identity
 listener. The existing denial probe retains its separate identity and access.
 
+The protected paired restore workflow can include removal replay when supplied
+with a signed portal release containing the fixture seeder and both approved
+bucket digests. Each digest is the SHA-256 of the account ID, a slash, and the
+bucket name. Confirm in the storage provider's inventory that the control
+bucket exists, is in the same EU account, is separate from the rehearsal
+journal, and is approved for the probe. Record its name as `controlBucket`
+in the private rehearsal custody before dispatch.
+
+The workflow records the fictional removal and discards the writer projection.
+With the same reader credential it will use for replay, it reads and
+authenticates the fictional registration, then requires explicit access
+denials for a conditional write to that registration and a zero-result list
+request against the control bucket. The write condition cannot match the
+record that was read. Replay proceeds only after these checks pass. The
+workflow checks both fictional customers' sign-in outcomes and reseals the
+isolated routes before cleanup.
+
 Account removal activation requires the protected replay, registered deletion
 journal and verified sign-in after the hold is lifted.
 
