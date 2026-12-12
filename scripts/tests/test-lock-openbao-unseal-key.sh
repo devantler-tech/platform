@@ -320,9 +320,14 @@ expect 0 'object=openbao-unseal/99991231-235959\.age state=stored$' 'a lock in t
 
 # The recipient committed for production must pass the lock's own check, or
 # every lock and open in production would stop at stage=configuration.
+# An empty bucket keeps the clock cases above out of it.
 committed=$(sed -n 's/^  openbao_recovery_recipient: *//p' "$root_dir/k8s/clusters/prod/bootstrap/config-map.yaml")
+rm -rf "$fake/bucket/openbao-unseal"
+mkdir -p "$fake/bucket/openbao-unseal"
 write_config "$endpoint" platform-recovery "$committed"
 identity_recipient="$committed" run FAKE_UNSEAL="$key_a"
-expect 0 'state=(stored|unchanged)$' 'the committed production recovery recipient must pass the lock'
+expect 0 'state=stored$' 'the committed production recovery recipient must pass the lock'
+[[ $(head -n 1 "$(find "$fake/bucket/openbao-unseal" -type f)") == "$committed" ]] ||
+  fail 'the copy must be locked to the committed production recipient'
 
 printf '%s\n' 'OpenBao unseal key lock controls passed.'
