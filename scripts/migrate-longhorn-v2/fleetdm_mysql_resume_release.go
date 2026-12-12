@@ -34,7 +34,7 @@ func (c client) verifyFleetDMResumeRelease(ctx context.Context, digest string) e
 		{"flux-system", "./clusters/prod"}, {"bootstrap", "clusters/prod/bootstrap"},
 		{"infrastructure-controllers", "providers/hetzner/infrastructure/controllers"},
 		{"infrastructure", "providers/hetzner/infrastructure"},
-		{"platform-health", "providers/hetzner/health"},
+		{"apps-platform-health", "providers/hetzner/health"},
 		{"infrastructure-tests", "providers/hetzner/infrastructure/tests"},
 	}
 	for _, spec := range roots {

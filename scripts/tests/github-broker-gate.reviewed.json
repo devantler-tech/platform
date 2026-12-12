@@ -13,13 +13,24 @@
       "spec": {
         "forProvider": {
           "backend": "kubernetes",
-          "boundServiceAccountNames": ["github-broker"],
-          "boundServiceAccountNamespaces": ["github-broker"],
+          "boundServiceAccountNames": [
+            "github-broker"
+          ],
+          "boundServiceAccountNamespaces": [
+            "github-broker"
+          ],
           "roleName": "github-broker",
-          "tokenPolicies": ["infra-github-broker"],
+          "tokenPolicies": [
+            "infra-github-broker"
+          ],
           "tokenTtl": 3600
         },
-        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
+        "managementPolicies": [
+          "Observe",
+          "Create",
+          "Update",
+          "LateInitialize"
+        ],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -98,7 +109,9 @@
         },
         "ingress": [
           {
-            "fromEntities": ["ingress"],
+            "fromEntities": [
+              "ingress"
+            ],
             "toPorts": [
               {
                 "ports": [
@@ -178,7 +191,9 @@
         "namespace": "github-broker"
       },
       "spec": {
-        "hostnames": ["sts.${domain}"],
+        "hostnames": [
+          "sts.${domain}"
+        ],
         "parentRefs": [
           {
             "name": "platform",
@@ -197,7 +212,9 @@
             "filters": [
               {
                 "requestHeaderModifier": {
-                  "remove": ["Cookie"]
+                  "remove": [
+                    "Cookie"
+                  ]
                 },
                 "type": "RequestHeaderModifier"
               },
@@ -248,7 +265,10 @@
       },
       "spec": {
         "podSelector": {},
-        "policyTypes": ["Ingress", "Egress"]
+        "policyTypes": [
+          "Ingress",
+          "Egress"
+        ]
       }
     },
     {
@@ -283,7 +303,12 @@
           "name": "infra-github-broker",
           "policy": "path \"secret/data/infrastructure/github/apps/botantler-1\" {\n  capabilities = [\"read\"]\n}\npath \"secret/data/infrastructure/github/apps/botantler-2\" {\n  capabilities = [\"read\"]\n}\n"
         },
-        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
+        "managementPolicies": [
+          "Observe",
+          "Create",
+          "Update",
+          "LateInitialize"
+        ],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -391,13 +416,13 @@
         "annotations": {
           "ksail.devantler.tech/reconcile-exclude": "true"
         },
-        "name": "github-broker",
+        "name": "apps-github-credentials",
         "namespace": "flux-system"
       },
       "spec": {
         "deletionPolicy": "Orphan",
         "force": false,
-        "path": "providers/hetzner/apps/github-broker/server",
+        "path": "providers/hetzner/apps/github-credentials",
         "postBuild": {
           "substituteFrom": [
             {
@@ -730,7 +755,9 @@
                 "securityContext": {
                   "allowPrivilegeEscalation": false,
                   "capabilities": {
-                    "drop": ["ALL"]
+                    "drop": [
+                      "ALL"
+                    ]
                   },
                   "privileged": false,
                   "readOnlyRootFilesystem": true,
@@ -824,7 +851,9 @@
                 "securityContext": {
                   "allowPrivilegeEscalation": false,
                   "capabilities": {
-                    "drop": ["ALL"]
+                    "drop": [
+                      "ALL"
+                    ]
                   },
                   "privileged": false,
                   "readOnlyRootFilesystem": true,

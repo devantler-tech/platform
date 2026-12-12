@@ -19,6 +19,8 @@ resources:
   # The GitHub token broker (octo-sts, devantler-tech/monorepo ADR 0020): a
   # third-party app, so production only (ADR 0016).
   - github-broker/
+  # Infrastructure waits for Testkube's authenticated database readiness Job.
+  - testkube/
   # Prod-only tenant: the Anthropic organization (workspaces, service accounts
   # and federation), declared in devantler-tech/anthropic and reconciled by
   # provider-anthropic, whose CRDs the infrastructure layer installs

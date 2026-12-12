@@ -35,14 +35,15 @@ import (
 )
 
 const (
-	k8s      = "../../../k8s/"
-	apps     = k8s + "providers/hetzner/apps/"
-	agents   = k8s + "providers/hetzner/infrastructure/agents/"
-	infra    = k8s + "providers/hetzner/infrastructure/"
-	leaf     = k8s + "providers/hetzner/github-tokens"
-	token    = "ghs_ExampleInstallationToken0123456789"
-	identity = "header.broker-identity.ABCXYZ019_-z"
-	apiToken = "header.api-identity.ABCXYZ019_-z"
+	k8s             = "../../../k8s/"
+	apps            = k8s + "providers/hetzner/apps/"
+	agents          = k8s + "providers/hetzner/infrastructure/agents/"
+	infra           = k8s + "providers/hetzner/infrastructure/"
+	leaf            = k8s + "providers/hetzner/github-tokens"
+	credentialStage = "apps-github-credentials"
+	token           = "ghs_ExampleInstallationToken0123456789"
+	identity        = "header.broker-identity.ABCXYZ019_-z"
+	apiToken        = "header.api-identity.ABCXYZ019_-z"
 	// Both are the same for every workload, in the base.
 	interval, staleAfter = 300, 1500
 )
@@ -613,11 +614,19 @@ func reviewed(t *testing.T) map[string]any {
 	}
 	var layer []map[string]any
 	for _, doc := range build(t, k8s+"clusters/prod") {
-		if doc["kind"] == "Kustomization" && at(t, doc, "metadata", "name") == "github-tokens" {
+		if doc["kind"] == "Kustomization" && at(t, doc, "metadata", "name") == credentialStage {
 			layer = append(layer, doc)
 		}
 	}
-	all := map[string]any{"layer": plain(layer), "applied by the layer": plain(build(t, leaf))}
+	var refreshers []map[string]any
+	if len(layer) == 1 {
+		for _, doc := range build(t, k8s+at(t, layer[0], "spec", "path").(string)) {
+			if at(t, doc, "metadata", "namespace") != "github-broker" {
+				refreshers = append(refreshers, doc)
+			}
+		}
+	}
+	all := map[string]any{"layer": plain(layer), "applied by the layer": plain(refreshers)}
 	for _, w := range workloads {
 		all["filled for "+w.identity] = plain(build(t, w.destination))
 	}
@@ -712,10 +721,10 @@ func TestManifests(t *testing.T) {
 		layers++
 		name := at(t, doc, "metadata", "name").(string)
 		depends, err := json.Marshal(doc["spec"].(map[string]any)["dependsOn"])
-		if err != nil || bytes.Contains(depends, []byte("github-tokens")) {
+		if err != nil || bytes.Contains(depends, []byte(credentialStage)) {
 			t.Errorf("%s waits for the refreshers (%v)", name, err)
 		}
-		if name == "github-tokens" {
+		if name == credentialStage {
 			continue
 		}
 		for _, applied := range build(t, k8s+at(t, doc, "spec", "path").(string)) {

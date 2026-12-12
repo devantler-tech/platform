@@ -14,6 +14,5 @@ spec:
     name: flux-system
   dependsOn:
     - name: apps
-    - name: testkube
   wait: true
   prune: true
