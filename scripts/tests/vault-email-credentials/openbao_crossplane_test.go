@@ -492,7 +492,7 @@ func TestJobSignInCommandsFindsEveryCommandOnAManagedMethod(t *testing.T) {
 		"  kubao write auth/oidc/config x=y\n",
 		"  bao auth tune -default-lease-ttl=\"$ttl\" kubernetes/\n",
 		"  bao write auth/kubernetes/config kubernetes_host=\"$KUBERNETES_HOST\"\n",
-		"  BAO_ADDR=\"$(addr 0)\" bao operator unseal \"$TMP_UNSEAL\"\n",
+		"  unseal_pod() { printf '%s' \"$2\" | BAO_ADDR=\"$(addr \"$1\")\" bao write sys/unseal key=- >/dev/null; }\n",
 		"  bao write auth/kubernetes/config x=y # $note\n",
 	} {
 		if found := jobSignInCommands(other, methods); len(found) != 0 {

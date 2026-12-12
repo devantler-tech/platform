@@ -333,6 +333,12 @@ spec:
 
               addr() { echo "http://openbao-$1.openbao-internal:8200"; }
               pod_status() { BAO_ADDR="$(addr "$1")" bao status -format=json 2>/dev/null || true; }
+              # unseal_pod <pod index> <key>: the key goes to `sys/unseal` on
+              # stdin (`key=-`, fed by the shell's builtin printf), so it never
+              # appears as a process argument. `bao operator unseal` cannot do
+              # that: it reads a key only from an argument or a terminal, and
+              # takes `-` as the key itself.
+              unseal_pod() { printf '%s' "$2" | BAO_ADDR="$(addr "$1")" bao write sys/unseal key=- >/dev/null; }
 
               first_member_reachable() {
                 FIRST_STATUS_EXIT=0
@@ -443,7 +449,7 @@ spec:
                   fi
 
                   # 2. Unseal openbao-0 with the temp key and wait for a leader.
-                  BAO_ADDR="$(addr 0)" bao operator unseal "$TMP_UNSEAL" >/dev/null
+                  unseal_pod 0 "$TMP_UNSEAL"
                   TRIES=24
                   until pod_status 0 | grep -q '"ha_mode": "active"'; do
                     TRIES=$((TRIES - 1))
@@ -527,7 +533,7 @@ spec:
                   ALL_UNSEALED=false
                   if echo "$STATUS" | grep -q '"sealed": true'; then
                     echo "Unsealing openbao-$i..."
-                    BAO_ADDR="$(addr "$i")" bao operator unseal "$UNSEAL_KEY" >/dev/null \
+                    unseal_pod "$i" "$UNSEAL_KEY" \
                       || echo "WARNING: unseal of openbao-$i failed (not joined yet, or key mismatch)"
                   else
                     echo "openbao-$i not reachable yet"
