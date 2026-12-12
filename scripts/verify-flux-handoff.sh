@@ -269,6 +269,29 @@ for cohort in "${cohorts[@]}"; do
       --for="jsonpath={.status.lastAppliedRevision}=latest@${PLATFORM_MANIFEST_DIGEST}" --timeout=5m
     kubectl --context admin@prod -n flux-system wait "kustomization/${stage}" --for=condition=Ready --timeout=5m
   fi
+  : >"${work}/handoff-inventories"
+  if [[ "${phase}" == after-reconcile && "${cohort}" == infrastructure-tenants ]]; then
+    # A new owner label can appear before the old Kustomization drops its entry.
+    # Read both settled inventories for this revision alongside other possible owners.
+    revision="latest@${PLATFORM_MANIFEST_DIGEST}"
+    kubectl --context admin@prod -n flux-system wait "kustomization/${previous_owner}" \
+      --for="jsonpath={.status.lastAppliedRevision}=${revision}" --timeout=5m
+    kubectl --context admin@prod -n flux-system wait "kustomization/${previous_owner}" --for=condition=Ready --timeout=5m
+    kubectl --context admin@prod --request-timeout=10s -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io -o json |
+      jq -er --arg revision "${revision}" --arg stage "${stage}" --arg previous "${previous_owner}" '
+        def settled($name):
+          [.items[] | select(.metadata.name == $name)] |
+          length == 1 and all(.[];
+            .metadata.generation as $generation |
+            $generation != null and .metadata.deletionTimestamp == null and
+            .status.observedGeneration == $generation and .status.lastAppliedRevision == $revision and
+            any(.status.conditions[]; .type == "Ready" and .status == "True" and .observedGeneration == $generation) and
+            (.status.inventory.entries | type == "array"));
+        if settled($stage) and settled($previous) then
+          .items[] | .metadata.name as $owner | .status.inventory.entries[]? | [$owner, .id] | @tsv
+        else error("the handoff inventories have not reconciled the deployed revision") end
+      ' >"${work}/handoff-inventories"
+  fi
   kubectl kustomize "${root}/${source}" |
     yq -N -r '[.apiVersion, .kind, (.metadata.namespace // "-"), .metadata.name,
       (.metadata.annotations."kustomize.toolkit.fluxcd.io/prune" // "-")] | @tsv' >"${work}/objects"
@@ -278,8 +301,18 @@ for cohort in "${cohorts[@]}"; do
   }
 
   while IFS=$'\t' read -r version kind namespace name desired_protection; do
-    # The controllers aggregate supplies this annotation to both CRD bundles.
-    if [[ "${cohort}" != agents ]]; then desired_protection=disabled; fi
+    case "${cohort}" in
+      kagent-crds|substrate-crds)
+        # The controllers aggregate supplies this annotation to both CRD bundles.
+        desired_protection=disabled
+        ;;
+      infrastructure-tenants)
+        if [[ "${desired_protection}" != disabled ]]; then
+          printf 'Missing rendered pruning protection for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
+          exit 1
+        fi
+        ;;
+    esac
     resource="$(printf '%s' "${kind}" | tr '[:upper:]' '[:lower:]')"
     group=''
     if [[ "${version}" == */* ]]; then
@@ -354,6 +387,13 @@ for cohort in "${cohorts[@]}"; do
     elif [[ "${protection}" != "${desired_protection}" ]]; then
       printf 'Missing verified pruning protection for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
       exit 1
+    fi
+    if [[ -s "${work}/handoff-inventories" ]]; then
+      owners="$(awk -F '\t' -v id="${inventory_id}" '$2 == id {print $1}' "${work}/handoff-inventories")"
+      if [[ "${owners}" != "${stage}" ]]; then
+        printf 'The Flux inventory owner is not exclusive for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
+        exit 1
+      fi
     fi
     printf '%s\t%s\t%s\t%s\n' "${version}" "${kind}" "${namespace}/${name}" "${uid}" >>"${work}/uids"
   done <"${work}/objects"

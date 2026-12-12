@@ -10,8 +10,8 @@ against the released Coroot image in a disposable fixture.
 
 | Suite | Running system | Trigger |
 | --- | --- | --- |
-| [WebApp HTTP journey](../../k8s/bases/tests/webapp) | A signed WebApp deployed by the real KRO controller in a disposable Kind cluster. The [HTTP suite](../e2e/webapp-smoke.sh) reaches the generated Kubernetes Service and opens the English and Danish company pages. It also checks the health response and the public app's refusal of the private path. | The WebApp job in [required CI](../../.github/workflows/ci.yaml). [Validate Main](../../.github/workflows/validate-main.yaml) reuses the successful report for the same merge-queue revision, and runs its own fixture when a report is unavailable. Run it independently from [WebApp End-to-End Tests](../../.github/workflows/testkube-webapp.yaml). |
-| [Public data product journey](../../k8s/clusters/prod/tests/apps) | A client reads Harbour observations, the KSail release interface, and Publisher Review over the live public routes. The [public HTTP checks](../../k8s/bases/tests/data-product/config-map.yaml) also run between the protected verifier's readiness observations. | The GitOps test layer submits the applied revision to Testkube once it is ready. Run it independently from [Public Data Product End-to-End Tests](../../.github/workflows/testkube.yaml). |
+| [WebApp HTTP journey](../../k8s/bases/apps/tests/webapp) | A signed WebApp deployed by the real KRO controller in a disposable Kind cluster. The [HTTP suite](../e2e/webapp-smoke.sh) reaches the generated Kubernetes Service and opens the English and Danish company pages. It also checks the health response and the public app's refusal of the private path. | The WebApp job in [required CI](../../.github/workflows/ci.yaml). [Validate Main](../../.github/workflows/validate-main.yaml) reuses the successful report for the same merge-queue revision, and runs its own fixture when a report is unavailable. Run it independently from [WebApp End-to-End Tests](../../.github/workflows/testkube-webapp.yaml). |
+| [Public data product journey](../../k8s/providers/hetzner/apps/tests/data-product) | A client reads Harbour observations, the KSail release interface, and Publisher Review over the live public routes. The [public HTTP checks](../../k8s/bases/apps/tests/data-product/config-map.yaml) also run between the protected verifier's readiness observations. | The GitOps test layer submits the applied revision to Testkube once it is ready. Run it independently from [Public Data Product End-to-End Tests](../../.github/workflows/testkube.yaml). |
 
 GitHub Actions verifies the fixture image and starts the disposable cluster.
 The TestWorkflow downloads the selected commit and checks the revision before
@@ -21,18 +21,27 @@ preparation step. The fixture deletes its cluster on exit.
 Download `testkube-webapp-e2e-*` for the tested commit, HTTP verdicts, and
 Testkube output. The report contains verdicts and fixed fixture path names.
 
+Run the [GitHub Broker smoke suite](../../k8s/bases/apps/tests/github-broker)
+manually from its [GitHub Actions entry point](../../.github/workflows/github-broker-smoke.yaml).
+The schedule uses the existing smoke job while the Testkube trial is verified.
+The trial requests a short-lived GitHub OIDC token for the broker after it
+sets up a disposable Testkube runner. The TestWorkflow uses a read-only volume
+for that token, tests exchange and authorization against the live broker, and
+revokes the scoped installation token. The result retains only the checked
+commit and verdicts.
+
 ## Flux test layers
 
-| Test Kustomization | Deployment dependency |
-| --- | --- |
-| `bootstrap-tests` | `bootstrap` |
-| `infrastructure-controllers-tests` | `infrastructure-controllers` |
-| `infrastructure-tests` | `infrastructure` |
-| `apps-tests` | `apps` |
+| Test Kustomization | Deployment dependency | Test overlay |
+| --- | --- | --- |
+| `bootstrap-tests` | `bootstrap` | [Production bootstrap tests](../../k8s/clusters/prod/bootstrap/tests) |
+| `infrastructure-controllers-tests` | `infrastructure-controllers` | [Hetzner controller tests](../../k8s/providers/hetzner/infrastructure/controllers/tests) |
+| `infrastructure-tests` | `infrastructure` | [Hetzner infrastructure tests](../../k8s/providers/hetzner/infrastructure/tests) |
+| `apps-tests` | `apps` | [Hetzner apps tests](../../k8s/providers/hetzner/apps/tests) |
 
-The [prod test overlays](../../k8s/clusters/prod/tests) select the
-[Hetzner test overlays](../../k8s/providers/hetzner/tests). All four wait for
-the private Testkube runner. The three early layers are ready for future suites.
+The [production cluster](../../k8s/clusters/prod) declares the Flux
+Kustomizations alongside the other production layers. All four depend on the
+[Testkube controller](../../k8s/providers/hetzner/infrastructure/controllers/testkube).
 Flux waits for an authenticated PostgreSQL query and the artifact storage
 credentials before starting the runner. The deployment layers keep their
 existing readiness gates.
@@ -48,9 +57,10 @@ selected checkout, and retains the tested commit and verdicts in
 
 ## Add an end-to-end suite
 
-Keep the TestWorkflow in a suite Kustomization under
-[`k8s/bases/tests/`](../../k8s/bases/tests). Include production test content
-in the suite's manifests so it travels in the signed OCI artifact. Add the
-suite to its provider phase and give its automatic execution a single owner.
+Put each suite in a component folder under its owning layer's `tests/`
+directory, such as [`k8s/bases/apps/tests/`](../../k8s/bases/apps/tests).
+The provider or cluster test Kustomization selects the suites it runs.
+Include production test content in the suite's manifests so it travels in the
+signed OCI artifact, and give automatic execution a single owner.
 Use pinned images, descriptive steps, requests, a deadline, and a retained
 result with the tested revision. [Test Workflow best practices](https://docs.testkube.io/articles/test-workflows-best-practices) · [Flux integration](https://docs.testkube.io/articles/flux-integration)

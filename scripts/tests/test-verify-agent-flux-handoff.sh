@@ -16,7 +16,10 @@ revision="latest@${PLATFORM_MANIFEST_DIGEST}"
 pruning='{kustomize.toolkit.fluxcd.io/prune: disabled}'
 case "${1}" in
   kustomize)
-    if [[ "${2}" == */agents ]]; then
+    if [[ "${2}" == */tenants ]]; then
+      if [[ "${ADOPTION_CASE}" == handoff-no-rendered-protection ]]; then pruning='{}'; fi
+      printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {namespace: example, name: handoff-example, annotations: %s}\n' "${pruning}"
+    elif [[ "${2}" == */agents ]]; then
       printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {namespace: codex-engineer, name: sign-in-v2, annotations: %s}\n' "${pruning}"
       case "${ADOPTION_CASE}" in
         *store*) printf '%s\n' '---' 'apiVersion: v1' 'kind: Service' "metadata: {namespace: agentic-engineer, name: role-store, annotations: ${pruning}}" ;;
@@ -34,6 +37,11 @@ case "${1}" in
         ;;
       *' go-template='*'metadata.uid'*)
         case "${*}" in
+          *' handoff-example '*)
+            stage=apps
+            if [[ "${ADOPTION_PHASE}" == after-reconcile ]]; then stage="${HANDOFF_STAGE}"; fi
+            printf 'handoff-uid|flux-system|%s|disabled\n' "${stage}"
+            ;;
           *' sign-in-v2 '*)
             if [[ "${ADOPTION_PHASE}" == before-publish || "${ADOPTION_CASE}" == no-final-owner ]]; then
               printf '%s|<no value>|<no value>|disabled\n' "${uid}"
@@ -106,6 +114,21 @@ case "${1}" in
                         {type:"Ready",status:"True",observedGeneration:1}]}}'
         ;;
       *' get kustomizations.kustomize.toolkit.fluxcd.io '*)
+        if [[ "${ADOPTION_CASE}" == handoff-* ]]; then
+          jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" --arg stage "${HANDOFF_STAGE}" '
+            {items: (["apps", $stage, "infrastructure"] | map(. as $name | {
+              metadata:{name:$name, namespace:"flux-system", generation:2},
+              status:{observedGeneration:2,
+                lastAppliedRevision:(if $test=="handoff-stale" and $name=="apps" then "stale" else $revision end),
+                conditions:[{type:"Ready", status:"True", observedGeneration:2}],
+                inventory:{entries:[
+                  {id:"baseline"},
+                  (if ($name==$stage and $test!="handoff-missing") or
+                      ($name=="apps" and $test=="handoff-duplicate") or
+                      ($name=="infrastructure" and $test=="handoff-third-owner")
+                   then {id:"example_handoff-example__ConfigMap"} else empty end)]}}}))}'
+          exit 0
+        fi
         jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" '
           {items: (["infrastructure-controllers", "infrastructure", "apps"] | map(
             . as $stage |
@@ -327,10 +350,25 @@ export PLATFORM_MANIFEST_DIGEST=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 verify() {
   rm -rf "${work}/reads"
   mkdir "${work}/reads"
+  local cohort="${4:-agents}"
   ADOPTION_PHASE="${1}" ADOPTION_CASE="${2}" ADOPTION_RACE="${3:-}" STUB_READS="${work}/reads" \
+    HANDOFF_STAGE="${cohort}" \
     bash "${root}/scripts/verify-flux-handoff.sh" \
-    "${1}" "${work}/snapshot"
+    "${1}" "${work}/snapshot" "${cohort}"
 }
+
+verify before-publish handoff-valid '' infrastructure-tenants
+verify after-reconcile handoff-valid '' infrastructure-tenants
+if verify before-publish handoff-no-rendered-protection '' infrastructure-tenants; then
+  printf 'Accepted a handoff without rendered prune protection\n' >&2
+  exit 1
+fi
+for bad in duplicate third-owner missing stale; do
+  if verify after-reconcile "handoff-${bad}" '' infrastructure-tenants; then
+    printf 'Accepted unsettled Flux inventory after the handoff: %s\n' "${bad}" >&2
+    exit 1
+  fi
+done
 
 verify before-publish valid
 verify after-reconcile valid

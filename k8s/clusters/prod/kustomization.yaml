@@ -4,7 +4,12 @@ kind: Kustomization
 resources:
   - ../base
   - flux-kustomization-infrastructure-tenants.yaml
-  - tests/
+  - flux-kustomization-testkube-dependencies.yaml
+  - flux-kustomization-testkube.yaml
+  - flux-kustomization-bootstrap-tests.yaml
+  - flux-kustomization-infrastructure-controllers-tests.yaml
+  - flux-kustomization-infrastructure-tests.yaml
+  - flux-kustomization-apps-tests.yaml
   # Production-only leaf health signal; nothing depends on it (platform#6269).
   - flux-kustomization-platform-health.yaml
   # Production-only leaf that applies the GitHub token broker's pods, so a
@@ -85,8 +90,8 @@ replacements:
           # bootstrap uses a __CLUSTER__ path (rewritten by cluster_name below),
           # not a __PROVIDER__ path, so exclude it from the provider rewrite.
           - name: bootstrap
-          # Test layers and their runner already point at specific overlays.
-          - name: (testkube|.*-tests)
+          # Production-only test roots already point at a cluster or provider.
+          - name: (testkube|testkube-dependencies|.*-tests)
         fieldPaths:
           - spec.path
         options:

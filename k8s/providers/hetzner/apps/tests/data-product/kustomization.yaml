@@ -1,0 +1,9 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../../../bases/apps/tests/data-product
+  - cron-job-data-product.yaml
+  - role-binding-data-product-trigger.yaml
+  - role-data-product-trigger.yaml
+  - service-account-data-product-trigger.yaml

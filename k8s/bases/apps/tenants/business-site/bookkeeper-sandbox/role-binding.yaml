@@ -1,0 +1,14 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: bookkeeper-reconciler
+  namespace: business-site-dev
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: bookkeeper-reconciler
+subjects:
+  - kind: ServiceAccount
+    name: bookkeeper-reconciler
+    namespace: business-site-dev
