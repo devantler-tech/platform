@@ -34,7 +34,7 @@ resources:
   # --- Core: docker-provider-local ----------------------------------------
   - coredns/
   # flux-instance/ is applied by its own Flux Kustomization (flux-instance),
-  # ahead of this layer: see k8s/clusters/base/flux-kustomization-flux-instance-deploy.yaml.
+  # ahead of this layer: see k8s/clusters/base/flux-kustomization-bootstrap-flux-instance.yaml.
   - namespace.yaml
   - cilium-network-policy.yaml
   #

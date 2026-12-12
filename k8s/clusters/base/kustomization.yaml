@@ -4,7 +4,7 @@ kind: Kustomization
 resources:
   - config-map.yaml
   - flux-kustomization-bootstrap-deploy.yaml
-  - flux-kustomization-flux-instance-deploy.yaml
+  - flux-kustomization-bootstrap-flux-instance.yaml
   - flux-kustomization-infrastructure-controllers-deploy.yaml
   - flux-kustomization-infrastructure-deploy.yaml
   - flux-kustomization-apps-deploy.yaml
