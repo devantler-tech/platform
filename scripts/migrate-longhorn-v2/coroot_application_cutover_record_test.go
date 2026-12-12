@@ -79,7 +79,9 @@ func TestCorootApplicationCutoverJournalCannotSkipStorageAndPeerProof(t *testing
 	releasing.Phase = "release-requested"
 	released := releasing
 	released.Phase = "storage-released"
-	replacement := released
+	requested := released
+	requested.Phase = "replacement-requested"
+	replacement := requested
 	replacement.Phase = "replacement-created"
 	replacement.Replacement = benchmarkResource{Name: stage.Before.Members[0].Source.Claim, Namespace: ns, UID: rustFSFixtureUID(70)}
 	bound := replacement
@@ -90,7 +92,7 @@ func TestCorootApplicationCutoverJournalCannotSkipStorageAndPeerProof(t *testing
 	sequence := []corootApplicationCutoverRecord{plan, podPolicyIntent, podPolicy, podBindingIntent, podBound,
 		claimPolicyIntent, claimPolicy, claimBindingIntent, claimBound, fenced,
 		evicting, stopped, policyIntent, isolated, gateIntent, held, podIntent, copying, permitted, copied,
-		retired, releasing, released, replacement, bound, serving}
+		retired, releasing, released, requested, replacement, bound, serving}
 	for i := 1; i < len(sequence); i++ {
 		if !sequence[i-1].canAdvance(sequence[i]) {
 			t.Fatalf("the verified %s phase could not advance to %s", sequence[i-1].Phase, sequence[i].Phase)

@@ -29,7 +29,7 @@ var corootApplicationCutoverPhases = [...]string{
 	"fences-ready", "eviction-requested", "original-stopped",
 	"copy-policy-created", "copy-gate-created", "copy-pod-created", "copy-permitted", "copy-verified",
 	"copy-retired", "release-requested", "storage-released",
-	"replacement-created", "destination-bound", "serving-v2",
+	"replacement-requested", "replacement-created", "destination-bound", "serving-v2",
 }
 
 func (r corootApplicationCutoverRecord) name() string {

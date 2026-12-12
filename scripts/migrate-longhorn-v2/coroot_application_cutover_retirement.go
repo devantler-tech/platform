@@ -154,29 +154,11 @@ func (j corootApplicationCutoverJournal) waitForReleasableClaims(ctx context.Con
 func (j corootApplicationCutoverJournal) readReleasableClaims(ctx context.Context, disks []cnpgRecoveryDiskBinding) (map[benchmarkResource]object, error) {
 	r := j.record
 	stage := corootApplicationStage{c: j.client, record: r.Stage}
-	backend, err := j.client.get(ctx, "volumes.longhorn.io", "longhorn-system", r.Stage.Volume.Name, false)
-	if err != nil || !recoveredNativeObject(backend, "longhorn.io/v1beta2", "Volume", "longhorn-system") ||
-		benchmarkIdentity(backend) != r.Stage.Volume || text(backend, "spec", "dataEngine") != "v2" ||
-		text(backend, "spec", "size") != strconv.FormatUint(10*recoveryGiB, 10) || value(backend, "spec", "numberOfReplicas") != float64(3) ||
-		verifyBenchmarkDetachedBackendState(backend) != nil {
-		return nil, errors.Join(err, errCorootApplicationCutover)
-	}
-	replicas, err := j.client.list(ctx, "replicas.longhorn.io", "longhorn-system")
-	if err != nil || !recoveredStorageInventory(replicas, "longhorn.io/v1beta2", "Replica", "longhorn-system") ||
-		!healthyStoppedV2Copies(backend, replicas, disks) {
-		return nil, errors.Join(err, errCorootApplicationCutover)
-	}
-	if err := stage.verifyNoLonghornTickets(ctx, backend); err != nil {
+	if _, err := j.readDetachedDestination(ctx, disks); err != nil {
 		return nil, err
 	}
-	old := corootApplicationProviderDisk(r.Stage.Before.Members[r.Stage.Ordinal].Source)
-	if j.client.readProviderVolume == nil {
-		return nil, errCorootApplicationCutover
-	}
-	provider, err := j.client.readProviderVolume(ctx, old.Handle)
-	assignee, known := provider["assignee"]
-	if err != nil || !known || assignee != nil || provider["server"] != nil || !providerCNPGBackendMatches(old, provider) {
-		return nil, errors.Join(err, errCorootApplicationCutover)
+	if err := j.verifyProviderDetached(ctx); err != nil {
+		return nil, err
 	}
 	pods, err := j.client.list(ctx, "pods", corootApplicationNamespace)
 	if err != nil || !recoveredStorageInventory(pods, "v1", "Pod", corootApplicationNamespace) {
@@ -202,4 +184,39 @@ func (j corootApplicationCutoverJournal) readReleasableClaims(ctx context.Contex
 		}
 	}
 	return claims, nil
+}
+
+func (j corootApplicationCutoverJournal) verifyProviderDetached(ctx context.Context) error {
+	r := j.record
+	old := corootApplicationProviderDisk(r.Stage.Before.Members[r.Stage.Ordinal].Source)
+	if j.client.readProviderVolume == nil {
+		return errCorootApplicationCutover
+	}
+	provider, err := j.client.readProviderVolume(ctx, old.Handle)
+	assignee, known := provider["assignee"]
+	if err != nil || !known || assignee != nil || provider["server"] != nil || !providerCNPGBackendMatches(old, provider) {
+		return errors.Join(err, errCorootApplicationCutover)
+	}
+	return nil
+}
+
+func (j corootApplicationCutoverJournal) readDetachedDestination(ctx context.Context, disks []cnpgRecoveryDiskBinding) (object, error) {
+	r := j.record
+	backend, err := j.client.get(ctx, "volumes.longhorn.io", "longhorn-system", r.Stage.Volume.Name, false)
+	if err != nil || !recoveredNativeObject(backend, "longhorn.io/v1beta2", "Volume", "longhorn-system") ||
+		benchmarkIdentity(backend) != r.Stage.Volume || text(backend, "spec", "dataEngine") != "v2" ||
+		text(backend, "spec", "size") != strconv.FormatUint(10*recoveryGiB, 10) || value(backend, "spec", "numberOfReplicas") != float64(3) ||
+		verifyBenchmarkDetachedBackendState(backend) != nil {
+		return nil, errors.Join(err, errCorootApplicationCutover)
+	}
+	replicas, err := j.client.list(ctx, "replicas.longhorn.io", "longhorn-system")
+	if err != nil || !recoveredStorageInventory(replicas, "longhorn.io/v1beta2", "Replica", "longhorn-system") ||
+		!healthyStoppedV2Copies(backend, replicas, disks) {
+		return nil, errors.Join(err, errCorootApplicationCutover)
+	}
+	stage := corootApplicationStage{c: j.client, record: r.Stage}
+	if err := stage.verifyNoLonghornTickets(ctx, backend); err != nil {
+		return nil, err
+	}
+	return backend, nil
 }
