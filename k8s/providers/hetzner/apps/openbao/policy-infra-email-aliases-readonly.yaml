@@ -14,6 +14,8 @@ metadata:
   namespace: openbao
   annotations:
     crossplane.io/external-name: infra-email-aliases-readonly
+    # Keep the existing Policy while Flux transfers its ownership.
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   managementPolicies:
     - Observe
