@@ -12,7 +12,7 @@ var errCorootApplicationCutover = errors.New("the Coroot application cutover jou
 
 type corootApplicationCutoverRecord struct {
 	Run, Source, AttemptRun, AttemptSource string
-	Phase, Executor                        string
+	Phase, Creating, Executor              string
 	Stage                                  corootApplicationStageRecord
 	Owner, Peer                            benchmarkResource
 	Process                                corootClickHouseProcess
@@ -26,7 +26,7 @@ type corootApplicationCutoverRecord struct {
 
 var corootApplicationCutoverPhases = [...]string{
 	"planned", "fences-ready", "eviction-requested", "original-stopped",
-	"copy-pod-created", "copy-permitted", "copy-verified", "storage-released",
+	"copy-policy-created", "copy-gate-created", "copy-pod-created", "copy-permitted", "copy-verified", "storage-released",
 	"replacement-created", "destination-bound", "serving-v2",
 }
 
@@ -43,6 +43,11 @@ func (r corootApplicationCutoverRecord) valid() bool {
 		!stageResourceMatches(r.Peer, corootApplication+"-"+strconv.Itoa(1-r.Stage.Ordinal), corootApplicationNamespace) {
 		return false
 	}
+	if r.Creating != "" && (!isCorootApplicationCopyAsset(r.Creating) || phase+1 == len(corootApplicationCutoverPhases) ||
+		corootApplicationCutoverPhases[phase+1] != r.Creating) {
+		return false
+	}
+	reached := func(name string) bool { return phase >= slices.Index(corootApplicationCutoverPhases[:], name) }
 	member := r.Stage.Before.Members[r.Stage.Ordinal]
 	started, err := time.Parse(time.RFC3339Nano, r.Process.StartedAt)
 	if err != nil || !postgresContainerID.MatchString(r.Process.Container) ||
@@ -58,7 +63,7 @@ func (r corootApplicationCutoverRecord) valid() bool {
 		return false
 	}
 	for _, uid := range []string{r.PodFence.PolicyUID, r.PodFence.BindingUID, r.ClaimFence.PolicyUID, r.ClaimFence.BindingUID} {
-		if phase >= 1 {
+		if reached("fences-ready") {
 			if seen[uid] || !isolationUID.MatchString(uid) {
 				return false
 			}
@@ -67,7 +72,7 @@ func (r corootApplicationCutoverRecord) valid() bool {
 			return false
 		}
 	}
-	if phase >= 2 {
+	if reached("eviction-requested") {
 		stop, err := time.Parse(time.RFC3339Nano, r.StopRequestedAt)
 		if err != nil || !stop.After(started) || r.StopRequestedAt != stop.UTC().Format(time.RFC3339Nano) {
 			return false
@@ -76,17 +81,17 @@ func (r corootApplicationCutoverRecord) valid() bool {
 		return false
 	}
 	for _, receipt := range []struct {
-		phase int
+		phase string
 		name  string
 		id    benchmarkResource
 	}{
-		{4, corootApplicationCopyPodPrefix + r.Run, r.CopyPod},
-		{4, corootApplicationCopyIsolation.Prefix + r.Run, r.CopyPolicy},
-		{4, corootApplicationCopyGatePrefix + r.Run, r.CopyGate},
-		{8, member.Source.Claim, r.Replacement},
-		{10, member.Pod.Name, r.Serving},
+		{"copy-pod-created", corootApplicationCopyPodPrefix + r.Run, r.CopyPod},
+		{"copy-policy-created", corootApplicationCopyIsolation.Prefix + r.Run, r.CopyPolicy},
+		{"copy-gate-created", corootApplicationCopyGatePrefix + r.Run, r.CopyGate},
+		{"replacement-created", member.Source.Claim, r.Replacement},
+		{"serving-v2", member.Pod.Name, r.Serving},
 	} {
-		if phase >= receipt.phase {
+		if reached(receipt.phase) {
 			if seen[receipt.id.UID] || !stageResourceMatches(receipt.id, receipt.name, corootApplicationNamespace) {
 				return false
 			}
@@ -95,14 +100,21 @@ func (r corootApplicationCutoverRecord) valid() bool {
 			return false
 		}
 	}
-	return (phase >= 5 && r.Isolation.valid() || phase < 5 && r.Isolation == (corootClickHouseIsolationReceipt{})) &&
-		(phase >= 6 && retentionDigest.MatchString(r.Checksum) || phase < 6 && r.Checksum == "")
+	return (reached("copy-permitted") && r.Isolation.valid() || !reached("copy-permitted") && r.Isolation == (corootClickHouseIsolationReceipt{})) &&
+		(reached("copy-verified") && retentionDigest.MatchString(r.Checksum) || !reached("copy-verified") && r.Checksum == "")
 }
 
 func (r corootApplicationCutoverRecord) canAdvance(next corootApplicationCutoverRecord) bool {
 	phase := slices.Index(corootApplicationCutoverPhases[:], r.Phase)
-	if !r.valid() || !next.valid() || phase+1 == len(corootApplicationCutoverPhases) ||
-		next.Phase != corootApplicationCutoverPhases[phase+1] {
+	if !r.valid() || !next.valid() || phase+1 == len(corootApplicationCutoverPhases) {
+		return false
+	}
+	if r.Creating == "" && next.Creating != "" {
+		r.Creating = next.Creating
+		return r == next
+	}
+	if next.Creating != "" || next.Phase != corootApplicationCutoverPhases[phase+1] ||
+		isCorootApplicationCopyAsset(next.Phase) != (r.Creating == next.Phase) {
 		return false
 	}
 	switch next.Phase {
@@ -110,8 +122,12 @@ func (r corootApplicationCutoverRecord) canAdvance(next corootApplicationCutover
 		r.PodFence, r.ClaimFence = next.PodFence, next.ClaimFence
 	case "eviction-requested":
 		r.StopRequestedAt = next.StopRequestedAt
+	case "copy-policy-created":
+		r.CopyPolicy = next.CopyPolicy
+	case "copy-gate-created":
+		r.CopyGate = next.CopyGate
 	case "copy-pod-created":
-		r.CopyPod, r.CopyPolicy, r.CopyGate = next.CopyPod, next.CopyPolicy, next.CopyGate
+		r.CopyPod = next.CopyPod
 	case "copy-permitted":
 		r.Isolation = next.Isolation
 	case "copy-verified":
@@ -121,7 +137,7 @@ func (r corootApplicationCutoverRecord) canAdvance(next corootApplicationCutover
 	case "serving-v2":
 		r.Serving = next.Serving
 	}
-	r.Phase = next.Phase
+	r.Phase, r.Creating = next.Phase, ""
 	return r == next
 }
 

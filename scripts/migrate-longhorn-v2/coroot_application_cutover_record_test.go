@@ -39,11 +39,21 @@ func TestCorootApplicationCutoverJournalCannotSkipStorageAndPeerProof(t *testing
 	evicting.Phase, evicting.StopRequestedAt = "eviction-requested", "2026-12-12T18:10:00Z"
 	stopped := evicting
 	stopped.Phase = "original-stopped"
-	copying := stopped
+	policyIntent := stopped
+	policyIntent.Creating = "copy-policy-created"
+	isolated := stopped
+	isolated.Phase = "copy-policy-created"
+	isolated.CopyPolicy = benchmarkResource{Name: corootApplicationCopyIsolation.Prefix + plan.Run, Namespace: ns, UID: rustFSFixtureUID(68)}
+	gateIntent := isolated
+	gateIntent.Creating = "copy-gate-created"
+	held := isolated
+	held.Phase = "copy-gate-created"
+	held.CopyGate = benchmarkResource{Name: corootApplicationCopyGatePrefix + plan.Run, Namespace: ns, UID: rustFSFixtureUID(69)}
+	podIntent := held
+	podIntent.Creating = "copy-pod-created"
+	copying := held
 	copying.Phase = "copy-pod-created"
 	copying.CopyPod = benchmarkResource{Name: corootApplicationCopyPodPrefix + plan.Run, Namespace: ns, UID: rustFSFixtureUID(67)}
-	copying.CopyPolicy = benchmarkResource{Name: corootApplicationCopyIsolation.Prefix + plan.Run, Namespace: ns, UID: rustFSFixtureUID(68)}
-	copying.CopyGate = benchmarkResource{Name: corootApplicationCopyGatePrefix + plan.Run, Namespace: ns, UID: rustFSFixtureUID(69)}
 	permitted := copying
 	permitted.Phase = "copy-permitted"
 	permitted.Isolation = corootClickHouseIsolationReceipt{Datapath: strings.Repeat("a", 64), PolicyRevision: 20, EndpointRevision: 19}
@@ -59,7 +69,7 @@ func TestCorootApplicationCutoverJournalCannotSkipStorageAndPeerProof(t *testing
 	serving := bound
 	serving.Phase = "serving-v2"
 	serving.Serving = benchmarkResource{Name: corootApplication + "-0", Namespace: ns, UID: rustFSFixtureUID(71)}
-	sequence := []corootApplicationCutoverRecord{plan, fenced, evicting, stopped, copying, permitted, copied, released, replacement, bound, serving}
+	sequence := []corootApplicationCutoverRecord{plan, fenced, evicting, stopped, policyIntent, isolated, gateIntent, held, podIntent, copying, permitted, copied, released, replacement, bound, serving}
 	for i := 1; i < len(sequence); i++ {
 		if !sequence[i-1].canAdvance(sequence[i]) {
 			t.Fatalf("the verified %s phase could not advance to %s", sequence[i-1].Phase, sequence[i].Phase)
@@ -77,6 +87,11 @@ func TestCorootApplicationCutoverJournalCannotSkipStorageAndPeerProof(t *testing
 	changed.Checksum = ""
 	if permitted.canAdvance(changed) {
 		t.Fatal("a copy advanced without the authenticated checksum")
+	}
+	wrongGate := held
+	wrongGate.CopyGate.UID = isolated.CopyPolicy.UID
+	if gateIntent.canAdvance(wrongGate) {
+		t.Fatal("the copy gate accepted the policy's UID")
 	}
 	changed = serving
 	changed.Replacement.UID = stage.Before.Members[0].Source.ClaimUID
@@ -97,6 +112,43 @@ func TestCorootApplicationCutoverJournalCannotSkipStorageAndPeerProof(t *testing
 	}
 	if _, err := readCorootApplicationCutoverRecord(cm, 1); err == nil {
 		t.Fatal("the record for one ordinal was accepted for its peer")
+	}
+}
+
+func TestCorootApplicationCopyAssetReadbackRejectsReplacedOrReleasedControls(t *testing.T) {
+	r := corootApplicationCutoverPlanFixture(t)
+	r.Phase, r.Creating = "original-stopped", "copy-policy-created"
+	r.PodFence = benchmarkFenceReceipt{PolicyUID: rustFSFixtureUID(63), BindingUID: rustFSFixtureUID(64)}
+	r.ClaimFence = benchmarkFenceReceipt{PolicyUID: rustFSFixtureUID(65), BindingUID: rustFSFixtureUID(66)}
+	r.StopRequestedAt = "2026-12-12T18:10:00Z"
+	_, policy, err := r.copyAsset()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, observed, err := r.copyAsset()
+	if err != nil {
+		t.Fatal(err)
+	}
+	valueObject(observed, "metadata")["uid"] = rustFSFixtureUID(67)
+	valueObject(observed, "metadata")["resourceVersion"] = "42"
+	isolation, err := r.withCopyAsset(policy, observed)
+	if err != nil || isolation.CopyPolicy.UID != rustFSFixtureUID(67) || isolation.Creating != "" {
+		t.Fatalf("the intended deny policy was refused: %v", err)
+	}
+	valueObject(observed, "metadata", "annotations")[corootApplicationCopyOwner] = "another-run"
+	if _, err := r.withCopyAsset(policy, observed); err == nil {
+		t.Fatal("an unrelated policy was accepted under the creation intent")
+	}
+	isolation.Creating = "copy-gate-created"
+	gate := corootApplicationCopyGate(r.Run, r.Source)
+	valueObject(gate, "metadata")["uid"] = rustFSFixtureUID(68)
+	valueObject(gate, "metadata")["resourceVersion"] = "43"
+	if _, err := isolation.withCopyAsset(corootApplicationCopyGate(r.Run, r.Source), gate); err != nil {
+		t.Fatalf("the intended held gate was refused: %v", err)
+	}
+	valueObject(gate, "data")["state"] = r.Run + ":" + r.Source
+	if _, err := isolation.withCopyAsset(corootApplicationCopyGate(r.Run, r.Source), gate); err == nil {
+		t.Fatal("a gate that could already allow copying was accepted")
 	}
 }
 
