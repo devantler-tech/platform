@@ -193,6 +193,34 @@ spec:
             # retained source files. Other security defaults still apply.
             preconditions:
               all:
+                # The audit replay comparator must preserve ownership on both
+                # read-only disks. The restored-data writer keeps its fsGroup.
+                - key: >-
+                    {{ request.object.metadata.name == 'compare-audit' &&
+                    regex_match('^[1-9][0-9]{0,18}$', request.object.metadata.labels."storage.platform.devantler.tech/openbao-audit-restore" || '') &&
+                    request.object.metadata.namespace == join('', ['openbao-audit-restore-', request.object.metadata.labels."storage.platform.devantler.tech/openbao-audit-restore" || '']) &&
+                    request.object.metadata.labels."velero.io/exclude-from-backup" == 'true' &&
+                    request.object.spec.automountServiceAccountToken == `false` &&
+                    length(request.object.spec.volumes || `[]`) == `2` &&
+                    request.object.spec.volumes[0].name == 'original' &&
+                    request.object.spec.volumes[0].persistentVolumeClaim.claimName == 'original-audit' &&
+                    request.object.spec.volumes[0].persistentVolumeClaim.readOnly == `true` &&
+                    request.object.spec.volumes[1].name == 'restored' &&
+                    request.object.spec.volumes[1].persistentVolumeClaim.claimName == 'restored-audit' &&
+                    request.object.spec.volumes[1].persistentVolumeClaim.readOnly == `true` &&
+                    length(request.object.spec.containers || `[]`) == `1` &&
+                    request.object.spec.containers[0].name == 'verify' &&
+                    length(request.object.spec.containers[0].volumeMounts || `[]`) == `2` &&
+                    request.object.spec.containers[0].volumeMounts[0].name == 'original' &&
+                    request.object.spec.containers[0].volumeMounts[0].mountPath == '/audit-original' &&
+                    request.object.spec.containers[0].volumeMounts[0].readOnly == `true` &&
+                    request.object.spec.containers[0].volumeMounts[1].name == 'restored' &&
+                    request.object.spec.containers[0].volumeMounts[1].mountPath == '/audit-restored' &&
+                    request.object.spec.containers[0].volumeMounts[1].readOnly == `true` &&
+                    length(request.object.spec.initContainers || `[]`) == `0` &&
+                    length(request.object.spec.ephemeralContainers || `[]`) == `0` }}
+                  operator: Equals
+                  value: false
                 # The archive reader mounts the exact retained source read-only.
                 # Its destination initializer sets its own group independently.
                 - key: >-

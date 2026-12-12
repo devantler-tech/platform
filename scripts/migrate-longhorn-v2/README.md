@@ -88,6 +88,11 @@ entire confirmation value. If the member or its storage changed, obtain a
 fresh observation. A successful backup verifies one audit transfer. An
 isolated restore and data readback are required before retiring any source.
 
+After the backup succeeds, run `observe-openbao-audit-replay` on protected
+main with `observe-openbao-audit-replay:<member>:<backup-run-id>`. It checks
+the exact backup and the detached original disk, then prints the full
+`replay-openbao-audit` confirmation. Use that value for the isolated restore.
+
 ## Retire a completed database recovery copy
 
 Select `customer-identity-db`, `umami-db` or `wedding-db` on protected
@@ -176,9 +181,12 @@ Use `resume-fleetdm-mysql-v2-template:<failed-adoption-run>` after a terminal
 adoption failure. The resume reads the journal and rechecks the exact running
 objects before continuing from the recorded phase.
 
-The operation resumes Helm with the V2 class and keeps the Flux reconciliation
-hold in place. Release that hold through a reviewed follow-up after the
-published GitOps source and serving Helm release agree on the V2 class.
+Adoption resumes Helm with the V2 class and keeps the Flux reconciliation hold
+in place. Once the V2 class is published, use
+`release-fleetdm-mysql-v2-template:<successful-adoption-run>` to remove the
+owned hold. The operation matches the signed GitOps source and the serving
+Helm release, verifies the same MySQL Pod, claim, data identity and three
+healthy V2 replicas, and checks Fleet after releasing the hold.
 
 ## Actual Budget backup restore
 

@@ -120,6 +120,9 @@ if [[ "${LONGHORN_V2_OPERATION}" == inventory-v1-runtime ||
   fi
 else
   ./scripts/verify-prod-recovery-source.sh "${GITHUB_SHA}"
+  if [[ "${LONGHORN_V2_OPERATION}" == release-fleetdm-mysql-v2-template ]]; then
+    printf 'sha=%s\n' "${GITHUB_SHA}" >>"${GITHUB_OUTPUT}"
+  fi
 fi`
 
 func validateMigrationDispatchSourceSteps(workflow object) error {
@@ -141,10 +144,13 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 			}
 		case "Checkout reviewed source":
 			if text(step, "with", "ref") != "${{ github.sha }}" || value(step, "with", "persist-credentials") != false ||
-				text(step, "with", "fetch-depth") != "${{ (inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2') && 64 || 1 }}" {
+				text(step, "with", "fetch-depth") != "${{ (inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2') && 64 || 1 }}" {
 				return errors.New("the dispatch must check out its original reviewed source")
 			}
 		case "Run the confirmed migration preparation":
+			if !strings.Contains(text(step, "if"), "inputs.operation != 'release-fleetdm-mysql-v2-template'") {
+				return errors.New("FleetDM handback bypasses the dedicated artifact-bound step")
+			}
 			for _, binding := range []string{"LONGHORN_RUNTIME_INVENTORY_SOURCE", "LONGHORN_FLEETDM_OBSERVATION_SOURCE", "LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE", "LONGHORN_RUSTFS_STAGE_SOURCE", "LONGHORN_RUSTFS_OBSERVATION_SOURCE"} {
 				if text(step, "env", binding) != "${{ steps.recovery-source.outputs.sha }}" {
 					return errors.New("the operation must use the source selected by the freshness gate: " + binding)
@@ -155,7 +161,7 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 			}
 		case "Authenticate the active production artifact for the selected source":
 			if !migrationDispatchMustSucceed(step) || text(step, "id") != "recovery-release" ||
-				text(step, "if") != "${{ inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' }}" ||
+				text(step, "if") != "${{ inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' }}" ||
 				text(step, "env", "ARTIFACT_SOURCE") != "${{ steps.recovery-source.outputs.sha }}" ||
 				!strings.Contains(text(step, "run"), `go run ./scripts/resolve-prod-convergence --digest "${digest}" --main-ref "${ARTIFACT_SOURCE}"`) {
 				return errors.New("the queued operation must authenticate the selected production release")
@@ -165,6 +171,14 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 				text(step, "env", "LONGHORN_FLEETDM_RESUME_SOURCE") != "${{ steps.recovery-source.outputs.sha }}" ||
 				text(step, "env", "LONGHORN_FLEETDM_RESUME_DIGEST") != "${{ steps.recovery-release.outputs.digest }}" {
 				return errors.New("the FleetDM writer must receive its verified source and production digest")
+			}
+		case "Hand back FleetDM MySQL reconciliation":
+			if !migrationDispatchMustSucceed(step) ||
+				text(step, "if") != "${{ inputs.operation == 'release-fleetdm-mysql-v2-template' }}" ||
+				text(step, "env", "GH_TOKEN") != "${{ github.token }}" ||
+				text(step, "env", "LONGHORN_FLEETDM_RESUME_DIGEST") != "${{ steps.recovery-release.outputs.digest }}" ||
+				text(step, "run") != "go run ./scripts/migrate-longhorn-v2" {
+				return errors.New("FleetDM handback must use the authenticated production artifact")
 			}
 		}
 	}
@@ -179,7 +193,8 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 	}
 	artifact := positions["Authenticate the active production artifact for the selected source"]
 	if artifact <= credentials || positions["Run the confirmed Fleet MySQL migration or recovery"] <= artifact ||
-		positions["Run the confirmed migration preparation"] <= artifact {
+		positions["Run the confirmed migration preparation"] <= artifact ||
+		positions["Hand back FleetDM MySQL reconciliation"] <= artifact {
 		return errors.New("the FleetDM writer must follow live production artifact authentication")
 	}
 	return nil
@@ -259,6 +274,7 @@ func TestMigrationDispatchRejectsUnboundReadersAndReboundWriters(t *testing.T) {
 		"observe-cnpg-proof-retirement": "retire-cnpg-proof",
 		"stage-rustfs-v2":               "migrate-fleetdm-mysql-v2",
 		"observe-rustfs-v2":             "migrate-rustfs-v2",
+		"resume-fleetdm-mysql-v2 ]];":   "release-fleetdm-mysql-v2-template ]];",
 	} {
 		gate["run"] = strings.Replace(migrationDispatchFreshness, reader, writer, 1)
 		if validateMigrationDispatchSourceSteps(workflow) == nil {
