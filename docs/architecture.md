@@ -37,9 +37,9 @@ Use the provider overlay for a difference specific to that environment.
 | OpenBao | [Release](../k8s/bases/infrastructure/controllers/openbao) · [Configuration and jobs](../k8s/bases/infrastructure/openbao) | [Release patches](../k8s/providers/hetzner/infrastructure/controllers/openbao) · [Backup and seed](../k8s/providers/hetzner/infrastructure/openbao) | Release in `infrastructure-controllers`. Configuration in `infrastructure`. [Secret rotation](secret-rotation.md) |
 | Coroot | [Operator](../k8s/bases/infrastructure/controllers/coroot) · [Instance](../k8s/bases/infrastructure/coroot) | [Add-ons and patches](../k8s/providers/hetzner/infrastructure/coroot) | Operator in `infrastructure-controllers`. Instance and add-ons in `infrastructure`. [Alerting](dr/alerting.md) |
 | Analytics (Umami) | [Umami and its database](../k8s/bases/infrastructure/umami) | [Production assembly and database patches](../k8s/providers/hetzner/infrastructure/umami) | `infrastructure`. [Progressive delivery](progressive-delivery.md) |
-| Networking and ingress | [Cilium](../k8s/bases/infrastructure/controllers/cilium) · [Gateway](../k8s/bases/infrastructure/gateway) | [Cilium patches](../k8s/providers/hetzner/infrastructure/controllers/cilium) · [External DNS](../k8s/providers/hetzner/infrastructure/external-dns) | Cilium in `infrastructure-controllers`. Gateway and external DNS in `infrastructure`. [Cilium notes](../k8s/bases/infrastructure/controllers/cilium) |
+| Networking and ingress | [Cilium](../k8s/bases/infrastructure/controllers/cilium) · [Gateway](../k8s/bases/infrastructure/gateway) · [External DNS](../k8s/bases/infrastructure/external-dns) | [Cilium patches](../k8s/providers/hetzner/infrastructure/controllers/cilium) | Cilium in `infrastructure-controllers`. Gateway and external DNS in `infrastructure`. [Cilium notes](../k8s/bases/infrastructure/controllers/cilium) |
 | Sign-in (Dex) | [Dex](../k8s/bases/infrastructure/controllers/dex) | [Dex patches](../k8s/providers/hetzner/infrastructure/controllers/dex) | `infrastructure-controllers`. [Cluster access](oidc-kubectl.md) |
-| Kubernetes OIDC discovery | [Issuer proxy](../k8s/bases/infrastructure/oidc-issuer) | [Route and Cilium policy](../k8s/providers/hetzner/infrastructure/oidc-issuer) | `infrastructure`. [Issuer keys](dr/crypto-custody.md) |
+| Kubernetes OIDC discovery | [Issuer proxy, route and network policy](../k8s/bases/infrastructure/oidc-issuer) | [Production selection](../k8s/providers/hetzner/infrastructure/kustomization.yaml) | `infrastructure`. [Issuer keys](dr/crypto-custody.md) |
 | Block storage (Longhorn) | | [Longhorn](../k8s/providers/hetzner/infrastructure/controllers/longhorn) | `infrastructure-controllers`. [Storage and retention](deletion-and-data-retention.md) |
 | Homepage | [Homepage](../k8s/bases/apps/homepage) | [Homepage patches](../k8s/providers/hetzner/apps/homepage) | `apps`. The [base configuration](../k8s/bases/apps/homepage/config-map.yaml) defines the dashboard. |
 | Device management (FleetDM) | [Fleet server](../k8s/bases/infrastructure/fleetdm) | [Storage and operator access](../k8s/providers/hetzner/infrastructure/fleetdm) | `infrastructure`. [Server setup](../k8s/bases/infrastructure/fleetdm/README.md) |
@@ -179,7 +179,10 @@ graph LR
 
 The [shared Flux definitions](../k8s/clusters/base) set the reconciliation
 order. The [production overlay](../k8s/clusters/prod/kustomization.yaml) adds
-three Kustomizations that depend on `apps`.
+Testkube, four test Kustomizations, and three supporting app Kustomizations.
+Cluster-level manifest filenames use the
+[`flux-kustomization-<layer>-<purpose>.yaml` convention](manifest-naming.md).
+The graph shows the resource names used by Flux dependencies.
 
 ```mermaid
 graph TB
@@ -188,15 +191,33 @@ graph TB
   controllers["infrastructure-controllers"]
   infra["infrastructure"]
   apps["apps"]
-  broker["github-broker (prod)"]
-  tokens["github-tokens (prod)"]
-  health["platform-health (prod)"]
+  subgraph production["Production only"]
+    testkubeDeps["testkube-dependencies"]
+    testkube["testkube"]
+    bootstrapTests["bootstrap-tests"]
+    controllerTests["infrastructure-controllers-tests"]
+    infraTests["infrastructure-tests"]
+    appTests["apps-tests"]
+    broker["github-broker"]
+    tokens["github-tokens"]
+    health["platform-health"]
+  end
 
   fluxInstance -- "depends on" --> bootstrap
   controllers -- "depends on" --> bootstrap
   controllers -- "depends on" --> fluxInstance
   infra -- "depends on" --> controllers
   apps -- "depends on" --> infra
+  testkubeDeps -- "depends on" --> controllers
+  testkube -- "depends on" --> testkubeDeps
+  bootstrapTests -- "depends on" --> bootstrap
+  bootstrapTests -- "depends on" --> testkube
+  controllerTests -- "depends on" --> controllers
+  controllerTests -- "depends on" --> testkube
+  infraTests -- "depends on" --> infra
+  infraTests -- "depends on" --> testkube
+  appTests -- "depends on" --> apps
+  appTests -- "depends on" --> testkube
   broker -- "depends on" --> apps
   tokens -- "depends on" --> apps
   health -- "depends on" --> apps
@@ -212,8 +233,11 @@ maps to `k8s/providers/<provider-name>/infrastructure/controllers/flux-instance/
 and installs the Flux CRDs ahead of the controller stage.
 
 The cluster overlays fill in the shared definitions' cluster and provider path
-placeholders. Production defines its three additional Kustomizations alongside
-the production overlay.
+placeholders. Testkube prerequisites reconcile before the runner. Each test
+Kustomization waits for that runner and its corresponding deployment layer.
+The GitHub Broker, GitHub token refresh, and platform health check each have
+their own reconciliation after `apps`, so their readiness stays outside the
+app rollout gate.
 
 - [`docs/TEMPLATING.md`](TEMPLATING.md) — the exact files a fork must edit,
   including how those placeholders get filled in.

@@ -7,6 +7,29 @@ All boundary tests still run before production credentials
 are restored. The original dispatch source must remain current: the production
 lock does not lock Git refs, and a stale source still refuses the operation.
 
+## Elastic worker storage checks
+
+Select `observe-elastic-v2-enrollment` with
+`observe-elastic-v2-enrollment:<node>:<node UID>:<boot ID>:<numeric provider ID>:<Longhorn node UID>:<owner run>:<owner source>`.
+The protected workflow verifies the worker's encrypted raw partition, provider
+deletion protection, and empty Longhorn disk before any replica can be placed
+there. The volume inventory must contain only V2 and have healthy redundancy.
+The observation leaves storage scheduling disabled for the worker.
+
+After blocking new Pod placements and before evicting any workloads, select
+`record-elastic-v2-service-baseline` with
+`record-elastic-v2-service-baseline:<node>:<node UID>:<boot ID>:<numeric provider ID>:<Longhorn node UID>:<owner run>:<owner source>`.
+The protected workflow confirms that each affected Service has a ready backend
+on a surviving worker and records those routes on the fenced Node. A retry
+checks the original record and the surviving backends.
+
+Select `observe-elastic-v2-evacuation` with
+`observe-elastic-v2-evacuation:<node>:<node UID>:<boot ID>:<numeric provider ID>:<Longhorn node UID>:<owner run>:<owner source>`.
+The protected workflow verifies an already-fenced worker's native provider
+identity, empty storage, healthy replicas on surviving workers, and backends
+for every route recorded before drain. It verifies the placement fences and provider protections while
+they are still active. The observation leaves both protections in place.
+
 ## Historical Wedding volume archive
 
 Select `archive-released-wedding-v1` from reviewed main with
@@ -64,6 +87,11 @@ Run the workflow again with operation `backup-openbao-audit` and use that
 entire confirmation value. If the member or its storage changed, obtain a
 fresh observation. A successful backup verifies one audit transfer. An
 isolated restore and data readback are required before retiring any source.
+
+After the backup succeeds, run `observe-openbao-audit-replay` on protected
+main with `observe-openbao-audit-replay:<member>:<backup-run-id>`. It checks
+the exact backup and the detached original disk, then prints the full
+`replay-openbao-audit` confirmation. Use that value for the isolated restore.
 
 ## Retire a completed database recovery copy
 
@@ -198,9 +226,12 @@ Use `resume-fleetdm-mysql-v2-template:<failed-adoption-run>` after a terminal
 adoption failure. The resume reads the journal and rechecks the exact running
 objects before continuing from the recorded phase.
 
-The operation resumes Helm with the V2 class and keeps the Flux reconciliation
-hold in place. Release that hold through a reviewed follow-up after the
-published GitOps source and serving Helm release agree on the V2 class.
+Adoption resumes Helm with the V2 class and keeps the Flux reconciliation hold
+in place. Once the V2 class is published, use
+`release-fleetdm-mysql-v2-template:<successful-adoption-run>` to remove the
+owned hold. The operation matches the signed GitOps source and the serving
+Helm release, verifies the same MySQL Pod, claim, data identity and three
+healthy V2 replicas, and checks Fleet after releasing the hold.
 
 ## Actual Budget backup restore
 

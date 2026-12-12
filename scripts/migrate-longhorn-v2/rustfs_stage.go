@@ -12,18 +12,29 @@ import (
 
 const rustFSStageOperation = "stage-rustfs-v2"
 
-func authorizeRustFSStage(getenv func(string) string) (string, error) {
-	raw := getenv("LONGHORN_V2_CONFIRM")
-	digest, ok := strings.CutPrefix(raw, rustFSStageOperation+":")
-	if !ok || !retentionDigest.MatchString(digest) || getenv("LONGHORN_V2_OPERATION") != rustFSStageOperation ||
-		getenv("LONGHORN_V2_NODE") != "" || getenv("LONGHORN_V2_DATABASE") != "" {
-		return "", errRustFSStage
-	}
-	return digest, authorizeWorkflow(getenv, raw)
+type rustFSStageInput struct {
+	Source, DispatchSource, AppliedDigest, Confirmation string
 }
 
-func runRustFSStage(ctx context.Context, c client, run, source, confirmation string) error {
-	if c.context != "admin@prod" || !validBenchmarkOwner(run, source) || !retentionDigest.MatchString(confirmation) {
+func authorizeRustFSStage(getenv func(string) string) (rustFSStageInput, error) {
+	raw := getenv("LONGHORN_V2_CONFIRM")
+	confirmation, ok := strings.CutPrefix(raw, rustFSStageOperation+":")
+	run, dispatch := getenv("GITHUB_RUN_ID"), getenv("GITHUB_SHA")
+	source, digest := getenv("LONGHORN_RUSTFS_STAGE_SOURCE"), getenv("LONGHORN_RUSTFS_STAGE_DIGEST")
+	if !ok || !retentionDigest.MatchString(confirmation) || getenv("LONGHORN_V2_OPERATION") != rustFSStageOperation ||
+		getenv("LONGHORN_V2_NODE") != "" || getenv("LONGHORN_V2_DATABASE") != "" ||
+		!validBenchmarkOwner(run, source) || !validBenchmarkOwner(run, dispatch) || !validFleetDMAppliedDigest(digest) {
+		return rustFSStageInput{}, errRustFSStage
+	}
+	input := rustFSStageInput{Source: source, AppliedDigest: digest, Confirmation: confirmation}
+	if dispatch != source {
+		input.DispatchSource = dispatch
+	}
+	return input, authorizeWorkflow(getenv, raw)
+}
+
+func runRustFSStage(ctx context.Context, c client, run string, input rustFSStageInput) error {
+	if c.context != "admin@prod" || !validBenchmarkOwner(run, input.Source) || !retentionDigest.MatchString(input.Confirmation) {
 		return errRustFSStage
 	}
 	ctx, cancel := context.WithTimeout(ctx, 16*time.Minute)
@@ -31,12 +42,16 @@ func runRustFSStage(ctx context.Context, c client, run, source, confirmation str
 	if err := verifyLonghornV2RetainClass(ctx, c); err != nil {
 		return err
 	}
-	current, digest, err := observeRustFS(ctx, c, source)
-	if err != nil || digest != confirmation {
+	current, digest, err := observeRustFS(ctx, c, input.Source)
+	if err != nil || digest != input.Confirmation {
 		return errors.Join(err, errRustFSStage)
 	}
+	if err := c.verifyStorageMigrationRelease(ctx, input.AppliedDigest); err != nil {
+		return err
+	}
 	initial := rustFSStageRecord{
-		Run: run, Source: source, AttemptRun: run, AttemptSource: source, Confirmation: confirmation,
+		Run: run, Source: input.Source, AttemptRun: run, AttemptSource: input.Source,
+		AttemptDispatchSource: input.DispatchSource, Confirmation: input.Confirmation,
 		Original: current.Claim, OriginalPV: current.PV, OriginalVolume: current.Volume,
 	}
 	if err := c.openRustFSStage(ctx, initial, current.Node); err != nil {
@@ -48,15 +63,16 @@ func runRustFSStage(ctx context.Context, c client, run, source, confirmation str
 			return err
 		}
 		record, err := readRustFSStageRecord(cm)
-		if err != nil || record.AttemptRun != run || record.AttemptSource != source || record.Confirmation != confirmation {
+		if err != nil || record.AttemptRun != run || record.AttemptSource != input.Source ||
+			record.AttemptDispatchSource != input.DispatchSource || record.Confirmation != input.Confirmation {
 			return errors.Join(err, errRustFSStage)
 		}
 		if record.Detached {
 			if err := c.verifyRustFSStageDetached(ctx, record); err != nil {
 				return err
 			}
-			after, observed, err := observeRustFS(ctx, c, source)
-			if err != nil || after != current || observed != confirmation {
+			after, observed, err := observeRustFS(ctx, c, input.Source)
+			if err != nil || after != current || observed != input.Confirmation {
 				return errors.Join(err, errRustFSStage)
 			}
 			return nil
@@ -118,9 +134,9 @@ func (c client) openRustFSStage(ctx context.Context, initial rustFSStageRecord, 
 		record.OriginalVolume != initial.OriginalVolume || record.AttemptRun == initial.Run {
 		return errors.Join(err, errRustFSStage)
 	}
-	previous, err := previousMigrationRun(ctx, c, record.AttemptRun, record.AttemptSource)
-	if err != nil {
-		return err
+	previous, err := previousMigrationRun(ctx, c, record.AttemptRun, record.workflowSource())
+	if err != nil || text(previous, "path") != ".github/workflows/prepare-longhorn-v2-node.yaml" {
+		return errors.Join(err, errRustFSStage)
 	}
 	switch text(previous, "conclusion") {
 	case "failure", "cancelled", "timed_out":
@@ -145,6 +161,7 @@ func (c client) openRustFSStage(ctx context.Context, initial rustFSStageRecord, 
 		}
 	}
 	next.AttemptRun, next.AttemptSource = initial.Run, initial.Source
+	next.AttemptDispatchSource = initial.AttemptDispatchSource
 	next.Confirmation = initial.Confirmation
 	return c.writeRustFSStage(ctx, cm, record, next)
 }

@@ -63,6 +63,7 @@ name: Prepare Longhorn V2 Migration
             restore-fleetdm-mysql-original,
             adopt-fleetdm-mysql-v2-template,
             resume-fleetdm-mysql-v2-template,
+            release-fleetdm-mysql-v2-template,
             stage-coroot-clickhouse-v2,
             migrate-coroot-clickhouse-v2,
             resume-coroot-clickhouse-v2,
@@ -123,7 +124,13 @@ name: Prepare Longhorn V2 Migration
             observe-openbao-audit-archive,
             observe-openbao-audit-backup,
             backup-openbao-audit,
+            observe-openbao-audit-replay,
+            replay-openbao-audit,
+            recover-openbao-audit-replay,
             copy-codex-sign-in-v2,
+            observe-elastic-v2-evacuation,
+            observe-elastic-v2-enrollment,
+            record-elastic-v2-service-baseline,
           ]
       node:
         description: Permanent worker or fixed temporary-worker selection for the chosen operation
@@ -292,7 +299,7 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^migrate-fleetdm-mysql-v2:[1-9][0-9]{0,18}:[a-f0-9]{40}:[a-f0-9]{64}$ ]]
               ;;
-            resume-fleetdm-mysql-v2|restore-fleetdm-mysql-original|adopt-fleetdm-mysql-v2-template|resume-fleetdm-mysql-v2-template)
+            resume-fleetdm-mysql-v2|restore-fleetdm-mysql-original|adopt-fleetdm-mysql-v2-template|resume-fleetdm-mysql-v2-template|release-fleetdm-mysql-v2-template)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:[1-9][0-9]{0,18}$ ]]
               ;;
@@ -489,6 +496,12 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^archive-released-wedding-v1:pvc-${uid_re}:[0-9a-f]{64}:prod-worker-[123]$ ]]
               ;;
+            observe-elastic-v2-evacuation|observe-elastic-v2-enrollment|record-elastic-v2-service-baseline)
+              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+              run_re='[1-9][0-9]{0,18}'
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:autoscale-(cx43|cx53)-[0-9a-f]{1,16}:${uid_re}:${uid_re}:[1-9][0-9]{0,18}:${uid_re}:${run_re}:[0-9a-f]{40}$ ]]
+              ;;
             retain-v1-source)
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_CONFIRM}" =~ ^retain-longhorn-v1-source:[a-z0-9][-a-z0-9]*/[a-z0-9][-a-z0-9.]*:[0-9a-f]{64}$ ]]
               ;;
@@ -518,6 +531,18 @@ jobs:
             backup-openbao-audit)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^backup-openbao-audit:openbao-[012]:[0-9a-f]{64}$ ]]
+              ;;
+            observe-openbao-audit-replay)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-openbao-audit-replay:openbao-[012]:[1-9][0-9]{0,18}$ ]]
+              ;;
+            replay-openbao-audit)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^replay-openbao-audit:openbao-[012]:[1-9][0-9]{0,18}:[a-f0-9]{64}$ ]]
+              ;;
+            recover-openbao-audit-replay)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^recover-openbao-audit-replay:[1-9][0-9]{0,18}:[a-f0-9]{40}:[a-f0-9]{64}$ ]]
               ;;
             retain-provider-source)
               existing_targets='(observability|openbao|kube-system|customer-identity|business-site)/[a-z0-9][-a-z0-9.]*'
@@ -563,7 +588,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           # A code-only main can legitimately keep the previous signed artifact.
-          fetch-depth: ${{ (inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement') && 64 || 1 }}
+          fetch-depth: ${{ (inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2') && 64 || 1 }}
       - name: Require current main
         id: recovery-source
         shell: bash
@@ -574,6 +599,8 @@ jobs:
           if [[ "${LONGHORN_V2_OPERATION}" == inventory-v1-runtime ||
                 "${LONGHORN_V2_OPERATION}" == observe-fleetdm-mysql-v2 ||
                 "${LONGHORN_V2_OPERATION}" == observe-cnpg-proof-retirement ||
+                "${LONGHORN_V2_OPERATION}" == stage-rustfs-v2 ||
+                "${LONGHORN_V2_OPERATION}" == observe-rustfs-v2 ||
                 "${LONGHORN_V2_OPERATION}" == resume-fleetdm-mysql-v2 ]]; then
             source_sha="$(bash .github/scripts/select-longhorn-runtime-inventory-source.sh)"
             ./scripts/verify-prod-recovery-source.sh "${source_sha}"
@@ -582,6 +609,10 @@ jobs:
               printf 'LONGHORN_RUNTIME_INVENTORY_SOURCE=BOUND sha=%s\n' "${source_sha}"
             elif [[ "${LONGHORN_V2_OPERATION}" == observe-cnpg-proof-retirement ]]; then
               printf 'LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
+            elif [[ "${LONGHORN_V2_OPERATION}" == stage-rustfs-v2 ]]; then
+              printf 'LONGHORN_RUSTFS_STAGE_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
+            elif [[ "${LONGHORN_V2_OPERATION}" == observe-rustfs-v2 ]]; then
+              printf 'LONGHORN_RUSTFS_OBSERVATION_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
             elif [[ "${LONGHORN_V2_OPERATION}" == resume-fleetdm-mysql-v2 ]]; then
               printf 'LONGHORN_FLEETDM_RESUME_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
             else
@@ -589,6 +620,9 @@ jobs:
             fi
           else
             ./scripts/verify-prod-recovery-source.sh "${GITHUB_SHA}"
+            if [[ "${LONGHORN_V2_OPERATION}" == release-fleetdm-mysql-v2-template ]]; then
+              printf 'sha=%s\n' "${GITHUB_SHA}" >>"${GITHUB_OUTPUT}"
+            fi
           fi
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -628,7 +662,7 @@ jobs:
         run: ./scripts/use-prod-stable-api-endpoint.sh
       - name: Authenticate the active production artifact for the selected source
         id: recovery-release
-        if: ${{ inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' }}
+        if: ${{ inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -655,6 +689,8 @@ jobs:
           ${{ inputs.operation != 'benchmark-v1' && inputs.operation != 'recover-bound-v1-benchmark' &&
               inputs.operation != 'migrate-rustfs-v2' && inputs.operation != 'resume-rustfs-v2' && inputs.operation != 'restore-rustfs-original' &&
               inputs.operation != 'prepare-native-v1-seed' && inputs.operation != 'reclaim-native-v2-seed' &&
+              inputs.operation != 'observe-elastic-v2-evacuation' && inputs.operation != 'observe-elastic-v2-enrollment' &&
+              inputs.operation != 'record-elastic-v2-service-baseline' &&
               inputs.operation != 'resume-native-v2-reclaim' && inputs.operation != 'recover-umami-standby-name' &&
               inputs.operation != 'recover-wedding-standby-name' && inputs.operation != 'migrate-coroot-keeper-v2' &&
               inputs.operation != 'stage-coroot-clickhouse-v2' && inputs.operation != 'migrate-coroot-clickhouse-v2' &&
@@ -670,14 +706,31 @@ jobs:
               inputs.operation != 'copy-codex-sign-in-v2' &&
               inputs.operation != 'migrate-fleetdm-mysql-v2' && inputs.operation != 'resume-fleetdm-mysql-v2' &&
               inputs.operation != 'restore-fleetdm-mysql-original' && inputs.operation != 'adopt-fleetdm-mysql-v2-template' &&
-              inputs.operation != 'resume-fleetdm-mysql-v2-template' &&
+              inputs.operation != 'resume-fleetdm-mysql-v2-template' && inputs.operation != 'release-fleetdm-mysql-v2-template' &&
               inputs.operation != 'observe-orphaned-spire-storage' && inputs.operation != 'retire-orphaned-spire-storage' &&
-              inputs.operation != 'observe-absent-provider-metadata' && inputs.operation != 'retire-absent-provider-metadata' }}
+              inputs.operation != 'observe-absent-provider-metadata' && inputs.operation != 'retire-absent-provider-metadata' &&
+              inputs.operation != 'observe-openbao-audit-replay' &&
+              inputs.operation != 'replay-openbao-audit' && inputs.operation != 'recover-openbao-audit-replay' }}
         env:
           GH_TOKEN: ${{ github.token }}
           LONGHORN_RUNTIME_INVENTORY_SOURCE: ${{ steps.recovery-source.outputs.sha }}
           LONGHORN_FLEETDM_OBSERVATION_SOURCE: ${{ steps.recovery-source.outputs.sha }}
           LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+          LONGHORN_RUSTFS_STAGE_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+          LONGHORN_RUSTFS_STAGE_DIGEST: ${{ steps.recovery-release.outputs.digest }}
+          LONGHORN_RUSTFS_OBSERVATION_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Observe the confirmed OpenBao audit replay source
+        if: ${{ inputs.operation == 'observe-openbao-audit-replay' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Replay or recover the confirmed OpenBao audit archive
+        if: ${{ inputs.operation == 'replay-openbao-audit' || inputs.operation == 'recover-openbao-audit-replay' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Verify the confirmed orphaned SPIRE storage record
         if: ${{ inputs.operation == 'observe-orphaned-spire-storage' || inputs.operation == 'retire-orphaned-spire-storage' }}
@@ -700,6 +753,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
           LONGHORN_FLEETDM_RESUME_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+          LONGHORN_FLEETDM_RESUME_DIGEST: ${{ steps.recovery-release.outputs.digest }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Hand back FleetDM MySQL reconciliation
+        if: ${{ inputs.operation == 'release-fleetdm-mysql-v2-template' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
           LONGHORN_FLEETDM_RESUME_DIGEST: ${{ steps.recovery-release.outputs.digest }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Stage storage for the confirmed Coroot ClickHouse member
@@ -742,6 +801,18 @@ jobs:
         run: go run ./scripts/migrate-longhorn-v2
       - name: Copy the retained Codex sign-in to Longhorn V2
         if: ${{ inputs.operation == 'copy-codex-sign-in-v2' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Verify the confirmed elastic worker storage state
+        if: ${{ inputs.operation == 'observe-elastic-v2-evacuation' || inputs.operation == 'observe-elastic-v2-enrollment' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Record service continuity before draining the confirmed elastic worker
+        if: ${{ inputs.operation == 'record-elastic-v2-service-baseline' }}
         env:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}

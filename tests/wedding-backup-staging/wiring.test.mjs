@@ -1,12 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {readFile,mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fixture} from './runtime-fixture.mjs';
 const root=path.resolve(import.meta.dirname,'../..');
 const yaml=p=>JSON.parse(execFileSync('yq',['-o=json','.',path.join(root,p)],{encoding:'utf8'}));
+
+test('the production backup guard pins the current source files', async () => {
+  const action = yaml('.github/actions/deploy-prod/action.yml');
+  const verifier = action.runs.steps.find(step => step.id === 'verify_wedding_backup_staging');
+  assert.ok(verifier, 'missing production Wedding backup verification step');
+
+  const sources = {
+    WEDDING_BACKUP_CIPHER_SHA256: 'k8s/clusters/prod/bootstrap/secret-wedding-db-backup-r2.enc.yaml',
+    WEDDING_BACKUP_BOOTSTRAP_SHA256: 'k8s/clusters/prod/bootstrap/kustomization.yaml',
+  };
+  for (const [pin, source] of Object.entries(sources)) {
+    const digest = createHash('sha256').update(await readFile(path.join(root, source))).digest('hex');
+    assert.equal(verifier.env[pin], digest, `${pin} must match ${source}`);
+  }
+});
 
 for(const store of ['wedding-db-dedicated','tenant-selected-archive'])test('production patches preserve the tenant-selected store and database protections: '+store,async t=>{
  const overlay=yaml('k8s/providers/hetzner/apps/wedding-app/patches/flux-kustomization-protect-wedding-db.yaml');
@@ -22,7 +38,7 @@ for(const store of ['wedding-db-dedicated','tenant-selected-archive'])test('prod
  assert.equal(rendered.metadata.annotations['kustomize.toolkit.fluxcd.io/prune'],'disabled');
  assert.notEqual(rendered.metadata.annotations['kustomize.toolkit.fluxcd.io/force'],'enabled');
  // Flux has no per-resource force opt-out: the owning layer must disable it.
- assert.equal(yaml('k8s/clusters/base/flux-kustomization-apps.yaml').spec.force,false);
+ assert.equal(yaml('k8s/clusters/base/flux-kustomization-apps-deploy.yaml').spec.force,false);
 });
 // Test-only resolution of scalar context references; the production proposal
 // contains no expression language beyond these direct input/step handoffs.

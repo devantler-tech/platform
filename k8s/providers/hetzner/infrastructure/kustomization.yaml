@@ -3,7 +3,8 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../../bases/infrastructure/
-  - oidc-issuer/
+  # Production serves Kubernetes OIDC discovery through the platform Gateway.
+  - ../../../bases/infrastructure/oidc-issuer/
   - fleetdm/
   # Production analytics, including its database and one-shot provisioning.
   - umami/
@@ -17,7 +18,7 @@ resources:
   - ../../../bases/infrastructure/controllers/khoist/
   - agents/
   # Verify the copied sign-in with a separate Job that Flux can prune on rollback.
-  - agents/codex-subscription/probe-v2/
+  - agents/codex-subscription/job-probe.yaml
   # Re-adopt the retained release without activating a runner. Suspension does
   # not drain an installed scale set; runtime acceptance remains a separate gate.
   - retained-ksail-analysis/
@@ -53,7 +54,7 @@ resources:
   # wait-gated controllers layer the never-syncing Secret would deadlock the
   # bootstrap dependency chain. Not bootstrap-critical: existing DNS records
   # keep serving while it waits for the token.
-  - external-dns/
+  - ../../../bases/infrastructure/external-dns/
   - openbao/seed/
   # Retain replacement snapshot storage before any Job starts consuming it.
   # The original claim remains intact throughout recovery (#5376).

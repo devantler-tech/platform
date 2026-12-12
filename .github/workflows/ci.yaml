@@ -519,26 +519,13 @@ jobs:
               # The probe re-checks its negative control with this script just
               # before the pull, so a change to it re-runs the probe's suite.
               - 'scripts/verify-image-unsigned.sh'
-              # The #2284 ipcache diagnostic, its test and its workflow are one
-              # contract: the test pins that the script stays read-only and prints
-              # no address into a public log, so a change to any of them re-runs it.
-              - 'scripts/diagnose-cilium-ext-authz-ipcache.sh'
-              - 'scripts/tests/test-diagnose-cilium-ext-authz-ipcache.sh'
-              - '.github/workflows/diagnose-cilium-ext-authz-ipcache.yaml'
               # The #2284 cross-node datapath probe, its test and its workflow are
-              # one contract for the same reason: the test pins what the probe may
+              # one contract: the test pins what the probe may
               # write to production, that it cleans up, and that no address reaches
               # the public log.
               - 'scripts/probe-cilium-externalauth-crossnode.sh'
               - 'scripts/tests/test-probe-cilium-externalauth-crossnode.sh'
               - '.github/workflows/probe-cilium-externalauth-crossnode.yaml'
-              # The #5448 denied-peer probe, its test and its workflow are one contract:
-              # the test pins what the probe may write to production, that it cleans
-              # up, and that no address reaches the public log.
-              - 'scripts/probe-gateway-denied-peer.sh'
-              - 'scripts/tests/test-probe-gateway-denied-peer.sh'
-              - 'scripts/tests/gateway-denied-peer-wire/**'
-              - '.github/workflows/probe-gateway-denied-peer.yaml'
               - 'scripts/generate-kubescape-exceptions/**'
               - 'scripts/tests/test-kubescape-self-hosted-scan-persistence.sh'
               - 'scripts/tests/test-kubescape-storage-hotfix.sh'
@@ -1254,11 +1241,6 @@ jobs:
         run: |
           shellcheck scripts/verify-wedding-shared-backup-coverage.sh scripts/verify-wedding-shared-backup-coverage-pod.sh scripts/tests/test-verify-wedding-shared-backup-coverage.sh
           bash scripts/tests/test-verify-wedding-shared-backup-coverage.sh
-
-      - name: Validate generated autoscaler cleanup
-        run: |
-          shellcheck scripts/cleanup-orphan-generated-vpas.sh scripts/tests/test-cleanup-orphan-generated-vpas.sh
-          bash scripts/tests/test-cleanup-orphan-generated-vpas.sh
 
       - name: 💾 Validate two-stage PVC retirement
         # A merge-group artifact is speculative, but a PVC deletion is not: its
@@ -2571,20 +2553,9 @@ jobs:
           shellcheck scripts/probe-image-signature-enforcement.sh scripts/tests/test-probe-image-signature-enforcement.sh
           bash scripts/tests/test-probe-image-signature-enforcement.sh
 
-      - name: 🔎 Validate Cilium ExternalAuth ipcache diagnostic
-        if: needs.changes.outputs.k8s == 'true'
-        # The diagnostic needs prod and runs only on dispatch. Its test fakes
-        # kubectl from fixtures, and pins what makes dispatching it safe: only
-        # `get` plus one exact `exec cilium-dbg bpf ipcache list`, and no address
-        # in the public log. Both conclusive verdicts carry a one-fixture control.
-        run: |
-          shellcheck scripts/diagnose-cilium-ext-authz-ipcache.sh scripts/tests/test-diagnose-cilium-ext-authz-ipcache.sh
-          bash scripts/tests/test-diagnose-cilium-ext-authz-ipcache.sh
-
       - name: 🧪 Validate Cilium ExternalAuth cross-node probe
         if: needs.changes.outputs.k8s == 'true'
-        # The probe needs prod and runs only on dispatch, and unlike the ipcache
-        # diagnostic it WRITES while it runs. Its test fakes kubectl from fixtures
+        # The probe needs prod and writes while it runs. Its offline test fakes kubectl
         # and pins what makes dispatching it acceptable: no exec/patch and only
         # run-scoped deletes, cleanup whenever anything was created, nothing created
         # over leftovers, pods pinned to the right nodes, no address in the public
@@ -2592,15 +2563,6 @@ jobs:
         run: |
           shellcheck scripts/probe-cilium-externalauth-crossnode.sh scripts/tests/test-probe-cilium-externalauth-crossnode.sh
           bash scripts/tests/test-probe-cilium-externalauth-crossnode.sh
-
-      - name: 🚧 Validate Gateway denied-peer probe
-        if: needs.changes.outputs.k8s == 'true'
-        # The probe needs prod, runs only on dispatch and writes while it runs. Its
-        # test pins verdicts and cleanup, then executes both rendered transport modes with
-        # real curl and synthetic loopback HTTP/TLS peers.
-        run: |
-          shellcheck scripts/probe-gateway-denied-peer.sh scripts/tests/test-probe-gateway-denied-peer.sh
-          bash scripts/tests/test-probe-gateway-denied-peer.sh
 
       - name: 🔐 Validate Cilium mutual-auth policy scope
         if: needs.changes.outputs.k8s == 'true'

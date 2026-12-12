@@ -238,3 +238,87 @@ func TestFleetDMTemplateCheckpointAcceptsOnlyAnExactReadbackAfterAnUncertainWrit
 		})
 	}
 }
+
+func TestFleetDMTemplateResumeRevalidatesFailedTerminalCheckpoint(t *testing.T) {
+	record := fleetDMTemplateJournalFixture(t)
+	record.Phase = "template-active"
+	record.Replacement = record.Serving.Controller
+	record.Replacement.UID = "94ebec25-77de-4a46-8b10-a06a258ff6c0"
+	cutover := fleetDMCutoverRecord{AttemptRun: record.CutoverRun, AttemptSource: record.CutoverSource}
+	cutover.Witness.MySQLIdentity = record.MySQLIdentity
+	cutover.Witness.Original.HelmRelease = record.Release
+	cutover.Witness.Original.Controller = record.Serving.Controller
+	cutover.Witness.Stage.PV, cutover.Witness.Stage.Volume = record.PV, record.Volume
+	cutover.Rebind.Claim = record.Claim
+	next := record
+	next.AttemptRun, next.AttemptSource = "7100002", strings.Repeat("d", 40)
+	journal, err := record.object()
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := valueObject(journal, "metadata")
+	meta["uid"], meta["resourceVersion"] = "94ebec25-77de-4a46-8b10-a06a258ff6c1", "27"
+	for _, trial := range []struct {
+		name, conclusion, workflow string
+		verifyErr                  error
+		wantProof, wantWrite       bool
+	}{
+		{"failed with exact live template", "failure", ".github/workflows/prepare-longhorn-v2-node.yaml", nil, true, true},
+		{"failed with changed live template", "failure", ".github/workflows/prepare-longhorn-v2-node.yaml", errFleetDMTemplateAdoption, true, false},
+		{"successful attempt already owns the proof", "success", ".github/workflows/prepare-longhorn-v2-node.yaml", nil, false, false},
+		{"different protected workflow", "failure", ".github/workflows/prepare-longhorn-v2-benchmark.yaml", nil, false, false},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			parsed, err := record.object()
+			if err != nil {
+				t.Fatal(err)
+			}
+			valueObject(parsed, "metadata")["uid"], valueObject(parsed, "metadata")["resourceVersion"] = meta["uid"], "28"
+			proved, wrote := false, false
+			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+				switch {
+				case program == "gh" && slices.Equal(args, []string{"api", "repos/devantler-tech/platform/actions/runs/" + record.Run}):
+					return json.Marshal(finishedMigrationRun{ID: 7100001, Status: "completed", Conclusion: trial.conclusion,
+						Source: record.Source, Branch: "main", Event: "workflow_dispatch", Attempt: 1, Path: trial.workflow})
+				case program == "git" && len(args) > 0 && args[0] == "ls-remote":
+					return []byte(next.AttemptSource + "\trefs/heads/main\n"), nil
+				case program == "kubectl" && len(args) > 2 && args[2] == "get":
+					if wrote {
+						return json.Marshal(parsed)
+					}
+					return json.Marshal(journal)
+				case program == "kubectl" && len(args) > 2 && args[2] == "patch":
+					var changes []object
+					if !proved || json.Unmarshal(data, &changes) != nil || len(changes) != 4 ||
+						text(changes[0], "value") != meta["uid"] || text(changes[1], "value") != "27" ||
+						text(changes[2], "path") != "/data/record" || text(changes[2], "op") != "test" ||
+						text(changes[2], "value") != text(journal, "data", "record") ||
+						text(changes[3], "path") != "/data/record" || text(changes[3], "op") != "replace" {
+						t.Fatal("terminal recovery attempted an unverified journal change")
+					}
+					var checkpoint fleetDMTemplateAdoptionRecord
+					if err := json.Unmarshal([]byte(text(changes[3], "value")), &checkpoint); err != nil || checkpoint != next {
+						t.Fatal("terminal recovery modified more than the attempt identity")
+					}
+					valueObject(parsed, "data")["record"] = text(changes[3], "value")
+					wrote = true
+					return nil, nil
+				default:
+					t.Fatalf("unexpected command: %s %v", program, args)
+					return nil, nil
+				}
+			}}
+			err = c.resumeFleetDMTemplateAdoption(t.Context(), cutover, next.AttemptRun, next.AttemptSource, record.Run,
+				func(_ context.Context, got fleetDMTemplateAdoptionRecord) error {
+					if got != record || wrote {
+						t.Fatal("terminal recovery did not prove the exact existing journal before any write")
+					}
+					proved = true
+					return trial.verifyErr
+				})
+			if (err == nil) != trial.wantWrite || proved != trial.wantProof || wrote != trial.wantWrite {
+				t.Fatalf("resume: %v, proof attempted: %t, journal written: %t", err, proved, wrote)
+			}
+		})
+	}
+}

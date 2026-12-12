@@ -100,12 +100,20 @@ func main() {
 		_, authorization = authorizeOpenBaoAuditBackupObservation(os.Getenv)
 	case backupOpenBaoAuditOperation:
 		_, authorization = authorizeOpenBaoAuditBackup(os.Getenv)
+	case observeOpenBaoAuditReplayOperation:
+		_, _, authorization = authorizeOpenBaoAuditReplayObservation(os.Getenv)
+	case replayOpenBaoAuditOperation:
+		_, authorization = authorizeOpenBaoAuditReplay(os.Getenv)
+	case recoverOpenBaoAuditReplayOperation:
+		_, authorization = authorizeOpenBaoAuditReplayRecovery(os.Getenv)
 	case fleetDMStageOperation:
 		_, authorization = authorizeFleetDMStage(os.Getenv)
 	case fleetDMCutoverOperation, fleetDMResumeOperation, fleetDMRestoreOperation:
 		_, authorization = authorizeFleetDMCutover(os.Getenv, operation)
 	case fleetDMTemplateAdoptOperation, fleetDMTemplateResumeOperation:
 		_, authorization = authorizeFleetDMTemplateAdoption(os.Getenv, operation)
+	case fleetDMTemplateHandbackOperation:
+		_, authorization = authorizeFleetDMTemplateHandback(os.Getenv)
 	case corootClickHouseStageOperation:
 		_, _, authorization = authorizeCorootClickHouseStage(os.Getenv)
 	case corootClickHouseCutoverOperation, corootClickHouseResumeOperation, corootClickHouseRollbackOperation:
@@ -182,6 +190,10 @@ func main() {
 		authorization = authorizeProviderVolumeFootprint(os.Getenv)
 	case runtimeInventoryOperation:
 		authorization = authorizeRuntimeInventory(os.Getenv)
+	case observeElasticEvacuationOperation:
+		_, authorization = authorizeElasticEvacuationObservation(os.Getenv)
+	case observeElasticEnrollmentOperation, recordElasticServiceBaselineOperation:
+		_, authorization = authorizeElasticStorageObservation(os.Getenv, operation)
 	default:
 		authorization = authorizeRefresh(os.Getenv)
 	}
@@ -191,6 +203,43 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 110*time.Minute)
 	defer cancel()
+	if operation == recordElasticServiceBaselineOperation {
+		target, err := authorizeElasticStorageObservation(os.Getenv, operation)
+		var recorded bool
+		if err == nil {
+			recorded, err = runElasticServiceBaseline(ctx, target, os.Getenv("GITHUB_SHA"), os.Getenv("HCLOUD_TOKEN"))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Elastic service baseline held:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("ELASTIC_V2_SERVICE_BASELINE=VERIFIED updated=%t providerProtection=RETAINED\n", recorded)
+		return
+	}
+	if operation == observeElasticEnrollmentOperation {
+		target, err := authorizeElasticStorageObservation(os.Getenv, operation)
+		if err == nil {
+			err = runElasticEnrollmentObservation(ctx, target, os.Getenv("GITHUB_SHA"), os.Getenv("HCLOUD_TOKEN"))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Elastic V2 enrollment observation held:", err)
+			os.Exit(1)
+		}
+		fmt.Println("ELASTIC_V2_ENROLLMENT=VERIFIED localRaw=true providerProtected=true writes=0")
+		return
+	}
+	if operation == observeElasticEvacuationOperation {
+		target, err := authorizeElasticEvacuationObservation(os.Getenv)
+		if err == nil {
+			err = runElasticEvacuationObservation(ctx, target, os.Getenv("GITHUB_SHA"), os.Getenv("HCLOUD_TOKEN"))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Elastic V2 evacuation observation held:", err)
+			os.Exit(1)
+		}
+		fmt.Println("ELASTIC_V2_EVACUATION=VERIFIED providerProtection=RETAINED writes=0")
+		return
+	}
 	if operation == observeCNPGProofRetirementOperation || operation == retireCNPGProofOperation {
 		target, digest, err := authorizeCNPGProofRetirement(os.Getenv, operation)
 		if err == nil {
@@ -540,7 +589,7 @@ func main() {
 	}
 	if operation == rustFSObserveOperation {
 		c := client{run: execute, context: "admin@prod"}
-		_, confirmation, err := observeRustFS(ctx, c, os.Getenv("GITHUB_SHA"))
+		_, confirmation, err := observeRustFS(ctx, c, os.Getenv("LONGHORN_RUSTFS_OBSERVATION_SOURCE"))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -549,10 +598,10 @@ func main() {
 		return
 	}
 	if operation == rustFSStageOperation {
-		confirmation, err := authorizeRustFSStage(os.Getenv)
+		input, err := authorizeRustFSStage(os.Getenv)
 		if err == nil {
 			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
-			err = runRustFSStage(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), confirmation)
+			err = runRustFSStage(ctx, c, os.Getenv("GITHUB_RUN_ID"), input)
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -609,6 +658,39 @@ func main() {
 	if operation == backupOpenBaoAuditOperation {
 		c := client{run: execute, context: "admin@prod"}
 		if err := dispatchOpenBaoAuditBackup(ctx, c); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if operation == observeOpenBaoAuditReplayOperation {
+		token := os.Getenv("HCLOUD_TOKEN")
+		c := client{run: openBaoAuditReplayReadCommand, context: "admin@prod"}
+		c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
+			return readOpenBaoProviderVolume(ctx, nil, token, handle)
+		}
+		if err := dispatchOpenBaoAuditReplayObservation(ctx, c); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if operation == replayOpenBaoAuditOperation || operation == recoverOpenBaoAuditReplayOperation {
+		token := os.Getenv("HCLOUD_TOKEN")
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
+			return readOpenBaoProviderVolume(ctx, nil, token, handle)
+		}
+		var err error
+		if operation == replayOpenBaoAuditOperation {
+			err = dispatchOpenBaoAuditReplay(ctx, c)
+		} else {
+			err = recoverOpenBaoAuditReplayOriginal(ctx, c)
+			if err == nil {
+				fmt.Println("OPENBAO_AUDIT_REPLAY_RECOVERY=VERIFIED original=DETACHED_RETAINED scope=RECLAIMED")
+			}
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -680,6 +762,19 @@ func main() {
 		} else {
 			fmt.Println("FLEETDM_MYSQL_V2=VERIFIED application=HEALTHY originalProvider=DETACHED_RETAINED")
 		}
+		return
+	}
+	if operation == fleetDMTemplateHandbackOperation {
+		adoption, err := authorizeFleetDMTemplateHandback(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = runFleetDMTemplateHandback(ctx, c, os.Getenv("GITHUB_SHA"), os.Getenv("LONGHORN_FLEETDM_RESUME_DIGEST"), adoption)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("FLEETDM_MYSQL_V2_TEMPLATE=DECLARATIVE application=HEALTHY")
 		return
 	}
 	if operation == fleetDMTemplateAdoptOperation || operation == fleetDMTemplateResumeOperation {

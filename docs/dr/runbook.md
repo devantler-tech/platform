@@ -374,17 +374,18 @@ Flux decrypts with the Secret `flux-system/sops-age`. KSail writes it from
 `SOPS_AGE_KEY` when it creates the cluster or sets Flux up again; an ordinary deploy
 does not change it. The **Sync Flux SOPS Key** workflow copies the `prod`
 environment's `SOPS_AGE_KEY` into it. It writes nothing unless those keys open every
-encrypted file on `main` outside `k8s/clusters/local` and no Flux layer that
+encrypted file under `k8s/` on `main`, excluding `k8s/clusters/local`, and no Flux layer that
 decrypts is suspended, and it passes only when every such layer has reconciled and
 is Ready. A rebuild reads
 `SOPS_AGE_KEY` itself, so it works at every step below.
 
-1. Make the new key on your own machine and keep it in your password manager. Only
-   its public half goes into the repository; the private key goes only into the
-   `prod` environment's secret:
+1. Use age 1.3 or later to generate the hybrid production identity on your own
+   machine. Keep it in your password manager and put the public recipient in
+   the repository. Store the private identity in the `prod` environment's secret.
 
    ```bash
-   umask 077; age-keygen -o ~/prod-new.agekey
+   umask 077
+   age-keygen -pq -o ~/prod-new.agekey
    ```
 
 2. Set the `prod` environment's `SOPS_AGE_KEY` to the old and the new key, one per line.
@@ -394,9 +395,11 @@ is Ready. A rebuild reads
    other file that is not encrypted (`git grep -l` the old public key). Leave the
    `sops:` block of each `*.enc.yaml` file alone: `sops updatekeys` rewrites a file's
    recipients and their key envelopes together, and skips a file whose recipients
-   already match. Then re-encrypt every file production reads (every encrypted file
-   outside `k8s/clusters/local`), one `sops` call per file, since `sops updatekeys`
-   takes a single file. This needs the old key on your machine and prints no value:
+   already match. Then re-encrypt every encrypted file under `k8s/`, excluding
+   `k8s/clusters/local`. Run `sops updatekeys` once per file because older versions
+   such as SOPS v3.8.1 process only the first file argument. This uses the old key
+   on your machine and leaves the values encrypted on disk.
+   [SOPS v3.8.1 source](https://github.com/getsops/sops/blob/v3.8.1/cmd/sops/main.go#L509-L519)
 
    ```bash
    git ls-files 'k8s/*.enc.yaml' 'k8s/*.enc.yml' ':!k8s/clusters/local/' |

@@ -11,7 +11,7 @@ import (
 
 // Four infrastructure readers that nothing read were retired (monorepo#5328).
 // The Job deletes each one and writes none of them, no Crossplane resource names
-// them, no policy reaches the monitoring or TLS values that only they read, and
+// them, no policy grants access to the retired monitoring, TLS or Flux paths, and
 // the seed-hcloud PushSecret keeps its write access to the Hetzner Cloud token.
 func TestUnusedInfrastructureReadersStayRetired(t *testing.T) {
 	root := repositoryRoot()
@@ -91,6 +91,8 @@ func TestUnusedInfrastructureReadersStayRetired(t *testing.T) {
 			"secret/metadata/infrastructure/monitoring/value",
 			"secret/data/infrastructure/tls/value",
 			"secret/metadata/infrastructure/tls/value",
+			"secret/data/flux/value",
+			"secret/metadata/flux/value",
 		} {
 			if covers(strings.TrimPrefix(found.path, "/"), key) {
 				t.Errorf("policy %s reaches the retired %s through %q", found.policy, key, found.path)

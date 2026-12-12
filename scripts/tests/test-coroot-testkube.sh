@@ -46,6 +46,68 @@ if [[ $(scope_fixture "$relevant" "$runner_update") != 'relevant=true' ]]; then
   exit 1
 fi
 
+mkdir -p "$fixture/bin"
+cat >"$fixture/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+case "${!#}" in
+  */runs\?*)
+    if [[ "${!#}" == *"event=$PEER_EVENT&"* ]]; then
+      jq -nc --arg event "$PEER_EVENT" --arg branch "$PEER_BRANCH" --arg sha "$GITHUB_SHA" '
+        {workflow_runs:[{id:12,event:$event,head_branch:$branch,head_sha:$sha}]}'
+    else
+      printf '%s\n' '{"workflow_runs":[]}'
+    fi
+    ;;
+  */runs/12/jobs\?*)
+    jq -nc --arg sha "$GITHUB_SHA" --arg result "$PEER_RESULT" '
+      [{jobs:[{id:34,run_attempt:1,head_sha:$sha,
+        name:"Exercise released Coroot dashboards and capture browser evidence",
+        conclusion:$result,
+        steps:[
+          {name:"Exercise the real binary, persisted dashboards and browser rendering",conclusion:"success"},
+          {name:"Preserve synthetic native API and browser evidence",conclusion:"success"}
+        ]}]}]'
+    ;;
+  */runs/12/artifacts\?*)
+    printf '%s\n' '{"artifacts":[{"id":56,"name":"coroot-security-native-12-1","expired":false,"size_in_bytes":400}]}'
+    ;;
+  *) exit 2 ;;
+esac
+STUB
+chmod +x "$fixture/bin/gh"
+check_peer_report() {
+  local event="$1" peer="$2" branch="$3" conclusion="$4"
+  : >"$fixture/proof-output"
+  PATH="$fixture/bin:$PATH" GITHUB_REPOSITORY=devantler-tech/platform \
+    GITHUB_SHA="$relevant" GITHUB_EVENT_NAME="$event" \
+    GITHUB_OUTPUT="$fixture/proof-output" GITHUB_STEP_SUMMARY="$fixture/proof-summary" \
+    PEER_EVENT="$peer" PEER_BRANCH="$branch" PEER_RESULT="$conclusion" \
+    bash .github/scripts/find-testkube-merge-proof.sh coroot
+}
+
+check_peer_report push merge_group gh-readonly-queue/main/pr-999-fixture success
+grep -Fxq 'reusable=true' "$fixture/proof-output"
+check_peer_report merge_group push main success
+if ! grep -Fxq 'reusable=true' "$fixture/proof-output"; then
+  printf '%s\n' 'Coroot must reuse the signed-main report when the push job runs first' >&2
+  exit 1
+fi
+check_peer_report merge_group push feature success
+test ! -s "$fixture/proof-output"
+check_peer_report push merge_group gh-readonly-queue/main/pr-999-fixture failure
+test ! -s "$fixture/proof-output"
+
+concurrency_group="coroot-testkube-\${{ github.sha }}"
+if [[ $(yq -Nr '.jobs["native-coroot"].concurrency.group' "$workflow") != "$concurrency_group" ]] ||
+  ! yq --exit-status '.jobs["native-coroot"].concurrency.queue == "max" and
+    .jobs["native-coroot"].concurrency."cancel-in-progress" == false' "$workflow" >/dev/null; then
+  printf '%s\n' 'Coroot runtime jobs for one revision must queue without cancellation' >&2
+  exit 1
+fi
+test "$(yq -Nr '.jobs["native-coroot"].steps[] | select(.id == "merge-proof") | .if' "$workflow")" = \
+  "github.event_name == 'push' || github.event_name == 'merge_group'"
+
 if [[ $(yq -N '.jobs["native-coroot"].steps[] | select(.uses | test("^kubeshop/setup-testkube@[a-f0-9]{40}$")) | .name' "$workflow") != 'Set up the Testkube CLI' ]]; then
   printf '%s\n' 'The Coroot dashboard journey must run through the pinned Testkube setup action' >&2
   exit 1
