@@ -159,7 +159,8 @@ func openBaoAuditReplayAssetMatches(current, desired object, id benchmarkResourc
 	case "Restore":
 		return openBaoAuditRestoreMatches(current, desired, id)
 	case "Pod":
-		return matchStorageCopyVolumePodShape(current, desired, id.Namespace, openBaoAuditRestoreOwner)
+		return matchStorageCopyVolumePodShape(current, desired, id.Namespace, openBaoAuditRestoreOwner) &&
+			reflect.DeepEqual(value(current, "spec", "nodeSelector"), value(desired, "spec", "nodeSelector"))
 	default:
 		return reflect.DeepEqual(value(current, "spec"), value(desired, "spec"))
 	}
@@ -177,7 +178,8 @@ func (j openBaoAuditReplayJournal) proveReaderAdmission(ctx context.Context, c c
 		code, raw, err := benchmarkAdmissionRequest(ctx, api, endpoint, path, http.MethodPost, "application/json", approved)
 		var pod object
 		if err != nil || code != http.StatusCreated || strictjson.Validate(raw, nil) != nil || json.Unmarshal(raw, &pod) != nil ||
-			!matchStorageCopyVolumePodShape(pod, approved, name, openBaoAuditRestoreOwner) {
+			!matchStorageCopyVolumePodShape(pod, approved, name, openBaoAuditRestoreOwner) ||
+			!reflect.DeepEqual(value(pod, "spec", "nodeSelector"), value(approved, "spec", "nodeSelector")) {
 			return errOpenBaoAuditArchive
 		}
 		value(approved, "spec", "containers").([]any)[0].(object)["command"] = []any{"/bin/false"}

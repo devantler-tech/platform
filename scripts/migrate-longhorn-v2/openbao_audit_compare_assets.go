@@ -5,7 +5,10 @@ import (
 	"strings"
 )
 
-const openBaoAuditCompareName = "compare-audit"
+const (
+	openBaoAuditCompareName    = "compare-audit"
+	openBaoAuditBaselineWorker = "platform.devantler.tech/baseline-worker"
+)
 
 //go:embed openbao_audit_replay_payload.sh
 var openBaoAuditCompareScript string
@@ -26,7 +29,8 @@ func openBaoAuditComparePod(run string) (object, error) {
 	spec := object{
 		"restartPolicy": "Never", "automountServiceAccountToken": false, "enableServiceLinks": false,
 		"activeDeadlineSeconds": float64(3600),
-		"nodeSelector":          object{"kubernetes.io/os": "linux", "kubernetes.io/arch": "amd64"},
+		"nodeSelector":          object{"kubernetes.io/os": "linux", "kubernetes.io/arch": "amd64", openBaoAuditBaselineWorker: "true"},
+		"affinity":              openBaoAuditBaselinePreference(),
 		"securityContext": object{"runAsNonRoot": true, "runAsUser": float64(100), "runAsGroup": float64(1000),
 			"seccompProfile": object{"type": "RuntimeDefault"}},
 		"containers": []any{reader}, "volumes": volumes,
@@ -35,6 +39,18 @@ func openBaoAuditComparePod(run string) (object, error) {
 		"name": openBaoAuditCompareName, "namespace": openBaoAuditRestoreNamespacePrefix + run,
 		"labels": object{openBaoAuditRestoreOwner: run, "velero.io/exclude-from-backup": "true"},
 	}, "spec": spec}, nil
+}
+
+// Declare the production scheduler preference so admission leaves both replay
+// Pod shapes unchanged.
+func openBaoAuditBaselinePreference() object {
+	return object{"nodeAffinity": object{
+		"preferredDuringSchedulingIgnoredDuringExecution": []any{
+			object{"weight": float64(100), "preference": object{
+				"matchExpressions": []any{object{"key": "ksail.io/autoscaled", "operator": "DoesNotExist"}},
+			}},
+		},
+	}}
 }
 
 func openBaoAuditCompareCommand() []any {

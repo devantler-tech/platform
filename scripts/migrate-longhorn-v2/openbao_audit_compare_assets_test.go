@@ -14,8 +14,17 @@ func TestOpenBaoAuditCompareUsesTwoReadOnlyClaimsAndNoCredential(t *testing.T) {
 	spec := valueObject(pod, "spec")
 	if text(pod, "metadata", "namespace") != "openbao-audit-restore-12345678901" ||
 		value(spec, "automountServiceAccountToken") != false || value(spec, "enableServiceLinks") != false ||
-		value(spec, "securityContext", "fsGroup") != nil || value(spec, "initContainers") != nil {
+		value(spec, "securityContext", "fsGroup") != nil || value(spec, "securityContext", "fsGroupChangePolicy") != nil ||
+		value(spec, "initContainers") != nil {
 		t.Fatal("the audit comparator has a credential or could change ownership of the evidence")
+	}
+	if text(spec, "nodeSelector", "platform.devantler.tech/baseline-worker") != "true" {
+		t.Fatal("the retained provider disk was allowed on an autoscaled worker")
+	}
+	restore := openBaoAuditRestorePodSpec(openBaoCopyImage)
+	if value(spec, "affinity", "nodeAffinity") == nil || !reflect.DeepEqual(spec["affinity"], restore["affinity"]) ||
+		text(restore, "securityContext", "fsGroupChangePolicy") != "OnRootMismatch" {
+		t.Fatal("the desired readers do not declare the production admission defaults")
 	}
 	if !reflect.DeepEqual(value(spec, "volumes"), []any{
 		object{"name": "original", "persistentVolumeClaim": object{"claimName": "original-audit", "readOnly": true}},

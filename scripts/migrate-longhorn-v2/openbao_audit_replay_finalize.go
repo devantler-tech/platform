@@ -84,6 +84,14 @@ func readEmptyOpenBaoAuditNamespace(ctx context.Context, c client, run, earlierR
 		}
 		first = bindings
 	}
+	for _, item := range first {
+		if expected, ok := openBaoAuditNamespaceDefaultFor(item); ok {
+			current, err := c.get(ctx, item.Resource, id.Name, item.Name, false)
+			if err != nil || !expected.matches(current, item, id) {
+				return nil, errOpenBaoAuditArchive
+			}
+		}
+	}
 	if err := rebindBenchmarkAPIServers(ctx, c, roster); err != nil {
 		return nil, err
 	}
@@ -100,6 +108,9 @@ func knownOpenBaoAuditNamespaceContents(bindings []namespaceinventory.Binding, n
 	for _, item := range bindings {
 		if item.Namespace != network.Namespace {
 			return false
+		}
+		if _, ok := openBaoAuditNamespaceDefaultFor(item); ok {
+			continue
 		}
 		switch item.Resource {
 		case "events", "events.events.k8s.io":
@@ -124,6 +135,46 @@ func knownOpenBaoAuditNamespaceContents(bindings []namespaceinventory.Binding, n
 		}
 	}
 	return owned == (network.UID != "")
+}
+
+type openBaoAuditNamespaceDefault struct {
+	api, policy, rule string
+}
+
+func openBaoAuditNamespaceDefaultFor(item namespaceinventory.Binding) (openBaoAuditNamespaceDefault, bool) {
+	switch {
+	case item.Resource == "limitranges" && item.Kind == "LimitRange" && item.Name == "default-limitrange":
+		return openBaoAuditNamespaceDefault{"v1", "add-default-limitrange", "generate-limitrange"}, true
+	case item.Resource == "resourcequotas" && item.Kind == "ResourceQuota" && item.Name == "default-resourcequota":
+		return openBaoAuditNamespaceDefault{"v1", "add-ns-quota", "generate-resourcequota"}, true
+	case item.Resource == "networkpolicies.networking.k8s.io" && item.Kind == "NetworkPolicy" && item.Name == "default-deny":
+		return openBaoAuditNamespaceDefault{"networking.k8s.io/v1", "add-default-deny", "generate-default-deny-networkpolicy"}, true
+	case item.Resource == "ciliumnetworkpolicies.cilium.io" && item.Kind == "CiliumNetworkPolicy":
+		switch item.Name {
+		case "default-deny", "allow-dns", "allow-cnpg-operator":
+			return openBaoAuditNamespaceDefault{"cilium.io/v2", "add-default-deny", "generate-" + item.Name}, true
+		}
+	}
+	return openBaoAuditNamespaceDefault{}, false
+}
+
+func (d openBaoAuditNamespaceDefault) matches(current object, item namespaceinventory.Binding, namespace benchmarkResource) bool {
+	if item.Namespace != namespace.Name || !recoveredNativeObject(current, d.api, item.Kind, namespace.Name) ||
+		benchmarkIdentity(current) != (benchmarkResource{Name: item.Name, Namespace: item.Namespace, UID: item.UID}) ||
+		!absentOrEmptyArray(value(current, "metadata", "ownerReferences")) {
+		return false
+	}
+	labels := valueObject(current, "metadata", "labels")
+	policy, expectedPolicy := labels["generate.kyverno.io/policy-name"], d.policy
+	// Either default policy may generate the single LimitRange.
+	if item.Kind == "LimitRange" && policy == "add-ns-quota" {
+		expectedPolicy = "add-ns-quota"
+	}
+	return labels["app.kubernetes.io/managed-by"] == "kyverno" && policy == expectedPolicy &&
+		labels["generate.kyverno.io/rule-name"] == d.rule && labels["generate.kyverno.io/trigger-uid"] == namespace.UID &&
+		labels["generate.kyverno.io/trigger-kind"] == "Namespace" && labels["generate.kyverno.io/trigger-version"] == "v1" &&
+		labels["generate.kyverno.io/policy-namespace"] == "" && labels["generate.kyverno.io/trigger-group"] == "" &&
+		labels["generate.kyverno.io/trigger-namespace"] == ""
 }
 
 func removeAuditReplayAdmission(ctx context.Context, c client, record openBaoAuditReplayRecord, desired object, currentSource string, recovery bool) error {

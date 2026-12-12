@@ -105,8 +105,9 @@ func openBaoAuditRestorePodSpec(helper string) object {
 		[]any{object{"name": "audit", "mountPath": "/audit-restored", "readOnly": true}})
 	return object{"restartPolicy": "Never", "automountServiceAccountToken": false, "enableServiceLinks": false,
 		"activeDeadlineSeconds": float64(5400), "nodeSelector": object{"kubernetes.io/os": "linux", "kubernetes.io/arch": "amd64"},
+		"affinity": openBaoAuditBaselinePreference(),
 		"securityContext": object{"runAsNonRoot": true, "runAsUser": float64(100), "runAsGroup": float64(1000), "fsGroup": float64(1000),
-			"seccompProfile": object{"type": "RuntimeDefault"}},
+			"fsGroupChangePolicy": "OnRootMismatch", "seccompProfile": object{"type": "RuntimeDefault"}},
 		"containers": []any{reader}, "initContainers": []any{init},
 		"volumes": []any{object{"name": "audit", "persistentVolumeClaim": object{"claimName": openBaoAuditRestoreClaim}}}}
 }

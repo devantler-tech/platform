@@ -40,6 +40,7 @@ func openBaoAuditRestoreFence(run string, source openBaoAuditSnapshot, helper, e
 		object.spec.securityContext.runAsUser == 100 && object.spec.securityContext.runAsGroup == 1000 &&
 		object.spec.securityContext.runAsNonRoot && object.spec.securityContext.seccompProfile.type == "RuntimeDefault"`
 	pod := `object.spec.activeDeadlineSeconds == 5400 && object.spec.securityContext.fsGroup == 1000 &&
+		object.spec.securityContext.fsGroupChangePolicy == "OnRootMismatch" &&
 		size(object.spec.volumes) == 1 && object.spec.volumes[0].name == "audit" &&
 		object.spec.volumes[0].persistentVolumeClaim.claimName == "` + openBaoAuditRestoreClaim + `"`
 	const container = `has(c.securityContext) && c.securityContext.allowPrivilegeEscalation == false &&
@@ -95,6 +96,8 @@ func openBaoAuditComparatorFence(executor, container string) (string, error) {
 	return `request.userInfo.username == ` + strconv.Quote(executor) + ` &&
 		object.metadata.labels["velero.io/exclude-from-backup"] == "true" &&
 		object.spec.activeDeadlineSeconds == 3600 && !has(object.spec.securityContext.fsGroup) &&
+		!has(object.spec.securityContext.fsGroupChangePolicy) &&
+		object.spec.nodeSelector["` + openBaoAuditBaselineWorker + `"] == "true" &&
 		(!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) &&
 		has(object.spec.volumes) && size(object.spec.volumes) == 2 &&
 		object.spec.volumes.all(v, has(v.persistentVolumeClaim) && has(v.persistentVolumeClaim.readOnly) && v.persistentVolumeClaim.readOnly) &&
