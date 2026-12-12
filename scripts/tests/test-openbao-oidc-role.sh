@@ -12,7 +12,10 @@ readonly root_dir
 readonly hetzner_apps_dir="${root_dir}/k8s/providers/hetzner/apps"
 readonly openbao_apps_dir="${hetzner_apps_dir}/openbao"
 readonly tenant_stage_dir="${root_dir}/k8s/providers/hetzner/infrastructure/tenants"
-readonly openbao_infra_dir="${root_dir}/k8s/bases/infrastructure/openbao/infrastructure-access"
+readonly services_stage_dir="${root_dir}/k8s/providers/hetzner/infrastructure/services"
+readonly openbao_tenant_dir="${root_dir}/k8s/bases/infrastructure/tenants/openbao"
+readonly openbao_provider_dir="${root_dir}/k8s/bases/infrastructure/openbao/provider-config"
+readonly stalwart_access_dir="${root_dir}/k8s/bases/infrastructure/stalwart/access"
 readonly vault_config_dir="${root_dir}/k8s/bases/infrastructure/openbao/config"
 readonly dex_release="${root_dir}/k8s/bases/infrastructure/controllers/dex/helm-release.yaml"
 readonly ci_workflow="${root_dir}/.github/workflows/ci.yaml"
@@ -34,10 +37,13 @@ grep -Fq \
 
 apps="$(kubectl kustomize "${openbao_apps_dir}")" ||
   fail 'the openbao apps kustomization must render'
-infra="$(kubectl kustomize "${openbao_infra_dir}")" ||
-  fail 'the OpenBao infrastructure access kustomization must render'
+tenants="$(kubectl kustomize "${openbao_tenant_dir}")" ||
+  fail 'the OpenBao tenant bundle must render'
+provider="$(kubectl kustomize "${openbao_provider_dir}")" ||
+  fail 'the platform OpenBao ProviderConfig must render'
+mail="$(kubectl kustomize "${stalwart_access_dir}")" ||
+  fail 'the OpenBao mail access bundle must render'
 
-# Only the two OpenBao bundles may declare resources for this provider.
 # Require each bundle in its own rendered Flux stage, with unique identities.
 vault_documents() {
   yq eval -N '
@@ -47,21 +53,29 @@ vault_documents() {
 }
 apps_vault="$(kubectl kustomize "${hetzner_apps_dir}" | vault_documents)" ||
   fail 'the hetzner apps layer must render'
-infra_vault="$(kubectl kustomize "${tenant_stage_dir}" | vault_documents)" ||
+tenant_vault="$(kubectl kustomize "${tenant_stage_dir}" | vault_documents)" ||
   fail 'the infrastructure tenants layer must render'
+services_vault="$(kubectl kustomize "${services_stage_dir}" | vault_documents)" ||
+  fail 'the infrastructure services layer must render'
+expected_services="$(printf '%s\n---\n%s\n' "${provider}" "${mail}" | vault_documents)"
 [[ -n "${apps_vault}" && "${apps_vault}" == "$(vault_documents <<<"${apps}")" ]] ||
   fail 'the apps layer must deploy the OpenBao apps bundle'
-[[ -n "${infra_vault}" && "${infra_vault}" == "$(vault_documents <<<"${infra}")" ]] ||
-  fail 'the infrastructure tenants layer must deploy the OpenBao access bundle'
-[[ -z "$(printf '%s\n' "${apps_vault}" "${infra_vault}" | LC_ALL=C sort | uniq -d)" ]] ||
-  fail 'a managed OpenBao object appears in both Flux layers'
+[[ -n "${tenant_vault}" && "${tenant_vault}" == "$(vault_documents <<<"${tenants}")" ]] ||
+  fail 'the infrastructure tenants layer must own the tenant OpenBao bundle'
+[[ -n "${services_vault}" && "${services_vault}" == "${expected_services}" ]] ||
+  fail 'the infrastructure services layer must own the platform ProviderConfig and mail access'
+[[ -z "$(printf '%s\n' "${apps_vault}" "${tenant_vault}" "${services_vault}" | LC_ALL=C sort | uniq -d)" ]] ||
+  fail 'a managed OpenBao object appears in more than one Flux layer'
 
 # Search the source as well, including provider objects in List manifests.
 declared="$(cd "${root_dir}" && grep -rlE "apiVersion[\"']?:[[:space:]]*[\"']?([a-z0-9-]+\.)?vault\.(m\.)?upbound\.io/" k8s)" ||
   fail 'the search under k8s/ for provider-vault kinds must find the OpenBao bundles'
 while IFS= read -r candidate; do
   case "${candidate}" in
-    k8s/providers/hetzner/apps/openbao/* | k8s/bases/infrastructure/openbao/infrastructure-access/*) continue ;;
+    k8s/providers/hetzner/apps/openbao/* | \
+      k8s/bases/infrastructure/openbao/infrastructure-access/* | \
+      k8s/bases/infrastructure/openbao/provider-config/* | \
+      k8s/bases/infrastructure/stalwart/access/*) continue ;;
   esac
   # References in the Flux health checks have no resource metadata.
   objects="$(yq eval -N '
@@ -94,7 +108,8 @@ jq -e -s '
   ([.[] | select(.apiVersion | startswith("jwt.vault.m.upbound.io/"))] | length) == 2 and
   ([.[] | select([.spec.forProvider.tokenPolicies[]?, .spec.initProvider.tokenPolicies[]?] | index("vault-admin"))]
     | map(.kind + "/" + .metadata.name)) == ["AuthBackendRole/admin"]
-' < <(printf '%s\n---\n%s\n' "${apps}" "${infra}" | yq eval -o=json -I=0 '.' -) >/dev/null ||
+' < <(printf '%s\n---\n%s\n---\n%s\n---\n%s\n' "${apps}" "${tenants}" "${provider}" "${mail}" |
+  yq eval -o=json -I=0 '.' -) >/dev/null ||
   fail 'only the oidc method and its admin role may sign anyone in as vault-admin'
 
 # Each object's spec is pinned as an exact set, down to every field of

@@ -16,13 +16,15 @@ revision="latest@${PLATFORM_MANIFEST_DIGEST}"
 pruning='{kustomize.toolkit.fluxcd.io/prune: disabled}'
 case "${1}" in
   kustomize)
-    if [[ "${2}" == */tenants || "${2}" == */stalwart ]]; then
+    if [[ "${2}" == */tenants || "${2}" == */services ]]; then
       if [[ "${ADOPTION_CASE}" == handoff-no-rendered-protection ]]; then pruning='{}'; fi
-      if [[ "${ADOPTION_CASE}" == handoff-recover-credentials ]]; then
-        printf 'apiVersion: v1\nkind: ServiceAccount\nmetadata: {namespace: openbao, name: crossplane-token-minter, annotations: %s}\n' "${pruning}"
-      else
-        printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {namespace: example, name: handoff-example, annotations: %s}\n' "${pruning}"
+      printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {namespace: example, name: handoff-example, annotations: %s}\n' "${pruning}"
+      if [[ "${ADOPTION_CASE}" == handoff-tenant-binding-* ]]; then
+        printf '%s\n' '---' 'apiVersion: vault.m.upbound.io/v1beta1' 'kind: ProviderConfig' \
+          "metadata: {namespace: openbao, name: infrastructure-tenants, annotations: ${pruning}}"
       fi
+    elif [[ "${2}" == */provider-credentials ]]; then
+      printf 'apiVersion: v1\nkind: ServiceAccount\nmetadata: {namespace: openbao, name: crossplane-token-minter, annotations: %s}\n' "${pruning}"
     elif [[ "${2}" == */agents ]]; then
       printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {namespace: codex-engineer, name: sign-in-v2, annotations: %s}\n' "${pruning}"
       case "${ADOPTION_CASE}" in
@@ -43,17 +45,21 @@ case "${1}" in
         case "${*}" in
           *' handoff-example '*)
             stage=apps
+            if [[ "${HANDOFF_STAGE}" == infrastructure-services ]]; then stage=infrastructure-tenants; fi
             if [[ "${ADOPTION_PHASE}" == after-reconcile ]]; then stage="${HANDOFF_STAGE}"; fi
-            if [[ "${ADOPTION_CASE}" == handoff-recovery ]]; then stage=infrastructure-services; fi
-            protection=disabled
-            if [[ "${ADOPTION_CASE}" == handoff-recovery-unprotected ]]; then
-              stage=infrastructure-services
-              protection='<no value>'
-            fi
-            printf 'handoff-uid|flux-system|%s|%s\n' "${stage}" "${protection}"
+            printf 'handoff-uid|flux-system|%s|disabled\n' "${stage}"
             ;;
           *' crossplane-token-minter '*)
-            printf 'token-minter-uid|flux-system|infrastructure|disabled\n'
+            stage=infrastructure-tenants
+            if [[ "${ADOPTION_PHASE}" == after-reconcile ]]; then stage=infrastructure; fi
+            printf 'token-minter-uid|flux-system|%s|disabled\n' "${stage}"
+            ;;
+          *' get providerconfig.vault.m.upbound.io infrastructure-tenants '*)
+            if [[ "${ADOPTION_PHASE}" == before-publish ]]; then
+              [[ "${*}" == *' --ignore-not-found '* ]]
+            else
+              printf 'tenant-provider-uid|flux-system|infrastructure-tenants|disabled\n'
+            fi
             ;;
           *' sign-in-v2 '*)
             if [[ "${ADOPTION_PHASE}" == before-publish || "${ADOPTION_CASE}" == no-final-owner ]]; then
@@ -127,19 +133,33 @@ case "${1}" in
                         {type:"Ready",status:"True",observedGeneration:1}]}}'
         ;;
       *' get kustomizations.kustomize.toolkit.fluxcd.io '*)
+        if [[ "${HANDOFF_STAGE}" == infrastructure-services && "${ADOPTION_PHASE}" == before-publish ]]; then
+          jq -n --arg test "${ADOPTION_CASE}" '
+            {items:[{metadata:{name:"infrastructure-stalwart"},
+              spec:{deletionPolicy:(if $test=="handoff-unprotected" then "MirrorPrune" else "Orphan" end)}}]}'
+          exit 0
+        fi
         if [[ "${ADOPTION_CASE}" == handoff-* ]]; then
           jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" --arg stage "${HANDOFF_STAGE}" '
-            {items: (["apps", $stage, "infrastructure"] | map(. as $name | {
+            (if $stage=="infrastructure-services" then "infrastructure-tenants" else "apps" end) as $previous |
+            {items: ([$previous, $stage, "infrastructure", "infrastructure-controllers"] +
+              (if $test=="handoff-retired-root" then ["infrastructure-stalwart"] else [] end) |
+              map(. as $name | {
               metadata:{name:$name, namespace:"flux-system", generation:2},
               status:{observedGeneration:2,
-                lastAppliedRevision:(if $test=="handoff-stale" and $name=="apps" then "stale" else $revision end),
+                lastAppliedRevision:(if $test=="handoff-stale" and $name==$previous then "stale" else $revision end),
                 conditions:[{type:"Ready", status:"True", observedGeneration:2}],
                 inventory:{entries:[
                   {id:"baseline"},
                   (if ($name==$stage and $test!="handoff-missing") or
-                      ($name=="apps" and $test=="handoff-duplicate") or
+                      ($name==$previous and $test=="handoff-duplicate") or
                       ($name=="infrastructure" and $test=="handoff-third-owner")
-                   then {id:"example_handoff-example__ConfigMap"} else empty end)]}}}))}'
+                   then {id:"example_handoff-example__ConfigMap"} else empty end),
+                  (if $name=="infrastructure"
+                   then {id:"openbao_crossplane-token-minter__ServiceAccount"} else empty end),
+                  (if $name=="infrastructure-tenants" and ($test|startswith("handoff-tenant-binding-"))
+                    and ($test=="handoff-tenant-binding-inventoried" or env.ADOPTION_PHASE=="after-reconcile")
+                   then {id:"openbao_infrastructure-tenants_vault.m.upbound.io_ProviderConfig"} else empty end)]}}}))}'
           exit 0
         fi
         jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" '
@@ -422,7 +442,7 @@ verify() {
   mkdir "${work}/reads"
   local cohort="${4:-agents}"
   local stage="${cohort}"
-  if [[ "${cohort}" == stalwart ]]; then stage=infrastructure-stalwart; fi
+  if [[ "${cohort}" == stalwart ]]; then stage=infrastructure-services; fi
   ADOPTION_PHASE="${1}" ADOPTION_CASE="${2}" ADOPTION_RACE="${3:-}" STUB_READS="${work}/reads" \
     HANDOFF_STAGE="${stage}" \
     bash "${root}/scripts/verify-flux-handoff.sh" \
@@ -443,16 +463,18 @@ for handoff in infrastructure-tenants stalwart; do
     fi
   done
 done
-
-recovery_sha="$(git -C "${root}" rev-parse HEAD)"
-FLUX_HANDOFF_RECOVERY_SHA="${recovery_sha}" verify before-publish handoff-recovery '' stalwart
-FLUX_HANDOFF_RECOVERY_SHA="${recovery_sha}" verify after-reconcile handoff-valid '' stalwart
-FLUX_HANDOFF_RECOVERY_SHA="${recovery_sha}" verify before-publish handoff-recover-credentials '' infrastructure-tenants
-if verify before-publish handoff-recovery '' stalwart ||
-  FLUX_HANDOFF_RECOVERY_SHA="${recovery_sha}" verify before-publish handoff-recovery '' infrastructure-tenants ||
-  FLUX_HANDOFF_RECOVERY_SHA="${recovery_sha}" verify before-publish handoff-recovery-unprotected '' stalwart ||
-  FLUX_HANDOFF_RECOVERY_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa verify before-publish handoff-recovery '' stalwart; then
-  printf 'Accepted a rollback handoff without the validated checkout or live protection\n' >&2
+verify before-publish handoff-tenant-binding-new '' infrastructure-tenants
+verify after-reconcile handoff-tenant-binding-new '' infrastructure-tenants
+if verify before-publish handoff-tenant-binding-inventoried '' infrastructure-tenants; then
+  printf 'Accepted a missing tenant ProviderConfig already recorded in Flux inventory\n' >&2
+  exit 1
+fi
+if verify before-publish handoff-unprotected '' stalwart; then
+  printf 'Accepted a Stalwart handoff without predecessor protection\n' >&2
+  exit 1
+fi
+if verify after-reconcile handoff-retired-root '' stalwart; then
+  printf 'Accepted a Stalwart handoff while its former root still exists\n' >&2
   exit 1
 fi
 

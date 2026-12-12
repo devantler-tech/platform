@@ -11,12 +11,6 @@ fi
 phase="$1"
 snapshot="$2"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-recovery_sha="${FLUX_HANDOFF_RECOVERY_SHA:-}"
-if [[ -n "${recovery_sha}" ]] &&
-  { [[ ! "${recovery_sha}" =~ ^[0-9a-f]{40}$ ]] || [[ "$(git -C "${root}" rev-parse HEAD)" != "${recovery_sha}" ]]; }; then
-  printf 'Flux handoff recovery must use the validated main checkout\n' >&2
-  exit 2
-fi
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 # A live object can omit the entire map when Flux clears its last annotation.
@@ -236,11 +230,13 @@ inventory_owners() {
         [.[] | select(.metadata.name as $name |
           ["apps", "infrastructure", "infrastructure-controllers"] | index($name))] as $roots |
         ([.[] | select(.metadata.name == "infrastructure-tenants")] +
-          [.[] | select(.metadata.name == "infrastructure-stalwart")]) as $bridges |
+          [.[] | select(.metadata.name == "infrastructure-stalwart" or .metadata.name == "infrastructure-services")]) as $bridges |
         $roots |
         if (map(.metadata.name) | sort) == ["apps", "infrastructure", "infrastructure-controllers"] and
           all(.[]; (.status.inventory.entries | valid_entries and length > 0)) and
-          ($bridges | (map(.metadata.name) | . != ["infrastructure-stalwart"] and length == (unique | length)) and
+          ($bridges | (map(.metadata.name) | . == [] or . == ["infrastructure-tenants"] or
+              . == ["infrastructure-tenants", "infrastructure-stalwart"] or
+              . == ["infrastructure-tenants", "infrastructure-services"]) and
             all(.[]; (.status.inventory.entries // [] | valid_entries))) and
           (all(.[]; ready_inventory or apps_inventory_applied) or prior_inventories_after_controller_failure($bridges) or
             prior_inventories_after_infrastructure_dry_run($bridges) or prior_apps_after_infrastructure_health_check($bridges) or
@@ -302,7 +298,7 @@ fi
 
 case "${3:-agents}" in
   agents) cohorts=(kagent-crds substrate-crds agents) ;;
-  infrastructure-tenants) cohorts=(infrastructure-tenants) ;;
+  infrastructure-tenants) cohorts=(infrastructure-tenants openbao-provider-credentials) ;;
   stalwart) cohorts=(stalwart) ;;
   *)
     printf "Unknown Flux handoff group\n" >&2
@@ -311,6 +307,7 @@ case "${3:-agents}" in
 esac
 
 for cohort in "${cohorts[@]}"; do
+  retired_owner=''
   case "${cohort}" in
     kagent-crds)
       source=k8s/bases/infrastructure/controllers/kagent
@@ -332,31 +329,50 @@ for cohort in "${cohorts[@]}"; do
       stage=infrastructure-tenants
       previous_owner=apps
       ;;
+    openbao-provider-credentials)
+      source=k8s/bases/infrastructure/openbao/provider-credentials
+      stage=infrastructure
+      previous_owner=infrastructure-tenants
+      ;;
     stalwart)
-      source=k8s/providers/hetzner/infrastructure/stalwart
-      stage=infrastructure-stalwart
-      previous_owner=apps
+      source=k8s/providers/hetzner/infrastructure/services
+      stage=infrastructure-services
+      retired_owner=infrastructure-stalwart
+      # The mail server already belongs to Stalwart. Its access policies and
+      # roles previously belonged to the infrastructure tenant stage.
+      previous_owner=infrastructure-tenants
       ;;
   esac
+  if [[ "${cohort}" == stalwart && "${phase}" == before-publish ]]; then
+    kubectl --context admin@prod --request-timeout=10s -n flux-system \
+      get kustomizations.kustomize.toolkit.fluxcd.io -o json |
+      jq -e --arg old "${retired_owner}" --arg new "${stage}" '
+        [.items[] | select(.metadata.name == $old or .metadata.name == $new)] |
+        length == 1 and all(.[]; .metadata.deletionTimestamp == null and .spec.deletionPolicy == "Orphan")' >/dev/null || {
+      printf 'The mail inventory is not protected for handoff\n' >&2
+      exit 1
+    }
+  fi
   if [[ "${phase}" == after-reconcile && "${cohort}" != substrate-crds ]]; then
     kubectl --context admin@prod -n flux-system wait "kustomization/${stage}" \
       --for="jsonpath={.status.lastAppliedRevision}=latest@${PLATFORM_MANIFEST_DIGEST}" --timeout=5m
     kubectl --context admin@prod -n flux-system wait "kustomization/${stage}" --for=condition=Ready --timeout=5m
   fi
   : >"${work}/handoff-inventories"
-  if [[ "${phase}" == after-reconcile && ("${cohort}" == infrastructure-tenants || "${cohort}" == stalwart) ]]; then
+  if [[ "${phase}" == after-reconcile && ("${cohort}" == infrastructure-tenants ||
+    "${cohort}" == openbao-provider-credentials || "${cohort}" == stalwart) ]]; then
     # A new owner label can appear before the old Kustomization drops its entry.
     # Read both settled inventories for this revision alongside other possible owners.
     revision="latest@${PLATFORM_MANIFEST_DIGEST}"
-    if [[ -n "${recovery_sha}" && -f "${root}/k8s/clusters/prod/flux-kustomization-infrastructure-stalwart.yaml" ]]; then
-      kubectl --context admin@prod -n flux-system wait kustomization/infrastructure-services \
-        --for=delete --timeout=5m
+    if [[ -n "${retired_owner}" ]]; then
+      kubectl --context admin@prod -n flux-system wait "kustomization/${retired_owner}" --for=delete --timeout=5m
     fi
     kubectl --context admin@prod -n flux-system wait "kustomization/${previous_owner}" \
       --for="jsonpath={.status.lastAppliedRevision}=${revision}" --timeout=5m
     kubectl --context admin@prod -n flux-system wait "kustomization/${previous_owner}" --for=condition=Ready --timeout=5m
     kubectl --context admin@prod --request-timeout=10s -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io -o json |
-      jq -er --arg revision "${revision}" --arg stage "${stage}" --arg previous "${previous_owner}" '
+      jq -er --arg revision "${revision}" --arg stage "${stage}" --arg previous "${previous_owner}" \
+        --arg retired "${retired_owner}" '
         def settled($name):
           [.items[] | select(.metadata.name == $name)] |
           length == 1 and all(.[];
@@ -365,7 +381,7 @@ for cohort in "${cohorts[@]}"; do
             .status.observedGeneration == $generation and .status.lastAppliedRevision == $revision and
             any(.status.conditions[]; .type == "Ready" and .status == "True" and .observedGeneration == $generation) and
             (.status.inventory.entries | type == "array"));
-        if settled($stage) and settled($previous) then
+        if settled($stage) and settled($previous) and all(.items[]; .metadata.name != $retired) then
           .items[] | .metadata.name as $owner | .status.inventory.entries[]? | [$owner, .id] | @tsv
         else error("the handoff inventories have not reconciled the deployed revision") end
       ' >"${work}/handoff-inventories"
@@ -384,7 +400,7 @@ for cohort in "${cohorts[@]}"; do
         # The controllers aggregate supplies this annotation to both CRD bundles.
         desired_protection=disabled
         ;;
-      infrastructure-tenants | stalwart)
+      infrastructure-tenants | openbao-provider-credentials | stalwart)
         if [[ "${desired_protection}" != disabled ]]; then
           printf 'Missing rendered pruning protection for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
           exit 1
@@ -406,14 +422,19 @@ for cohort in "${cohorts[@]}"; do
     if [[ "${cohort}:${version}:${kind}:${namespace}:${name}" == agents:v1:PersistentVolumeClaim:codex-engineer:sign-in-v2 ]]; then
       copied_sign_in=true
     fi
-    if [[ "${phase}" == before-publish && "${cohort}" == agents && "${copied_sign_in}" == false ]]; then
+    may_be_new=false
+    if [[ "${cohort}" == agents && "${copied_sign_in}" == false ]] ||
+      [[ "${cohort}:${version}:${kind}:${namespace}:${name}" == infrastructure-tenants:vault.m.upbound.io/v1beta1:ProviderConfig:openbao:infrastructure-tenants ]]; then
+      may_be_new=true
+    fi
+    if [[ "${phase}" == before-publish && "${may_be_new}" == true ]]; then
       args+=(--ignore-not-found)
     fi
     result="$(live_metadata "${args[@]}")"
-    if [[ -z "${result}" && "${phase}" == before-publish && "${cohort}" == agents && "${copied_sign_in}" == false ]]; then
+    if [[ -z "${result}" && "${phase}" == before-publish && "${may_be_new}" == true ]]; then
       owners="$(inventory_owners "${inventory_id}")"
       if [[ -n "${owners}" ]]; then
-        printf 'Missing inventoried agent object %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
+        printf 'Missing inventoried object %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
         exit 1
       fi
       # Flux saves the conditions of a running health check before the inventory it
@@ -421,7 +442,7 @@ for cohort in "${cohorts[@]}"; do
       # The apply came first, so a live read after the inventory read shows it.
       reread="$(live_metadata "${args[@]}")"
       if [[ -n "${reread}" ]]; then
-        printf 'Agent object %s %s/%s appeared while its owner was verified\n' "${kind}" "${namespace}" "${name}" >&2
+        printf 'Object %s %s/%s appeared while its owner was verified\n' "${kind}" "${namespace}" "${name}" >&2
         exit 1
       fi
       printf '%s\t%s\t%s\tnew\n' "${version}" "${kind}" "${namespace}/${name}" >>"${work}/uids"
@@ -433,29 +454,6 @@ for cohort in "${cohorts[@]}"; do
       printf 'Missing live identity for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
       exit 1
     fi
-    recovery_owner=''
-    if [[ "${phase}" == before-publish && -n "${recovery_sha}" ]]; then
-      # Main can recover objects that a failed, signed candidate already moved.
-      # Only accept the planned destination for objects in its existing bundle.
-      case "${cohort}:${kind}:${namespace}:${name}" in
-        stalwart:* | infrastructure-tenants:*:umami:* | \
-          infrastructure-tenants:CronJob:healthchecks:cluster-heartbeat | \
-          infrastructure-tenants:CiliumNetworkPolicy:healthchecks:cluster-heartbeat | \
-          infrastructure-tenants:AuthBackendRole:openbao:email-drift-check | \
-          infrastructure-tenants:AuthBackendRole:openbao:email-storage | \
-          infrastructure-tenants:Policy:openbao:infra-email-aliases-readonly | \
-          infrastructure-tenants:Policy:openbao:infra-email-drift-readonly | \
-          infrastructure-tenants:Policy:openbao:infra-email-storage-readonly | \
-          infrastructure-tenants:ProviderConfig:openbao:default)
-          recovery_owner=infrastructure-services
-          ;;
-        infrastructure-tenants:ServiceAccount:openbao:crossplane-token-minter | \
-          infrastructure-tenants:ExternalSecret:openbao:crossplane-provider-vault | \
-          infrastructure-tenants:VaultDynamicSecret:openbao:crossplane-token)
-          recovery_owner=infrastructure
-          ;;
-      esac
-    fi
     if [[ "${phase}" == before-publish && "${copied_sign_in}" == true &&
       "${owner_namespace}" == '<no value>' && "${owner}" == '<no value>' ]]; then
       if ! verify_first_codex_sign_in_adoption "${uid}"; then
@@ -463,9 +461,8 @@ for cohort in "${cohorts[@]}"; do
         exit 1
       fi
     elif [[ "${owner_namespace}" != flux-system ||
-      ("${owner}" != "${stage}" &&
-      ("${phase}" != before-publish || ("${owner}" != "${previous_owner}" &&
-      (-z "${recovery_owner}" || "${owner}" != "${recovery_owner}")))) ]]; then
+      ("${owner}" != "${stage}" && ("${phase}" != before-publish ||
+      ("${owner}" != "${previous_owner}" && (-z "${retired_owner}" || "${owner}" != "${retired_owner}")))) ]]; then
       printf 'Unexpected Flux owner for %s %s/%s during %s\n' "${kind}" "${namespace}" "${name}" "${phase}" >&2
       exit 1
     fi

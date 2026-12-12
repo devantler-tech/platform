@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-const productionInfrastructure = "k8s/providers/hetzner/infrastructure/stalwart"
+const productionInfrastructure = "k8s/providers/hetzner/infrastructure/services"
 
 func TestProductionInfrastructureOwnsStalwart(t *testing.T) {
 	object(t, render(t, productionInfrastructure), "StatefulSet", "private-mail")
@@ -20,7 +20,7 @@ func TestProductionInfrastructureOwnsStalwart(t *testing.T) {
 
 func TestProductionStalwartFollowsInfrastructureTenants(t *testing.T) {
 	stages := render(t, "k8s/clusters/prod")
-	stalwart := object(t, stages, "Kustomization", "infrastructure-stalwart")
+	stalwart := object(t, stages, "Kustomization", "infrastructure-services")
 	spec := mapping(t, stalwart["spec"])
 	dependencies := sequence(t, spec["dependsOn"])
 	if len(dependencies) != 1 || mapping(t, dependencies[0])["name"] != "infrastructure-tenants" {
@@ -31,7 +31,7 @@ func TestProductionStalwartFollowsInfrastructureTenants(t *testing.T) {
 	}
 	apps := object(t, stages, "Kustomization", "apps")
 	appsDependencies := sequence(t, mapping(t, apps["spec"])["dependsOn"])
-	if len(appsDependencies) != 1 || mapping(t, appsDependencies[0])["name"] != "infrastructure-stalwart" {
+	if len(appsDependencies) != 1 || mapping(t, appsDependencies[0])["name"] != "infrastructure-services" {
 		t.Fatal("production apps must wait for Stalwart before reconciling")
 	}
 
@@ -40,10 +40,24 @@ func TestProductionStalwartFollowsInfrastructureTenants(t *testing.T) {
 	if !ok || tenantPath == "" {
 		t.Fatal("production must configure an infrastructure tenant path")
 	}
-	aliases := object(t, render(t, "k8s/"+tenantPath), "Policy", "infra-email-aliases-readonly")
-	metadata := mapping(t, aliases["metadata"])
-	if metadata["namespace"] != "openbao" || mapping(t, metadata["annotations"])["kustomize.toolkit.fluxcd.io/prune"] != "disabled" {
-		t.Fatal("the infrastructure tenant stage must reconcile the protected aliases policy before Stalwart")
+	mailObjects := render(t, productionInfrastructure)
+	tenantObjects := render(t, "k8s/"+tenantPath)
+	for _, grant := range []struct{ kind, name string }{
+		{"Policy", "infra-email-aliases-readonly"},
+		{"Policy", "infra-email-drift-readonly"},
+		{"Policy", "infra-email-storage-readonly"},
+		{"AuthBackendRole", "email-drift-check"},
+		{"AuthBackendRole", "email-storage"},
+	} {
+		metadata := mapping(t, object(t, mailObjects, grant.kind, grant.name)["metadata"])
+		if metadata["namespace"] != "openbao" || mapping(t, metadata["annotations"])["kustomize.toolkit.fluxcd.io/prune"] != "disabled" {
+			t.Errorf("%s must keep its protected OpenBao identity", grant.name)
+		}
+		for _, tenantObject := range tenantObjects {
+			if tenantObject["kind"] == grant.kind && mapping(t, tenantObject["metadata"])["name"] == grant.name {
+				t.Errorf("the tenant stage still owns mail grant %s", grant.name)
+			}
+		}
 	}
 }
 

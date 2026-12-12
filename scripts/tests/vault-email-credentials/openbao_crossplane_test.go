@@ -55,6 +55,7 @@ func openbaoDocuments(t *testing.T) []openbaoDocument {
 	var documents []openbaoDocument
 	for _, path := range []string{
 		"k8s/bases/infrastructure/openbao/infrastructure-access",
+		"k8s/bases/infrastructure/stalwart/access",
 		"k8s/providers/hetzner/apps/openbao",
 	} {
 		dir := filepath.Join(repositoryRoot(), path)

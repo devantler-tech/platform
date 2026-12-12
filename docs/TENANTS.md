@@ -24,8 +24,11 @@ identity.
 
 Flux applies `infrastructure` first so the Crossplane provider APIs are ready.
 Production reconciles the Anthropic, AWS, GitHub, Healthchecks.io, and UniFi
-registrations and credentials in `infrastructure-tenants` before Stalwart and
-`apps`. The local target applies `apps` directly after `infrastructure`.
+registrations and credentials in `infrastructure-tenants` before
+`infrastructure-services` and `apps`. The tenant stage owns tenant configuration
+and access. Platform services own their workloads and mail-specific access
+policies in their own stage. The local target applies `apps` directly after
+`infrastructure`.
 The same stage applies the Umami analytics configuration after the service is
 ready. When a tenant artifact needs a specific infrastructure resource,
 declare the dependency on that tenant's Flux Kustomization.

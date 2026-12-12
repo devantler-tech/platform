@@ -3,7 +3,7 @@
 Umami is the platform's web analytics. Its teams, websites, the customer's login and that login's
 team membership are declared as Crossplane managed resources in the shared
 [Umami configuration](../../k8s/bases/infrastructure/umami/configuration/).
-`infrastructure-tenants` applies them after the Umami service and its provider
+`infrastructure-services` applies them after the Umami service and its provider
 are ready. The provider reconciles them through Umami's API.
 
 There is one recorded exception: Umami's admin password. Umami creates its admin login with the

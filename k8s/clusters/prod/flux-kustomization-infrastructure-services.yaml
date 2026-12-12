@@ -2,17 +2,17 @@
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: infrastructure-stalwart
+  name: infrastructure-services
   namespace: flux-system
 spec:
   interval: 60m
   timeout: 20m
   retryInterval: 2m
-  path: providers/__PROVIDER__/infrastructure/stalwart
+  path: providers/__PROVIDER__/infrastructure/services
   sourceRef:
     kind: OCIRepository
     name: flux-system
-  # The AWS tenant publishes the SMTP credential mounted by the mail server.
+  # Infrastructure services can use the credentials published by infrastructure tenants.
   dependsOn:
     - name: infrastructure-tenants
   decryption:
@@ -31,6 +31,16 @@ spec:
   # Idle prepared claims can stay Pending. A serving claim or one already
   # selected for provisioning must bind.
   healthCheckExprs:
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      current: &resourceReady >-
+        has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')
+    - apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
+      kind: AuthBackendRole
+      current: *resourceReady
+    - apiVersion: vault.vault.m.upbound.io/v1alpha1
+      kind: Policy
+      current: *resourceReady
     - apiVersion: v1
       kind: PersistentVolumeClaim
       failed: has(status.phase) && status.phase == 'Lost'

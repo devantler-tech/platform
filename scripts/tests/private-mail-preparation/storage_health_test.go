@@ -12,7 +12,7 @@ type claimHealth struct{ current, failed cel.Program }
 
 func stalwartClaimHealth(t *testing.T) claimHealth {
 	t.Helper()
-	stalwart := object(t, render(t, "k8s/clusters/prod"), "Kustomization", "infrastructure-stalwart")
+	stalwart := object(t, render(t, "k8s/clusters/prod"), "Kustomization", "infrastructure-services")
 	spec := mapping(t, stalwart["spec"])
 	if spec["wait"] != true {
 		t.Fatal("Stalwart health waiting must remain enabled")

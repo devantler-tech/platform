@@ -243,15 +243,11 @@ runs:
     - name: Verify infrastructure tenant handoff protection
       if: hashFiles('k8s/bases/infrastructure/tenants/annotations-transformer-flux-handoff.yaml') != ''
       shell: bash
-      env:
-        FLUX_HANDOFF_RECOVERY_SHA: ${{ inputs.recovery-source-sha }}
       run: bash scripts/verify-flux-handoff.sh before-publish "${RUNNER_TEMP}/infrastructure-tenant-uids" infrastructure-tenants
 
     - name: Verify Stalwart handoff protection
       if: hashFiles('k8s/providers/hetzner/infrastructure/stalwart/server/annotations-transformer-flux-handoff.yaml') != ''
       shell: bash
-      env:
-        FLUX_HANDOFF_RECOVERY_SHA: ${{ inputs.recovery-source-sha }}
       run: bash scripts/verify-flux-handoff.sh before-publish "${RUNNER_TEMP}/stalwart-uids" stalwart
 
     - name: 🛡️ Suspend autoscaling for gated Cilium rollout
@@ -373,7 +369,6 @@ runs:
       shell: bash
       env:
         PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
-        FLUX_HANDOFF_RECOVERY_SHA: ${{ inputs.recovery-source-sha }}
       run: bash scripts/verify-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/infrastructure-tenant-uids" infrastructure-tenants
 
     - name: Verify Stalwart Flux ownership
@@ -381,7 +376,6 @@ runs:
       shell: bash
       env:
         PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
-        FLUX_HANDOFF_RECOVERY_SHA: ${{ inputs.recovery-source-sha }}
       run: bash scripts/verify-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/stalwart-uids" stalwart
 
     - name: 🧹 Fail when Flux could not prune a removed resource
