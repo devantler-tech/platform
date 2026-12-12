@@ -3,6 +3,9 @@ kind: CiliumNetworkPolicy
 metadata:
   name: bookkeeper
   namespace: business-site-dev
+  annotations:
+    # Keep the sandbox egress policy through the same ownership transfer.
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   egress:
     - toFQDNs:

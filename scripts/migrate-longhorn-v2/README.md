@@ -7,6 +7,29 @@ All boundary tests still run before production credentials
 are restored. The original dispatch source must remain current: the production
 lock does not lock Git refs, and a stale source still refuses the operation.
 
+## Elastic worker storage checks
+
+Select `observe-elastic-v2-enrollment` with
+`observe-elastic-v2-enrollment:<node>:<node UID>:<boot ID>:<numeric provider ID>:<Longhorn node UID>:<owner run>:<owner source>`.
+The protected workflow verifies the worker's encrypted raw partition, provider
+deletion protection, and empty Longhorn disk before any replica can be placed
+there. The volume inventory must contain only V2 and have healthy redundancy.
+The observation leaves storage scheduling disabled for the worker.
+
+After blocking new Pod placements and before evicting any workloads, select
+`record-elastic-v2-service-baseline` with
+`record-elastic-v2-service-baseline:<node>:<node UID>:<boot ID>:<numeric provider ID>:<Longhorn node UID>:<owner run>:<owner source>`.
+The protected workflow confirms that each affected Service has a ready backend
+on a surviving worker and records those routes on the fenced Node. A retry
+checks the original record and the surviving backends.
+
+Select `observe-elastic-v2-evacuation` with
+`observe-elastic-v2-evacuation:<node>:<node UID>:<boot ID>:<numeric provider ID>:<Longhorn node UID>:<owner run>:<owner source>`.
+The protected workflow verifies an already-fenced worker's native provider
+identity, empty storage, healthy replicas on surviving workers, and backends
+for every route recorded before drain. It verifies the placement fences and provider protections while
+they are still active. The observation leaves both protections in place.
+
 ## Historical Wedding volume archive
 
 Select `archive-released-wedding-v1` from reviewed main with
@@ -51,13 +74,30 @@ A verified run has one complete transfer for the exact claim and source Pod
 and observes the original writer still serving. Independent V2 restore and
 the writer handoff are separate migration steps.
 
+## Back up one OpenBao audit member
+
+Run the protected **Prepare Longhorn V2 Migration** workflow from `main`
+with operation `observe-openbao-audit-backup` and confirmation
+`observe-openbao-audit-backup:openbao-0`, selecting the member you intend
+to back up. The read checks the serving audit claim and its current member
+and returns a `confirmation` value on the `OPENBAO_AUDIT_BACKUP_SOURCE=OBSERVED`
+line.
+
+Run the workflow again with operation `backup-openbao-audit` and use that
+entire confirmation value. If the member or its storage changed, obtain a
+fresh observation. A successful backup verifies one audit transfer. An
+isolated restore and data readback are required before retiring any source.
+
 ## Retire a completed database recovery copy
 
 Select `customer-identity-db`, `umami-db` or `wedding-db` on protected
 main and leave the node input empty. Run `observe-cnpg-proof-retirement`
 with `observe-cnpg-proof-retirement:<database>`. It checks the completed
 replay, the retained backup, the serving V2 database and the exact recovery
-copy.
+copy. If main advances while the observation waits for its production
+turn, it can read the new signed revision when its workflow and observation
+inputs are unchanged. The observation records both revisions and verifies
+that the active production artifact corresponds to the selected revision.
 
 Use the observation digest with `retire-cnpg-proof:<database>:<digest>`.
 The workflow hibernates the isolated restore and checks that its Pod and
@@ -124,6 +164,21 @@ starting a new attempt. When MySQL recovered on a different node, the
 copy still runs on the original staging node. The workflow rechecks that
 its V2 runtime, CSI registrations, and original volume topology before
 pausing MySQL.
+
+After the protected cutover has verified Fleet on its V2 volume, use
+`adopt-fleetdm-mysql-v2-template:<cutover-run>` to change the immutable
+StatefulSet claim template. The operation retains the same serving MySQL Pod,
+controller revision and V2 claim binding while replacing the StatefulSet.
+It restores the normal rollout strategy after the replacement has adopted
+the running Pod.
+
+Use `resume-fleetdm-mysql-v2-template:<failed-adoption-run>` after a terminal
+adoption failure. The resume reads the journal and rechecks the exact running
+objects before continuing from the recorded phase.
+
+The operation resumes Helm with the V2 class and keeps the Flux reconciliation
+hold in place. Release that hold through a reviewed follow-up after the
+published GitOps source and serving Helm release agree on the V2 class.
 
 ## Actual Budget backup restore
 
@@ -550,11 +605,12 @@ the GitOps-managed `longhorn-benchmark` namespace. The workflow records its UID 
 leaves the namespace in place. An incomplete run, including one that reaches the
 Pod's 25-minute deadline, holds with its journal and resources preserved for explicit recovery.
 
-Run `benchmark-v2` only after every volume uses V2 and every replica is back on
-the same three permanent workers. It requires the baseline's hardware, OS,
-huge-page allocation and fio workload. Compare the three-trial medians and
-latency alongside CPU throttling and concurrent platform load. These controlled
-measurements do not establish a universal fourfold performance claim.
+Run `benchmark-v2` after every volume uses V2. The scratch volume needs one
+replica on each of the three baseline workers for the entire run. Production
+volumes can use any of their qualified storage workers. The run requires the
+baseline's hardware, OS, huge-page allocation and fio workload. Compare the
+three-trial medians and latency alongside CPU throttling, backing disk types
+and concurrent platform load. Report the measured change for that configuration.
 
 Each Kubernetes patch tests the observed UID and resource version, and Pod evictions
 carry a UID precondition. Talos reads must report the same hardware UUID as the selected

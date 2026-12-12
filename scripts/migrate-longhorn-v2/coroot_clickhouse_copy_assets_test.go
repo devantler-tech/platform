@@ -17,6 +17,10 @@ func TestClickHouseCutoverCopiesToTheVerifiedStageClaim(t *testing.T) {
 		text(assets.Gate, "data", "state") != "hold" {
 		t.Fatal("the cutover must preserve the prepared target and exact read-only original")
 	}
+	if text(volumes[0].(object), "name") != "destination" ||
+		text(assets.Pod, "metadata", "annotations", "backup.velero.io/backup-volumes-excludes") != "destination" {
+		t.Fatal("Velero must skip the temporary copy destination in filesystem backups")
+	}
 }
 
 func TestCorootClickHouseCopyAssetsPreserveSourceMountAndFenceNetwork(t *testing.T) {

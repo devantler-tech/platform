@@ -13,7 +13,9 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -84,12 +86,13 @@ func TestReusableWorkflowBoundary(t *testing.T) {
 	w, _ := load(t, reusablePath)
 	call, _ := w.On["workflow_call"].(map[string]any)
 	secrets, _ := call["secrets"].(map[string]any)
-	requiredSecrets := map[string]any{
-		"KUBE_CONFIG":  map[string]any{"required": true},
-		"HCLOUD_TOKEN": map[string]any{"required": true},
+	wantSecrets := map[string]any{
+		"KUBE_CONFIG":                map[string]any{"required": true},
+		"HCLOUD_TOKEN":               map[string]any{"required": true},
+		"EMAIL_DRIFT_WRITER_API_KEY": map[string]any{"required": false},
 	}
-	if !reflect.DeepEqual(secrets, requiredSecrets) {
-		t.Fatal("the reusable workflow must require both endpoint credentials")
+	if !reflect.DeepEqual(secrets, wantSecrets) {
+		t.Fatal("the reusable workflow must require both endpoint credentials and allow the scoped drift writer")
 	}
 	if j.Environment != "prod" || len(j.Permissions) != 1 || j.Permissions["contents"] != "read" {
 		t.Fatal("operation job must bind the prod environment with contents: read only")
@@ -126,7 +129,9 @@ func TestReusableWorkflowBoundary(t *testing.T) {
 		}
 	}
 	last := steps[len(steps)-1]
-	if last.Env["KUBE_CONFIG"] != "${{ secrets.KUBE_CONFIG }}" || last.Env["HCLOUD_TOKEN"] != "${{ secrets.HCLOUD_TOKEN }}" || len(last.Env) != 3 {
+	if last.Env["KUBE_CONFIG"] != "${{ secrets.KUBE_CONFIG }}" || last.Env["HCLOUD_TOKEN"] != "${{ secrets.HCLOUD_TOKEN }}" ||
+		last.Env["EMAIL_DRIFT_WRITER_API_KEY"] != "${{ inputs.operation == 'verify-scheduled-mail-drift' && github.workflow_ref == 'devantler-tech/platform/.github/workflows/verify-scheduled-mail-drift.yaml@refs/heads/main' && secrets.EMAIL_DRIFT_WRITER_API_KEY || '' }}" ||
+		len(last.Env) != 4 {
 		t.Fatal("final step environment changed")
 	}
 	for _, fragment := range []string{"set +x", "umask 077", "mktemp -d /dev/shm/", "trap '", "unset KUBE_CONFIG", "unset HCLOUD_TOKEN"} {
@@ -178,6 +183,25 @@ func TestGuardAdmitsOnlyConfirmedFirstMainDispatchByDevantler(t *testing.T) {
 	if err := run(withArgs); err != nil {
 		t.Fatalf("fixed arguments refused: %v", err)
 	}
+	drill := goodDispatch()
+	drill["PROD_OPERATION"] = "verify-scheduled-mail-drift"
+	drill["PROD_OPERATION_CONFIRM"] = drill["PROD_OPERATION"]
+	drill["PROD_OPERATION_ARGS"] = drill["PROD_OPERATION"]
+	drill["PROD_OPERATION_PROGRAM"] = "scripts/diagnose-email-startup"
+	drill["GITHUB_WORKFLOW_REF"] = "devantler-tech/platform/.github/workflows/verify-scheduled-mail-drift.yaml@refs/heads/main"
+	if err := run(drill); err != nil {
+		t.Fatalf("reviewed drift dispatch refused: %v", err)
+	}
+	for _, field := range []string{"GITHUB_WORKFLOW_REF", "PROD_OPERATION_PROGRAM", "PROD_OPERATION_ARGS", "PROD_OPERATION"} {
+		original := drill[field]
+		drill[field] = goodDispatch()[field]
+		drill["PROD_OPERATION_CONFIRM"] = drill["PROD_OPERATION"]
+		if run(drill) == nil {
+			t.Fatalf("drift dispatch admitted a different %s", field)
+		}
+		drill[field] = original
+		drill["PROD_OPERATION_CONFIRM"] = drill["PROD_OPERATION"]
+	}
 	for _, tc := range []struct{ key, bad string }{
 		{"GITHUB_REPOSITORY", "fork/platform"},
 		{"GITHUB_EVENT_NAME", "push"},
@@ -218,7 +242,15 @@ func TestGuardAdmitsOnlyConfirmedFirstMainDispatchByDevantler(t *testing.T) {
 // runCredentialStep executes the real final step of prod-operation.yaml as
 // bash against fixtures: a fake endpoint helper, a fake program and an age
 // binary (fake unless ageBin names a real one).
-func runCredentialStep(t *testing.T, helperExit, programExit int, keep, args, ageBin, recipient string) (string, string, error) {
+func runCredentialStep(t *testing.T, helperExit, programExit int, keep, args, ageBin, recipient string, extraEnv ...string) (string, string, error) {
+	t.Helper()
+	return runCredentialStepWithSignal(t, 0, helperExit, programExit, keep, args, ageBin, recipient, extraEnv...)
+}
+
+func runCredentialStepWithSignal(
+	t *testing.T, cancelSignal syscall.Signal, helperExit, programExit int,
+	keep, args, ageBin, recipient string, extraEnv ...string,
+) (string, string, error) {
 	t.Helper()
 	j, _ := operate(t)
 	stepRun := j.Steps[len(j.Steps)-1].Run
@@ -233,9 +265,22 @@ func runCredentialStep(t *testing.T, helperExit, programExit int, keep, args, ag
 		}
 	}
 	fixtures := map[string]string{
-		"scripts/use-prod-stable-api-endpoint.sh": "#!/bin/bash\n[[ ${HCLOUD_TOKEN:-} == synthetic-token ]] || exit 99\nprintf '%s\\n' '::add-mask::192.0.2.1' >&2\nprintf '%s\\n' 'helper stdout must stay private'\nexit \"$OP_TEST_HELPER_EXIT\"\n",
+		"scripts/use-prod-stable-api-endpoint.sh": `#!/bin/bash
+[[ ${HCLOUD_TOKEN:-} == synthetic-token ]] || exit 99
+[[ -z ${EMAIL_DRIFT_WRITER_API_KEY+x} ]] || exit 96
+printf '%s\n' '::add-mask::192.0.2.1' >&2
+printf '%s\n' 'helper stdout must stay private'
+exit "$OP_TEST_HELPER_EXIT"
+`,
 		"tools/mktemp":         fmt.Sprintf("#!/bin/bash\nexec %q -d \"$OP_TEST_TMPDIR/prod-operation.XXXXXX\"\n", mktemp),
-		"tools/prod-operation": "#!/bin/bash\n[[ -z ${KUBE_CONFIG+x} && -z ${KEEP_HCLOUD_TOKEN+x} && -s $KUBECONFIG ]] || exit 99\n[[ -z ${GITHUB_STEP_SUMMARY+x} && -z ${GITHUB_OUTPUT+x} && -z ${GITHUB_ENV+x} && -z ${GITHUB_PATH+x} && -z ${GITHUB_STATE+x} ]] || exit 98\n[[ -z ${OP_TEST_PROGRAM_BYTES:-} ]] || { head -c \"$OP_TEST_PROGRAM_BYTES\" /dev/zero | tr '\\0' x; printf 'done\\n' || exit 97; exit 0; }\nprintf 'token=%s\\n' \"${HCLOUD_TOKEN:-unset}\"\nprintf 'argc=%s' \"$#\"; [[ $# -eq 0 ]] || printf ' %s' \"$@\"; printf '\\n'\nprintf '%s\\n' 'program stderr detail' >&2\nexit \"$OP_TEST_PROGRAM_EXIT\"\n",
+		"tools/prod-operation": "#!/bin/bash\n[[ -z ${KUBE_CONFIG+x} && -z ${KEEP_HCLOUD_TOKEN+x} && -s $KUBECONFIG ]] || exit 99\n[[ -z ${GITHUB_STEP_SUMMARY+x} && -z ${GITHUB_OUTPUT+x} && -z ${GITHUB_ENV+x} && -z ${GITHUB_PATH+x} && -z ${GITHUB_STATE+x} ]] || exit 98\nif [[ ${OP_TEST_DRIFT_WRITER:-} == yes ]]; then [[ ${EMAIL_DRIFT_WRITER_API_KEY:-} == synthetic-drift-writer ]] || exit 96; else [[ -z ${EMAIL_DRIFT_WRITER_API_KEY+x} ]] || exit 95; fi\n[[ -z ${OP_TEST_PROGRAM_BYTES:-} ]] || { head -c \"$OP_TEST_PROGRAM_BYTES\" /dev/zero | tr '\\0' x; printf 'done\\n' || exit 97; exit 0; }\nprintf 'token=%s\\n' \"${HCLOUD_TOKEN:-unset}\"\nprintf 'argc=%s' \"$#\"; [[ $# -eq 0 ]] || printf ' %s' \"$@\"; printf '\\n'\nprintf '%s\\n' 'program stderr detail' >&2\nexit \"$OP_TEST_PROGRAM_EXIT\"\n",
+	}
+	if cancelSignal != 0 {
+		fixtures["tools/prod-operation"] = `#!/bin/bash
+trap 'printf "%s\n" "registration=REMOVED"; exit 1' TERM
+touch "$OP_TEST_TMPDIR/registration-created"
+while :; do sleep 0.02; done
+`
 	}
 	if ageBin == "" {
 		// A stand-in that records its arguments and wraps stdin in base64, so the
@@ -268,13 +313,82 @@ func runCredentialStep(t *testing.T, helperExit, programExit int, keep, args, ag
 	if os.Getenv("OP_TEST_AGE_FAIL") == "1" {
 		cmd.Env = append(cmd.Env, "OP_TEST_AGE_FAIL=1")
 	}
-	output, runErr := cmd.CombinedOutput()
+	cmd.Env = append(cmd.Env, extraEnv...)
+	var output []byte
+	var runErr error
+	if cancelSignal == 0 {
+		output, runErr = cmd.CombinedOutput()
+	} else {
+		output, runErr = interruptCredentialStep(t, cmd, root, cancelSignal)
+	}
 	leftovers, _ := filepath.Glob(filepath.Join(root, "prod-operation.*"))
 	if len(leftovers) != 0 {
 		t.Fatalf("credential directory not removed: %v", leftovers)
 	}
 	ageArgs, _ := os.ReadFile(filepath.Join(root, "age-args"))
 	return string(output), strings.TrimSpace(string(ageArgs)), runErr
+}
+
+func interruptCredentialStep(t *testing.T, cmd *exec.Cmd, root string, sig syscall.Signal) ([]byte, error) {
+	t.Helper()
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	running := true
+	defer func() {
+		if running {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			<-done
+		}
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(root, "registration-created")); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			running = false
+			t.Fatalf("operation exited before installing the test change: %v: %s", err, output.Bytes())
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("operation did not install the test change")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := cmd.Process.Signal(sig); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		running = false
+		return output.Bytes(), err
+	case <-time.After(5 * time.Second):
+		t.Fatal("operation did not restore and exit after the workflow step received a cancellation signal")
+		return nil, nil
+	}
+}
+
+func TestCredentialStepForwardsCancellationAndWaitsForRestoration(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			output, _, err := runCredentialStepWithSignal(t, sig, 0, 0, "false", "", "", "fixture")
+			if exitCode(err) != 128+int(sig) {
+				t.Fatalf("step did not report cancellation: %v", err)
+			}
+			encoded := strings.TrimSpace(strings.TrimPrefix(ciphertext(t, output), "FAKE-AGE:"))
+			restoration, err := base64.StdEncoding.DecodeString(encoded)
+			if err != nil || string(restoration) != "registration=REMOVED\n" {
+				t.Fatalf("restoration was not verified inside encrypted output: %v", err)
+			}
+		})
+	}
 }
 
 // ciphertext returns what the step printed between its output markers.
@@ -377,6 +491,37 @@ func TestCredentialStepPublishesOnlyEncryptedOutput(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestCredentialStepIsolatesTheMailDriftWriter(t *testing.T) {
+	const call = "verify-scheduled-mail-drift"
+	const writer = "EMAIL_DRIFT_WRITER_API_KEY=synthetic-drift-writer"
+	drill := []string{
+		"PROD_OPERATION=" + call,
+		"PROD_OPERATION_PROGRAM=scripts/diagnose-email-startup",
+		"GITHUB_WORKFLOW_REF=devantler-tech/platform/.github/workflows/verify-scheduled-mail-drift.yaml@refs/heads/main",
+	}
+	out, _, err := runCredentialStep(t, 0, 0, "false", call, "", "age1recipient",
+		append(append([]string(nil), drill...), writer, "OP_TEST_DRIFT_WRITER=yes")...)
+	if err != nil || !strings.Contains(out, "PROD_OPERATION_EXIT=0") || strings.Contains(out, "synthetic-drift-writer") {
+		t.Fatal("the dedicated exercise did not receive its writer key privately")
+	}
+	for _, trial := range []struct {
+		name, args string
+		env        []string
+	}{
+		{name: "missing writer", args: call, env: drill},
+		{name: "foreign workflow given a writer", args: "", env: []string{writer}},
+		{name: "different arguments given a writer", args: "read-only", env: append(append([]string(nil), drill...), writer)},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			out, _, err := runCredentialStep(t, 0, 0, "false", trial.args, "", "age1recipient", trial.env...)
+			if exitCode(err) != 2 || !strings.Contains(out, "PROD_OPERATION=UNVERIFIED") ||
+				strings.Contains(out, "PROD_OPERATION_EXIT=") || strings.Contains(out, "synthetic-drift-writer") {
+				t.Fatal("an unbound exercise writer reached a helper or program")
+			}
+		})
+	}
 }
 
 // With real age installed, the published block decrypts back to exactly what
@@ -541,8 +686,16 @@ func TestCallersAreThinDispatchWrappers(t *testing.T) {
 			if name == "observe-kagent-identities.yaml" && wantProviderToken == true {
 				t.Fatal("the kagent identity reader must receive only the Kubernetes credential")
 			}
+			if name == "verify-scheduled-mail-drift.yaml" {
+				if len(inputs) != 1 || j.With["operation"] != "verify-scheduled-mail-drift" ||
+					j.With["program"] != "scripts/diagnose-email-startup" || j.With["args"] != "verify-scheduled-mail-drift" ||
+					wantProviderToken == true {
+					t.Fatal("the drift writer is only available to the fixed, Kubernetes-only mail exercise")
+				}
+				wantSecrets["EMAIL_DRIFT_WRITER_API_KEY"] = "${{ secrets.EMAIL_DRIFT_WRITER_API_KEY }}"
+			}
 			if !reflect.DeepEqual(secrets, wantSecrets) || len(secretReference.FindAll(raw, -1)) != len(wantSecrets) {
-				t.Fatalf("%s: caller must pass exactly KUBE_CONFIG and HCLOUD_TOKEN for endpoint resolution", name)
+				t.Fatalf("%s: caller must pass the exact production credentials for its operation", name)
 			}
 			if len(j.Permissions) != 1 || j.Permissions["contents"] != "read" {
 				t.Fatalf("%s: caller grants more than contents: read", name)
