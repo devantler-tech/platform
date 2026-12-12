@@ -14,8 +14,9 @@ const (
 )
 
 type corootClickHouseCutoverInput struct {
-	Ordinal             int
-	Confirmation, Prior string
+	Ordinal                                      int
+	Confirmation, Prior                          string
+	RuntimeSource, DispatchSource, AppliedDigest string
 }
 
 func authorizeCorootClickHouseCutover(getenv func(string) string) (corootClickHouseCutoverInput, error) {
@@ -48,6 +49,17 @@ func authorizeCorootClickHouseCutover(getenv func(string) string) (corootClickHo
 	if err := authorizeWorkflow(getenv, confirmation); err != nil {
 		return none, err
 	}
+	input.RuntimeSource = getenv("GITHUB_SHA")
+	if operation == corootClickHouseResumeOperation {
+		input.RuntimeSource = getenv("LONGHORN_CLICKHOUSE_RESUME_SOURCE")
+		input.AppliedDigest = getenv("LONGHORN_CLICKHOUSE_RESUME_DIGEST")
+		if !validBenchmarkOwner(getenv("GITHUB_RUN_ID"), input.RuntimeSource) || !validFleetDMAppliedDigest(input.AppliedDigest) {
+			return none, errCorootClickHouseCutover
+		}
+		if input.RuntimeSource != getenv("GITHUB_SHA") {
+			input.DispatchSource = getenv("GITHUB_SHA")
+		}
+	}
 	return input, nil
 }
 
@@ -61,10 +73,15 @@ func dispatchCorootClickHouseCutover(ctx context.Context, c client, getenv func(
 	c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
 		return readOpenBaoProviderVolume(ctx, nil, token, handle)
 	}
-	run, source := getenv("GITHUB_RUN_ID"), getenv("GITHUB_SHA")
+	run, source := getenv("GITHUB_RUN_ID"), input.RuntimeSource
 	operation := getenv("LONGHORN_V2_OPERATION")
 	if operation == corootClickHouseRollbackOperation {
-		return rollBackCorootClickHouseBeforeClaimRelease(ctx, c, run, source, input.Prior, input.Ordinal, input.Confirmation)
+		return rollBackCorootClickHouseBeforeClaimRelease(ctx, c, run, input)
+	}
+	if operation == corootClickHouseResumeOperation {
+		if err := c.verifyStorageMigrationRelease(ctx, input.AppliedDigest); err != nil {
+			return none, err
+		}
 	}
 	activation := temporaryV2Activation{c: c, source: source, owner: run, pools: c.inventoryPools}
 	capacity, err := activation.observeRecoveryStorage(ctx, nil)
@@ -72,7 +89,7 @@ func dispatchCorootClickHouseCutover(ctx context.Context, c client, getenv func(
 		return none, err
 	}
 	if operation == corootClickHouseResumeOperation {
-		return resumeCorootClickHouseCutover(ctx, c, run, source, input.Prior, input.Ordinal, input.Confirmation, capacity.Disks)
+		return resumeCorootClickHouseCutover(ctx, c, run, input, capacity.Disks)
 	}
 	return runFirstCorootClickHouseCutover(ctx, c, run, source, input.Ordinal, input.Confirmation, capacity.Disks)
 }
