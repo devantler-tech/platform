@@ -215,6 +215,8 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 	}
 	var scope directCreateScope
 	switch operation {
+	case "migrate-rustfs-v2", "resume-rustfs-v2", "restore-rustfs-original":
+		scope = directRustFSCopy
 	case "reclaim-native-v2-seed", "resume-native-v2-reclaim":
 		scope = directReclaimCreate
 	case "recover-umami-standby-name":
@@ -232,8 +234,6 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		scope = directOpenBaoCreate
 	case "retire-openbao-stage":
 		scope = directOpenBaoStageRetirement
-	case "migrate-rustfs-v2", "resume-rustfs-v2", "restore-rustfs-original":
-		scope = directRustFSCopy
 	case "copy-codex-sign-in-v2":
 		scope = directCodexSignInCopy
 	case "migrate-fleetdm-mysql-v2", "resume-fleetdm-mysql-v2":
@@ -312,7 +312,6 @@ const (
 	directPortalCreate           directCreateScope = "business-site"
 	directOpenBaoCreate          directCreateScope = "openbao"
 	directOpenBaoStageRetirement directCreateScope = "openbao-stage-retirement"
-	directRustFSCopy             directCreateScope = "rustfs-copy"
 	directCodexSignInCopy        directCreateScope = "codex-sign-in"
 	directFleetDMCreate          directCreateScope = "fleetdm"
 )
@@ -383,6 +382,8 @@ type directAPIPeer struct {
 	proofRetirement proofRetirementDryRuns
 }
 
+const directRustFSCopy directCreateScope = "rustfs-copy"
+
 var rustFSShutdownPodPath = regexp.MustCompile(`^/api/v1/namespaces/ate-system/pods/rustfs-[a-z0-9][a-z0-9-]{0,62}$`)
 
 func (peer directAPIPeer) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -409,6 +410,8 @@ func (peer directAPIPeer) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func (scope directCreateScope) permits(path string) bool {
 	switch scope {
+	case directRustFSCopy:
+		return path == "/api/v1/namespaces/ate-system/pods"
 	case directReclaimCreate:
 		return path == "/api/v1/persistentvolumes" || path == "/api/v1/namespaces/longhorn-benchmark/persistentvolumeclaims"
 	case directUmamiCreate, directWeddingCreate, directIdentityCreate, directPortalCreate:
@@ -420,8 +423,6 @@ func (scope directCreateScope) permits(path string) bool {
 		return path == "/api/v1/namespaces/openbao/pods" || path == "/api/v1/namespaces/openbao/persistentvolumeclaims"
 	case directOpenBaoStageRetirement:
 		return path == "/api/v1/persistentvolumes" || directOpenBaoCreate.permits(path)
-	case directRustFSCopy:
-		return path == "/api/v1/namespaces/ate-system/pods"
 	case directCodexSignInCopy:
 		return path == "/api/v1/namespaces/codex-engineer/pods"
 	case directFleetDMCreate:

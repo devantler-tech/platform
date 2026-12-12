@@ -547,6 +547,8 @@ func TestAdmissionLoaderBuildsConfirmedClientsFromPrivateMemoryCredentials(t *te
 }
 
 func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
+	const rustFSPods = "/api/v1/namespaces/ate-system/pods"
+	const rustFSWriter = rustFSPods + "/rustfs-6d55dbc5dc-8sntt"
 	const dry = "?dryRun=All"
 	const pods = "/api/v1/namespaces/umami/pods"
 	const claims = "/api/v1/namespaces/umami/persistentvolumeclaims"
@@ -554,8 +556,6 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 	const codexPods = "/api/v1/namespaces/codex-engineer/pods"
 	const fleetPods = "/api/v1/namespaces/fleetdm/pods"
 	const fleetClaims = "/api/v1/namespaces/fleetdm/persistentvolumeclaims"
-	const rustFSPods = "/api/v1/namespaces/ate-system/pods"
-	const rustFSWriter = rustFSPods + "/rustfs-6d55dbc5dc-8sntt"
 	for _, test := range []struct {
 		method, path, query, contentType string
 		scope                            directCreateScope
