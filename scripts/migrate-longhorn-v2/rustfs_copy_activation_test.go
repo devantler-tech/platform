@@ -213,9 +213,10 @@ func rustFSActivationFixture(t *testing.T) (object, rustFSCopyRecord) {
 		Digest:        strings.Repeat("d", 64), ObjectWitness: strings.Repeat("e", 64), Phase: "activation-requested",
 		ReleaseSpec: strings.Repeat("f", 64),
 		Backup: rustFSBackupReceipt{
-			Transfer:       benchmarkResource{Name: "rustfs-transfer", UID: rustFSFixtureUID(22), Namespace: "velero"},
-			Parent:         benchmarkResource{Name: "rustfs-backup", UID: rustFSFixtureUID(23), Namespace: "velero"},
-			Repository:     benchmarkResource{Name: "rustfs-repository", UID: rustFSFixtureUID(24), Namespace: "velero"},
+			Transfer:   benchmarkResource{Name: "rustfs-transfer", UID: rustFSFixtureUID(22), Namespace: "velero"},
+			Parent:     benchmarkResource{Name: "rustfs-backup", UID: rustFSFixtureUID(23), Namespace: "velero"},
+			Repository: benchmarkResource{Name: "rustfs-repository", UID: rustFSFixtureUID(24), Namespace: "velero"},
+			Location:   benchmarkResource{Name: "default", UID: rustFSFixtureUID(44), Namespace: "velero"}, LocationSpec: strings.Repeat("c", 64),
 			RepositorySpec: strings.Repeat("b", 64), Snapshot: strings.Repeat("a", 64), Bytes: 4096,
 		},
 	}
