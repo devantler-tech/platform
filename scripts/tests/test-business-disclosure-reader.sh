@@ -305,17 +305,8 @@ printf '%s\n' "${rendered_apps}" |
     def spec($kind; $name):
       [.[]|select(.kind==$kind and .metadata.name==$name)] |
       if length==1 then .[0].spec else error("expected exactly one preview resource") end;
-    (any(.[]; (.kind=="Kustomization" and .metadata.name!="bookkeeper") or
-      .kind=="HTTPRoute" or .kind=="Ingress" or .kind=="Deployment" or .kind=="Job" or .kind=="WebApp"
+    (any(.[]; .kind=="Kustomization" or .kind=="HTTPRoute" or .kind=="Ingress" or .kind=="Deployment" or .kind=="Job" or .kind=="WebApp"
       or .metadata.name=="business-site-preview-deployer")|not) and
-    (spec("Kustomization"; "bookkeeper") |
-      .sourceRef=={kind:"OCIRepository",name:"business-site"} and
-      .path=="./bookkeeper/dev" and .targetNamespace=="business-site-dev" and
-      .serviceAccountName=="bookkeeper-reconciler" and .prune and .wait and .force==false and
-      .patches==[{
-        target:{group:"batch",version:"v1",kind:"CronJob"},
-        patch:"- op: add\n  path: /spec/suspend\n  value: true"
-      }]) and
     (spec("Cluster";"portal-preview-db")|
       .instances==1 and .enablePDB==false and .enableSuperuserAccess==false and
       .storage.storageClass=="longhorn-v2" and .bootstrap.initdb.database=="portal_preview" and

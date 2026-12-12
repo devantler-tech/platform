@@ -253,29 +253,22 @@ func TestPlatformReleasesStayGated(t *testing.T) {
 
 type sourceKey struct{ kind, namespace, name string }
 
-// The label lets a source applied by the stage skip its health gate. The Tenant
-// graph also creates OCI sources outside the stage's own Flux inventory.
+// Every source a tenant Kustomization reads carries the tenant label, and no source a
+// platform HelmRelease reads does: the label is what lets a source skip its stage gate.
 func TestTenantSourcesAreLabelled(t *testing.T) {
 	onTenantStages(t, func(t *testing.T, spec map[string]any) {
 		objects := tenantStageResources(t, spec)
 		labelled := map[sourceKey]bool{}
-		generated := map[sourceKey]bool{}
 		for _, object := range objects {
+			if group(object["apiVersion"]) != "source.toolkit.fluxcd.io" {
+				continue
+			}
 			metadata, _ := object["metadata"].(map[string]any)
 			labels, _ := metadata["labels"].(map[string]any)
 			kind, _ := object["kind"].(string)
 			namespace, _ := metadata["namespace"].(string)
 			name, _ := metadata["name"].(string)
-			switch {
-			case group(object["apiVersion"]) == "source.toolkit.fluxcd.io":
-				labelled[sourceKey{kind, namespace, name}] = labels[tenantSourceLabel] == "true"
-			case object["apiVersion"] == "kro.run/v1alpha1" && kind == "Tenant" && namespace == "flux-system":
-				tenantSpec, _ := object["spec"].(map[string]any)
-				repository, _ := tenantSpec["name"].(string)
-				if repository != "" && (name == repository || name == repository+"-dev") {
-					generated[sourceKey{"OCIRepository", name, repository}] = true
-				}
-			}
+			labelled[sourceKey{kind, namespace, name}] = labels[tenantSourceLabel] == "true"
 		}
 		read := map[sourceKey]bool{}
 		for _, object := range objects {
@@ -290,9 +283,8 @@ func TestTenantSourcesAreLabelled(t *testing.T) {
 					key.namespace = ns
 				}
 				read[key] = true
-				isTenant, declared := labelled[key]
-				if !isTenant && (declared || !generated[key]) {
-					t.Errorf("tenant Kustomization %s/%v reads %v, which is neither a labelled source nor a Tenant-generated source", namespace, metadata["name"], key)
+				if !labelled[key] {
+					t.Errorf("tenant Kustomization %s/%v reads %v, which is not a labelled tenant source", namespace, metadata["name"], key)
 				}
 			case group(object["apiVersion"]) == "helm.toolkit.fluxcd.io" && object["kind"] == "HelmRelease":
 				ref, _ := spec["chartRef"].(map[string]any)
@@ -303,8 +295,8 @@ func TestTenantSourcesAreLabelled(t *testing.T) {
 				if ns, ok := ref["namespace"].(string); ok {
 					key.namespace = ns
 				}
-				if labelled[key] || generated[key] {
-					t.Errorf("platform HelmRelease %s/%v reads %v, a tenant source that skips the stage gate", namespace, metadata["name"], key)
+				if labelled[key] {
+					t.Errorf("platform HelmRelease %s/%v reads %v, which is labelled as a tenant source and would skip the stage gate", namespace, metadata["name"], key)
 				}
 			}
 		}
