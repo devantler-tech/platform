@@ -11,6 +11,12 @@ fi
 phase="$1"
 snapshot="$2"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+recovery_sha="${FLUX_HANDOFF_RECOVERY_SHA:-}"
+if [[ -n "${recovery_sha}" ]] &&
+  { [[ ! "${recovery_sha}" =~ ^[0-9a-f]{40}$ ]] || [[ "$(git -C "${root}" rev-parse HEAD)" != "${recovery_sha}" ]]; }; then
+  printf 'Flux handoff recovery must use the validated main checkout\n' >&2
+  exit 2
+fi
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 # A live object can omit the entire map when Flux clears its last annotation.
@@ -342,6 +348,10 @@ for cohort in "${cohorts[@]}"; do
     # A new owner label can appear before the old Kustomization drops its entry.
     # Read both settled inventories for this revision alongside other possible owners.
     revision="latest@${PLATFORM_MANIFEST_DIGEST}"
+    if [[ -n "${recovery_sha}" && -f "${root}/k8s/clusters/prod/flux-kustomization-infrastructure-stalwart.yaml" ]]; then
+      kubectl --context admin@prod -n flux-system wait kustomization/infrastructure-services \
+        --for=delete --timeout=5m
+    fi
     kubectl --context admin@prod -n flux-system wait "kustomization/${previous_owner}" \
       --for="jsonpath={.status.lastAppliedRevision}=${revision}" --timeout=5m
     kubectl --context admin@prod -n flux-system wait "kustomization/${previous_owner}" --for=condition=Ready --timeout=5m
@@ -423,6 +433,29 @@ for cohort in "${cohorts[@]}"; do
       printf 'Missing live identity for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
       exit 1
     fi
+    recovery_owner=''
+    if [[ "${phase}" == before-publish && -n "${recovery_sha}" ]]; then
+      # Main can recover objects that a failed, signed candidate already moved.
+      # Only accept the planned destination for objects in its existing bundle.
+      case "${cohort}:${kind}:${namespace}:${name}" in
+        stalwart:* | infrastructure-tenants:*:umami:* | \
+        infrastructure-tenants:CronJob:healthchecks:cluster-heartbeat | \
+        infrastructure-tenants:CiliumNetworkPolicy:healthchecks:cluster-heartbeat | \
+        infrastructure-tenants:AuthBackendRole:openbao:email-drift-check | \
+        infrastructure-tenants:AuthBackendRole:openbao:email-storage | \
+        infrastructure-tenants:Policy:openbao:infra-email-aliases-readonly | \
+        infrastructure-tenants:Policy:openbao:infra-email-drift-readonly | \
+        infrastructure-tenants:Policy:openbao:infra-email-storage-readonly | \
+        infrastructure-tenants:ProviderConfig:openbao:default)
+          recovery_owner=infrastructure-services
+          ;;
+        infrastructure-tenants:ServiceAccount:openbao:crossplane-token-minter | \
+        infrastructure-tenants:ExternalSecret:openbao:crossplane-provider-vault | \
+        infrastructure-tenants:VaultDynamicSecret:openbao:crossplane-token)
+          recovery_owner=infrastructure
+          ;;
+      esac
+    fi
     if [[ "${phase}" == before-publish && "${copied_sign_in}" == true &&
       "${owner_namespace}" == '<no value>' && "${owner}" == '<no value>' ]]; then
       if ! verify_first_codex_sign_in_adoption "${uid}"; then
@@ -430,7 +463,9 @@ for cohort in "${cohorts[@]}"; do
         exit 1
       fi
     elif [[ "${owner_namespace}" != flux-system ||
-      ("${owner}" != "${stage}" && ("${phase}" != before-publish || "${owner}" != "${previous_owner}")) ]]; then
+      ("${owner}" != "${stage}" &&
+      ("${phase}" != before-publish || ("${owner}" != "${previous_owner}" &&
+        (-z "${recovery_owner}" || "${owner}" != "${recovery_owner}")))) ]]; then
       printf 'Unexpected Flux owner for %s %s/%s during %s\n' "${kind}" "${namespace}" "${name}" "${phase}" >&2
       exit 1
     fi
