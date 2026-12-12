@@ -24,6 +24,6 @@ jobs:
     with:
       operation: verify-scheduled-mail-drift
       confirm: ${{ inputs.confirm }}
-      program: scripts/diagnose-email-startup
+      program: scripts/verify-scheduled-mail-drift
       args: verify-scheduled-mail-drift
       timeout-minutes: 15

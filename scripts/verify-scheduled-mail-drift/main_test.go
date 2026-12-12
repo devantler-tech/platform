@@ -11,7 +11,3 @@ func TestAPIBufferRefusesTruncation(t *testing.T) {
 		t.Fatal("oversized response was silently truncated")
 	}
 }
-
-type failedWriter struct{ short bool }
-
-// admittedEnvironment models only the five independently required dispatch facts.

@@ -130,7 +130,7 @@ jobs:
           if [[ "${PROD_OPERATION}" == verify-scheduled-mail-drift || "${GITHUB_WORKFLOW_REF:-}" == "${drift_workflow_ref}" ]]; then
             [[ "${PROD_OPERATION}" == verify-scheduled-mail-drift &&
                "${GITHUB_WORKFLOW_REF:-}" == "${drift_workflow_ref}" &&
-               "${PROD_OPERATION_PROGRAM}" == scripts/diagnose-email-startup &&
+               "${PROD_OPERATION_PROGRAM}" == scripts/verify-scheduled-mail-drift &&
                "${PROD_OPERATION_ARGS}" == verify-scheduled-mail-drift ]] || refuse 'mail drift requires its fixed workflow, program and arguments'
           fi
           exit "${refused}"
@@ -210,7 +210,7 @@ jobs:
           if [[ "${PROD_OPERATION:-}" == verify-scheduled-mail-drift || -n "${mail_drift_writer_key}" ]]; then
             if [[ "${PROD_OPERATION:-}" != verify-scheduled-mail-drift ||
                   "${GITHUB_WORKFLOW_REF:-}" != devantler-tech/platform/.github/workflows/verify-scheduled-mail-drift.yaml@refs/heads/main ||
-                  "${PROD_OPERATION_PROGRAM:-}" != scripts/diagnose-email-startup ||
+                  "${PROD_OPERATION_PROGRAM:-}" != scripts/verify-scheduled-mail-drift ||
                   "${PROD_OPERATION_ARGS:-}" != verify-scheduled-mail-drift ||
                   -z "${mail_drift_writer_key}" ]]; then
               printf '%s\n' 'PROD_OPERATION=UNVERIFIED'

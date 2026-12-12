@@ -67,14 +67,11 @@ existing isolated Kubernetes 1.36.2 API-server fixture. That fixture runs no
 scheduler, kubelet or mail process. Sustained production readiness and external,
 authenticated administration remain separate deployment acceptance criteria.
 
-## Identity-provider connectivity
+## Sign-in and configuration checks
 
-Run **Read Email OIDC State** from reviewed `main`, using a first attempt and
-one of its two confirmation values. `read-email-oidc-provider` checks the
-declared provider from the serving pod. `read-email-oidc-egress` inspects the
-bounded network evidence for that connection. Both require a reviewed serving
-image and stable workload identity. A newer image outside the reviewed list
-makes the observation inconclusive before it executes in the serving pod.
+[Verify GitHub sign-in or use the independent administration path](email-secure-defaults.md#when-github-or-dex-is-down)
+when troubleshooting access. Verify normal webmail and administration sign-in
+after recovery.
 
 The [scheduled drift check](https://github.com/devantler-tech/platform/issues/6802)
 validates declared configuration separately from startup and sign-in.
@@ -82,4 +79,5 @@ validates declared configuration separately from startup and sign-in.
 The earlier rollout receipts cover the previous serving profile.
 [Startup sample](https://github.com/devantler-tech/platform/actions/runs/45919586551) ·
 [Ingress observation](https://github.com/devantler-tech/platform/actions/runs/40785023834) ·
+[GitHub sign-in rollout](https://github.com/devantler-tech/platform/issues/5387) ·
 [Client identity and Gateway evidence](gateway-receiver-boundary.md)

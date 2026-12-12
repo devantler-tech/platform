@@ -1,4 +1,4 @@
-// Bounded production observations for mail sign-in and configuration drift.
+// Verify that the scheduled company mail check detects controlled configuration drift.
 package main
 
 import (
@@ -30,24 +30,16 @@ type container struct {
 type pod struct {
 	Metadata metadata
 	Spec     struct {
-		NodeName              string
 		ShareProcessNamespace bool
 		Containers            []container
-		InitContainers        []container
 	}
 	Status struct{ ContainerStatuses []containerStatus }
 }
 
 type containerStatus struct {
 	Name, ContainerID, ImageID string
-	RestartCount               int
 	Ready                      bool
 	State                      struct{ Running *struct{ StartedAt string } }
-}
-
-type binding struct {
-	UID, Node, ContainerID, ImageID, StartedAt string
-	Restarts                                   int
 }
 
 type executor func(context.Context, ...string) ([]byte, error)
@@ -55,7 +47,6 @@ type inputExecutor func(context.Context, []byte, ...string) ([]byte, error)
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
-var nodeName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$`)
 
 func statusFor(p pod, name string) (containerStatus, bool) {
 	var result containerStatus
@@ -128,20 +119,18 @@ func wait(ctx context.Context) error {
 	}
 }
 
-// main gives the entire observation a finite five-minute lifetime.
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == driftOperation {
-		parent, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
-		writer := []byte(os.Getenv(driftWriterEnv))
-		_ = os.Unsetenv(driftWriterEnv)
-		code := runDriftEntry(ctx, os.Getenv, writer, execute, executeInput, wait, time.Now, os.Stdout)
-		cancel()
-		stop()
-		os.Exit(code)
+	if len(os.Args) != 2 || os.Args[1] != driftOperation {
+		_, _ = io.WriteString(os.Stdout, "MAIL_DRIFT_EXERCISE=UNVERIFIED stage=dispatch-or-writer-key\n")
+		os.Exit(3)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	code := runOIDCEntry(ctx, os.Getenv, execute, os.Stdout)
+
+	parent, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
+	writer := []byte(os.Getenv(driftWriterEnv))
+	_ = os.Unsetenv(driftWriterEnv)
+	code := runDriftEntry(ctx, os.Getenv, writer, execute, executeInput, wait, time.Now, os.Stdout)
 	cancel()
+	stop()
 	os.Exit(code)
 }

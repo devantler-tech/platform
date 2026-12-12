@@ -67,7 +67,7 @@ spec:
             type: Exact
             value: /.well-known/oauth-authorization-server
           headers: *bulwark-origin
-        # Up or not: scripts/diagnose-email-startup asks from outside.
+        # Backend readiness for the approved webmail origin.
         - path: &readiness
             type: Exact
             value: /healthz/ready
