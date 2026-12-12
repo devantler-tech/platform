@@ -94,10 +94,19 @@ func TestInfrastructureTenantCredentialsMustReconcile(t *testing.T) {
 		apiGroup, kind, namespace, name string
 	}{
 		{"external-secrets.io", "ExternalSecret", "openbao", "crossplane-provider-vault"},
+		{"external-secrets.io", "SecretStore", "anthropic", "openbao"},
 		{"external-secrets.io", "SecretStore", "aws", "openbao"},
+		{"external-secrets.io", "SecretStore", "healthchecks", "openbao"},
 		{"external-secrets.io", "SecretStore", "unifi", "openbao"},
+		{"external-secrets.io", "ExternalSecret", "anthropic", "anthropic-federation"},
+		{"external-secrets.io", "ExternalSecret", "healthchecks", "healthchecks-credentials"},
+		{"external-secrets.io", "ExternalSecret", "umami", "umami-provider-credentials"},
 		{"external-secrets.io", "PushSecret", "aws", "email-smtp-credentials"},
+		{"kubernetes.vault.m.upbound.io", "AuthBackendRole", "openbao", "anthropic"},
+		{"kubernetes.vault.m.upbound.io", "AuthBackendRole", "openbao", "healthchecks"},
 		{"kubernetes.vault.m.upbound.io", "AuthBackendRole", "openbao", "email-storage"},
+		{"vault.vault.m.upbound.io", "Policy", "openbao", "infra-anthropic-readonly"},
+		{"vault.vault.m.upbound.io", "Policy", "openbao", "infra-healthchecks-readonly"},
 		{"vault.vault.m.upbound.io", "Policy", "openbao", "infra-email-storage-readonly"},
 	} {
 		t.Run(check.kind+"/"+check.namespace+"/"+check.name, func(t *testing.T) {

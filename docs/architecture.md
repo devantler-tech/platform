@@ -32,20 +32,22 @@ Use the provider overlay for a difference specific to that environment.
 
 | Service | Shared manifests | Production configuration | Flux stage and runbook |
 | --- | --- | --- | --- |
-| Mail (Stalwart) | [Mail packages](../k8s/bases/apps/mail) | [Mail entrypoint](../k8s/providers/hetzner/apps/mail) | `apps`. [Mail operations](../k8s/bases/apps/mail/README.md#operations) |
+| Stalwart | [Stalwart packages](../k8s/bases/infrastructure/stalwart) | [Stalwart entrypoint](../k8s/providers/hetzner/infrastructure/stalwart) | `infrastructure-stalwart` waits for the infrastructure tenant stage to publish the SMTP credential and reconcile the OpenBao aliases policy. [Mail operations](../k8s/bases/infrastructure/stalwart/README.md#operations) |
 | Webmail (Bulwark) | | [Bulwark](../k8s/providers/hetzner/apps/bulwark) | `apps`. [Company email](adr/email.md) |
 | OpenBao | [Release](../k8s/bases/infrastructure/controllers/openbao) · [Configuration and jobs](../k8s/bases/infrastructure/openbao) | [Release patches](../k8s/providers/hetzner/infrastructure/controllers/openbao) · [Backup and seed](../k8s/providers/hetzner/infrastructure/openbao) | Release in `infrastructure-controllers`. Configuration in `infrastructure`. [Secret rotation](secret-rotation.md) |
 | Coroot | [Operator](../k8s/bases/infrastructure/controllers/coroot) · [Instance](../k8s/bases/infrastructure/coroot) | [Add-ons and patches](../k8s/providers/hetzner/infrastructure/coroot) | Operator in `infrastructure-controllers`. Instance and add-ons in `infrastructure`. [Alerting](dr/alerting.md) |
-| Analytics (Umami) | [Umami and its database](../k8s/bases/infrastructure/umami) | [Production assembly and database patches](../k8s/providers/hetzner/infrastructure/umami) | `infrastructure`. [Progressive delivery](progressive-delivery.md) |
+| Analytics (Umami) | [Umami and its database](../k8s/bases/infrastructure/umami) · [Teams, websites, and logins](../k8s/bases/infrastructure/umami/configuration) | [Production assembly and database patches](../k8s/providers/hetzner/infrastructure/umami) | `infrastructure` runs Umami. `infrastructure-tenants` applies the analytics configuration. [Umami operations](operations/umami.md) |
+| KHoist | [Controller and data-product services](../k8s/bases/infrastructure/controllers/khoist) | [Production selection](../k8s/providers/hetzner/infrastructure/kustomization.yaml) | `infrastructure` provisions KHoist and the routes its workloads serve. |
 | Networking and ingress | [Cilium](../k8s/bases/infrastructure/controllers/cilium) · [Gateway](../k8s/bases/infrastructure/gateway) · [External DNS](../k8s/bases/infrastructure/external-dns) | [Cilium patches](../k8s/providers/hetzner/infrastructure/controllers/cilium) | Cilium in `infrastructure-controllers`. Gateway and external DNS in `infrastructure`. [Cilium notes](../k8s/bases/infrastructure/controllers/cilium) |
 | Sign-in (Dex) | [Dex](../k8s/bases/infrastructure/controllers/dex) | [Dex patches](../k8s/providers/hetzner/infrastructure/controllers/dex) | `infrastructure-controllers`. [Cluster access](oidc-kubectl.md) |
 | Kubernetes OIDC discovery | [Issuer proxy, route and network policy](../k8s/bases/infrastructure/oidc-issuer) | [Production selection](../k8s/providers/hetzner/infrastructure/kustomization.yaml) | `infrastructure`. [Issuer keys](dr/crypto-custody.md) |
 | Block storage (Longhorn) | | [Longhorn](../k8s/providers/hetzner/infrastructure/controllers/longhorn) | `infrastructure-controllers`. [Storage and retention](deletion-and-data-retention.md) |
 | Homepage | [Homepage](../k8s/bases/apps/homepage) | [Homepage patches](../k8s/providers/hetzner/apps/homepage) | `apps`. The [base configuration](../k8s/bases/apps/homepage/config-map.yaml) defines the dashboard. |
 | Device management (FleetDM) | [Fleet server](../k8s/bases/infrastructure/fleetdm) | [Storage and operator access](../k8s/providers/hetzner/infrastructure/fleetdm) | `infrastructure`. [Server setup](../k8s/bases/infrastructure/fleetdm/README.md) |
-| Business-site | [Application deployment](https://github.com/devantler-tech/business-site/tree/main/deploy) | [Tenant and production inputs](../k8s/bases/apps/tenants/business-site) · [Practice workspace](../k8s/bases/apps/tenants/business-site/practice) | `apps`. [Tenant onboarding](TENANTS.md) |
-| Customer sign-in | | [ZITADEL and customer Dex](../k8s/providers/hetzner/apps/customer-identity) | `apps`. [Customer branding](brand.md) |
-| Infrastructure tenants | [AWS, UniFi, and GitHub](../k8s/bases/infrastructure/tenants/) | [Tenant selection](../k8s/providers/hetzner/infrastructure/tenants/) | `infrastructure-tenants`. [Tenant ordering](TENANTS.md#where-tenants-live) |
+| Business-site | [Application deployment](https://github.com/devantler-tech/business-site/tree/main/deploy) · [Bookkeeper](https://github.com/devantler-tech/business-site/tree/main/deploy/bookkeeper) | [Tenant and production inputs](../k8s/bases/apps/tenants/business-site) · [Practice workspace](../k8s/bases/apps/tenants/business-site/practice) | `apps`. [Tenant onboarding](TENANTS.md) |
+| Customer sign-in | [ZITADEL and customer Dex](../k8s/bases/apps/customer-identity) | [Database placement and storage](../k8s/providers/hetzner/apps/customer-identity) | `apps`. [Customer branding](brand.md) |
+| GitHub credentials | [Broker resources](../k8s/bases/apps/github-credentials) · [Broker and token refreshers](../k8s/bases/apps/github-credentials/runtime) | [Production runtime selection](../k8s/providers/hetzner/apps/github-credentials) | `apps` prepares the broker resources and `apps-github-credentials` starts the broker and refreshers. [GitHub management](github-management.md) |
+| Infrastructure tenants | [Base tenant registrations](../k8s/bases/infrastructure/tenants/) | [Tenant selection](../k8s/providers/hetzner/infrastructure/tenants/) | `infrastructure-tenants`. [Tenant ordering](TENANTS.md#where-tenants-live) |
 | Tenant apps | [Shared app registrations](../k8s/bases/apps/tenants/) | [Production tenants](../k8s/providers/hetzner/apps/tenants/) | `apps` registers the tenant. The tenant repository owns its application manifests. [Tenant onboarding](TENANTS.md) |
 
 The [Docker app assembly](../k8s/providers/docker/apps/kustomization.yaml)
@@ -101,7 +103,7 @@ Application manifests live in [`k8s/bases/apps/`](../k8s/bases/apps).
 
 - Homepage (dashboard), Actual Budget (budgeting), and
   `whoami` (debug) are in the [shared apps assembly](../k8s/bases/apps/kustomization.yaml).
-- Mail (Stalwart) and webmail (Bulwark) are selected by the
+- Webmail (Bulwark) is selected by the
   [production apps assembly](../k8s/providers/hetzner/apps/kustomization.yaml).
 - **Tenants** — apps deployed from their own repositories (`ascoachingogvaner`,
   `wedding-app`); see [`docs/TENANTS.md`](TENANTS.md)
@@ -179,47 +181,33 @@ graph LR
 
 The [shared Flux definitions](../k8s/clusters/base) set the reconciliation
 order. The [production overlay](../k8s/clusters/prod/kustomization.yaml) adds
-Testkube, four test Kustomizations, and three supporting app Kustomizations.
+infrastructure tenant and Stalwart stages, an application test stage, and two
+supporting app Kustomizations.
 Cluster-level manifest filenames use the
 [`flux-kustomization-<layer>-<purpose>.yaml` convention](manifest-naming.md).
-The graph shows the resource names used by Flux dependencies.
+The graph shows the production Flux resource names and dependencies.
 
 ```mermaid
 graph TB
   bootstrap["bootstrap"]
-  fluxInstance["flux-instance"]
   controllers["infrastructure-controllers"]
   infra["infrastructure"]
   apps["apps"]
   subgraph production["Production only"]
-    testkubeDeps["testkube-dependencies"]
-    testkube["testkube"]
-    bootstrapTests["bootstrap-tests"]
-    controllerTests["infrastructure-controllers-tests"]
-    infraTests["infrastructure-tests"]
+    infraTenants["infrastructure-tenants"]
+    stalwart["infrastructure-stalwart"]
     appTests["apps-tests"]
-    broker["github-broker"]
-    tokens["github-tokens"]
-    health["platform-health"]
+    credentials["apps-github-credentials"]
+    health["apps-platform-health"]
   end
 
-  fluxInstance -- "depends on" --> bootstrap
   controllers -- "depends on" --> bootstrap
-  controllers -- "depends on" --> fluxInstance
   infra -- "depends on" --> controllers
-  apps -- "depends on" --> infra
-  testkubeDeps -- "depends on" --> controllers
-  testkube -- "depends on" --> testkubeDeps
-  bootstrapTests -- "depends on" --> bootstrap
-  bootstrapTests -- "depends on" --> testkube
-  controllerTests -- "depends on" --> controllers
-  controllerTests -- "depends on" --> testkube
-  infraTests -- "depends on" --> infra
-  infraTests -- "depends on" --> testkube
+  infraTenants -- "depends on" --> infra
+  stalwart -- "depends on" --> infraTenants
+  apps -- "depends on" --> stalwart
   appTests -- "depends on" --> apps
-  appTests -- "depends on" --> testkube
-  broker -- "depends on" --> apps
-  tokens -- "depends on" --> apps
+  credentials -- "depends on" --> apps
   health -- "depends on" --> apps
 ```
 
@@ -228,16 +216,20 @@ The controllers, infrastructure, and apps layers have matching folders under
 example, is backed by `k8s/providers/<provider-name>/infrastructure/` and
 `k8s/bases/infrastructure/`.
 
-Bootstrap maps to `k8s/clusters/<cluster-name>/bootstrap/`. The Flux instance
-maps to `k8s/providers/<provider-name>/infrastructure/controllers/flux-instance/`
-and installs the Flux CRDs ahead of the controller stage.
+Bootstrap maps to `k8s/clusters/<cluster-name>/bootstrap/`. It applies the
+shared FluxInstance with the production profile where selected. The controller
+stage waits for Flux to install its CRDs. [Shared FluxInstance](../k8s/bases/bootstrap/flux-instance/) · [Production profile](../k8s/clusters/prod/bootstrap/flux-instance/)
 
 The cluster overlays fill in the shared definitions' cluster and provider path
-placeholders. Testkube prerequisites reconcile before the runner. Each test
-Kustomization waits for that runner and its corresponding deployment layer.
-The GitHub Broker, GitHub token refresh, and platform health check each have
-their own reconciliation after `apps`, so their readiness stays outside the
-app rollout gate.
+placeholders. Local apps depend directly on infrastructure. In production,
+the infrastructure tenant stage waits for the provider APIs and credential
+stores before it registers tenants. Production infrastructure also waits for
+Testkube's authenticated database check before the runner starts in `apps`.
+The `apps-tests` stage waits for `apps`, which provides the Testkube runner.
+The GitHub broker and refreshers share an app substage that can recover
+credentials outside the deploy gate. Platform health retains a separate
+app substage so it can signal degradation without blocking deployment, and
+the FleetDM storage handback can verify its current status.
 
 - [`docs/TEMPLATING.md`](TEMPLATING.md) — the exact files a fork must edit,
   including how those placeholders get filled in.

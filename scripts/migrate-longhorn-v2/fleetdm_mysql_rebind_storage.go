@@ -79,20 +79,24 @@ func (c client) verifyFleetDMProviderAssignment(ctx context.Context, source flee
 }
 
 func (r fleetDMRetainedClaim) uniquePV(pvs []object) (object, error) {
+	return uniqueCSIVolumePV(pvs, r.pv, r.driver, r.handle, errFleetDMClaimRebind)
+}
+
+func uniqueCSIVolumePV(pvs []object, expected benchmarkResource, driver, handle string, refused error) (object, error) {
 	var observed object
 	for _, pv := range pvs {
-		sameName := text(pv, "metadata", "name") == r.pv.Name
-		sameDisk := text(pv, "spec", "csi", "driver") == r.driver && text(pv, "spec", "csi", "volumeHandle") == r.handle
+		sameName := text(pv, "metadata", "name") == expected.Name
+		sameDisk := text(pv, "spec", "csi", "driver") == driver && text(pv, "spec", "csi", "volumeHandle") == handle
 		if !sameName && !sameDisk {
 			continue
 		}
-		if observed != nil || !sameName || !sameDisk || benchmarkIdentity(pv) != r.pv {
-			return nil, errFleetDMClaimRebind
+		if observed != nil || !sameName || !sameDisk || benchmarkIdentity(pv) != expected {
+			return nil, refused
 		}
 		observed = pv
 	}
 	if observed == nil {
-		return nil, errFleetDMClaimRebind
+		return nil, refused
 	}
 	return observed, nil
 }

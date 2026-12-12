@@ -42,8 +42,7 @@ func (c client) verifyStorageMigrationRelease(ctx context.Context, digest string
 		{"flux-system", "./clusters/prod"}, {"bootstrap", "clusters/prod/bootstrap"},
 		{"infrastructure-controllers", "providers/hetzner/infrastructure/controllers"},
 		{"infrastructure", "providers/hetzner/infrastructure"},
-		{"platform-health", "providers/hetzner/health"},
-		{"infrastructure-tests", "providers/hetzner/infrastructure/tests"},
+		{"apps-platform-health", "providers/hetzner/health"},
 	}
 	for _, spec := range roots {
 		root, err := c.get(ctx, fleetDMFluxRootKind, fleetDMFluxNamespace, spec.name, false)

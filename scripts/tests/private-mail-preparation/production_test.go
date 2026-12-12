@@ -5,9 +5,51 @@ import (
 	"testing"
 )
 
+const productionInfrastructure = "k8s/providers/hetzner/infrastructure/stalwart"
+
+func TestProductionInfrastructureOwnsStalwart(t *testing.T) {
+	object(t, render(t, productionInfrastructure), "StatefulSet", "private-mail")
+	for _, path := range []string{"k8s/providers/hetzner/infrastructure", "k8s/providers/hetzner/apps"} {
+		for _, item := range render(t, path) {
+			if item["kind"] == "StatefulSet" && mapping(t, item["metadata"])["name"] == "private-mail" {
+				t.Fatalf("%s would compete with the Stalwart Flux Kustomization", path)
+			}
+		}
+	}
+}
+
+func TestProductionStalwartFollowsInfrastructureTenants(t *testing.T) {
+	stages := render(t, "k8s/clusters/prod")
+	stalwart := object(t, stages, "Kustomization", "infrastructure-stalwart")
+	spec := mapping(t, stalwart["spec"])
+	dependencies := sequence(t, spec["dependsOn"])
+	if len(dependencies) != 1 || mapping(t, dependencies[0])["name"] != "infrastructure-tenants" {
+		t.Fatal("Stalwart must reconcile after the AWS infrastructure tenant can publish its SMTP credential")
+	}
+	if spec["path"] != strings.TrimPrefix(productionInfrastructure, "k8s/") || spec["wait"] != true {
+		t.Fatal("production must wait for Stalwart from its own infrastructure path")
+	}
+	apps := object(t, stages, "Kustomization", "apps")
+	appsDependencies := sequence(t, mapping(t, apps["spec"])["dependsOn"])
+	if len(appsDependencies) != 1 || mapping(t, appsDependencies[0])["name"] != "infrastructure-stalwart" {
+		t.Fatal("production apps must wait for Stalwart before reconciling")
+	}
+
+	tenants := object(t, stages, "Kustomization", "infrastructure-tenants")
+	tenantPath, ok := mapping(t, tenants["spec"])["path"].(string)
+	if !ok || tenantPath == "" {
+		t.Fatal("production must configure an infrastructure tenant path")
+	}
+	aliases := object(t, render(t, "k8s/"+tenantPath), "Policy", "infra-email-aliases-readonly")
+	metadata := mapping(t, aliases["metadata"])
+	if metadata["namespace"] != "openbao" || mapping(t, metadata["annotations"])["kustomize.toolkit.fluxcd.io/prune"] != "disabled" {
+		t.Fatal("the infrastructure tenant stage must reconcile the protected aliases policy before Stalwart")
+	}
+}
+
 // TestProductionAdministrationUsesEncryptedSettings checks the production configuration boundary.
 func TestProductionAdministrationUsesEncryptedSettings(t *testing.T) {
-	objects := render(t, "k8s/providers/hetzner/apps")
+	objects := render(t, productionInfrastructure)
 	sts := object(t, objects, "StatefulSet", "private-mail")
 	pod := mapping(t, mapping(t, mapping(t, sts["spec"])["template"])["spec"])
 	initializers := sequence(t, pod["initContainers"])

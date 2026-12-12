@@ -102,7 +102,7 @@ readonly reviewed_pairs=(
   "KSV-0113:$vault_config_role"
   # Premises asserted in section 6 below.
   "KSV-0113:k8s/bases/infrastructure/substrate/role.yaml"
-  "KSV-0113:k8s/providers/hetzner/apps/customer-identity/role.yaml"
+  "KSV-0113:k8s/bases/apps/customer-identity/role.yaml"
   "KSV-0113:k8s/providers/hetzner/infrastructure/agents/claude-api/github-token/role.yaml"
   "KSV-0113:k8s/bases/apps/github-credentials/crossplane/role.yaml"
   "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-csi-sidecars.yaml"
@@ -387,7 +387,7 @@ assert_single_rule_role KSV-0049 'k8s/bases/infrastructure/controllers/prune-pro
   '/configmaps' 'prune-protected-orphan-alert-state' 'get patch'
 assert_single_rule_role KSV-0113 'k8s/bases/infrastructure/substrate/role.yaml' ate-system '/secrets' \
   'substrate-actor-id-ca,substrate-actor-id-jwt,substrate-egress-mitm-ca,substrate-service-dns-ca,substrate-pod-identity-ca,substrate-postgres-ca' 'get'
-assert_single_rule_role KSV-0113 'k8s/providers/hetzner/apps/customer-identity/role.yaml' customer-identity '/secrets' \
+assert_single_rule_role KSV-0113 'k8s/bases/apps/customer-identity/role.yaml' customer-identity '/secrets' \
   'customer-dex-zitadel-client,business-portal-zitadel-token' 'get patch'
 assert_single_rule_role KSV-0113 'k8s/providers/hetzner/infrastructure/agents/claude-api/github-token/role.yaml' agentic-engineer '/secrets' \
   'brokered-github-token' 'patch'

@@ -94,12 +94,24 @@ not_pruning="$(awk -F '\t' '$4 != "true"' "${temp_dir}/kustomizations.tsv")"
   fail "every Flux Kustomization must set spec.prune: true (overlay, namespace, name, prune):
 ${not_pruning}"
 
+# Stalwart loads an encrypted settings Secret from its own stage.
+stalwart_decryption="$(yq eval -N -r '
+  select(.kind == "Kustomization" and .metadata.name == "infrastructure-stalwart") |
+  [.spec.decryption.provider, .spec.decryption.secretRef.name] | @tsv
+' "${temp_dir}/k8s-clusters-prod.yaml" | sed '/^$/d')"
+[[ "${stalwart_decryption}" == $'sops\tsops-age' ]] ||
+  fail 'production infrastructure-stalwart must decrypt settings with sops-age'
+
 # --- infrastructure tenants reconcile before app tenants --------------------
 
 for cluster in prod local; do
   rendered="${temp_dir}/k8s-clusters-${cluster}.yaml"
   tenant_stage="$(yq eval -N -r '
     select(.kind == "Kustomization" and .metadata.name == "infrastructure-tenants") |
+    [(.spec.dependsOn | map(.name) | join(",")), (.spec.wait | tostring), .spec.path] | @tsv
+  ' "${rendered}" | sed '/^$/d')"
+  stalwart_stage="$(yq eval -N -r '
+    select(.kind == "Kustomization" and .metadata.name == "infrastructure-stalwart") |
     [(.spec.dependsOn | map(.name) | join(",")), (.spec.wait | tostring), .spec.path] | @tsv
   ' "${rendered}" | sed '/^$/d')"
   app_dependencies="$(yq eval -N -r '
@@ -109,10 +121,12 @@ for cluster in prod local; do
   if [[ "${cluster}" == prod ]]; then
     [[ "${tenant_stage}" == $'infrastructure\ttrue\tproviders/hetzner/infrastructure/tenants' ]] ||
       fail 'production infrastructure-tenants must use its own path and wait for infrastructure'
-    [[ "${app_dependencies}" == infrastructure-tenants ]] ||
-      fail 'production apps must wait for infrastructure-tenants'
+    [[ "${stalwart_stage}" == $'infrastructure-tenants\ttrue\tproviders/hetzner/infrastructure/stalwart' ]] ||
+      fail 'production infrastructure-stalwart must use its own path and wait for infrastructure-tenants'
+    [[ "${app_dependencies}" == infrastructure-stalwart ]] ||
+      fail 'production apps must wait for infrastructure-stalwart'
   else
-    [[ -z "${tenant_stage}" && "${app_dependencies}" == infrastructure ]] ||
+    [[ -z "${tenant_stage}" && -z "${stalwart_stage}" && "${app_dependencies}" == infrastructure ]] ||
       fail 'local apps must wait directly for infrastructure'
   fi
 done

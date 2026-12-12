@@ -18,8 +18,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-dir="${root}/k8s/providers/hetzner/apps/github-broker"
-deployment="${dir}/server/deployment.yaml"
+dir="${root}/k8s/bases/apps/github-credentials"
+deployment="${dir}/runtime/broker/deployment.yaml"
 # Under TMPDIR, so a local Docker VM that shares only the home folder can mount it.
 work="$(mktemp -d "${TMPDIR:-/tmp}/github-broker-gate.XXXXXX")"
 container=''
@@ -58,7 +58,7 @@ readonly publisher=system:serviceaccount:observability:github-token-refresher
 
 # --- 1. Static wiring -------------------------------------------------------
 
-yq '.data["envoy.yaml"]' "${dir}/server/config-map-gate.yaml" >"${work}/shipped.yaml"
+yq '.data["envoy.yaml"]' "${dir}/runtime/broker/config-map-gate.yaml" >"${work}/shipped.yaml"
 hcm='.static_resources.listeners[0].filter_chains[0].filters[0].typed_config'
 filters="${hcm}.http_filters"
 
@@ -148,8 +148,9 @@ expected="$(jq -cnS --arg org "$org_id" --arg agent "$workload" \
 reviewed() {
   local apps server flux
   apps="$(kubectl kustomize "$1/k8s/providers/hetzner/apps" | yq -o=json -I=0 '.' | jq -cs '[.[] | select(tostring | test("github-broker"))]')" || return 1
-  server="$(kubectl kustomize "$1/k8s/providers/hetzner/apps/github-broker/server" | yq -o=json -I=0 '.' | jq -cs '.')" || return 1
-  flux="$(kubectl kustomize "$1/k8s/clusters/prod" | yq -o=json -I=0 'select(.kind == "Kustomization" and (.metadata.name == "github-broker" or .metadata.name == "apps"))' | jq -cs '.')" || return 1
+  server="$(kubectl kustomize "$1/k8s/providers/hetzner/apps/github-credentials" |
+    yq -o=json -I=0 'select(.metadata.namespace == "github-broker")' | jq -cs '.')" || return 1
+  flux="$(kubectl kustomize "$1/k8s/clusters/prod" | yq -o=json -I=0 'select(.kind == "Kustomization" and (.metadata.name == "apps-github-credentials" or .metadata.name == "apps"))' | jq -cs '.')" || return 1
   # A render without these objects would compare nothing.
   [[ "$(jq 'length' <<<"${apps}")/$(jq 'length' <<<"${server}")/$(jq 'length' <<<"${flux}")" =~ ^[1-9][0-9]*/[1-9][0-9]*/[1-9][0-9]*$ ]] || return 1
   jq -nS --argjson apps "${apps}" --argjson server "${server}" --argjson flux "${flux}" '
@@ -164,16 +165,19 @@ reviewed() {
 # included, other than the domain. One with a default, or one spread over lines, could delete what is
 # between its ends.
 placeholders() {
-  grep -rnE '[$][{]' "$1/k8s/providers/hetzner/apps/github-broker" "$1/k8s/clusters/prod/flux-kustomization-apps-github-broker.yaml" |
+  grep -rnE --exclude-dir=tokens --exclude-dir=crossplane '[$][{]' "$1/k8s/bases/apps/github-credentials" "$1/k8s/providers/hetzner/apps/github-credentials" "$1/k8s/clusters/prod/flux-kustomization-apps-github-credentials.yaml" |
     sed 's/[$][{]domain[}]//g' | grep -E '[$][{]' || true
 }
 # named_elsewhere <repository>: the files outside the broker's own that name it, beyond the reviewed ones.
 # The exact smoke-suite files are only used by a disposable runner. The suite's
 # wiring check verifies that none of its resources resolve into the prod roots.
 named_elsewhere() {
-  grep -rl 'github-broker' "$1/k8s" | sed "s#^$1/##" | grep -v '^k8s/providers/hetzner/apps/github-broker/' |
+  grep -rl 'github-broker' "$1/k8s" | sed "s#^$1/##" |
+    grep -vE '^k8s/bases/apps/github-credentials/([^/]+$|runtime/broker/)' |
     grep -vFx -e k8s/providers/hetzner/apps/kustomization.yaml -e k8s/clusters/prod/kustomization.yaml \
-      -e k8s/clusters/prod/flux-kustomization-apps-github-broker.yaml -e k8s/bases/infrastructure/openbao/config/job.yaml \
+      -e k8s/clusters/prod/flux-kustomization-apps-github-credentials.yaml -e k8s/bases/infrastructure/openbao/config/job.yaml \
+      -e k8s/providers/hetzner/apps/github-credentials/kustomization.yaml \
+      -e k8s/bases/infrastructure/openbao/config/job.yaml \
       -e k8s/bases/infrastructure/cluster-security-exceptions/github-broker-gate.yaml \
       -e k8s/bases/infrastructure/cluster-security-exceptions/kustomization.yaml \
       -e k8s/providers/hetzner/apps/openbao/kustomization.yaml \
@@ -200,9 +204,9 @@ cp -R "${root}/k8s" "${work}/loose/k8s"
 loosenings=0
 while IFS=$'\t' read -r file kind mutation; do
   case "${file}" in
-    gate) path=k8s/providers/hetzner/apps/github-broker/server/config-map-gate.yaml ;;
+    gate) path=k8s/bases/apps/github-credentials/runtime/broker/config-map-gate.yaml ;;
     k8s/*) path="${file}" ;;
-    *) path="k8s/providers/hetzner/apps/github-broker/${file}" ;;
+    *) path="k8s/bases/apps/github-credentials/${file}" ;;
   esac
   [[ "${kind}" == new ]] || cp "${root}/${path}" "${work}/before"
   case "${kind}" in
@@ -249,12 +253,12 @@ gate	text	s/( +)(- name: authorization\n)/$1# \x24{x:-\n$1$2/
 gate	object	.metadata.name = "other"
 gate	object	.metadata.annotations["kustomize.toolkit.fluxcd.io/ssa"] = "Ignore"
 gate	object	.data["extra.yaml"] = "x"
-server/deployment.yaml	object	.spec.template.spec.containers[1].env += [{"name": "HTTPS_PROXY", "value": "http://proxy.example"}]
-server/deployment.yaml	object	.spec.template.spec.containers[1].envFrom = [{"configMapRef": {"name": "x"}}]
-server/deployment.yaml	object	.spec.template.spec.containers += [{"name": "extra"}]
-server/deployment.yaml	object	.spec.template.spec.initContainers = [{"name": "extra"}]
-server/deployment.yaml	object	.spec.template.spec.hostNetwork = true
-server/deployment.yaml	object	.spec.template.spec.containers[1].args = ["x"]
+runtime/broker/deployment.yaml	object	.spec.template.spec.containers[1].env += [{"name": "HTTPS_PROXY", "value": "http://proxy.example"}]
+runtime/broker/deployment.yaml	object	.spec.template.spec.containers[1].envFrom = [{"configMapRef": {"name": "x"}}]
+runtime/broker/deployment.yaml	object	.spec.template.spec.containers += [{"name": "extra"}]
+runtime/broker/deployment.yaml	object	.spec.template.spec.initContainers = [{"name": "extra"}]
+runtime/broker/deployment.yaml	object	.spec.template.spec.hostNetwork = true
+runtime/broker/deployment.yaml	object	.spec.template.spec.containers[1].args = ["x"]
 cilium-network-policy.yaml	object	.spec.egress[0].toFQDNs += [{"matchPattern": "*"}]
 cilium-network-policy.yaml	object	.spec.ingress[0].fromEntities = ["all"]
 cilium-network-policy.yaml	object	.spec.endpointSelector = {}
@@ -269,18 +273,18 @@ external-secret.yaml	object	.spec.data = []
 secret-store.yaml	object	.spec.provider = {}
 kustomization.yaml	object	.namePrefix = "x-"
 kustomization.yaml	object	.labels = [{"pairs": {"a": "b"}}]
-server/kustomization.yaml	object	.images = [{"name": "ghcr.io/octo-sts/app", "newName": "ghcr.io/other/app", "newTag": "1.2.3"}]
-server/kustomization.yaml	object	.images = [{"name": "ghcr.io/octo-sts/app", "newTag": "0.14.4"}]
-server/kustomization.yaml	object	.images = [{"name": "docker.io/envoyproxy/envoy", "newName": "ghcr.io/other/envoy"}]
-server/kustomization.yaml	object	.commonAnnotations = {"a": "b"}
+runtime/broker/kustomization.yaml	object	.images = [{"name": "ghcr.io/octo-sts/app", "newName": "ghcr.io/other/app", "newTag": "1.2.3"}]
+runtime/broker/kustomization.yaml	object	.images = [{"name": "ghcr.io/octo-sts/app", "newTag": "0.14.4"}]
+runtime/broker/kustomization.yaml	object	.images = [{"name": "docker.io/envoyproxy/envoy", "newName": "ghcr.io/other/envoy"}]
+runtime/broker/kustomization.yaml	object	.commonAnnotations = {"a": "b"}
 k8s/clusters/prod/kustomization.yaml	object	.patches += [{"target": {"kind": "Kustomization"}, "patch": "- op: add\n  path: /spec/images\n  value: [{name: ghcr.io/octo-sts/app, newName: ghcr.io/other/app}]"}]
 k8s/clusters/base/flux-kustomization-apps-deploy.yaml	object	.spec.patches = [{"target": {"kind": "CiliumNetworkPolicy"}, "patch": "x"}]
 k8s/clusters/base/flux-kustomization-apps-deploy.yaml	object	.spec.postBuild.substitute = {"domain": "example.com"}
 k8s/providers/hetzner/apps/kustomization.yaml	object	.patches += [{"target": {"kind": "CiliumNetworkPolicy", "name": "allow-github-broker"}, "patch": "- op: remove\n  path: /spec/egress"}]
-k8s/clusters/prod/flux-kustomization-apps-github-broker.yaml	object	.spec.patches = [{"patch": "x"}]
-k8s/clusters/prod/flux-kustomization-apps-github-broker.yaml	object	.spec.images = [{"name": "ghcr.io/octo-sts/app", "newName": "ghcr.io/other/app"}]
-k8s/clusters/prod/flux-kustomization-apps-github-broker.yaml	object	.spec.path = "elsewhere"
-k8s/clusters/prod/flux-kustomization-apps-github-broker.yaml	object	.spec.postBuild.substitute = {"domain": "example.com"}
+k8s/clusters/prod/flux-kustomization-apps-github-credentials.yaml	object	.spec.patches = [{"patch": "x"}]
+k8s/clusters/prod/flux-kustomization-apps-github-credentials.yaml	object	.spec.images = [{"name": "ghcr.io/octo-sts/app", "newName": "ghcr.io/other/app"}]
+k8s/clusters/prod/flux-kustomization-apps-github-credentials.yaml	object	.spec.path = "elsewhere"
+k8s/clusters/prod/flux-kustomization-apps-github-credentials.yaml	object	.spec.postBuild.substitute = {"domain": "example.com"}
 k8s/providers/hetzner/infrastructure/open.yaml	new	kind: CiliumNetworkPolicy\nmetadata: {name: open, namespace: github-broker}\n
 CASES
 ((loosenings == 57)) || fail "only ${loosenings} loosenings were tried"

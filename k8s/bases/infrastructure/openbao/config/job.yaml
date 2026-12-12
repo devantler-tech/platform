@@ -1030,10 +1030,7 @@ spec:
               path "secret/data/apps/business-site/portal-db-ca" {
                 capabilities = ["create", "update", "read"]
               }
-              # Exact entries for the preview's generators and CA publisher.
-              path "secret/data/apps/business-site-dev/oidc" {
-                capabilities = ["create", "update", "read"]
-              }
+              # Exact entries for the practice database generators and CA publisher.
               path "secret/data/apps/business-site-dev/portal-migrator" {
                 capabilities = ["create", "update", "read"]
               }
@@ -1108,9 +1105,6 @@ spec:
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/apps/business-site/portal-db-ca" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/apps/business-site-dev/oidc" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/apps/business-site-dev/portal-migrator" {
@@ -1215,12 +1209,6 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policies/acl/app-business-site-icloud-calendar-readonly" {
-                capabilities = ["create", "read", "update"]
-              }
-              path "sys/policy/app-business-site-preview-dex-readonly" {
-                capabilities = ["create", "read", "update"]
-              }
-              path "sys/policies/acl/app-business-site-preview-dex-readonly" {
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policy/app-business-site-preview-readonly" {
@@ -1386,9 +1374,6 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/business-site-preview" {
-                capabilities = ["create", "read", "update"]
-              }
-              path "auth/kubernetes/role/business-site-preview-dex" {
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/business-site-smtp-seed" {

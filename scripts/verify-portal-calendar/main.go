@@ -34,8 +34,9 @@ const (
 	namespace            = "business-site"
 	productionContext    = "admin@prod"
 	secretMetadataAccept = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1"
+	credentialTimeout    = 90 * time.Second
 	probeLogLimit        = 1024
-	googleRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:267f4e9065654ce7011fd099cca8f15f6a84dc2420c0169ceae48ba02691e278"
+	googleRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:70870c6f7c1395822dd33fdc767868af2a14f7fb453cbf553d7bcc25ecc76ef7"
 	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:267f4e9065654ce7011fd099cca8f15f6a84dc2420c0169ceae48ba02691e278"
 	stalwartRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:4a2345d7e516ef12f609891c91a58058e8bdd2f8c6d5cb02c6693b3bdc7eb8ab"
 )
@@ -129,7 +130,7 @@ func run() error {
 	defer stop()
 	ctx, cancel := context.WithTimeout(signalCtx, 5*time.Minute)
 	defer cancel()
-	return verifyCalendar(ctx, kube, strictSecretMetadata(metadataClient), boundedProbeLogs(metadataClient), os.Getenv("GITHUB_RUN_ID"), check)
+	return verifyCalendar(ctx, kube, strictSecretMetadata(metadataClient), boundedProbeLogs(metadataClient), os.Getenv("GITHUB_RUN_ID"), check, credentialTimeout)
 }
 
 func productionConfig(path string) (*rest.Config, error) {
@@ -163,9 +164,10 @@ func strictSecretMetadata(client *rest.RESTClient) secretPresence {
 
 func boundedProbeLogs(client *rest.RESTClient) probeLogReader {
 	return func(ctx context.Context, pod string) ([]byte, error) {
+		// The API server expects JSON negotiation for Pod logs and streams a text response.
 		body, err := client.Get().AbsPath("/api/v1").Namespace(namespace).Resource("pods").Name(pod).
 			SubResource("log").Param("container", "verify").Param("limitBytes", strconv.Itoa(probeLogLimit)).
-			SetHeader("Accept", "text/plain").MaxRetries(0).WarningHandlerWithContext(rest.NoWarnings{}).Stream(ctx)
+			SetHeader("Accept", "application/json").MaxRetries(0).WarningHandlerWithContext(rest.NoWarnings{}).Stream(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -174,7 +176,7 @@ func boundedProbeLogs(client *rest.RESTClient) probeLogReader {
 	}
 }
 
-func verifyCalendar(ctx context.Context, kube dynamic.Interface, secretExists secretPresence, readLogs probeLogReader, runID string, check calendarCheck) (result error) {
+func verifyCalendar(ctx context.Context, kube dynamic.Interface, secretExists secretPresence, readLogs probeLogReader, runID string, check calendarCheck, projectionTimeout time.Duration) (result error) {
 	if !runIDPattern.MatchString(runID) {
 		return errors.New("invalid calendar check run ID")
 	}
@@ -214,8 +216,27 @@ func verifyCalendar(ctx context.Context, kube dynamic.Interface, secretExists se
 	owner := metav1.OwnerReference{APIVersion: "batch/v1", Kind: "Job", Name: name, UID: uid, BlockOwnerDeletion: &blockDeletion}
 	projection := bundle[1]
 	projection.SetOwnerReferences([]metav1.OwnerReference{owner})
-	if _, err := kube.Resource(projectionResource).Namespace(namespace).Create(ctx, projection, metav1.CreateOptions{}); err != nil {
+	projections := kube.Resource(projectionResource).Namespace(namespace)
+	created, err := projections.Create(ctx, projection, metav1.CreateOptions{})
+	if err != nil || created.GetName() != name || created.GetUID() == "" {
 		return errors.New("could not create the calendar check ExternalSecret")
+	}
+	// Stalwart can write a synthetic event. Keep its full Job lifetime so
+	// cleanup cannot interrupt a booking that starts just as a credential arrives.
+	if check.provider != "stalwart" {
+		err = wait.PollUntilContextTimeout(ctx, time.Second, projectionTimeout, true, func(ctx context.Context) (bool, error) {
+			present, err := secretExists(ctx, name)
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			return present, err
+		})
+		if err != nil {
+			if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+				return credentialProjectionFailure(ctx, projections, name, created.GetUID())
+			}
+			return err
+		}
 	}
 	return wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
 		current, err := jobs.Get(ctx, name, metav1.GetOptions{})
@@ -240,6 +261,26 @@ func verifyCalendar(ctx context.Context, kube dynamic.Interface, secretExists se
 	})
 }
 
+func credentialProjectionFailure(ctx context.Context, projections dynamic.ResourceInterface, name string, uid types.UID) error {
+	timeout := errors.New("calendar check credential projection timed out")
+	current, err := projections.Get(ctx, name, metav1.GetOptions{})
+	if err != nil || current.GetUID() != uid {
+		return timeout
+	}
+	conditions, _, err := unstructured.NestedSlice(current.Object, "status", "conditions")
+	if err != nil {
+		return timeout
+	}
+	for _, value := range conditions {
+		condition, ok := value.(map[string]any)
+		if ok && condition["type"] == "Ready" && condition["status"] == "False" && condition["reason"] == "SecretSyncedError" {
+			// Provider diagnostic text may carry private data. Report only the status category.
+			return fmt.Errorf("%w: secret controller reported a sync error", timeout)
+		}
+	}
+	return timeout
+}
+
 // Only diagnose the pod controlled by this exact check, before removing it.
 func probeFailure(ctx context.Context, kube dynamic.Interface, job *unstructured.Unstructured, check calendarCheck, readLogs probeLogReader) error {
 	selector, err := labels.ValidatedSelectorFromSet(labels.Set{"batch.kubernetes.io/controller-uid": string(job.GetUID())})
@@ -250,23 +291,28 @@ func probeFailure(ctx context.Context, kube dynamic.Interface, job *unstructured
 	defer cancel()
 	pods, err := kube.Resource(podResource).Namespace(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector.String(), Limit: 2})
 	if err != nil || len(pods.Items) != 1 || pods.GetContinue() != "" {
-		return errCalendarCheckFailed
+		return fmt.Errorf("%w: verifier pod could not be found", errCalendarCheckFailed)
 	}
 	pod := &pods.Items[0]
 	owner := metav1.GetControllerOf(pod)
 	if owner == nil || owner.UID != job.GetUID() || owner.APIVersion != "batch/v1" || owner.Kind != "Job" ||
 		owner.Name != job.GetName() || pod.GetNamespace() != namespace || !strings.HasPrefix(pod.GetName(), job.GetName()+"-") {
-		return errCalendarCheckFailed
+		return fmt.Errorf("%w: verifier pod ownership could not be established", errCalendarCheckFailed)
 	}
 	output, err := readLogs(ctx, pod.GetName())
 	if err != nil || len(output) > probeLogLimit {
-		return errCalendarCheckFailed
+		return fmt.Errorf("%w: verifier output could not be read", errCalendarCheckFailed)
 	}
-	return calendarFailureMessage(check.provider, string(output))
+	verdict := calendarFailureMessage(check.provider, string(output))
+	if verdict == errCalendarCheckFailed {
+		return fmt.Errorf("%w: no recognized verifier verdict", verdict)
+	}
+	return verdict
 }
 
 func calendarFailureMessage(provider, output string) error {
-	banner := "could not verify Google Calendar free/busy: "
+	const google = "could not verify Google Calendar free/busy: "
+	banner := google
 	if provider == "icloud" {
 		banner = "could not verify iCloud Calendar free/busy: "
 	}
@@ -278,6 +324,14 @@ func calendarFailureMessage(provider, output string) error {
 		return fmt.Errorf("%w: calendar configuration rejected", errCalendarCheckFailed)
 	case banner + "availability query failed":
 		return fmt.Errorf("%w: availability query failed", errCalendarCheckFailed)
+	case google + "calendar ID rejected":
+		if provider == "google" {
+			return fmt.Errorf("%w: calendar ID rejected", errCalendarCheckFailed)
+		}
+	case google + "service-account key rejected":
+		if provider == "google" {
+			return fmt.Errorf("%w: service-account key rejected", errCalendarCheckFailed)
+		}
 	case "could not verify iCloud Calendar free/busy: expected busy interval absent":
 		if provider == "icloud" {
 			return fmt.Errorf("%w: expected busy interval absent", errCalendarCheckFailed)

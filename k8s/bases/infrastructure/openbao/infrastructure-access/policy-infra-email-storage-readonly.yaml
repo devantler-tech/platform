@@ -1,5 +1,5 @@
 # The mail server's node-storage key, for its encrypted-storage SecretStore
-# (k8s/bases/apps/mail/encrypted-storage/), through its OpenBao role
+# (k8s/bases/infrastructure/stalwart/encrypted-storage/), through its OpenBao role
 # `email-storage`.
 # Neither account credentials nor metadata enumeration or writes belong to
 # this identity. Its role adds no default policy, so the two token paths

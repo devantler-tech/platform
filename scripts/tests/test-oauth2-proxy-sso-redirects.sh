@@ -13,19 +13,16 @@
 # callback Dex keeps accepting for no reason, so it must be removed with the
 # route.
 #
-# Hosts are read from the rendered provider overlays, the trees Flux applies,
-# not from raw files: a route a provider does not include needs no callback,
-# and a route only a provider patch adds still does. The route oauth2-proxy's
-# own chart renders is not in those trees, so its hostname is read from the
-# HelmRelease values instead.
+# Read the routes from the cluster's rendered Flux stages. Keep variable
+# references intact so the shared Dex client can be compared across clusters.
+# Read oauth2-proxy's own route hostname from its HelmRelease values.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "${script_dir}/../.." && pwd)"
 readonly repo_root
 
-readonly providers=(hetzner docker)
-readonly layers=(infrastructure/controllers infrastructure apps)
+readonly clusters=(prod local)
 readonly dex_file='k8s/bases/infrastructure/controllers/dex/helm-release.yaml'
 
 workdir="$(mktemp -d)"
@@ -35,6 +32,13 @@ fail() {
   printf '::error::%s\n' "$1" >&2
   exit 1
 }
+
+die() {
+  fail "$1"
+}
+
+# shellcheck source=scripts/flux-render.lib.sh
+source "${repo_root}/scripts/flux-render.lib.sh"
 
 # Every HTTPRoute that sends traffic to the oauth2-proxy Service. A backendRef
 # with no namespace means the route's own namespace, and one with no kind means
@@ -156,18 +160,12 @@ fixture_fixed="$(yq eval -N "${fixed_redirect_routes}" "${workdir}/fixed-fixture
 all_hosts="${workdir}/all-hosts.txt"
 : >"${all_hosts}"
 
-for provider in "${providers[@]}"; do
-  rendered="${workdir}/${provider}.yaml"
-  : >"${rendered}"
-  for layer in "${layers[@]}"; do
-    dir="${repo_root}/k8s/providers/${provider}/${layer}"
-    # Check the build on its own: grouped with the separator, the group's
-    # status would be printf's, and a layer that failed to build would be
-    # read as one with no routes.
-    kubectl kustomize "${dir}" >>"${rendered}" 2>"${workdir}/render.err" ||
-      fail "k8s/providers/${provider}/${layer} failed to build: $(tail -5 "${workdir}/render.err")"
-    printf '\n---\n' >>"${rendered}"
-  done
+for cluster in "${clusters[@]}"; do
+  cluster_work="${workdir}/${cluster}"
+  flux_render_cluster "${repo_root}/k8s" "${repo_root}/k8s/clusters/${cluster}" "${cluster_work}"
+  rendered="${cluster_work}/rendered.yaml"
+  yq -p=json -o=yaml '.[] | splitDoc' "${cluster_work}/all.json" >"${rendered}" ||
+    fail "${cluster}: could not read the resources rendered by Flux"
 
   # Client preview is an operator mode in the regular portal.
   yq eval -N -o=json '.' "${rendered}" | jq -es '
@@ -180,7 +178,7 @@ for provider in "${providers[@]}"; do
       elif .kind == "HelmRelease" and .metadata.name == "oauth2-proxy" then
         all(.spec.values.extraEnv[]?; .name != "OAUTH2_PROXY_WHITELIST_DOMAINS" or (.value | split(",") | index(host)) == null)
       else true end)
-  ' >/dev/null || fail "${provider}: the retired preview host still has ingress or a sign-in redirect"
+  ' >/dev/null || fail "${cluster}: the retired preview host still has ingress or a sign-in redirect"
 
   preview_forwarder="$(yq eval -N -r '
     select(.kind == "ConfigMap" and .metadata.name == "auth-proxy-config" and .metadata.namespace == "oauth2-proxy") |
@@ -188,34 +186,34 @@ for provider in "${providers[@]}"; do
   ' "${rendered}")"
   yq eval -o=json '.' - <<<"$preview_forwarder" | jq -e '
     .http.routers["business-site-preview"]==null and .http.services["business-site-preview"]==null
-  ' >/dev/null || fail "${provider}: the authenticated forwarder still exposes the retired preview application"
+  ' >/dev/null || fail "${cluster}: the authenticated forwarder still exposes the retired preview application"
   yq eval -N -o=json '.' "${rendered}" | jq -es '
     all(.[] | select(.kind=="CiliumNetworkPolicy" and .metadata.name=="allow-auth-proxy") |
       .spec.egress[].toEndpoints[]?; .matchLabels["k8s:io.kubernetes.pod.namespace"]!="business-site-dev")
-  ' >/dev/null || fail "${provider}: the forwarder still reaches the preview namespace"
+  ' >/dev/null || fail "${cluster}: the forwarder still reaches the preview namespace"
 
   # A route that names no hostname inherits the listener's, so this test cannot
   # tell which callback it needs. Refuse it rather than skip it.
   unnamed="$(yq eval -N "${fronted_routes} | select((.spec.hostnames // []) | length == 0) | .metadata.namespace + \"/\" + .metadata.name" "${rendered}")"
   [[ -z "${unnamed}" ]] ||
-    fail "${provider}: these HTTPRoutes send traffic to oauth2-proxy without naming a hostname, so their login callback cannot be checked: ${unnamed//$'\n'/, }"
+    fail "${cluster}: these HTTPRoutes send traffic to oauth2-proxy without naming a hostname, so their login callback cannot be checked: ${unnamed//$'\n'/, }"
 
   # oauth2-proxy prefers an X-Auth-Request-Redirect header over the page the
   # user asked for, so a route that sets one sends every login to that one URL.
   fixed="$(yq eval -N "${fixed_redirect_routes}" "${rendered}")"
   [[ -z "${fixed}" ]] ||
-    fail "${provider}: these HTTPRoutes send every login through oauth2-proxy to one fixed URL, dropping the page the user asked for. Remove their X-Auth-Request-Redirect header: ${fixed//$'\n'/, }"
+    fail "${cluster}: these HTTPRoutes send every login through oauth2-proxy to one fixed URL, dropping the page the user asked for. Remove their X-Auth-Request-Redirect header: ${fixed//$'\n'/, }"
 
   hosts="$(hosts_of "${rendered}")"
-  if [[ "${provider}" == hetzner && -z "${hosts}" ]]; then
-    fail 'the production overlays put no host behind oauth2-proxy; either the SSO wiring changed shape or this test stopped seeing it'
+  if [[ "${cluster}" == prod && -z "${hosts}" ]]; then
+    fail 'the production Flux stages put no host behind oauth2-proxy; either the SSO wiring changed shape or this test stopped seeing it'
   fi
 
   # oauth2-proxy's own route is rendered by its chart, so read its hostname from
   # the HelmRelease values.
   own_hosts="$(yq eval -N 'select(.kind == "HelmRelease" and .metadata.name == "oauth2-proxy" and .metadata.namespace == "oauth2-proxy") | .spec.values.gatewayApi.hostnames[]' "${rendered}")"
   [[ -n "${own_hosts}" ]] ||
-    fail "${provider}: the oauth2-proxy HelmRelease names no gatewayApi hostname; its own callback host can no longer be derived"
+    fail "${cluster}: the oauth2-proxy HelmRelease names no gatewayApi hostname; its own callback host can no longer be derived"
 
   # oauth2-proxy must finish each login on the host it started from. A fixed
   # redirect_url brings every login back through one host, where the path
@@ -224,15 +222,15 @@ for provider in "${providers[@]}"; do
   o2p="$(yq eval -N 'select(.kind == "HelmRelease" and .metadata.name == "oauth2-proxy" and .metadata.namespace == "oauth2-proxy") | .spec.values' "${rendered}")"
   o2p_config="$(yq eval -N '.config.configFile // ""' - <<<"${o2p}")"
   [[ -n "${o2p_config}" ]] ||
-    fail "${provider}: the oauth2-proxy HelmRelease has no config.configFile; its login settings moved, so this test is checking nothing"
+    fail "${cluster}: the oauth2-proxy HelmRelease has no config.configFile; its login settings moved, so this test is checking nothing"
   if grep -Eq '^[[:space:]]*redirect_url[[:space:]]*=' <<<"${o2p_config}" ||
     grep -Eq 'redirect[-_]url' <<<"$(yq eval -N '.extraArgs // ""' - <<<"${o2p}")" ||
     grep -qx 'OAUTH2_PROXY_REDIRECT_URL' <<<"$(yq eval -N '.extraEnv[]?.name // ""' - <<<"${o2p}")"; then
-    fail "${provider}: oauth2-proxy sets a fixed redirect_url, so every login finishes on one host and returns the user to a path on a host that serves no app. Remove it from k8s/bases/infrastructure/controllers/oauth2-proxy/helm-release.yaml; oauth2-proxy then finishes each login on the host it started from"
+    fail "${cluster}: oauth2-proxy sets a fixed redirect_url, so every login finishes on one host and returns the user to a path on a host that serves no app. Remove it from k8s/bases/infrastructure/controllers/oauth2-proxy/helm-release.yaml; oauth2-proxy then finishes each login on the host it started from"
   fi
   value_end='[[:space:]]*(#.*)?$'
   grep -Eq "^[[:space:]]*cookie_secure[[:space:]]*=[[:space:]]*true${value_end}" <<<"${o2p_config}" ||
-    fail "${provider}: oauth2-proxy must set cookie_secure = true: it is what makes the login callback it derives https, the only scheme Dex has registered"
+    fail "${cluster}: oauth2-proxy must set cookie_secure = true: it is what makes the login callback it derives https, the only scheme Dex has registered"
 
   # The SSO cookies stay host-only, and the __Host- prefix makes the browser
   # enforce it: no other host under the same site can plant one. The browser
@@ -242,14 +240,14 @@ for provider in "${providers[@]}"; do
   # OAUTH2_PROXY_COOKIE_* variables, all of which win over the config file, so
   # none of them may set one.
   grep -Eq "^[[:space:]]*cookie_name[[:space:]]*=[[:space:]]*(\"__Host-[^\"]+\"|'__Host-[^']+')${value_end}" <<<"${o2p_config}" ||
-    fail "${provider}: oauth2-proxy's cookie_name must start with __Host-, so the browser keeps the SSO cookies to the host that set them and refuses one planted by another host under the same site"
+    fail "${cluster}: oauth2-proxy's cookie_name must start with __Host-, so the browser keeps the SSO cookies to the host that set them and refuses one planted by another host under the same site"
   if grep -Eq '^[[:space:]]*cookie_path[[:space:]]*=' <<<"${o2p_config}" &&
     ! grep -Eq "^[[:space:]]*cookie_path[[:space:]]*=[[:space:]]*(\"/\"|'/')${value_end}" <<<"${o2p_config}"; then
-    fail "${provider}: oauth2-proxy sets a cookie_path other than /; the browser drops a __Host- cookie with any other path, so nobody could stay signed in"
+    fail "${cluster}: oauth2-proxy sets a cookie_path other than /; the browser drops a __Host- cookie with any other path, so nobody could stay signed in"
   fi
   if grep -Eq '^[[:space:]]*cookie_domains?[[:space:]]*=' <<<"${o2p_config}" &&
     ! grep -Eq "^[[:space:]]*cookie_domains[[:space:]]*=[[:space:]]*\[[[:space:]]*\]${value_end}" <<<"${o2p_config}"; then
-    fail "${provider}: oauth2-proxy sets a cookie domain; the browser drops a __Host- cookie that carries a Domain, so nobody could stay signed in"
+    fail "${cluster}: oauth2-proxy sets a cookie domain; the browser drops a __Host- cookie that carries a Domain, so nobody could stay signed in"
   fi
   # The reads fail the test when they fail; a grep that finds nothing is the
   # expected case, so only the greps may come back empty.
@@ -281,11 +279,11 @@ for provider in "${providers[@]}"; do
     { grep -E '^OAUTH2_PROXY_COOKIE_(NAME|SECURE|DOMAINS?|PATH)$' <<<"${o2p_env_names}" || true; } | sed 's/^/extraEnv /'
   )"
   [[ -z "${cookie_overrides}" ]] ||
-    fail "${provider}: oauth2-proxy's cookie settings are overridden outside its config file, where this test cannot hold them to the __Host- rules: ${cookie_overrides//$'\n'/, }"
+    fail "${cluster}: oauth2-proxy's cookie settings are overridden outside its config file, where this test cannot hold them to the __Host- rules: ${cookie_overrides//$'\n'/, }"
 
   registered="$(yq eval -N 'select(.kind == "HelmRelease" and .metadata.name == "dex" and .metadata.namespace == "dex") | .spec.values.config.staticClients[] | select(.id == "public-client") | .redirectURIs[]' "${rendered}")"
   [[ -n "${registered}" ]] ||
-    fail "${provider}: no Dex public-client redirectURIs were rendered; the Dex client moved or was renamed, so this test is checking nothing"
+    fail "${cluster}: no Dex public-client redirectURIs were rendered; the Dex client moved or was renamed, so this test is checking nothing"
 
   missing=()
   while IFS= read -r host; do
@@ -297,11 +295,11 @@ for provider in "${providers[@]}"; do
   done < <(printf '%s\n%s\n' "${hosts}" "${own_hosts}" | sort -u)
 
   if ((${#missing[@]} > 0)); then
-    fail "${provider}: these hosts are behind oauth2-proxy but Dex does not accept their login callback, so signing in there fails with 'Unregistered redirect_uri'. Add each to the public-client redirectURIs in ${dex_file}: ${missing[*]}"
+    fail "${cluster}: these hosts are behind oauth2-proxy but Dex does not accept their login callback, so signing in there fails with 'Unregistered redirect_uri'. Add each to the public-client redirectURIs in ${dex_file}: ${missing[*]}"
   fi
 
   printf '%s\n%s\n' "${hosts}" "${own_hosts}" >>"${all_hosts}"
-  printf '%s\n' "${registered}" >"${workdir}/${provider}-registered.txt"
+  printf '%s\n' "${registered}" >"${workdir}/${cluster}-registered.txt"
 done
 
 # Extract only the two exact HTTPS default-port callback forms. An arbitrary
@@ -327,8 +325,8 @@ for uri in http://fronted.example/oauth2/callback https://fronted.example:8443/o
 done
 
 # --- No callback outlives its route ----------------------------------------
-# The Dex client is shared by both providers, so an entry is live while any
-# provider still fronts its host.
+# The Dex client is shared across clusters, so an entry is live while any
+# cluster still fronts its host.
 sort -u -o "${all_hosts}" "${all_hosts}"
 stale=()
 while IFS= read -r uri; do

@@ -20,7 +20,7 @@
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: platform-health
+  name: apps-platform-health
   namespace: flux-system
   annotations:
     ksail.devantler.tech/reconcile-exclude: "true"

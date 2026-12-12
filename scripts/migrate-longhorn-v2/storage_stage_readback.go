@@ -33,9 +33,13 @@ func (c client) verifyV2StageHasNoCSIAttachment(ctx context.Context, pv, handle 
 }
 
 func (c client) readIdleV2StageBackend(ctx context.Context, expected benchmarkResource, bytes string, refused error) (object, error) {
+	return c.readIdleStageBackend(ctx, expected, "v2", bytes, refused)
+}
+
+func (c client) readIdleStageBackend(ctx context.Context, expected benchmarkResource, engine, bytes string, refused error) (object, error) {
 	backend, err := c.get(ctx, "volumes.longhorn.io", "longhorn-system", expected.Name, false)
 	if err != nil || !recoveredNativeObject(backend, "longhorn.io/v1beta2", "Volume", "longhorn-system") ||
-		benchmarkIdentity(backend) != expected || text(backend, "spec", "dataEngine") != "v2" ||
+		benchmarkIdentity(backend) != expected || text(backend, "spec", "dataEngine") != engine ||
 		text(backend, "spec", "size") != bytes || verifyBenchmarkDetachedBackendState(backend) != nil {
 		return nil, errors.Join(err, refused)
 	}
