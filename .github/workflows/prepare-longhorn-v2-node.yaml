@@ -63,6 +63,7 @@ name: Prepare Longhorn V2 Migration
             restore-fleetdm-mysql-original,
             adopt-fleetdm-mysql-v2-template,
             resume-fleetdm-mysql-v2-template,
+            release-fleetdm-mysql-v2-template,
             stage-coroot-clickhouse-v2,
             migrate-coroot-clickhouse-v2,
             resume-coroot-clickhouse-v2,
@@ -295,7 +296,7 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^migrate-fleetdm-mysql-v2:[1-9][0-9]{0,18}:[a-f0-9]{40}:[a-f0-9]{64}$ ]]
               ;;
-            resume-fleetdm-mysql-v2|restore-fleetdm-mysql-original|adopt-fleetdm-mysql-v2-template|resume-fleetdm-mysql-v2-template)
+            resume-fleetdm-mysql-v2|restore-fleetdm-mysql-original|adopt-fleetdm-mysql-v2-template|resume-fleetdm-mysql-v2-template|release-fleetdm-mysql-v2-template)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:[1-9][0-9]{0,18}$ ]]
               ;;
@@ -576,7 +577,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           # A code-only main can legitimately keep the previous signed artifact.
-          fetch-depth: ${{ (inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement') && 64 || 1 }}
+          fetch-depth: ${{ (inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template') && 64 || 1 }}
       - name: Require current main
         id: recovery-source
         shell: bash
@@ -602,6 +603,9 @@ jobs:
             fi
           else
             ./scripts/verify-prod-recovery-source.sh "${GITHUB_SHA}"
+            if [[ "${LONGHORN_V2_OPERATION}" == release-fleetdm-mysql-v2-template ]]; then
+              printf 'sha=%s\n' "${GITHUB_SHA}" >>"${GITHUB_OUTPUT}"
+            fi
           fi
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -641,7 +645,7 @@ jobs:
         run: ./scripts/use-prod-stable-api-endpoint.sh
       - name: Authenticate the active production artifact for the selected source
         id: recovery-release
-        if: ${{ inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' }}
+        if: ${{ inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -684,7 +688,7 @@ jobs:
               inputs.operation != 'copy-codex-sign-in-v2' &&
               inputs.operation != 'migrate-fleetdm-mysql-v2' && inputs.operation != 'resume-fleetdm-mysql-v2' &&
               inputs.operation != 'restore-fleetdm-mysql-original' && inputs.operation != 'adopt-fleetdm-mysql-v2-template' &&
-              inputs.operation != 'resume-fleetdm-mysql-v2-template' &&
+              inputs.operation != 'resume-fleetdm-mysql-v2-template' && inputs.operation != 'release-fleetdm-mysql-v2-template' &&
               inputs.operation != 'observe-orphaned-spire-storage' && inputs.operation != 'retire-orphaned-spire-storage' &&
               inputs.operation != 'observe-absent-provider-metadata' && inputs.operation != 'retire-absent-provider-metadata' &&
               inputs.operation != 'observe-openbao-audit-replay' &&
@@ -728,6 +732,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
           LONGHORN_FLEETDM_RESUME_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+          LONGHORN_FLEETDM_RESUME_DIGEST: ${{ steps.recovery-release.outputs.digest }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Hand back FleetDM MySQL reconciliation
+        if: ${{ inputs.operation == 'release-fleetdm-mysql-v2-template' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
           LONGHORN_FLEETDM_RESUME_DIGEST: ${{ steps.recovery-release.outputs.digest }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Stage storage for the confirmed Coroot ClickHouse member
