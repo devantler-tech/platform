@@ -296,7 +296,50 @@ case "${1}" in
                   {type:"Healthy",status:"Unknown",reason:"Progressing",message:$running,
                     observedGeneration:(if $test=="apps-health-checking-stale-existing-protection" then 1 else 2 end)}
                 end)]
-            else . end))}'
+            else . end))} |
+          if ($test | startswith("blocked-infrastructure-health-tenant-")) then
+            (.items[] | select(.metadata.name=="apps")) as $apps |
+            ($apps | .metadata.name="infrastructure-tenants" |
+              .status.inventory.entries=(if $test=="blocked-infrastructure-health-tenant-duplicate-protection"
+                then [{id:"agentic-engineer_claude_api.kagent.dev_Harness"}] else [] end) |
+              if $test=="blocked-infrastructure-health-tenant-new-protection" then
+                .status |= del(.lastAppliedRevision, .lastAttemptedRevision, .observedGeneration)
+              elif $test=="blocked-infrastructure-health-tenant-wrong-source-protection" then
+                .spec.sourceRef.name="unexpected"
+              elif $test=="blocked-infrastructure-health-tenant-other-reason-protection" then
+                .status.conditions[0].reason="HealthCheckFailed"
+              elif $test=="blocked-infrastructure-health-tenant-stale-condition-protection" then
+                .status.conditions[0].observedGeneration=1
+              elif ($test | startswith("blocked-infrastructure-health-tenant-failed-")) then
+                .status.lastAttemptedRevision=$revision |
+                .status.conditions=[
+                  {type:"Ready",status:"False",reason:"HealthCheckFailed",observedGeneration:2},
+                  {type:"Healthy",status:"False",reason:"HealthCheckFailed",observedGeneration:2}] |
+                if $test=="blocked-infrastructure-health-tenant-failed-unrelated-protection" then
+                  .spec.dependsOn=[{name:"infrastructure-controllers"}]
+                else . end
+              else . end) as $tenants |
+            (if ($test | startswith("blocked-infrastructure-health-tenant-stalwart-"))
+              then "infrastructure-stalwart" else "infrastructure-tenants" end) as $appsDep |
+            (.items[] | select(.metadata.name=="apps")) |=
+              (.spec.dependsOn=[{name:$appsDep}] |
+                .status.conditions[0].message="dependency flux-system/\($appsDep) is not ready" |
+                if $test=="blocked-infrastructure-health-tenant-new-protection" then
+                  .status.observedGeneration=1
+                else . end) |
+            if ($test | startswith("blocked-infrastructure-health-tenant-failed-")) then
+              (.items[] | select(.metadata.name=="infrastructure")).status |=
+                (.lastAppliedRevision=$revision |
+                 .conditions=[{type:"Ready", status:"True", observedGeneration:2}])
+            else . end |
+            if $test=="blocked-infrastructure-health-tenant-missing-protection" then . else .items += [$tenants] end |
+            if $appsDep=="infrastructure-stalwart" then
+              .items += [($tenants | .metadata.name=$appsDep | .spec.dependsOn=[{name:"infrastructure-tenants"}] |
+                .status.conditions[0].message=(if $test=="blocked-infrastructure-health-tenant-stalwart-wrong-blocker-protection"
+                  then "dependency flux-system/infrastructure is not ready"
+                  else "dependency flux-system/infrastructure-tenants is not ready" end))]
+            else . end
+          else . end'
         ;;
       *' get configmap longhorn-v2-codex-sign-in '*)
         [[ "${ADOPTION_CASE}" != no-journal ]]
@@ -462,6 +505,10 @@ verify before-publish blocked-infrastructure-health-failed-protection
 verify after-reconcile already-released-protection
 verify before-publish blocked-infrastructure-health-checking-protection
 verify after-reconcile already-released-protection
+verify before-publish blocked-infrastructure-health-tenant-settled-protection
+verify before-publish blocked-infrastructure-health-tenant-new-protection
+verify before-publish blocked-infrastructure-health-tenant-failed-protection
+verify before-publish blocked-infrastructure-health-tenant-stalwart-protection
 for bad in blocked-infrastructure-health-applying-protection blocked-infrastructure-health-other-revision-protection \
   blocked-infrastructure-health-stale-protection blocked-infrastructure-health-unattempted-protection \
   blocked-infrastructure-health-other-prior-protection blocked-infrastructure-health-no-dependency-protection \
@@ -470,7 +517,11 @@ for bad in blocked-infrastructure-health-applying-protection blocked-infrastruct
   blocked-infrastructure-health-apps-other-reason-protection blocked-infrastructure-health-apps-new-generation-protection \
   blocked-infrastructure-health-wrong-dependency-protection blocked-infrastructure-health-duplicate-protection \
   blocked-infrastructure-health-unverified-protection blocked-infrastructure-health-still-protected-protection \
-  blocked-infrastructure-health-missing-store; do
+  blocked-infrastructure-health-missing-store blocked-infrastructure-health-tenant-missing-protection \
+  blocked-infrastructure-health-tenant-wrong-source-protection blocked-infrastructure-health-tenant-other-reason-protection \
+  blocked-infrastructure-health-tenant-stale-condition-protection blocked-infrastructure-health-tenant-failed-unrelated-protection \
+  blocked-infrastructure-health-tenant-stalwart-wrong-blocker-protection \
+  blocked-infrastructure-health-tenant-duplicate-protection; do
   if verify before-publish "${bad}"; then
     printf 'Accepted invalid ownership evidence while Infrastructure was unhealthy: %s\n' "${bad}" >&2
     exit 1
