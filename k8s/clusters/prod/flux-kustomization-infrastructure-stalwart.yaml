@@ -48,4 +48,6 @@ spec:
            !has(spec.volumeName) &&
            (!has(metadata.annotations) || !('volume.kubernetes.io/selected-node' in metadata.annotations))))
   prune: true
+  # Preserve the live inventory when this stage hands over ownership.
+  deletionPolicy: Orphan
   force: false

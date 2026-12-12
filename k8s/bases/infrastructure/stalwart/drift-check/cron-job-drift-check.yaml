@@ -47,7 +47,9 @@ spec:
               type: RuntimeDefault
           containers:
             - name: check
-              image: ghcr.io/devantler-tech/platform-private-mail-bootstrap
+              # Standalone builds use a pinned image. The server overlay also
+              # keeps this in step with the image used for mail initialization.
+              image: ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:3cfae226421cbd54d150c2aa4a04ebfddd590d9b8592dbe1798049bdda00654c
               imagePullPolicy: IfNotPresent
               command:
                 - /usr/local/bin/private-mail-bootstrap
