@@ -123,7 +123,8 @@ if [[ "${LONGHORN_V2_OPERATION}" == inventory-v1-runtime ||
   fi
 else
   ./scripts/verify-prod-recovery-source.sh "${GITHUB_SHA}"
-  if [[ "${LONGHORN_V2_OPERATION}" == release-fleetdm-mysql-v2-template ]]; then
+  if [[ "${LONGHORN_V2_OPERATION}" == release-fleetdm-mysql-v2-template ||
+        "${LONGHORN_V2_OPERATION}" == adopt-rustfs-v2 ]]; then
     printf 'sha=%s\n' "${GITHUB_SHA}" >>"${GITHUB_OUTPUT}"
   fi
 fi`
@@ -147,12 +148,13 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 			}
 		case "Checkout reviewed source":
 			if text(step, "with", "ref") != "${{ github.sha }}" || value(step, "with", "persist-credentials") != false ||
-				text(step, "with", "fetch-depth") != "${{ (inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2') && 64 || 1 }}" {
+				text(step, "with", "fetch-depth") != "${{ (inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2') && 64 || 1 }}" {
 				return errors.New("the dispatch must check out its original reviewed source")
 			}
 		case "Run the confirmed migration preparation":
-			if !strings.Contains(text(step, "if"), "inputs.operation != 'release-fleetdm-mysql-v2-template'") {
-				return errors.New("FleetDM handback bypasses the dedicated artifact-bound step")
+			if !strings.Contains(text(step, "if"), "inputs.operation != 'release-fleetdm-mysql-v2-template'") ||
+				!strings.Contains(text(step, "if"), "inputs.operation != 'adopt-rustfs-v2'") {
+				return errors.New("a GitOps handback bypasses its dedicated artifact-bound step")
 			}
 			for _, binding := range []string{"LONGHORN_RUNTIME_INVENTORY_SOURCE", "LONGHORN_FLEETDM_OBSERVATION_SOURCE", "LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE", "LONGHORN_RUSTFS_STAGE_SOURCE", "LONGHORN_RUSTFS_OBSERVATION_SOURCE"} {
 				if text(step, "env", binding) != "${{ steps.recovery-source.outputs.sha }}" {
@@ -164,7 +166,7 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 			}
 		case "Authenticate the active production artifact for the selected source":
 			if !migrationDispatchMustSucceed(step) || text(step, "id") != "recovery-release" ||
-				text(step, "if") != "${{ inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' }}" ||
+				text(step, "if") != "${{ inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2' }}" ||
 				text(step, "env", "ARTIFACT_SOURCE") != "${{ steps.recovery-source.outputs.sha }}" ||
 				!strings.Contains(text(step, "run"), `go run ./scripts/resolve-prod-convergence --digest "${digest}" --main-ref "${ARTIFACT_SOURCE}"`) {
 				return errors.New("the queued operation must authenticate the selected production release")
@@ -190,6 +192,14 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 				text(step, "run") != "go run ./scripts/migrate-longhorn-v2" {
 				return errors.New("FleetDM handback must use the authenticated production artifact")
 			}
+		case "Return the verified RustFS V2 writer to GitOps":
+			if !migrationDispatchMustSucceed(step) ||
+				text(step, "if") != "${{ inputs.operation == 'adopt-rustfs-v2' }}" ||
+				text(step, "env", "GH_TOKEN") != "${{ github.token }}" ||
+				text(step, "env", "LONGHORN_RUSTFS_ADOPTION_DIGEST") != "${{ steps.recovery-release.outputs.digest }}" ||
+				text(step, "run") != "go run ./scripts/migrate-longhorn-v2" {
+				return errors.New("RustFS handback must use the authenticated production artifact")
+			}
 		}
 	}
 	credentials := positions["Restore production credentials in memory"]
@@ -205,6 +215,7 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 	if artifact <= credentials || positions["Run the confirmed Fleet MySQL migration or recovery"] <= artifact ||
 		positions["Run the confirmed migration preparation"] <= artifact ||
 		positions["Hand back FleetDM MySQL reconciliation"] <= artifact ||
+		positions["Return the verified RustFS V2 writer to GitOps"] <= artifact ||
 		positions["Migrate or recover the confirmed Coroot ClickHouse member"] <= artifact {
 		return errors.New("the protected writers must follow live production artifact authentication")
 	}

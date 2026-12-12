@@ -118,6 +118,7 @@ name: Prepare Longhorn V2 Migration
             observe-rustfs-v2,
             stage-rustfs-v2,
             migrate-rustfs-v2,
+            adopt-rustfs-v2,
             resume-rustfs-v2,
             restore-rustfs-original,
             observe-lane-store-v2,
@@ -521,6 +522,10 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^migrate-rustfs-v2:[1-9][0-9]{0,18}$ ]]
               ;;
+            adopt-rustfs-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^adopt-rustfs-v2:[1-9][0-9]{0,18}$ ]]
+              ;;
             resume-rustfs-v2|restore-rustfs-original)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^"${LONGHORN_V2_OPERATION}":[1-9][0-9]{0,18}:[1-9][0-9]{0,18}$ ]]
@@ -593,7 +598,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           # A code-only main can legitimately keep the previous signed artifact.
-          fetch-depth: ${{ (inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2') && 64 || 1 }}
+          fetch-depth: ${{ (inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2') && 64 || 1 }}
       - name: Require current main
         id: recovery-source
         shell: bash
@@ -628,7 +633,8 @@ jobs:
             fi
           else
             ./scripts/verify-prod-recovery-source.sh "${GITHUB_SHA}"
-            if [[ "${LONGHORN_V2_OPERATION}" == release-fleetdm-mysql-v2-template ]]; then
+            if [[ "${LONGHORN_V2_OPERATION}" == release-fleetdm-mysql-v2-template ||
+                  "${LONGHORN_V2_OPERATION}" == adopt-rustfs-v2 ]]; then
               printf 'sha=%s\n' "${GITHUB_SHA}" >>"${GITHUB_OUTPUT}"
             fi
           fi
@@ -670,7 +676,7 @@ jobs:
         run: ./scripts/use-prod-stable-api-endpoint.sh
       - name: Authenticate the active production artifact for the selected source
         id: recovery-release
-        if: ${{ inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' }}
+        if: ${{ inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -696,6 +702,7 @@ jobs:
         if: >-
           ${{ inputs.operation != 'benchmark-v1' && inputs.operation != 'recover-bound-v1-benchmark' &&
               inputs.operation != 'migrate-rustfs-v2' && inputs.operation != 'resume-rustfs-v2' && inputs.operation != 'restore-rustfs-original' &&
+              inputs.operation != 'adopt-rustfs-v2' &&
               inputs.operation != 'prepare-native-v1-seed' && inputs.operation != 'reclaim-native-v2-seed' &&
               inputs.operation != 'observe-elastic-v2-evacuation' && inputs.operation != 'observe-elastic-v2-enrollment' &&
               inputs.operation != 'record-elastic-v2-service-baseline' &&
@@ -797,6 +804,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Return the verified RustFS V2 writer to GitOps
+        if: ${{ inputs.operation == 'adopt-rustfs-v2' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LONGHORN_RUSTFS_ADOPTION_DIGEST: ${{ steps.recovery-release.outputs.digest }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Observe the exact Coroot application storage sources
         if: ${{ inputs.operation == 'observe-coroot-v2-application' }}

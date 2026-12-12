@@ -646,6 +646,20 @@ func main() {
 		}
 		return
 	}
+	if operation == rustFSAdoptionOperation {
+		copyRun, err := authorizeRustFSAdoption(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = c.adoptRustFSRelease(ctx, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), copyRun,
+				os.Getenv("LONGHORN_RUSTFS_ADOPTION_DIGEST"))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("RUSTFS_V2_TEMPLATE=DECLARATIVE application=HEALTHY backup=ENROLLED original=RETAINED")
+		return
+	}
 	if operation == observeLaneStoreOperation || operation == backupLaneStoreOperation {
 		c := client{run: execute, context: "admin@prod"}
 		if err := dispatchLaneStoreBackup(ctx, c, operation); err != nil {
