@@ -89,17 +89,16 @@ inventory_owners() {
             .spec.sourceRef.kind == "OCIRepository" and .spec.sourceRef.name == "flux-system" and
             (.spec.sourceRef.namespace // "flux-system") == "flux-system" and $generation != null and
             ($ready_conditions | length) == 1 and
-            $ready.observedGeneration == $generation and $ready.status == "False" and
+            $ready.observedGeneration == $generation and
             if .metadata.name == "infrastructure-controllers" then
               .status.lastAttemptedRevision == $revision and
-              (($ready.reason == "ReconciliationFailed" and
-                ($ready.message | type == "string" and test("^[A-Za-z][A-Za-z0-9]*/[^[:space:]]+ dry-run failed:"))) or
-              $ready.reason == "BuildFailed" or
-              ($ready.reason == "HealthCheckFailed" and .status.observedGeneration == $generation and
-                ([.status.conditions[] | select(.observedGeneration == $generation and .status == "False" and
-                  .reason == "HealthCheckFailed") | .type] | sort) == ["Healthy", "Ready"]))
+              (($ready.status == "False" and ($ready.reason == "BuildFailed" or
+                ($ready.reason == "ReconciliationFailed" and
+                  ($ready.message | type == "string" and test("^[A-Za-z][A-Za-z0-9]*/[^[:space:]]+ dry-run failed:"))))) or
+              (.status.observedGeneration == $generation and inventory_applied_during_health_check))
             else
-              .status.lastAttemptedRevision == $previous[0] and $ready.reason == "DependencyNotReady"
+              .status.lastAttemptedRevision == $previous[0] and $ready.status == "False" and
+              $ready.reason == "DependencyNotReady"
             end);
         # Flux builds the manifests and substitutes their variables, then
         # applies them in stages: cluster definitions such as CRDs, Namespaces
