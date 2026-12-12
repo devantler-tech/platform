@@ -98,12 +98,20 @@ func main() {
 		_, authorization = authorizeOpenBaoAuditBackupObservation(os.Getenv)
 	case backupOpenBaoAuditOperation:
 		_, authorization = authorizeOpenBaoAuditBackup(os.Getenv)
+	case observeOpenBaoAuditReplayOperation:
+		_, _, authorization = authorizeOpenBaoAuditReplayObservation(os.Getenv)
+	case replayOpenBaoAuditOperation:
+		_, authorization = authorizeOpenBaoAuditReplay(os.Getenv)
+	case recoverOpenBaoAuditReplayOperation:
+		_, authorization = authorizeOpenBaoAuditReplayRecovery(os.Getenv)
 	case fleetDMStageOperation:
 		_, authorization = authorizeFleetDMStage(os.Getenv)
 	case fleetDMCutoverOperation, fleetDMResumeOperation, fleetDMRestoreOperation:
 		_, authorization = authorizeFleetDMCutover(os.Getenv, operation)
 	case fleetDMTemplateAdoptOperation, fleetDMTemplateResumeOperation:
 		_, authorization = authorizeFleetDMTemplateAdoption(os.Getenv, operation)
+	case fleetDMTemplateHandbackOperation:
+		_, authorization = authorizeFleetDMTemplateHandback(os.Getenv)
 	case corootClickHouseStageOperation:
 		_, _, authorization = authorizeCorootClickHouseStage(os.Getenv)
 	case corootClickHouseCutoverOperation, corootClickHouseResumeOperation, corootClickHouseRollbackOperation:
@@ -632,6 +640,39 @@ func main() {
 		}
 		return
 	}
+	if operation == observeOpenBaoAuditReplayOperation {
+		token := os.Getenv("HCLOUD_TOKEN")
+		c := client{run: openBaoAuditReplayReadCommand, context: "admin@prod"}
+		c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
+			return readOpenBaoProviderVolume(ctx, nil, token, handle)
+		}
+		if err := dispatchOpenBaoAuditReplayObservation(ctx, c); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if operation == replayOpenBaoAuditOperation || operation == recoverOpenBaoAuditReplayOperation {
+		token := os.Getenv("HCLOUD_TOKEN")
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
+			return readOpenBaoProviderVolume(ctx, nil, token, handle)
+		}
+		var err error
+		if operation == replayOpenBaoAuditOperation {
+			err = dispatchOpenBaoAuditReplay(ctx, c)
+		} else {
+			err = recoverOpenBaoAuditReplayOriginal(ctx, c)
+			if err == nil {
+				fmt.Println("OPENBAO_AUDIT_REPLAY_RECOVERY=VERIFIED original=DETACHED_RETAINED scope=RECLAIMED")
+			}
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if operation == corootClickHouseExpandOperation || operation == corootClickHouseExpansionObservation {
 		token := os.Getenv("HCLOUD_TOKEN")
 		c := client{run: execute, context: "admin@prod"}
@@ -698,6 +739,19 @@ func main() {
 		} else {
 			fmt.Println("FLEETDM_MYSQL_V2=VERIFIED application=HEALTHY originalProvider=DETACHED_RETAINED")
 		}
+		return
+	}
+	if operation == fleetDMTemplateHandbackOperation {
+		adoption, err := authorizeFleetDMTemplateHandback(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = runFleetDMTemplateHandback(ctx, c, os.Getenv("GITHUB_SHA"), os.Getenv("LONGHORN_FLEETDM_RESUME_DIGEST"), adoption)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("FLEETDM_MYSQL_V2_TEMPLATE=DECLARATIVE application=HEALTHY")
 		return
 	}
 	if operation == fleetDMTemplateAdoptOperation || operation == fleetDMTemplateResumeOperation {
