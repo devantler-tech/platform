@@ -439,19 +439,19 @@ for cohort in "${cohorts[@]}"; do
       # Only accept the planned destination for objects in its existing bundle.
       case "${cohort}:${kind}:${namespace}:${name}" in
         stalwart:* | infrastructure-tenants:*:umami:* | \
-        infrastructure-tenants:CronJob:healthchecks:cluster-heartbeat | \
-        infrastructure-tenants:CiliumNetworkPolicy:healthchecks:cluster-heartbeat | \
-        infrastructure-tenants:AuthBackendRole:openbao:email-drift-check | \
-        infrastructure-tenants:AuthBackendRole:openbao:email-storage | \
-        infrastructure-tenants:Policy:openbao:infra-email-aliases-readonly | \
-        infrastructure-tenants:Policy:openbao:infra-email-drift-readonly | \
-        infrastructure-tenants:Policy:openbao:infra-email-storage-readonly | \
-        infrastructure-tenants:ProviderConfig:openbao:default)
+          infrastructure-tenants:CronJob:healthchecks:cluster-heartbeat | \
+          infrastructure-tenants:CiliumNetworkPolicy:healthchecks:cluster-heartbeat | \
+          infrastructure-tenants:AuthBackendRole:openbao:email-drift-check | \
+          infrastructure-tenants:AuthBackendRole:openbao:email-storage | \
+          infrastructure-tenants:Policy:openbao:infra-email-aliases-readonly | \
+          infrastructure-tenants:Policy:openbao:infra-email-drift-readonly | \
+          infrastructure-tenants:Policy:openbao:infra-email-storage-readonly | \
+          infrastructure-tenants:ProviderConfig:openbao:default)
           recovery_owner=infrastructure-services
           ;;
         infrastructure-tenants:ServiceAccount:openbao:crossplane-token-minter | \
-        infrastructure-tenants:ExternalSecret:openbao:crossplane-provider-vault | \
-        infrastructure-tenants:VaultDynamicSecret:openbao:crossplane-token)
+          infrastructure-tenants:ExternalSecret:openbao:crossplane-provider-vault | \
+          infrastructure-tenants:VaultDynamicSecret:openbao:crossplane-token)
           recovery_owner=infrastructure
           ;;
       esac
@@ -465,7 +465,7 @@ for cohort in "${cohorts[@]}"; do
     elif [[ "${owner_namespace}" != flux-system ||
       ("${owner}" != "${stage}" &&
       ("${phase}" != before-publish || ("${owner}" != "${previous_owner}" &&
-        (-z "${recovery_owner}" || "${owner}" != "${recovery_owner}")))) ]]; then
+      (-z "${recovery_owner}" || "${owner}" != "${recovery_owner}")))) ]]; then
       printf 'Unexpected Flux owner for %s %s/%s during %s\n' "${kind}" "${namespace}" "${name}" "${phase}" >&2
       exit 1
     fi
