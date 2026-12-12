@@ -229,6 +229,12 @@ data:
         "reason": "platform#7417: provider revision names rotate; a singleton remains off the serving path and prevents duplicate Anthropic writes"
       },
       {
+        "application_pattern": "^crossplane-system:Deployment:devantler-tech-provider-cloudflare-[0-9a-f]{12}\\z",
+        "category": "Availability",
+        "type": "single-instance-app",
+        "reason": "cloudflare#128: provider revision names rotate; a singleton remains off the serving path and prevents duplicate Cloudflare writes"
+      },
+      {
         "application": "flux-system:Deployment:source-controller",
         "category": "Availability",
         "type": "single-instance-app",

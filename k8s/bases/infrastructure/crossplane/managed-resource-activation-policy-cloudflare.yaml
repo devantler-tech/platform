@@ -1,0 +1,10 @@
+# Activates the two devantler-tech-provider-cloudflare kinds, the zone's
+# settings and its bot management, which the cloudflare tenant will manage.
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: cloudflare
+spec:
+  activate:
+    - zonesettings.cloudflare.m.crossplane.io
+    - botmanagements.cloudflare.m.crossplane.io
