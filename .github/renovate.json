@@ -223,6 +223,14 @@
       "allowedVersions": "<0.37.0"
     },
     {
+      "description": "Hold customer-identity-db, the CloudNativePG cluster ZITADEL and Dex share, on PostgreSQL 18. ZITADEL documents support for PostgreSQL 14 to 18 only (read at v4.21.0 on 2026-12-08), so a PostgreSQL 19 update for this cluster waits until it lists 19 (#7402). Every other CloudNativePG cluster still gets PostgreSQL 19 proposals (#6523), and 18.x minor updates here are unaffected. Remove this rule when #7402 closes.",
+      "matchFileNames": [
+        "k8s/providers/hetzner/apps/customer-identity/cluster.yaml"
+      ],
+      "matchPackageNames": ["ghcr.io/cloudnative-pg/postgresql"],
+      "allowedVersions": "/^18\\./"
+    },
+    {
       "description": "flux-operator is tracked by the dedicated regex customManager above (the built-in `flux` manager stalled on it). Disable the `flux` manager for this chart so the two managers cannot open duplicate PRs if the flux manager later resumes.",
       "matchManagers": ["flux"],
       "matchPackageNames": [
