@@ -5,6 +5,7 @@ resources:
   - cilium-network-policy-customer-identity-hold.yaml
   - cilium-network-policy-dns-visibility.yaml
   - cilium-network-policy-google-calendar-verifier.yaml
+  - cilium-network-policy-stalwart-calendar-verifier.yaml
   - certificate.yaml
   - reference-grant.yaml
   - service-account-stalwart-calendar.yaml
