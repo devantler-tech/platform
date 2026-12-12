@@ -556,6 +556,7 @@ func TestAdmissionLoaderBuildsConfirmedClientsFromPrivateMemoryCredentials(t *te
 		{operation: "migrate-rustfs-v2", confirmation: "migrate-rustfs-v2:99", originalRun: "99", createScope: directRustFSCopy},
 		{operation: "resume-rustfs-v2", confirmation: "resume-rustfs-v2:99:98", originalRun: "99", createScope: directRustFSCopy},
 		{operation: "restore-rustfs-original", confirmation: "restore-rustfs-original:99:98", originalRun: "99", createScope: directRustFSCopy},
+		{operation: "adopt-rustfs-v2", confirmation: "adopt-rustfs-v2:98", originalRun: "99", createScope: directRustFSAdoption},
 	} {
 		valid := nativeSeedAdmissionDispatch()
 		valid["LONGHORN_V2_OPERATION"], valid["LONGHORN_V2_CONFIRM"] = dispatch.operation, dispatch.confirmation
@@ -633,6 +634,11 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 		{http.MethodDelete, rustFSWriter, dry, "text/plain", directRustFSCopy, false},
 		{http.MethodDelete, rustFSPods + "/unrelated", dry, "application/json", directRustFSCopy, false},
 		{http.MethodDelete, "/api/v1/namespaces/fleetdm/pods/rustfs-6d55dbc5dc-8sntt", dry, "application/json", directRustFSCopy, false},
+		{http.MethodPost, rustFSPods, dry, "application/json", directRustFSAdoption, true},
+		{http.MethodPost, rustFSPods, "", "application/json", directRustFSAdoption, false},
+		{http.MethodPost, volumes, dry, "application/json", directRustFSAdoption, false},
+		{http.MethodPatch, rustFSHelmStatusPath, dry, "application/json-patch+json", directRustFSAdoption, false},
+		{http.MethodDelete, rustFSWriter, dry, "application/json", directRustFSAdoption, false},
 		{http.MethodPost, pods, dry, "application/json", directUmamiCreate, true},
 		{http.MethodPost, "/api/v1/namespaces/customer-identity/pods", dry, "application/json", directIdentityCreate, true},
 		{http.MethodPost, "/api/v1/namespaces/customer-identity/persistentvolumeclaims", dry, "application/json", directIdentityCreate, true},
