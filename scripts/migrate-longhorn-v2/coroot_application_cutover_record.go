@@ -25,7 +25,8 @@ type corootApplicationCutoverRecord struct {
 }
 
 var corootApplicationCutoverPhases = [...]string{
-	"planned", "fences-ready", "eviction-requested", "original-stopped",
+	"planned", "pod-policy-created", "pod-binding-created", "claim-policy-created", "claim-binding-created",
+	"fences-ready", "eviction-requested", "original-stopped",
 	"copy-policy-created", "copy-gate-created", "copy-pod-created", "copy-permitted", "copy-verified", "storage-released",
 	"replacement-created", "destination-bound", "serving-v2",
 }
@@ -43,7 +44,7 @@ func (r corootApplicationCutoverRecord) valid() bool {
 		!stageResourceMatches(r.Peer, corootApplication+"-"+strconv.Itoa(1-r.Stage.Ordinal), corootApplicationNamespace) {
 		return false
 	}
-	if r.Creating != "" && (!isCorootApplicationCopyAsset(r.Creating) || phase+1 == len(corootApplicationCutoverPhases) ||
+	if r.Creating != "" && (!isCorootApplicationCutoverAsset(r.Creating) || phase+1 == len(corootApplicationCutoverPhases) ||
 		corootApplicationCutoverPhases[phase+1] != r.Creating) {
 		return false
 	}
@@ -62,13 +63,16 @@ func (r corootApplicationCutoverRecord) valid() bool {
 	if len(seen) != 8 || seen[""] {
 		return false
 	}
-	for _, uid := range []string{r.PodFence.PolicyUID, r.PodFence.BindingUID, r.ClaimFence.PolicyUID, r.ClaimFence.BindingUID} {
-		if reached("fences-ready") {
-			if seen[uid] || !isolationUID.MatchString(uid) {
+	for _, fence := range []struct{ phase, uid string }{
+		{"pod-policy-created", r.PodFence.PolicyUID}, {"pod-binding-created", r.PodFence.BindingUID},
+		{"claim-policy-created", r.ClaimFence.PolicyUID}, {"claim-binding-created", r.ClaimFence.BindingUID},
+	} {
+		if reached(fence.phase) {
+			if seen[fence.uid] || !isolationUID.MatchString(fence.uid) {
 				return false
 			}
-			seen[uid] = true
-		} else if uid != "" {
+			seen[fence.uid] = true
+		} else if fence.uid != "" {
 			return false
 		}
 	}
@@ -114,12 +118,18 @@ func (r corootApplicationCutoverRecord) canAdvance(next corootApplicationCutover
 		return r == next
 	}
 	if next.Creating != "" || next.Phase != corootApplicationCutoverPhases[phase+1] ||
-		isCorootApplicationCopyAsset(next.Phase) != (r.Creating == next.Phase) {
+		isCorootApplicationCutoverAsset(next.Phase) != (r.Creating == next.Phase) {
 		return false
 	}
 	switch next.Phase {
-	case "fences-ready":
-		r.PodFence, r.ClaimFence = next.PodFence, next.ClaimFence
+	case "pod-policy-created":
+		r.PodFence.PolicyUID = next.PodFence.PolicyUID
+	case "pod-binding-created":
+		r.PodFence.BindingUID = next.PodFence.BindingUID
+	case "claim-policy-created":
+		r.ClaimFence.PolicyUID = next.ClaimFence.PolicyUID
+	case "claim-binding-created":
+		r.ClaimFence.BindingUID = next.ClaimFence.BindingUID
 	case "eviction-requested":
 		r.StopRequestedAt = next.StopRequestedAt
 	case "copy-policy-created":

@@ -6,20 +6,39 @@ import (
 	"reflect"
 )
 
-func isCorootApplicationCopyAsset(phase string) bool {
+func isCorootApplicationCutoverAsset(phase string) bool {
 	switch phase {
-	case "copy-policy-created", "copy-gate-created", "copy-pod-created":
+	case "pod-policy-created", "pod-binding-created", "claim-policy-created", "claim-binding-created",
+		"copy-policy-created", "copy-gate-created", "copy-pod-created":
 		return true
 	default:
 		return false
 	}
 }
 
-func (r corootApplicationCutoverRecord) copyAsset() (string, object, error) {
+func (r corootApplicationCutoverRecord) creationAsset() (string, object, error) {
 	if !r.valid() {
 		return "", nil, errCorootApplicationCopy
 	}
 	switch r.Creating {
+	case "pod-policy-created", "pod-binding-created", "claim-policy-created", "claim-binding-created":
+		pod, claim, err := corootApplicationCutoverFences(r.Stage, r.Run, r.Source, r.Executor)
+		if err != nil {
+			return "", nil, err
+		}
+		if r.Creating == "pod-policy-created" {
+			return keeperPolicyKind, pod, nil
+		}
+		if r.Creating == "claim-policy-created" {
+			return keeperPolicyKind, claim, nil
+		}
+		policy, uid := pod, r.PodFence.PolicyUID
+		if r.Creating == "claim-binding-created" {
+			policy, uid = claim, r.ClaimFence.PolicyUID
+		}
+		binding := benchmarkDenyBinding(text(policy, "metadata", "name"), uid)
+		valueObject(binding, "metadata")["annotations"] = value(policy, "metadata", "annotations")
+		return keeperBindingKind, binding, nil
 	case "copy-policy-created":
 		return "ciliumnetworkpolicy.cilium.io", corootApplicationCopyIsolation.denyPolicy(r.Run, r.Source, corootApplicationCopyOwner), nil
 	case "copy-gate-created":
@@ -32,19 +51,31 @@ func (r corootApplicationCutoverRecord) copyAsset() (string, object, error) {
 	}
 }
 
-func (r corootApplicationCutoverRecord) withCopyAsset(desired, observed object) (corootApplicationCutoverRecord, error) {
+func (r corootApplicationCutoverRecord) withCreatedAsset(desired, observed object) (corootApplicationCutoverRecord, error) {
 	next, id := r, benchmarkIdentity(observed)
-	if !recoveredNativeObject(observed, text(desired, "apiVersion"), text(desired, "kind"), corootApplicationNamespace) ||
-		id.Name != text(desired, "metadata", "name") || value(observed, "metadata", "ownerReferences") != nil ||
+	if !recoveredNativeObject(observed, text(desired, "apiVersion"), text(desired, "kind"), text(desired, "metadata", "namespace")) ||
+		id.Name != text(desired, "metadata", "name") ||
+		!reflect.DeepEqual(value(observed, "metadata", "ownerReferences"), value(desired, "metadata", "ownerReferences")) ||
 		!reflect.DeepEqual(value(observed, "metadata", "annotations"), value(desired, "metadata", "annotations")) {
 		return r, errCorootApplicationCopy
 	}
 	switch r.Creating {
-	case "copy-policy-created":
+	case "pod-policy-created", "pod-binding-created", "claim-policy-created", "claim-binding-created", "copy-policy-created":
 		if !reflect.DeepEqual(value(observed, "spec"), value(desired, "spec")) {
 			return r, errCorootApplicationCopy
 		}
-		next.CopyPolicy = id
+		switch r.Creating {
+		case "pod-policy-created":
+			next.PodFence.PolicyUID = id.UID
+		case "pod-binding-created":
+			next.PodFence.BindingUID = id.UID
+		case "claim-policy-created":
+			next.ClaimFence.PolicyUID = id.UID
+		case "claim-binding-created":
+			next.ClaimFence.BindingUID = id.UID
+		case "copy-policy-created":
+			next.CopyPolicy = id
+		}
 	case "copy-gate-created":
 		next.CopyGate = id
 		if !corootApplicationCopyGateMatches(observed, next, "hold") {
@@ -65,13 +96,13 @@ func (r corootApplicationCutoverRecord) withCopyAsset(desired, observed object) 
 	return next, nil
 }
 
-func (j *corootApplicationCutoverJournal) createCopyAsset(ctx context.Context, phase string, disks []cnpgRecoveryDiskBinding) error {
+func (j *corootApplicationCutoverJournal) createAsset(ctx context.Context, phase string, disks []cnpgRecoveryDiskBinding) error {
 	r, intent := j.record, j.record
 	intent.Creating = phase
 	if j.client.context != "admin@prod" || r != intent && !r.canAdvance(intent) {
 		return errCorootApplicationCopy
 	}
-	kind, desired, err := intent.copyAsset()
+	kind, desired, err := intent.creationAsset()
 	if err != nil {
 		return err
 	}
@@ -81,8 +112,8 @@ func (j *corootApplicationCutoverJournal) createCopyAsset(ctx context.Context, p
 	if _, err := j.read(ctx, r); err != nil {
 		return err
 	}
-	name := text(desired, "metadata", "name")
-	observed, err := j.client.get(ctx, kind, corootApplicationNamespace, name, true)
+	namespace, name := text(desired, "metadata", "namespace"), text(desired, "metadata", "name")
+	observed, err := j.client.get(ctx, kind, namespace, name, true)
 	if err != nil {
 		return err
 	}
@@ -99,7 +130,7 @@ func (j *corootApplicationCutoverJournal) createCopyAsset(ctx context.Context, p
 		if err != nil {
 			return err
 		}
-		observed, err = j.client.get(ctx, kind, corootApplicationNamespace, name, false)
+		observed, err = j.client.get(ctx, kind, namespace, name, false)
 		if err != nil || benchmarkIdentity(observed) != benchmarkIdentity(created) {
 			return errors.Join(err, errCorootApplicationCopy)
 		}
@@ -111,7 +142,7 @@ func (j *corootApplicationCutoverJournal) createCopyAsset(ctx context.Context, p
 			return err
 		}
 	}
-	next, err := intent.withCopyAsset(desired, observed)
+	next, err := intent.withCreatedAsset(desired, observed)
 	if err != nil {
 		return err
 	}
