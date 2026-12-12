@@ -168,7 +168,8 @@ func rustFSServingFixture() rustFSObjects {
 	valueObject(replicaSet, "metadata")["ownerReferences"] = rustFSFixtureOwner("Deployment", deployment)
 	pod := rustFSObject("v1", "Pod", namespace, "rustfs-6d98-abc1", 3, podSpec(),
 		object{"phase": "Running", "podIP": "10.42.0.12", "conditions": ready, "containerStatuses": []any{
-			object{"name": "rustfs", "ready": true, "containerID": "containerd://c0", "restartCount": float64(0),
+			object{"name": "rustfs", "ready": true, "containerID": "containerd://" + strings.Repeat("c", 64),
+				"imageID": rustFSImageID, "restartCount": float64(0),
 				"state": object{"running": object{"startedAt": "2026-12-04T20:00:00Z"}}},
 		}})
 	valueObject(pod, "metadata")["ownerReferences"] = rustFSFixtureOwner("ReplicaSet", replicaSet)

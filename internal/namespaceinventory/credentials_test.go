@@ -287,6 +287,39 @@ func TestBenchmarkCredentialLoaderRefusesOutsideProtectedDispatch(t *testing.T) 
 	}
 }
 
+func TestRustFSCopyAdmissionBindsTheExactCompletedStage(t *testing.T) {
+	const ready = "fixed benchmark admission credentials and direct IPv4 peer are required"
+	for _, trial := range []struct {
+		stage, confirmation, node, operation string
+		admitted                             bool
+	}{
+		{stage: "99", confirmation: "migrate-rustfs-v2:99", admitted: true},
+		{stage: "98", confirmation: "migrate-rustfs-v2:99"},
+		{stage: "100", confirmation: "migrate-rustfs-v2:100"},
+		{stage: "99", confirmation: "observe-rustfs-v2"},
+		{stage: "99", confirmation: "migrate-rustfs-v2:99", node: "prod-worker-1"},
+		{stage: "99", confirmation: "resume-rustfs-v2:99:98", operation: "resume-rustfs-v2", admitted: true},
+		{stage: "99", confirmation: "resume-rustfs-v2:99:100", operation: "resume-rustfs-v2"},
+		{stage: "99", confirmation: "resume-rustfs-v2:99:99", operation: "resume-rustfs-v2"},
+		{stage: "97", confirmation: "resume-rustfs-v2:99:98", operation: "resume-rustfs-v2"},
+		{stage: "99", confirmation: "restore-rustfs-original:99:98", operation: "restore-rustfs-original", admitted: true},
+		{stage: "99", confirmation: "resume-rustfs-v2:99:98", operation: "restore-rustfs-original"},
+	} {
+		env := nativeSeedAdmissionDispatch()
+		env["GITHUB_RUN_ID"] = "100"
+		env["LONGHORN_V2_OPERATION"] = "migrate-rustfs-v2"
+		if trial.operation != "" {
+			env["LONGHORN_V2_OPERATION"] = trial.operation
+		}
+		env["LONGHORN_V2_CONFIRM"], env["LONGHORN_V2_NODE"] = trial.confirmation, trial.node
+		client, endpoint, err := LoadBenchmarkAdmissionClient(func(key string) string { return env[key] },
+			netip.MustParseAddr("203.0.113.10"), trial.stage)
+		if client != nil || endpoint != nil || err == nil || (err.Error() == ready) != trial.admitted {
+			t.Fatalf("the exact protected RustFS stage binding was not enforced for %#v: %v", trial, err)
+		}
+	}
+}
+
 func nativeSeedAdmissionDispatch() map[string]string {
 	return map[string]string{
 		"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
@@ -487,6 +520,9 @@ func TestAdmissionLoaderBuildsConfirmedClientsFromPrivateMemoryCredentials(t *te
 		{operation: "migrate-fleetdm-mysql-v2", confirmation: "migrate-fleetdm-mysql-v2:99:" +
 			strings.Repeat("a", 40) + ":" + strings.Repeat("b", 64), createScope: directFleetDMCreate},
 		{operation: "resume-fleetdm-mysql-v2", confirmation: "resume-fleetdm-mysql-v2:99", createScope: directFleetDMCreate},
+		{operation: "migrate-rustfs-v2", confirmation: "migrate-rustfs-v2:99", originalRun: "99", createScope: directRustFSCopy},
+		{operation: "resume-rustfs-v2", confirmation: "resume-rustfs-v2:99:98", originalRun: "99", createScope: directRustFSCopy},
+		{operation: "restore-rustfs-original", confirmation: "restore-rustfs-original:99:98", originalRun: "99", createScope: directRustFSCopy},
 	} {
 		valid := nativeSeedAdmissionDispatch()
 		valid["LONGHORN_V2_OPERATION"], valid["LONGHORN_V2_CONFIRM"] = dispatch.operation, dispatch.confirmation
@@ -518,6 +554,8 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 	const codexPods = "/api/v1/namespaces/codex-engineer/pods"
 	const fleetPods = "/api/v1/namespaces/fleetdm/pods"
 	const fleetClaims = "/api/v1/namespaces/fleetdm/persistentvolumeclaims"
+	const rustFSPods = "/api/v1/namespaces/ate-system/pods"
+	const rustFSWriter = rustFSPods + "/rustfs-6d55dbc5dc-8sntt"
 	for _, test := range []struct {
 		method, path, query, contentType string
 		scope                            directCreateScope
@@ -534,6 +572,13 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 		{http.MethodPost, claims, dry, "application/json", directFleetDMCreate, false},
 		{http.MethodPost, "/api/v1/persistentvolumes", dry, "application/json", directFleetDMCreate, false},
 		{http.MethodPatch, fleetPods + "/database", dry, "application/json-patch+json", directFleetDMCreate, false},
+		{http.MethodPost, rustFSPods, dry, "application/json", directRustFSCopy, true},
+		{http.MethodPost, rustFSPods, "", "application/json", directRustFSCopy, false},
+		{http.MethodDelete, rustFSWriter, dry, "application/json", directRustFSCopy, true},
+		{http.MethodDelete, rustFSWriter, "", "application/json", directRustFSCopy, false},
+		{http.MethodDelete, rustFSWriter, dry, "text/plain", directRustFSCopy, false},
+		{http.MethodDelete, rustFSPods + "/unrelated", dry, "application/json", directRustFSCopy, false},
+		{http.MethodDelete, "/api/v1/namespaces/fleetdm/pods/rustfs-6d55dbc5dc-8sntt", dry, "application/json", directRustFSCopy, false},
 		{http.MethodPost, pods, dry, "application/json", directUmamiCreate, true},
 		{http.MethodPost, "/api/v1/namespaces/customer-identity/pods", dry, "application/json", directIdentityCreate, true},
 		{http.MethodPost, "/api/v1/namespaces/customer-identity/persistentvolumeclaims", dry, "application/json", directIdentityCreate, true},

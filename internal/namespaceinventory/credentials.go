@@ -155,6 +155,16 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		switch getenv("LONGHORN_V2_OPERATION") {
 		case "reclaim-native-v2-seed":
 			operation, confirmation = "reclaim-native-v2-seed", "reclaim-longhorn-native-v2-seed:"+originalRun
+		case "migrate-rustfs-v2":
+			operation, confirmation = "migrate-rustfs-v2", "migrate-rustfs-v2:"+originalRun
+		case "resume-rustfs-v2", "restore-rustfs-original":
+			operation = getenv("LONGHORN_V2_OPERATION")
+			prefix := operation + ":" + originalRun + ":"
+			prior, ok := strings.CutPrefix(getenv("LONGHORN_V2_CONFIRM"), prefix)
+			if !ok || !runPattern.MatchString(prior) || prior == originalRun || prior == getenv("GITHUB_RUN_ID") {
+				return nil, nil, errors.New("protected RustFS admission dispatch is unverified")
+			}
+			confirmation = prefix + prior
 		case "resume-native-v2-reclaim":
 			prefix := "resume-longhorn-native-v2-reclaim:" + originalRun + ":"
 			prior, ok := strings.CutPrefix(getenv("LONGHORN_V2_CONFIRM"), prefix)
@@ -222,6 +232,8 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		scope = directOpenBaoCreate
 	case "retire-openbao-stage":
 		scope = directOpenBaoStageRetirement
+	case "migrate-rustfs-v2", "resume-rustfs-v2", "restore-rustfs-original":
+		scope = directRustFSCopy
 	case "copy-codex-sign-in-v2":
 		scope = directCodexSignInCopy
 	case "migrate-fleetdm-mysql-v2", "resume-fleetdm-mysql-v2":
@@ -300,6 +312,7 @@ const (
 	directPortalCreate           directCreateScope = "business-site"
 	directOpenBaoCreate          directCreateScope = "openbao"
 	directOpenBaoStageRetirement directCreateScope = "openbao-stage-retirement"
+	directRustFSCopy             directCreateScope = "rustfs-copy"
 	directCodexSignInCopy        directCreateScope = "codex-sign-in"
 	directFleetDMCreate          directCreateScope = "fleetdm"
 )
@@ -370,6 +383,8 @@ type directAPIPeer struct {
 	proofRetirement proofRetirementDryRuns
 }
 
+var rustFSShutdownPodPath = regexp.MustCompile(`^/api/v1/namespaces/ate-system/pods/rustfs-[a-z0-9][a-z0-9-]{0,62}$`)
+
 func (peer directAPIPeer) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Scheme != "https" || req.URL.Host != peer.host || req.URL.User != nil || req.URL.Opaque != "" ||
 		(req.Host != "" && req.Host != peer.host) {
@@ -380,7 +395,9 @@ func (peer directAPIPeer) RoundTrip(req *http.Request) (*http.Response, error) {
 	patch := req.Method == http.MethodPatch && (peer.createScope == "" || peer.createScope == directReclaimCreate ||
 		(peer.createScope == directOpenBaoStageRetirement && req.URL.RawPath == "" &&
 			req.Header.Get("Content-Type") == "application/json-patch+json" && openBaoStageReclaimPV.MatchString(req.URL.Path)))
-	allowed := patch || create
+	remove := req.Method == http.MethodDelete && peer.createScope == directRustFSCopy && req.URL.RawPath == "" &&
+		req.Header.Get("Content-Type") == "application/json" && rustFSShutdownPodPath.MatchString(req.URL.Path)
+	allowed := patch || create || remove
 	if peer.proofRetirement.claims != "" {
 		allowed = peer.proofRetirement.permits(req)
 	}
@@ -403,6 +420,8 @@ func (scope directCreateScope) permits(path string) bool {
 		return path == "/api/v1/namespaces/openbao/pods" || path == "/api/v1/namespaces/openbao/persistentvolumeclaims"
 	case directOpenBaoStageRetirement:
 		return path == "/api/v1/persistentvolumes" || directOpenBaoCreate.permits(path)
+	case directRustFSCopy:
+		return path == "/api/v1/namespaces/ate-system/pods"
 	case directCodexSignInCopy:
 		return path == "/api/v1/namespaces/codex-engineer/pods"
 	case directFleetDMCreate:
