@@ -5,6 +5,10 @@ selects the [Stalwart entrypoint](../../../providers/hetzner/infrastructure/stal
 It combines the shared packages with production routing, DNS, and startup patches
 for the migrated store.
 
+In production, Flux waits for `infrastructure-tenants` to provide the SMTP
+credential and the OpenBao grants for aliases and encrypted storage before it
+starts `infrastructure-stalwart`. [Infrastructure access policies](../openbao/infrastructure-access/)
+
 | Directory | Holds |
 | --- | --- |
 | [Server](server) | StatefulSet, service, and base configuration |
