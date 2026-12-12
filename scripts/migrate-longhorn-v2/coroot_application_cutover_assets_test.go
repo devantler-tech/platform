@@ -64,6 +64,45 @@ func TestCorootApplicationCopyPodBindsTheOriginalAndStagedClaims(t *testing.T) {
 		!strings.Contains(command[2].(string), "[[ $(< /gate/state) == \"$1\" ]]") || command[4] != cutover+":"+source {
 		t.Fatal("neither mounting the source nor the stage probe is permission to write data")
 	}
+	const executor = "platform-storage-fixture"
+	podPolicy, claimPolicy, err := corootApplicationCutoverFences(stage, cutover, source, executor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, scoped := range []struct {
+		policy   object
+		resource string
+	}{
+		{podPolicy, "pods"},
+		{claimPolicy, "persistentvolumeclaims"},
+	} {
+		spec := valueObject(scoped.policy, "spec")
+		rule := value(spec, "matchConstraints", "resourceRules").([]any)[0].(object)
+		namespaceMatch := value(spec, "matchConditions").([]any)[0].(object)
+		if text(scoped.policy, "metadata", "annotations", corootApplicationCopyOwner) != cutover+":"+source ||
+			text(spec, "failurePolicy") != "Fail" ||
+			text(namespaceMatch, "expression") != `request.namespace == "observability"` ||
+			rule["resources"].([]any)[0] != scoped.resource || rule["operations"].([]any)[0] != "CREATE" {
+			t.Fatal("the admission policy must affect only creates in the Coroot namespace")
+		}
+	}
+	podExpression := text(value(podPolicy, "spec", "validations").([]any)[0].(object), "expression")
+	claimExpression := text(value(claimPolicy, "spec", "validations").([]any)[0].(object), "expression")
+	for _, name := range []string{original, stageID.Name, executor, corootApplicationCopyPodPrefix + cutover} {
+		if !strings.Contains(podExpression, name) {
+			t.Fatalf("the copy Pod fence lost its exact binding to %s", name)
+		}
+	}
+	if strings.Contains(podExpression, "coroot-coroot-1") ||
+		!strings.Contains(claimExpression, pv.Name) ||
+		!strings.Contains(claimExpression, executor) ||
+		!strings.Contains(claimExpression, `object.spec.storageClassName == "longhorn-v2"`) {
+		t.Fatal("the peer must remain available while only the selected claim can bind to V2")
+	}
+	if podPolicy, claimPolicy, err := corootApplicationCutoverFences(stage, cutover, source, ""); err == nil ||
+		podPolicy != nil || claimPolicy != nil {
+		t.Fatal("an unknown workflow executor cannot establish a cutover policy")
+	}
 	unverified := stage
 	unverified.Phase = "reservation-verified"
 	wrong := base

@@ -17,20 +17,11 @@ const (
 var corootApplicationCopyPayload string
 
 func corootApplicationCopyPod(stage corootApplicationStageRecord, run, source string) (object, error) {
-	if !stage.validate() || stage.Phase != "staged-detached" ||
-		!validBenchmarkOwner(run, source) || run == stage.Run || run == stage.AttemptRun {
-		return nil, errCorootApplicationStage
+	original, err := corootApplicationCopySource(stage, run, source)
+	if err != nil {
+		return nil, err
 	}
 	member := stage.Before.Members[stage.Ordinal]
-	original := "data-" + corootApplication + "-" + strconv.Itoa(stage.Ordinal)
-	claim := benchmarkResource{Name: member.Source.Claim, Namespace: member.Source.Namespace, UID: member.Source.ClaimUID}
-	if !stageResourceMatches(claim, original, corootApplicationNamespace) ||
-		!stageResourceMatches(benchmarkResource{Name: member.Source.PV, UID: member.Source.PVUID}, member.Source.PV, "") ||
-		!benchmarkDynamicVolume.MatchString(member.Source.PV) ||
-		claim.UID == stage.Claim.UID || member.Source.PVUID == stage.PV.UID ||
-		member.Source.RequestedBytes != 2*recoveryGiB {
-		return nil, errCorootApplicationStage
-	}
 	const waitForIsolation = `set -euo pipefail
 for ((elapsed=0; elapsed<420; elapsed++)); do
   if [[ $(< /gate/state) == "$1" ]]; then break; fi
@@ -52,6 +43,24 @@ done
 			object{"name": "gate", "mountPath": "/gate", "readOnly": true},
 		})}
 	return pod, nil
+}
+
+func corootApplicationCopySource(stage corootApplicationStageRecord, run, source string) (string, error) {
+	if !stage.validate() || stage.Phase != "staged-detached" ||
+		!validBenchmarkOwner(run, source) || run == stage.Run || run == stage.AttemptRun {
+		return "", errCorootApplicationStage
+	}
+	member := stage.Before.Members[stage.Ordinal]
+	original := "data-" + corootApplication + "-" + strconv.Itoa(stage.Ordinal)
+	claim := benchmarkResource{Name: member.Source.Claim, Namespace: member.Source.Namespace, UID: member.Source.ClaimUID}
+	if !stageResourceMatches(claim, original, corootApplicationNamespace) ||
+		!stageResourceMatches(benchmarkResource{Name: member.Source.PV, UID: member.Source.PVUID}, member.Source.PV, "") ||
+		!benchmarkDynamicVolume.MatchString(member.Source.PV) ||
+		claim.UID == stage.Claim.UID || member.Source.PVUID == stage.PV.UID ||
+		member.Source.RequestedBytes != 2*recoveryGiB {
+		return "", errCorootApplicationStage
+	}
+	return original, nil
 }
 
 func corootApplicationStageClaim(run, source string) object {
