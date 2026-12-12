@@ -29,7 +29,7 @@ yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "infrastruc
 yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "apps")' "$scratch/prod.yaml" |
   jq -es '
     length == 1 and
-    (.[0].spec | .dependsOn == [{"name":"infrastructure-tenants"}] and .path == "providers/hetzner/apps" and .wait == true)
+    (.[0].spec | .dependsOn == [{"name":"infrastructure-stalwart"}] and .path == "providers/hetzner/apps" and .wait == true)
   ' >/dev/null
 yq -N -o=json 'select(.kind == "Cluster" and .metadata.name == "testkube-db")' "$scratch/dependencies.yaml" |
   jq -es 'length == 1 and .[0].spec.storage.storageClass == "longhorn-v2"' >/dev/null

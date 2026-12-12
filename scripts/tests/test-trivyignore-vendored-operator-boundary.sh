@@ -96,12 +96,12 @@ readonly reviewed_workload_pairs=(
   # Stalwart's image-baked uid/gid 2000 on the private-mail StatefulSet and its two overlay
   # fragments; guarded per container, with the measured image digest, by
   # scripts/tests/test-trivyignore-private-mail-identity-boundary.sh.
-  'KSV-0020:k8s/bases/apps/mail/server/stateful-set.yaml'
-  'KSV-0020:k8s/bases/apps/mail/administration/patches/serve-after-initialization.yaml'
-  'KSV-0020:k8s/bases/apps/mail/client-identity/proxy/patches/add-client-proxy.yaml'
-  'KSV-0021:k8s/bases/apps/mail/server/stateful-set.yaml'
-  'KSV-0021:k8s/bases/apps/mail/administration/patches/serve-after-initialization.yaml'
-  'KSV-0021:k8s/bases/apps/mail/client-identity/proxy/patches/add-client-proxy.yaml'
+  'KSV-0020:k8s/bases/infrastructure/stalwart/server/stateful-set.yaml'
+  'KSV-0020:k8s/bases/infrastructure/stalwart/administration/patches/serve-after-initialization.yaml'
+  'KSV-0020:k8s/bases/infrastructure/stalwart/client-identity/proxy/patches/add-client-proxy.yaml'
+  'KSV-0021:k8s/bases/infrastructure/stalwart/server/stateful-set.yaml'
+  'KSV-0021:k8s/bases/infrastructure/stalwart/administration/patches/serve-after-initialization.yaml'
+  'KSV-0021:k8s/bases/infrastructure/stalwart/client-identity/proxy/patches/add-client-proxy.yaml'
 )
 
 # THIRD reviewed category: an ADMISSION verdict — the suppressed field is not absent at runtime, it

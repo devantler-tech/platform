@@ -31,7 +31,6 @@ resources:
   - policy-app-world-at-ruin.yaml
   - policy-business-site-smtp-seed.yaml
   - policy-infra-anthropic-readonly.yaml
-  - policy-infra-email-aliases-readonly.yaml
   - policy-infra-github-broker.yaml
   - policy-infra-healthchecks-readonly.yaml
   - policy-openbao-replacement-observer.yaml

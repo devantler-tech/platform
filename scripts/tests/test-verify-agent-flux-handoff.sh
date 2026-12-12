@@ -16,7 +16,7 @@ revision="latest@${PLATFORM_MANIFEST_DIGEST}"
 pruning='{kustomize.toolkit.fluxcd.io/prune: disabled}'
 case "${1}" in
   kustomize)
-    if [[ "${2}" == */tenants ]]; then
+    if [[ "${2}" == */tenants || "${2}" == */stalwart ]]; then
       if [[ "${ADOPTION_CASE}" == handoff-no-rendered-protection ]]; then pruning='{}'; fi
       printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {namespace: example, name: handoff-example, annotations: %s}\n' "${pruning}"
     elif [[ "${2}" == */agents ]]; then
@@ -408,23 +408,27 @@ verify() {
   rm -rf "${work}/reads"
   mkdir "${work}/reads"
   local cohort="${4:-agents}"
+  local stage="${cohort}"
+  if [[ "${cohort}" == stalwart ]]; then stage=infrastructure-stalwart; fi
   ADOPTION_PHASE="${1}" ADOPTION_CASE="${2}" ADOPTION_RACE="${3:-}" STUB_READS="${work}/reads" \
-    HANDOFF_STAGE="${cohort}" \
+    HANDOFF_STAGE="${stage}" \
     bash "${root}/scripts/verify-flux-handoff.sh" \
     "${1}" "${work}/snapshot" "${cohort}"
 }
 
-verify before-publish handoff-valid '' infrastructure-tenants
-verify after-reconcile handoff-valid '' infrastructure-tenants
-if verify before-publish handoff-no-rendered-protection '' infrastructure-tenants; then
-  printf 'Accepted a handoff without rendered prune protection\n' >&2
-  exit 1
-fi
-for bad in duplicate third-owner missing stale; do
-  if verify after-reconcile "handoff-${bad}" '' infrastructure-tenants; then
-    printf 'Accepted unsettled Flux inventory after the handoff: %s\n' "${bad}" >&2
+for handoff in infrastructure-tenants stalwart; do
+  verify before-publish handoff-valid '' "${handoff}"
+  verify after-reconcile handoff-valid '' "${handoff}"
+  if verify before-publish handoff-no-rendered-protection '' "${handoff}"; then
+    printf 'Accepted a %s handoff without rendered prune protection\n' "${handoff}" >&2
     exit 1
   fi
+  for bad in duplicate third-owner missing stale; do
+    if verify after-reconcile "handoff-${bad}" '' "${handoff}"; then
+      printf 'Accepted unsettled %s Flux inventory: %s\n' "${handoff}" "${bad}" >&2
+      exit 1
+    fi
+  done
 done
 
 verify before-publish valid

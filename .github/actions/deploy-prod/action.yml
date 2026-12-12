@@ -245,6 +245,11 @@ runs:
       shell: bash
       run: bash scripts/verify-flux-handoff.sh before-publish "${RUNNER_TEMP}/infrastructure-tenant-uids" infrastructure-tenants
 
+    - name: Verify Stalwart handoff protection
+      if: hashFiles('k8s/providers/hetzner/infrastructure/stalwart/server/annotations-transformer-flux-handoff.yaml') != ''
+      shell: bash
+      run: bash scripts/verify-flux-handoff.sh before-publish "${RUNNER_TEMP}/stalwart-uids" stalwart
+
     - name: 🛡️ Suspend autoscaling for gated Cilium rollout
       id: cilium_rollout_gate
       # The widened device component deliberately uses OnDelete so the Cilium
@@ -365,6 +370,13 @@ runs:
       env:
         PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
       run: bash scripts/verify-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/infrastructure-tenant-uids" infrastructure-tenants
+
+    - name: Verify Stalwart Flux ownership
+      if: hashFiles('k8s/providers/hetzner/infrastructure/stalwart/server/annotations-transformer-flux-handoff.yaml') != ''
+      shell: bash
+      env:
+        PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
+      run: bash scripts/verify-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/stalwart-uids" stalwart
 
     - name: 🧹 Fail when Flux could not prune a removed resource
       # Flux reports a refused delete as a PruneFailed event and still

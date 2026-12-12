@@ -47,7 +47,7 @@ so senders refresh their cached policy.
 
 People sign in with GitHub before they reach the mail server's own sign-in,
 account and administration pages at `stalwart.${domain}`. The route
-(`k8s/bases/apps/mail/administration/http-route.yaml`) sends everything
+(`k8s/bases/infrastructure/stalwart/administration/http-route.yaml`) sends everything
 to oauth2-proxy except these paths, which go straight to the server as before:
 
 | Open path | Match | Who calls it |

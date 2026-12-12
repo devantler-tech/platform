@@ -3,10 +3,9 @@
 # Secrets role, which the vault-config Job still writes, carries it and
 # projects the aliases into private-mail; nothing writes them through it.
 #
-# Moved out of the vault-config Job (monorepo#5328). The external name adopts
-# the policy the Job wrote, and Delete is left out of the management policies,
-# so removing this file leaves the policy in OpenBao. Its only reader is in
-# the `apps` layer, so a rebuild does not need it before Crossplane runs.
+# The infrastructure tenants stage installs this policy before Stalwart
+# waits for the aliases Secret. The external name adopts the existing policy,
+# and its management policies retain it in OpenBao.
 apiVersion: vault.vault.m.upbound.io/v1alpha1
 kind: Policy
 metadata:

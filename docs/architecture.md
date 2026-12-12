@@ -32,7 +32,7 @@ Use the provider overlay for a difference specific to that environment.
 
 | Service | Shared manifests | Production configuration | Flux stage and runbook |
 | --- | --- | --- | --- |
-| Mail (Stalwart) | [Mail packages](../k8s/bases/apps/mail) | [Mail entrypoint](../k8s/providers/hetzner/apps/mail) | `apps`. [Mail operations](../k8s/bases/apps/mail/README.md#operations) |
+| Stalwart | [Stalwart packages](../k8s/bases/infrastructure/stalwart) | [Stalwart entrypoint](../k8s/providers/hetzner/infrastructure/stalwart) | `infrastructure-stalwart` waits for the infrastructure tenant stage to publish the SMTP credential and reconcile the OpenBao aliases policy. [Mail operations](../k8s/bases/infrastructure/stalwart/README.md#operations) |
 | Webmail (Bulwark) | | [Bulwark](../k8s/providers/hetzner/apps/bulwark) | `apps`. [Company email](adr/email.md) |
 | OpenBao | [Release](../k8s/bases/infrastructure/controllers/openbao) · [Configuration and jobs](../k8s/bases/infrastructure/openbao) | [Release patches](../k8s/providers/hetzner/infrastructure/controllers/openbao) · [Backup and seed](../k8s/providers/hetzner/infrastructure/openbao) | Release in `infrastructure-controllers`. Configuration in `infrastructure`. [Secret rotation](secret-rotation.md) |
 | Coroot | [Operator](../k8s/bases/infrastructure/controllers/coroot) · [Instance](../k8s/bases/infrastructure/coroot) | [Add-ons and patches](../k8s/providers/hetzner/infrastructure/coroot) | Operator in `infrastructure-controllers`. Instance and add-ons in `infrastructure`. [Alerting](dr/alerting.md) |
@@ -101,7 +101,7 @@ Application manifests live in [`k8s/bases/apps/`](../k8s/bases/apps).
 
 - Homepage (dashboard), Actual Budget (budgeting), and
   `whoami` (debug) are in the [shared apps assembly](../k8s/bases/apps/kustomization.yaml).
-- Mail (Stalwart) and webmail (Bulwark) are selected by the
+- Webmail (Bulwark) is selected by the
   [production apps assembly](../k8s/providers/hetzner/apps/kustomization.yaml).
 - **Tenants** — apps deployed from their own repositories (`ascoachingogvaner`,
   `wedding-app`); see [`docs/TENANTS.md`](TENANTS.md)
@@ -179,8 +179,8 @@ graph LR
 
 The [shared Flux definitions](../k8s/clusters/base) set the reconciliation
 order. The [production overlay](../k8s/clusters/prod/kustomization.yaml) adds
-an infrastructure tenant stage, four test Kustomizations, and two supporting
-app Kustomizations.
+infrastructure tenant and Stalwart stages, four test Kustomizations, and two
+supporting app Kustomizations.
 Cluster-level manifest filenames use the
 [`flux-kustomization-<layer>-<purpose>.yaml` convention](manifest-naming.md).
 The graph shows the production Flux resource names and dependencies.
@@ -193,6 +193,7 @@ graph TB
   apps["apps"]
   subgraph production["Production only"]
     infraTenants["infrastructure-tenants"]
+    stalwart["infrastructure-stalwart"]
     bootstrapTests["bootstrap-tests"]
     controllerTests["infrastructure-controllers-tests"]
     infraTests["infrastructure-tests"]
@@ -204,7 +205,8 @@ graph TB
   controllers -- "depends on" --> bootstrap
   infra -- "depends on" --> controllers
   infraTenants -- "depends on" --> infra
-  apps -- "depends on" --> infraTenants
+  stalwart -- "depends on" --> infraTenants
+  apps -- "depends on" --> stalwart
   bootstrapTests -- "depends on" --> bootstrap
   bootstrapTests -- "depends on" --> apps
   controllerTests -- "depends on" --> controllers

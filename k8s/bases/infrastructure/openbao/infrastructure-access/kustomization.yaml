@@ -9,6 +9,7 @@ resources:
   - provider-config.yaml
   - policy-infra-aws-readonly.yaml
   - policy-infra-unifi-readonly.yaml
+  - policy-infra-email-aliases-readonly.yaml
   - policy-infra-email-drift-readonly.yaml
   - policy-infra-email-storage-readonly.yaml
   - auth-backend-role-aws.yaml
