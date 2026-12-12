@@ -115,24 +115,36 @@ jobs:
         run: |
           docker run --rm --network none --read-only --entrypoint /bin/sh kagent-codex:pr -c '
             set -eu
-            test "$(id -u)" = 65532
+            check() {
+              label="$1"
+              shift
+              if ! "$@"; then
+                printf "Codex image smoke check failed: %s\n" "${label}" >&2
+                exit 1
+              fi
+            }
+            check "unprivileged runtime user" test "$(id -u)" = 65532
             for tool in kagent-codex codex lane-state git gh jq yq curl kubectl go node ksail flux; do
-              command -v "${tool}" >/dev/null
+              check "${tool} is installed" command -v "${tool}" >/dev/null
             done
-            test "$(command -v codex)" = /usr/local/sbin/codex
-            grep -Fxq "model_reasoning_effort = \"xhigh\"" /etc/codex/config.toml
-            test ! -w /etc/codex/config.toml
-            test "$(readlink /etc/codex/requirements.toml)" = /tmp/codex-requirements.toml
-            test ! -e /etc/codex/requirements.toml
+            check "Codex uses the portfolio wrapper" test "$(command -v codex)" = /usr/local/sbin/codex
+            check "reasoning effort is xhigh" grep -Fxq "model_reasoning_effort = \"xhigh\"" /etc/codex/config.toml
+            check "system config is read-only" test ! -w /etc/codex/config.toml
+            check "requirements point to runtime state" test "$(readlink /etc/codex/requirements.toml)" = /tmp/codex-requirements.toml
+            check "image has no runtime requirements" test ! -e /etc/codex/requirements.toml
             if refusal=$(LANE_MEMORY_STORE_ORIGIN= codex app-server --strict-config --stdio </dev/null 2>&1); then
+              printf "Codex image smoke check failed: unbound state-store start succeeded\n" >&2
               exit 1
             fi
-            test "${refusal}" = "codex: a state store requires a bound role and a configured origin"
-            test "${KUBECONFIG}" = /opt/kagent-lane/kubeconfig
-            test "$(kubectl config view -o jsonpath="{.contexts[*].context.cluster}")" = prod
-            test ! -e /opt/agent-plugins
-            test -z "${OPENAI_API_KEY:-}"
-            test -z "${ANTHROPIC_API_KEY:-}"'
+            check "unbound state store is refused" test "${refusal}" = "codex: a state store requires a bound role and a configured origin"
+            check "read-only cluster configuration path" test "${KUBECONFIG}" = /opt/kagent-lane/kubeconfig
+            check "read-only cluster context" test "$(kubectl config view -o jsonpath="{.contexts[*].context.cluster}")" = prod
+            check "shared bootstrap is readable" test -r /opt/kagent-lane/bootstrap
+            check "plugin alias points to runtime state" test "$(readlink /opt/agent-plugins/agentic-engineering)" = /data/kagent/agentic-engineering
+            check "plugin alias has no bundled contents" test ! -e /opt/agent-plugins/agentic-engineering
+            check "only the plugin alias is present" test "$(find /opt/agent-plugins -mindepth 1 -maxdepth 1 | wc -l)" -eq 1
+            check "image has no OpenAI API key" test -z "${OPENAI_API_KEY:-}"
+            check "image has no Anthropic API key" test -z "${ANTHROPIC_API_KEY:-}"'
 
       - name: Smoke-test the native kagent harness
         if: matrix.target == 'native'
