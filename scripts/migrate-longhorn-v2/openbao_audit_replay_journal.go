@@ -156,6 +156,10 @@ func (j *openBaoAuditReplayJournal) reserveAsset(ctx context.Context, c client, 
 }
 
 func (j *openBaoAuditReplayJournal) save(ctx context.Context, c client, record openBaoAuditReplayRecord) error {
+	return j.saveFrom(ctx, c, record.Source, record)
+}
+
+func (j *openBaoAuditReplayJournal) saveFrom(ctx context.Context, c client, source string, record openBaoAuditReplayRecord) error {
 	if c.context != "admin@prod" || !record.valid() {
 		return errOpenBaoAuditArchive
 	}
@@ -164,7 +168,7 @@ func (j *openBaoAuditReplayJournal) save(ctx context.Context, c client, record o
 		return err
 	}
 	payload, err := json.Marshal(record)
-	if err != nil || sourceCurrent(ctx, c.run, record.Source) != nil {
+	if err != nil || sourceCurrent(ctx, c.run, source) != nil {
 		return errOpenBaoAuditArchive
 	}
 	if err := c.patch(ctx, "configmap", j.identity.Namespace, before, object{
@@ -202,7 +206,8 @@ func (a openBaoAuditReplayAssets) record(run, member, name string, id benchmarkR
 }
 
 // Every interrupted allocation must be a prefix of the guarded operations.
-// A replaced, unrecorded or foreign object cannot be adopted during cleanup.
+// Recovery may record the reader and its backend only through the original
+// Restore and claim identities, never by name alone.
 func (a openBaoAuditReplayAssets) valid(run, member string) error {
 	if !validCanonicalRunID(run) || !knownOpenBaoMember(member) || len(a) > len(openBaoAuditReplayAssetOrder) {
 		return errOpenBaoAuditArchive

@@ -81,6 +81,11 @@ func TestOpenBaoAuditRestoreFenceSeparatesVeleroFromTheReadOnlyComparator(t *tes
 		t.Fatal("the isolated Pod rule must fail closed")
 	}
 	assertList(t, binding, []string{"Deny"}, "validationActions")
+	for _, field := range []string{"namespaceSelector", "objectSelector"} {
+		if selector, ok := value(policy, "spec", "matchConstraints", field).(object); !ok || len(selector) != 0 {
+			t.Fatalf("the admission policy must declare the API's empty %s default", field)
+		}
+	}
 	parsed, err := json.Marshal(value(policy, "spec", "validations"))
 	if err != nil {
 		t.Fatal(err)

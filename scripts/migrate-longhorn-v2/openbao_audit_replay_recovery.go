@@ -74,6 +74,16 @@ func recoverOpenBaoAuditReplayOriginal(ctx context.Context, c client) error {
 	if err := returnOpenBaoAuditOriginal(ctx, c, journal.record, source); err != nil {
 		return err
 	}
+	if journal.record.Assets["restore"].UID != "" && journal.record.Assets["restored-volume"].UID == "" {
+		helper := "docker.io/velero/velero@sha256:" + journal.record.HelperDigest
+		assets, err := openBaoAuditRestoreAssets(journal.record.Run, journal.record.Evidence.Snapshot, helper)
+		if err != nil || verifyInterruptedOpenBaoAuditTransferFinished(ctx, c, journal.record, assets) != nil {
+			return errOpenBaoAuditArchive
+		}
+		if _, err := journal.observeRestoreAllocation(ctx, c, assets, source); err != nil {
+			return err
+		}
+	}
 	if journal.record.Assets["restored-pv"].UID != "" && journal.record.Assets["restored-volume"].UID != "" {
 		if err := retireInterruptedOpenBaoAuditKnownScratch(ctx, c, journal.record, source); err != nil {
 			return err

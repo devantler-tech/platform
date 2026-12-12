@@ -77,6 +77,7 @@ func openBaoAuditRestoreFence(run string, source openBaoAuditSnapshot, helper, e
 	}
 	policy := object{"apiVersion": benchmarkAdmissionAPI, "kind": "ValidatingAdmissionPolicy", "metadata": metadata(),
 		"spec": object{"failurePolicy": "Fail", "matchConstraints": object{"matchPolicy": "Exact",
+			"namespaceSelector": object{}, "objectSelector": object{},
 			"resourceRules": []any{object{"apiGroups": []any{""}, "apiVersions": []any{"v1"}, "operations": []any{"CREATE", "UPDATE"},
 				"scope": "Namespaced", "resources": []any{"pods", "pods/ephemeralcontainers"}}}},
 			"matchConditions": []any{object{"name": "isolated-openbao-audit", "expression": "request.namespace == " + strconv.Quote(namespace)}},

@@ -14,12 +14,33 @@ func retireInterruptedOpenBaoAuditEmptyScope(ctx context.Context, c client, reco
 	if err := verifyInterruptedOpenBaoAuditTransferFinished(ctx, c, record, assets); err != nil {
 		return err
 	}
-	if pod, err := c.get(ctx, "pod", ns, record.Evidence.Snapshot.Pod.Name, true); err != nil || pod != nil {
-		return errOpenBaoAuditArchive
-	}
 	claim, err := readPendingOpenBaoAuditReplayScratch(ctx, c, record)
 	if err != nil {
 		return err
+	}
+	reader := record.Assets["restore-reader"]
+	pod, err := c.get(ctx, "pod", ns, record.Evidence.Snapshot.Pod.Name, true)
+	if err != nil || pod != nil && (benchmarkIdentity(pod) != reader ||
+		!recoveredNativeObject(pod, "v1", "Pod", ns)) {
+		return errOpenBaoAuditArchive
+	}
+	if pod != nil {
+		if err := c.deleteObserved(ctx, currentSource, "/api/v1/namespaces/"+ns+"/pods/"+reader.Name, pod); err != nil {
+			return err
+		}
+		if err := waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
+			pod, err := c.get(ctx, "pod", ns, reader.Name, true)
+			if err != nil || pod != nil {
+				return errOpenBaoAuditArchive
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		claim, err = readPendingOpenBaoAuditReplayScratch(ctx, c, record)
+		if err != nil {
+			return err
+		}
 	}
 	if claim != nil {
 		path := "/api/v1/namespaces/" + ns + "/persistentvolumeclaims/" + openBaoAuditRestoreClaim

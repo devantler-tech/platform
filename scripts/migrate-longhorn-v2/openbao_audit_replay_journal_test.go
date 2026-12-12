@@ -35,6 +35,30 @@ func TestAuditReplayJournalOnlyRecordsAssetsInOrder(t *testing.T) {
 }
 
 func TestAuditReplayJournalRejectsChangesToRetainedSourceCustody(t *testing.T) {
+	record := openBaoAuditReplayRecordFixture(t)
+	cm, err := record.manifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := valueObject(cm, "metadata")
+	meta["uid"], meta["resourceVersion"] = "4d1f87cc-102d-4c85-8e38-99eda52de980", "27"
+	identity := benchmarkIdentity(cm)
+	if _, err := readOpenBaoAuditReplayRecord(cm, identity); err != nil {
+		t.Fatalf("the exact journal could not be read back: %v", err)
+	}
+	record.Evidence.Original.Disk.ProviderHandle = "999"
+	changed, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	valueObject(cm, "data")["record"] = string(changed)
+	if _, err := readOpenBaoAuditReplayRecord(cm, identity); err == nil {
+		t.Fatal("an unrelated physical disk could take over the saved replay confirmation")
+	}
+}
+
+func openBaoAuditReplayRecordFixture(t *testing.T) openBaoAuditReplayRecord {
+	t.Helper()
 	const run = "71234567890"
 	const member = "openbao-1"
 	stateful, pods, claims, pvs, attachments := openBaoProviderStorageFixture()
@@ -56,25 +80,6 @@ func TestAuditReplayJournalRejectsChangesToRetainedSourceCustody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	record := openBaoAuditReplayRecord{Run: run, Source: strings.Repeat("a", 40), HelperDigest: strings.Repeat("b", 64),
+	return openBaoAuditReplayRecord{Run: run, Source: strings.Repeat("a", 40), HelperDigest: strings.Repeat("b", 64),
 		Confirmation: digest, Executor: "workflow-fixture", Evidence: evidence, Assets: openBaoAuditReplayAssets{}}
-	cm, err := record.manifest()
-	if err != nil {
-		t.Fatal(err)
-	}
-	meta := valueObject(cm, "metadata")
-	meta["uid"], meta["resourceVersion"] = "4d1f87cc-102d-4c85-8e38-99eda52de980", "27"
-	identity := benchmarkIdentity(cm)
-	if _, err := readOpenBaoAuditReplayRecord(cm, identity); err != nil {
-		t.Fatalf("the exact journal could not be read back: %v", err)
-	}
-	record.Evidence.Original.Disk.ProviderHandle = "999"
-	changed, err := json.Marshal(record)
-	if err != nil {
-		t.Fatal(err)
-	}
-	valueObject(cm, "data")["record"] = string(changed)
-	if _, err := readOpenBaoAuditReplayRecord(cm, identity); err == nil {
-		t.Fatal("an unrelated physical disk could take over the saved replay confirmation")
-	}
 }

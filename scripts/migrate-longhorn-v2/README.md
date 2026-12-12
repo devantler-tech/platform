@@ -65,6 +65,11 @@ entire confirmation value. If the member or its storage changed, obtain a
 fresh observation. A successful backup verifies one audit transfer. An
 isolated restore and data readback are required before retiring any source.
 
+After the backup succeeds, run `observe-openbao-audit-replay` on protected
+main with `observe-openbao-audit-replay:<member>:<backup-run-id>`. It checks
+the exact backup and the detached original disk, then prints the full
+`replay-openbao-audit` confirmation. Use that value for the isolated restore.
+
 ## Retire a completed database recovery copy
 
 Select `customer-identity-db`, `umami-db` or `wedding-db` on protected

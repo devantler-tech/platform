@@ -53,32 +53,32 @@ func (j *openBaoAuditReplayJournal) restoreAuditSnapshot(ctx context.Context, c 
 			return errors.Join(errReadinessTerminal, errOpenBaoAuditArchive)
 		}
 		phase := text(record, "status", "phase")
+		allocated, err := j.observeRestoreAllocation(ctx, c, plan.Assets, j.record.Source)
 		if oldOpenBaoAuditRestoreFinished(phase) && cleanVeleroResult(record) != nil {
-			return errors.Join(errReadinessTerminal, errOpenBaoAuditArchive)
+			return errors.Join(errReadinessTerminal, errOpenBaoAuditArchive, err)
 		}
-		if phase != "Completed" {
+		if err != nil {
+			return err
+		}
+		if phase != "Completed" || !allocated {
 			return errOpenBaoAuditArchive
 		}
-		read, err := c.get(ctx, "pod", restore.Name, snapshot.Pod.Name, false)
+		reader := j.record.Assets["restore-reader"]
+		read, err := c.get(ctx, "pod", restore.Name, reader.Name, false)
 		if err != nil {
 			return errOpenBaoAuditArchive
 		}
 		if text(read, "status", "phase") == "Failed" || text(read, "status", "phase") == "Succeeded" {
 			return errors.Join(errReadinessTerminal, errOpenBaoAuditArchive)
 		}
-		proved, err = readOpenBaoAuditCompletedRestore(ctx, c, j.record.Run, plan, restore, benchmarkIdentity(read), claim)
+		proved, err = readOpenBaoAuditCompletedRestore(ctx, c, j.record.Run, plan, restore, reader, claim)
+		if err == nil && (proved.PV != j.record.Assets["restored-pv"] || proved.Volume != j.record.Assets["restored-volume"]) {
+			return errors.Join(errReadinessTerminal, errOpenBaoAuditArchive)
+		}
 		return err
 	})
 	if err != nil {
 		return zero, err
-	}
-	for _, item := range []struct {
-		role string
-		id   benchmarkResource
-	}{{"restore-reader", proved.Pod}, {"restored-pv", proved.PV}, {"restored-volume", proved.Volume}} {
-		if err := j.recordAsset(ctx, c, item.role, item.id); err != nil {
-			return zero, err
-		}
 	}
 	return proved, nil
 }
