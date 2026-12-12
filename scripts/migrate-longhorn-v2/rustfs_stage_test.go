@@ -165,7 +165,7 @@ func rustFSStageFixture() rustFSStageRecord {
 }
 
 func TestRustFSStageDetachedReadback(t *testing.T) {
-	tests := []string{"detached target", "foreign target consumer", "native ticket remains", "inline CSI attachment remains"}
+	tests := []string{"detached target", "foreign target consumer", "native ticket remains", "inline CSI attachment remains", "idle PV alias remains"}
 	for _, test := range tests {
 		t.Run(test, func(t *testing.T) {
 			r := rustFSStageFixture()
@@ -192,8 +192,11 @@ func TestRustFSStageDetachedReadback(t *testing.T) {
 			valueObject(ticket, "metadata")["ownerReferences"] = []any{
 				object{"apiVersion": "longhorn.io/v1beta2", "kind": "Volume", "name": handle, "uid": r.Volume.UID},
 			}
-			pods, csi := []object{}, []object{}
+			pods, csi, pvs := []object{}, []object{}, []object{pv}
 			switch test {
+			case "idle PV alias remains":
+				pvs = append(pvs, rustFSObject("v1", "PersistentVolume", "", "unexpected-alias", 17,
+					object{"csi": object{"driver": "driver.longhorn.io", "volumeHandle": handle}}, object{"phase": "Available"}))
 			case "foreign target consumer":
 				pods = append(pods, rustFSObject("v1", "Pod", rustFSNamespace, "someone-elses-pod", 16,
 					object{"volumes": []any{object{"persistentVolumeClaim": object{"claimName": rustFSTarget}}}}, nil))
@@ -205,7 +208,7 @@ func TestRustFSStageDetachedReadback(t *testing.T) {
 			readback := map[string]any{
 				"pods --output=json --namespace=ate-system":                                              object{"items": pods},
 				"persistentvolumeclaim rustfs-data-v2 --output=json --namespace=ate-system":              claim,
-				"persistentvolume " + handle + " --output=json":                                          pv,
+				"persistentvolumes --output=json":                                                        object{"items": pvs},
 				"volumes.longhorn.io " + handle + " --output=json --namespace=longhorn-system":           backend,
 				"volumeattachments.longhorn.io " + handle + " --output=json --namespace=longhorn-system": ticket,
 				"volumeattachments.storage.k8s.io --output=json":                                         object{"items": csi},

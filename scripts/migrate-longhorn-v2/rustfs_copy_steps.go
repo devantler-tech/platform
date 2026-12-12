@@ -176,7 +176,7 @@ func (c client) scheduleRustFSDataCopyRetry(ctx context.Context, cm object, r ru
 		return false, err
 	}
 	if pod != nil {
-		if text(pod, "status", "phase") != "Failed" {
+		if text(pod, "status", "phase") != "Failed" && value(pod, "metadata", "deletionTimestamp") == nil {
 			return false, nil
 		}
 		if err := c.verifyRustFSCopyConsumers(ctx, r, benchmarkIdentity(pod)); err != nil {

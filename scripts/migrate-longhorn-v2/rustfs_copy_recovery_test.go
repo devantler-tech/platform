@@ -82,6 +82,9 @@ func TestRustFSCopyResumeRecordsTheExistingPostShutdownPod(t *testing.T) {
 					return []byte(r.AttemptSource + "\trefs/heads/main\n"), nil
 				}
 				cmd := strings.Join(args[2:], " ")
+				if trial == "deleting" && data == nil && cmd == "get service rustfs --output=json --namespace=ate-system" {
+					return nil, errRustFSCopy // The retry must establish the Service hold before proceeding.
+				}
 				if o, ok := reads[cmd]; ok && data == nil {
 					return json.Marshal(o)
 				}

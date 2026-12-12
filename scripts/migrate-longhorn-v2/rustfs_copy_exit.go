@@ -55,10 +55,11 @@ func rustFSCopyExitTime(pod object, original rustFSSource, run, source string, r
 
 func rustFSOriginalExitTime(pod object, original rustFSSource, run, source string, requested, observed time.Time, requireClean bool) (time.Time, error) {
 	finalizers, _ := value(pod, "metadata", "finalizers").([]any)
+	grace, graceOK := nativeObservationUint(value(pod, "metadata", "deletionGracePeriodSeconds"))
 	if !validBenchmarkOwner(run, source) || !rustFSOwnsOriginalPod(pod, original) ||
 		!slices.Contains(finalizers, any(rustFSCopyExitHold)) ||
 		text(pod, "metadata", "annotations", rustFSCopyOwner) != run+":"+source ||
-		value(pod, "metadata", "deletionGracePeriodSeconds") != float64(rustFSCopyShutdownGrace) ||
+		!graceOK || (grace != rustFSCopyShutdownGrace && grace != 0) ||
 		requested.IsZero() || !observed.After(requested) {
 		return time.Time{}, errRustFSCopy
 	}
@@ -76,8 +77,10 @@ func rustFSOriginalExitTime(pod object, original rustFSSource, run, source strin
 		finished.Before(requested.Truncate(time.Second)) || finished.After(observed) {
 		return time.Time{}, errRustFSCopy
 	}
+	// Kubernetes may reduce the grace of a terminating pod after its process exits.
+	withinShutdown := finished.Before(deadline) || (grace == 0 && finished.Equal(deadline))
 	if requireClean && (text(terminated, "reason") != "Completed" || value(terminated, "exitCode") != float64(0) ||
-		!absentOrZero(value(terminated, "signal")) || !finished.Before(deadline)) {
+		!absentOrZero(value(terminated, "signal")) || !withinShutdown) {
 		return time.Time{}, errRustFSCopy
 	}
 	return finished, nil
