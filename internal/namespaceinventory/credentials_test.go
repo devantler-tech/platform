@@ -518,11 +518,22 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 	const codexPods = "/api/v1/namespaces/codex-engineer/pods"
 	const fleetPods = "/api/v1/namespaces/fleetdm/pods"
 	const fleetClaims = "/api/v1/namespaces/fleetdm/persistentvolumeclaims"
+	const auditScope = directCreateScope(openBaoAuditReplayScopePrefix + "71234567890")
+	const auditNamespace = "/api/v1/namespaces/openbao-audit-restore-71234567890"
 	for _, test := range []struct {
 		method, path, query, contentType string
 		scope                            directCreateScope
 		want                             bool
 	}{
+		{http.MethodPost, auditNamespace + "/pods", dry, "application/json", auditScope, true},
+		{http.MethodPost, auditNamespace + "/pods", "", "application/json", auditScope, false},
+		{http.MethodPost, auditNamespace + "/persistentvolumeclaims", dry, "application/json", auditScope, false},
+		{http.MethodPost, "/api/v1/namespaces/openbao-audit-restore-71234567891/pods", dry, "application/json", auditScope, false},
+		{http.MethodPost, "/api/v1/namespaces/openbao/pods", dry, "application/json", auditScope, false},
+		{http.MethodPatch, "/api/v1/persistentvolumes/pvc-example", dry, "application/json-patch+json", auditScope, false},
+		{http.MethodDelete, auditNamespace, dry, "application/json", auditScope, false},
+		{http.MethodPost, auditNamespace + "/pods", dry, "application/json", directOpenBaoAuditRecoveryRead, false},
+		{http.MethodPatch, "/api/v1/persistentvolumes/pvc-example", dry, "application/json-patch+json", directOpenBaoAuditRecoveryRead, false},
 		{http.MethodPost, codexPods, dry, "application/json", directCodexSignInCopy, true},
 		{http.MethodPost, codexPods, "", "application/json", directCodexSignInCopy, false},
 		{http.MethodPost, pods, dry, "application/json", directCodexSignInCopy, false},
