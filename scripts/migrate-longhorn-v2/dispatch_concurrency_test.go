@@ -196,9 +196,10 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 			if !migrationDispatchMustSucceed(step) ||
 				text(step, "if") != "${{ inputs.operation == 'adopt-rustfs-v2' }}" ||
 				text(step, "env", "GH_TOKEN") != "${{ github.token }}" ||
+				text(step, "env", "HCLOUD_TOKEN") != "${{ secrets.HCLOUD_TOKEN }}" ||
 				text(step, "env", "LONGHORN_RUSTFS_ADOPTION_DIGEST") != "${{ steps.recovery-release.outputs.digest }}" ||
 				text(step, "run") != "go run ./scripts/migrate-longhorn-v2" {
-				return errors.New("RustFS handback must use the authenticated production artifact")
+				return errors.New("RustFS handback must authenticate the production artifact and serving API peers")
 			}
 		}
 	}

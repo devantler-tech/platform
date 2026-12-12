@@ -139,6 +139,12 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 			operation, confirmation = "reclaim-native-v2-seed", "reclaim-longhorn-native-v2-seed:"+originalRun
 		case "migrate-rustfs-v2":
 			operation, confirmation = "migrate-rustfs-v2", "migrate-rustfs-v2:"+originalRun
+		case "adopt-rustfs-v2":
+			operation, confirmation = "adopt-rustfs-v2", getenv("LONGHORN_V2_CONFIRM")
+			cutover, ok := strings.CutPrefix(confirmation, operation+":")
+			if !ok || !runPattern.MatchString(cutover) || cutover == originalRun || cutover == getenv("GITHUB_RUN_ID") {
+				return nil, nil, errors.New("protected RustFS handback admission dispatch is unverified")
+			}
 		case "resume-rustfs-v2", "restore-rustfs-original":
 			operation = getenv("LONGHORN_V2_OPERATION")
 			prefix := operation + ":" + originalRun + ":"
@@ -199,6 +205,8 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 	switch operation {
 	case "migrate-rustfs-v2", "resume-rustfs-v2", "restore-rustfs-original":
 		scope = directRustFSCopy
+	case "adopt-rustfs-v2":
+		scope = directRustFSAdoption
 	case "reclaim-native-v2-seed", "resume-native-v2-reclaim":
 		scope = directReclaimCreate
 	case "recover-umami-standby-name":
@@ -380,7 +388,10 @@ type directAPIPeer struct {
 	proofRetirement proofRetirementDryRuns
 }
 
-const directRustFSCopy directCreateScope = "rustfs-copy"
+const (
+	directRustFSCopy     directCreateScope = "rustfs-copy"
+	directRustFSAdoption directCreateScope = "rustfs-adoption"
+)
 
 const rustFSHelmStatusPath = "/apis/helm.toolkit.fluxcd.io/v2/namespaces/ate-system/helmreleases/substrate/status"
 
@@ -447,6 +458,8 @@ func (scope directCreateScope) permits(path string) bool {
 	switch scope {
 	case directRustFSCopy:
 		return path == "/api/v1/namespaces/ate-system/pods" || path == "/api/v1/persistentvolumes"
+	case directRustFSAdoption:
+		return path == "/api/v1/namespaces/ate-system/pods"
 	case directReclaimCreate:
 		return path == "/api/v1/persistentvolumes" || path == "/api/v1/namespaces/longhorn-benchmark/persistentvolumeclaims"
 	case directUmamiCreate, directWeddingCreate, directIdentityCreate, directPortalCreate:

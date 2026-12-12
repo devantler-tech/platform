@@ -809,6 +809,7 @@ jobs:
         if: ${{ inputs.operation == 'adopt-rustfs-v2' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
           LONGHORN_RUSTFS_ADOPTION_DIGEST: ${{ steps.recovery-release.outputs.digest }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Observe the exact Coroot application storage sources
