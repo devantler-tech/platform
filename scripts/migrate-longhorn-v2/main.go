@@ -104,6 +104,8 @@ func main() {
 		_, authorization = authorizeFleetDMCutover(os.Getenv, operation)
 	case fleetDMTemplateAdoptOperation, fleetDMTemplateResumeOperation:
 		_, authorization = authorizeFleetDMTemplateAdoption(os.Getenv, operation)
+	case fleetDMTemplateHandbackOperation:
+		_, authorization = authorizeFleetDMTemplateHandback(os.Getenv)
 	case corootClickHouseStageOperation:
 		_, _, authorization = authorizeCorootClickHouseStage(os.Getenv)
 	case corootClickHouseCutoverOperation, corootClickHouseResumeOperation, corootClickHouseRollbackOperation:
@@ -657,6 +659,19 @@ func main() {
 		} else {
 			fmt.Println("FLEETDM_MYSQL_V2=VERIFIED application=HEALTHY originalProvider=DETACHED_RETAINED")
 		}
+		return
+	}
+	if operation == fleetDMTemplateHandbackOperation {
+		adoption, err := authorizeFleetDMTemplateHandback(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = runFleetDMTemplateHandback(ctx, c, os.Getenv("GITHUB_SHA"), os.Getenv("LONGHORN_FLEETDM_RESUME_DIGEST"), adoption)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("FLEETDM_MYSQL_V2_TEMPLATE=DECLARATIVE application=HEALTHY")
 		return
 	}
 	if operation == fleetDMTemplateAdoptOperation || operation == fleetDMTemplateResumeOperation {

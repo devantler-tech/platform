@@ -153,9 +153,12 @@ Use `resume-fleetdm-mysql-v2-template:<failed-adoption-run>` after a terminal
 adoption failure. The resume reads the journal and rechecks the exact running
 objects before continuing from the recorded phase.
 
-The operation resumes Helm with the V2 class and keeps the Flux reconciliation
-hold in place. Release that hold through a reviewed follow-up after the
-published GitOps source and serving Helm release agree on the V2 class.
+Adoption resumes Helm with the V2 class and keeps the Flux reconciliation hold
+in place. Once the V2 class is published, use
+`release-fleetdm-mysql-v2-template:<successful-adoption-run>` to remove the
+owned hold. The operation matches the signed GitOps source and the serving
+Helm release, verifies the same MySQL Pod, claim, data identity and three
+healthy V2 replicas, and checks Fleet after releasing the hold.
 
 ## Actual Budget backup restore
 
