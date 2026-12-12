@@ -51,13 +51,30 @@ A verified run has one complete transfer for the exact claim and source Pod
 and observes the original writer still serving. Independent V2 restore and
 the writer handoff are separate migration steps.
 
+## Back up one OpenBao audit member
+
+Run the protected **Prepare Longhorn V2 Migration** workflow from `main`
+with operation `observe-openbao-audit-backup` and confirmation
+`observe-openbao-audit-backup:openbao-0`, selecting the member you intend
+to back up. The read checks the serving audit claim and its current member
+and returns a `confirmation` value on the `OPENBAO_AUDIT_BACKUP_SOURCE=OBSERVED`
+line.
+
+Run the workflow again with operation `backup-openbao-audit` and use that
+entire confirmation value. If the member or its storage changed, obtain a
+fresh observation. A successful backup verifies one audit transfer. An
+isolated restore and data readback are required before retiring any source.
+
 ## Retire a completed database recovery copy
 
 Select `customer-identity-db`, `umami-db` or `wedding-db` on protected
 main and leave the node input empty. Run `observe-cnpg-proof-retirement`
 with `observe-cnpg-proof-retirement:<database>`. It checks the completed
 replay, the retained backup, the serving V2 database and the exact recovery
-copy.
+copy. If main advances while the observation waits for its production
+turn, it can read the new signed revision when its workflow and observation
+inputs are unchanged. The observation records both revisions and verifies
+that the active production artifact corresponds to the selected revision.
 
 Use the observation digest with `retire-cnpg-proof:<database>:<digest>`.
 The workflow hibernates the isolated restore and checks that its Pod and
@@ -124,6 +141,21 @@ starting a new attempt. When MySQL recovered on a different node, the
 copy still runs on the original staging node. The workflow rechecks that
 its V2 runtime, CSI registrations, and original volume topology before
 pausing MySQL.
+
+After the protected cutover has verified Fleet on its V2 volume, use
+`adopt-fleetdm-mysql-v2-template:<cutover-run>` to change the immutable
+StatefulSet claim template. The operation retains the same serving MySQL Pod,
+controller revision and V2 claim binding while replacing the StatefulSet.
+It restores the normal rollout strategy after the replacement has adopted
+the running Pod.
+
+Use `resume-fleetdm-mysql-v2-template:<failed-adoption-run>` after a terminal
+adoption failure. The resume reads the journal and rechecks the exact running
+objects before continuing from the recorded phase.
+
+The operation resumes Helm with the V2 class and keeps the Flux reconciliation
+hold in place. Release that hold through a reviewed follow-up after the
+published GitOps source and serving Helm release agree on the V2 class.
 
 ## Actual Budget backup restore
 

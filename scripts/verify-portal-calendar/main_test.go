@@ -64,7 +64,7 @@ func TestProbeSelectsTheExplicitProductionContext(t *testing.T) {
 }
 
 func TestProbeUsesOnlyOwnedResources(t *testing.T) {
-	for _, provider := range []string{"google", "icloud"} {
+	for _, provider := range []string{"google", "icloud", "stalwart"} {
 		t.Run(provider, func(t *testing.T) {
 			testProbeResources(t, provider)
 		})
@@ -282,30 +282,46 @@ func TestGoogleProbeKeepsTheOriginalConnection(t *testing.T) {
 	}
 }
 
-func TestICloudProbeUsesOnlyItsDedicatedProjection(t *testing.T) {
-	const name = "icloud-calendar-check-108"
-	check, err := selectCalendarCheck("icloud")
-	if err != nil {
-		t.Fatal(err)
+func TestDedicatedCalendarProbesUseOnlyTheirOwnCredential(t *testing.T) {
+	for _, provider := range []string{"icloud", "stalwart"} {
+		t.Run(provider, func(t *testing.T) {
+			check, err := selectCalendarCheck(provider)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !runtimeImage.MatchString(check.image) {
+				t.Fatal("calendar check must use an immutable Business Site image")
+			}
+			check.image = fixtureImage()
+			assertDedicatedProjection(t, check)
+		})
 	}
-	check.image = fixtureImage()
+}
+
+func assertDedicatedProjection(t *testing.T, check calendarCheck) {
+	t.Helper()
+	name := check.provider + "-calendar-check-108"
+	storeName := "business-site-" + check.provider + "-calendar"
 	resources, err := decodeResources(name, check)
 	if err != nil {
 		t.Fatal(err)
 	}
 	job, projection := resources[0], resources[1]
-	assertFixtureJob(t, job, "icloud", name, "business-site-icloud-calendar-verifier")
+	assertFixtureJob(t, job, check.provider, name, storeName+"-verifier")
 	store, _, _ := unstructured.NestedString(projection.Object, "spec", "secretStoreRef", "name")
+	kind, _, _ := unstructured.NestedString(projection.Object, "spec", "secretStoreRef", "kind")
 	immutable, _, _ := unstructured.NestedBool(projection.Object, "spec", "target", "immutable")
+	refresh, _, _ := unstructured.NestedString(projection.Object, "spec", "refreshPolicy")
+	target, _, _ := unstructured.NestedString(projection.Object, "spec", "target", "name")
 	data, _, _ := unstructured.NestedSlice(projection.Object, "spec", "data")
 	wantData := []any{map[string]any{
-		"secretKey": "icloud-calendar.json",
+		"secretKey": check.provider + "-calendar.json",
 		"remoteRef": map[string]any{
-			"key": "apps/business-site/portal-calendar-icloud", "property": "verification-json",
+			"key": "apps/business-site/portal-calendar-" + check.provider, "property": "verification-json",
 		},
 	}}
-	if store != "business-site-icloud-calendar" || !immutable || !reflect.DeepEqual(data, wantData) {
-		t.Fatal("the iCloud check does not use its isolated policy and exact immutable projection")
+	if store != storeName || kind != "SecretStore" || !immutable || refresh != "CreatedOnce" || target != name || !reflect.DeepEqual(data, wantData) {
+		t.Fatal("the calendar check does not use its isolated policy and exact immutable projection")
 	}
 }
 
