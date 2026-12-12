@@ -14,6 +14,10 @@ func runRustFSOriginalRestore(ctx context.Context, c client, run, source string,
 	}
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Minute)
 	defer cancel()
+	complete, err := c.confirmRustFSCopyCompletion(ctx, input, source, true)
+	if err != nil || complete {
+		return err
+	}
 	if err := c.rebindRustFSCopyAttempt(ctx, input, run, source, true); err != nil {
 		return err
 	}

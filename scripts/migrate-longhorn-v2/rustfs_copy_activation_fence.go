@@ -14,8 +14,10 @@ func rustFSActivationFence(r rustFSCopyRecord) (object, error) {
 	if !r.valid() || r.ActivationReplicaSet == (benchmarkResource{}) {
 		return nil, errRustFSCopy
 	}
-	return rustFSOwnedWriterFence(r, r.ActivationReplicaSet, r.Stage.Claim.Name, rustFSCopyOwner,
-		"lh-rustfs-v2-writer-"+r.Run, rustFSActivationFenceMessage), nil
+	policy := rustFSOwnedWriterFence(r, r.ActivationReplicaSet, r.Stage.Claim.Name, rustFSCopyOwner,
+		"lh-rustfs-v2-writer-"+r.Run, rustFSActivationFenceMessage)
+	excludeRustFSRetainedClaimDryRun(policy, r)
+	return policy, nil
 }
 
 func rustFSOwnedWriterFence(r rustFSCopyRecord, rs benchmarkResource, claim, ownerAnnotation, name, message string) object {

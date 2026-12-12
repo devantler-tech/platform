@@ -66,6 +66,9 @@ func (c client) startRustFSOriginalRestore(ctx context.Context, r rustFSCopyReco
 	if err := c.verifyRustFSActivationStorageDetached(ctx, r); err != nil {
 		return err
 	}
+	if err := c.verifyRustFSServicePaused(ctx, r); err != nil {
+		return err
+	}
 	rs, err := c.findRustFSOriginalRestoreReplicaSet(ctx, dep, r)
 	if err != nil || benchmarkIdentity(rs) != r.Restore.ReplicaSet {
 		return errors.Join(err, errRustFSCopy)

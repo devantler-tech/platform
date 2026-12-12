@@ -11,14 +11,16 @@ const rustFSCopyJournalName = "longhorn-v2-rustfs-copy"
 type rustFSCopyRecord struct {
 	Run, Source, AttemptRun, AttemptSource string
 	StageID                                benchmarkResource
+	Service                                benchmarkResource
 	Stage                                  rustFSStageRecord
 	Original                               rustFSSource
 	ExplicitHelmSuspend                    bool
 	EarlyRestore                           bool `json:",omitempty"`
 	Marker, Copy                           benchmarkResource
 	MarkerTime, StopRequested, Exited      int64
-	ShutdownFence, ConsumerFence           benchmarkFenceReceipt
+	ShutdownFence, ConsumerFence, PVFence  benchmarkFenceReceipt
 	ActivationFence                        benchmarkFenceReceipt
+	RetainedClaimFence                     benchmarkFenceReceipt
 	ActivationReplicaSet, ServingPod       benchmarkResource
 	Backup                                 rustFSBackupReceipt
 	Restore                                rustFSOriginalRestore
@@ -32,6 +34,7 @@ func (r rustFSCopyRecord) valid() bool {
 		!retentionDigest.MatchString(r.ObjectWitness) || !retentionDigest.MatchString(r.ReleaseSpec) ||
 		!r.Backup.valid() || !r.Restore.valid(r.Phase, r.Exited) ||
 		r.Run == r.Stage.AttemptRun || !stageResourceMatches(r.StageID, rustFSStageRecordName, "longhorn-system") ||
+		!stageResourceMatches(r.Service, rustFSWorkload, rustFSNamespace) ||
 		r.Original.Claim != r.Stage.Original || r.Original.PV != r.Stage.OriginalPV ||
 		r.Original.Volume != r.Stage.OriginalVolume || !inventoryTarget.MatchString(r.Original.Node) ||
 		!postgresContainerID.MatchString(r.Original.Container) || r.Original.Generation == 0 ||
@@ -50,15 +53,18 @@ func (r rustFSCopyRecord) valid() bool {
 		r.MarkerTime != 0 && r.MarkerTime < start.Unix() {
 		return false
 	}
-	for _, proof := range [...]benchmarkFenceReceipt{r.ShutdownFence, r.ConsumerFence, r.ActivationFence} {
+	for _, proof := range [...]benchmarkFenceReceipt{r.ShutdownFence, r.ConsumerFence, r.PVFence, r.ActivationFence, r.RetainedClaimFence} {
 		if proof.PolicyUID != "" && !isolationUID.MatchString(proof.PolicyUID) ||
 			proof.BindingUID != "" && (!isolationUID.MatchString(proof.BindingUID) ||
 				proof.PolicyUID == "" || proof.PolicyUID == proof.BindingUID) {
 			return false
 		}
 	}
+	if r.RetainedClaimFence != (benchmarkFenceReceipt{}) && r.Phase != "v2-verified" && r.Phase != "serving-v2" {
+		return false
+	}
 	if r.StopRequested != 0 && (r.MarkerTime <= 0 || r.StopRequested < r.MarkerTime ||
-		r.ShutdownFence.BindingUID == "" || r.ConsumerFence.BindingUID == "") ||
+		r.ShutdownFence.BindingUID == "" || r.ConsumerFence.BindingUID == "" || r.PVFence.BindingUID == "") ||
 		r.Exited != 0 && (r.StopRequested == 0 || r.Exited < r.StopRequested) {
 		return false
 	}
@@ -71,17 +77,18 @@ func (r rustFSCopyRecord) valid() bool {
 	}
 	if r.ActivationReplicaSet != zero && (!stageResourceMatches(r.ActivationReplicaSet, r.ActivationReplicaSet.Name, rustFSNamespace) ||
 		r.ActivationReplicaSet == r.Original.ReplicaSet ||
-		(r.Phase != "activation-requested" && r.Phase != "v2-start-requested" && r.Phase != "serving-v2")) ||
+		(r.Phase != "activation-requested" && r.Phase != "v2-start-requested" && r.Phase != "v2-verified" && r.Phase != "serving-v2")) ||
 		r.ActivationReplicaSet == zero && r.ActivationFence != (benchmarkFenceReceipt{}) ||
 		r.ServingPod != zero && (!stageResourceMatches(r.ServingPod, r.ServingPod.Name, rustFSNamespace) ||
-			r.ServingPod == r.Original.Pod || r.ActivationFence.BindingUID == "" || r.Phase != "serving-v2") {
+			r.ServingPod == r.Original.Pod || r.ActivationFence.BindingUID == "" ||
+			(r.Phase != "v2-verified" && r.Phase != "serving-v2")) {
 		return false
 	}
 	switch r.Phase {
 	case "qualified":
-		return r.Marker == zero && r.ShutdownFence == (benchmarkFenceReceipt{}) && r.ConsumerFence == (benchmarkFenceReceipt{})
+		return r.Marker == zero && r.stopFenceReceipts() == [3]benchmarkFenceReceipt{}
 	case "marker-requested":
-		return r.MarkerTime == 0 && r.ShutdownFence == (benchmarkFenceReceipt{}) && r.ConsumerFence == (benchmarkFenceReceipt{})
+		return r.MarkerTime == 0 && r.stopFenceReceipts() == [3]benchmarkFenceReceipt{}
 	case "marker-observed":
 		return r.MarkerTime > 0 && r.StopRequested == 0
 	case "source-stop-requested":
@@ -94,8 +101,10 @@ func (r rustFSCopyRecord) valid() bool {
 		return r.Digest != ""
 	case "v2-start-requested":
 		return r.Digest != "" && r.ActivationFence.BindingUID != ""
-	case "serving-v2":
+	case "v2-verified":
 		return r.Digest != "" && r.ServingPod != zero
+	case "serving-v2":
+		return r.Digest != "" && r.ServingPod != zero && r.RetainedClaimFence.BindingUID != ""
 	case "original-serving":
 		return r.StopRequested == 0 && r.Exited == 0 && r.Copy == zero && r.Digest == ""
 	}
@@ -171,8 +180,14 @@ func (r rustFSCopyRecord) accepts(next rustFSCopyRecord) bool {
 				return false
 			}
 			expected.ConsumerFence = next.ConsumerFence
+		case r.PVFence != next.PVFence:
+			if !extendRustFSCopyFence(r.PVFence, next.PVFence) {
+				return false
+			}
+			expected.PVFence = next.PVFence
 		default:
 			expected.Phase, expected.StopRequested = "source-stop-requested", next.StopRequested
+			expected.ObjectWitness = next.ObjectWitness
 		}
 	case "source-stop-requested":
 		expected.Phase, expected.Exited = "source-stopped", next.Exited
@@ -199,7 +214,16 @@ func (r rustFSCopyRecord) accepts(next rustFSCopyRecord) bool {
 			expected.Phase = "v2-start-requested"
 		}
 	case "v2-start-requested":
-		expected.Phase, expected.ServingPod = "serving-v2", next.ServingPod
+		expected.Phase, expected.ServingPod = "v2-verified", next.ServingPod
+	case "v2-verified":
+		if r.RetainedClaimFence.BindingUID == "" {
+			if !extendRustFSCopyFence(r.RetainedClaimFence, next.RetainedClaimFence) {
+				return false
+			}
+			expected.RetainedClaimFence = next.RetainedClaimFence
+		} else {
+			expected.Phase = "serving-v2"
+		}
 	}
 	return expected == next
 }
@@ -256,7 +280,7 @@ func (c client) beginRustFSCopy(ctx context.Context, prep rustFSCopyPreflight, r
 		return zero, errRustFSCopy
 	}
 	initial := rustFSCopyRecord{Run: run, Source: source, AttemptRun: run, AttemptSource: source,
-		StageID: prep.StageID, Stage: prep.Stage, Original: prep.Original, ObjectWitness: prep.ObjectWitness, ReleaseSpec: releaseSpec,
+		StageID: prep.StageID, Service: prep.Service, Stage: prep.Stage, Original: prep.Original, ObjectWitness: prep.ObjectWitness, ReleaseSpec: releaseSpec,
 		Backup: prep.Backup, Phase: "qualified",
 		ExplicitHelmSuspend: value(release, "spec", "suspend") != nil}
 	if !initial.valid() {

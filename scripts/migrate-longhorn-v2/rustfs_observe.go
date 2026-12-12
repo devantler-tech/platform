@@ -77,6 +77,10 @@ func readRustFSSource(ctx context.Context, c client) (rustFSSource, error) {
 }
 
 func readRustFSSourceWithRelease(ctx context.Context, c client, releaseOK func(object) bool) (rustFSSource, error) {
+	return readRustFSSourceWithRoute(ctx, c, releaseOK, true)
+}
+
+func readRustFSSourceWithRoute(ctx context.Context, c client, releaseOK func(object) bool, exposed bool) (rustFSSource, error) {
 	var o rustFSObjects
 	var zero rustFSSource
 	for _, read := range []struct {
@@ -126,10 +130,12 @@ func readRustFSSourceWithRelease(ctx context.Context, c client, releaseOK func(o
 	if o.attachments, err = c.list(ctx, "volumeattachments.storage.k8s.io", ""); err != nil {
 		return zero, err
 	}
-	if o.endpointSlices, err = c.list(ctx, "endpointslices.discovery.k8s.io", rustFSNamespace); err != nil {
-		return zero, err
+	if exposed {
+		if o.endpointSlices, err = c.list(ctx, "endpointslices.discovery.k8s.io", rustFSNamespace); err != nil {
+			return zero, err
+		}
 	}
-	return rustFSSourceIdentityWithRelease(o, releaseOK)
+	return rustFSSourceIdentityWithRoute(o, releaseOK, exposed)
 }
 
 func rustFSSourceIdentity(o rustFSObjects) (rustFSSource, error) {
@@ -137,6 +143,10 @@ func rustFSSourceIdentity(o rustFSObjects) (rustFSSource, error) {
 }
 
 func rustFSSourceIdentityWithRelease(o rustFSObjects, releaseOK func(object) bool) (rustFSSource, error) {
+	return rustFSSourceIdentityWithRoute(o, releaseOK, true)
+}
+
+func rustFSSourceIdentityWithRoute(o rustFSObjects, releaseOK func(object) bool, exposed bool) (rustFSSource, error) {
 	var zero rustFSSource
 	if !releaseOK(o.release) || !rustFSDeploymentReady(o.deployment) ||
 		!recoveredNativeObject(o.replicaSet, "apps/v1", "ReplicaSet", rustFSNamespace) ||
@@ -152,23 +162,27 @@ func rustFSSourceIdentityWithRelease(o rustFSObjects, releaseOK func(object) boo
 	if err != nil {
 		return zero, err
 	}
-	endpoint, endpointAddress, err := rustFSAPIEndpoint(o.endpointSlices, pod)
-	if err != nil {
-		return zero, err
-	}
 	process, err := rustFSRunningProcess(pod)
 	generation, known := nativeObservationUint(value(o.deployment, "metadata", "generation"))
 	if err != nil || !known || generation == 0 {
 		return zero, errRustFSSource
 	}
-	return rustFSSource{
+	source := rustFSSource{
 		Release: benchmarkIdentity(o.release), Deployment: benchmarkIdentity(o.deployment),
 		ReplicaSet: benchmarkIdentity(o.replicaSet), Pod: benchmarkIdentity(pod),
 		Claim: benchmarkIdentity(o.claim), PV: benchmarkIdentity(o.pv), Volume: benchmarkIdentity(o.volume),
-		Attachment: benchmarkIdentity(attachment), Endpoint: benchmarkIdentity(endpoint), EndpointAddress: endpointAddress.String(),
-		Node: node, Container: process.Container, StartedAt: process.StartedAt,
+		Attachment: benchmarkIdentity(attachment),
+		Node:       node, Container: process.Container, StartedAt: process.StartedAt,
 		Generation: generation, Restarts: process.Restarts,
-	}, nil
+	}
+	if exposed {
+		endpoint, endpointAddress, err := rustFSAPIEndpoint(o.endpointSlices, pod)
+		if err != nil {
+			return zero, err
+		}
+		source.Endpoint, source.EndpointAddress = benchmarkIdentity(endpoint), endpointAddress.String()
+	}
+	return source, nil
 }
 
 type rustFSProcess struct {

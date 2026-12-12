@@ -29,13 +29,10 @@ func (c client) rustFSCopyRequestStop(ctx context.Context, cm object, r rustFSCo
 			return err
 		}
 	}
-	if r.ShutdownFence.BindingUID == "" {
-		return c.advanceRustFSCopyFence(ctx, cm, r, policies[0], true)
-	}
-	if r.ConsumerFence.BindingUID == "" {
-		return c.advanceRustFSCopyFence(ctx, cm, r, policies[1], false)
-	}
-	for index, receipt := range [...]benchmarkFenceReceipt{r.ShutdownFence, r.ConsumerFence} {
+	for index, receipt := range r.stopFenceReceipts() {
+		if receipt.BindingUID == "" {
+			return c.advanceRustFSCopyFence(ctx, cm, r, policies[index], index)
+		}
 		if _, err := observeBenchmarkReferenceFence(ctx, c, policies[index], receipt); err != nil {
 			return err
 		}
@@ -71,15 +68,23 @@ func (c client) rustFSCopyRequestStop(ctx context.Context, cm object, r rustFSCo
 		}
 		return c.patch(ctx, "pod", rustFSNamespace, pod, edits...)
 	}
+	pausedService, err := c.pauseRustFSService(ctx, r)
+	if err != nil || !pausedService {
+		return err
+	}
 	if _, err := c.rustFSSelectBackup(ctx, r.Original.Claim, r.Backup, time.Now()); err != nil {
 		return err
 	}
 	witness, err := c.rustFSObjectWitness(ctx, r.Original.Pod)
-	if err != nil || witness != r.ObjectWitness {
+	if err != nil {
 		return errors.Join(err, errRustFSObjectStore)
+	}
+	if err := c.verifyRustFSServicePaused(ctx, r); err != nil {
+		return err
 	}
 	next := r
 	next.Phase, next.StopRequested = "source-stop-requested", time.Now().Unix()
+	next.ObjectWitness = witness
 	return c.advanceRustFSCopy(ctx, cm, r, next)
 }
 
@@ -93,6 +98,9 @@ func rustFSOwnsCopyExitHold(pod object, r rustFSCopyRecord) bool {
 func (c client) rustFSCopyStopStep(ctx context.Context, cm object, r rustFSCopyRecord) error {
 	if r.Phase != "source-stop-requested" {
 		return errRustFSCopy
+	}
+	if err := c.verifyRustFSServicePaused(ctx, r); err != nil {
+		return err
 	}
 	release, err := c.get(ctx, "helmrelease", rustFSNamespace, rustFSRelease, false)
 	if err != nil || !rustFSOwnsRecordedPause(release, r) {

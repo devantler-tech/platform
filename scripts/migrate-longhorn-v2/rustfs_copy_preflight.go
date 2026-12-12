@@ -20,6 +20,7 @@ type rustFSCopyInput struct {
 
 type rustFSCopyPreflight struct {
 	StageID       benchmarkResource
+	Service       benchmarkResource
 	Stage         rustFSStageRecord
 	Original      rustFSSource
 	ObjectWitness string
@@ -67,6 +68,14 @@ func (c client) readRustFSCopyPreflight(ctx context.Context, completedStage, run
 		original.Volume != stage.OriginalVolume {
 		return zero, errors.Join(err, errRustFSCopy)
 	}
+	service, err := c.get(ctx, "service", rustFSNamespace, rustFSWorkload, false)
+	if err != nil {
+		return zero, err
+	}
+	paused, err := rustFSServiceFenceState(service, benchmarkResource{}, "", "")
+	if err != nil || paused {
+		return zero, errors.Join(err, errRustFSCopy)
+	}
 	activation := temporaryV2Activation{c: c, source: source, owner: run, pools: c.inventoryPools}
 	storage, err := activation.observeRecoveryStorage(ctx, nil)
 	if err != nil || len(storage.Disks) != 3 ||
@@ -96,5 +105,5 @@ func (c client) readRustFSCopyPreflight(ctx context.Context, completedStage, run
 	if err != nil || after != original || sourceCurrent(ctx, c.run, source) != nil {
 		return zero, errors.Join(err, errRustFSCopy)
 	}
-	return rustFSCopyPreflight{StageID: benchmarkIdentity(cm), Stage: stage, Original: original, ObjectWitness: witness, Backup: backup}, nil
+	return rustFSCopyPreflight{StageID: benchmarkIdentity(cm), Service: benchmarkIdentity(service), Stage: stage, Original: original, ObjectWitness: witness, Backup: backup}, nil
 }

@@ -68,11 +68,18 @@ func TestRustFSCopyJournalRequiresAnOwnedWriterBeforeV2Start(t *testing.T) {
 	if !writer.accepts(policy) || !policy.accepts(bound) || !bound.accepts(start) {
 		t.Fatal("record the owner, policy and binding before the first V2 write")
 	}
-	serving := start
+	verified := start
+	verified.Phase = "v2-verified"
+	verified.ServingPod = benchmarkResource{Name: "rustfs-new-template-abcde", UID: rustFSFixtureUID(28), Namespace: rustFSNamespace}
+	retainedPolicy := verified
+	retainedPolicy.RetainedClaimFence.PolicyUID = rustFSFixtureUID(30)
+	retained := retainedPolicy
+	retained.RetainedClaimFence.BindingUID = rustFSFixtureUID(31)
+	serving := retained
 	serving.Phase = "serving-v2"
-	serving.ServingPod = benchmarkResource{Name: "rustfs-new-template-abcde", UID: rustFSFixtureUID(28), Namespace: rustFSNamespace}
-	if bound.accepts(serving) || !start.accepts(serving) {
-		t.Fatal("the explicit start receipt must precede serving confirmation")
+	if bound.accepts(verified) || !start.accepts(verified) || start.accepts(serving) || verified.accepts(serving) ||
+		!verified.accepts(retainedPolicy) || !retainedPolicy.accepts(retained) || !retained.accepts(serving) {
+		t.Fatal("start intent and verified data must both precede opening the Service")
 	}
 	restore := bound
 	restore.Restore.Requested = true
@@ -149,11 +156,13 @@ func rustFSActivationFixture(t *testing.T) (object, rustFSCopyRecord) {
 	record := rustFSCopyRecord{
 		Run: run, Source: source, AttemptRun: run, AttemptSource: source, Stage: stage, Original: original,
 		StageID:    benchmarkResource{Name: rustFSStageRecordName, Namespace: "longhorn-system", UID: rustFSFixtureUID(15)},
+		Service:    benchmarkResource{Name: rustFSWorkload, Namespace: rustFSNamespace, UID: rustFSFixtureUID(29)},
 		Marker:     benchmarkResource{Name: "rustfs-v2-marker-" + run, Namespace: rustFSNamespace, UID: rustFSFixtureUID(16)},
 		Copy:       benchmarkResource{Name: "rustfs-v2-copy-" + run, Namespace: rustFSNamespace, UID: rustFSFixtureUID(17)},
 		MarkerTime: epoch.Unix(), StopRequested: epoch.Unix() + 1, Exited: epoch.Unix() + 2,
 		ShutdownFence: benchmarkFenceReceipt{PolicyUID: rustFSFixtureUID(18), BindingUID: rustFSFixtureUID(19)},
 		ConsumerFence: benchmarkFenceReceipt{PolicyUID: rustFSFixtureUID(20), BindingUID: rustFSFixtureUID(21)},
+		PVFence:       benchmarkFenceReceipt{PolicyUID: rustFSFixtureUID(32), BindingUID: rustFSFixtureUID(33)},
 		Digest:        strings.Repeat("d", 64), ObjectWitness: strings.Repeat("e", 64), Phase: "activation-requested",
 		ReleaseSpec: strings.Repeat("f", 64),
 		Backup: rustFSBackupReceipt{

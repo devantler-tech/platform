@@ -20,7 +20,7 @@ func (c client) proveRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, di
 	if err := sourceCurrent(ctx, c.run, r.AttemptSource); err != nil {
 		return zero, err
 	}
-	before, err := c.readRustFSV2Serving(ctx, r, disks)
+	before, err := c.readRustFSV2Serving(ctx, r, disks, false)
 	if err != nil {
 		return zero, err
 	}
@@ -28,7 +28,7 @@ func (c client) proveRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, di
 	if err != nil || witness != r.ObjectWitness {
 		return zero, errors.Join(err, errRustFSObjectStore)
 	}
-	after, err := c.readRustFSV2Serving(ctx, r, disks)
+	after, err := c.readRustFSV2Serving(ctx, r, disks, false)
 	if err != nil || after != before {
 		return zero, errors.Join(err, errRustFSCopy)
 	}
@@ -38,7 +38,7 @@ func (c client) proveRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, di
 	return after, nil
 }
 
-func (c client) readRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, disks []cnpgRecoveryDiskBinding) (rustFSV2Serving, error) {
+func (c client) readRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, disks []cnpgRecoveryDiskBinding, exposed bool) (rustFSV2Serving, error) {
 	var zero rustFSV2Serving
 	deployment, err := c.get(ctx, "deployment", rustFSNamespace, rustFSWorkload, false)
 	if err != nil || !rustFSActivationTemplate(deployment, r) || !rustFSDeploymentReadyFor(deployment, rustFSTarget) {
@@ -89,6 +89,18 @@ func (c client) readRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, dis
 	if err != nil {
 		return zero, err
 	}
+	if err := c.verifyRustFSOriginalDetached(ctx, r.Stage); err != nil {
+		return zero, err
+	}
+	result := rustFSV2Serving{Pod: benchmarkIdentity(pod), ReplicaSet: benchmarkIdentity(replicaSet),
+		Attachment: benchmarkIdentity(attachment), Node: node, Process: process}
+	if !exposed {
+		return result, c.verifyRustFSServicePaused(ctx, r)
+	}
+	_, paused, err := c.observeRustFSService(ctx, r)
+	if err != nil || paused {
+		return zero, errors.Join(err, errRustFSCopy)
+	}
 	slices, err := c.list(ctx, "endpointslices.discovery.k8s.io", rustFSNamespace)
 	if err != nil {
 		return zero, err
@@ -97,10 +109,6 @@ func (c client) readRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, dis
 	if err != nil {
 		return zero, err
 	}
-	if err := c.verifyRustFSOriginalDetached(ctx, r.Stage); err != nil {
-		return zero, err
-	}
-	return rustFSV2Serving{Pod: benchmarkIdentity(pod), ReplicaSet: benchmarkIdentity(replicaSet),
-		Attachment: benchmarkIdentity(attachment), Endpoint: benchmarkIdentity(endpoint),
-		Node: node, Address: address.String(), Process: process}, nil
+	result.Endpoint, result.Address = benchmarkIdentity(endpoint), address.String()
+	return result, nil
 }

@@ -50,6 +50,9 @@ func (c client) restoreRustFSBeforeStop(ctx context.Context, cm object, r rustFS
 	if err := c.removeRustFSEarlyFences(ctx, r); err != nil {
 		return err
 	}
+	if err := c.openRustFSService(ctx, r); err != nil {
+		return err
+	}
 	if err := c.restoreRustFSOriginalRelease(ctx, r); err != nil {
 		return err
 	}
@@ -57,9 +60,16 @@ func (c client) restoreRustFSBeforeStop(ctx context.Context, cm object, r rustFS
 	if err != nil || !retentionDigest.MatchString(witness) {
 		return errors.Join(err, errRustFSObjectStore)
 	}
-	live, err := readRustFSSource(ctx, c)
-	if err != nil || live != r.Original {
-		return errors.Join(err, errRustFSCopy)
+	if err := waitReadyWithin(ctx, 3*time.Minute, func(ctx context.Context) error {
+		live, err := readRustFSSource(ctx, c)
+		// The EndpointSlice can be recreated when the same Service reopens.
+		live.Endpoint = r.Original.Endpoint
+		if err != nil || live != r.Original {
+			return errors.Join(err, errRustFSCopy)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	next := r
 	next.Phase = "original-serving"
@@ -94,7 +104,7 @@ func (c client) removeRustFSEarlyFences(ctx context.Context, r rustFSCopyRecord)
 	if err != nil {
 		return err
 	}
-	receipts := []benchmarkFenceReceipt{r.ShutdownFence, r.ConsumerFence}
+	receipts := r.stopFenceReceipts()
 	for index, policy := range policies {
 		if err := c.removeRustFSCopyFence(ctx, r, policy, receipts[index]); err != nil {
 			return err

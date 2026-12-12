@@ -93,7 +93,10 @@ func (c client) rustFSCopyDataStep(ctx context.Context, cm object, r rustFSCopyR
 	if err != nil {
 		return err
 	}
-	if _, err := observeBenchmarkReferenceFence(ctx, c, policies[1], r.ConsumerFence); err != nil {
+	if _, err := observeBenchmarkReferenceFence(ctx, c, policies[rustFSConsumerPolicy], r.ConsumerFence); err != nil {
+		return err
+	}
+	if _, err := observeBenchmarkReferenceFence(ctx, c, policies[rustFSVolumePolicy], r.PVFence); err != nil {
 		return err
 	}
 	next := r
@@ -112,9 +115,15 @@ func (c client) rustFSCopyDataStep(ctx context.Context, cm object, r rustFSCopyR
 			}
 			return c.advanceRustFSCopy(ctx, cm, r, next)
 		}
-		if err := proveReferenceFenceOnServingAPIs(ctx, c, r.AttemptSource, r.Stage.AttemptRun, policies[1],
+		if err := proveReferenceFenceOnServingAPIs(ctx, c, r.AttemptSource, r.Stage.AttemptRun, policies[rustFSConsumerPolicy],
 			r.ConsumerFence, func(ctx context.Context, peer *http.Client, address *url.URL) error {
-				return probeRustFSConsumerAdmission(ctx, peer, address, r, policies[1])
+				return probeRustFSConsumerAdmission(ctx, peer, address, r, policies[rustFSConsumerPolicy])
+			}); err != nil {
+			return err
+		}
+		if err := proveReferenceFenceOnServingAPIs(ctx, c, r.AttemptSource, r.Stage.AttemptRun, policies[rustFSVolumePolicy],
+			r.PVFence, func(ctx context.Context, peer *http.Client, address *url.URL) error {
+				return probeRustFSVolumeFence(ctx, peer, address, r, policies[rustFSVolumePolicy])
 			}); err != nil {
 			return err
 		}

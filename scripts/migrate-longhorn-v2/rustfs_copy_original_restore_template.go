@@ -34,9 +34,9 @@ func rustFSStoppedBeforeV2(phase string) bool {
 }
 
 type rustFSOriginalRestore struct {
-	Requested       bool
-	ReplicaSet, Pod benchmarkResource
-	Fence           benchmarkFenceReceipt
+	Requested                    bool
+	ReplicaSet, VerifiedPod, Pod benchmarkResource
+	Fence                        benchmarkFenceReceipt
 }
 
 func (restore rustFSOriginalRestore) valid(phase string, exited int64) bool {
@@ -48,7 +48,7 @@ func (restore rustFSOriginalRestore) valid(phase string, exited int64) bool {
 		return false
 	}
 	if restore.ReplicaSet == zero {
-		return restore.Pod == zero && restore.Fence == (benchmarkFenceReceipt{})
+		return restore.VerifiedPod == zero && restore.Pod == zero && restore.Fence == (benchmarkFenceReceipt{})
 	}
 	if !stageResourceMatches(restore.ReplicaSet, restore.ReplicaSet.Name, rustFSNamespace) ||
 		(restore.Fence.PolicyUID != "" && !isolationUID.MatchString(restore.Fence.PolicyUID)) ||
@@ -56,7 +56,11 @@ func (restore rustFSOriginalRestore) valid(phase string, exited int64) bool {
 			restore.Fence.PolicyUID == "" || restore.Fence.BindingUID == restore.Fence.PolicyUID)) {
 		return false
 	}
-	return restore.Pod == zero || restore.Fence.BindingUID != "" && stageResourceMatches(restore.Pod, restore.Pod.Name, rustFSNamespace)
+	if restore.VerifiedPod == zero {
+		return restore.Pod == zero
+	}
+	return restore.Fence.BindingUID != "" && stageResourceMatches(restore.VerifiedPod, restore.VerifiedPod.Name, rustFSNamespace) &&
+		(restore.Pod == zero || stageResourceMatches(restore.Pod, restore.Pod.Name, rustFSNamespace))
 }
 
 func (restore rustFSOriginalRestore) accepts(next rustFSOriginalRestore) bool {
@@ -72,6 +76,8 @@ func (restore rustFSOriginalRestore) accepts(next rustFSOriginalRestore) bool {
 			return false
 		}
 		wanted.Fence = next.Fence
+	case restore.VerifiedPod == zero:
+		wanted.VerifiedPod = next.VerifiedPod
 	case restore.Pod == zero:
 		wanted.Pod = next.Pod
 	default:

@@ -220,6 +220,68 @@ func (c client) finishRustFSV2Replica(ctx context.Context, cm object, r rustFSCo
 		return err
 	}
 	next := r
-	next.Phase, next.ServingPod = "serving-v2", serving.Pod
+	next.Phase, next.ServingPod = "v2-verified", serving.Pod
+	return c.advanceRustFSCopy(ctx, cm, r, next)
+}
+
+func (c client) exposeRustFSVerifiedV2(ctx context.Context, cm object, r rustFSCopyRecord) error {
+	if r.Phase != "v2-verified" || r.ServingPod == (benchmarkResource{}) || c.verifyRustFSCopyCustody(ctx, r) != nil {
+		return errRustFSCopy
+	}
+	retained := rustFSRetainedClaimFence(r)
+	if _, err := observeBenchmarkReferenceFence(ctx, c, rustFSVolumeAliasFence(r), r.PVFence); err != nil {
+		return err
+	}
+	if r.RetainedClaimFence.BindingUID == "" {
+		receipt, err := c.advanceRustFSFenceReceipt(ctx, r, retained, r.RetainedClaimFence)
+		if err != nil {
+			return err
+		}
+		next := r
+		next.RetainedClaimFence = receipt
+		return c.advanceRustFSCopy(ctx, cm, r, next)
+	}
+	if err := waitReadyWithin(ctx, 75*time.Second, func(ctx context.Context) error {
+		return c.proveRustFSRetainedClaimFence(ctx, r, retained)
+	}); err != nil {
+		return err
+	}
+	activation := temporaryV2Activation{c: c, source: r.AttemptSource, owner: r.AttemptRun, pools: c.inventoryPools}
+	storage, err := activation.observeRecoveryStorage(ctx, nil)
+	if err != nil {
+		return err
+	}
+	writerFence, err := rustFSActivationFence(r)
+	if err != nil {
+		return err
+	}
+	if err := c.removeRustFSCopyFence(ctx, r, writerFence, r.ActivationFence); err != nil {
+		return err
+	}
+	_, paused, err := c.observeRustFSService(ctx, r)
+	if err != nil {
+		return err
+	}
+	if paused {
+		before, err := c.readRustFSV2Serving(ctx, r, storage.Disks, false)
+		if err != nil || before.Pod != r.ServingPod {
+			return errors.Join(err, errRustFSCopy)
+		}
+		if err := c.openRustFSService(ctx, r); err != nil {
+			return err
+		}
+	}
+	if err := waitReadyWithin(ctx, 3*time.Minute, func(ctx context.Context) error {
+		live, err := c.readRustFSV2Serving(ctx, r, storage.Disks, true)
+		if err != nil || live.Pod != r.ServingPod {
+			return errors.Join(err, errRustFSCopy)
+		}
+		_, err = c.rustFSObjectWitness(ctx, live.Pod)
+		return err
+	}); err != nil {
+		return err
+	}
+	next := r
+	next.Phase = "serving-v2"
 	return c.advanceRustFSCopy(ctx, cm, r, next)
 }

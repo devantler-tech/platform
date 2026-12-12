@@ -9,6 +9,16 @@ import (
 	"time"
 )
 
+const (
+	rustFSShutdownPolicy = iota
+	rustFSConsumerPolicy
+	rustFSVolumePolicy
+)
+
+func (r rustFSCopyRecord) stopFenceReceipts() [3]benchmarkFenceReceipt {
+	return [3]benchmarkFenceReceipt{r.ShutdownFence, r.ConsumerFence, r.PVFence}
+}
+
 func rustFSCopyPolicies(r rustFSCopyRecord) ([]object, error) {
 	shutdown, err := rustFSCopyShutdownFence(r.Original.Pod, r.Run)
 	if err != nil {
@@ -18,29 +28,29 @@ func rustFSCopyPolicies(r rustFSCopyRecord) ([]object, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, policy := range []object{shutdown, consumer} {
+	policies := []object{shutdown, consumer, rustFSVolumeAliasFence(r)}
+	for _, policy := range policies {
 		valueObject(policy, "metadata")["annotations"] = object{rustFSCopyOwner: r.Run + ":" + r.Source}
 	}
-	return []object{shutdown, consumer}, nil
+	return policies, nil
 }
 
-func (c client) advanceRustFSCopyFence(ctx context.Context, cm object, r rustFSCopyRecord, policy object, shutdown bool) error {
-	if r.Phase != "marker-observed" {
+func (c client) advanceRustFSCopyFence(ctx context.Context, cm object, r rustFSCopyRecord, policy object, index int) error {
+	if r.Phase != "marker-observed" || index < rustFSShutdownPolicy || index > rustFSVolumePolicy {
 		return errRustFSCopy
 	}
-	receipt := r.ConsumerFence
-	if shutdown {
-		receipt = r.ShutdownFence
-	}
-	receipt, err := c.advanceRustFSFenceReceipt(ctx, r, policy, receipt)
+	receipt, err := c.advanceRustFSFenceReceipt(ctx, r, policy, r.stopFenceReceipts()[index])
 	if err != nil {
 		return err
 	}
 	next := r
-	if shutdown {
+	switch index {
+	case rustFSShutdownPolicy:
 		next.ShutdownFence = receipt
-	} else {
+	case rustFSConsumerPolicy:
 		next.ConsumerFence = receipt
+	case rustFSVolumePolicy:
+		next.PVFence = receipt
 	}
 	return c.advanceRustFSCopy(ctx, cm, r, next)
 }
@@ -130,12 +140,12 @@ func (c client) proveRustFSCopyFences(ctx context.Context, r rustFSCopyRecord, p
 	if err != nil {
 		return nativeRestoreFenceProof{}, err
 	}
-	if len(policies) != 2 || !rustFSOwnsOriginalPod(pod, r.Original) ||
+	receipts := r.stopFenceReceipts()
+	if len(policies) != len(receipts) || !rustFSOwnsOriginalPod(pod, r.Original) ||
 		value(pod, "metadata", "deletionTimestamp") != nil {
 		return nativeRestoreFenceProof{}, errRustFSCopy
 	}
 	proof := nativeRestoreFenceProof{roster: roster, epochs: map[string]benchmarkAdmissionEpoch{}}
-	receipts := [...]benchmarkFenceReceipt{r.ShutdownFence, r.ConsumerFence}
 	for i, policy := range policies {
 		var epoch benchmarkAdmissionEpoch
 		if err := waitReadyWithin(ctx, 75*time.Second, func(ctx context.Context) error {
@@ -154,8 +164,11 @@ func (c client) proveRustFSCopyFences(ctx context.Context, r rustFSCopyRecord, p
 			var err error
 			epoch, err = proveReferenceFenceForRoster(ctx, c, r.AttemptSource, r.Stage.AttemptRun, policy, receipts[i],
 				roster, func(ctx context.Context, peer *http.Client, address *url.URL) error {
-					if i == 0 {
+					switch i {
+					case rustFSShutdownPolicy:
 						return probeRustFSShutdownAdmission(ctx, peer, address, r, live, policy)
+					case rustFSVolumePolicy:
+						return probeRustFSVolumeFence(ctx, peer, address, r, policy)
 					}
 					return probeRustFSConsumerAdmission(ctx, peer, address, r, policy)
 				})
@@ -169,10 +182,10 @@ func (c client) proveRustFSCopyFences(ctx context.Context, r rustFSCopyRecord, p
 }
 
 func (c client) rebindRustFSCopyFences(ctx context.Context, r rustFSCopyRecord, policies []object, proof nativeRestoreFenceProof) error {
-	if len(policies) != 2 || len(proof.epochs) != 2 {
+	receipts := r.stopFenceReceipts()
+	if len(policies) != len(receipts) || len(proof.epochs) != len(receipts) {
 		return errRustFSCopy
 	}
-	receipts := [...]benchmarkFenceReceipt{r.ShutdownFence, r.ConsumerFence}
 	for i, policy := range policies {
 		name := text(policy, "metadata", "name")
 		epoch, err := observeBenchmarkReferenceFence(ctx, c, policy, receipts[i])

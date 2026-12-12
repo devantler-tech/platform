@@ -22,8 +22,14 @@ func runRustFSCopy(ctx context.Context, c client, run, source string, input rust
 		if _, err := c.beginRustFSCopy(ctx, prep, run, source); err != nil {
 			return err
 		}
-	} else if err := c.rebindRustFSCopyAttempt(ctx, input, run, source, false); err != nil {
-		return err
+	} else {
+		complete, err := c.confirmRustFSCopyCompletion(ctx, input, source, false)
+		if err != nil || complete {
+			return err
+		}
+		if err := c.rebindRustFSCopyAttempt(ctx, input, run, source, false); err != nil {
+			return err
+		}
 	}
 	for range 30 {
 		cm, err := c.get(ctx, "configmap", "longhorn-system", rustFSCopyJournalName, false)
@@ -118,6 +124,8 @@ func (c client) advanceRustFSCopyOperation(ctx context.Context, cm object, recor
 		return c.retireRustFSCopyWorker(ctx, cm, record)
 	case "activation-requested", "v2-start-requested":
 		return c.rustFSCopyActivationStep(ctx, cm, record)
+	case "v2-verified":
+		return c.exposeRustFSVerifiedV2(ctx, cm, record)
 	}
 	return errRustFSCopy
 }

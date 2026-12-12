@@ -51,6 +51,11 @@ func TestRustFSCopyResumeRecordsTheExistingPostShutdownPod(t *testing.T) {
 			binding := benchmarkDenyBinding(fence, r.ConsumerFence.PolicyUID)
 			valueObject(policy, "metadata")["uid"], valueObject(policy, "metadata")["resourceVersion"] = r.ConsumerFence.PolicyUID, "42"
 			valueObject(binding, "metadata")["uid"], valueObject(binding, "metadata")["resourceVersion"] = r.ConsumerFence.BindingUID, "43"
+			pvPolicy := rustFSVolumeAliasFence(r)
+			pvFence := text(pvPolicy, "metadata", "name")
+			pvBinding := benchmarkDenyBinding(pvFence, r.PVFence.PolicyUID)
+			valueObject(pvPolicy, "metadata")["uid"], valueObject(pvPolicy, "metadata")["resourceVersion"] = r.PVFence.PolicyUID, "44"
+			valueObject(pvBinding, "metadata")["uid"], valueObject(pvBinding, "metadata")["resourceVersion"] = r.PVFence.BindingUID, "45"
 			record, err := json.Marshal(r)
 			if err != nil {
 				t.Fatal(err)
@@ -69,6 +74,8 @@ func TestRustFSCopyResumeRecordsTheExistingPostShutdownPod(t *testing.T) {
 				"get pods --output=json --namespace=ate-system":                                                         {"items": consumers},
 				"get configmap " + rustFSCopyJournalName + " --output=json --namespace=longhorn-system":                 journal,
 			}
+			reads["get "+reclaimPolicyKind+" "+pvFence+" --output=json"] = pvPolicy
+			reads["get "+reclaimBindingKind+" "+pvFence+" --output=json"] = pvBinding
 			writes := 0
 			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
 				if program == "git" {
@@ -186,7 +193,7 @@ func TestRustFSEarlyRestoreRecoversOnlyAnIntendedMarker(t *testing.T) {
 			_, r, _ := rustFSUnreceiptedCopyFixture(t)
 			r.Phase, r.Marker = phase, benchmarkResource{}
 			r.MarkerTime, r.StopRequested, r.Exited = 0, 0, 0
-			r.ShutdownFence, r.ConsumerFence = benchmarkFenceReceipt{}, benchmarkFenceReceipt{}
+			r.ShutdownFence, r.ConsumerFence, r.PVFence = benchmarkFenceReceipt{}, benchmarkFenceReceipt{}, benchmarkFenceReceipt{}
 			pod, err := rustFSMutationMarkerPod(r.Stage, r.Original, r.Run, r.Source)
 			if err != nil {
 				t.Fatal(err)
