@@ -1,12 +1,16 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
 
-func TestCorootApplicationCutoverJournalCannotSkipStorageAndPeerProof(t *testing.T) {
+func corootApplicationCutoverPlanFixture(t *testing.T) corootApplicationCutoverRecord {
+	t.Helper()
 	binding, _, _, _ := corootApplicationRebindFixture(t)
 	ns := corootApplicationNamespace
 	stage := binding.Stage
@@ -16,12 +20,17 @@ func TestCorootApplicationCutoverJournalCannotSkipStorageAndPeerProof(t *testing
 		t.Fatal(err)
 	}
 	stage.Confirmation = digest
-	plan := corootApplicationCutoverRecord{Run: binding.Run, Source: binding.Source, AttemptRun: binding.Run, AttemptSource: binding.Source,
+	return corootApplicationCutoverRecord{Run: binding.Run, Source: binding.Source, AttemptRun: binding.Run, AttemptSource: binding.Source,
 		Phase: "planned", Executor: "coroot-storage-executor", Stage: stage, Owner: binding.Owner,
 		Peer: benchmarkResource{Name: corootApplication + "-1", Namespace: ns, UID: rustFSFixtureUID(62)},
 		Process: corootClickHouseProcess{Container: "containerd://" + strings.Repeat("a", 64),
 			StartedAt: "2026-12-12T18:00:00Z"},
 	}
+}
+
+func TestCorootApplicationCutoverJournalCannotSkipStorageAndPeerProof(t *testing.T) {
+	plan := corootApplicationCutoverPlanFixture(t)
+	ns, stage := corootApplicationNamespace, plan.Stage
 	fenced := plan
 	fenced.Phase = "fences-ready"
 	fenced.PodFence = benchmarkFenceReceipt{PolicyUID: rustFSFixtureUID(63), BindingUID: rustFSFixtureUID(64)}
@@ -88,5 +97,92 @@ func TestCorootApplicationCutoverJournalCannotSkipStorageAndPeerProof(t *testing
 	}
 	if _, err := readCorootApplicationCutoverRecord(cm, 1); err == nil {
 		t.Fatal("the record for one ordinal was accepted for its peer")
+	}
+}
+
+func TestCorootApplicationCutoverJournalRequiresNativeCompareAndSwap(t *testing.T) {
+	plan := corootApplicationCutoverPlanFixture(t)
+	next := plan
+	next.Phase = "fences-ready"
+	next.PodFence = benchmarkFenceReceipt{PolicyUID: rustFSFixtureUID(63), BindingUID: rustFSFixtureUID(64)}
+	next.ClaimFence = benchmarkFenceReceipt{PolicyUID: rustFSFixtureUID(65), BindingUID: rustFSFixtureUID(66)}
+	for _, trial := range []struct {
+		name                string
+		stale, replaceUID   bool
+		conflict, lostReply bool
+		wantPatches         int
+	}{
+		{name: "committed and read back", wantPatches: 1},
+		{name: "changed plan", stale: true},
+		{name: "different receipt UID", replaceUID: true},
+		{name: "resourceVersion conflict", conflict: true, wantPatches: 1},
+		{name: "write missing from readback", lostReply: true, wantPatches: 1},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			uid, otherUID := rustFSFixtureUID(77), rustFSFixtureUID(78)
+			var cm object
+			patches := 0
+			fake := client{context: "admin@prod", run: func(_ context.Context, input []byte, executable string, args ...string) ([]byte, error) {
+				if executable == "git" {
+					return []byte(plan.Source + "\trefs/heads/main\n"), nil
+				}
+				if executable != "kubectl" || len(args) < 3 {
+					t.Fatalf("unexpected command %s %v", executable, args)
+				}
+				switch {
+				case slices.Contains(args, "create"):
+					if cm != nil || json.Unmarshal(input, &cm) != nil {
+						t.Fatalf("unexpected journal creation: %s", input)
+					}
+					metadata := valueObject(cm, "metadata")
+					metadata["uid"], metadata["resourceVersion"] = uid, "8"
+					return json.Marshal(cm)
+				case slices.Contains(args, "get"):
+					return json.Marshal(cm)
+				case slices.Contains(args, "patch"):
+					patches++
+					var changes []object
+					if json.Unmarshal(input, &changes) != nil || len(changes) != 4 ||
+						text(changes[0], "path") != "/metadata/uid" || text(changes[0], "value") != uid ||
+						text(changes[1], "path") != "/metadata/resourceVersion" || text(changes[1], "value") != "8" ||
+						text(changes[2], "path") != "/data/record" || text(changes[2], "op") != "test" ||
+						text(changes[2], "value") != text(cm, "data", "record") ||
+						text(changes[3], "path") != "/data/record" || text(changes[3], "op") != "replace" {
+						t.Fatalf("the journal advance was not conditional: %s", input)
+					}
+					if trial.conflict {
+						return nil, errors.New("resourceVersion changed")
+					}
+					if !trial.lostReply {
+						valueObject(cm, "data")["record"] = text(changes[3], "value")
+						valueObject(cm, "metadata")["resourceVersion"] = "9"
+					}
+					return nil, nil
+				default:
+					t.Fatalf("unexpected journal operation: %v", args)
+					return nil, nil
+				}
+			}}
+			journal, err := beginCorootApplicationCutoverJournal(t.Context(), fake, plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if trial.replaceUID {
+				valueObject(cm, "metadata")["uid"] = otherUID
+			}
+			if trial.stale {
+				current, err := json.Marshal(next)
+				if err != nil {
+					t.Fatal(err)
+				}
+				valueObject(cm, "data")["record"] = string(current)
+			}
+			err = journal.advance(t.Context(), next)
+			wantSuccess := !trial.stale && !trial.replaceUID && !trial.conflict && !trial.lostReply
+			if (err == nil) != wantSuccess || patches != trial.wantPatches ||
+				(wantSuccess && journal.record != next || !wantSuccess && journal.record != plan) {
+				t.Fatalf("journal advance error=%v, patches=%d, phase=%s", err, patches, journal.record.Phase)
+			}
+		})
 	}
 }
