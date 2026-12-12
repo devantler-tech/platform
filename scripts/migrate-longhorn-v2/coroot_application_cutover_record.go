@@ -29,7 +29,8 @@ var corootApplicationCutoverPhases = [...]string{
 	"fences-ready", "eviction-requested", "original-stopped",
 	"copy-policy-created", "copy-gate-created", "copy-pod-created", "copy-permitted", "copy-verified",
 	"copy-retired", "release-requested", "storage-released",
-	"replacement-requested", "replacement-created", "destination-bound", "serving-v2",
+	"replacement-requested", "replacement-created", "destination-bound", "activation-requested",
+	"activation-released", "replacement-verified", "serving-v2",
 }
 
 func (r corootApplicationCutoverRecord) name() string {
@@ -94,7 +95,7 @@ func (r corootApplicationCutoverRecord) valid() bool {
 		{"copy-policy-created", corootApplicationCopyIsolation.Prefix + r.Run, r.CopyPolicy},
 		{"copy-gate-created", corootApplicationCopyGatePrefix + r.Run, r.CopyGate},
 		{"replacement-created", member.Source.Claim, r.Replacement},
-		{"serving-v2", member.Pod.Name, r.Serving},
+		{"replacement-verified", member.Pod.Name, r.Serving},
 	} {
 		if reached(receipt.phase) {
 			if seen[receipt.id.UID] || !stageResourceMatches(receipt.id, receipt.name, corootApplicationNamespace) {
@@ -145,7 +146,7 @@ func (r corootApplicationCutoverRecord) canAdvance(next corootApplicationCutover
 		r.Checksum = next.Checksum
 	case "replacement-created":
 		r.Replacement = next.Replacement
-	case "serving-v2":
+	case "replacement-verified":
 		r.Serving = next.Serving
 	}
 	r.Phase, r.Creating = next.Phase, ""

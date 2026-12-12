@@ -86,13 +86,19 @@ func TestCorootApplicationCutoverJournalCannotSkipStorageAndPeerProof(t *testing
 	replacement.Replacement = benchmarkResource{Name: stage.Before.Members[0].Source.Claim, Namespace: ns, UID: rustFSFixtureUID(70)}
 	bound := replacement
 	bound.Phase = "destination-bound"
-	serving := bound
+	activating := bound
+	activating.Phase = "activation-requested"
+	activated := activating
+	activated.Phase = "activation-released"
+	verified := activated
+	verified.Phase = "replacement-verified"
+	verified.Serving = benchmarkResource{Name: corootApplication + "-0", Namespace: ns, UID: rustFSFixtureUID(71)}
+	serving := verified
 	serving.Phase = "serving-v2"
-	serving.Serving = benchmarkResource{Name: corootApplication + "-0", Namespace: ns, UID: rustFSFixtureUID(71)}
 	sequence := []corootApplicationCutoverRecord{plan, podPolicyIntent, podPolicy, podBindingIntent, podBound,
 		claimPolicyIntent, claimPolicy, claimBindingIntent, claimBound, fenced,
 		evicting, stopped, policyIntent, isolated, gateIntent, held, podIntent, copying, permitted, copied,
-		retired, releasing, released, requested, replacement, bound, serving}
+		retired, releasing, released, requested, replacement, bound, activating, activated, verified, serving}
 	for i := 1; i < len(sequence); i++ {
 		if !sequence[i-1].canAdvance(sequence[i]) {
 			t.Fatalf("the verified %s phase could not advance to %s", sequence[i-1].Phase, sequence[i].Phase)
@@ -118,7 +124,7 @@ func TestCorootApplicationCutoverJournalCannotSkipStorageAndPeerProof(t *testing
 	}
 	changed = serving
 	changed.Replacement.UID = stage.Before.Members[0].Source.ClaimUID
-	if bound.canAdvance(changed) {
+	if verified.canAdvance(changed) {
 		t.Fatal("the original provider claim was accepted as the V2 replacement")
 	}
 	raw, err := json.Marshal(copied)

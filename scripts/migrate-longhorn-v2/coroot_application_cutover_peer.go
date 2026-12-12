@@ -62,6 +62,13 @@ func (j corootApplicationCutoverJournal) verifyServingPeer(ctx context.Context, 
 	} else if err := j.verifyEarlierV2Peer(ctx, ordinal, disks); err != nil {
 		return err
 	}
+	if r.Serving.UID != "" {
+		if !corootApplicationCutoverControllerMatches(controller, r, 2) ||
+			!verifyCorootApplicationEndpoints(ctx, j.client, sources.Service, r.Serving, r.Peer) {
+			return errCorootApplicationPeer
+		}
+		return nil
+	}
 	selected := sources.Members[r.Stage.Ordinal].Pod
 	if !verifyCorootApplicationEndpoints(ctx, j.client, sources.Service, selected, r.Peer) &&
 		!verifyCorootApplicationPeerEndpoint(ctx, j.client, sources.Service, r.Peer, selected) {

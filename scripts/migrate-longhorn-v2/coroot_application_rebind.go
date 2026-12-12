@@ -66,16 +66,9 @@ func (r corootApplicationRebind) step(original, destination, backend, replacemen
 	if !r.releasedStorage(original, destination, backend) {
 		return false, nil, errCorootApplicationRebind
 	}
-	old := r.Stage.Before.Members[r.Stage.Ordinal].Source
-	id, desired := benchmarkIdentity(replacement), r.desiredClaim()
+	id := benchmarkIdentity(replacement)
 	phase := text(replacement, "status", "phase")
-	if !recoveredNativeObject(replacement, "v1", "PersistentVolumeClaim", corootApplicationNamespace) ||
-		id.Name != old.Claim || id.UID == old.ClaimUID || id.UID == r.Stage.Claim.UID ||
-		(phase != "Pending" && phase != "Bound") ||
-		!reflect.DeepEqual(value(replacement, "spec"), value(desired, "spec")) ||
-		!reflect.DeepEqual(value(replacement, "metadata", "ownerReferences"), value(desired, "metadata", "ownerReferences")) ||
-		text(replacement, "metadata", "annotations", corootApplicationCopyOwner) != r.Run+":"+r.Source ||
-		text(replacement, "metadata", "labels", "velero.io/exclude-from-backup") == "true" {
+	if (phase != "Pending" && phase != "Bound") || !r.matchesReplacementClaim(replacement) {
 		return false, nil, errCorootApplicationRebind
 	}
 	if keeperRetainedPVBinding(destination, r.Stage.PV, id, "longhorn-v2", "driver.longhorn.io", r.Stage.Volume.Name) {
@@ -92,4 +85,15 @@ func (r corootApplicationRebind) step(original, destination, backend, replacemen
 			"apiVersion": "v1", "kind": "PersistentVolumeClaim", "name": id.Name, "namespace": id.Namespace, "uid": id.UID,
 		}},
 	}, nil
+}
+
+func (r corootApplicationRebind) matchesReplacementClaim(claim object) bool {
+	old := r.Stage.Before.Members[r.Stage.Ordinal].Source
+	id, desired := benchmarkIdentity(claim), r.desiredClaim()
+	return recoveredNativeObject(claim, "v1", "PersistentVolumeClaim", corootApplicationNamespace) &&
+		id.Name == old.Claim && id.UID != old.ClaimUID && id.UID != r.Stage.Claim.UID &&
+		reflect.DeepEqual(value(claim, "spec"), value(desired, "spec")) &&
+		reflect.DeepEqual(value(claim, "metadata", "ownerReferences"), value(desired, "metadata", "ownerReferences")) &&
+		text(claim, "metadata", "annotations", corootApplicationCopyOwner) == r.Run+":"+r.Source &&
+		text(claim, "metadata", "labels", "velero.io/exclude-from-backup") != "true"
 }
