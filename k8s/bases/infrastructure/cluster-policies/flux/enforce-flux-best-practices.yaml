@@ -68,15 +68,18 @@ spec:
       expression: >-
         object.metadata.name == 'github-config' &&
         object.metadata.?namespace.orValue('') == 'github-config'
-    # The leaf health signal (platform#6269) applies one inert ConfigMap and
-    # exists to health-check objects other layers own through spec.healthChecks,
-    # which Flux ignores when wait is true. It may set wait: false only for this
-    # namespace and only while it names at least one health check. Accept the
-    # two identities during the ownership handoff so a rollback can still
-    # restore the previous health check.
+    # These independent operational checks use spec.healthChecks to observe
+    # resources other layers own. Flux ignores that list when wait is true.
+    # Keep the older identities admissible for rollback.
     - name: isPlatformHealth
       expression: >-
-        object.metadata.name in ['platform-health', 'apps-platform-health'] &&
+        (object.metadata.name in ['platform-health', 'apps-platform-health'] ||
+          (object.metadata.name == 'apps-operations' &&
+            object.spec.?path.orValue('').matches('^providers/[a-z0-9][a-z0-9-]*/apps/operations$') &&
+            object.spec.?sourceRef.?kind.orValue('') == 'OCIRepository' &&
+            object.spec.?sourceRef.?name.orValue('') == 'flux-system' &&
+            object.spec.?sourceRef.?namespace.orValue('flux-system') == 'flux-system' &&
+            object.metadata.?annotations[?'ksail.devantler.tech/reconcile-exclude'].orValue('') == 'true')) &&
         object.metadata.?namespace.orValue('') == 'flux-system' &&
         size(object.spec.?healthChecks.orValue([])) > 0
     - name: installRetries
