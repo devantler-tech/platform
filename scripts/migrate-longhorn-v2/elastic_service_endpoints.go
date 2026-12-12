@@ -28,9 +28,9 @@ type elasticServiceRoute struct {
 	Family, Ports string
 }
 
-// Keep requiring the affected backends captured while the worker was fenced
-// and before eviction. The current EndpointSlices alone lose that evidence
-// when an evicted Pod's endpoint is removed.
+// Keep requiring ready peers for the routes captured before eviction. Every
+// currently affected route must belong to that record, which survives removal
+// of the target Pod's EndpointSlice entry.
 func verifyElasticServiceEndpoints(e elasticEvacuation, nodes map[string]object) error {
 	target := e.Target
 	raw := text(nodes[target.Node], "metadata", "annotations", elasticServiceBaselineAnnotation)
@@ -42,10 +42,14 @@ func verifyElasticServiceEndpoints(e elasticEvacuation, nodes map[string]object)
 	if err != nil {
 		return err
 	}
+	recorded := make(map[elasticServiceRoute]bool, len(baseline.Routes))
 	for _, route := range baseline.Routes {
-		affected[route] = true
+		recorded[route] = true
 	}
-	return verifyElasticServiceRoutes(affected, remaining)
+	if err := verifyElasticServiceRoutes(affected, recorded); err != nil {
+		return err
+	}
+	return verifyElasticServiceRoutes(recorded, remaining)
 }
 
 func decodeElasticServiceBaseline(raw string, target elasticEvacuationTarget) (elasticServiceBaseline, error) {

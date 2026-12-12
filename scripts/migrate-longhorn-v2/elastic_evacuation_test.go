@@ -76,6 +76,22 @@ func TestElasticEvacuationRequiresBothFencesAndThreeCopies(t *testing.T) {
 			disk := valueObject(uniqueOpenBaoObject(e.Storage.storageNodes, e.Target.Node), "status", "diskStatus", "raw")
 			disk["scheduledReplica"] = object{"pending-replica": float64(1)}
 		},
+		"inactive replica references retiring disk": func(e *elasticEvacuation) {
+			disk := uniqueOpenBaoObject(e.Storage.storageNodes, e.Target.Node)
+			replica := resource("inactive-on-retiring-disk")
+			replica["spec"] = object{
+				"dataEngine": "v2", "active": false,
+				"volumeName": text(e.Storage.volumes[0], "metadata", "name"),
+				"diskID":     text(disk, "status", "diskStatus", "raw", "diskUUID"),
+			}
+			e.Storage.replicas = append(e.Storage.replicas, replica)
+		},
+		"duplicate retiring disk identity": func(e *elasticEvacuation) {
+			storage := uniqueOpenBaoObject(e.Storage.storageNodes, e.Target.Node)
+			disks := valueObject(storage, "spec", "disks")
+			statuses := valueObject(storage, "status", "diskStatus")
+			disks["duplicate"], statuses["duplicate"] = disks["raw"], statuses["raw"]
+		},
 		"unreported scheduled backing image": func(e *elasticEvacuation) {
 			disk := valueObject(uniqueOpenBaoObject(e.Storage.storageNodes, e.Target.Node), "status", "diskStatus", "raw")
 			disk["scheduledBackingImage"] = object{"pending-backing-image": float64(1)}
@@ -279,7 +295,7 @@ func TestElasticEvacuationKeepsAReadyEndpointForServicesOnTheTarget(t *testing.T
 		"different service UID", "foreign manager", "different address family", "different port", "stale peer IP",
 		"nonserving endpoint", "unready pod", "peer cordoned", "external local policy", "missing endpoint inventory",
 		"missing baseline", "foreign baseline", "only replacement", "replacement pending", "all endpoints removed",
-		"service replaced", "unrelated idle service",
+		"service replaced", "unrelated idle service", "unrecorded route with a ready peer",
 	} {
 		t.Run(fault, func(t *testing.T) {
 			e := elasticEvacuationFixture()
@@ -316,6 +332,17 @@ func TestElasticEvacuationKeepsAReadyEndpointForServicesOnTheTarget(t *testing.T
 			offTarget := makeEndpoint(peer)
 			first, second := makeSlice("agent-original", makeEndpoint(original)), makeSlice("agent-peer", offTarget)
 			e.DaemonSets, e.Storage.pods, e.Services, e.EndpointSlices = []object{daemon}, []object{original, peer}, []object{svc}, []object{first, second}
+			if fault != "unrecorded route with a ready peer" && fault != "internal node-local service" && fault != "internal local service with an external IP" {
+				nodes, err := indexed(e.Storage.nodes)
+				if err != nil {
+					t.Fatal(err)
+				}
+				baseline, err := captureElasticServiceBaseline(e, nodes)
+				if err != nil {
+					t.Fatal(err)
+				}
+				valueObject(e.Storage.nodes[0], "metadata", "annotations")[elasticServiceBaselineAnnotation] = baseline
+			}
 			switch fault {
 			case "internal node-local service", "internal local service with an external IP":
 				svc["spec"] = object{"type": "ClusterIP", "clusterIP": "192.0.2.10", "internalTrafficPolicy": "Local"}
@@ -353,15 +380,6 @@ func TestElasticEvacuationKeepsAReadyEndpointForServicesOnTheTarget(t *testing.T
 				foreign.Target.Ownership = "other-evacuation"
 				setElasticServiceBaseline(foreign, []elasticServiceRoute{})
 			case "only replacement", "replacement pending", "all endpoints removed", "service replaced", "unrelated idle service":
-				nodes, err := indexed(e.Storage.nodes)
-				if err != nil {
-					t.Fatal(err)
-				}
-				baseline, err := captureElasticServiceBaseline(e, nodes)
-				if err != nil {
-					t.Fatal(err)
-				}
-				valueObject(e.Storage.nodes[0], "metadata", "annotations")[elasticServiceBaselineAnnotation] = baseline
 				e.Storage.pods, e.EndpointSlices = []object{peer}, []object{second}
 				switch fault {
 				case "replacement pending":

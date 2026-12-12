@@ -40,7 +40,7 @@ func verifyElasticEvacuation(observed elasticEvacuation) error {
 		return errors.New("the elastic evacuation target identity is incomplete")
 	}
 	s := observed.Storage
-	if s.orphans == nil || s.pods == nil || observed.Frontends == nil || observed.Shards == nil ||
+	if s.replicas == nil || s.orphans == nil || s.pods == nil || observed.Frontends == nil || observed.Shards == nil ||
 		observed.ShardGroups == nil || observed.CSIAttachments == nil ||
 		observed.LonghornAttachments == nil || observed.DaemonSets == nil || observed.InstanceManagers == nil {
 		return errors.New("the elastic removal inventory is incomplete")
@@ -51,8 +51,8 @@ func verifyElasticEvacuation(observed elasticEvacuation) error {
 	if nodeErr != nil || storageErr != nil || !elasticWorkerFenced(node, longhorn, target, group[2]) {
 		return errors.New("the same Ready elastic worker must retain both scheduling fences")
 	}
-	if !elasticNodeDiskScheduleEmpty(longhorn) {
-		return errors.New("every retiring disk must report an empty replica and backing image schedule")
+	if !elasticNodeDisksEmpty(longhorn, s.replicas) {
+		return errors.New("every retiring disk must report an empty schedule and have no replica references")
 	}
 	for name, peer := range nodes {
 		if name == target.Node {
@@ -155,15 +155,23 @@ func elasticWorkerFenced(node, longhorn object, target elasticEvacuationTarget, 
 	return rawDisk
 }
 
-func elasticNodeDiskScheduleEmpty(node object) bool {
+func elasticNodeDisksEmpty(node object, replicas []object) bool {
 	disks := valueObject(node, "spec", "disks")
 	statuses := valueObject(node, "status", "diskStatus")
 	if len(disks) == 0 || len(disks) != len(statuses) {
 		return false
 	}
+	retiringDisks := make(map[string]bool, len(disks))
 	for name := range disks {
 		status := valueObject(statuses, name)
-		if !isolationUID.MatchString(text(status, "diskUUID")) || !elasticDiskScheduleEmpty(status) {
+		id := text(status, "diskUUID")
+		if !isolationUID.MatchString(id) || retiringDisks[id] || !elasticDiskScheduleEmpty(status) {
+			return false
+		}
+		retiringDisks[id] = true
+	}
+	for _, replica := range replicas {
+		if retiringDisks[text(replica, "spec", "diskID")] {
 			return false
 		}
 	}
