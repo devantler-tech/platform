@@ -19,12 +19,23 @@ var (
 	rustFSForwardPort  = regexp.MustCompile(`^Forwarding from 127\.0\.0\.1:([1-9][0-9]{0,4}) -> 9000$`)
 )
 
-func withRustFSPodForward(ctx context.Context, pod benchmarkResource, probe func(context.Context, string) error) error {
-	if pod.Namespace != rustFSNamespace || !isolationUID.MatchString(pod.UID) || !kubeName.MatchString(pod.Name) {
+func (c client) verifyRustFSProbePod(ctx context.Context, pod benchmarkResource) error {
+	if c.context != "admin@prod" || !stageResourceMatches(pod, pod.Name, rustFSNamespace) || !kubeName.MatchString(pod.Name) {
 		return errRustFSReadiness
 	}
+	actual, err := c.get(ctx, "pod", rustFSNamespace, pod.Name, false)
+	if err != nil || !recoveredNativeObject(actual, "v1", "Pod", rustFSNamespace) || benchmarkIdentity(actual) != pod {
+		return errRustFSReadiness
+	}
+	return nil
+}
+
+func (c client) withRustFSPodForward(ctx context.Context, pod benchmarkResource, probe func(context.Context, string) error) error {
 	ctx, cancel := context.WithTimeout(ctx, 22*time.Second)
 	defer cancel()
+	if err := c.verifyRustFSProbePod(ctx, pod); err != nil {
+		return err
+	}
 	cmd := exec.CommandContext(ctx, "kubectl", "--context=admin@prod", "--request-timeout=12s",
 		"--namespace="+rustFSNamespace, "port-forward", "--address=127.0.0.1", "pod/"+pod.Name, ":9000")
 	stdout, err := cmd.StdoutPipe()
@@ -44,7 +55,13 @@ func withRustFSPodForward(ctx context.Context, pod benchmarkResource, probe func
 	for scanner.Scan() {
 		match := rustFSForwardPort.FindStringSubmatch(scanner.Text())
 		if len(match) == 2 {
-			return probe(ctx, "http://127.0.0.1:"+match[1])
+			if err := c.verifyRustFSProbePod(ctx, pod); err != nil {
+				return err
+			}
+			if err := probe(ctx, "http://127.0.0.1:"+match[1]); err != nil {
+				return err
+			}
+			return c.verifyRustFSProbePod(ctx, pod)
 		}
 	}
 	return errRustFSReadiness

@@ -48,7 +48,7 @@ func (c client) readRustFSObjectStore(ctx context.Context, pod benchmarkResource
 	if err != nil {
 		return err
 	}
-	if err := withRustFSPodForward(ctx, pod, func(ctx context.Context, address string) error {
+	if err := c.withRustFSPodForward(ctx, pod, func(ctx context.Context, address string) error {
 		if err := verifyRustFSReadinessHTTP(ctx, address); err != nil {
 			return err
 		}

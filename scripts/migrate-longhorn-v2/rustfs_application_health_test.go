@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -8,7 +10,25 @@ import (
 	"testing"
 )
 
+func TestRustFSProbeRejectsAReplacementPodUnderTheSameName(t *testing.T) {
+	const name = "rustfs-fixture"
+	requested := benchmarkResource{Name: name, Namespace: rustFSNamespace, UID: rustFSFixtureUID(9)}
+	for _, uid := range []int{9, 10} {
+		c := client{context: "admin@prod", run: func(_ context.Context, payload []byte, program string, args ...string) ([]byte, error) {
+			if payload != nil || program != "kubectl" || len(args) < 5 || args[2] != "get" || args[3] != "pod" || args[4] != name {
+				t.Fatalf("unexpected native pod request: %s %v", program, args)
+			}
+			return json.Marshal(rustFSObject("v1", "Pod", rustFSNamespace, name, uid, nil, nil))
+		}}
+		if err := c.verifyRustFSProbePod(t.Context(), requested); (err == nil) != (uid == 9) {
+			t.Fatalf("native probe accepted the wrong Pod identity: %v", err)
+		}
+	}
+}
+
 func TestRustFSReadinessRequiresTheNativeResponse(t *testing.T) {
+	const exact = `{"ready":true}`
+	padded := exact + strings.Repeat(" ", (16<<10)-len(exact))
 	tests := []struct {
 		name   string
 		status int
@@ -23,7 +43,8 @@ func TestRustFSReadinessRequiresTheNativeResponse(t *testing.T) {
 		{"trailing data", http.StatusOK, `{"ready":true}{}`, false},
 		{"login page", http.StatusOK, `<html>Login</html>`, false},
 		{"redirect", http.StatusFound, `{"ready":true}`, false},
-		{"oversized", http.StatusOK, `{"ready":true,"padding":"` + strings.Repeat("x", 17000) + `"}`, false},
+		{"exactly at the body limit", http.StatusOK, padded, true},
+		{"one byte over the body limit", http.StatusOK, padded + " ", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
