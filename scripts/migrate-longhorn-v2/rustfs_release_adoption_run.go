@@ -118,7 +118,7 @@ func rustFSAdoptedRelease(live object, r rustFSCopyRecord, renderers, original [
 }
 
 func rustFSAdoptedClaim(claim object, stage rustFSStageRecord) bool {
-	copy := maps.Clone(claim)
+	stagedShape := maps.Clone(claim)
 	labels := maps.Clone(valueObject(claim, "metadata", "labels"))
 	if excluded := labels[rustFSBackupExclude]; excluded != nil && excluded != "true" {
 		return false
@@ -130,8 +130,8 @@ func rustFSAdoptedClaim(claim object, stage rustFSStageRecord) bool {
 	labels[rustFSBackupExclude] = "true"
 	metadata := maps.Clone(valueObject(claim, "metadata"))
 	metadata["labels"] = labels
-	copy["metadata"] = metadata
-	return benchmarkIdentity(claim) == stage.Claim && matchesRustFSStageClaim(copy, stage)
+	stagedShape["metadata"] = metadata
+	return benchmarkIdentity(claim) == stage.Claim && matchesRustFSStageClaim(stagedShape, stage)
 }
 
 func (c client) enrollRustFSAdoptedBackup(ctx context.Context, r rustFSCopyRecord, source, digest string) error {
