@@ -1,10 +1,78 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestRustFSRechecksNativeDiskRegistration(t *testing.T) {
+	storage := cnpgStorageEnvironment{Activation: benchmarkResource{UID: rustFSFixtureUID(25)}}
+	var nodes []object
+	for i, selection := range temporaryV2Selections {
+		name := "test-node-" + selection
+		node := rustFSObject("longhorn.io/v1beta2", "Node", "longhorn-system", name, i+30, nil, nil)
+		metadata := valueObject(node, "metadata")
+		disk := cnpgRecoveryDiskBinding{Node: name, Selection: selection, NodeUID: benchmarkIdentity(node).UID,
+			DiskUUID: rustFSFixtureUID(i + 40), InstanceManager: "instance-manager-v2"}
+		metadata["annotations"] = object{temporaryActivationOwner: storage.Activation.UID}
+		metadata["labels"] = object{migrationEnabledLabel: "true"}
+		node["spec"] = object{"allowScheduling": true, "evictionRequested": false, "disks": blockDisksFor(temporaryRawID(selection))}
+		node["status"] = object{"diskStatus": object{"longhorn-v2": object{
+			"diskUUID": disk.DiskUUID, "instanceManagerName": disk.InstanceManager,
+			"conditions": []any{object{"type": "Ready", "status": "True"}},
+		}}}
+		nodes = append(nodes, node)
+		storage.Disks = append(storage.Disks, disk)
+	}
+	c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+		if program != "kubectl" || data != nil || strings.Join(args[2:], " ") != "get nodes.longhorn.io --output=json --namespace=longhorn-system" {
+			t.Fatalf("unexpected command: %s %v", program, args)
+		}
+		return json.Marshal(object{"items": nodes})
+	}}
+	if err := c.verifyRustFSRegisteredDisks(t.Context(), storage); err != nil {
+		t.Fatal(err)
+	}
+	delete(valueObject(nodes[0], "spec", "disks"), "longhorn-v2")
+	if err := c.verifyRustFSRegisteredDisks(t.Context(), storage); err == nil {
+		t.Fatal("a stale Replica disk ID must not replace a live registration")
+	}
+}
+
+func TestRustFSTerminalCannotConfirmADeletedOriginalFence(t *testing.T) {
+	_, r := rustFSActivationFixture(t)
+	r.RetainedClaimFence = benchmarkFenceReceipt{PolicyUID: rustFSFixtureUID(30), BindingUID: rustFSFixtureUID(31)}
+	policy := rustFSRetainedClaimFence(r)
+	metadata := valueObject(policy, "metadata")
+	metadata["uid"], metadata["resourceVersion"] = r.RetainedClaimFence.PolicyUID, "41"
+	bindingChecked := false
+	source := strings.Repeat("c", 40)
+	c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+		if program == "git" {
+			return []byte(source + "\trefs/heads/main\n"), nil
+		}
+		if program != "kubectl" || data != nil {
+			t.Fatalf("unexpected command: %s %v", program, args)
+		}
+		name := text(policy, "metadata", "name")
+		switch strings.Join(args[2:], " ") {
+		case "get " + reclaimPolicyKind + " " + name + " --output=json":
+			return json.Marshal(policy)
+		case "get " + reclaimBindingKind + " " + name + " --output=json":
+			bindingChecked = true
+			return nil, errRustFSCopy
+		default:
+			t.Fatalf("completion continued past the missing original fence: %v", args)
+			return nil, nil
+		}
+	}}
+	if err := c.confirmRustFSV2Serving(t.Context(), r, source); err == nil || !bindingChecked {
+		t.Fatalf("missing binding must block completion: checked=%t, error=%v", bindingChecked, err)
+	}
+}
 
 func TestRustFSRepointPreservesTheStoppedWriterBoundary(t *testing.T) {
 	tests := []struct {

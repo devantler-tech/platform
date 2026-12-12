@@ -12,7 +12,7 @@ type rustFSV2Serving struct {
 	Process                               rustFSProcess
 }
 
-func (c client) proveRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, disks []cnpgRecoveryDiskBinding) (rustFSV2Serving, error) {
+func (c client) proveRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, storage cnpgStorageEnvironment) (rustFSV2Serving, error) {
 	var zero rustFSV2Serving
 	if c.context != "admin@prod" || !r.valid() || (r.Phase != "v2-start-requested" && r.Phase != "v2-verified") {
 		return zero, errRustFSCopy
@@ -20,7 +20,7 @@ func (c client) proveRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, di
 	if err := sourceCurrent(ctx, c.run, r.AttemptSource); err != nil {
 		return zero, err
 	}
-	before, err := c.readRustFSV2Serving(ctx, r, disks, false)
+	before, err := c.readRustFSV2Serving(ctx, r, storage, false)
 	if err != nil {
 		return zero, err
 	}
@@ -28,7 +28,7 @@ func (c client) proveRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, di
 	if err != nil || witness != r.ObjectWitness {
 		return zero, errors.Join(err, errRustFSObjectStore)
 	}
-	after, err := c.readRustFSV2Serving(ctx, r, disks, false)
+	after, err := c.readRustFSV2Serving(ctx, r, storage, false)
 	if err != nil || after != before {
 		return zero, errors.Join(err, errRustFSCopy)
 	}
@@ -38,7 +38,7 @@ func (c client) proveRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, di
 	return after, nil
 }
 
-func (c client) readRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, disks []cnpgRecoveryDiskBinding, exposed bool) (rustFSV2Serving, error) {
+func (c client) readRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, storage cnpgStorageEnvironment, exposed bool) (rustFSV2Serving, error) {
 	var zero rustFSV2Serving
 	deployment, err := c.get(ctx, "deployment", rustFSNamespace, rustFSWorkload, false)
 	if err != nil || !rustFSActivationTemplate(deployment, r) || !rustFSDeploymentReadyFor(deployment, rustFSTarget) {
@@ -77,7 +77,7 @@ func (c client) readRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, dis
 		text(claim, "spec", "volumeName") != r.Stage.PV.Name {
 		return zero, errors.Join(err, errRustFSCopy)
 	}
-	pv, volume, err := readQualifiedV2Attachment(ctx, c, claim, node, rustFSNamespace, rustFSSize, rustFSBytes, disks, errRustFSCopy)
+	pv, volume, err := readQualifiedV2Attachment(ctx, c, claim, node, rustFSNamespace, rustFSSize, rustFSBytes, storage.Disks, errRustFSCopy)
 	if err != nil || pv != r.Stage.PV || volume != r.Stage.Volume {
 		return zero, errors.Join(err, errRustFSCopy)
 	}
@@ -97,6 +97,9 @@ func (c client) readRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, dis
 	if err := c.verifyRustFSClientRoutes(ctx, pod, exposed); err != nil {
 		return zero, err
 	}
+	if err := c.verifyRustFSRegisteredDisks(ctx, storage); err != nil {
+		return zero, err
+	}
 	if !exposed {
 		return result, c.verifyRustFSServicePaused(ctx, r)
 	}
@@ -114,4 +117,40 @@ func (c client) readRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, dis
 	}
 	result.Endpoint, result.Address = benchmarkIdentity(endpoint), address.String()
 	return result, nil
+}
+
+func (c client) verifyRustFSRegisteredDisks(ctx context.Context, storage cnpgStorageEnvironment) error {
+	if storage.Activation.UID == "" || len(storage.Disks) < 3 {
+		return errRustFSCopy
+	}
+	list, err := c.list(ctx, "nodes.longhorn.io", "longhorn-system")
+	if err != nil || !recoveredStorageInventory(list, "longhorn.io/v1beta2", "Node", "longhorn-system") {
+		return errors.Join(err, errRustFSCopy)
+	}
+	nodes, err := indexed(list)
+	if err != nil {
+		return err
+	}
+	var reserve *cnpgRecoveryDiskBinding
+	for _, disk := range storage.Disks {
+		if disk.DiskName == temporaryReserveDiskName {
+			reserve = &disk
+		}
+	}
+	for _, disk := range storage.Disks {
+		node := nodes[disk.Node]
+		registered, err := temporaryRecoveryRegistrationState(node, storage.Activation.UID, disk.Selection, reserve)
+		if err != nil || !registered || text(node, "metadata", "uid") != disk.NodeUID {
+			return errors.Join(err, errRustFSCopy)
+		}
+		name := disk.DiskName
+		if name == "" {
+			name = "longhorn-v2"
+		}
+		status := valueObject(node, "status", "diskStatus", name)
+		if !ready(status) || text(status, "diskUUID") != disk.DiskUUID || text(status, "instanceManagerName") != disk.InstanceManager {
+			return errRustFSCopy
+		}
+	}
+	return nil
 }

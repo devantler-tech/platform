@@ -31,8 +31,8 @@ func excludeRustFSRetainedClaimDryRun(policy object, r rustFSCopyRecord) {
 	})
 }
 
-func (c client) proveRustFSRetainedClaimFence(ctx context.Context, r rustFSCopyRecord, policy object) error {
-	return proveReferenceFenceOnServingAPIs(ctx, c, r.AttemptSource, r.Stage.AttemptRun, policy, r.RetainedClaimFence,
+func (c client) proveRustFSRetainedClaimFence(ctx context.Context, r rustFSCopyRecord, policy object, source string) error {
+	return proveReferenceFenceOnServingAPIs(ctx, c, source, r.Stage.AttemptRun, policy, r.RetainedClaimFence,
 		func(ctx context.Context, peer *http.Client, address *url.URL) error {
 			path := "/api/v1/namespaces/" + rustFSNamespace + "/pods"
 			name := text(policy, "metadata", "name")

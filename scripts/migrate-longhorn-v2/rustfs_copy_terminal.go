@@ -49,23 +49,31 @@ func (c client) confirmRustFSCopyCompletion(ctx context.Context, input rustFSCop
 }
 
 func (c client) confirmRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, source string) error {
+	retained := rustFSRetainedClaimFence(r)
+	if err := c.proveRustFSRetainedClaimFence(ctx, r, retained, source); err != nil {
+		return err
+	}
 	activation := temporaryV2Activation{c: c, source: source, owner: r.AttemptRun, pools: c.inventoryPools}
 	storage, err := activation.observeRecoveryStorage(ctx, nil)
 	if err != nil {
 		return err
 	}
-	return c.verifyRustFSExposedV2(ctx, r, storage.Disks)
+	if err := c.verifyRustFSExposedV2(ctx, r, storage); err != nil {
+		return err
+	}
+	_, err = observeBenchmarkReferenceFence(ctx, c, retained, r.RetainedClaimFence)
+	return err
 }
 
-func (c client) verifyRustFSExposedV2(ctx context.Context, r rustFSCopyRecord, disks []cnpgRecoveryDiskBinding) error {
-	before, err := c.readRustFSV2Serving(ctx, r, disks, true)
+func (c client) verifyRustFSExposedV2(ctx context.Context, r rustFSCopyRecord, storage cnpgStorageEnvironment) error {
+	before, err := c.readRustFSV2Serving(ctx, r, storage, true)
 	if err != nil {
 		return err
 	}
 	if err := c.verifyRustFSObjectRead(ctx, before.Pod); err != nil {
 		return err
 	}
-	after, err := c.readRustFSV2Serving(ctx, r, disks, true)
+	after, err := c.readRustFSV2Serving(ctx, r, storage, true)
 	if err != nil || after != before {
 		return errors.Join(err, errRustFSCopy)
 	}

@@ -217,7 +217,7 @@ func (c client) finishRustFSV2Replica(ctx context.Context, cm object, r rustFSCo
 			return err
 		}
 		var err error
-		serving, err = c.proveRustFSV2Serving(ctx, r, storage.Disks)
+		serving, err = c.proveRustFSV2Serving(ctx, r, storage)
 		return err
 	}); err != nil {
 		return err
@@ -245,7 +245,7 @@ func (c client) exposeRustFSVerifiedV2(ctx context.Context, cm object, r rustFSC
 		return c.advanceRustFSCopy(ctx, cm, r, next)
 	}
 	if err := waitReadyWithin(ctx, 75*time.Second, func(ctx context.Context) error {
-		return c.proveRustFSRetainedClaimFence(ctx, r, retained)
+		return c.proveRustFSRetainedClaimFence(ctx, r, retained, r.AttemptSource)
 	}); err != nil {
 		return err
 	}
@@ -269,7 +269,7 @@ func (c client) exposeRustFSVerifiedV2(ctx context.Context, cm object, r rustFSC
 		var verified rustFSV2Serving
 		if err := waitReadyWithin(ctx, 3*time.Minute, func(ctx context.Context) error {
 			var err error
-			verified, err = c.proveRustFSV2Serving(ctx, r, storage.Disks)
+			verified, err = c.proveRustFSV2Serving(ctx, r, storage)
 			return err
 		}); err != nil {
 			return err
@@ -284,7 +284,7 @@ func (c client) exposeRustFSVerifiedV2(ctx context.Context, cm object, r rustFSC
 		}
 	}
 	if err := waitReadyWithin(ctx, 3*time.Minute, func(ctx context.Context) error {
-		return c.verifyRustFSExposedV2(ctx, r, storage.Disks)
+		return c.verifyRustFSExposedV2(ctx, r, storage)
 	}); err != nil {
 		return err
 	}
