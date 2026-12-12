@@ -24,7 +24,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: verify
-          image: ghcr.io/devantler-tech/business-site@sha256:267f4e9065654ce7011fd099cca8f15f6a84dc2420c0169ceae48ba02691e278
+          image: ghcr.io/devantler-tech/business-site@sha256:70870c6f7c1395822dd33fdc767868af2a14f7fb453cbf553d7bcc25ecc76ef7
           args:
             - --verify-CALENDAR_PROVIDER-calendar-projection
             - /run/calendar-check/CALENDAR_PROVIDER-calendar.json

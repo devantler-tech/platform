@@ -36,7 +36,7 @@ const (
 	secretMetadataAccept = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1"
 	credentialTimeout    = 90 * time.Second
 	probeLogLimit        = 1024
-	googleRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:267f4e9065654ce7011fd099cca8f15f6a84dc2420c0169ceae48ba02691e278"
+	googleRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:70870c6f7c1395822dd33fdc767868af2a14f7fb453cbf553d7bcc25ecc76ef7"
 	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:267f4e9065654ce7011fd099cca8f15f6a84dc2420c0169ceae48ba02691e278"
 	stalwartRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:4a2345d7e516ef12f609891c91a58058e8bdd2f8c6d5cb02c6693b3bdc7eb8ab"
 )
