@@ -1,6 +1,8 @@
 package namespaceinventory
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -16,6 +18,8 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+
+	"github.com/devantler-tech/platform/internal/strictjson"
 )
 
 var credentialPath = regexp.MustCompile(`^/dev/shm/longhorn-namespace-inventory\.[A-Za-z0-9]+/kubeconfig$`)
@@ -178,6 +182,16 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		switch getenv("LONGHORN_V2_OPERATION") {
 		case "reclaim-native-v2-seed":
 			operation, confirmation = "reclaim-native-v2-seed", "reclaim-longhorn-native-v2-seed:"+originalRun
+		case "migrate-rustfs-v2":
+			operation, confirmation = "migrate-rustfs-v2", "migrate-rustfs-v2:"+originalRun
+		case "resume-rustfs-v2", "restore-rustfs-original":
+			operation = getenv("LONGHORN_V2_OPERATION")
+			prefix := operation + ":" + originalRun + ":"
+			prior, ok := strings.CutPrefix(getenv("LONGHORN_V2_CONFIRM"), prefix)
+			if !ok || !runPattern.MatchString(prior) || prior == originalRun || prior == getenv("GITHUB_RUN_ID") {
+				return nil, nil, errors.New("protected RustFS admission dispatch is unverified")
+			}
+			confirmation = prefix + prior
 		case "resume-native-v2-reclaim":
 			prefix := "resume-longhorn-native-v2-reclaim:" + originalRun + ":"
 			prior, ok := strings.CutPrefix(getenv("LONGHORN_V2_CONFIRM"), prefix)
@@ -228,6 +242,8 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 	}
 	var scope directCreateScope
 	switch operation {
+	case "migrate-rustfs-v2", "resume-rustfs-v2", "restore-rustfs-original":
+		scope = directRustFSCopy
 	case "reclaim-native-v2-seed", "resume-native-v2-reclaim":
 		scope = directReclaimCreate
 	case "recover-umami-standby-name":
@@ -409,6 +425,12 @@ type directAPIPeer struct {
 	proofRetirement proofRetirementDryRuns
 }
 
+const directRustFSCopy directCreateScope = "rustfs-copy"
+
+const rustFSHelmStatusPath = "/apis/helm.toolkit.fluxcd.io/v2/namespaces/ate-system/helmreleases/substrate/status"
+
+var rustFSShutdownPodPath = regexp.MustCompile(`^/api/v1/namespaces/ate-system/pods/rustfs-[a-z0-9][a-z0-9-]{0,62}$`)
+
 func (peer directAPIPeer) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Scheme != "https" || req.URL.Host != peer.host || req.URL.User != nil || req.URL.Opaque != "" ||
 		(req.Host != "" && req.Host != peer.host) {
@@ -418,19 +440,58 @@ func (peer directAPIPeer) RoundTrip(req *http.Request) (*http.Response, error) {
 		req.Header.Get("Content-Type") == "application/json" && peer.createScope.permits(req.URL.Path)
 	patch := req.Method == http.MethodPatch && (peer.createScope == "" || peer.createScope == directReclaimCreate ||
 		(peer.createScope == directOpenBaoStageRetirement && req.URL.RawPath == "" &&
-			req.Header.Get("Content-Type") == "application/json-patch+json" && openBaoStageReclaimPV.MatchString(req.URL.Path)))
-	allowed := patch || create
+			req.Header.Get("Content-Type") == "application/json-patch+json" && openBaoStageReclaimPV.MatchString(req.URL.Path)) ||
+		(peer.createScope == directRustFSCopy && req.URL.RawPath == "" &&
+			req.Header.Get("Content-Type") == "application/json-patch+json" && req.URL.Path == rustFSHelmStatusPath))
+	remove := req.Method == http.MethodDelete && peer.createScope == directRustFSCopy && req.URL.RawPath == "" &&
+		req.Header.Get("Content-Type") == "application/json" && rustFSShutdownPodPath.MatchString(req.URL.Path)
+	allowed := patch || create || remove
 	if peer.proofRetirement.claims != "" {
 		allowed = peer.proofRetirement.permits(req)
 	}
 	if req.Method != http.MethodGet && (req.URL.RawQuery != "dryRun=All" || !allowed) {
 		return nil, errors.New("direct API client permits only observations and server dry-runs")
 	}
+	if remove {
+		bound, err := bindDirectDeleteDryRun(req)
+		if err != nil {
+			return nil, err
+		}
+		req = bound
+	}
 	return peer.transport.RoundTrip(req)
+}
+
+func bindDirectDeleteDryRun(req *http.Request) (*http.Request, error) {
+	const limit = 2048
+	refused := errors.New("direct DeleteOptions must include an exact dry-run directive")
+	if req.Body == nil {
+		return nil, refused
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(req.Body, limit+1))
+	closeErr := req.Body.Close()
+	var options struct {
+		Kind, APIVersion string
+		DryRun           []string
+	}
+	if readErr != nil || closeErr != nil || len(raw) > limit ||
+		strictjson.Validate(raw, map[string][]string{"": {"kind", "apiVersion", "dryRun"}}) != nil ||
+		json.Unmarshal(raw, &options) != nil || options.Kind != "DeleteOptions" || options.APIVersion != "v1" ||
+		len(options.DryRun) != 1 || options.DryRun[0] != "All" {
+		return nil, refused
+	}
+	// Send the validated bytes, including if the HTTP transport retries.
+	bound := req.Clone(req.Context())
+	bound.Body = io.NopCloser(bytes.NewReader(raw))
+	bound.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(raw)), nil }
+	bound.ContentLength = int64(len(raw))
+	return bound, nil
 }
 
 func (scope directCreateScope) permits(path string) bool {
 	switch scope {
+	case directRustFSCopy:
+		return path == "/api/v1/namespaces/ate-system/pods" || path == "/api/v1/persistentvolumes"
 	case directReclaimCreate:
 		return path == "/api/v1/persistentvolumes" || path == "/api/v1/namespaces/longhorn-benchmark/persistentvolumeclaims"
 	case directUmamiCreate, directWeddingCreate, directIdentityCreate, directPortalCreate:

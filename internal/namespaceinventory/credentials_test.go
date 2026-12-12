@@ -287,6 +287,39 @@ func TestBenchmarkCredentialLoaderRefusesOutsideProtectedDispatch(t *testing.T) 
 	}
 }
 
+func TestRustFSCopyAdmissionBindsTheExactCompletedStage(t *testing.T) {
+	const ready = "fixed benchmark admission credentials and direct IPv4 peer are required"
+	for _, trial := range []struct {
+		stage, confirmation, node, operation string
+		admitted                             bool
+	}{
+		{stage: "99", confirmation: "migrate-rustfs-v2:99", admitted: true},
+		{stage: "98", confirmation: "migrate-rustfs-v2:99"},
+		{stage: "100", confirmation: "migrate-rustfs-v2:100"},
+		{stage: "99", confirmation: "observe-rustfs-v2"},
+		{stage: "99", confirmation: "migrate-rustfs-v2:99", node: "prod-worker-1"},
+		{stage: "99", confirmation: "resume-rustfs-v2:99:98", operation: "resume-rustfs-v2", admitted: true},
+		{stage: "99", confirmation: "resume-rustfs-v2:99:100", operation: "resume-rustfs-v2"},
+		{stage: "99", confirmation: "resume-rustfs-v2:99:99", operation: "resume-rustfs-v2"},
+		{stage: "97", confirmation: "resume-rustfs-v2:99:98", operation: "resume-rustfs-v2"},
+		{stage: "99", confirmation: "restore-rustfs-original:99:98", operation: "restore-rustfs-original", admitted: true},
+		{stage: "99", confirmation: "resume-rustfs-v2:99:98", operation: "restore-rustfs-original"},
+	} {
+		env := nativeSeedAdmissionDispatch()
+		env["GITHUB_RUN_ID"] = "100"
+		env["LONGHORN_V2_OPERATION"] = "migrate-rustfs-v2"
+		if trial.operation != "" {
+			env["LONGHORN_V2_OPERATION"] = trial.operation
+		}
+		env["LONGHORN_V2_CONFIRM"], env["LONGHORN_V2_NODE"] = trial.confirmation, trial.node
+		client, endpoint, err := LoadBenchmarkAdmissionClient(func(key string) string { return env[key] },
+			netip.MustParseAddr("203.0.113.10"), trial.stage)
+		if client != nil || endpoint != nil || err == nil || (err.Error() == ready) != trial.admitted {
+			t.Fatalf("the exact protected RustFS stage binding was not enforced for %#v: %v", trial, err)
+		}
+	}
+}
+
 func nativeSeedAdmissionDispatch() map[string]string {
 	return map[string]string{
 		"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
@@ -526,6 +559,9 @@ func TestAdmissionLoaderBuildsConfirmedClientsFromPrivateMemoryCredentials(t *te
 		{operation: "migrate-fleetdm-mysql-v2", confirmation: "migrate-fleetdm-mysql-v2:99:" +
 			strings.Repeat("a", 40) + ":" + strings.Repeat("b", 64), createScope: directFleetDMCreate},
 		{operation: "resume-fleetdm-mysql-v2", confirmation: "resume-fleetdm-mysql-v2:99", createScope: directFleetDMCreate},
+		{operation: "migrate-rustfs-v2", confirmation: "migrate-rustfs-v2:99", originalRun: "99", createScope: directRustFSCopy},
+		{operation: "resume-rustfs-v2", confirmation: "resume-rustfs-v2:99:98", originalRun: "99", createScope: directRustFSCopy},
+		{operation: "restore-rustfs-original", confirmation: "restore-rustfs-original:99:98", originalRun: "99", createScope: directRustFSCopy},
 	} {
 		valid := nativeSeedAdmissionDispatch()
 		valid["LONGHORN_V2_OPERATION"], valid["LONGHORN_V2_CONFIRM"] = dispatch.operation, dispatch.confirmation
@@ -550,6 +586,9 @@ func TestAdmissionLoaderBuildsConfirmedClientsFromPrivateMemoryCredentials(t *te
 }
 
 func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
+	const rustFSPods = "/api/v1/namespaces/ate-system/pods"
+	const rustFSWriter = rustFSPods + "/rustfs-6d55dbc5dc-8sntt"
+	const volumes = "/api/v1/persistentvolumes"
 	const dry = "?dryRun=All"
 	const pods = "/api/v1/namespaces/umami/pods"
 	const claims = "/api/v1/namespaces/umami/persistentvolumeclaims"
@@ -584,6 +623,22 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 		{http.MethodPost, claims, dry, "application/json", directFleetDMCreate, false},
 		{http.MethodPost, "/api/v1/persistentvolumes", dry, "application/json", directFleetDMCreate, false},
 		{http.MethodPatch, fleetPods + "/database", dry, "application/json-patch+json", directFleetDMCreate, false},
+		{http.MethodPost, rustFSPods, dry, "application/json", directRustFSCopy, true},
+		{http.MethodPost, rustFSPods, "", "application/json", directRustFSCopy, false},
+		{http.MethodPost, volumes, dry, "application/json", directRustFSCopy, true},
+		{http.MethodPost, volumes, "", "application/json", directRustFSCopy, false},
+		{http.MethodPost, volumes, dry, "text/plain", directRustFSCopy, false},
+		{http.MethodPatch, volumes + "/probe", dry, "application/json-patch+json", directRustFSCopy, false},
+		{http.MethodPatch, rustFSHelmStatusPath, dry, "application/json-patch+json", directRustFSCopy, true},
+		{http.MethodPatch, rustFSHelmStatusPath, "", "application/json-patch+json", directRustFSCopy, false},
+		{http.MethodPatch, rustFSHelmStatusPath, dry, "application/merge-patch+json", directRustFSCopy, false},
+		{http.MethodPatch, strings.TrimSuffix(rustFSHelmStatusPath, "/status"), dry, "application/json-patch+json", directRustFSCopy, false},
+		{http.MethodPatch, strings.Replace(rustFSHelmStatusPath, "/substrate/", "/another/", 1), dry, "application/json-patch+json", directRustFSCopy, false},
+		{http.MethodDelete, rustFSWriter, dry, "application/json", directRustFSCopy, true},
+		{http.MethodDelete, rustFSWriter, "", "application/json", directRustFSCopy, false},
+		{http.MethodDelete, rustFSWriter, dry, "text/plain", directRustFSCopy, false},
+		{http.MethodDelete, rustFSPods + "/unrelated", dry, "application/json", directRustFSCopy, false},
+		{http.MethodDelete, "/api/v1/namespaces/fleetdm/pods/rustfs-6d55dbc5dc-8sntt", dry, "application/json", directRustFSCopy, false},
 		{http.MethodPost, pods, dry, "application/json", directUmamiCreate, true},
 		{http.MethodPost, "/api/v1/namespaces/customer-identity/pods", dry, "application/json", directIdentityCreate, true},
 		{http.MethodPost, "/api/v1/namespaces/customer-identity/persistentvolumeclaims", dry, "application/json", directIdentityCreate, true},
@@ -644,7 +699,11 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 			calls++
 			return &http.Response{StatusCode: http.StatusForbidden}, nil
 		})}
-		req, err := http.NewRequestWithContext(t.Context(), test.method, "https://"+host+test.path+test.query, nil)
+		var payload io.Reader
+		if test.method == http.MethodDelete {
+			payload = strings.NewReader(`{"apiVersion":"v1","kind":"DeleteOptions","dryRun":["All"]}`)
+		}
+		req, err := http.NewRequestWithContext(t.Context(), test.method, "https://"+host+test.path+test.query, payload)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -653,5 +712,43 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 		if (err == nil) != test.want || (calls == 1) != test.want {
 			t.Errorf("%s %s %s: calls=%d, error=%v", test.method, test.path, test.query, calls, err)
 		}
+	}
+}
+
+func TestDirectRustFSDeletePermitsOnlyTheExactDryRunBody(t *testing.T) {
+	const host = "203.0.113.10:6443"
+	const path = "/api/v1/namespaces/ate-system/pods/rustfs-6d55dbc5dc-8sntt?dryRun=All"
+	for _, tc := range []struct {
+		name, body string
+		want       bool
+	}{
+		{name: "dry run in the body", body: `{"kind":"DeleteOptions","apiVersion":"v1","dryRun":["All"]}`, want: true},
+		{name: "query alone"},
+		{name: "missing dry run", body: `{"kind":"DeleteOptions","apiVersion":"v1"}`},
+		{name: "no dry run in options", body: `{"kind":"DeleteOptions","apiVersion":"v1","dryRun":[]}`},
+		{name: "invalid field spelling", body: `{"kind":"DeleteOptions","apiVersion":"v1","DryRun":["All"]}`},
+		{name: "ambiguous options", body: `{"kind":"DeleteOptions","apiVersion":"v1","dryRun":["All"],"dryRun":[]}`},
+		{name: "over limit", body: `{"kind":"DeleteOptions","apiVersion":"v1","dryRun":["All"]}` + strings.Repeat(" ", 4096)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got string
+			peer := directAPIPeer{host: host, createScope: directRustFSCopy, transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+				raw, err := io.ReadAll(req.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got = string(raw)
+				return &http.Response{StatusCode: http.StatusOK}, nil
+			})}
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodDelete, "https://"+host+path, strings.NewReader(tc.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			_, err = peer.RoundTrip(req)
+			if tc.want && (err != nil || got != tc.body) || !tc.want && (err == nil || got != "") {
+				t.Fatalf("direct dry-run body authorization: forwarded=%t, error=%v", got != "", err)
+			}
+		})
 	}
 }

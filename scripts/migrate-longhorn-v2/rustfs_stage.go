@@ -93,6 +93,13 @@ func (c client) openRustFSStage(ctx context.Context, initial rustFSStageRecord, 
 	if err != nil {
 		return err
 	}
+	replaced, err := c.prepareRustFSStageReplacement(ctx, cm, initial)
+	if err != nil {
+		return err
+	}
+	if replaced {
+		cm = nil
+	}
 	if cm == nil {
 		claim, err := c.get(ctx, "persistentvolumeclaim", rustFSNamespace, rustFSTarget, true)
 		if err != nil || claim != nil {
@@ -280,25 +287,28 @@ func (c client) advanceRustFSStage(ctx context.Context, cm object, record rustFS
 }
 
 func (c client) verifyRustFSStageAdmission(ctx context.Context, record rustFSStageRecord) error {
-	desired := rustFSStageProbe(record)
+	return c.verifyRustFSWorkloadAdmission(ctx, rustFSStageProbe(record), rustFSStageOwner, errRustFSStage)
+}
+
+func (c client) verifyRustFSWorkloadAdmission(ctx context.Context, desired object, ownerAnnotation string, refused error) error {
 	body, err := json.Marshal(desired)
 	if err != nil {
 		return err
 	}
 	raw, err := c.kubectl(ctx, body, "create", "--filename=/dev/stdin", "--dry-run=server", "--output=json")
 	if err != nil {
-		return fmt.Errorf("RustFS staging Pod admission request: %w", errors.Join(err, errRustFSStage))
+		return fmt.Errorf("RustFS Pod admission request: %w", errors.Join(err, refused))
 	}
 	var admitted object
 	if len(raw) > 65536 || json.Unmarshal(raw, &admitted) != nil {
-		return fmt.Errorf("RustFS staging Pod admission returned invalid JSON: %w", errRustFSStage)
+		return fmt.Errorf("RustFS Pod admission returned invalid JSON: %w", refused)
 	}
 	if value(admitted, "spec", "nodeName") != nil ||
 		!reflect.DeepEqual(value(admitted, "spec", "nodeSelector"), value(desired, "spec", "nodeSelector")) {
-		return fmt.Errorf("RustFS staging Pod admission changed the node placement: %w", errRustFSStage)
+		return fmt.Errorf("RustFS Pod admission changed the node placement: %w", refused)
 	}
-	if field := storageCopyVolumePodShapeMismatch(admitted, desired, rustFSNamespace, rustFSStageOwner); field != "" {
-		return fmt.Errorf("RustFS staging Pod admission changed %s: %w", field, errRustFSStage)
+	if field := storageCopyVolumePodShapeMismatch(admitted, desired, rustFSNamespace, ownerAnnotation); field != "" {
+		return fmt.Errorf("RustFS Pod admission changed %s: %w", field, refused)
 	}
 	return nil
 }

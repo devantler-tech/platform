@@ -175,7 +175,9 @@ func TestRustFSStageRecoveryUsesThePriorDispatchSource(t *testing.T) {
 		fence := errors.New("fixture stops before a journal write")
 		c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
 			switch {
-			case data == nil && program == "kubectl" && len(args) > 2 && args[2] == "get":
+			case data == nil && program == "kubectl" && len(args) > 4 && args[2] == "get" && args[3] == "configmap" && args[4] == rustFSCopyJournalName:
+				return nil, nil
+			case data == nil && program == "kubectl" && len(args) > 4 && args[2] == "get" && args[3] == "configmap" && args[4] == rustFSStageRecordName:
 				return json.Marshal(cm)
 			case data == nil && program == "gh" && slices.Equal(args, []string{"api", "repos/devantler-tech/platform/actions/runs/" + old.AttemptRun + "/attempts/1"}):
 				return json.Marshal(object{"status": "completed", "conclusion": "failure", "head_sha": head, "head_branch": "main",
@@ -209,6 +211,8 @@ func TestRustFSStageRefusesExistingTargetWithoutTheJournal(t *testing.T) {
 		switch strings.Join(args[3:], " ") {
 		case "configmap longhorn-v2-rustfs-stage --output=json --namespace=longhorn-system --ignore-not-found":
 			return nil, nil
+		case "configmap longhorn-v2-rustfs-copy --output=json --namespace=longhorn-system --ignore-not-found":
+			return nil, nil
 		case "persistentvolumeclaim rustfs-data-v2 --output=json --namespace=ate-system --ignore-not-found":
 			return json.Marshal(claim)
 		default:
@@ -216,8 +220,8 @@ func TestRustFSStageRefusesExistingTargetWithoutTheJournal(t *testing.T) {
 			return nil, nil
 		}
 	}}
-	if err := c.openRustFSStage(t.Context(), record, "prod-worker-1"); err == nil || reads != 2 {
-		t.Fatalf("expected a refusal after the two initial reads, got %d: %v", reads, err)
+	if err := c.openRustFSStage(t.Context(), record, "prod-worker-1"); err == nil || reads != 3 {
+		t.Fatalf("expected a refusal after the three initial reads, got %d: %v", reads, err)
 	}
 }
 
@@ -267,7 +271,7 @@ func rustFSStageFixture() rustFSStageRecord {
 }
 
 func TestRustFSStageDetachedReadback(t *testing.T) {
-	tests := []string{"detached target", "foreign target consumer", "native ticket remains", "inline CSI attachment remains"}
+	tests := []string{"detached target", "foreign target consumer", "native ticket remains", "inline CSI attachment remains", "idle PV alias remains"}
 	for _, test := range tests {
 		t.Run(test, func(t *testing.T) {
 			r := rustFSStageFixture()
@@ -294,8 +298,11 @@ func TestRustFSStageDetachedReadback(t *testing.T) {
 			valueObject(ticket, "metadata")["ownerReferences"] = []any{
 				object{"apiVersion": "longhorn.io/v1beta2", "kind": "Volume", "name": handle, "uid": r.Volume.UID},
 			}
-			pods, csi := []object{}, []object{}
+			pods, csi, pvs := []object{}, []object{}, []object{pv}
 			switch test {
+			case "idle PV alias remains":
+				pvs = append(pvs, rustFSObject("v1", "PersistentVolume", "", "unexpected-alias", 17,
+					object{"csi": object{"driver": "driver.longhorn.io", "volumeHandle": handle}}, object{"phase": "Available"}))
 			case "foreign target consumer":
 				pods = append(pods, rustFSObject("v1", "Pod", rustFSNamespace, "someone-elses-pod", 16,
 					object{"volumes": []any{object{"persistentVolumeClaim": object{"claimName": rustFSTarget}}}}, nil))
@@ -307,7 +314,7 @@ func TestRustFSStageDetachedReadback(t *testing.T) {
 			readback := map[string]any{
 				"pods --output=json --namespace=ate-system":                                              object{"items": pods},
 				"persistentvolumeclaim rustfs-data-v2 --output=json --namespace=ate-system":              claim,
-				"persistentvolume " + handle + " --output=json":                                          pv,
+				"persistentvolumes --output=json":                                                        object{"items": pvs},
 				"volumes.longhorn.io " + handle + " --output=json --namespace=longhorn-system":           backend,
 				"volumeattachments.longhorn.io " + handle + " --output=json --namespace=longhorn-system": ticket,
 				"volumeattachments.storage.k8s.io --output=json":                                         object{"items": csi},

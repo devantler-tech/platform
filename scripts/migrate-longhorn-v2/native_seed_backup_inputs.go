@@ -3,16 +3,9 @@ package main
 import "time"
 
 func verifySeedBackupInputs(location object, schedules []object, now time.Time) (benchmarkResource, string, error) {
-	if now.IsZero() || text(location, "apiVersion") != "velero.io/v1" || text(location, "kind") != "BackupStorageLocation" ||
-		text(location, "metadata", "name") != "default" || !seedVeleroIdentity(location) ||
-		text(location, "metadata", "annotations", "meta.helm.sh/release-name") != "velero" || text(location, "metadata", "annotations", "meta.helm.sh/release-namespace") != "velero" ||
-		value(location, "spec", "default") != true || text(location, "spec", "accessMode") != "ReadWrite" || text(location, "spec", "provider") != "aws" ||
-		text(location, "spec", "objectStorage", "bucket") == "" || text(location, "spec", "objectStorage", "prefix") == "" || text(location, "status", "phase") != "Available" {
-		return benchmarkResource{}, "", errSeedEvidence
-	}
-	validated, err := time.Parse(time.RFC3339Nano, text(location, "status", "lastValidationTime"))
-	if err != nil || validated.After(now) || now.Sub(validated) > 15*time.Minute {
-		return benchmarkResource{}, "", errSeedEvidence
+	identity, digest, err := verifySeedBackupLocation(location, now)
+	if err != nil {
+		return benchmarkResource{}, "", err
 	}
 	seenNames, seenUIDs, daily := map[string]bool{}, map[string]bool{}, false
 	for _, schedule := range schedules {
@@ -29,6 +22,21 @@ func verifySeedBackupInputs(location object, schedules []object, now time.Time) 
 		daily = daily || name == "velero-daily-full"
 	}
 	if !daily {
+		return benchmarkResource{}, "", errSeedEvidence
+	}
+	return identity, digest, nil
+}
+
+func verifySeedBackupLocation(location object, now time.Time) (benchmarkResource, string, error) {
+	if now.IsZero() || text(location, "apiVersion") != "velero.io/v1" || text(location, "kind") != "BackupStorageLocation" ||
+		text(location, "metadata", "name") != "default" || !seedVeleroIdentity(location) ||
+		text(location, "metadata", "annotations", "meta.helm.sh/release-name") != "velero" || text(location, "metadata", "annotations", "meta.helm.sh/release-namespace") != "velero" ||
+		value(location, "spec", "default") != true || text(location, "spec", "accessMode") != "ReadWrite" || text(location, "spec", "provider") != "aws" ||
+		text(location, "spec", "objectStorage", "bucket") == "" || text(location, "spec", "objectStorage", "prefix") == "" || text(location, "status", "phase") != "Available" {
+		return benchmarkResource{}, "", errSeedEvidence
+	}
+	validated, err := time.Parse(time.RFC3339Nano, text(location, "status", "lastValidationTime"))
+	if err != nil || validated.After(now) || now.Sub(validated) > 15*time.Minute {
 		return benchmarkResource{}, "", errSeedEvidence
 	}
 	digest, err := seedSpecDigest(location)

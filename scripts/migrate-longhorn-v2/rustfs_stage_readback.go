@@ -53,7 +53,11 @@ func (c client) verifyRustFSStageDetached(ctx context.Context, record rustFSStag
 		text(claim, "status", "phase") != "Bound" || text(claim, "spec", "volumeName") != record.PV.Name {
 		return errors.Join(err, errRustFSStage)
 	}
-	pv, err := c.get(ctx, "persistentvolume", "", record.PV.Name, false)
+	pvs, err := c.list(ctx, "persistentvolumes", "")
+	if err != nil {
+		return err
+	}
+	pv, err := uniqueCSIVolumePV(pvs, record.PV, "driver.longhorn.io", record.Volume.Name, errRustFSStage)
 	if err != nil || !retainedPVBinding(pv, record.PV, record.Claim, rustFSNamespace, "longhorn-v2", "driver.longhorn.io", record.Volume.Name) ||
 		text(pv, "status", "phase") != "Bound" || text(pv, "spec", "capacity", "storage") != rustFSSize {
 		return errors.Join(err, errRustFSStage)

@@ -116,6 +116,9 @@ name: Prepare Longhorn V2 Migration
             observe-fleetdm-mysql-v2,
             observe-rustfs-v2,
             stage-rustfs-v2,
+            migrate-rustfs-v2,
+            resume-rustfs-v2,
+            restore-rustfs-original,
             observe-lane-store-v2,
             backup-lane-store-v1,
             observe-openbao-audit-archive,
@@ -509,6 +512,14 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^stage-rustfs-v2:[0-9a-f]{64}$ ]]
               ;;
+            migrate-rustfs-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^migrate-rustfs-v2:[1-9][0-9]{0,18}$ ]]
+              ;;
+            resume-rustfs-v2|restore-rustfs-original)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^"${LONGHORN_V2_OPERATION}":[1-9][0-9]{0,18}:[1-9][0-9]{0,18}$ ]]
+              ;;
             backup-lane-store-v1)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^backup-lane-store-v1:[0-9a-f]{64}$ ]]
@@ -679,6 +690,7 @@ jobs:
       - name: Run the confirmed migration preparation
         if: >-
           ${{ inputs.operation != 'benchmark-v1' && inputs.operation != 'recover-bound-v1-benchmark' &&
+              inputs.operation != 'migrate-rustfs-v2' && inputs.operation != 'resume-rustfs-v2' && inputs.operation != 'restore-rustfs-original' &&
               inputs.operation != 'prepare-native-v1-seed' && inputs.operation != 'reclaim-native-v2-seed' &&
               inputs.operation != 'observe-elastic-v2-evacuation' && inputs.operation != 'observe-elastic-v2-enrollment' &&
               inputs.operation != 'record-elastic-v2-service-baseline' &&
@@ -771,6 +783,12 @@ jobs:
         run: go run ./scripts/migrate-longhorn-v2
       - name: Observe or expand the scoped Coroot ClickHouse source
         if: ${{ inputs.operation == 'observe-coroot-v2-clickhouse-expansion' || inputs.operation == 'expand-coroot-v2-clickhouse-source' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Migrate or recover the confirmed RustFS storage
+        if: ${{ inputs.operation == 'migrate-rustfs-v2' || inputs.operation == 'resume-rustfs-v2' || inputs.operation == 'restore-rustfs-original' }}
         env:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
