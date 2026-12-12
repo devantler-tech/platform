@@ -197,6 +197,7 @@ jobs:
       pull-requests: read # detect changed files
     outputs:
       k8s: ${{ steps.filter.outputs.k8s }}
+      portal_agent: ${{ steps.filter.outputs.portal_agent }}
       bridge_validation: ${{ steps.filter.outputs.bridge_validation }}
       talos: ${{ steps.filter.outputs.talos }}
       queue_receipt: ${{ steps.queue-receipt.outputs.receipt }}
@@ -258,6 +259,13 @@ jobs:
         id: filter
         with:
           filters: |
+            portal_agent:
+              - '.github/workflows/ci.yaml'
+              - 'k8s/bases/infrastructure/openbao/config/**'
+              - 'k8s/bases/infrastructure/openbao/seed/**'
+              - 'k8s/providers/hetzner/apps/customer-identity/**'
+              - 'k8s/providers/hetzner/apps/openbao/**'
+              - 'scripts/tests/customer-agent/**'
             k8s:
               - 'k8s/**'
               # The k8s-gated database monitoring gate, so a change to the
@@ -3631,6 +3639,57 @@ jobs:
           shellcheck scripts/summarize-sarif-findings.sh
           bash scripts/summarize-sarif-findings.sh "${RUNNER_TEMP}/kubescape.raw.sarif"
 
+  validate-portal-agent:
+    name: 🔐 Prove native portal machine token boundaries
+    needs: [changes]
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.changes.outputs.portal_agent == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read # Read the pinned Dex distribution from this repository's registry.
+    steps:
+      - name: 📑 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: ⚙️ Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: 📌 Install the reviewed YAML parser
+        env:
+          GOBIN: ${{ runner.temp }}/portal-agent-tools
+        run: |
+          go install github.com/mikefarah/yq/v4@v4.54.1
+          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
+
+      - name: 📦 Pull the declared Dex image
+        shell: bash
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          image=$(yq -er '.spec.values.image | .repository + ":" + .tag' \
+            k8s/providers/hetzner/apps/customer-identity/helm-release-dex.yaml)
+          [[ "$image" =~ ^ghcr\.io/devantler-tech/platform-dex:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]]
+          docker_config=$(mktemp -d "$RUNNER_TEMP/portal-agent-registry.XXXXXXXX")
+          trap 'rm -rf -- "$docker_config"' EXIT
+          printf '%s' "$REGISTRY_TOKEN" |
+            docker --config "$docker_config" login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker --config "$docker_config" pull --platform=linux/amd64 "$image"
+
+      - name: 🧪 Check synthetic token and credential boundaries
+        timeout-minutes: 5
+        env:
+          CUSTOMER_AGENT_NATIVE_TEST: "1"
+        run: go test -count=1 -timeout=4m -v ./scripts/tests/customer-agent
+
   validate-manifest-regressions:
     name: 🧪 Validate Independent Manifest Regressions (${{ matrix.suite }})
     needs:
@@ -4798,6 +4857,7 @@ jobs:
         test-publish-release-recovery,
         test-publish-release-recovery-disabled,
         validate-manifest-regressions,
+        validate-portal-agent,
         validate-go-regressions,
         validate-go-project,
         validate-webapp-compiler,
@@ -4926,6 +4986,7 @@ jobs:
             ${{ needs.test-publish-release-recovery.result }}
             ${{ needs.test-publish-release-recovery-disabled.result }}
             ${{ needs.validate-manifest-regressions.result }}
+            ${{ needs.validate-portal-agent.result }}
             ${{ needs.validate-go-regressions.result }}
             ${{ needs.validate-go-project.result }}
             ${{ needs.validate-webapp-compiler.result }}
@@ -4993,6 +5054,27 @@ jobs:
             exit 1
             ;;
           esac
+
+      - name: 🔐 Require the selected portal machine proof
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          REPOSITORY: ${{ github.repository }}
+          SELECTED: ${{ needs.changes.outputs.portal_agent }}
+          PROOF_RESULT: ${{ needs.validate-portal-agent.result }}
+        run: |
+          case "$EVENT_NAME:$SELECTED" in
+            pull_request:true | pull_request:false | merge_group:true | merge_group:false) ;;
+            *) echo '::error::Cannot determine portal machine proof selection'; exit 1 ;;
+          esac
+          expected=skipped
+          if [[ "$EVENT_NAME" == pull_request && "$SELECTED" == true && "$HEAD_REPOSITORY" == "$REPOSITORY" ]]; then
+            expected=success
+          fi
+          if [[ "$PROOF_RESULT" != "$expected" ]]; then
+            printf 'Portal machine proof was %s; expected %s\n' "$PROOF_RESULT" "$expected" >&2
+            exit 1
+          fi
 
       - name: 🧪 Require complete Go regressions
         env:
