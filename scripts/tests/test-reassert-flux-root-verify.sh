@@ -11,7 +11,6 @@ set -euo pipefail
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
 readonly script="${root_dir}/scripts/reassert-flux-root-verify.sh"
-readonly declared_file="${root_dir}/k8s/providers/hetzner/infrastructure/controllers/flux-instance/flux-instance.yaml"
 readonly deploy_action="${root_dir}/.github/actions/deploy-prod/action.yml"
 readonly ci_workflow="${root_dir}/.github/workflows/ci.yaml"
 readonly cd_workflow="${root_dir}/.github/workflows/cd.yaml"
@@ -27,6 +26,8 @@ tmp_dir="$(mktemp -d)"
 readonly tmp_dir
 cleanup() { rm -rf "${tmp_dir}"; }
 trap cleanup EXIT
+readonly declared_file="${tmp_dir}/declared-flux-instance.yaml"
+kubectl kustomize "${root_dir}/k8s/clusters/prod/bootstrap/flux-instance" >"${declared_file}"
 
 # The fake models flux-operator: annotating the FluxInstance re-renders the source's
 # spec.verify from whatever OCIRepository patch the FluxInstance carries AT THAT
@@ -298,6 +299,17 @@ with_source_patch "${nested_patch}" >"${nested_declared_file}"
 run_case declared_nested "${bad_fi}" "$(src_with "${bad_verify}")" FLUX_INSTANCE_FILE="${nested_declared_file}"
 expect_status declared_nested 2
 expect_no_write declared_nested
+
+mkdir "${tmp_dir}/render-fails"
+cat >"${tmp_dir}/render-fails/kubectl" <<'FAILED_RENDER'
+#!/usr/bin/env bash
+printf 'invalid FluxInstance overlay\n' >&2
+exit 2
+FAILED_RENDER
+chmod +x "${tmp_dir}/render-fails/kubectl"
+run_case overlay_unreadable "${bad_fi}" "$(src_with "${bad_verify}")" PATH="${tmp_dir}/render-fails:${PATH}"
+expect_status overlay_unreadable 2
+[[ ! -s "${case_dir}/calls" ]] || fail 'an unreadable overlay must stop before any production requests'
 
 # 13. Wiring: the deploy runs it after publishing and before reconciling, on every deploy.
 #     No `if:`, so a green deploy cannot have skipped it without the step itself failing.

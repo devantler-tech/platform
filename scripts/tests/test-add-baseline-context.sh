@@ -102,6 +102,24 @@ check lh-openbao-copy-992-mutated.yaml '.spec.securityContext.fsGroup' \
 check lh-openbao-stage-991-mutated.yaml '.spec.securityContext.fsGroup' \
   1000 "ordinary OpenBao staging pod lost its fsGroup default"
 
+check compare-audit-mutated.yaml '.spec.securityContext.fsGroup' \
+  null "the read-only OpenBao audit comparator received an fsGroup"
+check compare-audit-mutated.yaml '.spec.securityContext.fsGroupChangePolicy' \
+  null "the read-only OpenBao audit comparator received an fsGroupChangePolicy"
+check compare-audit-mutated.yaml '.spec.securityContext.seccompProfile.type' \
+  RuntimeDefault "the OpenBao audit comparator lost the ordinary seccomp default"
+
+# A writable claim must still get the normal ownership defaults, even with the
+# comparator name, run label, namespace and read-only mount flags.
+yq 'select(.metadata.name == "compare-audit") | .spec.volumes[0].persistentVolumeClaim.readOnly = false' \
+  "${fixtures}" >"${out_dir}/compare-writable.yaml"
+mkdir "${out_dir}/compare-writable"
+kyverno apply "${policy}" --resource "${out_dir}/compare-writable.yaml" \
+  --values-file "${values}" --output "${out_dir}/compare-writable" --remove-color \
+  >"${out_dir}/compare-writable.log" 2>&1
+check compare-writable/compare-audit-mutated.yaml '.spec.securityContext.fsGroup' \
+  1000 "a writable OpenBao claim bypassed the ordinary fsGroup default"
+
 check copy-archive-mutated.yaml '.spec.securityContext.fsGroup' \
   null "offline archive reader received an fsGroup"
 check copy-archive-mutated.yaml '.spec.securityContext.fsGroupChangePolicy' \

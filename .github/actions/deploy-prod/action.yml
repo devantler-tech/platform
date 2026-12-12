@@ -210,11 +210,7 @@ runs:
 
     - name: 🧭 Validate GitHub bootstrap isolation
       shell: bash
-      run: |
-        bootstrap_render="$(mktemp)"
-        trap 'rm -f "$bootstrap_render"' EXIT
-        kubectl kustomize k8s/providers/hetzner/apps > "$bootstrap_render"
-        bash scripts/guard-github-bootstrap-isolation.sh "$bootstrap_render"
+      run: bash scripts/guard-github-bootstrap-isolation.sh
 
     - name: 💾 Validate live persistence retirement safety
       # A commit parent is not evidence that its protection reached production:
@@ -242,7 +238,17 @@ runs:
     - name: Verify agent handoff protection
       if: hashFiles('k8s/providers/hetzner/infrastructure/agents/annotations-transformer-flux-handoff.yaml') != ''
       shell: bash
-      run: bash scripts/verify-agent-flux-handoff.sh before-publish "${RUNNER_TEMP}/agent-handoff-uids"
+      run: bash scripts/verify-flux-handoff.sh before-publish "${RUNNER_TEMP}/agent-handoff-uids"
+
+    - name: Verify infrastructure tenant handoff protection
+      if: hashFiles('k8s/bases/infrastructure/tenants/annotations-transformer-flux-handoff.yaml') != ''
+      shell: bash
+      run: bash scripts/verify-flux-handoff.sh before-publish "${RUNNER_TEMP}/infrastructure-tenant-uids" infrastructure-tenants
+
+    - name: Verify Stalwart handoff protection
+      if: hashFiles('k8s/providers/hetzner/infrastructure/stalwart/server/annotations-transformer-flux-handoff.yaml') != ''
+      shell: bash
+      run: bash scripts/verify-flux-handoff.sh before-publish "${RUNNER_TEMP}/stalwart-uids" stalwart
 
     - name: 🛡️ Suspend autoscaling for gated Cilium rollout
       id: cilium_rollout_gate
@@ -356,7 +362,21 @@ runs:
       shell: bash
       env:
         PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
-      run: bash scripts/verify-agent-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/agent-handoff-uids"
+      run: bash scripts/verify-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/agent-handoff-uids"
+
+    - name: Verify infrastructure tenant ownership
+      if: hashFiles('k8s/bases/infrastructure/tenants/annotations-transformer-flux-handoff.yaml') != ''
+      shell: bash
+      env:
+        PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
+      run: bash scripts/verify-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/infrastructure-tenant-uids" infrastructure-tenants
+
+    - name: Verify Stalwart Flux ownership
+      if: hashFiles('k8s/providers/hetzner/infrastructure/stalwart/server/annotations-transformer-flux-handoff.yaml') != ''
+      shell: bash
+      env:
+        PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
+      run: bash scripts/verify-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/stalwart-uids" stalwart
 
     - name: 🧹 Fail when Flux could not prune a removed resource
       # Flux reports a refused delete as a PruneFailed event and still
@@ -388,7 +408,7 @@ runs:
         WEDDING_BACKUP_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
         # Approved encrypted input and its bootstrap resource membership.
         WEDDING_BACKUP_CIPHER_SHA256: 07b418866d66fb0e37d2c70f0d821e06dcb406e1b52d5e0fb002d3e6e76e2141
-        WEDDING_BACKUP_BOOTSTRAP_SHA256: ce03b858d87dd669a5a67c552af6f85790f8ebb57f535c066fd3b62c60a4eda7
+        WEDDING_BACKUP_BOOTSTRAP_SHA256: abee61b314b650f4f23e7d3182872d424f20f2fb678ce8251b26d003d8363f0a
       run: |
         if [[ "${WEDDING_BACKUP_VERIFY}" == "false" || -z "${WEDDING_BACKUP_VERIFY}" ]]; then
           exit 0
@@ -629,9 +649,9 @@ runs:
         trap 'rm -f "${root_verify_file}"' EXIT
         # Read the exact declared root-source policy, including its immutable
         # approved signers, rather than maintaining a second signer list.
-        yq -o=json '[.spec.kustomize.patches[] |
-          select(.target.kind == "OCIRepository" and .target.name == "flux-system")]' \
-          k8s/providers/hetzner/infrastructure/controllers/flux-instance/flux-instance.yaml |
+        kubectl kustomize k8s/clusters/prod/bootstrap/flux-instance |
+          yq -o=json '[.spec.kustomize.patches[] |
+            select(.target.kind == "OCIRepository" and .target.name == "flux-system")]' |
           jq -er 'if length == 1 then .[0].patch else error("ambiguous root source patch") end' |
           yq -o=json '.' |
           jq -e 'if type != "array" then error("invalid root policy patch") else . end |

@@ -19,12 +19,18 @@ var clientAddressFilter = map[string]any{
 	},
 }
 
+func renderProductionMailInfrastructure(t *testing.T) []map[string]any {
+	t.Helper()
+	return append(render(t, "k8s/providers/hetzner/infrastructure"), render(t, productionInfrastructure)...)
+}
+
 // Every route to the mail server's client proxy must set the client address
 // itself, whichever names and paths it serves and however many backends a rule
 // has. A rule without a backend, such as a redirect, does not reach the proxy.
 func TestEveryMailRouteSetsTheClientAddress(t *testing.T) {
 	seen := map[string]bool{}
-	for _, item := range render(t, "k8s/providers/hetzner/apps") {
+	routes := append(renderProductionMailInfrastructure(t), render(t, "k8s/providers/hetzner/apps")...)
+	for _, item := range routes {
 		metadata, _ := item["metadata"].(map[string]any)
 		if item["kind"] != "HTTPRoute" {
 			continue
@@ -69,7 +75,7 @@ func TestEveryMailRouteSetsTheClientAddress(t *testing.T) {
 // Stalwart's web side, sign-in and administration included, is reachable on them.
 // Both stay DNS-only, like every company Email host.
 func TestMailDiscoveryServesOnlyItsDocuments(t *testing.T) {
-	objects := render(t, "k8s/providers/hetzner/apps")
+	objects := render(t, productionInfrastructure)
 	filters := []any{
 		map[string]any{
 			"type": "ResponseHeaderModifier",
@@ -115,12 +121,12 @@ func TestMailDiscoveryServesOnlyItsDocuments(t *testing.T) {
 // unreadable to the Gateway. They admit routes from the mail namespace only, so no
 // other namespace can answer these names on the trusted certificate.
 func TestMailDiscoveryCertificateIsTheOnlyOneTheGatewayReads(t *testing.T) {
-	apps := render(t, "k8s/providers/hetzner/apps")
-	certificate := mapping(t, object(t, apps, "Certificate", "mail-discovery")["spec"])
+	infrastructure := renderProductionMailInfrastructure(t)
+	certificate := mapping(t, object(t, infrastructure, "Certificate", "mail-discovery")["spec"])
 	if certificate["secretName"] != "mail-discovery-tls" || !reflect.DeepEqual(certificate["dnsNames"], []any{"autoconfig.devantler.tech", "mta-sts.devantler.tech"}) {
 		t.Fatalf("the discovery certificate must cover exactly the two names, got %v", certificate["dnsNames"])
 	}
-	grant := mapping(t, object(t, apps, "ReferenceGrant", "platform-gateway-mail-discovery-tls")["spec"])
+	grant := mapping(t, object(t, infrastructure, "ReferenceGrant", "platform-gateway-mail-discovery-tls")["spec"])
 	wantGrant := map[string]any{
 		"from": []any{map[string]any{"group": "gateway.networking.k8s.io", "kind": "Gateway", "namespace": "kube-system"}},
 		"to":   []any{map[string]any{"group": "", "kind": "Secret", "name": "mail-discovery-tls"}},
@@ -128,7 +134,7 @@ func TestMailDiscoveryCertificateIsTheOnlyOneTheGatewayReads(t *testing.T) {
 	if !reflect.DeepEqual(grant, wantGrant) {
 		t.Fatalf("the Gateway may read the discovery Secret only, got %v", grant)
 	}
-	for _, item := range apps {
+	for _, item := range append(infrastructure, render(t, "k8s/providers/hetzner/apps")...) {
 		metadata, _ := item["metadata"].(map[string]any)
 		if item["kind"] != "ReferenceGrant" || metadata["namespace"] != "private-mail" || metadata["name"] == "platform-gateway-mail-discovery-tls" {
 			continue
@@ -136,7 +142,7 @@ func TestMailDiscoveryCertificateIsTheOnlyOneTheGatewayReads(t *testing.T) {
 		t.Fatalf("ReferenceGrant %s: no other Secret in the mail namespace may be read across namespaces", metadata["name"])
 	}
 
-	gateway := mapping(t, object(t, render(t, "k8s/providers/hetzner/infrastructure"), "Gateway", "platform")["spec"])
+	gateway := mapping(t, object(t, infrastructure, "Gateway", "platform")["spec"])
 	found := map[string]bool{}
 	for _, item := range sequence(t, gateway["listeners"]) {
 		listener := mapping(t, item)
@@ -178,7 +184,7 @@ func TestTheMTASTSRecordBelongsToTheDeclaredPolicy(t *testing.T) {
 		enforceFlag = "--mta-sts-enforce"
 		enforcing   = false
 	)
-	apps := render(t, "k8s/providers/hetzner/apps")
+	infrastructure := renderProductionMailInfrastructure(t)
 	want := []any{map[string]any{
 		"dnsName":    "_mta-sts.devantler.tech",
 		"recordTTL":  300,
@@ -188,11 +194,11 @@ func TestTheMTASTSRecordBelongsToTheDeclaredPolicy(t *testing.T) {
 			map[string]any{"name": "cloudflare/proxied", "value": "false"},
 		},
 	}}
-	if endpoints := mapping(t, object(t, apps, "DNSEndpoint", "mail-discovery")["spec"])["endpoints"]; !reflect.DeepEqual(endpoints, want) {
+	if endpoints := mapping(t, object(t, infrastructure, "DNSEndpoint", "mail-discovery")["spec"])["endpoints"]; !reflect.DeepEqual(endpoints, want) {
 		t.Fatalf("the MTA-STS record must be exactly the reviewed one, got %v", endpoints)
 	}
 	records := 0
-	for _, item := range apps {
+	for _, item := range append(infrastructure, render(t, "k8s/providers/hetzner/apps")...) {
 		if item["kind"] != "DNSEndpoint" {
 			continue
 		}
@@ -215,7 +221,7 @@ func TestTheMTASTSRecordBelongsToTheDeclaredPolicy(t *testing.T) {
 	if strings.Count(string(plan), `update("MtaSts"`) != 1 || strings.Count(string(plan), policy) != 1 {
 		t.Fatalf("the declared MTA-STS policy changed: %s", rule)
 	}
-	pod := mapping(t, mapping(t, mapping(t, object(t, apps, "StatefulSet", "private-mail")["spec"])["template"])["spec"])
+	pod := mapping(t, mapping(t, mapping(t, object(t, infrastructure, "StatefulSet", "private-mail")["spec"])["template"])["spec"])
 	named := 0
 	enforcementFlags := 0
 	for _, value := range sequence(t, pod["initContainers"]) {
@@ -247,8 +253,8 @@ func TestTheMTASTSRecordBelongsToTheDeclaredPolicy(t *testing.T) {
 
 func TestTLSReportsGoToTheApprovedAddress(t *testing.T) {
 	const recordName = "_smtp._tls.devantler.tech"
-	apps := render(t, "k8s/providers/hetzner/apps")
-	reporting := object(t, apps, "DNSEndpoint", "mail-tls-reports")
+	infrastructure := renderProductionMailInfrastructure(t)
+	reporting := object(t, infrastructure, "DNSEndpoint", "mail-tls-reports")
 	if namespace := mapping(t, reporting["metadata"])["namespace"]; namespace != "private-mail" {
 		t.Fatalf("TLS reporting must be owned by private-mail, got %v", namespace)
 	}
@@ -265,7 +271,7 @@ func TestTLSReportsGoToTheApprovedAddress(t *testing.T) {
 		t.Fatalf("TLS reporting record must use the approved address, got %v", endpoints)
 	}
 	records := 0
-	for _, item := range apps {
+	for _, item := range append(infrastructure, render(t, "k8s/providers/hetzner/apps")...) {
 		if item["kind"] != "DNSEndpoint" {
 			continue
 		}

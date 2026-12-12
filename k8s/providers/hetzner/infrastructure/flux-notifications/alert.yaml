@@ -195,6 +195,9 @@ spec:
       namespace: reloader
     - kind: HelmRelease
       name: "*"
+      namespace: testkube
+    - kind: HelmRelease
+      name: "*"
       namespace: umami
     - kind: HelmRelease
       name: "*"
@@ -256,6 +259,9 @@ spec:
     - kind: OCIRepository
       name: "*"
       namespace: ksail-operator
+    - kind: OCIRepository
+      name: "*"
+      namespace: testkube
     - kind: OCIRepository
       name: "*"
       namespace: unifi

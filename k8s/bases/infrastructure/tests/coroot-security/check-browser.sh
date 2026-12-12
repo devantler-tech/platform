@@ -4,6 +4,7 @@ trap 'echo "Native Coroot browser integration failed at line ${LINENO}" >&2' ERR
 
 artifacts=${NATIVE_ARTIFACT_DIR:?NATIVE_ARTIFACT_DIR is required}
 base=http://coroot-browser-fixture:18080
+playwright=(node /data/browser-tools/node_modules/playwright/cli.js)
 pid=$(cat "$artifacts/project.txt")
 [[ -n "$pid" && -s "$artifacts/browser-plan.tsv" ]]
 while IFS=$'\t' read -r dashboard_index id panel_count name; do
@@ -13,7 +14,7 @@ while IFS=$'\t' read -r dashboard_index id panel_count name; do
   # actual rendered page and its full network evidence first, so a frontend
   # failure can be diagnosed without weakening the canvas requirement below.
   if [ "${dashboard_index}" = 1 ]; then
-    DEBUG=pw:protocol npx --yes "playwright@${PLAYWRIGHT_VERSION}" screenshot --browser chromium \
+    DEBUG=pw:protocol "${playwright[@]}" screenshot --browser chromium \
       --lang en-US --viewport-size '1600,1200' --full-page --timeout 30000 --wait-for-timeout 10000 \
       --save-har "${artifacts}/dashboard-1-diagnostic.har" \
       "${base}/p/${pid}/dashboards/${id}?from=now-5m&to=now" \
@@ -21,7 +22,7 @@ while IFS=$'\t' read -r dashboard_index id panel_count name; do
   fi
   # CLI only: no authored browser JavaScript and no local desktop automation.
   # The hosted runner's en-US@posix default is not a valid Intl language tag.
-  npx --yes "playwright@${PLAYWRIGHT_VERSION}" screenshot --browser chromium \
+  "${playwright[@]}" screenshot --browser chromium \
     --lang en-US --viewport-size '1600,1200' --full-page --timeout 60000 \
     --wait-for-selector '.dashboard .grid-stack-item canvas' --wait-for-timeout 5000 \
     --save-har "${har}" --save-har-glob '**/api/project/**' \

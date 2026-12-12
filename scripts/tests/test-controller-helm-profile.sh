@@ -9,16 +9,24 @@ fail() {
   echo "FAIL: $*" >&2
   exit 1
 }
+die() {
+  fail "$1"
+}
+# shellcheck source=scripts/flux-render.lib.sh
+source "$root/scripts/flux-render.lib.sh"
 [[ "$(yq -er '.spec.ref.tag' "$root/k8s/bases/infrastructure/controllers/flux-operator/oci-repository.yaml")" == 0.64.0 ]] || fail 'native composition must use the admitted operator version'
-for provider in docker hetzner; do
-  instance="$root/k8s/providers/$provider/infrastructure/controllers/flux-instance/flux-instance.yaml"
-  [[ "$(yq -er '.spec.distribution.version' "$instance")" == 2.9.6 ]] || fail 'the reversible distribution must stay on exact 2.9.6'
-  bash "$root/scripts/guard-controller-helm-profile.sh" "$instance"
-done
 [[ "$("$operator" version --client)" == 'client: 0.64.0' ]] || fail 'released flux-operator 0.64.0 is required'
 artifact='oci://ghcr.io/controlplaneio-fluxcd/flux-operator-manifests@sha256:033a75c33b911d534e10c58cbcc60dda75027c99054fcd414339c9fd5019f7c3'
 for provider in docker hetzner; do
-  instance="$root/k8s/providers/$provider/infrastructure/controllers/flux-instance/flux-instance.yaml"
+  instance="$work/$provider-instance.yaml"
+  cluster=local
+  if [[ "$provider" == hetzner ]]; then
+    cluster=prod
+  fi
+  kubectl kustomize "$root/k8s/clusters/$cluster/bootstrap" |
+    yq -N 'select(.kind == "FluxInstance")' >"$instance"
+  [[ "$(yq -er '.spec.distribution.version' "$instance")" == 2.9.6 ]] || fail 'the reversible distribution must stay on exact 2.9.6'
+  bash "$root/scripts/guard-controller-helm-profile.sh" "$instance"
   "$operator" build instance --distribution-artifact "$artifact" -f "$instance" >"$work/$provider.yaml"
   yq ea -o=json -I=0 'select(.kind != null)' "$work/$provider.yaml" | jq -s . >"$work/$provider.json"
   jq -e --arg provider "$provider" '
@@ -51,16 +59,14 @@ for provider in docker hetzner; do
   [[ "$actual" == 6adcc483cf20bf1e8d75963504772c5b00917def5aece1e8aaefdc877bb25fcb ]] || fail "$provider CRD differs from the audited upstream v1.7.1 spec"
   # 1.7 retires the ObjectLevelWorkloadIdentity switch. Keep its TokenRequest
   # grants absent and reject new object-identity consumers until re-audited.
-  for layer in infrastructure/controllers infrastructure apps; do
-    kubectl kustomize "$root/k8s/providers/$provider/$layer" >"$work/layer-${layer//\//-}.yaml"
-  done
-  yq ea -o=json -I=0 'select(.kind != null)' "$work"/layer-*.yaml | jq -s . >"$work/consumers.json"
+  consumer_stages="$work/stages-$cluster"
+  flux_render_cluster "$root/k8s" "$root/k8s/clusters/$cluster" "$consumer_stages"
   jq -e '
     ([.[] | select(.kind == "HelmRelease")] | length > 0) and
     all(.[] | select(.kind == "HelmRelease"); .spec.serviceAccountName == null and .spec.kubeConfig == null) and
     all(.[] | select(.kind == "ServiceAccount");
       (.metadata.annotations // {} | keys | map(select(test("identity|iam|azure|gcp|aws|role-arn|workload"))) | length == 0))
-  ' "$work/consumers.json" >/dev/null || fail "$provider gained an unaudited identity consumer"
+  ' "$consumer_stages/all.json" >/dev/null || fail "$provider gained an unaudited identity consumer"
   for mutation in \
     '.spec.distribution.version = "2.10.0"' \
     '.spec.distribution.version = "2.9.x"' \
@@ -73,7 +79,7 @@ for provider in docker hetzner; do
 done
 # Execute the native JSON-patch refusal itself, beyond the offline admission
 # guard: an operator that ignored test operations would make both cases pass.
-instance="$root/k8s/providers/docker/infrastructure/controllers/flux-instance/flux-instance.yaml"
+instance="$work/docker-instance.yaml"
 for field in image crd; do
   if [ "$field" = image ]; then
     mutation='(.spec.kustomize.patches[] | select(.target.kind == "Deployment" and .target.name == "helm-controller").patch) |= sub("value: manager", "value: wrong-manager")'
@@ -98,11 +104,12 @@ for (const [name, version, allowed] of [
   const rules = policy.packageRules.filter(x => (x.matchPackageNames || []).includes(name));
   if (managers.length !== 1 || rules.length !== 1 || rules[0].allowedVersions !== allowed || rules[0].enabled === false || rules[0].automerge !== false) throw Error(`unbound controller profile update policy: ${name}`);
   const manager = managers[0];
-  for (const provider of ['docker', 'hetzner']) {
-    const path = `k8s/providers/${provider}/infrastructure/controllers/flux-instance/flux-instance.yaml`;
-    if (!manager.managerFilePatterns.some(p => new RegExp(p.slice(1, -1)).test(path))) throw Error(`missing ${provider} profile discovery`);
+  const paths = ['k8s/bases/bootstrap/flux-instance/flux-instance.yaml'];
+  if (name.endsWith('helm-controller')) paths.push('k8s/clusters/prod/bootstrap/flux-instance/patches/configure-production-profile.yaml');
+  for (const path of paths) {
+    if (!manager.managerFilePatterns.some(p => new RegExp(p.slice(1, -1)).test(path))) throw Error(`missing profile discovery in ${path}`);
     const matches = [...fs.readFileSync(`${root}/${path}`, 'utf8').matchAll(new RegExp(manager.matchStrings[0], 'g'))];
-    if (matches.length !== 1 || matches[0].groups.currentValue !== version) throw Error(`wrong ${provider} profile selector`);
+    if (matches.length !== 1 || matches[0].groups.currentValue !== version) throw Error(`wrong profile selector in ${path}`);
     if (name.endsWith('helm-controller') && matches[0].groups.currentDigest !== 'sha256:54526cc6ed1202d71d44c310676448065664f3255ad671d9a69ac26f904e617a') throw Error('image update discovery lost its digest');
   }
 }

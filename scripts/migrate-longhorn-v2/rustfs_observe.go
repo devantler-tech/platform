@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 )
@@ -20,7 +21,10 @@ const (
 	rustFSTarget           = "rustfs-data-v2"
 	rustFSSize             = "10Gi"
 	rustFSBytes            = "10737418240"
-	rustFSImage            = "rustfs/rustfs:1.0.3@sha256:9ca9559533b537d10482fe923288b676ad08f92a7069d9a17327fbae3cab688b"
+	rustFSImageRepository  = "rustfs/rustfs"
+	rustFSImageDigest      = "sha256:9ca9559533b537d10482fe923288b676ad08f92a7069d9a17327fbae3cab688b"
+	rustFSImage            = rustFSImageRepository + ":1.0.3@" + rustFSImageDigest
+	rustFSImageID          = "docker.io/" + rustFSImageRepository + "@" + rustFSImageDigest
 )
 
 var errRustFSSource = errors.New("the running RustFS source and retained volume are unverified")
@@ -70,6 +74,19 @@ func observeRustFS(ctx context.Context, c client, source string) (rustFSSource, 
 }
 
 func readRustFSSource(ctx context.Context, c client) (rustFSSource, error) {
+	return readRustFSSourceWithRelease(ctx, c, rustFSReleaseReady)
+}
+
+func readRustFSSourceWithRelease(ctx context.Context, c client, releaseOK func(object) bool) (rustFSSource, error) {
+	return readRustFSSourceWithRoute(ctx, c, releaseOK, true)
+}
+
+func readRustFSSourceWithRoute(ctx context.Context, c client, releaseOK func(object) bool, exposed bool) (rustFSSource, error) {
+	return readRustFSSourceWithDeployment(ctx, c, releaseOK, rustFSDeploymentReady, exposed, benchmarkResource{})
+}
+
+func readRustFSSourceWithDeployment(ctx context.Context, c client, releaseOK, deploymentOK func(object) bool, exposed bool,
+	ownedReadOnlyMarker benchmarkResource) (rustFSSource, error) {
 	var o rustFSObjects
 	var zero rustFSSource
 	for _, read := range []struct {
@@ -100,6 +117,11 @@ func readRustFSSource(ctx context.Context, c client) (rustFSSource, error) {
 	if o.pods, err = c.list(ctx, "pods", rustFSNamespace); err != nil {
 		return zero, err
 	}
+	if ownedReadOnlyMarker != (benchmarkResource{}) {
+		o.pods = slices.DeleteFunc(o.pods, func(pod object) bool {
+			return benchmarkIdentity(pod) == ownedReadOnlyMarker
+		})
+	}
 	pod, err := rustFSServingPod(o.pods)
 	if err != nil {
 		return zero, err
@@ -119,15 +141,29 @@ func readRustFSSource(ctx context.Context, c client) (rustFSSource, error) {
 	if o.attachments, err = c.list(ctx, "volumeattachments.storage.k8s.io", ""); err != nil {
 		return zero, err
 	}
-	if o.endpointSlices, err = c.list(ctx, "endpointslices.discovery.k8s.io", rustFSNamespace); err != nil {
-		return zero, err
+	if exposed {
+		if o.endpointSlices, err = c.list(ctx, "endpointslices.discovery.k8s.io", rustFSNamespace); err != nil {
+			return zero, err
+		}
 	}
-	return rustFSSourceIdentity(o)
+	return rustFSSourceIdentityWithDeployment(o, releaseOK, deploymentOK, exposed)
 }
 
 func rustFSSourceIdentity(o rustFSObjects) (rustFSSource, error) {
+	return rustFSSourceIdentityWithRelease(o, rustFSReleaseReady)
+}
+
+func rustFSSourceIdentityWithRelease(o rustFSObjects, releaseOK func(object) bool) (rustFSSource, error) {
+	return rustFSSourceIdentityWithRoute(o, releaseOK, true)
+}
+
+func rustFSSourceIdentityWithRoute(o rustFSObjects, releaseOK func(object) bool, exposed bool) (rustFSSource, error) {
+	return rustFSSourceIdentityWithDeployment(o, releaseOK, rustFSDeploymentReady, exposed)
+}
+
+func rustFSSourceIdentityWithDeployment(o rustFSObjects, releaseOK, deploymentOK func(object) bool, exposed bool) (rustFSSource, error) {
 	var zero rustFSSource
-	if !rustFSReleaseReady(o.release) || !rustFSDeploymentReady(o.deployment) ||
+	if !releaseOK(o.release) || !deploymentOK(o.deployment) ||
 		!recoveredNativeObject(o.replicaSet, "apps/v1", "ReplicaSet", rustFSNamespace) ||
 		!cnpgOperatorOwner(o.replicaSet, "Deployment", o.deployment) {
 		return zero, errRustFSSource
@@ -141,31 +177,55 @@ func rustFSSourceIdentity(o rustFSObjects) (rustFSSource, error) {
 	if err != nil {
 		return zero, err
 	}
-	endpoint, endpointAddress, err := rustFSAPIEndpoint(o.endpointSlices, pod)
-	if err != nil {
-		return zero, err
-	}
-	statuses, _ := value(pod, "status", "containerStatuses").([]any)
-	if len(statuses) != 1 {
-		return zero, errRustFSSource
-	}
-	status, _ := statuses[0].(object)
-	container := text(status, "containerID")
-	started := text(status, "state", "running", "startedAt")
-	restarts, observed := nativeObservationUint(value(status, "restartCount"))
+	process, err := rustFSRunningProcess(pod)
 	generation, known := nativeObservationUint(value(o.deployment, "metadata", "generation"))
-	_, timeErr := time.Parse(time.RFC3339, started)
-	if text(status, "name") != rustFSWorkload || value(status, "ready") != true ||
-		container == "" || timeErr != nil || !observed || !known || generation == 0 {
+	if err != nil || !known || generation == 0 {
 		return zero, errRustFSSource
 	}
-	return rustFSSource{
+	source := rustFSSource{
 		Release: benchmarkIdentity(o.release), Deployment: benchmarkIdentity(o.deployment),
 		ReplicaSet: benchmarkIdentity(o.replicaSet), Pod: benchmarkIdentity(pod),
 		Claim: benchmarkIdentity(o.claim), PV: benchmarkIdentity(o.pv), Volume: benchmarkIdentity(o.volume),
-		Attachment: benchmarkIdentity(attachment), Endpoint: benchmarkIdentity(endpoint), EndpointAddress: endpointAddress.String(),
-		Node: node, Container: container, StartedAt: started, Generation: generation, Restarts: restarts,
-	}, nil
+		Attachment: benchmarkIdentity(attachment),
+		Node:       node, Container: process.Container, StartedAt: process.StartedAt,
+		Generation: generation, Restarts: process.Restarts,
+	}
+	if exposed {
+		endpoint, endpointAddress, err := rustFSAPIEndpoint(o.endpointSlices, pod)
+		if err != nil {
+			return zero, err
+		}
+		source.Endpoint, source.EndpointAddress = benchmarkIdentity(endpoint), endpointAddress.String()
+	}
+	return source, nil
+}
+
+type rustFSProcess struct {
+	Container string
+	StartedAt string
+	Started   time.Time
+	Restarts  uint64
+}
+
+func rustFSUsesPinnedImage(imageID string) bool {
+	return imageID == rustFSImageID || imageID == "docker.io/"+rustFSImage
+}
+
+func rustFSRunningProcess(pod object) (rustFSProcess, error) {
+	statuses, _ := value(pod, "status", "containerStatuses").([]any)
+	if len(statuses) != 1 {
+		return rustFSProcess{}, errRustFSSource
+	}
+	status, _ := statuses[0].(object)
+	container := text(status, "containerID")
+	startedAt := text(status, "state", "running", "startedAt")
+	started, err := time.Parse(time.RFC3339Nano, startedAt)
+	restarts, observed := nativeObservationUint(value(status, "restartCount"))
+	if text(status, "name") != rustFSWorkload || value(status, "ready") != true ||
+		!rustFSUsesPinnedImage(text(status, "imageID")) || !postgresContainerID.MatchString(container) || err != nil || !observed {
+		return rustFSProcess{}, errRustFSSource
+	}
+	return rustFSProcess{Container: container, StartedAt: startedAt, Started: started, Restarts: restarts}, nil
 }
 
 func rustFSReleaseReady(o object) bool {
@@ -180,6 +240,10 @@ func rustFSReleaseReady(o object) bool {
 }
 
 func rustFSDeploymentReady(o object) bool {
+	return rustFSDeploymentReadyFor(o, rustFSClaim)
+}
+
+func rustFSDeploymentReadyFor(o object, claim string) bool {
 	return recoveredNativeObject(o, "apps/v1", "Deployment", rustFSNamespace) &&
 		text(o, "metadata", "name") == rustFSWorkload &&
 		text(o, "metadata", "annotations", "meta.helm.sh/release-name") == rustFSRelease &&
@@ -187,20 +251,24 @@ func rustFSDeploymentReady(o object) bool {
 		value(o, "metadata", "generation") == value(o, "status", "observedGeneration") &&
 		value(o, "spec", "replicas") == float64(1) && value(o, "status", "replicas") == float64(1) &&
 		value(o, "status", "readyReplicas") == float64(1) && value(o, "status", "updatedReplicas") == float64(1) &&
-		value(o, "status", "availableReplicas") == float64(1) && rustFSDataMount(valueObject(o, "spec", "template", "spec"))
+		value(o, "status", "availableReplicas") == float64(1) && rustFSDataMountFor(valueObject(o, "spec", "template", "spec"), claim)
 }
 
 func rustFSServingPod(pods []object) (object, error) {
+	return rustFSServingPodFor(pods, rustFSClaim)
+}
+
+func rustFSServingPodFor(pods []object, claim string) (object, error) {
 	var found object
 	for _, pod := range pods {
 		spec := valueObject(pod, "spec")
-		if !podReferencesClaim(pod, rustFSClaim) {
+		if !podReferencesClaim(pod, claim) {
 			continue
 		}
 		node := text(pod, "spec", "nodeName")
 		if found != nil || !recoveredNativeObject(pod, "v1", "Pod", rustFSNamespace) ||
 			text(pod, "status", "phase") != "Running" || !kubeNamespace.MatchString(node) ||
-			!conditionsTrue(valueObject(pod, "status"), "Ready") || !rustFSDataMount(spec) {
+			!conditionsTrue(valueObject(pod, "status"), "Ready") || !rustFSDataMountFor(spec, claim) {
 			return nil, errRustFSSource
 		}
 		found = pod
@@ -212,6 +280,10 @@ func rustFSServingPod(pods []object) (object, error) {
 }
 
 func rustFSDataMount(spec object) bool {
+	return rustFSDataMountFor(spec, rustFSClaim)
+}
+
+func rustFSDataMountFor(spec object, expectedClaim string) bool {
 	if value(spec, "securityContext", "runAsUser") != float64(10001) ||
 		value(spec, "securityContext", "runAsGroup") != float64(10001) ||
 		value(spec, "securityContext", "fsGroup") != float64(10001) {
@@ -235,7 +307,7 @@ func rustFSDataMount(spec object) bool {
 		if claim == "" {
 			continue
 		}
-		if claim != rustFSClaim || text(volume, "name") != "data" || value(volume, "persistentVolumeClaim", "readOnly") == true {
+		if claim != expectedClaim || text(volume, "name") != "data" || value(volume, "persistentVolumeClaim", "readOnly") == true {
 			return false
 		}
 		count++
@@ -260,15 +332,26 @@ func rustFSDataMount(spec object) bool {
 	return count == 1
 }
 
+func rustFSRetainedOriginalClaim(claim object, pv string) bool {
+	return recoveredNativeObject(claim, "v1", "PersistentVolumeClaim", rustFSNamespace) &&
+		text(claim, "metadata", "name") == rustFSClaim &&
+		text(claim, "metadata", "annotations", "helm.sh/resource-policy") == "keep" &&
+		text(claim, "spec", "volumeName") == pv && text(claim, "status", "phase") == "Bound" &&
+		text(claim, "spec", "storageClassName") == "longhorn-wffc" && providerRWOFilesystem(claim) &&
+		text(claim, "spec", "resources", "requests", "storage") == rustFSSize &&
+		text(claim, "status", "capacity", "storage") == rustFSSize
+}
+
+func rustFSOriginalBackend(volume object) bool {
+	return recoveredNativeObject(volume, "longhorn.io/v1beta2", "Volume", "longhorn-system") &&
+		text(volume, "spec", "dataEngine") == "v1" && text(volume, "spec", "size") == rustFSBytes &&
+		text(volume, "spec", "frontend") == "blockdev" && value(volume, "spec", "encrypted") == false &&
+		value(volume, "spec", "numberOfReplicas") == float64(3)
+}
+
 func rustFSBoundStorage(o rustFSObjects, node string) (object, error) {
 	name := text(o.pv, "metadata", "name")
-	if !recoveredNativeObject(o.claim, "v1", "PersistentVolumeClaim", rustFSNamespace) ||
-		text(o.claim, "metadata", "name") != rustFSClaim ||
-		text(o.claim, "metadata", "annotations", "helm.sh/resource-policy") != "keep" ||
-		text(o.claim, "spec", "volumeName") != name || text(o.claim, "status", "phase") != "Bound" ||
-		text(o.claim, "spec", "storageClassName") != "longhorn-wffc" || !providerRWOFilesystem(o.claim) ||
-		text(o.claim, "spec", "resources", "requests", "storage") != rustFSSize ||
-		text(o.claim, "status", "capacity", "storage") != rustFSSize {
+	if !rustFSRetainedOriginalClaim(o.claim, name) {
 		return nil, errRustFSSource
 	}
 	if !recoveredNativeObject(o.pv, "v1", "PersistentVolume", "") ||
@@ -282,16 +365,17 @@ func rustFSBoundStorage(o rustFSObjects, node string) (object, error) {
 		text(o.pv, "spec", "csi", "volumeHandle") != name {
 		return nil, errRustFSSource
 	}
-	if !recoveredNativeObject(o.volume, "longhorn.io/v1beta2", "Volume", "longhorn-system") ||
-		text(o.volume, "metadata", "name") != name || text(o.volume, "spec", "dataEngine") != "v1" ||
-		text(o.volume, "spec", "size") != rustFSBytes || text(o.volume, "spec", "frontend") != "blockdev" ||
-		value(o.volume, "spec", "encrypted") != false || value(o.volume, "spec", "numberOfReplicas") != float64(3) ||
+	if !rustFSOriginalBackend(o.volume) || text(o.volume, "metadata", "name") != name ||
 		text(o.volume, "status", "state") != "attached" || text(o.volume, "status", "robustness") != "healthy" ||
 		text(o.volume, "status", "currentNodeID") != node {
 		return nil, errRustFSSource
 	}
+	return rustFSExactAttachment(o.attachments, name, node)
+}
+
+func rustFSExactAttachment(attachments []object, name, node string) (object, error) {
 	var found object
-	for _, attachment := range o.attachments {
+	for _, attachment := range attachments {
 		direct := text(attachment, "spec", "source", "persistentVolumeName") == name
 		inline := text(attachment, "spec", "source", "inlineVolumeSpec", "csi", "volumeHandle") == name
 		if !direct && !inline {

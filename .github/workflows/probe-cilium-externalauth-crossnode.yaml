@@ -2,8 +2,7 @@
 name: Probe Cilium ExternalAuth Cross-Node
 
 # Answer #2284 with a datapath test (#3784): does the gateway Envoy's Gateway API ExternalAuth
-# subrequest to oauth2-proxy arrive when it has to cross nodes? The ipcache diagnostic
-# (diagnose-cilium-ext-authz-ipcache.yaml) cannot decide that while node encryption is off.
+# subrequest to oauth2-proxy arrive when it has to cross nodes?
 #
 # HOW. scripts/probe-cilium-externalauth-crossnode.sh sends pairs of requests from this runner
 # through the gateway's Hetzner load balancer, as public traffic arrives: the gateway listeners accept
@@ -14,13 +13,12 @@ name: Probe Cilium ExternalAuth Cross-Node
 # held the connection, which sorts each pair into same-node (that node runs an oauth2-proxy replica)
 # or cross-node (it runs none). The script header carries the full reasoning and the verdicts.
 #
-# IT WRITES TO PRODUCTION while it runs — unlike the read-only ipcache diagnostic. It creates two
+# IT WRITES TO PRODUCTION while it runs. It creates two
 # HTTPRoutes in `whoami` and one ReferenceGrant in `oauth2-proxy`, all labelled with this run's id,
 # and deletes them on exit. No existing object is modified. A run refuses to start over objects an
 # earlier run left behind. Approval to run this test on production is recorded on #3784 (2026-09-13).
 #
-# ACCESS USED — the same established production mechanism as the ipcache diagnostic and
-# .github/actions/deploy-prod/action.yml:
+# ACCESS USED follows .github/actions/deploy-prod/action.yml:
 #   * KUBE_CONFIG (the `prod` environment secret), context `admin@prod`. That identity is
 #     cluster-admin.
 #   * HCLOUD_TOKEN, exposed ONLY to the endpoint-selection step, for one read of the KSail-owned

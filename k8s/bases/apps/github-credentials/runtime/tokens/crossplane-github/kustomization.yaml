@@ -1,0 +1,31 @@
+# Crossplane's GitHub token (bases/apps/github-credentials/crossplane), in the
+# JSON document its ProviderConfig reads.
+#
+# The provider keeps a client for 30 minutes after it reads the Secret
+# (tfSetupCacheTTL in provider-upjet-github), and a token lives 60. With a new token
+# every five minutes, a client's token is at most about 36 minutes old when the
+# client is dropped, so an operation that starts last has some 24 minutes left. One
+# that runs longer gets GitHub's refusal as an error and is tried again.
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: github-config
+resources:
+  - ../refresher
+patches:
+  - target:
+      kind: Deployment
+      name: github-token-refresher
+    patch: |
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: IDENTITY, value: crossplane-github}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: NAMESPACE, value: github-config}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: TARGET, value: brokered-github-credentials}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: DATA, value: '{credentials: ({token: .token, owner: "devantler-tech"} | tojson)}'}

@@ -320,6 +320,7 @@ func classifyCorootClickHouseStorage(members [2]string, tables [2][]corootClickH
 				{"read-only replica", row.ReadOnly == "0"},
 				{"Keeper session", row.SessionExpired == "0"},
 				{"parts pending verification", row.PartsToCheck == "0"},
+				{"zero lost parts are unverified", row.LostParts == "0"},
 				{"replica delay observation", err == nil},
 				{queueSignal + ": " + queueHold, queueHold == ""},
 				{"Keeper exception", row.KeeperErrorAbsent == 1},

@@ -264,7 +264,7 @@ export DEX_NAME=customer-dex DEX_NS=customer-identity
 yq eval "select((.kind == \"ConfigMap\" and .metadata.name == \"customer-dex-theme\") | not)" "${workdir}/apps.yaml" >"${broken}"
 expect_failure 'customer Dex ConfigMap missing' "${broken}" 'rendered 0 times'
 out="$(check_theme "${workdir}/apps.yaml")" ||
-  fail "customer Dex: ${out}. Its theme is configured in k8s/providers/hetzner/apps/customer-identity/ (helm-release-dex.yaml and config-map-dex-theme.yaml)"
+  fail "customer Dex: ${out}. Its theme is configured in k8s/bases/apps/customer-identity/ (helm-release-dex.yaml and config-map-dex-theme.yaml)"
 
 # themes_equal <controllers.yaml> <apps.yaml>: the customer Dex's theme is a copy
 # of the platform Dex's, so their files must be equal byte for byte.
