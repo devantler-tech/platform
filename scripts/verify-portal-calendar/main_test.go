@@ -206,6 +206,10 @@ func testProbeResources(t *testing.T, provider string) {
 					if req.URL.Query().Get("container") != "verify" || req.URL.Query().Get("limitBytes") != "1024" {
 						t.Error("log read did not bound the verifier container and size")
 					}
+					if req.Header.Get("Accept") != "application/json" {
+						http.Error(w, "unsupported Pod log request media type", http.StatusNotAcceptable)
+						return
+					}
 					if trial.logUnavailable {
 						http.Error(w, "private fixture transport error", http.StatusServiceUnavailable)
 						return

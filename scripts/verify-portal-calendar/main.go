@@ -164,9 +164,10 @@ func strictSecretMetadata(client *rest.RESTClient) secretPresence {
 
 func boundedProbeLogs(client *rest.RESTClient) probeLogReader {
 	return func(ctx context.Context, pod string) ([]byte, error) {
+		// The API server expects JSON negotiation for Pod logs and streams a text response.
 		body, err := client.Get().AbsPath("/api/v1").Namespace(namespace).Resource("pods").Name(pod).
 			SubResource("log").Param("container", "verify").Param("limitBytes", strconv.Itoa(probeLogLimit)).
-			SetHeader("Accept", "text/plain").MaxRetries(0).WarningHandlerWithContext(rest.NoWarnings{}).Stream(ctx)
+			SetHeader("Accept", "application/json").MaxRetries(0).WarningHandlerWithContext(rest.NoWarnings{}).Stream(ctx)
 		if err != nil {
 			return nil, err
 		}
