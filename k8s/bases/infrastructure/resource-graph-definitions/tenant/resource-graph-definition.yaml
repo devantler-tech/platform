@@ -2,8 +2,8 @@
 # small typed `Tenant` declaration into the full platform-side control-plane
 # skeleton every tenant otherwise hand-copies (namespace, Flux-impersonated SA +
 # RoleBinding, cosign-verified OCIRepository, impersonating Kustomization,
-# default-deny NetworkPolicy), with optional
-# external-dns RBAC and SOPS decryption behind `includeWhen` toggles.
+# default-deny NetworkPolicy), with optional external-dns RBAC behind an
+# `includeWhen` toggle.
 #
 # STATIC SECURITY GATE (#3055): scripts/scan-rgd-templates.sh extracts every
 # spec.resources[].template as a first-class Kubernetes manifest and runs the full Trivy
@@ -30,11 +30,14 @@
 #     externalDns: true
 #
 # The OCIRepository URL (oci://ghcr.io/devantler-tech/<name>/manifests) and the
-# cosign OIDC subject (the shared publish-app reusable workflow, or the tenant's
-# own repository's release workflow on a release tag) are platform invariants —
-# derived from the tenant name — so they are templated/fixed here rather than
-# re-declared per tenant. Add an override field only if a future tenant diverges
-# from the convention.
+# cosign OIDC subject (the tenant's own repository's release workflow on a
+# release tag) are platform invariants — derived from the tenant name — so they
+# are templated/fixed here rather than re-declared per tenant. Add an override
+# field only if a future tenant diverges from the convention.
+#
+# A tenant follows its own signed release tags (ADR 0019, monorepo#5094): the
+# source takes the newest stable release, so it reaches production without a
+# platform change. The fixed range preserves the installed Tenant API shape.
 #
 # Lands in the `infrastructure` layer (which `dependsOn` infrastructure-controllers
 # where the KRO controller installs the RGD CRD) — a CR of an RGD-defined kind
@@ -64,7 +67,7 @@ spec:
     # Nested types for the optional multi-tenancy guardrails (#2522). Each
     # carries its own `enabled` toggle rather than relying on CEL `has()`
     # presence-detection on the parent object — this mirrors the RGD's own
-    # already-live `externalDns`/`sops` boolean-toggle pattern (and kro's own
+    # already-live `externalDns` boolean-toggle pattern (and kro's own
     # documented convention, e.g. `schema.spec.ingress.enabled`) instead of an
     # unproven pattern, since KRO's structural-schema defaulting is guaranteed
     # to materialise a nested boolean default even when the tenant omits the
@@ -72,9 +75,12 @@ spec:
     # exercised anywhere else in this file.
     types:
       TenantSource:
+        # Retired pin fields. KRO refuses a Tenant API update that removes a field the
+        # installed API still has, so they stay in the schema, unchanged. The graph
+        # reads neither, and the `source` validation below refuses any value but empty.
         digest: 'string | default="" maxLength=71 pattern="^$|^sha256:[0-9a-f]{64}$"'
         publisherRevision: 'string | default="" maxLength=40 pattern="^$|^[0-9a-f]{40}$"'
-        # An active child cannot be removed through this bootstrap control.
+        # An active application cannot be switched off through this control.
         reconcileApplication: 'boolean | default=true validation="self || !oldSelf"'
       TenantResourceQuota:
         enabled: boolean | default=false
@@ -95,28 +101,32 @@ spec:
         defaultRequestMemory: string | default="128Mi"
     spec:
       # Tenant name — used verbatim as the namespace, ServiceAccount,
-      # OCIRepository/Kustomization name. Required.
-      name: string
+      # OCIRepository/Kustomization name, and as the repository the release
+      # signature must come from. Required. The graph validates it as a DNS
+      # label itself (#6306) instead of relying on the Namespace it also names.
+      # The description makes KRO install the rule: its compatibility check
+      # ignores a CEL rule alone (platform#6535).
+      name: >-
+        string | description="A DNS label: lowercase letters, digits and hyphens, at most 63 characters." validation="size(self) <= 63 && self.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')"
       # The tenant runs its own external-dns instance (e.g. ascoachingogvaner's
       # simply.com zone) and needs the privileged cross-namespace reads granted
       # by the tenant-external-dns ClusterRoles.
       externalDns: boolean | default=false
-      # The tenant's Flux Kustomization decrypts SOPS-encrypted manifests from
-      # its artifact (e.g. wedding-app). Requires a `sops-age` Secret in the
-      # tenant namespace, applied separately — secret material is NEVER inlined
-      # into a Tenant spec.
+      # KRO requires the installed field for API compatibility. The graph
+      # ignores it and reconciles ordinary manifests for every tenant.
       sops: boolean | default=false
       # Opt-in own-namespace WebApp reconciliation. Admission also binds the
       # parent and generated child ownership; no existing tenant opts in here.
       webApp: boolean | default=false
-      # Digest-addressed bootstrap uses an exact maintained publisher revision.
-      # This checks syntax, not consumer approval. The mandatory production
-      # conservation guard refuses all Tenant instances until reviewed consumer
-      # onboarding adds exact attribution and approval; this graph grants none.
-      # Keep lifecycle and pinning in one validation scope. Source-only mode
-      # requires an exact publication; an established pin cannot become a range.
+      # The releases the tenant follows. Trust comes from the signature, not a
+      # pin: the source accepts only the tenant's own release workflow on a
+      # release tag (ADR 0017, ADR 0019).
+      # Publish the new meaning in the API schema. KRO v0.10.0 detects the
+      # description change and updates the CRD in both directions. Its default
+      # comparison does not detect an isolated change to a CEL rule.
       source: >-
-        TenantSource | default={} validation="((!has(self.digest) || self.digest == '') == (!has(self.publisherRevision) || self.publisherRevision == '')) && (!has(self.reconcileApplication) || self.reconcileApplication || (has(self.digest) && self.digest != ''))" validation="!has(oldSelf.digest) || oldSelf.digest == '' || (has(self.digest) && self.digest != '')"
+        TenantSource | default={} description="Follows signed stable releases. Legacy pin fields must be empty."
+        validation="(!has(self.digest) || self.digest == '') && (!has(self.publisherRevision) || self.publisherRevision == '')"
       # Standard multi-tenancy guardrails (#1932 follow-up #2522): a
       # namespace-wide ResourceQuota and a per-container default LimitRange.
       # Both default to `enabled: false` — no behaviour change for existing
@@ -124,18 +134,23 @@ spec:
       resourceQuota: TenantResourceQuota
       limitRange: TenantLimitRange
   resources:
-    # --- Core skeleton (always rendered) ---------------------------------
+    # Admission reserves the preview name and prevents it from adopting a
+    # namespace. The preview can fetch its signed source without application
+    # or DNS authority while its private routing is prepared.
+    # --- Core skeleton --------------------------------------------------
     - id: tenantNamespace
       template:
         apiVersion: v1
         kind: Namespace
         metadata:
-          name: ${schema.spec.name}
+          name: "${schema.metadata.name == schema.spec.name + '-dev' ? schema.metadata.name : schema.spec.name}"
           labels:
             app.kubernetes.io/managed-by: kro
             pod-security.kubernetes.io/enforce: restricted
             pod-security.kubernetes.io/enforce-version: latest
     - id: serviceAccount
+      includeWhen:
+        - ${schema.metadata.name != schema.spec.name + '-dev'}
       template:
         apiVersion: v1
         kind: ServiceAccount
@@ -146,6 +161,8 @@ spec:
             app.kubernetes.io/managed-by: kro
         automountServiceAccountToken: false
     - id: roleBinding
+      includeWhen:
+        - ${schema.metadata.name != schema.spec.name + '-dev'}
       template:
         apiVersion: rbac.authorization.k8s.io/v1
         kind: RoleBinding
@@ -167,7 +184,7 @@ spec:
             namespace: ${tenantNamespace.metadata.name}
     - id: webAppBinding
       includeWhen:
-        - ${schema.spec.webApp}
+        - ${schema.spec.webApp && schema.metadata.name != schema.spec.name + '-dev'}
       template:
         apiVersion: rbac.authorization.k8s.io/v1
         kind: RoleBinding
@@ -263,50 +280,39 @@ spec:
             app.kubernetes.io/managed-by: kro
         spec:
           interval: 1m
-          ref: '${schema.spec.source.digest == "" ? {"semver": ">=1.0.0"} : {"digest": schema.spec.source.digest}}'
+          ref:
+            semver: ">=0.0.0"
+            # Stable releases only (`X.Y.Z`).
+            semverFilter: '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
           url: oci://ghcr.io/devantler-tech/${schema.spec.name}/manifests
           verify:
             provider: cosign
             matchOIDCIdentity:
-              # Keyless-signed by the shared publish-app workflow this tenant's
-              # cd.yaml calls, or by the tenant's OWN release workflow.
-              # Without a pinned publisher revision the subject is one
-              # anchored group of two alternatives:
-              # 1. the maintained shared publisher at the exact reviewed
-              #    revisions (v19.0.5 #5404, v21.3.4 #6228); the deleted legacy
-              #    publisher repository is refused at every commit (#6264), and
-              #    tags and branches of the shared publisher are refused. Kept
-              #    until the consumers move (#6266).
-              # 2. a workflow directly in .github/workflows/ of the tenant's own
-              #    repository, devantler-tech/<spec.name>, on a strict
-              #    OCI-semver release tag, pre-releases included (ADR 0017,
-              #    #6265). The repository is the tenant name because the
-              #    artifact URL above is oci://ghcr.io/devantler-tech/<name>/…:
-              #    a tenant publishes from the repository its package is named
-              #    after. The name is regex-escaped (`.` and `-`). It is also
-              #    the tenant's Namespace and this object's name, so the API
-              #    server bounds it to a DNS label and no other regex
-              #    metacharacter can reach the subject. Another repository,
-              #    a branch or a non-release tag does not match.
-              # A pinned publisher revision (digest-addressed bootstrap) keeps
-              # its single exact identity: its admission record names that
-              # revision, so its subject is unchanged here.
-              # Every tenant's caller must also pass its independent
-              # approval check. cosign's keyless attestation verification
-              # rejects MULTIPLE identity entries outright ("unsupported: multiple
-              # identities are not supported at this time"), so any future
-              # alternation must stay inside one subject regex.
+              # Keyless-signed by the workflow the tenant releases from, in its
+              # OWN repository, devantler-tech/<spec.name>, on a strict
+              # OCI-semver release tag (ADR 0017, #6265; ADR 0019; #6306): its
+              # `cd.yaml` by convention, and `publish-runtime.yaml` for
+              # business-site, the one tenant that releases from another
+              # workflow. Any other workflow file of the repository does not
+              # match.
+              # Release tags cannot be moved or deleted, only the release
+              # process may create one, and the publish action signs only tags
+              # on `main`. The repository is the tenant name because the
+              # artifact URL above is oci://ghcr.io/devantler-tech/<name>/…: a
+              # tenant publishes from the repository its package is named
+              # after. The name is regex-escaped (`.` and `-`). The graph
+              # validates it as a DNS label (the `name` field above), so no
+              # other regex metacharacter can reach the subject. Another
+              # repository, the shared publisher, a branch or a non-release tag
+              # does not match. cosign's keyless
+              # verification rejects MULTIPLE identity entries outright, so any
+              # future alternation must stay inside one subject regex.
               - issuer: '^https://token\.actions\.githubusercontent\.com$'
-                subject: '${schema.spec.source.publisherRevision == "" ? "^https://github\\.com/devantler-tech/(\\.github/\\.github/workflows/publish-app\\.yaml@(af042c540ce8db4d64add98c34b5c57691e0e812|a76d5df9371cf712a8f60307fde060825a34cf35)|" + schema.spec.name.replace(".", "\\.").replace("-", "\\-") + "/\\.github/workflows/[^/]+\\.ya?ml@refs/tags/v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?)$" : "^https://github\\.com/devantler-tech/\\.github/\\.github/workflows/publish-app\\.yaml@" + schema.spec.source.publisherRevision + "$"}'
-    # --- Flux Kustomization (one of two variants by `sops`) ---------------
-    # The impersonating Kustomization that reconciles the tenant's own artifact
-    # under its namespaced SA (bound to the `tenant-edit` role). Two variants because the SOPS `decryption`
-    # block is a field of the Kustomization spec (not a separable resource) and
-    # must be present ONLY for SOPS tenants — a `decryption.secretRef: sops-age`
-    # on a tenant with no `sops-age` Secret would wedge reconciliation.
+                subject: '${"^https://github\\.com/devantler-tech/" + schema.spec.name.replace(".", "\\.").replace("-", "\\-") + "/\\.github/workflows/" + (schema.spec.name == "business-site" ? "publish-runtime" : "cd") + "\\.yaml@refs/tags/v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"}'
+    # Reconcile the tenant artifact through its namespaced service account.
     - id: kustomization
       includeWhen:
-        - ${schema.spec.source.reconcileApplication && !schema.spec.sops}
+        - ${schema.spec.source.reconcileApplication && schema.metadata.name != schema.spec.name + '-dev'}
       template:
         apiVersion: kustomize.toolkit.fluxcd.io/v1
         kind: Kustomization
@@ -341,47 +347,6 @@ spec:
             kind: OCIRepository
             name: ${ociRepository.metadata.name}
           targetNamespace: ${tenantNamespace.metadata.name}
-    - id: kustomizationSops
-      includeWhen:
-        - ${schema.spec.source.reconcileApplication && schema.spec.sops}
-      template:
-        apiVersion: kustomize.toolkit.fluxcd.io/v1
-        kind: Kustomization
-        metadata:
-          name: ${schema.spec.name}
-          namespace: ${tenantNamespace.metadata.name}
-          labels:
-            app.kubernetes.io/managed-by: kro
-          annotations:
-            ksail.devantler.tech/reconcile-exclude: "true"
-        spec:
-          interval: 1m
-          timeout: 5m
-          retryInterval: 2m
-          path: .
-          prune: true
-          wait: true
-          force: false
-          # A tenant that ships a CNPG database (wedding-app does) would
-          # otherwise fail this Kustomization for the whole of any rolling
-          # update — CNPG rolls every instance on an operator, barman-cloud
-          # sidecar, or PostgreSQL image change, all routine Renovate bumps —
-          # and a tenant health-check failure evicts every PR from the merge
-          # queue. Same "the database is SERVING" gate as the cluster-level
-          # `apps`/`infrastructure` Kustomizations; see the rationale there.
-          healthCheckExprs:
-            - apiVersion: postgresql.cnpg.io/v1
-              kind: Cluster
-              current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary) && status.currentPrimary != ''
-          serviceAccountName: ${serviceAccount.metadata.name}
-          sourceRef:
-            kind: OCIRepository
-            name: ${ociRepository.metadata.name}
-          targetNamespace: ${tenantNamespace.metadata.name}
-          decryption:
-            provider: sops
-            secretRef:
-              name: sops-age
     # --- external-dns RBAC (only when the tenant runs external-dns) -------
     # Privileged cross-namespace reads a tenant's `tenant-edit` RoleBinding cannot
     # self-grant: HTTPRoutes (own namespace), the shared Gateway (kube-system),
@@ -391,7 +356,7 @@ spec:
     # itself in its own artifact; only these bindings are platform territory.
     - id: externalDnsHttproutes
       includeWhen:
-        - ${schema.spec.externalDns}
+        - ${schema.spec.externalDns && schema.metadata.name != schema.spec.name + '-dev'}
       template:
         apiVersion: rbac.authorization.k8s.io/v1
         kind: RoleBinding
@@ -410,7 +375,7 @@ spec:
             namespace: ${tenantNamespace.metadata.name}
     - id: externalDnsGateway
       includeWhen:
-        - ${schema.spec.externalDns}
+        - ${schema.spec.externalDns && schema.metadata.name != schema.spec.name + '-dev'}
       template:
         apiVersion: rbac.authorization.k8s.io/v1
         kind: RoleBinding
@@ -429,7 +394,7 @@ spec:
             namespace: ${tenantNamespace.metadata.name}
     - id: externalDnsNamespaces
       includeWhen:
-        - ${schema.spec.externalDns}
+        - ${schema.spec.externalDns && schema.metadata.name != schema.spec.name + '-dev'}
       template:
         apiVersion: rbac.authorization.k8s.io/v1
         kind: ClusterRoleBinding

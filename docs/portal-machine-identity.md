@@ -5,7 +5,7 @@ for portal automation. Its client-credentials grant is disabled in production.
 The client has no browser redirect and no cross-client trust. It is separate
 from the `business-portal` browser client and represents no human user.
 
-The native vault-seed Password generator creates its credential once in a durable
+The OpenBao seed Password generator creates its credential once in a durable
 Kubernetes Secret. Its create-only PushSecret stores it at
 `apps/customer-identity/portal-agent-client`, property `client-secret`, in OpenBao.
 An ExternalSecret projects that value into customer Dex through

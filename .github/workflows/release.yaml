@@ -10,11 +10,9 @@ permissions: {}
 
 jobs:
   release:
-    uses: devantler-tech/.github/.github/workflows/create-release.yaml@d70d50665465117f01104313e53057374a96a1a3 # v21.7.2
+    uses: devantler-tech/.github/.github/workflows/create-release.yaml@c397bbc3bee9ec3fc5c87570ec957664f2a39df9 # v26.10.3
     with:
       disable-issue-side-effects: true
     permissions:
       contents: write # create releases and tags
       id-token: write # provenance signing
-    secrets:
-      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}

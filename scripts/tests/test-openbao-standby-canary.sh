@@ -2,6 +2,8 @@
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
 readonly root_dir
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/openbao-canary.XXXXXX")"
 readonly scratch
@@ -38,13 +40,13 @@ kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure/controllers"
 readonly release="${scratch}/release.yaml"
 chart_version="$(yq -er '.spec.chart.spec.version' "${release}")"
 readonly chart_version
-[[ "${chart_version}" == '0.30.7' ]] ||
+[[ "${chart_version}" == '0.30.8' ]] ||
   fail 'the OpenBao chart changed; revalidate the staged rollout before updating this guard'
 
-helm pull openbao --repo https://openbao.github.io/openbao-helm \
+helm_pull openbao --repo https://openbao.github.io/openbao-helm \
   --version "${chart_version}" --destination "${scratch}" >/dev/null
 readonly archive="${scratch}/openbao-${chart_version}.tgz"
-readonly expected_sha='fa4e6f3c1bbe936dc7ba079f1303ea56810af2f8600f046d8d5809860a4f980f'
+readonly expected_sha='a1a202d6300de36b3be9d924d52ba7dd24c6a1c7cd5b660b9bbda975f725f02b'
 if command -v sha256sum >/dev/null 2>&1; then
   actual_sha="$(sha256sum "${archive}" | cut -d ' ' -f 1)"
 else
@@ -56,17 +58,17 @@ fi
 # without starting Kubernetes, initializing a vault or accessing credentials.
 case "$(uname -s)/$(uname -m)" in
   Linux/x86_64)
-    native_asset=openbao_2.7.2_linux_amd64.tar.gz
-    native_sha=582b1f3c2fdc5afd443b2d57a225ef654de75adea609fdb66731fd582a9cbc96
+    native_asset=openbao_2.7.3_linux_amd64.tar.gz
+    native_sha=131df9a21cf3dd2dff47107110b369c9974cbdaa482bcbc723b81b3403c68ecd
     ;;
   Darwin/arm64)
-    native_asset=openbao_2.7.2_darwin_arm64.tar.gz
-    native_sha=2b4fc131910f4b075b2e1c9a9de67c461489491a8f03fbdc73387294d67d9547
+    native_asset=openbao_2.7.3_darwin_arm64.tar.gz
+    native_sha=1189f85499b36c0134e8e6bf0bffe71dfe1b085ab5d223324a5bccc2a59d62f7
     ;;
   *) fail 'the native TLS regression needs a reviewed server archive for this host' ;;
 esac
 curl --proto '=https' --proto-redir '=https' --location --tlsv1.2 --fail --silent --show-error --retry 2 --max-time 120 \
-  "https://github.com/openbao/openbao/releases/download/v2.7.2/${native_asset}" \
+  "https://github.com/openbao/openbao/releases/download/v2.7.3/${native_asset}" \
   --output "${scratch}/native.tar.gz"
 if command -v sha256sum >/dev/null 2>&1; then
   actual_native_sha="$(sha256sum "${scratch}/native.tar.gz" | cut -d ' ' -f 1)"
@@ -103,6 +105,47 @@ OPENBAO_STORAGE_PLACEHOLDER="\${openbao_storage_size:=1Gi}" \
 helm template openbao "${archive}" --namespace openbao --values "${scratch}/values.yaml" \
   >"${scratch}/rendered.yaml"
 
+claim_class="$(yq -er '.server.dataStorage.storageClass' "${scratch}/values.yaml")"
+case "${claim_class}" in
+  hcloud) adoption_target=legacy ;;
+  longhorn-v2)
+    adoption_target=longhorn-v2
+    yq -e '.spec.upgrade.strategy.name == "RetryOnFailure" and
+      .spec.upgrade.strategy.retryInterval == "30s" and .spec.upgrade.remediation == null' "${release}" >/dev/null ||
+      fail 'OpenBao must retry the forward template transition without automatic rollback'
+    ;;
+  *) fail 'the OpenBao template transition has an unknown claim class' ;;
+esac
+yq ea -o=json -I=0 'select(.metadata.name == "openbao-v2-template-adoption")' "${scratch}/rendered.yaml" |
+  jq -se --arg target "${adoption_target}" '
+    (map(select(.kind=="Job"))|.[0].spec.template.spec) as $pod |
+    (map(.kind)|sort)==["Job","Role","RoleBinding","ServiceAccount"] and
+    all(.[]; .metadata.namespace=="openbao" and
+      .metadata.annotations["helm.sh/hook"]=="pre-upgrade,pre-rollback") and
+    all(.[]|select(.kind!="Job"); .metadata.annotations["helm.sh/hook-delete-policy"]=="before-hook-creation,hook-succeeded") and
+    $pod.serviceAccountName=="openbao-v2-template-adoption" and $pod.automountServiceAccountToken==true and
+    ($pod.containers|length)==1 and
+    any($pod.containers[0].env[]; .name=="OPENBAO_TEMPLATE_TARGET" and .value==$target) and
+    $pod.containers[0].securityContext.runAsNonRoot==true and
+    $pod.containers[0].securityContext.readOnlyRootFilesystem==true' >/dev/null ||
+  fail 'the prepared release must carry the restricted template hook for upgrade and rollback'
+yq ea 'select(.kind == "Job" and .metadata.name == "openbao-v2-template-adoption")' \
+  "${scratch}/rendered.yaml" >"${scratch}/template-hook-job.yaml"
+kyverno apply "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/validate-pod-security.yaml" \
+  --resource "${scratch}/template-hook-job.yaml" --detailed-results >"${scratch}/template-hook-admission.log" 2>&1 ||
+  {
+    cat "${scratch}/template-hook-admission.log" >&2
+    fail 'the template hook Job violates production pod security'
+  }
+grep -Fq 'pass: 1, fail: 0, warn: 0, error: 0, skip: 0' "${scratch}/template-hook-admission.log" ||
+  {
+    cat "${scratch}/template-hook-admission.log" >&2
+    fail 'production pod security did not evaluate the template hook Job'
+  }
+template_tests="${root_dir}/scripts/tests/openbao-strategy-transition"
+shellcheck "${template_tests}/test-template-recovery.sh" "${template_tests}/template-state-machine.lib.sh"
+bash "${template_tests}/test-template-recovery.sh" "${root_dir}" "${scratch}"
+
 # Apply the actual Flux post-renderer patches, not just their declared values.
 yq -o=json '.spec.postRenderers' "${release}" | jq -e '
   length == 1 and
@@ -135,7 +178,7 @@ yq -e '.spec.updateStrategy.type == "OnDelete" and
   .spec.replicas == 3' "${statefulset}" >/dev/null ||
   fail 'production OpenBao must recreate a lost server from the newest revision and replace no running one'
 yq -e '.spec.template.spec.containers[] | select(.name == "openbao") |
-  .image == "quay.io/openbao/openbao:2.7.2"' "${statefulset}" >/dev/null ||
+  .image == "quay.io/openbao/openbao:2.7.3"' "${statefulset}" >/dev/null ||
   fail 'a recreated server must use the released standby OIDC repair'
 
 yq -e '.spec.template.spec.automountServiceAccountToken == false' "${statefulset}" >/dev/null ||
@@ -174,7 +217,7 @@ yq -o=json "${statefulset}" | jq -e '.spec.template.spec.shareProcessNamespace =
   ((.spec.template.spec.hostNetwork // false) == false)' >/dev/null ||
   fail 'native certificate reload must stay inside the trusted server Pod'
 yq -o=json "${statefulset}" | jq -e '.spec.template.spec.containers[] | select(.name == "arc-tls-reload") |
-  .image == "quay.io/openbao/openbao:2.7.2" and
+  .image == "quay.io/openbao/openbao:2.7.3" and
   ((.volumeMounts // []) | length == 0) and
   .securityContext.runAsUser == 100 and
   .securityContext.allowPrivilegeEscalation == false and

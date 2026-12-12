@@ -78,7 +78,7 @@ func object(t *testing.T, objects []map[string]any, kind, name string) map[strin
 }
 
 func TestPreparationRendersWithoutPublicMailOrAPIAuthority(t *testing.T) {
-	objects := render(t, "k8s/bases/apps/private-mail")
+	objects := render(t, "k8s/bases/apps/mail/server")
 	sts := object(t, objects, "StatefulSet", "private-mail")
 	spec := mapping(t, mapping(t, mapping(t, sts["spec"])["template"])["spec"])
 	if spec["automountServiceAccountToken"] != false {

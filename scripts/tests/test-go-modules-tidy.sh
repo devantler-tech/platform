@@ -137,6 +137,52 @@ git -C "$fixture" rm -q --cached -f -- "newer module/go.mod"
 rm -rf -- "$fixture/newer module"
 expect pass 'CHECKED 3 tidy Go modules'
 
+# A dropped download is retried within a bound; everything else fails at once.
+# The stub fails the first RETRY_FAILS tidy runs with RETRY_ERROR and then runs
+# the real Go, and a stub sleep records each wait instead of waiting.
+mkdir "$work/retry"
+real_go="$(command -v go)"
+cat >"$work/retry/go" <<'SH'
+#!/usr/bin/env bash
+if [ "${3-}" = mod ]; then
+  echo call >>"${RETRY_CALLS:?}"
+  if [ "$(wc -l <"$RETRY_CALLS")" -le "${RETRY_FAILS:?}" ]; then
+    printf '%s' "${RETRY_DIFF-}"
+    printf 'go: example.com/tiny@v1.0.0: %s\n' "${RETRY_ERROR:?}" >&2
+    exit 1
+  fi
+fi
+exec "${REAL_GO:?}" "$@"
+SH
+cat >"$work/retry/sleep" <<'SH'
+#!/usr/bin/env bash
+echo "$1" >>"${RETRY_WAITS:?}"
+SH
+chmod +x "$work/retry/go" "$work/retry/sleep"
+export REAL_GO="$real_go" RETRY_CALLS="$work/retry-calls" RETRY_WAITS="$work/retry-waits"
+retry_case() {
+  local wanted="$1" diagnostic="$2" waits="$3"
+  export RETRY_FAILS="$4" RETRY_ERROR="$5" RETRY_DIFF="${6-}"
+  : >"$RETRY_CALLS"
+  : >"$RETRY_WAITS"
+  PATH="$work/retry:$PATH" expect "$wanted" "$diagnostic"
+  if [ "$(paste -sd, - <"$RETRY_WAITS")" != "$waits" ]; then
+    printf 'FAIL: expected waits %s for: %s\n' "${waits:-none}" "$RETRY_ERROR" >&2
+    exit 1
+  fi
+}
+proxy_error='read "https://proxy.golang.org/x.zip": stream error: stream ID 3; INTERNAL_ERROR; received from peer'
+retry_case pass 'CHECKED 3 tidy Go modules' 10 1 "$proxy_error"
+for error in 'read: connection reset by peer' 'dial tcp: lookup proxy.golang.org: no such host' \
+  'net/http: TLS handshake timeout' 'reading https://proxy.golang.org/x.mod: 429 Too Many Requests' \
+  'reading https://proxy.golang.org/x.mod: 503 Service Unavailable'; do
+  retry_case pass 'CHECKED 3 tidy Go modules' 10,20 2 "$error"
+done
+retry_case fail "$proxy_error" 10,20,30 99 "$proxy_error"
+retry_case fail '404 Not Found' '' 1 'reading https://proxy.golang.org/x.mod: 404 Not Found'
+retry_case fail 'checksum mismatch' '' 1 "verifying module: checksum mismatch; $proxy_error"
+retry_case fail 'diff current/go.mod tidy/go.mod' '' 1 "$proxy_error" 'diff current/go.mod tidy/go.mod'
+
 # A producer that emits a plausible prefix and then fails must not run Go.
 mkdir "$work/bin"
 cat >"$work/bin/git" <<'SH'

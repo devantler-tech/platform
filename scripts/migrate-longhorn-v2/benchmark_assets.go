@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"regexp"
 	"time"
 )
 
@@ -19,8 +18,11 @@ const benchmarkUnprovenSamples = 3
 // benchmarkCompletionLimit lets the Pod report Failed at its deadline rather than cutting it short.
 const benchmarkCompletionLimit = (benchmarkDeadlineSeconds + 120) * time.Second
 
-// The linux/amd64 manifest of the fio 3.41 image used by longhorn-tests.
-const fioImage = "docker.io/openeuler/fio:3.41-oe2403sp2@sha256:335e14c142c65c8da4f83172d53387af7c9cd8336910107a4504ba3a5ddbba7f"
+// Older journals bind their scratch Pod to the original Longhorn test image.
+const legacyFioImage = "docker.io/openeuler/fio:3.41-oe2403sp2@sha256:335e14c142c65c8da4f83172d53387af7c9cd8336910107a4504ba3a5ddbba7f"
+
+// Use the same signed Linux amd64 image for both benchmark phases.
+const fioImage = "ghcr.io/devantler-tech/platform-longhorn-fio:3.41-35354eb7fab273d43729eda40d1ff76046559294-1@sha256:20222110de9f5c38bbcf91b1ccd0d3b9406717f7ca02922183061e1403776631"
 
 const fioScript = `set -eu
 while [ ! -f /tmp/benchmark-start ]; do sleep 2; done
@@ -45,11 +47,44 @@ for profile in randread randwrite randrw; do
 done
 `
 
-func benchmarkResources(phase, runID, tag string) ([]object, error) {
-	if (phase != "v1" && phase != "v2") || !regexp.MustCompile(`^[1-9][0-9]*$`).MatchString(runID) || tag != "longhorn-benchmark-"+phase+"-"+runID {
+const benchmarkNamespace = "longhorn-benchmark"
+const benchmarkClientNode = "prod-worker-1"
+const legacyBenchmarkClientNode = "prod-worker-3"
+
+func benchmarkTag(phase, runID string) string {
+	return benchmarkNamespace + "-" + phase + "-" + runID
+}
+
+func benchmarkNamespaceMatches(record benchmarkRecord) bool {
+	switch record.Version {
+	case 2:
+		return record.Namespace == benchmarkTag(record.Phase, record.Run)
+	case 3:
+		return record.Namespace == benchmarkNamespace
+	default:
+		return false
+	}
+}
+
+func benchmarkResources(phase, runID, namespace string) ([]object, error) {
+	return benchmarkResourcesForClient(phase, runID, namespace, benchmarkClientNode)
+}
+
+func (r benchmarkRecord) clientNode() string {
+	if r.ClientNode == "" {
+		return legacyBenchmarkClientNode
+	}
+	return r.ClientNode
+}
+
+func benchmarkResourcesForClient(phase, runID, namespace, clientNode string) ([]object, error) {
+	tag := benchmarkTag(phase, runID)
+	if (phase != "v1" && phase != "v2") || !benchmarkRunPattern.MatchString(runID) ||
+		(namespace != tag && namespace != benchmarkNamespace) ||
+		(clientNode != benchmarkClientNode && clientNode != legacyBenchmarkClientNode) {
 		return nil, errors.New("unreviewed benchmark identity")
 	}
-	namespace, class := tag, "lh-benchmark-"+phase+"-"+runID
+	class := "lh-benchmark-" + phase + "-" + runID
 	meta := func(name string, namespaced bool) object {
 		m := object{"name": name, "labels": object{"storage.platform.devantler.tech/benchmark-run": runID, "velero.io/exclude-from-backup": "true"}}
 		if namespaced {
@@ -63,7 +98,7 @@ func benchmarkResources(phase, runID, tag string) ([]object, error) {
 	nsMeta := meta(namespace, false)
 	nsMeta["labels"].(object)["pod-security.kubernetes.io/enforce"] = "restricted"
 	nsMeta["labels"].(object)["pod-security.kubernetes.io/enforce-version"] = "latest"
-	return []object{
+	assets := []object{
 		{"apiVersion": "v1", "kind": "Namespace", "metadata": nsMeta},
 		{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": meta("fio-default-deny", true),
 			"spec": object{"podSelector": object{}, "policyTypes": []any{"Ingress", "Egress"}}},
@@ -76,7 +111,7 @@ func benchmarkResources(phase, runID, tag string) ([]object, error) {
 			"spec": object{"accessModes": []any{"ReadWriteOnce"}, "storageClassName": class,
 				"resources": object{"requests": object{"storage": "4Gi"}}}},
 		{"apiVersion": "v1", "kind": "Pod", "metadata": meta("fio", true), "spec": object{
-			"nodeSelector": object{"kubernetes.io/hostname": "prod-worker-3"}, "restartPolicy": "Never", "hostUsers": false,
+			"nodeSelector": object{"kubernetes.io/hostname": clientNode}, "restartPolicy": "Never", "hostUsers": false,
 			"automountServiceAccountToken": false, "enableServiceLinks": false, "activeDeadlineSeconds": benchmarkDeadlineSeconds,
 			"securityContext": object{"runAsNonRoot": true, "runAsUser": 65532, "runAsGroup": 65532, "fsGroup": 65532,
 				"fsGroupChangePolicy": "OnRootMismatch", "seccompProfile": object{"type": "RuntimeDefault"}},
@@ -86,5 +121,9 @@ func benchmarkResources(phase, runID, tag string) ([]object, error) {
 				"volumeMounts": []any{object{"name": "data", "mountPath": "/data"}, object{"name": "scratch", "mountPath": "/tmp"}}}},
 			"volumes": []any{object{"name": "data", "persistentVolumeClaim": object{"claimName": "fio-data"}},
 				object{"name": "scratch", "emptyDir": object{"sizeLimit": "32Mi"}}}}},
-	}, nil
+	}
+	if namespace == benchmarkNamespace {
+		return assets[1:], nil
+	}
+	return assets, nil
 }

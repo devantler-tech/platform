@@ -13,47 +13,67 @@ import (
 	"cel.dev/cel-go/common/types/traits"
 )
 
-// appPublisher is a reviewed maintained publish-app revision the publishapp
-// attestor accepts. deletedPublishers are the deleted legacy publisher's
-// commit-pinned identities, which no attestor accepts at any commit (#6264). A
-// release tag under that repository name is a different identity: the
-// publishapp attestor accepts any first-party repository's release workflow on
-// a release tag except `.github` (#6265), see ownReleaseSigners.
-const appPublisher = "https://github.com/devantler-tech/.github/.github/workflows/publish-app.yaml@af042c540ce8db4d64add98c34b5c57691e0e812"
+// appPublisher is a product's own release workflow on a release tag, the identity
+// the publishapp attestor accepts (ADR 0017, #6265). deletedPublishers are the
+// shared publishers' commit-pinned identities, which no attestor accepts at any
+// commit: the deleted legacy repository (#6264) and the retired `.github`
+// revisions (#6266). A release tag under the `actions` repository name is a
+// different identity: the publishapp attestor accepts any first-party
+// repository's release workflow (`cd.yaml`, or business-site's
+// `publish-runtime.yaml`) on a release tag except `.github`, see
+// ownReleaseSigners.
+const appPublisher = "https://github.com/devantler-tech/wedding-app/.github/workflows/cd.yaml@refs/tags/v1.2.3"
 
 var deletedPublishers = []string{
+	"https://github.com/devantler-tech/.github/.github/workflows/publish-app.yaml@af042c540ce8db4d64add98c34b5c57691e0e812",
+	"https://github.com/devantler-tech/.github/.github/workflows/publish-app.yaml@a76d5df9371cf712a8f60307fde060825a34cf35",
 	"https://github.com/devantler-tech/actions/.github/workflows/publish-app.yaml@" + strings.Repeat("b", 40),
 	"https://github.com/devantler-tech/actions/.github/workflows/publish-app.yaml@ea4df9004d4ab43b6c9af5b0c5f55712f7211328",
 }
 
 // ownReleaseSigners are first-party release-workflow identities (#6265, ADR 0017).
 // The publishapp attestor accepts a valid one for every ordinary first-party
-// image: one repository segment that starts with a letter or digit, one workflow
-// file directly in .github/workflows/, and a strict semver release tag. Every
-// other attestor refuses them all. A repository named `actions` would be a
-// first-party repository like any other, so its release tags are accepted;
-// `.github` hosts reusable workflows other repositories call, so its tags are
-// refused.
+// image: one repository segment in the organisation's naming rule (lowercase
+// letters, digits and hyphens), the workflow a product releases from (`cd.yaml`
+// by convention, `publish-runtime.yaml` for business-site and `publish.yaml`
+// for bookkeeper only, #6306), and a
+// strict semver release tag. Every other attestor refuses them all. Any other
+// workflow file is refused even on a release tag. A repository named `actions`
+// would be a first-party repository like any other, so its `cd.yaml` release
+// tags are accepted; `.github` hosts reusable workflows other repositories call,
+// so its tags are refused.
 var ownReleaseSigners = []struct {
 	subject string
 	valid   bool
 }{
-	{"https://github.com/devantler-tech/wedding-app/.github/workflows/release.yaml@refs/tags/v1.2.3", true},
-	{"https://github.com/devantler-tech/ascoachingogvaner/.github/workflows/cd.yml@refs/tags/v1.2.3-rc.1", true},
-	{"https://github.com/devantler-tech/wedding-app/.github/workflows/release.yaml@refs/heads/main", false},
-	{"https://github.com/devantler-tech/wedding-app/.github/workflows/release.yaml@" + strings.Repeat("c", 40), false},
-	{"https://github.com/devantler-tech/wedding-app/.github/workflows/release.yaml@refs/tags/v1.2", false},
-	{"https://github.com/devantler-tech/wedding-app/.github/workflows/release.yaml@refs/tags/latest", false},
-	{"https://github.com/devantler-tech/wedding-app/.github/workflows/release.yaml@refs/tags/v1.2.3/../evil", false},
-	{"https://github.com/devantler-tech/wedding-app/.github/workflows/nested/release.yaml@refs/tags/v1.2.3", false},
-	{"https://github.com/devantler-tech/wedding-app/sub/.github/workflows/release.yaml@refs/tags/v1.2.3", false},
+	{"https://github.com/devantler-tech/wedding-app/.github/workflows/cd.yaml@refs/tags/v1.2.3", true},
+	{"https://github.com/devantler-tech/ascoachingogvaner/.github/workflows/cd.yaml@refs/tags/v1.2.3-rc.1", true},
+	{"https://github.com/devantler-tech/business-site/.github/workflows/publish-runtime.yaml@refs/tags/v3.18.2", true},
+	{"https://github.com/devantler-tech/bookkeeper/.github/workflows/publish.yaml@refs/tags/v1.0.0", true},
+	{"https://github.com/devantler-tech/wedding-app/.github/workflows/publish.yaml@refs/tags/v1.2.3", false},
+	{"https://github.com/devantler-tech/bookkeeper/.github/workflows/publish-runtime.yaml@refs/tags/v1.0.0", false},
+	{"https://github.com/devantler-tech/wedding-app/.github/workflows/publish-runtime.yaml@refs/tags/v1.2.3", false},
+	{"https://github.com/devantler-tech/wedding-app/.github/workflows/release.yaml@refs/tags/v1.2.3", false},
+	{"https://github.com/devantler-tech/ascoachingogvaner/.github/workflows/cd.yml@refs/tags/v1.2.3-rc.1", false},
+	{"https://github.com/devantler-tech/wedding-app/.github/workflows/lint.yaml@refs/tags/v1.2.3", false},
+	{"https://github.com/devantler-tech/business-site/.github/workflows/publish-identity.yaml@refs/tags/v1.2.3", false},
+	{"https://github.com/devantler-tech/Wedding-App/.github/workflows/cd.yaml@refs/tags/v1.2.3", false},
+	{"https://github.com/devantler-tech/wedding_app/.github/workflows/cd.yaml@refs/tags/v1.2.3", false},
+	{"https://github.com/devantler-tech/wedding.app/.github/workflows/cd.yaml@refs/tags/v1.2.3", false},
+	{"https://github.com/devantler-tech/wedding-app/.github/workflows/cd.yaml@refs/heads/main", false},
+	{"https://github.com/devantler-tech/wedding-app/.github/workflows/cd.yaml@" + strings.Repeat("c", 40), false},
+	{"https://github.com/devantler-tech/wedding-app/.github/workflows/cd.yaml@refs/tags/v1.2", false},
+	{"https://github.com/devantler-tech/wedding-app/.github/workflows/cd.yaml@refs/tags/latest", false},
+	{"https://github.com/devantler-tech/wedding-app/.github/workflows/cd.yaml@refs/tags/v1.2.3/../evil", false},
+	{"https://github.com/devantler-tech/wedding-app/.github/workflows/nested/cd.yaml@refs/tags/v1.2.3", false},
+	{"https://github.com/devantler-tech/wedding-app/sub/.github/workflows/cd.yaml@refs/tags/v1.2.3", false},
 	{"https://github.com/devantler-tech/.github/.github/workflows/publish-app.yaml@refs/tags/v21.3.4", false},
-	{"https://github.com/devantler-tech/.github/.github/workflows/publish-app.yaml@refs/tags/v1.2.3", false},
-	{"https://github.com/devantler-tech/.github/.github/workflows/release.yaml@refs/tags/v1.2.3", false},
-	{"https://github.com/devantler-tech/actions/.github/workflows/publish-app.yaml@refs/tags/v1.2.3", true},
-	{"https://github.com/devantler-tech/actions/.github/workflows/publish-manifests.yaml@refs/tags/v5.4.0", true},
+	{"https://github.com/devantler-tech/.github/.github/workflows/cd.yaml@refs/tags/v1.2.3", false},
+	{"https://github.com/devantler-tech/actions/.github/workflows/cd.yaml@refs/tags/v1.2.3", true},
+	{"https://github.com/devantler-tech/actions/.github/workflows/publish-app.yaml@refs/tags/v1.2.3", false},
+	{"https://github.com/devantler-tech/actions/.github/workflows/publish-manifests.yaml@refs/tags/v5.4.0", false},
 	{"https://github.com/devantler-tech/actions/.github/workflows/publish-app.yaml@ea4df9004d4ab43b6c9af5b0c5f55712f7211328", false},
-	{"https://github.com/other-owner/wedding-app/.github/workflows/release.yaml@refs/tags/v1.2.3", false},
+	{"https://github.com/other-owner/wedding-app/.github/workflows/cd.yaml@refs/tags/v1.2.3", false},
 }
 
 // Evaluate the committed CEL unchanged. Only the remote cryptographic lookup
@@ -64,7 +84,9 @@ func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 	identityPublisher := "https://github.com/devantler-tech/business-site/.github/workflows/publish-identity.yaml@refs/heads/main"
 	retirementPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-longhorn-v1-retirement.yaml@refs/heads/main"
 	v2Publisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-longhorn-v2-only.yaml@refs/heads/main"
+	fioPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-longhorn-fio.yaml@refs/heads/main"
 	senderPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-mail-submission.yaml@refs/heads/main"
+	alertPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-alert-publisher.yaml@refs/heads/main"
 	tests := []struct {
 		repository, attestor, subject string
 	}{
@@ -84,6 +106,8 @@ func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 		{"ghcr.io/devantler-tech/platform-coroot-node-agent", "publishcorootnodeagent", "https://github.com/devantler-tech/platform/.github/workflows/publish-coroot-node-agent-hotfix.yaml@refs/heads/main"},
 		{"ghcr.io/devantler-tech/platform-longhorn-instance-manager", "publishlonghornretirement", retirementPublisher},
 		{"ghcr.io/devantler-tech/platform-longhorn-manager", "publishlonghornv2", v2Publisher},
+		{"ghcr.io/devantler-tech/platform-longhorn-fio", "publishlonghornfio", fioPublisher},
+		{"ghcr.io/devantler-tech/platform-longhorn-fio-other", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/platform-longhorn-instance-manager-other", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/platform-longhorn-manager/other", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/platform-coroot", "publishcorootcheckpoint", "https://github.com/devantler-tech/platform/.github/workflows/publish-coroot-checkpoint-hotfix.yaml@refs/heads/main"},
@@ -98,11 +122,25 @@ func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 		{"ghcr.io/devantler-tech/platform-kyverno-background-other", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/platform-dex", "publishdexsecurity", "https://github.com/devantler-tech/platform/.github/workflows/publish-dex-security-image.yaml@refs/heads/main"},
 		{"ghcr.io/devantler-tech/platform-dex-other", "publishapp", appPublisher},
+		{"ghcr.io/devantler-tech/platform-kagent-controller", "publishkagentcontroller", "https://github.com/devantler-tech/platform/.github/workflows/publish-kagent-controller.yaml@refs/heads/main"},
+		{"ghcr.io/devantler-tech/platform-kagent-controller-other", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/platform-mail-submission", "publishmailsubmission", senderPublisher},
 		{"ghcr.io/devantler-tech/platform-mail-submission-other", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/platform-mail-submission/helper", "publishapp", appPublisher},
+		{"ghcr.io/devantler-tech/platform-alert-publisher", "publishalertpublisher", alertPublisher},
+		{"ghcr.io/devantler-tech/platform-alert-publisher-other", "publishapp", appPublisher},
+		{"ghcr.io/devantler-tech/platform-alert-publisher/helper", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/world-at-ruin/zone", "publishwarzone", "https://github.com/devantler-tech/world-at-ruin/.github/workflows/server-cd.yaml@refs/tags/v1.2.3"},
 		{"ghcr.io/devantler-tech/provider-upjet-unifi", "publishprovider", "https://github.com/devantler-tech/provider-upjet-unifi/.github/workflows/publish-provider-package.yml@refs/tags/v1.2.3"},
+		{"ghcr.io/devantler-tech/provider-umami", "publishprovider", "https://github.com/devantler-tech/provider-umami/.github/workflows/publish-provider-package.yml@refs/tags/v1.2.3"},
+		{"ghcr.io/devantler-tech/provider-umami-other", "publishapp", appPublisher},
+		{"ghcr.io/devantler-tech/provider-umami/helper", "publishapp", appPublisher},
+		{"ghcr.io/devantler-tech/provider-healthchecks", "publishprovider", "https://github.com/devantler-tech/provider-healthchecks/.github/workflows/publish-provider-package.yml@refs/tags/v1.2.3"},
+		{"ghcr.io/devantler-tech/provider-healthchecks-other", "publishapp", appPublisher},
+		{"ghcr.io/devantler-tech/provider-healthchecks/helper", "publishapp", appPublisher},
+		{"ghcr.io/devantler-tech/provider-anthropic", "publishprovider", "https://github.com/devantler-tech/provider-anthropic/.github/workflows/publish-provider-package.yml@refs/tags/v1.2.3"},
+		{"ghcr.io/devantler-tech/provider-anthropic-other", "publishapp", appPublisher},
+		{"ghcr.io/devantler-tech/provider-anthropic/helper", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/ksail", "ksailcd", "https://github.com/devantler-tech/ksail/.github/workflows/cd.yaml@refs/tags/v1.2.3"},
 		{"ghcr.io/devantler-tech/ksail-steer", "ksailcd", "https://github.com/devantler-tech/ksail/.github/workflows/cd.yaml@refs/tags/v1.2.3"},
 		{"ghcr.io/actions/actions-runner", "", ""},
@@ -121,22 +159,28 @@ func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 						{"wrong issuer", fixture.subject, "https://other.example", fixture.attestor == ""},
 						{"cross workflow signer", crossSigner(fixture.subject), githubIssuer, fixture.attestor == ""},
 						{"customer identity signer", identityPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishcustomeridentity"},
-						{"shared app signer", appPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishapp"},
+						{"app release signer", appPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishapp"},
 						{"identity wrong workflow", strings.Replace(identityPublisher, "publish-identity.yaml", "publish-runtime.yaml", 1), githubIssuer, fixture.attestor == ""},
-						// The business-site repository's workflow on a release tag is a
-						// first-party release identity (#6265), so it satisfies only the
-						// generic app attestor, never the dedicated identity attestor.
-						{"identity tag ref", strings.Replace(identityPublisher, "refs/heads/main", "refs/tags/v4.20.0", 1), githubIssuer, fixture.attestor == "" || fixture.attestor == "publishapp"},
+						// The identity workflow on a release tag is not the workflow
+						// business-site releases from (#6306), so no attestor accepts it.
+						// Its release workflow on a release tag is a first-party release
+						// identity (#6265) and satisfies only the generic app attestor,
+						// never the dedicated identity attestor.
+						{"identity tag ref", strings.Replace(identityPublisher, "refs/heads/main", "refs/tags/v4.20.0", 1), githubIssuer, fixture.attestor == ""},
+						{"business-site release tag", strings.Replace(identityPublisher, "publish-identity.yaml@refs/heads/main", "publish-runtime.yaml@refs/tags/v4.20.0", 1), githubIssuer, fixture.attestor == "" || fixture.attestor == "publishapp"},
 						{"identity pull request ref", strings.Replace(identityPublisher, "refs/heads/main", "refs/pull/1/merge", 1), githubIssuer, fixture.attestor == ""},
 						{"identity lookalike branch", identityPublisher + "-other", githubIssuer, fixture.attestor == ""},
 						{"checkpoint signer", "https://github.com/devantler-tech/platform/.github/workflows/publish-coroot-checkpoint-hotfix.yaml@refs/heads/main", githubIssuer, fixture.attestor == "" || fixture.attestor == "publishcorootcheckpoint"},
 						{"Longhorn retirement signer", retirementPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishlonghornretirement"},
 						{"Longhorn V2-only signer", v2Publisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishlonghornv2"},
+						{"Longhorn fio signer", fioPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishlonghornfio"},
 						{"reports signer", "https://github.com/devantler-tech/platform/.github/workflows/publish-kyverno-reports-hotfix.yaml@refs/heads/main", githubIssuer, fixture.attestor == "" || fixture.attestor == "publishkyvernoreports"},
 						{"migrate signer", "https://github.com/devantler-tech/platform/.github/workflows/publish-kyverno-migration-runtime.yaml@refs/heads/main", githubIssuer, fixture.attestor == "" || fixture.attestor == "publishkyvernomigrate"},
 						{"background signer", "https://github.com/devantler-tech/platform/.github/workflows/publish-kyverno-background-hotfix.yaml@refs/heads/main", githubIssuer, fixture.attestor == "" || fixture.attestor == "publishkyvernobackground"},
 						{"dex signer", "https://github.com/devantler-tech/platform/.github/workflows/publish-dex-security-image.yaml@refs/heads/main", githubIssuer, fixture.attestor == "" || fixture.attestor == "publishdexsecurity"},
+						{"kagent signer", "https://github.com/devantler-tech/platform/.github/workflows/publish-kagent-controller.yaml@refs/heads/main", githubIssuer, fixture.attestor == "" || fixture.attestor == "publishkagentcontroller"},
 						{"automated sender signer", senderPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishmailsubmission"},
+						{"mail alert publisher signer", alertPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishalertpublisher"},
 						{"wrong ref", strings.Split(fixture.subject, "@")[0] + "@refs/heads/other", githubIssuer, fixture.attestor == ""},
 						{"wrong repository", strings.Replace(fixture.subject, "devantler-tech/", "other-owner/", 1), githubIssuer, fixture.attestor == ""},
 					} {

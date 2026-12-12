@@ -28,21 +28,29 @@ func items(o object, key string) []object {
 	}
 	return out
 }
-func authorize(get func(string) string) (string, error) {
-	for k, want := range map[string]string{"GITHUB_REPOSITORY": "devantler-tech/platform", "GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_RUN_ATTEMPT": "1", "EMAIL_CANARY_CONFIRM": "verify-email-storage-canary", "RUNNER_ENVIRONMENT": "github-hosted"} {
+func authorize(get func(string) string) (run, engine string, err error) {
+	for k, want := range map[string]string{"GITHUB_REPOSITORY": "devantler-tech/platform", "GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ENVIRONMENT": "github-hosted"} {
 		if get(k) != want {
-			return "", errors.New("dispatch")
+			return "", "", errors.New("dispatch")
 		}
 	}
-	run := get("GITHUB_RUN_ID")
-	if !regexp.MustCompile(`^[1-9][0-9]{0,19}$`).MatchString(run) || !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(get("GITHUB_SHA")) {
-		return "", errors.New("identity")
+	switch get("EMAIL_CANARY_CONFIRM") {
+	case "verify-email-storage-canary":
+		engine = "v1"
+	case "verify-email-storage-v2-canary":
+		engine = "v2"
+	default:
+		return "", "", errors.New("dispatch")
 	}
-	return run, nil
+	run = get("GITHUB_RUN_ID")
+	if !regexp.MustCompile(`^[1-9][0-9]{0,19}$`).MatchString(run) || !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(get("GITHUB_SHA")) {
+		return "", "", errors.New("identity")
+	}
+	return run, engine, nil
 }
-func checkVolume(o object, name, uid string, detached bool) error {
+func checkVolume(o object, name, uid, engine string, detached bool) error {
 	spec, status, meta := child(o, "spec"), child(o, "status"), child(o, "metadata")
-	if uid == "" || text(meta, "name") != name || text(meta, "uid") != uid || spec["encrypted"] != true || spec["numberOfReplicas"] != float64(3) || text(spec, "dataEngine") != "v1" {
+	if (engine != "v1" && engine != "v2") || uid == "" || text(meta, "name") != name || text(meta, "uid") != uid || spec["encrypted"] != true || spec["numberOfReplicas"] != float64(3) || text(spec, "dataEngine") != engine {
 		return errors.New("volume")
 	}
 	if detached && (text(status, "state") != "detached" || text(spec, "nodeID") != "") {
@@ -50,6 +58,7 @@ func checkVolume(o object, name, uid string, detached bool) error {
 	}
 	return nil
 }
+
 func negativeMount(pod object, events []object, uid, volume, mode string) bool {
 	if uid == "" || text(child(pod, "metadata"), "uid") != uid || text(child(pod, "status"), "phase") != "Pending" {
 		return false
@@ -86,15 +95,17 @@ func negativeMount(pod object, events []object, uid, volume, mode string) bool {
 	return false
 }
 func probeSucceeded(pod object, uid, logs, phase string) bool {
-	if uid == "" || text(child(pod, "metadata"), "uid") != uid || text(child(pod, "status"), "phase") != "Succeeded" || logs != "EMAIL_VOLUME_PROBE=PASS phase="+phase+"\n" {
+	meta := child(pod, "metadata")
+	if uid == "" || text(meta, "uid") != uid || meta["deletionTimestamp"] != nil ||
+		text(child(pod, "status"), "phase") != "Running" || logs != "EMAIL_VOLUME_PROBE=PASS phase="+phase+"\n" {
 		return false
 	}
 	cs := items(child(pod, "status"), "containerStatuses")
-	if len(cs) != 1 || text(cs[0], "name") != "probe" || text(cs[0], "imageID") == "" {
+	if len(cs) != 1 || text(cs[0], "name") != "probe" || text(cs[0], "imageID") == "" || cs[0]["restartCount"] != float64(0) {
 		return false
 	}
-	terminated := child(child(cs[0], "state"), "terminated")
-	return terminated["exitCode"] == float64(0)
+	state := child(cs[0], "state")
+	return len(state) == 1 && text(child(state, "running"), "startedAt") != ""
 }
 func deletionBody(uid string) ([]byte, error) {
 	if !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,127}$`).MatchString(uid) {

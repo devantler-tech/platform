@@ -53,7 +53,7 @@ jobs:
           persist-credentials: false
 
       - name: ⚙️ Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -88,7 +88,7 @@ jobs:
           persist-credentials: false
 
       - name: ⚙️ Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -114,7 +114,7 @@ jobs:
           persist-credentials: false
 
       - name: ⚙️ Setup Go for WebApp input validation
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -156,13 +156,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: 🔐 Enforce approved publication signers
-        env:
-          APPROVED_REVISIONS_ENFORCE: "1"
-        run: ./scripts/guard-publish-workflow-approved-revisions.sh
-
       - name: ⚙️ Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -200,7 +195,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.212.20"
+          KSAIL_VERSION: "7.216.59"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 
@@ -241,14 +236,9 @@ jobs:
   validate-publication-contract:
     name: 🖋️ Validate Publication Contract
     runs-on: ubuntu-latest
-    # The pin guard gates the deploy THROUGH this job rather than by joining
-    # deploy-prod's own `needs`. Two reasons, both load-bearing: this job may run
-    # only one command step (see the guard's own job below), and deploy-prod's
-    # `needs` line is the literal that validate-dr-signing's ablations mutate — a
-    # third entry wraps it past the formatter's width and those ablations silently
-    # stop biting, which their "ablation changed nothing" failure caught. Depending
-    # on it here keeps that line byte-identical and still blocks the deploy.
-    needs: [validate-shared-publish-pin]
+    # The OCIRepository signer guard gates the deploy THROUGH this job, keeping
+    # deploy-prod's `needs` line byte-identical for validate-dr-signing's ablations.
+    needs: [validate-oci-repository-verify]
     permissions:
       contents: read # checkout repository
     steps:
@@ -258,7 +248,7 @@ jobs:
           persist-credentials: false
 
       - name: ⚙️ Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -271,20 +261,14 @@ jobs:
           go test ./scripts/validate-dr-signing
           go run ./scripts/validate-dr-signing .github/workflows/dr-rebuild.yaml ksail.prod.yaml
 
-  # Deliberately its OWN job rather than a second step in the contract job above.
-  # scripts/validate-dr-signing requires validate-publication-contract to run
-  # exactly one command step, because any other step in that job could export
-  # BASH_ENV or a fake `go` through $GITHUB_ENV/$GITHUB_PATH and leave the
-  # validator looking correct while it was subverted. Adding this guard there
-  # broke that invariant, which is the invariant doing its job — so it gets its
-  # own job and gates the deploy through `needs` instead.
-  #
-  # ci.yaml runs this guard on `pull_request` and `merge_group` only, so a matcher
-  # widened by a DIRECT PUSH to main reaches production through this manual route
-  # without it ever having run — the weakened trust policy would be reconciled to
-  # the cluster unchecked (#2818).
-  validate-shared-publish-pin:
-    name: 🔐 Validate Shared Publish Workflow Pins
+  # Its OWN job, gating the deploy through validate-publication-contract's `needs`: that job
+  # may run only one command step, and deploy-prod's `needs` line is the literal that
+  # validate-dr-signing's ablations mutate. ci.yaml runs this guard on `pull_request` and
+  # `merge_group` only, so a source signer widened by a DIRECT PUSH to main (a shared reusable
+  # publisher, say) would otherwise reach production through this manual route unchecked
+  # (#2818, #6266).
+  validate-oci-repository-verify:
+    name: 🔐 Validate OCIRepository Signers
     runs-on: ubuntu-latest
     permissions:
       contents: read # checkout repository
@@ -294,8 +278,26 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: 🔐 Validate shared publish workflows are pinned
-        run: ./scripts/guard-shared-publish-workflow-pin.sh
+      - name: ⚙️ Initialize the approved kubectl renderer
+        timeout-minutes: 5
+        shell: bash
+        env:
+          KUBECTL_VERSION: "v1.36.2"
+          KUBECTL_SHA256: "1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82"
+        run: |
+          set -euo pipefail
+          kubectl_path="$RUNNER_TEMP/kubectl"
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 \
+            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" \
+            -o "$kubectl_path"
+          printf '%s  %s\n' "$KUBECTL_SHA256" "$kubectl_path" | sha256sum --check
+          sudo install "$kubectl_path" /usr/local/bin/kubectl
+          echo /usr/local/bin >> "$GITHUB_PATH"
+          export PATH="/usr/local/bin:$PATH"
+          kubectl version --client
+
+      - name: 🔐 Validate every devantler-tech OCIRepository verifies
+        run: ./scripts/guard-oci-repository-verify.sh
 
   # A manual dispatch can deploy a direct main push without a merge-group
   # revision. Validate the root-source recovery path on that exact revision.
@@ -330,13 +332,19 @@ jobs:
       packages: write # push OCI artifacts to GHCR
       id-token: write # mint OIDC token for cosign keyless signing (Fulcio + Rekor)
       attestations: write # write SBOM + SLSA provenance attestations (see deploy-prod action)
-      actions: read # read a prior run attempt status, to prove an interrupted Longhorn maintenance holder is dead (deploy-prod maintain-longhorn-clients)
+      actions: read # read a prior run attempt status, to prove an interrupted ARC retirement owner is dead (deploy-prod retire-arc-pool.sh)
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
+
+      - name: ⚙️ Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
 
       - name: 🚀 Deploy to Production
         # The deploy logic (push → sign → attest → reconcile → cluster update)
@@ -350,6 +358,9 @@ jobs:
           verify-wedding-backup-staging: ${{ inputs.verify-wedding-backup-staging }}
           kube-config: ${{ secrets.KUBE_CONFIG }}
           talos-config: ${{ secrets.TALOS_CONFIG }}
-          ghcr-token: ${{ secrets.GHCR_TOKEN }}
+          ghcr-token: ${{ github.token }}
           hcloud-token: ${{ secrets.HCLOUD_TOKEN }}
           wg-server-private-key: ${{ secrets.WG_SERVER_PRIVATE_KEY }}
+          # Run from the declared production inputs alone, as the merge-queue
+          # deploy does.
+          production-inputs-only: "true"

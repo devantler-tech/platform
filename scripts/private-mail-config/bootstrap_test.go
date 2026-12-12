@@ -82,17 +82,24 @@ func TestOwnedBootstrapChild(_ *testing.T) {
 	signal.Stop(ch)
 }
 
+// ownedChild is the deployed tools, with TestOwnedBootstrapChild as the server.
+func ownedChild(t *testing.T) (server, cli string) {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return matchedTools(t, "").write(t, "exec '"+executable+"' \"$@\"")
+}
+
 func TestFailedBootstrapStopsOwnedProcessAndFencesConcurrentInitializer(t *testing.T) {
 	// An inherited serving port cannot make the owned recovery child reachable
 	// through the normal administration Service during startup or a retry.
 	t.Setenv("STALWART_RECOVERY_MODE_PORT", "8080")
 	dir, data := bootstrapInputs(t), t.TempDir()
 	pidFile := filepath.Join(data, "owned-child")
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtime := bootstrapRuntime{server: executable, serverArgs: []string{"-test.run=TestOwnedBootstrapChild", "--", pidFile}, cli: "/must-not-run", url: "http://127.0.0.1:1", dataDir: data, startup: 5 * time.Second, shutdown: 3 * time.Second}
+	server, cli := ownedChild(t)
+	runtime := bootstrapRuntime{server: server, serverArgs: []string{"-test.run=TestOwnedBootstrapChild", "--", pidFile}, cli: cli, url: "http://127.0.0.1:1", dataDir: data, startup: 5 * time.Second, shutdown: 3 * time.Second}
 	runtime.applicationFile, runtime.applicationDigest = applicationAssetFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -100,6 +107,7 @@ func TestFailedBootstrapStopsOwnedProcessAndFencesConcurrentInitializer(t *testi
 	go func() { done <- bootstrap(ctx, dir, runtime) }()
 	deadline := time.Now().Add(3 * time.Second)
 	var pid int
+	var err error
 	for time.Now().Before(deadline) {
 		if b, readErr := os.ReadFile(pidFile); readErr == nil {
 			pid, err = strconv.Atoi(string(b))
@@ -142,10 +150,15 @@ func TestFailedBootstrapStopsOwnedProcessAndFencesConcurrentInitializer(t *testi
 func TestBootstrapRefusesAnExistingManagementServer(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer server.Close()
-	runtime := bootstrapRuntime{server: "/must-not-run", url: server.URL, dataDir: t.TempDir()}
-	runtime.applicationFile, runtime.applicationDigest = applicationAssetFixture(t)
-	if bootstrap(context.Background(), bootstrapInputs(t), runtime) == nil {
-		t.Fatal("pre-existing management server trusted")
+	runtime, started := runtimeFixture(t, matchedTools(t, ""))
+	for _, occupied := range []bool{true, false} {
+		r := runtime
+		if occupied {
+			r.url = server.URL
+		}
+		if startsServer(t, bootstrapInputs(t), r, started) == occupied {
+			t.Fatal("pre-existing management server trusted, or its absence refused")
+		}
 	}
 	if response, err := http.Get(server.URL); err != nil {
 		t.Fatal("unowned server was stopped")

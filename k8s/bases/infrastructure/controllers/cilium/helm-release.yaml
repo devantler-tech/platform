@@ -21,7 +21,7 @@ spec:
       # platform#1881); rollback = pin back to 1.19.5. The required
       # experimental-channel Gateway API CRDs are already installed by ksail
       # (v1.5.1) and carry the externalAuth field — no CRD change needed here.
-      version: 1.20.4
+      version: 1.20.5
       sourceRef:
         kind: HelmRepository
         name: cilium
@@ -253,7 +253,7 @@ spec:
       # changes stop reaching the gateway while every health signal stays
       # green (#4198). Rolling the operator re-runs the check.
       podAnnotations:
-        platform.devantler.tech/restart-marker: "2026-10-25-gateway-api-5345"
+        platform.devantler.tech/restart-marker: "2026-11-29-gateway-api-6788"
       # Non-root securityContext for the cilium-OPERATOR only (Kubescape
       # C-0013). The operator-generic image ships no USER, so it runs as root
       # by default; but it is a pure control-plane controller (reads a
@@ -408,91 +408,6 @@ spec:
       mutual:
         spire:
           enabled: false
-          # Latent install configuration for a future narrow consumer. These
-          # values do not install SPIRE while the switches above are false.
-          install:
-            namespace: kube-system
-            existingNamespace: true
-            # Resource requests promote spire-server and spire-agent pods
-            # out of BestEffort QoS. cilium-agent's SPIRE Delegate API
-            # client relies on the per-node spire-agent admin socket — if
-            # the agent is evicted/OOMKilled the cilium-agent on that
-            # node stays stuck retrying "SPIRE admin socket does not
-            # exist" and ClusterIP routing degrades alongside it.
-            agent:
-              resources:
-                requests:
-                  cpu: 50m
-                  memory: 128Mi
-            # TODO: Remove workaround when SPIRE no longer fails to start (https://github.com/cilium/cilium/issues/40533)
-            server:
-              # If re-enabled, spire-server is a single-replica StatefulSet
-              # backed by an SQLite datastore on a ReadWriteOnce PVC (Cilium
-              # chart default).
-              # spire-server is not protected by a multi-replica HA setup here:
-              # while it is down, new Cilium/SPIRE identity material cannot be
-              # issued. The cilium-operator re-syncs entries from
-              # CiliumIdentities, so brief restarts are tolerable.
-              #
-              # The datastore StorageClass is intentionally NOT set here. On
-              # hetzner it is pinned to hcloud-csi by the prod overlay
-              # (providers/hetzner/.../cilium/patches/store-spire-data-on-hcloud.yaml)
-              # — NOT the cluster-default longhorn. This avoids coupling SPIRE
-              # recovery to Longhorn's own pod-to-pod control plane during node
-              # recovery. An
-              # hcloud Cloud Volume attaches via the Hetzner API (not pod-to-pod)
-              # and survives node death, breaking the cycle. See the overlay
-              # patch for the full rationale and the one-time StatefulSet-recreate
-              # step (volumeClaimTemplate is immutable).
-              #
-              # Do NOT make these tempting "HA" changes:
-              #   * replicas > 1 — the SQLite + RWO datastore is single-writer;
-              #     real HA needs an external SQL datastore (a much larger
-              #     change, out of scope here).
-              #   * a minAvailable PodDisruptionBudget — with one replica it
-              #     only blocks node drains / autoscaler scale-down / Talos
-              #     upgrades, without adding any availability.
-              resources:
-                requests:
-                  cpu: 50m
-                  memory: 128Mi
-              initContainers:
-              - command:
-                - /bin/sh
-                - -c
-                - |
-                  chown -R 1000:1000 /run/spire/data
-                  chown -R 1000:1000 /tmp/spire-server
-                image: docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
-                imagePullPolicy: IfNotPresent
-                name: chown
-                securityContext:
-                  runAsGroup: 0
-                  runAsUser: 0
-                volumeMounts:
-                - mountPath: /run/spire/data
-                  name: spire-data
-                - mountPath: /tmp/spire-server/private
-                  name: spire-server-socket
-              # Pod-level security context. The chart injects a `cilium-init`
-              # bootstrap container (with no securityContext of its own) into this
-              # pod; it seeds the SPIRE registration entries for Cilium and must run
-              # as 1000 to MATCH spire-server. cilium-init reaches spire-server's
-              # admin socket via /proc/<pid>/root, which is ptrace-gated — the
-              # caller's uid+gid must equal the target's. If cilium-init runs as root
-              # (0) while spire-server runs as 1000 it is denied, hangs forever on
-              # "Waiting for spire-server to start...", and never creates the entries.
-              # SPIRE then issues no SVIDs, degrading any Cilium/SPIRE auth
-              # consumers. `server.securityContext` below sets only the
-              # spire-server *container* and leaves cilium-init as root, so this
-              # pod-level block is what actually fixes the bootstrap.
-              # (cilium/cilium#40533)
-              podSecurityContext:
-                runAsGroup: 1000
-                runAsUser: 1000
-              securityContext:
-                runAsGroup: 1000
-                runAsUser: 1000
     gatewayAPI:
       enabled: true
       enableAlpn: true

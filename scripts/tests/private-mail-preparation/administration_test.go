@@ -10,7 +10,7 @@ import (
 // Removing the separate initialization process, or mounting its private inputs
 // into the serving process, would expose initialization authority to the service.
 func TestAdministrationSeparatesInitializationAuthority(t *testing.T) {
-	objects := render(t, "k8s/bases/apps/private-mail-administration")
+	objects := render(t, "k8s/bases/apps/mail/administration")
 	sts := object(t, objects, "StatefulSet", "private-mail")
 	pod := mapping(t, mapping(t, mapping(t, sts["spec"])["template"])["spec"])
 	if pod["automountServiceAccountToken"] != false || pod["hostNetwork"] == true || pod["hostPID"] == true {
@@ -28,8 +28,14 @@ func TestAdministrationSeparatesInitializationAuthority(t *testing.T) {
 	if !reflect.DeepEqual(server["command"], []any{"/usr/local/bin/stalwart"}) || !reflect.DeepEqual(server["args"], []any{"--config", "/etc/stalwart/config.json"}) {
 		t.Fatal("normal serving must run Stalwart directly after initialization succeeds")
 	}
+	// The server's one environment variable is its public web address, a
+	// non-secret value; the initializer has none.
+	publicURL := []any{map[string]any{"name": "STALWART_PUBLIC_URL", "value": "https://stalwart.${domain}"}}
+	if init["env"] != nil || !reflect.DeepEqual(server["env"], publicURL) {
+		t.Fatal("the workload must not inject recovery authority or private passwords through environment variables")
+	}
 	for _, c := range []map[string]any{init, server} {
-		if c["env"] != nil || c["envFrom"] != nil {
+		if c["envFrom"] != nil {
 			t.Fatal("the workload must not inject recovery authority or private passwords through environment variables")
 		}
 		sc := mapping(t, c["securityContext"])
@@ -83,6 +89,7 @@ func TestAdministrationSeparatesInitializationAuthority(t *testing.T) {
 		"settings.json": "private-mail-settings", "administrator-password": "private-mail-admin",
 		"maintainer-password": "private-mail-maintainer", "agent-password": "private-mail-agent",
 		"relay-username": "private-mail-relay", "relay-password": "private-mail-relay",
+		"maintainer-aliases": "private-mail-aliases",
 	}) {
 		t.Fatal("initialization must consume the durable read-back credentials, never a replaceable generator cache")
 	}
@@ -94,7 +101,7 @@ func TestAdministrationSeparatesInitializationAuthority(t *testing.T) {
 	if !initMounts["initialization-temporary"] || !serverMounts["temporary"] {
 		t.Fatal("initialization and serving temporary files must not share a volume")
 	}
-	if !ok || !regexp.MustCompile(`^ghcr\.io/devantler-tech/platform-private-mail-bootstrap@sha256:[a-f0-9]{64}$`).MatchString(image) || server["image"] != image {
+	if !ok || !regexp.MustCompile(`^ghcr\.io/devantler-tech/platform-private-mail-bootstrap(-candidate)?@sha256:[a-f0-9]{64}$`).MatchString(image) || server["image"] != image {
 		t.Fatal("both processes must use the same immutable published bootstrap image")
 	}
 }
@@ -103,7 +110,7 @@ func TestAdministrationSeparatesInitializationAuthority(t *testing.T) {
 // another volume beneath it. Check the relationship between rendered mounts,
 // rather than relying on a particular configuration or certificate filename.
 func TestAdministrationConfigMapDoesNotCoverAnotherVolume(t *testing.T) {
-	objects := render(t, "k8s/bases/apps/private-mail-administration")
+	objects := render(t, "k8s/bases/apps/mail/administration")
 	sts := object(t, objects, "StatefulSet", "private-mail")
 	pod := mapping(t, mapping(t, mapping(t, sts["spec"])["template"])["spec"])
 	volumes := map[string]map[string]any{}
@@ -134,7 +141,7 @@ func TestAdministrationConfigMapDoesNotCoverAnotherVolume(t *testing.T) {
 // Accidentally adding a recovery/mail Service port or an additive ingress grant
 // must not expose bootstrap authority or activate public mail during administration.
 func TestAdministrationExposesOnlyNormalManagement(t *testing.T) {
-	objects := render(t, "k8s/bases/apps/private-mail-administration")
+	objects := render(t, "k8s/bases/apps/mail/administration")
 	service := mapping(t, object(t, objects, "Service", "private-mail")["spec"])
 	if service["type"] != "ClusterIP" {
 		t.Fatal("administration must use the existing HTTPS gateway")
@@ -144,13 +151,8 @@ func TestAdministrationExposesOnlyNormalManagement(t *testing.T) {
 		t.Fatal("only normal management may be selected by the Service")
 	}
 	policy := mapping(t, object(t, objects, "CiliumNetworkPolicy", "private-mail")["spec"])
-	ingress := sequence(t, policy["ingress"])
-	if len(ingress) != 1 || !reflect.DeepEqual(mapping(t, ingress[0])["fromEntities"], []any{"ingress"}) {
-		t.Fatal("only gateway ingress may reach administration")
-	}
-	allowed := sequence(t, mapping(t, sequence(t, mapping(t, ingress[0])["toPorts"])[0])["ports"])
-	if len(allowed) != 1 || mapping(t, allowed[0])["port"] != "8080" {
-		t.Fatal("gateway ingress must not allow recovery or mail ports")
+	if !reflect.DeepEqual(policy["ingress"], webIngress("8080")) {
+		t.Fatal("only the gateway and the auth-proxy may reach administration, and no recovery or mail port")
 	}
 	denies := sequence(t, policy["ingressDeny"])
 	if len(denies) != 1 || !reflect.DeepEqual(mapping(t, denies[0])["fromEntities"], []any{"all"}) {
@@ -166,7 +168,7 @@ func TestAdministrationExposesOnlyNormalManagement(t *testing.T) {
 			denied[stringField(t, p, "port")] = true
 		}
 	}
-	if !reflect.DeepEqual(denied, map[string]bool{"18080": true, "1025": true, "1587": true, "1993": true}) {
+	if !reflect.DeepEqual(denied, map[string]bool{"18080": true, "1025": true, "1587": true, "1465": true, "1993": true}) {
 		t.Fatal("recovery and all prepared mail listeners must remain inaccessible")
 	}
 	// Outbound mail leaves only through the SES relay. The grants must be exactly
@@ -207,14 +209,96 @@ func TestAdministrationExposesOnlyNormalManagement(t *testing.T) {
 	route := object(t, objects, "HTTPRoute", "private-mail")
 	meta := mapping(t, route["metadata"])
 	annotations := mapping(t, meta["annotations"])
-	if annotations["gethomepage.dev/enabled"] != "true" || annotations["gethomepage.dev/name"] != "Stalwart" || annotations["gethomepage.dev/href"] != "https://mail.${domain}/admin" {
-		t.Fatal("the serving route must register a usable Stalwart Homepage entry")
+	if annotations["gethomepage.dev/enabled"] != "true" || annotations["gethomepage.dev/name"] != "Stalwart" || annotations["gethomepage.dev/href"] != "https://stalwart.${domain}/admin" {
+		t.Fatal("the serving route must register a usable Stalwart Homepage entry on Stalwart's own hostname")
 	}
-	if !reflect.DeepEqual(mapping(t, route["spec"])["hostnames"], []any{"mail.${domain}"}) {
-		t.Fatal("administration and its Homepage link must use the same hostname")
+	// Stalwart's web side has its own name; mail.${domain} is the Bulwark
+	// webmail's (#6662).
+	if !reflect.DeepEqual(mapping(t, route["spec"])["hostnames"], []any{"stalwart.${domain}"}) {
+		t.Fatal("administration must answer on its own hostname only, the one its Homepage link uses")
 	}
 	certificate := mapping(t, object(t, objects, "Certificate", "private-mail")["spec"])
 	if certificate["secretName"] != "private-mail-tls" || !reflect.DeepEqual(certificate["dnsNames"], []any{"mail.${domain}"}) {
 		t.Fatal("the native server's TLS files must cover its configured hostname")
+	}
+}
+
+// Bulwark calls Stalwart's JMAP and OAuth endpoints from its own origin
+// (#6662). The route answers those calls with CORS headers that name that one
+// origin and allow no credentials. Requests from other origins and native mail
+// clients still reach the same paths, with any upstream CORS headers removed.
+func TestAdministrationRouteAllowsOnlyBulwarkOrigin(t *testing.T) {
+	want := map[string]any{
+		"type": "ResponseHeaderModifier",
+		"responseHeaderModifier": map[string]any{
+			"set": []any{
+				map[string]any{"name": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload"},
+				map[string]any{"name": "Access-Control-Allow-Origin", "value": "https://mail.${domain}"},
+				map[string]any{"name": "Access-Control-Allow-Methods", "value": "GET, POST, PUT, DELETE, OPTIONS"},
+				map[string]any{"name": "Access-Control-Allow-Headers", "value": "Authorization, Content-Type, Accept, X-Requested-With"},
+				map[string]any{"name": "Access-Control-Max-Age", "value": "600"},
+			},
+			"add": []any{
+				map[string]any{"name": "Vary", "value": "Origin"},
+			},
+			"remove": []any{"Access-Control-Allow-Credentials", "Access-Control-Expose-Headers"},
+		},
+	}
+	for _, path := range []string{"k8s/bases/apps/mail/administration", "k8s/providers/hetzner/apps"} {
+		route := object(t, render(t, path), "HTTPRoute", "private-mail")
+		spec := mapping(t, route["spec"])
+		if !reflect.DeepEqual(spec["hostnames"], []any{"stalwart.${domain}"}) {
+			t.Fatalf("%s: the route must serve Stalwart on its own hostname only, so Bulwark's is never shared", path)
+		}
+		rules := sequence(t, spec["rules"])
+		if len(rules) != 3 {
+			t.Fatalf("%s: want matching-origin, direct and sign-in rules, got %d rules", path, len(rules))
+		}
+		bulwark, direct := mapping(t, rules[0]), mapping(t, rules[1])
+		bulwarkMatches := sequence(t, bulwark["matches"])
+		directMatches := sequence(t, direct["matches"])
+		if len(bulwarkMatches) != len(directMatches) || !reflect.DeepEqual(bulwark["backendRefs"], direct["backendRefs"]) {
+			t.Fatalf("%s: both public rules must serve the same paths and backend", path)
+		}
+		for i, match := range directMatches {
+			bulwarkMatch := map[string]any{"path": mapping(t, match)["path"], "headers": bulwarkOriginHeaders}
+			if !reflect.DeepEqual(match, map[string]any{"path": bulwarkMatch["path"]}) || !reflect.DeepEqual(bulwarkMatches[i], bulwarkMatch) {
+				t.Fatalf("%s: public path %d must differ only by the exact Bulwark origin match", path, i)
+			}
+		}
+		var responses []any
+		for _, rule := range rules {
+			for _, filter := range sequence(t, mapping(t, rule)["filters"]) {
+				if mapping(t, filter)["type"] == "ResponseHeaderModifier" {
+					responses = append(responses, filter)
+				}
+			}
+		}
+		signOn := map[string]any{
+			"type": "ResponseHeaderModifier",
+			"responseHeaderModifier": map[string]any{"set": []any{
+				map[string]any{"name": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload"},
+			}},
+		}
+		directResponse := map[string]any{
+			"type": "ResponseHeaderModifier",
+			"responseHeaderModifier": map[string]any{
+				"set": []any{map[string]any{"name": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload"}},
+				"add": []any{map[string]any{"name": "Vary", "value": "Origin"}},
+				"remove": []any{
+					"Access-Control-Allow-Origin", "Access-Control-Allow-Methods", "Access-Control-Allow-Headers",
+					"Access-Control-Max-Age", "Access-Control-Allow-Credentials", "Access-Control-Expose-Headers",
+				},
+			},
+		}
+		if !reflect.DeepEqual(responses, []any{want, directResponse, signOn}) {
+			t.Fatalf("%s: want CORS only for Bulwark's origin and HSTS on all paths, got %v", path, responses)
+		}
+		if path == "k8s/providers/hetzner/apps" {
+			annotations := mapping(t, mapping(t, route["metadata"])["annotations"])
+			if annotations["external-dns.kubernetes.io/cloudflare-proxied"] != "false" {
+				t.Fatal("the hostname must be published DNS-only, like the mail host")
+			}
+		}
 	}
 }

@@ -11,6 +11,19 @@ import (
 
 const providerRetentionApproval = "retain-hetzner-source:openbao/data:50ca82cea943a2a39d6fbbccdb1988187c52903c5649562b1c9aa4d58681ba94"
 
+func TestProviderRetentionAdmitsOnlyTheFleetDMMySQLClaim(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	target, err := parseProviderRetentionTarget("retain-hetzner-source:fleetdm/data-fleetdm-mysql-0:" + digest)
+	if err != nil || target.namespace != "fleetdm" || target.claim != "data-fleetdm-mysql-0" || target.digest != digest {
+		t.Fatal("the exact FleetDM MySQL claim must be eligible for retention")
+	}
+	for _, invalid := range []string{"fleetdm/data-fleetdm-mysql-1", "fleetdm/other", "other/data-fleetdm-mysql-0"} {
+		if _, err := parseProviderRetentionTarget("retain-hetzner-source:" + invalid + ":" + digest); err == nil {
+			t.Fatalf("the FleetDM retention scope admitted an unrelated claim %q", invalid)
+		}
+	}
+}
+
 func TestRetainProviderSourcePreservesOnlyTheApprovedPV(t *testing.T) {
 	const source = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	for _, test := range []struct {

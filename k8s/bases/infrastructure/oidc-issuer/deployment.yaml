@@ -1,0 +1,123 @@
+# Serves the cluster's token issuer: its discovery document and its public signing keys, and nothing
+# else (devantler-tech/monorepo ADR 0020, decision 10; #6606). It reads both from the API server with
+# its own service account, so anonymous access to the API server stays off.
+#
+# Published at https://oidc.${domain} (http-route.yaml), since the API server signs with that issuer.
+#
+# kubectl proxy is the whole program. It answers exactly two paths, refuses every method but GET and
+# HEAD, and accepts one Host. Both paths are exact: a doubled, dotted or encoded path never matches.
+# \Q and \E make the substituted domain literal, so its dots match only dots.
+#
+# The filter is the boundary. Behind it the account has no binding of its own, only the reads every
+# account gets by default: these two documents, and also API discovery, the version, the health paths
+# and a few public cluster objects. None of them reaches a Secret, a ConfigMap or a workload. (HEAD is
+# refused there, as those roles have no head.)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: oidc-issuer
+  namespace: oidc-issuer
+  labels:
+    app.kubernetes.io/name: oidc-issuer
+    app.kubernetes.io/instance: oidc-issuer
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: oidc-issuer
+      app.kubernetes.io/instance: oidc-issuer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: oidc-issuer
+        app.kubernetes.io/instance: oidc-issuer
+    spec:
+      serviceAccountName: oidc-issuer
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: oidc-issuer
+              app.kubernetes.io/instance: oidc-issuer
+      containers:
+        - name: proxy
+          image: docker.io/alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
+          imagePullPolicy: IfNotPresent
+          command: ["kubectl"]
+          args:
+            - proxy
+            - --address=0.0.0.0
+            - --port=8001
+            - --accept-hosts=^oidc\.\Q${domain}\E$
+            - --accept-paths=^/(\.well-known/openid-configuration|openid/v1/jwks)$
+            - --reject-methods=^.?.?$,^.....+$,^[^G]..$,^G[^E].$,^GE[^T]$,^[^H]...$,^H[^E]..$,^HE[^A].$,^HEA[^D]$
+          env:
+            # kubectl keeps its HTTP cache under the home directory, on the writable tmpfs.
+            - name: HOME
+              value: /tmp
+          ports:
+            - name: http
+              containerPort: 8001
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 5m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: api-access
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: api-access
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt

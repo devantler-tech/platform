@@ -55,12 +55,34 @@ func cnpgInstanceID(name, cluster string) (uint64, error) {
 // healthyCNPGPods binds the required stable owned instances from a complete Pod
 // inventory. It establishes neither maintenance exclusivity nor storage clearance.
 func healthyCNPGPods(cluster object, allPods []object) ([]object, error) {
+	return healthyCNPGPodsWithRetention(cluster, allPods, "")
+}
+
+func healthyCNPGPodsWithRetention(cluster object, allPods []object, retainedStandby string) ([]object, error) {
+	return healthyCNPGPodsForObservation(cluster, allPods, retainedStandby, false)
+}
+
+func healthyCNPGPodsForObservation(cluster object, allPods []object, retainedStandby string, readOnlyStreamStage bool) ([]object, error) {
 	primary := text(cluster, "status", "currentPrimary")
 	name, ns := text(cluster, "metadata", "name"), text(cluster, "metadata", "namespace")
-	profile, selected := hostDatabases[ns+"/"+name]
-	if !selected || text(cluster, "metadata", "uid") == "" || text(cluster, "metadata", "resourceVersion") == "" || value(cluster, "metadata", "deletionTimestamp") != nil ||
-		value(cluster, "spec", "instances") != profile.instances || value(cluster, "status", "instances") != profile.instances || value(cluster, "status", "readyInstances") != profile.instances || !cnpgCondition(cluster, "Ready") || !cnpgCondition(cluster, "ContinuousArchiving") || primary == "" || primary != text(cluster, "status", "targetPrimary") {
-		return nil, errors.New("the selected database is not stable, archived and ready")
+	expectedInstances := hostDatabases[ns+"/"+name].instances
+	profile, transitioning := cnpgStandbyTransition(cluster)
+	if transitioning {
+		expectedInstances = float64(profile.Instances)
+	}
+	if readOnlyStreamStage && retainedStandby == "" && cnpgStreamingStandbyStage(cluster) {
+		expectedInstances = 3
+	}
+	expectedClaimCount := expectedInstances
+	if retainedStandby != "" {
+		if !transitioning || retainedStandby == primary {
+			return nil, errors.New("the retained claim must belong to a standby in the selected V2 transition")
+		}
+		expectedClaimCount--
+	}
+	if expectedInstances == 0 || text(cluster, "metadata", "uid") == "" || text(cluster, "metadata", "resourceVersion") == "" || value(cluster, "metadata", "deletionTimestamp") != nil ||
+		value(cluster, "spec", "instances") != expectedInstances || value(cluster, "status", "instances") != expectedClaimCount || value(cluster, "status", "readyInstances") != expectedInstances || !cnpgCondition(cluster, "Ready") || !cnpgCondition(cluster, "ContinuousArchiving") || primary == "" || primary != text(cluster, "status", "targetPrimary") {
+		return nil, errors.New("database instance health, operator conditions or primary identity are unverified")
 	}
 	if fence := text(cluster, "metadata", "annotations", "cnpg.io/fencedInstances"); fence != "" && fence != "[]" {
 		return nil, errors.New("database already has a maintenance fence")
@@ -77,8 +99,11 @@ func healthyCNPGPods(cluster object, allPods []object) ([]object, error) {
 		}
 		known[instance] = true
 	}
-	if len(known) != int(profile.instances) || !known[primary] {
+	if len(known) != int(expectedInstances) || !known[primary] {
 		return nil, errors.New("all reviewed healthy database instances are required")
+	}
+	if retainedStandby != "" && !umamiHealthyClaimsExcludeOnly(cluster, known, retainedStandby) {
+		return nil, errors.New("the retained standby must be the only missing healthy claim")
 	}
 	pods := []object{}
 	for _, pod := range allPods {
@@ -130,4 +155,57 @@ func healthyCNPGPods(cluster object, allPods []object) ([]object, error) {
 		ordered = append(ordered, pod)
 	}
 	return ordered, nil
+}
+
+// The first streaming standby rollout has its own read-only acceptance
+// scope. It must not grant access to archive-based replacement operations.
+func cnpgStreamingStandbyStage(cluster object) bool {
+	source := cnpgSource{Namespace: text(cluster, "metadata", "namespace"), Name: text(cluster, "metadata", "name")}
+	switch source {
+	case cnpgSource{Namespace: "ate-system", Name: "substrate-db"}, cnpgSource{Namespace: "kagent", Name: "kagent-db"}:
+	default:
+		return false
+	}
+	if value(cluster, "spec", "instances") != float64(3) ||
+		text(cluster, "spec", "imageName") != "ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie" ||
+		text(cluster, "spec", "storage", "storageClass") != "longhorn-v2" ||
+		text(cluster, "spec", "storage", "size") != "5Gi" ||
+		value(cluster, "spec", "storage", "resizeInUseVolumes") != false ||
+		value(cluster, "spec", "walStorage") != nil || value(cluster, "spec", "tablespaces") != nil ||
+		value(cluster, "spec", "backup", "barmanObjectStore") != nil {
+		return false
+	}
+	plugins, _ := value(cluster, "spec", "plugins").([]any)
+	for _, plugin := range plugins {
+		cfg, _ := plugin.(object)
+		if value(cfg, "isWALArchiver") == true {
+			return false
+		}
+	}
+	return true
+}
+
+// CNPG stops counting a detached claim immediately, even while its exact
+// standby still runs. All other claims and all four processes must be healthy.
+func umamiHealthyClaimsExcludeOnly(cluster object, instances map[string]bool, retainedStandby string) bool {
+	claims, _ := value(cluster, "status", "healthyPVC").([]any)
+	if !instances[retainedStandby] || len(claims) != len(instances)-1 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, entry := range claims {
+		name, ok := entry.(string)
+		if !ok || !instances[name] || name == retainedStandby || seen[name] {
+			return false
+		}
+		seen[name] = true
+	}
+	return true
+}
+
+// Requiring the four-instance V2 shape lets the physical observer verify the
+// spare during migration. Host maintenance still uses the steady-state roster.
+func umamiV2Transition(cluster object) bool {
+	profile, ok := cnpgStandbyTransition(cluster)
+	return ok && profile.Source == (cnpgSource{Namespace: "umami", Name: "umami-db"})
 }

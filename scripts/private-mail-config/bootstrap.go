@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -27,6 +28,7 @@ type bootstrapRuntime struct {
 	startup, shutdown                  time.Duration
 	proxyClientIP                      *bool
 	mailProxySource                    string
+	names                              deploymentNames
 }
 
 // bootstrapCommand runs the bounded bootstrap lifecycle using private file inputs.
@@ -38,19 +40,21 @@ func bootstrapCommand(args []string, log io.Writer) int {
 	f.Var(&proxy, "proxy-client-ip", "explicit deployment transport override")
 	var mailProxy mailProxySourceOption
 	f.Var(&mailProxy, "mail-proxy-source", "private IPv4 address of the mail load balancer")
+	var names deploymentNames
+	names.register(f)
 	if f.Parse(args) != nil || f.NArg() != 0 || !filepath.IsAbs(*dir) {
 		_, _ = fmt.Fprintln(log, "Email bootstrap refused invalid arguments.")
 		return 2
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	ctx, timeout := context.WithTimeout(ctx, 3*time.Minute)
+	ctx, timeout := context.WithTimeout(ctx, 5*time.Minute)
 	defer timeout()
 	runtime := bootstrapRuntime{
 		server: "/usr/local/bin/stalwart", cli: "/usr/local/bin/stalwart-cli", url: "http://127.0.0.1:" + bootstrapRecoveryPort,
 		dataDir: "/var/lib/stalwart", serverArgs: []string{"--config", "/etc/stalwart/config.json"},
-		startup: time.Minute, shutdown: 30 * time.Second,
-		proxyClientIP: proxy.value, mailProxySource: mailProxy.value,
+		startup: 2 * time.Minute, shutdown: 30 * time.Second,
+		proxyClientIP: proxy.value, mailProxySource: mailProxy.value, names: names,
 	}
 	if err := bootstrap(ctx, *dir, runtime); err != nil {
 		_, _ = fmt.Fprintln(log, "Email bootstrap failed; serving must remain stopped.", err)
@@ -83,9 +87,13 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 		v.UseProxyClientIP = *runtime.proxyClientIP
 	}
 	v.mailProxySource = runtime.mailProxySource
+	runtime.names.apply(&v)
 	profile, err := schemaFor(v.RuntimeVersion)
-	if err != nil || (profile.v1 && verifyRuntimeTools(ctx, runtime, profile.version) != nil) {
+	if err != nil {
 		return errConfiguration
+	}
+	if verifyRuntimeTools(ctx, runtime, profile) != nil {
+		return fmt.Errorf("tool versions: %w", errConfiguration)
 	}
 	if runtime.applicationFile == "" {
 		runtime.applicationDigest, err = pinnedApplicationDigestFor(v.RuntimeVersion)
@@ -114,6 +122,14 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 			result = errConfiguration
 		}
 	}()
+	release, err := lockVolume(runtime.dataDir)
+	if err != nil {
+		return errConfiguration
+	}
+	defer release()
+	if verifyMigrated(runtime.dataDir, profile, runtime.names.migratedStore) != nil || verifyStoreGeneration(runtime.dataDir, profile) != nil {
+		return fmt.Errorf("store generation: %w", errConfiguration)
+	}
 	work, err := os.MkdirTemp("", "private-mail-bootstrap-")
 	if err != nil {
 		return errConfiguration
@@ -124,62 +140,16 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 		}
 	}()
 	planPath := filepath.Join(work, "plan.ndjson")
-	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext, DisableKeepAlives: true}
-	defer transport.CloseIdleConnections()
-	m := management{client: &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, url: runtime.url, password: v.administratorPassword}
-	// Refuse an already active management service. Together with the exclusive
-	// volume lock, child liveness and RocksDB locking this fences accidental reuse.
-	probe, err := http.NewRequestWithContext(ctx, http.MethodGet, runtime.url+"/healthz/ready", nil)
+	m := recoveryManagement(runtime.url, v.administratorPassword)
+	stop, err := startRecovery(ctx, runtime, m, work)
 	if err != nil {
 		return errConfiguration
 	}
-	if response, probeErr := m.client.Do(probe); probeErr == nil {
-		_ = response.Body.Close()
-		return errConfiguration
-	}
-	child := exec.Command(runtime.server, runtime.serverArgs...)
-	child.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + work, "TMPDIR=" + work,
-		"STALWART_RECOVERY_MODE=1", "STALWART_RECOVERY_MODE_PORT=" + bootstrapRecoveryPort,
-		"STALWART_RECOVERY_ADMIN=bootstrap:" + v.administratorPassword}
-	// Native diagnostics may include credentials or private configuration.
-	child.Stdout, child.Stderr = io.Discard, io.Discard
-	if child.Start() != nil {
-		return errConfiguration
-	}
-	done := make(chan error, 1)
-	go func() { done <- child.Wait() }()
-	stopped := false
 	defer func() {
-		if !stopped {
-			if stopOwned(child, done, runtime.shutdown) != nil {
-				result = errConfiguration
-			}
+		if stop() != nil {
+			result = errConfiguration
 		}
 	}()
-	ready, cancel := context.WithTimeout(ctx, runtime.startup)
-	defer cancel()
-	ticker := time.NewTicker(200 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-done:
-			stopped = true
-			return errConfiguration
-		case <-ready.Done():
-			return errConfiguration
-		case <-ticker.C:
-			if _, err = m.request(ready, "/healthz/ready", nil); err == nil {
-				goto prepared
-			}
-		}
-	}
-prepared:
-	select {
-	case <-done:
-		stopped = true
-		return errConfiguration
-	default:
-	}
 	request, err := inventoryRequestFor(v.RuntimeVersion)
 	if err != nil {
 		return errConfiguration
@@ -188,13 +158,31 @@ prepared:
 	if err != nil || validateInventoryFor(inventory, v.RuntimeVersion) != nil || validateRecipientOwnership(inventory, v) != nil {
 		return fmt.Errorf("initial inventory: %w", errConfiguration)
 	}
-	v.accountIDs, err = managedAccountIDs(inventory, v)
+	v.nativeOIDCInstalled = observesNativeOIDC(inventory)
+	v.accountIDs, v.domainID, err = managedAccountIDs(inventory, v)
 	if err != nil {
 		return fmt.Errorf("initial inventory: %w", errConfiguration)
 	}
+	creatingMaintainer := v.accountIDs[v.Maintainer] == ""
 	plan, err := render(v)
 	if err != nil || os.WriteFile(planPath, plan, 0600) != nil {
 		return errConfiguration
+	}
+	if profile.v1 {
+		changed, err := m.selectLocalDirectory(ctx)
+		if err != nil {
+			return fmt.Errorf("recovery directory: %w", errConfiguration)
+		}
+		if changed {
+			if stop() != nil {
+				return fmt.Errorf("recovery directory shutdown: %w", errConfiguration)
+			}
+			next, err := startRecovery(ctx, runtime, m, work)
+			if err != nil {
+				return fmt.Errorf("recovery directory restart: %w", errConfiguration)
+			}
+			stop = next
+		}
 	}
 	applyCtx, applyCancel := context.WithTimeout(ctx, time.Minute)
 	defer applyCancel()
@@ -209,20 +197,106 @@ prepared:
 	if m.verify(ctx, plan) != nil {
 		return fmt.Errorf("policy readback: %w", errConfiguration)
 	}
+	// Older spam rules are no reason to keep mail stopped, so a refusal is not one either.
+	// The next start asks again.
+	_ = m.updateSpamRules(ctx, profile)
 	// Recovery intentionally authenticates only the recovery administrator.
 	// Normal account authentication is proved after this process has stopped.
 	inventory, err = m.request(ctx, "/jmap", request)
 	if err != nil || validateInventoryFor(inventory, v.RuntimeVersion) != nil || validateRecipientOwnership(inventory, v) != nil {
 		return errConfiguration
 	}
+	// The initial plan denies every upload when there is no verified account ID.
+	// Bind the newly created maintainer before the first normal server starts.
+	if creatingMaintainer {
+		accounts, _, err := managedAccountIDs(inventory, v)
+		if err != nil || m.bindMaintainerUpload(ctx, accounts[v.Maintainer]) != nil {
+			return fmt.Errorf("maintainer upload readback: %w", errConfiguration)
+		}
+	}
 	// A successful configuration cannot mask an early child exit or a forced
 	// kill. A clean, bounded shutdown is the final promotion barrier.
-	if stopOwned(child, done, runtime.shutdown) != nil {
-		stopped = true
+	return stop()
+}
+
+func (m management) bindMaintainerUpload(ctx context.Context, id string) error {
+	if !jmapIDPattern.MatchString(id) {
 		return errConfiguration
 	}
-	stopped = true
-	return nil
+	fields := map[string]any{"allowedEndpoints": uploadRule(id)}
+	result, err := m.call(ctx, "Http", "set", map[string]any{
+		"update": map[string]any{"singleton": fields},
+	})
+	if err != nil {
+		return err
+	}
+	updated, ok := result["updated"].(map[string]any)
+	if _, present := updated["singleton"]; !ok || !present || len(updated) != 1 || result["notUpdated"] != nil {
+		return errConfiguration
+	}
+	return m.verifyOperation(ctx, operation{Type: "update", Object: "Http", Value: fields}, nil)
+}
+
+func recoveryManagement(url, password string) management {
+	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext, DisableKeepAlives: true}
+	return management{client: &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, url: url, password: password}
+}
+
+// startRecovery starts the server for its recovery administrator and waits until it is
+// ready. The caller owns the process and stops it with the result, which
+// says each time whether it ended cleanly.
+func startRecovery(ctx context.Context, runtime bootstrapRuntime, m management, work string) (_ func() error, err error) {
+	// Refuse an already active management service. Together with the exclusive
+	// volume lock, child liveness and RocksDB locking this fences accidental reuse.
+	probe, err := http.NewRequestWithContext(ctx, http.MethodGet, runtime.url+"/healthz/ready", nil)
+	if err != nil {
+		return nil, errConfiguration
+	}
+	if response, probeErr := m.client.Do(probe); probeErr == nil {
+		_ = response.Body.Close()
+		return nil, errConfiguration
+	}
+	child := exec.Command(runtime.server, runtime.serverArgs...)
+	child.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + work, "TMPDIR=" + work,
+		"STALWART_RECOVERY_MODE=1", "STALWART_RECOVERY_MODE_PORT=" + bootstrapRecoveryPort,
+		"STALWART_RECOVERY_ADMIN=bootstrap:" + m.password}
+	// Native diagnostics may include credentials or private configuration.
+	child.Stdout, child.Stderr = io.Discard, io.Discard
+	if child.Start() != nil {
+		return nil, errConfiguration
+	}
+	done := make(chan error, 1)
+	// Closed, so that a second look at an ended process does not wait.
+	go func() { done <- child.Wait(); close(done) }()
+	stop := sync.OnceValue(func() error { return stopOwned(child, done, runtime.shutdown) })
+	defer func() {
+		if err != nil {
+			_ = stop()
+		}
+	}()
+	ready, cancel := context.WithTimeout(ctx, runtime.startup)
+	defer cancel()
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-done:
+			return nil, errConfiguration
+		case <-ready.Done():
+			return nil, errConfiguration
+		case <-ticker.C:
+			if _, err = m.request(ready, "/healthz/ready", nil); err == nil {
+				goto prepared
+			}
+		}
+	}
+prepared:
+	select {
+	case <-done:
+		return nil, errConfiguration
+	default:
+	}
+	return stop, nil
 }
 
 // stopOwned terminates the bootstrap child within the cleanup grace period.

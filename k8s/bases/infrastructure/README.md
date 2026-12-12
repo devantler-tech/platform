@@ -20,5 +20,11 @@ includes everything those files list and adds its own resources. The local clust
 includes a small core set and leaves the rest as commented lines to opt in to;
 see [local development](../../../docs/local-development.md).
 
+Production assembles [Umami analytics and its database](umami) in the
+[Hetzner infrastructure overlay](../../providers/hetzner/infrastructure/umami).
+
+Production selects [FleetDM](fleetdm) through the
+[Hetzner infrastructure overlay](../../providers/hetzner/infrastructure/fleetdm).
+
 Where a resource belongs, and how its file is named, is described in
 [AGENTS.md](../../../AGENTS.md#infrastructure-file-structure-convention).

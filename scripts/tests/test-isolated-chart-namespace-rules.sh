@@ -6,10 +6,12 @@
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
 readonly root_dir
 readonly rules_path="${root_dir}/scripts/tests/isolated-chart-namespace-rules.yaml"
 readonly prod_rules_path="${root_dir}/scripts/tests/production-authorization-rules.yaml"
-readonly component_path="${root_dir}/k8s/bases/apps/data-product-controller"
+readonly component_path="${root_dir}/k8s/bases/infrastructure/controllers/khoist"
 
 for tool in helm jq kubectl ksail yq; do
   command -v "${tool}" >/dev/null || {
@@ -60,8 +62,7 @@ assert_rejected() {
     printf '%s\n' "${output}" >&2
     exit 1
   fi
-  if ! printf '%s\n' "${output}" | grep -qF \
-    'rule "restrict-data-product-controller-rendered-child-namespaces"'; then
+  if ! grep -qF 'rule "restrict-data-product-controller-rendered-child-namespaces"' <<<"${output}"; then
     printf 'FAIL: fixture %s was refused, but not by the rendered-child namespace rule\n' "${name}" >&2
     printf '%s\n' "${output}" >&2
     exit 1
@@ -647,7 +648,7 @@ render_dir="${test_root}/render"
 mkdir -p "${render_dir}"
 # This chart is public. Keep the check independent of host credential helpers.
 printf '{"auths":{}}\n' >"${test_root}/registry.json"
-helm pull "${url}@${digest}" --registry-config "${test_root}/registry.json" \
+helm_pull "${url}@${digest}" --registry-config "${test_root}/registry.json" \
   --destination "${render_dir}"
 charts=("${render_dir}"/*.tgz)
 [[ "${#charts[@]}" == 1 && -f "${charts[0]}" ]] || {
@@ -738,7 +739,7 @@ image_digest="$(yq -r '.spec.values.image.digest' "${release}")"
   exit 1
 }
 # trial_contract_matches checks the standard registry listener, API-only
-# publication endpoints, retired presentation settings, admission rule
+# publication endpoints, retired presentation settings, API-only schema
 # and the exact controller-local leader-election Event grant.
 trial_contract_matches() {
   jq -e --arg image "ghcr.io/devantler-tech/khoist@${image_digest}" \
@@ -782,21 +783,22 @@ trial_contract_matches() {
       [.[] | select(.kind == "DataProduct" and .metadata.name == "harbour-observations") |
         (.spec | has("ui") | not)] == [true] and
       [.[] | select(.kind == "CustomResourceDefinition" and .metadata.name == "dataproducts.data.devantler.tech") |
-        .spec.versions[] | select(.name == "v1alpha1") |
-        .schema.openAPIV3Schema.properties.spec.properties.ui."x-kubernetes-validations"] ==
-        [[{message:"API-only products do not support spec.ui; remove it",rule:"false"}]]
+        .spec.versions[] | select(.served) |
+        {name, apiOnly:(.schema.openAPIV3Schema.properties.spec.properties |
+          type == "object" and has("id") and (has("ui") | not))}] ==
+        [{name:"v1alpha1",apiOnly:true}]
     ' "$1" >/dev/null
 }
 trial_contract_matches "${render_dir}/resources.json" || {
-  printf 'FAIL: rendered trial must retain local Event writes, the default registry, immutable images, retired presentation settings and the API-only admission rule\n' >&2
+  printf 'FAIL: rendered trial must retain local Event writes, the default registry, immutable images and the API-only contract\n' >&2
   exit 1
 }
 
 # Negative controls operate on the actual signed chart children and prove that a
 # lost listener, retired flag, lost gate, publication mismatch, inappropriate host
-# or disabled admission rule fails this assertion. Event writes must also retain
+# or restored UI schema fails this assertion. Event writes must also retain
 # their required verbs and single, namespace-local controller recipient.
-for broken in listener service retired-flag gate publication origin host-origins admission event-grant event-verbs event-subject event-wildcard-role event-wildcard-clusterrole release-activation release-source release-ui release-contract; do
+for broken in listener service retired-flag gate publication origin host-origins retired-schema event-grant event-verbs event-subject event-wildcard-role event-wildcard-clusterrole release-activation release-source release-ui release-contract; do
   case "${broken}" in
     release-activation) jq 'map(if .kind == "Deployment" and .metadata.name == "data-product-controller-harbour" then
       .spec.template.spec.containers[0].env += [{name:"KSAIL_RELEASES_ENABLED",value:"true"}]
@@ -834,9 +836,9 @@ for broken in listener service retired-flag gate publication origin host-origins
     retired-flag) jq 'map(if .kind == "Deployment" and .metadata.name == "data-product-controller" then
       .spec.template.spec.containers[0].env += [{name:"REGISTRY_UI_ENABLED",value:"false"}]
       else . end)' "${render_dir}/resources.json" >"${test_root}/appearance-${broken}.json" ;;
-    admission) jq 'map(if .kind == "CustomResourceDefinition" and .metadata.name == "dataproducts.data.devantler.tech" then
+    retired-schema) jq 'map(if .kind == "CustomResourceDefinition" and .metadata.name == "dataproducts.data.devantler.tech" then
       (.spec.versions[] | select(.name == "v1alpha1") |
-       .schema.openAPIV3Schema.properties.spec.properties.ui."x-kubernetes-validations"[].rule) = "true"
+       .schema.openAPIV3Schema.properties.spec.properties.ui) = {type:"object"}
       else . end)' "${render_dir}/resources.json" >"${test_root}/appearance-${broken}.json" ;;
     gate) jq 'map(if .kind == "Deployment" then
       .spec.template.spec.containers[0].env = ((.spec.template.spec.containers[0].env // []) + [{name:"UI_APPEARANCE_ENABLED",value:"true"}])
@@ -918,8 +920,7 @@ if output="$(run_fixture "${test_root}/foreign-rendered-child.yaml")"; then
   printf 'FAIL: an actual rendered child escaped its namespace\n%s\n' "${output}" >&2
   exit 1
 fi
-printf '%s\n' "${output}" | grep -qF \
-  'rule "restrict-data-product-controller-rendered-child-namespaces"' || {
+grep -qF 'rule "restrict-data-product-controller-rendered-child-namespaces"' <<<"${output}" || {
   printf 'FAIL: actual child rejection did not identify the namespace rule\n%s\n' "${output}" >&2
   exit 1
 }

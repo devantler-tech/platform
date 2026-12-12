@@ -34,9 +34,9 @@ spec:
   # expands it through every search suffix before the successful query. The
   # targeted Pod resolver policy also protects the rest of the Coroot stack,
   # while this name avoids amplification even before that admission mutation.
-  # sslmode: require matches the platform's
-  # established CNPG connection posture (vault-config connects to umami-db the
-  # same way) — encrypt in-cluster without pinning CNPG's self-signed CA.
+  # sslmode: require matches the platform's established CNPG connection
+  # posture (OpenBao's Database engine connects to umami-db the same way) —
+  # encrypt in-cluster without pinning CNPG's self-signed CA.
   postgres:
     host: coroot-db-rw
     port: 5432
@@ -61,9 +61,8 @@ spec:
   # autoscaler node strands its volume when the node is reclaimed. The rule
   # requires the positive `platform.devantler.tech/baseline-worker=true` label
   # (stamped by the label-baseline-workers policies on `prod-worker-*` only), so
-  # an unlabelled node fails closed. The same block is repeated on prometheus,
-  # clickhouse and keeper: each is a separate workload (Prometheus a Deployment,
-  # the others StatefulSets) with its own affinity.
+  # an unlabelled node fails closed. Prometheus and ClickHouse have the same
+  # constraint, and Keeper has its own placement to maintain quorum.
   # This is a JSON merge patch on a custom resource, so the added `nodeAffinity`
   # key merges beside the base's clickhouse/keeper `podAntiAffinity` instead of
   # replacing it.
@@ -192,7 +191,7 @@ spec:
                     values:
                       - "true"
       storage:
-        className: hcloud
+        className: longhorn-v2
         size: 2Gi
   # Keep one complete previous day, as selected in monorepo#5034.
   logsTTL: 2d

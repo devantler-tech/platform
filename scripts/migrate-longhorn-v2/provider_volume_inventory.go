@@ -11,6 +11,27 @@ import (
 
 const hetznerCSIDriver = "csi.hetzner.cloud"
 
+var errProviderVolumeAttachment = errors.New("the exact provider volume attachment is unverified")
+
+func bindProviderVolumeAttachment(attachments []object, pv, node string) (benchmarkResource, error) {
+	var identity benchmarkResource
+	for _, attachment := range attachments {
+		if text(attachment, "spec", "source", "persistentVolumeName") != pv {
+			continue
+		}
+		if identity.UID != "" || !recoveredNativeObject(attachment, "storage.k8s.io/v1", "VolumeAttachment", "") ||
+			text(attachment, "spec", "attacher") != hetznerCSIDriver || text(attachment, "spec", "nodeName") != node ||
+			value(attachment, "status", "attached") != true {
+			return benchmarkResource{}, errProviderVolumeAttachment
+		}
+		identity = benchmarkIdentity(attachment)
+	}
+	if identity.UID == "" {
+		return benchmarkResource{}, errProviderVolumeAttachment
+	}
+	return identity, nil
+}
+
 type providerVolumeClaim struct {
 	Namespace, Claim, ClaimUID, ClaimVersion string
 	PV, PVUID, PVVersion, Handle             string

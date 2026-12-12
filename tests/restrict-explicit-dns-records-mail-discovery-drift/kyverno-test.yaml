@@ -1,0 +1,18 @@
+---
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-explicit-dns-records-mail-discovery-drift
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-explicit-dns-records.yaml
+resources:
+  - resources.yaml
+variables: ../restrict-explicit-dns-records-create/values.yaml
+results:
+  # Another policy id or report address requires a reviewed allow-list change.
+  - policy: restrict-explicit-dns-records
+    resources:
+      - private-mail/mail-discovery
+      - private-mail/mail-tls-reports
+    kind: DNSEndpoint
+    result: fail

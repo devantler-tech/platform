@@ -1,0 +1,27 @@
+---
+name: Observe API Server Memory Read Only
+
+"on":
+  # checkov:skip=CKV_GHA_7:Dispatch confirms the fixed, read-only production operation.
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly: observe-api-server-memory"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  observe:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: observe-api-server-memory
+      confirm: ${{ inputs.confirm }}
+      program: scripts/observe-api-server-memory
+      timeout-minutes: 10

@@ -178,15 +178,19 @@ unchanged source identities. `GATEWAY_RECEIVER_SOURCE=VERIFIED` establishes the
 declared state and positive public paths. It does not prove that another peer is
 refused, original-client attribution, Email administration, or protocol activation.
 
-`Probe Gateway Denied Peer` is the dispatch-only denied-peer check: one short-lived pod connects
-directly to the gateway Service, and the Envoy no-chain counter supports the fence as the cause. It
-covers no PROXY metadata, client identity or Email behaviour.
+The production rollout refused all ten direct TLS attempts from an untrusted
+peer in each transport configuration. The
+[PROXY-disabled run](https://github.com/devantler-tech/platform/actions/runs/41299341438)
+and [PROXY-enabled run](https://github.com/devantler-tech/platform/actions/runs/43341401118)
+both recorded successful probe cleanup. The enabled run also recorded ten
+matching Envoy refusals and a working HTTP control before and after the
+attempts. Client identity and authenticated Email administration have separate
+evidence in the [rollout acceptance](https://github.com/devantler-tech/platform/issues/5448#issuecomment-6845023825).
 
-Before activation, #5448 still requires native allowed and denied peer probes,
-forged PROXY metadata rejection, actual HTTP/HTTPS route attachment boundaries,
-controller revision stability, the real Email
-path, authenticated administration and observed recovery. Preserve all stored
-access rules throughout that work.
+Future receiver or transport changes require fresh production acceptance for
+the reviewed configuration. Verify allowed and denied peers, rejection of
+forged PROXY metadata, HTTP and HTTPS route attachment, controller stability,
+authenticated Email administration, and recovery. Preserve existing access rules.
 
 The native admission package includes a repeatable packet-boundary proof:
 
@@ -205,7 +209,7 @@ fixture. CI enables this proof explicitly; missing container capability fails it
 This checks the proxy boundary, while live controller attachment, provider state
 and recovery convergence retain their separate acceptance gates.
 
-References: [Envoy's physical peer match](https://www.envoyproxy.io/docs/envoy/v1.39.5/api-v3/config/listener/v3/listener_components.proto),
+References: [Envoy's physical peer match](https://www.envoyproxy.io/docs/envoy/v1.39.6/api-v3/config/listener/v3/listener_components.proto),
 [native Kubernetes mutation policies](https://kubernetes.io/docs/reference/access-authn-authz/mutating-admission-policy/),
-[the pinned Cilium Gateway translator](https://github.com/cilium/cilium/blob/v1.20.4/operator/pkg/model/translation/envoy_listener.go),
+[the pinned Cilium Gateway translator](https://github.com/cilium/cilium/blob/v1.20.5/operator/pkg/model/translation/envoy_listener.go),
 [the provider controller's status construction](https://github.com/hetznercloud/hcloud-cloud-controller-manager/blob/v1.39.1/hcloud/load_balancers.go).

@@ -2,6 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -24,6 +27,24 @@ func runtimePublicationSourceFixture(t *testing.T) ([]byte, []byte) {
 	return config, stream
 }
 
+func TestRuntimePublicationBindsRenderedProductionRoots(t *testing.T) {
+	if _, err := exec.LookPath("kubectl"); err != nil {
+		t.Skip("kubectl is required to render the production roots")
+	}
+	root := filepath.Join("..", "..")
+	config, err := os.ReadFile(filepath.Join(root, "ksail.prod.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrappers, err := inventoryExecuteCommand(t.Context(), "kubectl", "kustomize", filepath.Join(root, "k8s", "clusters", "prod"))
+	if err != nil {
+		t.Fatalf("render production roots: %v", err)
+	}
+	if err := runtimePublicationSource(config, wrappers); err != nil {
+		t.Fatalf("publication guard rejected the rendered production roots: %v", err)
+	}
+}
+
 func TestRuntimePublicationUsesActualProducerAndFluxLayers(t *testing.T) {
 	config, wrappers := runtimePublicationSourceFixture(t)
 	if runtimePublicationSource(config, wrappers) != nil {
@@ -41,6 +62,26 @@ func TestRuntimePublicationUsesActualProducerAndFluxLayers(t *testing.T) {
 		if runtimePublicationSource(pair[0], pair[1]) == nil {
 			t.Fatal("redirected producer or Flux transformation accepted")
 		}
+	}
+}
+
+func TestRuntimePublicationRefusesTheRetiredPracticeRoot(t *testing.T) {
+	config, wrappers := runtimePublicationSourceFixture(t)
+	wrappers = append(wrappers, []byte(`
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: business-site-preview
+  namespace: flux-system
+spec:
+  path: providers/hetzner/business-site-preview-workload
+  sourceRef:
+    kind: OCIRepository
+    name: flux-system
+`)...)
+	if runtimePublicationSource(config, wrappers) == nil {
+		t.Fatal("the retired Platform pin for the practice migration was accepted")
 	}
 }
 

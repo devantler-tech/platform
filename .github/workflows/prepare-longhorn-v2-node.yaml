@@ -6,9 +6,12 @@ name: Prepare Longhorn V2 Migration
     branches: [main]
     paths:
       - .github/workflows/prepare-longhorn-v2-node.yaml
+      - .github/scripts/select-longhorn-runtime-inventory-source.sh
+      - scripts/tests/test-longhorn-runtime-inventory-source.sh
       - scripts/migrate-longhorn-v2/**
       - internal/longhornmigration/**
       - internal/longhorninventory/**
+      - internal/namespaceinventory/**
       - go.mod
       - go.sum
   merge_group:
@@ -26,6 +29,14 @@ name: Prepare Longhorn V2 Migration
             refresh-clients,
             benchmark-v1,
             benchmark-v2,
+            recover-unstarted-v1-benchmark,
+            recover-bound-v1-benchmark,
+            prepare-native-v1-seed,
+            restore-native-v2-seed,
+            resume-native-v2-seed-restore,
+            resume-native-v2-reattach,
+            reclaim-native-v2-seed,
+            resume-native-v2-reclaim,
             inventory-replicas,
             inventory-storage-root,
             inventory-storage-layout,
@@ -34,17 +45,98 @@ name: Prepare Longhorn V2 Migration
             inspect-host-memory,
             reboot-host-for-hugepages,
             observe-database,
+            observe-v2-database-stream,
+            observe-v2-database-stream-recovery,
+            backup-v2-database-stream,
+            observe-coroot-v2-keeper,
+            observe-coroot-v2-clickhouse,
+            observe-coroot-v2-prometheus,
+            observe-orphaned-spire-storage,
+            retire-orphaned-spire-storage,
+            observe-absent-provider-metadata,
+            retire-absent-provider-metadata,
+            observe-coroot-v2-clickhouse-expansion,
+            expand-coroot-v2-clickhouse-source,
+            stage-fleetdm-mysql-v2,
+            migrate-fleetdm-mysql-v2,
+            resume-fleetdm-mysql-v2,
+            restore-fleetdm-mysql-original,
+            adopt-fleetdm-mysql-v2-template,
+            resume-fleetdm-mysql-v2-template,
+            release-fleetdm-mysql-v2-template,
+            stage-coroot-clickhouse-v2,
+            migrate-coroot-clickhouse-v2,
+            resume-coroot-clickhouse-v2,
+            rollback-coroot-clickhouse-v2,
+            observe-coroot-v2-application,
+            stage-coroot-v2-application,
+            recover-coroot-v2-application-stage,
+            migrate-coroot-keeper-v2,
+            transfer-coroot-keeper-leadership-to-v2,
+            observe-coroot-keeper-v2-template,
+            adopt-coroot-keeper-v2-template,
+            migrate-openbao-v2-pair,
+            resume-openbao-v2-pair,
+            retire-openbao-stage,
+            prove-database-v2-archive,
+            observe-cnpg-proof-retirement,
+            retire-cnpg-proof,
+            resume-umami-archive-isolation,
+            resume-umami-archive-data,
+            observe-umami-v2-standby,
+            observe-provider-cnpg-v2-standby,
+            replace-provider-cnpg-v2-standby,
+            resume-retained-provider-cnpg-v2-standby,
+            recover-provider-cnpg-standby-name,
+            switch-provider-cnpg-primary-to-v2,
+            replace-umami-v2-standby,
+            resume-retained-umami-v2-standby,
+            switch-umami-primary-to-v2,
+            recover-umami-standby-name,
+            replace-wedding-v2-standby,
+            resume-retained-wedding-v2-standby,
+            recover-wedding-standby-name,
+            switch-wedding-primary-to-v2,
+            register-temporary-v2-storage,
+            observe-retained-v2-capacity,
+            register-retained-v2-capacity,
             repair-v1-reservation,
             reserve-v1-scratch,
+            reserve-v1-backup-scratch,
+            prepare-actual-budget-backup-scratch,
+            retire-actual-budget-backup-scratch,
+            backup-actual-budget-v1,
+            restore-actual-budget-v2,
+            resume-unstarted-actual-budget-v2,
+            retry-rejected-actual-budget-v2,
+            observe-detached-v1-source,
+            archive-released-wedding-v1,
             retain-v1-source,
             retain-provider-source,
+            observe-fleetdm-mysql-v2,
+            observe-rustfs-v2,
+            stage-rustfs-v2,
+            observe-lane-store-v2,
+            backup-lane-store-v1,
+            observe-openbao-audit-archive,
+            observe-openbao-audit-backup,
+            backup-openbao-audit,
+            observe-openbao-audit-replay,
+            replay-openbao-audit,
+            recover-openbao-audit-replay,
+            copy-codex-sign-in-v2,
+            observe-elastic-v2-evacuation,
+            observe-elastic-v2-enrollment,
+            record-elastic-v2-service-baseline,
           ]
       node:
         description: Permanent worker or fixed temporary-worker selection for the chosen operation
         required: false
         type: choice
+        default: no-target
         options:
           [
+            no-target,
             prod-worker-1,
             prod-worker-2,
             prod-worker-3,
@@ -53,11 +145,13 @@ name: Prepare Longhorn V2 Migration
             temporary-v2-1,
           ]
       database:
-        description: Fixed database for a read-only migration observation; leave node empty
+        description: Fixed database for an archive recovery or migration observation; leave node unselected
         required: false
         type: choice
+        default: no-target
         options:
           [
+            no-target,
             coroot-db,
             umami-db,
             wedding-db,
@@ -65,10 +159,14 @@ name: Prepare Longhorn V2 Migration
             kagent-db,
             customer-identity-db,
             business-site-portal-db,
+            portal-preview-db,
           ]
       confirm:
         description: "Type the exact confirmation documented for the selected operation"
         required: true
+        type: string
+      legacy_preparation_receipts:
+        description: Optional SHA-256 proof of already prepared temporary V1 hosts for registration
         type: string
 
 permissions: {}
@@ -94,12 +192,15 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
+      - name: Test queued read-only source selection
+        run: bash scripts/tests/test-longhorn-runtime-inventory-source.sh
       - name: Test complete observations and interrupted recovery
-        run: go test -race -count=1 -timeout=5m ./scripts/migrate-longhorn-v2 ./internal/longhornmigration ./internal/longhorninventory
+        # The native admission and database restore fixtures share this bounded test job.
+        run: go test -race -count=1 -timeout=7m ./scripts/migrate-longhorn-v2 ./internal/longhornmigration ./internal/longhorninventory ./internal/namespaceinventory
 
   prepare:
     name: Run the selected guarded migration step
@@ -111,11 +212,13 @@ jobs:
     permissions:
       contents: read
       actions: read
+      packages: read # verify signed manifests for the queued FleetDM resume
     env:
-      LONGHORN_V2_NODE: ${{ inputs.node }}
-      LONGHORN_V2_DATABASE: ${{ inputs.database }}
+      LONGHORN_V2_NODE: ${{ fromJSON(inputs.node == 'no-target' && '""' || toJSON(inputs.node || '')) }}
+      LONGHORN_V2_DATABASE: ${{ fromJSON(inputs.database == 'no-target' && '""' || toJSON(inputs.database || '')) }}
       LONGHORN_V2_OPERATION: ${{ inputs.operation }}
       LONGHORN_V2_CONFIRM: ${{ inputs.confirm }}
+      LONGHORN_V2_LEGACY_PREPARATION_RECEIPTS: ${{ inputs.legacy_preparation_receipts }}
     steps:
       - name: Require confirmed first attempt on main
         shell: bash
@@ -123,13 +226,206 @@ jobs:
           DISPATCH_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
-          [[ "${DISPATCH_REF}" == refs/heads/main && "${GITHUB_RUN_ATTEMPT}" == 1 ]]
+          [[ "${DISPATCH_REF}" == refs/heads/main && "${GITHUB_RUN_ATTEMPT}" == 1 ]] || exit 1
           case "${LONGHORN_V2_OPERATION}" in
+            prepare-native-v1-seed)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == prepare-longhorn-native-v1-seed ]]
+              ;;
+            restore-native-v2-seed)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == restore-longhorn-native-v2-seed ]]
+              ;;
+            resume-native-v2-seed-restore)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^resume-longhorn-native-v2-seed:[1-9][0-9]{0,18}$ ]]
+              ;;
+            resume-native-v2-reattach)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^resume-longhorn-native-v2-reattach:[1-9][0-9]{0,18}:[1-9][0-9]{0,18}$ ]]
+              ;;
+            reclaim-native-v2-seed)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" =~ ^reclaim-longhorn-native-v2-seed:[1-9][0-9]{0,18}$ ]]
+              ;;
+            resume-native-v2-reclaim)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" =~ ^resume-longhorn-native-v2-reclaim:[1-9][0-9]{0,18}:[1-9][0-9]{0,18}$ ]]
+              ;;
             inventory-v1-runtime)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == inventory-v1-runtime ]]
               ;;
             observe-database)
-              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(coroot-db|umami-db|wedding-db|substrate-db|kagent-db|customer-identity-db|business-site-portal-db)$ && "${LONGHORN_V2_CONFIRM}" == "observe-longhorn-v2-database-${LONGHORN_V2_DATABASE}" ]]
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(coroot-db|umami-db|wedding-db|substrate-db|kagent-db|customer-identity-db|business-site-portal-db|portal-preview-db)$ && "${LONGHORN_V2_CONFIRM}" == "observe-longhorn-v2-database-${LONGHORN_V2_DATABASE}" ]]
+              ;;
+            observe-v2-database-stream)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db|portal-preview-db)$ &&
+                 "${LONGHORN_V2_CONFIRM}" == "observe-v2-database-stream:${LONGHORN_V2_DATABASE}" ]]
+              ;;
+            observe-v2-database-stream-recovery)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db)$ &&
+                 "${LONGHORN_V2_CONFIRM}" == "observe-v2-database-stream-recovery:${LONGHORN_V2_DATABASE}" ]]
+              ;;
+            backup-v2-database-stream)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db)$ &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^backup-v2-database-stream:${LONGHORN_V2_DATABASE}:[a-f0-9]{64}:prod-worker-[123]$ ]]
+              ;;
+            observe-coroot-v2-keeper|observe-coroot-v2-clickhouse|observe-coroot-v2-prometheus|observe-coroot-v2-clickhouse-expansion|observe-coroot-v2-application)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
+              ;;
+            observe-orphaned-spire-storage)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == observe-orphaned-spire-storage ]]
+              ;;
+            retire-orphaned-spire-storage)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^retire-orphaned-spire-storage:[a-f0-9]{64}$ ]]
+              ;;
+            observe-absent-provider-metadata)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-absent-provider-metadata:(spire|openbao)$ ]]
+              ;;
+            retire-absent-provider-metadata)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^retire-absent-provider-metadata:(spire|openbao):[a-f0-9]{64}$ ]]
+              ;;
+            expand-coroot-v2-clickhouse-source)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^expand-coroot-v2-clickhouse-source:0:[a-f0-9]{64}$ ]]
+              ;;
+            stage-fleetdm-mysql-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^stage-fleetdm-mysql-v2:[0-9a-f]{64}$ ]]
+              ;;
+            migrate-fleetdm-mysql-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^migrate-fleetdm-mysql-v2:[1-9][0-9]{0,18}:[a-f0-9]{40}:[a-f0-9]{64}$ ]]
+              ;;
+            resume-fleetdm-mysql-v2|restore-fleetdm-mysql-original|adopt-fleetdm-mysql-v2-template|resume-fleetdm-mysql-v2-template|release-fleetdm-mysql-v2-template)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:[1-9][0-9]{0,18}$ ]]
+              ;;
+            stage-coroot-clickhouse-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^stage-coroot-clickhouse-v2:[01]:[a-f0-9]{64}$ ]]
+              ;;
+            migrate-coroot-clickhouse-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^migrate-coroot-clickhouse-v2:[01]:[a-f0-9]{64}$ ]]
+              ;;
+            resume-coroot-clickhouse-v2|rollback-coroot-clickhouse-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:[01]:[a-f0-9]{64}:[1-9][0-9]{0,18}$ ]]
+              ;;
+            copy-codex-sign-in-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^copy-codex-sign-in-v2:[a-f0-9]{64}:prod-worker-[123]$ ]]
+              ;;
+            stage-coroot-v2-application|recover-coroot-v2-application-stage)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:[01]:[a-f0-9]{64}$ ]]
+              ;;
+            migrate-coroot-keeper-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^migrate-coroot-keeper-v2:[0-2]:[a-f0-9]{64}$ ]]
+              ;;
+            transfer-coroot-keeper-leadership-to-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^transfer-coroot-keeper-leadership-to-v2:[0-2]:[a-f0-9]{64}$ ]]
+              ;;
+            observe-coroot-keeper-v2-template)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
+              ;;
+            adopt-coroot-keeper-v2-template)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^adopt-coroot-keeper-v2-template:[a-f0-9]{64}$ ]]
+              ;;
+            migrate-openbao-v2-pair)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^migrate-openbao-v2-pair:openbao-[0-2]:[a-f0-9]{64}(:[1-9][0-9]{0,18})?$ ]]
+              ;;
+            resume-openbao-v2-pair)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^resume-openbao-v2-pair:openbao-[0-2]:[a-f0-9]{64}:[1-9][0-9]{0,18}$ ]]
+              ;;
+            retire-openbao-stage)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^retire-openbao-stage:openbao-[0-2]:[1-9][0-9]{0,18}:(data|audit)$ ]]
+              ;;
+            prove-database-v2-archive)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(coroot-db|umami-db|wedding-db|customer-identity-db|business-site-portal-db)$ &&
+                 "${LONGHORN_V2_CONFIRM}" == "prove-longhorn-v2-database-archive-${LONGHORN_V2_DATABASE}" ]]
+              ;;
+            observe-cnpg-proof-retirement)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(customer-identity-db|umami-db|wedding-db)$ &&
+                 "${LONGHORN_V2_CONFIRM}" == "observe-cnpg-proof-retirement:${LONGHORN_V2_DATABASE}" ]]
+              ;;
+            retire-cnpg-proof)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(customer-identity-db|umami-db|wedding-db)$ &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^retire-cnpg-proof:${LONGHORN_V2_DATABASE}:[0-9a-f]{64}$ ]]
+              ;;
+            resume-umami-archive-isolation)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" == umami-db &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^resume-umami-archive-isolation:[1-9][0-9]{0,18}$ ]]
+              ;;
+            resume-umami-archive-data)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" == umami-db &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^resume-umami-archive-data:[1-9][0-9]{0,18}:[0-9a-f]{64}$ ]]
+              ;;
+            observe-umami-v2-standby)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" == umami-db &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-umami-v2-standby:umami-db-[1-9][0-9]*:umami-db-[1-9][0-9]*$ ]]
+              ;;
+            observe-provider-cnpg-v2-standby)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(customer-identity-db|business-site-portal-db)$ &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-provider-cnpg-v2-standby:${LONGHORN_V2_DATABASE}-[1-9][0-9]*$ ]]
+              ;;
+            replace-provider-cnpg-v2-standby|switch-provider-cnpg-primary-to-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(customer-identity-db|business-site-portal-db)$ &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:${LONGHORN_V2_DATABASE}-[1-9][0-9]*:${LONGHORN_V2_DATABASE}-[1-9][0-9]*$ ]]
+              ;;
+            resume-retained-provider-cnpg-v2-standby|recover-provider-cnpg-standby-name)
+              run_re='[1-9][0-9]{0,18}'
+              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+              standby_ref="${LONGHORN_V2_DATABASE}-[1-9][0-9]*:${run_re}:[0-9a-f]{40}:${uid_re}"
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(customer-identity-db|business-site-portal-db)$ ]]
+              if [[ "${LONGHORN_V2_OPERATION}" == resume-retained-provider-cnpg-v2-standby ]]; then
+                [[ "${LONGHORN_V2_CONFIRM}" =~ ^resume-retained-provider-cnpg-v2-standby:${standby_ref}$ ]]
+              else
+                [[ "${LONGHORN_V2_CONFIRM}" =~ ^recover-provider-cnpg-standby-name:${standby_ref}:${run_re}:[0-9a-f]{40}:${uid_re}(:${run_re})?$ ]]
+              fi
+              ;;
+            replace-umami-v2-standby)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" == umami-db &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^replace-umami-v2-standby:umami-db-[1-9][0-9]*:umami-db-[1-9][0-9]*$ ]]
+              ;;
+            resume-retained-umami-v2-standby)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" == umami-db &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^resume-retained-umami-v2-standby:umami-db-[1-9][0-9]*:[1-9][0-9]{0,18}:[0-9a-f]{40}:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
+              ;;
+            switch-umami-primary-to-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" == umami-db &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^switch-umami-primary-to-v2:umami-db-[1-9][0-9]*:umami-db-[1-9][0-9]*$ ]]
+              ;;
+            switch-wedding-primary-to-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" == wedding-db &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^switch-wedding-primary-to-v2:wedding-db-[1-9][0-9]*:wedding-db-[1-9][0-9]*$ ]]
+              ;;
+            recover-umami-standby-name)
+              run_re='[1-9][0-9]{0,18}'
+              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" == umami-db &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^recover-umami-standby-name:umami-db-[1-9][0-9]*:${run_re}:[0-9a-f]{40}:${uid_re}:${run_re}:[0-9a-f]{40}:${uid_re}(:${run_re})?$ ]]
+              ;;
+            replace-wedding-v2-standby)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" == wedding-db &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^replace-wedding-v2-standby:wedding-db-[1-9][0-9]*:wedding-db-[1-9][0-9]*$ ]]
+              ;;
+            resume-retained-wedding-v2-standby)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" == wedding-db &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^resume-retained-wedding-v2-standby:wedding-db-[1-9][0-9]*:[1-9][0-9]{0,18}:[0-9a-f]{40}:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
+              ;;
+            recover-wedding-standby-name)
+              run_re='[1-9][0-9]{0,18}'
+              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" == wedding-db &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^recover-wedding-standby-name:wedding-db-[1-9][0-9]*:${run_re}:[0-9a-f]{40}:${uid_re}:${run_re}:[0-9a-f]{40}:${uid_re}(:${run_re})?$ ]]
               ;;
             prepare-worker)
               [[ "${LONGHORN_V2_NODE}" =~ ^prod-worker-[123]$ && "${LONGHORN_V2_CONFIRM}" == "prepare-longhorn-v2-${LONGHORN_V2_NODE}" ]]
@@ -155,11 +451,92 @@ jobs:
             reserve-v1-scratch)
               [[ "${LONGHORN_V2_NODE}" == prod-worker-1 && "${LONGHORN_V2_CONFIRM}" == reserve-longhorn-v1-scratch ]]
               ;;
+            reserve-v1-backup-scratch)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == reserve-longhorn-v1-backup-scratch ]]
+              ;;
+            prepare-actual-budget-backup-scratch)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^prepare-actual-budget-backup-scratch:[0-9a-f]{64}$ ]]
+              ;;
+            retire-actual-budget-backup-scratch)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^retire-actual-budget-backup-scratch:[1-9][0-9]{0,18}$ ]]
+              ;;
+            backup-actual-budget-v1)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^backup-actual-budget-v1:[0-9a-f]{64}$ ]]
+              ;;
+            restore-actual-budget-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^restore-actual-budget-v2:[1-9][0-9]{0,18}:[0-9a-f]{40}:[0-9a-f]{64}$ ]]
+              ;;
+            resume-unstarted-actual-budget-v2)
+              run_re='[1-9][0-9]{0,18}'
+              sha_re='[0-9a-f]{40}'
+              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^resume-unstarted-actual-budget-v2:${run_re}:${sha_re}:[0-9a-f]{64}:${run_re}:${sha_re}:${uid_re}(:${run_re}:${sha_re}:${uid_re}:${uid_re})?$ ]]
+              ;;
+            retry-rejected-actual-budget-v2)
+              run_re='[1-9][0-9]{0,18}'
+              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^retry-rejected-actual-budget-v2:${run_re}:[0-9a-f]{40}:[0-9a-f]{64}:${run_re}:[0-9a-f]{40}:${uid_re}:${uid_re}$ ]]
+              ;;
+            observe-detached-v1-source)
+              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-detached-v1-source:pvc-${uid_re}$ ]]
+              ;;
+            archive-released-wedding-v1)
+              uid_re='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^archive-released-wedding-v1:pvc-${uid_re}:[0-9a-f]{64}:prod-worker-[123]$ ]]
+              ;;
+            observe-elastic-v2-evacuation|observe-elastic-v2-enrollment|record-elastic-v2-service-baseline)
+              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+              run_re='[1-9][0-9]{0,18}'
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:autoscale-(cx43|cx53)-[0-9a-f]{1,16}:${uid_re}:${uid_re}:[1-9][0-9]{0,18}:${uid_re}:${run_re}:[0-9a-f]{40}$ ]]
+              ;;
             retain-v1-source)
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_CONFIRM}" =~ ^retain-longhorn-v1-source:[a-z0-9][-a-z0-9]*/[a-z0-9][-a-z0-9.]*:[0-9a-f]{64}$ ]]
               ;;
+            observe-fleetdm-mysql-v2|observe-rustfs-v2|observe-lane-store-v2|observe-openbao-audit-archive)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
+              ;;
+            stage-rustfs-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^stage-rustfs-v2:[0-9a-f]{64}$ ]]
+              ;;
+            backup-lane-store-v1)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^backup-lane-store-v1:[0-9a-f]{64}$ ]]
+              ;;
+            observe-openbao-audit-backup)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-openbao-audit-backup:openbao-[012]$ ]]
+              ;;
+            backup-openbao-audit)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^backup-openbao-audit:openbao-[012]:[0-9a-f]{64}$ ]]
+              ;;
+            observe-openbao-audit-replay)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-openbao-audit-replay:openbao-[012]:[1-9][0-9]{0,18}$ ]]
+              ;;
+            replay-openbao-audit)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^replay-openbao-audit:openbao-[012]:[1-9][0-9]{0,18}:[a-f0-9]{64}$ ]]
+              ;;
+            recover-openbao-audit-replay)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^recover-openbao-audit-replay:[1-9][0-9]{0,18}:[a-f0-9]{40}:[a-f0-9]{64}$ ]]
+              ;;
             retain-provider-source)
-              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_CONFIRM}" =~ ^retain-hetzner-source:(observability|openbao|kube-system|customer-identity|business-site)/[a-z0-9][-a-z0-9.]*:[0-9a-f]{64}$ ]]
+              existing_targets='(observability|openbao|kube-system|customer-identity|business-site)/[a-z0-9][-a-z0-9.]*'
+              provider_targets="(${existing_targets}|fleetdm/data-fleetdm-mysql-0)"
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_CONFIRM}" =~ ^retain-hetzner-source:${provider_targets}:[0-9a-f]{64}$ ]]
               ;;
             inventory-storage-root)
               [[ "${LONGHORN_V2_NODE}" =~ ^(prod-worker-[123]|temporary-v1-[12]|temporary-v2-1)$ && "${LONGHORN_V2_CONFIRM}" == "inventory-longhorn-storage-root-${LONGHORN_V2_NODE}" ]]
@@ -176,6 +553,22 @@ jobs:
             benchmark-v1|benchmark-v2)
               [[ "${LONGHORN_V2_CONFIRM}" == benchmark-longhorn-storage ]]
               ;;
+            recover-unstarted-v1-benchmark)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" == recover-unstarted-longhorn-v1-benchmark ]]
+              ;;
+            recover-bound-v1-benchmark)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^recover-bound-longhorn-v1-benchmark:[1-9][0-9]{0,18}$ ]]
+              ;;
+            register-temporary-v2-storage)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" == register-longhorn-v2-temporary-storage ]]
+              ;;
+            observe-retained-v2-capacity|register-retained-v2-capacity)
+              [[ "${LONGHORN_V2_NODE}" == temporary-v2-1 && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}:temporary-v2-1" ]]
+              ;;
             *) exit 1 ;;
           esac
       - name: Checkout reviewed source
@@ -183,12 +576,48 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
+          # A code-only main can legitimately keep the previous signed artifact.
+          fetch-depth: ${{ (inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2') && 64 || 1 }}
       - name: Require current main
+        id: recovery-source
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./scripts/verify-prod-recovery-source.sh "${GITHUB_SHA}"
+        run: |
+          set -euo pipefail
+          if [[ "${LONGHORN_V2_OPERATION}" == inventory-v1-runtime ||
+                "${LONGHORN_V2_OPERATION}" == observe-fleetdm-mysql-v2 ||
+                "${LONGHORN_V2_OPERATION}" == observe-cnpg-proof-retirement ||
+                "${LONGHORN_V2_OPERATION}" == stage-rustfs-v2 ||
+                "${LONGHORN_V2_OPERATION}" == observe-rustfs-v2 ||
+                "${LONGHORN_V2_OPERATION}" == resume-coroot-clickhouse-v2 ||
+                "${LONGHORN_V2_OPERATION}" == resume-fleetdm-mysql-v2 ]]; then
+            source_sha="$(bash .github/scripts/select-longhorn-runtime-inventory-source.sh)"
+            ./scripts/verify-prod-recovery-source.sh "${source_sha}"
+            printf 'sha=%s\n' "${source_sha}" >>"${GITHUB_OUTPUT}"
+            if [[ "${LONGHORN_V2_OPERATION}" == inventory-v1-runtime ]]; then
+              printf 'LONGHORN_RUNTIME_INVENTORY_SOURCE=BOUND sha=%s\n' "${source_sha}"
+            elif [[ "${LONGHORN_V2_OPERATION}" == observe-cnpg-proof-retirement ]]; then
+              printf 'LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
+            elif [[ "${LONGHORN_V2_OPERATION}" == stage-rustfs-v2 ]]; then
+              printf 'LONGHORN_RUSTFS_STAGE_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
+            elif [[ "${LONGHORN_V2_OPERATION}" == observe-rustfs-v2 ]]; then
+              printf 'LONGHORN_RUSTFS_OBSERVATION_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
+            elif [[ "${LONGHORN_V2_OPERATION}" == resume-coroot-clickhouse-v2 ]]; then
+              printf 'LONGHORN_CLICKHOUSE_RESUME_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
+            elif [[ "${LONGHORN_V2_OPERATION}" == resume-fleetdm-mysql-v2 ]]; then
+              printf 'LONGHORN_FLEETDM_RESUME_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
+            else
+              printf 'LONGHORN_FLEETDM_OBSERVATION_SOURCE=BOUND sha=%s\n' "${source_sha}"
+            fi
+          else
+            ./scripts/verify-prod-recovery-source.sh "${GITHUB_SHA}"
+            if [[ "${LONGHORN_V2_OPERATION}" == release-fleetdm-mysql-v2-template ]]; then
+              printf 'sha=%s\n' "${GITHUB_SHA}" >>"${GITHUB_OUTPUT}"
+            fi
+          fi
       - name: Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -223,9 +652,226 @@ jobs:
         env:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
         run: ./scripts/use-prod-stable-api-endpoint.sh
-      - name: Run the confirmed migration preparation
+      - name: Authenticate the active production artifact for the selected source
+        id: recovery-release
+        if: ${{ inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' }}
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          ARTIFACT_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "${ARTIFACT_SOURCE}" =~ ^[0-9a-f]{40}$ ]]
+          revision="$(kubectl --context=admin@prod --request-timeout=20s -n flux-system get \
+            ocirepositories.source.toolkit.fluxcd.io flux-system -o json | jq -er '.status.artifact.revision')"
+          [[ "${revision}" =~ ^latest@sha256:[0-9a-f]{64}$ ]]
+          digest="${revision#latest@}"
+          DOCKER_CONFIG="$(mktemp -d "${RUNNER_TEMP}/migration-registry.XXXXXXXX")"
+          export DOCKER_CONFIG
+          trap 'rm -rf -- "${DOCKER_CONFIG}"' EXIT
+          printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+          if ! verdict="$(go run ./scripts/resolve-prod-convergence --digest "${digest}" --main-ref "${ARTIFACT_SOURCE}")" ||
+            [[ "${verdict}" != 'CONVERGED '* || "${verdict}" == *$'\n'* ]]; then
+            echo 'MIGRATION_PRODUCTION_ARTIFACT=UNVERIFIED'
+            exit 1
+          fi
+          printf 'digest=%s\n' "${digest}" >>"${GITHUB_OUTPUT}"
+      - name: Run the confirmed migration preparation
+        if: >-
+          ${{ inputs.operation != 'benchmark-v1' && inputs.operation != 'recover-bound-v1-benchmark' &&
+              inputs.operation != 'prepare-native-v1-seed' && inputs.operation != 'reclaim-native-v2-seed' &&
+              inputs.operation != 'observe-elastic-v2-evacuation' && inputs.operation != 'observe-elastic-v2-enrollment' &&
+              inputs.operation != 'record-elastic-v2-service-baseline' &&
+              inputs.operation != 'resume-native-v2-reclaim' && inputs.operation != 'recover-umami-standby-name' &&
+              inputs.operation != 'recover-wedding-standby-name' && inputs.operation != 'migrate-coroot-keeper-v2' &&
+              inputs.operation != 'stage-coroot-clickhouse-v2' && inputs.operation != 'migrate-coroot-clickhouse-v2' &&
+              inputs.operation != 'resume-coroot-clickhouse-v2' && inputs.operation != 'rollback-coroot-clickhouse-v2' &&
+              inputs.operation != 'expand-coroot-v2-clickhouse-source' &&
+              inputs.operation != 'observe-coroot-v2-clickhouse-expansion' &&
+              inputs.operation != 'observe-coroot-v2-application' && inputs.operation != 'stage-coroot-v2-application' &&
+              inputs.operation != 'recover-coroot-v2-application-stage' &&
+              inputs.operation != 'replace-provider-cnpg-v2-standby' && inputs.operation != 'resume-retained-provider-cnpg-v2-standby' &&
+              inputs.operation != 'recover-provider-cnpg-standby-name' && inputs.operation != 'switch-provider-cnpg-primary-to-v2' &&
+              inputs.operation != 'migrate-openbao-v2-pair' && inputs.operation != 'resume-openbao-v2-pair' &&
+              inputs.operation != 'retire-openbao-stage' && inputs.operation != 'retire-cnpg-proof' &&
+              inputs.operation != 'copy-codex-sign-in-v2' &&
+              inputs.operation != 'migrate-fleetdm-mysql-v2' && inputs.operation != 'resume-fleetdm-mysql-v2' &&
+              inputs.operation != 'restore-fleetdm-mysql-original' && inputs.operation != 'adopt-fleetdm-mysql-v2-template' &&
+              inputs.operation != 'resume-fleetdm-mysql-v2-template' && inputs.operation != 'release-fleetdm-mysql-v2-template' &&
+              inputs.operation != 'observe-orphaned-spire-storage' && inputs.operation != 'retire-orphaned-spire-storage' &&
+              inputs.operation != 'observe-absent-provider-metadata' && inputs.operation != 'retire-absent-provider-metadata' &&
+              inputs.operation != 'observe-openbao-audit-replay' &&
+              inputs.operation != 'replay-openbao-audit' && inputs.operation != 'recover-openbao-audit-replay' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LONGHORN_RUNTIME_INVENTORY_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+          LONGHORN_FLEETDM_OBSERVATION_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+          LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+          LONGHORN_RUSTFS_STAGE_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+          LONGHORN_RUSTFS_STAGE_DIGEST: ${{ steps.recovery-release.outputs.digest }}
+          LONGHORN_RUSTFS_OBSERVATION_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Observe the confirmed OpenBao audit replay source
+        if: ${{ inputs.operation == 'observe-openbao-audit-replay' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Replay or recover the confirmed OpenBao audit archive
+        if: ${{ inputs.operation == 'replay-openbao-audit' || inputs.operation == 'recover-openbao-audit-replay' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Verify the confirmed orphaned SPIRE storage record
+        if: ${{ inputs.operation == 'observe-orphaned-spire-storage' || inputs.operation == 'retire-orphaned-spire-storage' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Verify the confirmed absent Hetzner storage metadata
+        if: ${{ inputs.operation == 'observe-absent-provider-metadata' || inputs.operation == 'retire-absent-provider-metadata' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Run the confirmed Fleet MySQL migration or recovery
+        if: >-
+          ${{ inputs.operation == 'migrate-fleetdm-mysql-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' ||
+              inputs.operation == 'restore-fleetdm-mysql-original' || inputs.operation == 'adopt-fleetdm-mysql-v2-template' ||
+              inputs.operation == 'resume-fleetdm-mysql-v2-template' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_FLEETDM_RESUME_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+          LONGHORN_FLEETDM_RESUME_DIGEST: ${{ steps.recovery-release.outputs.digest }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Hand back FleetDM MySQL reconciliation
+        if: ${{ inputs.operation == 'release-fleetdm-mysql-v2-template' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LONGHORN_FLEETDM_RESUME_DIGEST: ${{ steps.recovery-release.outputs.digest }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Stage storage for the confirmed Coroot ClickHouse member
+        if: ${{ inputs.operation == 'stage-coroot-clickhouse-v2' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Migrate or recover the confirmed Coroot ClickHouse member
+        if: >-
+          ${{ inputs.operation == 'migrate-coroot-clickhouse-v2' ||
+              inputs.operation == 'resume-coroot-clickhouse-v2' ||
+              inputs.operation == 'rollback-coroot-clickhouse-v2' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_CLICKHOUSE_RESUME_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+          LONGHORN_CLICKHOUSE_RESUME_DIGEST: ${{ steps.recovery-release.outputs.digest }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Observe or expand the scoped Coroot ClickHouse source
+        if: ${{ inputs.operation == 'observe-coroot-v2-clickhouse-expansion' || inputs.operation == 'expand-coroot-v2-clickhouse-source' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Observe the exact Coroot application storage sources
+        if: ${{ inputs.operation == 'observe-coroot-v2-application' }}
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Stage or recover storage for the confirmed Coroot application member
+        if: ${{ inputs.operation == 'stage-coroot-v2-application' || inputs.operation == 'recover-coroot-v2-application-stage' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Copy the retained Codex sign-in to Longhorn V2
+        if: ${{ inputs.operation == 'copy-codex-sign-in-v2' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Verify the confirmed elastic worker storage state
+        if: ${{ inputs.operation == 'observe-elastic-v2-evacuation' || inputs.operation == 'observe-elastic-v2-enrollment' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Record service continuity before draining the confirmed elastic worker
+        if: ${{ inputs.operation == 'record-elastic-v2-service-baseline' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Migrate the confirmed Coroot Keeper follower
+        if: ${{ inputs.operation == 'migrate-coroot-keeper-v2' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Build the OpenBao quorum and delivery checks
+        if: ${{ inputs.operation == 'migrate-openbao-v2-pair' || inputs.operation == 'resume-openbao-v2-pair' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/bin"
+          for tool in capture-openbao-replacement judge-openbao-health judge-openbao-quorum replace-openbao-pod; do
+            go build -o "${RUNNER_TEMP}/bin/$tool" "./scripts/$tool"
+          done
+          image=$(kubectl --context=admin@prod --request-timeout=20s -n openbao get statefulset openbao -o json |
+            jq -er '[.spec.template.spec.containers[]|select(.name=="openbao")|.image]|select(length==1)|.[0]')
+          [[ "$image" =~ ^quay\.io/openbao/openbao:([0-9]+\.[0-9]+\.[0-9]+)$ ]]
+          printf 'OPENBAO_VERSION=%s\nOPENBAO_BIN=%s/bin\n' "${BASH_REMATCH[1]}" "${RUNNER_TEMP}" >> "${GITHUB_ENV}"
+      - name: Migrate the confirmed OpenBao follower storage pair
+        if: ${{ inputs.operation == 'migrate-openbao-v2-pair' || inputs.operation == 'resume-openbao-v2-pair' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Retire the confirmed superseded OpenBao stage
+        if: ${{ inputs.operation == 'retire-openbao-stage' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Retire the confirmed isolated database recovery storage
+        if: ${{ inputs.operation == 'retire-cnpg-proof' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Run the confirmed V1 scratch operation
+        if: ${{ inputs.operation == 'benchmark-v1' || inputs.operation == 'prepare-native-v1-seed' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Recover the confirmed bound V1 benchmark scratch
+        if: ${{ inputs.operation == 'recover-bound-v1-benchmark' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Reclaim the verified disposable V2 restoration
+        if: ${{ inputs.operation == 'reclaim-native-v2-seed' || inputs.operation == 'resume-native-v2-reclaim' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Recover the confirmed database standby claim name
+        if: ${{ inputs.operation == 'recover-umami-standby-name' || inputs.operation == 'recover-wedding-standby-name' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Run the confirmed provider database storage operation
+        if: >-
+          ${{ inputs.operation == 'replace-provider-cnpg-v2-standby' || inputs.operation == 'resume-retained-provider-cnpg-v2-standby' ||
+              inputs.operation == 'recover-provider-cnpg-standby-name' || inputs.operation == 'switch-provider-cnpg-primary-to-v2' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Remove runner credentials
         if: ${{ always() }}

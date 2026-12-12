@@ -8,6 +8,7 @@ root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
 readonly manifest="${root_dir}/k8s/providers/hetzner/infrastructure/coroot/cron-job-application-health-reconciler.yaml"
 readonly kustomization="${root_dir}/k8s/providers/hetzner/infrastructure/kustomization.yaml"
+readonly coroot_kustomization="${root_dir}/k8s/providers/hetzner/infrastructure/coroot/kustomization.yaml"
 readonly talos_patch="${root_dir}/talos/cluster/gc-terminated-pods-sooner.yaml"
 readonly ci_workflow="${root_dir}/.github/workflows/ci.yaml"
 
@@ -25,8 +26,10 @@ for tool in yq jq; do
 done
 
 [ -f "${manifest}" ] || fail "manifest not found: ${manifest}"
-grep -Fq 'coroot/cron-job-application-health-reconciler.yaml' "${kustomization}" ||
-  fail 'the production overlay must render the application-health reconciler'
+yq -e '.resources | any_c(. == "coroot/")' "${kustomization}" >/dev/null ||
+  fail 'the production overlay must include Coroot'
+yq -e '.resources | any_c(. == "cron-job-application-health-reconciler.yaml")' "${coroot_kustomization}" >/dev/null ||
+  fail 'the Coroot overlay must render the application-health reconciler'
 grep -Fq "'scripts/tests/test-coroot-application-health-reconciler.sh'" "${ci_workflow}" ||
   fail 'the application-health contract must trigger CI'
 grep -Fq 'bash scripts/tests/test-coroot-application-health-reconciler.sh' "${ci_workflow}" ||
@@ -473,7 +476,7 @@ case "${url}" in
       if [ "${severity}" = "fatal" ]; then
         printf '%s\n' '{"data":{"status":"ok","entries":[]}}'
       else
-        printf '%s\n' '{"data":{"status":"ok","entries":[{"severity":"error","message":"time=\"2026-09-20T01:59:13Z\" level=error msg=\"error encountered while scanning stdout\" backup-storage-location=velero/default cmd=/plugins/velero-plugin-for-aws controller=backup-storage-location error=\"read |0: file already closed\" logSource=\"pkg/plugin/clientmgmt/process/logrus_adapter.go:90\""}]}}'
+        printf '%s\n' '{"data":{"status":"ok","entries":[{"severity":"error","message":"time=\"2026-09-20T01:59:13Z\" level=error msg=\"error encountered while scanning stdout\" backup-storage-location=velero/default cmd=/plugins/velero-plugin-for-aws controller=backup-storage-location error=\"read |0: file already closed\" logSource=\"pkg/plugin/clientmgmt/process/logrus_adapter.go:90\""},{"severity":"error","message":"time=\"2026-12-08T02:17:21Z\" level=error msg=\"error encountered while scanning stdout\" backupLocation=velero/previous cmd=/plugins/velero-plugin-for-aws controller=backup-sync error=\"read |0: file already closed\" logSource=\"pkg/plugin/clientmgmt/process/logrus_adapter.go:90\""}]}}'
       fi
     elif [[ "$url" == *'%3Aobservability%3ADatabaseCluster%3Acoroot-db'* ]]; then
       if [ "${severity}" = "fatal" ]; then

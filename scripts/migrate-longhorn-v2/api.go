@@ -128,6 +128,10 @@ type client struct {
 	context              string
 	inventoryPools       map[string]migrationPool
 	inventoryPreparation *journal
+	nativeSeed           bool
+	readProviderVolume   func(context.Context, string) (object, error)
+	// reader replaces the native Talos connection in tests.
+	reader inventoryReaderFactory
 }
 
 var kubeName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)

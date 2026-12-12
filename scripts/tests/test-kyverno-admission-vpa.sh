@@ -2,6 +2,8 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${repo_root}/scripts/tests/lib/helm-pull.lib.sh"
 readonly repo_root
 
 for tool in helm jq ksail kubectl yq; do
@@ -16,11 +18,13 @@ vpa_repository="${repo_root}/k8s/bases/infrastructure/controllers/vertical-pod-a
 vpa_chart="$(yq -N -r '.spec.chart.spec.chart' "${vpa_release}")"
 vpa_chart_version="$(yq -N -r '.spec.chart.spec.version' "${vpa_release}")"
 vpa_chart_url="$(yq -N -r '.spec.url' "${vpa_repository}")"
+vpa_chart_dir="$(mktemp -d)"
+trap 'rm -rf -- "${vpa_chart_dir}"' EXIT
+helm_pull "${vpa_chart}" --repo "${vpa_chart_url}" --version "${vpa_chart_version}" \
+  --destination "${vpa_chart_dir}" >/dev/null
 if ! rendered_vpa_chart="$(
   yq -o yaml '.spec.values' "${vpa_release}" |
-    helm template vertical-pod-autoscaler "${vpa_chart}" \
-      --repo "${vpa_chart_url}" \
-      --version "${vpa_chart_version}" \
+    helm template vertical-pod-autoscaler "${vpa_chart_dir}/${vpa_chart}-${vpa_chart_version}.tgz" \
       --namespace vertical-pod-autoscaler \
       --values -
 )"; then

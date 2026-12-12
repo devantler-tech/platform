@@ -11,7 +11,7 @@ spec:
   chart:
     spec:
       chart: velero
-      version: 12.2.4
+      version: 12.2.5
       sourceRef:
         kind: HelmRepository
         name: vmware-tanzu
@@ -120,14 +120,15 @@ spec:
       seccompProfile:
         type: RuntimeDefault
 
-    # Mount our SOPS-derived R2 credentials secret instead of the chart's
-    # generated one. The chart only consults it; it never writes to it.
+    # Mount the shared bucket's credential instead of the chart's generated
+    # one. The chart only consults it; it never writes to it. Only the
+    # read-only `previous` location below still uses it.
     credentials:
       useSecret: true
       existingSecret: velero-r2-credentials  # checkov:skip=CKV_SECRET_6:names an existing Secret; the value lives in OpenBao
 
-    # Cloudflare R2 backup target. Bucket + endpoint come from the shared
-    # variables-base ConfigMap; prefix is reused per consumer (PR #3).
+    # Cloudflare R2 backup targets. Buckets and the endpoint come from the
+    # variables ConfigMaps.
     configuration:
       # The server and its generated repository-maintenance Jobs run as UID
       # 65532. That image user has no passwd-backed home, so Kopia otherwise
@@ -139,11 +140,42 @@ spec:
         - name: HOME
           value: /scratch
       backupStorageLocation:
+        # Every backup goes here: the recovery bucket, with that bucket's own
+        # credential. Velero reads it from the `cloud` key of
+        # velero-repo-credentials, the Secret that also holds the Kopia
+        # repository password (infrastructure/velero/external-secret.yaml).
+        # External Secrets writes both keys in one update, so this location
+        # can be reached only once the generated password is in place. Velero
+        # reads the two keys separately, which leaves one narrow exception
+        # (docs/dr/velero-cnpg.md).
         - name: default
           provider: aws
+          bucket: ${r2_recovery_bucket}
+          prefix: ${r2_recovery_prefix_velero}
+          default: true
+          credential:
+            name: velero-repo-credentials
+            key: cloud
+          config:
+            region: ${r2_region}
+            s3ForcePathStyle: "true"
+            s3Url: ${r2_endpoint}
+            checksumAlgorithm: ""
+        # The location every backup went to before, kept read-only so its
+        # backups stay listed and their Kubernetes objects stay restorable
+        # until they expire. Velero no longer holds the password their
+        # volume data was written with, so a volume from here restores only
+        # by hand (docs/dr/velero-cnpg.md). Velero deletes nothing in a
+        # read-only location, so these backups are removed explicitly once
+        # their retention has passed.
+        - name: previous
+          provider: aws
+          accessMode: ReadOnly
           bucket: ${r2_bucket}
           prefix: ${r2_prefix_velero}
-          default: true
+          credential:
+            name: velero-r2-credentials
+            key: cloud
           config:
             region: ${r2_region}
             s3ForcePathStyle: "true"
@@ -243,17 +275,11 @@ spec:
     # PVCs. Defaults are sane; just confirm rolling update.
     deployNodeAgent: true
     nodeAgent:
-      # Velero reads --node-agent-configmap only when each node-agent starts.
-      # Reload the DaemonSet when the external ConfigMap changes so stable
-      # workers cannot keep spawning data-path pods with stale resources.
-      annotations:
-        configmap.reloader.stakater.com/reload: node-agent-config
-      # This content-derived generation changes the pod template and therefore
-      # also forces the current rollout. The resource-contract test binds it to
-      # config-map.yaml, so a future config edit cannot merge without carrying
-      # an explicit rollout even if Reloader itself is unavailable.
+      # Velero reads --node-agent-configmap at startup. The fingerprint changes
+      # the pod template with the ConfigMap so Helm owns the rollout. A separate
+      # reload can leave an intermediate pod terminating during the upgrade.
       podLabels:
-        platform.devantler.tech/node-agent-config-generation: config-1faaf415520f8231
+        platform.devantler.tech/node-agent-config-generation: config-cb31fa4e793f9317
       # C-0211 non-privilege fields for the node-agent DaemonSet's STORED
       # template (#3522). Kyverno's add-baseline-context-optin-* rules supply
       # these at admission, but Kubescape scores the stored spec, so the
@@ -296,6 +322,10 @@ spec:
     schedules:
       daily-full:
         disabled: false
+        # coroot-velero-backup-result-alert judges this backup at 11:00 UTC,
+        # after 02:17 plus Velero's default 4h fs-backup-timeout and 4h
+        # itemOperationTimeout. Move that check if either changes; its test
+        # fails on a new schedule or timeout here.
         schedule: "17 2 * * *"
         useOwnerReferencesInBackup: false
         template:
@@ -306,10 +336,14 @@ spec:
           excludedNamespaces:
             - kube-system
             - velero
-          # snapshotMoveData makes Velero's data mover upload CSI snapshots to
-          # the R2 BSL. No-op on base/local (no CSI — everything uses FSB);
-          # active in prod, where the hetzner overlay sets features: EnableCSI
-          # and a volume policy routes Longhorn PVCs to the snapshot path.
+            # A rebuild creates Flux and its configuration from Git and the
+            # cluster bootstrap before it restores anything, so an archived
+            # copy of this namespace is never needed.
+            - flux-system
+            # Disposable storage trials use their own explicitly owned backup.
+            - longhorn-benchmark
+          # If Velero takes a CSI snapshot, upload its data to R2. Filesystem
+          # backups use Kopia directly from mounted volumes.
           snapshotMoveData: true
           defaultVolumesToFsBackup: true
 

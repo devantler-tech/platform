@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,7 +25,7 @@ func obj(t *testing.T, text string) object {
 }
 
 func fixture(t *testing.T) (object, object) {
-	return obj(t, `{"metadata":{"name":"business-site-portal-db","namespace":"business-site","uid":"00000000-0000-0000-0000-000000000001","generation":2},"spec":{"instances":2,"imageName":"ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie","storage":{"size":"10Gi","storageClass":"hcloud"},"affinity":{"nodeSelector":{"platform.devantler.tech/baseline-worker":"true"}},"bootstrap":{"initdb":{"database":"portal","owner":"portal_migrator"}},"plugins":[{"name":"barman-cloud.cloudnative-pg.io","enabled":true,"isWALArchiver":true,"parameters":{"barmanObjectName":"business-site-portal-db"}}]},"status":{"readyInstances":2,"currentPrimary":"business-site-portal-db-1","instanceNames":["business-site-portal-db-1","business-site-portal-db-2"],"conditions":[{"type":"Ready","status":"True"},{"type":"ContinuousArchiving","status":"True"}]}}`),
+	return obj(t, `{"metadata":{"name":"business-site-portal-db","namespace":"business-site","uid":"00000000-0000-0000-0000-000000000001","generation":2},"spec":{"instances":2,"imageName":"ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie","storage":{"size":"10Gi","storageClass":"longhorn-v2"},"affinity":{"nodeSelector":{"platform.devantler.tech/baseline-worker":"true"}},"bootstrap":{"initdb":{"database":"portal","owner":"portal_migrator"}},"plugins":[{"name":"barman-cloud.cloudnative-pg.io","enabled":true,"isWALArchiver":true,"parameters":{"barmanObjectName":"business-site-portal-db"}}]},"status":{"readyInstances":2,"currentPrimary":"business-site-portal-db-1","instanceNames":["business-site-portal-db-1","business-site-portal-db-2"],"conditions":[{"type":"Ready","status":"True"},{"type":"ContinuousArchiving","status":"True"}]}}`),
 		obj(t, `{"metadata":{"name":"business-site-portal-db","namespace":"business-site","uid":"00000000-0000-0000-0000-000000000002","generation":1},"spec":{"retentionPolicy":"30d","configuration":{"destinationPath":"s3://platform-backups/cnpg/business-site-portal-db","endpointURL":"https://00000000000000000000000000000000.r2.cloudflarestorage.com","s3Credentials":{"accessKeyId":{"name":"business-site-portal-db-backup-r2","key":"ACCESS_KEY_ID"},"secretAccessKey":{"name":"business-site-portal-db-backup-r2","key":"SECRET_ACCESS_KEY"},"region":{"name":"business-site-portal-db-backup-r2","key":"REGION"}}}}}`)
 }
 
@@ -78,6 +79,10 @@ func TestSourceAndIsolatedRestorePlan(t *testing.T) {
 	selectors := deny["toEndpoints"].([]any)
 	if selectors[0].(map[string]any)["matchLabels"].(map[string]any)["k8s:io.kubernetes.pod.namespace"] != "business-site" {
 		t.Fatal("production database traffic must be denied")
+	}
+	wantIngressDeny := obj(t, `{"fromEntities":["ingress","world"]}`)
+	if !reflect.DeepEqual(value(plan[1], "spec", "ingressDeny"), []any{wantIngressDeny}) {
+		t.Fatal("the isolated namespace must explicitly deny traffic from the public gateway and world")
 	}
 }
 
@@ -320,15 +325,26 @@ func TestDispatchBoundary(t *testing.T) {
 // the production code. Any production write other than this run's Backup, any
 // unproven backup reaching a restore, or a lost cleanup fails this test.
 func TestProofCleanupAcrossFailures(t *testing.T) {
-	phases := map[string]string{"": "", "empty-ledger": "", "backup-failed": "backup", "foreign-backup": "backup", "source-drift": "backup", "policy": "namespace", "foreign-secret": "credential", "secret": "credential", "store": "restore", "cluster": "restore", "wait": "restore", "rebound": "restore", "archive-stalled": "live-snapshot", "production-down": "isolation", "egress": "isolation", "inventory": "aggregates", "data": "aggregates", "cleanup": "cleanup"}
+	phases := map[string]string{"": "", "empty-ledger": "", "backup-failed": "backup", "foreign-backup": "backup", "source-drift": "backup", "policy": "isolation-policy", "policy-missing": "isolation-policy", "policy-replaced": "isolation-policy", "policy-generation": "isolation-policy", "policy-changed": "isolation-policy", "foreign-secret": "credential", "secret": "credential", "store": "restore", "cluster": "restore", "wait": "restore", "rebound": "restore", "archive-stalled": "live-snapshot", "production-down": "isolation", "egress": "isolation", "inventory": "aggregates", "data": "aggregates", "cleanup": "cleanup"}
+	for _, failure := range []string{"lease-write", "lease-readback", "lease-source-drift"} {
+		phases[failure] = "work-lease-recovery"
+	}
+	phases["lease-source"] = "work-lease-source"
+	phases["lease-success"] = ""
 	for failure, phase := range phases {
 		t.Run(failure, func(t *testing.T) {
 			c, s := fixture(t)
 			objects := map[string]object{"business-site/clusters.postgresql.cnpg.io/business-site-portal-db": c, "business-site/objectstores.barmancloud.cnpg.io/business-site-portal-db": s, "business-site/secrets/" + credential: obj(t, `{"metadata":{"name":"business-site-portal-db-backup-r2"},"data":{"ACCESS_KEY_ID":"a2V5","SECRET_ACCESS_KEY":"c2VjcmV0","REGION":"YXV0bw=="}}`)}
-			created, deleted, polled, archiverReads := false, false, 0, 0
+			created, deleted, polled, archiverReads, policyReads := false, false, 0, 0, 0
+			leaseReads, leaseWrites, leaseReadbacks := 0, 0, 0
 			live := inventory{Owner: "portal_migrator", Ledger: true, Applied: 24, Highest: 24, Tables: map[string]int64{"portal_schema_version": 24, "portal_sessions": 3}}
 			if failure == "empty-ledger" {
 				live = inventory{Owner: "portal_migrator", Tables: map[string]int64{}}
+			}
+			if strings.HasPrefix(failure, "lease-") {
+				live.Applied, live.Highest, live.Tables[ledgerTable] = 59, 59, 59
+				live.Tables["portal_work_lease_slot"] = 1
+				live.Tables["portal_work_leases"] = 2
 			}
 			k := client{ctx: context.Background(), command: func(_ context.Context, args []string, input []byte) ([]byte, error) {
 				if len(args) < 5 || strings.Join(args[:3], " ") != "--context admin@prod --request-timeout=30s" {
@@ -354,6 +370,23 @@ func TestProofCleanupAcrossFailures(t *testing.T) {
 						return encode(object{"items": []object{}})
 					}
 					key := ns + "/" + args[1] + "/" + args[2]
+					if args[1] == "ciliumnetworkpolicies.cilium.io" {
+						policyReads++
+						policy := objects[key]
+						if failure == "policy-missing" {
+							return nil, nil
+						}
+						if policyReads == 2 && policy != nil {
+							switch failure {
+							case "policy-replaced":
+								policy["metadata"].(map[string]any)["uid"] = "00000000-0000-0000-0000-000000000099"
+							case "policy-generation":
+								policy["metadata"].(map[string]any)["generation"] = float64(2)
+							case "policy-changed":
+								delete(policy["spec"].(map[string]any), "ingressDeny")
+							}
+						}
+					}
 					if args[1] == "backups.postgresql.cnpg.io" && objects[key] != nil {
 						// The first read sees the backup running; the next sees it finished.
 						polled++
@@ -401,6 +434,13 @@ func TestProofCleanupAcrossFailures(t *testing.T) {
 						created = true
 						objects["/namespaces/portal-db-restore-12345"] = o
 					}
+					if kind == "CiliumNetworkPolicy" {
+						o["metadata"].(map[string]any)["generation"] = float64(1)
+						objects[n+"/ciliumnetworkpolicies.cilium.io/restore-isolation"] = o
+					}
+					if policyReads == 0 && (kind == "Secret" || kind == "Cluster") && failure == "policy-missing" {
+						t.Fatal("restore began before reading back its isolation policy")
+					}
 					if kind == "Cluster" {
 						o["status"] = object{"readyInstances": float64(1), "currentPrimary": "restore-1", "conditions": []any{object{"type": "Ready", "status": "True"}}}
 						if failure == "rebound" {
@@ -443,6 +483,43 @@ func TestProofCleanupAcrossFailures(t *testing.T) {
 							return []byte("000000010000000000000007\n"), nil
 						}
 						return []byte("000000010000000000000008\n"), nil
+					}
+					if strings.Contains(command, "public.portal_work_lease_slot") {
+						switch {
+						case ns == sourceNamespace:
+							leaseReads++
+							if created || args[1] != "business-site-portal-db-1" || !strings.Contains(command, "--command=BEGIN READ ONLY;") || strings.Contains(command, "UPDATE") {
+								t.Fatal("a read-only counter query must target the live primary before restoring")
+							}
+							if failure == "lease-source" {
+								return nil, nil
+							}
+							return []byte("42\n"), nil
+						case ns == "portal-db-restore-12345" && args[1] == "restore-1":
+							if !strings.Contains(command, "UPDATE") {
+								leaseReadbacks++
+								if leaseWrites != 1 || !strings.Contains(command, "NOT EXISTS") {
+									t.Fatal("readback must follow the write and verify that no lease is open")
+								}
+								if failure == "lease-readback" {
+									return []byte("41\n"), nil
+								}
+								if failure == "lease-source-drift" {
+									c["metadata"].(map[string]any)["generation"] = float64(3)
+								}
+								return []byte("42\n"), nil
+							}
+							leaseWrites++
+							if leaseReads != 1 || policyReads < 2 || !strings.Contains(command, "42") || !strings.Contains(command, "FOR UPDATE") {
+								t.Fatal("restore write must follow the source counter and isolation checks")
+							}
+							if failure == "lease-write" {
+								return nil, errors.New("restored migration state refused the update")
+							}
+							return nil, nil
+						default:
+							t.Fatal("work lease recovery targeted a different database")
+						}
 					}
 					if !strings.Contains(command, "--dbname=portal") || !strings.Contains(command, "--command=BEGIN READ ONLY;") {
 						t.Fatal("aggregate query must be read-only on the portal database")
@@ -488,7 +565,10 @@ func TestProofCleanupAcrossFailures(t *testing.T) {
 				if err != nil {
 					t.Fatalf("proof failed: %v", err)
 				}
-				for _, key := range []string{"backupTaken", "restoreCompleted", "isolationProven", "aggregatesMatched", "cleanupVerified"} {
+				if proof["workLeaseRecoveryVerified"] != (failure == "lease-success") {
+					t.Fatal("receipt did not distinguish verified worker recovery from an older schema")
+				}
+				for _, key := range []string{"backupTaken", "restoreCompleted", "isolationProven", "isolationPolicyVerified", "aggregatesMatched", "cleanupVerified"} {
 					if proof[key] != true {
 						t.Fatalf("receipt lacks %s", key)
 					}
@@ -506,8 +586,17 @@ func TestProofCleanupAcrossFailures(t *testing.T) {
 					t.Fatalf("failed proof misreported: %v", err)
 				}
 			}
+			if failure == "lease-success" && (leaseReads != 1 || leaseWrites != 1 || leaseReadbacks != 1) {
+				t.Fatal("lease recovery did not perform each of its three checks exactly once")
+			}
+			if failure == "lease-source" && (leaseWrites != 0 || leaseReadbacks != 0) {
+				t.Fatal("lease recovery continued without the source counter")
+			}
+			if failure == "lease-write" && leaseReadbacks != 0 {
+				t.Fatal("lease recovery continued after the write failed")
+			}
 			switch phase {
-			case "backup", "live-snapshot":
+			case "backup", "live-snapshot", "work-lease-source":
 				if created {
 					t.Fatal("an unproven backup or unarchived snapshot reached a restore")
 				}
@@ -518,6 +607,22 @@ func TestProofCleanupAcrossFailures(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPortalSQLRefusesWritesToTheLiveNamespace(t *testing.T) {
+	k := client{ctx: context.Background(), command: func(_ context.Context, args []string, _ []byte) ([]byte, error) {
+		t.Errorf("out-of-scope query reached the transport: %v", args)
+		return nil, nil
+	}}
+	for _, target := range [][2]string{
+		{sourceNamespace, "business-site-portal-db-1"},
+		{"foreign", "restore-1"},
+		{restorePrefix + "12345", "business-site-portal-db-1"},
+	} {
+		if _, err := k.portalSQL(target[0], target[1], "BEGIN READ ONLY; COMMIT; UPDATE public.portal_work_lease_slot SET issued_fence=42"); err == nil {
+			t.Errorf("out-of-scope write accepted for %q/%q", target[0], target[1])
+		}
 	}
 }
 
@@ -534,23 +639,36 @@ func TestCleanupRefusesForeignNamespace(t *testing.T) {
 	}
 }
 
+func TestRawNamespaceDeleteCarriesUID(t *testing.T) {
+	testRawRestoreDeleteCarriesUID(t, "/api/v1/namespaces/portal-db-restore-12345")
+}
+
+func TestRawProbeDeleteCarriesUID(t *testing.T) {
+	testRawRestoreDeleteCarriesUID(t, "/api/v1/namespaces/portal-recovery-5678/pods/fixture-post-replay-entry-probe")
+}
+
 // Characterize kubectl's raw DELETE transport against a real HTTP server: a
 // UID in a manifest is ignored by normal delete, so exercise the actual command.
-func TestRawNamespaceDeleteCarriesUID(t *testing.T) {
+func testRawRestoreDeleteCarriesUID(t *testing.T, path string) {
+	t.Helper()
 	if _, err := exec.LookPath("kubectl"); err != nil {
 		t.Skip("kubectl not installed")
 	}
-	seen := false
+	const uid = "00000000-0000-0000-0000-000000000003"
+	seen := make(chan struct{}, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "DELETE" || r.URL.Path != "/api/v1/namespaces/portal-db-restore-12345" {
+		if r.Method != "DELETE" || r.URL.Path != path {
 			t.Error("wrong raw request")
 		}
 		var options object
-		_ = json.NewDecoder(r.Body).Decode(&options)
-		if str(options, "preconditions", "uid") != "00000000-0000-0000-0000-000000000003" {
+		if err := json.NewDecoder(r.Body).Decode(&options); err != nil || str(options, "preconditions", "uid") != uid {
 			t.Error("UID precondition missing")
 		}
-		seen = true
+		select {
+		case seen <- struct{}{}:
+		default:
+			t.Error("raw DELETE sent more than once")
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"apiVersion":"v1","kind":"Status","status":"Success"}`))
 	}))
@@ -560,12 +678,17 @@ func TestRawNamespaceDeleteCarriesUID(t *testing.T) {
 	if err := os.WriteFile(config, []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("kubectl", "--kubeconfig", config, "--context", "admin@prod", "delete", "--raw=/api/v1/namespaces/portal-db-restore-12345", "-f", "-")
-	cmd.Stdin = strings.NewReader(`{"apiVersion":"v1","kind":"DeleteOptions","preconditions":{"uid":"00000000-0000-0000-0000-000000000003"}}`)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("kubectl raw DELETE failed: %s", out)
+	k := client{ctx: t.Context(), command: func(ctx context.Context, args []string, input []byte) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, "kubectl", append([]string{"--kubeconfig", config}, args...)...)
+		cmd.Stdin = bytes.NewReader(input)
+		return cmd.Output()
+	}}
+	if err := k.deleteRestoreObject(path, uid); err != nil {
+		t.Fatal("kubectl raw DELETE failed")
 	}
-	if !seen {
+	select {
+	case <-seen:
+	default:
 		t.Fatal("raw request did not reach server")
 	}
 }

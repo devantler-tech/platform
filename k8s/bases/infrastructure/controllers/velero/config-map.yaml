@@ -5,11 +5,13 @@
 # Velero spawns per volume (PodVolumeBackup/PodVolumeRestore/DataUpload/
 # DataDownload). Without it those pods declare no resources, so the
 # add-resource-defaults Kyverno policy (and the namespace LimitRange) stamp the
-# platform default of 128Mi memoryRequest into them. fs-backup pods are pinned
+# platform default of 128Mi memoryRequest into them. Velero pins fs-backup pods
 # to the node of the pod whose volume they read, bypassing the scheduler — and
 # on workers whose requestable memory is ~100% allocated, kubelet admission
 # rejects them ("Node didn't have enough resource: memory"), cancelling that
-# volume's backup (12 of 99 volumes on the 2026-06-11 daily run).
+# volume's backup (12 of 99 volumes on the 2026-06-11 daily run). In prod, the
+# velero-pod-volume-backup-scheduling admission policy hands them to the
+# scheduler instead, so they wait for room on that node (#4723).
 #
 # Requests are deliberately tiny: they are admission accounting only, and the
 # most saturated node has had ~12MiB of unrequested memory left. The memory
@@ -20,10 +22,10 @@
 # saturated nodes while giving the bursty index phase measured headroom.
 # Velero requires request <= limit for any pair that is set.
 #
-# Only prod routes the longhorn source class through CSI snapshots. Its
-# intermediate backup PVC keeps its source class by default. Set the bootstrap
-# variable to longhorn-backup only for an explicit staging validation rollout;
-# source volumes and restores retain their own durable storage classes.
+# For Longhorn CSI snapshot uploads, each intermediate backup PVC keeps its
+# source class by default. Production can map copies to a disposable class
+# for the matching data engine. Source volumes and restore destinations retain
+# their own durable storage classes.
 # Local uses file-system backup, so it never consults this mapping.
 apiVersion: v1
 kind: ConfigMap
@@ -42,6 +44,15 @@ data:
       "backupPVC": {
         "longhorn": {
           "storageClass": "${velero_backup_pvc_storage_class:-longhorn}"
+        },
+        "longhorn-wffc": {
+          "storageClass": "${velero_backup_wffc_pvc_storage_class:-longhorn-wffc}"
+        },
+        "longhorn-v2": {
+          "storageClass": "${velero_backup_v2_pvc_storage_class:-longhorn-v2}"
+        },
+        "longhorn-v2-wffc": {
+          "storageClass": "${velero_backup_v2_pvc_storage_class:-longhorn-v2-wffc}"
         }
       }
     }

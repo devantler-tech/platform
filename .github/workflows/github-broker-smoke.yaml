@@ -1,0 +1,65 @@
+---
+name: GitHub Broker Smoke Test
+
+# The broker binds its trust policy to this hosted workflow's main-branch
+# OIDC identity for both scheduled and manual Testkube runs.
+"on":
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * *"
+permissions: {}
+concurrency:
+  group: github-broker-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    name: Exchange a workflow identity for a scoped token in Testkube
+    if: github.repository == 'devantler-tech/platform' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      KUBE_CONTEXT: kind-platform-testkube
+    steps:
+      - name: 🛡️ Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Check out the tested revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Start the disposable Kubernetes cluster
+        env:
+          KUBECONFIG: ${{ runner.temp }}/platform-testkube/kubeconfig
+        run: |
+          mkdir -p "$(dirname "$KUBECONFIG")"
+          printf 'KUBECONFIG=%s\n' "$KUBECONFIG" >> "$GITHUB_ENV"
+          kind create cluster --name platform-testkube --kubeconfig "$KUBECONFIG" \
+            --image kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed --wait 120s
+
+      - name: Set up the Testkube CLI
+        uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1
+        with:
+          version: "2.16.0"
+          namespace: testkube
+
+      - name: Exercise the deployed GitHub token broker
+        run: bash tests/testkube/run-github-broker-e2e.sh
+
+      - name: Retain the broker verdicts and tested revision
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: testkube-github-broker-e2e-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/testkube-results/github-broker/
+          retention-days: 7
+
+      - name: Delete the disposable Kubernetes cluster
+        if: always()
+        run: kind delete cluster --name platform-testkube

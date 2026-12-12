@@ -1,0 +1,69 @@
+---
+apiVersion: testworkflows.testkube.io/v1
+kind: TestWorkflow
+metadata:
+  name: platform-github-broker-e2e
+  labels:
+    team: platform
+    category: e2e
+spec:
+  config:
+    revision:
+      type: string
+      description: Signed Platform main checkout tested by the calling GitHub workflow
+      pattern: "^[0-9a-f]{40}$"
+  content:
+    files:
+      - path: /data/github-broker-smoke.sh
+        contentFrom:
+          configMapKeyRef:
+            name: github-broker-smoke
+            key: github-broker-smoke.sh
+  container:
+    image: docker.io/alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
+    workingDir: /data
+    env:
+      - name: TESTED_REVISION
+        value: "{{ config.revision }}"
+    securityContext:
+      runAsNonRoot: true
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: [ALL]
+    resources:
+      requests:
+        cpu: "100m"
+        memory: 96Mi
+  pod:
+    serviceAccountName: github-broker-smoke
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 10001
+      fsGroup: 10001
+      seccompProfile:
+        type: RuntimeDefault
+    volumes:
+      - name: broker-oidc
+        secret:
+          secretName: github-broker-smoke-oidc
+          defaultMode: 288
+  job:
+    activeDeadlineSeconds: 240
+  steps:
+    - name: Exercise the live GitHub token broker
+      container:
+        volumeMounts:
+          - name: broker-oidc
+            mountPath: /credentials
+            readOnly: true
+      run:
+        shell: |
+          set -eu
+          mkdir -p /data/artifacts
+          printf '%s\n' "$TESTED_REVISION" > /data/artifacts/revision.txt
+          bash -o pipefail -c 'bash /data/github-broker-smoke.sh /credentials/oidc 2>&1 | tee /data/artifacts/github-broker-smoke.log'
+    - name: Retain the tested revision and broker verdicts
+      condition: always
+      workingDir: /data/artifacts
+      artifacts:
+        paths: [revision.txt, github-broker-smoke.log]

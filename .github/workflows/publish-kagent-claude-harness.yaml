@@ -1,22 +1,21 @@
 ---
-name: Publish kagent Claude Harness
+name: Publish kagent harnesses and plugins
 
-# The Agentic Engineer's kagent lane runs on kagent's Claude Code harness
-# with gh, jq, yq, curl, GNU coreutils, Go and kubectl added
-# (scripts/kagent-claude-harness/Dockerfile,
-# devantler-tech/monorepo#4867). Pull requests build it; main publishes and
-# signs one immutable image, which the lane's Harness pins by digest.
+# Agentic Engineer and Agent Improver share tools and a reviewed role plugin.
+# Pull requests build the artifacts. Main publishes and signs the images
+# for the native Claude and Codex harnesses, kagent's native harness with the
+# role lane, and the common OCI plugin.
 "on":
   pull_request:
     branches: [main]
     paths:
       - .github/workflows/publish-kagent-claude-harness.yaml
-      - scripts/kagent-claude-harness/**
+      - scripts/kagent-harness/**
   push:
     branches: [main]
     paths:
       - .github/workflows/publish-kagent-claude-harness.yaml
-      - scripts/kagent-claude-harness/**
+      - scripts/kagent-harness/**
   workflow_dispatch:
 
 permissions: {}
@@ -26,20 +25,23 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE: ghcr.io/devantler-tech/platform-kagent-claude-harness
-  IMAGE_TAG: 1.0.0-${{ github.sha }}
-  CONTEXT: scripts/kagent-claude-harness
+  CONTEXT: scripts/kagent-harness
 
 jobs:
   build:
-    name: Build without publishing
+    name: Build ${{ matrix.target }} without publishing
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [claude, codex, agent-plugin, native]
+    env:
+      BUILD_TARGET: ${{ matrix.target }}
     permissions:
       contents: read
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -49,18 +51,40 @@ jobs:
           persist-credentials: false
 
       - name: Build image
-        run: docker buildx build --platform linux/amd64 --load --tag kagent-claude-harness:pr "${CONTEXT}"
+        run: >-
+          docker buildx build --platform linux/amd64 --load --target "${BUILD_TARGET}"
+          --tag "kagent-${BUILD_TARGET}:pr" "${CONTEXT}"
+
+      - name: Verify the shared plugin package
+        if: matrix.target == 'agent-plugin'
+        run: |
+          set -euo pipefail
+          package=$(mktemp -d)
+          container=$(docker create --entrypoint /unused kagent-agent-plugin:pr)
+          trap 'docker rm "${container}" >/dev/null; rm -rf "${package}"' EXIT
+          docker cp "${container}:/opt/agent-plugins/." "${package}"
+          claude="${package}/agentic-engineering"
+          native="${package}/agentic-engineering-native"
+          jq -e '.name == "agentic-engineering"' "${claude}/.claude-plugin/plugin.json"
+          jq -e '.name == "agentic-engineering"' "${native}/plugin.json"
+          for role in agentic-engineer agent-improver; do
+            test -s "${claude}/agents/${role}.agent.md"
+            test -s "${native}/skills/${role}/SKILL.md"
+          done
 
       # The image the harness runs: the wrapper is the `claude` on PATH, Claude
       # Code still answers through it, the tools are there, and the plugin carries
       # all of its agents and skills.
-      - name: Smoke-test the image
+      - name: Smoke-test the Claude harness
+        if: matrix.target == 'claude'
         run: |
-          docker run --rm --entrypoint /bin/sh kagent-claude-harness:pr -c '
+          docker run --rm --entrypoint /bin/sh kagent-claude:pr -c '
             set -eu
             test "$(command -v claude)" = /usr/local/bin/claude
             claude --version
-            for tool in gh jq yq curl git go kubectl; do command -v "${tool}"; done
+            for tool in gh jq yq curl git go kubectl node npm perl ksail flux lane-state; do command -v "${tool}"; done
+            ksail --version
+            flux --version
             go version
             # A Go guard as the monorepo writes them builds offline: no toolchain or
             # module download, as in the sandbox. It runs with the PATH of the base
@@ -86,17 +110,80 @@ jobs:
             test "${skills}" -ge 80
             test "$(id -u)" = 65532'
 
+      - name: Smoke-test the Codex harness
+        if: matrix.target == 'codex'
+        run: |
+          docker run --rm --network none --read-only --entrypoint /bin/sh kagent-codex:pr -c '
+            set -eu
+            test "$(id -u)" = 65532
+            for tool in kagent-codex codex lane-state git gh jq yq curl kubectl go node ksail flux; do
+              command -v "${tool}" >/dev/null
+            done
+            test "$(command -v codex)" = /usr/local/sbin/codex
+            grep -Fxq "model_reasoning_effort = \"xhigh\"" /etc/codex/config.toml
+            test ! -w /etc/codex/config.toml
+            test "$(readlink /etc/codex/requirements.toml)" = /tmp/codex-requirements.toml
+            test ! -e /etc/codex/requirements.toml
+            if refusal=$(LANE_MEMORY_STORE_ORIGIN= codex app-server --strict-config --stdio </dev/null 2>&1); then
+              exit 1
+            fi
+            test "${refusal}" = "codex: a state store requires a bound role and a configured origin"
+            test "${KUBECONFIG}" = /opt/kagent-lane/kubeconfig
+            test "$(kubectl config view -o jsonpath="{.contexts[*].context.cluster}")" = prod
+            test ! -e /opt/agent-plugins
+            test -z "${OPENAI_API_KEY:-}"
+            test -z "${ANTHROPIC_API_KEY:-}"'
+
+      - name: Smoke-test the native kagent harness
+        if: matrix.target == 'native'
+        run: |
+          docker run --rm --network none --read-only --entrypoint /bin/sh kagent-native:pr -c '
+            set -eu
+            test "$(id -u):$(id -g)" = 65532:65532
+            test -x /app
+            for tool in bash git gh jq yq curl kubectl go node npm perl ksail flux lane-state; do
+              command -v "${tool}" >/dev/null
+            done
+            test "$(go env GOTOOLCHAIN)" = local
+            # The entrypoint is the rebuilt harness with the role lane, not the one of the base image.
+            # Go keeps function names in the binary for its runtime, stripped or not; the image has no nm.
+            grep -Fq "github.com/kagent-dev/kagent/go/adk/internal/lane.(*executor).Execute" /app
+            test -s /usr/share/licenses/kagent/LICENSE
+            grep -Fq native-lane.patch /usr/share/licenses/kagent/IMAGE-NOTICE
+            test -z "${OPENAI_API_KEY:-}${ANTHROPIC_API_KEY:-}${GH_TOKEN:-}"
+            test "${KUBECONFIG}" = /opt/kagent-lane/kubeconfig
+            test "$(kubectl config view -o jsonpath="{.contexts[*].context.cluster}")" = prod
+            test ! -e /opt/agent-plugins'
+
   publish:
-    name: Publish and sign immutable image
+    name: Publish and sign ${{ matrix.artifact }}
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - target: native
+            artifact: native-harness
+            version: 1.0.1
+          - target: claude
+            artifact: claude-harness
+            version: 1.0.0
+          - target: codex
+            artifact: codex-harness
+            version: 1.0.1
+          - target: agent-plugin
+            artifact: agentic-engineering-plugin
+            version: 1.0.0
+    env:
+      IMAGE: ghcr.io/devantler-tech/platform-kagent-${{ matrix.artifact }}
+      IMAGE_TAG: ${{ matrix.version }}-${{ github.sha }}
     permissions:
       contents: read
       packages: write
       id-token: write
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -123,6 +210,7 @@ jobs:
         with:
           context: ./${{ env.CONTEXT }}
           platforms: linux/amd64
+          target: ${{ matrix.target }}
           push: true
           tags: ${{ env.IMAGE }}:${{ env.IMAGE_TAG }}
           provenance: mode=max
@@ -133,7 +221,7 @@ jobs:
             org.opencontainers.image.version=${{ env.IMAGE_TAG }}
 
       - name: Set up Cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign and verify published digest
         env:

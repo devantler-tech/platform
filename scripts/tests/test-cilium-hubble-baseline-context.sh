@@ -5,6 +5,8 @@
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
 scratch="$(mktemp -d)"
 trap 'rm -rf "${scratch}"' EXIT
 release_dir="${root_dir}/k8s/bases/infrastructure/controllers/cilium"
@@ -35,7 +37,7 @@ jq 'del(.hubble.relay.podSecurityContext.fsGroupChangePolicy) |
 chart_name="$(jq -r '.spec.chart.spec.chart' "${scratch}/release.json")"
 chart_version="$(jq -r '.spec.chart.spec.version' "${scratch}/release.json")"
 chart_repo="$(yq -r '.spec.url' "${release_dir}/helm-repository.yaml")"
-helm pull "${chart_name}" --repo "${chart_repo}" --version "${chart_version}" --destination "${scratch}"
+helm_pull "${chart_name}" --repo "${chart_repo}" --version "${chart_version}" --destination "${scratch}"
 
 render() {
   local mode="$1"

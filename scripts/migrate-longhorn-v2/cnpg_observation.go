@@ -9,16 +9,23 @@ type cnpgObservation struct {
 	Cluster object
 	Pods    []object
 	States  map[string]postgresState
+
+	retainedStandby     string
+	umamiRecoveryPeers  map[string]benchmarkResource
+	readOnlyStreamStage bool
 }
 
 // validateCNPGObservation requires physical replay and stable process identities.
 func validateCNPGObservation(before, after cnpgObservation) error {
 	refused := errors.New("database identity, process or physical replication changed during observation")
-	original, err := healthyCNPGPods(before.Cluster, before.Pods)
+	if before.retainedStandby != after.retainedStandby || before.readOnlyStreamStage != after.readOnlyStreamStage {
+		return refused
+	}
+	original, err := healthyCNPGPodsForObservation(before.Cluster, before.Pods, before.retainedStandby, before.readOnlyStreamStage)
 	if err != nil {
 		return err
 	}
-	current, err := healthyCNPGPods(after.Cluster, after.Pods)
+	current, err := healthyCNPGPodsForObservation(after.Cluster, after.Pods, after.retainedStandby, after.readOnlyStreamStage)
 	if err != nil {
 		return err
 	}

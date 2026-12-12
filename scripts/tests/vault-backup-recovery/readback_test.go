@@ -28,7 +28,7 @@ func mirrorProgram(t *testing.T, filename string) string {
 	if filename == "cron-job.yaml" {
 		query = `.spec.jobTemplate.spec.template.spec.containers[] | select(.name == "mirror") | .command[-1]`
 	}
-	out, err := exec.Command("yq", "-o=json", query, filepath.Join(readbackSourceRoot(), "k8s/bases/infrastructure/vault-backup", filename)).Output()
+	out, err := exec.Command("yq", "-o=json", query, filepath.Join(readbackSourceRoot(), "k8s/bases/infrastructure/openbao/backup", filename)).Output()
 	if err != nil {
 		t.Fatal("cannot read the actual declared mirror program", err)
 	}
@@ -122,11 +122,11 @@ esac
 	}
 	script := mirrorProgram(t, filename)
 	for original, replacement := range map[string]string{
-		"/snapshots/":    filepath.Join(dir, "snapshots") + "/",
-		"/r2/":           filepath.Join(dir, "r2") + "/",
-		"/tools/":        filepath.Join(dir, "tools") + "/",
-		"${r2_endpoint}": "https://fixture.invalid",
-		"${r2_bucket}":   "fixture-bucket",
+		"/snapshots/":           filepath.Join(dir, "snapshots") + "/",
+		"/r2/":                  filepath.Join(dir, "r2") + "/",
+		"/tools/":               filepath.Join(dir, "tools") + "/",
+		"${r2_endpoint}":        "https://fixture.invalid",
+		"${r2_recovery_bucket}": "fixture-bucket",
 	} {
 		script = strings.ReplaceAll(script, original, replacement)
 	}
@@ -148,7 +148,7 @@ esac
 			query = `.spec.jobTemplate.spec.template.spec`
 		}
 		query += ` | {"installer": (.initContainers[] | select(.name == "install-mirror-tools")), "mirror": (.containers[] | select(.name == "mirror"))}`
-		data, err := exec.Command("yq", "-o=json", query, filepath.Join(readbackSourceRoot(), "k8s/bases/infrastructure/vault-backup", filename)).Output()
+		data, err := exec.Command("yq", "-o=json", query, filepath.Join(readbackSourceRoot(), "k8s/bases/infrastructure/openbao/backup", filename)).Output()
 		var spec struct {
 			Installer, Mirror struct {
 				Image   string

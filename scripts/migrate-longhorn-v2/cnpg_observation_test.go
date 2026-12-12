@@ -88,21 +88,28 @@ func TestCNPGObservationAcceptsOnlyStablePhysicalReplication(t *testing.T) {
 	}
 }
 
-// TestCNPGObservationCoversTheCurrentTwoInstanceSources requires both members
-// and the same native physical replay evidence as the three-instance sources.
-func TestCNPGObservationCoversTheCurrentTwoInstanceSources(t *testing.T) {
-	for _, scope := range []struct{ namespace, name string }{{"ate-system", "substrate-db"}, {"kagent", "kagent-db"}, {"customer-identity", "customer-identity-db"}, {"business-site", "business-site-portal-db"}} {
+func TestCNPGObservationCoversEveryInstanceOfSmallerSources(t *testing.T) {
+	for _, scope := range []struct {
+		namespace, name string
+		instances       int
+	}{
+		{"ate-system", "substrate-db", 2},
+		{"kagent", "kagent-db", 2},
+		{"customer-identity", "customer-identity-db", 2},
+		{"business-site", "business-site-portal-db", 2},
+		{"business-site-dev", "portal-preview-db", 1},
+	} {
 		t.Run(scope.name, func(t *testing.T) {
 			before := cnpgObservationFixture(t)
-			before.Pods = before.Pods[:2]
+			before.Pods = before.Pods[:scope.instances]
 			meta := before.Cluster["metadata"].(object)
 			meta["name"], meta["namespace"] = scope.name, scope.namespace
-			before.Cluster["spec"].(object)["instances"] = float64(2)
+			before.Cluster["spec"].(object)["instances"] = float64(scope.instances)
 			status := before.Cluster["status"].(object)
-			status["instances"], status["readyInstances"] = float64(2), float64(2)
+			status["instances"], status["readyInstances"] = float64(scope.instances), float64(scope.instances)
 			status["currentPrimary"], status["targetPrimary"] = scope.name+"-1", scope.name+"-1"
-			status["instancesStatus"] = object{"healthy": []any{scope.name + "-1", scope.name + "-2"}}
-			delete(before.States, "umami-db-3")
+			healthy := make([]any, 0, scope.instances)
+			states := make(map[string]postgresState, scope.instances)
 			for _, pod := range before.Pods {
 				podMeta := pod["metadata"].(object)
 				oldName := podMeta["name"].(string)
@@ -110,17 +117,107 @@ func TestCNPGObservationCoversTheCurrentTwoInstanceSources(t *testing.T) {
 				podMeta["name"], podMeta["namespace"] = newName, scope.namespace
 				podMeta["labels"].(object)["cnpg.io/cluster"] = scope.name
 				podMeta["ownerReferences"].([]any)[0].(object)["name"] = scope.name
-				before.States[newName] = before.States[oldName]
-				delete(before.States, oldName)
+				states[newName] = before.States[oldName]
+				healthy = append(healthy, newName)
 			}
+			before.States = states
+			status["instancesStatus"] = object{"healthy": healthy}
 			after := cloneCNPGObservation(t, before)
 			if err := validateCNPGObservation(before, after); err != nil {
-				t.Fatalf("complete healthy two-instance source was rejected: %v", err)
+				t.Fatalf("complete healthy source was rejected: %v", err)
 			}
-			delete(after.States, scope.name+"-2")
+			foreign := cloneCNPGObservation(t, before)
+			valueObject(foreign.Cluster, "metadata")["namespace"] = "unreviewed"
+			for _, pod := range foreign.Pods {
+				valueObject(pod, "metadata")["namespace"] = "unreviewed"
+			}
+			if validateCNPGObservation(foreign, foreign) == nil {
+				t.Fatal("an identically named source in a foreign namespace was accepted")
+			}
+			delete(after.States, text(after.Pods[len(after.Pods)-1], "metadata", "name"))
 			if validateCNPGObservation(before, after) == nil {
 				t.Fatal("missing physical coverage was accepted")
 			}
 		})
+	}
+}
+
+func umamiV2TransitionObservation(t *testing.T) cnpgObservation {
+	t.Helper()
+	before := cnpgObservationFixture(t)
+	valueObject(before.Cluster, "spec")["instances"] = float64(4)
+	valueObject(before.Cluster, "spec")["storage"] = object{
+		"storageClass": "longhorn-v2", "resizeInUseVolumes": false, "size": "5Gi",
+	}
+	status := valueObject(before.Cluster, "status")
+	status["instances"], status["readyInstances"] = float64(4), float64(4)
+	valueObject(status, "instancesStatus")["healthy"] = []any{"umami-db-1", "umami-db-2", "umami-db-3", "umami-db-4"}
+	fourth := cloneCNPGObservation(t, before).Pods[2]
+	valueObject(fourth, "metadata")["name"] = "umami-db-4"
+	valueObject(fourth, "metadata")["uid"] = "88888888-8888-4888-8888-888888888888"
+	value(fourth, "status", "containerStatuses").([]any)[0].(object)["containerID"] = "containerd://" + strings.Repeat("e", 64)
+	before.Pods = append(before.Pods, fourth)
+	before.States["umami-db-4"] = before.States["umami-db-3"]
+	return before
+}
+
+func TestCNPGObservationCoversFourInstancesDuringUmamiV2Transition(t *testing.T) {
+	before := umamiV2TransitionObservation(t)
+	after := cloneCNPGObservation(t, before)
+	if err := validateCNPGObservation(before, after); err != nil {
+		t.Fatal(err)
+	}
+
+	delete(after.States, "umami-db-4")
+	if validateCNPGObservation(before, after) == nil {
+		t.Fatal("an unobserved spare was accepted")
+	}
+	valueObject(before.Cluster, "spec", "storage")["storageClass"] = "longhorn-wffc"
+	if validateCNPGObservation(before, before) == nil {
+		t.Fatal("a fourth instance outside the V2 transition was accepted")
+	}
+}
+
+func cnpgStreamingStandbyStageFixture(t *testing.T) cnpgObservation {
+	t.Helper()
+	before := cnpgObservationFixture(t)
+	meta, spec, status := valueObject(before.Cluster, "metadata"), valueObject(before.Cluster, "spec"), valueObject(before.Cluster, "status")
+	meta["name"], meta["namespace"] = "substrate-db", "ate-system"
+	spec["imageName"] = "ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie"
+	spec["storage"] = object{"storageClass": "longhorn-v2", "resizeInUseVolumes": false, "size": "5Gi"}
+	status["currentPrimary"], status["targetPrimary"] = "substrate-db-1", "substrate-db-1"
+	valueObject(status, "instancesStatus")["healthy"] = []any{"substrate-db-1", "substrate-db-2", "substrate-db-3"}
+	for _, pod := range before.Pods {
+		podMeta := valueObject(pod, "metadata")
+		previous := text(podMeta, "name")
+		name := "substrate-db-" + previous[len(previous)-1:]
+		podMeta["name"], podMeta["namespace"] = name, "ate-system"
+		valueObject(podMeta, "labels")["cnpg.io/cluster"] = "substrate-db"
+		podMeta["ownerReferences"].([]any)[0].(object)["name"] = "substrate-db"
+		value(pod, "spec", "containers").([]any)[0].(object)["image"] = spec["imageName"]
+		before.States[name] = before.States[previous]
+		delete(before.States, previous)
+	}
+	return before
+}
+
+func TestCNPGReadOnlyObservationCoversTheThreeServingStreamMembers(t *testing.T) {
+	before := cnpgStreamingStandbyStageFixture(t)
+	if validateCNPGObservation(before, before) == nil {
+		t.Fatal("the additional streaming member widened the default transition gate")
+	}
+	before.readOnlyStreamStage = true
+	if err := validateCNPGObservation(before, before); err != nil {
+		t.Fatal(err)
+	}
+	after := cloneCNPGObservation(t, before)
+	after.readOnlyStreamStage = true
+	delete(after.States, "substrate-db-3")
+	if validateCNPGObservation(before, after) == nil {
+		t.Fatal("the new standby was accepted without physical replay evidence")
+	}
+	valueObject(before.Cluster, "spec", "storage")["storageClass"] = "longhorn-wffc"
+	if validateCNPGObservation(before, before) == nil {
+		t.Fatal("a third member was accepted outside the reviewed storage transition")
 	}
 }

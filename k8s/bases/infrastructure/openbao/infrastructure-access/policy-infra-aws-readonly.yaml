@@ -1,0 +1,31 @@
+# Read access to the aws tenant's bootstrap IAM access key, for its
+# ExternalSecret (apps/aws/), through its OpenBao role `aws`. Scoped to the
+# aws path only.
+#
+# Moved out of the vault-config Job (monorepo#5328). The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: infra-aws-readonly
+  namespace: openbao
+  annotations:
+    # Keep this object while Flux transfers it to the infrastructure tenant stage.
+    kustomize.toolkit.fluxcd.io/prune: disabled
+    crossplane.io/external-name: infra-aws-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: infra-aws-readonly
+    policy: |
+      path "secret/data/infrastructure/aws/*" {
+        capabilities = ["read"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

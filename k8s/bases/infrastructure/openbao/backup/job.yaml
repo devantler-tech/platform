@@ -1,0 +1,307 @@
+# One-shot initial snapshot at deploy time. Two jobs in one:
+#
+#   1. A baseline raft snapshot exists immediately after every vault-backup
+#      change instead of waiting for the nightly 03:30 CronJob — after the
+#      2026-06-10 KV wipe the gap between "snapshots configured" and "first
+#      snapshot taken" was the whole exposure window.
+#   2. It is the vault-snapshots PVC's first consumer. On clusters whose
+#      default StorageClass uses volumeBindingMode: WaitForFirstConsumer
+#      (the Talos+Docker CI cluster), a consumer-less PVC stays Pending,
+#      kstatus reports it InProgress, and the wait-enabled `infrastructure`
+#      Kustomization health-gates on it forever. Prod (longhorn, Immediate)
+#      binds without this, but the base must work on both providers.
+#
+# Same retry pattern as the vault-config Job: the script fails until
+# vault-config has created the vault-snapshot auth role and unsealed the
+# vault, and OnFailure + backoffLimit keep retrying until then.
+#
+# Pod layout mirrors cron-job.yaml: snapshot as initContainer, off-cluster
+# mirror as the main container — the baseline snapshot reaches the
+# recovery bucket immediately instead of waiting for the nightly mirror,
+# which matters because the deploy-time baseline is often the ONLY
+# snapshot during a change's first 24 hours.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: vault-snapshot-init
+  namespace: openbao
+  annotations:
+    # Jobs are immutable; let Flux delete-and-recreate on spec change.
+    kustomize.toolkit.fluxcd.io/force: enabled
+    checkov.io/skip1: "CKV_K8S_38=the snapshot container reads its SA JWT to log in via OpenBao Kubernetes auth"
+    # Only the snapshot container runs UID 100, and that IS the openbao image's
+    # baked identity: the image carries `openbao:x:100:1000` in its own
+    # /etc/passwd (the same pinned digest vault-config reads), which
+    # runAsUser/runAsGroup restate. The pod default is the high, unprivileged
+    # 65532, so the mirror container — `minio/mc`, which bakes no identity of
+    # its own and mounts /snapshots readOnly — takes that rather than a UID
+    # chosen for openbao.
+    #
+    # The mirror still reads the snapshot through supplementary group 1000:
+    # fsGroup adds that group to every container, while only the openbao
+    # snapshot container selects its image-defined primary GID 1000. The
+    # snapshot script chmods the file 0640 after writing it. Access therefore
+    # does not depend on a low pod-wide primary GID or the volume's setgid bit.
+    #
+    # UID 100 is not remapped. The openbao namespace carries no
+    # `pod-security.devantler.tech/user-namespaces: enabled` label, so the
+    # add-user-namespaces rule does not match and hostUsers stays on; 100 is a
+    # host UID, now scoped to the single container whose image defines it.
+    checkov.io/skip2: "CKV_K8S_40=UID 100 is the openbao image's baked `openbao:x:100:1000` user, which runAsUser/runAsGroup restate; only the snapshot container runs it and the pod default is 65532"
+spec:
+  # No ttlSecondsAfterFinished (intentional). This is a one-shot "snapshot at
+  # deploy/change time" Job (see header) -- it must run ONCE per vault-backup
+  # change, NOT hourly. A finite TTL deletes the completed Job, so every
+  # `infrastructure` reconcile re-created it (via the force annotation) ~hourly;
+  # it then mounted the single-attach RWO vault-snapshots PVC *concurrently with
+  # the also-hourly vault-config Job*. The two pods land on different nodes, so
+  # the hcloud volume cannot reattach in time and both spam `FailedMount`
+  # (exit 255 / "Resource busy") every hour. Persisting the completed Job means
+  # only the force-recreation on a real spec change re-runs it; vault-config
+  # then runs alone against a detached volume and attaches cleanly. (vault-config
+  # keeps its TTL + hourly re-run on purpose -- its config steps retry for
+  # late-arriving deps; only this one-shot snapshot Job was re-running needlessly.)
+  backoffLimit: 30
+  activeDeadlineSeconds: 3600
+  template:
+    metadata:
+      labels:
+        app: vault-snapshot
+    spec:
+      serviceAccountName: vault-snapshot
+      # Only the authenticating snapshot container receives a short-lived
+      # projected token. The tool installer and remote mirror need no identity.
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      # The full restricted-PSS context is set explicitly (not left to the
+      # add-security-context Kyverno mutation) so the pod stays hardened
+      # even when created before the webhook is active on fresh bring-up.
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 1000
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: snapshots
+          persistentVolumeClaim:
+            claimName: vault-snapshots
+        # R2 credentials synced by ESO (external-secret.yaml). Optional: on a
+        # fresh cluster the mirror container skips with a log line until the
+        # sync lands; the local snapshot is unaffected.
+        - name: r2-credentials
+          secret:
+            secretName: vault-snapshot-r2
+            optional: true
+        - name: mc-config
+          emptyDir:
+            medium: Memory
+            sizeLimit: 8Mi
+        - name: mirror-tools
+          emptyDir:
+            medium: Memory
+            sizeLimit: 8Mi
+        - name: kubernetes-identity
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+      initContainers:
+        - name: install-mirror-tools
+          image: docker.io/library/busybox:1.38.0-musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6
+          command: ["/bin/sh", "-ec", "cp /bin/busybox /tools/busybox; /tools/busybox --install -s /tools"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 10m
+              memory: 8Mi
+            limits:
+              cpu: 100m
+              memory: 32Mi
+          volumeMounts:
+            - name: mirror-tools
+              mountPath: /tools
+        - name: snapshot
+          image: quay.io/openbao/openbao:2.5.3@sha256:fdc6da21ca6963560c32336fd7feb9cf2d5e52668f1a1647205a4b41171f0806
+          securityContext:
+            # UID 100 is the openbao image's own baked identity (`openbao:x:100:1000`
+            # in its /etc/passwd) — see the checkov.io/skip2 rationale. Only this
+            # container overrides the pod's high defaults; the mirror takes
+            # 65532:65532 and reads through fsGroup 1000 as a supplementary group.
+            runAsUser: 100
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              # kubescape C-0270/C-0271; generous for the raft snapshot step.
+              cpu: 250m
+              memory: 256Mi
+          env:
+            # openbao-active = unsealed Raft leader only (same rationale as
+            # the CronJob in cron-job.yaml).
+            - name: BAO_ADDR
+              value: http://openbao-active.openbao.svc.cluster.local:8200
+          volumeMounts:
+            - name: snapshots
+              mountPath: /snapshots
+            - name: kubernetes-identity
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              # Authenticate via Kubernetes auth
+              JWT=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
+              VAULT_TOKEN=$(bao write -field=token auth/kubernetes/login \
+                role=vault-snapshot \
+                jwt="$JWT")
+              export BAO_TOKEN="$VAULT_TOKEN"
+
+              echo "Checking OpenBao health..."
+              STATUS=$(bao status -format=json)
+              echo "$STATUS"
+
+              if echo "$STATUS" | grep -q '"sealed": true'; then
+                echo "ERROR: Vault is sealed!"
+                exit 1
+              fi
+              echo "Vault is unsealed and healthy."
+
+              # Backfill: widen EVERY snapshot on the shared PVC, not only the one this
+              # run creates. #3246 made new snapshots 0640, but retention keeps the
+              # newest 14, so every snapshot taken before it is still 0600 — readable
+              # only by its owner. The mirror runs `mc mirror` over the WHOLE directory,
+              # so it can need to open any of them. The mirror now runs as the pod's high
+              # UID and reads them through group 1000 instead of ownership. Widening them
+              # here, while the snapshot container still owns them, preserves that access;
+              # a warning rather than a hard failure means a single odd file
+              # cannot take the nightly backup down.
+              widened=0
+              for EXISTING in /snapshots/openbao-*.snap; do
+                [ -e "$EXISTING" ] || continue
+                chmod 0640 "$EXISTING" && widened=$((widened + 1)) ||
+                  echo "WARNING: could not widen $EXISTING; the mirror may be unable to read it"
+              done
+              # Positive evidence: a silent loop cannot be told apart from one that matched nothing.
+              echo "Widened $widened snapshot(s) on the shared PVC to 0640."
+
+              # Skip if the nightly CronJob already produced a snapshot today —
+              # this job only guarantees a baseline exists.
+              if ls /snapshots/openbao-"$(date -u +%Y%m%d)"-*.snap >/dev/null 2>&1; then
+                echo "A snapshot from today already exists — nothing to do."
+                exit 0
+              fi
+
+              SNAP="/snapshots/openbao-$(date -u +%Y%m%d-%H%M%S).snap"
+              echo "Saving initial raft snapshot to $SNAP..."
+              bao operator raft snapshot save "$SNAP"
+              # The mirror opens the snapshot as GROUP: fsGroup 1000 gives it
+              # supplementary membership while its primary identity stays 65532:65532.
+              # The snapshot container alone uses OpenBao's image UID/GID 100:1000. An explicit chmod,
+              # NOT a umask: umask can only clear permission bits, so it cannot
+              # widen the 0600 `bao` creates the file with. The 0640 mode decouples
+              # mirror access from the image-defined owner UID.
+              chmod 0640 "$SNAP"
+              ls -l "$SNAP"
+              echo "Initial snapshot complete."
+      containers:
+        - name: mirror
+          image: quay.io/minio/aistor/mc:RELEASE.2026-03-12T04-18-55Z@sha256:6c33dc0fbf65c362be95003cd010ed95a41c556500833ea139f86de40c4c4e9f
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          env:
+            - name: MC_CONFIG_DIR
+              value: /tmp/.mc
+            - name: REQUIRE_REMOTE_SNAPSHOT
+              value: "false"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              # CPU limit for kubescape C-0270; generous for the mc mirror.
+              cpu: 250m
+              memory: 128Mi
+          volumeMounts:
+            - name: snapshots
+              mountPath: /snapshots
+              readOnly: true
+            - name: r2-credentials
+              mountPath: /r2
+              readOnly: true
+            - name: mc-config
+              mountPath: /tmp/.mc
+            - name: mirror-tools
+              mountPath: /tools
+              readOnly: true
+          command:
+            - /tools/sh
+            - -euc
+            - |
+              set -o pipefail
+              umask 077
+              fail() {
+                printf 'VAULT_SNAPSHOT_REMOTE=FAIL stage=%s\n' "$1" >&2
+                exit 1
+              }
+              case "$REQUIRE_REMOTE_SNAPSHOT" in true|false) ;; *) fail configuration ;; esac
+              [ -d "$MC_CONFIG_DIR" ] || fail configuration
+              if [ ! -s /r2/access_key_id ] || [ ! -s /r2/secret_access_key ]; then
+                if [ "$REQUIRE_REMOTE_SNAPSHOT" = true ]; then
+                  fail credentials
+                fi
+                printf '%s\n' 'VAULT_SNAPSHOT_REMOTE=UNSEEDED'
+                exit 0
+              fi
+              mc alias set backup "${r2_endpoint}" \
+                "$(cat /r2/access_key_id)" "$(cat /r2/secret_access_key)" \
+                > /dev/null 2>"$MC_CONFIG_DIR/error" || fail authentication
+              remote="backup/${r2_recovery_bucket}/openbao-snapshots"
+              # Copy-only: never remove remote history because a local volume is empty.
+              mc mirror --overwrite /snapshots/ "$remote/" \
+                > /dev/null 2>"$MC_CONFIG_DIR/error" || fail upload
+              verified=0
+              for snapshot in /snapshots/openbao-*.snap; do
+                [ -e "$snapshot" ] || continue
+                [ -f "$snapshot" ] && [ -s "$snapshot" ] && [ ! -L "$snapshot" ] || fail source
+                name=$(/tools/basename "$snapshot") || fail source
+                /tools/sha256sum < "$snapshot" > "$MC_CONFIG_DIR/expected.sha256" || fail local_hash
+                # Hash an actual GET, not object metadata or an upload acknowledgement.
+                # pipefail also rejects a GET that emits a full body before returning error.
+                if ! mc cat "$remote/$name" 2>"$MC_CONFIG_DIR/error" |
+                    /tools/sha256sum > "$MC_CONFIG_DIR/actual.sha256"; then
+                  fail readback
+                fi
+                /tools/cmp -s "$MC_CONFIG_DIR/expected.sha256" "$MC_CONFIG_DIR/actual.sha256" || fail integrity
+                verified=$((verified + 1))
+              done
+              [ "$verified" -gt 0 ] || fail source
+              # Retention runs only after upload AND byte-for-byte readback succeeded.
+              mc rm --recursive --force --older-than 14d "$remote/" \
+                > /dev/null 2>"$MC_CONFIG_DIR/error" || fail retention
+              printf 'VAULT_SNAPSHOT_REMOTE=VERIFIED count=%s\n' "$verified"

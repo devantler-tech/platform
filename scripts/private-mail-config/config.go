@@ -19,10 +19,14 @@ type settings struct {
 	Hostname             string   `json:"hostname"`
 	Maintainer           string   `json:"maintainer"`
 	Agent                string   `json:"agent"`
+	AgentPreviousName    string   `json:"agentPreviousName,omitempty"`
 	Administrator        string   `json:"administrator"`
 	MaintainerAliases    []string `json:"maintainerAliases,omitempty"`
+	AgentAliases         []string `json:"agentAliases,omitempty"`
 	UseForwardedClientIP bool     `json:"useForwardedClientIP,omitempty"`
 	UseProxyClientIP     bool     `json:"useProxyClientIP,omitempty"`
+
+	BookkeeperReceiptRouting bool `json:"bookkeeperReceiptRouting,omitempty"`
 }
 type inputs struct {
 	settings
@@ -31,9 +35,53 @@ type inputs struct {
 	// password derived from its secret (docs/adr/email-outbound-relay.md).
 	relayUsername, relayPassword string
 	accountIDs                   map[string]string
+	// domainID is the mail domain's stored ID, or empty before the setup created it.
+	domainID string
 	// mailProxySource is the mail load balancer's private IPv4 address, given
 	// only by the deployment's --mail-proxy-source flag, never by private input.
 	mailProxySource string
+	// webHostname is the server's public web host, given only by the
+	// deployment's --web-hostname flag. The documents that set up mail apps
+	// name it for JMAP and the DAV services. Without it they name the default
+	// hostname for every service, as upstream does.
+	webHostname string
+	// webmailHostname is the webmail's public host, given only by the deployment's
+	// --webmail-hostname flag. A 1.x server refuses a webmail that is not registered.
+	webmailHostname string
+	// oidcIssuer names the reviewed issuer for webmail and administration.
+	oidcIssuer string
+	// nativeOIDCInstalled records the managed application binding seen before replay.
+	nativeOIDCInstalled bool
+	// implicitSubmission serves submission with implicit TLS on 465. Only the
+	// deployment's --hostname flag sets it; without it a stored listener is
+	// removed (implicitSubmissionRemoval).
+	implicitSubmission bool
+	enforceMTASTS      bool
+}
+
+// senderAuth declares the inbound sender checks. SPF and reverse-IP judge the
+// client address, which the inbound listener takes from its load balancer's
+// PROXY header only when the deployment names that load balancer. Without it the
+// address could be the load balancer's own, so those checks stay off and DMARC
+// stays relaxed rather than refusing mail on a judgement of the wrong host. With
+// it, SPF and reverse-IP stay relaxed (strict refuses a domain without SPF and a
+// host without matching reverse DNS), and strict DMARC refuses a failing message
+// only when its domain publishes reject.
+func senderAuth(inbound func(value, otherwise string) map[string]any, realClientAddress bool) map[string]any {
+	// Upstream keys these on local port 25, so even "off" is declared.
+	off := func() map[string]any { return map[string]any{"match": map[string]any{}, "else": "disable"} }
+	checks := map[string]any{
+		"dkimVerify": inbound("relaxed", "disable"), "dmarcVerify": inbound("relaxed", "disable"),
+		"arcVerify": inbound("relaxed", "disable"), "dkimStrict": true,
+		"spfEhloVerify": off(), "spfFromVerify": off(), "reverseIpVerify": off(),
+	}
+	if realClientAddress {
+		checks["dmarcVerify"] = inbound("strict", "disable")
+		checks["spfEhloVerify"] = inbound("relaxed", "disable")
+		checks["spfFromVerify"] = inbound("relaxed", "disable")
+		checks["reverseIpVerify"] = inbound("relaxed", "disable")
+	}
+	return checks
 }
 
 var domainPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
@@ -61,30 +109,57 @@ func render(v inputs) ([]byte, error) {
 	if err != nil {
 		return nil, errConfiguration
 	}
+	if v.BookkeeperReceiptRouting && !profile.v1 {
+		return nil, errConfiguration
+	}
 	if v.UseForwardedClientIP && v.UseProxyClientIP {
 		return nil, errConfiguration
 	}
 	if v.mailProxySource != "" && !validMailProxySource(v.mailProxySource) {
 		return nil, errConfiguration
 	}
-	if !domainPattern.MatchString(v.Domain) || strings.HasSuffix(v.Domain, ".invalid") || len(v.Domain) > 200 || !domainPattern.MatchString(v.Hostname) || !strings.HasSuffix(v.Hostname, "."+v.Domain) || len(v.Hostname) > 253 {
+	// The default hostname comes from the settings or, taking precedence, from
+	// the deployment's --hostname flag; both pass the same check.
+	if !domainPattern.MatchString(v.Domain) || strings.HasSuffix(v.Domain, ".invalid") || len(v.Domain) > 200 || !hostnameUnder(v.Hostname, v.Domain) {
 		return nil, errConfiguration
+	}
+	if v.webHostname != "" && !hostnameUnder(v.webHostname, v.Domain) {
+		return nil, errConfiguration
+	}
+	if v.webmailHostname != "" && !hostnameUnder(v.webmailHostname, v.Domain) {
+		return nil, errConfiguration
+	}
+	if v.oidcIssuer != "" && (!profile.v1 || !hostnameUnder(oidcIssuerHost(v.oidcIssuer), v.Domain) ||
+		v.webHostname == "" || v.webmailHostname == "" || v.webHostname == v.webmailHostname) {
+		return nil, errConfiguration
+	}
+	accountNames := []string{v.Maintainer, v.Agent, v.Administrator}
+	agentAliases := v.AgentAliases
+	if v.AgentPreviousName != "" {
+		if len(agentAliases) > 1 || (len(agentAliases) == 1 && agentAliases[0] != v.AgentPreviousName) {
+			return nil, errConfiguration
+		}
+		// When retained as an alias, the previous primary is already validated and reserved below.
+		agentAliases = nil
+		accountNames = append(accountNames, v.AgentPreviousName)
 	}
 	seen := map[string]bool{}
-	for _, name := range []string{v.Maintainer, v.Agent, v.Administrator} {
+	for _, name := range accountNames {
 		if !localPattern.MatchString(name) || strings.Contains(name, "..") || strings.HasSuffix(name, ".") || seen[name] {
 			return nil, errConfiguration
 		}
 		seen[name] = true
 	}
-	if len(v.MaintainerAliases) > 16 {
-		return nil, errConfiguration
-	}
-	for _, name := range v.MaintainerAliases {
-		if !localPattern.MatchString(name) || strings.Contains(name, "..") || strings.HasSuffix(name, ".") || seen[name] {
+	for _, aliases := range [][]string{v.MaintainerAliases, agentAliases} {
+		if len(aliases) > 16 {
 			return nil, errConfiguration
 		}
-		seen[name] = true
+		for _, name := range aliases {
+			if !localPattern.MatchString(name) || strings.Contains(name, "..") || strings.HasSuffix(name, ".") || seen[name] {
+				return nil, errConfiguration
+			}
+			seen[name] = true
+		}
 	}
 	seen = map[string]bool{}
 	for _, password := range []string{v.administratorPassword, v.maintainerPassword, v.agentPassword} {
@@ -127,6 +202,9 @@ func render(v inputs) ([]byte, error) {
 		maintainer["aliases"] = receivingAliasesFor(v.MaintainerAliases, "#domain", profile.aliasEnabled)
 	}
 	agents := account(v.Agent, v.agentPassword, "User")
+	if v.AgentAliases != nil || v.AgentPreviousName != "" {
+		agents["aliases"] = receivingAliasesFor(v.AgentAliases, "#domain", profile.aliasEnabled)
+	}
 	newAccounts := map[string]any{}
 	var accountUpdates []map[string]any
 	for _, item := range []struct {
@@ -182,6 +260,38 @@ func render(v inputs) ([]byte, error) {
 	update := func(object string, value any) map[string]any {
 		return map[string]any{"@type": "update", "object": object, "value": value}
 	}
+	listeners := map[string]any{
+		"client-proxy": clientProxy,
+		"management":   listener("management", "http", "0.0.0.0:8080", false, false),
+		"inbound":      mailListener("smtp-inbound", "smtp", "0.0.0.0:1025", false),
+		"submission":   mailListener("submission", "smtp", "0.0.0.0:1587", false),
+		"imap":         mailListener("imaps", "imap", "0.0.0.0:1993", true),
+	}
+	if v.implicitSubmission {
+		// Implicit-TLS submission (RFC 8314), served on 465.
+		listeners["submissions"] = mailListener(implicitSubmissionListener, "smtp", "0.0.0.0:1465", true)
+	}
+	systemScripts := map[string]any{replyThreadingName: replyThreading()}
+	dataScript := replyThreadingStage()
+	if v.BookkeeperReceiptRouting {
+		systemScripts, dataScript = bookkeeperReceiptRouting(v)
+	}
+	stageData := map[string]any{
+		"addAuthResultsHeader": inbound("true", "false"), "addReceivedHeader": inbound("true", "false"),
+		"addReturnPathHeader": inbound("true", "false"), "script": dataScript,
+	}
+	senderChecks := senderAuth(inbound, v.mailProxySource != "")
+	// The server signs nothing it sends; Amazon SES signs every relayed message.
+	// Upstream signs a signed-in sender's mail, delivery notices, Sieve replies and
+	// reports, each with two self-made keys (Ed25519 and RSA), and SES refuses a
+	// message with two DKIM-Signature headers ("Duplicate header"). "false" is
+	// upstream's own value for "do not sign". A sender's mail is set on SenderAuth
+	// in 0.16.27 and on MtaStageData in the 1.x schema.
+	if profile.v1 {
+		stageData["dkimSignDomain"] = expression("false")
+	} else {
+		senderChecks["dkimSignDomain"] = expression("false")
+	}
 	operations := []map[string]any{
 		// Match the tagged variant so replay keeps the same console tracer. A
 		// second matching tracer is refused by the native CLI, never chosen by age.
@@ -199,15 +309,37 @@ func render(v inputs) ([]byte, error) {
 				"security.loiter-ban": true, "security.ip-blocked": true,
 			},
 		}}),
-		// Declare the existing local authentication state explicitly. A main
-		// recovery must clear a later external directory rather than retain it.
-		update("Authentication", map[string]any{"directoryId": nil}),
-		upsert("Domain", []string{"name"}, map[string]any{"domain": map[string]any{"name": v.Domain, profile.domainEnabled: true, "allowRelaying": false, "catchAllAddress": nil, "subAddressing": map[string]any{"@type": "Disabled"}, "dkimManagement": map[string]any{"@type": "Automatic"}, "dnsManagement": map[string]any{"@type": "Manual"}}}),
 	}
+	operations = append(operations, nativeOIDCPlan(v)...)
+	operations = append(operations, upsert("Domain", []string{"name"}, map[string]any{"domain": map[string]any{"name": v.Domain, profile.domainEnabled: true, "allowRelaying": false, "catchAllAddress": nil, "subAddressing": map[string]any{"@type": "Disabled"}, "dkimManagement": manualSigningKeys(), "dnsManagement": map[string]any{"@type": "Manual"}}}))
 	if len(newAccounts) != 0 {
 		operations = append(operations, map[string]any{"@type": "create", "object": "Account", "value": newAccounts})
 	}
 	operations = append(operations, accountUpdates...)
+	if !v.implicitSubmission {
+		// Without --hostname no implicit-TLS listener is declared, and one a
+		// flagged setup stored is removed. The native CLI runs removals first.
+		operations = append(operations, implicitSubmissionRemoval())
+	}
+	if v.domainID != "" {
+		operations = append(operations, signingKeyRemoval(v.domainID))
+	}
+	webAdmin := map[string]any{
+		"description": "Stalwart Web Interface", profile.applicationEnabled: true,
+		"resourceUrl": "file://" + applicationAssetPath(applicationDigest), profile.applicationInterval: int64(30 * 24 * 60 * 60 * 1000),
+		"urlPrefix": map[string]bool{"/admin": true, "/account": true}, "unpackDirectory": nil, "oauthClientId": nil,
+	}
+	if v.nativeOIDCInstalled {
+		webAdmin["oauthScopes"] = map[string]bool{}
+	}
+	if v.oidcIssuer != "" {
+		webAdmin["oauthClientId"] = nativeOIDCClientID
+		webAdmin["oauthScopes"] = map[string]bool{"urn:stalwart:oauth:scope:full": true}
+	}
+	mtaStsMode := "testing"
+	if v.enforceMTASTS {
+		mtaStsMode = "enforce"
+	}
 	operations = append(operations, []map[string]any{
 		// Address the exact ID returned by the upsert and replace the whole
 		// tagged permission object; a second upsert can reuse a stale lookup.
@@ -216,22 +348,20 @@ func render(v inputs) ([]byte, error) {
 			"certificate": map[string]any{"@type": "File", "filePath": "/etc/stalwart/tls/tls.crt"},
 			"privateKey":  map[string]any{"@type": "File", "filePath": "/etc/stalwart/tls/tls.key"},
 		}}),
-		update("SystemSettings", map[string]any{"defaultHostname": v.Hostname, "defaultDomainId": "#domain", "defaultCertificateId": "#mail-tls", "proxyTrustedNetworks": map[string]bool{}}),
+		update("SystemSettings", map[string]any{"defaultHostname": v.Hostname, "defaultDomainId": "#domain", "defaultCertificateId": "#mail-tls", "proxyTrustedNetworks": map[string]bool{}, "services": advertisedServices(v.webHostname)}),
+		// Senders fetch this policy for the mail host. A deployment that changes
+		// the policy also changes the published record id.
+		update("MtaSts", map[string]any{"mode": mtaStsMode, "maxAge": 7 * day, "mxHosts": map[string]bool{v.Hostname: true}}),
 		// Named listeners are prepared while the recovery-only process ignores them.
 		// Public activation separately removes recovery mode and supplies TLS files.
-		upsert("NetworkListener", []string{"name"}, map[string]any{
-			"client-proxy": clientProxy,
-			"management":   listener("management", "http", "0.0.0.0:8080", false, false),
-			"inbound":      mailListener("smtp-inbound", "smtp", "0.0.0.0:1025", false),
-			"submission":   mailListener("submission", "smtp", "0.0.0.0:1587", false),
-			"imap":         mailListener("imaps", "imap", "0.0.0.0:1993", true),
-		}),
+		upsert("NetworkListener", []string{"name"}, listeners),
+		// Sign-in and sender checks cover every submission listener alike.
 		update("MtaStageAuth", map[string]any{
-			"saslMechanisms": map[string]any{"match": map[string]any{"0": map[string]any{"if": "listener == 'submission' && is_tls", "then": "[plain, login]"}}, "else": "false"},
-			"require":        expression("listener == 'submission'"), "mustMatchSender": expression("true"),
+			"saslMechanisms": map[string]any{"match": map[string]any{"0": map[string]any{"if": onSubmission() + " && is_tls", "then": "[plain, login]"}}, "else": "false"},
+			"require":        expression(onSubmission()), "mustMatchSender": expression("true"),
 		}),
 		update("MtaStageMail", map[string]any{
-			"isSenderAllowed": expression("listener != 'submission' || authenticated_as != ''"),
+			"isSenderAllowed": expression(offSubmission() + " || authenticated_as != ''"),
 			"rewrite":         expression("false"), "script": expression("false"),
 		}),
 		update("MtaStageRcpt", map[string]any{
@@ -243,28 +373,18 @@ func render(v inputs) ([]byte, error) {
 			"script":        expression("false"),
 		}),
 		// The server's upload endpoint does not honor the JMAP mutation permission
-		// list. This dedicated IMAP/SMTP service denies it for every account.
+		// list. It is refused everywhere except the maintainer's own upload URL,
+		// so webmail can attach files and save filters (uploadRule).
 		update("Http", httpSettings(v, profile)),
-		upsert("Application", []string{"description"}, map[string]any{"webadmin": map[string]any{
-			"description": "Stalwart Web Interface", profile.applicationEnabled: true,
-			"resourceUrl": "file://" + applicationAssetPath(applicationDigest), profile.applicationInterval: int64(30 * 24 * 60 * 60 * 1000),
-			"urlPrefix":       map[string]bool{"/admin": true, "/account": true},
-			"unpackDirectory": nil, "oauthClientId": nil,
-		}}),
+		upsert("Application", []string{"description"}, map[string]any{"webadmin": webAdmin}),
+		upsert("SieveSystemScript", []string{"name"}, systemScripts),
 		// Upstream keys these on local port 25; the inbound listener is 1025.
-		update("MtaStageData", map[string]any{
-			"addAuthResultsHeader": inbound("true", "false"), "addReceivedHeader": inbound("true", "false"),
-			"addReturnPathHeader": inbound("true", "false"), "script": expression("false"),
-		}),
+		update("MtaStageData", stageData),
 		update("MtaStageEhlo", map[string]any{"rejectNonFqdn": inbound("true", "false")}),
 		update("MtaExtensions", map[string]any{"vrfy": expression("false"), "expn": expression("false")}),
 		// Verification takes bare constants: a quoted value is ignored and the
-		// server falls back to relaxed on every listener. SPF and reverse-IP
-		// checks wait for the real client address on the inbound listener.
-		update("SenderAuth", map[string]any{
-			"dkimVerify": inbound("relaxed", "disable"), "dmarcVerify": inbound("relaxed", "disable"),
-			"arcVerify": inbound("relaxed", "disable"), "dkimStrict": true,
-		}),
+		// server falls back to relaxed on every listener.
+		update("SenderAuth", senderChecks),
 		// Bans expire after a day; upstream bans never expire.
 		update("Security", map[string]any{"authBanPeriod": day, "abuseBanPeriod": day, "loiterBanPeriod": day, "scanBanPeriod": day}),
 		// Without egress Pyzor lookups only time out, and they would also send
@@ -272,9 +392,20 @@ func render(v inputs) ([]byte, error) {
 		update("SpamPyzor", map[string]any{"enable": false}),
 		update("SpamClassifier", map[string]any{"holdSamplesFor": 30 * day}),
 		// Failure reports carry message content to whoever a sender's domain names.
-		update("DmarcReportSettings", map[string]any{"failureSendFrequency": expression("false")}),
-		update("DkimReportSettings", map[string]any{"sendFrequency": expression("false")}),
-		update("SpfReportSettings", map[string]any{"sendFrequency": expression("false")}),
+		update("DmarcReportSettings", map[string]any{
+			"failureSendFrequency":    expression("false"),
+			"aggregateDkimSignDomain": expression("false"), "failureDkimSignDomain": expression("false"),
+		}),
+		update("DkimReportSettings", map[string]any{"sendFrequency": expression("false"), "dkimSignDomain": expression("false")}),
+		update("SpfReportSettings", map[string]any{"sendFrequency": expression("false"), "dkimSignDomain": expression("false")}),
+		// The rest of what the server writes itself: delivery notices, TLS reports
+		// and Sieve replies (vacation and redirects).
+		update("DsnReportSettings", map[string]any{"dkimSignDomain": expression("false")}),
+		update("TlsReportSettings", map[string]any{"dkimSignDomain": expression("false")}),
+		update("SieveSystemInterpreter", map[string]any{"dkimSignDomain": expression("false")}),
+		// A redirect keeps its author's From, so Amazon SES refuses it, and the server tells
+		// nobody. Without one the message stays in the mailbox.
+		update("SieveUserInterpreter", map[string]any{"dkimSignDomain": expression("false"), "maxRedirects": 0}),
 		update("DataRetention", map[string]any{"expungeTrashAfter": 30 * day}),
 		// The server seeds the first two only into an empty collection, so all
 		// three are declared to keep a fresh store equal to production.
@@ -282,7 +413,7 @@ func render(v inputs) ([]byte, error) {
 			"sender-ip":        throttle("Sender IP throttle", map[string]bool{"remoteIp": true}, expression("true"), 5, 1000),
 			"sender-recipient": throttle("Sender address to recipient throttle", map[string]bool{"senderDomain": true, "rcpt": true}, expression("true"), 25, 60*60*1000),
 			"submission-account": throttle("Submission per account", map[string]bool{"authenticatedAs": true},
-				map[string]any{"match": map[string]any{"0": map[string]any{"if": "listener == 'submission'", "then": "true"}}, "else": "false"}, 100, 60*60*1000),
+				map[string]any{"match": map[string]any{"0": map[string]any{"if": onSubmission(), "then": "true"}}, "else": "false"}, 100, 60*60*1000),
 		}),
 		// Every remote delivery leaves through the SES relay on 587 with required,
 		// verified STARTTLS. Name both explicitly: the server falls back to direct
@@ -306,6 +437,22 @@ func render(v inputs) ([]byte, error) {
 		}),
 		update("Imap", map[string]any{"allowPlainTextAuth": false}),
 	}...)
+	// The spam filter imports the image's copy of the pinned rules, not the
+	// unpinned upstream release that egress blocks.
+	rulesPath := spamRulesPath
+	if profile.v1 {
+		rulesPath = spamRulesV1Path
+		operations = append(operations,
+			// 0.16 has neither. Upstream learns outside senders' keys from their mail and
+			// looks up their certificates, and shows every account when the others are busy.
+			update("Encryption", map[string]any{"gatewayEnable": false, "harvestKeys": expression("false")}),
+			update("Calendar", map[string]any{"shareFreeBusy": false}),
+		)
+		if v.oidcIssuer == "" {
+			operations = append(operations, webmailRegistration(v.webmailHostname)...)
+		}
+	}
+	operations = append(operations, update("SpamSettings", map[string]any{"spamFilterRulesUrl": "file://" + rulesPath}))
 	var output bytes.Buffer
 	encoder := json.NewEncoder(&output)
 	encoder.SetEscapeHTML(false)

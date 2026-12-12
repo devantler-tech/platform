@@ -1,0 +1,11 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: oidc-issuer
+  namespace: oidc-issuer
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: oidc-issuer
+      app.kubernetes.io/instance: oidc-issuer

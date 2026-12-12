@@ -95,12 +95,9 @@ func TestBootstrapChecksAdministrationAssetsBeforeStartingRecovery(t *testing.T)
 			}
 			data := t.TempDir()
 			pidFile := filepath.Join(data, "owned-child")
-			executable, err := os.Executable()
-			if err != nil {
-				t.Fatal(err)
-			}
-			runtime := bootstrapRuntime{server: executable, serverArgs: []string{"-test.run=TestOwnedBootstrapChild", "--", pidFile},
-				cli: "/must-not-run", url: "http://127.0.0.1:1", dataDir: data, startup: 700 * time.Millisecond, shutdown: time.Second,
+			server, cli := ownedChild(t)
+			runtime := bootstrapRuntime{server: server, serverArgs: []string{"-test.run=TestOwnedBootstrapChild", "--", pidFile},
+				cli: cli, url: "http://127.0.0.1:1", dataDir: data, startup: 700 * time.Millisecond, shutdown: time.Second,
 				applicationFile: asset, applicationDigest: digest}
 			if bootstrap(context.Background(), bootstrapInputs(t), runtime) == nil {
 				t.Fatal("the test recovery child never opens management; bootstrap must not succeed")

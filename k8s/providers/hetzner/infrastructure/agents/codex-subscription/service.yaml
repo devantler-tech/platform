@@ -1,0 +1,18 @@
+# The egress proxy under a fixed address, which the lane's pods give to the listed
+# hosts in their own hosts file: they may not look up any name. The address is in
+# the part of the service range Kubernetes keeps for fixed ones.
+apiVersion: v1
+kind: Service
+metadata:
+  name: codex-egress
+  namespace: codex-engineer
+spec:
+  type: ClusterIP
+  clusterIP: 10.96.0.40
+  selector:
+    app.kubernetes.io/name: codex-egress
+  ports:
+    - name: tls
+      port: 443
+      targetPort: tls
+      protocol: TCP

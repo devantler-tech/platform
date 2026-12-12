@@ -7,17 +7,28 @@
 #   1. ksail cluster create  — fresh Hetzner servers, Talos, CCM, CSI
 #   2. stage + evidence + promote + reconcile — Flux converges the platform
 #      (fresh, empty OpenBao; SOPS-sourced secrets re-seed automatically)
-#   3. (restore=true) Velero resource restore from the newest Completed
-#      backup synced from R2
-#   4. (restore=true) OpenBao data recovery: fetch the newest raft snapshot
-#      from the R2 openbao-snapshots/ mirror onto the vault-snapshots PVC,
-#      restore the pre-incident openbao-unseal Secret from the Velero backup,
+#   3. (restore=true) OpenBao data recovery: give the fresh vault the recovery
+#      bucket's credential, fetch the newest pre-rebuild raft snapshot from
+#      that bucket's openbao-snapshots/ mirror and bind its name and SHA-256,
+#      open the locked copy of the unseal key and root token that pairs with
+#      that snapshot (scripts/open-openbao-unseal-copy.sh) and recreate the
+#      openbao-unseal Secret from it,
 #      reset the fresh vault (scale down + delete data PVCs), and let the
 #      vault-config Job's automated snapshot-restore path bring the old vault
 #      back (docs/dr/openbao.md scenario 2/3)
-#   5. Optionally refresh the KUBE_CONFIG / TALOS_CONFIG environment secrets
+#   4. Optionally refresh the KUBE_CONFIG / TALOS_CONFIG environment secrets
 #      (requires a DR_GH_ADMIN_TOKEN secret with environment-secrets write;
 #      without it the step prints the manual Scenario 9 instructions)
+#   5. Lock the rebuilt vault's keys in the recovery bucket
+#   6. (restore=true) Velero resource restore from the newest Completed
+#      backup synced from R2. It runs after step 3 and waits until Velero's
+#      ExternalSecrets have synced from the restored vault, so its backup
+#      location uses the restored vault's credentials. It runs after steps 4
+#      and 5, so a failure here, such as no eligible backup yet, cannot leave
+#      the deploy credentials stale or the keys unlocked.
+#   7. (restore=false) give the new vault, which stays, the recovery bucket's
+#      credential, so its snapshots are mirrored and Velero's backup location
+#      validates; the summary says what is left to do
 #
 # Known limits (documented in the runbook):
 #   * Per-app PVC data (actual-budget) is NOT rehydrated into
@@ -110,10 +121,28 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: 🔐 Enforce approved publication signers
+      - name: ⚙️ Initialize the approved kubectl renderer
+        timeout-minutes: 5
+        shell: bash
         env:
-          APPROVED_REVISIONS_ENFORCE: "1"
-        run: ./scripts/guard-publish-workflow-approved-revisions.sh
+          KUBECTL_VERSION: "v1.36.2"
+          KUBECTL_SHA256: "1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82"
+        run: |
+          set -euo pipefail
+          kubectl_path="$RUNNER_TEMP/kubectl"
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 \
+            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" \
+            -o "$kubectl_path"
+          printf '%s  %s\n' "$KUBECTL_SHA256" "$kubectl_path" | sha256sum --check
+          sudo install "$kubectl_path" /usr/local/bin/kubectl
+          echo /usr/local/bin >> "$GITHUB_PATH"
+          export PATH="/usr/local/bin:$PATH"
+          kubectl version --client
+
+      # A rebuild deploys main without any pull_request or merge_group check, so judge the
+      # OCIRepository signers here before anything changes production (#6266).
+      - name: 🔐 Validate every devantler-tech OCIRepository verifies
+        run: ./scripts/guard-oci-repository-verify.sh
 
       - name: 🛡️ Protect the nested RGD deployment gate
         run: |
@@ -152,6 +181,7 @@ jobs:
             echo "::error::Confirmation phrase mismatch — type REBUILD-PROD (exactly) to run this workflow."
             exit 1
           fi
+          printf 'DR_RECOVERY_CUTOFF=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "${GITHUB_ENV}"
           echo "Confirmation accepted. Rebuilding the production cluster from zero."
 
       - name: 📑 Checkout
@@ -160,7 +190,7 @@ jobs:
           persist-credentials: false
 
       - name: ⚙️ Setup Go for WebApp input validation
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -188,7 +218,7 @@ jobs:
         # deploy-prod action; renovate keeps the pin current in all places.
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.212.20"
+          KSAIL_VERSION: "7.216.59"
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           .github/scripts/setup-ksail.sh
@@ -222,6 +252,12 @@ jobs:
           RECOVERY_SOURCE_SHA: ${{ github.sha }}
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/verify-prod-recovery-source.sh "${RECOVERY_SOURCE_SHA}"
+
+      - name: 🧹 Keep only the declared production inputs
+        # Everything above validates the whole checkout. Everything below creates
+        # and fills the cluster from the tracked files every other deploy reads:
+        # those that scripts/production-inputs/inputs.txt lists.
+        run: go run ./scripts/production-inputs restrict
 
       - name: 🏗️ Create cluster
         # From-zero provisioning: Hetzner servers, Talos boot, CCM, CSI. Writes
@@ -263,7 +299,7 @@ jobs:
         uses: ./.github/actions/deploy-prod/publish-platform-manifests
         with:
           recovery-source-sha: ${{ github.sha }}
-          ghcr-token: ${{ secrets.GHCR_TOKEN }}
+          ghcr-token: ${{ github.token }}
           hcloud-token: ${{ secrets.HCLOUD_TOKEN }}
 
       - name: 🔁 Trigger Flux reconciliation
@@ -282,7 +318,7 @@ jobs:
       - name: ⏳ Wait for Flux to settle
         id: wait_flux
         run: |
-          for k in bootstrap infrastructure-controllers infrastructure apps; do
+          for k in bootstrap infrastructure-controllers infrastructure infrastructure-tenants apps; do
             echo "Waiting for Kustomization ${k}..."
             kubectl -n flux-system wait "kustomization/${k}" \
               --for=condition=Ready --timeout=35m
@@ -315,89 +351,88 @@ jobs:
           CILIUM_ROLLOUT_REVISION_READY: ${{ steps.wait_flux_revision.outcome == 'success' }}
         run: ./scripts/guard-cilium-homogeneous-device-rollout.sh --after-deploy
 
-      - name: 💾 Velero resource restore (newest Completed backup)
+      - name: 🔑 Give the fresh OpenBao the snapshot bucket credential
+        id: seed_recovery_credential
         if: ${{ inputs.restore }}
+        # The snapshots live in the bucket r2_recovery_bucket names, and
+        # vault-snapshot-r2 reads its credential from its own OpenBao key,
+        # recovery/r2-credential. A fresh vault's vault-config Job runs before
+        # anything holds the credential it copies there, so the fetch below
+        # could never authenticate. This writes that key in the fresh vault,
+        # which the restore below resets: from the shared credential the
+        # fresh vault holds while r2_recovery_credential names it, otherwise
+        # from the prod environment. A rebuild without a restore writes it
+        # after its keys are locked (seed_new_vault_recovery_credential).
+        env:
+          RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
+          RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          if [[ $(findmnt -n -o FSTYPE --target /dev/shm) != tmpfs ]]; then
+            echo "::error::No private memory directory for the recovery bucket credential."
+            exit 1
+          fi
+          work=$(mktemp -d /dev/shm/openbao-recovery-credential.XXXXXXXX)
+          trap 'rm -rf "$work"' EXIT
+          if ! bash scripts/seed-openbao-recovery-credential.sh "$work"; then
+            echo "::error::The fresh OpenBao did not receive the snapshot bucket credential."
+            exit 1
+          fi
+
+      - name: 🔐 Install age to open and lock the OpenBao keys
+        env:
+          AGE_VERSION: v1.3.2
+          AGE_SHA256: cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
         run: |
           set -euo pipefail
-          echo "Waiting for the BackupStorageLocation to be Available (Velero syncs old backups from R2)..."
-          # Velero resource names are fully qualified throughout: CNPG also
-          # defines a `backups` resource and kubectl resolves the unqualified
-          # name to backups.postgresql.cnpg.io on this cluster (the CI restore
-          # drill's first run failed exactly this way — see #1995).
-          kubectl -n velero wait backupstoragelocations.velero.io/default \
-            --for=jsonpath='{.status.phase}'=Available --timeout=15m
-
-          # Backup CRs are synced from the R2 bucket by Velero's backup-sync
-          # controller; give it a moment to populate after the BSL goes ready.
-          BACKUP=""
-          for i in $(seq 1 30); do
-            BACKUP=$(kubectl -n velero get backups.velero.io -o json | jq -r \
-              '[.items[] | select(.status.phase=="Completed")] | sort_by(.metadata.creationTimestamp) | last | .metadata.name // empty')
-            [ -n "${BACKUP}" ] && break
-            echo "  ...no Completed backups synced yet (${i}/30)"
-            sleep 10
-          done
-          if [ -z "${BACKUP}" ]; then
-            echo "::error::No Completed Velero backup found in the BSL — cannot restore. The rebuilt (empty) platform is still up."
-            exit 1
-          fi
-          echo "Restoring from backup: ${BACKUP}"
-          echo "backup_name=${BACKUP}" >> "${GITHUB_ENV}"
-
-          kubectl -n velero create -f - <<EOF
-          apiVersion: velero.io/v1
-          kind: Restore
-          metadata:
-            name: dr-rebuild-${GITHUB_RUN_ID}
-            namespace: velero
-          spec:
-            backupName: ${BACKUP}
-            includedNamespaces:
-              - "*"
-            excludedNamespaces:
-              - kube-system
-              - velero
-          EOF
-          phase=""
-          for i in $(seq 1 180); do
-            phase=$(kubectl -n velero get restores.velero.io "dr-rebuild-${GITHUB_RUN_ID}" -o jsonpath='{.status.phase}' 2>/dev/null || true)
-            case "${phase}" in
-              Completed) break ;;
-              Failed|PartiallyFailed) break ;;
-              *) sleep 10 ;;
-            esac
-          done
-          echo "Restore phase: ${phase:-<none>}"
-          # PartiallyFailed is expected here: most resources already exist on
-          # the freshly-converged cluster and are skipped/conflicted. The
-          # restore's job is to bring back resources Flux does NOT own (the
-          # old openbao-unseal comes back separately below).
-          if [ "${phase}" != "Completed" ] && [ "${phase}" != "PartiallyFailed" ]; then
-            kubectl -n velero describe restores.velero.io "dr-rebuild-${GITHUB_RUN_ID}" || true
-            echo "::error::Velero restore did not finish (phase: ${phase:-<none>})."
-            exit 1
-          fi
+          tools="$RUNNER_TEMP/openbao-unseal-copy-tools"
+          mkdir -p "$tools"
+          age_archive="$RUNNER_TEMP/openbao-unseal-copy-age.tar.gz"
+          curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-redirs 3 \
+            --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 \
+            "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz" -o "$age_archive"
+          printf '%s  %s\n' "$AGE_SHA256" "$age_archive" | sha256sum --check
+          tar -xzf "$age_archive" -C "$RUNNER_TEMP" age/age age/age-keygen
+          install -m 0755 "$RUNNER_TEMP/age/age" "$tools/age"
+          install -m 0755 "$RUNNER_TEMP/age/age-keygen" "$tools/age-keygen"
+          aws --version >/dev/null
+          printf '%s\n' "$tools" >> "$GITHUB_PATH"
 
       - name: 🔐 Restore OpenBao from the R2 snapshot mirror
         if: ${{ inputs.restore }}
+        # The recovery bucket's credential and the recovery key open the locked
+        # copy of OpenBao's keys in the runner; neither reaches the cluster.
+        env:
+          RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
+          RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
+          OPENBAO_RECOVERY_AGE_KEY: ${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}
         run: |
+          set +x
           set -euo pipefail
 
-          echo "::group::Fetch the newest raft snapshot from R2 onto the vault-snapshots PVC"
-          # The fresh vault has already re-seeded the R2 credentials from SOPS,
-          # so the vault-snapshot-r2 Secret (vault-backup/external-secret.yaml)
+          echo "::group::Fetch the newest pre-rebuild raft snapshot from R2"
+          # The fresh vault holds the snapshot bucket's credential at
+          # recovery/r2-credential (written by the step above), so
+          # the vault-snapshot-r2 Secret (openbao/backup/external-secret.yaml)
           # is the in-cluster source — no credentials leave the cluster.
           kubectl -n openbao wait externalsecret/vault-snapshot-r2 \
             --for=condition=Ready --timeout=15m
 
           R2_ENDPOINT=$(kubectl -n flux-system get configmap variables-cluster -o jsonpath='{.data.r2_endpoint}' 2>/dev/null || true)
           [ -n "${R2_ENDPOINT}" ] || R2_ENDPOINT=$(kubectl -n flux-system get configmap variables-base -o jsonpath='{.data.r2_endpoint}')
-          R2_BUCKET=$(kubectl -n flux-system get configmap variables-cluster -o jsonpath='{.data.r2_bucket}' 2>/dev/null || true)
-          [ -n "${R2_BUCKET}" ] || R2_BUCKET=$(kubectl -n flux-system get configmap variables-base -o jsonpath='{.data.r2_bucket}')
+          # The snapshots live in the recovery bucket, not the shared one.
+          R2_BUCKET=$(kubectl -n flux-system get configmap variables-cluster -o jsonpath='{.data.r2_recovery_bucket}' 2>/dev/null || true)
+          [ -n "${R2_BUCKET}" ] || R2_BUCKET=$(kubectl -n flux-system get configmap variables-base -o jsonpath='{.data.r2_recovery_bucket}')
+          snapshot_cutoff=$(date -u -d "${DR_RECOVERY_CUTOFF:?}" +%Y%m%d-%H%M%S)
           kubectl -n openbao create configmap dr-r2-target \
             --from-literal=endpoint="${R2_ENDPOINT}" \
             --from-literal=bucket="${R2_BUCKET}" \
+            --from-literal=cutoff="${snapshot_cutoff}" \
             --dry-run=client -o yaml | kubectl apply -f -
+          # A copy left by a failed run must not come back from a backup.
+          kubectl -n openbao label configmap dr-r2-target velero.io/exclude-from-backup=true --overwrite
 
           kubectl -n openbao delete pod dr-snapshot-fetch --ignore-not-found
           # Labelled app: vault-snapshot so the pod reuses the CronJob's
@@ -421,8 +456,7 @@ jobs:
                 type: RuntimeDefault
             volumes:
               - name: snapshots
-                persistentVolumeClaim:
-                  claimName: vault-snapshots
+                emptyDir: {}
               - name: r2-credentials
                 secret:
                   secretName: vault-snapshot-r2
@@ -475,6 +509,11 @@ jobs:
                       configMapKeyRef:
                         name: dr-r2-target
                         key: bucket
+                  - name: DR_SNAPSHOT_CUTOFF
+                    valueFrom:
+                      configMapKeyRef:
+                        name: dr-r2-target
+                        key: cutoff
                 resources:
                   requests:
                     cpu: 10m
@@ -496,81 +535,139 @@ jobs:
                   - /tools/sh
                   - -ec
                   - |
+                    set -o pipefail
                     mc alias set backup "$R2_ENDPOINT" \
                       "$(cat /r2/access_key_id)" "$(cat /r2/secret_access_key)"
                     NEWEST=$(mc ls "backup/$R2_BUCKET/openbao-snapshots/" \
-                      | awk '{print $NF}' | grep '\.snap$' | sort | tail -n 1)
+                      | awk -v cutoff="openbao-$DR_SNAPSHOT_CUTOFF.snap" \
+                        '$NF ~ /^openbao-[0-9]{8}-[0-9]{6}\.snap$/ && $NF < cutoff {print $NF}' \
+                      | LC_ALL=C sort | tail -n 1)
                     if [ -z "$NEWEST" ]; then
-                      echo "ERROR: no snapshots found in openbao-snapshots/ — nothing to restore."
+                      echo "ERROR: no pre-rebuild snapshots found in openbao-snapshots/."
                       exit 1
                     fi
-                    echo "Fetching $NEWEST..."
                     mc cp "backup/$R2_BUCKET/openbao-snapshots/$NEWEST" "/snapshots/$NEWEST"
-                    # The restore reads this file as openbao (uid 100, gid 1000), so it must
-                    # be group-readable. mc creates it owned by THIS pod's high uid, and the
-                    # group entry is the only path left — an explicit chmod rather than a
-                    # reliance on mc's umask, matching what the snapshot writers do.
-                    chmod 0640 "/snapshots/$NEWEST"
-                    ls -l /snapshots/
+                    test -s "/snapshots/$NEWEST"
+                    digest=$(sha256sum "/snapshots/$NEWEST" | awk '{print $1}')
+                    printf 'DR_SNAPSHOT_SELECTION=%s %s\n' "$NEWEST" "$digest"
           POD
           if ! kubectl -n openbao wait pod/dr-snapshot-fetch \
               --for=jsonpath='{.status.phase}'=Succeeded --timeout=10m; then
-            kubectl -n openbao logs pod/dr-snapshot-fetch || true
             echo "::error::Snapshot fetch from R2 failed."
             exit 1
           fi
-          kubectl -n openbao logs pod/dr-snapshot-fetch
+          if ! selection=$(kubectl -n openbao logs pod/dr-snapshot-fetch -c fetch --limit-bytes=65536 |
+            grep -E '^DR_SNAPSHOT_SELECTION=openbao-[0-9]{8}-[0-9]{6}\.snap [0-9a-f]{64}$') ||
+            [[ ! "$selection" =~ ^DR_SNAPSHOT_SELECTION=(openbao-[0-9]{8}-[0-9]{6}\.snap)\ ([0-9a-f]{64})$ ]]; then
+            echo "::error::The snapshot fetch did not report exactly one verified selection."
+            exit 1
+          fi
+          snapshot_name=${BASH_REMATCH[1]}
+          snapshot_sha=${BASH_REMATCH[2]}
+          if [[ "$snapshot_name" > "openbao-$snapshot_cutoff.snap" || "$snapshot_name" == "openbao-$snapshot_cutoff.snap" ]]; then
+            echo "::error::The selected snapshot did not precede the rebuild."
+            exit 1
+          fi
+          echo "::endgroup::"
+
+          echo "::group::Open the locked copy of the keys that pairs with the snapshot"
+          # The snapshot opens with the keys that were current when it was
+          # taken: the newest locked copy named at or before the snapshot's own
+          # time. They are opened into private memory before anything is reset,
+          # and the bucket credential and recovery key leave the environment.
+          if [[ $(findmnt -n -o FSTYPE --target /dev/shm) != tmpfs ]]; then
+            echo "::error::No private memory directory for the OpenBao keys."
+            exit 1
+          fi
+          keys=$(mktemp -d /dev/shm/openbao-unseal-copy.XXXXXXXX)
+          trap 'rm -rf "$keys"' EXIT
+          snapshot_time=${snapshot_name#openbao-}
+          snapshot_time=${snapshot_time%.snap}
+          if ! bash scripts/open-openbao-unseal-copy.sh "$keys" "$snapshot_time"; then
+            echo "::error::No locked copy of the OpenBao keys opened for snapshot $snapshot_name."
+            exit 1
+          fi
+          unset RECOVERY_R2_ACCESS_KEY_ID RECOVERY_R2_SECRET_ACCESS_KEY OPENBAO_RECOVERY_AGE_KEY
+          echo "::endgroup::"
+
+          echo "::group::Bind the selected snapshot"
+          # Create the selection before resetting any vault data. The normal
+          # vault-config Job reads the exact immutable object into both
+          # snapshot init containers instead of rediscovering the newest file.
+          # Velero leaves it out of backups, so a selection a failed run kept
+          # never comes back with a later restore.
+          if ! selection_uid=$(jq -n --arg name "$snapshot_name" --arg sha "$snapshot_sha" '{
+            apiVersion:"v1",kind:"ConfigMap",
+            metadata:{name:"dr-openbao-snapshot-selection",namespace:"openbao",
+                      labels:{"velero.io/exclude-from-backup":"true"}},
+            immutable:true,data:{name:$name,sha256:$sha}
+          }' | kubectl create -f - -o json |
+            jq -e --arg name "$snapshot_name" --arg sha "$snapshot_sha" '
+              select(.apiVersion=="v1" and .kind=="ConfigMap" and .metadata.name=="dr-openbao-snapshot-selection" and
+                     .metadata.namespace=="openbao" and .immutable==true and .data=={name:$name,sha256:$sha}) |
+              .metadata.uid | select(type=="string" and length>0)
+            ' -r); then
+            echo "::error::The exact snapshot selection was not created and verified."
+            exit 1
+          fi
           kubectl -n openbao delete pod dr-snapshot-fetch --ignore-not-found
           kubectl -n openbao delete configmap dr-r2-target --ignore-not-found
           echo "::endgroup::"
 
-          echo "::group::Restore the pre-incident openbao-unseal Secret from the Velero backup"
+          echo "::group::Recreate the openbao-unseal Secret from the locked copy"
           # Suspend the HelmRelease first so drift detection cannot fight the
           # scale-down below.
           kubectl -n openbao patch helmrelease openbao --type merge -p '{"spec":{"suspend":true}}'
+          # Flux does not restore the server count after the reset below: its
+          # drift detection ignores StatefulSet replicas. Read the declared
+          # count from the HelmRelease, which an earlier attempt that stopped
+          # at zero servers cannot have changed.
+          openbao_replicas=$(kubectl -n openbao get helmrelease openbao -o jsonpath='{.spec.values.server.ha.replicas}')
+          [[ "$openbao_replicas" =~ ^[1-9][0-9]*$ ]] || { echo "::error::OpenBao's HelmRelease declares no server count to restore after the reset."; exit 1; }
           kubectl -n openbao scale statefulset openbao --replicas=0
           kubectl -n openbao wait pod -l app.kubernetes.io/name=openbao \
             --for=delete --timeout=5m || true
-          # The fresh vault's keys are useless; deleting them lets the Velero
-          # restore bring back the pair that matches the snapshot.
+          # The fresh vault's keys are useless; replace them with the pair that
+          # matches the snapshot. The values travel from the private files to
+          # the API through a pipe and are never printed.
           kubectl -n openbao delete secret openbao-unseal --ignore-not-found
-          kubectl -n velero create -f - <<EOF
-          apiVersion: velero.io/v1
-          kind: Restore
-          metadata:
-            name: dr-openbao-secrets-${GITHUB_RUN_ID}
-            namespace: velero
-          spec:
-            backupName: ${backup_name}
-            includedNamespaces:
-              - openbao
-            includedResources:
-              - secrets
-          EOF
-          phase=""
-          for i in $(seq 1 60); do
-            phase=$(kubectl -n velero get restores.velero.io "dr-openbao-secrets-${GITHUB_RUN_ID}" -o jsonpath='{.status.phase}' 2>/dev/null || true)
-            case "${phase}" in
-              Completed|PartiallyFailed) break ;;
-              Failed) break ;;
-              *) sleep 5 ;;
-            esac
-          done
-          if ! kubectl -n openbao get secret openbao-unseal >/dev/null 2>&1; then
-            echo "::error::openbao-unseal was not restored (restore phase: ${phase:-<none>}) — aborting before touching the data PVCs."
+          # A plain create, so no last-applied annotation repeats the values.
+          kubectl -n openbao create secret generic openbao-unseal \
+            --from-file=unseal-key="$keys/unseal-key" --from-file=root-token="$keys/root-token" >/dev/null
+          # The locked copy replaces any backup of the keys, so Velero skips them.
+          kubectl -n openbao label secret openbao-unseal velero.io/exclude-from-backup=true >/dev/null
+          # Compare digests computed in the runner, never the values themselves.
+          stored_digest() {
+            kubectl -n openbao get secret openbao-unseal -o json |
+              jq -e -j --arg key "$1" '
+                select(.metadata.deletionTimestamp == null) | .data[$key] |
+                select(type == "string" and length > 0) | @base64d
+              ' | sha256sum | cut -d ' ' -f 1
+          }
+          opened_digest() { sha256sum <"$keys/$1" | cut -d ' ' -f 1; }
+          if ! unseal_digest=$(stored_digest unseal-key) || ! root_digest=$(stored_digest root-token) ||
+            [[ "$unseal_digest" != "$(opened_digest unseal-key)" || "$root_digest" != "$(opened_digest root-token)" ]]; then
+            echo "::error::Both original OpenBao keys must be stored from the locked copy before resetting the data PVCs."
             exit 1
           fi
+          rm -rf "$keys"
           echo "::endgroup::"
 
           echo "::group::Reset the fresh vault and trigger the automated snapshot restore"
           # Empty data volumes + surviving keys + available snapshot = the
           # vault-config Job's automated restore path (docs/dr/openbao.md).
+          # Stop any vault-config run first: one already running would find the
+          # empty servers and initialize them instead of restoring the snapshot.
+          # Foreground deletion returns only once its pods are gone.
+          kubectl -n openbao delete job vault-config --ignore-not-found --cascade=foreground --timeout=5m
           kubectl -n openbao get pvc -o name | grep '/data-openbao-' \
             | xargs -r kubectl -n openbao delete
+          # Start the servers again on empty volumes (docs/dr/openbao.md
+          # scenario 2, step 3); a Flux reconcile would leave none running.
+          kubectl -n openbao scale statefulset openbao --replicas="$openbao_replicas"
           kubectl -n openbao patch helmrelease openbao --type merge -p '{"spec":{"suspend":false}}'
-          # Force the (already-completed) vault-config Job to re-run: delete it
-          # and let the infrastructure Kustomization re-apply it.
-          kubectl -n openbao delete job vault-config --ignore-not-found
+          # Let the infrastructure Kustomization re-apply the vault-config Job,
+          # which now restores the selected snapshot.
           kubectl -n flux-system annotate kustomization infrastructure \
             "reconcile.fluxcd.io/requestedAt=$(date -u +%Y-%m-%dT%H:%M:%SZ)" --overwrite
           for i in $(seq 1 90); do
@@ -579,14 +676,87 @@ jobs:
             sleep 10
           done
           kubectl -n openbao wait job/vault-config --for=condition=Complete --timeout=30m
+          if ! restored=$(kubectl -n openbao logs job/vault-config -c vault-init --limit-bytes=262144 |
+            grep -F "OPENBAO_DR_SNAPSHOT_RESTORED=") ||
+            [[ "$restored" != "OPENBAO_DR_SNAPSHOT_RESTORED=$snapshot_name $snapshot_sha" ]]; then
+            echo "::error::OpenBao did not report restoring the exact selected snapshot. Its selection is retained."
+            exit 1
+          fi
+          jq -n --arg uid "$selection_uid" '{
+            apiVersion:"v1",kind:"DeleteOptions",preconditions:{uid:$uid}
+          }' | kubectl delete --raw /api/v1/namespaces/openbao/configmaps/dr-openbao-snapshot-selection -f - >/dev/null
           echo "::endgroup::"
 
           echo "::group::Force ExternalSecrets + PushSecrets to resync against the restored vault"
           NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          kubectl annotate externalsecrets --all -A "force-sync=${NOW}" --overwrite || true
-          kubectl annotate pushsecrets --all -A "force-sync=${NOW}" --overwrite || true
+          # The restored vault can hold an older copy of the backup bucket
+          # credential than the bootstrap Secret. Wait until the bootstrap
+          # PushSecret has pushed it again before any ExternalSecret resyncs,
+          # so none of them, Velero's included, reads the older copy. Only a
+          # successful push records a hash of the PushSecret's metadata, and
+          # this run's annotation changes that hash, so a new hash with Ready
+          # means a push since the annotation. No clocks are compared. Both
+          # annotations use their own field manager: Flux removes fields
+          # written by managers named kubectl*, which would drop the token.
+          seed_token="openbao-restore-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          seed_before=$(kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials -o jsonpath='{.status.syncedResourceVersion}')
+          kubectl annotate pushsecrets --all -A "force-sync=${seed_token}" --overwrite --field-manager=dr-resync || true
+          seed_pushed=false
+          for i in $(seq 1 30); do
+            if kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials -o json |
+              jq -e --arg token "$seed_token" --arg before "$seed_before" '.metadata.annotations["force-sync"] == $token and (.status.syncedResourceVersion // "") != "" and .status.syncedResourceVersion != $before and any(.status.conditions[]?; .type == "Ready" and .status == "True")' >/dev/null; then
+              seed_pushed=true
+              break
+            fi
+            echo "  ...waiting for seed-r2-credentials to push to the restored vault (${i}/30)"
+            sleep 10
+          done
+          [[ "$seed_pushed" == true ]] || { echo "::error::The bootstrap backup credential was not pushed to the restored vault."; exit 1; }
+          # A PushSecret skips the store's readiness gate and an ExternalSecret
+          # does not, so wait until the store reports Ready. A Ready condition
+          # from before the restore passes at once; the push above already
+          # shows External Secrets can sign in to the restored vault.
+          kubectl wait clustersecretstores.external-secrets.io/openbao --for=condition=Ready --timeout=10m ||
+            { echo "::error::The openbao ClusterSecretStore is not Ready against the restored vault."; exit 1; }
+          # Only the backup bucket credential is waited for. The other seed-*
+          # PushSecrets were asked to push again above, but an ExternalSecret
+          # that syncs one of their keys first keeps the restored vault's copy
+          # until its next refresh: within the hour, since every reader in
+          # this repository's production layers that names a key they
+          # replace refreshes hourly or sooner (the Velero
+          # data-mover resource test checks that).
+          kubectl annotate externalsecrets --all -A "force-sync=${NOW}" --overwrite --field-manager=dr-resync || true
           echo "::endgroup::"
           echo "✅ OpenBao restored from the raft snapshot mirror."
+
+      - name: 🔑 Give the restored OpenBao the current snapshot bucket credential
+        id: reseed_recovery_credential
+        if: ${{ inputs.restore }}
+        # The restore brought back the vault's copy of the recovery bucket
+        # credential as it was when the snapshot was taken, and Velero's
+        # `default` backup location reads it from there too. A credential
+        # rotated since then would leave that location unreachable, so write
+        # the current one again, as before the restore: it is the one the
+        # snapshot was just fetched with. This runs after the bootstrap
+        # PushSecret has pushed again, so while r2_recovery_credential names
+        # the shared credential the current copy is read.
+        env:
+          RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
+          RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          if [[ $(findmnt -n -o FSTYPE --target /dev/shm) != tmpfs ]]; then
+            echo "::error::No private memory directory for the recovery bucket credential."
+            exit 1
+          fi
+          work=$(mktemp -d /dev/shm/openbao-recovery-credential.XXXXXXXX)
+          trap 'rm -rf "$work"' EXIT
+          if ! bash scripts/seed-openbao-recovery-credential.sh "$work"; then
+            echo "::error::The restored OpenBao did not receive the current snapshot bucket credential."
+            exit 1
+          fi
 
       - name: 🔑 Refresh CI deploy credentials (KUBE_CONFIG / TALOS_CONFIG)
         env:
@@ -601,13 +771,195 @@ jobs:
           gh secret set TALOS_CONFIG --env prod --repo "${GITHUB_REPOSITORY}" < ~/.talos/config
           echo "✅ prod environment secrets refreshed from this rebuild's fresh configs."
 
+      - name: 🔒 Lock the rebuilt vault's keys
+        id: lock_rebuilt_vault_keys
+        # A rebuild without restore initialises a vault with new keys, and the
+        # next snapshot is sealed with them. A rebuild picks the newest locked
+        # copy named at or before its snapshot, so the new keys must be locked
+        # before that snapshot is taken. After a restore this finds the
+        # restored keys already locked and stores nothing. It runs after the
+        # credential refresh, so a failed lock cannot leave the nightly lock
+        # and every deploy pointing at the destroyed cluster.
+        env:
+          RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
+          RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
+          OPENBAO_RECOVERY_AGE_KEY: ${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          if [[ $(findmnt -n -o FSTYPE --target /dev/shm) != tmpfs ]]; then
+            echo "::error::No private memory directory for locking the OpenBao keys."
+            exit 1
+          fi
+          work=$(mktemp -d /dev/shm/openbao-unseal-lock.XXXXXXXX)
+          trap 'rm -rf "$work"' EXIT
+          export KUBECONFIG="$work/kubeconfig"
+          cp ~/.kube/config "$KUBECONFIG"
+          if ! bash scripts/lock-openbao-unseal-key.sh "$work"; then
+            echo "::error::The rebuilt vault's keys were not locked. Run the Lock OpenBao Unseal Key workflow before the next snapshot."
+            exit 1
+          fi
+
+      - name: 💾 Restore the newest completed full Velero backup
+        if: ${{ inputs.restore }}
+        # Runs after the OpenBao restore. Velero reads its backup location's
+        # credentials through ExternalSecrets in its namespace, so it must use
+        # the restored vault's values, not a fresh vault's. It also runs after
+        # the credential refresh and the lock, which a failure here would
+        # otherwise skip.
+        run: |
+          set -euo pipefail
+          echo "Resyncing Velero's ExternalSecrets from the restored vault..."
+          # Asks each ExternalSecret that refreshes to sync again with a value
+          # unique to this run, and waits until each has synced since and is
+          # Ready (scripts/resync-velero-external-secrets.sh).
+          bash scripts/resync-velero-external-secrets.sh "velero-restore-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+          echo "Waiting for the BackupStorageLocation to be Available (Velero syncs old backups from R2)..."
+          # Velero resource names are fully qualified throughout: CNPG also
+          # defines a `backups` resource and kubectl resolves the unqualified
+          # name to backups.postgresql.cnpg.io on this cluster (the CI restore
+          # drill's first run failed exactly this way — see #1995).
+          kubectl -n velero wait backupstoragelocations.velero.io/default \
+            --for=jsonpath='{.status.phase}'=Available --timeout=15m
+
+          # Backup CRs are synced from the R2 bucket by Velero's backup-sync
+          # controller; give it a moment to populate after the BSL goes ready.
+          BACKUP=""
+          for i in $(seq 1 30); do
+            candidates=$(kubectl -n velero get backups.velero.io -o json |
+              jq -e --arg cutoff "${DR_RECOVERY_CUTOFF:?}" -f scripts/select-velero-rebuild-backups.jq)
+            BACKUP=$(jq -r '.full // empty' <<<"${candidates}")
+            [ -n "${BACKUP}" ] && break
+            echo "  ...no completed full backup synced yet (${i}/30)"
+            sleep 10
+          done
+          if [ -z "${BACKUP}" ]; then
+            echo "::error::The backup location has no eligible full backup completed before this rebuild."
+            exit 1
+          fi
+          echo "Restoring platform resources from backup: ${BACKUP}"
+
+          kubectl -n velero create -f - <<EOF
+          apiVersion: velero.io/v1
+          kind: Restore
+          metadata:
+            name: dr-rebuild-${GITHUB_RUN_ID}
+            namespace: velero
+          spec:
+            backupName: ${BACKUP}
+            includedNamespaces:
+              - "*"
+            excludedNamespaces:
+              - kube-system
+              - velero
+              - flux-system
+          EOF
+          phase=""
+          for i in $(seq 1 180); do
+            phase=$(kubectl -n velero get restores.velero.io "dr-rebuild-${GITHUB_RUN_ID}" -o jsonpath='{.status.phase}' 2>/dev/null || true)
+            case "${phase}" in
+              Completed) break ;;
+              Failed|PartiallyFailed) break ;;
+              *) sleep 10 ;;
+            esac
+          done
+          echo "Restore phase: ${phase:-<none>}"
+          # PartiallyFailed is expected here: most resources already exist on
+          # the freshly-converged cluster and are skipped/conflicted. The
+          # restore's job is to bring back resources Flux does NOT own (OpenBao's
+          # keys came back separately above, from their locked copy).
+          if [ "${phase}" != "Completed" ] && [ "${phase}" != "PartiallyFailed" ]; then
+            kubectl -n velero describe restores.velero.io "dr-rebuild-${GITHUB_RUN_ID}" || true
+            echo "::error::Velero restore did not finish (phase: ${phase:-<none>})."
+            exit 1
+          fi
+
+      - name: 🔑 Give the new OpenBao the snapshot bucket credential
+        id: seed_new_vault_recovery_credential
+        if: ${{ !inputs.restore }}
+        # Without a restore this vault stays, and the snapshot mirror and
+        # Velero's backup location read recovery/r2-credential from it. It is
+        # written last, so a failure here cannot stop the credential refresh
+        # or the lock above. A rebuild pairs the newest mirrored snapshot with
+        # the newest locked copy named at or before it, so that snapshot must
+        # be taken after the lock. The mirror uploads every snapshot on its
+        # volume, the ones taken before the lock too, but only after its own
+        # pod's snapshot. A pod that is still running may have taken that
+        # snapshot before the lock, so the credential is written only once
+        # none is: every later pod snapshots after the lock first. The lock
+        # copy is named from the runner's clock and a snapshot from a node's;
+        # both are kept in sync, and several seconds pass between naming the
+        # lock and the earliest later snapshot. When this
+        # step does not run, the summary says so. The seed asks only the
+        # snapshot mirror's ExternalSecret to sync again, so Velero's
+        # repository Secret is asked here.
+        env:
+          RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
+          RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          if [[ $(findmnt -n -o FSTYPE --target /dev/shm) != tmpfs ]]; then
+            echo "::error::No private memory directory for the recovery bucket credential."
+            exit 1
+          fi
+          work=$(mktemp -d /dev/shm/openbao-recovery-credential.XXXXXXXX)
+          trap 'rm -rf "$work"' EXIT
+          # Any phase but Succeeded or Failed counts as running: a pod on an
+          # unreachable node reports Unknown and may still mirror. The wait is
+          # bounded by time, since a read can take its whole request timeout.
+          deadline=$((SECONDS + 600))
+          while :; do
+            reason='The OpenBao snapshot pods could not be read'
+            if pods=$(kubectl -n openbao --request-timeout=25s get pods -l app=vault-snapshot -o json) &&
+              busy=$(jq '[.items[] | select(.status.phase != "Succeeded" and .status.phase != "Failed")] | length' <<<"$pods"); then
+              [[ $busy == 0 ]] && break
+              reason='An OpenBao snapshot pod is still running'
+            fi
+            if (( SECONDS >= deadline )); then
+              echo "::error::${reason} after 10 minutes, so the new vault did not receive the snapshot bucket credential."
+              exit 1
+            fi
+            sleep 10
+          done
+          if ! bash scripts/seed-openbao-recovery-credential.sh "$work"; then
+            echo "::error::The new OpenBao did not receive the snapshot bucket credential. Its snapshots are not mirrored and Velero's backup location stays unavailable until it does."
+            exit 1
+          fi
+          kubectl -n velero --request-timeout=25s annotate externalsecrets.external-secrets.io velero-repo-credentials \
+            "force-sync=new-vault-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --overwrite --field-manager=dr-resync ||
+            echo "::warning::Velero's repository Secret was not asked to sync again; its backup location validates after External Secrets' next retry."
+
       - name: 📋 Post-rebuild summary
         if: always()
+        env:
+          RESTORED: ${{ inputs.restore }}
+          KEYS_LOCKED: ${{ steps.lock_rebuilt_vault_keys.outcome }}
+          NEW_VAULT_SEEDED: ${{ steps.seed_new_vault_recovery_credential.outcome }}
         run: |
           set +e
           IP=$(kubectl -n kube-system get svc cilium-gateway-platform -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null)
           echo "## DR rebuild summary"
           echo "- Load balancer IP: ${IP:-<pending>}"
+          # Without a restore the cluster keeps a new vault, so these show as
+          # annotations on the run page, not only in this log.
+          if [ "${RESTORED}" != "true" ]; then
+            echo "::warning::Velero: the new vault's repository password cannot open the repositories already under r2_recovery_prefix_velero, so point that setting at a new prefix (docs/dr/velero-cnpg.md)."
+            if [ "${NEW_VAULT_SEEDED}" != "success" ]; then
+              first=''
+              if [ "${KEYS_LOCKED}" != "success" ]; then
+                first='Run the Lock OpenBao Unseal Key workflow first, since the lock above did not succeed. '
+              fi
+              msg="OpenBao: the new vault has no recovery bucket credential, so its snapshots are not mirrored and Velero's backup location stays unavailable. ${first}"
+              msg+="Once every pod labelled app=vault-snapshot in the openbao namespace has Succeeded or Failed (a running one may hold a snapshot taken before the lock), "
+              msg+="run scripts/seed-openbao-recovery-credential.sh with a private tmpfs directory as its argument and RECOVERY_R2_ACCESS_KEY_ID and RECOVERY_R2_SECRET_ACCESS_KEY set, "
+              msg+="and then scripts/resync-velero-external-secrets.sh with a value unique to the call."
+              echo "::warning::${msg}"
+            fi
+          fi
           echo "- DNS: external-dns (policy: sync) repoints the Cloudflare records automatically once HTTPRoutes are Ready — verify with: kubectl -n external-dns logs deploy/external-dns"
           echo "- CNPG databases (umami-db): recover from barman/R2 per docs/dr/runbook.md Scenario 5 (kubectl cnpg restore)."
           echo "- Per-app PVC data (actual-budget): already-running pods keep their fresh volumes; use the per-app reset dance from runbook Scenario 5 if old data is needed."

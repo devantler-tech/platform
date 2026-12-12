@@ -25,6 +25,12 @@
 #   (apps/customer-identity/github-oauth), customers may also sign in with
 #   GitHub: invite-only, linked to an existing customer by verified email or
 #   after one password-and-MFA sign-in;
+# - the separate portal operator account, linked to the declared GitHub ID.
+#   It belongs to a different organization from the directory managed by the
+#   portal's invitation credential. It signs in as its verified email; when
+#   that is still the administrator's username, he takes "ned" instead. Its
+#   shared GitHub provider is prepared separately from switching the live
+#   portal login to use it;
 # - the maintainer's administration roles: IAM_OWNER of the instance and owner
 #   of the Customers organization. The retired portalWorkspace Action is
 #   removed wherever a run finds it;
@@ -39,7 +45,14 @@
 # - the Customers organization's sign-in texts, all of them, so an edit in
 #   the console is undone: the sign-in page says it is the client portal and
 #   that the portal is invitation-only. ZITADEL has no Danish, so English is
-#   its only language, and public organization registration stays off.
+#   its only language, and public organization registration stays off;
+# - the Customers sign-in footer's native website link, preserving its other
+#   privacy, terms and support settings. Ordinary navigation never signs out.
+# - the portal's service account: the machine user business-portal, with only
+#   ORG_USER_MANAGER of the Customers organization, and a proved 90-day personal
+#   access token, renewed with 30 days left, in secret-portal-zitadel-token.yaml,
+#   which a PushSecret copies
+#   to OpenBao apps/business-site/portal-zitadel for the portal's operator page.
 # A run that finds nothing to change writes nothing. A duplicate, a deactivated
 # client, a missing Secret, an API error or a refused write stops the run
 # before it changes anything further; the next run starts again.
@@ -74,7 +87,9 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 0
-      activeDeadlineSeconds: 300
+      # A provider switch plans and verifies the directory. Keep that run inside
+      # one schedule interval. Steady-state repair does not walk the directory.
+      activeDeadlineSeconds: 840
       ttlSecondsAfterFinished: 86400
       template:
         metadata:
@@ -94,7 +109,7 @@ spec:
               type: RuntimeDefault
           initContainers:
             - name: sign-token
-              image: docker.io/alpine/openssl:3.5.8@sha256:3f25da71f70eba788067daac3f3df03bd1de7a7c52ed89fa93b94ad2c92d986b
+              image: docker.io/alpine/openssl:3.5.9@sha256:9698e7956c08e713265da24c4587205beba3eaa6af2b319d73575d30a6ff033e
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -136,7 +151,8 @@ spec:
                   out=/run/setup-token/token
                   audience="${ZITADEL_AUDIENCE:?}"
                   user="${ZITADEL_SYSTEM_USER:?}"
-                  lifetime="${TOKEN_LIFETIME_SECONDS:-600}"
+                  # Cover the Job deadline with up to 60 seconds for startup.
+                  lifetime=900
 
                   b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 
@@ -151,7 +167,7 @@ spec:
                   echo "sign-token: wrote a ${lifetime}s token for ${user}"
           containers:
             - name: setup
-              image: docker.io/alpine/k8s:1.37.2@sha256:dcb7185e112a453aa72f426754849a97357727ef8f40168fb208c8cf59952042
+              image: docker.io/alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -175,6 +191,9 @@ spec:
                 # in production (2026-11-15). Turning it off again needs the
                 # Customers organization's GitHub provider removed on purpose.
                 - name: CUSTOMER_GITHUB_SIGNIN
+                  value: "on"
+                - name: SHARED_PORTAL_LOGIN_SETUP
+                  # Apply the shared identity policy before changing portal routing.
                   value: "on"
                 - name: ADMIN_EMAIL
                   value: ned@devantler.tech
@@ -230,6 +249,7 @@ spec:
                   kube_api_dir=${KUBE_API_DIR:-/run/kube-api}
                   namespace=customer-identity
                   client_secret_name=customer-dex-zitadel-client
+                  portal_token_secret=business-portal-zitadel-token
                   # Fingerprints of what this script last applied, kept as annotations on the
                   # one Secret it may write, so a run with nothing new changes nothing.
                   fingerprint_annotation=platform.devantler.tech/smtp-credential-sha256
@@ -251,6 +271,17 @@ spec:
                   # Customers may also sign in with GitHub, through a GitHub App (see below).
                   github_oauth_dir=${GITHUB_OAUTH_DIR:-/run/github-oauth}
                   github_annotation=platform.devantler.tech/github-oauth-secret-sha256
+                  shared_github_annotation=platform.devantler.tech/shared-github-secret-sha256
+                  portal_operators_org="Portal operators"
+                  portal_operators_domain=portal-operators.accounts.devantler.tech
+                  portal_operator_id=c3bc4cc5-443f-4c86-84ae-516e36296451
+                  # The portal operator signs in as its verified email, which it shares with
+                  # the administrator. ZITADEL requires a distinct username across this
+                  # instance, so the administrator takes the username FirstInstance gives
+                  # him on a new instance (helm-release-zitadel.yaml); he signs in only with GitHub.
+                  portal_operator_username=$ADMIN_EMAIL
+                  admin_username=ned
+                  admin_github_id=26203420
                   project_name="Customer sign-in"
                   app_name="Customer Dex"
                   dex_callback=https://login.devantler.tech/callback
@@ -384,15 +415,85 @@ spec:
                     fi
                   }
 
-                  # The client Secret is created empty by Flux and only ever patched here.
+                  # The client Secret (and the portal's token Secret, named as a second argument)
+                  # is created with placeholders by Flux and only ever patched here.
                   secret_json() {
-                    kubectl -n "$namespace" get secret "$client_secret_name" -o json ||
-                      fail "cannot read Secret $client_secret_name"
+                    local name=${1:-$client_secret_name}
+                    kubectl -n "$namespace" get secret "$name" -o json ||
+                      fail "cannot read Secret $name"
                   }
                   patch_secret() {
+                    local name=${2:-$client_secret_name}
                     printf '%s' "$1" > "$work/patch"
-                    kubectl -n "$namespace" patch secret "$client_secret_name" --type merge --patch-file "$work/patch" >/dev/null ||
-                      fail "cannot update Secret $client_secret_name"
+                    kubectl -n "$namespace" patch secret "$name" --type merge --patch-file "$work/patch" >/dev/null ||
+                      fail "cannot update Secret $name"
+                  }
+                  # Export the organization proved by this setup, without changing its token.
+                  # The portal must use that exact organization rather than a guessed identifier.
+                  keep_portal_organization() {
+                    [[ -n $customers_org_id ]] || fail "cannot record an unknown portal organization"
+                    local kept_org
+                    kept_org=$(secret_json "$portal_token_secret" | jq -r '.data["org-id"] // "" | @base64d') ||
+                      fail "cannot read the portal organization"
+                    [[ $kept_org != "$customers_org_id" ]] || return 0
+                    patch_secret "$(jq -nc --arg id "$customers_org_id" '{data: {"org-id": ($id | @base64)}}')" \
+                      "$portal_token_secret"
+                    kept_org=$(secret_json "$portal_token_secret" | jq -r '.data["org-id"] // "" | @base64d') ||
+                      fail "cannot verify the portal organization"
+                    [[ $kept_org == "$customers_org_id" ]] || fail "the portal organization was not kept"
+                    changes+=("recorded the portal service account's organization")
+                  }
+                  # Publish only a proved token, with the organization from the same setup.
+                  # PushSecret must never observe a renewed token beside an old organization.
+                  publish_portal_token() {
+                    [[ -n $customers_org_id ]] || fail "cannot publish an unknown portal organization"
+                    local accepted='' attempt kept
+                    for attempt in 1 2 3 4 5; do
+                      if portal_token_works "$PORTAL_TOKEN"; then accepted=1; break; fi
+                      sleep 2
+                    done
+                    [[ -n $accepted ]] || fail "ZITADEL does not accept the token it issued for $portal_account"
+                    patch_secret "$(jq -nc --arg org "$customers_org_id" \
+                      '{data: {token: (env.PORTAL_TOKEN | @base64), "token-id": (env.PORTAL_TOKEN_ID | @base64), "org-id": ($org | @base64)}}')" \
+                      "$portal_token_secret"
+                    kept=$(secret_json "$portal_token_secret") || fail "cannot verify the portal credential"
+                    jq -e --arg org "$customers_org_id" \
+                      '.data.token == (env.PORTAL_TOKEN | @base64) and
+                       .data["token-id"] == (env.PORTAL_TOKEN_ID | @base64) and
+                       .data["org-id"] == ($org | @base64)' <<<"$kept" >/dev/null ||
+                      fail "Secret $portal_token_secret did not keep the complete portal credential"
+                  }
+                  # ZITADEL 4.20.3's management membership search hides other organizations.
+                  # This instance-wide API is available to the setup account's IAM_OWNER role.
+                  # It counts before permission filtering: an empty/short visible result alone
+                  # is not proof. Only zero or one membership can be allowed, so limit two is
+                  # sufficient; a larger total fails without accepting a truncated inventory.
+                  read_portal_memberships() {
+                    local response
+                    response=$(api_org='' connect zitadel.internal_permission.v2.InternalPermissionService/ListAdministrators \
+                      "$(jq -nc --arg u "$portal_account_id" \
+                        '{pagination: {offset: "0", limit: 2, asc: true}, filters: [{inUserIdsFilter: {ids: [$u]}}]}')") ||
+                      fail "cannot inspect all portal memberships"
+                    jq -ce --arg user "$portal_account_id" --arg org "$customers_org_id" '
+                      def count:
+                        if type == "string" and test("^(0|[1-9][0-9]*)$") then tonumber
+                        elif type == "number" and . >= 0 and . == floor then .
+                        else error("invalid membership count") end;
+                      if type != "object" or (.pagination | type) != "object" then
+                        error("missing membership pagination")
+                      else . end |
+                      (.pagination | if has("totalResult") then .totalResult else "0" end | count) as $total |
+                      (.pagination.appliedLimit | count) as $limit |
+                      (if has("administrators") then .administrators else [] end) as $rows |
+                      if $limit != 2 or $total > 1 or ($rows | type) != "array" or ($rows | length) != $total then
+                        error("incomplete or excessive portal memberships")
+                      elif $total == 0 then []
+                      elif $rows[0].user.id != $user or $rows[0].organization.id != $org or
+                        ($rows[0] | [keys[] | select(. == "instance" or . == "organization" or . == "project" or . == "projectGrant")] | length) != 1 or
+                        $rows[0].roles != ["ORG_USER_MANAGER"] then
+                        error("portal account has unexpected memberships")
+                      else [{orgId: $org, iam: false, projectId: "", roles: ["ORG_USER_MANAGER"]}] end
+                    ' <<<"$response" || fail "cannot prove the portal account has only its intended membership"
                   }
                   # client_authenticates ID SECRET: succeeds when ZITADEL accepts this client
                   # secret. A token request with a code that cannot exist fails either at client
@@ -435,9 +536,11 @@ spec:
                   done
 
                   # Stop before ZITADEL issues anything if there is nowhere to keep it.
-                  secret_json >/dev/null
-                  [[ $(kubectl -n "$namespace" auth can-i patch "secrets/$client_secret_name" 2>/dev/null) == yes ]] ||
-                    fail "may not update Secret $client_secret_name"
+                  for kept_secret in "$client_secret_name" "$portal_token_secret"; do
+                    secret_json "$kept_secret" >/dev/null
+                    may_patch=$(kubectl -n "$namespace" auth can-i patch "secrets/$kept_secret" 2>/dev/null || true)
+                    [[ $may_patch == yes ]] || fail "may not update Secret $kept_secret"
+                  done
 
                   changes=()
                   org_id=$(api GET /admin/v1/orgs/default | jq -er '.org.id') || fail "no default organization"
@@ -539,7 +642,8 @@ spec:
                   # (which a rebuild regenerates). Once he has chosen his own password, ZITADEL
                   # no longer requires a change and this never touches it again.
                   admins=$(connect zitadel.user.v2.UserService/ListUsers "$(jq -nc --arg e "$ADMIN_EMAIL" \
-                    '{queries: [{emailQuery: {emailAddress: $e, method: "TEXT_QUERY_METHOD_EQUALS"}}, {typeQuery: {type: "TYPE_HUMAN"}}]}')")
+                    --arg o "$org_id" '{queries: [{emailQuery: {emailAddress: $e, method: "TEXT_QUERY_METHOD_EQUALS"}},
+                      {typeQuery: {type: "TYPE_HUMAN"}}, {organizationIdQuery: {organizationId: $o}}]}')")
                   [[ $(jq '.result // [] | length' <<<"$admins") == 1 ]] || fail "expected exactly one administrator with $ADMIN_EMAIL"
                   admin_id=$(jq -er '.result[0].userId' <<<"$admins")
                   admin_state=own
@@ -586,6 +690,7 @@ spec:
                   # identity provider of KIND (generic_oidc or github) named NAME in ORG, equal to
                   # DESIRED, and sets idp_id. ZITADEL never returns a client secret, so a
                   # fingerprint of SECRET kept under ANNOTATION decides whether to send it again.
+                  # An empty ORG selects the instance's own providers.
                   normalise_options='{isLinkingAllowed: (.config.options.isLinkingAllowed // false),
                     isCreationAllowed: (.config.options.isCreationAllowed // false),
                     isAutoCreation: (.config.options.isAutoCreation // false), isAutoUpdate: (.config.options.isAutoUpdate // false),
@@ -596,24 +701,31 @@ spec:
                   normalise_github="{clientId: (.config.github.clientId // \"\"), scopes: (.config.github.scopes // []),
                     providerOptions: $normalise_options}"
                   ensure_idp() {
-                    local org=$1 kind=$2 name=$3 desired=$4 secret=$5 annotation=$6 normalise found fingerprint request
+                    local org=$1 kind=$2 name=$3 desired=$4 secret=$5 annotation=$6 normalise found fingerprint request prefix owner
                     jq -e 'type == "object" and length > 0' <<<"$desired" >/dev/null 2>&1 || fail "empty declared settings for $(org_label "$org")"
                     case $kind in
                       generic_oidc) normalise=$normalise_generic_oidc ;;
                       github) normalise=$normalise_github ;;
                       *) fail "unknown identity provider kind $kind" ;;
                     esac
-                    list_org_idps() {
-                      api_org=$org api POST /management/v1/idps/templates/_search "$(jq -nc --arg n "$name" \
+                    prefix=/management/v1/idps
+                    owner=IDP_OWNER_TYPE_ORG
+                    if [[ -z $org ]]; then
+                      prefix=/admin/v1/idps
+                      owner=IDP_OWNER_TYPE_SYSTEM
+                    fi
+                    list_scoped_idps() {
+                      api_org=$org api POST "$prefix/templates/_search" "$(jq -nc --arg n "$name" \
                         '{queries: [{idpNameQuery: {name: $n, method: "TEXT_QUERY_METHOD_EQUALS"}}]}')" |
-                        jq -c --arg o "$org" '[.result // [] | .[] | select(.owner == "IDP_OWNER_TYPE_ORG" and .details.resourceOwner == $o)]'
+                        jq -c --arg t "$owner" --arg o "$org" \
+                          '[.result // [] | .[] | select(.owner == $t and ($o == "" or .details.resourceOwner == $o))]'
                     }
                     fingerprint=$(printf '%s' "$secret" | sha256sum | cut -d' ' -f1)
                     request=$(IDP_SECRET=$secret jq -c --arg n "$name" '. + {name: $n, clientSecret: env.IDP_SECRET}' <<<"$desired")
-                    found=$(list_org_idps)
+                    found=$(list_scoped_idps)
                     case $(jq length <<<"$found") in
                       0)
-                        idp_id=$(api_org=$org api POST "/management/v1/idps/$kind" "$request" | jq -er '.id')
+                        idp_id=$(api_org=$org api POST "$prefix/$kind" "$request" | jq -er '.id')
                         changes+=("created the $name identity provider in $(org_label "$org")")
                         ;;
                       1)
@@ -625,8 +737,8 @@ spec:
                         if [[ $(jq -cS ".[0] | $normalise" <<<"$found") == "$(jq -cS . <<<"$desired")" && $recorded == "$fingerprint" ]]; then
                           return 0
                         fi
-                        api_org=$org api PUT "/management/v1/idps/$kind/$idp_id" "$request" >/dev/null
-                        [[ $(list_org_idps | jq -cS ".[0] | $normalise") == "$(jq -cS . <<<"$desired")" ]] ||
+                        api_org=$org api PUT "$prefix/$kind/$idp_id" "$request" >/dev/null
+                        [[ $(list_scoped_idps | jq -cS ".[0] | $normalise") == "$(jq -cS . <<<"$desired")" ]] ||
                           fail "identity provider '$name' in $(org_label "$org") still differs from its declared settings after the update"
                         changes+=("updated the $name identity provider in $(org_label "$org")")
                         ;;
@@ -634,7 +746,13 @@ spec:
                     esac
                     patch_secret "$(jq -nc --arg a "$annotation" --arg f "$fingerprint" '{metadata: {annotations: {($a): $f}}}')"
                   }
-                  org_label() { if [[ $1 == "$org_id" ]]; then echo "the administrator's organization"; else echo "the $customers_org organization"; fi; }
+                  org_label() {
+                    case $1 in
+                      "") echo "the instance" ;;
+                      "$org_id") echo "the administrator's organization" ;;
+                      *) echo "the $customers_org organization" ;;
+                    esac
+                  }
 
                   # ensure_login_policy ORG DESIRED IDP: keeps ORG's own login policy equal to
                   # DESIRED and its identity providers equal to exactly IDP. With a second one
@@ -650,13 +768,13 @@ spec:
                     allowDomainDiscovery: (.allowDomainDiscovery // false), disableLoginWithEmail: (.disableLoginWithEmail // false),
                     disableLoginWithPhone: (.disableLoginWithPhone // false)}'
                   ensure_login_policy() {
-                    local org=$1 desired=$2 idp=$3 current policy_idps
+                    local org=$1 desired=$2 idp=$3 owner_type=${4:-IDP_OWNER_TYPE_ORG} current policy_idps
                     jq -e 'type == "object" and length > 0' <<<"$desired" >/dev/null 2>&1 || fail "empty declared settings for $(org_label "$org")"
                     current=$(api_org=$org api GET /management/v1/policies/login | jq -c '.policy')
                     if [[ $(jq -r '.isDefault // false' <<<"$current") == true ]]; then
-                      api_org=$org api POST /management/v1/policies/login "$(jq -c --argjson p "$instance_policy" --arg i "$idp" \
+                      api_org=$org api POST /management/v1/policies/login "$(jq -c --argjson p "$instance_policy" --arg i "$idp" --arg t "$owner_type" \
                         '. + {secondFactors: ($p.secondFactors // []), multiFactors: ($p.multiFactors // []),
-                          idps: [{idpId: $i, ownerType: "IDP_OWNER_TYPE_ORG"}]}' <<<"$desired")" >/dev/null
+                          idps: [{idpId: $i, ownerType: $t}]}' <<<"$desired")" >/dev/null
                       changes+=("set the login policy of $(org_label "$org")")
                     elif [[ $(jq -cS "$normalise_policy" <<<"$current") != "$(jq -cS . <<<"$desired")" ]]; then
                       api_org=$org api PUT /management/v1/policies/login "$desired" >/dev/null
@@ -666,7 +784,8 @@ spec:
                       fail "the login policy of $(org_label "$org") still differs from its declared settings"
                     policy_idps=$(api_org=$org api POST /management/v1/policies/login/idps/_search | jq -c '[.result // [] | .[].idpId]')
                     if [[ $policy_idps == '[]' ]]; then
-                      api_org=$org api POST /management/v1/policies/login/idps "$(jq -nc --arg i "$idp" '{idpId: $i, ownerType: "IDP_OWNER_TYPE_ORG"}')" >/dev/null
+                      api_org=$org api POST /management/v1/policies/login/idps \
+                        "$(jq -nc --arg i "$idp" --arg t "$owner_type" '{idpId:$i,ownerType:$t}')" >/dev/null
                       changes+=("allowed the GitHub identity provider in $(org_label "$org")")
                     elif [[ $policy_idps != "$(jq -nc --arg i "$idp" '[$i]')" ]]; then
                       fail "$(org_label "$org") allows identity providers other than the declared one; remove them on purpose"
@@ -730,6 +849,12 @@ spec:
                   # is off, the run refuses a GitHub provider left in the Customers organization,
                   # so turning it off again is a deliberate removal, not a silent leftover.
                   customer_github=${CUSTOMER_GITHUB_SIGNIN:-off}
+                  shared_portal_setup=${SHARED_PORTAL_LOGIN_SETUP:-off}
+                  case $shared_portal_setup in
+                    off) ;;
+                    on) [[ $customer_github == on ]] || fail "shared portal login requires customer GitHub sign-in" ;;
+                    *) fail "SHARED_PORTAL_LOGIN_SETUP must be on or off" ;;
+                  esac
                   case $customer_github in
                     on)
                       [[ -s $github_oauth_dir/client-id && -s $github_oauth_dir/client-secret ]] ||
@@ -740,9 +865,12 @@ spec:
                         clientId: $c, scopes: ["read:user", "user:email"],
                         providerOptions: {isLinkingAllowed: true, isCreationAllowed: false, isAutoCreation: false, isAutoUpdate: false,
                           autoLinking: "AUTO_LINKING_OPTION_EMAIL"}}')
-                      ensure_idp "$customers_org_id" github "$idp_name" "$customer_idp" "$github_client_secret" "$github_annotation"
+                      if [[ $shared_portal_setup == on ]]; then
+                        # Keep existing sign-ins available while closing new links to the old provider.
+                        customer_idp=$(jq -c '.providerOptions.isLinkingAllowed=false |
+                          .providerOptions.autoLinking="AUTO_LINKING_OPTION_UNSPECIFIED"' <<<"$customer_idp")
+                      fi
                       customer_policy=$(policy_from_instance '{}')
-                      ensure_login_policy "$customers_org_id" "$customer_policy" "$idp_id"
                       ;;
                     off)
                       customer_idps=$(api_org=$customers_org_id api POST /management/v1/idps/templates/_search "$(jq -nc --arg n "$idp_name" \
@@ -754,6 +882,540 @@ spec:
                       ;;
                     *) fail "CUSTOMER_GITHUB_SIGNIN must be on or off" ;;
                   esac
+
+                  customer_github_link_page() {
+                    local subject=$1 response
+                    response=$(connect zitadel.user.v2.UserService/ListIDPLinks \
+                      "$(jq -nc --arg u "$subject" '{userId:$u,query:{limit:100}}')")
+                    jq -ce '
+                      (.result // []) as $rows | select((.details | type) == "object" and
+                        ($rows | type) == "array" and
+                        ((.details.totalResult // "0" | tonumber) == ($rows | length))) |
+                      {links:$rows,stamp:{sequence:(.details.processedSequence // "0"),timestamp:.details.timestamp}} |
+                      select((.stamp.sequence | type == "string" and test("\\A[0-9]{1,20}\\z")) and
+                        (.stamp.timestamp == null or (.stamp.timestamp | type) == "string") and
+                        ((.links | length) == 0 or .stamp.sequence != "0"))' <<<"$response" ||
+                      fail "could not read the complete customer identity links"
+                  }
+
+                  customer_github_links() {
+                    customer_github_link_page "$1" | jq -c '.links'
+                  }
+
+                  customer_directory_page() {
+                    local offset=$1 limit=$2 response
+                    # With no sorting column, ZITADEL orders by its unique user ID.
+                    response=$(connect zitadel.user.v2.UserService/ListUsers "$(jq -nc \
+                      --arg o "$customers_org_id" --arg offset "$offset" --argjson limit "$limit" \
+                      '{query:{offset:$offset,limit:$limit,asc:true},
+                        queries:[{typeQuery:{type:"TYPE_HUMAN"}},{organizationIdQuery:{organizationId:$o}}]}')")
+                    jq -ce --arg o "$customers_org_id" '
+                      (.result // []) as $rows |
+                      select((.details | type) == "object" and ($rows | type) == "array" and
+                        all($rows[]; .details.resourceOwner == $o and (.human | type) == "object" and
+                          (.userId | type == "string" and test("\\A[A-Za-z0-9-]+\\z")))) |
+                      {total:(.details.totalResult // "0"), sequence:(.details.processedSequence // "0"),
+                        timestamp:.details.timestamp, subjects:[$rows[].userId]} |
+                      select((.total | type == "string" and test("\\A(0|[1-9][0-9]{0,14})\\z")) and
+                        (.sequence | type == "string" and test("\\A[0-9]{1,20}\\z")) and
+                        (.timestamp == null or (.timestamp | type) == "string") and
+                        (.total == "0" or .sequence != "0"))' <<<"$response" ||
+                      fail "could not read a valid customer directory page"
+                  }
+
+                  customer_directory_stamp() {
+                    jq -c '{total,sequence,timestamp}'
+                  }
+
+                  read_customer_subjects() {
+                    local subjects=$1 offset=0 limit=100 page snapshot count total duplicates
+                    : >"$subjects"
+                    # ListUsers reads the rows before it reads the projection state. Establish
+                    # the state in an earlier request, whose rows do not enter the migration.
+                    snapshot=$(customer_directory_page 0 1 | customer_directory_stamp)
+                    while :; do
+                      page=$(customer_directory_page "$offset" "$limit")
+                      [[ $snapshot == "$(customer_directory_stamp <<<"$page")" ]] ||
+                        fail "the customer directory changed during pagination"
+                      total=$(jq -r '.total' <<<"$page")
+                      count=$(jq '.subjects | length' <<<"$page")
+                      (( count <= limit && offset + count <= total && (count > 0 || offset == total) )) ||
+                        fail "could not read the complete customer directory"
+                      jq -r '.subjects[]' <<<"$page" >>"$subjects"
+                      offset=$((offset + count))
+                      if (( offset == total )); then
+                        break
+                      fi
+                    done
+                    duplicates=$(LC_ALL=C sort "$subjects" | LC_ALL=C uniq -d)
+                    [[ -z $duplicates ]] || fail "the customer directory contains duplicate subjects"
+                    printf '%s\n' "$snapshot"
+                  }
+
+                  customer_github_link_change() {
+                    local previous=$1 shared=$2 subject=$3 links=$4 authority=${5:-strict}
+                    jq -ce --arg a "$previous" --arg b "$shared" --arg s "$subject" --arg authority "$authority" '
+                      def numeric_id: type == "string" and test("\\A[0-9]+\\z");
+                      map(select(.idpId == $a)) as $old | map(select(.idpId == $b)) as $new |
+                      select(($old | length) <= 1 and ($new | length) <= 1) |
+                      if ($old | length) == 0 then
+                        if ($new | length) == 0 then {}
+                        else $new[0] | select(.userId | numeric_id) |
+                          {operation:"remove",userId:$s,idpLink:{idpId:$b,userId}}
+                        end
+                      else $old[0] | select((.userId | numeric_id) and (.userName | type == "string" and length > 0)) |
+                        .userId as $id |
+                        {operation:"add",userId:$s,idpLink:{idpId:$b,userId:$id,userName}} as $copy |
+                        if ($new | length) == 0 then $copy
+                        elif $new[0].userId == $id then {}
+                        elif $authority == "authoritative" and ($new[0].userId | numeric_id) then
+                          $copy + {operation:"replace",inactiveUserId:$new[0].userId}
+                        else empty end
+                      end' <<<"$links" || fail "a customer GitHub link could not be matched without ambiguity"
+                  }
+
+                  verify_customer_github_links() {
+                    local previous=$1 shared=$2 subjects=$3 verification=${4:-exact} first subject stamp page links candidate
+                    [[ -r $subjects ]] || fail "could not read the customer directory for final verification"
+                    [[ -s $subjects ]] || return 0
+                    IFS= read -r first <"$subjects" || fail "could not read the first customer subject"
+                    # ZITADEL reads link rows and their shared projection state separately.
+                    # Fence the entire verification, including subjects absent from the plan.
+                    stamp=$(customer_github_link_page "$first" | jq -c '.stamp')
+                    while IFS= read -r subject; do
+                      page=$(customer_github_link_page "$subject")
+                      links=$(jq -ce --argjson stamp "$stamp" 'select(.stamp == $stamp) | .links' <<<"$page") ||
+                        fail "customer GitHub links changed during final verification"
+                      candidate=$(customer_github_link_change "$previous" "$shared" "$subject" "$links")
+                      if [[ $verification == preserve-destination ]]; then
+                        [[ $candidate == '{}' || $(jq -r '.operation' <<<"$candidate") == remove ]] ||
+                          fail "selecting one provider would orphan a customer GitHub link"
+                      else
+                        [[ $candidate == '{}' ]] || fail "customer GitHub links no longer match before activating the provider"
+                      fi
+                    done <"$subjects"
+                    [[ $stamp == "$(customer_github_link_page "$first" | jq -c '.stamp')" ]] ||
+                      fail "customer GitHub links changed during final verification"
+                  }
+
+                  reconcile_customer_github_links() {
+                    local previous=$1 shared=$2 authority=${3:-strict} subject links candidate record snapshot operation expected
+                    local plan=$work/shared-github-links subjects=$work/customer-subjects
+                    [[ -n $previous && -n $shared && $previous != "$shared" ]] ||
+                      fail "the old and shared GitHub identities must name distinct providers"
+                    snapshot=$(read_customer_subjects "$subjects")
+                    : >"$plan"
+                    while IFS= read -r subject; do
+                      links=$(customer_github_links "$subject")
+                      candidate=$(customer_github_link_change "$previous" "$shared" "$subject" "$links" "$authority")
+                      [[ $candidate == '{}' ]] || printf '%s\n' "$candidate" >>"$plan"
+                    done <"$subjects"
+
+                    jq -es 'map(select(.operation != "remove") | .idpLink.userId) | length == (unique | length)' "$plan" >/dev/null ||
+                      fail "more than one customer names the same GitHub identity"
+                    [[ $snapshot == "$(customer_directory_page 0 1 | customer_directory_stamp)" ]] ||
+                      fail "the customer directory changed while verifying GitHub links"
+                    # A revoked link to the inactive provider must not regain authority on rollback.
+                    # Clear stale bindings before copying approved links to the destination.
+                    jq -cs '(.[] | select(.operation != "add")),
+                      (.[] | select(.operation != "remove") | .operation = "add" | del(.inactiveUserId))' \
+                      "$plan" >"$work/customer-link-actions"
+                    while IFS= read -r record; do
+                      subject=$(jq -er '.userId' <<<"$record")
+                      links=$(customer_github_links "$subject")
+                      [[ $(customer_github_link_change "$previous" "$shared" "$subject" "$links" "$authority") == "$record" ]] ||
+                        fail "a customer GitHub link changed while preparing the provider switch"
+                      operation=$(jq -er '.operation' <<<"$record")
+                      expected='{}'
+                      if [[ $operation != add ]]; then
+                        connect zitadel.user.v2.UserService/RemoveIDPLink "$(jq -c \
+                          '{userId,idpId:.idpLink.idpId,linkedUserId:(.inactiveUserId // .idpLink.userId)}' <<<"$record")" >/dev/null
+                        if [[ $operation == replace ]]; then
+                          expected=$(jq -c '.operation = "add" | del(.inactiveUserId)' <<<"$record")
+                        fi
+                      else
+                        connect zitadel.user.v2.UserService/AddIDPLink "$(jq -c 'del(.operation)' <<<"$record")" >/dev/null
+                      fi
+                      links=$(customer_github_links "$subject")
+                      [[ $(customer_github_link_change "$previous" "$shared" "$subject" "$links" "$authority") == "$expected" ]] ||
+                        fail "could not verify a migrated customer GitHub link"
+                    done <"$work/customer-link-actions"
+                    verify_customer_github_links "$previous" "$shared" "$subjects"
+                    [[ $snapshot == "$(customer_directory_page 0 1 | customer_directory_stamp)" ]] ||
+                      fail "the customer directory changed before activating the provider"
+                    [[ ! -s $plan ]] || changes+=("reconciled customer GitHub links for the provider switch")
+                  }
+
+                  customer_migration_state() {
+                    secret_json "$portal_token_secret" | jq -c '
+                      .metadata.annotations["platform.devantler.tech/customer-github-migration"] |
+                      if . == null then null
+                      else fromjson | if .version == 1 and (.phase == "prepared" or .phase == "applied") and
+                        (.from | type == "string" and length > 0) and (.to | type == "string" and length > 0) and .from != .to
+                        then . else error("invalid customer GitHub migration state") end
+                      end'
+                  }
+
+                  save_customer_migration() {
+                    local phase=$1 from=$2 to=$3 record
+                    record=$(jq -nc --arg phase "$phase" --arg from "$from" --arg to "$to" \
+                      '{version:1,phase:$phase,from:$from,to:$to}')
+                    patch_secret "$(jq -nc --arg state "$record" \
+                      '{metadata:{annotations:{"platform.devantler.tech/customer-github-migration":$state}}}')" "$portal_token_secret"
+                    [[ $(customer_migration_state) == "$record" ]] ||
+                      fail "could not verify the customer GitHub migration state"
+                  }
+
+                  # The active provider is authoritative. Only a change of provider copies
+                  # links, so reconciliation never restores a link later revoked by an operator.
+                  reconcile_customer_login_provider() {
+                    local previous=$1 desired=$2 owner_type=$3 org=$customers_org_id policy linked='[]' state phase current
+                    local replacement authority subjects snapshot
+                    replacement=$(jq -nc --arg id "$desired" '[$id]')
+                    state=$(customer_migration_state)
+                    jq -e --arg old "$previous" --arg new "$desired" '
+                      . == null or ([.from,.to] | sort) == ([$old,$new] | sort)' <<<"$state" >/dev/null ||
+                      fail "customer GitHub migration state names different providers"
+                    phase=$(jq -r '.phase // ""' <<<"$state")
+                    current=$(jq -r --arg initial "$legacy_customer_idp" '.to // $initial' <<<"$state")
+                    policy=$(api_org=$org api GET /management/v1/policies/login |
+                      jq -ce '.policy | select(type == "object")')
+                    if [[ $(jq -r '.isDefault // false' <<<"$policy") == false ]]; then
+                      linked=$(api_org=$org api POST /management/v1/policies/login/idps/_search |
+                        jq -c '[.result // [] | .[].idpId]')
+                      jq -e --arg old "$previous" --arg new "$desired" \
+                        'all(.[]; . == $old or . == $new) and length == (unique | length)' <<<"$linked" >/dev/null ||
+                        fail "the customer login policy has an unexpected identity provider"
+                    fi
+                    case $(jq length <<<"$linked") in
+                      0)
+                        # Without an advertised destination, cancellation restores the source
+                        # policy and leaves its links authoritative. A retry in the original
+                        # direction rechecks links before making the destination visible.
+                        if [[ $phase == prepared && $current == "$desired" ||
+                              $phase != prepared && $current != "$desired" ]]; then
+                          reconcile_customer_github_links "$previous" "$desired"
+                          save_customer_migration prepared "$previous" "$desired"
+                        fi
+                        ;;
+                      1)
+                        if [[ $linked != "$replacement" ]]; then
+                          [[ $phase != applied || $current != "$desired" ]] ||
+                            fail "the visible customer provider differs from the applied migration"
+                          # The old provider still owns sign-in, even if a previous job
+                          # prepared the destination but stopped before advertising it.
+                          # A known change and a single visible source prove which
+                          # provider can replace a stale copy.
+                          authority=strict
+                          [[ -z $phase ]] || authority=authoritative
+                          reconcile_customer_github_links "$previous" "$desired" "$authority"
+                          save_customer_migration prepared "$previous" "$desired"
+                        fi
+                        ;;
+                      2)
+                        [[ $phase == prepared ]] ||
+                          fail "two customer login providers are visible without a matching prepared change"
+                        # Both providers can accept an independently approved link while
+                        # advertised. Preserve links on the retained provider and refuse
+                        # to remove the other one if that would orphan an approved link.
+                        subjects=$work/overlap-customer-subjects
+                        snapshot=$(read_customer_subjects "$subjects")
+                        verify_customer_github_links "$previous" "$desired" "$subjects" preserve-destination
+                        [[ $snapshot == "$(customer_directory_page 0 1 | customer_directory_stamp)" ]] ||
+                          fail "the customer directory changed before selecting the remaining provider"
+                        ;;
+                    esac
+                    if jq -e --arg old "$previous" 'index($old) != null' <<<"$linked" >/dev/null; then
+                      if jq -e --arg new "$desired" 'index($new) == null' <<<"$linked" >/dev/null; then
+                        api_org=$org api POST /management/v1/policies/login/idps \
+                          "$(jq -nc --arg i "$desired" --arg t "$owner_type" '{idpId:$i,ownerType:$t}')" >/dev/null
+                        linked=$(api_org=$org api POST /management/v1/policies/login/idps/_search |
+                          jq -c '[.result // [] | .[].idpId]')
+                        jq -e --arg old "$previous" --arg new "$desired" \
+                          'sort == ([$old, $new] | sort)' <<<"$linked" >/dev/null ||
+                          fail "the replacement customer identity provider was not confirmed"
+                      fi
+                      api_org=$org api DELETE "/management/v1/policies/login/idps/$previous" >/dev/null
+                    fi
+                    ensure_login_policy "$org" "$customer_policy" "$desired" "$owner_type"
+                    linked=$(api_org=$org api POST /management/v1/policies/login/idps/_search |
+                      jq -c '[.result // [] | .[].idpId]')
+                    [[ $linked == "$replacement" ]] ||
+                      fail "the customer login does not list the declared GitHub provider"
+                    # Keep the last applied direction during a future policy reset.
+                    if [[ $phase != applied || $current != "$desired" ]]; then
+                      save_customer_migration applied "$previous" "$desired"
+                    fi
+                  }
+
+                  instance_login_providers() {
+                    api POST /admin/v1/policies/login/idps/_search '{"query":{"limit":100}}' |
+                      jq -ce 'select(.result == null or (.result | type) == "array") |
+                        (.result // []) as $rows |
+                        select((.details | type) == "object" and
+                          ((.details.totalResult | if . == null then 0 else tonumber end) == ($rows | length))) |
+                        [$rows[].idpId] | select(length == (unique | length) and
+                          all(.[]; type == "string" and length > 0))' ||
+                      fail "could not read the complete instance login provider list"
+                  }
+
+                  instance_login_default_org() {
+                    connect zitadel.feature.v2.FeatureService/GetInstanceFeatures '{"inheritance":true}' |
+                      jq -ce '.loginDefaultOrg | select(type == "object") |
+                        {enabled:(.enabled // false),source:(.source // "SOURCE_UNSPECIFIED")} |
+                        select((.enabled | type) == "boolean" and
+                          (.source == "SOURCE_SYSTEM" or .source == "SOURCE_INSTANCE" or .source == "SOURCE_UNSPECIFIED"))' ||
+                      fail "could not read the effective instance login default organization"
+                  }
+
+                  shared_login_provider_list_allowed() {
+                    jq -e --arg id "$1" 'all(.[]; . == $id)' <<<"$2" >/dev/null
+                  }
+
+                  report_shared_login_activation_readiness() {
+                    local shared=$1 feature providers status
+                    if ! feature=$(instance_login_default_org) || ! providers=$(instance_login_providers); then
+                      status=unavailable
+                    elif shared_login_provider_list_allowed "$shared" "$providers" &&
+                      jq -e '.enabled == false or .source == "SOURCE_INSTANCE"' <<<"$feature" >/dev/null; then
+                      status=ready
+                    else
+                      status=blocked
+                    fi
+                    printf 'Shared portal login activation readiness: %s\n' "$status"
+                  }
+
+                  reconcile_shared_instance_login() {
+                    local mode=$1 shared=$2 phase=${3:-apply}
+                    local baseline current providers feature membership target feature_target desired observed
+                    local annotation=platform.devantler.tech/shared-portal-login-baseline
+                    local read_baseline='.metadata.annotations[$key] | if . == null then null else fromjson end'
+                    local flags='{allowUsernamePassword,allowRegister,allowExternalIdp,forceMfa}'
+                    baseline=$(secret_json "$portal_token_secret" | jq -c --arg key "$annotation" "$read_baseline")
+                    if [[ $mode == off && $baseline == null ]]; then
+                      return
+                    fi
+                    current=$(api GET /admin/v1/policies/login | jq -ce ".policy | select(type == \"object\") | $normalise_policy")
+                    providers=$(instance_login_providers)
+                    membership=$(jq -c --arg id "$shared" 'index($id) != null' <<<"$providers")
+                    feature=$(instance_login_default_org)
+                    if [[ $mode == on ]]; then
+                      shared_login_provider_list_allowed "$shared" "$providers" ||
+                        fail "the instance login has an unexpected identity provider"
+                      # Setting an inherited true flag would create an override that this API cannot remove.
+                      jq -e '.enabled == false or .source == "SOURCE_INSTANCE"' <<<"$feature" >/dev/null ||
+                        fail "shared login requires an instance-managed or disabled login default organization"
+                      if [[ $baseline == null ]]; then
+                        baseline=$(jq -c --arg id "$shared" --argjson member "$membership" --argjson feature "$feature" \
+                          "{version:1,providerID:\$id,member:\$member,feature:\$feature,flags:$flags}" <<<"$current")
+                        patch_secret "$(jq -nc --arg key "$annotation" --arg value "$baseline" \
+                          '{metadata:{annotations:{($key):$value}}}')" "$portal_token_secret"
+                        [[ $(secret_json "$portal_token_secret" | jq -c --arg key "$annotation" "$read_baseline") == "$baseline" ]] ||
+                          fail "could not verify the shared login rollback settings"
+                      fi
+                    fi
+                    jq -e --arg id "$shared" '
+                      .version == 1 and .providerID == $id and (.member | type) == "boolean" and
+                      (.feature.enabled | type) == "boolean" and
+                      (.feature.source == "SOURCE_INSTANCE" or (.feature.enabled == false and
+                        (.feature.source == "SOURCE_SYSTEM" or .feature.source == "SOURCE_UNSPECIFIED"))) and
+                      (.flags | keys) == ["allowExternalIdp","allowRegister","allowUsernamePassword","forceMfa"] and
+                      all(.flags[]; type == "boolean")' <<<"$baseline" >/dev/null ||
+                      fail "the shared login rollback settings do not match this provider"
+                    target=$baseline
+                    if [[ $mode == on ]]; then
+                      target=$(jq -c '.member=true | .feature.enabled=false |
+                        .flags={allowUsernamePassword:true,allowRegister:false,allowExternalIdp:true,forceMfa:true}' <<<"$baseline")
+                    fi
+                    feature_target=$(jq -c '.feature' <<<"$target")
+                    local feature_source target_source
+                    feature_source=$(jq -r '.source' <<<"$feature")
+                    target_source=$(jq -r '.source' <<<"$feature_target")
+                    [[ $feature_source == "$target_source" ]] ||
+                      fail "the source of the instance login default organization changed"
+                    [[ $feature == "$feature_target" || $feature_source == SOURCE_INSTANCE ]] ||
+                      fail "could not safely restore an inherited login default organization"
+                    [[ $phase != preflight ]] || return 0
+                    desired=$(jq -cS --argjson target "$target" '. + $target.flags' <<<"$current")
+                    if [[ $desired != "$(jq -cS . <<<"$current")" ]]; then
+                      api PUT /admin/v1/policies/login "$desired" >/dev/null
+                    fi
+                    if [[ $membership != "$(jq -r '.member' <<<"$target")" ]]; then
+                      if [[ $membership == true ]]; then
+                        api DELETE "/admin/v1/policies/login/idps/$shared" >/dev/null
+                      else
+                        api POST /admin/v1/policies/login/idps "$(jq -nc --arg id "$shared" '{idpId:$id}')" >/dev/null
+                      fi
+                    fi
+                    if [[ $feature != "$feature_target" ]]; then
+                      connect zitadel.feature.v2.FeatureService/SetInstanceFeatures \
+                        "$(jq -c '{loginDefaultOrg:.enabled}' <<<"$feature_target")" >/dev/null
+                    fi
+                    [[ $(api GET /admin/v1/policies/login | jq -cS ".policy | $normalise_policy") == "$desired" ]] ||
+                      fail "could not verify the instance login policy"
+                    observed=$(instance_login_providers)
+                    jq -e --arg id "$shared" --argjson target "$target" --argjson previous "$providers" '
+                      sort == (($previous - [$id]) + (if $target.member then [$id] else [] end) | sort)' \
+                      <<<"$observed" >/dev/null || fail "could not verify the instance login providers"
+                    [[ $(instance_login_default_org) == "$feature_target" ]] ||
+                      fail "could not verify the instance login default organization"
+                    if [[ $mode == off ]]; then
+                      patch_secret "$(jq -nc --arg key "$annotation" '{metadata:{annotations:{($key):null}}}')" "$portal_token_secret"
+                      [[ $(secret_json "$portal_token_secret" | jq -c --arg key "$annotation" "$read_baseline") == null ]] ||
+                        fail "could not clear the verified shared login rollback settings"
+                    fi
+                  }
+
+                  prepare_portal_operator() {
+                    local idp=$1 orgs operator_org query users profile response links holders
+                    query=$(jq -nc --arg n "$portal_operators_org" \
+                      '{queries:[{nameQuery:{name:$n,method:"TEXT_QUERY_METHOD_EQUALS"}}]}')
+                    orgs=$(connect zitadel.org.v2.OrganizationService/ListOrganizations "$query")
+                    if jq -e '(.result // []) == []' <<<"$orgs" >/dev/null; then
+                      connect zitadel.org.v2.OrganizationService/AddOrganization \
+                        "$(jq -nc --arg n "$portal_operators_org" '{name:$n}')" >/dev/null
+                      orgs=$(connect zitadel.org.v2.OrganizationService/ListOrganizations "$query")
+                    fi
+                    operator_org=$(jq -er --arg d "$portal_operators_domain" '
+                      .result | select(length == 1 and .[0].primaryDomain == $d) | .[0].id | select(length > 0)' <<<"$orgs") ||
+                      fail "could not verify the portal operators organization"
+                    [[ $operator_org != "$customers_org_id" && $operator_org != "$org_id" ]] ||
+                      fail "the portal operators organization must be isolated"
+
+                    query=$(jq -nc --arg u "$portal_operator_id" '{queries:[{inUserIdsQuery:{userIds:[$u]}}]}')
+                    users=$(connect zitadel.user.v2.UserService/ListUsers "$query")
+                    # Everything but the sign-in name is proved before a run changes any name.
+                    if jq -e '(.result // []) != []' <<<"$users" >/dev/null; then
+                      jq -e --arg u "$portal_operator_id" --arg o "$operator_org" --arg e "$ADMIN_EMAIL" '
+                        .result | length == 1 and (.[0] | .userId == $u and .details.resourceOwner == $o and
+                          .state == "USER_STATE_ACTIVE" and .human.email.email == $e and .human.email.isVerified == true)' \
+                        <<<"$users" >/dev/null ||
+                        fail "the portal operator account does not match the declared identity"
+                      links=$(connect zitadel.user.v2.UserService/ListIDPLinks \
+                        "$(jq -nc --arg u "$portal_operator_id" '{userId:$u}')")
+                      jq -e --arg i "$idp" --arg g "$admin_github_id" '
+                        .result | length == 1 and (.[0] | .idpId == $i and .userId == $g)' <<<"$links" >/dev/null ||
+                        fail "the portal operator GitHub link does not match the declared identity"
+                    else
+                      # This profile comes from the already linked, explicitly approved administrator.
+                      profile=$(jq -ce --arg email "$ADMIN_EMAIL" '.result[0].human
+                        | select(.email.email == $email and .email.isVerified == true)
+                        | .profile | {givenName,familyName}' <<<"$admins") ||
+                        fail "the existing administrator address is not verified"
+                    fi
+                    if ! jq -e --arg login "$portal_operator_username" '.result[0].username == $login' <<<"$users" >/dev/null; then
+                      # The operator signs in as its email, which can still be the administrator's
+                      # username. He signs in only with GitHub, so he takes $admin_username instead.
+                      # Any other account holding the name stops the run. For a new operator he is
+                      # renamed before CreateUser, so a creation that fails leaves him renamed and
+                      # later runs stop at that creation until its cause is fixed.
+                      response=$(connect zitadel.user.v2.UserService/ListUsers "$(jq -nc --arg n "$portal_operator_username" \
+                        '{queries:[{userNameQuery:{userName:$n,method:"TEXT_QUERY_METHOD_EQUALS_IGNORE_CASE"}}]}')")
+                      holders=$(jq -c '[.result // [] | .[].userId]' <<<"$response")
+                      if [[ $holders == "[\"$admin_id\"]" ]]; then
+                        connect zitadel.user.v2.UserService/UpdateUser "$(jq -nc --arg u "$admin_id" --arg n "$admin_username" \
+                          '{userId:$u,username:$n,human:{}}')" >/dev/null
+                        response=$(connect zitadel.user.v2.UserService/ListUsers "$(jq -nc --arg u "$admin_id" \
+                          '{queries:[{inUserIdsQuery:{userIds:[$u]}}]}')")
+                        jq -e --arg u "$admin_id" --arg n "$admin_username" \
+                          '.result | length == 1 and .[0].userId == $u and .[0].username == $n' <<<"$response" >/dev/null ||
+                          fail "the administrator did not take the sign-in name $admin_username"
+                        changes+=("gave the administrator the sign-in name $admin_username")
+                      elif [[ $holders != '[]' && $holders != "[\"$portal_operator_id\"]" ]]; then
+                        fail "another account already signs in as the portal operator's email address"
+                      fi
+                    fi
+                    if jq -e '(.result // []) == []' <<<"$users" >/dev/null; then
+                      response=$(connect zitadel.user.v2.UserService/CreateUser "$(jq -nc \
+                        --arg u "$portal_operator_id" --arg o "$operator_org" --arg e "$ADMIN_EMAIL" --argjson p "$profile" \
+                        --arg login "$portal_operator_username" \
+                        --arg i "$idp" --arg g "$admin_github_id" --arg n "$admin_github_login" \
+                        '{userId:$u,organizationId:$o,username:$login,
+                          human:{profile:$p,email:{email:$e,isVerified:true},idpLinks:[{idpId:$i,userId:$g,userName:$n}]}}')")
+                      [[ $(jq -er '.id' <<<"$response") == "$portal_operator_id" ]] ||
+                        fail "the portal operator was created with an unexpected identity"
+                      users=$(connect zitadel.user.v2.UserService/ListUsers "$query")
+                      changes+=("prepared the portal operator account")
+                    elif ! jq -e --arg login "$portal_operator_username" '.result[0].username == $login' <<<"$users" >/dev/null; then
+                      connect zitadel.user.v2.UserService/UpdateUser "$(jq -nc --arg u "$portal_operator_id" \
+                        --arg n "$portal_operator_username" '{userId:$u,username:$n,human:{}}')" >/dev/null
+                      users=$(connect zitadel.user.v2.UserService/ListUsers "$query")
+                      changes+=("gave the portal operator its email address as sign-in name")
+                    fi
+                    jq -e --arg u "$portal_operator_id" --arg o "$operator_org" --arg e "$ADMIN_EMAIL" \
+                      --arg login "$portal_operator_username" '
+                      .result | length == 1 and (.[0] | .userId == $u and .details.resourceOwner == $o and
+                        .state == "USER_STATE_ACTIVE" and .username == $login and
+                        .human.email.email == $e and .human.email.isVerified == true)' <<<"$users" >/dev/null ||
+                      fail "the portal operator account does not match the declared identity"
+                    links=$(connect zitadel.user.v2.UserService/ListIDPLinks \
+                      "$(jq -nc --arg u "$portal_operator_id" '{userId:$u}')")
+                    jq -e --arg i "$idp" --arg g "$admin_github_id" '
+                      .result | length == 1 and (.[0] | .idpId == $i and .userId == $g)' <<<"$links" >/dev/null ||
+                      fail "the portal operator GitHub link does not match the declared identity"
+                  }
+
+                  ensure_portal_shared_github() {
+                    local config
+                    config=$(jq -nc --arg c "$github_client_id" '{
+                      clientId:$c, scopes:["read:user","user:email"],
+                      providerOptions:{isLinkingAllowed:true,isCreationAllowed:false,isAutoCreation:false,isAutoUpdate:false,
+                        autoLinking:"AUTO_LINKING_OPTION_UNSPECIFIED"}}')
+                    ensure_idp "" github "$idp_name" "$config" "$github_client_secret" "$shared_github_annotation"
+                    shared_customer_idp=$idp_id
+                  }
+
+                  find_shared_github_for_rollback() {
+                    local state=$1 shared response
+                    shared=$(jq -er --arg legacy "$legacy_customer_idp" '
+                      if .from == $legacy then .to
+                      elif .to == $legacy then .from
+                      else empty end' <<<"$state") ||
+                      fail "customer GitHub migration state does not name the legacy provider"
+                    response=$(api POST /admin/v1/idps/templates/_search "$(jq -nc --arg n "$idp_name" \
+                      '{queries: [{idpNameQuery: {name: $n, method: "TEXT_QUERY_METHOD_EQUALS"}}]}')")
+                    jq -er --arg id "$shared" --arg name "$idp_name" '
+                      [.result[]? | select(.id == $id and .name == $name and
+                        .owner == "IDP_OWNER_TYPE_SYSTEM" and (.config.github | type) == "object")] |
+                      select(length == 1) | .[0].id' <<<"$response" ||
+                      fail "could not verify the recorded shared GitHub provider for rollback"
+                  }
+
+                  reconcile_portal_github() {
+                    local migration
+                    migration=$(customer_migration_state)
+                    if [[ $shared_portal_setup == on ]]; then
+                      ensure_portal_shared_github
+                      prepare_portal_operator "$shared_customer_idp"
+                      reconcile_shared_instance_login on "$shared_customer_idp" preflight
+                    fi
+                    ensure_idp "$customers_org_id" github "$idp_name" "$customer_idp" "$github_client_secret" "$github_annotation"
+                    legacy_customer_idp=$idp_id
+                    if [[ $shared_portal_setup == on ]]; then
+                      reconcile_customer_login_provider "$legacy_customer_idp" "$shared_customer_idp" IDP_OWNER_TYPE_SYSTEM
+                      reconcile_shared_instance_login on "$shared_customer_idp"
+                    else
+                      if [[ $migration == null ]]; then
+                        # The normal legacy repair must work before checking the future operator.
+                        ensure_login_policy "$customers_org_id" "$customer_policy" "$legacy_customer_idp"
+                        ensure_portal_shared_github
+                        reconcile_shared_instance_login off "$shared_customer_idp"
+                      else
+                        shared_customer_idp=$(find_shared_github_for_rollback "$migration")
+                        reconcile_customer_login_provider "$shared_customer_idp" "$legacy_customer_idp" IDP_OWNER_TYPE_ORG
+                        reconcile_shared_instance_login off "$shared_customer_idp"
+                        ensure_portal_shared_github
+                      fi
+                      prepare_portal_operator "$shared_customer_idp"
+                    fi
+                  }
+
+                  if [[ $customer_github == on ]]; then
+                    reconcile_portal_github
+                    if [[ $shared_portal_setup == off ]]; then
+                      report_shared_login_activation_readiness "$shared_customer_idp"
+                    fi
+                  fi
 
                   # --- The maintainer's administration roles ---------------------------------------
                   # He administers both organizations: IAM_OWNER of the instance and ORG_OWNER of
@@ -857,9 +1519,8 @@ spec:
                   fi
 
                   # --- Languages and the customers' sign-in texts -------------------------------------
-                  # ZITADEL v4 has no Danish: it refuses custom texts in "da" (LANG-lg4DP). With every
-                  # language it has allowed, a Danish browser gets English text on a page tagged
-                  # lang="ar", the first language it lists. English is therefore its only language.
+                  # ZITADEL v4 refuses custom texts in "da" (LANG-lg4DP). Keep the supported English
+                  # locale and add Danish instructions beside the English in the native Login V1 text.
                   # The restrictions keep public organization registration off, as FirstInstance set it.
                   restrictions=$(api GET /admin/v1/restrictions |
                     jq -cS '{disallowPublicOrgRegistration: (.disallowPublicOrgRegistration // false),
@@ -868,14 +1529,32 @@ spec:
                     api PUT /admin/v1/restrictions '{"disallowPublicOrgRegistration": true, "allowedLanguages": {"list": ["en"]}}' >/dev/null
                     changes+=("allowed only English and kept public organization registration off")
                   fi
+                  guidance=$(jq -cn '{
+                    selectAccountText: {description:
+                      "Choose an account or sign in with a different one. Vælg en konto, eller log ind med en anden."},
+                    passwordText: {description:
+                      "Enter your password or use the reset link. Indtast din adgangskode, eller brug linket til at nulstille den."},
+                    initPasswordText: {description:
+                      "Enter the code from your email and set a new password. Indtast koden fra din e-mail, og vælg en ny adgangskode."},
+                    passwordResetDoneText: {description:
+                      "Check your email for the link to reset your password. Tjek din e-mail for linket til at nulstille din adgangskode."},
+                    initMfaPromptText: {description:
+                      "Choose how to verify your sign-in. Vælg, hvordan du vil bekræfte dit login."},
+                    initMfaOtpText: {descriptionOtp:
+                      ("Scan the QR code in your authenticator app or enter the setup key manually. Enter the code the app generates. " +
+                       "Scan QR-koden i din godkendelsesapp, eller indtast opsætningsnøglen manuelt. Indtast derefter koden fra appen.")},
+                    verifyMfaOtpText: {description:
+                      "Enter the code from your authenticator app. Indtast koden fra din godkendelsesapp."}
+                  }')
                   # The Customers sign-in page shows the description and then the "must be a member"
                   # line, so the invitation-only sentence is split across the two. A write replaces
                   # every custom text of the language, so a console edit is undone. A read can lag a
                   # write by a moment; then the next run only writes the same texts again.
-                  desired_texts=$(jq -cS -n '{loginText: {
+                  desired_texts=$(jq -cS -n --argjson guidance "$guidance" '$guidance * {loginText: {
                     title: "Sign in to your client portal",
-                    description: "The portal is invitation-only.",
-                    userMustBeMemberOfOrg: "Sign in with the account from your invitation email."}}')
+                    description: "The portal is invitation-only. Log ind med e-mailen fra din invitation. Du har kun adgang med invitation.",
+                    userMustBeMemberOfOrg: "Sign in with the account from your invitation email."},
+                    footerText: {help: "Back to website (opens in a new tab)"}}')
                   texts=$(api_org=$customers_org_id api GET /management/v1/text/login/en |
                     jq -cS '.customText | del(.details, .isDefault, .language)
                       | map_values(if type == "object" then with_entries(select(.value != "" and .value != null)) else . end)
@@ -884,6 +1563,160 @@ spec:
                     api_org=$customers_org_id api PUT /management/v1/text/login/en "$desired_texts" >/dev/null
                     changes+=("set the sign-in texts of $(org_label "$customers_org_id")")
                   fi
+
+                  # Login V1 renders the native Help link in a new tab. Relabel
+                  # that slot explicitly; changing it never invokes logout. The
+                  # privacy API replaces settings, so retain every other field.
+                  privacy=$(api_org=$customers_org_id api GET /management/v1/policies/privacy |
+                    jq -ce '.policy | select(type == "object")
+                      | select(.isDefault == null or (.isDefault | type == "boolean"))
+                      | select([.tosLink,.privacyLink,.helpLink,.supportEmail,.docsLink,.customLink,.customLinkText]
+                        | all(. == null or type == "string"))') || fail "cannot read the Customers privacy settings"
+                  if [[ $(jq -r '.helpLink // ""' <<<"$privacy") != https://devantler.tech/ ]]; then
+                    privacy_method=PUT
+                    if [[ $(jq -r '.isDefault // false' <<<"$privacy") == true ]]; then
+                      privacy_method=POST
+                    fi
+                    desired_privacy=$(jq -c 'del(.details,.isDefault) | .helpLink="https://devantler.tech/"' <<<"$privacy")
+                    api_org=$customers_org_id api "$privacy_method" /management/v1/policies/privacy "$desired_privacy" >/dev/null
+                    changes+=("set the website link of $(org_label "$customers_org_id")")
+                  fi
+                  if [[ ${shared_portal_setup:-off} == on ]]; then
+                    shared_text=$(api GET /admin/v1/text/login/en | jq -ceS '
+                      .customText | select(type == "object") | del(.details,.isDefault,.language)') ||
+                      fail "cannot read the shared sign-in text"
+                    desired_shared_text=$(jq -cS --argjson guidance "$guidance" '
+                      . * $guidance |
+                      .loginText.title="Sign in to Devantler Tech" |
+                      .loginText.description=("Sign in with the email from your invitation or your linked GitHub account. " +
+                        "Log ind med e-mailen fra din invitation eller din tilknyttede GitHub-konto.") |
+                      .footerText.help="Back to website (opens in a new tab)"' <<<"$shared_text")
+                    if [[ $shared_text != "$desired_shared_text" ]]; then
+                      api PUT /admin/v1/text/login/en "$desired_shared_text" >/dev/null
+                      changes+=("set the shared sign-in text")
+                    fi
+                    shared_privacy=$(api GET /admin/v1/policies/privacy |
+                      jq -ce '.policy | select(type == "object") |
+                        select([.tosLink,.privacyLink,.helpLink,.supportEmail,.docsLink,.customLink,.customLinkText]
+                          | all(. == null or type == "string")) | del(.details,.isDefault)') ||
+                      fail "cannot read the shared sign-in footer settings"
+                    if [[ $(jq -r '.helpLink // ""' <<<"$shared_privacy") != https://devantler.tech/ ]]; then
+                      desired_shared_privacy=$(jq -c '.helpLink="https://devantler.tech/"' <<<"$shared_privacy")
+                      api PUT /admin/v1/policies/privacy "$desired_shared_privacy" >/dev/null
+                      changes+=("kept the website link on the shared sign-in")
+                    fi
+                  fi
+
+                  # --- The portal's service account ------------------------------------------------
+                  # The portal's operator page creates, reads and deactivates customers through
+                  # ZITADEL's API as the machine user business-portal of the Customers organization.
+                  # Its one membership is ORG_USER_MANAGER there, ZITADEL's narrowest role that can
+                  # create users, and it has no instance role; any other membership stops the run.
+                  # Its personal access token lasts 90 days and is proved on every run. When it is
+                  # missing, the placeholder or refused, the run removes the user's tokens and issues
+                  # one; with fewer than 30 days left it issues one and lets the old one expire. It
+                  # writes the new token to secret-portal-zitadel-token.yaml, which a PushSecret
+                  # copies to OpenBao apps/business-site/portal-zitadel for the portal.
+                  portal_account=business-portal
+                  portal_accounts=$(connect zitadel.user.v2.UserService/ListUsers "$(jq -nc --arg n "$portal_account" --arg o "$customers_org_id" \
+                    '{queries: [{userNameQuery: {userName: $n, method: "TEXT_QUERY_METHOD_EQUALS"}}, {organizationIdQuery: {organizationId: $o}}]}')")
+                  case $(jq '.result // [] | length' <<<"$portal_accounts") in
+                    0)
+                      portal_account_id=$(api_org=$customers_org_id api POST /management/v1/users/machine "$(jq -nc --arg n "$portal_account" \
+                        '{userName: $n, name: "Business portal", description: "The business-site portal operator page", accessTokenType: "ACCESS_TOKEN_TYPE_BEARER"}')" |
+                        jq -er '.userId')
+                      changes+=("created the $portal_account service account")
+                      ;;
+                    1)
+                      portal_account_id=$(jq -er '.result[0].userId' <<<"$portal_accounts")
+                      portal_account_kind=$(jq -r 'if .result[0].machine then "machine" else "human" end' <<<"$portal_accounts")
+                      [[ $portal_account_kind == machine ]] || fail "$portal_account is a human user; remove it on purpose"
+                      portal_account_state=$(jq -r '.result[0].state' <<<"$portal_accounts")
+                      [[ $portal_account_state == USER_STATE_ACTIVE ]] ||
+                        fail "the $portal_account service account is $portal_account_state; reactivate or remove it on purpose"
+                      ;;
+                    *) fail "more than one $portal_account user in $(org_label "$customers_org_id")" ;;
+                  esac
+                  portal_memberships=$(read_portal_memberships)
+                  want_membership=$(jq -nc --arg o "$customers_org_id" '[{orgId: $o, iam: false, projectId: "", roles: ["ORG_USER_MANAGER"]}]')
+                  if [[ $portal_memberships == '[]' ]]; then
+                    api_org=$customers_org_id api POST /management/v1/orgs/me/members \
+                      "$(jq -nc --arg u "$portal_account_id" '{userId: $u, roles: ["ORG_USER_MANAGER"]}')" >/dev/null
+                    for attempt in 1 2 3 4 5; do
+                      portal_memberships=$(read_portal_memberships)
+                      [[ $portal_memberships != "$want_membership" ]] || break
+                      sleep 2
+                    done
+                    [[ $portal_memberships == "$want_membership" ]] ||
+                      fail "the portal account membership was not kept"
+                    changes+=("made $portal_account ORG_USER_MANAGER of $(org_label "$customers_org_id")")
+                  elif [[ $portal_memberships != "$want_membership" ]]; then
+                    fail "$portal_account has memberships other than ORG_USER_MANAGER of the $customers_org organization; remove them on purpose"
+                  fi
+                  # portal_token_works TOKEN: succeeds when ZITADEL accepts TOKEN as this account's.
+                  portal_token_works() {
+                    local status me
+                    PORTAL_TOKEN=$1 jq -rn '"Authorization: Bearer " + env.PORTAL_TOKEN' > "$work/portal-auth"
+                    status=$(curl -sS -m 20 -o "$work/portal-me" -w '%{http_code}' -H "@$work/portal-auth" \
+                      -H "Host: $ZITADEL_HOST" "$ZITADEL_URL/auth/v1/users/me") || fail "auth API: no answer from ZITADEL"
+                    case $status in
+                      200)
+                        me=$(jq -r '.user.id // ""' "$work/portal-me") || return 1
+                        [[ $me == "$portal_account_id" ]]
+                        ;;
+                      401 | 403 | 404) return 1 ;;
+                      *) fail "auth API: unexpected answer to the $portal_account token (HTTP $status)" ;;
+                    esac
+                  }
+                  stored_portal_token=$(secret_json "$portal_token_secret" | jq -r '.data.token // "" | @base64d')
+                  stored_portal_token_id=$(secret_json "$portal_token_secret" | jq -r '.data["token-id"] // "" | @base64d')
+                  portal_reissue=
+                  portal_clear=
+                  if [[ $stored_portal_token =~ ^($placeholder)?$ ]]; then
+                    portal_reissue="none stored"
+                    portal_clear=1
+                  elif ! portal_token_works "$stored_portal_token"; then
+                    portal_reissue="stored one refused"
+                    portal_clear=1
+                  else
+                    # A token lasts 90 days. The Secret records the stored token's ID next to it,
+                    # and that token is renewed once fewer than 30 days are left (or when its expiry
+                    # is unknown). The token it replaces stays valid until it expires on its own,
+                    # so the portal keeps working while the new one reaches OpenBao. A token that
+                    # outlives 90 days was not issued here and stops the run.
+                    portal_pats=$(api_org=$customers_org_id api POST "/management/v1/users/$portal_account_id/pats/_search" '{}' |
+                      jq -c '[.result // [] | .[] | {id, expires: (.expirationDate // "9999-12-31T23:59:59Z" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)}]')
+                    portal_longest=$(jq -r 'if length == 0 then 0 else (map(.expires) | max) - now | . / 86400 | floor end' <<<"$portal_pats")
+                    ((portal_longest <= 90)) || fail "$portal_account has a token valid for more than 90 days; remove it on purpose"
+                    portal_token_days=$(jq -r --arg id "$stored_portal_token_id" \
+                      '[.[] | select(.id == $id) | .expires] | if length == 0 then "unknown" else (.[0] - now) / 86400 | floor end' <<<"$portal_pats")
+                    if [[ $portal_token_days == unknown ]]; then
+                      portal_reissue="expiry of the stored token unknown"
+                    elif ((portal_token_days < 30)); then
+                      portal_reissue="expires in $portal_token_days days"
+                    fi
+                  fi
+                  unset stored_portal_token
+                  if [[ -n $portal_reissue ]]; then
+                    # A missing or refused token serves no one, so the account's tokens go first.
+                    # A renewal keeps them until they expire.
+                    if [[ -n $portal_clear ]]; then
+                      portal_tokens=$(api_org=$customers_org_id api POST "/management/v1/users/$portal_account_id/pats/_search" '{}' |
+                        jq -r '.result // [] | .[].id')
+                      for portal_token_id in $portal_tokens; do
+                        api_org=$customers_org_id api DELETE "/management/v1/users/$portal_account_id/pats/$portal_token_id" >/dev/null
+                      done
+                    fi
+                    api_org=$customers_org_id api POST "/management/v1/users/$portal_account_id/pats" \
+                      "$(jq -nc '{expirationDate: (now + 90 * 86400 | floor | todate)}')" > "$work/portal-pat"
+                    PORTAL_TOKEN=$(jq -er '.token' "$work/portal-pat") || fail "ZITADEL returned no token for $portal_account"
+                    PORTAL_TOKEN_ID=$(jq -er '.tokenId' "$work/portal-pat") || fail "ZITADEL returned no token ID for $portal_account"
+                    export PORTAL_TOKEN PORTAL_TOKEN_ID
+                    publish_portal_token
+                    unset PORTAL_TOKEN PORTAL_TOKEN_ID
+                    changes+=("issued the $portal_account token ($portal_reissue)")
+                  fi
+                  keep_portal_organization
 
                   # --- Branding ---------------------------------------------------------------------
                   # This run owns ZITADEL's whole look, the instance's label policy, so an edit in the

@@ -1,0 +1,47 @@
+# The broker takes requests only from the Gateway, and only on the caller
+# gate's port (8081); octo-sts's own port (8080) is reachable only from the
+# gate, over the pod's loopback. It reaches only:
+# - GitHub's API, to read trust policies and mint installation tokens;
+# - GitHub Actions' OIDC issuer, for its discovery document and keys;
+# - this cluster's own public token issuer (apps/oidc-issuer), for the same.
+# DNS carries an L7 rule so the toFQDNs rule can learn GitHub's addresses.
+# It never reaches the API server: the public issuer serves what it needs.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-github-broker
+  namespace: github-broker
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s:app.kubernetes.io/name: github-broker
+      k8s:app.kubernetes.io/instance: github-broker
+  ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "8081"
+              protocol: TCP
+  egress:
+    - toFQDNs:
+        - matchName: api.github.com
+        - matchName: token.actions.githubusercontent.com
+        - matchName: oidc.${domain}
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchPattern: "*"

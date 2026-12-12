@@ -6,6 +6,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/helm-pull.lib.sh"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/kubescape-placement.XXXXXX")"
 trap 'rm -rf -- "$scratch"' EXIT
 
@@ -33,11 +35,11 @@ unpinned_placement() {
   ' "$1" >/dev/null
 }
 
-# One writer on its existing claim, the restricted security settings, and both health probes.
+# One writer on its Longhorn V2 claim alone, the restricted security settings, and both health probes.
 store_contract() {
   jq -e '
     .spec.replicas == 1 and .spec.strategy.type == "Recreate" and
-    any(.spec.template.spec.volumes[]; .persistentVolumeClaim.claimName == "kubescape-storage") and
+    [.spec.template.spec.volumes[] | .persistentVolumeClaim.claimName // empty] == ["kubescape-storage-v2"] and
     .spec.template.spec.securityContext.seccompProfile.type == "RuntimeDefault" and
     (.spec.template.spec.containers | length) == 1 and
     (.spec.template.spec.containers[0] |
@@ -54,7 +56,7 @@ version="$(yq -er '.spec.chart.spec.version' "$release")"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'the chart must have an exact version'
 export HELM_CACHE_HOME="$scratch/cache" HELM_CONFIG_HOME="$scratch/config"
 export HELM_DATA_HOME="$scratch/data" HELM_PLUGINS="$scratch/plugins"
-helm pull kubescape-operator --repo https://kubescape.github.io/helm-charts/ \
+helm_pull kubescape-operator --repo https://kubescape.github.io/helm-charts/ \
   --version "$version" --destination "$scratch" >/dev/null
 
 kubectl kustomize "$root/k8s/providers/hetzner/infrastructure/controllers" |

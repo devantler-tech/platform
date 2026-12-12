@@ -1,0 +1,16 @@
+# The budget's data on Longhorn V2. The chart's own claim is unused and kept as
+# the rollback copy.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: actual-budget-data-v2
+  namespace: actual-budget
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn-v2
+  resources:
+    requests:
+      storage: 10Gi

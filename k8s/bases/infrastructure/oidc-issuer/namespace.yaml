@@ -1,0 +1,8 @@
+# The proxy that will publish the cluster's token issuer (devantler-tech/monorepo ADR 0020, #6606).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: oidc-issuer
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -37,7 +38,7 @@ type headerPatch struct {
 }
 
 func fixtureConfiguration(t *testing.T, listenerPort, backendPort int) []byte {
-	return fixtureConfigurationFor(t, "../../../k8s/bases/apps/private-mail-client-identity/patches/trusted-client-header.yaml", listenerPort, backendPort)
+	return fixtureConfigurationFor(t, "../../../k8s/bases/apps/mail/client-identity/direct/patches/trusted-client-header.yaml", listenerPort, backendPort)
 }
 
 func fixturePhysicalPeerConfiguration(t *testing.T, policyPath string, listenerPort, backendPort int, fenced bool) []byte {
@@ -62,7 +63,7 @@ func fixturePhysicalPeerConfiguration(t *testing.T, policyPath string, listenerP
 }
 
 func TestPhysicalPeerFixtureSelectsConnectionPeer(t *testing.T) {
-	const policy = "../../../k8s/bases/apps/private-mail-proxy-identity/patches/trusted-client-header.yaml"
+	const policy = "../../../k8s/bases/apps/mail/client-identity/proxy/patches/trusted-client-header.yaml"
 	for _, fenced := range []bool{false, true} {
 		var config map[string]any
 		if err := json.Unmarshal(fixturePhysicalPeerConfiguration(t, policy, 11080, 18080, fenced), &config); err != nil {
@@ -93,10 +94,10 @@ func fixtureConfigurationFor(t *testing.T, policyPath string, listenerPort, back
 	var data []byte
 	var err error
 	switch policyPath {
-	case "../../../k8s/bases/apps/private-mail-client-identity/patches/trusted-client-header.yaml":
-		data, err = os.ReadFile("../../../k8s/bases/apps/private-mail-client-identity/patches/trusted-client-header.yaml")
-	case "../../../k8s/bases/apps/private-mail-proxy-identity/patches/trusted-client-header.yaml":
-		data, err = os.ReadFile("../../../k8s/bases/apps/private-mail-proxy-identity/patches/trusted-client-header.yaml")
+	case "../../../k8s/bases/apps/mail/client-identity/direct/patches/trusted-client-header.yaml":
+		data, err = os.ReadFile("../../../k8s/bases/apps/mail/client-identity/direct/patches/trusted-client-header.yaml")
+	case "../../../k8s/bases/apps/mail/client-identity/proxy/patches/trusted-client-header.yaml":
+		data, err = os.ReadFile("../../../k8s/bases/apps/mail/client-identity/proxy/patches/trusted-client-header.yaml")
 	default:
 		t.Fatal("unreviewed client identity policy")
 	}
@@ -109,13 +110,14 @@ func fixtureConfigurationFor(t *testing.T, policyPath string, listenerPort, back
 	if err := decoder.Decode(&patches); err != nil {
 		t.Fatal(err)
 	}
-	if len(patches) != 1 || patches[0].Op != "add" || patches[0].Path != "/spec/rules/0/filters/-" || patches[0].Value.Type != "RequestHeaderModifier" {
+	if len(patches) != 2 || patches[0].Op != "add" || patches[0].Path != "/spec/rules/0/filters/-" || patches[0].Value.Type != "RequestHeaderModifier" ||
+		patches[1].Op != "add" || patches[1].Path != "/spec/rules/1/filters/-" || !reflect.DeepEqual(patches[0].Value, patches[1].Value) {
 		t.Fatal("unsupported client identity patch")
 	}
 	policy := patches[0].Value.RequestHeaderModifier
 	var added []any
 	for _, h := range policy.Set {
-		// Cilium 1.20.4 translates HTTPRoute set with this exact Envoy action.
+		// Cilium 1.20.5 translates HTTPRoute set with this exact Envoy action.
 		added = append(added, map[string]any{"header": map[string]any{"key": h.Name, "value": h.Value}, "append_action": "OVERWRITE_IF_EXISTS_OR_ADD"})
 	}
 	socket := func(port int) map[string]any {
@@ -165,7 +167,7 @@ func TestClientIdentityFixtureUsesTheAuditedControllerRelease(t *testing.T) {
 			}
 		}
 	}
-	if err := yaml.Unmarshal(data, &release); err != nil || release.Spec.Chart.Spec.Version != "1.20.4" {
+	if err := yaml.Unmarshal(data, &release); err != nil || release.Spec.Chart.Spec.Version != "1.20.5" {
 		t.Fatal("reaudit controller header translation and Envoy pin before updating this proof")
 	}
 	if len(release.Spec.ValuesFrom) != 0 || release.Spec.Values.Envoy.Image != nil || (release.Spec.Values.GatewayAPI.XffNumTrustedHops != nil && *release.Spec.Values.GatewayAPI.XffNumTrustedHops != 0) {
@@ -178,15 +180,15 @@ func TestClientIdentityFixtureUsesTheAuditedControllerRelease(t *testing.T) {
 }
 
 func TestNativeGatewayReplacesSpoofedClientIdentity(t *testing.T) {
-	testNativeGatewayIdentity(t, "../../../k8s/bases/apps/private-mail-client-identity/patches/trusted-client-header.yaml", "Forwarded", false)
+	testNativeGatewayIdentity(t, "../../../k8s/bases/apps/mail/client-identity/direct/patches/trusted-client-header.yaml", "Forwarded", false)
 }
 
 func TestNativeProxyGatewayReplacesSpoofedClientIdentity(t *testing.T) {
-	testNativeGatewayIdentity(t, "../../../k8s/bases/apps/private-mail-proxy-identity/patches/trusted-client-header.yaml", "X-Forwarded-For", false)
+	testNativeGatewayIdentity(t, "../../../k8s/bases/apps/mail/client-identity/proxy/patches/trusted-client-header.yaml", "X-Forwarded-For", false)
 }
 
 func TestNativeGatewayPhysicalPeerFenceRejectsForgedTransport(t *testing.T) {
-	testNativeGatewayIdentity(t, "../../../k8s/bases/apps/private-mail-proxy-identity/patches/trusted-client-header.yaml", "X-Forwarded-For", true)
+	testNativeGatewayIdentity(t, "../../../k8s/bases/apps/mail/client-identity/proxy/patches/trusted-client-header.yaml", "X-Forwarded-For", true)
 }
 
 func testNativeGatewayIdentity(t *testing.T, policyPath, identityHeader string, fenced bool) {
@@ -212,7 +214,7 @@ func testNativeGatewayIdentity(t *testing.T, policyPath, identityHeader string, 
 	}
 	var pins nativePins
 	data, err := os.ReadFile("pins.json")
-	if err != nil || json.Unmarshal(data, &pins) != nil || pins.Cilium != "1.20.4" || pins.Image != "quay.io/cilium/cilium-envoy@sha256:547ab45f6092f681d9f54f3be9fa8fb1e705c9c5dc2df388efe3a52aa6965629" {
+	if err != nil || json.Unmarshal(data, &pins) != nil || pins.Cilium != "1.20.5" || pins.Image != "quay.io/cilium/cilium-envoy@sha256:bdef13043ebaa7b9dcd8e3a86be41080bb5369e017cd759a12daf89e2b8fafe7" {
 		t.Fatal("native proof must use the audited Cilium Envoy pin")
 	}
 	if got := strings.TrimSpace(string(run("info", "--format", "{{.OSType}}"))); got != "linux" {

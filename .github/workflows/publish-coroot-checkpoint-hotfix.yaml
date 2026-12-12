@@ -55,7 +55,7 @@ jobs:
       IMAGE_TAG: ${{ matrix.version }}-${{ github.sha }}
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -109,8 +109,7 @@ jobs:
 
   # The server patch changes which ClickHouse partitions Coroot's space manager drops. Unit tests
   # model system.parts; this job runs the real cleanup path (the parts query, the per-disk
-  # decision and DROP PARTITION) against ClickHouse 25.11.2, the release the Coroot operator
-  # ran in production when this job was added (read from the live shard Pods on 2026-11-12).
+  # decision and DROP PARTITION) against the Coroot operator's production ClickHouse image.
   integration:
     name: Verify server space manager against ClickHouse
     runs-on: ubuntu-latest
@@ -118,11 +117,11 @@ jobs:
     permissions:
       contents: read
     env:
-      CLICKHOUSE_IMAGE: docker.io/clickhouse/clickhouse-server:25.11.2.24@sha256:dcd74ae94f16bee4bb61a44ab0fc4ff973d5bb42180e52fc82c4fe68cfe70cf6
+      CLICKHOUSE_IMAGE: ghcr.io/coroot/clickhouse:26.10.3-ubi9-0@sha256:7a7bced745cb7975ce8b249da1e08192faf8adbcc24aae45060ccc6d7c9187a3
       CLICKHOUSE_CONTAINER: coroot-space-manager-it-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -152,7 +151,7 @@ jobs:
           git diff --check
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: upstream/go.mod
           cache: false
@@ -223,7 +222,7 @@ jobs:
       IMAGE_TAG: ${{ matrix.version }}-${{ github.sha }}
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 

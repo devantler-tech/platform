@@ -18,11 +18,11 @@ metadata:
     policies.kyverno.io/description: >-
       Requires keyless cosign signatures from the matching devantler-tech
       release pipeline on first-party container images at Pod admission:
-      publish-app for app images, the platform's dedicated compatibility-image
-      publishers, each Crossplane provider's own package workflow, KSail's
-      publish-ksail-analysis-runner.yaml workflow, the mail bootstrap publisher,
-      the dedicated customer identity, Dex, automated mail sender and Longhorn
-      migration publishers,
+      each product's own release workflow for app images, the platform's
+      dedicated compatibility-image publishers, each Crossplane provider's own
+      package workflow, KSail's publish-ksail-analysis-runner.yaml workflow, the mail bootstrap publisher,
+      the dedicated customer identity, Dex, kagent controller, automated mail sender,
+      mail alert and Longhorn migration publishers,
       and KSail's release workflow.
       Each class is verified only against its own identity;
       third-party images admit unverified.
@@ -59,27 +59,23 @@ spec:
     - name: publishapp
       cosign:
         keyless:
-          # Two alternatives in ONE anchored group:
-          # 1. The maintained shared publisher, only at the explicitly reviewed
-          #    revisions (v19.0.5 #5404, v21.3.4 #6228), not every commit in
-          #    its repository. Mutable refs and tags of the shared publisher
-          #    are refused. The deleted legacy publisher repository is not
-          #    accepted at any commit (#6264). Kept until its consumers have
-          #    moved (#6266).
-          # 2. A first-party repository's OWN release workflow on a release
-          #    tag (ADR 0017, #6265): the products sign with a composite
-          #    action from their own workflow, so the Fulcio subject names
-          #    their repository. The repository is one path segment (no `/`)
-          #    that starts with a letter or digit, so the `.github` repository
-          #    is excluded: it hosts the shared reusable publishers, and a
-          #    reusable workflow carries its host's identity whoever calls it.
-          #    The workflow file sits directly in .github/workflows/, and the
-          #    tag is the same strict OCI-semver grammar as the ksail cd.yaml
-          #    identity below (pre-releases included, nothing after it).
-          #    Every other first-party name matches, `actions` included: a
-          #    repository created under that name would be a first-party
-          #    repository like any other. The deleted publisher's commit-pinned
-          #    identities stay refused (alternative 1 pins commits).
+          # A first-party repository's OWN release workflow on a release tag
+          # (ADR 0017, #6265): the products sign with a composite action from
+          # their own workflow, so the Fulcio subject names their repository.
+          # The shared reusable publishers are no longer accepted at any
+          # revision (#6266). Only the workflow a product releases from is
+          # trusted (#6306): by convention `cd.yaml`, and business-site's
+          # runtime, which releases from `publish-runtime.yaml`, and
+          # bookkeeper, which releases from `publish.yaml`, by name. A
+          # product that releases from another workflow is added here by name
+          # when it is onboarded. The repository is one path segment in the
+          # organisation's naming rule, lowercase letters, digits and hyphens,
+          # so the `.github` repository is excluded: it hosts reusable
+          # workflows, and a reusable workflow carries its host's identity
+          # whoever calls it. The tag is the same strict OCI-semver grammar as
+          # the ksail cd.yaml identity below (pre-releases included, nothing
+          # after it). The deleted publisher's commit-pinned identities stay
+          # refused.
           # This verifier binds a signature to the first-party organisation,
           # not to one product: the per-tenant manifest source binds each
           # product to its own repository, and its signed manifests pin the
@@ -95,9 +91,9 @@ spec:
           # form as an alternation inside this one regex.
           identities:
             - issuer: https://token.actions.githubusercontent.com
-              subjectRegExp: ^https://github\.com/devantler-tech/(\.github/\.github/workflows/publish-app\.yaml@(af042c540ce8db4d64add98c34b5c57691e0e812|a76d5df9371cf712a8f60307fde060825a34cf35)|[A-Za-z0-9][A-Za-z0-9_.-]*/\.github/workflows/[^/]+\.ya?ml@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?)$
+              subjectRegExp: ^https://github\.com/devantler-tech/([a-z0-9][a-z0-9-]*/\.github/workflows/cd\.yaml|business-site/\.github/workflows/publish-runtime\.yaml|bookkeeper/\.github/workflows/publish\.yaml)@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$
     # The Kubescape storage compatibility image is produced inside this
-    # repository rather than through actions/publish-app.yaml: its publisher
+    # repository rather than by a product release workflow: its publisher
     # checks out one immutable upstream storage commit, applies the reviewed
     # timeout patch, tests it, and signs only from main. Keep this identity in a
     # separate attestor and route only the exact storage repository to it; adding
@@ -144,6 +140,12 @@ spec:
           identities:
             - issuer: https://token.actions.githubusercontent.com
               subjectRegExp: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-longhorn-v2-only\.yaml@refs/heads/main$
+    - name: publishlonghornfio
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subjectRegExp: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-longhorn-fio\.yaml@refs/heads/main$
     # The reports-controller repair is signed only by its dedicated publisher.
     - name: publishkyvernoreports
       cosign:
@@ -203,6 +205,12 @@ spec:
           identities:
             - issuer: https://token.actions.githubusercontent.com
               subjectRegExp: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-dex-security-image\.yaml@refs/heads/main$
+    - name: publishkagentcontroller
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subjectRegExp: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-kagent-controller\.yaml@refs/heads/main$
     # The automated company sender has its own main-only publisher. Its
     # signature cannot satisfy any other image class (platform#5400).
     - name: publishmailsubmission
@@ -211,16 +219,27 @@ spec:
           identities:
             - issuer: https://token.actions.githubusercontent.com
               subjectRegExp: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-mail-submission\.yaml@refs/heads/main$
-    # Crossplane provider packages (provider-upjet-*): the crossplane-contrib
-    # reusable publish workflow they use cannot sign, so each provider repo
-    # attaches the keyless signature in its own publish-provider-package.yml
-    # follow-up job (provider-upjet-unifi#12), which is the workflow identity
-    # Fulcio certifies. Their package-runtime Deployments run the package
+    - name: publishalertpublisher
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subjectRegExp: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-alert-publisher\.yaml@refs/heads/main$
+    # Crossplane provider packages (provider-upjet-*, and the native
+    # provider-umami, provider-healthchecks and provider-anthropic named
+    # exactly, monorepo#5328):
+    # each provider repo attaches the keyless signature in a follow-up job of
+    # its own publish-provider-package.yml, which is the workflow identity
+    # Fulcio certifies. The upjet providers build with the crossplane-contrib
+    # reusable publish workflow, which cannot sign (provider-upjet-unifi#12);
+    # the native providers build in a job of that same file, which does not
+    # sign either. Their package-runtime Deployments run the package
     # image itself, so without this identity every devantler-tech provider
     # pod is denied at admission (observed on prod 2026-07-02:
     # provider-upjet-unifi stuck 0/1, the whole UniFi Crossplane migration
     # stalled). Kept as a SEPARATE attestor, verified only against
-    # provider-upjet-* images in the validations below — folding it into
+    # provider-upjet-*, provider-umami, provider-healthchecks and
+    # provider-anthropic images in the validations below — folding it into
     # publishapp would let a provider-workflow signature satisfy
     # verification for ANY app image (identities within one attestor are
     # OR'd per image).
@@ -246,7 +265,7 @@ spec:
         keyless:
           identities:
             - issuer: https://token.actions.githubusercontent.com
-              subjectRegExp: ^https://github\.com/devantler-tech/provider-upjet-[a-z0-9-]+/\.github/workflows/publish-provider-package\.yml@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$
+              subjectRegExp: ^https://github\.com/devantler-tech/(provider-upjet-[a-z0-9-]+|provider-umami|provider-healthchecks|provider-anthropic)/\.github/workflows/publish-provider-package\.yml@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$
     # ksail images are signed by ksail's OWN release pipeline (cd.yaml). The
     # ref is pinned to the release-tag GRAMMAR, not merely to `v*`: cd.yaml
     # signs on any `v*` tag push and checks nothing about the tag itself, so a
@@ -267,6 +286,15 @@ spec:
         .filter(image, image.startsWith('ghcr.io/devantler-tech/') &&
           !image.startsWith('ghcr.io/devantler-tech/ksail') &&
           !image.startsWith('ghcr.io/devantler-tech/provider-upjet-') &&
+          image != 'ghcr.io/devantler-tech/provider-umami' &&
+          !image.startsWith('ghcr.io/devantler-tech/provider-umami:') &&
+          !image.startsWith('ghcr.io/devantler-tech/provider-umami@') &&
+          image != 'ghcr.io/devantler-tech/provider-healthchecks' &&
+          !image.startsWith('ghcr.io/devantler-tech/provider-healthchecks:') &&
+          !image.startsWith('ghcr.io/devantler-tech/provider-healthchecks@') &&
+          image != 'ghcr.io/devantler-tech/provider-anthropic' &&
+          !image.startsWith('ghcr.io/devantler-tech/provider-anthropic:') &&
+          !image.startsWith('ghcr.io/devantler-tech/provider-anthropic@') &&
           image != 'ghcr.io/devantler-tech/world-at-ruin/zone' &&
           !image.startsWith('ghcr.io/devantler-tech/world-at-ruin/zone:') &&
           !image.startsWith('ghcr.io/devantler-tech/world-at-ruin/zone@') &&
@@ -276,12 +304,18 @@ spec:
           image != 'ghcr.io/devantler-tech/platform-dex' &&
           !image.startsWith('ghcr.io/devantler-tech/platform-dex:') &&
           !image.startsWith('ghcr.io/devantler-tech/platform-dex@') &&
+          image != 'ghcr.io/devantler-tech/platform-kagent-controller' &&
+          !image.startsWith('ghcr.io/devantler-tech/platform-kagent-controller:') &&
+          !image.startsWith('ghcr.io/devantler-tech/platform-kagent-controller@') &&
           image != 'ghcr.io/devantler-tech/platform-longhorn-instance-manager' &&
           !image.startsWith('ghcr.io/devantler-tech/platform-longhorn-instance-manager:') &&
           !image.startsWith('ghcr.io/devantler-tech/platform-longhorn-instance-manager@') &&
           image != 'ghcr.io/devantler-tech/platform-longhorn-manager' &&
           !image.startsWith('ghcr.io/devantler-tech/platform-longhorn-manager:') &&
           !image.startsWith('ghcr.io/devantler-tech/platform-longhorn-manager@') &&
+          image != 'ghcr.io/devantler-tech/platform-longhorn-fio' &&
+          !image.startsWith('ghcr.io/devantler-tech/platform-longhorn-fio:') &&
+          !image.startsWith('ghcr.io/devantler-tech/platform-longhorn-fio@') &&
           image != 'ghcr.io/devantler-tech/platform-kubescape-storage' &&
           !image.startsWith('ghcr.io/devantler-tech/platform-kubescape-storage:') &&
           !image.startsWith('ghcr.io/devantler-tech/platform-kubescape-storage@') &&
@@ -315,16 +349,17 @@ spec:
           image != 'ghcr.io/devantler-tech/platform-mail-submission' &&
           !image.startsWith('ghcr.io/devantler-tech/platform-mail-submission:') &&
           !image.startsWith('ghcr.io/devantler-tech/platform-mail-submission@') &&
+          image != 'ghcr.io/devantler-tech/platform-alert-publisher' &&
+          !image.startsWith('ghcr.io/devantler-tech/platform-alert-publisher:') &&
+          !image.startsWith('ghcr.io/devantler-tech/platform-alert-publisher@') &&
           image != 'ghcr.io/devantler-tech/ksail-analysis-runner' &&
           !image.startsWith('ghcr.io/devantler-tech/ksail-analysis-runner:') &&
           !image.startsWith('ghcr.io/devantler-tech/ksail-analysis-runner@'))
         .map(image, verifyImageSignatures(image, [attestors.publishapp]))
         .all(e, e > 0)
       message: >-
-        first-party app image is not signed by the publish-app release
-        pipeline at an explicitly approved maintained revision, nor by a
-        first-party repository's own release workflow on a release tag
-        (keyless cosign)
+        first-party app image is not signed by its first-party repository's
+        own release workflow on a release tag (keyless cosign)
     - expression: |-
         (images.containers + images.initContainers + images.ephemeralContainers)
         .filter(image,
@@ -364,6 +399,16 @@ spec:
     - expression: |-
         (images.containers + images.initContainers + images.ephemeralContainers)
         .filter(image,
+          image == 'ghcr.io/devantler-tech/platform-kagent-controller' ||
+          image.startsWith('ghcr.io/devantler-tech/platform-kagent-controller:') ||
+          image.startsWith('ghcr.io/devantler-tech/platform-kagent-controller@'))
+        .map(image, verifyImageSignatures(image, [attestors.publishkagentcontroller]))
+        .all(e, e > 0)
+      message: >-
+        kagent controller image requires its dedicated main-branch signature
+    - expression: |-
+        (images.containers + images.initContainers + images.ephemeralContainers)
+        .filter(image,
           image == 'ghcr.io/devantler-tech/platform-mail-submission' ||
           image.startsWith('ghcr.io/devantler-tech/platform-mail-submission:') ||
           image.startsWith('ghcr.io/devantler-tech/platform-mail-submission@'))
@@ -372,6 +417,15 @@ spec:
       message: >-
         automated mail sender image is not signed by its main-only publisher;
         other first-party images retain their existing signer.
+    - expression: |-
+        (images.containers + images.initContainers + images.ephemeralContainers)
+        .filter(image,
+          image == 'ghcr.io/devantler-tech/platform-alert-publisher' ||
+          image.startsWith('ghcr.io/devantler-tech/platform-alert-publisher:') ||
+          image.startsWith('ghcr.io/devantler-tech/platform-alert-publisher@'))
+        .map(image, verifyImageSignatures(image, [attestors.publishalertpublisher]))
+        .all(e, e > 0)
+      message: The mail alert publisher image must be signed by its dedicated main-branch workflow.
     - expression: |-
         (images.containers + images.initContainers + images.ephemeralContainers)
         .filter(image,
@@ -441,6 +495,17 @@ spec:
     - expression: |-
         (images.containers + images.initContainers + images.ephemeralContainers)
         .filter(image,
+          image == 'ghcr.io/devantler-tech/platform-longhorn-fio' ||
+          image.startsWith('ghcr.io/devantler-tech/platform-longhorn-fio:') ||
+          image.startsWith('ghcr.io/devantler-tech/platform-longhorn-fio@'))
+        .map(image, verifyImageSignatures(image, [attestors.publishlonghornfio]))
+        .all(e, e > 0)
+      message: >-
+        The Longhorn benchmark image must be signed by its dedicated
+        main-branch publisher.
+    - expression: |-
+        (images.containers + images.initContainers + images.ephemeralContainers)
+        .filter(image,
           image == 'ghcr.io/devantler-tech/ksail-analysis-runner' ||
           image.startsWith('ghcr.io/devantler-tech/ksail-analysis-runner:') ||
           image.startsWith('ghcr.io/devantler-tech/ksail-analysis-runner@'))
@@ -498,11 +563,20 @@ spec:
         repository's dedicated main-branch publisher (keyless cosign)
     - expression: |-
         (images.containers + images.initContainers + images.ephemeralContainers)
-        .filter(image, image.startsWith('ghcr.io/devantler-tech/provider-upjet-'))
+        .filter(image, image.startsWith('ghcr.io/devantler-tech/provider-upjet-') ||
+          image == 'ghcr.io/devantler-tech/provider-umami' ||
+          image.startsWith('ghcr.io/devantler-tech/provider-umami:') ||
+          image.startsWith('ghcr.io/devantler-tech/provider-umami@') ||
+          image == 'ghcr.io/devantler-tech/provider-healthchecks' ||
+          image.startsWith('ghcr.io/devantler-tech/provider-healthchecks:') ||
+          image.startsWith('ghcr.io/devantler-tech/provider-healthchecks@') ||
+          image == 'ghcr.io/devantler-tech/provider-anthropic' ||
+          image.startsWith('ghcr.io/devantler-tech/provider-anthropic:') ||
+          image.startsWith('ghcr.io/devantler-tech/provider-anthropic@'))
         .map(image, verifyImageSignatures(image, [attestors.publishprovider]))
         .all(e, e > 0)
       message: >-
-        provider-upjet package image is not signed by its repo's
+        Crossplane provider package image is not signed by its repo's
         publish-provider-package workflow from a release tag (keyless cosign)
     - expression: |-
         (images.containers + images.initContainers + images.ephemeralContainers)

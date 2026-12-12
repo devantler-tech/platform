@@ -1,19 +1,28 @@
 package preparation_test
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 func TestClientIdentityBundleReplacesUntrustedForwardingHeaders(t *testing.T) {
-	objects := render(t, "k8s/bases/apps/private-mail-client-identity")
+	objects := render(t, "k8s/bases/apps/mail/client-identity/direct")
 	route := object(t, objects, "HTTPRoute", "private-mail")
 	annotations := mapping(t, mapping(t, route["metadata"])["annotations"])
 	if annotations["external-dns.kubernetes.io/cloudflare-proxied"] != "false" {
 		t.Fatal("the Email opt-in must select its directly reachable origin rather than a shared HTTP proxy")
 	}
 	rules := sequence(t, mapping(t, route["spec"])["rules"])
-	if len(rules) != 1 {
-		t.Fatal("client identity must cover the entire administration route")
+	if len(rules) != 3 || !reflect.DeepEqual(mapping(t, rules[2])["backendRefs"], signOnBackend) {
+		t.Fatal("client identity must cover every rule that reaches the administration service")
 	}
-	rule := mapping(t, rules[0])
+	for _, value := range rules[:2] {
+		checkDirectClientIdentity(t, mapping(t, value))
+	}
+}
+
+func checkDirectClientIdentity(t *testing.T, rule map[string]any) {
+	t.Helper()
 	filters := sequence(t, rule["filters"])
 	if len(filters) != 2 {
 		t.Fatal("expected the existing response policy and one client identity policy")
@@ -22,8 +31,10 @@ func TestClientIdentityBundleReplacesUntrustedForwardingHeaders(t *testing.T) {
 	if response["type"] != "ResponseHeaderModifier" {
 		t.Fatal("client identity must preserve the existing response security policy")
 	}
+	// The same filter also carries the CORS headers for Bulwark's origin,
+	// which TestAdministrationRouteAllowsOnlyBulwarkOrigin pins.
 	responseSet := sequence(t, mapping(t, response["responseHeaderModifier"])["set"])
-	if len(responseSet) != 1 || mapping(t, responseSet[0])["name"] != "Strict-Transport-Security" || mapping(t, responseSet[0])["value"] != "max-age=63072000; includeSubDomains; preload" {
+	if mapping(t, responseSet[0])["name"] != "Strict-Transport-Security" || mapping(t, responseSet[0])["value"] != "max-age=63072000; includeSubDomains; preload" {
 		t.Fatal("client identity must preserve strict transport security")
 	}
 	filter := mapping(t, filters[1])
@@ -66,7 +77,7 @@ func TestProductionRouteCarriesGatewayClientIdentity(t *testing.T) {
 			}
 		}
 	}
-	if modifiers != 1 {
-		t.Fatalf("production must set the client address header exactly once, got %d filters", modifiers)
+	if modifiers != 2 {
+		t.Fatalf("production must set the client address header once for each direct rule, got %d filters", modifiers)
 	}
 }

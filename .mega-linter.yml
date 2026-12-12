@@ -64,11 +64,11 @@ BASH_SHFMT_ARGUMENTS:
   # written. Without it shfmt de-indents them and CI commits the reflow.
   - -ci
 
-# These two files are sourced libraries, not executable entry points. MegaLinter
-# 10 selects all .sh files even without a shebang. Only its execute-bit check is
-# scoped off these exact paths; ShellCheck and formatting still inspect them.
-# guard-test-script-exec-bit.sh checks both this boundary and their tracked modes.
-BASH_EXEC_FILTER_REGEX_EXCLUDE: '(^|/)scripts/(cosign-failure-lib|publish-workflow-approved-revisions\.lib)\.sh$'
+# This file is a sourced library, not an executable entry point. MegaLinter 10
+# selects all .sh files even without a shebang. Only its execute-bit check is
+# scoped off this exact path; ShellCheck and formatting still inspect it.
+# guard-test-script-exec-bit.sh checks both this boundary and its tracked mode.
+BASH_EXEC_FILTER_REGEX_EXCLUDE: '(^|/)scripts/cosign-failure-lib\.sh$'
 
 DISABLE_LINTERS:
   # gitleaks is deprecated in MegaLinter's own descriptor, which recommends exactly this entry and
@@ -363,10 +363,7 @@ MARKDOWN_MARKDOWNLINT_FILTER_REGEX_EXCLUDE: (\.agents/.*|scripts/validate-eks-ci
 #     with `diff -u`, so prettier's layout fails the test that owns them.
 #   * scripts/validate-feature-flags/schema/ holds upstream flagd schemas whose sha256 the README
 #     records; reformatting them breaks that provenance.
-#   * scripts/diagnose-email-startup/testdata/ holds compact JSON captured from a real Stalwart store.
-#     access_test.go builds its negative controls by replacing exact compact substrings such as
-#     `"total":1`, so prettier's `"total": 1` layout would fail those controls.
-JSON_PRETTIER_FILTER_REGEX_EXCLUDE: (schemas/.*\.json|tests/chart-rendered-rbac-policy/.*\.json|scripts/validate-feature-flags/schema/.*\.json|scripts/diagnose-email-startup/testdata/.*\.json)
+JSON_PRETTIER_FILTER_REGEX_EXCLUDE: (schemas/.*\.json|tests/chart-rendered-rbac-policy/.*\.json|scripts/validate-feature-flags/schema/.*\.json)
 
 # The only HTML file here is a byte-exact copy of the released Hubble UI v0.13.6 entry point, which
 # check-hubble-ui-streaming's regression test reads and requires unaltered, minifier output included.

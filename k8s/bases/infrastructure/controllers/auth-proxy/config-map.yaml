@@ -97,6 +97,28 @@ data:
           rule: "Host(`data-products.${domain}`)"
           entryPoints: ["web"]
           service: data-products
+        # Bulwark, the company webmail. Prod-only (it ships only via the hetzner
+        # overlay), so this router is inert on local/CI. Bulwark derives its
+        # cookies' Secure flag and its HSTS from X-Forwarded-Proto, so it needs
+        # the real scheme.
+        bulwark:
+          rule: "Host(`mail.${domain}`)"
+          entryPoints: ["web"]
+          middlewares: ["forwarded-proto-https"]
+          service: bulwark
+        # The mail server's own pages: sign-in, device sign-in, account and
+        # administration, with the API they call. The /ui-* style sheet and script
+        # and /auth/logout belong to the pages of the 1.x server. What mail apps and
+        # programs call never comes here: the HTTPRoute sends it straight to the
+        # server.
+        # Every request from here reaches the server as one client address, and
+        # the server limits and bans by address, so a path that is not one of
+        # its pages stops here with Traefik's 404. Prod-only, so this router is
+        # inert on local/CI.
+        stalwart:
+          rule: "Host(`stalwart.${domain}`) && PathRegexp(`^/((login|device|account|admin|api)(/.*)?|ui-[0-9a-f]+[.](css|js)|auth/logout)?$`)"
+          entryPoints: ["web"]
+          service: private-mail
       middlewares:
         longhorn-read-only-headers:
           headers:
@@ -108,9 +130,10 @@ data:
         # entryPoint is plaintext (:8080) because TLS is terminated out at the
         # Gateway -- so an app that trusts the header would otherwise be told
         # every request arrived over http. Attach it only to routers whose app
-        # builds absolute URLs from the request; apps given an explicit public
-        # hostname (actual-budget's ACTUAL_OPENID_SERVER_HOSTNAME) do not need
-        # it and are deliberately left alone.
+        # builds absolute URLs from the request, or derives cookie security or
+        # HSTS from its scheme (Bulwark). Apps given an explicit public hostname
+        # (actual-budget's ACTUAL_OPENID_SERVER_HOSTNAME) do not need it and are
+        # deliberately left alone.
         forwarded-proto-https:
           headers:
             customRequestHeaders:
@@ -165,3 +188,14 @@ data:
           loadBalancer:
             servers:
               - url: "http://data-product-controller.data-product-controller.svc.cluster.local:80"
+        # Bulwark (Service bulwark :80 -> pod :3000). Prod-only and inert on local.
+        bulwark:
+          loadBalancer:
+            servers:
+              - url: "http://bulwark.bulwark.svc.cluster.local:80"
+        # The mail server (Service private-mail :8080 -> its client proxy :8081).
+        # Prod-only and inert on local.
+        private-mail:
+          loadBalancer:
+            servers:
+              - url: "http://private-mail.private-mail.svc.cluster.local:8080"

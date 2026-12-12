@@ -59,6 +59,8 @@ func veleroReadResource(kind string) string {
 		return "podvolumebackups.velero.io"
 	case "DataDownload":
 		return "datadownloads.velero.io"
+	case "Schedule":
+		return "schedules.velero.io"
 	case "BackupStorageLocation":
 		return "backupstoragelocations.velero.io"
 	case "BackupRepository":
@@ -71,6 +73,7 @@ func veleroReadResource(kind string) string {
 type recoveryDriver struct {
 	i                          invocation
 	k                          kubernetes
+	env                        func(string) string
 	refs                       map[string]ownedReference
 	uncertain                  bool
 	started                    bool
@@ -81,8 +84,13 @@ type recoveryDriver struct {
 	source                     sourceIdentity
 	namespacePolicies          map[string]namespacePolicy
 	completeNamespaceInventory func(context.Context) error
-	// protection is set only for disposal of a retained copy; see verifyProtection.
-	protection protectionPoint
+	// created holds the UID of every object this invocation created, including
+	// those it has since removed, so reports about them stay attributable.
+	created map[string]bool
+	// verdicts are the closed census results of a verified restore.
+	verdicts map[string]string
+	// What only a rehearsal uses: the image that migrates, and the storage it migrates to.
+	candidate, migratedVolume, migratedVolumeUID, migratedPVUID string
 }
 
 func (d *recoveryDriver) lookup(ctx context.Context, kind, name, ns string) (object, bool, error) {
@@ -146,7 +154,11 @@ func (d *recoveryDriver) create(ctx context.Context, o object) (ownedReference, 
 		return ref, errors.New("create-identity")
 	}
 	d.refs[ref.key()] = ref
-	if !admittedRecoveryObject(o, actual) {
+	if d.created == nil {
+		d.created = map[string]bool{}
+	}
+	d.created[ref.uid] = true
+	if !admittedRecoveryObject(o, actual) || unexcluded(o, actual) {
 		d.uncertain = true
 		return ref, errors.New("admission")
 	}

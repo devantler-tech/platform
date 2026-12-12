@@ -82,7 +82,7 @@ spec:
       SecretProjection:
         secretName: 'string | required=true minLength=1 maxLength=253 pattern="^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"'
         items: >-
-          []ProjectionItem | required=true minItems=1 maxItems=8 listType=atomic
+          []ProjectionItem | required=true minItems=1 maxItems=10 listType=atomic
           validation="self.all(x, self.filter(y, y.key == x.key).size() == 1 && self.filter(y, y.path == x.path).size() == 1)"
     spec:
       # App name — used verbatim as the Deployment/Service/HTTPRoute name AND as
@@ -117,15 +117,35 @@ spec:
       runAsGroup: integer | default=1000 minimum=1 maximum=2147483647
       readOnlyRootFilesystem: boolean | default=false
       # One same-namespace directory projection; no generic paths or modes.
-      secretProjections: '[]SecretProjection | default=[] maxItems=1 listType=atomic'
+      secretProjections: >-
+        []SecretProjection | default=[] maxItems=1 listType=atomic
+        validation="self.all(p, size(p.items) <= 8 ||
+          (p.secretName == 'business-site-runtime' && size(p.items) == 10 &&
+          p.items.exists(i, i.key == 'portal-company-stripe-key' && i.path == 'portal-company-stripe-key') &&
+          p.items.exists(i, i.key == 'portal-company-stripe-webhook-secret' && i.path == 'portal-company-stripe-webhook-secret')))"
   resources:
     - id: deployment
+      # The instance is Ready only once the rollout has finished with every
+      # replica available (#6634). Flux `wait` reads the instance's Ready
+      # condition, so a crash-looping WebApp fails its Kustomization and the
+      # deploy gate. All four checks mirror kstatus's Deployment rule: with
+      # maxUnavailable 0 a failed rollout keeps the old Pods available, and
+      # only the extra replica in status.replicas tells it from a finished one.
+      # Absent counters read as 0, so replicas 0 is Ready once scaled down.
+      readyWhen:
+        - ${deployment.status.?observedGeneration.orValue(0) >= deployment.metadata.generation}
+        - ${deployment.status.?replicas.orValue(0) == deployment.spec.replicas}
+        - ${deployment.status.?updatedReplicas.orValue(0) == deployment.spec.replicas}
+        - ${deployment.status.?availableReplicas.orValue(0) == deployment.spec.replicas}
       template:
         apiVersion: apps/v1
         kind: Deployment
         metadata:
           name: ${schema.spec.name}
           namespace: ${schema.spec.name}
+          annotations:
+            # Startup-only inputs need a new process after their Secret changes.
+            reloader.stakater.com/auto: '${schema.spec.secretProjections.size() > 0 ? "true" : "false"}'
           labels:
             app.kubernetes.io/name: ${schema.spec.name}
             app.kubernetes.io/managed-by: ksail
@@ -145,6 +165,9 @@ spec:
               maxUnavailable: 0
           template:
             metadata:
+              # Also roll existing input consumers when installing the watcher:
+              # the first Secret update may arrive before its annotation does.
+              annotations: '${schema.spec.secretProjections.size() > 0 ? {"platform.devantler.tech/input-reloader": "v1"} : {}}'
               labels:
                 app.kubernetes.io/name: ${schema.spec.name}
                 app.kubernetes.io/managed-by: ksail
@@ -233,6 +256,11 @@ spec:
               targetPort: ${schema.spec.port}
               protocol: TCP
     - id: httpRoute
+      # The reserved preview uses the platform's authenticated proxy. Admission
+      # makes the target namespace immutable, so the route is never pruned from
+      # a live parent when its configuration changes.
+      includeWhen:
+        - ${schema.spec.name != 'business-site-dev'}
       template:
         apiVersion: gateway.networking.k8s.io/v1
         kind: HTTPRoute

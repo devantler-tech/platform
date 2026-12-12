@@ -1,0 +1,17 @@
+# The auth-proxy forwards mail.${domain} here once oauth2-proxy has signed the
+# user in; the network policy admits only its pods.
+apiVersion: v1
+kind: Service
+metadata:
+  name: bulwark
+  namespace: bulwark
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: bulwark
+    app.kubernetes.io/instance: bulwark
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP

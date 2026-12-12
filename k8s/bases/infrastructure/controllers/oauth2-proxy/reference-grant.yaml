@@ -15,6 +15,12 @@ spec:
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
       namespace: actual-budget
+    # The webmail HTTPRoute (bulwark) backends to the oauth2-proxy Service for
+    # SSO. Prod-only (Bulwark ships only via the hetzner overlay); inert on
+    # local/CI where the bulwark namespace has no HTTPRoute.
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: bulwark
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
       namespace: homepage
@@ -46,6 +52,13 @@ spec:
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
       namespace: policy-reporter
+    # The mail server's HTTPRoute (private-mail) backends to the oauth2-proxy
+    # Service for its web pages; what mail apps call goes straight to the server.
+    # Prod-only (the mail server ships only via the hetzner overlay); inert on
+    # local/CI where the private-mail namespace has no HTTPRoute.
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: private-mail
     # The Umami browser route is SSO-protected; its separate Flagger route
     # continues to send only tracker collection paths directly to the app.
     - group: gateway.networking.k8s.io

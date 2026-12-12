@@ -45,7 +45,7 @@ jobs:
       contents: read
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -71,7 +71,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 1.26.11
           cache: false
@@ -100,7 +100,7 @@ jobs:
           # The agent replaces this module with the copy beside it: the release does not build on the fixed OTLP log API.
           git -C ../cluster-agent apply "${CLUSTER_AGENT_PATCH}"
           git diff --check
-          go test -tags slicelabels ./ebpftracer ./node ./logs
+          go test -tags slicelabels ./containers ./ebpftracer ./node ./logs
           # The agent still reads Prometheus labels as a slice, which newer releases put behind this tag.
           CGO_ENABLED=1 go build -mod=readonly -tags slicelabels \
             -ldflags "-extldflags='-Wl,-z,lazy' -X 'github.com/coroot/coroot-node-agent/flags.Version=${VERSION}'" \
@@ -144,7 +144,7 @@ jobs:
       id-token: write
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -170,7 +170,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 1.26.11
           cache: false
@@ -235,7 +235,7 @@ jobs:
             io.devantler.coroot-node-agent.upstream-revision=${{ env.COROOT_NODE_AGENT_SOURCE_COMMIT }}
 
       - name: Set up Cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign and verify published digest
         env:

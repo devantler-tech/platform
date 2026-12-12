@@ -2,6 +2,8 @@
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/kyverno-auth-reviews.XXXXXX")"
 trap 'rm -rf -- "${scratch}"' EXIT
 release="${root_dir}/k8s/bases/infrastructure/controllers/kyverno/helm-release.yaml"
@@ -12,8 +14,9 @@ chart_url="$(yq -r '.spec.url' "${repository}")"
 yq -o yaml '.spec.values' "${release}" >"${scratch}/values.yaml"
 yq 'del(.config.matchConditions)' "${scratch}/values.yaml" >"${scratch}/before.yaml"
 
+helm_pull "${chart}" --repo "${chart_url}" --version "${version}" --destination "${scratch}" >/dev/null
 for variant in values before; do
-  helm template kyverno "${chart}" --repo "${chart_url}" --version "${version}" \
+  helm template kyverno "${scratch}/${chart}-${version}.tgz" \
     --namespace kyverno --values "${scratch}/${variant}.yaml" >"${scratch}/${variant}-rendered.yaml"
   yq ea -N -r 'select(.kind == "ConfigMap" and .metadata.name == "kyverno") | .data | to_json' \
     "${scratch}/${variant}-rendered.yaml" | jq -S . >"${scratch}/${variant}-config.json"

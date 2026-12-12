@@ -140,6 +140,29 @@ func receivingObjects(methods [][]json.RawMessage, object, tag string) ([]map[st
 	return get.List, nil
 }
 
+// receivingAliasesWithin reports whether every alias the maintainer's account
+// already holds is one the configuration wants, in exactly the desired form:
+// on the mailbox domain, enabled and undescribed. The plan then sets the
+// complete desired set, so an approved set can grow (for example when the
+// maintainer adds an address to the OpenBao list) and is read back exactly. A
+// live alias outside the desired set would be dropped, so it is still refused.
+func receivingAliasesWithin(existing []receivingAlias, desired []string, domain, enabledField string) bool {
+	want, err := canonicalReceivingAliasesFor(receivingAliasesFor(desired, domain, enabledField), enabledField)
+	if err != nil {
+		return false
+	}
+	allowed := make(map[receivingAlias]bool, len(want))
+	for _, alias := range want {
+		allowed[alias] = true
+	}
+	for _, alias := range existing {
+		if !allowed[alias] {
+			return false
+		}
+	}
+	return true
+}
+
 // This is called on the fresh census from the exclusively owned recovery
 // child, before the first native apply. A standalone plan is only a snapshot;
 // the native CLI offers no plan-level revision/ifInState precondition.
@@ -148,7 +171,18 @@ func validateRecipientOwnership(raw []byte, v inputs) error {
 	if err != nil {
 		return err
 	}
-	if v.MaintainerAliases == nil {
+	managed := map[string][]string{}
+	if v.MaintainerAliases != nil {
+		managed[v.Maintainer] = v.MaintainerAliases
+	}
+	if v.AgentAliases != nil || v.AgentPreviousName != "" {
+		managed[v.Agent] = v.AgentAliases
+	}
+	if v.AgentPreviousName != "" {
+		// The previous account may already own the new primary address as an alias.
+		managed[v.AgentPreviousName] = []string{v.Agent}
+	}
+	if len(managed) == 0 {
 		return nil
 	}
 	var response struct {
@@ -183,11 +217,14 @@ func validateRecipientOwnership(raw []byte, v inputs) error {
 			}
 		}
 	}
-	wanted := map[string]bool{v.Maintainer: true}
-	for _, name := range v.MaintainerAliases {
+	wanted := map[string]bool{}
+	for name, aliases := range managed {
 		wanted[name] = true
+		for _, alias := range aliases {
+			wanted[alias] = true
+		}
 	}
-	maintainerSeen := false
+	retainedAccounts := map[string]bool{}
 	for i, object := range []string{"Account", "MailingList"} {
 		objects, err := receivingObjects(response.Methods[9+i*2:11+i*2], object, []string{"accounts", "mailing-lists"}[i])
 		if err != nil {
@@ -210,11 +247,13 @@ func validateRecipientOwnership(raw []byte, v inputs) error {
 					return errConfiguration
 				}
 			}
-			retained := target != "" && domain == target && strings.EqualFold(name, v.Maintainer)
-			if retained && (object != "Account" || name != v.Maintainer || owner["@type"] != "User" || maintainerSeen) {
+			canonicalName := strings.ToLower(name)
+			desiredAliases, configured := managed[canonicalName]
+			retained := target != "" && domain == target && configured
+			if retained && (object != "Account" || name != canonicalName || owner["@type"] != "User" || retainedAccounts[name]) {
 				return errConfiguration
 			}
-			if target != "" && domain == target && wanted[strings.ToLower(name)] && !retained {
+			if target != "" && domain == target && wanted[canonicalName] && !retained {
 				return errConfiguration
 			}
 			aliases, err := canonicalReceivingAliasesFor(owner["aliases"], profile.aliasEnabled)
@@ -222,8 +261,8 @@ func validateRecipientOwnership(raw []byte, v inputs) error {
 				return errConfiguration
 			}
 			if retained {
-				maintainerSeen = true
-				if len(aliases) > 0 && !receivingAliasesMatch(receivingAliasesFor(v.MaintainerAliases, target, profile.aliasEnabled), owner["aliases"]) {
+				retainedAccounts[name] = true
+				if len(aliases) > 0 && !receivingAliasesWithin(aliases, desiredAliases, target, profile.aliasEnabled) {
 					return errConfiguration
 				}
 			} else {
@@ -234,6 +273,9 @@ func validateRecipientOwnership(raw []byte, v inputs) error {
 				}
 			}
 		}
+	}
+	if retainedAccounts[v.Agent] && retainedAccounts[v.AgentPreviousName] {
+		return errConfiguration
 	}
 	return nil
 }

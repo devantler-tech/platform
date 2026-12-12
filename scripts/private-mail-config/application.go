@@ -132,11 +132,32 @@ func validateApplicationsFor(methods [][]json.RawMessage, version string) error 
 	if err != nil {
 		return errConfiguration
 	}
-	if app.ID == "" || app.ID != query.IDs[0] || app.Description != "Stalwart Web Interface" || !enabled || !reflect.DeepEqual(app.Prefixes, map[string]bool{"/admin": true, "/account": true}) || !bytes.Equal(bytes.TrimSpace(app.Unpack), []byte("null")) || !bytes.Equal(bytes.TrimSpace(app.OAuth), []byte("null")) {
+	var oauthClientID *string
+	if json.Unmarshal(app.OAuth, &oauthClientID) != nil || (oauthClientID != nil && (!profile.v1 || *oauthClientID != nativeOIDCClientID)) {
+		return errConfiguration
+	}
+	if app.ID == "" || app.ID != query.IDs[0] || app.Description != "Stalwart Web Interface" || !enabled || !reflect.DeepEqual(app.Prefixes, map[string]bool{"/admin": true, "/account": true}) || !bytes.Equal(bytes.TrimSpace(app.Unpack), []byte("null")) {
 		return errConfiguration
 	}
 	if app.Resource != factoryResource && app.Resource != "file://"+legacyApplicationAssetPath && !administrationAssetURI.MatchString(app.Resource) {
 		return errConfiguration
 	}
 	return nil
+}
+
+// observesNativeOIDC reads the managed application's client from a validated
+// inventory. Local replay clears the old explicit scopes when restoring local
+// sign-in after the dedicated external client has been used.
+func observesNativeOIDC(raw []byte) bool {
+	var response struct {
+		Methods [][]json.RawMessage `json:"methodResponses"`
+	}
+	var applications struct {
+		List []struct {
+			ClientID string `json:"oauthClientId"`
+		} `json:"list"`
+	}
+	return json.Unmarshal(raw, &response) == nil && len(response.Methods) > 8 && len(response.Methods[8]) == 3 &&
+		json.Unmarshal(response.Methods[8][1], &applications) == nil && len(applications.List) == 1 &&
+		applications.List[0].ClientID == nativeOIDCClientID
 }

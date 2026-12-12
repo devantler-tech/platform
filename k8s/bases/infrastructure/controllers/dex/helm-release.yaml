@@ -37,8 +37,14 @@ spec:
     podSecurityContext:
       runAsUser: 65534
       runAsGroup: 65534
+      seccompProfile:
+        type: RuntimeDefault
     securityContext:
       runAsUser: 65534
+      runAsNonRoot: true
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: [ALL]
     podDisruptionBudget:
       enabled: true
       # Drain-safe PDB pattern (#1880/#1882): maxUnavailable: 1 never deadlocks
@@ -178,10 +184,14 @@ spec:
             - "https://ksail.${domain}:443/oauth2/callback"
             - "https://longhorn.${domain}/oauth2/callback"
             - "https://longhorn.${domain}:443/oauth2/callback"
+            - "https://mail.${domain}/oauth2/callback"
+            - "https://mail.${domain}:443/oauth2/callback"
             - "https://observability.${domain}/oauth2/callback"
             - "https://observability.${domain}:443/oauth2/callback"
             - "https://policy-reporter.${domain}/oauth2/callback"
             - "https://policy-reporter.${domain}:443/oauth2/callback"
+            - "https://stalwart.${domain}/oauth2/callback"
+            - "https://stalwart.${domain}:443/oauth2/callback"
             - "https://vault.${domain}/oauth2/callback"
             - "https://vault.${domain}:443/oauth2/callback"
             # actual-budget (sync-server) hardcodes its OIDC callback path as

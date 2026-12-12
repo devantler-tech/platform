@@ -26,7 +26,8 @@ func TestListRequiresCompleteDistinctResourceIdentities(t *testing.T) {
 func rawFixture() (object, object) {
 	raw := object{"metadata": object{"id": "r-longhorn"}, "spec": object{
 		"phase": "ready", "type": "partition", "size": float64(96 * 1024 * 1024 * 1024),
-		"location": "/dev/sda6", "mountLocation": "/dev/dm-2", "parentLocation": "/dev/sda",
+		"partitionUUID": "12345678-1234-4234-8234-000000000078",
+		"location":      "/dev/sda6", "mountLocation": "/dev/dm-2", "parentLocation": "/dev/sda",
 		"encryptionProvider": "luks2", "configuredEncryptionKeys": []any{"nodeID"}, "encryptionLockedToState": true,
 	}}
 	ephemeral := object{"metadata": object{"id": "EPHEMERAL"}, "spec": object{
@@ -39,7 +40,7 @@ func rawFixture() (object, object) {
 
 func TestResetRequiresNewEncryptedPartitionLayout(t *testing.T) {
 	raw, ephemeral := rawFixture()
-	if err := verifyResetLayout(raw, ephemeral, "old-ephemeral"); err != nil {
+	if err := verifyResetLayout(raw, ephemeral, "old-ephemeral", text(ephemeral, "spec", "uuid")); err != nil {
 		t.Fatal(err)
 	}
 	for name, mutate := range map[string]func(object, object){
@@ -56,7 +57,7 @@ func TestResetRequiresNewEncryptedPartitionLayout(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r, e := rawFixture()
 			mutate(r, e)
-			if err := verifyResetLayout(r, e, "old-ephemeral"); err == nil {
+			if err := verifyResetLayout(r, e, "old-ephemeral", text(e, "spec", "uuid")); err == nil {
 				t.Fatal("unsafe rebuilt layout accepted")
 			}
 		})
@@ -69,7 +70,7 @@ func TestFreshLargerMigrationWorkerRetainsExtraRootCapacity(t *testing.T) {
 	if err := verifyEncryptedLocalLayout(r, e); err != nil {
 		t.Fatal("fresh larger worker layout rejected:", err)
 	}
-	if err := verifyResetLayout(r, e, "old-root"); err == nil {
+	if err := verifyResetLayout(r, e, "old-root", text(e, "spec", "uuid")); err == nil {
 		t.Fatal("larger migration-worker geometry weakened the permanent-worker reset proof")
 	}
 }

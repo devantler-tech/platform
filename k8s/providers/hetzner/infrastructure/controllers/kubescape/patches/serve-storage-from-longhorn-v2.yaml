@@ -1,0 +1,28 @@
+# Serve Kubescape's scan store from its Longhorn V2 claim (#5582). The chart's
+# own V1 claim still exists, unused: it is the rollback copy until its removal
+# is approved.
+#
+# Removing this entry serves the V1 claim again, which holds the scans as they
+# were on 2026-11-30. Anything saved since then stays on the V2 claim.
+- op: add
+  path: /spec/postRenderers/-
+  value:
+    kustomize:
+      patches:
+        - target:
+            group: apps
+            version: v1
+            kind: Deployment
+            name: ^storage$
+          patch: |-
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: storage
+            spec:
+              template:
+                spec:
+                  volumes:
+                    - name: data
+                      persistentVolumeClaim:
+                        claimName: kubescape-storage-v2

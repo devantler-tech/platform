@@ -41,12 +41,12 @@ jobs:
           persist-credentials: false
 
       - name: Set up the repository Go version
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
 
-      - name: Install the repository-approved Kubernetes reader
+      - name: Install the repository-approved Kubernetes reader and age
         shell: bash
         run: |
           set -euo pipefail
@@ -56,6 +56,15 @@ jobs:
           printf '%s  %s\n' 1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82 "$kubectl_path" | sha256sum --check
           mkdir -p "$RUNNER_TEMP/openbao-recovery-tools"
           install -m 0755 "$kubectl_path" "$RUNNER_TEMP/openbao-recovery-tools/kubectl"
+          # age opens the locked copy of the unseal key and root token.
+          age_archive="$RUNNER_TEMP/openbao-recovery-age.tar.gz"
+          curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-redirs 3 --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 \
+            https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz -o "$age_archive"
+          printf '%s  %s\n' cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10 "$age_archive" | sha256sum --check
+          tar -xzf "$age_archive" -C "$RUNNER_TEMP" age/age age/age-keygen
+          install -m 0755 "$RUNNER_TEMP/age/age" "$RUNNER_TEMP/openbao-recovery-tools/age"
+          install -m 0755 "$RUNNER_TEMP/age/age-keygen" "$RUNNER_TEMP/openbao-recovery-tools/age-keygen"
+          aws --version >/dev/null
           printf '%s\n' "$RUNNER_TEMP/openbao-recovery-tools" >> "$GITHUB_PATH"
           CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/openbao-recovery-tools/verifier" ./scripts/openbao-backup-recovery
 
@@ -64,6 +73,9 @@ jobs:
         env:
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
+          RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
+          OPENBAO_RECOVERY_AGE_KEY: ${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}
         run: |
           set +x
           set -euo pipefail
@@ -104,6 +116,16 @@ jobs:
             fail
           fi
           unset HCLOUD_TOKEN
+          stage=unseal-copy
+          # The newest locked copy of the root token and unseal key goes into
+          # the private handoff: collection reads the live records with the
+          # token, and the isolated restore unseals with the key.
+          if ! bash scripts/open-openbao-unseal-copy.sh "$proof_dir" "$(date -u +%Y%m%d-%H%M%S)" > "$proof_dir/unseal-copy-result" 2>"$proof_dir/unseal-copy.log"; then
+            grep -E '^OPENBAO_UNSEAL_COPY=UNVERIFIED stage=(input|configuration|workspace|recovery-key|list|select|download|open|shape|output)$' "$proof_dir/unseal-copy.log" >&2 || true
+            fail
+          fi
+          unset RECOVERY_R2_ACCESS_KEY_ID RECOVERY_R2_SECRET_ACCESS_KEY OPENBAO_RECOVERY_AGE_KEY
+          [[ $(cat "$proof_dir/unseal-copy-result") =~ ^OPENBAO_UNSEAL_COPY=OPENED\ object=openbao-unseal/[0-9]{8}-[0-9]{6}\.age$ ]] || fail
           stage=live-connection
           kubectl --context=admin@prod -n openbao port-forward --address=127.0.0.1 service/openbao-active 38200:8200 > "$proof_dir/forward.log" 2>&1 &
           forward_pid=$!
@@ -122,7 +144,7 @@ jobs:
           stage=collection
           if ! "$binary" collect-email > "$proof_dir/collection-result" 2>"$proof_dir/collection.log"; then
             # Raw diagnostics stay private; only these closed failure codes leave scratch storage.
-            grep -E '^OPENBAO_BACKUP_INPUTS=UNVERIFIED stage=(private-workspace|snapshot-job-read|snapshot-job-admission|live-health|deployment-inputs|backup-target|recovery-inputs|recovery-backup-read|recovery-backup-admission|recovery-key-download|live-records|snapshot-download|private-handoff|collection)$' "$proof_dir/collection.log" >&2 || true
+            grep -E '^OPENBAO_BACKUP_INPUTS=UNVERIFIED stage=(private-workspace|snapshot-job-read|snapshot-job-admission|live-health|deployment-inputs|backup-target|recovery-inputs|live-records|snapshot-download|private-handoff|collection)$' "$proof_dir/collection.log" >&2 || true
             fail
           fi
           [[ $(cat "$proof_dir/collection-result") == OPENBAO_BACKUP_INPUTS=PASS ]] || fail
@@ -142,5 +164,5 @@ jobs:
           fi
           stage=proof-format
           result=$(cat "$proof_dir/verification-result")
-          [[ "$result" == 'OPENBAO_BACKUP_RESTORE=PASS records=3 version=2.7.2' ]] || fail
+          [[ "$result" == 'OPENBAO_BACKUP_RESTORE=PASS records=3 version=2.7.3' ]] || fail
           printf '%s\n' "$result"

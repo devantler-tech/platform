@@ -21,11 +21,31 @@ type benchmarkRecoveryOwner struct {
 	Deletes                 map[string]benchmarkResource `json:",omitempty"`
 }
 
+func benchmarkRecoveryDeletionKind(kind string) bool {
+	switch kind {
+	case "Pod", "NetworkPolicy", "PersistentVolumeClaim", "StorageClass", "PersistentVolume", "LonghornVolume":
+		return true
+	default:
+		return false
+	}
+}
+
+func (r benchmarkRecord) mutationSource() string {
+	if r.Recovery != nil {
+		return r.Recovery.Source
+	}
+	return r.Source
+}
+
 var benchmarkRunPattern = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 var benchmarkSourcePattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 func validBenchmarkOwner(run, source string) bool {
-	if !benchmarkRunPattern.MatchString(run) || !benchmarkSourcePattern.MatchString(source) {
+	return benchmarkSourcePattern.MatchString(source) && validCanonicalRunID(run)
+}
+
+func validCanonicalRunID(run string) bool {
+	if !benchmarkRunPattern.MatchString(run) {
 		return false
 	}
 	_, err := strconv.ParseInt(run, 10, 64)
@@ -35,29 +55,45 @@ func validBenchmarkOwner(run, source string) bool {
 // Read the latest attempt, rather than attempt 1 alone: a completed first
 // attempt does not establish that a later retry has stopped using its objects.
 func benchmarkOwnerFinished(ctx context.Context, c client, run, source string) error {
+	_, err := readFinishedMigrationRun(ctx, c, run, source)
+	return err
+}
+
+type finishedMigrationRun struct {
+	ID         int64  `json:"id"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	Source     string `json:"head_sha"`
+	Branch     string `json:"head_branch"`
+	Event      string `json:"event"`
+	Attempt    uint64 `json:"run_attempt"`
+	Path       string `json:"path"`
+}
+
+func readFinishedMigrationRun(ctx context.Context, c client, run, source string) (finishedMigrationRun, error) {
+	return readFinishedMigrationRunAttempt(ctx, c, run, source, false)
+}
+
+func readFinishedMigrationRunAttempt(ctx context.Context, c client, run, source string, first bool) (finishedMigrationRun, error) {
 	if !validBenchmarkOwner(run, source) {
-		return errors.New("benchmark owner identity is invalid")
+		return finishedMigrationRun{}, errors.New("migration owner identity is invalid")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	raw, err := c.run(ctx, nil, "gh", "api", "repos/devantler-tech/platform/actions/runs/"+run)
-	if err != nil || ctx.Err() != nil || len(raw) > 1024*1024 || strictjson.Validate(raw, map[string][]string{"": {"id", "status", "head_sha", "head_branch", "event", "run_attempt", "path"}}) != nil {
-		return errors.New("latest benchmark owner attempt is unverified")
+	endpoint := "repos/devantler-tech/platform/actions/runs/" + run
+	if first {
+		endpoint += "/attempts/1"
 	}
-	var actual struct {
-		ID      int64  `json:"id"`
-		Status  string `json:"status"`
-		Source  string `json:"head_sha"`
-		Branch  string `json:"head_branch"`
-		Event   string `json:"event"`
-		Attempt uint64 `json:"run_attempt"`
-		Path    string `json:"path"`
+	raw, err := c.run(ctx, nil, "gh", "api", endpoint)
+	if err != nil || ctx.Err() != nil || len(raw) > 1024*1024 || strictjson.Validate(raw, map[string][]string{"": {"id", "status", "conclusion", "head_sha", "head_branch", "event", "run_attempt", "path"}}) != nil {
+		return finishedMigrationRun{}, errors.New("migration owner attempt is unverified")
 	}
+	var actual finishedMigrationRun
 	wantID, _ := strconv.ParseInt(run, 10, 64)
-	if json.Unmarshal(raw, &actual) != nil || actual.ID != wantID || actual.Status != "completed" || actual.Source != source || actual.Branch != "main" || actual.Event != "workflow_dispatch" || actual.Attempt == 0 || !reviewedWorkflowPath(actual.Path) {
-		return errors.New("benchmark owner is live, changed or outside the reviewed workflow")
+	if json.Unmarshal(raw, &actual) != nil || actual.ID != wantID || actual.Status != "completed" || actual.Source != source || actual.Branch != "main" || actual.Event != "workflow_dispatch" || actual.Attempt == 0 || (first && actual.Attempt != 1) || !reviewedWorkflowPath(actual.Path) {
+		return finishedMigrationRun{}, errors.New("migration owner is live, changed or outside the reviewed workflow")
 	}
-	return nil
+	return actual, nil
 }
 
 func claimBenchmarkRecovery(ctx context.Context, c client, phase, source, run string) (benchmarkRecord, error) {

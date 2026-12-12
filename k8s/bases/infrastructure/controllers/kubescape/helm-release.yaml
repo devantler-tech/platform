@@ -8,7 +8,12 @@ metadata:
     helm.toolkit.fluxcd.io/remediation: enabled
 spec:
   interval: 10m
-  timeout: 15m
+  # The node-agent DaemonSet is replaced one pod at a time, and each pod takes
+  # about 2.5 minutes to become Ready (the two-minute probe grace below plus
+  # startup and drain). Six workers, the most the cluster's node ceiling allows,
+  # take just over 15 minutes, so 15m timed the upgrade out.
+  # Stay below the 25m that prod's infrastructure-controllers Kustomization waits.
+  timeout: 22m
   chart:
     spec:
       chart: kubescape-operator
@@ -99,27 +104,10 @@ spec:
       # data only, so a regression cannot break scanning itself.
       vexGeneration: enable
       runtimeDetection: enable
-      # Enables Kubescape's risk-acceptance feature, so the operator/kubevuln process
-      # the in-cluster SecurityException / ClusterSecurityException CRDs
-      # (k8s/bases/infrastructure/cluster-security-exceptions/) and emit posture-exception
-      # match events (kubescape#2291). IMPORTANT: this flag alone does NOT make POSTURE
-      # exceptions apply — that needs THREE more things the chart (<= 1.40.2) does not give us:
-      #   (1) the posture scanner reads those CRDs via a CRD exceptions getter that only
-      #       exists in kubescape image >= v4.0.9 (kubescape#2291/#2322); chart 1.40.2 still
-      #       pins the scanner to v4.0.8 → see the `kubescape.image.tag` override below;
-      #   (2) that getter must LIST the CRDs at the apiVersion the chart serves — v4.0.9
-      #       hard-coded kubescape.io/v1 while the chart's CRDs serve ONLY v1beta1, so its
-      #       List() 404s and (being the secondary/merged source) is silently swallowed →
-      #       still zero exceptions. kubescape#2366 (image >= v4.0.10) switches the getter to
-      #       v1beta1, so the override below is at v4.0.10 for this reason; and
-      #   (3) the scanner ServiceAccount needs RBAC to `list` those CRDs, which NO chart
-      #       version grants it (only operator/kubevuln get it) → see `cluster-role.yaml`
-      #       + `cluster-role-binding.yaml`.
-      # Missing any one of the three → the scanner silently loads zero exceptions (its merged
-      # getter swallows the missing/forbidden/wrong-version CRD source and falls back to the
-      # offline = empty primary), so the dashboard reads "excluding 0 controls" even though
-      # the CRs are deployed and schema-valid. Exemptions stay a LAST RESORT behind real
-      # fixes — keep the cluster-security-exceptions set minimal and irreducible.
+      # Use the in-cluster SecurityException and ClusterSecurityException resources.
+      # The chart supplies a scanner that reads kubescape.io/v1beta1 and grants
+      # its ServiceAccount the read access it needs. Missing access can look like
+      # a successful scan with zero exceptions, so CI checks the rendered grant.
       riskAcceptance: enable
       # DISABLED deliberately — this flag does NOT mean "do not call the cloud",
       # it means "do not use the network at all", and the posture scanner needs
@@ -188,10 +176,11 @@ spec:
         # while preserving errors for containers that are still live. It also
         # builds against a patched inspektor-gadget fork whose container
         # collection owns each container's namespace descriptors exactly once
-        # (#6327). Re-evaluate this pin with each chart bump rather than letting
-        # the operand move independently of its CRDs.
+        # (#6327) and releases an ended container's volumes before they can be
+        # detached (#6912). Re-evaluate this pin with each chart bump rather than
+        # letting the operand move independently of its CRDs.
         repository: ghcr.io/devantler-tech/platform-kubescape-node-agent
-        tag: "v0.3.219-alerts.1-nsfd.1-2b5f60ee291c6292649a4f3dba31bcacba5aa6b6@sha256:b296541856c36514a3faeb58e43f4a26460b869c12953e6ddb95d2086db6bd59"
+        tag: "v0.3.219-alerts.1-nsfd.2-c7f1aacf1df4e20fd568426b2503915a08bfa342@sha256:3c48c3568adc0e14600757aa2e199281d09b6874000716f4445c0d94bf5ff329"
       config:
         hostSensor:
           enabled: true
@@ -210,32 +199,6 @@ spec:
         limits:
           memory: 1Gi
     kubescape:
-      image:
-        # The posture scanner applies the SecurityException / ClusterSecurityException CRDs
-        # via its CRD exceptions getter (added in kubescape v4.0.9, kubescape#2291 + #2322).
-        # Chart 1.40.2 pins the scanner to v4.0.8, which has NO such getter, so posture
-        # exceptions are silently ignored no matter how the CRs are authored or what RBAC
-        # exists. But v4.0.9's getter hard-coded the CRD apiVersion to kubescape.io/v1 while
-        # the chart serves ONLY kubescape.io/v1beta1 — so its List() 404s and, as the
-        # secondary/merged source, is silently swallowed → still ZERO exceptions applied
-        # (dashboard "excluding 0 controls"). kubescape#2366 (first shipped in image v4.0.10)
-        # switches the getter to v1beta1, so v4.0.10 is the first scanner that actually reads
-        # our CRs offline. Paired with `cluster-role.yaml` + `cluster-role-binding.yaml`,
-        # which grant the scanner SA the `list` RBAC the getter needs (the chart never grants
-        # it). The merged getter still swallows a missing-RBAC/CRD source, so this bump cannot
-        # break scans on its own. Drop this override + the reader RBAC once the chart grants
-        # the securityexceptions RBAC and selects a scanner >= v4.0.16. v4.0.12 carries
-        # kubescape#2556: without a configured SaaS backend, older images can auto-enable
-        # submission and abort on account-ID chmod before the in-cluster receiver persists
-        # posture results. It also ships the v0.13 CEL policy bundle, which lacks the
-        # ValidatingAdmissionPolicy for C-0262 and makes every full cluster scan abort after
-        # discovery. v4.0.13 refreshes that bundle to v0.14; v4.0.14 additionally fixes the
-        # scanner's concurrent CEL parameter lookup. v4.0.16 carries kubescape#4044: a later
-        # report replaces a control's stored aggregate status, so a stale "w/exceptions"
-        # marker clears once its last suppression is gone (#4523). Keep the non-root security context;
-        # the scanner fix makes chmod best-effort and preserves explicit local-only intent.
-        # (Same component-image-ahead-of-chart pattern as the nodeAgent override above.)
-        tag: v4.0.16
       # The daily posture scan is intentionally CPU-bursty. With the chart's
       # 600m:250m limit:request ratio, auto-vpa right-sized the live request to
       # 50m and therefore the limit to 120m. Coroot measured the scanner pinned
@@ -344,6 +307,21 @@ spec:
     # scans against their limit despite spare node capacity. A 20:1 ratio gives
     # one core at the 50m floor without raising the idle request (#4389).
     kubevuln:
+      image:
+        # Chart 1.42.0 defaults kubevuln to v0.3.578, which embeds dependency
+        # and Go toolchain releases with published advisory fixes (#5553).
+        # v0.3.585 carries kubescape/kubevuln#1245, which moves them to their
+        # fixed releases. The multi-arch digest below verifies with Sigstore
+        # keyless signing from Kubescape's shared release workflow, run for
+        # kubescape/kubevuln at the v0.3.585 tag commit. The official Go
+        # auditor finds no remaining advisory with a published fix in source or
+        # in either shipped binary (the HTTP service and the SBOM scanner); the
+        # one record without any fix is retained as residual risk, not
+        # suppressed. The same tag serves the sbom-scanner sidecar. Syft,
+        # Grype and stereoscope are unchanged from v0.3.578, so the storage
+        # compatibility build above is unaffected. Drop this override once the
+        # chart's own default reaches a release that passes the same audit.
+        tag: "v0.3.585@sha256:3b8cc0dcff9e4ee09e5a93b339e76e3751ec923f082c1764b3ec3c1e452137ee"
       resources:
         requests:
           cpu: 50m

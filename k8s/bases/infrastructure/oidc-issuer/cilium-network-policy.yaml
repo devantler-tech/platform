@@ -1,0 +1,30 @@
+# The proxy reaches only the API server, and only the Gateway reaches the proxy (http-route.yaml).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-oidc-issuer
+  namespace: oidc-issuer
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s:app.kubernetes.io/name: oidc-issuer
+      k8s:app.kubernetes.io/instance: oidc-issuer
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "8001"
+              protocol: TCP
+  egress:
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+            - port: "6443"
+              protocol: TCP

@@ -88,6 +88,47 @@ check unlabelled-mutated.yaml '.spec.securityContext.fsGroupChangePolicy' \
 check unlabelled-mutated.yaml '.spec.containers[0].securityContext.seLinuxOptions' \
   null "unlabelled namespace had seLinuxOptions injected"
 
+# The offline copy mounts the retained OpenBao claims read-only. Applying an
+# fsGroup can change filesystem ownership during mounting. The staging pod
+# and a copy-shaped pod with the wrong run still receive the normal defaults.
+check lh-openbao-copy-991-mutated.yaml '.spec.securityContext.fsGroup' \
+  null "offline OpenBao copy received an fsGroup"
+check lh-openbao-copy-991-mutated.yaml '.spec.securityContext.fsGroupChangePolicy' \
+  null "offline OpenBao copy received an fsGroupChangePolicy"
+check lh-openbao-copy-991-mutated.yaml '.spec.securityContext.seccompProfile.type' \
+  RuntimeDefault "offline OpenBao copy lost the ordinary seccomp default"
+check lh-openbao-copy-992-mutated.yaml '.spec.securityContext.fsGroup' \
+  1000 "copy-shaped pod outside the recorded run lost its fsGroup default"
+check lh-openbao-stage-991-mutated.yaml '.spec.securityContext.fsGroup' \
+  1000 "ordinary OpenBao staging pod lost its fsGroup default"
+
+check compare-audit-mutated.yaml '.spec.securityContext.fsGroup' \
+  null "the read-only OpenBao audit comparator received an fsGroup"
+check compare-audit-mutated.yaml '.spec.securityContext.fsGroupChangePolicy' \
+  null "the read-only OpenBao audit comparator received an fsGroupChangePolicy"
+check compare-audit-mutated.yaml '.spec.securityContext.seccompProfile.type' \
+  RuntimeDefault "the OpenBao audit comparator lost the ordinary seccomp default"
+
+# A writable claim must still get the normal ownership defaults, even with the
+# comparator name, run label, namespace and read-only mount flags.
+yq 'select(.metadata.name == "compare-audit") | .spec.volumes[0].persistentVolumeClaim.readOnly = false' \
+  "${fixtures}" >"${out_dir}/compare-writable.yaml"
+mkdir "${out_dir}/compare-writable"
+kyverno apply "${policy}" --resource "${out_dir}/compare-writable.yaml" \
+  --values-file "${values}" --output "${out_dir}/compare-writable" --remove-color \
+  >"${out_dir}/compare-writable.log" 2>&1
+check compare-writable/compare-audit-mutated.yaml '.spec.securityContext.fsGroup' \
+  1000 "a writable OpenBao claim bypassed the ordinary fsGroup default"
+
+check copy-archive-mutated.yaml '.spec.securityContext.fsGroup' \
+  null "offline archive reader received an fsGroup"
+check copy-archive-mutated.yaml '.spec.securityContext.fsGroupChangePolicy' \
+  null "offline archive reader received an fsGroupChangePolicy"
+check copy-archive-mutated.yaml '.spec.containers[0].securityContext.seLinuxOptions' \
+  '{}' "offline archive reader lost its container security defaults"
+check initialize-archive-destination-mutated.yaml '.spec.securityContext.fsGroup' \
+  1000 "ordinary archive initialization lost its fsGroup default"
+
 # A pod whose POD-level securityContext already declares SELinux options, with a
 # container carrying none. A container-level seLinuxOptions REPLACES the pod-level
 # struct wholesale, so injecting `level` would override the operator's level AND

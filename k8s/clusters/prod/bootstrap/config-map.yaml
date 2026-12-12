@@ -13,9 +13,26 @@ data:
   issuer_name: letsencrypt-prod
   # Per-env prefixes inside the shared R2 bucket.
   r2_prefix_velero: velero/prod
-  # Keep single-replica backup staging off until backup/restore validation.
-  # An explicit validation rollout selects longhorn-backup here.
-  velero_backup_pvc_storage_class: longhorn
+  # The bucket for recovery data, with a credential of its own. It holds
+  # OpenBao's raft snapshots and the locked copies of OpenBao's unseal key
+  # (scripts/lock-openbao-unseal-key.sh). OpenBao keeps its credential at
+  # secret/recovery/r2-credential: the vault-config Job copies it there from
+  # the path below while that key is absent, and the rebuild workflow writes
+  # it there from the prod environment. The path below is only that one-time
+  # copy's source: a rotation writes secret/recovery/r2-credential itself
+  # (docs/dr/runbook.md, Scenario 7).
+  r2_recovery_bucket: platform-recovery
+  r2_recovery_credential: infrastructure/backup/recovery-r2
+  # The public half of the recovery key. Its private half is held only in the
+  # GitHub prod environment (OPENBAO_RECOVERY_AGE_KEY) and the maintainer's own
+  # safe copy, so only a prod workflow can open a locked copy.
+  openbao_recovery_recipient: age16gxzls0c56t5ekv383qj4kcxgrx526yv0mu4qnj03yjz669rzaqq8wlcec
+  # Exercise the disposable single-copy class for the immediate V1 snapshot
+  # uploads in #6320. The WFFC uploads retain their existing staging class.
+  velero_backup_pvc_storage_class: longhorn-backup
+  velero_backup_wffc_pvc_storage_class: longhorn-wffc
+  # V2 upload intermediates use one replica and are deleted after use.
+  velero_backup_v2_pvc_storage_class: longhorn-backup-v2
   # --- Critical controllers (2 replicas for HA; the require-replica-floor minimum) ---
   # With VPA updateMode=InPlaceOrRecreate, single-replica services get 502s during
   # eviction. The replica-floor (#1898/#1900) wants 2 so a maxUnavailable: 1 PDB +
@@ -62,18 +79,7 @@ data:
   # Always-on UIs (the KEDA HTTPScaledObjects that used to scale these to zero
   # were removed). Static single replica each; auto-vpa right-sizes them at idle
   # so they stay cheap. whoami: diagnostic echo, one replica is plenty.
-  # fleetdm: disabled in prod since 2026-06-03, so this var is idle until
-  # re-enable.
   whoami_replicas: "1"
-  fleetdm_replicas: "1"
-  # Standalone MySQL (no replication). The bitnami replication topology causes
-  # VPA `InPlaceOrRecreate` evictions to drop DDL connections mid-migration on
-  # initial install (3 mysql pods churning simultaneously). Standalone is
-  # simpler, faster to install, and Hetzner CSI snapshots/Velero handle DR.
-  fleetdm_mysql_architecture: "standalone"
-  fleetdm_mysql_secondary_replicas: "0"
-  fleetdm_redis_architecture: "standalone"
-  fleetdm_redis_replicas: "0"
   # actual-budget: static single replica (always on). SQLite on an RWO PVC is
   # single-writer, so it can never run 2 (single-by-design — see
   # validate-replica-floor); auto-vpa right-sizes it at idle. It used to be parked
@@ -124,18 +130,10 @@ data:
   longhorn_csi_attacher_replicas: "2"
   longhorn_csi_provisioner_replicas: "2"
   longhorn_csi_resizer_replicas: "2"
-  # The longhorn-ui (longhorn-frontend) is the web dashboard only — it is NOT in
-  # the storage data path (longhorn-manager, the CSI sidecars, and the
-  # instance-managers run the data plane and never touch the UI). Static single
-  # replica (always on); auto-vpa right-sizes it at idle. It used to be parked at
-  # 0 behind KEDA scale-to-zero; with the HTTPScaledObject removed, 0 would mean
-  # permanently down, so it is pinned to 1 (single-by-design admin UI — see
-  # validate-replica-floor).
-  longhorn_ui_replicas: "1"
-  # --- Non-essential services scaled to 0 ---
-  # Origin CA issuer requests 1 CPU (50% of worker allocatable) for a simple
-  # cert controller. Disabled until we actually need Cloudflare Origin certs.
-  origin_ca_issuer_replicas: "0"
+  # Keep a ready dashboard endpoint while one worker is drained. The chart
+  # prefers different workers and the Longhorn UI disruption budget guards
+  # voluntary evictions.
+  longhorn_ui_replicas: "2"
   # VPA recommender computes resource recommendations; admission controller
   # applies them at pod start. Updater evicts pods to apply new resource
   # recommendations continuously.

@@ -20,7 +20,9 @@ binding="${policy_dir}/validating-admission-policy-binding-ci-identity-bindings.
 overlays=(
   k8s/providers/hetzner/apps
   k8s/providers/hetzner/infrastructure
+  k8s/providers/hetzner/infrastructure/tenants
   k8s/providers/hetzner/infrastructure/controllers
+  k8s/providers/hetzner/github-tokens
   k8s/clusters/prod/bootstrap
   k8s/clusters/prod
 )

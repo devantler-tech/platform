@@ -13,8 +13,10 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -65,15 +67,18 @@ const (
 	databaseName    = "portal"
 	databaseOwner   = "portal_migrator"
 	ledgerTable     = "portal_schema_version"
-	// The live claims are hcloud volumes, which an admission policy refuses
-	// on any Pod not pinned to the baseline workers. The restore copies both.
-	storageClass  = "hcloud"
-	baselineLabel = "platform.devantler.tech/baseline-worker"
-	priorityClass = "hcloud-volume-workload"
-	ownerKey      = "platform.devantler.tech/restore-proof-run"
-	backupPrefix  = "business-site-portal-db-restore-proof-"
-	restorePrefix = "portal-db-restore-"
-	liveService   = "business-site-portal-db-rw.business-site.svc.cluster.local"
+	// The live claims are on Longhorn V2, whose volumes outlive their claim. The
+	// restore must leave nothing behind, so it uses an hcloud volume, which an
+	// admission policy refuses on any Pod not pinned to the baseline workers.
+	liveStorageClass = "longhorn-v2"
+	storageClass     = "hcloud"
+	baselineLabel    = "platform.devantler.tech/baseline-worker"
+	priorityClass    = "hcloud-volume-workload"
+	ownerKey         = "platform.devantler.tech/restore-proof-run"
+	backupPrefix     = "business-site-portal-db-restore-proof-"
+	restorePrefix    = "portal-db-restore-"
+	isolationPolicy  = "restore-isolation"
+	liveService      = "business-site-portal-db-rw.business-site.svc.cluster.local"
 )
 
 func value(o object, path ...string) any {
@@ -135,7 +140,7 @@ func validateSource(c, s object) (source, error) {
 		return source{}, errRefused
 	}
 	image, size := str(c, "spec", "imageName"), str(c, "spec", "storage", "size")
-	if !imagePattern.MatchString(image) || !sizePattern.MatchString(size) || str(c, "spec", "storage", "storageClass") != storageClass || str(c, "spec", "affinity", "nodeSelector", baselineLabel) != "true" {
+	if !imagePattern.MatchString(image) || !sizePattern.MatchString(size) || str(c, "spec", "storage", "storageClass") != liveStorageClass || str(c, "spec", "affinity", "nodeSelector", baselineLabel) != "true" {
 		return source{}, errRefused
 	}
 	return source{uid, str(s, "metadata", "uid"), image, size, host[1], number(c, "metadata", "generation"), number(s, "metadata", "generation")}, nil
@@ -174,11 +179,16 @@ func resources(run string, s source, backupID string) []object {
 	meta := metadata(ns, "", run)
 	delete(meta, "namespace")
 	meta["labels"].(map[string]any)["pod-security.kubernetes.io/enforce"] = "restricted"
+	spec := restoreClusterSpec(s.Image, s.Size)
+	spec["bootstrap"] = object{"recovery": object{"source": "portal", "recoveryTarget": object{"backupID": backupID}}}
+	spec["externalClusters"] = []any{object{"name": "portal", "plugin": object{"name": plugin, "parameters": object{"barmanObjectName": "portal-db-restore", "serverName": clusterName}}}}
 	return []object{
 		{"apiVersion": "v1", "kind": "Namespace", "metadata": meta},
-		{"apiVersion": "cilium.io/v2", "kind": "CiliumNetworkPolicy", "metadata": metadata("restore-isolation", ns, run), "spec": object{
+		{"apiVersion": "cilium.io/v2", "kind": "CiliumNetworkPolicy", "metadata": metadata(isolationPolicy, ns, run), "spec": object{
 			"endpointSelector": object{}, "ingress": []any{},
-			"egressDeny": []any{object{"toEndpoints": []any{object{"matchLabels": object{"k8s:io.kubernetes.pod.namespace": sourceNamespace}}}}},
+			// A later allow policy must not expose a restored workload to the gateway.
+			"ingressDeny": []any{object{"fromEntities": []any{"ingress", "world"}}},
+			"egressDeny":  []any{object{"toEndpoints": []any{object{"matchLabels": object{"k8s:io.kubernetes.pod.namespace": sourceNamespace}}}}},
 			"egress": []any{
 				object{"toEntities": []any{"kube-apiserver"}},
 				// Intercept DNS on cold nodes so Cilium can learn the R2 IPs.
@@ -189,15 +199,17 @@ func resources(run string, s source, backupID string) []object {
 		// Read-only use of the live archive: no retention policy, and the
 		// restored Cluster names no WAL archiver, so nothing writes to it.
 		{"apiVersion": "barmancloud.cnpg.io/v1", "kind": "ObjectStore", "metadata": metadata("portal-db-restore", ns, run), "spec": object{"configuration": object{"destinationPath": destination, "endpointURL": "https://" + s.Host, "s3Credentials": credentialRefs(credential), "wal": object{"compression": "gzip"}, "data": object{"compression": "gzip"}}}},
-		{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "metadata": metadata("restore", ns, run), "spec": object{
-			"instances": 1, "imageName": s.Image, "enableSuperuserAccess": false, "enablePDB": false,
-			"priorityClassName": priorityClass,
-			"affinity":          object{"nodeSelector": object{baselineLabel: "true"}},
-			"storage":           object{"size": s.Size, "storageClass": storageClass},
-			"resources":         object{"requests": object{"cpu": "50m", "memory": "256Mi"}, "limits": object{"cpu": "1", "memory": "1Gi"}},
-			"bootstrap":         object{"recovery": object{"source": "portal", "recoveryTarget": object{"backupID": backupID}}},
-			"externalClusters":  []any{object{"name": "portal", "plugin": object{"name": plugin, "parameters": object{"barmanObjectName": "portal-db-restore", "serverName": clusterName}}}},
-		}},
+		{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "metadata": metadata("restore", ns, run), "spec": spec},
+	}
+}
+
+func restoreClusterSpec(image, size string) object {
+	return object{
+		"instances": 1, "imageName": image, "enableSuperuserAccess": false, "enablePDB": false,
+		"priorityClassName": priorityClass,
+		"affinity":          object{"nodeSelector": object{baselineLabel: "true"}},
+		"storage":           object{"size": size, "storageClass": storageClass},
+		"resources":         object{"requests": object{"cpu": "50m", "memory": "256Mi"}, "limits": object{"cpu": "1", "memory": "1Gi"}},
 	}
 }
 
@@ -278,6 +290,20 @@ func (k client) get(ns, kind, name string) (object, error) {
 	return o, nil
 }
 
+// verifyIsolation binds both reads to the policy created by this run. A spec
+// changed and reverted in between still has a different generation.
+func (k client) verifyIsolation(ns, run, uid string, expected object) error {
+	policy, err := k.get(ns, "ciliumnetworkpolicies.cilium.io", isolationPolicy)
+	if err != nil || !uuid.MatchString(uid) || str(policy, "metadata", "uid") != uid ||
+		str(policy, "metadata", "name") != isolationPolicy || str(policy, "metadata", "namespace") != ns ||
+		str(policy, "metadata", "labels", ownerKey) != run || number(policy, "metadata", "generation") != 1 ||
+		value(policy, "metadata", "deletionTimestamp") != nil ||
+		!reflect.DeepEqual(value(policy, "spec"), value(expected, "spec")) {
+		return errRefused
+	}
+	return nil
+}
+
 // create never applies: a rerun cannot adopt or mutate an existing object.
 func (k client) create(o object) (object, error) {
 	b, err := json.Marshal(o)
@@ -321,15 +347,24 @@ func (k client) pause() error {
 const inventorySQL = `BEGIN READ ONLY; SELECT json_build_object('databaseOwner',(SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname=current_database()),'ledgerPresent',to_regclass('public.portal_schema_version') IS NOT NULL,'appliedMigrations',CASE WHEN to_regclass('public.portal_schema_version') IS NULL THEN 0 ELSE (xpath('/row/n/text()',query_to_xml('SELECT count(*) AS n FROM public.portal_schema_version',false,true,'')))[1]::text::bigint END,'highestVersion',CASE WHEN to_regclass('public.portal_schema_version') IS NULL THEN 0 ELSE (xpath('/row/n/text()',query_to_xml('SELECT coalesce(max(version),0) AS n FROM public.portal_schema_version',false,true,'')))[1]::text::bigint END,'tables',(SELECT coalesce(json_object_agg(c.relname,(xpath('/row/n/text()',query_to_xml(format('SELECT count(*) AS n FROM %I.%I',n.nspname,c.relname),false,true,'')))[1]::text::bigint ORDER BY c.relname),'{}'::json) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p'))); COMMIT;`
 
 func (k client) inventory(ns, primary string) (inventory, error) {
-	if !regexp.MustCompile(`^(business-site-portal-db|restore)-[1-9][0-9]*$`).MatchString(primary) {
-		return inventory{}, errRefused
-	}
-	b, err := k.call(ns, nil, "exec", primary, "--container=postgres", "--", "psql", "--username=postgres", "--dbname="+databaseName, "--set=ON_ERROR_STOP=1", "--tuples-only", "--no-align", "--quiet", "--command="+inventorySQL)
+	b, err := k.portalSQL(ns, primary, inventorySQL)
 	var result inventory
 	if err != nil || json.Unmarshal(bytes.TrimSpace(b), &result) != nil {
 		return inventory{}, errRefused
 	}
 	return result, nil
+}
+
+func (k client) portalSQL(ns, primary, statement string) ([]byte, error) {
+	if ns == sourceNamespace {
+		if !instancePattern.MatchString(primary) || (statement != inventorySQL && statement != sourceWorkFenceSQL) {
+			return nil, errRefused
+		}
+	} else if run, ok := strings.CutPrefix(ns, restorePrefix); !ok || !digits.MatchString(run) || !restoreInstancePattern.MatchString(primary) {
+		return nil, errRefused
+	}
+	return k.call(ns, nil, "exec", primary, "--container=postgres", "--", "psql", "--username=postgres",
+		"--dbname="+databaseName, "--set=ON_ERROR_STOP=1", "--tuples-only", "--no-align", "--quiet", "--command="+statement)
 }
 
 // backup takes the fresh online backup and waits up to twenty minutes for it.
@@ -447,30 +482,16 @@ func cleanup(k client, run, expectedUID string) error {
 		if !owns(o, run) || (expectedUID != "" && str(o, "metadata", "uid") != expectedUID) {
 			return errRefused
 		}
-		// Raw DELETE carries a UID precondition; a same-name replacement is safe.
-		body, _ := json.Marshal(object{"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": object{"uid": str(o, "metadata", "uid")}, "propagationPolicy": "Foreground"})
-		if _, err = k.call("", body, "delete", "--raw=/api/v1/namespaces/"+ns, "-f", "-"); err != nil {
-			return errRefused
-		}
-		if _, err = k.call("", nil, "wait", "--for=delete", "namespace/"+ns, "--timeout=10m"); err != nil {
-			return errRefused
+		if err = k.deleteRestoreNamespace(ns, str(o, "metadata", "uid")); err != nil {
+			return err
 		}
 	}
 	// Namespace deletion includes the policy, Secret copy, ObjectStore,
 	// Cluster and claim. Wait for every backing volume to be reclaimed too.
 	for attempt := 0; attempt < 120; attempt++ {
-		volumes, err := k.list("", "persistentvolumes")
+		remaining, err := k.restoreVolumesRemaining(ns)
 		if err != nil {
 			return err
-		}
-		remaining := false
-		for _, pv := range volumes {
-			if str(pv, "spec", "claimRef", "namespace") == ns {
-				remaining = true
-				if str(pv, "spec", "persistentVolumeReclaimPolicy") != "Delete" {
-					return errRefused
-				}
-			}
 		}
 		if !remaining {
 			remainingNS, err := k.get("", "namespaces", ns)
@@ -484,6 +505,43 @@ func cleanup(k client, run, expectedUID string) error {
 		}
 	}
 	return errRefused
+}
+
+func (k client) deleteRestoreNamespace(namespace, uid string) error {
+	if err := k.deleteRestoreObject("/api/v1/namespaces/"+namespace, uid); err != nil {
+		return err
+	}
+	if _, err := k.call("", nil, "wait", "--for=delete", "namespace/"+namespace, "--timeout=10m"); err != nil {
+		return errRefused
+	}
+	return nil
+}
+
+func (k client) deleteRestoreObject(apiPath, uid string) error {
+	// Raw DELETE carries the recorded UID precondition, even if the name was reused.
+	body, _ := json.Marshal(object{"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": object{"uid": uid}, "propagationPolicy": "Foreground"})
+	if _, err := k.call("", body, "delete", "--raw="+apiPath, "-f", "-"); err != nil {
+		return errRefused
+	}
+	return nil
+}
+
+func (k client) restoreVolumesRemaining(namespace string) (bool, error) {
+	volumes, err := k.list("", "persistentvolumes")
+	if err != nil {
+		return false, err
+	}
+	found := false
+	for _, volume := range volumes {
+		if str(volume, "spec", "claimRef", "namespace") != namespace {
+			continue
+		}
+		if str(volume, "spec", "persistentVolumeReclaimPolicy") != "Delete" {
+			return false, errRefused
+		}
+		found = true
+	}
+	return found, nil
 }
 
 // refusal names the phase a proof stopped in. It never carries a value read
@@ -529,6 +587,14 @@ func prove(k client, run, sha string) (result object, err error) {
 	if err = k.archiveSnapshot(primary); err != nil {
 		return nil, err
 	}
+	var workFence int64
+	if before.Highest >= workLeaseSchemaVersion {
+		phase = "work-lease-source"
+		workFence, err = k.readWorkFence(primary)
+		if err != nil {
+			return nil, err
+		}
+	}
 	phase = "namespace"
 	items := resources(run, state, backup.BackupID)
 	if _, err = k.create(items[0]); err != nil {
@@ -549,7 +615,13 @@ func prove(k client, run, sha string) (result object, err error) {
 			result, err = nil, errRefused
 		}
 	}()
-	if _, err = k.create(items[1]); err != nil {
+	phase = "isolation-policy"
+	policy, err := k.create(items[1])
+	if err != nil {
+		return nil, errRefused
+	}
+	policyUID := str(policy, "metadata", "uid")
+	if err = k.verifyIsolation(ns, run, policyUID, items[1]); err != nil {
 		return nil, errRefused
 	}
 	phase = "credential"
@@ -623,7 +695,22 @@ func prove(k client, run, sha string) (result object, err error) {
 	if err != nil {
 		return nil, err
 	}
-	result = object{"sourceSHA": sha, "backupTaken": true, "restoreCompleted": true, "isolationProven": true, "aggregatesMatched": true, "cleanupVerified": true, "productionClusterStable": true, "backupName": backup.Name, "backupID": backup.BackupID, "endWal": backup.EndWAL, "ledgerEmpty": empty, "recovered": recovered}
+	phase = "isolation-policy"
+	if err = k.verifyIsolation(ns, run, policyUID, items[1]); err != nil {
+		return nil, errRefused
+	}
+	leaseRecoveryVerified := false
+	if recovered.Highest >= workLeaseSchemaVersion {
+		phase = "work-lease-recovery"
+		if err = k.proveWorkLeaseRecovery(run, str(restored, "status", "currentPrimary"), workFence); err != nil {
+			return nil, err
+		}
+		if verified, err := k.source(); err != nil || verified != state {
+			return nil, errRefused
+		}
+		leaseRecoveryVerified = true
+	}
+	result = object{"sourceSHA": sha, "workLeaseRecoveryVerified": leaseRecoveryVerified, "backupTaken": true, "restoreCompleted": true, "isolationProven": true, "isolationPolicyVerified": true, "aggregatesMatched": true, "cleanupVerified": true, "productionClusterStable": true, "backupName": backup.Name, "backupID": backup.BackupID, "endWal": backup.EndWAL, "ledgerEmpty": empty, "recovered": recovered}
 	if empty {
 		result["note"] = "The migration ledger is empty: the portal migration Job has not run yet, so no migrated schema was compared. The proof compared the database owner and an empty table set."
 	}
@@ -645,9 +732,55 @@ func main() {
 			return err
 		}
 		mode := "prove"
-		if len(os.Args) == 2 && os.Args[1] == "--cleanup" {
-			mode = "cleanup"
-		} else if len(os.Args) != 1 {
+		switch {
+		case len(os.Args) == 2 && os.Args[1] == "--import-paired-fixture":
+			mode = "import-paired-fixture"
+		case len(os.Args) == 2 && (os.Args[1] == "--run-paired-replay" || os.Args[1] == "--run-paired-fixture-replay"):
+			mode = os.Args[1][2:]
+		case len(os.Args) == 2 && (os.Args[1] == "--create-paired-namespace" || os.Args[1] == "--install-paired-hold"):
+			mode = os.Args[1][2:]
+		case len(os.Args) == 2 && (os.Args[1] == "--plan-paired-fixture-databases" || os.Args[1] == "--create-paired-fixture-databases"):
+			mode = os.Args[1][2:]
+		case len(os.Args) == 1:
+		case len(os.Args) == 2:
+			switch os.Args[1] {
+			case "--cleanup", "--plan-paired-hold", "--plan-paired-reader", "--bind-paired-restore", "--plan-paired-replay-job", "--plan-paired-replay-network", "--verify-paired-replay", "--verify-paired-publication":
+				mode = os.Args[1][2:]
+			case "--cleanup-paired":
+				mode = "cleanup-paired"
+			case "--plan-paired-fixture-identity":
+				mode = "plan-paired-fixture-identity"
+			case "--seed-paired-fixture-users":
+				mode = "seed-paired-fixture-users"
+			case "--plan-paired-fixture-portal-data":
+				mode = "plan-paired-fixture-portal-data"
+			case "--prepare-paired-fixture-dex-client":
+				mode = "prepare-paired-fixture-dex-client"
+			case "--prepare-paired-fixture-guard", "--plan-paired-fixture-guard-edge", "--plan-paired-fixture-guard-denylist",
+				"--prepare-paired-fixture-replay", "--prepare-paired-fixture-journal", "--verify-paired-fixture-journal-custody",
+				"--verify-paired-fixture-journal-reader",
+				"--verify-paired-fixture-removal", "--verify-paired-fixture-entry-hold",
+				"--verify-paired-fixture-post-replay-hold", "--replay-paired-fixture-removal", "--plan-paired-fixture-sign-in",
+				"--probe-paired-fixture-sign-in", "--verify-paired-fixture-sign-in", "--rehearse-paired-fixture-removal":
+				mode = os.Args[1][2:]
+			case "--retire-paired-fixture-bootstrap":
+				mode = "retire-paired-fixture-bootstrap"
+			case "--stage-paired-fixture-import":
+				mode = "stage-paired-fixture-import"
+			case "--start-paired-fixture-identity":
+				mode = "start-paired-fixture-identity"
+			case "--start-paired-fixture-guard":
+				mode = "start-paired-fixture-guard"
+			case "--start-paired-fixture-broker":
+				mode = "start-paired-fixture-broker"
+			case "--start-paired-fixture-portal":
+				mode = "start-paired-fixture-portal"
+			case "--start-paired-fixture-gateway":
+				mode = "start-paired-fixture-gateway"
+			default:
+				return errRefused
+			}
+		default:
 			return errRefused
 		}
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -666,7 +799,468 @@ func main() {
 			return out, nil
 		}}
 		stage = mode
-		if mode == "cleanup" {
+		switch mode {
+		case "probe-paired-fixture-sign-in":
+			podUID := os.Getenv("FIXTURE_POD_UID")
+			if !uuid.MatchString(podUID) {
+				return refusal{"fixture-sign-in-pod-uid"}
+			}
+			inputs, err := os.OpenRoot(restoredSignInMount)
+			if err != nil {
+				return refusal{"fixture-sign-in-mount"}
+			}
+			defer func() { _ = inputs.Close() }()
+			if err := runRestoredSignInProbe(ctx, run, inputs); err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(restoredSignInSuccess(run, sha, podUID))
+		case "verify-paired-fixture-entry-hold":
+			var input pairedFixtureHeldEntryInput
+			if !readPairedRestoreInput(os.Stdin, &input) {
+				return errRefused
+			}
+			archives, err := openBoundPairedFixtureArchives(run, input.Import)
+			if err != nil {
+				return refusal{"fixture-entry-source"}
+			}
+			if archives.Close() != nil {
+				return refusal{"fixture-entry-source"}
+			}
+			policyUID, err := k.verifyPairedFixtureEntryHold(run, input)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(object{"fixtureIngressDenied": true, "probePolicyUid": policyUID})
+		case "verify-paired-fixture-journal-custody":
+			_, err := k.readPairedFixtureJournalCustody(os.Getenv("PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE"), os.Getenv("PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE"))
+			return err
+		case "verify-paired-fixture-journal-reader":
+			var proof struct {
+				Import       pairedFixtureImportReceipt `json:"import"`
+				JournalScope string                     `json:"journalScopeSha256"`
+			}
+			if !readPairedRestoreInput(os.Stdin, &proof) {
+				return errRefused
+			}
+			archives, runner, err := openBoundPairedFixtureReplayRoots(run, proof.Import)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = archives.Close() }()
+			defer func() { _ = runner.Close() }()
+			journal, control, err := readPairedFixtureJournalReader(runner, run, proof.JournalScope, os.Getenv("PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE"))
+			if err != nil {
+				return err
+			}
+			return probePairedFixtureJournalReader(ctx, journal, control)
+		case "prepare-paired-fixture-journal":
+			var imported pairedFixtureImportReceipt
+			if !readPairedRestoreInput(os.Stdin, &imported) {
+				return errRefused
+			}
+			archives, runner, err := openBoundPairedFixtureReplayRoots(run, imported)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = archives.Close() }()
+			defer func() { _ = runner.Close() }()
+			custody, err := k.readPairedFixtureJournalCustody(os.Getenv("PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE"), os.Getenv("PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE"))
+			if err != nil {
+				return err
+			}
+			scope := pairedPolicyDigest([]byte(custody.Account + "/" + custody.Bucket + "/" + pairedRestoreNamespace + run))
+			if err := writePairedFixtureJournalInputs(archives, runner, imported.Source, custody, scope); err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(object{"journalScopeSha256": scope})
+		case "replay-paired-fixture-removal", "rehearse-paired-fixture-removal":
+			var input pairedFixtureReplaySequenceInput
+			if !readPairedRestoreInput(os.Stdin, &input) {
+				return errRefused
+			}
+			archives, runner, err := openBoundPairedFixtureReplayRoots(run, input.Entry.Import)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = archives.Close() }()
+			defer func() { _ = runner.Close() }()
+			if mode == "rehearse-paired-fixture-removal" {
+				program, err := restoredSignInSelfExecutable(sha)
+				if err != nil {
+					return err
+				}
+				result, err := k.rehearsePairedFixtureRemoval(run, sha, runtime.GOARCH, input, archives, runner, program)
+				if err != nil {
+					return err
+				}
+				return json.NewEncoder(os.Stdout).Encode(result)
+			}
+			result, err := k.replayPairedFixtureRemoval(run, input, archives, runner)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(result)
+		case "verify-paired-fixture-post-replay-hold", "plan-paired-fixture-sign-in", "verify-paired-fixture-sign-in":
+			var input pairedFixturePostReplayEntryInput
+			if !readPairedRestoreInput(os.Stdin, &input) {
+				return errRefused
+			}
+			archives, err := openBoundPairedFixtureArchives(run, input.Removal.Import)
+			if err != nil {
+				return refusal{"fixture-post-replay-source"}
+			}
+			defer func() { _ = archives.Close() }()
+			if mode == "verify-paired-fixture-sign-in" {
+				program, err := restoredSignInSelfExecutable(sha)
+				if err != nil {
+					return err
+				}
+				result, err := k.verifyRestoredFixtureSignIn(run, sha, runtime.GOARCH, input, archives, program)
+				if err != nil {
+					return err
+				}
+				return json.NewEncoder(os.Stdout).Encode(result)
+			}
+			if mode == "plan-paired-fixture-sign-in" {
+				plan, err := k.planRestoredFixtureSignIn(run, sha, runtime.GOARCH, input, archives)
+				if err != nil {
+					return err
+				}
+				return json.NewEncoder(os.Stdout).Encode(plan)
+			}
+			if err := k.verifyPairedFixturePostReplayHold(run, input, archives); err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(object{"receipt": input.Removal.Receipt, "fixtureIngressDenied": true})
+		case "verify-paired-fixture-removal":
+			var input pairedFixtureRemovalInput
+			if !readPairedRestoreInput(os.Stdin, &input) {
+				return errRefused
+			}
+			archives, err := openBoundPairedFixtureArchives(run, input.Import)
+			if err != nil {
+				return refusal{"fixture-removal-source"}
+			}
+			defer func() { _ = archives.Close() }()
+			if err := k.verifyPairedFixtureRemoval(run, input, archives); err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(object{"receipt": input.Receipt, "portalReadbackVerified": true})
+		case "prepare-paired-fixture-replay":
+			var input pairedFixtureReplayPrepareInput
+			if !readPairedRestoreInput(os.Stdin, &input) {
+				return errRefused
+			}
+			archives, runner, err := openBoundPairedFixtureReplayRoots(run, input.Import)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = archives.Close() }()
+			defer func() { _ = runner.Close() }()
+			launch, err := k.preparePairedFixtureReplay(run, input, archives, runner)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(launch)
+		case "start-paired-fixture-identity":
+			var imported pairedFixtureImportReceipt
+			if !readPairedRestoreInput(os.Stdin, &imported) {
+				return errRefused
+			}
+			root, err := openBoundPairedFixtureArchives(run, imported)
+			if err != nil {
+				return refusal{"fixture-identity-start-source"}
+			}
+			defer func() { _ = root.Close() }()
+			material, err := readPairedFixtureIdentityMaterial(root, run)
+			if err != nil {
+				return err
+			}
+			started, err := k.startPairedFixtureIdentity(run, imported, material)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(started)
+		case "start-paired-fixture-guard", "start-paired-fixture-broker":
+			var input pairedFixtureIdentityInput
+			if !readPairedRestoreInput(os.Stdin, &input) {
+				return errRefused
+			}
+			root, err := openBoundPairedFixtureArchives(run, input.Import)
+			if err != nil {
+				return refusal{"fixture-held-identity-source"}
+			}
+			defer func() { _ = root.Close() }()
+			if mode == "start-paired-fixture-guard" {
+				started, err := k.startPairedFixtureGuard(run, input, root)
+				if err != nil {
+					return err
+				}
+				return json.NewEncoder(os.Stdout).Encode(started)
+			}
+			started, err := k.startPairedFixtureBroker(run, input, root)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(started)
+		case "start-paired-fixture-portal":
+			var input pairedFixturePortalInput
+			if !readPairedRestoreInput(os.Stdin, &input) {
+				return errRefused
+			}
+			root, err := openBoundPairedFixtureArchives(run, input.Import)
+			if err != nil {
+				return refusal{"fixture-portal-start-source"}
+			}
+			if root.Close() != nil {
+				return refusal{"fixture-portal-start-source"}
+			}
+			started, err := k.startPairedFixturePortal(run, input)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(started)
+		case "start-paired-fixture-gateway":
+			var input pairedFixtureGatewayInput
+			if !readPairedRestoreInput(os.Stdin, &input) {
+				return errRefused
+			}
+			root, err := openBoundPairedFixtureArchives(run, input.Import)
+			if err != nil {
+				return refusal{"fixture-gateway-start-source"}
+			}
+			if root.Close() != nil {
+				return refusal{"fixture-gateway-start-source"}
+			}
+			started, err := k.startPairedFixtureGateway(run, input)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(started)
+		case "stage-paired-fixture-import":
+			authority, err := readPairedRestoreAuthority(os.Stdin)
+			if err != nil || authority.NamespaceUID != os.Getenv("PORTAL_PAIRED_NAMESPACE_UID") {
+				return errRefused
+			}
+			directory := os.Getenv("RUNNER_TEMP")
+			receipt, err := readPairedFixtureStage(directory, run, os.Getenv("PORTAL_PAIRED_RELEASE_SOURCE"), os.Getenv("PORTAL_PAIRED_RELEASE_VERSION"))
+			if err != nil {
+				return err
+			}
+			imported, err := k.stagePairedFixtureImport(run, filepath.Join(directory, pairedFixtureArchiveDirectory), authority, receipt)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(imported)
+		case "plan-paired-fixture-guard-edge":
+			return json.NewEncoder(os.Stdout).Encode(object{"image": pairedFixtureGatewayImage, "config": pairedFixtureSourceGuardEdgeConfig(run)})
+		case "plan-paired-fixture-guard-denylist":
+			var address string
+			if !readPairedRestoreInput(os.Stdin, &address) {
+				return errRefused
+			}
+			denylist, err := pairedFixtureGuardDenylist(address)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(os.Stdout, denylist)
+			return err
+		case "prepare-paired-fixture-dex-client", "prepare-paired-fixture-guard", "retire-paired-fixture-bootstrap", "seed-paired-fixture-users":
+			directory := os.Getenv("RUNNER_TEMP")
+			source, err := newPairedFixtureProvider(run, filepath.Join(directory, "paired-fixture-seed"))
+			if err != nil {
+				return err
+			}
+			sourceContext, stop := context.WithTimeout(ctx, time.Minute)
+			defer stop()
+			switch mode {
+			case "prepare-paired-fixture-dex-client":
+				return writePairedFixtureDexCredential(directory, func() (pairedFixtureDexCredentials, error) {
+					return source.provisionDexClient(sourceContext, run)
+				})
+			case "prepare-paired-fixture-guard":
+				users, err := readPairedFixtureUsers(run, os.Stdin)
+				if err != nil {
+					return err
+				}
+				material, err := source.provisionGrantGuard(sourceContext, run, os.Getenv("PORTAL_PAIRED_FIXTURE_INSTANCE"), users.Organization, users.Users[1].ID)
+				if err != nil {
+					return err
+				}
+				return json.NewEncoder(os.Stdout).Encode(material)
+			case "retire-paired-fixture-bootstrap":
+				return source.retireBootstrap(sourceContext, run)
+			default:
+				users, err := source.seed(sourceContext, run)
+				if err != nil {
+					return err
+				}
+				return json.NewEncoder(os.Stdout).Encode(users)
+			}
+		case "plan-paired-fixture-portal-data":
+			plan, err := planPairedFixturePortal(run, os.Stdin)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(plan)
+		case "plan-paired-fixture-identity":
+			authority, err := readPairedRestoreAuthority(os.Stdin)
+			if err != nil {
+				return err
+			}
+			binding, err := k.bindPairedRestore(run, authority)
+			if err != nil {
+				return err
+			}
+			service, err := k.get(pairedRestoreNamespace+run, "services", pairedFixtureGuardService)
+			if err != nil {
+				return err
+			}
+			route, err := readFixtureGuardRoute(service, binding)
+			if err != nil {
+				return err
+			}
+			plan, err := k.planPairedFixtureIdentity(run, authority, route.Address)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(plan)
+		case "verify-paired-publication":
+			verifyContext, stop := context.WithTimeout(ctx, 3*time.Minute)
+			defer stop()
+			result, err := verifyPairedPublication(os.Getenv("PORTAL_PAIRED_RELEASE_VERSION"), os.Getenv("PORTAL_PAIRED_RELEASE_SOURCE"),
+				func(endpoint string) ([]byte, error) {
+					return readPairedPublicGitHub(verifyContext, endpoint)
+				},
+				func(args ...string) ([]byte, error) {
+					return exec.CommandContext(verifyContext, "cosign", args...).Output()
+				})
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(result)
+		case "import-paired-fixture":
+			var input pairedFixtureImport
+			if !readPairedRestoreInput(os.Stdin, &input) {
+				return errRefused
+			}
+			directory := filepath.Join(os.Getenv("RUNNER_TEMP"), pairedFixtureArchiveDirectory)
+			if err := k.importPairedFixture(run, directory, input); err != nil {
+				return err
+			}
+			fmt.Println(`{"pairedFixtureImported":true}`)
+			return nil
+		case "run-paired-replay":
+			var launch pairedReplayLaunch
+			if !readPairedRestoreInput(os.Stdin, &launch) {
+				return errRefused
+			}
+			result, err := k.runPairedReplay(run, launch)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(result)
+		case "run-paired-fixture-replay":
+			var launch pairedFixtureReplayLaunch
+			if !readPairedRestoreInput(os.Stdin, &launch) {
+				return errRefused
+			}
+			result, err := k.runPairedFixtureReplay(run, launch)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(result)
+		case "create-paired-namespace":
+			uid, err := k.createPairedNamespace(run, os.Getenv("PORTAL_PAIRED_NAMESPACE_MARKER"))
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(object{"namespaceUid": uid})
+		case "install-paired-hold":
+			hold, err := k.installPairedHold(run, os.Getenv("PORTAL_PAIRED_NAMESPACE_UID"))
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(hold)
+		case "plan-paired-fixture-databases", "create-paired-fixture-databases":
+			var hold pairedFixtureHold
+			if !readPairedRestoreInput(os.Stdin, &hold) {
+				return errRefused
+			}
+			image := os.Getenv("PORTAL_PAIRED_POSTGRES_IMAGE")
+			if mode == "create-paired-fixture-databases" {
+				authority, err := k.createPairedFixtureDatabases(run, image, hold)
+				if err != nil {
+					return err
+				}
+				return json.NewEncoder(os.Stdout).Encode(authority)
+			}
+			plan, err := k.planPairedFixtureDatabases(run, image, hold)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(plan)
+		case "verify-paired-replay":
+			proof, err := readPairedReplayProof(os.Stdin)
+			if err != nil {
+				return err
+			}
+			receipt, err := k.verifyPairedReplay(run, proof)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(object{"receipt": receipt, "verified": true})
+		case "plan-paired-replay-network":
+			network, err := pairedReplayNetworkPlan(run, os.Getenv("PORTAL_PAIRED_JOURNAL_ACCOUNT"))
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(network)
+		case "plan-paired-replay-job":
+			job, err := pairedReplayJobPlan(run, os.Getenv("PORTAL_PAIRED_REPLAY_IMAGE"))
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(job)
+		case "bind-paired-restore":
+			authority, err := readPairedRestoreAuthority(os.Stdin)
+			if err != nil {
+				return err
+			}
+			binding, err := k.bindPairedRestore(run, authority)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(binding)
+		case "plan-paired-hold":
+			plan, err := pairedRestoreHoldPlan(run)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(plan)
+		case "plan-paired-reader":
+			namespace, err := k.get("", "namespaces", pairedRestoreNamespace+run)
+			if err != nil {
+				return err
+			}
+			plan, err := pairedRestoreNamespaceReader(run, namespace)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(plan)
+		case "cleanup-paired":
+			uid, mark := os.Getenv("PORTAL_PAIRED_NAMESPACE_UID"), os.Getenv("PORTAL_PAIRED_NAMESPACE_MARKER")
+			if mark != "" {
+				err = k.cleanupPairedCreation(run, uid, mark)
+			} else {
+				err = k.cleanupPaired(run, uid)
+			}
+			if err != nil {
+				return err
+			}
+			fmt.Println(`{"pairedCleanupVerified":true}`)
+			return nil
+		case "cleanup":
 			if err = cleanup(k, run, ""); err != nil {
 				return err
 			}

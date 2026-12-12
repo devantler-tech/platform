@@ -26,7 +26,7 @@
 #   own runAsUser still overrides this pod-level default for that container (so e.g.
 #   homepage's container keeps runAsUser:1000, auth-proxy keeps 65532, etc.).
 # - EXEMPTIONS — images with a baked-in non-1000 UID and no chart-set runAsUser must
-#   NOT be forced to 1000 (cert-manager / trust-manager / origin-ca-issuer and
+#   NOT be forced to 1000 (cert-manager, trust-manager and
 #   keda run as 65532; tofu-controller tf-runner takes its UID from its
 #   runnerPodTemplate). They are excluded from add-pod-security-context and handled by
 #   add-imageuid-pod-security-context below, which supplies pod-level seccomp,
@@ -140,7 +140,7 @@ spec:
                 - ate-system
                 - agentic-engineer
           # Workloads with an image-baked non-1000 UID and no chart-set runAsUser
-          # (cert-manager/trust-manager/origin-ca-issuer and keda run as 65532).
+          # (cert-manager, trust-manager and keda run as 65532).
           # Forcing pod-level runAsUser:1000 would override their
           # image UID; instead they are handled by add-imageuid-pod-security-context
           # below, which omits runAsUser/runAsGroup so they keep their UID and the
@@ -156,16 +156,103 @@ spec:
                 matchLabels:
                   app.kubernetes.io/created-by: tofu-controller
       mutate:
-        patchStrategicMerge:
-          spec:
-            securityContext:
-              +(seccompProfile):
-                type: RuntimeDefault
-              +(runAsNonRoot): true
-              +(runAsUser): 1000
-              +(runAsGroup): 1000
-              +(fsGroup): 1000
-              +(fsGroupChangePolicy): OnRootMismatch
+        foreach:
+          - list: "[request.object]"
+            patchStrategicMerge:
+              spec:
+                securityContext:
+                  +(seccompProfile):
+                    type: RuntimeDefault
+                  +(runAsNonRoot): true
+                  +(runAsUser): 1000
+                  +(runAsGroup): 1000
+          # A FleetDM destination recheck mounts only the retained stage
+          # read-only. Ownership defaults must never relabel its filesystem.
+          - list: >-
+              [request.object][? !(
+                metadata.namespace == 'fleetdm' &&
+                metadata.name == join('', ['fleetdm-mysql-recheck-', metadata.labels."storage.platform.devantler.tech/fleetdm-mysql-stage-run" || '']) &&
+                regex_match('^[1-9][0-9]{0,18}:[a-f0-9]{40}$', metadata.annotations."storage.platform.devantler.tech/fleetdm-destination-recheck" || '') &&
+                split(metadata.annotations."storage.platform.devantler.tech/fleetdm-destination-recheck" || ':', ':')[0] ==
+                  metadata.labels."storage.platform.devantler.tech/fleetdm-mysql-stage-run" &&
+                spec.automountServiceAccountToken == `false` &&
+                length(spec.volumes || `[]`) == `1` &&
+                spec.volumes[0].name == 'destination' &&
+                regex_match('^fleetdm-mysql-v2-[1-9][0-9]{0,18}$', spec.volumes[0].persistentVolumeClaim.claimName || '') &&
+                spec.volumes[0].persistentVolumeClaim.readOnly == `true` &&
+                length(spec.containers || `[]`) == `1` &&
+                spec.containers[0].name == 'verify' &&
+                length(spec.containers[0].volumeMounts || `[]`) == `1` &&
+                spec.containers[0].volumeMounts[0].name == 'destination' &&
+                spec.containers[0].volumeMounts[0].mountPath == '/destination' &&
+                spec.containers[0].volumeMounts[0].readOnly == `true` &&
+                length(spec.initContainers || `[]`) == `0` &&
+                length(spec.ephemeralContainers || `[]`) == `0`
+              )]
+            # The offline OpenBao storage copy also preserves ownership of
+            # retained source files. Other security defaults still apply.
+            preconditions:
+              all:
+                # The audit replay comparator must preserve ownership on both
+                # read-only disks. The restored-data writer keeps its fsGroup.
+                - key: >-
+                    {{ request.object.metadata.name == 'compare-audit' &&
+                    regex_match('^[1-9][0-9]{0,18}$', request.object.metadata.labels."storage.platform.devantler.tech/openbao-audit-restore" || '') &&
+                    request.object.metadata.namespace == join('', ['openbao-audit-restore-', request.object.metadata.labels."storage.platform.devantler.tech/openbao-audit-restore" || '']) &&
+                    request.object.metadata.labels."velero.io/exclude-from-backup" == 'true' &&
+                    request.object.spec.automountServiceAccountToken == `false` &&
+                    length(request.object.spec.volumes || `[]`) == `2` &&
+                    request.object.spec.volumes[0].name == 'original' &&
+                    request.object.spec.volumes[0].persistentVolumeClaim.claimName == 'original-audit' &&
+                    request.object.spec.volumes[0].persistentVolumeClaim.readOnly == `true` &&
+                    request.object.spec.volumes[1].name == 'restored' &&
+                    request.object.spec.volumes[1].persistentVolumeClaim.claimName == 'restored-audit' &&
+                    request.object.spec.volumes[1].persistentVolumeClaim.readOnly == `true` &&
+                    length(request.object.spec.containers || `[]`) == `1` &&
+                    request.object.spec.containers[0].name == 'verify' &&
+                    length(request.object.spec.containers[0].volumeMounts || `[]`) == `2` &&
+                    request.object.spec.containers[0].volumeMounts[0].name == 'original' &&
+                    request.object.spec.containers[0].volumeMounts[0].mountPath == '/audit-original' &&
+                    request.object.spec.containers[0].volumeMounts[0].readOnly == `true` &&
+                    request.object.spec.containers[0].volumeMounts[1].name == 'restored' &&
+                    request.object.spec.containers[0].volumeMounts[1].mountPath == '/audit-restored' &&
+                    request.object.spec.containers[0].volumeMounts[1].readOnly == `true` &&
+                    length(request.object.spec.initContainers || `[]`) == `0` &&
+                    length(request.object.spec.ephemeralContainers || `[]`) == `0` }}
+                  operator: Equals
+                  value: false
+                # The archive reader mounts the exact retained source read-only.
+                # Its destination initializer sets its own group independently.
+                - key: >-
+                    {{ request.object.metadata.name == 'copy-archive' &&
+                    request.object.metadata.namespace == join('', ['longhorn-archive-', request.object.metadata.labels."storage.platform.devantler.tech/released-v1-archive-run" || '']) &&
+                    regex_match('^[1-9][0-9]{0,18}:[a-f0-9]{40}$', request.object.metadata.annotations."storage.platform.devantler.tech/released-v1-archive" || '') &&
+                    split(request.object.metadata.annotations."storage.platform.devantler.tech/released-v1-archive" || ':', ':')[0] == request.object.metadata.labels."storage.platform.devantler.tech/released-v1-archive-run" &&
+                    length(request.object.spec.volumes[?name == 'original' && persistentVolumeClaim.claimName == 'original-v1' && persistentVolumeClaim.readOnly == `true`] || `[]`) == `1` }}
+                  operator: Equals
+                  value: false
+              any:
+                - key: "{{ request.object.metadata.namespace || '' }}"
+                  operator: NotEquals
+                  value: openbao
+                - key: "{{ request.object.metadata.name || '' }}"
+                  operator: NotEquals
+                  value: >-
+                    lh-openbao-copy-{{ request.object.metadata.labels."storage.platform.devantler.tech/openbao-copy-run" || '' }}
+                - key: >-
+                    {{ regex_match('^[1-9][0-9]{0,18}:[a-f0-9]{40}$', request.object.metadata.annotations."storage.platform.devantler.tech/openbao-copy-owner" || '') }}
+                  operator: Equals
+                  value: false
+                - key: >-
+                    {{ split(request.object.metadata.annotations."storage.platform.devantler.tech/openbao-copy-owner" || ':', ':')[0] }}
+                  operator: NotEquals
+                  value: >-
+                    {{ request.object.metadata.labels."storage.platform.devantler.tech/openbao-copy-run" || '' }}
+            patchStrategicMerge:
+              spec:
+                securityContext:
+                  +(fsGroup): 1000
+                  +(fsGroupChangePolicy): OnRootMismatch
     - name: add-container-security-context
       match:
         any:

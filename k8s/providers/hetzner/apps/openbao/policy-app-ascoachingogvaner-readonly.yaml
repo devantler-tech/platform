@@ -1,0 +1,30 @@
+# Read-only view of ascoachingogvaner's app path for the shared
+# ClusterSecretStore bundle: the cert-manager simply.com DNS01 solver consumes
+# the tenant-owned simply.com API credentials (apps/ascoachingogvaner/simply)
+# to issue the tenant's certificate on the shared Gateway.
+#
+# Moved out of the vault-config Job (platform#7304). The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: app-ascoachingogvaner-readonly
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: app-ascoachingogvaner-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: app-ascoachingogvaner-readonly
+    policy: |
+      path "secret/data/apps/ascoachingogvaner/*" {
+        capabilities = ["read"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

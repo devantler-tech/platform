@@ -22,7 +22,7 @@ a separate decision if direct outbound delivery cannot be established.
 
 ## Shared preparation resources
 
-The `k8s/bases/apps/private-mail` bundle supplies the shared storage and
+The `k8s/bases/apps/mail/server` bundle supplies the shared storage and
 initialization resources. The shared and local application layers omit mail;
 production includes this base through the administration bundle below. Rendering
 the base directly tests preparation, while the provider renders verify that only
@@ -48,7 +48,7 @@ messages, and must not be used as evidence that an existing volume is empty.
 
 ## Administration opt-in
 
-The separate `k8s/bases/apps/private-mail-administration` bundle inherits the
+The separate `k8s/bases/apps/mail/administration` bundle inherits the
 preparation resources. Production includes it with encrypted settings; the
 shared and local application layers keep mail disabled.
 Its initializer must finish and stop recovery before Kubernetes starts the
@@ -70,12 +70,18 @@ repository to its dedicated main-only publisher; other images keep their own
 signer requirements.
 
 The administration Service and HTTPS route select only normal management port
-8080. The network policy admits only gateway ingress there, explicitly denies
+8080. The network policy admits only the gateway and the auth-proxy there
+([the GitHub sign-on](#amendment-29-november-2026-github-sign-on-in-front-of-the-web-pages)), explicitly denies
 recovery and prepared mail ports from every source, and permits egress only to
 DNS and to the Amazon SES relay on port 587 ([the relay decision](email-outbound-relay.md));
 the preparation base alone keeps its all-egress denial. The route registers an Email Homepage entry in the Email section at its
 authenticated administration path. Inclusion prepares browser evaluation; it does not prove
 the Homepage entry, authentication or any production behavior until observed.
+The route serves `stalwart.${domain}` only, DNS-only, and the Homepage entry links to
+`stalwart.${domain}/admin`. The webmail, Bulwark, has `mail.${domain}`, behind GitHub SSO
+([#6662](https://github.com/devantler-tech/platform/issues/6662)). The
+route adds CORS response headers that allow only Bulwark's origin, `https://mail.${domain}`,
+without credentials; Stalwart's own permissive CORS stays off.
 Public mail, DNS migration, credential custody, history import and restoration
 remain separate activation requirements below.
 
@@ -195,6 +201,102 @@ opens a new connection from Envoy. Each mail listener trusts PROXY headers from
 the load balancer's one pinned private address only
 ([PROXY identity](../operations/email-proxy-identity.md#mail-listeners-behind-their-own-load-balancer)).
 
+### Amendment, 25 November 2026: the server's public identity
+
+The mail server's public name is `mail.devantler.tech`: the host mail apps use
+for IMAP and submission, and the host the domain's MX record will name. Until
+now the server's default hostname was the web host of its administration,
+`mail.platform.devantler.tech`. Its SMTP greeting, EHLO name and Message-ID
+domain named that web host, and its autoconfig sent mail apps there, to ports
+it does not serve (#6662). Two announced restarts change the following.
+
+- The deployment names the server with the setup's `--hostname` flag. The flag
+  takes precedence over the `hostname` in the encrypted settings, which applies
+  only without it, so removing the flag is the rollback. The settings also hold
+  the account names; the public name is a reviewed, non-secret flag instead.
+  The same flag serves implicit-TLS submission (below): the name and the port
+  its autoconfig offers ship together.
+- The serving process's `STALWART_PUBLIC_URL` is
+  `https://stalwart.platform.devantler.tech`, the web route's host. Stalwart
+  0.16.27 builds its OAuth issuer and metadata and the URLs in JMAP sessions
+  from it; without it, from the default hostname, which now serves no HTTPS.
+  The setup's `--web-hostname` gives autoconfig and autodiscover the same host
+  for JMAP, CalDAV, CardDAV and WebDAV.
+- With `--hostname`, submission is also served with implicit TLS on 465
+  (RFC 8314), from the mail load balancer with PROXY protocol, like 587. Every
+  rule that requires sign-in, offers it, checks the sender or throttles
+  submission is built from one list of both listeners, whether or not 465 is
+  served, and a test fails if any names only one. Without the flag the setup
+  removes a stored `submissions` listener by its unique name. Leaving it would
+  keep a listener the plan no longer declares, so the readback could not be
+  exact, and the previous setup image, which refuses any listener it does not
+  know, could never start on that store again. The removal is idempotent.
+- The services the server advertises are declared: IMAP and SMTP at the mail
+  host with implicit TLS only, so autoconfig offers 993 and 465, and no POP3 or
+  ManageSieve, which the server never served. Submission on 587 stays served
+  for clients set up by hand. Upstream always lists 465 for SMTP, so without
+  `--hostname` autoconfig offers it unserved, as it did before.
+- The upload endpoint is open at the maintainer's own upload URL only, on the
+  maintainer's decision of 25 November 2026, so webmail can attach files, save
+  filters and set a vacation reply. Stalwart's HTTP access rule runs before
+  sign-in and sees only the request, so it names the maintainer's account in
+  the path. The upload itself does not check that the signed-in account owns
+  that account: another signed-in account can store a temporary upload there,
+  counted against the maintainer's upload quota, but cannot read or use it. The
+  agent's and the administrator's own upload URLs stay refused. Until the
+  maintainer's account exists, on the first start of an empty store, uploads
+  stay refused for every account.
+
+A failed merge-group deployment is healed by republishing `main`, so every
+step must be safe to heal back from. The change lands in three units:
+
+1. **Code.** The setup program, its tests and these documents. No manifest
+   changes and nothing restarts. The published image is signed from `main`.
+2. **Adopt the image** (first announced restart). Only the image digest
+   changes; no flag is passed. The new setup writes nothing the previous setup
+   image refuses: it stores no `submissions` listener, and the previous setup
+   rewrites the services, upload rule and submission rules it declares (its
+   readback compares only what it declares). It does change the upload rule
+   and stops advertising POP3. A heal or a rollback restores the previous
+   digest, and its setup starts on that store.
+3. **Enable** (second announced restart). `--hostname=mail.devantler.tech`,
+   `--web-hostname`, `STALWART_PUBLIC_URL`, port 465 on the mail load balancer
+   and its network admission. The web route's `stalwart.platform.devantler.tech`
+   host must be live first, because the public URL names it. The voucher
+   collector moves its JMAP URL and egress to that host in the same unit: it
+   refuses a session whose URLs name another host. A heal or a
+   rollback returns to unit 2's manifests: the same image without the flags,
+   whose setup removes the `submissions` listener and returns the server to the
+   settings' name, from which it again builds its public web address.
+
+To roll back further than unit 2, roll back unit 3 first, so that the
+`submissions` listener is gone before the previous image starts.
+
+### Amendment, 28 November 2026: no further history copy
+
+The maintainer decided on 28 November 2026 that nothing more is copied from
+iCloud (#5481). The one-time history importer is removed with everything that
+only it used: its workload, network access and OpenBao grant, the operation
+that started it and the publisher of its image. No copy can start again.
+Removing it deletes no mail on either side.
+
+### Amendment, 29 November 2026: GitHub sign-on in front of the web pages
+
+The maintainer decided that people sign in with GitHub before they reach the
+mail server's own sign-in, account and administration pages. The mailbox
+password and two-factor code are still asked for after that, on the same pages.
+
+The route on `stalwart.${domain}` sends everything to the platform's sign-on
+(oauth2-proxy, Dex, GitHub, the maintainers team), except a short list of paths
+that mail apps and programs call, which cannot sign in with GitHub. The default
+is closed, so a path nobody thought of is behind the sign-on. The list and the
+caller of each path are in
+[Email secure defaults](../operations/email-secure-defaults.md#web-pages-behind-the-github-sign-on).
+
+Only routing, the sign-on's own configuration and network policies change, so
+the mail server does not restart. A rollback is a revert of that change, and
+does not restart it either.
+
 ## Prepared account configuration
 
 The default-off command `go run ./scripts/private-mail-config` prepares a native
@@ -214,15 +316,22 @@ is the send-only SES SMTP username, an access key ID, and its SES SMTP password,
 read from OpenBao `infrastructure/email/ses-smtp`. Unknown or
 duplicate settings, invalid names, broad file permissions and an existing output
 are refused. Exact production addresses stay in private operator configuration.
+The server's public names are not private, so the deployment gives them as
+flags rather than in the encrypted settings: `--hostname` takes precedence over
+the settings' `hostname`, which applies only without it, and `--web-hostname`
+names the web host (see the
+[25 November amendment](#amendment-25-november-2026-the-servers-public-identity)).
 
 Obtain the listener inventory with the committed
 `scripts/private-mail-config/inventory-request.json` through the authenticated
 management API in the same exclusive recovery session. Its bounded query/get
 checks totals, returned IDs, missing objects and every listener's bind, protocol,
 TLS and proxy settings. Preparation permits an empty fresh store or an exact
-subset of the four prepared profiles. Unknown listeners, old default listeners,
+subset of the six prepared profiles. Unknown listeners, old default listeners,
 incomplete reads and enabled hooks, milters or webhooks require reconciliation;
-they are never silently removed. After apply, require all four exact profiles.
+they are never silently removed. After apply, require exactly the declared
+profiles: all six when `--hostname` serves implicit-TLS submission, otherwise
+the other five, the `submissions` listener being the one declared removal.
 An empty CLI query is not this completeness proof.
 
 The declared mailbox receives the pinned runtime's normal-user permissions as
@@ -257,8 +366,8 @@ Known unversioned local resources and earlier digest-qualified resources are
 accepted only as input to reconciliation to the active image's verified pin.
 
 Apply the private plan with the official Stalwart CLI pinned for the selected
-server profile. The deployed 0.16.27 profile uses CLI 1.0.13. The 1.0.2 and
-1.0.3 profiles require CLI 1.0.14. Authenticate through the environment from
+server profile. The deployed 1.2.1 profile requires CLI 2.0.1. The 0.16.27
+profile, the way back, uses CLI 1.0.13. Authenticate through the environment from
 mounted credentials. Capture both output streams privately, check every
 operation and read back the resulting policy.
 Do not enable debug output, print plans or put passwords in command arguments.
@@ -267,24 +376,32 @@ preserving accounts, mail and certificates on replay. It replaces the complete
 permission set and expression maps so stale grants or recipient branches cannot
 survive. The normal server reads TLS files at `/etc/stalwart/tls/tls.crt` and
 `/etc/stalwart/tls/tls.key`; its default certificate references that object.
+It reads them when it starts and does not watch them, so Reloader restarts it
+when cert-manager renews the certificate: about half a minute, every two months
+or so, without an announcement. No other secret restarts it.
 
 The human account retains normal authenticated SMTP and IMAP over TLS. Personal
 Inbox history has no digest expiry policy. The separate agent account has only
 the reviewed authentication, send/receive and JMAP read permissions. Its exact
 approved recipient is enforced before local recipient resolution; other local,
 remote and subaddress recipients are refused. MX offers no authentication;
-submission requires TLS and authentication before accepting MAIL and enforces
-the sender identity. Post-RCPT scripts are disabled. The HTTP upload endpoint is
-denied because its native path does not honor the JMAP mutation permission list.
-This supports IMAP/SMTP mail apps; full human JMAP attachment upload is not part
-of this configuration.
+submission, with STARTTLS on 587 and implicit TLS on 465, requires TLS and
+authentication before accepting MAIL and enforces the sender identity. Every
+rule that requires sign-in or checks the sender is built from one list of the
+submission listeners, so 465 cannot accept mail that 587 refuses. Post-RCPT
+scripts are disabled. The HTTP upload endpoint does not honor the JMAP mutation
+permission list, so it is refused except at the maintainer's own upload URL
+(see the [25 November amendment](#amendment-25-november-2026-the-servers-public-identity)).
 
 The native fixture `scripts/tests/test-private-mail-configuration.sh` starts its
 own pinned server in explicit recovery, applies and reapplies the real plan,
 exercises wider-policy and unexpected-listener negatives, and tests allowed
-delivery, denied recipients/relay/writes/upload and human IMAP/TLS. It repeats
-configuration after real fixture mail exists and reads that message again.
-These are disposable `.test` accounts, not proof of public mail delivery.
+delivery, denied recipients/relay/writes, the upload rule, submission on both
+ports and human IMAP/TLS. It repeats configuration after real fixture mail
+exists and reads that message again. Its last bootstrap takes production's
+flags and reads back the server name, the advertised services, autoconfig,
+autodiscover and the SMTP greeting. These are disposable `.test` accounts, not
+proof of public mail delivery.
 
 The explicit `bootstrap` subcommand owns an exclusive recovery child and the
 datastore-volume lock. It reads mounted inputs, queries the real inventory,
@@ -296,8 +413,9 @@ collects the owned child; a forced kill cannot produce success. A clean recovery
 shutdown is required before exit zero can allow a separate serving container to
 start. The command never starts that serving container itself.
 
-The deployed 0.16.27 bootstrap image contains the exact upstream server and CLI,
-the static Go initializer, and the pinned Web Interface v1.0.11 bundle. Both
+A bootstrap image contains the exact upstream server and CLI, the static Go
+initializer, and the pinned Web Interface bundle: 2.1.2 in the deployed 1.2.1 image, and
+v1.0.11 in that of 0.16.27. Both
 image build paths stage the bundle and its Community AGPL license after verifying
 their committed SHA-256 checksums. The image includes the upstream source URL.
 Bootstrap verifies the bundle again before starting recovery, refusing missing,
@@ -308,36 +426,81 @@ the pin therefore changes the native resource URL and invalidates Stalwart's
 cached ZIP while preserving the Application identity; verifying an image file
 at a permanent URL alone would still permit a previously cached interface.
 
-The compiler accepts an explicit `runtimeVersion` of `0.16.27`, `1.0.2`, or
-`1.0.3`. Omitting it selects the deployed 0.16.27 schema. Unknown, empty, null
-or duplicate selectors are refused. Both 1.0 profiles use native property
-names, audited normal-user permissions, and Web Interface 2.0.4. Their inventory
-and alias checks reject foreign or mixed schema fields. Before opening the
-datastore, each 1.0 profile requires its exact server version and CLI 1.0.14.
-To stage the verified 1.0.3 asset, run this from the repository root with
+The compiler accepts an explicit `runtimeVersion` of `0.16.27` or `1.2.1`.
+Omitting it selects the 0.16.27 schema, and the deployment's `--runtime-version=1.2.1`
+overrides it: the encrypted settings still name no version. Unknown, empty, null
+or duplicate selectors are refused. The 1.2.1 profile declares the same policy with
+its native property names, audited normal-user permissions, Web Interface 2.1.2
+and spam-filter v3.0.5. It also turns off what 0.16.27 does not have: learning
+the keys of outside senders, and showing every account when the others are busy.
+Its inventory and alias checks reject foreign or mixed schema fields. Before a server opens
+the datastore, every profile requires its exact server version and CLI: 1.0.13
+for 0.16.27, and 2.0.1 for 1.2.1.
+To stage the verified 1.2.1 asset, run this from the repository root with
 `build_dir` set to an existing absolute build directory.
 
 ```bash
-bash scripts/private-mail-config/stage-webui.sh "$build_dir" 1.0.3
+bash scripts/private-mail-config/stage-webui.sh "$build_dir" 1.2.1
 ```
 
-The 1.0.3 profile supports the full OAuth scope needed for recovery administrator
-sign-in through a registered Web Interface client. The default container build
-uses the deployed baseline. The publisher builds the 0.16.27 and 1.0.3 profiles
-from their pinned server, CLI and Web Interface inputs. It checks the versions
-inside the built 1.0.3 image without network access. Protected main publishes
-the candidate to a separate image repository so the 0.16 recovery reader can
-continue to require the legacy image repository. Selecting the candidate for
-serving requires a separate deployment.
+The default container build uses the 0.16.27 baseline. The publisher builds the 0.16.27 and 1.2.1 profiles
+from their pinned server, CLI, Web Interface and spam rules inputs. Without network
+access, `scripts/tests/test-private-mail-candidate.sh` sets up an empty volume with
+the built 1.2.1 image, sets it up again, serves and checks it, and proves what the
+image refuses. Protected main publishes
+the candidate to a separate image repository, so the recovery reader knows the
+generation of the store it may open from the image that the deployment declares.
+That repository still has `candidate` in its name. Production has run its 1.2.1 image
+since 30 November 2026 ([how](../operations/email-server-upgrade.md)).
 
 Selecting a schema does not migrate a datastore. Stalwart 1.0 refuses stores
-created before 1.0. A coordinated upgrade requires the
+created before 1.0. A 1.x server damages a 0.16 store by opening it, so the
+setup decides before it starts one: a store that 1.x made has the file
+`.private-mail-store-generation` beside it, and a 0.16 store has none. The
+0.16.27 profile refuses a volume with that file. The 1.2.1 profile refuses a store
+without it, and writes it on an empty volume before the first start.
+
+The 1.2.1 image carries stalwart-migrate 1.0.8, pinned by digest, and the command
+that runs it: `private-mail-bootstrap migrate --source <volume> --target <volume>`.
+It needs no credential and no network. Before it writes anything it requires the
+exact tool versions, a source volume that is read-only and holds an unmarked store
+that no server on the node has open, an empty target, an answer to every question
+of the tool, and, in a scratch copy without any mail, an empty outgoing queue, every
+account and no unknown loss. Then it puts a marker that both profiles refuse on the
+target, copies and compares the whole store, and accepts exactly the reported losses
+in `migration-losses.txt`: settings that 1.x does not have. A line that is not
+accepted is printed only as a count and words of `migration-words.txt`. The marker of a 1.x store
+replaces the first one last. The tool's state, which its rollback needs and which
+holds secrets, stays beside the store in `.private-mail-migration`. The rehearsal of the
+recovery proof ran the command on a restored backup, and production ran it once on
+30 November 2026. Its exit says what to do with the new volume:
+
+- 0: the store is migrated and verified.
+- 2: nothing was written. Both volumes can be used again.
+- 3: no server and no later run accepts it. Discard it and use a new one.
+- 4: the store is migrated and verified, but the result was not reported or the marker
+  may not be on the disk. Keep it, run no migration again, mount it anew, and let the setup decide.
+
+A run that is killed leaves its scratch copy in `/tmp`, and it holds the settings and
+the queue. `/tmp` must therefore be memory that ends with the Pod.
+
+The store does not record which 0.16 release wrote it, and the tool accepts only
+what 0.16.27 wrote, so the deployed version must be 0.16.27. Some things do not
+survive, and the tool does not report all of them:
+
+- A vacation reply keeps answering as an ordinary filter script, but shows as off,
+  and turning it off there does not stop it. End it before the copy.
+- Sign-ins of web applications end, and calendar, contact and file apps fetch
+  everything once more. The search index is built again.
+- The spam rules stay those of 0.16 until the update-rules task has run.
+- A task that waits to merge two conversations refuses the migration. A server that
+  runs in its recovery mode never runs such a task, so it must not receive mail.
+
+The upgrade followed the
 [upstream migration procedure](https://stalw.art/docs/migration/upgrade-0-16/):
-an empty target, a retained source and its external dependencies, stopped
-writers for final synchronization, full verification with no error or mismatch
-reports, and a tested rollback using the forward migration state. The migration,
-image change, storage activation and identity cutover have separate deployment
-and recovery gates.
+an empty target, a retained source, stopped writers for the copy, and a full
+verification without an error or a mismatch. Copying a 1.2.1 store back with the kept
+state was tried on a synthetic store only.
 
 Its default entrypoint is bootstrap; it cannot silently fall
 through to an unconfigured normal server. It expects private inputs under
@@ -362,6 +525,19 @@ interrupted apply is not atomic and must keep serving stopped. This
 configuration slice changes no running workload, public route or DNS record.
 Client setup, private credential handoff, migration, public sender-authentication
 proof and a production backup restore remain in #5030.
+
+### Rebuild on a restored store
+
+The native fixture gives the maintainer's account what a person adds (a second
+factor, public key, app password, identity, filter, calendar, task list and contact),
+runs the setup on a copy of the store and serves the copy. Every account, sign-in and
+item is as before; the agents' limits, the relay and the signing settings are the
+declared ones; new mail arrives, the drift check matches and the original store is
+unchanged. When the declared passwords are not the store's, they replace the three
+accounts' own, and the second factor and the app password stay. Not proven: the
+fixture is synthetic and copies a stopped store, the relay's password cannot be read
+back, and the production restore proof (run 46271434127) opens the restored store
+without the setup.
 
 ### Receiving continuity
 
@@ -395,7 +571,7 @@ normal protected deployment and the exact declared rules on every node before a
 separate revision enables administration.
 
 That prerequisite also owns the namespace and claim through the storage-only
-`k8s/bases/apps/private-mail-storage` bundle. It starts no process and exposes no
+`k8s/bases/apps/mail/storage` bundle. It starts no process and exposes no
 service. Preparation and administration inherit those same persistent identities.
 When activation replaces the production storage-only reference, remove that direct
 reference so the inherited resources are declared only once. A failed activation
@@ -416,14 +592,9 @@ the existing deployment sequence and signer isolation without a manual node
 configuration change. Public mail activation and migration retain their separate
 acceptance requirements.
 
-After the protected rollout, the dispatch-only **Verify Email Storage
-Recovery** workflow checks the original failed deployment's ownership window.
-Run it from `main` with confirmation `verify-private-mail-storage-recovery`.
-It uses the existing production reader while holding the deployment lock, makes
-no cluster changes, and prints only a fixed verdict. Inventory, errors and
-temporary credential files are not published. A missing read or incomplete scan
-is unverified, never a pass. This verifies ownership recovery, not mail backup
-or restore acceptance.
+The production pipeline runs the shared Flux ownership check after recovering
+from a failed deployment. The [storage operations guide](../operations/email-storage-encryption.md#recovery-verification)
+records the retained mail storage result and links to the current recovery checks.
 
 ## Sources
 

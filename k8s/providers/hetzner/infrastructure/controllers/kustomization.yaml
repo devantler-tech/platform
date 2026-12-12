@@ -2,6 +2,9 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
+  # Install the API kinds before infrastructure applies the shared agents.
+  - ../../../../bases/infrastructure/controllers/kagent/
+  - ../../../../bases/infrastructure/controllers/substrate/
   # Full base controller aggregate — prod tracks every base controller
   # automatically. The VM stack (cdi + kubevirt) is the only base-level
   # exclusion and is no longer in the aggregate (it lives in the docker provider,
@@ -18,6 +21,9 @@ resources:
   # reintroduces one, fed by the node-agent (kubescape/patches/ below) and
   # routing to Slack. See its helm-release.yaml header. Prod-only (runtimeDetection is off on docker/local).
   - alertmanager/
+  - dex/secret-company-mail-identity.enc.yaml
+  # Kubescape's scan store on Longhorn V2 (#5582).
+  - kubescape/persistent-volume-claim-storage-v2.yaml
   # Cilium is supplied by the base controller aggregate. Authentication must
   # be scoped inside each workload's narrow allow rule: an empty
   # fromEndpoints selector is itself a broad allow, even when paired with
@@ -41,7 +47,7 @@ resources:
   # ClusterSecretStore only exists once `infrastructure` reconciles — in this
   # wait-gated layer the missing Secret would deadlock the dependency chain.
   # flux-instance/ is applied by its own Flux Kustomization (flux-instance),
-  # ahead of this layer: see k8s/clusters/base/flux-kustomization-flux-instance.yaml.
+  # ahead of this layer: see k8s/clusters/base/flux-kustomization-bootstrap-flux-instance.yaml.
   - hcloud-ccm/
   - hcloud-csi/
   # Kyverno background-controller + reports-controller grants on core Nodes for
@@ -52,7 +58,6 @@ resources:
   - cluster-roles/kyverno-reports-read-nodes.yaml
   - kubelet-serving-cert-approver/
   - longhorn/
-  - origin-ca-issuer/
   # cert-manager DNS01 solver for simply.com-hosted zones (ascoachingogvaner.dk).
   - simply-dns-webhook/
   - snapshot-controller/
@@ -66,17 +71,22 @@ resources:
   # prod-only ConfigMap, and the patch below rewires the HelmRelease.
   - velero/
   - openbao/transport/
+  - openbao/config-map-v2-template-adoption.yaml
   # Opt-in game-day chaos engineering — uncomment to enable, re-comment when the
   # game day ends (see docs/chaos-engineering.md). Left off by default: the
   # chaos-daemon is a permanently-privileged DaemonSet, so it ships only while
   # experiments are actually running, not as always-on prod attack surface.
   # - ../../../../bases/infrastructure/controllers/chaos-mesh/
+  - mail-alert-publisher/
 components:
   - ../../../../bases/components/annotations-transformers
   # Cross-controller alert (#3437): Coroot delivers the alert and Velero owns
   # the namespace-scoped pod status read. Both controllers are present in this
   # full production composition.
   - ../../../../bases/components/coroot-velero-maintenance-oom-alert
+  # Nightly backup result alert (#7335): Coroot delivers it and Velero owns
+  # the namespace-scoped Backup read. Both controllers are present here.
+  - ../../../../bases/components/coroot-velero-backup-result-alert
   # Reconcile-CronJob failure alert (#2915): Coroot's observability namespace
   # hosts the detector; each watched namespace (umami, owned by the kyverno
   # controller base) carries its read-only Role.
@@ -89,6 +99,7 @@ components:
   # Temporary controller placement for runtime adoption (#6073). Remove it
   # after the migration's runtime and backup checks pass (#6073).
   - ../../../../bases/components/longhorn-v1-runtime-headroom
+  - ../../../../bases/components/longhorn-v1-operator-headroom
   # ALWAYS-ON: the live private-NIC Cilium device pin (moved out of the
   # strict-mode patch so the homogeneous-devices/ successor below can
   # override it — parent `patches:` apply after component patches, so a value
@@ -125,12 +136,41 @@ components:
   # guard may be lifted only after this has soaked.
   # Rollback = re-comment (every node rolls back under the rolling update).
   # CI then also needs scripts/tests/test-cilium-ebpf-host-routing-activation.sh
-  # reverted, and the kube-system/cilium HelmRelease line in
-  # scripts/validate-eks-ci-role-policy/approved-surface.txt set back to
-  # e56bb694c251d8f859edc76d005e3508e622ef2f3ba8d7e56ce722de9affbcf9.
+  # reverted. The HelmRelease has no authorization ledger entry (#6270).
   - cilium/components/ebpf-host-routing/
+configMapGenerator:
+  - name: openbao-v2-template-adoption-receipt
+    namespace: openbao
+    literals:
+      - purpose=openbao-v2-template-adoption
+    options:
+      disableNameSuffixHash: true
 patches:
-  - path: openbao/patches/store-data-on-hcloud.yaml
+  - path: cilium/patches/keep-hubble-ready-during-drains.yaml
+  # Keep the two stateless canary-test endpoints on qualified workers during
+  # the Longhorn maintenance rollout. Retire this placement with #6432.
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: flagger-loadtester
+      namespace: flagger-system
+    patch: |-
+      - op: add
+        path: /spec/values/affinity/nodeAffinity
+        value:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values: [prod-worker-1]
+              - matchExpressions:
+                  - key: storage.platform.devantler.tech/migration-pool
+                    operator: In
+                    values: [v2]
+  - path: openbao/patches/store-data-on-longhorn-v2.yaml
+  - path: openbao/patches/protect-claim-template-transition.yaml
   # Prod-only: HARD-pin OpenBao to the static baseline workers so its hcloud
   # block volumes never ride a node the autoscaler can reclaim (#2363) — see file.
   - path: openbao/patches/keep-off-autoscale-nodes.yaml
@@ -144,8 +184,24 @@ patches:
   - path: kyverno/patches/allow-sigstore-cache-eviction.yaml
   # Prod-only: run Dex on the source-built, signed distribution — see file.
   - path: dex/patches/run-source-built-image.yaml
+  - path: dex/patches/company-mail-identity-values.yaml
+  - path: dex/patches/enable-company-mail-clients.yaml
+    target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: dex
+      namespace: dex
   # Prod-only: let ZITADEL's administrator sign in through Dex — see file.
   - path: dex/patches/allow-zitadel-sign-in.yaml
+    target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: dex
+      namespace: dex
+  # Prod-only: let the portal's operator sign in through the customer Dex — see file.
+  - path: dex/patches/allow-customer-dex-operator-sign-in.yaml
     target:
       group: helm.toolkit.fluxcd.io
       version: v2
@@ -159,10 +215,6 @@ patches:
   - path: cilium/patches/allow-relay-cache-eviction.yaml
   # Prod-only: receive PROXY traffic from the Hetzner load balancer — see file.
   - path: cilium/patches/accept-proxy-protocol.yaml
-  # Dormant prod-only SPIRE storage values. Authentication/SPIRE stay disabled
-  # until a narrow policy consumer lands; if re-enabled, keep the datastore off
-  # Longhorn to avoid the SPIRE <-> Longhorn <-> mTLS cycle — see file.
-  - path: cilium/patches/store-spire-data-on-hcloud.yaml
   # Prod-only: switch Velero to a MIXED backup model — CSI volume snapshots +
   # data movement for Longhorn-backed PVCs (→ R2), file-system (Kopia) backup
   # for openbao + any non-Longhorn PVC. The base tier stays all-FSB because the
@@ -182,6 +234,31 @@ patches:
       version: v2
       kind: HelmRelease
       name: kubescape
-  # NB: the Coroot CR moved to the `infrastructure` layer (so the operator's
+  # Serve the scan store from Longhorn V2 (#5582).
+  - path: kubescape/patches/serve-storage-from-longhorn-v2.yaml
+    target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: kubescape
+    # The publisher has its own egress policy and must not inherit Coroot's.
+  - target:
+      group: cilium.io
+      version: v2
+      kind: CiliumNetworkPolicy
+      name: allow-coroot
+      namespace: observability
+    patch: |-
+      - op: test
+        path: /spec/endpointSelector
+        value: {}
+      - op: add
+        path: /spec/endpointSelector/matchExpressions
+        value:
+          - key: k8s:app.kubernetes.io/name
+            operator: NotIn
+            values:
+              - mail-alert-publisher
+# NB: the Coroot CR moved to the `infrastructure` layer (so the operator's
   # CRD is installed first), so its hetzner patch now lives in
   # ../coroot/patches/ and is applied by ../kustomization.yaml, not here.

@@ -59,3 +59,10 @@ reconciliation work again.
 Do not delete or recreate the PVC, reinstall the chart, change file ownership
 recursively, or remove the namespace label on its own. None of those reverses
 this setting.
+
+## Data on Longhorn V2
+
+The production Helm release selects the GitOps-managed
+`actual-budget-data-v2` claim with `persistence.existingClaim`. The app and
+its sidecar share that claim. Helm keeps the former V1 claim detached until
+the storage retirement checks are complete.

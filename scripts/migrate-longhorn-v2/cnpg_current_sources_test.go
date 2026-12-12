@@ -11,11 +11,14 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-func TestCurrentMigrationDatabaseRosterIncludesIdentityAndPortal(t *testing.T) {
-	want := map[cnpgSource]bool{{"observability", "coroot-db"}: true, {"umami", "umami-db"}: true, {"wedding-app", "wedding-db"}: true, {"ate-system", "substrate-db"}: true, {"kagent", "kagent-db"}: true, {"customer-identity", "customer-identity-db"}: true, {"business-site", "business-site-portal-db"}: true}
+func TestCurrentMigrationDatabaseRoster(t *testing.T) {
+	want := map[cnpgSource]bool{{"observability", "coroot-db"}: true, {"umami", "umami-db"}: true, {"wedding-app", "wedding-db"}: true, {"ate-system", "substrate-db"}: true, {"kagent", "kagent-db"}: true, {"customer-identity", "customer-identity-db"}: true, {"business-site", "business-site-portal-db"}: true, {"business-site-dev", "portal-preview-db"}: true}
 	for _, source := range cnpgSources() {
 		if !want[source] {
 			t.Fatal("unexpected or duplicated database owner", source)
+		}
+		if _, ok := hostDatabases[source.Namespace+"/"+source.Name]; !ok {
+			t.Fatal("host maintenance omits a reviewed database owner", source)
 		}
 		delete(want, source)
 	}
@@ -25,7 +28,7 @@ func TestCurrentMigrationDatabaseRosterIncludesIdentityAndPortal(t *testing.T) {
 }
 
 func TestOlderPostRequestDatabaseJournalsKeepTheirOriginalScope(t *testing.T) {
-	for _, version := range []int{1, 2} {
+	for _, version := range []int{1, 2, 3} {
 		for _, phase := range []string{"reboot-requested", "returning", "recovered"} {
 			f, h := hostRebootAPI(t)
 			r, err := h.initialize(context.Background())
@@ -52,14 +55,14 @@ func TestOlderPostRequestDatabaseJournalsKeepTheirOriginalScope(t *testing.T) {
 			}
 			r.Version = hostRebootRecordVersion
 			if r.validate(h.target) == nil {
-				t.Fatal("an old receipt claimed the seven-owner protection without binding it")
+				t.Fatal("an old receipt claimed current roster protection without binding it")
 			}
 		}
 	}
 }
 
 func TestAddedDatabaseOwnersBlockDisruptionOnRecoveryOrReplacement(t *testing.T) {
-	for _, index := range []int{5, 6} {
+	for _, index := range []int{5, 6, 7} {
 		for _, fault := range []string{"recovering", "replaced cluster", "replaced system"} {
 			f, h := hostRebootAPI(t)
 			if _, err := h.initialize(context.Background()); err != nil {
@@ -68,7 +71,7 @@ func TestAddedDatabaseOwnersBlockDisruptionOnRecoveryOrReplacement(t *testing.T)
 			db := f.databases[index]
 			switch fault {
 			case "recovering":
-				valueObject(db, "status")["readyInstances"] = float64(1)
+				valueObject(db, "status")["readyInstances"] = value(db, "spec", "instances").(float64) - 1
 			case "replaced cluster":
 				valueObject(db, "metadata")["uid"] = "replacement"
 			case "replaced system":
@@ -89,13 +92,29 @@ func TestCurrentDatabaseWorkflowUsesFixedChoicesAndNativeMainGuard(t *testing.T)
 	var workflow struct {
 		On struct {
 			WorkflowDispatch struct {
-				Inputs map[string]struct{ Options []string } `json:"inputs"`
+				Inputs map[string]struct {
+					Type, Default string
+					Options       []string
+				} `json:"inputs"`
 			} `json:"workflow_dispatch"`
 		} `json:"on"`
-		Jobs map[string]struct{ Steps []struct{ Name, Run string } }
+		Jobs map[string]struct {
+			Env   map[string]string
+			Steps []struct{ Name, Run string }
+		}
 	}
 	if err = yaml.Unmarshal(data, &workflow); err != nil {
 		t.Fatal(err)
+	}
+	for input, env := range map[string]string{"node": "LONGHORN_V2_NODE", "database": "LONGHORN_V2_DATABASE"} {
+		dispatch := workflow.On.WorkflowDispatch.Inputs[input]
+		if dispatch.Type != "choice" || dispatch.Default != "no-target" || len(dispatch.Options) == 0 || dispatch.Options[0] != "no-target" {
+			t.Fatalf("%s must allow the form to omit a target", input)
+		}
+		expected := "${{ fromJSON(inputs." + input + " == 'no-target' && '\"\"' || toJSON(inputs." + input + " || '')) }}"
+		if workflow.Jobs["prepare"].Env[env] != expected {
+			t.Fatalf("%s should normalize only the unselected target", input)
+		}
 	}
 	choices := map[string]bool{}
 	for _, choice := range workflow.On.WorkflowDispatch.Inputs["database"].Options {
@@ -104,10 +123,12 @@ func TestCurrentDatabaseWorkflowUsesFixedChoicesAndNativeMainGuard(t *testing.T)
 		}
 		choices[choice] = true
 	}
-	if len(choices) != 7 {
-		t.Fatal("workflow does not expose exactly seven database owners")
+	sources := cnpgSources()
+	delete(choices, "no-target")
+	if len(choices) != len(sources) {
+		t.Fatal("workflow choices differ from the database observation roster")
 	}
-	for _, source := range cnpgSources() {
+	for _, source := range sources {
 		if !choices[source.Name] {
 			t.Fatal("workflow omits a compiled owner", source.Name)
 		}
@@ -121,7 +142,7 @@ func TestCurrentDatabaseWorkflowUsesFixedChoicesAndNativeMainGuard(t *testing.T)
 	if script == "" {
 		t.Fatal("native workflow guard is missing")
 	}
-	for _, name := range []string{"customer-identity-db", "business-site-portal-db"} {
+	for _, name := range []string{"customer-identity-db", "business-site-portal-db", "portal-preview-db"} {
 		for _, fault := range []string{"", "other database", "other node", "other ref", "later attempt", "wrong confirmation"} {
 			env := map[string]string{"PATH": os.Getenv("PATH"), "DISPATCH_REF": "refs/heads/main", "GITHUB_RUN_ATTEMPT": "1", "LONGHORN_V2_OPERATION": "observe-database", "LONGHORN_V2_NODE": "", "LONGHORN_V2_DATABASE": name, "LONGHORN_V2_CONFIRM": "observe-longhorn-v2-database-" + name}
 			switch fault {
@@ -156,6 +177,7 @@ func TestFiveDatabasePreRebootJournalBindsNewOwnersBeforeDrain(t *testing.T) {
 	r.Version = 2
 	delete(r.Databases, "customer-identity/customer-identity-db")
 	delete(r.Databases, "business-site/business-site-portal-db")
+	delete(r.Databases, "business-site-dev/portal-preview-db")
 	if r.validate(h.target) != nil || len(r.Databases) != 5 {
 		t.Fatal("the original five-owner journal cannot be read")
 	}
@@ -166,8 +188,8 @@ func TestFiveDatabasePreRebootJournalBindsNewOwnersBeforeDrain(t *testing.T) {
 	valueObject(f.base.cm, "data")["record"] = string(raw)
 	f.afterDrain = func() {
 		var current hostRebootRecord
-		if json.Unmarshal([]byte(text(f.base.cm, "data", "record")), &current) != nil || current.Version != 3 || len(current.Databases) != 7 {
-			t.Fatal("drain began without binding both new owners")
+		if json.Unmarshal([]byte(text(f.base.cm, "data", "record")), &current) != nil || current.Version != 4 || len(current.Databases) != 8 {
+			t.Fatal("drain began without binding the current database roster")
 		}
 		for owner, identity := range r.Databases {
 			if current.Databases[owner] != identity {

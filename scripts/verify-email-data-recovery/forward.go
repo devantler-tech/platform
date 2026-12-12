@@ -16,6 +16,11 @@ import (
 
 var forwardAddressPattern = regexp.MustCompile(`^Forwarding from 127\.0\.0\.1:([0-9]{1,5}) -> 8080$`)
 
+var (
+	errSessionJSON    = errors.New("session-json")
+	errSessionAccount = errors.New("session-account")
+)
+
 func forwardPort(line string) (string, bool) {
 	match := forwardAddressPattern.FindStringSubmatch(line)
 	if len(match) != 2 {
@@ -27,13 +32,13 @@ func forwardPort(line string) (string, bool) {
 func sessionAccount(data []byte, expected string) (string, error) {
 	var session object
 	if json.Unmarshal(data, &session) != nil {
-		return "", errors.New("session-json")
+		return "", errSessionJSON
 	}
 	account := text(child(session, "primaryAccounts"), "urn:ietf:params:jmap:mail")
 	accounts := child(session, "accounts")
 	entry, ok := accounts[account].(map[string]any)
 	if !mailboxIDPattern.MatchString(account) || (expected != "" && expected != account) || !ok || (entry["isReadOnly"] != nil && entry["isReadOnly"] != false) {
-		return "", errors.New("session-account")
+		return "", errSessionAccount
 	}
 	return account, nil
 }
@@ -48,6 +53,56 @@ func (c *mailboxClient) session(ctx context.Context) error {
 	}
 	c.account = account
 	return nil
+}
+
+// Report an allow-listed transport or session result. Response bodies,
+// redirects and mailbox identities never enter the workflow receipt.
+func sourceSessionFailure(err error) string {
+	switch {
+	case errors.Is(err, errMailboxTransport):
+		return "source-session-transport"
+	case errors.Is(err, errMailboxResponse):
+		return "source-session-response"
+	case errors.Is(err, errSessionJSON):
+		return "source-session-json"
+	case errors.Is(err, errSessionAccount):
+		return "source-session-account"
+	}
+	var status mailboxHTTPStatus
+	if errors.As(err, &status) {
+		switch status {
+		case http.StatusUnauthorized:
+			return "source-session-unauthorized"
+		// The mail server answers a first factor alone with 402.
+		case http.StatusPaymentRequired:
+			return "source-session-second-factor"
+		case http.StatusForbidden:
+			return "source-session-forbidden"
+		case http.StatusNotFound:
+			return "source-session-not-found"
+		default:
+			return "source-session-http"
+		}
+	}
+	return "source-session"
+}
+
+// readerHealth samples the fixed readiness URL without credentials.
+// Its body is ignored; the client's redirect and proxy refusals still apply.
+func readerHealth(ctx context.Context, c *mailboxClient) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint+"/healthz/ready", nil)
+	if err != nil {
+		return 0, errors.New("health-request")
+	}
+	response, err := c.http.Do(req)
+	if err != nil {
+		return 0, errors.New("health-transport")
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode < 100 || response.StatusCode > 599 {
+		return 0, errors.New("health-status")
+	}
+	return response.StatusCode, nil
 }
 
 // A connection before the reader starts listening can close kubectl's entire
@@ -66,7 +121,7 @@ func waitReaderReady(ctx context.Context, endpoint string, stop func(), reopen f
 		if err != nil {
 			return false, err
 		}
-		status, err := observationHealth(ctx, probe)
+		status, err := readerHealth(ctx, probe)
 		if err != nil {
 			stop()
 			stop = nil
@@ -96,11 +151,17 @@ func (d *recoveryDriver) forward(ctx context.Context, ns, pod, uid string) (stri
 			return nil
 		}
 		ref := ownedReference{kind: "Pod", name: pod, namespace: ns, uid: uid}
-		if ns != d.i.namespace || pod != "reader" {
+		want := recoveryReader(d.i, d.image)
+		if d.i.rehearsal && pod == "server" {
+			want = rehearsalServer(d.i, d.candidate)
+		} else if pod != "reader" {
+			return errors.New("forward-scope")
+		}
+		if ns != d.i.namespace {
 			return errors.New("forward-scope")
 		}
 		o, err := d.owned(ctx, ref)
-		if err != nil || !admittedRecoveryObject(recoveryReader(d.i, d.image), o) {
+		if err != nil || !admittedRecoveryObject(want, o) {
 			return errors.New("forward-reader")
 		}
 		return nil
@@ -108,7 +169,9 @@ func (d *recoveryDriver) forward(ctx context.Context, ns, pod, uid string) (stri
 	if err := verify(); err != nil {
 		return "", nil, err
 	}
-	childCtx, cancel := context.WithCancel(ctx)
+	// Only stop ends the forwarding: a cancelled run still needs it to remove its
+	// own message from the source.
+	childCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	cmd := exec.CommandContext(childCtx, "kubectl", "--context=admin@prod", "--namespace="+ns, "port-forward", "pod/"+pod, "0:8080", "--address=127.0.0.1", "--pod-running-timeout=15s")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

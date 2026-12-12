@@ -1,0 +1,109 @@
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: platform-data-product-after-apps
+  namespace: testkube
+spec:
+  schedule: "* * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 30
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 50
+      template:
+        spec:
+          serviceAccountName: platform-data-product-trigger
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: submit
+              image: docker.io/alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
+              imagePullPolicy: IfNotPresent
+              command: ["/bin/sh", "-ec"]
+              args:
+                - |
+                  endpoint=http://testkube-api-server.testkube.svc.cluster.local.:8088/v1/test-workflows/platform-data-product-e2e/executions
+                  layer=https://kubernetes.default.svc/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/flux-system/kustomizations/apps-tests
+                  credentials=/var/run/flux-reader
+                  ready_revision() {
+                    token=$(cat "$credentials/token")
+                    state=$(printf 'Authorization: Bearer %s\n' "$token" |
+                      curl -fsS --noproxy '*' --connect-timeout 4 --max-time 8 \
+                        --header @- --cacert "$credentials/ca.crt" "$layer")
+                    printf '%s' "$state" | jq -er '
+                      .metadata.generation as $generation
+                      | if .spec.suspend != true and .status.lastAppliedRevision == .status.lastAttemptedRevision and
+                           any(.status.conditions[]?;
+                             .type == "Ready" and .status == "True" and .observedGeneration == $generation)
+                        then .status.lastAppliedRevision | strings | select(test("^latest@sha256:[0-9a-f]{64}$"))
+                        else "" end'
+                  }
+                  revision=$(ready_revision)
+                  [ -n "$revision" ] || exit 0
+
+                  # A recorded execution owns this revision, even if it is queued or failed.
+                  prior=$(curl -fsS --noproxy '*' --connect-timeout 4 --max-time 10 --get "$endpoint" \
+                    --data-urlencode "tagSelector=origin=flux,flux-revision=$revision" --data-urlencode 'pageSize=2')
+                  count=$(printf '%s' "$prior" | jq -er --arg revision "$revision" '
+                    .results | select(type == "array") |
+                    select(all(.[]; .tags.origin == "flux" and .tags["flux-revision"] == $revision)) |
+                    length | select(. <= 1)')
+                  [ "$count" = 0 ] || exit 0
+
+                  request=$(jq -cn --arg revision "$revision" --arg domain "$PLATFORM_DOMAIN" \
+                    --arg releases "$KSAIL_RELEASES" --arg publisher "$PUBLISHER_REVIEW" '
+                    {tags: {origin:"flux", "flux-revision":$revision},
+                     config: {revision:$revision, domain:$domain, ksailReleases:$releases, publisherReview:$publisher}}')
+                  current_revision=$(ready_revision)
+                  [ "$current_revision" = "$revision" ] || exit 0
+                  result=$(curl -fsS --noproxy '*' --connect-timeout 4 --max-time 15 "$endpoint" \
+                    --header 'Content-Type: application/json' --data-binary "$request")
+                  printf '%s' "$result" | jq -er --arg revision "$revision" '
+                    select(.tags.origin == "flux" and .tags["flux-revision"] == $revision) |
+                    .id | strings | select(length > 0) | "Submitted Testkube execution \(.) for \($revision)"'
+              env:
+                - name: PLATFORM_DOMAIN
+                  value: platform.devantler.tech
+                - name: KSAIL_RELEASES
+                  value: "true"
+                - name: PUBLISHER_REVIEW
+                  value: "true"
+              resources:
+                requests:
+                  cpu: 20m
+                  memory: 32Mi
+                limits:
+                  cpu: 100m
+                  memory: 128Mi
+              securityContext:
+                runAsNonRoot: true
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: kubernetes-api
+                  mountPath: /var/run/flux-reader
+                  readOnly: true
+          volumes:
+            - name: kubernetes-api
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      path: token
+                      expirationSeconds: 600
+                  - configMap:
+                      name: kube-root-ca.crt
+                      items:
+                        - key: ca.crt
+                          path: ca.crt

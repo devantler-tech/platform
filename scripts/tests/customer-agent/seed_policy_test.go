@@ -17,12 +17,38 @@ func TestNativePortalAgentSeedPolicy(t *testing.T) {
 	if os.Getenv("CUSTOMER_AGENT_NATIVE_TEST") != "1" {
 		t.Skip("set CUSTOMER_AGENT_NATIVE_TEST=1 for the isolated native ACL proof")
 	}
-	manifest, err := os.ReadFile("../../../k8s/bases/infrastructure/vault-config/job.yaml")
+	manifest, err := os.ReadFile("../../../k8s/bases/infrastructure/openbao/config/job.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
+	const writerName = "vault-seed-write"
+	pattern := `(?ms)^ +bao policy write ` + regexp.QuoteMeta(writerName) + ` - <<'POLICY'\n(.*?)^ +POLICY\n`
+	writer := regexp.MustCompile(pattern).FindAllSubmatch(manifest, -1)
+	if len(writer) != 1 {
+		t.Fatal("the declared seed writer policy is missing or ambiguous")
+	}
+	const readerName = "app-customer-identity-readonly"
+	readerPath := "../../../k8s/providers/hetzner/apps/openbao/policy-" + readerName + ".yaml"
+	readerManifest, err := os.ReadFile(readerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reader struct {
+		Spec struct {
+			ForProvider struct{ Name, Policy string }
+		}
+	}
+	if err := yaml.Unmarshal(readerManifest, &reader); err != nil {
+		t.Fatal(err)
+	}
+	if reader.Spec.ForProvider.Name != readerName || reader.Spec.ForProvider.Policy == "" {
+		t.Fatal("the declared customer reader policy is missing or has the wrong name")
+	}
 	fixture := nativeSeedPolicyFixture(t, manifest)
-	token := nativeSeedWriter(t, fixture, manifest)
+	token := nativeSeedWriter(t, fixture, map[string]string{
+		writerName: string(writer[0][1]),
+		readerName: reader.Spec.ForProvider.Policy,
+	})
 	const key = "apps/customer-identity/portal-agent-client"
 	payload := map[string]any{"data": map[string]string{"client-secret": "synthetic-agent-credential"}}
 	for range 2 {
@@ -91,21 +117,18 @@ func nativeSeedPolicyFixture(t *testing.T, manifest []byte) nativeFixture {
 	return fixture
 }
 
-func nativeSeedWriter(t *testing.T, fixture nativeFixture, manifest []byte) string {
+func nativeSeedWriter(t *testing.T, fixture nativeFixture, policies map[string]string) string {
 	t.Helper()
-	for _, name := range []string{"vault-seed-write", "app-customer-identity-readonly"} {
-		pattern := `(?ms)^ +bao policy write ` + regexp.QuoteMeta(name) + ` - <<'POLICY'\n(.*?)^ +POLICY\n`
-		matches := regexp.MustCompile(pattern).FindAllSubmatch(manifest, -1)
-		if len(matches) != 1 {
-			t.Fatal("the actual declared seed or customer reader ACL is missing or ambiguous")
-		}
-		status, _ := fixture.jsonRequest(t, syntheticSeedRootToken, http.MethodPut, "sys/policies/acl/"+name, map[string]string{"policy": string(matches[0][1])})
+	names := make([]string, 0, len(policies))
+	for name, policy := range policies {
+		status, _ := fixture.jsonRequest(t, syntheticSeedRootToken, http.MethodPut, "sys/policies/acl/"+name, map[string]string{"policy": policy})
 		if status != http.StatusNoContent {
 			t.Fatal("the actual declared ACL could not be installed in the pinned server")
 		}
+		names = append(names, name)
 	}
 	status, result := fixture.jsonRequest(t, syntheticSeedRootToken, http.MethodPost, "auth/token/create", map[string]any{
-		"policies": []string{"vault-seed-write", "app-customer-identity-readonly"}, "no_default_policy": true, "ttl": "5m",
+		"policies": names, "no_default_policy": true, "ttl": "5m",
 	})
 	auth, _ := result["auth"].(map[string]any)
 	token, _ := auth["client_token"].(string)

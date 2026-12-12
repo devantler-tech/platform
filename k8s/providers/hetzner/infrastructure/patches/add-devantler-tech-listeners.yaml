@@ -81,7 +81,7 @@
       kinds:
         - group: gateway.networking.k8s.io
           kind: HTTPRoute
-# ZITADEL's customer sign-in name (apps/customer-identity/http-route.yaml), with
+# ZITADEL's customer sign-in name (apps/customer-identity/http-route-zitadel.yaml), with
 # the customer-identity namespace's own certificate
 # (apps/customer-identity/certificate.yaml, read through its reference-grant.yaml).
 - op: add
@@ -123,6 +123,59 @@
     allowedRoutes:
       namespaces:
         from: All
+      kinds:
+        - group: gateway.networking.k8s.io
+          kind: HTTPRoute
+# The names mail software looks up on the domain itself (#6662): autoconfig, where
+# mail apps find their settings, and mta-sts, where senders find the mail server's
+# transport policy. Their certificate is private-mail/mail-discovery-tls
+# (apps/private-mail/certificate-mail-discovery.yaml), which
+# apps/private-mail/reference-grant-mail-discovery.yaml lets this Gateway read.
+# Each serves the one route in apps/private-mail that names it, and admits routes
+# from that namespace only: no other namespace may answer these names.
+- op: add
+  path: /spec/listeners/-
+  value:
+    name: https-autoconfig-devantler-tech
+    hostname: autoconfig.devantler.tech
+    port: 443
+    protocol: HTTPS
+    tls:
+      mode: Terminate
+      certificateRefs:
+        - kind: Secret
+          group: ""
+          namespace: private-mail
+          name: mail-discovery-tls
+    allowedRoutes:
+      namespaces:
+        from: Selector
+        selector:
+          matchLabels:
+            kubernetes.io/metadata.name: private-mail
+      kinds:
+        - group: gateway.networking.k8s.io
+          kind: HTTPRoute
+- op: add
+  path: /spec/listeners/-
+  value:
+    name: https-mta-sts-devantler-tech
+    hostname: mta-sts.devantler.tech
+    port: 443
+    protocol: HTTPS
+    tls:
+      mode: Terminate
+      certificateRefs:
+        - kind: Secret
+          group: ""
+          namespace: private-mail
+          name: mail-discovery-tls
+    allowedRoutes:
+      namespaces:
+        from: Selector
+        selector:
+          matchLabels:
+            kubernetes.io/metadata.name: private-mail
       kinds:
         - group: gateway.networking.k8s.io
           kind: HTTPRoute

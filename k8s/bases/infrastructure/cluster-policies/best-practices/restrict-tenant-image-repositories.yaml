@@ -13,6 +13,11 @@
 # world-at-ruin) all pull only from their own repository on 2026-11-12. A tenant
 # whose namespace does not match its repository name is denied every
 # first-party reference rather than inheriting another tenant's.
+# The reserved Business Site preview shares the product's release. It may
+# pull the digest-pinned product image and its named, verified manifest source.
+# The Business Site tenant owns the Bookkeeper job in both environments
+# (platform#6158). Its single job container can use a digest-pinned Bookkeeper
+# release, subject to the separate first-party image signature policy.
 # Third-party images (any other registry or organisation) are unaffected.
 #
 # Covered objects: Pods (containers, initContainers, ephemeralContainers — the
@@ -56,9 +61,10 @@ metadata:
     policies.kyverno.io/description: >-
       Allows a tenant namespace to reference only its own first-party image
       repositories (ghcr.io/devantler-tech/<namespace>/...) from Pods and from
-      Flux OCIRepository and HelmRepository sources. The nodes authenticate
-      every first-party pull, so this admission rule is what keeps one tenant
-      from running another tenant's private images. Third-party images and
+      Flux OCIRepository and HelmRepository sources. The reserved Business Site
+      preview uses that product's digest-pinned image and verified release
+      source. The Business Site tenant's Bookkeeper job can use its
+      digest-pinned first-party release. Third-party images and
       non-tenant namespaces are unaffected.
 spec:
   failurePolicy: Fail
@@ -97,15 +103,51 @@ spec:
       expression: >-
         '^([a-z]+://)?ghcr\\.io\\.?(:[0-9]+)?/devantler-tech/'
         + object.metadata.namespace + '([/:@]|$)'
+    - name: bookkeeperImage
+      expression: >-
+        object.kind == 'Pod' &&
+        object.metadata.namespace in ['business-site', 'business-site-dev'] &&
+        object.metadata.?labels[?'app.kubernetes.io/name'].orValue('') == 'bookkeeper' &&
+        object.metadata.?ownerReferences.orValue([]).exists(owner,
+          owner.apiVersion == 'batch/v1' && owner.kind == 'Job' &&
+          owner.name.startsWith('bookkeeper-') && owner.?controller.orValue(false)) &&
+        !object.spec.?automountServiceAccountToken.orValue(true) &&
+        size(object.spec.?containers.orValue([])) == 1 &&
+        object.spec.containers[0].name == 'bookkeeper' &&
+        size(object.spec.?initContainers.orValue([])) == 0 &&
+        size(object.spec.?ephemeralContainers.orValue([])) == 0 &&
+        object.spec.?volumes.orValue([]).all(volume, !has(volume.image)) &&
+        object.spec.containers[0].image.matches('^ghcr\\.io/devantler-tech/bookkeeper@sha256:[0-9a-f]{64}$')
+        ? object.spec.containers[0].image
+        : ''
+    # Require the Tenant graph's exact keyless identity and Flux's default Sigstore trust roots.
+    - name: previewReleaseIdentity
+      expression: >-
+        [{'issuer': '^https://token\\.actions\\.githubusercontent\\.com$',
+          'subject': '^https://github\\.com/devantler-tech/business\\-site/\\.github/workflows/publish-runtime\\.yaml@refs/tags/v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$'}]
     - name: foreign
       expression: >-
         variables.refs.filter(r,
           r.lowerAscii().matches(variables.firstParty)
-          && !r.lowerAscii().matches(variables.own))
+          && r != variables.bookkeeperImage
+          && (object.metadata.namespace == 'business-site-dev'
+            ? !(
+                (object.kind == 'Pod'
+                  && r.matches('^ghcr\\.io/devantler-tech/business-site@sha256:[0-9a-f]{64}$'))
+                || (object.kind == 'OCIRepository'
+                  && object.metadata.name == 'business-site'
+                  && r == 'oci://ghcr.io/devantler-tech/business-site/manifests'
+                  && object.spec.?verify.?provider.orValue('') == 'cosign'
+                  && object.spec.?verify.?matchOIDCIdentity.orValue([]) == variables.previewReleaseIdentity
+                  && !has(object.spec.verify.secretRef)
+                  && !has(object.spec.verify.trustedRootSecretRef)))
+            : !r.lowerAscii().matches(variables.own)))
   validations:
     - expression: "size(variables.foreign) == 0"
       messageExpression: >-
-        'Tenant namespace ' + object.metadata.namespace + ' may only use its own
-        first-party repositories (ghcr.io/devantler-tech/' +
-        object.metadata.namespace + '/...); found: ' +
+        'Tenant namespace ' + object.metadata.namespace +
+        (object.metadata.namespace == 'business-site-dev'
+          ? ' may only use the approved digest-pinned workloads and verified manifest source; found: '
+          : ' may only use its own first-party repositories (ghcr.io/devantler-tech/' +
+            object.metadata.namespace + '/...); found: ') +
         variables.foreign.join(', ')

@@ -18,9 +18,27 @@ const companyMailbox = "ned@devantler.tech"
 
 var mailboxIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,512}$`)
 
+var (
+	errMailboxTransport = errors.New("mailbox-transport")
+	errMailboxResponse  = errors.New("mailbox-response")
+	// What went wrong, beside which part: no answer in time, an answer that ended
+	// early, or another answer than the method's.
+	errMailboxTimeout = errors.New("mailbox-timeout")
+	errMailboxCut     = errors.New("mailbox-cut")
+	errMailboxMethod  = errors.New("mailbox-method-receipt")
+)
+
+type mailboxHTTPStatus int
+
+func (mailboxHTTPStatus) Error() string { return "mailbox-http" }
+
 type mailboxClient struct {
 	account, endpoint, password string
-	http                        *http.Client
+	// user replaces the mailbox's own sign-in on a restored copy.
+	user string
+	http *http.Client
+	// disposable marks the restored copy, where a server-side write is harmless.
+	disposable bool
 }
 
 func newMailboxClient(endpoint, password string) (*mailboxClient, error) {
@@ -36,33 +54,67 @@ func newMailboxClient(endpoint, password string) (*mailboxClient, error) {
 	client := &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return &mailboxClient{endpoint: endpoint, password: password, http: client}, nil
 }
+func timedOut(err error) bool {
+	var failed net.Error
+	return errors.As(err, &failed) && failed.Timeout()
+}
+
 func (c *mailboxClient) request(ctx context.Context, method, path, contentType string, input []byte) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.endpoint+path, bytes.NewReader(input))
 	if err != nil {
 		return nil, errors.New("mailbox-request")
 	}
-	req.SetBasicAuth(companyMailbox, c.password)
+	user := companyMailbox
+	if c.user != "" {
+		user = c.user
+	}
+	req.SetBasicAuth(user, c.password)
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
 	response, err := c.http.Do(req)
 	if err != nil {
-		return nil, errors.New("mailbox-transport")
+		if timedOut(err) {
+			return nil, errors.Join(errMailboxTransport, errMailboxTimeout)
+		}
+		return nil, errMailboxTransport
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusCreated {
-		return nil, errors.New("mailbox-http")
+		return nil, mailboxHTTPStatus(response.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, (4<<20)+1))
-	if err != nil || len(data) > 4<<20 {
-		return nil, errors.New("mailbox-response")
+	if timedOut(err) {
+		return nil, errors.Join(errMailboxResponse, errMailboxTimeout)
+	}
+	if err != nil {
+		return nil, errors.Join(errMailboxResponse, errMailboxCut)
+	}
+	if len(data) > 4<<20 {
+		return nil, errMailboxResponse
 	}
 	return data, nil
 }
+
+// mailboxMethods names the JMAP capability of each permitted method. A census
+// sends a read that can initialize defaults only where nothing can be created.
+var mailboxMethods = map[string]string{
+	"Email/get": jmapMail, "Email/query": jmapMail, "Email/set": jmapMail,
+	"Mailbox/get": jmapMail, "Mailbox/set": jmapMail, "Mailbox/query": jmapMail, "Mailbox/changes": jmapMail,
+	"Calendar/get": "urn:ietf:params:jmap:calendars", "CalendarEvent/query": "urn:ietf:params:jmap:calendars", "CalendarEvent/get": "urn:ietf:params:jmap:calendars",
+	"Calendar/changes":      "urn:ietf:params:jmap:calendars",
+	"CalendarEvent/changes": "urn:ietf:params:jmap:calendars",
+	"Identity/get":          "urn:ietf:params:jmap:submission",
+	"Identity/changes":      "urn:ietf:params:jmap:submission",
+	"VacationResponse/get":  "urn:ietf:params:jmap:vacationresponse",
+	"SieveScript/query":     "urn:ietf:params:jmap:sieve",
+}
+
+const jmapMail = "urn:ietf:params:jmap:mail"
+
 func (c *mailboxClient) call(ctx context.Context, method string, args object) (object, error) {
-	switch method {
-	case "Email/get", "Email/query", "Email/import", "Email/set", "Mailbox/get", "Mailbox/set":
-	default:
+	capability, ok := mailboxMethods[method]
+	if !ok {
 		return nil, errors.New("mailbox-method")
 	}
 	if !mailboxIDPattern.MatchString(c.account) {
@@ -75,7 +127,7 @@ func (c *mailboxClient) call(ctx context.Context, method string, args object) (o
 		}
 		bound[key] = value
 	}
-	body, err := json.Marshal(object{"using": []any{"urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"}, "methodCalls": []any{[]any{method, bound, "proof"}}})
+	body, err := json.Marshal(object{"using": []any{"urn:ietf:params:jmap:core", capability}, "methodCalls": []any{[]any{method, bound, "proof"}}})
 	if err != nil {
 		return nil, errors.New("mailbox-input")
 	}
@@ -93,7 +145,7 @@ func (c *mailboxClient) call(ctx context.Context, method string, args object) (o
 	}
 	tuple, ok := responses[0].([]any)
 	if !ok || len(tuple) != 3 || tuple[0] != method || tuple[2] != "proof" {
-		return nil, errors.New("mailbox-method-receipt")
+		return nil, errMailboxMethod
 	}
 	result, ok := tuple[1].(map[string]any)
 	if !ok || text(result, "accountId") != c.account {
@@ -125,29 +177,26 @@ func (c *mailboxClient) createMarker(ctx context.Context, nonce string) (*mailbo
 		marker.uncertain = true
 		return marker, errors.New("marker-mailbox")
 	}
-	message := "From: Email recovery diagnostic <email-recovery@example.invalid>\r\nTo: email-recovery@example.invalid\r\nSubject: Email recovery verification\r\nMessage-ID: <" + marker.identity.messageID + ">\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + marker.identity.body + "\r\n"
-	data, err := c.request(ctx, http.MethodPost, "/jmap/upload/"+c.account+"/", "message/rfc822", []byte(message))
-	if err != nil {
-		return marker, err
-	}
-	var upload object
-	if json.Unmarshal(data, &upload) != nil || text(upload, "accountId") != c.account || !mailboxIDPattern.MatchString(text(upload, "blobId")) {
-		return marker, errors.New("marker-upload")
-	}
-	marker.identity.blob = text(upload, "blobId")
-	imported, err := c.call(ctx, "Email/import", object{"emails": object{"proof": object{"blobId": marker.identity.blob, "mailboxIds": object{marker.identity.mailbox: true}, "keywords": object{"$seen": true}}}})
+	// The production listener refuses blob uploads. A text-only draft stays
+	// inside the diagnostic mailbox and does not need upload or submission.
+	const partID = "verification"
+	created, err = c.call(ctx, "Email/set", object{"create": object{"proof": object{
+		"mailboxIds": object{marker.identity.mailbox: true}, "keywords": object{"$draft": true, "$seen": true},
+		"from": []any{object{"email": companyMailbox}}, "subject": "Email recovery verification",
+		"header:Message-ID:asMessageIds": []any{marker.identity.messageID},
+		"textBody":                       []any{object{"partId": partID, "type": "text/plain"}},
+		"bodyValues":                     object{partID: object{"value": marker.identity.body}},
+	}}})
 	if err != nil {
 		marker.uncertain = true
 		return marker, err
 	}
-	createdEmail := child(child(imported, "created"), "proof")
+	createdEmail := child(child(created, "created"), "proof")
 	marker.identity.email = text(createdEmail, "id")
-	// Import may normalize or relink an uploaded blob. Its returned Email
-	// identity, rather than the temporary upload identity, binds later reads.
 	marker.identity.blob = text(createdEmail, "blobId")
 	if !mailboxIDPattern.MatchString(marker.identity.email) || !mailboxIDPattern.MatchString(marker.identity.blob) {
 		marker.uncertain = true
-		return marker, errors.New("marker-import")
+		return marker, errors.New("marker-create")
 	}
 	if _, err = c.verifyMessage(ctx, marker.identity); err != nil {
 		return marker, err

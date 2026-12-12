@@ -5,7 +5,7 @@
 #
 # WHY THIS EXISTS
 # KSV-01010 "ConfigMap with sensitive content" matches key and value TEXT, so it cannot tell a
-# public ACME contact address from a credential. Five ConfigMaps are dispositioned (#3240):
+# public ACME contact address from a credential. Six ConfigMaps are dispositioned (#3240):
 #
 #   k8s/clusters/{prod,local}/bootstrap/config-map.yaml  — matched on admin_email, the ACME
 #                                                          registration contact the cluster issuer
@@ -17,6 +17,9 @@
 #                                                          heading in the dashboard layout.
 #   .../coroot/components/security-progress/config-map.yaml — generated from reviewed scripts;
 #                                                          matched on jq identifiers named key.
+#   .../github-broker/server/config-map-gate.yaml      — the token broker's Envoy caller gate;
+#                                                          matched on the key segments of the
+#                                                          path to the verified token's claims.
 #
 # The premise is that the EXCEPTION IS THE PATH, not the content. If the scoping ever stopped
 # deciding — a glob widened to k8s/**, the id skipped outright — then a genuinely secret-bearing
@@ -64,6 +67,13 @@ readonly IMAGE_REF_VALUE_RE='^[[:space:]]*[A-Za-z0-9_.-]+:[[:space:]]*"?[a-z0-9-
 # "standard base64 starting with a slash" fixture below stays detected.
 readonly FILE_PATH_VALUE_RE='^[[:space:]]*[A-Za-z0-9_.-]+:[[:space:]]*"?(/[a-z0-9._-]+)+"?[[:space:]]*$'
 
+# An age recipient (`age1` and 58 lowercase bech32 characters) is a PUBLIC key: anyone may hold it,
+# and it can only lock data, never open it. The prod ConfigMap names the recovery recipient so the
+# lock and open scripts can check the GitHub-held key against it. Excluded by the exact format,
+# anchored at both ends: an age PRIVATE key starts `AGE-SECRET-KEY-1` in uppercase, so it can never
+# match, and the "age private key" and "overlong age recipient" fixtures below pin that.
+readonly AGE_RECIPIENT_VALUE_RE='^[[:space:]]*[A-Za-z0-9_.-]+:[[:space:]]*"?age1[02-9ac-hj-np-z]{58}"?[[:space:]]*$'
+
 # Credential-shaped lines in a file, minus image/registry references. Defined once so the file loop
 # and the self-test exercise the SAME composition — a self-test against a differently-composed
 # detector proves nothing about the one that runs.
@@ -93,8 +103,10 @@ opaque_value_hits() {
   esac
 
   # This stage filters an in-memory string, so there is nothing left to fail on a read and exit 1
-  # means every candidate was an image reference — a legitimate empty result.
-  printf '%s\n' "$candidates" | grep -vE -e "$IMAGE_REF_VALUE_RE" -e "$FILE_PATH_VALUE_RE" || true
+  # means every candidate was an image reference, a file path or an age recipient — a legitimate
+  # empty result.
+  printf '%s\n' "$candidates" |
+    grep -vE -e "$IMAGE_REF_VALUE_RE" -e "$FILE_PATH_VALUE_RE" -e "$AGE_RECIPIENT_VALUE_RE" || true
 }
 
 fail() {
@@ -109,7 +121,8 @@ readonly EXPECTED_PATHS="k8s/bases/apps/actual-budget/config-map.yaml
 k8s/bases/apps/homepage/config-map.yaml
 k8s/bases/infrastructure/coroot/components/security-progress/config-map.yaml
 k8s/clusters/local/bootstrap/config-map.yaml
-k8s/clusters/prod/bootstrap/config-map.yaml"
+k8s/clusters/prod/bootstrap/config-map.yaml
+k8s/providers/hetzner/apps/github-broker/server/config-map-gate.yaml"
 
 entry_count="$(yq "[.misconfigurations[] | select(.id == \"$CHECK_ID\")] | length" "$IGNOREFILE" 2>/dev/null || printf '0')"
 [ "$entry_count" -gt 0 ] || fail \
@@ -120,10 +133,10 @@ instead, delete this test with them"
 while IFS= read -r n; do
   [ "$n" -gt 0 ] || fail \
     "a $CHECK_ID entry has no paths key, so the check is skipped repository-wide rather than \
-scoped to the five reviewed ConfigMaps"
+scoped to the six reviewed ConfigMaps"
 done < <(yq ".misconfigurations[] | select(.id == \"$CHECK_ID\") | (.paths // []) | length" "$IGNOREFILE")
 
-# The scoped set must be exactly the five reviewed files. A widened glob (k8s/**) or a new path
+# The scoped set must be exactly the six reviewed files. A widened glob (k8s/**) or a new path
 # added without review both land here.
 actual_paths="$(yq -r ".misconfigurations[] | select(.id == \"$CHECK_ID\") | .paths[]" "$IGNOREFILE" | sort)"
 if [ "$actual_paths" != "$EXPECTED_PATHS" ]; then
@@ -135,7 +148,7 @@ actual:
 $actual_paths"
 fi
 
-echo "PASS(structural): $CHECK_ID is path-scoped to exactly the 5 reviewed ConfigMaps."
+echo "PASS(structural): $CHECK_ID is path-scoped to exactly the 6 reviewed ConfigMaps."
 
 # --- Layer 1b: content premises. Path scoping decides WHICH files are excepted; it says nothing
 # --- about what those files may later contain. A credential added to one of them would be
@@ -268,6 +281,14 @@ check_fixture yes no "standard base64 containing a slash" 'QUJDREVGR0hJSktMTU5PU
 check_fixture no no "projected token file path" '/var/run/secrets/kubernetes.io/serviceaccount/token'
 check_fixture yes no "standard base64 starting with a slash" '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgK'
 
+# The age-recipient exclusion must clear a public recipient and nothing else: the private key that
+# opens it, and a value that merely begins like a recipient, must still be detected. The private
+# key is assembled from parts for the same reason as the issued tokens above.
+check_fixture no no "age recipient" 'age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsqx6jlm'
+check_fixture yes no "age private key" \
+  "$(mk 'AGE-SECRET-KEY' '-1QYQSZQGPQYQSZQGPQYQSZQGPQYQSZQGPQYQSZQGPQYQSZQGPQYQSQX6JLM')"
+check_fixture yes no "overlong age recipient" 'age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsqx6jlmq'
+
 # MUST NOT be detected by either — the real reviewed values these exceptions exist for.
 check_fixture no no "acme contact address" 'ned@devantler.tech'
 check_fixture no no "public domain" 'platform.devantler.tech'
@@ -295,7 +316,7 @@ rm -f "$selftest_probe"
 [ "$selftest_failures" -eq 0 ] || fail \
   "$selftest_failures detector self-test failure(s). The content-premise checks above cannot be \
 trusted until these pass — a detector that no longer matches reports success identically."
-echo "PASS(selftest): both content detectors pin their own coverage (10 credential fixtures, 6 cleared, 2 unreadable-input rejections)."
+echo "PASS(selftest): both content detectors pin their own coverage (13 credential fixtures, 7 cleared, 2 unreadable-input rejections)."
 
 # --- Layer 2: behavioural paired control. Needs trivy; skips (loudly) where it is unavailable.
 command -v trivy >/dev/null 2>&1 || {
@@ -391,6 +412,7 @@ readonly REVIEWED_KEYS_actual="const secretKey,enablebanking_secretKey"
 readonly REVIEWED_KEYS_homepage='Email'
 # shellcheck disable=SC2016
 readonly REVIEWED_KEYS_progress='def scope_key,|  key,| ( def index_of($list),| ($input.vulnerability | list | map(key,| group_by(.key) | map( key'
+readonly REVIEWED_KEYS_gate='- key'
 
 # Extract the brace-delimited key list trivy reports for one target, normalise it, and join.
 matched_keys_at() {
@@ -451,7 +473,8 @@ assert_reviewed_key_sets "$CHECK_ID" \
   "k8s/clusters/local/bootstrap/config-map.yaml:$REVIEWED_KEYS_local" \
   "k8s/bases/apps/actual-budget/config-map.yaml:$REVIEWED_KEYS_actual" \
   "k8s/bases/apps/homepage/config-map.yaml:$REVIEWED_KEYS_homepage" \
-  "k8s/bases/infrastructure/coroot/components/security-progress/config-map.yaml:$REVIEWED_KEYS_progress"
+  "k8s/bases/infrastructure/coroot/components/security-progress/config-map.yaml:$REVIEWED_KEYS_progress" \
+  "k8s/providers/hetzner/apps/github-broker/server/config-map-gate.yaml:$REVIEWED_KEYS_gate"
 
 # --- The KSV-0109 dispositions' content premises. ---
 # KSV-0109 "ConfigMap stores secrets" is the other ConfigMap check, and it is the one that matches

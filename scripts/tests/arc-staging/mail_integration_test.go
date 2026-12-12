@@ -66,9 +66,9 @@ func TestPrivateMailCredentialsHaveExactSeedAndReadAuthorization(t *testing.T) {
 		t.Fatal("the synchronizer must no longer write retained legacy credentials")
 	}
 	for _, account := range []string{"admin", "maintainer", "agent"} {
-		directory := "k8s/bases/apps/private-mail-administration/"
+		directory := "k8s/bases/apps/mail/administration/"
 		if account == "admin" {
-			directory = "k8s/bases/apps/private-mail/"
+			directory = "k8s/bases/apps/mail/server/"
 		}
 		read := readYAML(t, directory+"external-secret-"+account+".yaml")
 		seed := readYAML(t, directory+"push-secret-"+account+".yaml")
@@ -85,7 +85,7 @@ func TestPrivateMailCredentialsHaveExactSeedAndReadAuthorization(t *testing.T) {
 	}
 	// The relay credential follows its AccessKey, so it replaces rather than
 	// seeds, and it writes only the username and SMTP password of that one key.
-	relay := readYAML(t, "k8s/providers/hetzner/apps/aws/push-secret-email-smtp.yaml")
+	relay := readYAML(t, "k8s/bases/infrastructure/tenants/aws/push-secret-email-smtp.yaml")
 	equal(t, mailField[string](t, relay, "metadata", "namespace"), "aws")
 	equal(t, mailField[string](t, relay, "spec", "selector", "secret", "name"), "email-smtp-credentials")
 	equal(t, mailField[string](t, relay, "spec", "updatePolicy"), "Replace")

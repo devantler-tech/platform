@@ -1,0 +1,66 @@
+# Open the management port to the drift check's pods only (#6802). A deny beats
+# every allow, so the deny for this port changes from every source to every
+# source except those pods. Without the deny, the node's own processes and any
+# namespace-wide policy could reach the port. The recovery and adapter listeners
+# stay denied from every source.
+- op: test
+  path: /spec/ingressDeny/0/fromEntities
+  value:
+    - all
+- op: test
+  path: /spec/ingressDeny/0/toPorts/0/ports/0
+  value:
+    port: "8080"
+    protocol: TCP
+- op: remove
+  path: /spec/ingressDeny/0/toPorts/0/ports/0
+# Everything that is not a pod.
+- op: add
+  path: /spec/ingressDeny/-
+  value:
+    fromEntities:
+      - world
+      - host
+      - remote-node
+      - kube-apiserver
+      - ingress
+      - health
+      - init
+      - unmanaged
+    toPorts:
+      - ports:
+          - port: "8080"
+            protocol: TCP
+- op: add
+  path: /spec/ingressDeny/-
+  value:
+    fromEndpoints:
+      # Every pod of every other namespace.
+      - matchExpressions:
+          - key: k8s:io.kubernetes.pod.namespace
+            operator: NotIn
+            values:
+              - private-mail
+      # Every pod of this namespace without the check's label.
+      - matchLabels:
+          k8s:io.kubernetes.pod.namespace: private-mail
+        matchExpressions:
+          - key: k8s:app
+            operator: NotIn
+            values:
+              - private-mail-drift-check
+    toPorts:
+      - ports:
+          - port: "8080"
+            protocol: TCP
+- op: add
+  path: /spec/ingress/-
+  value:
+    fromEndpoints:
+      - matchLabels:
+          k8s:io.kubernetes.pod.namespace: private-mail
+          app: private-mail-drift-check
+    toPorts:
+      - ports:
+          - port: "8080"
+            protocol: TCP

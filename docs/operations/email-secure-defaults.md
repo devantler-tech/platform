@@ -4,45 +4,363 @@ The setup program (`scripts/private-mail-config`) declares the Email server's
 security settings, applies them at every start and reads each one back before the
 server serves. A setting changed in the web interface returns to its declared
 value at the next start. The audit behind these values is recorded on #5387; it
-was checked against the Stalwart v0.16.27 source.
+was checked against the Stalwart v0.16.27 source. Production runs 1.2.1 since
+30 November 2026, whose plan declares the same policy under its own names.
 
 ## Declared
 
 | Area | Setting | Value | Why |
 | --- | --- | --- | --- |
-| Inbound checks | DKIM, DMARC and ARC verification | relaxed on `smtp-inbound`, off elsewhere | Upstream keys these on local port 25, and the inbound listener is 1025. The server ignores a quoted value and falls back to relaxed on every listener, so the values are bare constants. |
+| Inbound checks | DKIM and ARC verification | relaxed on `smtp-inbound`, off elsewhere | Upstream keys every verification on local port 25, and the inbound listener is 1025. The server ignores a quoted value and falls back to relaxed on every listener, so each verification value is a bare constant. |
+| Inbound checks | SPF verification of the EHLO name and MAIL FROM; reverse-IP verification | relaxed on `smtp-inbound` when the deployment names its mail load balancer (`--mail-proxy-source`, which production sets); off otherwise | The listener then takes the client address from that load balancer's PROXY header, so these judge the sender. Without it the address could be the load balancer's own, so they stay off. Relaxed records each result in the Authentication-Results header and for the spam filter. The MAIL FROM result, or the EHLO result when MAIL FROM is empty, also feeds DMARC; reverse IP never does. Strict would refuse every sender whose domain publishes no SPF record and every host without matching reverse DNS. |
+| Inbound checks | DMARC verification | strict on `smtp-inbound` when the deployment names its mail load balancer, relaxed there otherwise; off elsewhere | Strict applies the sender's published policy. A message that fails DMARC is refused when its domain publishes `p=reject`, and deferred when that result is a temporary error. A domain without a record, `p=none` or `p=quarantine` is accepted, and so is a message whose policy could not be read. Quarantine only adds to the spam score. A mailing list or forwarder that passes on mail from a `p=reject` domain and breaks its DKIM signature makes that mail fail DMARC, so it is refused: the refusal does not consider the ARC result. |
 | Inbound checks | Non-FQDN HELO rejection; Received and Return-Path headers | on `smtp-inbound` only | The same port-25 keying left them off. |
 | Inbound checks | Authentication-Results header | on `smtp-inbound` only | Outbound mail no longer carries this server's verdicts. |
 | SMTP | VRFY and EXPN | off | Address enumeration. |
-| Bans | Period for authentication, abuse, loiter and scan bans | one day | Upstream bans never expire. Web clients reach the server with their own address (#5448). |
+| Bans | Period for authentication, abuse, loiter and scan bans | one day | Upstream bans never expire. Mail apps and programs reach the server with their own address (#5448). People on its web pages come through the GitHub sign-on and share one ([below](#bans-and-limits-on-the-web-pages)). |
 | Logging | Bans and blocked addresses | logged | They name only an address. Sign-in and mail activity stay out of the console log (#5416). |
+| Outbound | DKIM signing by the server | off for everything it sends: a sender's mail, delivery notices, Sieve replies, and DKIM, SPF, DMARC and TLS reports | Amazon SES signs every relayed message for the domain, and refuses a message that already carries two `DKIM-Signature` headers (`554 Transaction failed: Duplicate header 'DKIM-Signature'`). Upstream signs each of these with two keys it makes itself (Ed25519 and RSA), so SES refused a sender's mail to an outside address. What SES does with the rest of it is under [Other outgoing mail](#other-outgoing-mail). A sender's mail is set on `SenderAuth` in 0.16.27 and on `MtaStageData` in 1.x. |
+| Outbound | Signing keys | the mail domain makes none (`Manual`), and a key it already has is removed | Upstream makes two at the first normal start, and `Manual` keeps the ones an earlier setup's domain made. Without a key the server signs nothing, even when a setting above was changed by hand. A key of the mail domain is drift, whoever made it. Nothing outside the server changes: its DNS management is `Manual` too, so it publishes no record for a key, and Amazon SES signs with its own. The previous setup still starts on the store. Its domain then makes two new keys, which its settings do not use. |
+| Outbound | Own `Message-ID` as `References` (system Sieve script `reply-threading`, run at the DATA stage) | a signed-in sender's message without `References` | Amazon SES replaces the `Message-ID` of every message it relays, so a reply names one the sent copy does not have and is not grouped with it (#6809). SES leaves `References` alone, and a reply repeats it. The script only writes that header above the message, so the rest of it and the sent copy do not change. A message that has `References` is left alone: a reply repeats those, and the sent copy has them too. The server could add to them only by writing the whole message out again, and loses lines it cannot parse. A script that fails leaves the message unchanged. |
+| Outbound | Redirects by a person's Sieve filter | none (`maxRedirects` 0) | A redirected message keeps its author's From, so Amazon SES refuses it, and the server tells nobody: a message whose filter kept no copy here was gone. The redirect now does nothing, so the message stays in the mailbox and the filter's other actions still run. The server tells mail apps the limit (`maxNumberRedirects`), from which the webmail knows that a forward does nothing. This includes redirects that SES would accept and those to an address here. The previous setup does not declare it, so it leaves the 0 in place. See [Other outgoing mail](#other-outgoing-mail). |
 | Spam | Pyzor lookups | off | Egress allows only DNS and the relay, so they only time out, and they would also send message digests to a third party. |
 | Spam | Classifier training samples | kept 30 days | Samples are private message data. |
+| Spam | Filter rules | spam-filter v3.0.5 from the image (v3.0.2 on 0.16.27), without the shortened-link list | The upstream default downloads the latest release, which egress blocks, so every score was zero. See [Spam filter rules](#spam-filter-rules). |
 | Reports | DMARC, DKIM and SPF failure reports | off | They carry message content to whoever a sender's domain names. Aggregate DMARC and TLS reports stay on. |
 | Retention | Trash and Junk expunge | 30 days | Pins the upstream default. |
 | Throttles | Sender IP, sender-to-recipient, and submission per account | 5 per second, 25 per hour, 100 per hour | The server seeds the first two only into an empty collection, so all three are declared. |
+| Submission | Sign-in required and offered over TLS, sender checked, submission throttle | on both `submission` (587, STARTTLS) and `submissions` (465, implicit TLS, served only with `--hostname`) | Each rule is built from one list of the submission listeners, whether or not 465 is served. A rule that named only one would let the other accept mail without sign-in. Without `--hostname` the setup removes a stored `submissions` listener, so the previous setup image can start on the store. |
+| Server names | Default hostname; web host | `--hostname` (production: `mail.devantler.tech`), else the settings' `hostname`; `--web-hostname` (production: `stalwart.platform.devantler.tech`) | The default hostname is the SMTP greeting and EHLO name and the host mail apps are given for IMAP and SMTP. The serving process's `STALWART_PUBLIC_URL` names the same web host for OAuth and JMAP. |
+| Advertised services | What autoconfig, autodiscover and the PACC document offer | IMAP and SMTP at the default hostname with implicit TLS only (993, 465); JMAP, CalDAV, CardDAV and WebDAV at the web host; no POP3 or ManageSieve | Upstream also advertises POP3 and ManageSieve, which this server does not serve. Upstream always offers 465 for SMTP, so without `--hostname` it is offered but not served, as before. Read back exactly, so a stored POP3 entry is drift. |
+| Advertised services | MTA-STS policy for other mail servers | mode `testing`, lifetime seven days, the mail host only | Testing refuses nothing: a sender that cannot meet the policy still delivers. Upstream takes the hosts from its own MX list and lets the web interface change all three, so a drift would go unseen and no longer match the published record id. Read back exactly. A changed policy needs a new `_mta-sts` record id. |
+| HTTP | Upload endpoint | refused except at the maintainer's own upload URL | The endpoint ignores the JMAP permission list, and the access rule runs before sign-in, so it can only name the maintainer's account in the path. Another signed-in account can still store an unusable temporary upload there, counted against the maintainer's upload quota. On the first start of an empty store, before the account exists, uploads stay refused for everyone. |
+
+## MTA-STS enforcement
+
+After an external TLS report reaches the domain's report address, use
+`--mta-sts-enforce` for both setup and the drift check. Pair the new policy
+with a new `_mta-sts` record ID in the DNS endpoint, its admission rule and
+the rendered policy test. Use a fresh ID when rolling back to testing mode
+so senders refresh their cached policy.
+
+## Web pages behind the GitHub sign-on
+
+People sign in with GitHub before they reach the mail server's own sign-in,
+account and administration pages at `stalwart.${domain}`. The route
+(`k8s/bases/apps/mail/administration/http-route.yaml`) sends everything
+to oauth2-proxy except these paths, which go straight to the server as before:
+
+| Open path | Match | Who calls it |
+| --- | --- | --- |
+| `/jmap` | whole path segments | The webmail, in the browser and on its server; the bookkeeper; the agents' account, which can read mail only here; the account and administration pages once signed in. |
+| `/dav` | whole path segments | Calendar and contact apps on phones and computers, and the webmail's server. |
+| `/auth/token` | exact | The webmail's server, to exchange and renew its tokens; the account and administration pages. |
+| `/.well-known/jmap` | exact | The webmail, in the browser and on its server (its readiness check too). |
+| `/.well-known/caldav`, `/.well-known/carddav` | exact | Calendar and contact apps, and the webmail's server, to find `/dav`. |
+| `/.well-known/oauth-authorization-server` | exact | The webmail's server, to find the sign-in page. |
+| `/healthz/ready` | exact | Stalwart readiness for the approved webmail origin. |
+
+`/jmap` and `/dav` ask for a mailbox sign-in themselves (without one, the JMAP
+session document names no account). `/auth/token` takes only a code or token the
+server issued, and the rest are public documents. The setup
+and the drift check reach the server inside the cluster, and autoconfig and
+MTA-STS have routes of their own, so none of them uses this list. A new entry
+needs a caller that cannot sign in with GitHub. The tests in
+`scripts/tests/private-mail-preparation` and `scripts/tests/bulwark` fail when the
+list changes, when an open match is neither exact nor a listed prefix, and when
+anything else leads straight to the server.
+
+Behind the sign-on, the auth-proxy forwards only the server's own pages and the
+API they call: `/`, `/login`, `/device`, `/account`, `/admin` and `/api`. For the
+pages of the 1.x server it also forwards `/ui-<hash>.css`, `/ui-<hash>.js` and
+`/auth/logout`, each exactly; 0.16.27 serves nothing there. The sign-on decides only
+who reaches the pages. The server ignores the identity headers it adds, and the
+mailbox sign-in stays.
+
+### Bans and limits on the web pages
+
+Through the sign-on, every person reaches the server with the address of one of
+the oauth2-proxy pods, and the server counts failed sign-ins and anonymous
+requests per address. Everyone on the pages therefore shares those counts. After
+100 failed sign-ins in a day the server bans that pod's address for a day, and
+the pages answer 502 through that pod. Mail apps, programs and the webmail's mail
+traffic go on, because they reach the server with their own addresses. To end it
+early, give oauth2-proxy new pods, and so new addresses:
+
+```sh
+kubectl --context admin@prod -n oauth2-proxy rollout restart deployment oauth2-proxy
+```
+
+### When GitHub or Dex is down
+
+Mail apps, programs and people already signed in to the webmail keep working. If
+oauth2-proxy itself is down, the webmail stops too, as before, and mail apps and
+programs still work. An administrator reaches the pages with the cluster's
+[admin access](../oidc-kubectl.md), which needs neither GitHub nor Dex and is
+not affected by a ban. The mailbox sign-in stays:
+
+```sh
+kubectl --context admin@prod -n private-mail port-forward pod/private-mail-0 8080:8080
+# then open http://localhost:8080/admin
+```
+
+### GitHub sign-in for webmail and administration
+
+Stalwart 1.2.1 setup takes `--oidc-issuer` for the reviewed HTTPS Dex issuer.
+Use the same argument for the drift check. Set `--web-hostname` to the Stalwart
+host and `--webmail-hostname` to the separate Bulwark host. The administration
+client uses the `/admin/oauth/callback` and `/account/oauth/callback` URLs on the
+Stalwart host. The webmail client uses the locale-specific callback URLs on the
+Bulwark host. Dex keeps the verified GitHub email in both tokens and identifies
+the Stalwart account separately. The administration client selects the existing
+administrator. Bulwark selects the company mailbox and receives mail, calendar,
+contact and file access. Stalwart checks the configured issuer and audience
+before it maps the token to the account.
+Stalwart reaches the issuer through a private TLS relay that accepts only Dex's
+hostname. Stalwart verifies Dex's certificate directly.
+
+While GitHub sign-in is enabled, Stalwart sends normal password authentication
+to the external directory. For independent local administration, run setup with
+`--oidc-issuer` omitted. Setup selects the local directory and clears the
+managed external client and scopes from the administration application. On a
+fresh store, Stalwart 1.2.1 assigns the default roles on its first normal start
+and preserves them when setup switches directories. Use the recovery path above
+to sign in after startup.
+
+If Dex was unavailable at mail server startup, an authenticated settings
+reload reopens the directory once Dex is reachable. If no administrator session
+is available, use the protected GitOps deployment to restart the mail server.
+Verify both GitHub sign-ins after the directory reopens.
+
+#### Keep native clients working
+
+Before enabling GitHub sign-in, verify IMAP and SMTP on the maintainer's native
+client using its Stalwart app password. App passwords also work for HTTP Basic
+clients using JMAP, CalDAV and CardDAV. They are checked against the local
+account even when GitHub sign-in is enabled or Dex is unavailable.
+
+The agent needs its own Stalwart app password for SMTP submission and read-only
+JMAP. While the local directory still serves, use an authorized administrator
+session to [create an app password for the existing agent account](https://stalw.art/docs/auth/accounts/manage/#add-an-app-password-or-api-key).
+Use `Inherit` permissions so it carries the account's existing grants and the
+SMTP recipient restrictions still apply. The maintainer saves the generated
+secret in the [agent mail Keychain item](../../scripts/verify-agent-mail/README.md).
+The ordinary directory password stays in OpenBao for recovery of the local setup.
+
+Require a pass from `go run ./scripts/verify-agent-mail -require-app-password`
+before and after activating GitHub sign-in. It checks allowed authenticated
+submission and rejected recipients and senders without sending a message. After
+activation, also verify the maintainer's native client. A restored mailbox
+datastore retains the app-password record. When rebuilding from configuration
+alone, enroll a new app password and update the Keychain before relying on agent
+mail again.
 
 ## Drift check
 
-`private-mail-bootstrap check --url http://<host>:8080` reads the serving
-configuration back as the managed administrator and compares it with the
+`private-mail-bootstrap check --api-key --url http://<host>:8080` reads the serving
+configuration back with a scoped API key and compares it with the
 declared plan, without writing. It exits 0 when they match, 1 on drift (a
 setting changed by hand, an unexpected listener or account, or a setting it
-could not read) and 2 when it could not run. A scheduled Job runs it so a change
-made in the web interface is reported before the next start reverts it.
+could not read) and 2 when it could not run. Use the same production proxy source,
+mail hostname, web hostname and webmail hostname flags as the setup.
+
+An account that is not declared, such as a person's second mailbox, does not stop the
+setup, and a start does not remove it. The check reports it, without its name, when
+nothing else differs.
+
+Declare the agent's mail aliases in `agentAliases` in the encrypted settings. Each
+alias belongs to the existing agent mailbox. SMTP still limits the agent to the
+maintainer when it signs in with the primary address or an alias.
+
+To make a new address the agent's sole primary address, set `agent` to the new
+local part and `agentPreviousName` to the previous primary local part. Leave
+`agentAliases` empty. Setup reuses the existing account ID, removes the promoted
+alias and binds the recipient restriction to the new address. Update the account
+name in the agent's Keychain item and verify SMTP and JMAP with the new address.
+For a protected rollback, install the rollback settings with the same bootstrap
+image before activation. Set `agent` to the original primary and
+`agentPreviousName` to the rollout primary. If the rollout primary was an alias
+before the rename, list it as the sole `agentAliases` entry in the rollback settings.
+
+It requires `settings.json`, `drift-api-key`, `relay-username` and
+`maintainer-aliases`. A dedicated namespaced store projects the key from OpenBao.
+Create and verify a replacement key before retiring the old one. The check waits
+up to 30 seconds for the server to accept a connection, then asks once and
+reports what it got.
+
+In production the CronJob `private-mail/private-mail-drift-check` runs it at 37
+minutes past every hour. It notices a change made in the web interface that is
+still there at a run; a start before that run reverts the change unseen. The
+kustomization copies the setup's flags and the server's image digest onto it, so
+neither can differ. Its pods reach the server's management port through the
+`private-mail-management` Service, without DNS, and nothing else; no other source
+reaches that port. To run it now, and follow it to its one line:
+
+```sh
+job="private-mail-drift-check-$(date +%s)"
+kubectl -n private-mail create job --from=cronjob/private-mail-drift-check "$job"
+kubectl -n private-mail logs --follow --pod-running-timeout=5m "job/$job"
+```
+
+For the production drift exercise, run **Verify Scheduled Mail Drift** from
+protected main during a clear production window. Provision a short-lived
+exercise credential with OAuth client query, get, create and destroy permissions as
+`EMAIL_DRIFT_WRITER_API_KEY` in the production environment. Keep the hourly
+check's key read-only. Plan for the operation to reach its exercise step
+30 seconds to three minutes before the next scheduled check.
+
+The preceding scheduled check must confirm it can detect an exercise
+registration. The exercise creates one randomly named, expiring OAuth
+registration with no grants, scopes, redirects or credential. The next
+scheduled check detects the registration, then the exercise deletes it and
+verifies its absence. Existing OAuth registrations are never edited. Verify the
+alert on the maintainer's GitHub channel and its recovery after the next clean
+scheduled check. Revoke the exercise credential and remove its environment
+secret after the run. A normal cancellation forwards the runner signal to the
+exercise so it can remove its registration and record the result in the
+encrypted output. If the readback is missing or unverified, including after a
+runner loss, use the protected Stalwart administration path to check the
+registration inventory before trying another exercise. Remove only the
+expired disposable registration from that run.
+
+A failed run is not retried. The mail alert publisher checks every 15 minutes
+for a failed run, two and a half hours without a finished run, or a missing
+CronJob. It opens or updates an issue in the Platform repository and records
+recovery on the same issue when a later scheduled run finishes successfully.
+Use the Job log to distinguish configuration drift from a check that could
+not run. The issue contains the alert state and no mail configuration details.
+
+## Bookkeeper receipt routing
+
+On Stalwart 1.x, the private `bookkeeperReceiptRouting` setting opts the setup
+and drift check into receipt routing. The SMTP DATA scripts remove any supplied
+receipt marker. They add one for mail to the maintainer or a declared alias
+when the single From domain passes DMARC, has a verified DKIM signature from
+that exact domain, and passes the spam filter.
+
+The maintainer's mailbox rule uses the marker, the approved sender address,
+and a PDF attachment to copy the message to the receipt folder. Keep the
+existing personal filter in effect with a Sieve include. Activate the new
+script against the observed JMAP `ifInState` value, then verify the active script
+and the folder's read-only share. Bookkeeper independently verifies the
+original message signature and the attached PDF.
+
+For rollback, reactivate the previous personal script with a fresh state
+check before turning off receipt routing in the private settings. Keep the
+sender list and mailbox details in the approved private configuration.
+
+## Other outgoing mail
+
+What the server sends outside besides a sender's own message (#6791). The replies,
+redirects and notices were observed on the 0.16.27 server with a stand-in relay; the
+reports and calendar mail are read from its source. What Amazon SES does with each is
+from AWS's documentation: nothing was sent through SES to find out.
+
+| Mail | Envelope sender | From | Amazon SES |
+| --- | --- | --- | --- |
+| Vacation reply | the account | the account | sends it |
+| DMARC aggregate and TLS reports | `noreply-dmarc@` or `noreply-tls@` the mail domain | the same | sends it |
+| Calendar invitations and alarms | an address of the mail domain | the same | sends it |
+| A filter's redirect | the account | the message's author | refuses it, unless the author is in the mail domain |
+| Delivery notice to an outside sender | empty | `MAILER-DAEMON@` the mail domain | not documented |
+
+- **Reports that are due.** Both 0.16.27 and 1.2.1 write one DMARC aggregate report for
+  each sender domain that asks for them, once a day, and send it up to three hours later.
+  0.16.27 plans it 24 hours after the domain's first message. The migration keeps the ones
+  that are planned and their times, so 1.2.1 sends each once; an overdue one is written at
+  its first start. Through the relay neither version makes a TLS report.
+- **What SES checks.** It sends only from a verified identity, and checks the From,
+  Source, Sender and Return-Path addresses (`554 Message rejected: Email address is
+  not verified`, [SMTP responses](https://docs.aws.amazon.com/ses/latest/dg/troubleshoot-smtp.html)).
+  The mail domain is the only identity the relay may use, and the relay's policy
+  allows only a From in that domain (`554 Access denied`,
+  [address conditions](https://docs.aws.amazon.com/ses/latest/dg/control-user-access.html)).
+- **Redirects.** Either rule refuses an outside author's From. The server sends no
+  notice about mail it made itself, so it redirects nothing.
+- **Delivery notices to a sender here** never reach SES. The server delivers them.
+- **Delivery notices to an outside sender** follow only when the server accepted a
+  message and could not deliver it: a person's filter rejects it (`reject`), it cannot
+  be read, its account may no longer receive, or delivery keeps failing for days. An
+  outside sender cannot ask for one. AWS says the envelope sender must be
+  [a valid address](https://repost.aws/knowledge-center/ses-501-errors-smtp-endpoint)
+  and names no exception for an empty one. If SES refuses it, the outside sender is
+  not told. No message is lost here that its recipient meant to keep, so this is left
+  as it is.
+- **1.x.** There a vacation reply has an empty envelope sender too. No reply was tested
+  through SES, so test one before relying on it.
+
+## Own address blocked
+
+Mail at home stops while the server is fine and mail works on other networks: the
+server has blocked the home network's address. Unusual web requests or many wrong
+passwords from one address cause it. It ends by itself after a day. To lift it earlier:
+
+1. Sign in to `/admin` as the mail administrator from another network, for example a
+   phone on mobile data.
+2. Delete the address under **Settings > Security > Blocked IPs**.
+3. Run `ReloadBlockedIps` (**Reload: Blocked IPs list**) under
+   **Management > Actions**.
+
+Deleting the address alone changes nothing: the server keeps using the list it loaded.
+
+## Spam filter rules
+
+The image fetches the stalwartlabs/spam-filter v3.0.2 release by its digest.
+That release, built from tag commit `3d2eea7f`, is the last in the rule format
+of Stalwart 0.16.27. The initializer derives the image's copy from it at build
+time and refuses any other bytes or object counts. `spamFilterRulesUrl` names
+that copy as a `file://` path, so the server never downloads rules. The
+maintainer chose this set (#5387):
+
+- **DNS blocklists on.** All 18 stay as upstream ships them, 17 of them
+  enabled. The mail pod's DNS reaches any name, so they send sender IP addresses,
+  the domains a message names and hashed sender email addresses to their operators.
+- **Shortened-link check off.** For a link through one of the 1,076 hosts in
+  the `url-redirectors` lookup, the filter requests the link to read where it
+  leads. Egress denies those requests, so each link would wait five seconds.
+  The copy leaves those keys out, and the check runs only for a listed host.
+- **Remote lists unchanged.** The four lists the rules download over HTTPS
+  (two phishing feeds, disposable and free-mail domains) are denied by egress,
+  so they stay empty and the rules that use them never match.
+
+The server imports the rules only at a normal start that finds none stored. A
+later release therefore needs a new derived copy and a spam filter maintenance task of
+type update rules; a new file alone changes nothing on a store that already holds
+rules. On 0.16.27 an administrator starts that task. For 1.x the setup plans it, as said
+below. That task only adds objects and replaces changed
+ones. It never changes a stored tag, so a release's new tag scores need a manual
+review and update; it keeps each HTTP list's enable flag, and it removes nothing
+the new release dropped. For the same reason this copy turns the shortened-link
+check off only on a store that holds no upstream `url-redirectors` keys. A store
+that ever imported the upstream rules keeps those keys until their
+`MemoryLookupKey` objects are destroyed. The production store never imported
+them, because egress blocks the upstream download, so it has none. After a
+restart, check that the lookup's key count is the derived 1,008 and that the
+`url-redirectors` namespace has none. 1.2.1
+has another rule format, so its image and its plan name v3.0.5, derived the same
+way. It has no schedule for rules either: it plans the update-rules task by itself only
+for a store without any rule, so a migrated store comes with the 66 rules of v3.0.2. From
+the setup of #6925 on (image digest `acbac312`, live since 1 December 2026, 05:18 UTC),
+the setup plans that task when the store
+holds another number of rules than the release, and the server runs it at its next normal
+start. An earlier setup plans nothing. With any setup an administrator can run the task by
+hand, also when the planned one was refused or failed. The number is only a hint: one rule
+added by hand makes every start plan the task, which
+overwrites local edits of upstream's objects except a list's enable flag, while a later
+release with the same number of rules, or a task that failed for good after it stored the
+rules, is not tried again and needs an administrator.
+v3.0.5 drops no rule and changes no
+score of a tag that v3.0.2 has. The tags that only v3.0.2 has stay, and no rule sets them.
 
 ## Before public SMTP and IMAP
 
-These need the real client address on the public SMTP and IMAP listeners first.
-Without it every client shares one address, so a single ban or throttle blocks
-all of them, and SPF and reverse-IP checks judge the load balancer.
+The public SMTP and IMAP listeners take the real client address from the mail
+load balancer's PROXY header only when the deployment names that load balancer
+(`--mail-proxy-source`, which production sets). Without it every client shares
+one address, so a single ban or throttle would block all of them. Still to be
+declared on those listeners:
 
-- SPF and reverse-IP verification on `smtp-inbound`, then strict DMARC.
 - Bans and the sender IP throttle on the SMTP and IMAP listeners.
-
-Before MX moves, the spam filter also needs its rules. They download from an
-unpinned upstream URL that egress blocks, and without rules every score is zero.
-Vendoring a pinned rules file restores scoring and the sender-domain blocklist.
 
 ## Not declared
 

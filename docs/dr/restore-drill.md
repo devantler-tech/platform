@@ -174,6 +174,96 @@ any table refuses the proof, and the owner check still rules out an empty
 database that was never restored. Dispatch it again after the first migration
 to prove the migrated schema.
 
+## Paired fictional portal restore
+
+Dispatch **Verify Paired Portal Restore Fixture** from `main` with
+`confirm=verify-paired-portal-restore-fixture`, the numeric release version
+such as `3.47.0`, and its full signed source commit. The protected workflow
+uses the production deployment lock and requires a first-attempt run.
+
+The runner verifies the published portal image and manifests before starting
+an isolated source with two fictional customers. It seeds their workspace
+memberships with the signed portal release. It verifies the provider's
+guard registration with that same release, using a temporary read-only
+credential. A separate writer can act only in the fictional organization.
+The source retires its bootstrap credential before creating the two logical archives.
+
+The workflow imports the archives into the exact CloudNativePG primaries
+bound to the run's restricted namespace and isolation policy. Before import,
+it checks the archived broker credential and guard authorities against the
+source receipt, the run's private callbacks and the fictional customer roster.
+It reserves the guard's private Service and checks its exact address and
+revision before import and before the identity provider starts. It checks
+the restored workspace memberships using the portal runtime role.
+The identity provider starts on its separate private Service with its
+verified TLS certificate and master key. The hold stays active through its
+readiness check. The provider trusts the callback's per-run CA and can
+reach only its database and the exact callback service. The callback
+listener mounts its own serving key and forwards to the signed guard on
+loopback. The guard verifies the provider's registration using its reader
+credential. The replay writer stays out of these workloads.
+
+The private sign-in broker starts with a per-run certificate, connects only
+to the restored provider, and verifies readiness under the same hold. It
+provides the restored portal with a separate trust root and client secret.
+The fixture creates no external sign-in route.
+
+The signed portal starts with the restored database runtime role, the
+database certificate authority and the broker's separate trust root. The
+backend reaches only the restored database, the broker and scoped DNS.
+The fixture verifies backend readiness and the complete namespace policy
+inventory before starting a private HTTPS gateway. The gateway holds only
+its own server certificate and connects only to the restored backend.
+The fixture checks the gateway health endpoint and checks the policy
+inventory again before testing denied ingress.
+The probe-specific policy allows traffic to the three private listeners.
+The namespace baseline also allows TCP and UDP port 53 to cluster DNS.
+Each probe requires a matching Cilium ingress-denial event. The event
+window allows up to two seconds of clock offset in either direction
+between the runner and receiving node. The probe carries no customer
+credentials. After observing the denials, the fixture removes that exact probe
+by UID and confirms its absence before the same check can run again.
+Require successful cleanup of the namespace, backing volumes, and runner files
+before accepting the fixture result.
+
+`--replay-paired-fixture-removal` takes the held entry and guard verification
+results, the original ingress probe policy UID, and the independently registered
+journal scope digest. It checks the complete held policy inventory before
+projecting credentials. The replay job binds the immutable input Secret's UID and
+exact file contents and rechecks the hold before network setup, before starting
+the job, while it runs, and after receipt verification.
+
+The command returns bound replay evidence only after reading the exact archived
+subject's confirmed removal and the control customer's surviving membership under
+the runtime role, observing fresh ingress denials at all three listeners, and
+verifying the replay receipt again. Both sign-in paths stay closed.
+
+`--plan-paired-fixture-sign-in` rechecks the replay and observes another denied
+connection at each listener. It returns a service account with token mounting
+disabled and policies scoped to a dedicated sign-in probe in the restore
+namespace. Those policies cover only the fixture gateway, broker, and identity
+listener. The existing denial probe retains its separate identity and access.
+
+The protected paired restore workflow can include removal replay when supplied
+with a signed portal release containing the fixture seeder and both approved
+bucket digests. Each digest is the SHA-256 of the account ID, a slash, and the
+bucket name. Confirm in the storage provider's inventory that the control
+bucket exists, is in the same EU account, is separate from the rehearsal
+journal, and is approved for the probe. Record its name as `controlBucket`
+in the private rehearsal custody before dispatch.
+
+The workflow records the fictional removal and discards the writer projection.
+With the same reader credential it will use for replay, it reads and
+authenticates the fictional registration, then requires explicit access
+denials for a conditional write to that registration and a zero-result list
+request against the control bucket. The write condition cannot match the
+record that was read. Replay proceeds only after these checks pass. The
+workflow checks both fictional customers' sign-in outcomes and reseals the
+isolated routes before cleanup.
+
+Account removal activation requires the protected replay, registered deletion
+journal and verified sign-in after the hold is lifted.
+
 ## Velero namespace drill
 
 > **No longer runs in CI.** CI no longer boots a cluster — the local Docker
@@ -191,7 +281,12 @@ checked **before** changes reach `prod`.
 > set. Enable them first: in
 > `k8s/providers/docker/infrastructure/controllers/kustomization.yaml`
 > uncomment `velero/` + `minio/`, and in `…/infrastructure/kustomization.yaml`
-> uncomment `vault-backup/` and drop the `velero-r2-credentials` delete-patch.
+> uncomment `velero/` + `openbao/backup/`, and drop the `velero-r2-credentials`
+> delete-patch and the three for the generated repository password
+> (`velero-repository`, `generated-velero-repository`,
+> `push-velero-repository`). `default` is reached with the credential and
+> password the `velero/` ExternalSecret writes, so it stays unavailable without
+> them.
 > Then `ksail workload push && ksail workload reconcile`.
 
 ## What it does

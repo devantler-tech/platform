@@ -4,19 +4,20 @@ kind: Kustomization
 resources:
   - agent-sandboxes.yaml
   - admission-controllers.yaml
-  - anthropic-proxy.yaml
   - arc-openbao-listener.yaml
   - batch-workloads.yaml
   - cilium-network-policies.yaml
   - controller-rbac.yaml
   - delete-rbac.yaml
   - exec-into-container-rbac.yaml
+  - github-broker-gate.yaml
   - gitops-managed-cronjobs.yaml
   - health-probes.yaml
   - helm-chart-metadata.yaml
   - image-verification.yaml
   - infrastructure-privileged.yaml
   - kubescape-privileged.yaml
+  - model-proxy.yaml
   - pod-security-mutations-residual.yaml
   - pod-security-mutations.yaml
   - secret-reader-rbac.yaml
@@ -24,7 +25,6 @@ resources:
   - talos-cis-control-plane-false-positives.yaml
   - talos-cis-worker-false-positives.yaml
   - umami-db-rotation-service-account-token.yaml
-  - umami-provisioning-service-account-token.yaml
   - upstream-chart-defaults.yaml
   - vpa-managed-resources.yaml
   - wildcard-rbac.yaml

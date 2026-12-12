@@ -88,9 +88,9 @@ func TestMailStorageHealthAcrossActivation(t *testing.T) {
 		{name: "retained bound storage", phase: "Bound", want: true},
 		{name: "lost staged storage", phase: "Lost", wantFailed: true},
 		{name: "status not observed"},
-		{name: "serving must bind", phase: "Pending", path: "k8s/bases/apps/private-mail"},
-		{name: "serving bound", phase: "Bound", path: "k8s/bases/apps/private-mail", want: true},
-		{name: "production serving must bind", phase: "Pending", path: "k8s/providers/hetzner/apps"},
+		{name: "serving must bind", phase: "Pending", path: "k8s/bases/apps/mail/server"},
+		{name: "serving bound", phase: "Bound", path: "k8s/bases/apps/mail/server", want: true},
+		{name: "without the 1.x server the claim must bind", phase: "Pending", path: servingOverlay},
 		{name: "production serving bound", phase: "Bound", path: "k8s/providers/hetzner/apps", want: true},
 		{name: "another name", phase: "Pending", mutate: func(m, _ map[string]any) { m["name"] = "other-data" }},
 		{name: "another namespace", phase: "Pending", mutate: func(m, _ map[string]any) { m["namespace"] = "other" }},
@@ -112,7 +112,7 @@ func TestMailStorageHealthAcrossActivation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			path := tt.path
 			if path == "" {
-				path = "k8s/bases/apps/private-mail-storage"
+				path = "k8s/bases/apps/mail/storage"
 			}
 			claim := object(t, render(t, path), "PersistentVolumeClaim", "private-mail-data")
 			metadata, claimSpec := mapping(t, claim["metadata"]), mapping(t, claim["spec"])
@@ -133,13 +133,37 @@ func TestMailStorageHealthAcrossActivation(t *testing.T) {
 func TestEncryptedMailStorageHealthAcrossServing(t *testing.T) {
 	health := appsClaimHealth(t)
 	tests := []struct {
-		name, phase, path string
-		mutate            func(map[string]any, map[string]any)
-		want              bool
-		wantFailed        bool
+		name, phase, path, claim string
+		mutate                   func(map[string]any, map[string]any)
+		want                     bool
+		wantFailed               bool
 	}{
 		{name: "prepared encrypted storage", phase: "Pending", want: true},
-		{name: "production serving must bind", phase: "Pending", path: "k8s/providers/hetzner/apps"},
+		{name: "prepared encrypted V2 claim", phase: "Pending", claim: "email-data-encrypted-v2", want: true},
+		{name: "the 0.16 server mounts the V2 claim and waits for binding", phase: "Pending", path: servingOverlay, claim: "email-data-encrypted-v2"},
+		{name: "production V2 claim is bound", phase: "Bound", path: "k8s/providers/hetzner/apps", claim: "email-data-encrypted-v2", want: true},
+		{name: "prepared 1.x claim", phase: "Pending", claim: "email-data-encrypted-1x", want: true},
+		{name: "production has the 1.x claim before a server uses it", phase: "Pending", path: servingOverlay, claim: "email-data-encrypted-1x", want: true},
+		{name: "the 1.x server waits for its claim", phase: "Pending", path: overlay1x, claim: "email-data-encrypted-1x"},
+		{name: "a rebuilt cluster has no V2 store", phase: "Pending", path: overlay1x, claim: "email-data-encrypted-v2", want: true},
+		{name: "a rebuilt cluster has no V1 store", phase: "Pending", path: overlay1x, want: true},
+		{name: "the V2 store is lost", phase: "Lost", path: overlay1x, claim: "email-data-encrypted-v2", wantFailed: true},
+		{name: "the 1.x server has its claim", phase: "Bound", path: overlay1x, claim: "email-data-encrypted-1x", want: true},
+		{name: "1.x claim with the older class", phase: "Pending", claim: "email-data-encrypted-1x",
+			mutate: func(_, s map[string]any) { s["storageClassName"] = "email-encrypted" }},
+		{name: "1.x provisioning has started", phase: "Pending", claim: "email-data-encrypted-1x", mutate: func(m, _ map[string]any) {
+			mapping(t, m["annotations"])["volume.kubernetes.io/selected-node"] = "worker"
+		}},
+		{name: "encrypted V2 with the older class", phase: "Pending", claim: "email-data-encrypted-v2",
+			mutate: func(_, s map[string]any) { s["storageClassName"] = "email-encrypted" }},
+		{name: "encrypted V1 with the V2 class", phase: "Pending",
+			mutate: func(_, s map[string]any) { s["storageClassName"] = "email-encrypted-v2" }},
+		{name: "V2 provisioning has started", phase: "Pending", claim: "email-data-encrypted-v2", mutate: func(m, _ map[string]any) {
+			mapping(t, m["annotations"])["volume.kubernetes.io/selected-node"] = "worker"
+		}},
+		{name: "V2 binding has started", phase: "Pending", claim: "email-data-encrypted-v2",
+			mutate: func(_, s map[string]any) { s["volumeName"] = "mail-v2-volume" }},
+		{name: "without the 1.x server the claim must bind", phase: "Pending", path: servingOverlay},
 		{name: "production serving bound", phase: "Bound", path: "k8s/providers/hetzner/apps", want: true},
 		{name: "retained bound storage", phase: "Bound", want: true},
 		{name: "lost storage", phase: "Lost", wantFailed: true},
@@ -164,9 +188,13 @@ func TestEncryptedMailStorageHealthAcrossServing(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			path := tt.path
 			if path == "" {
-				path = "k8s/bases/apps/email-encrypted-storage"
+				path = "k8s/bases/apps/mail/encrypted-storage"
 			}
-			claim := object(t, render(t, path), "PersistentVolumeClaim", "email-data-encrypted")
+			name := tt.claim
+			if name == "" {
+				name = "email-data-encrypted"
+			}
+			claim := object(t, render(t, path), "PersistentVolumeClaim", name)
 			metadata, claimSpec := mapping(t, claim["metadata"]), mapping(t, claim["spec"])
 			if tt.mutate != nil {
 				tt.mutate(metadata, claimSpec)

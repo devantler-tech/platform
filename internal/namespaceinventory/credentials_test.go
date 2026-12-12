@@ -4,12 +4,19 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
@@ -121,5 +128,530 @@ func TestNativeClientRefusesDynamicExternalOrAmbiguousCredentials(t *testing.T) 
 func TestCredentialLoaderRefusesOutsideProtectedDispatch(t *testing.T) {
 	if _, _, err := LoadProtectedClient(func(string) string { return "" }); err == nil {
 		t.Fatal("credential loader admitted an unverified dispatch")
+	}
+}
+
+func emailRecoveryDispatch() map[string]string {
+	return map[string]string{
+		"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+		"GITHUB_REPOSITORY": "devantler-tech/platform", "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ENVIRONMENT": "github-hosted",
+		"GITHUB_ACTOR":                "devantler",
+		"GITHUB_WORKFLOW_REF":         "devantler-tech/platform/.github/workflows/verify-email-data-recovery.yaml@refs/heads/main",
+		"EMAIL_DATA_RECOVERY_CONFIRM": "verify-email-data-recovery",
+		"GITHUB_SHA":                  "0123456789abcdef0123456789abcdef01234567", "GITHUB_RUN_ID": "45123456789",
+		"KUBECONFIG": "/dev/shm/email-data-recovery.Ab12Cd34/kubeconfig",
+	}
+}
+
+// The Email loader admits only its own confirmed dispatch and private path;
+// every refusal happens before a credential file is read.
+func TestEmailRecoveryLoaderRefusesOutsideItsConfirmedDispatch(t *testing.T) {
+	for _, change := range []struct{ key, value string }{
+		{"GITHUB_WORKFLOW_REF", "devantler-tech/platform/.github/workflows/observe-longhorn-namespace-inventory.yaml@refs/heads/main"},
+		{"GITHUB_ACTOR", "another"},
+		{"GITHUB_RUN_ATTEMPT", "2"},
+		{"EMAIL_DATA_RECOVERY_CONFIRM", "observe-email-data-recovery"},
+		{"GITHUB_SHA", "main"},
+		{"KUBECONFIG", "/dev/shm/longhorn-namespace-inventory.Ab12Cd34/kubeconfig"},
+		{"KUBECONFIG", "/dev/shm/email-data-recovery.Ab12Cd34/../kubeconfig"},
+	} {
+		env := emailRecoveryDispatch()
+		env[change.key] = change.value
+		if client, _, err := LoadEmailRecoveryClient(func(key string) string { return env[key] }); err == nil || client != nil {
+			t.Fatalf("Email loader admitted %s=%s", change.key, change.value)
+		}
+	}
+}
+
+func TestEmailRecoveryLoaderBuildsTheFixedClient(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the protected credential directory is Linux memory-backed storage")
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("loader contacted an API") }))
+	t.Cleanup(server.Close)
+	directory, err := os.MkdirTemp("/dev/shm", "email-data-recovery.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(directory); err != nil {
+			t.Error(err)
+		}
+	})
+	raw, err := clientcmd.Write(*fixtureConfig(server))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(directory, "kubeconfig")
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := emailRecoveryDispatch()
+	env["KUBECONFIG"] = path
+	client, endpoint, err := LoadEmailRecoveryClient(func(key string) string { return env[key] })
+	if err != nil || client == nil || endpoint == nil || endpoint.String() != server.URL {
+		t.Fatal("confirmed Email dispatch could not construct its fixed client:", err)
+	}
+}
+
+func TestBenchmarkDirectClientPinsAddressAndNeverFollowsRedirect(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("the old endpoint must not receive direct-client credentials")
+	}))
+	t.Cleanup(server.Close)
+	raw := fixtureConfig(server)
+	raw.Clusters["prod"].TLSServerName = "old-dns-name.invalid"
+	direct := netip.MustParseAddr("203.0.113.10")
+	client, endpoint, err := newProductionClientAt(raw, direct, "")
+	if err != nil || endpoint.String() != "https://203.0.113.10:6443" {
+		t.Fatalf("direct endpoint is not pinned: %v", err)
+	}
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/version", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := client.Do(request)
+	if response != nil {
+		_ = response.Body.Close()
+	}
+	if err == nil {
+		t.Fatal("direct client accepted a request for a different peer")
+	}
+	if !errors.Is(client.CheckRedirect(nil, nil), http.ErrUseLastResponse) {
+		t.Fatal("direct client permits a redirect")
+	}
+	for _, test := range []struct{ method, query string }{
+		{http.MethodPatch, ""},
+		{http.MethodPatch, "?dryRun=All&dryRun="},
+		{http.MethodDelete, "?dryRun=All"},
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), test.method, endpoint.String()+"/api/v1/persistentvolumes/scratch"+test.query, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := client.Do(req)
+		if response != nil {
+			_ = response.Body.Close()
+		}
+		if err == nil || !strings.Contains(err.Error(), "only observations and server dry-runs") {
+			t.Fatal("direct API client did not reject a write-capable request locally")
+		}
+	}
+}
+
+func TestDirectAPIAllowsOnlyScopedReclaimAliasDryRuns(t *testing.T) {
+	const pv = "/api/v1/persistentvolumes"
+	const pvc = "/api/v1/namespaces/longhorn-benchmark/persistentvolumeclaims"
+	const dryRun = "?dryRun=All"
+	for _, test := range []struct {
+		name, path, query, contentType string
+		granted, want                  bool
+	}{
+		{"PV alias", pv, dryRun, "application/json", true, true},
+		{"PVC alias", pvc, dryRun, "application/json", true, true},
+		{"other operation", pv, dryRun, "application/json", false, false},
+		{"persisted create", pv, "", "application/json", true, false},
+		{"ambiguous dry-run", pv, "?dryRun=All&dryRun=", "application/json", true, false},
+		{"named PV", pv + "/alias", dryRun, "application/json", true, false},
+		{"other PVC namespace", "/api/v1/namespaces/other/persistentvolumeclaims", dryRun, "application/json", true, false},
+		{"encoded collection", "/api/v1/%70ersistentvolumes", dryRun, "application/json", true, false},
+		{"non-JSON request", pvc, dryRun, "application/yaml", true, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			const host = "203.0.113.10:6443"
+			calls := 0
+			var scope directCreateScope
+			if test.granted {
+				scope = directReclaimCreate
+			}
+			peer := directAPIPeer{host: host, createScope: scope, transport: transportFunc(func(*http.Request) (*http.Response, error) {
+				calls++
+				return &http.Response{StatusCode: http.StatusForbidden}, nil
+			})}
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://"+host+test.path+test.query, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", test.contentType)
+			_, err = peer.RoundTrip(req)
+			if (err == nil) != test.want || (calls == 1) != test.want {
+				t.Fatalf("transport calls=%d, error=%v", calls, err)
+			}
+		})
+	}
+}
+
+func TestBenchmarkCredentialLoaderRefusesOutsideProtectedDispatch(t *testing.T) {
+	if _, _, err := LoadBenchmarkAdmissionClient(func(string) string { return "" }, netip.MustParseAddr("203.0.113.10"), ""); err == nil {
+		t.Fatal("direct credential loader admitted an unverified dispatch")
+	}
+}
+
+func nativeSeedAdmissionDispatch() map[string]string {
+	return map[string]string{
+		"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+		"GITHUB_REPOSITORY": "devantler-tech/platform", "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ENVIRONMENT": "github-hosted",
+		"GITHUB_WORKFLOW_REF": "devantler-tech/platform/.github/workflows/prepare-longhorn-v2-node.yaml@refs/heads/main",
+		"GITHUB_SHA":          strings.Repeat("a", 40), "GITHUB_RUN_ID": "1234",
+		"LONGHORN_V2_OPERATION": "prepare-native-v1-seed", "LONGHORN_V2_CONFIRM": "prepare-longhorn-native-v1-seed",
+		// Deliberately invalid: no credential file may be opened by this test.
+		"KUBECONFIG": "private-credential-path-canary",
+	}
+}
+
+func TestNativeSeedReachesTheExistingAdmissionCredentialBoundary(t *testing.T) {
+	valid := nativeSeedAdmissionDispatch()
+	getenv := func(key string) string { return valid[key] }
+	client, endpoint, err := LoadBenchmarkAdmissionClient(getenv, netip.MustParseAddr("203.0.113.10"), "")
+	if client != nil || endpoint != nil || err == nil || err.Error() != "fixed benchmark admission credentials and direct IPv4 peer are required" {
+		t.Fatal("the confirmed seed did not reach the unchanged credential boundary:", err)
+	}
+	benchmark := func(key string) string {
+		if key == "LONGHORN_V2_OPERATION" {
+			return "benchmark-v1"
+		}
+		if key == "LONGHORN_V2_CONFIRM" {
+			return "benchmark-longhorn-storage"
+		}
+		return valid[key]
+	}
+	if client, endpoint, err := LoadBenchmarkAdmissionClient(benchmark, netip.MustParseAddr("203.0.113.10"), ""); client != nil || endpoint != nil || err == nil || err.Error() != "fixed benchmark admission credentials and direct IPv4 peer are required" {
+		t.Fatal("the original confirmed benchmark lost its credential boundary:", err)
+	}
+	for _, key := range []string{"GITHUB_ACTIONS", "GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_REPOSITORY", "GITHUB_RUN_ATTEMPT", "RUNNER_ENVIRONMENT", "GITHUB_WORKFLOW_REF", "LONGHORN_V2_OPERATION", "LONGHORN_V2_CONFIRM", "LONGHORN_V2_NODE", "LONGHORN_V2_DATABASE"} {
+		t.Run(key, func(t *testing.T) {
+			changed := func(name string) string {
+				if name == key {
+					return "foreign"
+				}
+				return valid[name]
+			}
+			client, endpoint, err := LoadBenchmarkAdmissionClient(changed, netip.MustParseAddr("203.0.113.10"), "")
+			if client != nil || endpoint != nil || err == nil || err.Error() != "protected benchmark admission dispatch is unverified" {
+				t.Fatal("a foreign or targeted seed reached credential loading:", err)
+			}
+		})
+	}
+	for _, pair := range [][2]string{{"benchmark-v1", "prepare-longhorn-native-v1-seed"}, {"prepare-native-v1-seed", "benchmark-longhorn-storage"}, {"restore-native-v2-seed", "prepare-longhorn-native-v1-seed"}} {
+		changed := func(key string) string {
+			if key == "LONGHORN_V2_OPERATION" {
+				return pair[0]
+			}
+			if key == "LONGHORN_V2_CONFIRM" {
+				return pair[1]
+			}
+			return valid[key]
+		}
+		if _, _, err := LoadBenchmarkAdmissionClient(changed, netip.MustParseAddr("203.0.113.10"), ""); err == nil || err.Error() != "protected benchmark admission dispatch is unverified" {
+			t.Fatal("mismatched operation/confirmation pair reached credentials:", err)
+		}
+	}
+}
+
+func TestProviderCNPGNameRecoveryBindsTheDatabaseAndOriginalRun(t *testing.T) {
+	const operation = "recover-provider-cnpg-standby-name"
+	for _, test := range []struct {
+		database, target, originalRun string
+		allowed                       bool
+	}{
+		{"customer-identity-db", "customer-identity-db-2", "99", true},
+		{"business-site-portal-db", "business-site-portal-db-1", "99", true},
+		{"business-site-portal-db", "customer-identity-db-2", "99", false},
+		{"umami-db", "umami-db-1", "99", false},
+		{"customer-identity-db", "customer-identity-db-2", "98", false},
+		{"customer-identity-db", "customer-identity-db-2", "", false},
+	} {
+		env := nativeSeedAdmissionDispatch()
+		env["LONGHORN_V2_OPERATION"], env["LONGHORN_V2_DATABASE"] = operation, test.database
+		env["LONGHORN_V2_CONFIRM"] = operation + ":" + test.target + ":99:" + strings.Repeat("1", 40) +
+			":b286e4f7-51db-4bc1-aa4d-000000000001:98:" + strings.Repeat("2", 40) + ":b286e4f7-51db-4bc1-aa4d-000000000002"
+		_, _, err := LoadBenchmarkAdmissionClient(func(key string) string { return env[key] }, netip.MustParseAddr("203.0.113.10"), test.originalRun)
+		if err == nil || (err.Error() == "fixed benchmark admission credentials and direct IPv4 peer are required") != test.allowed {
+			t.Fatalf("%s with original run %q, expected allowed=%t: %v", test.target, test.originalRun, test.allowed, err)
+		}
+	}
+}
+
+func TestOpenBaoAdmissionDispatchReachesOnlyTheFixedCredentialBoundary(t *testing.T) {
+	const first = "migrate-openbao-v2-pair"
+	const resume = "resume-openbao-v2-pair"
+	digest := strings.Repeat("b", 64)
+	validFirst := first + ":openbao-2:" + digest
+	validResume := resume + ":openbao-2:" + digest + ":99"
+	for _, test := range []struct {
+		name, operation, confirmation, originalRun, node, database string
+		admitted                                                   bool
+	}{
+		{name: "first", operation: first, confirmation: validFirst, admitted: true},
+		{name: "first using retained staging", operation: first, confirmation: validFirst + ":99", admitted: true},
+		{name: "first reuses its own run", operation: first, confirmation: validFirst + ":100"},
+		{name: "resume", operation: resume, confirmation: validResume, originalRun: "99", admitted: true},
+		{name: "foreign member", operation: first, confirmation: first + ":openbao-3:" + digest},
+		{name: "invalid digest", operation: first, confirmation: first + ":openbao-2:" + digest[:63]},
+		{name: "foreign operation", operation: "read-only", confirmation: validFirst},
+		{name: "first with prior run", operation: first, confirmation: validFirst, originalRun: "99"},
+		{name: "resume without prior run", operation: resume, confirmation: validResume},
+		{name: "wrong prior run", operation: resume, confirmation: validResume, originalRun: "98"},
+		{name: "current run", operation: resume, confirmation: resume + ":openbao-2:" + digest + ":100", originalRun: "100"},
+		{name: "node target", operation: first, confirmation: validFirst, node: "worker"},
+		{name: "database target", operation: resume, confirmation: validResume, originalRun: "99", database: "openbao"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			env := nativeSeedAdmissionDispatch()
+			env["LONGHORN_V2_OPERATION"], env["LONGHORN_V2_CONFIRM"] = test.operation, test.confirmation
+			env["LONGHORN_V2_NODE"], env["LONGHORN_V2_DATABASE"] = test.node, test.database
+			env["GITHUB_RUN_ID"] = "100"
+			client, endpoint, err := LoadBenchmarkAdmissionClient(func(key string) string { return env[key] }, netip.MustParseAddr("203.0.113.10"), test.originalRun)
+			if client != nil || endpoint != nil || err == nil || (err.Error() == "fixed benchmark admission credentials and direct IPv4 peer are required") != test.admitted {
+				t.Fatalf("admitted=%t: %v", test.admitted, err)
+			}
+		})
+	}
+}
+
+func TestCodexSignInAdmissionRequiresExactCopyConfirmation(t *testing.T) {
+	const operation = "copy-codex-sign-in-v2"
+	prefix := operation + ":" + strings.Repeat("b", 64) + ":"
+	for _, trial := range []struct {
+		name, confirmation, priorRun, extraNode string
+		admitted                                bool
+	}{
+		{name: "authorized copy", confirmation: prefix + "prod-worker-1", admitted: true},
+		{name: "different worker", confirmation: prefix + "prod-worker-4"},
+		{name: "unfinished prior run", confirmation: prefix + "prod-worker-1", priorRun: "99"},
+		{name: "extra node selector", confirmation: prefix + "prod-worker-1", extraNode: "prod-worker-1"},
+		{name: "read-only operation", confirmation: operation},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			env := nativeSeedAdmissionDispatch()
+			env["LONGHORN_V2_OPERATION"], env["LONGHORN_V2_CONFIRM"] = operation, trial.confirmation
+			env["LONGHORN_V2_NODE"], env["GITHUB_RUN_ID"] = trial.extraNode, "100"
+			client, endpoint, err := LoadBenchmarkAdmissionClient(func(key string) string { return env[key] },
+				netip.MustParseAddr("203.0.113.10"), trial.priorRun)
+			if client != nil || endpoint != nil || err == nil ||
+				(err.Error() == "fixed benchmark admission credentials and direct IPv4 peer are required") != trial.admitted {
+				t.Fatalf("admitted=%t: %v", trial.admitted, err)
+			}
+		})
+	}
+}
+
+func TestClickHouseAdmissionRequiresTheConfirmedCutoverOrResume(t *testing.T) {
+	const cutover = "migrate-coroot-clickhouse-v2"
+	const resume = "resume-coroot-clickhouse-v2"
+	digest := strings.Repeat("a", 64)
+	for _, trial := range []struct {
+		name, operation, confirmation, originalRun, node, database string
+		admitted                                                   bool
+	}{
+		{name: "cutover", operation: cutover, confirmation: cutover + ":1:" + digest, admitted: true},
+		{name: "resume", operation: resume, confirmation: resume + ":1:" + digest + ":99", admitted: true},
+		{name: "wrong member", operation: cutover, confirmation: cutover + ":2:" + digest},
+		{name: "noncanonical member", operation: cutover, confirmation: cutover + ":01:" + digest},
+		{name: "invalid digest", operation: cutover, confirmation: cutover + ":1:" + digest[:63]},
+		{name: "wrong operation", operation: cutover, confirmation: resume + ":1:" + digest + ":99"},
+		{name: "same run", operation: resume, confirmation: resume + ":1:" + digest + ":100"},
+		{name: "missing earlier run", operation: resume, confirmation: resume + ":1:" + digest},
+		{name: "noncanonical run", operation: resume, confirmation: resume + ":1:" + digest + ":099"},
+		{name: "unrelated benchmark scope", operation: resume, confirmation: resume + ":1:" + digest + ":99", originalRun: "99"},
+		{name: "explicit node", operation: cutover, confirmation: cutover + ":1:" + digest, node: "prod-worker-1"},
+		{name: "explicit database", operation: cutover, confirmation: cutover + ":1:" + digest, database: "coroot-db"},
+		{name: "rollback", operation: "rollback-coroot-clickhouse-v2", confirmation: "rollback-coroot-clickhouse-v2:1:" + digest + ":99"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			env := nativeSeedAdmissionDispatch()
+			env["LONGHORN_V2_OPERATION"], env["LONGHORN_V2_CONFIRM"] = trial.operation, trial.confirmation
+			env["LONGHORN_V2_NODE"], env["LONGHORN_V2_DATABASE"] = trial.node, trial.database
+			env["GITHUB_RUN_ID"] = "100"
+			client, endpoint, err := LoadBenchmarkAdmissionClient(func(key string) string { return env[key] },
+				netip.MustParseAddr("203.0.113.10"), trial.originalRun)
+			if client != nil || endpoint != nil || err == nil ||
+				(err.Error() == "fixed benchmark admission credentials and direct IPv4 peer are required") != trial.admitted {
+				t.Fatalf("admitted=%t: %v", trial.admitted, err)
+			}
+		})
+	}
+}
+
+func TestAdmissionLoaderBuildsConfirmedClientsFromPrivateMemoryCredentials(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the protected credential directory is Linux memory-backed storage")
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("loader contacted an API") }))
+	t.Cleanup(server.Close)
+	directory, err := os.MkdirTemp("/dev/shm", "longhorn-v2.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(directory); err != nil {
+			t.Error(err)
+		}
+	})
+	raw, err := clientcmd.Write(*fixtureConfig(server))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(directory, "kubeconfig")
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, dispatch := range []struct {
+		operation    string
+		confirmation string
+		originalRun  string
+		database     string
+		createScope  directCreateScope
+	}{
+		{operation: "benchmark-v1", confirmation: "benchmark-longhorn-storage"},
+		{operation: "prepare-native-v1-seed", confirmation: "prepare-longhorn-native-v1-seed"},
+		{operation: "recover-bound-v1-benchmark", confirmation: "recover-bound-longhorn-v1-benchmark:99", originalRun: "99"},
+		{operation: "reclaim-native-v2-seed", confirmation: "reclaim-longhorn-native-v2-seed:99", originalRun: "99"},
+		{operation: "resume-native-v2-reclaim", confirmation: "resume-longhorn-native-v2-reclaim:99:98", originalRun: "99"},
+		{operation: "recover-wedding-standby-name", confirmation: "recover-wedding-standby-name:wedding-db-1:99:" +
+			strings.Repeat("1", 40) + ":b286e4f7-51db-4bc1-aa4d-000000000001:99:" +
+			strings.Repeat("1", 40) + ":b286e4f7-51db-4bc1-aa4d-000000000002:98", originalRun: "99", database: "wedding-db", createScope: directWeddingCreate},
+		{operation: "migrate-coroot-keeper-v2", confirmation: "migrate-coroot-keeper-v2:1:" + strings.Repeat("1", 64), createScope: directKeeperCreate},
+		{operation: "migrate-coroot-clickhouse-v2", confirmation: "migrate-coroot-clickhouse-v2:1:" + strings.Repeat("1", 64), createScope: directClickHouseCreate},
+		{operation: "resume-coroot-clickhouse-v2", confirmation: "resume-coroot-clickhouse-v2:1:" + strings.Repeat("1", 64) + ":99", createScope: directClickHouseCreate},
+		{operation: "recover-provider-cnpg-standby-name", confirmation: "recover-provider-cnpg-standby-name:customer-identity-db-1:99:" +
+			strings.Repeat("1", 40) + ":b286e4f7-51db-4bc1-aa4d-000000000001:98:" +
+			strings.Repeat("2", 40) + ":b286e4f7-51db-4bc1-aa4d-000000000002", originalRun: "99", database: "customer-identity-db", createScope: directIdentityCreate},
+		{operation: "recover-provider-cnpg-standby-name", confirmation: "recover-provider-cnpg-standby-name:business-site-portal-db-2:99:" +
+			strings.Repeat("1", 40) + ":b286e4f7-51db-4bc1-aa4d-000000000001:98:" +
+			strings.Repeat("2", 40) + ":b286e4f7-51db-4bc1-aa4d-000000000002", originalRun: "99", database: "business-site-portal-db", createScope: directPortalCreate},
+		{operation: "migrate-openbao-v2-pair", confirmation: "migrate-openbao-v2-pair:openbao-1:" + strings.Repeat("1", 64), createScope: directOpenBaoCreate},
+		{operation: "resume-openbao-v2-pair", confirmation: "resume-openbao-v2-pair:openbao-1:" + strings.Repeat("1", 64) + ":99", originalRun: "99", createScope: directOpenBaoCreate},
+		{operation: "retire-openbao-stage", confirmation: "retire-openbao-stage:openbao-1:99:audit", originalRun: "99", createScope: directOpenBaoStageRetirement},
+		{operation: "migrate-fleetdm-mysql-v2", confirmation: "migrate-fleetdm-mysql-v2:99:" +
+			strings.Repeat("a", 40) + ":" + strings.Repeat("b", 64), createScope: directFleetDMCreate},
+		{operation: "resume-fleetdm-mysql-v2", confirmation: "resume-fleetdm-mysql-v2:99", createScope: directFleetDMCreate},
+	} {
+		valid := nativeSeedAdmissionDispatch()
+		valid["LONGHORN_V2_OPERATION"], valid["LONGHORN_V2_CONFIRM"] = dispatch.operation, dispatch.confirmation
+		valid["LONGHORN_V2_DATABASE"] = dispatch.database
+		valid["KUBECONFIG"], valid["LONGHORN_V2_CREDENTIAL_DIR"] = path, directory
+		client, endpoint, err := LoadBenchmarkAdmissionClient(func(key string) string { return valid[key] }, netip.MustParseAddr("203.0.113.10"), dispatch.originalRun)
+		if err != nil || client == nil || endpoint == nil || endpoint.String() != "https://203.0.113.10:6443" || client.Timeout != 20*time.Second {
+			t.Fatal("confirmed operation could not construct its fixed client:", dispatch.operation, err)
+		}
+		if dispatch.createScope != "" && client.Transport.(directAPIPeer).createScope != dispatch.createScope {
+			t.Fatal("confirmed recovery did not receive its dry-run scope:", dispatch.operation)
+		}
+		response, err := client.Get(server.URL + "/version")
+		if response != nil {
+			_ = response.Body.Close()
+		}
+		if err == nil {
+			t.Fatal("loaded client addressed a different peer")
+		}
+		client.CloseIdleConnections()
+	}
+}
+
+func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
+	const dry = "?dryRun=All"
+	const pods = "/api/v1/namespaces/umami/pods"
+	const claims = "/api/v1/namespaces/umami/persistentvolumeclaims"
+	const jobs = "/apis/batch/v1/namespaces/umami/jobs"
+	const codexPods = "/api/v1/namespaces/codex-engineer/pods"
+	const fleetPods = "/api/v1/namespaces/fleetdm/pods"
+	const fleetClaims = "/api/v1/namespaces/fleetdm/persistentvolumeclaims"
+	const auditScope = directCreateScope(openBaoAuditReplayScopePrefix + "71234567890")
+	const auditNamespace = "/api/v1/namespaces/openbao-audit-restore-71234567890"
+	for _, test := range []struct {
+		method, path, query, contentType string
+		scope                            directCreateScope
+		want                             bool
+	}{
+		{http.MethodPost, auditNamespace + "/pods", dry, "application/json", auditScope, true},
+		{http.MethodPost, auditNamespace + "/pods", "", "application/json", auditScope, false},
+		{http.MethodPost, auditNamespace + "/persistentvolumeclaims", dry, "application/json", auditScope, false},
+		{http.MethodPost, "/api/v1/namespaces/openbao-audit-restore-71234567891/pods", dry, "application/json", auditScope, false},
+		{http.MethodPost, "/api/v1/namespaces/openbao/pods", dry, "application/json", auditScope, false},
+		{http.MethodPatch, "/api/v1/persistentvolumes/pvc-example", dry, "application/json-patch+json", auditScope, false},
+		{http.MethodDelete, auditNamespace, dry, "application/json", auditScope, false},
+		{http.MethodPost, auditNamespace + "/pods", dry, "application/json", directOpenBaoAuditRecoveryRead, false},
+		{http.MethodPatch, "/api/v1/persistentvolumes/pvc-example", dry, "application/json-patch+json", directOpenBaoAuditRecoveryRead, false},
+		{http.MethodPost, codexPods, dry, "application/json", directCodexSignInCopy, true},
+		{http.MethodPost, codexPods, "", "application/json", directCodexSignInCopy, false},
+		{http.MethodPost, pods, dry, "application/json", directCodexSignInCopy, false},
+		{http.MethodPost, "/api/v1/namespaces/codex-engineer/persistentvolumeclaims", dry, "application/json", directCodexSignInCopy, false},
+		{http.MethodPatch, codexPods + "/copy", dry, "application/json-patch+json", directCodexSignInCopy, false},
+		{http.MethodPost, fleetPods, dry, "application/json", directFleetDMCreate, true},
+		{http.MethodPost, fleetClaims, dry, "application/json", directFleetDMCreate, true},
+		{http.MethodPost, fleetPods, "", "application/json", directFleetDMCreate, false},
+		{http.MethodPost, claims, dry, "application/json", directFleetDMCreate, false},
+		{http.MethodPost, "/api/v1/persistentvolumes", dry, "application/json", directFleetDMCreate, false},
+		{http.MethodPatch, fleetPods + "/database", dry, "application/json-patch+json", directFleetDMCreate, false},
+		{http.MethodPost, pods, dry, "application/json", directUmamiCreate, true},
+		{http.MethodPost, "/api/v1/namespaces/customer-identity/pods", dry, "application/json", directIdentityCreate, true},
+		{http.MethodPost, "/api/v1/namespaces/customer-identity/persistentvolumeclaims", dry, "application/json", directIdentityCreate, true},
+		{http.MethodPost, "/apis/batch/v1/namespaces/customer-identity/jobs", dry, "application/json", directIdentityCreate, true},
+		{http.MethodPost, "/api/v1/namespaces/business-site/pods", dry, "application/json", directPortalCreate, true},
+		{http.MethodPost, "/api/v1/namespaces/business-site/persistentvolumeclaims", dry, "application/json", directPortalCreate, true},
+		{http.MethodPost, "/apis/batch/v1/namespaces/business-site/jobs", dry, "application/json", directPortalCreate, true},
+		{http.MethodPost, "/api/v1/namespaces/customer-identity/pods", dry, "application/json", directPortalCreate, false},
+		{http.MethodPost, "/api/v1/namespaces/business-site/pods", dry, "application/json", directIdentityCreate, false},
+		{http.MethodPost, "/api/v1/namespaces/customer-identity/persistentvolumeclaims", "", "application/json", directIdentityCreate, false},
+		{http.MethodPatch, "/api/v1/namespaces/business-site/persistentvolumeclaims/portal", dry, "application/json-patch+json", directPortalCreate, false},
+		{http.MethodPost, "/api/v1/namespaces/openbao/pods", dry, "application/json", directOpenBaoCreate, true},
+		{http.MethodPost, "/api/v1/namespaces/openbao/persistentvolumeclaims", dry, "application/json", directOpenBaoCreate, true},
+		{http.MethodPost, "/api/v1/namespaces/openbao/pods", "", "application/json", directOpenBaoCreate, false},
+		{http.MethodPost, "/api/v1/namespaces/openbao/persistentvolumeclaims", "?dryRun=All&dryRun=", "application/json", directOpenBaoCreate, false},
+		{http.MethodPost, "/apis/batch/v1/namespaces/openbao/jobs", dry, "application/json", directOpenBaoCreate, false},
+		{http.MethodPost, pods, dry, "application/json", directOpenBaoCreate, false},
+		{http.MethodPost, "/api/v1/persistentvolumes", dry, "application/json", directOpenBaoCreate, false},
+		{http.MethodPatch, "/api/v1/namespaces/openbao/pods/openbao-1", dry, "application/json-patch+json", directOpenBaoCreate, false},
+		{http.MethodPost, "/api/v1/namespaces/openbao/pods", dry, "application/json", directOpenBaoStageRetirement, true},
+		{http.MethodPost, "/api/v1/namespaces/openbao/persistentvolumeclaims", dry, "application/json", directOpenBaoStageRetirement, true},
+		{http.MethodPost, "/api/v1/persistentvolumes", dry, "application/json", directOpenBaoStageRetirement, true},
+		{http.MethodPatch, "/api/v1/persistentvolumes/pvc-9816993b-de0e-4e29-9853-efdd1aef7971", dry, "application/json-patch+json", directOpenBaoStageRetirement, true},
+		{http.MethodPatch, "/api/v1/persistentvolumes/pvc-9816993b-de0e-4e29-9853-efdd1aef7971", "", "application/json-patch+json", directOpenBaoStageRetirement, false},
+		{http.MethodPatch, "/api/v1/persistentvolumes/other-volume", dry, "application/json-patch+json", directOpenBaoStageRetirement, false},
+		{http.MethodPatch, "/api/v1/namespaces/openbao/pods/openbao-1", dry, "application/json-patch+json", directOpenBaoStageRetirement, false},
+		{http.MethodPost, "/api/v1/namespaces/observability/pods", dry, "application/json", directKeeperCreate, true},
+		{http.MethodPost, "/api/v1/namespaces/observability/persistentvolumeclaims", dry, "application/json", directKeeperCreate, true},
+		{http.MethodPost, "/api/v1/namespaces/observability/pods", "", "application/json", directKeeperCreate, false},
+		{http.MethodPost, pods, dry, "application/json", directKeeperCreate, false},
+		{http.MethodPost, "/apis/batch/v1/namespaces/observability/jobs", dry, "application/json", directKeeperCreate, false},
+		{http.MethodPatch, "/api/v1/namespaces/observability/pods/keeper", dry, "application/json-patch+json", directKeeperCreate, false},
+		{http.MethodPost, claims, dry, "application/json", directUmamiCreate, true},
+		{http.MethodPost, jobs, dry, "application/json", directUmamiCreate, true},
+		{http.MethodPost, pods, "", "application/json", directUmamiCreate, false},
+		{http.MethodPost, pods, "?dryRun=All&dryRun=", "application/json", directUmamiCreate, false},
+		{http.MethodPost, pods, dry, "application/yaml", directUmamiCreate, false},
+		{http.MethodPost, "/api/v1/namespaces/%75mami/pods", dry, "application/json", directUmamiCreate, false},
+		{http.MethodPost, pods + "/named", dry, "application/json", directUmamiCreate, false},
+		{http.MethodPost, "/api/v1/namespaces/other/pods", dry, "application/json", directUmamiCreate, false},
+		{http.MethodPost, "/api/v1/persistentvolumes", dry, "application/json", directUmamiCreate, false},
+		{http.MethodPost, pods, dry, "application/json", directReclaimCreate, false},
+		{http.MethodPost, pods, dry, "application/json", "", false},
+		{http.MethodPatch, pods + "/named", dry, "application/json-patch+json", directUmamiCreate, false},
+		{http.MethodPost, "/api/v1/namespaces/wedding-app/pods", dry, "application/json", directWeddingCreate, true},
+		{http.MethodPost, "/api/v1/namespaces/wedding-app/persistentvolumeclaims", dry, "application/json", directWeddingCreate, true},
+		{http.MethodPost, "/apis/batch/v1/namespaces/wedding-app/jobs", dry, "application/json", directWeddingCreate, true},
+		{http.MethodPost, "/api/v1/namespaces/wedding-app/pods", "", "application/json", directWeddingCreate, false},
+		{http.MethodPost, "/api/v1/namespaces/wedding-app/pods", dry, "application/json", directUmamiCreate, false},
+		{http.MethodPost, "/api/v1/namespaces/wedding-app/pods", dry, "application/json", directKeeperCreate, false},
+		{http.MethodPost, "/api/v1/namespaces/observability/pods", dry, "application/json", directWeddingCreate, false},
+		{http.MethodPost, pods, dry, "application/json", directWeddingCreate, false},
+		{http.MethodPatch, "/api/v1/namespaces/wedding-app/pods/named", dry, "application/json-patch+json", directWeddingCreate, false},
+	} {
+		const host = "203.0.113.10:6443"
+		calls := 0
+		peer := directAPIPeer{host: host, createScope: test.scope, transport: transportFunc(func(*http.Request) (*http.Response, error) {
+			calls++
+			return &http.Response{StatusCode: http.StatusForbidden}, nil
+		})}
+		req, err := http.NewRequestWithContext(t.Context(), test.method, "https://"+host+test.path+test.query, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", test.contentType)
+		_, err = peer.RoundTrip(req)
+		if (err == nil) != test.want || (calls == 1) != test.want {
+			t.Errorf("%s %s %s: calls=%d, error=%v", test.method, test.path, test.query, calls, err)
+		}
 	}
 }

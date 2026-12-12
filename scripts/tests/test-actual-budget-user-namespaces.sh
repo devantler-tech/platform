@@ -7,6 +7,8 @@
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
 readonly root_dir
 scratch_dir="$(mktemp -d)"
 readonly scratch_dir
@@ -107,7 +109,7 @@ cmp "${scratch_dir}/on.json" "${scratch_dir}/reenabled.json" ||
 chart_name="$(jq -r '.spec.chart.spec.chart' "${scratch_dir}/off-release.json")"
 chart_version="$(jq -r '.spec.chart.spec.version' "${scratch_dir}/off-release.json")"
 chart_repo="$(yq -r '.spec.url' "${root_dir}/k8s/bases/apps/actual-budget/helm-repository.yaml")"
-helm pull "${chart_name}" --repo "${chart_repo}" --version "${chart_version}" \
+helm_pull "${chart_name}" --repo "${chart_repo}" --version "${chart_version}" \
   --destination "${scratch_dir}"
 readonly chart_archive="${scratch_dir}/${chart_name}-${chart_version}.tgz"
 
@@ -156,7 +158,13 @@ diff -u "${scratch_dir}/off-workload.json" "${scratch_dir}/normalized-workload.j
 jq -e '[.[] | select(.kind == "Deployment") |
   .spec.strategy.type == "Recreate" and .spec.replicas == 1 and
   (.spec.template.spec.containers | length) == 2 and
-  ([.spec.template.spec.volumes[] | select(has("persistentVolumeClaim"))] | length) == 1] == [true]' \
-  "${scratch_dir}/on-workload.json" >/dev/null || fail 'the setting must retain its single-writer storage contract'
+  .spec.template.spec.volumes[0].name == "data" and
+  (.spec.template.spec.volumes | map(select(has("persistentVolumeClaim")) |
+      {(.name): .persistentVolumeClaim}) | add) == {
+    "data": {"claimName": "actual-budget-data-v2"}} and
+  (.spec.template.spec | has("initContainers") | not)] == [true]' \
+  "${scratch_dir}/on-workload.json" >/dev/null || fail 'one writer must serve only the V2 claim'
+jq -e 'all(.[]; .kind != "PersistentVolumeClaim")' "${scratch_dir}/on-workload.json" >/dev/null ||
+  fail 'the production chart must use its existing V2 claim without provisioning a claim'
 
 printf 'PASS: Actual Budget runs in its own user namespace in production; the setting changes only hostUsers and enforcement, and rollback preserves storage\n'

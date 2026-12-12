@@ -77,13 +77,17 @@ with your own public key and re-encrypt every `*.enc.yaml` file in the repo.
 
 GitHub Actions expect:
 
-- Secrets: `GHCR_TOKEN`, `SOPS_AGE_KEY`, `HCLOUD_TOKEN`, `KUBE_CONFIG`,
-  `TALOS_CONFIG`, `WG_SERVER_PRIVATE_KEY` (plus the optional, DR-only
-  `DR_GH_ADMIN_TOKEN`), and `APP_PRIVATE_KEY` for the organization's GitHub App
-- Variables: `APP_CLIENT_ID`, the same GitHub App's client ID
+- Secrets: `SOPS_AGE_KEY`, `HCLOUD_TOKEN`, `KUBE_CONFIG`, `TALOS_CONFIG`,
+  `WG_SERVER_PRIVATE_KEY` (plus the optional, DR-only
+  `DR_GH_ADMIN_TOKEN`)
 
-In devantler-tech the GitHub App pair comes from the organization. A copy
-outside it has to create both.
+No GitHub App key is among them. Shared workflows that need more than their
+built-in token, such as the release, get one from the token broker, which serves
+devantler-tech repositories only. A copy outside devantler-tech has to run its
+own broker or give those workflows another token.
+
+Deploys publish the manifests package with the job's built-in token, so the package must give the
+repository the Write role (package settings, Manage Actions access).
 
 See `.github/workflows/` for the exact names.
 
@@ -115,7 +119,7 @@ The platform uses a **hybrid SOPS + OpenBao** model:
   with integrated Raft storage (`openbao_replicas`: 1 by default, 3 in prod).
 - **External Secrets Operator** syncs secrets from OpenBao into native K8s
   `Secret` objects via `ExternalSecret` and `ClusterSecretStore` CRs.
-- **PushSecret** CRs in `k8s/bases/infrastructure/vault-seed/` seed
+- **PushSecret** CRs in `k8s/bases/infrastructure/openbao/seed/` seed
   OpenBao from both generators and SOPS-decrypted Flux variable Secrets.
 
 ### Secret categories

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/devantler-tech/platform/internal/productioninputs"
 )
 
 // fixtureList is a small list with every entry shape the real one uses.
@@ -93,7 +95,7 @@ func baseline(t *testing.T) (*repo, string) {
 }
 
 func TestParseInputsAcceptsPlainPaths(t *testing.T) {
-	list, err := parseInputs(fixtureList)
+	list, err := productioninputs.Parse(fixtureList)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +113,7 @@ func TestParseInputsAcceptsPlainPaths(t *testing.T) {
 		".github/workflows/ci.yaml":         true,
 		".github/renovate.json":             false,
 	} {
-		if got := list.covers(file); got != want {
+		if got := list.Covers(file); got != want {
 			t.Errorf("covers(%q) = %t, want %t", file, got, want)
 		}
 	}
@@ -135,7 +137,7 @@ func TestParseInputsRefusesAnythingButPlainPaths(t *testing.T) {
 		"character class": "k8s/[ab]/\n",
 		"inline comment":  "k8s/ # manifests\n",
 	} {
-		if _, err := parseInputs(text); err == nil {
+		if _, err := productioninputs.Parse(text); err == nil {
 			t.Errorf("%s: parseInputs accepted %q", name, text)
 		}
 	}

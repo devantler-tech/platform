@@ -35,7 +35,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: collector
-          image: docker.io/alpine/k8s:1.37.2@sha256:dcb7185e112a453aa72f426754849a97357727ef8f40168fb208c8cf59952042
+          image: docker.io/alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
           imagePullPolicy: IfNotPresent
           command: [/bin/bash, /config/collector.sh]
           startupProbe:

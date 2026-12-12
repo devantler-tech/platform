@@ -48,6 +48,12 @@ var discoveryFields = map[string][]string{
 	"resources[]":         {"name", "kind", "namespaced", "verbs"},
 }
 
+// discoveryVersion accepts the apiVersion a discovery answer states. The core
+// API's own two answers, /api and /api/v1, predate the field and omit it.
+func discoveryVersion(stated, path string) bool {
+	return stated == "v1" || stated == "" && (path == "/api" || strings.HasPrefix(path, "/api/"))
+}
+
 func (r *reader) discovery(ctx context.Context) (discovery, error) {
 	result := discovery{}
 	raw, err := r.get(ctx, "/api", "application/json")
@@ -55,7 +61,7 @@ func (r *reader) discovery(ctx context.Context) (discovery, error) {
 		return result, err
 	}
 	var core versionsResponse
-	if decode(raw, &core, discoveryFields) != nil || core.APIVersion != "v1" || core.Kind != "APIVersions" || len(core.Versions) == 0 {
+	if decode(raw, &core, discoveryFields) != nil || !discoveryVersion(core.APIVersion, "/api") || core.Kind != "APIVersions" || len(core.Versions) == 0 {
 		return result, errors.New("core API discovery is incomplete")
 	}
 	prefixes := map[string]string{}
@@ -96,7 +102,7 @@ func (r *reader) discovery(ctx context.Context) (discovery, error) {
 			return discovery{}, err
 		}
 		var resources resourcesResponse
-		if decode(raw, &resources, discoveryFields) != nil || resources.APIVersion != "v1" || resources.Kind != "APIResourceList" || resources.GroupVersion != version || resources.Resources == nil {
+		if decode(raw, &resources, discoveryFields) != nil || !discoveryVersion(resources.APIVersion, prefixes[version]) || resources.Kind != "APIResourceList" || resources.GroupVersion != version || resources.Resources == nil {
 			return discovery{}, errors.New("served resource discovery is incomplete")
 		}
 		seen := map[string]bool{}

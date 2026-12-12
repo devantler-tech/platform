@@ -42,7 +42,7 @@ func TestCredentialReaderIsSeparateFromJobRunners(t *testing.T) {
 // parser executes any bootstrap statement or calls OpenBao.
 func captureBaoWrite(t *testing.T, prefix ...string) ([]string, string) {
 	t.Helper()
-	job := readYAML(t, "k8s/bases/infrastructure/vault-config/job.yaml")
+	job := readYAML(t, "k8s/bases/infrastructure/openbao/config/job.yaml")
 	containers := field(t, job, "spec", "template", "spec", "containers").([]any)
 	var source string
 	for _, container := range containers {

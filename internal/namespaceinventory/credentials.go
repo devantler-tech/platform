@@ -3,11 +3,14 @@ package namespaceinventory
 import (
 	"errors"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"k8s.io/client-go/rest"
@@ -16,8 +19,10 @@ import (
 )
 
 var credentialPath = regexp.MustCompile(`^/dev/shm/longhorn-namespace-inventory\.[A-Za-z0-9]+/kubeconfig$`)
+var benchmarkCredentialPath = regexp.MustCompile(`^/dev/shm/longhorn-v2\.[A-Za-z0-9]+/kubeconfig$`)
 var sourcePattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 var runPattern = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
+var cnpgNameRecoveryPattern = regexp.MustCompile(`^(recover-(?:umami|wedding|provider-cnpg)-standby-name):((?:umami|wedding|customer-identity|business-site-portal)-db)-[1-9][0-9]*:([1-9][0-9]{0,18}):[0-9a-f]{40}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:[1-9][0-9]{0,18}:[0-9a-f]{40}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::[1-9][0-9]{0,18})?$`)
 
 // Dispatch is the verified source commit and run of a protected observation.
 type Dispatch struct{ Source, Run string }
@@ -63,6 +68,215 @@ func LoadProtectedClient(getenv func(string) string) (*http.Client, *url.URL, er
 	return newProductionClient(config)
 }
 
+var emailRecoveryCredentialPath = regexp.MustCompile(`^/dev/shm/email-data-recovery\.[A-Za-z0-9]+/kubeconfig$`)
+
+// LoadEmailRecoveryClient reads only the private memory-backed credential of
+// the confirmed first-attempt Email recovery dispatch. It shares credential
+// validation, never authorization, with the benchmark observer.
+func LoadEmailRecoveryClient(getenv func(string) string) (*http.Client, *url.URL, error) {
+	for key, want := range map[string]string{
+		"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+		"GITHUB_REPOSITORY": "devantler-tech/platform", "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ENVIRONMENT": "github-hosted",
+		"GITHUB_ACTOR":        "devantler",
+		"GITHUB_WORKFLOW_REF": "devantler-tech/platform/.github/workflows/verify-email-data-recovery.yaml@refs/heads/main",
+	} {
+		if getenv(key) != want {
+			return nil, nil, errors.New("protected Email recovery dispatch is unverified")
+		}
+	}
+	confirm := getenv("EMAIL_DATA_RECOVERY_CONFIRM")
+	if confirm != "verify-email-data-recovery" && confirm != "verify-email-data-recovery-preflight" && confirm != "rehearse-email-store-migration" {
+		return nil, nil, errors.New("protected Email recovery dispatch is unverified")
+	}
+	if !sourcePattern.MatchString(getenv("GITHUB_SHA")) || !runPattern.MatchString(getenv("GITHUB_RUN_ID")) {
+		return nil, nil, errors.New("email recovery source and run are required")
+	}
+	path := getenv("KUBECONFIG")
+	if !emailRecoveryCredentialPath.MatchString(path) || filepath.Clean(path) != path {
+		return nil, nil, errors.New("fixed private Email recovery kubeconfig is required")
+	}
+	raw, err := readPrivateKubeconfig(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	config, err := clientcmd.Load(raw)
+	if err != nil {
+		return nil, nil, errors.New("protected Email recovery kubeconfig could not be decoded")
+	}
+	return newProductionClient(config)
+}
+
+// LoadBenchmarkAdmissionClient admits verified storage admission dry-runs for
+// the protected workflow. The caller must first join the
+// selected address to its serving process and verified Hetzner server.
+func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Addr, originalRun string) (*http.Client, *url.URL, error) {
+	operation, confirmation := "benchmark-v1", "benchmark-longhorn-storage"
+	database := ""
+	switch {
+	case getenv("LONGHORN_V2_OPERATION") == "migrate-openbao-v2-pair":
+		operation, confirmation = "migrate-openbao-v2-pair", getenv("LONGHORN_V2_CONFIRM")
+		fields := openBaoPairCutoverConfirm.FindStringSubmatch(confirmation)
+		if originalRun != "" || fields == nil || (fields[1] != "" && fields[1] == getenv("GITHUB_RUN_ID")) {
+			return nil, nil, errors.New("protected OpenBao admission dispatch is unverified")
+		}
+	case getenv("LONGHORN_V2_OPERATION") == "resume-openbao-v2-pair":
+		operation, confirmation = "resume-openbao-v2-pair", getenv("LONGHORN_V2_CONFIRM")
+		fields := openBaoPairResumeConfirm.FindStringSubmatch(confirmation)
+		if fields == nil || fields[1] != originalRun || originalRun == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected OpenBao admission dispatch is unverified")
+		}
+	case getenv("LONGHORN_V2_OPERATION") == "retire-openbao-stage":
+		operation, confirmation = "retire-openbao-stage", getenv("LONGHORN_V2_CONFIRM")
+		fields := openBaoStageRetirementConfirm.FindStringSubmatch(confirmation)
+		if fields == nil || fields[1] != originalRun || originalRun == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected OpenBao stage retirement admission dispatch is unverified")
+		}
+	case getenv("LONGHORN_V2_OPERATION") == "replay-openbao-audit":
+		operation, confirmation = "replay-openbao-audit", getenv("LONGHORN_V2_CONFIRM")
+		fields := openBaoAuditReplayConfirm.FindStringSubmatch(confirmation)
+		if originalRun != "" || fields == nil || fields[1] == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected OpenBao audit replay admission dispatch is unverified")
+		}
+	case getenv("LONGHORN_V2_OPERATION") == "recover-openbao-audit-replay":
+		operation, confirmation = "recover-openbao-audit-replay", getenv("LONGHORN_V2_CONFIRM")
+		fields := openBaoAuditRecoveryConfirm.FindStringSubmatch(confirmation)
+		if fields == nil || fields[1] != originalRun || originalRun == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected OpenBao audit replay recovery inventory is unverified")
+		}
+	case getenv("LONGHORN_V2_OPERATION") == "copy-codex-sign-in-v2":
+		operation, confirmation = "copy-codex-sign-in-v2", getenv("LONGHORN_V2_CONFIRM")
+		if originalRun != "" || !codexSignInCopyConfirm.MatchString(confirmation) {
+			return nil, nil, errors.New("protected Codex sign-in admission dispatch is unverified")
+		}
+	case getenv("LONGHORN_V2_OPERATION") == "migrate-fleetdm-mysql-v2",
+		getenv("LONGHORN_V2_OPERATION") == "resume-fleetdm-mysql-v2":
+		operation, confirmation = getenv("LONGHORN_V2_OPERATION"), getenv("LONGHORN_V2_CONFIRM")
+		pattern := fleetDMCutoverConfirm
+		if operation == "resume-fleetdm-mysql-v2" {
+			pattern = fleetDMResumeConfirm
+		}
+		fields := pattern.FindStringSubmatch(confirmation)
+		if originalRun != "" || fields == nil || fields[1] == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected FleetDM admission dispatch is unverified")
+		}
+	case getenv("LONGHORN_V2_OPERATION") == "migrate-coroot-clickhouse-v2":
+		operation, confirmation = "migrate-coroot-clickhouse-v2", getenv("LONGHORN_V2_CONFIRM")
+		if originalRun != "" || !clickHouseCutoverConfirm.MatchString(confirmation) {
+			return nil, nil, errors.New("protected ClickHouse admission dispatch is unverified")
+		}
+	case getenv("LONGHORN_V2_OPERATION") == "resume-coroot-clickhouse-v2":
+		operation, confirmation = "resume-coroot-clickhouse-v2", getenv("LONGHORN_V2_CONFIRM")
+		fields := clickHouseResumeConfirm.FindStringSubmatch(confirmation)
+		if originalRun != "" || fields == nil || fields[1] == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected ClickHouse admission dispatch is unverified")
+		}
+	case originalRun != "":
+		if !runPattern.MatchString(originalRun) || originalRun == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected benchmark admission dispatch is unverified")
+		}
+		operation, confirmation = "recover-bound-v1-benchmark", "recover-bound-longhorn-v1-benchmark:"+originalRun
+		switch getenv("LONGHORN_V2_OPERATION") {
+		case "reclaim-native-v2-seed":
+			operation, confirmation = "reclaim-native-v2-seed", "reclaim-longhorn-native-v2-seed:"+originalRun
+		case "resume-native-v2-reclaim":
+			prefix := "resume-longhorn-native-v2-reclaim:" + originalRun + ":"
+			prior, ok := strings.CutPrefix(getenv("LONGHORN_V2_CONFIRM"), prefix)
+			if !ok || !runPattern.MatchString(prior) || prior == originalRun || prior == getenv("GITHUB_RUN_ID") {
+				return nil, nil, errors.New("protected benchmark admission dispatch is unverified")
+			}
+			operation, confirmation = "resume-native-v2-reclaim", prefix+prior
+		case "recover-umami-standby-name", "recover-wedding-standby-name", "recover-provider-cnpg-standby-name":
+			operation = getenv("LONGHORN_V2_OPERATION")
+			database = strings.TrimSuffix(strings.TrimPrefix(operation, "recover-"), "-standby-name") + "-db"
+			if operation == "recover-provider-cnpg-standby-name" {
+				database = getenv("LONGHORN_V2_DATABASE")
+				if database != "customer-identity-db" && database != "business-site-portal-db" {
+					return nil, nil, errors.New("protected provider CNPG database is unverified")
+				}
+			}
+			confirmation = getenv("LONGHORN_V2_CONFIRM")
+			fields := cnpgNameRecoveryPattern.FindStringSubmatch(confirmation)
+			if fields == nil || fields[1] != operation || fields[2] != database || fields[3] != originalRun {
+				return nil, nil, errors.New("protected CNPG name recovery dispatch is unverified")
+			}
+		}
+	case getenv("LONGHORN_V2_OPERATION") == "prepare-native-v1-seed":
+		operation, confirmation = "prepare-native-v1-seed", "prepare-longhorn-native-v1-seed"
+	case getenv("LONGHORN_V2_OPERATION") == "migrate-coroot-keeper-v2":
+		operation, confirmation = "migrate-coroot-keeper-v2", getenv("LONGHORN_V2_CONFIRM")
+		if !corootKeeperCutoverConfirm.MatchString(confirmation) {
+			return nil, nil, errors.New("protected Keeper admission dispatch is unverified")
+		}
+	}
+	if operation != "benchmark-v1" && (getenv("LONGHORN_V2_NODE") != "" || getenv("LONGHORN_V2_DATABASE") != database) {
+		return nil, nil, errors.New("protected benchmark admission dispatch is unverified")
+	}
+	for key, want := range map[string]string{
+		"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+		"GITHUB_REPOSITORY": "devantler-tech/platform", "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ENVIRONMENT": "github-hosted",
+		"GITHUB_WORKFLOW_REF":   "devantler-tech/platform/.github/workflows/prepare-longhorn-v2-node.yaml@refs/heads/main",
+		"LONGHORN_V2_CONFIRM":   confirmation,
+		"LONGHORN_V2_OPERATION": operation,
+	} {
+		if getenv(key) != want {
+			return nil, nil, errors.New("protected benchmark admission dispatch is unverified")
+		}
+	}
+	config, err := protectedDirectAPIConfig(getenv, directIP)
+	if err != nil {
+		return nil, nil, err
+	}
+	var scope directCreateScope
+	switch operation {
+	case "reclaim-native-v2-seed", "resume-native-v2-reclaim":
+		scope = directReclaimCreate
+	case "recover-umami-standby-name":
+		scope = directUmamiCreate
+	case "recover-wedding-standby-name":
+		scope = directWeddingCreate
+	case "recover-provider-cnpg-standby-name":
+		scope = directIdentityCreate
+		if database == "business-site-portal-db" {
+			scope = directPortalCreate
+		}
+	case "migrate-coroot-keeper-v2":
+		scope = directKeeperCreate
+	case "migrate-coroot-clickhouse-v2", "resume-coroot-clickhouse-v2":
+		scope = directClickHouseCreate
+	case "migrate-openbao-v2-pair", "resume-openbao-v2-pair":
+		scope = directOpenBaoCreate
+	case "retire-openbao-stage":
+		scope = directOpenBaoStageRetirement
+	case "replay-openbao-audit":
+		scope = directCreateScope(openBaoAuditReplayScopePrefix + getenv("GITHUB_RUN_ID"))
+	case "recover-openbao-audit-replay":
+		scope = directOpenBaoAuditRecoveryRead
+	case "copy-codex-sign-in-v2":
+		scope = directCodexSignInCopy
+	case "migrate-fleetdm-mysql-v2", "resume-fleetdm-mysql-v2":
+		scope = directFleetDMCreate
+	}
+	return newProductionClientAt(config, directIP, scope)
+}
+
+func protectedDirectAPIConfig(getenv func(string) string, directIP netip.Addr) (*clientcmdapi.Config, error) {
+	path := getenv("KUBECONFIG")
+	if !sourcePattern.MatchString(getenv("GITHUB_SHA")) || !runPattern.MatchString(getenv("GITHUB_RUN_ID")) ||
+		!benchmarkCredentialPath.MatchString(path) || filepath.Dir(path) != getenv("LONGHORN_V2_CREDENTIAL_DIR") ||
+		!directIP.Is4() || !directIP.IsGlobalUnicast() || directIP.IsPrivate() {
+		return nil, errors.New("fixed benchmark admission credentials and direct IPv4 peer are required")
+	}
+	raw, err := readPrivateKubeconfig(path)
+	if err != nil {
+		return nil, err
+	}
+	config, err := clientcmd.Load(raw)
+	if err != nil {
+		return nil, errors.New("protected benchmark kubeconfig could not be decoded")
+	}
+	return config, nil
+}
+
 func readPrivateKubeconfig(path string) (raw []byte, err error) {
 	directory := filepath.Dir(path)
 	info, err := os.Lstat(directory)
@@ -101,6 +315,44 @@ func readPrivateKubeconfig(path string) (raw []byte, err error) {
 }
 
 func newProductionClient(raw *clientcmdapi.Config) (*http.Client, *url.URL, error) {
+	return newProductionClientAt(raw, netip.Addr{}, "")
+}
+
+type directCreateScope string
+
+const directClickHouseCreate directCreateScope = "clickhouse"
+
+const (
+	directReclaimCreate            directCreateScope = "reclaim"
+	directUmamiCreate              directCreateScope = "umami"
+	directWeddingCreate            directCreateScope = "wedding-app"
+	directKeeperCreate             directCreateScope = "keeper"
+	directIdentityCreate           directCreateScope = "customer-identity"
+	directPortalCreate             directCreateScope = "business-site"
+	directOpenBaoCreate            directCreateScope = "openbao"
+	directOpenBaoStageRetirement   directCreateScope = "openbao-stage-retirement"
+	directCodexSignInCopy          directCreateScope = "codex-sign-in"
+	directFleetDMCreate            directCreateScope = "fleetdm"
+	directOpenBaoAuditRecoveryRead directCreateScope = "openbao-audit-recovery-read"
+)
+
+var corootKeeperCutoverConfirm = regexp.MustCompile(`^migrate-coroot-keeper-v2:[0-2]:[a-f0-9]{64}$`)
+var clickHouseCutoverConfirm = regexp.MustCompile(`^migrate-coroot-clickhouse-v2:[01]:[a-f0-9]{64}$`)
+var clickHouseResumeConfirm = regexp.MustCompile(`^resume-coroot-clickhouse-v2:[01]:[a-f0-9]{64}:([1-9][0-9]{0,18})$`)
+var openBaoPairCutoverConfirm = regexp.MustCompile(`^migrate-openbao-v2-pair:openbao-[0-2]:[a-f0-9]{64}(?::([1-9][0-9]{0,18}))?$`)
+var openBaoPairResumeConfirm = regexp.MustCompile(`^resume-openbao-v2-pair:openbao-[0-2]:[a-f0-9]{64}:([1-9][0-9]{0,18})$`)
+var openBaoStageRetirementConfirm = regexp.MustCompile(`^retire-openbao-stage:openbao-[0-2]:([1-9][0-9]{0,18}):(data|audit)$`)
+var openBaoAuditReplayConfirm = regexp.MustCompile(`^replay-openbao-audit:openbao-[0-2]:([1-9][0-9]{0,18}):[a-f0-9]{64}$`)
+var openBaoAuditRecoveryConfirm = regexp.MustCompile(`^recover-openbao-audit-replay:([1-9][0-9]{0,18}):[a-f0-9]{40}:[a-f0-9]{64}$`)
+
+const openBaoAuditReplayScopePrefix = "openbao-audit-replay:"
+
+var openBaoStageReclaimPV = regexp.MustCompile(`^/api/v1/persistentvolumes/pvc-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
+var codexSignInCopyConfirm = regexp.MustCompile(`^copy-codex-sign-in-v2:[a-f0-9]{64}:prod-worker-[123]$`)
+var fleetDMCutoverConfirm = regexp.MustCompile(`^migrate-fleetdm-mysql-v2:([1-9][0-9]{0,18}):[a-f0-9]{40}:[a-f0-9]{64}$`)
+var fleetDMResumeConfirm = regexp.MustCompile(`^resume-fleetdm-mysql-v2:([1-9][0-9]{0,18})$`)
+
+func newProductionClientAt(raw *clientcmdapi.Config, directIP netip.Addr, scope directCreateScope) (*http.Client, *url.URL, error) {
 	if raw == nil || raw.Contexts["admin@prod"] == nil {
 		return nil, nil, errors.New("fixed production context is missing")
 	}
@@ -132,10 +384,76 @@ func newProductionClient(raw *clientcmdapi.Config) (*http.Client, *url.URL, erro
 	config.Timeout = 20 * time.Second
 	config.DisableCompression = true
 	config.Proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
+	if directIP.IsValid() {
+		if !directIP.Is4() || !directIP.IsGlobalUnicast() || directIP.IsPrivate() {
+			return nil, nil, errors.New("benchmark direct API address is unverified")
+		}
+		endpoint.Host = net.JoinHostPort(directIP.String(), "6443")
+		config.Host, config.ServerName = endpoint.String(), directIP.String()
+	}
 	client, err := rest.HTTPClientFor(config)
 	if err != nil {
 		return nil, nil, errors.New("verified production HTTP transport could not be constructed")
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if directIP.IsValid() {
+		client.Transport = directAPIPeer{host: endpoint.Host, transport: client.Transport, createScope: scope}
+	}
 	return client, endpoint, nil
+}
+
+type directAPIPeer struct {
+	host            string
+	transport       http.RoundTripper
+	createScope     directCreateScope
+	proofRetirement proofRetirementDryRuns
+}
+
+func (peer directAPIPeer) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme != "https" || req.URL.Host != peer.host || req.URL.User != nil || req.URL.Opaque != "" ||
+		(req.Host != "" && req.Host != peer.host) {
+		return nil, errors.New("direct API request addressed another peer")
+	}
+	create := req.Method == http.MethodPost && req.URL.RawPath == "" &&
+		req.Header.Get("Content-Type") == "application/json" && peer.createScope.permits(req.URL.Path)
+	patch := req.Method == http.MethodPatch && (peer.createScope == "" || peer.createScope == directReclaimCreate ||
+		(peer.createScope == directOpenBaoStageRetirement && req.URL.RawPath == "" &&
+			req.Header.Get("Content-Type") == "application/json-patch+json" && openBaoStageReclaimPV.MatchString(req.URL.Path)))
+	allowed := patch || create
+	if peer.proofRetirement.claims != "" {
+		allowed = peer.proofRetirement.permits(req)
+	}
+	if req.Method != http.MethodGet && (req.URL.RawQuery != "dryRun=All" || !allowed) {
+		return nil, errors.New("direct API client permits only observations and server dry-runs")
+	}
+	return peer.transport.RoundTrip(req)
+}
+
+func (scope directCreateScope) permits(path string) bool {
+	switch scope {
+	case directReclaimCreate:
+		return path == "/api/v1/persistentvolumes" || path == "/api/v1/namespaces/longhorn-benchmark/persistentvolumeclaims"
+	case directUmamiCreate, directWeddingCreate, directIdentityCreate, directPortalCreate:
+		base := "/api/v1/namespaces/" + string(scope)
+		return path == base+"/pods" || path == base+"/persistentvolumeclaims" || path == "/apis/batch/v1/namespaces/"+string(scope)+"/jobs"
+	case directKeeperCreate, directClickHouseCreate:
+		return path == "/api/v1/namespaces/observability/pods" || path == "/api/v1/namespaces/observability/persistentvolumeclaims"
+	case directOpenBaoCreate:
+		return path == "/api/v1/namespaces/openbao/pods" || path == "/api/v1/namespaces/openbao/persistentvolumeclaims"
+	case directOpenBaoStageRetirement:
+		return path == "/api/v1/persistentvolumes" || directOpenBaoCreate.permits(path)
+	case directCodexSignInCopy:
+		return path == "/api/v1/namespaces/codex-engineer/pods"
+	case directFleetDMCreate:
+		return path == "/api/v1/namespaces/fleetdm/pods" || path == "/api/v1/namespaces/fleetdm/persistentvolumeclaims"
+	default:
+		run, audit := strings.CutPrefix(string(scope), openBaoAuditReplayScopePrefix)
+		return audit && runPattern.MatchString(run) && path == "/api/v1/namespaces/openbao-audit-restore-"+run+"/pods"
+	}
+}
+
+func (peer directAPIPeer) CloseIdleConnections() {
+	if transport, ok := peer.transport.(interface{ CloseIdleConnections() }); ok {
+		transport.CloseIdleConnections()
+	}
 }

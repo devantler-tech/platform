@@ -1,0 +1,20 @@
+# Platform-applied DNS-01 issuance for the two names mail software looks up on
+# the domain itself (#6662): autoconfig.devantler.tech, where mail apps find
+# their settings, and mta-sts.devantler.tech, where senders find the mail
+# server's transport policy. The Gateway listeners in
+# infrastructure/patches/add-devantler-tech-listeners.yaml read this Secret
+# through reference-grant-mail-discovery.yaml.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: mail-discovery
+  namespace: private-mail
+spec:
+  secretName: mail-discovery-tls
+  dnsNames:
+    - autoconfig.devantler.tech
+    - mta-sts.devantler.tech
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: letsencrypt-prod

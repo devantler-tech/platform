@@ -1,0 +1,16 @@
+# Namespace for the github-config app: where the devantler-tech org's GitHub
+# state is reconciled. It holds the namespaced Crossplane
+# managed resources (repo.github.m.upbound.io/…), the namespaced ProviderConfig,
+# the GitHub token, and the Flux source/sync that pull the org's
+# desired state from the devantler-tech/.github repo's published artifact.
+# In production its one pod keeps the provider's GitHub token fresh
+# (providers/hetzner/github-tokens), with a network policy of its own beside the
+# default-deny one that the add-default-deny Kyverno policy generates.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: github-config
+  labels:
+    app.kubernetes.io/managed-by: ksail
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

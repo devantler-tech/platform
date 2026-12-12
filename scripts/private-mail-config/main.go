@@ -3,11 +3,15 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+	"unicode"
 )
 
 // privateInput reads a bounded input without including its contents in errors.
@@ -48,7 +52,11 @@ func privateInput(dir, name string, limit int64) (data []byte, result error) {
 }
 
 // loadInputs validates the settings and credential files needed for configuration.
-func loadInputs(dir string) (inputs, error) {
+func loadInputs(dir string) (inputs, error) { return readInputs(dir, nil) }
+
+// readInputs is loadInputs, except that a credential named in placeholders takes
+// that value and its file is never opened.
+func readInputs(dir string, placeholders map[string]string) (inputs, error) {
 	var v inputs
 	fail := func() (inputs, error) { return inputs{}, errConfiguration }
 	b, err := privateInput(dir, "settings.json", 4096)
@@ -68,23 +76,31 @@ func loadInputs(dir string) (inputs, error) {
 			return fail()
 		}
 		seen[name] = true
-		if name == "useForwardedClientIP" || name == "useProxyClientIP" {
+		if name == "useForwardedClientIP" || name == "useProxyClientIP" || name == "bookkeeperReceiptRouting" {
 			value, decodeErr := d.Token()
-			forwarded, valid := value.(bool)
+			enabled, valid := value.(bool)
 			if decodeErr != nil || !valid {
 				return fail()
 			}
-			if name == "useForwardedClientIP" {
-				v.UseForwardedClientIP = forwarded
-			} else {
-				v.UseProxyClientIP = forwarded
+			switch name {
+			case "useForwardedClientIP":
+				v.UseForwardedClientIP = enabled
+			case "useProxyClientIP":
+				v.UseProxyClientIP = enabled
+			case "bookkeeperReceiptRouting":
+				v.BookkeeperReceiptRouting = enabled
 			}
 			continue
 		}
-		if name == "maintainerAliases" {
-			var value json.RawMessage
-			if d.Decode(&value) != nil || bytes.Equal(bytes.TrimSpace(value), []byte("null")) || json.Unmarshal(value, &v.MaintainerAliases) != nil || v.MaintainerAliases == nil {
+		if name == "maintainerAliases" || name == "agentAliases" {
+			var aliases []string
+			if d.Decode(&aliases) != nil || aliases == nil {
 				return fail()
+			}
+			if name == "maintainerAliases" {
+				v.MaintainerAliases = aliases
+			} else {
+				v.AgentAliases = aliases
 			}
 			continue
 		}
@@ -100,6 +116,8 @@ func loadInputs(dir string) (inputs, error) {
 			target = &v.Maintainer
 		case "agent":
 			target = &v.Agent
+		case "agentPreviousName":
+			target = &v.AgentPreviousName
 		case "administrator":
 			target = &v.Administrator
 		default:
@@ -107,6 +125,9 @@ func loadInputs(dir string) (inputs, error) {
 		}
 		var value json.RawMessage
 		if d.Decode(&value) != nil || string(value) == "null" || json.Unmarshal(value, target) != nil {
+			return fail()
+		}
+		if name == "agentPreviousName" && *target == "" {
 			return fail()
 		}
 	}
@@ -121,6 +142,10 @@ func loadInputs(dir string) (inputs, error) {
 		{"administrator-password", &v.administratorPassword}, {"maintainer-password", &v.maintainerPassword}, {"agent-password", &v.agentPassword},
 		{"relay-username", &v.relayUsername}, {"relay-password", &v.relayPassword},
 	} {
+		if value, ok := placeholders[target.name]; ok {
+			*target.value = value
+			continue
+		}
 		b, err = privateInput(dir, target.name, 128)
 		if err != nil {
 			return fail()
@@ -130,10 +155,59 @@ func loadInputs(dir string) (inputs, error) {
 	if seen["runtimeVersion"] && v.RuntimeVersion == "" {
 		return fail()
 	}
+	aliases, present, err := maintainerAliasesInput(dir, v.Domain, v.Maintainer)
+	if err != nil {
+		return fail()
+	}
+	if present {
+		// The maintainer keeps the domain's aliases in OpenBao (#5481). When
+		// that list is mounted it is the single source and replaces any
+		// aliases the settings still carry.
+		v.MaintainerAliases = aliases
+	}
 	if _, err = render(v); err != nil {
 		return fail()
 	}
 	return v, nil
+}
+
+// maintainerAliasesInput reads the optional `maintainer-aliases` input: the
+// maintainer's other addresses on the domain, exactly as kept in OpenBao, as
+// either a JSON array of strings or a list separated by commas or whitespace.
+// Every entry must be a full address on the mailbox domain, and no address may
+// repeat. The maintainer's own address, if listed, is not an alias and is
+// skipped. An empty list manages an empty alias set. Alias names are validated
+// with the settings' rules when rendered.
+func maintainerAliasesInput(dir, domain, maintainer string) ([]string, bool, error) {
+	if _, err := os.Lstat(filepath.Join(dir, "maintainer-aliases")); errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	b, err := privateInput(dir, "maintainer-aliases", 4096)
+	if err != nil || bytes.ContainsRune(b, 0) {
+		return nil, true, errConfiguration
+	}
+	text := strings.TrimSpace(string(b))
+	var items []string
+	if strings.HasPrefix(text, "[") {
+		if json.Unmarshal([]byte(text), &items) != nil {
+			return nil, true, errConfiguration
+		}
+	} else {
+		items = strings.FieldsFunc(text, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+	}
+	aliases := []string{}
+	listed := map[string]bool{}
+	for _, item := range items {
+		local, host, ok := strings.Cut(strings.ToLower(strings.TrimSpace(item)), "@")
+		if !ok || local == "" || host != domain || listed[local] {
+			return nil, true, errConfiguration
+		}
+		listed[local] = true
+		if local != maintainer {
+			aliases = append(aliases, local)
+		}
+	}
+	return aliases, true, nil
 }
 
 // command handles the Email configuration CLI without echoing private input values.
@@ -141,8 +215,17 @@ func command(args []string, log io.Writer) int {
 	if len(args) > 0 && args[0] == "bootstrap" {
 		return bootstrapCommand(args[1:], log)
 	}
+	if len(args) > 0 && args[0] == "spam-rules" {
+		return spamRulesCommand(args[1:], log)
+	}
 	if len(args) > 0 && args[0] == "check" {
 		return checkCommand(args[1:], log)
+	}
+	if len(args) > 0 && args[0] == "migrate" {
+		return migrateCommand(args[1:], log)
+	}
+	if len(args) > 0 && args[0] == "retire" {
+		return retireCommand(args[1:], log)
 	}
 	f := flag.NewFlagSet("private-mail-config", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
@@ -152,6 +235,8 @@ func command(args []string, log io.Writer) int {
 	f.Var(&proxy, "proxy-client-ip", "explicit deployment transport override")
 	var mailProxy mailProxySourceOption
 	f.Var(&mailProxy, "mail-proxy-source", "private IPv4 address of the mail load balancer")
+	var names deploymentNames
+	names.register(f)
 	fail := func() int { _, _ = fmt.Fprintln(log, errConfiguration); return 2 }
 	if f.Parse(args) != nil || f.NArg() != 0 || !filepath.IsAbs(*dir) || !filepath.IsAbs(*output) {
 		return fail()
@@ -164,11 +249,13 @@ func command(args []string, log io.Writer) int {
 		v.UseProxyClientIP = *proxy.value
 	}
 	v.mailProxySource = mailProxy.value
+	names.apply(&v)
 	inventory, err := privateInput(*dir, "listener-inventory.json", 65536)
 	if err != nil || validateInventoryFor(inventory, v.RuntimeVersion) != nil || validateRecipientOwnership(inventory, v) != nil {
 		return fail()
 	}
-	v.accountIDs, err = managedAccountIDs(inventory, v)
+	v.nativeOIDCInstalled = observesNativeOIDC(inventory)
+	v.accountIDs, v.domainID, err = managedAccountIDs(inventory, v)
 	if err != nil {
 		return fail()
 	}

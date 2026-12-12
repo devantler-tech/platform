@@ -5,10 +5,12 @@
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
 readonly root_dir
-release="${UMAMI_RELEASE_FILE:-${root_dir}/k8s/bases/apps/umami/helm-release.yaml}"
+release="${UMAMI_RELEASE_FILE:-${root_dir}/k8s/bases/infrastructure/umami/helm-release.yaml}"
 readonly release
-repository="${root_dir}/k8s/bases/apps/umami/helm-repository.yaml"
+repository="${root_dir}/k8s/bases/infrastructure/umami/helm-repository.yaml"
 readonly repository
 scratch="$(mktemp -d)"
 readonly scratch
@@ -26,7 +28,7 @@ done
 chart="$(yq -r '.spec.chart.spec.chart' "${release}")"
 version="$(yq -r '.spec.chart.spec.version' "${release}")"
 url="$(yq -r '.spec.url' "${repository}")"
-helm pull "${chart}" --repo "${url}" --version "${version}" --destination "${scratch}" >/dev/null
+helm_pull "${chart}" --repo "${url}" --version "${version}" --destination "${scratch}" >/dev/null
 yq -o=json '.spec.values' "${release}" >"${scratch}/values.json"
 helm template umami "${scratch}/${chart}-${version}.tgz" --namespace umami \
   --values "${scratch}/values.json" >"${scratch}/resources.yaml"

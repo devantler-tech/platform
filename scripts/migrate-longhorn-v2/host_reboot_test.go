@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -71,20 +72,7 @@ func hostRebootAPI(t *testing.T) (*hostRebootFixture, hostMemoryReboot) {
 	pod["spec"] = object{"nodeName": "prod-worker-1"}
 	pod["status"] = object{"phase": "Running", "conditions": readyConditions()}
 	b.s.pods = append(b.s.pods, pod)
-	for i, selected := range []struct {
-		namespace, name string
-		instances       float64
-	}{
-		{"observability", "coroot-db", 3}, {"umami", "umami-db", 3}, {"wedding-app", "wedding-db", 3},
-		{"ate-system", "substrate-db", 2}, {"kagent", "kagent-db", 2},
-		{"customer-identity", "customer-identity-db", 2}, {"business-site", "business-site-portal-db", 2},
-	} {
-		db := resource(selected.name)
-		db["metadata"].(object)["namespace"] = selected.namespace
-		db["spec"] = object{"instances": selected.instances}
-		db["status"] = object{"readyInstances": selected.instances, "systemID": fmt.Sprintf("1234567%d", i), "phase": "Cluster in healthy state"}
-		f.databases = append(f.databases, db)
-	}
+	f.databases = hostMaintenanceDatabaseFixtures()
 	h := hostMemoryReboot{c: client{context: "admin@prod", run: f.run}, target: "prod-worker-1", source: old.source, owner: old.owner, pools: old.pools}
 	if err := verifyCapacityRoster(b.s.nodes, h.pools, false); err != nil {
 		t.Fatal("invalid initial capacity fixture:", err)
@@ -102,13 +90,47 @@ func hostRebootAPI(t *testing.T) (*hostRebootFixture, hostMemoryReboot) {
 	return f, h
 }
 
+func hostMaintenanceDatabaseFixtures() []object {
+	databases := make([]object, 0, 8)
+	for i, selected := range []struct {
+		namespace, name string
+		instances       float64
+	}{
+		{"observability", "coroot-db", 3}, {"umami", "umami-db", 3}, {"wedding-app", "wedding-db", 3},
+		{"ate-system", "substrate-db", 2}, {"kagent", "kagent-db", 2},
+		{"customer-identity", "customer-identity-db", 2}, {"business-site", "business-site-portal-db", 2},
+		{"business-site-dev", "portal-preview-db", 1},
+	} {
+		db := resource(selected.name)
+		db["metadata"].(object)["namespace"] = selected.namespace
+		db["spec"] = object{"instances": selected.instances}
+		db["status"] = object{"readyInstances": selected.instances, "systemID": fmt.Sprintf("1234567%d", i), "phase": "Cluster in healthy state"}
+		databases = append(databases, db)
+	}
+	return databases
+}
+
 // TestHostRebootRecordsEveryDeclaredDatabase checks that a fresh journal binds
-// all seven clusters and refuses a recovering or replaced two-instance cluster.
+// all active clusters and refuses a recovering or replaced cluster.
 func TestHostRebootRecordsEveryDeclaredDatabase(t *testing.T) {
 	f, h := hostRebootAPI(t)
 	r, err := h.initialize(context.Background())
-	if err != nil || r.Version != 3 || len(r.Databases) != 7 {
+	if err != nil || r.Version != 4 || len(r.Databases) != 8 {
 		t.Fatalf("current database roster was not bound: version=%d databases=%d err=%v", r.Version, len(r.Databases), err)
+	}
+	preview := valueObject(f.databases[7], "status")
+	delete(preview, "readyInstances")
+	if _, err = h.databases(context.Background(), r.Databases); !errors.Is(err, errHostDatabasesRecovering) {
+		t.Fatal("CNPG omits zero ready instances for a recovering singleton", err)
+	}
+	preview["readyInstances"] = nil
+	if _, err = h.databases(context.Background(), r.Databases); !errors.Is(err, errHostDatabaseRoster) {
+		t.Fatal("a malformed ready instance count was accepted", err)
+	}
+	preview["readyInstances"] = float64(1)
+	delete(valueObject(f.databases[4], "status"), "readyInstances")
+	if _, err = h.databases(context.Background(), r.Databases); !errors.Is(err, errHostDatabaseRoster) {
+		t.Fatal("a two-instance cluster without ready replicas entered the recovery wait", err)
 	}
 	f.databases[4]["status"].(object)["readyInstances"] = float64(1)
 	if _, err = h.databases(context.Background(), r.Databases); !errors.Is(err, errHostDatabasesRecovering) {
@@ -134,6 +156,7 @@ func TestLegacyPreRebootJournalBindsNewDatabasesBeforeMovingTheWorker(t *testing
 	delete(r.Databases, "kagent/kagent-db")
 	delete(r.Databases, "customer-identity/customer-identity-db")
 	delete(r.Databases, "business-site/business-site-portal-db")
+	delete(r.Databases, "business-site-dev/portal-preview-db")
 	encoded, err := json.Marshal(r)
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +164,7 @@ func TestLegacyPreRebootJournalBindsNewDatabasesBeforeMovingTheWorker(t *testing
 	valueObject(f.base.cm, "data")["record"] = string(encoded)
 	f.afterDrain = func() {
 		var current hostRebootRecord
-		if json.Unmarshal([]byte(text(f.base.cm, "data", "record")), &current) != nil || current.Version != 3 || len(current.Databases) != 7 {
+		if json.Unmarshal([]byte(text(f.base.cm, "data", "record")), &current) != nil || current.Version != 4 || len(current.Databases) != 8 {
 			t.Fatal("the worker drained before the journal bound the current database roster")
 		}
 	}
@@ -416,25 +439,27 @@ func TestHostRebootRequiresPositiveRecoveryAndPreservesEveryDisk(t *testing.T) {
 }
 
 func TestHostRebootWaitsForTheOriginalDatabaseQuorumAfterDrain(t *testing.T) {
-	f, h := hostRebootAPI(t)
-	reads := 0
-	f.afterDrain = func() {
-		f.databases[0]["status"].(object)["readyInstances"] = float64(2)
-		f.afterDatabaseRead = func() {
-			reads++
-			if reads == 2 {
-				f.databases[0]["status"].(object)["readyInstances"] = float64(3)
+	synctest.Test(t, func(t *testing.T) {
+		f, h := hostRebootAPI(t)
+		reads := 0
+		f.afterDrain = func() {
+			f.databases[0]["status"].(object)["readyInstances"] = float64(2)
+			f.afterDatabaseRead = func() {
+				reads++
+				if reads == 2 {
+					f.databases[0]["status"].(object)["readyInstances"] = float64(3)
+				}
 			}
 		}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	if err := h.run(ctx); err != nil {
-		t.Fatal("ordinary asynchronous database replacement aborted the guarded reboot:", err)
-	}
-	if reads < 2 || f.reboots != 1 || value(f.base.node, "spec", "unschedulable") == true {
-		t.Fatal("database recovery was not observed before reboot and scheduling recovery")
-	}
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		if err := h.run(ctx); err != nil {
+			t.Fatal("ordinary asynchronous database replacement aborted the guarded reboot:", err)
+		}
+		if reads < 2 || f.reboots != 1 || value(f.base.node, "spec", "unschedulable") == true {
+			t.Fatal("database recovery was not observed before reboot and scheduling recovery")
+		}
+	})
 }
 
 func setHostDrainAttachmentTransition(f *hostRebootFixture, state string) func() {
@@ -469,22 +494,24 @@ func setHostDrainAttachmentTransition(f *hostRebootFixture, state string) func()
 func TestHostRebootWaitsForAProvenPostDrainAttachmentTransition(t *testing.T) {
 	for _, state := range []string{"attaching", "detaching"} {
 		t.Run(state, func(t *testing.T) {
-			f, h := hostRebootAPI(t)
-			reads := 0
-			f.afterDrain = func() {
-				restore := setHostDrainAttachmentTransition(f, state)
-				f.afterDatabaseRead = func() {
-					reads++
-					if reads == 2 {
-						restore()
+			synctest.Test(t, func(t *testing.T) {
+				f, h := hostRebootAPI(t)
+				reads := 0
+				f.afterDrain = func() {
+					restore := setHostDrainAttachmentTransition(f, state)
+					f.afterDatabaseRead = func() {
+						reads++
+						if reads == 2 {
+							restore()
+						}
 					}
 				}
-			}
-			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-			defer cancel()
-			if err := h.run(ctx); err != nil || reads < 2 || f.reboots != 1 {
-				t.Fatal("normal asynchronous attachment prevented the guarded reboot:", err)
-			}
+				ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+				defer cancel()
+				if err := h.run(ctx); err != nil || reads < 2 || f.reboots != 1 {
+					t.Fatal("normal asynchronous attachment prevented the guarded reboot:", err)
+				}
+			})
 		})
 	}
 }
@@ -529,14 +556,16 @@ func TestHostDrainTransitionDoesNotHideOtherStorageOrPeerFailures(t *testing.T) 
 }
 
 func TestHostRebootPreservesItsCordonWhenDrainRecoveryTimesOut(t *testing.T) {
-	f, h := hostRebootAPI(t)
-	f.afterDrain = func() { f.databases[0]["status"].(object)["readyInstances"] = float64(2) }
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	err := h.run(ctx)
-	if !errors.Is(err, context.DeadlineExceeded) || f.drains != 1 || f.reboots != 0 || value(f.base.node, "spec", "unschedulable") != true {
-		t.Fatal("unproven post-drain recovery did not stop at its deadline with maintenance retained:", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f, h := hostRebootAPI(t)
+		f.afterDrain = func() { f.databases[0]["status"].(object)["readyInstances"] = float64(2) }
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		err := h.run(ctx)
+		if !errors.Is(err, context.DeadlineExceeded) || f.drains != 1 || f.reboots != 0 || value(f.base.node, "spec", "unschedulable") != true {
+			t.Fatal("unproven post-drain recovery did not stop at its deadline with maintenance retained:", err)
+		}
+	})
 }
 
 func TestHostRebootDrainRecoveryDoesNotRetryChangedIdentityOrLostQuorum(t *testing.T) {

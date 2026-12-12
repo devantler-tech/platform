@@ -44,13 +44,14 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+      actions: read # reuse the retained merge-group result for this signed revision
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: ⚙️ Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: scripts/tests/webapp-compiler/go.mod
           cache: false
@@ -65,6 +66,10 @@ jobs:
           shellcheck scripts/validate-webapp-inputs.sh scripts/tests/test-webapp-inputs.sh
           bash scripts/tests/test-webapp-inputs.sh
       - name: 🧩 Compile the committed WebApp and refusal controls
+        env:
+          # The merge group already judged the Tenant API against its base and
+          # deployed it, so on main this commit is the installed API.
+          KRO_API_BASE: HEAD
         run: bash scripts/tests/test-webapp-compiler.sh
       - name: ⚙️ Install pinned Trivy for compiled workloads
         uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
@@ -83,10 +88,31 @@ jobs:
       - name: Validate the hosted runtime script
         run: |
           shellcheck scripts/tests/test-webapp-runtime-hosted.sh
+      - name: Find a retained WebApp result for this revision
+        if: github.event_name == 'push'
+        id: merge-webapp-proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/find-testkube-merge-proof.sh webapp
+      - name: Set up the Testkube CLI
+        if: steps.merge-webapp-proof.outputs.reusable != 'true'
+        uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1
+        with:
+          version: "2.16.0"
+          namespace: testkube
       - name: 🧪 Exercise the real controller and restricted public application
+        if: steps.merge-webapp-proof.outputs.reusable != 'true'
+        id: webapp-runtime
         env:
           PREBUILT_CI_READ_TOKEN: ${{ github.token }}
         run: bash scripts/tests/test-webapp-runtime-hosted.sh
+      - name: Retain the WebApp end-to-end results
+        if: always() && steps.webapp-runtime.conclusion != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: testkube-webapp-e2e-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/testkube-results/webapp-e2e/
+          retention-days: 7
 
   validate-eks-authorization:
     name: 🔐 Validate Production Authorization
@@ -99,13 +125,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: 🔐 Enforce approved publication signers
-        env:
-          APPROVED_REVISIONS_ENFORCE: "1"
-        run: ./scripts/guard-publish-workflow-approved-revisions.sh
-
       - name: ⚙️ Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -134,7 +155,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.212.20"
+          KSAIL_VERSION: "7.216.59"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 
@@ -168,48 +189,42 @@ jobs:
           bash scripts/tests/test-production-authorization-rules.sh
           ksail --config ksail.prod.yaml workload validate
 
-  # The cosign subjects that trust the SHARED actions publish workflows must pin a
-  # fixed revision, or a compromised branch build could be verified as first-party.
-  # ci.yaml gates that on `pull_request` and `merge_group`; this is the same gate on
-  # the push itself, for exactly the reason in this workflow's header — a direct push
-  # to main fires neither of those, so a widened matcher would sit on main unreported
-  # and be deployed by the manual CD route (#2818).
-  #
-  # Its own job, not a second step in the one above: a validator job that runs other
-  # command steps can be subverted by one of them (BASH_ENV / a fake tool on $PATH),
-  # which is the property scripts/validate-dr-signing enforces on cd.yaml's contract
-  # job. Same shape here, so neither validator's job grows a tampering surface.
-  validate-shared-publish-pin:
-    name: 🔐 Validate Shared Publish Workflow Pins
+  # ci.yaml judges OCIRepository signers on `pull_request` and `merge_group`; this is the same
+  # guard on the push itself, for this workflow's header reason: a source signer widened by a
+  # direct push to main (a shared reusable publisher, say) would otherwise sit on main
+  # unreported and be deployed by the manual CD route (#2818, #6266). Its own job, so no other
+  # command step shares it.
+  validate-oci-repository-verify:
+    name: 🔐 Validate OCIRepository Signers
     runs-on: ubuntu-latest
     permissions:
       contents: read # checkout repository
-      packages: read # report current GHCR package tags for signing-revision attribution
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: 🔐 Validate shared publish workflows are pinned
-        run: ./scripts/guard-shared-publish-workflow-pin.sh
-
-      - name: 🔏 Install cosign for bound publication verification
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
-
-      # Which revision SIGNED what is deployed, against what each consumer pins now
-      # (#3048). Reported on main rather than gated on a PR: it reads five other
-      # repositories over the network, so a transient API failure here must never block
-      # an unrelated pull request. Its hermetic half runs in ci.yaml on every PR.
-      - name: 🔐 Report publish-workflow signing revisions
+      - name: ⚙️ Initialize the approved kubectl renderer
+        timeout-minutes: 5
+        shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KUBECTL_VERSION: "v1.36.2"
+          KUBECTL_SHA256: "1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82"
         run: |
-          # `set -o pipefail` is load-bearing: Actions' default shell does not set it, so
-          # a bare pipe into `tee` would report TEE's status and a failed report would
-          # read as a passing step.
-          set -o pipefail
-          ./scripts/report-publish-workflow-signing-revisions.sh | tee -a "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          kubectl_path="$RUNNER_TEMP/kubectl"
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 \
+            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" \
+            -o "$kubectl_path"
+          printf '%s  %s\n' "$KUBECTL_SHA256" "$kubectl_path" | sha256sum --check
+          sudo install "$kubectl_path" /usr/local/bin/kubectl
+          echo /usr/local/bin >> "$GITHUB_PATH"
+          export PATH="/usr/local/bin:$PATH"
+          kubectl version --client
+
+      - name: 🔐 Validate every devantler-tech OCIRepository verifies
+        run: ./scripts/guard-oci-repository-verify.sh
 
   # ci.yaml's validate-talos job runs the Kubernetes/Talos compatibility predicate on
   # `pull_request` and `merge_group`, but neither event fires for a direct push to main.
@@ -218,8 +233,8 @@ jobs:
   # accepts the pins offline, the same way `talosctl validate --strict` does. Same gate on
   # the push itself, for this workflow's header reason.
   #
-  # Its own job rather than a step in another, matching validate-shared-publish-pin: a
-  # validator sharing a job with other command steps can be subverted by one of them.
+  # Its own job rather than a step in another: a validator sharing a job with other
+  # command steps can be subverted by one of them.
   validate-talos-kubernetes-compatibility:
     name: 🧪 Validate Kubernetes/Talos Pin Compatibility
     runs-on: ubuntu-latest
@@ -232,7 +247,7 @@ jobs:
           persist-credentials: false
 
       - name: ⚙️ Setup Go for version compatibility validation
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
 
@@ -255,7 +270,7 @@ jobs:
           persist-credentials: false
 
       - name: ⚙️ Setup Go for WebApp input validation
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -323,7 +338,7 @@ jobs:
           persist-credentials: false
 
       - name: ⚙️ Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -335,7 +350,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.212.20"
+          KSAIL_VERSION: "7.216.59"
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           .github/scripts/setup-ksail.sh
@@ -399,7 +414,7 @@ jobs:
         if: >-
           !cancelled() &&
           steps.normalize-sarif.outputs.sarif == 'ready'
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: ${{ runner.temp }}/kubescape.sarif
           # MUST match ci.yaml's category: Code Scanning dedupes and closes per
@@ -554,7 +569,7 @@ jobs:
           fetch-depth: 0
 
       - name: ⚙️ Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false

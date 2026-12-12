@@ -57,6 +57,20 @@ hosts_of() {
   yq eval -N "${fronted_routes} | .spec.hostnames[]" "$1" | sort -u
 }
 
+# Every fronted route that sets X-Auth-Request-Redirect, as namespace/name. A
+# filter runs on its whole rule or, under a backendRef, on the requests sent to
+# that backend, so both levels are read.
+# shellcheck disable=SC2016
+readonly fixed_redirect_routes="${fronted_routes}"'
+  | select(
+      [ .spec.rules[]?
+        | (.filters[]?, .backendRefs[]?.filters[]?)
+        | select(.type == "RequestHeaderModifier")
+        | ((.requestHeaderModifier.set // []) + (.requestHeaderModifier.add // []))[]
+        | select(.name | downcase == "x-auth-request-redirect")
+      ] | length > 0)
+  | .metadata.namespace + "/" + .metadata.name'
+
 # --- Self-test the route selector ------------------------------------------
 # A selector that matches nothing would make every check below pass over an
 # empty set, so prove it picks exactly the routes it should on a fixture first.
@@ -97,6 +111,47 @@ fixture_hosts="$(hosts_of "${workdir}/fixture.yaml" | tr '\n' ' ')"
 [[ "${fixture_hosts}" == 'fronted.example same-namespace.example ' ]] ||
   fail "the oauth2-proxy route selector picked '${fixture_hosts}' from its fixture instead of 'fronted.example same-namespace.example'; fix the selector before trusting this test"
 
+cat >"${workdir}/fixed-fixture.yaml" <<'EOF'
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: rule-level, namespace: app}
+spec:
+  rules:
+    - filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier: {set: [{name: X-Auth-Request-Redirect, value: /}]}
+      backendRefs: [{name: oauth2-proxy, namespace: oauth2-proxy, port: 80}]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: backend-level, namespace: app}
+spec:
+  rules:
+    - backendRefs:
+        - name: oauth2-proxy
+          namespace: oauth2-proxy
+          port: 80
+          filters:
+            - type: RequestHeaderModifier
+              requestHeaderModifier: {add: [{name: x-auth-request-redirect, value: /}]}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: other-header, namespace: app}
+spec:
+  rules:
+    - backendRefs:
+        - name: oauth2-proxy
+          namespace: oauth2-proxy
+          port: 80
+          filters:
+            - type: RequestHeaderModifier
+              requestHeaderModifier: {set: [{name: X-Forwarded-Prefix, value: /}]}
+EOF
+fixture_fixed="$(yq eval -N "${fixed_redirect_routes}" "${workdir}/fixed-fixture.yaml" | tr '\n' ' ')"
+[[ "${fixture_fixed}" == 'app/rule-level app/backend-level ' ]] ||
+  fail "the X-Auth-Request-Redirect selector picked '${fixture_fixed}' from its fixture instead of 'app/rule-level app/backend-level'; fix the selector before trusting this test"
+
 # --- Render every layer Flux reconciles --------------------------------------
 all_hosts="${workdir}/all-hosts.txt"
 : >"${all_hosts}"
@@ -114,6 +169,31 @@ for provider in "${providers[@]}"; do
     printf '\n---\n' >>"${rendered}"
   done
 
+  # Client preview is an operator mode in the regular portal.
+  yq eval -N -o=json '.' "${rendered}" | jq -es '
+    def host: "dev.devantler.tech";
+    def listener: "https-dev-devantler-tech";
+    def tlsSecret: "business-site-preview-tls";
+    all(.[]; if .kind == "HTTPRoute" then all(.spec.hostnames[]?; . != host)
+      elif .kind == "Gateway" then all(.spec.listeners[]?; .hostname != host and .name != listener)
+      elif .kind == "Certificate" then .spec.secretName != tlsSecret and all(.spec.dnsNames[]?; . != host)
+      elif .kind == "HelmRelease" and .metadata.name == "oauth2-proxy" then
+        all(.spec.values.extraEnv[]?; .name != "OAUTH2_PROXY_WHITELIST_DOMAINS" or (.value | split(",") | index(host)) == null)
+      else true end)
+  ' >/dev/null || fail "${provider}: the retired preview host still has ingress or a sign-in redirect"
+
+  preview_forwarder="$(yq eval -N -r '
+    select(.kind == "ConfigMap" and .metadata.name == "auth-proxy-config" and .metadata.namespace == "oauth2-proxy") |
+    .data."dynamic.yaml"
+  ' "${rendered}")"
+  yq eval -o=json '.' - <<<"$preview_forwarder" | jq -e '
+    .http.routers["business-site-preview"]==null and .http.services["business-site-preview"]==null
+  ' >/dev/null || fail "${provider}: the authenticated forwarder still exposes the retired preview application"
+  yq eval -N -o=json '.' "${rendered}" | jq -es '
+    all(.[] | select(.kind=="CiliumNetworkPolicy" and .metadata.name=="allow-auth-proxy") |
+      .spec.egress[].toEndpoints[]?; .matchLabels["k8s:io.kubernetes.pod.namespace"]!="business-site-dev")
+  ' >/dev/null || fail "${provider}: the forwarder still reaches the preview namespace"
+
   # A route that names no hostname inherits the listener's, so this test cannot
   # tell which callback it needs. Refuse it rather than skip it.
   unnamed="$(yq eval -N "${fronted_routes} | select((.spec.hostnames // []) | length == 0) | .metadata.namespace + \"/\" + .metadata.name" "${rendered}")"
@@ -122,7 +202,7 @@ for provider in "${providers[@]}"; do
 
   # oauth2-proxy prefers an X-Auth-Request-Redirect header over the page the
   # user asked for, so a route that sets one sends every login to that one URL.
-  fixed="$(yq eval -N "${fronted_routes} | select([.spec.rules[]?.filters[]? | select(.type == \"RequestHeaderModifier\") | ((.requestHeaderModifier.set // []) + (.requestHeaderModifier.add // []))[] | select(.name | downcase == \"x-auth-request-redirect\")] | length > 0) | .metadata.namespace + \"/\" + .metadata.name" "${rendered}")"
+  fixed="$(yq eval -N "${fixed_redirect_routes}" "${rendered}")"
   [[ -z "${fixed}" ]] ||
     fail "${provider}: these HTTPRoutes send every login through oauth2-proxy to one fixed URL, dropping the page the user asked for. Remove their X-Auth-Request-Redirect header: ${fixed//$'\n'/, }"
 
@@ -146,11 +226,62 @@ for provider in "${providers[@]}"; do
   [[ -n "${o2p_config}" ]] ||
     fail "${provider}: the oauth2-proxy HelmRelease has no config.configFile; its login settings moved, so this test is checking nothing"
   if grep -Eq '^[[:space:]]*redirect_url[[:space:]]*=' <<<"${o2p_config}" ||
-    grep -Eq 'redirect[-_]url' <<<"$(yq eval -N '.extraArgs // ""' - <<<"${o2p}")"; then
+    grep -Eq 'redirect[-_]url' <<<"$(yq eval -N '.extraArgs // ""' - <<<"${o2p}")" ||
+    grep -qx 'OAUTH2_PROXY_REDIRECT_URL' <<<"$(yq eval -N '.extraEnv[]?.name // ""' - <<<"${o2p}")"; then
     fail "${provider}: oauth2-proxy sets a fixed redirect_url, so every login finishes on one host and returns the user to a path on a host that serves no app. Remove it from k8s/bases/infrastructure/controllers/oauth2-proxy/helm-release.yaml; oauth2-proxy then finishes each login on the host it started from"
   fi
-  grep -Eq '^[[:space:]]*cookie_secure[[:space:]]*=[[:space:]]*true[[:space:]]*$' <<<"${o2p_config}" ||
+  value_end='[[:space:]]*(#.*)?$'
+  grep -Eq "^[[:space:]]*cookie_secure[[:space:]]*=[[:space:]]*true${value_end}" <<<"${o2p_config}" ||
     fail "${provider}: oauth2-proxy must set cookie_secure = true: it is what makes the login callback it derives https, the only scheme Dex has registered"
+
+  # The SSO cookies stay host-only, and the __Host- prefix makes the browser
+  # enforce it: no other host under the same site can plant one. The browser
+  # refuses a __Host- cookie unless it is Secure (above), has Path=/ and has
+  # no Domain. oauth2-proxy also reads cookie settings from the chart's
+  # config.cookieName value (rendered as a flag), from extraArgs flags and from
+  # OAUTH2_PROXY_COOKIE_* variables, all of which win over the config file, so
+  # none of them may set one.
+  grep -Eq "^[[:space:]]*cookie_name[[:space:]]*=[[:space:]]*(\"__Host-[^\"]+\"|'__Host-[^']+')${value_end}" <<<"${o2p_config}" ||
+    fail "${provider}: oauth2-proxy's cookie_name must start with __Host-, so the browser keeps the SSO cookies to the host that set them and refuses one planted by another host under the same site"
+  if grep -Eq '^[[:space:]]*cookie_path[[:space:]]*=' <<<"${o2p_config}" &&
+    ! grep -Eq "^[[:space:]]*cookie_path[[:space:]]*=[[:space:]]*(\"/\"|'/')${value_end}" <<<"${o2p_config}"; then
+    fail "${provider}: oauth2-proxy sets a cookie_path other than /; the browser drops a __Host- cookie with any other path, so nobody could stay signed in"
+  fi
+  if grep -Eq '^[[:space:]]*cookie_domains?[[:space:]]*=' <<<"${o2p_config}" &&
+    ! grep -Eq "^[[:space:]]*cookie_domains[[:space:]]*=[[:space:]]*\[[[:space:]]*\]${value_end}" <<<"${o2p_config}"; then
+    fail "${provider}: oauth2-proxy sets a cookie domain; the browser drops a __Host- cookie that carries a Domain, so nobody could stay signed in"
+  fi
+  # The reads fail the test when they fail; a grep that finds nothing is the
+  # expected case, so only the greps may come back empty.
+  # These checks hold the cookie to the HelmRelease's own spec.values, so
+  # everything else that could change what the pod reads is refused: the chart
+  # ignores config.configFile when config.existingConfig is set, alphaConfig is
+  # enabled or a --config/--alpha-config flag names another file; envFrom can
+  # bring OAUTH2_PROXY_COOKIE_* in from a ConfigMap or Secret; and Flux merges
+  # spec.valuesFrom over the values and applies spec.postRenderers to the
+  # rendered Deployment.
+  o2p_release="$(yq eval -N 'select(.kind == "HelmRelease" and .metadata.name == "oauth2-proxy" and .metadata.namespace == "oauth2-proxy") | .spec' "${rendered}")"
+  o2p_values_from_count="$(yq eval -N '(.valuesFrom // []) | length' - <<<"${o2p_release}")"
+  o2p_post_renderer_count="$(yq eval -N '(.postRenderers // []) | length' - <<<"${o2p_release}")"
+  o2p_cookie_name_value="$(yq eval -N '.config.cookieName // ""' - <<<"${o2p}")"
+  o2p_existing_config="$(yq eval -N '.config.existingConfig // ""' - <<<"${o2p}")"
+  o2p_alpha_config="$(yq eval -N '.alphaConfig.enabled // false' - <<<"${o2p}")"
+  o2p_env_from_count="$(yq eval -N '(.envFrom // []) | length' - <<<"${o2p}")"
+  o2p_args="$(yq eval -N '.extraArgs // ""' - <<<"${o2p}")"
+  o2p_env_names="$(yq eval -N '.extraEnv[]?.name // ""' - <<<"${o2p}")"
+  cookie_overrides="$(
+    [[ -z "${o2p_cookie_name_value}" ]] || echo config.cookieName
+    [[ -z "${o2p_existing_config}" ]] || echo config.existingConfig
+    [[ "${o2p_alpha_config}" == false ]] || echo alphaConfig.enabled
+    [[ "${o2p_env_from_count}" == 0 ]] || echo envFrom
+    [[ "${o2p_values_from_count}" == 0 ]] || echo spec.valuesFrom
+    [[ "${o2p_post_renderer_count}" == 0 ]] || echo spec.postRenderers
+    { grep -Eo '(^|[^[:alnum:]_])(alpha-)?config([[:space:]]*:|=)' <<<"${o2p_args}" || true; } | sed 's/.*/extraArgs --config or --alpha-config/'
+    { grep -Eo 'cookie[-_](name|secure|domains?|path)' <<<"${o2p_args}" || true; } | sed 's/^/extraArgs /'
+    { grep -E '^OAUTH2_PROXY_COOKIE_(NAME|SECURE|DOMAINS?|PATH)$' <<<"${o2p_env_names}" || true; } | sed 's/^/extraEnv /'
+  )"
+  [[ -z "${cookie_overrides}" ]] ||
+    fail "${provider}: oauth2-proxy's cookie settings are overridden outside its config file, where this test cannot hold them to the __Host- rules: ${cookie_overrides//$'\n'/, }"
 
   registered="$(yq eval -N 'select(.kind == "HelmRelease" and .metadata.name == "dex" and .metadata.namespace == "dex") | .spec.values.config.staticClients[] | select(.id == "public-client") | .redirectURIs[]' "${rendered}")"
   [[ -n "${registered}" ]] ||

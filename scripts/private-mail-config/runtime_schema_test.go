@@ -2,18 +2,16 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
-	"time"
 )
 
 // TestSelectedRuntimeEmitsItsNativeSchema protects policy and asset selection across both APIs.
 func TestSelectedRuntimeEmitsItsNativeSchema(t *testing.T) {
-	for _, version := range []string{"0.16.27", "1.0.2", "1.0.3"} {
+	for _, version := range []string{"0.16.27", "1.2.1"} {
 		t.Run(version, func(t *testing.T) {
 			settings := strings.Replace(aliasesSettings, "{", `{"runtimeVersion":"`+version+`",`, 1)
 			inventory := receivingInventory(nil, nil)
@@ -49,6 +47,9 @@ func TestSelectedRuntimeEmitsItsNativeSchema(t *testing.T) {
 					}
 					found["domain"] = true
 				case "NetworkListener":
+					if op.Type == "destroy" {
+						continue
+					}
 					l := op.Value["imap"].(map[string]any)
 					// Without a mail load balancer address the listener trusts no PROXY source, explicitly.
 					trust, ok := l["overrideProxyTrustedNetworks"].(map[string]any)
@@ -63,7 +64,7 @@ func TestSelectedRuntimeEmitsItsNativeSchema(t *testing.T) {
 					}
 					digest := "d67e68caba02024301c79da9f15fe465de9bf5382cee54bdf9c309a97b4179a5"
 					if version != "0.16.27" {
-						digest = "7278be67087463e011abf40178a2ff073d01bbf02e62ad2a3ff04435140022b0"
+						digest = "67747ac37788cde992db0ba8ee1b33ce3e56d956524ab124d37638d52566be70"
 					}
 					if a["resourceUrl"] != "file:///usr/local/share/stalwart/webui-"+digest+".zip" {
 						t.Fatal("runtime and administration asset mismatch")
@@ -121,11 +122,11 @@ func TestSelectedRuntimeEmitsItsNativeSchema(t *testing.T) {
 						t.Fatal("receiving alias schema changed")
 					}
 					p := m["permissions"].(map[string]any)["enabledPermissions"].(map[string]any)
-					wantCount := 244
+					wantCount := 242
 					if version != "0.16.27" {
-						wantCount = 248
+						wantCount = 246
 					}
-					if len(p) != wantCount || p["authenticate"] != true || p["jmapEmailGet"] != true || p["sysAccountUpdate"] != nil {
+					if len(p) != wantCount || p["authenticate"] != true || p["jmapEmailGet"] != true || p["sysAccountUpdate"] != nil || p["sysAppPasswordUpdate"] != nil || p["sysApiKeyUpdate"] != nil {
 						t.Fatal("mailbox grants broadened or incomplete")
 					}
 					found["account"] = true
@@ -140,7 +141,12 @@ func TestSelectedRuntimeEmitsItsNativeSchema(t *testing.T) {
 
 // TestRuntimeVersionRefusesUnknownOrAmbiguousInputs prevents unsafe selector fallbacks.
 func TestRuntimeVersionRefusesUnknownOrAmbiguousInputs(t *testing.T) {
-	for _, member := range []string{`"runtimeVersion":""`, `"runtimeVersion":null`, `"runtimeVersion":1`, `"runtimeVersion":"1.0.4"`, `"runtimeVersion":"1.0.2","runtimeVersion":"0.16.27"`} {
+	for _, version := range []string{"1.0.2", "1.0.3", "1.2.0", "1.2.2", "0.16.28"} {
+		if _, err := schemaFor(version); err == nil {
+			t.Fatalf("unsupported runtime %s has a profile", version)
+		}
+	}
+	for _, member := range []string{`"runtimeVersion":""`, `"runtimeVersion":null`, `"runtimeVersion":1`, `"runtimeVersion":"1.0.3"`, `"runtimeVersion":"1.2.1","runtimeVersion":"0.16.27"`} {
 		input, output := aliasInputs(t, strings.Replace(aliasesSettings, "{", "{"+member+",", 1), receivingInventory(nil, nil))
 		if command([]string{"--input-dir", input, "--output-file", output}, &bytes.Buffer{}) == 0 {
 			t.Fatal("unsupported runtime created a plan")
@@ -153,7 +159,7 @@ func TestRuntimeVersionRefusesUnknownOrAmbiguousInputs(t *testing.T) {
 
 // TestSchemaSelectionRefusesForeignOrMixedListenerFields rejects cross-version TLS declarations.
 func TestSchemaSelectionRefusesForeignOrMixedListenerFields(t *testing.T) {
-	for _, version := range []string{"0.16.27", "1.0.2", "1.0.3"} {
+	for _, version := range []string{"0.16.27", "1.2.1"} {
 		for _, mixed := range []bool{false, true} {
 			inventory := receivingInventory(nil, nil)
 			l := inventoryListener(inventory)
@@ -176,7 +182,7 @@ func TestSchemaSelectionRefusesForeignOrMixedListenerFields(t *testing.T) {
 
 // TestSchemaSelectionRefusesForeignNullFields prevents null values from hiding mixed schemas.
 func TestSchemaSelectionRefusesForeignNullFields(t *testing.T) {
-	for _, version := range []string{"0.16.27", "1.0.2", "1.0.3"} {
+	for _, version := range []string{"0.16.27", "1.2.1"} {
 		for _, family := range []string{"listener", "application"} {
 			app := applicationInventoryFixture()
 			inventory := withApplicationInventory(inventoryFixture(), app)
@@ -216,53 +222,6 @@ func TestSchemaSelectionRefusesForeignNullFields(t *testing.T) {
 	}
 }
 
-// TestNewRuntimeChecksMatchedToolsBeforeOpeningTheDatastore fences incompatible native binaries.
-func TestNewRuntimeChecksMatchedToolsBeforeOpeningTheDatastore(t *testing.T) {
-	for _, tc := range []struct {
-		selected, server, cli string
-		starts                bool
-	}{
-		{"1.0.2", "1.0.2", "stalwart-cli 1.0.14", true},
-		{"1.0.2", "0.16.27", "stalwart-cli 1.0.14", false},
-		{"1.0.2", "1.0.2", "stalwart-cli 1.0.13", false},
-		{"1.0.2", "1.0.2 extra", "stalwart-cli 1.0.14", false},
-		{"1.0.3", "1.0.3", "stalwart-cli 1.0.14", true},
-		{"1.0.3", "1.0.2", "stalwart-cli 1.0.14", false},
-	} {
-		t.Run(tc.selected+"/"+tc.server+"/"+tc.cli, func(t *testing.T) {
-			dir := bootstrapInputs(t)
-			data := t.TempDir()
-			started := filepath.Join(data, "started")
-			server, cli := filepath.Join(data, "server"), filepath.Join(data, "cli")
-			for path, body := range map[string]string{
-				server: "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' '" + tc.server + "'; exit; fi\nprintf started > '" + started + "'\nexec /bin/sleep 30\n",
-				cli:    "#!/bin/sh\nprintf '%s\\n' '" + tc.cli + "'\n",
-			} {
-				if err := os.WriteFile(path, []byte(body), 0700); err != nil {
-					t.Fatal(err)
-				}
-			}
-			settings, err := os.ReadFile(filepath.Join(dir, "settings.json"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			settings = bytes.Replace(settings, []byte("{"), []byte(`{"runtimeVersion":"`+tc.selected+`",`), 1)
-			if err := os.WriteFile(filepath.Join(dir, "settings.json"), settings, 0600); err != nil {
-				t.Fatal(err)
-			}
-			asset, digest := applicationAssetFixture(t)
-			r := bootstrapRuntime{server: server, cli: cli, dataDir: data, url: "http://127.0.0.1:1", startup: 200 * time.Millisecond, shutdown: time.Second, applicationFile: asset, applicationDigest: digest}
-			if bootstrap(context.Background(), dir, r) == nil {
-				t.Fatal("non-serving fixture unexpectedly bootstrapped")
-			}
-			_, err = os.Stat(started)
-			if (err == nil) != tc.starts {
-				t.Fatal("unmatched tools opened the datastore, or matched tools were refused")
-			}
-		})
-	}
-}
-
 // TestNewRuntimeReceivingAliasesStayWithTheirOwner prevents alias reassignment and ambiguous readback.
 func TestNewRuntimeReceivingAliasesStayWithTheirOwner(t *testing.T) {
 	for _, wrong := range []bool{false, true} {
@@ -276,7 +235,7 @@ func TestNewRuntimeReceivingAliasesStayWithTheirOwner(t *testing.T) {
 		l := inventoryListener(inventory)
 		l["implicitTls"] = l["tlsImplicit"]
 		delete(l, "tlsImplicit")
-		settings := strings.Replace(aliasesSettings, "{", `{"runtimeVersion":"1.0.2",`, 1)
+		settings := strings.Replace(aliasesSettings, "{", `{"runtimeVersion":"1.2.1",`, 1)
 		// The retained set must match completely; this fixture declares one alias.
 		settings = strings.Replace(settings, `["former-a","former-b"]`, `["former-a"]`, 1)
 		input, output := aliasInputs(t, settings, inventory)
@@ -302,7 +261,7 @@ func TestNewRuntimeReceivingAliasesStayWithTheirOwner(t *testing.T) {
 
 // TestNativeInventoryAndClientIdentityFollowTheSelectedSchema preserves explicit identity trust.
 func TestNativeInventoryAndClientIdentityFollowTheSelectedSchema(t *testing.T) {
-	for _, version := range []string{"0.16.27", "1.0.2", "1.0.3"} {
+	for _, version := range []string{"0.16.27", "1.2.1"} {
 		request, err := inventoryRequestFor(version)
 		if err != nil {
 			t.Fatal(err)
@@ -368,7 +327,100 @@ func TestNewRuntimeAcceptsItsNativeFactoryInterface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if validateInventoryFor(raw, "1.0.2") != nil {
-		t.Fatal("native 1.0.2 factory interface refused")
+	if validateInventoryFor(raw, "1.2.1") != nil {
+		t.Fatal("native 1.2.1 factory interface refused")
+	}
+}
+
+// TestTheCandidateDeclaresTheDeployedPolicy renames what 1.2.1 calls otherwise in the
+// deployed plan. The result is the candidate's plan, so it can drop or weaken nothing.
+func TestTheCandidateDeclaresTheDeployedPolicy(t *testing.T) {
+	first, replay := productionFixture(), productionFixture()
+	first.webHostname = "web." + first.Domain
+	replay.MaintainerAliases = []string{"former-a", "former-b"}
+	replay.domainID = "b"
+	replay.accountIDs = map[string]string{replay.Maintainer: "c", replay.Agent: "d", replay.Administrator: "e"}
+	for _, v := range []inputs{first, replay} {
+		plans := map[string][]operation{}
+		for _, version := range []string{"0.16.27", "1.2.1"} {
+			v.RuntimeVersion = version
+			plan, err := render(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plans[version], err = planOperations(plan); err != nil {
+				t.Fatal(err)
+			}
+		}
+		never := map[string]any{"match": map[string]any{}, "else": "false"}
+		rename := func(value map[string]any, from, to string) {
+			value[to] = value[from]
+			delete(value, from)
+		}
+		expected := []operation{}
+		for _, op := range plans["0.16.27"] {
+			switch op.Object {
+			case "Domain":
+				rename(op.Value["domain"].(map[string]any), "isEnabled", "enable")
+			case "NetworkListener":
+				for _, listener := range op.Value {
+					if op.Type != "destroy" {
+						rename(listener.(map[string]any), "tlsImplicit", "implicitTls")
+					}
+				}
+			case "Account":
+				accounts := []any{op.Value}
+				if op.Type == "create" {
+					accounts = []any{op.Value["administrator"], op.Value["maintainer"], op.Value["agents"]}
+				}
+				for _, account := range accounts {
+					account := account.(map[string]any)
+					if aliases, declared := account["aliases"].(map[string]any); declared {
+						for _, alias := range aliases {
+							rename(alias.(map[string]any), "enabled", "enable")
+						}
+					}
+					// Only the maintainer's list differs; the agents' is the same in both.
+					permissions, _ := account["permissions"].(map[string]any)
+					list, _ := permissions["enabledPermissions"].(map[string]any)
+					if len(list) == 242 {
+						for _, name := range []string{"jmapPrincipalCreate", "jmapPrincipalDestroy", "jmapPrincipalUpdate", "sysArchivedItemCreate", "sysSpamTrainingSampleUpdate"} {
+							delete(list, name)
+						}
+						for _, name := range []string{"imapMetadataGet", "imapMetadataPrivate", "imapMetadataSet", "jmapMetadataGet", "jmapMetadataPrivate", "jmapMetadataSet", "sysOAuthGrantDestroy", "sysOAuthGrantGet", "sysOAuthGrantQuery"} {
+							list[name] = true
+						}
+					}
+				}
+			case "Http":
+				op.Value["clientIpSource"], op.Value["forwardedHops"] = "peer", float64(1)
+				delete(op.Value, "useXForwarded")
+			case "Application":
+				app := op.Value["webadmin"].(map[string]any)
+				rename(app, "enabled", "enable")
+				rename(app, "autoUpdateFrequency", "autoUpdateInterval")
+				app["resourceUrl"] = "file://" + applicationAssetPath("67747ac37788cde992db0ba8ee1b33ce3e56d956524ab124d37638d52566be70")
+			case "MtaRoute":
+				rename(op.Value["ses"].(map[string]any), "address", "host")
+			case "SenderAuth":
+				delete(op.Value, "dkimSignDomain")
+			case "MtaStageData":
+				op.Value["dkimSignDomain"] = never
+			case "SpamSettings":
+				op.Value["spamFilterRulesUrl"] = "file://" + spamRulesV1Path
+				expected = append(expected,
+					operation{Type: "update", Object: "Encryption", Value: map[string]any{"gatewayEnable": false, "harvestKeys": never}},
+					operation{Type: "update", Object: "Calendar", Value: map[string]any{"shareFreeBusy": false}})
+			}
+			expected = append(expected, op)
+		}
+		if len(expected) != len(plans["1.2.1"]) {
+			t.Fatalf("the candidate declares %d operations, want %d", len(plans["1.2.1"]), len(expected))
+		}
+		for i, op := range plans["1.2.1"] {
+			if !reflect.DeepEqual(op, expected[i]) {
+				t.Errorf("the candidate's %s differs from the deployed policy", op.Object)
+			}
+		}
 	}
 }

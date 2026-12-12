@@ -522,7 +522,7 @@ func main() {
 		fmt.Println("MAIL_PROBE_ROLLOUT=UNVERIFIED")
 		os.Exit(2)
 	}
-	definition, err := os.ReadFile("k8s/bases/apps/private-mail-administration/patches/serve-after-initialization.yaml")
+	definition, err := os.ReadFile("k8s/bases/apps/mail/administration/patches/serve-after-initialization.yaml")
 	if err != nil {
 		fmt.Println("MAIL_PROBE_ROLLOUT=UNVERIFIED")
 		os.Exit(2)

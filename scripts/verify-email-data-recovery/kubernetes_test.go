@@ -12,11 +12,12 @@ type boundaryAPI struct {
 	objects           map[string]object
 	writes            int
 	lostAck, replaced bool
+	admit             func(object)
 }
 
 // The fixture stores objects by manifest kind, while kubectl reads use GVRs.
 func fixtureReadKind(resource string) string {
-	for kind, name := range map[string]string{"Backup": "backups.velero.io", "PodVolumeBackup": "podvolumebackups.velero.io", "DataDownload": "datadownloads.velero.io", "BackupStorageLocation": "backupstoragelocations.velero.io", "BackupRepository": "backuprepositories.velero.io"} {
+	for kind, name := range map[string]string{"Schedule": "schedules.velero.io", "Backup": "backups.velero.io", "PodVolumeBackup": "podvolumebackups.velero.io", "DataDownload": "datadownloads.velero.io", "BackupStorageLocation": "backupstoragelocations.velero.io", "BackupRepository": "backuprepositories.velero.io"} {
 		if resource == name {
 			return kind
 		}
@@ -36,6 +37,9 @@ func (a *boundaryAPI) call(_ context.Context, input []byte, args ...string) ([]b
 			return nil, errors.New("manifest")
 		}
 		child(o, "metadata")["uid"] = "created-resource-uid"
+		if a.admit != nil {
+			a.admit(o)
+		}
 		a.objects[text(o, "kind")] = o
 		if a.lostAck {
 			return nil, errors.New("connection-lost")
@@ -80,7 +84,7 @@ func newBoundaryDriver() (*recoveryDriver, *boundaryAPI) {
 
 func TestServingAndForeignResourcesAreRefusedBeforeKubernetesWrite(t *testing.T) {
 	d, a := newBoundaryDriver()
-	for _, o := range []object{{"kind": "PersistentVolumeClaim", "metadata": object{"name": "private-mail-data", "namespace": "private-mail"}}, {"kind": "Secret", "metadata": object{"name": "storage-key", "namespace": "another"}}} {
+	for _, o := range []object{{"kind": "PersistentVolumeClaim", "metadata": object{"name": "private-mail-data", "namespace": "private-mail"}}, {"kind": "PersistentVolumeClaim", "metadata": object{"name": servingClaim, "namespace": "private-mail"}}, {"kind": "Secret", "metadata": object{"name": "storage-key", "namespace": "another"}}} {
 		if _, err := d.create(context.Background(), o); err == nil {
 			t.Fatal("foreign mutation was allowed")
 		}
