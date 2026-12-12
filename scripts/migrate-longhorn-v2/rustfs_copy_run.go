@@ -69,7 +69,7 @@ func (c client) rebindRustFSCopyAttempt(ctx context.Context, input rustFSCopyInp
 	record, err := readRustFSCopyRecord(cm)
 	if err != nil || record.Stage.AttemptRun != input.StageRun || record.AttemptRun != input.PriorAttempt ||
 		record.Phase == "serving-v2" || record.Phase == "original-serving" ||
-		(restoringOriginal && !rustFSCanRestoreStoppedOriginal(record) && !(record.EarlyRestore && rustFSCanRestoreBeforeStop(record))) ||
+		(restoringOriginal && !rustFSCanRestoreStoppedOriginal(record) && (!record.EarlyRestore || !rustFSCanRestoreBeforeStop(record))) ||
 		(!restoringOriginal && record.Restore.Requested) ||
 		record.Restore.Pod != (benchmarkResource{}) {
 		return errors.Join(err, errRustFSCopy)
