@@ -8,15 +8,15 @@ import (
 
 func corootApplicationCutoverPeer(stage corootApplicationStageRecord, prior corootApplicationCutoverRecord) (benchmarkResource, error) {
 	var zero benchmarkResource
-	switch stage.Ordinal {
-	case 1:
-		if prior == (corootApplicationCutoverRecord{}) {
-			return stage.Before.Members[0].Pod, nil
-		}
-	case 0:
-		if prior.valid() && prior.Phase == "serving-v2" && prior.Stage.Ordinal == 1 && stage.matchesSourceLineage(prior.Stage.Before) {
-			return prior.Serving, nil
-		}
+	if stage.Ordinal != 0 && stage.Ordinal != 1 {
+		return zero, errCorootApplicationCutover
+	}
+	other := 1 - stage.Ordinal
+	if prior == (corootApplicationCutoverRecord{}) {
+		return stage.Before.Members[other].Pod, nil
+	}
+	if prior.valid() && prior.Phase == "serving-v2" && prior.Stage.Ordinal == other && stage.matchesSourceLineage(prior.Stage.Before) {
+		return prior.Serving, nil
 	}
 	return zero, errCorootApplicationCutover
 }
@@ -27,26 +27,27 @@ func readCorootApplicationPreflight(ctx context.Context, c client, run, source s
 		return zero, errCorootApplicationCutover
 	}
 	var stage corootApplicationStageRecord
-	if ordinal == 1 {
+	other := 1 - ordinal
+	name := (corootApplicationCutoverRecord{Stage: corootApplicationStageRecord{Ordinal: other}}).name()
+	cm, err := c.get(ctx, "configmap", "longhorn-system", name, true)
+	if err != nil {
+		return zero, err
+	}
+	if cm == nil {
 		stages, err := readCorootApplicationCutoverReservations(ctx, c, run, source, disks)
 		if err != nil {
 			return zero, err
 		}
 		stage = stages[ordinal]
 	} else {
-		name := (corootApplicationCutoverRecord{Stage: corootApplicationStageRecord{Ordinal: 1}}).name()
-		cm, err := c.get(ctx, "configmap", "longhorn-system", name, false)
-		if err != nil {
-			return zero, err
-		}
-		prior, err = readCorootApplicationCutoverRecord(cm, 1)
+		prior, err = readCorootApplicationCutoverRecord(cm, other)
 		if err != nil || prior.Phase != "serving-v2" || prior.AttemptRun == run {
 			return zero, errors.Join(err, errCorootApplicationCutover)
 		}
 		if err := verifiedCorootApplicationRun(ctx, c, prior.AttemptRun, prior.AttemptSource); err != nil {
 			return zero, err
 		}
-		stageName := (corootApplicationStageRecord{Ordinal: 0}).name()
+		stageName := (corootApplicationStageRecord{Ordinal: ordinal}).name()
 		cm, err = c.get(ctx, "configmap", "longhorn-system", stageName, false)
 		if err != nil {
 			return zero, err
@@ -83,7 +84,7 @@ func readCorootApplicationPreflight(ctx context.Context, c client, run, source s
 	process, running := corootApplicationProcess(pod, member)
 	plan := corootApplicationCutoverRecord{Run: run, Source: source, AttemptRun: run, AttemptSource: source,
 		Phase: "planned", Executor: executor, Stage: stage, Backup: backup, Owner: benchmarkIdentity(owner), Peer: peer, Process: process}
-	if !running || !plan.valid() || (ordinal == 0 && !corootApplicationV2PeerMatches(plan, prior)) {
+	if !running || !plan.valid() || (prior != (corootApplicationCutoverRecord{}) && !corootApplicationV2PeerMatches(plan, prior)) {
 		return zero, errCorootApplicationCutover
 	}
 	return plan, nil

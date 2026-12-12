@@ -6,14 +6,15 @@ import (
 )
 
 func TestCorootApplicationCutoverCannotStartTheSecondMemberEarly(t *testing.T) {
-	first := corootApplicationCutoverPlanFixture(t).Stage
-	if _, err := corootApplicationCutoverPeer(first, corootApplicationCutoverRecord{}); err == nil {
-		t.Fatal("ordinal zero was admitted before a verified earlier V2 member")
-	}
+	prior := corootApplicationCutoverPlanFixture(t)
+	first := prior.Stage
 	first.Ordinal = 1
 	peer, err := corootApplicationCutoverPeer(first, corootApplicationCutoverRecord{})
 	if err != nil || peer != first.Before.Members[0].Pod {
 		t.Fatal("the first member must preserve the untouched peer")
+	}
+	if _, err := corootApplicationCutoverPeer(first, prior); err == nil {
+		t.Fatal("an in-progress peer cutover was treated as complete")
 	}
 }
 
