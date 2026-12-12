@@ -235,7 +235,7 @@ func TestGuardAdmitsOnlyConfirmedFirstMainDispatchByDevantler(t *testing.T) {
 	drill["PROD_OPERATION"] = "verify-scheduled-mail-drift"
 	drill["PROD_OPERATION_CONFIRM"] = drill["PROD_OPERATION"]
 	drill["PROD_OPERATION_ARGS"] = drill["PROD_OPERATION"]
-	drill["PROD_OPERATION_PROGRAM"] = "scripts/diagnose-email-startup"
+	drill["PROD_OPERATION_PROGRAM"] = "scripts/verify-scheduled-mail-drift"
 	drill["GITHUB_WORKFLOW_REF"] = "devantler-tech/platform/.github/workflows/verify-scheduled-mail-drift.yaml@refs/heads/main"
 	if err := run(drill); err != nil {
 		t.Fatalf("reviewed drift dispatch refused: %v", err)
@@ -546,7 +546,7 @@ func TestCredentialStepIsolatesTheMailDriftWriter(t *testing.T) {
 	const writer = "EMAIL_DRIFT_WRITER_API_KEY=synthetic-drift-writer"
 	drill := []string{
 		"PROD_OPERATION=" + call,
-		"PROD_OPERATION_PROGRAM=scripts/diagnose-email-startup",
+		"PROD_OPERATION_PROGRAM=scripts/verify-scheduled-mail-drift",
 		"GITHUB_WORKFLOW_REF=devantler-tech/platform/.github/workflows/verify-scheduled-mail-drift.yaml@refs/heads/main",
 	}
 	out, _, err := runCredentialStep(t, 0, 0, "false", call, "", "age1recipient",
@@ -736,7 +736,7 @@ func TestCallersAreThinDispatchWrappers(t *testing.T) {
 			}
 			if name == "verify-scheduled-mail-drift.yaml" {
 				if len(inputs) != 1 || j.With["operation"] != "verify-scheduled-mail-drift" ||
-					j.With["program"] != "scripts/diagnose-email-startup" || j.With["args"] != "verify-scheduled-mail-drift" ||
+					j.With["program"] != "scripts/verify-scheduled-mail-drift" || j.With["args"] != "verify-scheduled-mail-drift" ||
 					wantProviderToken == true {
 					t.Fatal("the drift writer is only available to the fixed, Kubernetes-only mail exercise")
 				}
