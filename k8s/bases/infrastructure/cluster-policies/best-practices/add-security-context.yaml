@@ -134,7 +134,6 @@ spec:
                 - cdi
                 - observability
                 - velero
-                - chaos-mesh
                 # Substrate: atelet and the gVisor worker pods run as root with the
                 # capabilities and seccomp profile their sandboxes need.
                 - ate-system
@@ -277,7 +276,6 @@ spec:
                 - cdi
                 - observability
                 - velero
-                - chaos-mesh
                 # Substrate: atelet and the gVisor worker pods run as root with the
                 # capabilities and seccomp profile their sandboxes need.
                 - ate-system

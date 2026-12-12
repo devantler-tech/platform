@@ -71,11 +71,6 @@ resources:
   - velero/
   - openbao/transport/
   - openbao/config-map-v2-template-adoption.yaml
-  # Opt-in game-day chaos engineering — uncomment to enable, re-comment when the
-  # game day ends (see docs/chaos-engineering.md). Left off by default: the
-  # chaos-daemon is a permanently-privileged DaemonSet, so it ships only while
-  # experiments are actually running, not as always-on prod attack surface.
-  # - ../../../../bases/infrastructure/controllers/chaos-mesh/
   - mail-alert-publisher/
 components:
   - ../../../../bases/components/annotations-transformers

@@ -42,11 +42,11 @@ apiVersion: v1
 kind: Pod
 metadata:
   name: unlabelled
-  namespace: chaos-mesh
+  namespace: flux-system
 spec:
   containers:
     - name: app
-      image: chaos-mesh/chaos-daemon:v1.0.0
+      image: registry.k8s.io/pause:3.10
 ---
 # Opted-in namespace with NO initContainers — the common shape. The foreach over
 # `spec.initContainers[]` must tolerate the field being absent rather than
@@ -249,7 +249,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: unlabelled-deploy
-  namespace: chaos-mesh
+  namespace: flux-system
 spec:
   selector:
     matchLabels:
@@ -261,7 +261,7 @@ spec:
     spec:
       containers:
         - name: app
-          image: ghcr.io/chaos-mesh/chaos-mesh:v2.7.0
+          image: registry.k8s.io/pause:3.10
 ---
 # Anchor preservation: a controller that already sets both fields to
 # non-default values keeps them.
@@ -701,7 +701,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: coroot-unscoped-deploy
-  namespace: chaos-mesh
+  namespace: flux-system
   labels:
     app.kubernetes.io/managed-by: coroot-operator
 spec:
