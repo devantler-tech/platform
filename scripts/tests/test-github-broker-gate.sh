@@ -148,8 +148,9 @@ expected="$(jq -cnS --arg org "$org_id" --arg agent "$workload" \
 reviewed() {
   local apps server flux
   apps="$(kubectl kustomize "$1/k8s/providers/hetzner/apps" | yq -o=json -I=0 '.' | jq -cs '[.[] | select(tostring | test("github-broker"))]')" || return 1
-  server="$(kubectl kustomize "$1/k8s/providers/hetzner/apps/github-broker/server" | yq -o=json -I=0 '.' | jq -cs '.')" || return 1
-  flux="$(kubectl kustomize "$1/k8s/clusters/prod" | yq -o=json -I=0 'select(.kind == "Kustomization" and (.metadata.name == "github-broker" or .metadata.name == "apps"))' | jq -cs '.')" || return 1
+  server="$(kubectl kustomize "$1/k8s/providers/hetzner/apps/github-credentials" |
+    yq -o=json -I=0 'select(.metadata.namespace == "github-broker")' | jq -cs '.')" || return 1
+  flux="$(kubectl kustomize "$1/k8s/clusters/prod" | yq -o=json -I=0 'select(.kind == "Kustomization" and (.metadata.name == "apps-github-credentials" or .metadata.name == "apps"))' | jq -cs '.')" || return 1
   # A render without these objects would compare nothing.
   [[ "$(jq 'length' <<<"${apps}")/$(jq 'length' <<<"${server}")/$(jq 'length' <<<"${flux}")" =~ ^[1-9][0-9]*/[1-9][0-9]*/[1-9][0-9]*$ ]] || return 1
   jq -nS --argjson apps "${apps}" --argjson server "${server}" --argjson flux "${flux}" '
@@ -164,7 +165,7 @@ reviewed() {
 # included, other than the domain. One with a default, or one spread over lines, could delete what is
 # between its ends.
 placeholders() {
-  grep -rnE '[$][{]' "$1/k8s/providers/hetzner/apps/github-broker" "$1/k8s/clusters/prod/flux-kustomization-apps-github-broker.yaml" |
+  grep -rnE '[$][{]' "$1/k8s/providers/hetzner/apps/github-broker" "$1/k8s/providers/hetzner/apps/github-credentials" "$1/k8s/clusters/prod/flux-kustomization-apps-github-credentials.yaml" |
     sed 's/[$][{]domain[}]//g' | grep -E '[$][{]' || true
 }
 # named_elsewhere <repository>: the files outside the broker's own that name it, beyond the reviewed ones.
@@ -173,7 +174,9 @@ placeholders() {
 named_elsewhere() {
   grep -rl 'github-broker' "$1/k8s" | sed "s#^$1/##" | grep -v '^k8s/providers/hetzner/apps/github-broker/' |
     grep -vFx -e k8s/providers/hetzner/apps/kustomization.yaml -e k8s/clusters/prod/kustomization.yaml \
-      -e k8s/clusters/prod/flux-kustomization-apps-github-broker.yaml -e k8s/bases/infrastructure/openbao/config/job.yaml \
+      -e k8s/clusters/prod/flux-kustomization-apps-github-credentials.yaml -e k8s/bases/infrastructure/openbao/config/job.yaml \
+      -e k8s/providers/hetzner/apps/github-credentials/kustomization.yaml \
+      -e k8s/bases/infrastructure/openbao/config/job.yaml \
       -e k8s/bases/infrastructure/cluster-security-exceptions/github-broker-gate.yaml \
       -e k8s/bases/infrastructure/cluster-security-exceptions/kustomization.yaml \
       -e k8s/providers/hetzner/apps/openbao/kustomization.yaml \
@@ -277,10 +280,10 @@ k8s/clusters/prod/kustomization.yaml	object	.patches += [{"target": {"kind": "Ku
 k8s/clusters/base/flux-kustomization-apps-deploy.yaml	object	.spec.patches = [{"target": {"kind": "CiliumNetworkPolicy"}, "patch": "x"}]
 k8s/clusters/base/flux-kustomization-apps-deploy.yaml	object	.spec.postBuild.substitute = {"domain": "example.com"}
 k8s/providers/hetzner/apps/kustomization.yaml	object	.patches += [{"target": {"kind": "CiliumNetworkPolicy", "name": "allow-github-broker"}, "patch": "- op: remove\n  path: /spec/egress"}]
-k8s/clusters/prod/flux-kustomization-apps-github-broker.yaml	object	.spec.patches = [{"patch": "x"}]
-k8s/clusters/prod/flux-kustomization-apps-github-broker.yaml	object	.spec.images = [{"name": "ghcr.io/octo-sts/app", "newName": "ghcr.io/other/app"}]
-k8s/clusters/prod/flux-kustomization-apps-github-broker.yaml	object	.spec.path = "elsewhere"
-k8s/clusters/prod/flux-kustomization-apps-github-broker.yaml	object	.spec.postBuild.substitute = {"domain": "example.com"}
+k8s/clusters/prod/flux-kustomization-apps-github-credentials.yaml	object	.spec.patches = [{"patch": "x"}]
+k8s/clusters/prod/flux-kustomization-apps-github-credentials.yaml	object	.spec.images = [{"name": "ghcr.io/octo-sts/app", "newName": "ghcr.io/other/app"}]
+k8s/clusters/prod/flux-kustomization-apps-github-credentials.yaml	object	.spec.path = "elsewhere"
+k8s/clusters/prod/flux-kustomization-apps-github-credentials.yaml	object	.spec.postBuild.substitute = {"domain": "example.com"}
 k8s/providers/hetzner/infrastructure/open.yaml	new	kind: CiliumNetworkPolicy\nmetadata: {name: open, namespace: github-broker}\n
 CASES
 ((loosenings == 57)) || fail "only ${loosenings} loosenings were tried"

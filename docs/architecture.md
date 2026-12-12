@@ -179,47 +179,40 @@ graph LR
 
 The [shared Flux definitions](../k8s/clusters/base) set the reconciliation
 order. The [production overlay](../k8s/clusters/prod/kustomization.yaml) adds
-Testkube, four test Kustomizations, and three supporting app Kustomizations.
+an infrastructure tenant stage, four test Kustomizations, and two supporting
+app Kustomizations.
 Cluster-level manifest filenames use the
 [`flux-kustomization-<layer>-<purpose>.yaml` convention](manifest-naming.md).
-The graph shows the resource names used by Flux dependencies.
+The graph shows the production Flux resource names and dependencies.
 
 ```mermaid
 graph TB
   bootstrap["bootstrap"]
-  fluxInstance["flux-instance"]
   controllers["infrastructure-controllers"]
   infra["infrastructure"]
   apps["apps"]
   subgraph production["Production only"]
-    testkubeDeps["testkube-dependencies"]
-    testkube["testkube"]
+    infraTenants["infrastructure-tenants"]
     bootstrapTests["bootstrap-tests"]
     controllerTests["infrastructure-controllers-tests"]
     infraTests["infrastructure-tests"]
     appTests["apps-tests"]
-    broker["github-broker"]
-    tokens["github-tokens"]
-    health["platform-health"]
+    credentials["apps-github-credentials"]
+    health["apps-platform-health"]
   end
 
-  fluxInstance -- "depends on" --> bootstrap
   controllers -- "depends on" --> bootstrap
-  controllers -- "depends on" --> fluxInstance
   infra -- "depends on" --> controllers
-  apps -- "depends on" --> infra
-  testkubeDeps -- "depends on" --> controllers
-  testkube -- "depends on" --> testkubeDeps
+  infraTenants -- "depends on" --> infra
+  apps -- "depends on" --> infraTenants
   bootstrapTests -- "depends on" --> bootstrap
-  bootstrapTests -- "depends on" --> testkube
+  bootstrapTests -- "depends on" --> apps
   controllerTests -- "depends on" --> controllers
-  controllerTests -- "depends on" --> testkube
+  controllerTests -- "depends on" --> apps
   infraTests -- "depends on" --> infra
-  infraTests -- "depends on" --> testkube
+  infraTests -- "depends on" --> apps
   appTests -- "depends on" --> apps
-  appTests -- "depends on" --> testkube
-  broker -- "depends on" --> apps
-  tokens -- "depends on" --> apps
+  credentials -- "depends on" --> apps
   health -- "depends on" --> apps
 ```
 
@@ -228,16 +221,21 @@ The controllers, infrastructure, and apps layers have matching folders under
 example, is backed by `k8s/providers/<provider-name>/infrastructure/` and
 `k8s/bases/infrastructure/`.
 
-Bootstrap maps to `k8s/clusters/<cluster-name>/bootstrap/`. The Flux instance
-maps to `k8s/providers/<provider-name>/infrastructure/controllers/flux-instance/`
-and installs the Flux CRDs ahead of the controller stage.
+Bootstrap maps to `k8s/clusters/<cluster-name>/bootstrap/`. It includes the
+provider's Flux instance and waits for Flux to install its CRDs ahead of the
+controller stage.
 
 The cluster overlays fill in the shared definitions' cluster and provider path
-placeholders. Testkube prerequisites reconcile before the runner. Each test
-Kustomization waits for that runner and its corresponding deployment layer.
-The GitHub Broker, GitHub token refresh, and platform health check each have
-their own reconciliation after `apps`, so their readiness stays outside the
-app rollout gate.
+placeholders. Local apps depend directly on infrastructure. In production,
+the infrastructure tenant stage waits for the provider APIs and credential
+stores before it registers tenants. Production infrastructure also waits for
+Testkube's authenticated database check before the runner starts in `apps`.
+Each test Kustomization
+waits for its own layer and for `apps`, which provides the runner.
+The GitHub broker and refreshers share an app substage that can recover
+credentials outside the deploy gate. Platform health retains a separate
+app substage so it can signal degradation without blocking deployment, and
+the FleetDM storage handback can verify its current status.
 
 - [`docs/TEMPLATING.md`](TEMPLATING.md) — the exact files a fork must edit,
   including how those placeholders get filled in.

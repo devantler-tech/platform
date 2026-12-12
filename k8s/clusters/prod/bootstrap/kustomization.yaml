@@ -3,6 +3,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../../providers/hetzner/bootstrap
+  - ../../../providers/hetzner/infrastructure/controllers/flux-instance
   - config-map.yaml
   - secret.enc.yaml
   - secret-wedding-db-backup-r2.enc.yaml
