@@ -674,7 +674,7 @@ jobs:
               - 'scripts/tests/test-flux-strict-substitution.sh'
               - 'scripts/tests/test-codex-engineer-lane.sh'
               - 'scripts/tests/test-verify-agent-flux-handoff.sh'
-              - 'scripts/verify-agent-flux-handoff.sh'
+              - 'scripts/verify-flux-handoff.sh'
               - 'scripts/tests/test-codex-egress-proxy.sh'
               - 'scripts/tests/test-kagent-gateway-paths.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
@@ -2873,7 +2873,7 @@ jobs:
         # checks its rendered limits: suspended, one run at a time, the sign-in out
         # of logs and transcripts, the named hosts only, and no per-token route.
         run: |
-          shellcheck scripts/tests/test-codex-engineer-lane.sh scripts/tests/test-verify-agent-flux-handoff.sh scripts/verify-agent-flux-handoff.sh
+          shellcheck scripts/tests/test-codex-engineer-lane.sh scripts/tests/test-verify-agent-flux-handoff.sh scripts/verify-flux-handoff.sh
           bash scripts/tests/test-codex-engineer-lane.sh
           bash scripts/tests/test-verify-agent-flux-handoff.sh
           shellcheck scripts/tests/test-codex-egress-proxy.sh

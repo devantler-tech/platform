@@ -41,10 +41,11 @@ import (
 )
 
 const (
-	roleManifestPath          = "k8s/providers/hetzner/apps/aws/role-eks-ci.yaml"
-	boundaryManifestPath      = "k8s/providers/hetzner/apps/aws/policy-eks-ci-smoke-boundary.yaml"
+	roleManifestPath          = "k8s/bases/infrastructure/tenants/aws/role-eks-ci.yaml"
+	boundaryManifestPath      = "k8s/bases/infrastructure/tenants/aws/policy-eks-ci-smoke-boundary.yaml"
 	appsOverlayPath           = "k8s/providers/hetzner/apps"
 	infrastructureOverlayPath = "k8s/providers/hetzner/infrastructure"
+	infrastructureTenantPath  = "k8s/providers/hetzner/infrastructure/tenants"
 	controllerOverlayPath     = "k8s/providers/hetzner/infrastructure/controllers"
 	githubTokensOverlayPath   = "k8s/providers/hetzner/github-tokens"
 	bootstrapOverlayPath      = "k8s/clusters/prod/bootstrap"
@@ -78,6 +79,7 @@ var approvedSurfaceLedger string
 var authorizationOverlayPaths = []string{
 	appsOverlayPath,
 	infrastructureOverlayPath,
+	infrastructureTenantPath,
 	controllerOverlayPath,
 	githubTokensOverlayPath,
 	bootstrapOverlayPath,

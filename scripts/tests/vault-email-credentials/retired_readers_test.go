@@ -21,10 +21,9 @@ func TestUnusedInfrastructureReadersStayRetired(t *testing.T) {
 	}
 	job := string(data)
 
-	// Every file the openbao apps kustomization deploys, as it lists them. The
-	// managed policies and roles must be among them, or this fails.
+	// Every file the OpenBao bundles list. The managed policies and roles
+	// must be among them, or this fails.
 	managed, _ := crossplaneOpenBao(t)
-	crossplaneDir := filepath.Join(root, "k8s/providers/hetzner/apps/openbao")
 	var crossplane strings.Builder
 	read := map[string]bool{}
 	for _, document := range openbaoDocuments(t) {
@@ -32,7 +31,7 @@ func TestUnusedInfrastructureReadersStayRetired(t *testing.T) {
 			continue
 		}
 		read[document.resource] = true
-		content, err := os.ReadFile(filepath.Join(crossplaneDir, document.resource))
+		content, err := os.ReadFile(document.resource)
 		if err != nil {
 			t.Fatal(err)
 		}

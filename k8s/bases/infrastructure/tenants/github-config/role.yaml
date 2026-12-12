@@ -15,7 +15,7 @@
 # the Role grants exactly the kinds the ManagedResourceActivationPolicy turns
 # into CRDs and nothing else. That parity is the invariant: extend BOTH this
 # file and
-# k8s/providers/hetzner/infrastructure/crossplane/managed-resource-activation-policy.yaml
+# k8s/bases/infrastructure/crossplane/managed-resource-activation-policy.yaml
 # when a new GitHub MR kind comes under management.
 # scripts/tests/test-github-config-role-activation-parity.sh fails the build
 # naming the missing kind if the two ever disagree, so the omission surfaces in

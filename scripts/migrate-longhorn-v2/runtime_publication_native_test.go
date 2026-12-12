@@ -9,6 +9,27 @@ import (
 	"testing"
 )
 
+func TestRuntimePublicationDeclaredProducer(t *testing.T) {
+	t.Parallel()
+	assertRuntimePublicationDeclaredProducer(t, "../..")
+}
+
+func assertRuntimePublicationDeclaredProducer(t *testing.T, root string) {
+	t.Helper()
+
+	configuration, err := os.ReadFile(filepath.Join(root, "ksail.prod.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrappers, err := inventoryExecuteCommand(t.Context(), "kubectl", "kustomize", filepath.Join(root, "k8s/clusters/prod"))
+	if err != nil {
+		t.Fatalf("render production Flux stages: %v", err)
+	}
+	if err := runtimePublicationSource(configuration, wrappers); err != nil {
+		t.Fatalf("rendered production Flux stages must match the admitted publication source: %v", err)
+	}
+}
+
 // Exercise the actual source render and native decision without publishing or
 // changing production. It does not claim the protected publisher ran locally.
 func TestRuntimePublicationNativeReadOnlyDecision(t *testing.T) {
@@ -23,14 +44,7 @@ func TestRuntimePublicationNativeReadOnlyDecision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	configuration, err := os.ReadFile(filepath.Join(root, "ksail.prod.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	wrappers, err := inventoryExecuteCommand(t.Context(), "kubectl", "kustomize", filepath.Join(root, "k8s/clusters/prod"))
-	if err != nil || runtimePublicationSource(configuration, wrappers) != nil {
-		t.Fatal("actual producer or Flux wrapper configuration is unbound")
-	}
+	assertRuntimePublicationDeclaredProducer(t, root)
 	overlay := t.TempDir()
 	// macOS /var is a symlink. Kustomize canonicalizes its root before
 	// resolving relative bases, so derive those paths from the same root.

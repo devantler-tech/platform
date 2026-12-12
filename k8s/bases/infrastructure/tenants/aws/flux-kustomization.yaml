@@ -4,9 +4,8 @@
 # artifact remains empty until the follow-up identity slice, so this capability
 # lands without creating AWS resources. RBAC is widened only alongside explicit
 # ManagedResourceActivationPolicy entries, mirroring unifi. It is
-# itself applied by the `apps` Flux Kustomization; it must NOT dependsOn it
-# (deadlock) — it retries benignly until the provider (infrastructure layer)
-# has established the namespaced aws CRDs.
+# itself applied by the `infrastructure-tenants` Flux Kustomization after the
+# infrastructure layer has established the namespaced AWS CRDs.
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
