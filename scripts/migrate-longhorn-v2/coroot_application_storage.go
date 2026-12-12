@@ -137,11 +137,16 @@ func corootApplicationBudgetMatches(budget, controller object, readyCount float6
 }
 
 func corootApplicationMountedPod(pod object, sources corootApplicationSources, name, claim string) bool {
+	return providerStatsWorker.MatchString(text(pod, "spec", "nodeName")) &&
+		corootApplicationClaimMountedPod(pod, sources, name, claim)
+}
+
+func corootApplicationClaimMountedPod(pod object, sources corootApplicationSources, name, claim string) bool {
 	refs, _ := value(pod, "metadata", "ownerReferences").([]any)
 	if !recoveredNativeObject(pod, "v1", "Pod", corootApplicationNamespace) || text(pod, "metadata", "name") != name ||
 		text(pod, "status", "phase") != "Running" || !ready(valueObject(pod, "status")) ||
 		text(pod, "metadata", "labels", "controller-revision-hash") != sources.Revision || len(refs) != 1 ||
-		!providerStatsWorker.MatchString(text(pod, "spec", "nodeName")) {
+		!kubeNamespace.MatchString(text(pod, "spec", "nodeName")) {
 		return false
 	}
 	ref, _ := refs[0].(object)
