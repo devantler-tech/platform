@@ -597,7 +597,7 @@ jq --arg url "${memory_url}" '.mcpServers["portfolio-schedule-memory"] = {
 }' "${broker_path}" >"${memory_mcp_path}"
 LANE_AGENT_ROLE=agent-improver LANE_PORTFOLIO_MEMORY_URL="${memory_url}" STUB_CAPTURE_MCP=1 \
   call approval-and-shared-memory "${sign_in}" -p \
-    --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${memory_mcp_path}"
+  --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${memory_mcp_path}"
 [[ "${status}" == 0 && "$(cat "${work}/approval-and-shared-memory/mcp-arg" 2>/dev/null)" == "${memory_mcp_path}" ]] ||
   fail 'the bound role could not start with the reviewed shared MCP memory endpoint'
 cmp "${memory_mcp_path}" "${work}/approval-and-shared-memory/mcp.json" || fail 'the Actor-authenticated memory binding changed'
@@ -621,7 +621,7 @@ for invalid in omitted wrong-url private-token extra-header extra-server; do
   jq "${filter}" "${memory_mcp_path}" >"${work}/shared-memory-${invalid}.json"
   LANE_AGENT_ROLE=agent-improver LANE_PORTFOLIO_MEMORY_URL="${memory_url}" \
     call "shared-memory-${invalid}" "${sign_in}" -p \
-      --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${work}/shared-memory-${invalid}.json"
+    --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${work}/shared-memory-${invalid}.json"
   [[ "${status}" != 0 && ! -e "${work}/shared-memory-${invalid}/curl" && ! -e "${work}/shared-memory-${invalid}/args" ]] ||
     fail "a role accepted an invalid native memory binding (${invalid})"
 done
