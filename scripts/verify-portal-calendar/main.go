@@ -290,19 +290,23 @@ func probeFailure(ctx context.Context, kube dynamic.Interface, job *unstructured
 	defer cancel()
 	pods, err := kube.Resource(podResource).Namespace(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector.String(), Limit: 2})
 	if err != nil || len(pods.Items) != 1 || pods.GetContinue() != "" {
-		return errCalendarCheckFailed
+		return fmt.Errorf("%w: verifier pod could not be found", errCalendarCheckFailed)
 	}
 	pod := &pods.Items[0]
 	owner := metav1.GetControllerOf(pod)
 	if owner == nil || owner.UID != job.GetUID() || owner.APIVersion != "batch/v1" || owner.Kind != "Job" ||
 		owner.Name != job.GetName() || pod.GetNamespace() != namespace || !strings.HasPrefix(pod.GetName(), job.GetName()+"-") {
-		return errCalendarCheckFailed
+		return fmt.Errorf("%w: verifier pod ownership could not be established", errCalendarCheckFailed)
 	}
 	output, err := readLogs(ctx, pod.GetName())
 	if err != nil || len(output) > probeLogLimit {
-		return errCalendarCheckFailed
+		return fmt.Errorf("%w: verifier output could not be read", errCalendarCheckFailed)
 	}
-	return calendarFailureMessage(check.provider, string(output))
+	verdict := calendarFailureMessage(check.provider, string(output))
+	if verdict == errCalendarCheckFailed {
+		return fmt.Errorf("%w: no recognized verifier verdict", verdict)
+	}
+	return verdict
 }
 
 func calendarFailureMessage(provider, output string) error {

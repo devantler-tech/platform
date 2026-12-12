@@ -106,7 +106,9 @@ func testProbeResources(t *testing.T, provider string) {
 		syncError      bool
 		foreignESO     bool
 		foreignPod     bool
+		podUnavailable bool
 		log            string
+		logUnavailable bool
 		wantError      string
 	}{
 		{name: "verified", jobState: "Complete", jobUID: fixtureJobUID, projected: true},
@@ -115,8 +117,11 @@ func testProbeResources(t *testing.T, provider string) {
 		{name: "controller sync error stays private", jobUID: fixtureJobUID, syncError: true, wantError: "calendar check credential projection timed out: secret controller reported a sync error"},
 		{name: "unrelated projection", jobUID: fixtureJobUID, syncError: true, foreignESO: true, wantError: "calendar check credential projection timed out"},
 		{name: "allowed verifier diagnostic", jobState: "Failed", jobUID: fixtureJobUID, projected: true, log: diagnostic, wantError: "calendar check failed: availability query failed"},
-		{name: "mixed output stays private", jobState: "Failed", jobUID: fixtureJobUID, projected: true, log: diagnostic + "private fixture output\n", wantError: "calendar check failed"},
-		{name: "unrelated pod", jobState: "Failed", jobUID: fixtureJobUID, projected: true, foreignPod: true, log: diagnostic, wantError: "calendar check failed"},
+		{name: "mixed output stays private", jobState: "Failed", jobUID: fixtureJobUID, projected: true, log: diagnostic + "private fixture output\n", wantError: "calendar check failed: no recognized verifier verdict"},
+		{name: "unrelated pod", jobState: "Failed", jobUID: fixtureJobUID, projected: true, foreignPod: true, log: diagnostic, wantError: "calendar check failed: verifier pod ownership could not be established"},
+		{name: "unavailable pod lookup stays private", jobState: "Failed", jobUID: fixtureJobUID, projected: true, podUnavailable: true, wantError: "calendar check failed: verifier pod could not be found"},
+		{name: "unavailable log stays private", jobState: "Failed", jobUID: fixtureJobUID, projected: true, logUnavailable: true, wantError: "calendar check failed: verifier output could not be read"},
+		{name: "oversize log stays private", jobState: "Failed", jobUID: fixtureJobUID, projected: true, log: strings.Repeat("x", probeLogLimit+1), wantError: "calendar check failed: verifier output could not be read"},
 		{name: "replaced job", jobState: "Complete", jobUID: "replacement", projected: true, wantError: "calendar check Job identity changed\ncould not remove the owned calendar check Job"},
 		{name: "preexisting credential", preexisting: true, wantError: "calendar check credential already exists"},
 		{name: "metadata not available", metadataDenied: true, wantError: "calendar check credential metadata unavailable"},
@@ -188,6 +193,10 @@ func testProbeResources(t *testing.T, provider string) {
 					if req.URL.Query().Get("labelSelector") != "batch.kubernetes.io/controller-uid="+fixtureJobUID || req.URL.Query().Get("limit") != "2" {
 						t.Error("pod lookup was not limited to the exact Job")
 					}
+					if trial.podUnavailable {
+						http.Error(w, "private fixture lookup error", http.StatusServiceUnavailable)
+						return
+					}
 					ownerUID := fixtureJobUID
 					if trial.foreignPod {
 						ownerUID = "unrelated"
@@ -196,6 +205,10 @@ func testProbeResources(t *testing.T, provider string) {
 				case req.Method == http.MethodGet && path == logURL && observedJob && !deleted:
 					if req.URL.Query().Get("container") != "verify" || req.URL.Query().Get("limitBytes") != "1024" {
 						t.Error("log read did not bound the verifier container and size")
+					}
+					if trial.logUnavailable {
+						http.Error(w, "private fixture transport error", http.StatusServiceUnavailable)
+						return
 					}
 					w.Header().Set("Content-Type", "text/plain")
 					_, _ = fmt.Fprint(w, trial.log)
@@ -272,7 +285,7 @@ func testProbeResources(t *testing.T, provider string) {
 						want = append(want, "GET "+secretURL)
 						if trial.projected {
 							want = append(want, "GET "+podsURL)
-							if !trial.foreignPod {
+							if !trial.foreignPod && !trial.podUnavailable {
 								want = append(want, "GET "+logURL)
 							}
 						}
