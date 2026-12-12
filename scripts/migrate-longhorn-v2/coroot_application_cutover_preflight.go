@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 func corootApplicationCutoverPeer(stage corootApplicationStageRecord, prior corootApplicationCutoverRecord) (benchmarkResource, error) {
@@ -71,13 +72,17 @@ func readCorootApplicationPreflight(ctx context.Context, c client, run, source s
 		return zero, err
 	}
 	member := stage.Before.Members[ordinal]
+	backup, err := c.selectCorootApplicationBackup(ctx, member, time.Now())
+	if err != nil {
+		return zero, err
+	}
 	pod, err := c.get(ctx, "pod", member.Pod.Namespace, member.Pod.Name, false)
 	if err != nil {
 		return zero, err
 	}
 	process, running := corootApplicationProcess(pod, member)
 	plan := corootApplicationCutoverRecord{Run: run, Source: source, AttemptRun: run, AttemptSource: source,
-		Phase: "planned", Executor: executor, Stage: stage, Owner: benchmarkIdentity(owner), Peer: peer, Process: process}
+		Phase: "planned", Executor: executor, Stage: stage, Backup: backup, Owner: benchmarkIdentity(owner), Peer: peer, Process: process}
 	if !running || !plan.valid() || (ordinal == 0 && !corootApplicationV2PeerMatches(plan, prior)) {
 		return zero, errCorootApplicationCutover
 	}

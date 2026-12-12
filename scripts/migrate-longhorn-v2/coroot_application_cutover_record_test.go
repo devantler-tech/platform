@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func corootApplicationCutoverPlanFixture(t *testing.T) corootApplicationCutoverRecord {
@@ -20,8 +21,16 @@ func corootApplicationCutoverPlanFixture(t *testing.T) corootApplicationCutoverR
 		t.Fatal(err)
 	}
 	stage.Confirmation = digest
+	backupID := func(name string, uid int) benchmarkResource {
+		return benchmarkResource{Name: name, Namespace: "velero", UID: rustFSFixtureUID(uid)}
+	}
+	member := stage.Before.Members[0]
+	backup := corootApplicationBackup{Transfer: backupID("transfer", 121), Parent: backupID("parent", 122), Repository: backupID("repo", 123),
+		Location: backupID("default", 124), Claim: corootApplicationProviderDisk(member.Source).Claim, Pod: member.Pod,
+		RepositorySpec: strings.Repeat("a", 64), LocationSpec: strings.Repeat("b", 64), Snapshot: strings.Repeat("c", 32),
+		Bytes: 123, Completed: time.Date(2026, 12, 12, 2, 24, 23, 0, time.UTC)}
 	return corootApplicationCutoverRecord{Run: binding.Run, Source: binding.Source, AttemptRun: binding.Run, AttemptSource: binding.Source,
-		Phase: "planned", Executor: "coroot-storage-executor", Stage: stage, Owner: binding.Owner,
+		Phase: "planned", Executor: "coroot-storage-executor", Stage: stage, Backup: backup, Owner: binding.Owner,
 		Peer: benchmarkResource{Name: corootApplication + "-1", Namespace: ns, UID: rustFSFixtureUID(62)},
 		Process: corootClickHouseProcess{Container: "containerd://" + strings.Repeat("a", 64),
 			StartedAt: "2026-12-12T18:00:00Z"},
@@ -141,6 +150,33 @@ func TestCorootApplicationCutoverJournalCannotSkipStorageAndPeerProof(t *testing
 	}
 	if _, err := readCorootApplicationCutoverRecord(cm, 1); err == nil {
 		t.Fatal("the record for one ordinal was accepted for its peer")
+	}
+}
+
+func TestCorootApplicationCutoverConfirmationBindsBackupAndProcess(t *testing.T) {
+	plan := corootApplicationCutoverPlanFixture(t)
+	digest, err := corootApplicationCutoverConfirmation(plan)
+	if err != nil || !retentionDigest.MatchString(digest) {
+		t.Fatalf("the confirmed scope was refused: %v", err)
+	}
+	observer := plan
+	observer.Run, observer.AttemptRun = "71234598765", "71234598765"
+	if next, err := corootApplicationCutoverConfirmation(observer); err != nil || next != digest {
+		t.Fatal("observer and executor did not confirm the same native scope")
+	}
+	observer.Backup.Snapshot = strings.Repeat("d", 32)
+	if next, err := corootApplicationCutoverConfirmation(observer); err != nil || next == digest {
+		t.Fatal("the original confirmation could be reused for another snapshot")
+	}
+	observer = plan
+	observer.Process.Container = "containerd://" + strings.Repeat("b", 64)
+	if next, err := corootApplicationCutoverConfirmation(observer); err != nil || next == digest {
+		t.Fatal("the original confirmation could be reused for another process")
+	}
+	observer = plan
+	observer.Backup.Pod.UID = rustFSFixtureUID(125)
+	if _, err := corootApplicationCutoverConfirmation(observer); err == nil {
+		t.Fatal("a foreign backup Pod was accepted")
 	}
 }
 

@@ -14,6 +14,7 @@ type corootApplicationCutoverRecord struct {
 	Run, Source, AttemptRun, AttemptSource string
 	Phase, Creating, Executor              string
 	Stage                                  corootApplicationStageRecord
+	Backup                                 corootApplicationBackup
 	Owner, Peer                            benchmarkResource
 	Process                                corootClickHouseProcess
 	PodFence, ClaimFence                   benchmarkFenceReceipt
@@ -53,7 +54,7 @@ func (r corootApplicationCutoverRecord) valid() bool {
 	reached := func(name string) bool { return phase >= slices.Index(corootApplicationCutoverPhases[:], name) }
 	member := r.Stage.Before.Members[r.Stage.Ordinal]
 	started, err := time.Parse(time.RFC3339Nano, r.Process.StartedAt)
-	if err != nil || !postgresContainerID.MatchString(r.Process.Container) ||
+	if err != nil || !postgresContainerID.MatchString(r.Process.Container) || !r.Backup.matches(member) ||
 		!stageResourceMatches(member.Pod, corootApplication+"-"+strconv.Itoa(r.Stage.Ordinal), corootApplicationNamespace) ||
 		member.Pod.UID == r.Peer.UID {
 		return false
