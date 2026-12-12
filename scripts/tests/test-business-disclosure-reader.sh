@@ -207,9 +207,7 @@ check_preview_policy() {
 }
 
 check_preview_payload preview-role business-site-preview
-check_preview_payload preview-dex-role business-site-preview-dex
 check_preview_policy preview-policy app-business-site-preview-readonly
-check_preview_policy preview-dex-policy app-business-site-preview-dex-readonly
 
 icloud_role="$(role_payload business-site-icloud-calendar)" ||
   fail 'missing or duplicate iCloud reader role'
@@ -259,9 +257,9 @@ printf '%s\n' "${rendered_apps}" |
 
 preview_seeds="$(kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure/openbao/seed")"
 check_preview_seed() {
-  local name="$1" key="$2" property="$3"
+  local name="$1" key="$2"
   yq -o=json -I=0 '.' <<<"$preview_seeds" |
-    jq -es --arg name "$name" --arg key "$key" --arg property "$property" '
+    jq -es --arg name "$name" --arg key "$key" '
       def resource($kind; $name):
         [.[]|select(.kind==$kind and .metadata.name==$name and .metadata.namespace=="openbao")] |
         if length==1 then .[0].spec else error("expected exactly one preview seed resource") end;
@@ -273,13 +271,15 @@ check_preview_seed() {
       (resource("PushSecret"; "push-"+$name)|
         .updatePolicy=="IfNotExists" and .selector.secret.name==("generated-"+$name) and
         .secretStoreRefs==[{kind:"ClusterSecretStore",name:"openbao"}] and
-        .data==[{match:{secretKey:"password",remoteRef:{remoteKey:("apps/business-site-dev/"+$key),property:$property}}}])
+        .data==[{match:{secretKey:"password",remoteRef:{remoteKey:("apps/business-site-dev/"+$key),property:"password"}}}])
     ' >/dev/null || fail "incorrect generated credential wiring for $name"
 }
 
-check_preview_seed business-site-preview-oidc oidc client-secret
-check_preview_seed business-site-preview-db-migrator portal-migrator password
-check_preview_seed business-site-preview-db-web portal-web password
+check_preview_seed business-site-preview-db-migrator portal-migrator
+check_preview_seed business-site-preview-db-web portal-web
+yq -o=json -I=0 '.' <<<"$preview_seeds" |
+  jq -es 'all(.[]; .metadata.name | endswith("business-site-preview-oidc") | not)' >/dev/null ||
+  fail 'the retired preview sign-in still has a credential generator'
 
 kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps/customer-identity" |
   yq -o=json -I=0 '.' |

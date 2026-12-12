@@ -17,7 +17,6 @@ resources:
   - policy-app-bookkeeper-prod-readonly.yaml
   - policy-app-business-site-disclosure-readonly.yaml
   - policy-app-business-site-icloud-calendar-readonly.yaml
-  - policy-app-business-site-preview-dex-readonly.yaml
   - policy-app-business-site-preview-readonly.yaml
   - policy-app-business-site-smtp-readonly.yaml
   - policy-app-business-site-stalwart-calendar-readonly.yaml
@@ -41,7 +40,6 @@ resources:
   - auth-backend-role-bookkeeper-dev.yaml
   - auth-backend-role-bookkeeper-prod.yaml
   - auth-backend-role-business-site-icloud-calendar.yaml
-  - auth-backend-role-business-site-preview-dex.yaml
   - auth-backend-role-business-site-preview.yaml
   - auth-backend-role-business-site-smtp-seed.yaml
   - auth-backend-role-business-site-stalwart-calendar.yaml
