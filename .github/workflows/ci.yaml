@@ -424,6 +424,8 @@ jobs:
               - 'scripts/tests/test-cilium-hubble-baseline-context.sh'
               - 'scripts/tests/test-guard-longhorn-ui-baseline-context.sh'
               - 'scripts/guard-longhorn-ui-baseline-context.sh'
+              - 'scripts/tests/test-verify-longhorn-csi-registration.sh'
+              - 'scripts/verify-longhorn-csi-registration.sh'
               - 'scripts/tests/test-guard-coroot-baseline-context.sh'
               - 'scripts/guard-coroot-baseline-context.sh'
               - 'scripts/tests/test-admit-coroot-baseline-context.sh'
@@ -2049,6 +2051,8 @@ jobs:
           bash scripts/tests/test-add-baseline-context.sh
           shellcheck scripts/tests/test-longhorn-registrar-prestop-policy.sh
           bash scripts/tests/test-longhorn-registrar-prestop-policy.sh
+          shellcheck scripts/verify-longhorn-csi-registration.sh scripts/tests/test-verify-longhorn-csi-registration.sh
+          bash scripts/tests/test-verify-longhorn-csi-registration.sh
           shellcheck scripts/tests/test-csi-sidecar-baseline-context.sh
           bash scripts/tests/test-csi-sidecar-baseline-context.sh
           shellcheck scripts/tests/test-longhorn-csi-plugin-baseline-context.sh
