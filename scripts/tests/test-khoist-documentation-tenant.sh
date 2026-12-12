@@ -71,7 +71,7 @@ for mutation in \
 done
 # The CRD source shares the existing writer. Keep its Gateway API source,
 # single-writer deployment strategy and TXT ownership fence intact.
-yq -o=json '.spec.values' "$repo_root/k8s/providers/hetzner/infrastructure/external-dns/helm-release.yaml" >"$work/writer.json"
+yq -o=json '.spec.values' "$repo_root/k8s/bases/infrastructure/external-dns/helm-release.yaml" >"$work/writer.json"
 validate_writer() {
   jq -e '
     (.sources|sort)==["crd","gateway-httproute"] and
