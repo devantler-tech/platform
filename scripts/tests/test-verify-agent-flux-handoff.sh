@@ -18,7 +18,11 @@ case "${1}" in
   kustomize)
     if [[ "${2}" == */tenants || "${2}" == */stalwart ]]; then
       if [[ "${ADOPTION_CASE}" == handoff-no-rendered-protection ]]; then pruning='{}'; fi
-      printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {namespace: example, name: handoff-example, annotations: %s}\n' "${pruning}"
+      if [[ "${ADOPTION_CASE}" == handoff-recover-credentials ]]; then
+        printf 'apiVersion: v1\nkind: ServiceAccount\nmetadata: {namespace: openbao, name: crossplane-token-minter, annotations: %s}\n' "${pruning}"
+      else
+        printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {namespace: example, name: handoff-example, annotations: %s}\n' "${pruning}"
+      fi
     elif [[ "${2}" == */agents ]]; then
       printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {namespace: codex-engineer, name: sign-in-v2, annotations: %s}\n' "${pruning}"
       case "${ADOPTION_CASE}" in
@@ -40,7 +44,16 @@ case "${1}" in
           *' handoff-example '*)
             stage=apps
             if [[ "${ADOPTION_PHASE}" == after-reconcile ]]; then stage="${HANDOFF_STAGE}"; fi
-            printf 'handoff-uid|flux-system|%s|disabled\n' "${stage}"
+            if [[ "${ADOPTION_CASE}" == handoff-recovery ]]; then stage=infrastructure-services; fi
+            protection=disabled
+            if [[ "${ADOPTION_CASE}" == handoff-recovery-unprotected ]]; then
+              stage=infrastructure-services
+              protection='<no value>'
+            fi
+            printf 'handoff-uid|flux-system|%s|%s\n' "${stage}" "${protection}"
+            ;;
+          *' crossplane-token-minter '*)
+            printf 'token-minter-uid|flux-system|infrastructure|disabled\n'
             ;;
           *' sign-in-v2 '*)
             if [[ "${ADOPTION_PHASE}" == before-publish || "${ADOPTION_CASE}" == no-final-owner ]]; then
@@ -430,6 +443,18 @@ for handoff in infrastructure-tenants stalwart; do
     fi
   done
 done
+
+recovery_sha="$(git -C "${root}" rev-parse HEAD)"
+FLUX_HANDOFF_RECOVERY_SHA="${recovery_sha}" verify before-publish handoff-recovery '' stalwart
+FLUX_HANDOFF_RECOVERY_SHA="${recovery_sha}" verify after-reconcile handoff-valid '' stalwart
+FLUX_HANDOFF_RECOVERY_SHA="${recovery_sha}" verify before-publish handoff-recover-credentials '' infrastructure-tenants
+if verify before-publish handoff-recovery '' stalwart ||
+  FLUX_HANDOFF_RECOVERY_SHA="${recovery_sha}" verify before-publish handoff-recovery '' infrastructure-tenants ||
+  FLUX_HANDOFF_RECOVERY_SHA="${recovery_sha}" verify before-publish handoff-recovery-unprotected '' stalwart ||
+  FLUX_HANDOFF_RECOVERY_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa verify before-publish handoff-recovery '' stalwart; then
+  printf 'Accepted a rollback handoff without the validated checkout or live protection\n' >&2
+  exit 1
+fi
 
 verify before-publish valid
 verify after-reconcile valid
