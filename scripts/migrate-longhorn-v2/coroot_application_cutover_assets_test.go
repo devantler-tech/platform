@@ -44,7 +44,8 @@ func TestCorootApplicationCopyPodBindsTheOriginalAndStagedClaims(t *testing.T) {
 	spec := valueObject(pod, "spec")
 	volumes := value(spec, "volumes").([]any)
 	containers := value(spec, "containers").([]any)
-	if len(volumes) != 3 || len(containers) != 1 ||
+	transfer := value(spec, "initContainers").([]any)
+	if len(volumes) != 3 || len(containers) != 1 || len(transfer) != 1 ||
 		text(pod, "metadata", "annotations", corootApplicationCopyOwner) != cutover+":"+source ||
 		value(spec, "securityContext", "fsGroup") != nil || value(spec, "automountServiceAccountToken") != false {
 		t.Fatal("the copy Pod does not preserve the stage's exact restricted identity")
@@ -57,12 +58,25 @@ func TestCorootApplicationCopyPodBindsTheOriginalAndStagedClaims(t *testing.T) {
 		text(gate, "name") != corootApplicationCopyGatePrefix+cutover {
 		t.Fatal("the copy must use the exact source read-only, the owned V2 destination and the same attempt gate")
 	}
-	container := containers[0].(object)
+	container := transfer[0].(object)
 	mounts := value(container, "volumeMounts").([]any)
 	command := value(container, "command").([]any)
 	if value(mounts[0].(object), "readOnly") != true || value(mounts[2].(object), "readOnly") != true ||
 		!strings.Contains(command[2].(string), "[[ $(< /gate/state) == \"$1\" ]]") || command[4] != cutover+":"+source {
 		t.Fatal("neither mounting the source nor the stage probe is permission to write data")
+	}
+	observer := containers[0].(object)
+	if text(observer, "name") != "verify" || value(observer, "volumeMounts") != nil {
+		t.Fatal("the isolated Pod must remain alive for readback without another data reader")
+	}
+	copyGate := corootApplicationCopyGate(cutover, source)
+	deny := corootApplicationCopyIsolation.denyPolicy(cutover, source, corootApplicationCopyOwner)
+	if text(copyGate, "metadata", "name") != text(gate, "name") || text(copyGate, "data", "state") != "hold" ||
+		text(copyGate, "metadata", "annotations", corootApplicationCopyOwner) != cutover+":"+source ||
+		text(deny, "spec", "endpointSelector", "matchLabels", corootApplicationCopyLabel) != cutover ||
+		!recoveryJSONEqual(value(deny, "spec", "ingressDeny"), []any{object{"fromEntities": []any{"all"}}}) ||
+		!recoveryJSONEqual(value(deny, "spec", "egressDeny"), []any{object{"toEntities": []any{"all"}}}) {
+		t.Fatal("the copy gate and default deny must bind the same attempt as the copy Pod")
 	}
 	const executor = "platform-storage-fixture"
 	podPolicy, claimPolicy, err := corootApplicationCutoverFences(stage, cutover, source, executor)
@@ -121,6 +135,42 @@ func TestCorootApplicationCopyPodBindsTheOriginalAndStagedClaims(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			if pod, err := corootApplicationCopyPod(test.record, test.run, source); err == nil || pod != nil {
 				t.Fatal("a copy asset was created without the qualified stage and source")
+			}
+		})
+	}
+}
+
+func TestCorootApplicationCopyReceiptRequiresTheIsolatedInitExit(t *testing.T) {
+	checksum := strings.Repeat("a", 64)
+	for _, trial := range []struct {
+		name   string
+		change func(pod, transfer, exit object)
+	}{
+		{name: "verified receipt"},
+		{name: "observer no longer running", change: func(pod, _, _ object) {
+			valueObject(pod, "status")["phase"] = "Succeeded"
+		}},
+		{name: "different transfer image", change: func(_, transfer, _ object) { transfer["imageID"] = "foreign" }},
+		{name: "interrupted copy", change: func(_, _, exit object) { exit["exitCode"] = float64(137) }},
+		{name: "partial receipt", change: func(_, _, exit object) { exit["message"] = checksum }},
+		{name: "additional output", change: func(_, _, exit object) {
+			exit["message"] = text(exit, "message") + "\nextra"
+		}},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			exit := object{"exitCode": float64(0), "reason": "Completed",
+				"message": "COROOT_APPLICATION_OFFLINE_COPY=VERIFIED checksum=" + checksum + "\n"}
+			transfer := object{"name": "copy", "imageID": corootKeeperImageID, "restartCount": float64(0),
+				"state": object{"terminated": exit}}
+			status := object{"phase": "Running", "conditions": []any{object{"type": "Ready", "status": "True"}},
+				"initContainerStatuses": []any{transfer}}
+			pod := object{"status": status}
+			if trial.change != nil {
+				trial.change(pod, transfer, exit)
+			}
+			got := corootApplicationCopyChecksum(pod)
+			if (trial.change == nil && got != checksum) || (trial.change != nil && got != "") {
+				t.Fatal("unexpected checksum qualification")
 			}
 		})
 	}
