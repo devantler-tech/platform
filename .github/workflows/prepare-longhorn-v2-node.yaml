@@ -51,6 +51,7 @@ name: Prepare Longhorn V2 Migration
             observe-coroot-v2-keeper,
             observe-coroot-v2-clickhouse,
             observe-coroot-v2-prometheus,
+            stage-coroot-prometheus-v2,
             observe-orphaned-spire-storage,
             retire-orphaned-spire-storage,
             observe-absent-provider-metadata,
@@ -271,6 +272,10 @@ jobs:
               ;;
             observe-coroot-v2-keeper|observe-coroot-v2-clickhouse|observe-coroot-v2-prometheus|observe-coroot-v2-clickhouse-expansion|observe-coroot-v2-application)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
+              ;;
+            stage-coroot-prometheus-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^stage-coroot-prometheus-v2:[1-9][0-9]{2,12}:[0-9a-f]{64}$ ]]
               ;;
             observe-orphaned-spire-storage)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == observe-orphaned-spire-storage ]]

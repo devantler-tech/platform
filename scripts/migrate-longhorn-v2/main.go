@@ -78,6 +78,8 @@ func main() {
 		authorization = authorizeCorootClickHouseObservation(os.Getenv)
 	case observeCorootPrometheusOperation:
 		authorization = authorizeCorootPrometheusObservation(os.Getenv)
+	case corootPrometheusStageOperation:
+		_, _, authorization = authorizeCorootPrometheusStage(os.Getenv)
 	case observeCorootApplicationOperation:
 		authorization = authorizeCorootApplicationObservation(os.Getenv)
 	case observeSPIREOrphan, retireSPIREOrphan:
@@ -575,6 +577,19 @@ func main() {
 		}
 		fmt.Printf("COROOT_PROMETHEUS_SOURCE=VERIFIED storage=RETAINED history=READ at=%d historyDigest=%s writes=0 confirmation=%s\n",
 			history.Time, history.Digest, confirmation)
+		return
+	}
+	if operation == corootPrometheusStageOperation {
+		at, confirmation, err := authorizeCorootPrometheusStage(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = runCorootPrometheusStage(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), at, confirmation)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("PROMETHEUS_V2_STAGE=VERIFIED size=20Gi replicaDomains=3 original=UNCHANGED")
 		return
 	}
 	if operation == fleetDMMySQLObservationOperation {

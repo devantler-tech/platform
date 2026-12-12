@@ -88,7 +88,7 @@ func readCorootPrometheusHistory(ctx context.Context, pod benchmarkResource, at 
 
 func queryCorootPrometheusHistory(ctx context.Context, address string, at int64) (corootPrometheusHistory, error) {
 	var none corootPrometheusHistory
-	if at <= 0 {
+	if !validCorootPrometheusHistoryTime(at) {
 		return none, errCorootPrometheusHistory
 	}
 	params := url.Values{
@@ -131,7 +131,7 @@ func parseCorootPrometheusHistory(body []byte, at int64) (corootPrometheusHistor
 			}
 		}
 	}
-	if at <= int64(corootPrometheusHistoryWindow/time.Second) || at >= 1<<41 ||
+	if !validCorootPrometheusHistoryTime(at) ||
 		json.Unmarshal(body, &result) != nil || result.Status != "success" || result.Data.ResultType != "matrix" ||
 		len(result.Warnings) != 0 || len(result.Data.Result) == 0 {
 		return none, errCorootPrometheusHistory
@@ -176,6 +176,10 @@ func parseCorootPrometheusHistory(body []byte, at int64) (corootPrometheusHistor
 	return corootPrometheusHistory{
 		Time: at, Series: len(matrix), Samples: sampleCount, Digest: fmt.Sprintf("%x", sha256.Sum256(encoded)),
 	}, nil
+}
+
+func validCorootPrometheusHistoryTime(at int64) bool {
+	return at > int64(corootPrometheusHistoryWindow/time.Second) && at < 1<<41
 }
 
 func parseCorootPrometheusSample(raw []json.RawMessage, start, end int64) (corootPrometheusSample, error) {
