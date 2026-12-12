@@ -2,18 +2,18 @@
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: infrastructure-tests
+  name: infrastructure-controllers-tests
   namespace: flux-system
 spec:
   interval: 60m
   retryInterval: 2m
   timeout: 5m
-  path: clusters/prod/tests/infrastructure
+  path: providers/hetzner/infrastructure/controllers/tests
   sourceRef:
     kind: OCIRepository
     name: flux-system
   dependsOn:
-    - name: infrastructure
+    - name: infrastructure-controllers
     - name: testkube
   wait: true
   prune: true
