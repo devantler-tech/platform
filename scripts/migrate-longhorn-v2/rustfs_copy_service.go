@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/netip"
 	"reflect"
@@ -70,7 +71,10 @@ func (c client) pauseRustFSService(ctx context.Context, r rustFSCopyRecord) (boo
 	err = waitReadyWithin(ctx, 90*time.Second, func(ctx context.Context) error {
 		return c.verifyRustFSServicePaused(ctx, r)
 	})
-	return err == nil, err
+	if err != nil {
+		return false, fmt.Errorf("RustFS Service endpoint drain is unverified: %w", err)
+	}
+	return true, nil
 }
 
 func (c client) verifyRustFSServicePaused(ctx context.Context, r rustFSCopyRecord) error {

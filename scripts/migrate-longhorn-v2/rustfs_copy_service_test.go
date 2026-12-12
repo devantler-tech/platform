@@ -113,3 +113,53 @@ func TestRustFSServiceFenceAcceptsOnlyTheOwnedSelector(t *testing.T) {
 		})
 	}
 }
+
+func TestRustFSCopyRecognizesNativeEmptyEndpointSlices(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		endpoints any
+		omit      bool
+		unbound   bool
+		refuse    bool
+	}{
+		{name: "native empty EndpointSlice encodes endpoints as null"},
+		{name: "an explicit empty array", endpoints: []any{}},
+		{name: "a missing endpoints field", omit: true, refuse: true},
+		{name: "null from an unverified slice", unbound: true, refuse: true},
+		{name: "a malformed endpoint collection", endpoints: object{}, refuse: true},
+		{name: "a ready endpoint", endpoints: []any{object{"conditions": object{"ready": true}}}, refuse: true},
+		{name: "a terminating endpoint still serving", endpoints: []any{object{
+			"conditions": object{"ready": false, "serving": true, "terminating": true},
+		}}, refuse: true},
+		{name: "indeterminate readiness", endpoints: []any{object{"conditions": object{"serving": false}}}, refuse: true},
+		{name: "an explicitly non-serving endpoint", endpoints: []any{object{
+			"conditions": object{"ready": false, "serving": false},
+		}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			slice := rustFSObject("discovery.k8s.io/v1", "EndpointSlice", rustFSNamespace, "rustfs-placeholder", 45, nil, nil)
+			valueObject(slice, "metadata")["labels"] = object{
+				"kubernetes.io/service-name": rustFSWorkload, "endpointslice.kubernetes.io/managed-by": "endpointslice-controller.k8s.io",
+			}
+			slice["addressType"] = "IPv4"
+			slice["ports"] = nil
+			if tc.unbound {
+				delete(valueObject(slice, "metadata"), "resourceVersion")
+			}
+			if !tc.omit {
+				slice["endpoints"] = tc.endpoints
+			}
+			c := client{context: "oidc@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+				if data != nil || program != "kubectl" ||
+					strings.Join(args, " ") != "--context=oidc@prod --request-timeout=20s get endpointslices.discovery.k8s.io --output=json --namespace=ate-system" {
+					t.Fatalf("unexpected EndpointSlice observation: %s %v", program, args)
+				}
+				return json.Marshal(object{"apiVersion": "discovery.k8s.io/v1", "kind": "EndpointSliceList", "items": []object{slice}})
+			}}
+			err := c.verifyRustFSCopyNoReadyEndpoint(t.Context())
+			if (err != nil) != tc.refuse {
+				t.Fatalf("unexpected drain verification result: %v", err)
+			}
+		})
+	}
+}
