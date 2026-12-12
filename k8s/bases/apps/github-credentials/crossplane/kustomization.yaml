@@ -8,3 +8,5 @@ resources:
   - secret.yaml
   - role.yaml
   - role-binding.yaml
+commonAnnotations:
+  kustomize.toolkit.fluxcd.io/prune: disabled
