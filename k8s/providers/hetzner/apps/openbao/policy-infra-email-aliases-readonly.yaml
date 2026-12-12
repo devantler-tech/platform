@@ -1,0 +1,31 @@
+# The company mail server's receiving aliases, which the maintainer keeps in
+# OpenBao as their single source (#5481). Read only: the shared External
+# Secrets role, which the vault-config Job still writes, carries it and
+# projects the aliases into private-mail; nothing writes them through it.
+#
+# Moved out of the vault-config Job (monorepo#5328). The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao. Its only reader is in
+# the `apps` layer, so a rebuild does not need it before Crossplane runs.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: infra-email-aliases-readonly
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: infra-email-aliases-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: infra-email-aliases-readonly
+    policy: |
+      path "secret/data/infrastructure/email/aliases" {
+        capabilities = ["read"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

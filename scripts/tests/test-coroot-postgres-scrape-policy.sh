@@ -21,7 +21,7 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
-readonly layers=(infrastructure/controllers infrastructure apps tests/runner/dependencies)
+readonly layers=(infrastructure/controllers infrastructure apps infrastructure/controllers/testkube/dependencies)
 
 workdir="$(mktemp -d)"
 trap 'rm -rf "${workdir}"' EXIT

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -45,6 +46,31 @@ func TestRustFSStageIdentitiesAndProbeScope(t *testing.T) {
 	}
 }
 
+func TestRustFSStageRecordsEnrolledStorageWorker(t *testing.T) {
+	for _, node := range []string{"autoscale-longhorn-v1-1234567890abcdef", "autoscale-longhorn-v2-1234567890abcdef"} {
+		t.Run(node, func(t *testing.T) {
+			record := rustFSStageFixture()
+			record.Node = node
+			journal, err := record.object()
+			if err != nil {
+				t.Fatalf("the enrolled storage worker cannot be journaled: %v", err)
+			}
+			metadata := valueObject(journal, "metadata")
+			metadata["uid"], metadata["resourceVersion"] = rustFSFixtureUID(11), "33"
+			if got, err := readRustFSStageRecord(journal); err != nil || got != record {
+				t.Fatalf("the enrolled worker was not read back exactly: %v", err)
+			}
+		})
+	}
+	for _, node := range []string{"", "prod-control-plane-1", "autoscale-cx43-1234567890abcdef", "autoscale-longhorn-v2-malformed"} {
+		record := rustFSStageFixture()
+		record.Node = node
+		if _, err := record.object(); err == nil {
+			t.Fatalf("a node outside the reviewed storage worker names was accepted: %q", node)
+		}
+	}
+}
+
 func TestRustFSStageDoesNotReplaceRecordedStorage(t *testing.T) {
 	r := rustFSStageFixture()
 	claimed := r
@@ -59,9 +85,14 @@ func TestRustFSStageDoesNotReplaceRecordedStorage(t *testing.T) {
 	}
 	retry := claimed
 	retry.AttemptRun = "12345678902"
+	retry.AttemptSource = strings.Repeat("d", 40)
+	retry.AttemptDispatchSource = strings.Repeat("e", 40)
 	retry.Confirmation = strings.Repeat("c", 64)
 	if !claimed.accepts(retry) {
 		t.Fatal("a retry can use a fresh process observation on the exact same original storage")
+	}
+	if retry.workflowSource() != retry.AttemptDispatchSource || claimed.workflowSource() != claimed.AttemptSource {
+		t.Fatal("a recorded attempt must identify the source of its GitHub dispatch")
 	}
 	retry.OriginalPV.UID = rustFSFixtureUID(17)
 	if claimed.accepts(retry) {
@@ -93,6 +124,74 @@ func TestRustFSStageDoesNotReplaceRecordedStorage(t *testing.T) {
 	unverified.Detached = true
 	if claimed.accepts(unverified) {
 		t.Fatal("detachment cannot stand in for proof of provisioning")
+	}
+}
+
+func TestRustFSStageAuthenticatesSelectedRuntime(t *testing.T) {
+	record := rustFSStageFixture()
+	runtime, artifact := strings.Repeat("e", 40), "sha256:"+strings.Repeat("d", 64)
+	env := map[string]string{
+		"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+		"GITHUB_REPOSITORY": "devantler-tech/platform", "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ENVIRONMENT": "github-hosted",
+		"GITHUB_WORKFLOW_REF": "devantler-tech/platform/.github/workflows/prepare-longhorn-v2-node.yaml@refs/heads/main",
+		"GITHUB_SHA":          record.Source, "GITHUB_RUN_ID": record.Run,
+		"LONGHORN_V2_OPERATION": rustFSStageOperation, "LONGHORN_V2_CONFIRM": rustFSStageOperation + ":" + record.Confirmation,
+		"LONGHORN_RUSTFS_STAGE_SOURCE": runtime, "LONGHORN_RUSTFS_STAGE_DIGEST": artifact,
+	}
+	getenv := func(key string) string { return env[key] }
+	input, err := authorizeRustFSStage(getenv)
+	want := rustFSStageInput{Source: runtime, DispatchSource: record.Source, AppliedDigest: artifact, Confirmation: record.Confirmation}
+	if err != nil || input != want {
+		t.Fatalf("the selected runtime was not bound to the exact dispatch and artifact: %v", err)
+	}
+	for _, key := range []string{"LONGHORN_RUSTFS_STAGE_SOURCE", "LONGHORN_RUSTFS_STAGE_DIGEST"} {
+		original := env[key]
+		env[key] = ""
+		if _, err := authorizeRustFSStage(getenv); err == nil {
+			t.Fatalf("RustFS staging can proceed without %s", key)
+		}
+		env[key] = original
+	}
+	env["LONGHORN_RUSTFS_STAGE_SOURCE"] = record.Source
+	if same, err := authorizeRustFSStage(getenv); err != nil || same.DispatchSource != "" || same.Source != record.Source {
+		t.Fatalf("same-source staging did not preserve the original journal shape: %v", err)
+	}
+}
+
+func TestRustFSStageRecoveryUsesThePriorDispatchSource(t *testing.T) {
+	old := rustFSStageFixture()
+	old.AttemptDispatchSource = strings.Repeat("d", 40)
+	next := old
+	next.Run, next.AttemptRun = "12345678902", "12345678902"
+	next.Source, next.AttemptSource = strings.Repeat("e", 40), strings.Repeat("e", 40)
+	next.AttemptDispatchSource = strings.Repeat("f", 40)
+	cm, err := old.object()
+	if err != nil {
+		t.Fatal(err)
+	}
+	valueObject(cm, "metadata")["uid"], valueObject(cm, "metadata")["resourceVersion"] = rustFSFixtureUID(11), "23"
+	for _, head := range []string{old.AttemptDispatchSource, old.AttemptSource} {
+		calledCurrentMain := false
+		fence := errors.New("fixture stops before a journal write")
+		c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+			switch {
+			case data == nil && program == "kubectl" && len(args) > 2 && args[2] == "get":
+				return json.Marshal(cm)
+			case data == nil && program == "gh" && slices.Equal(args, []string{"api", "repos/devantler-tech/platform/actions/runs/" + old.AttemptRun + "/attempts/1"}):
+				return json.Marshal(object{"status": "completed", "conclusion": "failure", "head_sha": head, "head_branch": "main",
+					"event": "workflow_dispatch", "run_attempt": 1, "path": ".github/workflows/prepare-longhorn-v2-node.yaml"})
+			case data == nil && program == "git" && len(args) > 0 && args[0] == "ls-remote":
+				calledCurrentMain = true
+				return nil, fence
+			default:
+				t.Fatalf("recovery bypassed the fixture's write fence: %s %v", program, args)
+				return nil, nil
+			}
+		}}
+		err := c.openRustFSStage(t.Context(), next, "prod-worker-1")
+		if err == nil || calledCurrentMain != (head == old.AttemptDispatchSource) {
+			t.Fatal("only the prior workflow's dispatch source may reach the next attempt's write fence")
+		}
 	}
 }
 
@@ -143,8 +242,13 @@ func TestRustFSStageDryRunRefusesAnInjectedSourceMount(t *testing.T) {
 			}
 			return json.Marshal(admitted)
 		}}
-		if err := c.verifyRustFSStageAdmission(t.Context(), record); (err != nil) != injected {
-			t.Fatalf("dry-run with injected=%t returned %v", injected, err)
+		err := c.verifyRustFSStageAdmission(t.Context(), record)
+		if injected {
+			if err == nil || !strings.Contains(err.Error(), "admission changed spec.volumes") {
+				t.Fatalf("expected the injected mount to be refused and identified: %v", err)
+			}
+		} else if err != nil {
+			t.Fatalf("the exact dry-run Pod must pass: %v", err)
 		}
 	}
 }

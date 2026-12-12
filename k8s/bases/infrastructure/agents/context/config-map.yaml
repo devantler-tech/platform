@@ -29,7 +29,10 @@ data:
       `-c http.extraHeader='Authorization: Basic kagent-credential-injected'`.
     - The platform cluster, read only: `kubectl` works as is. It reaches a
       read-only view that lets you get and list what the live-health check
-      reads, and refuses every write.
+      reads, and refuses every write. It also serves each role store's
+      recorded runs: `kubectl get --raw` on
+      `/api/v1/namespaces/agentic-engineer/services/<role>-lane-store-reader/proxy/runs/`,
+      where <role> is agentic-engineer or agent-improver.
     Only the hosts your Agent's egress policies name are reachable.
 
     The plugin is at /opt/agent-plugins/agentic-engineering, and the checkout's

@@ -15,7 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Velero's reader for its next backup location: one role, bound to one
+// Velero's reader for its `default` backup location: one role, bound to one
 // ServiceAccount in the velero namespace, reads the recovery bucket credential
 // and that location's repository password, through the namespace's own
 // SecretStore.
@@ -267,7 +267,7 @@ func openBaoKey(remoteKey any) string {
 // Every PushSecret production renders that writes under infrastructure/velero/
 // is create-only and leaves its value when removed, so nothing can replace a
 // repository password that backups were written with. Exactly one writes the
-// next location's password. A PushSecret that pushes with dataTo names its
+// `default` location's password. A PushSecret that pushes with dataTo names its
 // keys in a form this check does not read, so none may use it.
 func TestNothingReplacesAStoredVeleroRepositoryPassword(t *testing.T) {
 	writers, pushSecrets := 0, 0
@@ -304,5 +304,47 @@ func TestNothingReplacesAStoredVeleroRepositoryPassword(t *testing.T) {
 	}
 	if writers != 1 {
 		t.Fatalf("%d PushSecrets write %s, want 1", writers, veleroRepositoryKey)
+	}
+}
+
+// The shared seed policy reaches one Velero key: the repository password the
+// create-only PushSecret writes, with its metadata. It reaches no other key
+// under infrastructure/velero/, such as the earlier password at
+// infrastructure/velero/repo, so no seed can read or replace it.
+func TestSeedPolicyReachesOnlyTheVeleroRepositoryKey(t *testing.T) {
+	const seedPolicy = "vault-seed-write"
+	data := vaultConfigJob(t)
+	seed := heredoc(t, data, `(?ms)^ +bao policy write `+seedPolicy+` - <<'POLICY'\n(.*?)^ +POLICY\n`)
+	want := []string{"secret/data/" + veleroRepositoryKey, "secret/metadata/" + veleroRepositoryKey}
+	// A PushSecret creates, reads and updates both the value and its metadata.
+	for _, path := range want {
+		block := regexp.MustCompile(`path "` + regexp.QuoteMeta(path) + `" \{\s*capabilities = \[([^\]]*)\]`).FindStringSubmatch(seed)
+		if len(block) != 2 {
+			t.Fatalf("the seed policy must grant %s to the repository PushSecret", path)
+		}
+		for _, capability := range []string{"create", "update", "read"} {
+			if !strings.Contains(block[1], `"`+capability+`"`) {
+				t.Fatalf("the seed policy must keep %q on %s", capability, path)
+			}
+		}
+	}
+	grants, err := policyGrants(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for found := range grants {
+		if !strings.EqualFold(found.policy, seedPolicy) {
+			continue
+		}
+		seen++
+		for _, prefix := range []string{"secret/data/infrastructure/velero/", "secret/metadata/infrastructure/velero/"} {
+			if reachesUnder(found.path, prefix) && !slices.Contains(want, found.path) {
+				t.Errorf("the seed policy reaches Velero keys through %q", found.path)
+			}
+		}
+	}
+	if seen == 0 {
+		t.Fatal("the scan did not see the seed policy")
 	}
 }

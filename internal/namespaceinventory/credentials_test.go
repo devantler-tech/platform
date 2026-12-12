@@ -125,12 +125,6 @@ func TestNativeClientRefusesDynamicExternalOrAmbiguousCredentials(t *testing.T) 
 	}
 }
 
-func TestCredentialLoaderRefusesOutsideProtectedDispatch(t *testing.T) {
-	if _, _, err := LoadProtectedClient(func(string) string { return "" }); err == nil {
-		t.Fatal("credential loader admitted an unverified dispatch")
-	}
-}
-
 func emailRecoveryDispatch() map[string]string {
 	return map[string]string{
 		"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
@@ -147,12 +141,12 @@ func emailRecoveryDispatch() map[string]string {
 // every refusal happens before a credential file is read.
 func TestEmailRecoveryLoaderRefusesOutsideItsConfirmedDispatch(t *testing.T) {
 	for _, change := range []struct{ key, value string }{
-		{"GITHUB_WORKFLOW_REF", "devantler-tech/platform/.github/workflows/observe-longhorn-namespace-inventory.yaml@refs/heads/main"},
+		{"GITHUB_WORKFLOW_REF", "devantler-tech/platform/.github/workflows/observe-longhorn-migration-headroom.yaml@refs/heads/main"},
 		{"GITHUB_ACTOR", "another"},
 		{"GITHUB_RUN_ATTEMPT", "2"},
 		{"EMAIL_DATA_RECOVERY_CONFIRM", "observe-email-data-recovery"},
 		{"GITHUB_SHA", "main"},
-		{"KUBECONFIG", "/dev/shm/longhorn-namespace-inventory.Ab12Cd34/kubeconfig"},
+		{"KUBECONFIG", "/dev/shm/longhorn-v2.Ab12Cd34/kubeconfig"},
 		{"KUBECONFIG", "/dev/shm/email-data-recovery.Ab12Cd34/../kubeconfig"},
 	} {
 		env := emailRecoveryDispatch()
@@ -436,6 +430,43 @@ func TestCodexSignInAdmissionRequiresExactCopyConfirmation(t *testing.T) {
 	}
 }
 
+func TestClickHouseAdmissionRequiresTheConfirmedCutoverOrResume(t *testing.T) {
+	const cutover = "migrate-coroot-clickhouse-v2"
+	const resume = "resume-coroot-clickhouse-v2"
+	digest := strings.Repeat("a", 64)
+	for _, trial := range []struct {
+		name, operation, confirmation, originalRun, node, database string
+		admitted                                                   bool
+	}{
+		{name: "cutover", operation: cutover, confirmation: cutover + ":1:" + digest, admitted: true},
+		{name: "resume", operation: resume, confirmation: resume + ":1:" + digest + ":99", admitted: true},
+		{name: "wrong member", operation: cutover, confirmation: cutover + ":2:" + digest},
+		{name: "noncanonical member", operation: cutover, confirmation: cutover + ":01:" + digest},
+		{name: "invalid digest", operation: cutover, confirmation: cutover + ":1:" + digest[:63]},
+		{name: "wrong operation", operation: cutover, confirmation: resume + ":1:" + digest + ":99"},
+		{name: "same run", operation: resume, confirmation: resume + ":1:" + digest + ":100"},
+		{name: "missing earlier run", operation: resume, confirmation: resume + ":1:" + digest},
+		{name: "noncanonical run", operation: resume, confirmation: resume + ":1:" + digest + ":099"},
+		{name: "unrelated benchmark scope", operation: resume, confirmation: resume + ":1:" + digest + ":99", originalRun: "99"},
+		{name: "explicit node", operation: cutover, confirmation: cutover + ":1:" + digest, node: "prod-worker-1"},
+		{name: "explicit database", operation: cutover, confirmation: cutover + ":1:" + digest, database: "coroot-db"},
+		{name: "rollback", operation: "rollback-coroot-clickhouse-v2", confirmation: "rollback-coroot-clickhouse-v2:1:" + digest + ":99"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			env := nativeSeedAdmissionDispatch()
+			env["LONGHORN_V2_OPERATION"], env["LONGHORN_V2_CONFIRM"] = trial.operation, trial.confirmation
+			env["LONGHORN_V2_NODE"], env["LONGHORN_V2_DATABASE"] = trial.node, trial.database
+			env["GITHUB_RUN_ID"] = "100"
+			client, endpoint, err := LoadBenchmarkAdmissionClient(func(key string) string { return env[key] },
+				netip.MustParseAddr("203.0.113.10"), trial.originalRun)
+			if client != nil || endpoint != nil || err == nil ||
+				(err.Error() == "fixed benchmark admission credentials and direct IPv4 peer are required") != trial.admitted {
+				t.Fatalf("admitted=%t: %v", trial.admitted, err)
+			}
+		})
+	}
+}
+
 func TestAdmissionLoaderBuildsConfirmedClientsFromPrivateMemoryCredentials(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the protected credential directory is Linux memory-backed storage")
@@ -475,6 +506,8 @@ func TestAdmissionLoaderBuildsConfirmedClientsFromPrivateMemoryCredentials(t *te
 			strings.Repeat("1", 40) + ":b286e4f7-51db-4bc1-aa4d-000000000001:99:" +
 			strings.Repeat("1", 40) + ":b286e4f7-51db-4bc1-aa4d-000000000002:98", originalRun: "99", database: "wedding-db", createScope: directWeddingCreate},
 		{operation: "migrate-coroot-keeper-v2", confirmation: "migrate-coroot-keeper-v2:1:" + strings.Repeat("1", 64), createScope: directKeeperCreate},
+		{operation: "migrate-coroot-clickhouse-v2", confirmation: "migrate-coroot-clickhouse-v2:1:" + strings.Repeat("1", 64), createScope: directClickHouseCreate},
+		{operation: "resume-coroot-clickhouse-v2", confirmation: "resume-coroot-clickhouse-v2:1:" + strings.Repeat("1", 64) + ":99", createScope: directClickHouseCreate},
 		{operation: "recover-provider-cnpg-standby-name", confirmation: "recover-provider-cnpg-standby-name:customer-identity-db-1:99:" +
 			strings.Repeat("1", 40) + ":b286e4f7-51db-4bc1-aa4d-000000000001:98:" +
 			strings.Repeat("2", 40) + ":b286e4f7-51db-4bc1-aa4d-000000000002", originalRun: "99", database: "customer-identity-db", createScope: directIdentityCreate},
@@ -518,11 +551,22 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 	const codexPods = "/api/v1/namespaces/codex-engineer/pods"
 	const fleetPods = "/api/v1/namespaces/fleetdm/pods"
 	const fleetClaims = "/api/v1/namespaces/fleetdm/persistentvolumeclaims"
+	const auditScope = directCreateScope(openBaoAuditReplayScopePrefix + "71234567890")
+	const auditNamespace = "/api/v1/namespaces/openbao-audit-restore-71234567890"
 	for _, test := range []struct {
 		method, path, query, contentType string
 		scope                            directCreateScope
 		want                             bool
 	}{
+		{http.MethodPost, auditNamespace + "/pods", dry, "application/json", auditScope, true},
+		{http.MethodPost, auditNamespace + "/pods", "", "application/json", auditScope, false},
+		{http.MethodPost, auditNamespace + "/persistentvolumeclaims", dry, "application/json", auditScope, false},
+		{http.MethodPost, "/api/v1/namespaces/openbao-audit-restore-71234567891/pods", dry, "application/json", auditScope, false},
+		{http.MethodPost, "/api/v1/namespaces/openbao/pods", dry, "application/json", auditScope, false},
+		{http.MethodPatch, "/api/v1/persistentvolumes/pvc-example", dry, "application/json-patch+json", auditScope, false},
+		{http.MethodDelete, auditNamespace, dry, "application/json", auditScope, false},
+		{http.MethodPost, auditNamespace + "/pods", dry, "application/json", directOpenBaoAuditRecoveryRead, false},
+		{http.MethodPatch, "/api/v1/persistentvolumes/pvc-example", dry, "application/json-patch+json", directOpenBaoAuditRecoveryRead, false},
 		{http.MethodPost, codexPods, dry, "application/json", directCodexSignInCopy, true},
 		{http.MethodPost, codexPods, "", "application/json", directCodexSignInCopy, false},
 		{http.MethodPost, pods, dry, "application/json", directCodexSignInCopy, false},

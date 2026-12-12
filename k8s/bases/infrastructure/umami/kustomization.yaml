@@ -31,9 +31,6 @@ resources:
   - scaled-object.yaml
   - cilium-network-policy.yaml
   - pod-disruption-budget.yaml
-  - role-provision-tenants.yaml
-  - role-binding-provision-tenants.yaml
-  - lease-provision-tenants.yaml
   - job.yaml
   - cron-job.yaml
 replacements:

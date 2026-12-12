@@ -30,7 +30,7 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
-readonly drc_dir="${root_dir}/k8s/providers/hetzner/infrastructure/crossplane"
+readonly drc_dir="${root_dir}/k8s/bases/infrastructure/crossplane"
 readonly sc_path='.spec.deploymentTemplate.spec.template.spec.securityContext'
 
 # Crossplane's documented pod-level defaults, which declaring a securityContext

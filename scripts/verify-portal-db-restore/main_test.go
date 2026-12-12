@@ -326,14 +326,25 @@ func TestDispatchBoundary(t *testing.T) {
 // unproven backup reaching a restore, or a lost cleanup fails this test.
 func TestProofCleanupAcrossFailures(t *testing.T) {
 	phases := map[string]string{"": "", "empty-ledger": "", "backup-failed": "backup", "foreign-backup": "backup", "source-drift": "backup", "policy": "isolation-policy", "policy-missing": "isolation-policy", "policy-replaced": "isolation-policy", "policy-generation": "isolation-policy", "policy-changed": "isolation-policy", "foreign-secret": "credential", "secret": "credential", "store": "restore", "cluster": "restore", "wait": "restore", "rebound": "restore", "archive-stalled": "live-snapshot", "production-down": "isolation", "egress": "isolation", "inventory": "aggregates", "data": "aggregates", "cleanup": "cleanup"}
+	for _, failure := range []string{"lease-write", "lease-readback", "lease-source-drift"} {
+		phases[failure] = "work-lease-recovery"
+	}
+	phases["lease-source"] = "work-lease-source"
+	phases["lease-success"] = ""
 	for failure, phase := range phases {
 		t.Run(failure, func(t *testing.T) {
 			c, s := fixture(t)
 			objects := map[string]object{"business-site/clusters.postgresql.cnpg.io/business-site-portal-db": c, "business-site/objectstores.barmancloud.cnpg.io/business-site-portal-db": s, "business-site/secrets/" + credential: obj(t, `{"metadata":{"name":"business-site-portal-db-backup-r2"},"data":{"ACCESS_KEY_ID":"a2V5","SECRET_ACCESS_KEY":"c2VjcmV0","REGION":"YXV0bw=="}}`)}
 			created, deleted, polled, archiverReads, policyReads := false, false, 0, 0, 0
+			leaseReads, leaseWrites, leaseReadbacks := 0, 0, 0
 			live := inventory{Owner: "portal_migrator", Ledger: true, Applied: 24, Highest: 24, Tables: map[string]int64{"portal_schema_version": 24, "portal_sessions": 3}}
 			if failure == "empty-ledger" {
 				live = inventory{Owner: "portal_migrator", Tables: map[string]int64{}}
+			}
+			if strings.HasPrefix(failure, "lease-") {
+				live.Applied, live.Highest, live.Tables[ledgerTable] = 59, 59, 59
+				live.Tables["portal_work_lease_slot"] = 1
+				live.Tables["portal_work_leases"] = 2
 			}
 			k := client{ctx: context.Background(), command: func(_ context.Context, args []string, input []byte) ([]byte, error) {
 				if len(args) < 5 || strings.Join(args[:3], " ") != "--context admin@prod --request-timeout=30s" {
@@ -473,6 +484,43 @@ func TestProofCleanupAcrossFailures(t *testing.T) {
 						}
 						return []byte("000000010000000000000008\n"), nil
 					}
+					if strings.Contains(command, "public.portal_work_lease_slot") {
+						switch {
+						case ns == sourceNamespace:
+							leaseReads++
+							if created || args[1] != "business-site-portal-db-1" || !strings.Contains(command, "--command=BEGIN READ ONLY;") || strings.Contains(command, "UPDATE") {
+								t.Fatal("a read-only counter query must target the live primary before restoring")
+							}
+							if failure == "lease-source" {
+								return nil, nil
+							}
+							return []byte("42\n"), nil
+						case ns == "portal-db-restore-12345" && args[1] == "restore-1":
+							if !strings.Contains(command, "UPDATE") {
+								leaseReadbacks++
+								if leaseWrites != 1 || !strings.Contains(command, "NOT EXISTS") {
+									t.Fatal("readback must follow the write and verify that no lease is open")
+								}
+								if failure == "lease-readback" {
+									return []byte("41\n"), nil
+								}
+								if failure == "lease-source-drift" {
+									c["metadata"].(map[string]any)["generation"] = float64(3)
+								}
+								return []byte("42\n"), nil
+							}
+							leaseWrites++
+							if leaseReads != 1 || policyReads < 2 || !strings.Contains(command, "42") || !strings.Contains(command, "FOR UPDATE") {
+								t.Fatal("restore write must follow the source counter and isolation checks")
+							}
+							if failure == "lease-write" {
+								return nil, errors.New("restored migration state refused the update")
+							}
+							return nil, nil
+						default:
+							t.Fatal("work lease recovery targeted a different database")
+						}
+					}
 					if !strings.Contains(command, "--dbname=portal") || !strings.Contains(command, "--command=BEGIN READ ONLY;") {
 						t.Fatal("aggregate query must be read-only on the portal database")
 					}
@@ -517,6 +565,9 @@ func TestProofCleanupAcrossFailures(t *testing.T) {
 				if err != nil {
 					t.Fatalf("proof failed: %v", err)
 				}
+				if proof["workLeaseRecoveryVerified"] != (failure == "lease-success") {
+					t.Fatal("receipt did not distinguish verified worker recovery from an older schema")
+				}
 				for _, key := range []string{"backupTaken", "restoreCompleted", "isolationProven", "isolationPolicyVerified", "aggregatesMatched", "cleanupVerified"} {
 					if proof[key] != true {
 						t.Fatalf("receipt lacks %s", key)
@@ -535,8 +586,17 @@ func TestProofCleanupAcrossFailures(t *testing.T) {
 					t.Fatalf("failed proof misreported: %v", err)
 				}
 			}
+			if failure == "lease-success" && (leaseReads != 1 || leaseWrites != 1 || leaseReadbacks != 1) {
+				t.Fatal("lease recovery did not perform each of its three checks exactly once")
+			}
+			if failure == "lease-source" && (leaseWrites != 0 || leaseReadbacks != 0) {
+				t.Fatal("lease recovery continued without the source counter")
+			}
+			if failure == "lease-write" && leaseReadbacks != 0 {
+				t.Fatal("lease recovery continued after the write failed")
+			}
 			switch phase {
-			case "backup", "live-snapshot":
+			case "backup", "live-snapshot", "work-lease-source":
 				if created {
 					t.Fatal("an unproven backup or unarchived snapshot reached a restore")
 				}
@@ -547,6 +607,22 @@ func TestProofCleanupAcrossFailures(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPortalSQLRefusesWritesToTheLiveNamespace(t *testing.T) {
+	k := client{ctx: context.Background(), command: func(_ context.Context, args []string, _ []byte) ([]byte, error) {
+		t.Errorf("out-of-scope query reached the transport: %v", args)
+		return nil, nil
+	}}
+	for _, target := range [][2]string{
+		{sourceNamespace, "business-site-portal-db-1"},
+		{"foreign", "restore-1"},
+		{restorePrefix + "12345", "business-site-portal-db-1"},
+	} {
+		if _, err := k.portalSQL(target[0], target[1], "BEGIN READ ONLY; COMMIT; UPDATE public.portal_work_lease_slot SET issued_fence=42"); err == nil {
+			t.Errorf("out-of-scope write accepted for %q/%q", target[0], target[1])
+		}
 	}
 }
 

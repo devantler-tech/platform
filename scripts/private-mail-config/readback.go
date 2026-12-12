@@ -12,6 +12,8 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+
+	"github.com/devantler-tech/platform/internal/maildrift"
 )
 
 //go:embed inventory-request.json
@@ -116,7 +118,8 @@ func policyMatches(want, actual any, key string) bool {
 }
 
 type management struct {
-	client *http.Client
+	client                    *http.Client
+	checkExerciseRegistration bool
 	// user defaults to the recovery administrator the bootstrap starts.
 	url, user, password, apiKey string
 }
@@ -332,6 +335,14 @@ func (m management) verifyOperation(ctx context.Context, op operation, ids map[s
 		objects, err := m.objects(ctx, op.Object, keys, false)
 		if err != nil {
 			return err
+		}
+		if op.Object == "OAuthClient" && m.checkExerciseRegistration {
+			for _, object := range objects {
+				clientID, _ := object["clientId"].(string)
+				if maildrift.IsExerciseClient(clientID) {
+					return errExerciseRegistration
+				}
+			}
 		}
 		for ref, raw := range op.Value {
 			fields := publicPolicyFields(resolved(raw, ids).(map[string]any))

@@ -1,0 +1,19 @@
+# The customer's team, adopted by the id Umami gave it. Its login sees only this
+# team's website.
+apiVersion: umami.m.crossplane.io/v1alpha1
+kind: Team
+metadata:
+  name: ascoachingogvaner
+  namespace: umami
+  annotations:
+    crossplane.io/external-name: 78abc0b3-8265-4200-b2a3-ddc7ae531d79
+spec:
+  # Neither Create nor Delete. Umami picks a team's id itself, so a team the
+  # provider created could never carry the id above, and removing this object
+  # never deletes the team.
+  managementPolicies: [Observe, Update]
+  forProvider:
+    name: ascoachingogvaner
+  providerConfigRef:
+    kind: ProviderConfig
+    name: umami

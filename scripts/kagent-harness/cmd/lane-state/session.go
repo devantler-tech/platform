@@ -23,7 +23,8 @@ import (
 //     before the harness asked: the harness then stops the turn.
 //
 // An exit status of 0 is the only proof that what was asked was done.
-func runSession(ctx context.Context, _ []string, stdin io.Reader, stdout, _ io.Writer, workspace string) ([]byte, bool, error) {
+// A session leaves no record: kagent keeps its native harness's turns itself.
+func runSession(ctx context.Context, _ []string, stdin io.Reader, stdout, _ io.Writer, workspace string, _ *runRecord) ([]byte, bool, error) {
 	if _, err := fmt.Fprintln(stdout, workspace); err != nil {
 		return nil, false, err
 	}

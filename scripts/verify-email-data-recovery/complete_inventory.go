@@ -100,7 +100,7 @@ func (d *recoveryDriver) platformObject(ctx context.Context, b namespaceinventor
 	case "ServiceAccount/serviceaccounts":
 		return b.Name == "default", nil
 	case "ConfigMap/configmaps":
-		return b.Name == "kube-root-ca.crt" || b.Name == trustBundle, nil
+		return b.Name == "kube-root-ca.crt", nil
 	case "LimitRange/limitranges", "ResourceQuota/resourcequotas":
 		_, generated := generatedLimits[b.Kind+"/"+b.Name]
 		return generated, nil

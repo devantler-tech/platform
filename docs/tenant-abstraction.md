@@ -23,7 +23,7 @@ The platform has **already adopted KRO** to collapse that copy into one small ty
   `sops` field for compatibility. Omit it from Tenant manifests.
 - `k8s/bases/infrastructure/resource-graph-definitions/webapp/` defines the `WebApp` RGD (Deployment +
   Service + HTTPRoute, with replicas/probe/resource inputs) that composes onto a `Tenant` namespace.
-- `k8s/providers/docker/apps/tenant-ascoachingogvaner.yaml` and `.../web-app-wedding-app.yaml` are the
+- `k8s/providers/docker/apps/tenants/ascoachingogvaner/tenant.yaml` and `.../web-app-wedding-app.yaml` are the
   live tenant/app instances.
 
 Onboarding is now a ~5-line CR:
@@ -216,10 +216,10 @@ application.
 
 ### Public business-site configuration identity
 
-The maintained `vault-config` Job declares the `business-site` Kubernetes auth
-role for the same-named service account in only that namespace. Its sole token
-policy, `app-business-site-disclosure-readonly`, is a Crossplane `Policy` in
+The `business-site` Kubernetes auth role, a Crossplane `AuthBackendRole` in
 [`k8s/providers/hetzner/apps/openbao/`](../k8s/providers/hetzner/apps/openbao/),
+binds the same-named service account in only that namespace. Its sole token
+policy, `app-business-site-disclosure-readonly`, is a Crossplane `Policy` there,
 like the other business-site reader policies. It
 reads five exact KV-v2 entries through the source-owned SecretStore: the
 public disclosure, the platform-written SES SMTP credential, the portal's

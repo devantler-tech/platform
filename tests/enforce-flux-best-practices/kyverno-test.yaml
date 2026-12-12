@@ -21,6 +21,7 @@ results:
     resources:
       - tenant/ks-compliant
       - flux-system/platform-health
+      - flux-system/apps-platform-health
     kind: Kustomization
     result: pass
   - policy: enforce-flux-best-practices

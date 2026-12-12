@@ -17,9 +17,12 @@
 #   - any other path: the bucket has a credential of its own, which a fresh
 #     vault does not hold, so it comes from the GitHub prod environment.
 # Either way it is checked, written to recovery/r2-credential with the root
-# token the vault-config Job stored, read back and compared, and External
-# Secrets is asked to sync again. The restore that follows resets the fresh
-# vault, so the write does not outlive the rebuild.
+# token held in openbao-unseal, read back and compared, and External Secrets is
+# asked to sync again. A rebuild that restores runs it twice: on the fresh
+# vault, so the snapshot can be fetched, and again on the restored vault, whose
+# copy is the one from the snapshot's time and could predate a rotation. A
+# rebuild without a restore runs it once, last, on the new vault that stays.
+# Velero's backup location reads the key too.
 #
 # Usage: seed-openbao-recovery-credential.sh <work dir>
 #   The work dir is a private tmpfs directory the caller removes. It reads:
@@ -156,5 +159,5 @@ rm -f "$work/body.json" "$work/response.json"
 
 stage=resync
 kubectl -n openbao --request-timeout=25s annotate externalsecret vault-snapshot-r2 \
-  "force-sync=$(date -u +%Y-%m-%dT%H:%M:%SZ)" --overwrite >/dev/null 2>&1 || fail
+  "force-sync=$(date -u +%Y-%m-%dT%H:%M:%SZ)" --overwrite --field-manager=dr-resync >/dev/null 2>&1 || fail
 printf 'OPENBAO_RECOVERY_CREDENTIAL=SEEDED path=%s source=%s\n' "$key" "$source"

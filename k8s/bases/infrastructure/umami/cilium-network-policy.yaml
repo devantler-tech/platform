@@ -34,6 +34,16 @@ spec:
         - ports:
             - port: "3000"
               protocol: TCP
+    # devantler-tech-provider-umami manages Umami's teams, websites and
+    # logins through its API (monorepo#5328). Only that provider's pods.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: crossplane-system
+            pkg.crossplane.io/provider: devantler-tech-provider-umami
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP
     # Intra-namespace (Umami -> DB, CNPG replication)
     - fromEndpoints:
         - matchLabels:

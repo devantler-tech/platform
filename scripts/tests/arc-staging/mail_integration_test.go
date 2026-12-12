@@ -85,7 +85,7 @@ func TestPrivateMailCredentialsHaveExactSeedAndReadAuthorization(t *testing.T) {
 	}
 	// The relay credential follows its AccessKey, so it replaces rather than
 	// seeds, and it writes only the username and SMTP password of that one key.
-	relay := readYAML(t, "k8s/providers/hetzner/apps/aws/push-secret-email-smtp.yaml")
+	relay := readYAML(t, "k8s/bases/infrastructure/tenants/aws/push-secret-email-smtp.yaml")
 	equal(t, mailField[string](t, relay, "metadata", "namespace"), "aws")
 	equal(t, mailField[string](t, relay, "spec", "selector", "secret", "name"), "email-smtp-credentials")
 	equal(t, mailField[string](t, relay, "spec", "updatePolicy"), "Replace")

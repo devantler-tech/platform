@@ -14,9 +14,10 @@
 # when it differs from the last one it took, which it records in /data, out of
 # the runs' reach: a restart never puts back a copy a run has already spent.
 # Reloader restarts the store when the sign-in changes, which also releases a
-# run's lease. It does not for the first one, whose Secret is new: the store is
-# restarted by hand then (README.md). Until a sign-in is stored there is nothing
-# to restore, and every run of the subscription's Agents fails before Codex starts.
+# run's lease. It does not when the Secret is new (the first sign-in, or the
+# first after it was ended): the store is restarted by hand then (README.md).
+# Until a sign-in is stored there is nothing to restore, and every run of the
+# subscription's Agents fails before Codex starts.
 #
 # One replica on a ReadWriteOnce volume.
 apiVersion: apps/v1

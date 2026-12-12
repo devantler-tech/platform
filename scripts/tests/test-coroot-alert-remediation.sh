@@ -11,7 +11,7 @@ readonly coroot="${root_dir}/k8s/bases/infrastructure/coroot/coroot.yaml"
 readonly coroot_patch="${root_dir}/k8s/providers/hetzner/infrastructure/coroot/patches/enable-ha.yaml"
 readonly coroot_db="${root_dir}/k8s/providers/hetzner/infrastructure/coroot/cluster.yaml"
 readonly vault_snapshot="${root_dir}/k8s/bases/infrastructure/openbao/backup/cron-job.yaml"
-readonly heartbeat="${CLUSTER_HEARTBEAT_MANIFEST:-${root_dir}/k8s/bases/infrastructure/controllers/coroot/cron-job.yaml}"
+readonly heartbeat="${CLUSTER_HEARTBEAT_MANIFEST:-${root_dir}/k8s/providers/hetzner/apps/healthchecks/cron-job.yaml}"
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2

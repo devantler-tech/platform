@@ -163,6 +163,7 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 	if err != nil {
 		return fmt.Errorf("initial inventory: %w", errConfiguration)
 	}
+	creatingMaintainer := v.accountIDs[v.Maintainer] == ""
 	plan, err := render(v)
 	if err != nil || os.WriteFile(planPath, plan, 0600) != nil {
 		return errConfiguration
@@ -205,9 +206,35 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 	if err != nil || validateInventoryFor(inventory, v.RuntimeVersion) != nil || validateRecipientOwnership(inventory, v) != nil {
 		return errConfiguration
 	}
+	// The initial plan denies every upload when there is no verified account ID.
+	// Bind the newly created maintainer before the first normal server starts.
+	if creatingMaintainer {
+		accounts, _, err := managedAccountIDs(inventory, v)
+		if err != nil || m.bindMaintainerUpload(ctx, accounts[v.Maintainer]) != nil {
+			return fmt.Errorf("maintainer upload readback: %w", errConfiguration)
+		}
+	}
 	// A successful configuration cannot mask an early child exit or a forced
 	// kill. A clean, bounded shutdown is the final promotion barrier.
 	return stop()
+}
+
+func (m management) bindMaintainerUpload(ctx context.Context, id string) error {
+	if !jmapIDPattern.MatchString(id) {
+		return errConfiguration
+	}
+	fields := map[string]any{"allowedEndpoints": uploadRule(id)}
+	result, err := m.call(ctx, "Http", "set", map[string]any{
+		"update": map[string]any{"singleton": fields},
+	})
+	if err != nil {
+		return err
+	}
+	updated, ok := result["updated"].(map[string]any)
+	if _, present := updated["singleton"]; !ok || !present || len(updated) != 1 || result["notUpdated"] != nil {
+		return errConfiguration
+	}
+	return m.verifyOperation(ctx, operation{Type: "update", Object: "Http", Value: fields}, nil)
 }
 
 func recoveryManagement(url, password string) management {

@@ -31,7 +31,8 @@ WORKDIR /src
 COPY cmd/lane-state/ ./lane-state/
 RUN CGO_ENABLED=0 go build -trimpath -o /lane-state \
     ./lane-state/archive.go ./lane-state/bindings.go ./lane-state/codex.go \
-    ./lane-state/main.go ./lane-state/session.go ./lane-state/signin.go ./lane-state/store.go
+    ./lane-state/main.go ./lane-state/record.go ./lane-state/session.go ./lane-state/signin.go \
+    ./lane-state/store.go
 
 FROM go AS kagent-source
 
@@ -63,14 +64,14 @@ RUN git -C /upstream apply --whitespace=error-all /tmp/native-lane.patch && \
 
 # ksail and the Flux CLI from their own release images, pinned by digest;
 # Renovate moves them. Both binaries are static, so they run on Alpine.
-FROM ghcr.io/devantler-tech/ksail:v7.217.15@sha256:216578c950877d88fb55ea27d22d712af0ba4ae83f3496465ba06df9f7c886c7 AS ksail
+FROM ghcr.io/devantler-tech/ksail:v7.217.33@sha256:c8f7988090decfde99eec9a1526f67e6222ccaae515f6aa2af96ce1bdbd874f5 AS ksail
 FROM ghcr.io/fluxcd/flux-cli:v2.10.1@sha256:0253c5c82a8d98858f33dfe722afdfde83aa17dce05571f5846c26ea40d71b50 AS flux
 
 # The plugin, fetched by its exact commit. Renovate moves the commit to the
 # head of agent-plugins' main (.github/renovate.json), which only reviewed pull
 # requests reach.
 FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2 AS plugin
-ARG AGENT_PLUGINS_COMMIT=c814a8bb2db540e8d94105bdb0cbde0334dffdc9
+ARG AGENT_PLUGINS_COMMIT=aa16d25028cf1427b498d700218707b25fd9788a
 COPY --chmod=0444 agent-plugin.json /tmp/agent-plugin.json
 USER 0
 # hadolint ignore=DL3018

@@ -795,3 +795,33 @@ spec:
   containers:
     - name: verify
       image: busybox:1.37
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: compare-audit
+  namespace: openbao-audit-restore-12345678901
+  labels:
+    storage.platform.devantler.tech/openbao-audit-restore: "12345678901"
+    velero.io/exclude-from-backup: "true"
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: verify
+      image: busybox:1.37
+      volumeMounts:
+        - name: original
+          mountPath: /audit-original
+          readOnly: true
+        - name: restored
+          mountPath: /audit-restored
+          readOnly: true
+  volumes:
+    - name: original
+      persistentVolumeClaim:
+        claimName: original-audit
+        readOnly: true
+    - name: restored
+      persistentVolumeClaim:
+        claimName: restored-audit
+        readOnly: true

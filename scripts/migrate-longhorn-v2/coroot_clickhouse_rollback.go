@@ -7,9 +7,9 @@ import (
 	"time"
 )
 
-func rollBackCorootClickHouseBeforeClaimRelease(ctx context.Context, c client, run, source, prior string, ordinal int,
-	confirmation string) (corootClickHouseCutoverRecord, error) {
-	j, err := bindInterruptedClickHouseCutover(ctx, c, run, source, prior, ordinal, confirmation, true)
+func rollBackCorootClickHouseBeforeClaimRelease(ctx context.Context, c client, run string,
+	input corootClickHouseCutoverInput) (corootClickHouseCutoverRecord, error) {
+	j, err := bindInterruptedClickHouseCutover(ctx, c, run, input, true)
 	if err != nil {
 		return j.record, err
 	}

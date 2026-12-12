@@ -298,8 +298,8 @@ while [ "${lane_left}" -gt 0 ]; do
   esac
   case "${lane_arg}" in
     --plugin-dir)
-      # The checked native path is added once below. The unbound legacy canary
-      # retains the controller's default paths.
+      # The checked native path is added once below. An Agent bound to no
+      # role keeps the controller's default paths.
       if [ "${lane_native_plugin}" = 0 ] && [ -z "${lane_role}" ]; then
         set -- "$@" "${lane_arg}" "${lane_value}"
       fi

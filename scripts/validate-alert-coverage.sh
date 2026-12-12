@@ -36,6 +36,7 @@ readonly LAYERS=(
   "k8s/providers/hetzner/bootstrap"
   "k8s/providers/hetzner/infrastructure/controllers"
   "k8s/providers/hetzner/infrastructure"
+  "k8s/providers/hetzner/infrastructure/tenants"
   "k8s/providers/hetzner/apps"
 )
 

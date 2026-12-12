@@ -95,8 +95,7 @@ unknown policies or changed specs retain the namespace and recovery key.
 It also recognizes what the platform adds to every namespace: Kyverno's
 `default-limitrange` and `default-resourcequota`, bound by their generate
 labels to the created namespace UID and to the `add-default-limitrange` and
-`add-ns-quota` rules, and trust-manager's `cloudflare-origin-ca` ConfigMap,
-bound to its controlling Bundle's UID with its single CA key.
+`add-ns-quota` rules.
 
 Before every disposal step that could remove the namespace, the driver also
 reads its complete inventory: every namespaced, deletable resource of every

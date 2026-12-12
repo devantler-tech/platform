@@ -21,7 +21,7 @@ bash tests/testkube/install-runner.sh "$KUBE_CONTEXT" 2>&1 | tee "$results/runne
 kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" label namespace testkube \
   pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=latest --overwrite
 kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" --namespace testkube \
-  apply -k k8s/bases/tests/data-product
+  apply -k k8s/bases/apps/tests/data-product
 
 testkube run testworkflow platform-data-product-e2e --namespace testkube --watch --tag "git-sha=$GITHUB_SHA" \
   --config "revision=$GITHUB_SHA" --config "domain=$domain" \

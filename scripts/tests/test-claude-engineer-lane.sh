@@ -135,7 +135,7 @@ shared Harness claude-api | holds 'the API harness is not the native one on its 
   }' --argjson bindings "${api_bindings}"
 shared ModelConfig claude-api | holds 'the API model is not the approved one behind its proxy, with a key that is none' '.spec == {
   provider:"Anthropic", model:"claude-opus-5-5", apiKeySecret:"model-placeholder", apiKeySecretKey:"api-key",
-  anthropic:{baseUrl:"http://anthropic-proxy.kagent-credentials.svc.cluster.local:8080"}}'
+  anthropic:{baseUrl:"http://model-proxy.kagent-credentials.svc.cluster.local:8081"}}'
 openai_plugins="$(shared AgentTemplate openai-api | jq -c '.spec.plugins')"
 # shellcheck disable=SC2016 # $-names are jq arguments.
 shared AgentTemplate claude-api | holds 'the API template uses another model, context or plugin package than the roles need' '
@@ -248,15 +248,17 @@ for role in agentic-engineer agent-improver; do
     jq -se --arg state "${state_store}" '
       {"app.kubernetes.io/name":$state} as $labels |
       [{ports:[{port:"8080",protocol:"TCP"}]}] as $port |
+      [{ports:[{port:"8081",protocol:"TCP"}]}] as $reader |
       length == 2 and
       any(.[]; .metadata.namespace == "agentic-engineer" and
         .spec.endpointSelector.matchLabels == $labels and
         .spec.enableDefaultDeny == {ingress:true,egress:true} and (.spec | has("egress") | not) and
         .spec.egressDeny == [{toEntities:["all"]}] and
-        .spec.ingress == [{fromEndpoints:[{matchLabels:{"k8s:io.kubernetes.pod.namespace":"ate-system",app:"atenet-egress"}}],toPorts:$port}]) and
+        .spec.ingress == [{fromEndpoints:[{matchLabels:{"k8s:io.kubernetes.pod.namespace":"ate-system",app:"atenet-egress"}}],toPorts:$port},
+          {fromEntities:["kube-apiserver","remote-node","host"],toPorts:$reader}]) and
       any(.[]; .metadata.namespace == "ate-system" and .spec.endpointSelector.matchLabels == {app:"atenet-egress"} and
         .spec.egress == [{toEndpoints:[{matchLabels:($labels+{"k8s:io.kubernetes.pod.namespace":"agentic-engineer"})}],toPorts:$port}])
-    ' >/dev/null || fail "${role} is reachable outside the gateway's dedicated route"
+    ' >/dev/null || fail "${role} is reachable outside the gateway's dedicated route and the API server's view of its runs"
 done
 # What production applies: the lane is in its layer, the gateway may reach the store, and no other egress
 # policy covers it. An origin is a whole host, or starts with one wildcard label.

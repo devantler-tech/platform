@@ -1,0 +1,18 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - service-account.yaml
+  - role.yaml
+  - role-binding.yaml
+  - network-policy.yaml
+  - secret-store.yaml
+  - external-secret.yaml
+  - cluster-provider-config.yaml
+  - oci-repository.yaml
+  - flux-kustomization.yaml
+
+# Retain live resources until the infrastructure tenant stage adopts them (#7025).
+commonAnnotations:
+  kustomize.toolkit.fluxcd.io/prune: disabled

@@ -31,8 +31,8 @@ readonly digest="$1"
 
 readonly kubectl_bin="${KUBECTL:-kubectl}"
 readonly revision="latest@${digest}"
-# The root sync and the four layers it composes (k8s/clusters/base).
-readonly layers_json='["flux-system","bootstrap","infrastructure-controllers","infrastructure","apps"]'
+# The root sync and the layers it composes (k8s/clusters/base).
+readonly layers_json='["flux-system","bootstrap","infrastructure-controllers","infrastructure","infrastructure-tenants","apps"]'
 
 if ! events="$("${kubectl_bin}" --context admin@prod -n flux-system get events \
   --field-selector involvedObject.kind=Kustomization -o json)"; then

@@ -1,0 +1,16 @@
+# Grants the observability check read-only access to Velero Backup objects.
+# The cross-namespace subject is explicit and singular.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: velero-backup-result-alert
+  namespace: velero
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: velero-backup-result-alert
+subjects:
+  - kind: ServiceAccount
+    name: velero-backup-result-alert
+    namespace: observability

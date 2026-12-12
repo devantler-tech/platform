@@ -23,6 +23,7 @@ var layers = []string{
 	"k8s/providers/hetzner/bootstrap",
 	"k8s/providers/hetzner/infrastructure/controllers",
 	"k8s/providers/hetzner/infrastructure",
+	"k8s/providers/hetzner/infrastructure/tenants",
 	"k8s/providers/hetzner/apps",
 }
 
@@ -48,20 +49,19 @@ func TestValidWildcardAlertCoversEveryRenderedNamespace(t *testing.T) {
 }
 
 func TestMissingLayerFailsClosedInsteadOfBeingSkipped(t *testing.T) {
-	fixture := newValidatorFixture(t)
-	missingLayer := layers[len(layers)-1]
-	if err := os.Remove(filepath.Join(fixture.workspace, missingLayer, "kustomization.yaml")); err != nil {
-		t.Fatalf("remove missing-layer fixture: %v", err)
-	}
+	for _, missingLayer := range layers {
+		t.Run(filepath.Base(missingLayer), func(t *testing.T) {
+			fixture := newValidatorFixture(t)
+			if err := os.Remove(filepath.Join(fixture.workspace, missingLayer, "kustomization.yaml")); err != nil {
+				t.Fatalf("remove missing-layer fixture: %v", err)
+			}
 
-	result := fixture.runValidator(t, nil)
-	output := result.stdout + result.stderr
-
-	if result.exitCode == 0 {
-		t.Fatalf("validator unexpectedly succeeded; output = %q", output)
-	}
-	if !strings.Contains(output, missingLayer) {
-		t.Fatalf("validator output = %q, want missing layer %q", output, missingLayer)
+			result := fixture.runValidator(t, nil)
+			output := result.stdout + result.stderr
+			if result.exitCode == 0 || !strings.Contains(output, missingLayer) {
+				t.Fatalf("validator exit code = %d, output = %q, want failure identifying %q", result.exitCode, output, missingLayer)
+			}
+		})
 	}
 }
 

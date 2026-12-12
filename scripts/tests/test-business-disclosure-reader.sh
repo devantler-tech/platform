@@ -103,7 +103,8 @@ for change in \
   fi
 done
 
-kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps/business-site" |
+rendered_apps="$(kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps")"
+printf '%s\n' "${rendered_apps}" |
   yq -o=json -I=0 '.' |
   jq -es --arg account business-site-stalwart-calendar '
     def resource($kind; $name):
@@ -138,7 +139,7 @@ valid_policy() {
 }
 
 valid_role "${role}" || fail 'role must bind one exact identity and one read-only policy with a bounded lifetime'
-valid_policy "${policy}" || fail 'policy must read only the selected disclosure, mail, billing and Google calendar entries'
+valid_policy "${policy}" || fail 'policy must read only the selected disclosure, mail, billing, company checkout and Google calendar entries'
 
 for kind in role policy; do
   if [ "${kind}" = role ]; then value="${role}"; else value="${policy}"; fi
@@ -177,6 +178,9 @@ for change in \
   '.path["secret/data/apps/business-site/numina"].capabilities += ["update"]' \
   '.path["secret/data/apps/business-site/stripe"].capabilities += ["create"]' \
   '.path["secret/metadata/apps/business-site/stripe"] = {"capabilities": ["read", "list"]}' \
+  '.path["secret/data/apps/business-site/stripe-test"].capabilities += ["update"]' \
+  '.path["secret/metadata/apps/business-site/stripe-test"] = {"capabilities": ["list"]}' \
+  'del(.path["secret/data/apps/business-site/stripe-test"])' \
   '.path["secret/data/apps/business-site/portal-calendar-google"].capabilities += ["update"]' \
   '.path["secret/metadata/apps/business-site/portal-calendar-google"] = {"capabilities": ["list"]}' \
   'del(.path["secret/data/apps/business-site/portal-calendar-google"])' \
@@ -234,7 +238,7 @@ for change in \
   fi
 done
 
-kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps/business-site" |
+printf '%s\n' "${rendered_apps}" |
   yq -o=json -I=0 '.' |
   jq -es '
     def resource($kind; $name):
@@ -298,7 +302,7 @@ kubectl kustomize "${root_dir}/k8s/clusters/prod" |
         .current==$cnpg_ready))
   ' >/dev/null || fail 'the production apps layer must verify CNPG readiness and the retired migration root must be absent'
 
-kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps" |
+printf '%s\n' "${rendered_apps}" |
   yq -o=json -I=0 'select(.metadata.namespace == "business-site-dev")' |
   jq -es '
     def spec($kind; $name):
@@ -323,7 +327,7 @@ kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps" |
       and .metadata.name!="business-site-dev-migration" and .metadata.name!="business-site-dev-migration-network")
   ' >/dev/null || fail 'the preview database and projected inputs must stay isolated'
 
-kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps" |
+printf '%s\n' "${rendered_apps}" |
   yq -o=json -I=0 '.' |
   jq -es '
     def resource($namespace; $kind; $name):

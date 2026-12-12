@@ -1,0 +1,15 @@
+# Connects devantler-tech-provider-umami to Umami. Only resources in this
+# namespace can use it: a namespaced ProviderConfig reads a Secret in its own
+# namespace only, and every Umami resource sets providerConfigRef to it.
+apiVersion: umami.m.crossplane.io/v1alpha1
+kind: ProviderConfig
+metadata:
+  name: umami
+  namespace: umami
+spec:
+  credentials:
+    source: Secret
+    secretRef:
+      name: umami-provider-credentials
+      namespace: umami
+      key: credentials
