@@ -16,6 +16,14 @@ name: Verify Paired Portal Restore Fixture
         description: "Full signed source commit of that release"
         required: true
         type: string
+      removal_journal_bucket_scope:
+        description: "SHA-256 of the approved rehearsal account/bucket, to include the removal replay"
+        required: false
+        type: string
+      removal_journal_control_scope:
+        description: "SHA-256 of the approved existing control account/bucket in the same EU account"
+        required: false
+        type: string
 
 permissions: {}
 concurrency:
@@ -41,9 +49,15 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.release_version }}
           RELEASE_SOURCE: ${{ inputs.release_source }}
+          JOURNAL_BUCKET_SCOPE: ${{ inputs.removal_journal_bucket_scope }}
+          JOURNAL_CONTROL_SCOPE: ${{ inputs.removal_journal_control_scope }}
         run: |
           set -euo pipefail
           [[ ${GITHUB_RUN_ATTEMPT} == 1 && ${RELEASE_VERSION} =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ && ${RELEASE_SOURCE} =~ ^[0-9a-f]{40}$ ]]
+          if [[ -n ${JOURNAL_BUCKET_SCOPE} || -n ${JOURNAL_CONTROL_SCOPE} ]]; then
+            [[ ${JOURNAL_BUCKET_SCOPE} =~ ^[0-9a-f]{64}$ && ${JOURNAL_CONTROL_SCOPE} =~ ^[0-9a-f]{64}$ ]]
+            [[ ${JOURNAL_BUCKET_SCOPE} != "${JOURNAL_CONTROL_SCOPE}" ]]
+          fi
 
       - name: Checkout the protected source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -101,6 +115,16 @@ jobs:
         env:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
         run: ./scripts/use-prod-stable-api-endpoint.sh
+
+      - name: Check the approved removal journal before starting the restore
+        if: ${{ inputs.removal_journal_bucket_scope != '' }}
+        shell: bash
+        env:
+          PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE: ${{ inputs.removal_journal_bucket_scope }}
+          PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE: ${{ inputs.removal_journal_control_scope }}
+        run: |
+          set -euo pipefail
+          "${RUNNER_TEMP}/verify-paired-fixture" --verify-paired-fixture-journal-custody
 
       - name: Record a cleanup marker before requesting the namespace
         id: cleanup
@@ -239,6 +263,49 @@ jobs:
             "${RUNNER_TEMP}/verify-paired-fixture" --verify-paired-fixture-entry-hold >"${RUNNER_TEMP}/paired-fixture-entry-hold.json"
           jq -e '.fixtureIngressDenied == true' "${RUNNER_TEMP}/paired-fixture-entry-hold.json" >/dev/null
 
+      - name: Seed the fictional removal and verify sign-in after replay
+        if: ${{ inputs.removal_journal_bucket_scope != '' }}
+        shell: bash
+        env:
+          PORTAL_PAIRED_NAMESPACE_UID: ${{ steps.namespace.outputs.uid }}
+          PORTAL_PAIRED_RELEASE_VERSION: ${{ inputs.release_version }}
+          PORTAL_PAIRED_RELEASE_SOURCE: ${{ inputs.release_source }}
+          PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE: ${{ inputs.removal_journal_bucket_scope }}
+          PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE: ${{ inputs.removal_journal_control_scope }}
+          DOCKER_CONFIG: ${{ runner.temp }}/paired-registry
+        run: |
+          set -euo pipefail
+          umask 077
+          verifier="${RUNNER_TEMP}/verify-paired-fixture"
+          writer="${RUNNER_TEMP}/paired-fixture-journal-writer.json"
+          scope=$("$verifier" --prepare-paired-fixture-journal <"${RUNNER_TEMP}/paired-fixture-import.json" |
+            jq -er '.journalScopeSha256 | select(test("^[0-9a-f]{64}$"))')
+          trap 'rm -f -- "$writer"' EXIT
+          image=$(jq -er '.image | select(test("^ghcr[.]io/devantler-tech/business-site@sha256:[0-9a-f]{64}$"))' \
+            "${RUNNER_TEMP}/paired-publication.json")
+          docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --user "$(id -u):$(id -g)" \
+            --mount "type=bind,src=$writer,dst=/run/fixture-journal.json,readonly" \
+            "$image" --seed-paired-removal-fixture-projection=/run/fixture-journal.json
+          rm -f -- "$writer"
+          trap - EXIT
+          jq -n --slurpfile imported "${RUNNER_TEMP}/paired-fixture-import.json" --arg scope "$scope" \
+            '{import: $imported[0], journalScopeSha256: $scope}' |
+            "$verifier" --verify-paired-fixture-journal-reader
+          jq -n --slurpfile imported "${RUNNER_TEMP}/paired-fixture-import.json" \
+            --slurpfile identity "${RUNNER_TEMP}/paired-fixture-identity.json" \
+            --slurpfile broker "${RUNNER_TEMP}/paired-fixture-broker.json" \
+            --slurpfile gateway "${RUNNER_TEMP}/paired-fixture-gateway.json" \
+            --slurpfile guard "${RUNNER_TEMP}/paired-fixture-guard.json" \
+            --slurpfile held "${RUNNER_TEMP}/paired-fixture-entry-hold.json" --arg scope "$scope" \
+            '{entry: {import: $imported[0], identity: $identity[0], broker: $broker[0], gateway: $gateway[0]},
+              guard: $guard[0], probePolicyUid: $held[0].probePolicyUid, journalScopeSha256: $scope}' |
+            "$verifier" --rehearse-paired-fixture-removal >"${RUNNER_TEMP}/paired-fixture-removal-proof.json"
+          jq -e --arg run "$GITHUB_RUN_ID" --arg source "$GITHUB_SHA" \
+            '.run == $run and .source == $source and .removedRejected == true and
+             .controlWorkspace == "fictional-shared" and .operatorAccessDenied == true and .resealed == true and
+             (.replayReceipt | test("^[0-9a-f]{64}$"))' "${RUNNER_TEMP}/paired-fixture-removal-proof.json" >/dev/null
+
       - name: Verify temporary namespace, reader and volume cleanup
         if: ${{ always() && steps.cleanup.outputs.marker != '' && steps.namespace.outcome != 'skipped' }}
         shell: bash
@@ -254,6 +321,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          rm -f -- "${RUNNER_TEMP}/paired-fixture-journal.json" "${RUNNER_TEMP}/paired-fixture-journal-writer.json" \
+            "${RUNNER_TEMP}/paired-fixture-journal-control.json"
           rm -rf -- "${RUNNER_TEMP}/paired-fixture-archives"
 
       - name: Record the isolated fixture result
@@ -262,3 +331,7 @@ jobs:
           set -euo pipefail
           jq -r '"Verified portal image: " + .image' "${RUNNER_TEMP}/paired-publication.json" >>"${GITHUB_STEP_SUMMARY}"
           printf '\nBoth fictional backups were restored behind the hold. The restored workloads passed readiness, Cilium confirmed denied ingress on all three sign-in listeners, and temporary resources were removed.\n' >>"${GITHUB_STEP_SUMMARY}"
+          if [[ -f "${RUNNER_TEMP}/paired-fixture-removal-proof.json" ]]; then
+            printf '\nThe rehearsal reader could read the fictional journal. R2 denied writes to that journal and reads from the separately approved control bucket.\n' >>"${GITHUB_STEP_SUMMARY}"
+            printf '\nThe restored removed customer was denied. The control customer opened their own workspace, and the isolated sign-in paths were resealed.\n' >>"${GITHUB_STEP_SUMMARY}"
+          fi
