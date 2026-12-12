@@ -36,6 +36,32 @@ func corootApplicationShutdownProtected(pod object) bool {
 	return len(finalizers) == 1 && finalizers[0] == corootApplicationShutdownFinalizer
 }
 
+func armCorootApplicationShutdown(ctx context.Context, c client, source string, member corootApplicationMember,
+	process corootClickHouseProcess) error {
+	if c.context != "admin@prod" {
+		return errCorootApplicationShutdown
+	}
+	pod, err := c.get(ctx, "pod", corootApplicationNamespace, member.Pod.Name, false)
+	if err != nil {
+		return err
+	}
+	current, ok := corootApplicationProcess(pod, member)
+	if !ok || process != current || value(pod, "metadata", "deletionTimestamp") != nil {
+		return errCorootApplicationShutdown
+	}
+	if corootApplicationShutdownProtected(pod) {
+		return nil
+	}
+	if value(pod, "metadata", "finalizers") != nil {
+		return errCorootApplicationShutdown
+	}
+	if err := sourceCurrent(ctx, c.run, source); err != nil {
+		return err
+	}
+	return c.patch(ctx, "pod", corootApplicationNamespace, pod,
+		object{"op": "add", "path": "/metadata/finalizers", "value": []any{corootApplicationShutdownFinalizer}})
+}
+
 func corootApplicationEviction(pod object, member corootApplicationMember, previous corootClickHouseProcess) (object, error) {
 	current, ok := corootApplicationProcess(pod, member)
 	version := text(pod, "metadata", "resourceVersion")
