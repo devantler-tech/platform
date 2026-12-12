@@ -302,7 +302,7 @@ for cohort in "${cohorts[@]}"; do
 
   while IFS=$'\t' read -r version kind namespace name desired_protection; do
     case "${cohort}" in
-      kagent-crds|substrate-crds)
+      kagent-crds | substrate-crds)
         # The controllers aggregate supplies this annotation to both CRD bundles.
         desired_protection=disabled
         ;;
