@@ -21,7 +21,7 @@ func authorizeFleetDMTemplateHandback(getenv func(string) string) (string, error
 }
 
 func fleetDMTemplateHandbackChanges(release object, record fleetDMTemplateAdoptionRecord) ([]object, error) {
-	if !record.activeV2HelmRelease(release) {
+	if !record.activeV2HelmRelease(release) || value(release, "metadata", "labels", fleetDMFluxReconcile) != nil {
 		return nil, errFleetDMTemplateAdoption
 	}
 	if value(release, "metadata", "annotations", fleetDMPauseOwner) == nil &&
@@ -57,6 +57,7 @@ func fleetDMTemplateGitOpsV2(render []byte) bool {
 		if text(doc, "apiVersion") != "helm.toolkit.fluxcd.io/v2" ||
 			text(doc, "spec", "values", "mysql", "primary", "persistence", "storageClass") != "longhorn-v2" ||
 			value(doc, "metadata", "annotations", fleetDMFluxReconcile) != nil ||
+			value(doc, "metadata", "labels", fleetDMFluxReconcile) != nil ||
 			value(doc, "metadata", "annotations", fleetDMPauseOwner) != nil || !falseOrAbsent(value(doc, "spec", "suspend")) {
 			return false
 		}

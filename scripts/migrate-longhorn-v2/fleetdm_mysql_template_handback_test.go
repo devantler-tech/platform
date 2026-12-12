@@ -19,6 +19,9 @@ func TestFleetDMTemplateHandbackRefusesStorageDriftAndForeignCustody(t *testing.
 		{name: "foreign hold", change: func(release object) {
 			valueObject(release, "metadata", "annotations")[fleetDMPauseOwner] = "foreign"
 		}, want: -1},
+		{name: "label hold", change: func(release object) {
+			valueObject(release, "metadata")["labels"] = object{fleetDMFluxReconcile: "disabled"}
+		}, want: -1},
 		{name: "V1 revert", change: func(release object) {
 			valueObject(release, "spec", "values", "mysql", "primary", "persistence")["storageClass"] = "hcloud"
 		}, want: -1},
@@ -73,6 +76,7 @@ spec:
 		{name: "original class", render: strings.Replace(ready, "longhorn-v2", "hcloud", 1)},
 		{name: "suspended", render: strings.Replace(ready, "spec:\n", "spec:\n  suspend: true\n", 1)},
 		{name: "held", render: strings.Replace(ready, "spec:\n", "  annotations:\n    "+fleetDMFluxReconcile+": disabled\nspec:\n", 1)},
+		{name: "held by label", render: strings.Replace(ready, "spec:\n", "  labels:\n    "+fleetDMFluxReconcile+": disabled\nspec:\n", 1)},
 		{name: "wrong namespace", render: strings.Replace(ready, "namespace: fleetdm", "namespace: other", 1)},
 		{name: "duplicate target", render: ready + "---\n" + ready},
 	} {
