@@ -30,12 +30,12 @@ audit_replay_compare_tree() (
       bytes=$(stat -c '%s' "$entry") || exit 1
       replay_bytes=$(stat -c '%s' "$counterpart") || exit 1
       [[ "$bytes" =~ ^[0-9]{1,11}$ && "$replay_bytes" =~ ^[0-9]{1,11}$ ]] || exit 1
-      (( bytes <= 42949672960 && replay_bytes >= bytes )) || exit 1
-      source_hash=$(sha256sum < "$entry") || exit 1
-      replay_hash=$(head -c "$bytes" < "$counterpart" | sha256sum) || exit 1
+      ((bytes <= 42949672960 && replay_bytes >= bytes)) || exit 1
+      source_hash=$(sha256sum <"$entry") || exit 1
+      replay_hash=$(head -c "$bytes" <"$counterpart" | sha256sum) || exit 1
       [[ "$source_hash" == "$replay_hash" && "$before" == "$(stat -c '%d:%i:%s:%y:%z' "$entry")" &&
-        "$replay_before" == "$(stat -c '%d:%i:%s:%y:%z' "$counterpart")" ]] || exit 1
-      if (( bytes > 0 )); then has_records=true; fi
+      "$replay_before" == "$(stat -c '%d:%i:%s:%y:%z' "$counterpart")" ]] || exit 1
+      if ((bytes > 0)); then has_records=true; fi
     done
     [[ "$has_records" == true ]]
   )
