@@ -269,7 +269,21 @@ case "${1}" in
                   then "post build failed for CronJob.v1.batch/example: envsubst error: variable not set (strict mode)"
                   elif $stage=="infrastructure-controllers" and $test!="blocked-non-dry-run-protection"
                   then "CronJob/test/example dry-run failed: admission denied" else "dependency is not ready" end)}] |
-              if $stage=="infrastructure-controllers" and ($test|startswith("blocked-controller-health-")) then
+              if $stage=="infrastructure-controllers" and ($test|startswith("blocked-controller-checking-")) then
+                (if $test=="blocked-controller-checking-other-revision-protection" then $prior else $revision end) as $checked |
+                "Running health checks for revision \($checked) with a timeout of 25m0s" as $running |
+                .status.observedGeneration=2 |
+                .status.conditions=[
+                  {type:"Ready",status:"Unknown",reason:"Progressing",observedGeneration:2,
+                    message:"Reconciliation in progress"},
+                  (if $test=="blocked-controller-checking-applying-protection" then
+                    {type:"Healthy",status:"False",reason:"HealthCheckFailed",observedGeneration:2,
+                      message:"timeout waiting for: [HelmRelease/velero/velero status: InProgress]"}
+                  else
+                    {type:"Healthy",status:"Unknown",reason:"Progressing",message:$running,
+                      observedGeneration:(if $test=="blocked-controller-checking-stale-protection" then 1 else 2 end)}
+                  end)]
+              elif $stage=="infrastructure-controllers" and ($test|startswith("blocked-controller-health-")) then
                 .status.observedGeneration=2 |
                 .status.conditions[0].reason="HealthCheckFailed" |
                 .status.conditions[0].message="health check failed after apply" |
@@ -432,11 +446,15 @@ verify before-publish blocked-controller-build-protection
 verify after-reconcile already-released-protection
 verify before-publish blocked-controller-health-settled-protection
 verify after-reconcile already-released-protection
+verify before-publish blocked-controller-checking-current-protection
+verify after-reconcile already-released-protection
 for bad in blocked-mixed-protection blocked-duplicate-protection blocked-stale-protection \
   blocked-unverified-protection blocked-non-dry-run-protection blocked-still-protected-protection \
   blocked-missing-store blocked-controller-health-no-healthy-protection \
   blocked-controller-build-other-revision-protection blocked-controller-build-stale-protection \
   blocked-controller-health-stale-protection blocked-infrastructure-mixed-prior-protection \
+  blocked-controller-checking-applying-protection blocked-controller-checking-other-revision-protection \
+  blocked-controller-checking-stale-protection \
   blocked-infrastructure-stale-controller-protection blocked-infrastructure-wrong-dependency-protection \
   blocked-infrastructure-not-dry-run-protection blocked-infrastructure-duplicate-protection \
   blocked-infrastructure-build-other-revision-protection blocked-infrastructure-build-stale-protection \
