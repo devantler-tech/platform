@@ -35,20 +35,26 @@ func (c client) rustFSSelectBackup(ctx context.Context, original benchmarkResour
 	}
 	var selected object
 	var latest time.Time
+	tiedLatest := false
 	for _, transfer := range transfers {
 		if text(transfer, "metadata", "labels", "velero.io/pvc-uid") != original.UID ||
-			text(transfer, "status", "phase") != "Completed" || (expected != zero && benchmarkIdentity(transfer) != expected.Transfer) {
+			text(transfer, "status", "phase") != "Completed" ||
+			text(transfer, "spec", "backupStorageLocation") != "default" || text(transfer, "spec", "uploaderType") != "kopia" ||
+			(expected != zero && benchmarkIdentity(transfer) != expected.Transfer) {
 			continue
 		}
 		completed, err := time.Parse(time.RFC3339, text(transfer, "status", "completionTimestamp"))
-		if err != nil || completed.Equal(latest) {
+		if err != nil {
 			return zero, errRustFSBackup
 		}
 		if completed.After(latest) {
 			selected, latest = transfer, completed
+			tiedLatest = false
+		} else if completed.Equal(latest) {
+			tiedLatest = true
 		}
 	}
-	if selected == nil || latest.After(now) || now.Sub(latest) > 48*time.Hour {
+	if selected == nil || tiedLatest || latest.After(now) || now.Sub(latest) > 48*time.Hour {
 		return zero, errRustFSBackup
 	}
 	parentName := text(selected, "metadata", "labels", "velero.io/backup-name")
@@ -62,8 +68,9 @@ func (c client) rustFSSelectBackup(ctx context.Context, original benchmarkResour
 	}
 	var repository object
 	for _, candidate := range repositories {
-		if text(candidate, "spec", "volumeNamespace") != rustFSNamespace &&
-			text(candidate, "metadata", "labels", "velero.io/volume-namespace") != rustFSNamespace {
+		if text(candidate, "spec", "volumeNamespace") != rustFSNamespace ||
+			text(candidate, "spec", "backupStorageLocation") != "default" ||
+			text(candidate, "spec", "repositoryType") != "kopia" {
 			continue
 		}
 		if repository != nil {

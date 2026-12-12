@@ -105,6 +105,27 @@ func TestRustFSOriginalRecoveryCannotRepointAnActiveWriter(t *testing.T) {
 	}
 }
 
+func TestRustFSEarlyRollbackIntentBlocksShutdown(t *testing.T) {
+	_, current := rustFSActivationFixture(t)
+	current.Phase, current.StopRequested, current.Exited = "marker-observed", 0, 0
+	current.Copy, current.Digest = benchmarkResource{}, ""
+	rollback := current
+	rollback.EarlyRestore = true
+	if !current.accepts(rollback) {
+		t.Fatal("the current attempt must be able to record early rollback intent")
+	}
+	stop := rollback
+	stop.Phase, stop.StopRequested = "source-stop-requested", rollback.MarkerTime+1
+	if rollback.accepts(stop) {
+		t.Fatal("the pending rollback cannot advance toward source shutdown")
+	}
+	terminal := rollback
+	terminal.Phase = "original-serving"
+	if current.accepts(terminal) || !rollback.accepts(terminal) {
+		t.Fatal("only a recorded rollback can complete with the original serving")
+	}
+}
+
 func rustFSActivationFixture(t *testing.T) (object, rustFSCopyRecord) {
 	t.Helper()
 	fixture := rustFSServingFixture()

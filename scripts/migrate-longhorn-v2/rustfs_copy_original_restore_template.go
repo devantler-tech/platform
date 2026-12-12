@@ -22,7 +22,7 @@ func rustFSOriginalRestorePodTemplate(controller object, r rustFSCopyRecord) boo
 }
 
 func rustFSCanRestoreStoppedOriginal(r rustFSCopyRecord) bool {
-	return r.valid() && r.Exited > 0 && rustFSStoppedBeforeV2(r.Phase)
+	return r.valid() && (r.Phase == "source-stop-requested" || r.Exited > 0 && rustFSStoppedBeforeV2(r.Phase))
 }
 
 func rustFSStoppedBeforeV2(phase string) bool {

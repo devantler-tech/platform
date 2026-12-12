@@ -38,9 +38,12 @@ func runRustFSCopy(ctx context.Context, c client, run, source string, input rust
 		if record.Phase == "serving-v2" {
 			return nil
 		}
+		if record.Phase == "original-serving" {
+			return errors.New("RustFS cutover stopped and the original writer was restored")
+		}
 		if err := c.advanceRustFSCopyOperation(ctx, cm, record); err != nil {
-			if rustFSCanRestoreBeforeStop(record) && ctx.Err() == nil {
-				err = errors.Join(err, c.restoreRustFSBeforeStop(ctx, cm, record))
+			if rustFSCanRestoreBeforeStop(record) && !record.EarlyRestore && ctx.Err() == nil {
+				err = errors.Join(err, c.requestRustFSEarlyRestore(ctx, cm, record))
 			}
 			return fmt.Errorf("RustFS migration held in %s: %w", record.Phase, err)
 		}
@@ -61,9 +64,7 @@ func (c client) rebindRustFSCopyAttempt(ctx context.Context, input rustFSCopyInp
 		record.Restore.Pod != (benchmarkResource{}) {
 		return errors.Join(err, errRustFSCopy)
 	}
-	prior, err := readFinishedMigrationRun(ctx, c, input.PriorAttempt, record.AttemptSource)
-	if err != nil || prior.Attempt != 1 || prior.Path != ".github/workflows/prepare-longhorn-v2-node.yaml" ||
-		(prior.Conclusion != "failure" && prior.Conclusion != "cancelled" && prior.Conclusion != "timed_out") {
+	if err := verifyInterruptedRustFSCopyAttempt(ctx, c, input.PriorAttempt, record.AttemptSource); err != nil {
 		return errors.Join(err, errRustFSCopy)
 	}
 	next := record
@@ -71,9 +72,32 @@ func (c client) rebindRustFSCopyAttempt(ctx context.Context, input rustFSCopyInp
 	return c.advanceRustFSCopy(ctx, cm, record, next)
 }
 
+func verifyInterruptedRustFSCopyAttempt(ctx context.Context, c client, run, source string) error {
+	const path = ".github/workflows/prepare-longhorn-v2-node.yaml"
+	latest, err := readFinishedMigrationRun(ctx, c, run, source)
+	if err != nil || latest.Path != path {
+		return errors.Join(err, errRustFSCopy)
+	}
+	first := latest
+	if latest.Attempt != 1 {
+		first, err = readFinishedMigrationRunAttempt(ctx, c, run, source, true)
+		if err != nil || first.Path != path {
+			return errors.Join(err, errRustFSCopy)
+		}
+	}
+	switch first.Conclusion {
+	case "failure", "cancelled", "timed_out":
+		return nil
+	}
+	return errRustFSCopy
+}
+
 func (c client) advanceRustFSCopyOperation(ctx context.Context, cm object, record rustFSCopyRecord) error {
 	if err := sourceCurrent(ctx, c.run, record.AttemptSource); err != nil {
 		return err
+	}
+	if record.EarlyRestore {
+		return c.restoreRustFSBeforeStop(ctx, cm, record)
 	}
 	switch record.Phase {
 	case "qualified":
@@ -96,4 +120,17 @@ func (c client) advanceRustFSCopyOperation(ctx context.Context, cm object, recor
 		return c.rustFSCopyActivationStep(ctx, cm, record)
 	}
 	return errRustFSCopy
+}
+
+func (c client) requestRustFSEarlyRestore(ctx context.Context, cm object, r rustFSCopyRecord) error {
+	next := r
+	next.EarlyRestore = true
+	if err := c.advanceRustFSCopy(ctx, cm, r, next); err != nil {
+		return err
+	}
+	fresh, err := c.get(ctx, "configmap", "longhorn-system", rustFSCopyJournalName, false)
+	if err != nil || benchmarkIdentity(fresh) != benchmarkIdentity(cm) {
+		return errors.Join(err, errRustFSCopy)
+	}
+	return c.restoreRustFSBeforeStop(ctx, fresh, next)
 }

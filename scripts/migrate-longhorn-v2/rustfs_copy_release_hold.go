@@ -8,6 +8,18 @@ import (
 )
 
 func (c client) rustFSCopySourceStopped(ctx context.Context, cm object, r rustFSCopyRecord) error {
+	if r.Phase != "source-stopped" || r.Restore.Requested {
+		return errRustFSCopy
+	}
+	if err := c.releaseRustFSStoppedPod(ctx, r); err != nil {
+		return err
+	}
+	next := r
+	next.Phase = "copy-requested"
+	return c.advanceRustFSCopy(ctx, cm, r, next)
+}
+
+func (c client) releaseRustFSStoppedPod(ctx context.Context, r rustFSCopyRecord) error {
 	if r.Phase != "source-stopped" {
 		return errRustFSCopy
 	}
@@ -34,7 +46,7 @@ func (c client) rustFSCopySourceStopped(ctx context.Context, cm object, r rustFS
 		return err
 	}
 	if pod != nil {
-		exited, err := rustFSCopyExitTime(pod, r.Original, r.Run, r.Source, time.Unix(r.StopRequested, 0), time.Now())
+		exited, err := rustFSOriginalExitTime(pod, r.Original, r.Run, r.Source, time.Unix(r.StopRequested, 0), time.Now(), !r.Restore.Requested)
 		if err != nil || exited.Unix() != r.Exited {
 			return errors.Join(err, errRustFSCopy)
 		}
@@ -47,7 +59,7 @@ func (c client) rustFSCopySourceStopped(ctx context.Context, cm object, r rustFS
 		if err != nil {
 			return err
 		}
-		exited, err := rustFSCopyExitTime(fresh, r.Original, r.Run, r.Source, time.Unix(r.StopRequested, 0), time.Now())
+		exited, err := rustFSOriginalExitTime(fresh, r.Original, r.Run, r.Source, time.Unix(r.StopRequested, 0), time.Now(), !r.Restore.Requested)
 		if err != nil || exited.Unix() != r.Exited {
 			return errors.Join(err, errRustFSCopy)
 		}
@@ -63,7 +75,7 @@ func (c client) rustFSCopySourceStopped(ctx context.Context, cm object, r rustFS
 			return err
 		}
 	}
-	if err := waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
+	return waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
 		if err := c.verifyRustFSCopyPaused(ctx, r); err != nil {
 			return err
 		}
@@ -74,12 +86,7 @@ func (c client) rustFSCopySourceStopped(ctx context.Context, cm object, r rustFS
 			return err
 		}
 		return c.verifyRustFSStageDetached(ctx, r.Stage)
-	}); err != nil {
-		return err
-	}
-	next := r
-	next.Phase = "copy-requested"
-	return c.advanceRustFSCopy(ctx, cm, r, next)
+	})
 }
 
 func (c client) verifyRustFSCopyNoReadyEndpoint(ctx context.Context) error {
@@ -107,27 +114,18 @@ func (c client) verifyRustFSCopyNoReadyEndpoint(ctx context.Context) error {
 
 func (c client) removeRustFSCopyFence(ctx context.Context, r rustFSCopyRecord, desired object, receipt benchmarkFenceReceipt) error {
 	name := text(desired, "metadata", "name")
-	owner := r.Run + ":" + r.Source
-	policy, err := c.get(ctx, reclaimPolicyKind, "", name, true)
-	if err != nil {
-		return err
-	}
-	binding, err := c.get(ctx, reclaimBindingKind, "", name, true)
+	policy, binding, err := c.readRustFSFence(ctx, name)
 	if err != nil {
 		return err
 	}
 	if policy == nil && binding == nil {
 		return nil
 	}
-	if !matchesOwnedBenchmarkPolicy(policy, desired, receipt.PolicyUID) ||
-		text(policy, "metadata", "annotations", rustFSCopyOwner) != owner {
-		return errRustFSCopy
+	allowUnrecordedPolicy := r.Phase == "marker-observed" || r.Phase == "activation-requested"
+	if _, err := rustFSObservedFence(r, desired, receipt, policy, binding, allowUnrecordedPolicy); err != nil {
+		return err
 	}
 	if binding != nil {
-		if !matchesOwnedBenchmarkFence(policy, binding, desired, receipt) ||
-			text(binding, "metadata", "annotations", rustFSCopyOwner) != owner {
-			return errRustFSCopy
-		}
 		if err := removeScratch(ctx, c, r.AttemptSource, reclaimBindingKind, "",
 			keeperPolicyAPI+"validatingadmissionpolicybindings/"+name, binding); err != nil {
 			return err

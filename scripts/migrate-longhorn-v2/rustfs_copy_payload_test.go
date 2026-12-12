@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -24,6 +25,10 @@ func TestRustFSCopyBindsOnlyRetainedV1AndQualifiedV2(t *testing.T) {
 	pod, err := rustFSCopyPod(record, run, source)
 	if err != nil {
 		t.Fatal(err)
+	}
+	staging := rustFSStageProbe(record)
+	if !reflect.DeepEqual(value(pod, "spec", "affinity"), value(staging, "spec", "affinity")) {
+		t.Fatal("the copy must declare the same admission preference as the staging Pod")
 	}
 	volumes := value(pod, "spec", "volumes").([]any)
 	containers := value(pod, "spec", "containers").([]any)

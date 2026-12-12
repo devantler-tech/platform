@@ -46,6 +46,11 @@ func TestRustFSCopyUsesOnlyTheHeldOriginalExit(t *testing.T) {
 			if (err == nil) != (scenario == "clean") || err == nil && !at.Equal(finished) {
 				t.Fatalf("unexpected native exit proof: %v %v", at, err)
 			}
+			restored, restoreErr := rustFSOriginalExitTime(pod, original, run, source, requested, finished.Add(time.Second), false)
+			canRestore := scenario == "clean" || scenario == "nonzero exit"
+			if (restoreErr == nil) != canRestore || restoreErr == nil && !restored.Equal(finished) {
+				t.Fatalf("unexpected native original-restart proof: %v %v", restored, restoreErr)
+			}
 		})
 	}
 }

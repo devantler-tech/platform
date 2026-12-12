@@ -17,7 +17,11 @@ func (c client) verifyRustFSOriginalDetached(ctx context.Context, r rustFSStageR
 		!rustFSRetainedOriginalClaim(claim, r.OriginalPV.Name) {
 		return errors.Join(err, errRustFSCopy)
 	}
-	pv, err := c.get(ctx, "persistentvolume", "", r.OriginalPV.Name, false)
+	pvs, err := c.list(ctx, "persistentvolumes", "")
+	if err != nil {
+		return err
+	}
+	pv, err := uniqueCSIVolumePV(pvs, r.OriginalPV, "driver.longhorn.io", r.OriginalVolume.Name, errRustFSCopy)
 	if err != nil || !retainedPVBinding(pv, r.OriginalPV, r.Original, rustFSNamespace, "longhorn-wffc", "driver.longhorn.io", r.OriginalVolume.Name) ||
 		text(pv, "status", "phase") != "Bound" || text(pv, "spec", "capacity", "storage") != rustFSSize {
 		return errors.Join(err, errRustFSCopy)

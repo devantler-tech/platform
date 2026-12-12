@@ -50,6 +50,10 @@ func rustFSCopyHoldChanges(pod object, original rustFSSource, run, source string
 }
 
 func rustFSCopyExitTime(pod object, original rustFSSource, run, source string, requested, observed time.Time) (time.Time, error) {
+	return rustFSOriginalExitTime(pod, original, run, source, requested, observed, true)
+}
+
+func rustFSOriginalExitTime(pod object, original rustFSSource, run, source string, requested, observed time.Time, requireClean bool) (time.Time, error) {
 	finalizers, _ := value(pod, "metadata", "finalizers").([]any)
 	if !validBenchmarkOwner(run, source) || !rustFSOwnsOriginalPod(pod, original) ||
 		!slices.Contains(finalizers, any(rustFSCopyExitHold)) ||
@@ -61,16 +65,19 @@ func rustFSCopyExitTime(pod object, original rustFSSource, run, source string, r
 	deadline, deadlineErr := time.Parse(time.RFC3339Nano, text(pod, "metadata", "deletionTimestamp"))
 	status := rustFSOriginalContainer(pod, original)
 	terminated := valueObject(status, "state", "terminated")
+	_, hasExitCode := nativeObservationUint(value(terminated, "exitCode"))
 	if deadlineErr != nil || terminated == nil || text(terminated, "containerID") != original.Container ||
-		text(terminated, "startedAt") != original.StartedAt || text(terminated, "reason") != "Completed" ||
-		value(terminated, "exitCode") != float64(0) ||
-		(value(terminated, "signal") != nil && value(terminated, "signal") != float64(0)) {
+		text(terminated, "startedAt") != original.StartedAt || !hasExitCode {
 		return time.Time{}, errRustFSCopy
 	}
 	started, startErr := time.Parse(time.RFC3339Nano, original.StartedAt)
 	finished, finishErr := time.Parse(time.RFC3339Nano, text(terminated, "finishedAt"))
 	if startErr != nil || finishErr != nil || !started.Before(requested) ||
-		finished.Before(requested.Truncate(time.Second)) || finished.After(observed) || !finished.Before(deadline) {
+		finished.Before(requested.Truncate(time.Second)) || finished.After(observed) {
+		return time.Time{}, errRustFSCopy
+	}
+	if requireClean && (text(terminated, "reason") != "Completed" || value(terminated, "exitCode") != float64(0) ||
+		!absentOrZero(value(terminated, "signal")) || !finished.Before(deadline)) {
 		return time.Time{}, errRustFSCopy
 	}
 	return finished, nil

@@ -21,14 +21,7 @@ func (c client) retireRustFSCopyWorker(ctx context.Context, cm object, r rustFSC
 		return err
 	}
 	if pod != nil {
-		if value(pod, "metadata", "deletionTimestamp") == nil {
-			checked, raw, err := c.awaitRustFSCopyWorkload(ctx, desired, r.Copy, "copy", 30*time.Second)
-			digest, decodeErr := rustFSCopyDigest(raw)
-			if err != nil || decodeErr != nil || digest != r.Digest || benchmarkIdentity(checked) != r.Copy {
-				return errors.Join(err, decodeErr, errRustFSCopy)
-			}
-			pod = checked
-		}
+		// The receipt already binds this Pod's successful exit and checksum.
 		if err := c.removeRustFSObservedWorkload(ctx, r.AttemptSource, pod); err != nil {
 			return err
 		}
@@ -111,16 +104,20 @@ func (c client) rustFSCopyActivationStep(ctx context.Context, cm object, r rustF
 		next.ActivationFence = receipt
 		return c.advanceRustFSCopy(ctx, cm, r, next)
 	}
-	if r.Phase == "activation-requested" {
-		if value(deployment, "spec", "replicas") != float64(0) {
-			return errRustFSCopy
-		}
-		next := r
-		next.Phase = "v2-start-requested"
-		return c.advanceRustFSCopy(ctx, cm, r, next)
-	}
 	if value(deployment, "spec", "replicas") == float64(0) {
-		return c.startRustFSV2Replica(ctx, r, deployment, policy)
+		edits, err := c.prepareRustFSV2Scale(ctx, r, deployment, policy)
+		if err != nil {
+			return err
+		}
+		if r.Phase == "activation-requested" {
+			next := r
+			next.Phase = "v2-start-requested"
+			return c.advanceRustFSCopy(ctx, cm, r, next)
+		}
+		return c.patch(ctx, "deployment", rustFSNamespace, deployment, edits...)
+	}
+	if r.Phase != "v2-start-requested" {
+		return errRustFSCopy
 	}
 	return c.finishRustFSV2Replica(ctx, cm, r, policy)
 }
@@ -159,41 +156,50 @@ func (c client) prepareRustFSV2ReplicaSet(ctx context.Context, cm object, r rust
 	return c.advanceRustFSCopy(ctx, cm, r, next)
 }
 
-func (c client) startRustFSV2Replica(ctx context.Context, r rustFSCopyRecord, deployment, policy object) error {
-	for _, allowWriter := range []bool{false, true} {
-		if allowWriter {
-			prior, err := rustFSCopyPolicies(r)
-			if err != nil {
-				return err
-			}
-			if err := c.removeRustFSCopyFence(ctx, r, prior[1], r.ConsumerFence); err != nil {
-				return err
-			}
+func (c client) prepareRustFSV2Scale(ctx context.Context, r rustFSCopyRecord, deployment, policy object) ([]object, error) {
+	prior, err := rustFSCopyPolicies(r)
+	if err != nil {
+		return nil, err
+	}
+	active, err := c.rustFSRestoreFenceActive(ctx, r, prior[1], r.ConsumerFence)
+	if err != nil {
+		return nil, err
+	}
+	if active {
+		if err := c.proveRustFSActivationAdmission(ctx, r, policy, false); err != nil {
+			return nil, err
 		}
-		if err := waitReadyWithin(ctx, 75*time.Second, func(ctx context.Context) error {
-			return proveReferenceFenceOnServingAPIs(ctx, c, r.AttemptSource, r.Stage.AttemptRun, policy, r.ActivationFence,
-				func(ctx context.Context, peer *http.Client, address *url.URL) error {
-					return probeRustFSActivationAdmission(ctx, peer, address, r, policy, allowWriter)
-				})
-		}); err != nil {
-			return err
+		if err := c.removeRustFSCopyFence(ctx, r, prior[1], r.ConsumerFence); err != nil {
+			return nil, err
 		}
 	}
+	if err := c.proveRustFSActivationAdmission(ctx, r, policy, true); err != nil {
+		return nil, err
+	}
 	if err := c.verifyRustFSActivationStorageDetached(ctx, r); err != nil {
-		return err
+		return nil, err
 	}
 	replicaSet, err := c.findRustFSActivationReplicaSet(ctx, deployment, r)
 	if err != nil || benchmarkIdentity(replicaSet) != r.ActivationReplicaSet {
-		return errors.Join(err, errRustFSCopy)
+		return nil, errors.Join(err, errRustFSCopy)
 	}
 	changes, err := rustFSStartV2DeploymentChanges(deployment, replicaSet, r)
 	if err != nil || c.verifyRustFSCopyCustody(ctx, r) != nil {
-		return errors.Join(err, errRustFSCopy)
+		return nil, errors.Join(err, errRustFSCopy)
 	}
 	if _, err := observeBenchmarkReferenceFence(ctx, c, policy, r.ActivationFence); err != nil {
-		return err
+		return nil, err
 	}
-	return c.patch(ctx, "deployment", rustFSNamespace, deployment, changes...)
+	return changes, nil
+}
+
+func (c client) proveRustFSActivationAdmission(ctx context.Context, r rustFSCopyRecord, policy object, allowWriter bool) error {
+	return waitReadyWithin(ctx, 75*time.Second, func(ctx context.Context) error {
+		return proveReferenceFenceOnServingAPIs(ctx, c, r.AttemptSource, r.Stage.AttemptRun, policy, r.ActivationFence,
+			func(ctx context.Context, peer *http.Client, address *url.URL) error {
+				return probeRustFSActivationAdmission(ctx, peer, address, r, policy, allowWriter)
+			})
+	})
 }
 
 func (c client) finishRustFSV2Replica(ctx context.Context, cm object, r rustFSCopyRecord, policy object) error {

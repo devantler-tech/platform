@@ -8,7 +8,7 @@ import (
 )
 
 func (c client) restoreRustFSBeforeStop(ctx context.Context, cm object, r rustFSCopyRecord) error {
-	if !rustFSCanRestoreBeforeStop(r) || sourceCurrent(ctx, c.run, r.AttemptSource) != nil {
+	if !r.EarlyRestore || !rustFSCanRestoreBeforeStop(r) || sourceCurrent(ctx, c.run, r.AttemptSource) != nil {
 		return errRustFSCopy
 	}
 	current, err := c.get(ctx, "configmap", "longhorn-system", rustFSCopyJournalName, false)
@@ -67,7 +67,11 @@ func (c client) restoreRustFSBeforeStop(ctx context.Context, cm object, r rustFS
 }
 
 func rustFSCanRestoreBeforeStop(r rustFSCopyRecord) bool {
-	return r.valid() && (r.Phase == "qualified" || r.Phase == "marker-requested" || r.Phase == "marker-observed")
+	return r.valid() && rustFSBeforeStop(r.Phase)
+}
+
+func rustFSBeforeStop(phase string) bool {
+	return phase == "qualified" || phase == "marker-requested" || phase == "marker-observed"
 }
 
 func (c client) removeRustFSEarlyMarker(ctx context.Context, r rustFSCopyRecord) error {

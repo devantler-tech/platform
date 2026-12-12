@@ -40,6 +40,7 @@ func rustFSFilePod(operation, node, run, source, script string, seconds float64,
 		},
 		"spec": object{
 			"nodeSelector":  object{"kubernetes.io/hostname": node},
+			"affinity":      storageBaselineNodePreference(),
 			"restartPolicy": "Never", "automountServiceAccountToken": false, "enableServiceLinks": false,
 			"hostUsers": false, "activeDeadlineSeconds": seconds,
 			"securityContext": object{

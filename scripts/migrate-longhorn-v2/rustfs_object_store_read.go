@@ -91,7 +91,10 @@ func sampleRustFSObjectStore(ctx context.Context, address string, credentials aw
 	if len(witness) == 0 {
 		return "", errRustFSObjectStore
 	}
-	body, err := json.Marshal(witness)
+	body, err := json.Marshal(struct {
+		Buckets []string
+		Objects []string
+	}{Buckets: names, Objects: witness})
 	if err != nil {
 		return "", errRustFSObjectStore
 	}

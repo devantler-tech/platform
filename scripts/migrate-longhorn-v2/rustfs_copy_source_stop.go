@@ -35,6 +35,11 @@ func (c client) rustFSCopyRequestStop(ctx context.Context, cm object, r rustFSCo
 	if r.ConsumerFence.BindingUID == "" {
 		return c.advanceRustFSCopyFence(ctx, cm, r, policies[1], false)
 	}
+	for index, receipt := range [...]benchmarkFenceReceipt{r.ShutdownFence, r.ConsumerFence} {
+		if _, err := observeBenchmarkReferenceFence(ctx, c, policies[index], receipt); err != nil {
+			return err
+		}
+	}
 	pod, err := c.get(ctx, "pod", rustFSNamespace, r.Original.Pod.Name, false)
 	if err != nil || !rustFSOwnsOriginalPod(pod, r.Original) || rustFSOriginalContainer(pod, r.Original) == nil {
 		return errors.Join(err, errRustFSCopy)
@@ -114,6 +119,9 @@ func (c client) rustFSCopyStopStep(ctx context.Context, cm object, r rustFSCopyR
 		if err := c.rebindRustFSCopyFences(ctx, r, policies, proof); err != nil {
 			return err
 		}
+		if _, err := c.rustFSSelectBackup(ctx, r.Original.Claim, r.Backup, time.Now()); err != nil {
+			return err
+		}
 		if err := sourceCurrent(ctx, c.run, r.AttemptSource); err != nil {
 			return err
 		}
@@ -127,6 +135,11 @@ func (c client) rustFSCopyStopStep(ctx context.Context, cm object, r rustFSCopyR
 		if text(deployment, "metadata", "annotations", rustFSCopyOwner) != r.Run+":"+r.Source ||
 			!rustFSDataMount(valueObject(deployment, "spec", "template", "spec")) {
 			return errRustFSCopy
+		}
+		pod, err = c.get(ctx, "pod", rustFSNamespace, r.Original.Pod.Name, false)
+		if err != nil || !rustFSOwnsCopyExitHold(pod, r) || rustFSOriginalContainer(pod, r.Original) == nil ||
+			value(pod, "metadata", "deletionTimestamp") != nil {
+			return errors.Join(err, errRustFSCopy)
 		}
 		body, err := json.Marshal(rustFSCopyPodDeleteOptions(pod, rustFSCopyShutdownGrace))
 		if err != nil {

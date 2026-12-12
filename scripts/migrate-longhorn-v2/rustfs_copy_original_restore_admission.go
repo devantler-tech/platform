@@ -21,7 +21,7 @@ func (c client) startRustFSOriginalRestore(ctx context.Context, r rustFSCopyReco
 	if err != nil {
 		return err
 	}
-	copyActive, err := c.rustFSRestoreFenceActive(ctx, prior[1], r.ConsumerFence)
+	copyActive, err := c.rustFSRestoreFenceActive(ctx, r, prior[1], r.ConsumerFence)
 	if err != nil {
 		return err
 	}
@@ -35,7 +35,7 @@ func (c client) startRustFSOriginalRestore(ctx context.Context, r rustFSCopyReco
 		if err != nil {
 			return err
 		}
-		v2Active, err := c.rustFSRestoreFenceActive(ctx, v2Policy, r.ActivationFence)
+		v2Active, err := c.rustFSRestoreFenceActive(ctx, r, v2Policy, r.ActivationFence)
 		if err != nil {
 			return err
 		}
@@ -80,13 +80,13 @@ func (c client) startRustFSOriginalRestore(ctx context.Context, r rustFSCopyReco
 	return c.patch(ctx, "deployment", rustFSNamespace, dep, changes...)
 }
 
-func (c client) rustFSRestoreFenceActive(ctx context.Context, policy object, receipt benchmarkFenceReceipt) (bool, error) {
-	binding, err := c.get(ctx, reclaimBindingKind, "", text(policy, "metadata", "name"), true)
-	if err != nil || binding == nil {
+func (c client) rustFSRestoreFenceActive(ctx context.Context, r rustFSCopyRecord, desired object, receipt benchmarkFenceReceipt) (bool, error) {
+	policy, binding, err := c.readRustFSFence(ctx, text(desired, "metadata", "name"))
+	if err != nil {
 		return false, err
 	}
-	_, err = observeBenchmarkReferenceFence(ctx, c, policy, receipt)
-	return err == nil, err
+	observed, err := rustFSObservedFence(r, desired, receipt, policy, binding, r.Phase == "activation-requested")
+	return observed.BindingUID != "", err
 }
 
 func (c client) proveRustFSOriginalAdmission(ctx context.Context, r rustFSCopyRecord, policy, refused object, allowWriter bool) error {

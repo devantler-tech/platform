@@ -14,6 +14,7 @@ type rustFSCopyRecord struct {
 	Stage                                  rustFSStageRecord
 	Original                               rustFSSource
 	ExplicitHelmSuspend                    bool
+	EarlyRestore                           bool `json:",omitempty"`
 	Marker, Copy                           benchmarkResource
 	MarkerTime, StopRequested, Exited      int64
 	ShutdownFence, ConsumerFence           benchmarkFenceReceipt
@@ -63,6 +64,9 @@ func (r rustFSCopyRecord) valid() bool {
 	}
 	if r.Copy != zero && (!stageResourceMatches(r.Copy, "rustfs-v2-copy-"+r.Run, rustFSNamespace) || r.Exited == 0) ||
 		r.Digest != "" && (r.Copy == zero || !retentionDigest.MatchString(r.Digest)) {
+		return false
+	}
+	if r.EarlyRestore && !rustFSBeforeStop(r.Phase) && r.Phase != "original-serving" {
 		return false
 	}
 	if r.ActivationReplicaSet != zero && (!stageResourceMatches(r.ActivationReplicaSet, r.ActivationReplicaSet.Name, rustFSNamespace) ||
@@ -124,6 +128,11 @@ func (r rustFSCopyRecord) accepts(next rustFSCopyRecord) bool {
 		expected.AttemptRun, expected.AttemptSource = next.AttemptRun, next.AttemptSource
 		return expected == next
 	}
+	if r.Phase == "source-stop-requested" && next.Restore.Requested {
+		expected.Phase, expected.Exited = "source-stopped", next.Exited
+		expected.Restore.Requested = true
+		return expected == next
+	}
 	if r.Restore != next.Restore {
 		expected.Restore = next.Restore
 		return expected == next && r.Restore.accepts(next.Restore)
@@ -131,9 +140,15 @@ func (r rustFSCopyRecord) accepts(next rustFSCopyRecord) bool {
 	if r.Restore.Requested {
 		return false
 	}
-	if next.Phase == "original-serving" && rustFSCanRestoreBeforeStop(r) {
-		expected.Phase = next.Phase
-		return expected == next
+	if rustFSCanRestoreBeforeStop(r) {
+		switch {
+		case !r.EarlyRestore && next.EarlyRestore:
+			expected.EarlyRestore = true
+			return expected == next
+		case r.EarlyRestore:
+			expected.Phase = "original-serving"
+			return expected == next
+		}
 	}
 	switch r.Phase {
 	case "qualified":

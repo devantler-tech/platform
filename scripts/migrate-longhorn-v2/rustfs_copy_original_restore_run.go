@@ -42,13 +42,11 @@ func (c client) advanceRustFSOriginalRestore(ctx context.Context, cm object, r r
 		return err
 	}
 	if !r.Restore.Requested {
-		// Release the observed original exit before changing its controller.
-		if r.Phase == "source-stopped" {
-			return c.rustFSCopySourceStopped(ctx, cm, r)
+		if r.Phase == "source-stop-requested" {
+			return c.recordRustFSStoppedOriginalRestore(ctx, cm, r)
 		}
-		if _, err := c.rustFSSelectBackup(ctx, r.Original.Claim, r.Backup, time.Now()); err != nil {
-			return err
-		}
+		// Restarting the retained original uses its verified native binding,
+		// detached storage and ownership fence. It reads no offsite backup.
 		next := r
 		next.Restore.Requested = true
 		return c.advanceRustFSCopy(ctx, cm, r, next)
@@ -64,6 +62,11 @@ func (c client) advanceRustFSOriginalRestore(ctx context.Context, cm object, r r
 		return err
 	}
 	if r.Restore.ReplicaSet == (benchmarkResource{}) {
+		if r.Phase == "source-stopped" {
+			if err := c.releaseRustFSStoppedPod(ctx, r); err != nil {
+				return err
+			}
+		}
 		return c.prepareRustFSOriginalRestore(ctx, cm, r, dep)
 	}
 	if !rustFSRestoredOriginalTemplate(dep, r) {
@@ -80,6 +83,24 @@ func (c client) advanceRustFSOriginalRestore(ctx context.Context, cm object, r r
 		return c.advanceRustFSCopy(ctx, cm, r, next)
 	}
 	return c.startRustFSOriginalRestore(ctx, r, dep, policy)
+}
+
+func (c client) recordRustFSStoppedOriginalRestore(ctx context.Context, cm object, r rustFSCopyRecord) error {
+	if r.Phase != "source-stop-requested" || c.verifyRustFSCopyPaused(ctx, r) != nil {
+		return errRustFSCopy
+	}
+	pod, err := c.get(ctx, "pod", rustFSNamespace, r.Original.Pod.Name, false)
+	if err != nil {
+		return err
+	}
+	exited, err := rustFSOriginalExitTime(pod, r.Original, r.Run, r.Source, time.Unix(r.StopRequested, 0), time.Now(), false)
+	if err != nil {
+		return err
+	}
+	next := r
+	next.Phase, next.Exited = "source-stopped", exited.Unix()
+	next.Restore.Requested = true
+	return c.advanceRustFSCopy(ctx, cm, r, next)
 }
 
 func (c client) prepareRustFSOriginalRestore(ctx context.Context, cm object, r rustFSCopyRecord, dep object) error {
