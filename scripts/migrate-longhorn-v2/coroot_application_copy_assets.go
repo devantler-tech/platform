@@ -1,10 +1,58 @@
 package main
 
+import (
+	_ "embed"
+	"strconv"
+)
+
 const (
 	corootApplicationStageClaimPrefix = "coroot-app-v2-data-"
+	corootApplicationCopyPodPrefix    = "coroot-app-copy-"
+	corootApplicationCopyGatePrefix   = "coroot-app-copy-gate-"
 	corootApplicationCopyLabel        = "storage.platform.devantler.tech/coroot-app-copy-run"
 	corootApplicationCopyOwner        = "storage.platform.devantler.tech/coroot-app-copy-owner"
 )
+
+//go:embed coroot_application_copy_payload.sh
+var corootApplicationCopyPayload string
+
+func corootApplicationCopyPod(stage corootApplicationStageRecord, run, source string) (object, error) {
+	if !stage.validate() || stage.Phase != "staged-detached" ||
+		!validBenchmarkOwner(run, source) || run == stage.Run || run == stage.AttemptRun {
+		return nil, errCorootApplicationStage
+	}
+	member := stage.Before.Members[stage.Ordinal]
+	original := "data-" + corootApplication + "-" + strconv.Itoa(stage.Ordinal)
+	claim := benchmarkResource{Name: member.Source.Claim, Namespace: member.Source.Namespace, UID: member.Source.ClaimUID}
+	if !stageResourceMatches(claim, original, corootApplicationNamespace) ||
+		!stageResourceMatches(benchmarkResource{Name: member.Source.PV, UID: member.Source.PVUID}, member.Source.PV, "") ||
+		!benchmarkDynamicVolume.MatchString(member.Source.PV) ||
+		claim.UID == stage.Claim.UID || member.Source.PVUID == stage.PV.UID ||
+		member.Source.RequestedBytes != 2*recoveryGiB {
+		return nil, errCorootApplicationStage
+	}
+	const waitForIsolation = `set -euo pipefail
+for ((elapsed=0; elapsed<420; elapsed++)); do
+  if [[ $(< /gate/state) == "$1" ]]; then break; fi
+  sleep 1
+done
+[[ $(< /gate/state) == "$1" ]]
+`
+	pod := corootApplicationVolumePod(corootApplicationCopyPodPrefix+run, run, source, stage.Run, member.Node.Name)
+	spec := valueObject(pod, "spec")
+	spec["activeDeadlineSeconds"] = float64(1800)
+	spec["volumes"] = append(value(spec, "volumes").([]any),
+		object{"name": "source", "persistentVolumeClaim": object{"claimName": original, "readOnly": true}},
+		object{"name": "gate", "configMap": object{"name": corootApplicationCopyGatePrefix + run, "defaultMode": float64(292)}})
+	spec["containers"] = []any{corootKeeperVolumeContainer("copy",
+		[]any{"bash", "-c", waitForIsolation + corootApplicationCopyPayload, "coroot-app-copy", run + ":" + source},
+		[]any{
+			object{"name": "source", "mountPath": "/source", "readOnly": true},
+			object{"name": "destination", "mountPath": "/destination"},
+			object{"name": "gate", "mountPath": "/gate", "readOnly": true},
+		})}
+	return pod, nil
+}
 
 func corootApplicationStageClaim(run, source string) object {
 	return object{
