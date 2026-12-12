@@ -8,7 +8,7 @@ spec:
   interval: 60m
   retryInterval: 2m
   timeout: 5m
-  path: clusters/prod/tests/bootstrap
+  path: clusters/prod/bootstrap/tests
   sourceRef:
     kind: OCIRepository
     name: flux-system
