@@ -133,6 +133,26 @@ func TestRustFSEarlyRollbackIntentBlocksShutdown(t *testing.T) {
 	}
 }
 
+func TestRustFSCopyRetryCannotReplaceVerifiedData(t *testing.T) {
+	_, current := rustFSActivationFixture(t)
+	current.AttemptRun = "12345678908"
+	retry := current
+	retry.Copy, retry.CopyRetryRun = benchmarkResource{}, current.AttemptRun
+	if current.accepts(retry) {
+		t.Fatal("a verified V2 copy cannot be reset")
+	}
+	current.Phase, current.Digest = "copy-requested", ""
+	retry.Phase, retry.Digest = current.Phase, current.Digest
+	if !current.accepts(retry) {
+		t.Fatal("a later protected attempt can record one reset of an incomplete copy")
+	}
+	replacement := retry
+	replacement.Copy = current.Copy
+	if !retry.accepts(replacement) || replacement.accepts(retry) {
+		t.Fatal("a single protected attempt cannot rearm its own retry")
+	}
+}
+
 func rustFSActivationFixture(t *testing.T) (object, rustFSCopyRecord) {
 	t.Helper()
 	fixture := rustFSServingFixture()

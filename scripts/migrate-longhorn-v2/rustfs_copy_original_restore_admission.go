@@ -17,6 +17,9 @@ func rustFSOriginalRestoreFence(r rustFSCopyRecord) object {
 }
 
 func (c client) startRustFSOriginalRestore(ctx context.Context, r rustFSCopyRecord, dep, policy object) error {
+	if err := c.verifyRustFSReplicaSetControllerMode(ctx); err != nil {
+		return err
+	}
 	prior, err := rustFSCopyPolicies(r)
 	if err != nil {
 		return err

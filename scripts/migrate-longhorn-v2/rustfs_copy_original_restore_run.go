@@ -149,7 +149,7 @@ func (c client) stopRustFSCopyForOriginalRestore(ctx context.Context, r rustFSCo
 	if !r.Restore.Requested || !rustFSCanRestoreStoppedOriginal(r) {
 		return errRustFSCopy
 	}
-	desired, err := rustFSCopyPod(r.Stage, r.Run, r.Source)
+	desired, err := rustFSDataCopyPod(r)
 	if err != nil {
 		return err
 	}

@@ -72,6 +72,9 @@ func (c client) rustFSCopyRequestStop(ctx context.Context, cm object, r rustFSCo
 	if err != nil || !pausedService {
 		return err
 	}
+	if err := c.verifyRustFSClientRoutes(ctx, pod, false); err != nil {
+		return err
+	}
 	if _, err := c.rustFSSelectBackup(ctx, r.Original.Claim, r.Backup, time.Now()); err != nil {
 		return err
 	}

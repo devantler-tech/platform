@@ -233,7 +233,7 @@ func probeRustFSConsumerAdmission(ctx context.Context, peer *http.Client, addres
 			return nativeReclaimProbeFailure("RustFS foreign claim consumer", code)
 		}
 	}
-	wanted, err := rustFSCopyPod(r.Stage, r.Run, r.Source)
+	wanted, err := rustFSDataCopyPod(r)
 	if err != nil {
 		return err
 	}

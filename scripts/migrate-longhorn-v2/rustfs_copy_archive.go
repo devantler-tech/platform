@@ -1,0 +1,150 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"time"
+)
+
+const rustFSArchiveStage = "storage.platform.devantler.tech/rustfs-stage-uid"
+
+func rustFSArchiveName(r rustFSCopyRecord) string {
+	return rustFSCopyJournalName + "-archive-" + r.Run
+}
+
+func rustFSRollbackRecorded(r rustFSCopyRecord) bool {
+	return r.Phase == "original-serving" || r.Restore.Pod != (benchmarkResource{})
+}
+
+func readRustFSArchivedCopy(cm object) (rustFSCopyRecord, error) {
+	var zero rustFSCopyRecord
+	if !recoveredNativeObject(cm, "v1", "ConfigMap", "longhorn-system") || value(cm, "immutable") != true {
+		return zero, errRustFSCopy
+	}
+	checkpoint := maps.Clone(cm)
+	metadata := maps.Clone(valueObject(cm, "metadata"))
+	metadata["name"] = rustFSCopyJournalName
+	checkpoint["metadata"] = metadata
+	r, err := readRustFSCopyRecord(checkpoint)
+	if err != nil || !rustFSRollbackRecorded(r) || text(cm, "metadata", "name") != rustFSArchiveName(r) ||
+		text(cm, "metadata", "labels", rustFSArchiveStage) != r.StageID.UID {
+		return zero, errors.Join(err, errRustFSCopy)
+	}
+	return r, nil
+}
+
+func (c client) archiveRustFSRolledBackCopy(ctx context.Context, cm object, prep rustFSCopyPreflight, source string) error {
+	prior, err := readRustFSCopyRecord(cm)
+	if err != nil || !rustFSRollbackRecorded(prior) || prep.Service != prior.Service ||
+		prep.Original.Claim != prior.Original.Claim || prep.Original.PV != prior.Original.PV ||
+		prep.Original.Volume != prior.Original.Volume || prep.Original.Deployment != prior.Original.Deployment {
+		return errors.Join(err, errRustFSCopy)
+	}
+	wantPod := prior.Original.Pod
+	if prior.Restore.Pod != (benchmarkResource{}) {
+		wantPod = prior.Restore.Pod
+	}
+	if prep.Original.Pod != wantPod ||
+		(prep.Stage.Volume == prior.Stage.Volume && (prep.StageID != prior.StageID || prior.Digest != "")) {
+		return errRustFSCopy
+	}
+	_, held, err := c.observeRustFSService(ctx, prior)
+	if err != nil || held {
+		return errors.Join(err, errRustFSCopy)
+	}
+	if err := c.verifyRustFSArchivedFencesAbsent(ctx, prior); err != nil {
+		return err
+	}
+	if err := c.verifyRustFSStageDetached(ctx, prep.Stage); err != nil {
+		return err
+	}
+	archive := rustFSArchiveName(prior)
+	saved, err := c.get(ctx, "configmap", "longhorn-system", archive, true)
+	if err != nil {
+		return err
+	}
+	if saved == nil {
+		desired := object{
+			"kind": "ConfigMap", "apiVersion": "v1", "immutable": true,
+			"metadata": object{"name": archive, "namespace": "longhorn-system",
+				"labels":      object{rustFSArchiveStage: prior.StageID.UID},
+				"annotations": object{rustFSCopyOwner: prior.Run + ":" + prior.Source}},
+			"data": object{"record": text(cm, "data", "record")},
+		}
+		if _, err := c.create(ctx, source, desired); err != nil {
+			return err
+		}
+		saved, err = c.get(ctx, "configmap", "longhorn-system", archive, false)
+		if err != nil {
+			return err
+		}
+	}
+	actual, err := readRustFSArchivedCopy(saved)
+	if err != nil || actual != prior || text(saved, "data", "record") != text(cm, "data", "record") {
+		return errors.Join(err, errRustFSCopy)
+	}
+	live, err := readRustFSSource(ctx, c)
+	if err != nil || live != prep.Original {
+		return errors.Join(err, errRustFSCopy)
+	}
+	path := "/api/v1/namespaces/longhorn-system/configmaps/" + rustFSCopyJournalName
+	if err := c.deleteObserved(ctx, source, path, cm); err != nil {
+		return err
+	}
+	return waitReadyWithin(ctx, time.Minute, func(ctx context.Context) error {
+		remaining, err := c.get(ctx, "configmap", "longhorn-system", rustFSCopyJournalName, true)
+		if err != nil || remaining == nil {
+			return err
+		}
+		if benchmarkIdentity(remaining) != benchmarkIdentity(cm) {
+			return errors.Join(errReadinessTerminal, errRustFSCopy)
+		}
+		return errRustFSCopy
+	})
+}
+
+func (c client) verifyRustFSArchivedFencesAbsent(ctx context.Context, r rustFSCopyRecord) error {
+	policies, err := rustFSCopyPolicies(r)
+	if err != nil {
+		return err
+	}
+	if r.ActivationReplicaSet != (benchmarkResource{}) {
+		policy, err := rustFSActivationFence(r)
+		if err != nil {
+			return err
+		}
+		policies = append(policies, policy)
+	}
+	if r.Restore.ReplicaSet != (benchmarkResource{}) {
+		policies = append(policies, rustFSOriginalRestoreFence(r))
+	}
+	for _, policy := range policies {
+		current, binding, err := c.readRustFSFence(ctx, text(policy, "metadata", "name"))
+		if err != nil || current != nil || binding != nil {
+			return errors.Join(err, errRustFSCopy)
+		}
+	}
+	return nil
+}
+
+func (c client) rustFSStageMayContainIncompleteCopy(ctx context.Context, prep rustFSCopyPreflight) (bool, error) {
+	raw, err := c.kubectl(ctx, nil, "get", "configmaps", "--namespace=longhorn-system", "--output=json",
+		"--selector="+rustFSArchiveStage+"="+prep.StageID.UID)
+	if err != nil {
+		return false, err
+	}
+	archives, err := decodeList(raw)
+	if err != nil {
+		return false, err
+	}
+	mayContain := false
+	for _, archive := range archives {
+		old, err := readRustFSArchivedCopy(archive)
+		if err != nil || old.StageID != prep.StageID || old.Stage != prep.Stage || old.Digest != "" {
+			return false, errors.Join(err, errRustFSCopy)
+		}
+		mayContain = mayContain || old.Phase == "copy-requested"
+	}
+	return mayContain, nil
+}

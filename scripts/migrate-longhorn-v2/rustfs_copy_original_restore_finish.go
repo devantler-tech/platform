@@ -71,6 +71,13 @@ func (c client) proveRustFSOriginalRestored(ctx context.Context, r rustFSCopyRec
 		before.Deployment != r.Original.Deployment || before.Pod == r.Original.Pod || before.Container == r.Original.Container {
 		return zero, errors.Join(err, errRustFSCopy)
 	}
+	pod, err := c.get(ctx, "pod", rustFSNamespace, before.Pod.Name, false)
+	if err != nil || !rustFSOwnsOriginalPod(pod, before) {
+		return zero, errors.Join(err, errRustFSCopy)
+	}
+	if err := c.verifyRustFSClientRoutes(ctx, pod, !requireMatchingWitness); err != nil {
+		return zero, err
+	}
 	witness, err := c.rustFSObjectWitness(ctx, before.Pod)
 	if err != nil || requireMatchingWitness && witness != r.ObjectWitness {
 		return zero, errors.Join(err, errRustFSObjectStore)

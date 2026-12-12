@@ -94,6 +94,9 @@ func (c client) readRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, dis
 	}
 	result := rustFSV2Serving{Pod: benchmarkIdentity(pod), ReplicaSet: benchmarkIdentity(replicaSet),
 		Attachment: benchmarkIdentity(attachment), Node: node, Process: process}
+	if err := c.verifyRustFSClientRoutes(ctx, pod, exposed); err != nil {
+		return zero, err
+	}
 	if !exposed {
 		return result, c.verifyRustFSServicePaused(ctx, r)
 	}

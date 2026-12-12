@@ -3,6 +3,13 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 
+retry=false
+case "$#:${1:-}" in
+  0:) ;;
+  1:retry-staged-copy) retry=true ;;
+  *) exit 1 ;;
+esac
+
 test "$(id -u)" = 10001
 test "$(id -g)" = 10001
 awk '
@@ -48,7 +55,7 @@ check_lost_found /destination
 source_entry=$(find /source -mindepth 1 -maxdepth 1 ! -name lost+found -printf x -quit)
 destination_entry=$(find /destination -mindepth 1 -maxdepth 1 ! -name lost+found -printf x -quit)
 test -n "$source_entry"
-if [[ -n "$destination_entry" ]]; then
+if [[ -n "$destination_entry" && "$retry" == false ]]; then
   printf '%s\n' 'RustFS copy destination is not empty' >&2
   exit 1
 fi
@@ -57,6 +64,11 @@ unexpected=$(cd /source && find . -mindepth 1 -path ./lost+found -prune -o \
 if [[ -n "$unexpected" ]]; then
   printf '%s\n' 'RustFS source contains unexpected ownership or file type' >&2
   exit 1
+fi
+if [[ "$retry" == true && -n "$destination_entry" ]]; then
+  find /destination -mindepth 1 -maxdepth 1 ! -name lost+found -exec rm -rf --one-file-system -- {} +
+  destination_entry=$(find /destination -mindepth 1 -maxdepth 1 ! -name lost+found -printf x -quit)
+  test -z "$destination_entry"
 fi
 
 pack /source | tar --numeric-owner --same-owner --same-permissions --acls --xattrs \

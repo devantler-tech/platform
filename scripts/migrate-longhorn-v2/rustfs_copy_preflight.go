@@ -76,6 +76,13 @@ func (c client) readRustFSCopyPreflight(ctx context.Context, completedStage, run
 	if err != nil || paused {
 		return zero, errors.Join(err, errRustFSCopy)
 	}
+	pod, err := c.get(ctx, "pod", rustFSNamespace, original.Pod.Name, false)
+	if err != nil || !rustFSOwnsOriginalPod(pod, original) {
+		return zero, errors.Join(err, errRustFSCopy)
+	}
+	if err := c.verifyRustFSClientRoutes(ctx, pod, true); err != nil {
+		return zero, err
+	}
 	activation := temporaryV2Activation{c: c, source: source, owner: run, pools: c.inventoryPools}
 	storage, err := activation.observeRecoveryStorage(ctx, nil)
 	if err != nil || len(storage.Disks) != 3 ||

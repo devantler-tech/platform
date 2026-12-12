@@ -30,6 +30,17 @@ func rustFSCopyPod(r rustFSStageRecord, run, source string) (object, error) {
 	return rustFSFilePod("copy", r.Node, run, source, rustFSCopyScript, 1200, mounts, volumes), nil
 }
 
+func rustFSDataCopyPod(r rustFSCopyRecord) (object, error) {
+	pod, err := rustFSCopyPod(r.Stage, r.Run, r.Source)
+	if err != nil {
+		return nil, err
+	}
+	if r.CopyRetryRun != "" || r.ReusedStage {
+		value(pod, "spec", "containers").([]any)[0].(object)["args"] = []any{"rustfs-copy", "retry-staged-copy"}
+	}
+	return pod, nil
+}
+
 func rustFSFilePod(operation, node, run, source, script string, seconds float64, mounts, volumes []any) object {
 	return object{
 		"apiVersion": "v1", "kind": "Pod",

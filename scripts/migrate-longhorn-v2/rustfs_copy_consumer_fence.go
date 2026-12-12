@@ -40,7 +40,8 @@ func rustFSCopyConsumerFence(r rustFSCopyRecord) (object, error) {
 		"(!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.size() == 0)",
 		"object.spec.containers.size() == 1 && object.spec.containers[0].image == " + quote(fleetDMMySQLImage),
 		"object.spec.containers[0].command == ['/bin/bash', '-c', " + quote(rustFSCopyScript) + "]",
-		"(!has(object.spec.containers[0].args) || object.spec.containers[0].args.size() == 0)",
+		"(!has(object.spec.containers[0].args) || object.spec.containers[0].args.size() == 0 || " +
+			"object.spec.containers[0].args == ['rustfs-copy', 'retry-staged-copy'])",
 		"(!has(object.spec.containers[0].env) || object.spec.containers[0].env.size() == 0)",
 		"(!has(object.spec.containers[0].envFrom) || object.spec.containers[0].envFrom.size() == 0)",
 		"object.spec.volumes.size() == 2",
@@ -48,7 +49,8 @@ func rustFSCopyConsumerFence(r rustFSCopyRecord) (object, error) {
 			"v.persistentVolumeClaim.claimName == " + quote(r.Original.Claim.Name) +
 			" && has(v.persistentVolumeClaim.readOnly) && v.persistentVolumeClaim.readOnly)",
 		"object.spec.volumes.exists(v, v.name == 'destination' && has(v.persistentVolumeClaim) && " +
-			"v.persistentVolumeClaim.claimName == " + quote(r.Stage.Claim.Name) + ")",
+			"v.persistentVolumeClaim.claimName == " + quote(r.Stage.Claim.Name) +
+			" && (!has(v.persistentVolumeClaim.readOnly) || !v.persistentVolumeClaim.readOnly))",
 	}, " && ")
 	policy := benchmarkReferencePolicy("lh-rustfs-copy-consumers-"+r.Run, "", "v1", "Namespaced", []any{"pods"},
 		match, "("+existing+") || ("+worker+")")

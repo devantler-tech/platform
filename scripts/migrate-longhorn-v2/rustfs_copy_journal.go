@@ -17,6 +17,8 @@ type rustFSCopyRecord struct {
 	ExplicitHelmSuspend                    bool
 	EarlyRestore                           bool `json:",omitempty"`
 	Marker, Copy                           benchmarkResource
+	CopyRetryRun                           string `json:",omitempty"`
+	ReusedStage                            bool   `json:",omitempty"`
 	MarkerTime, StopRequested, Exited      int64
 	ShutdownFence, ConsumerFence, PVFence  benchmarkFenceReceipt
 	ActivationFence                        benchmarkFenceReceipt
@@ -70,6 +72,9 @@ func (r rustFSCopyRecord) valid() bool {
 	}
 	if r.Copy != zero && (!stageResourceMatches(r.Copy, "rustfs-v2-copy-"+r.Run, rustFSNamespace) || r.Exited == 0) ||
 		r.Digest != "" && (r.Copy == zero || !retentionDigest.MatchString(r.Digest)) {
+		return false
+	}
+	if r.CopyRetryRun != "" && (r.Exited == 0 || !validCanonicalRunID(r.CopyRetryRun) || r.CopyRetryRun == r.Run) {
 		return false
 	}
 	if r.EarlyRestore && !rustFSBeforeStop(r.Phase) && r.Phase != "original-serving" {
@@ -194,6 +199,11 @@ func (r rustFSCopyRecord) accepts(next rustFSCopyRecord) bool {
 	case "source-stopped":
 		expected.Phase = "copy-requested"
 	case "copy-requested":
+		if !r.Restore.Requested && r.CopyRetryRun != r.AttemptRun && next.CopyRetryRun == r.AttemptRun && next.Copy == (benchmarkResource{}) {
+			expected.CopyRetryRun = r.AttemptRun
+			expected.Copy = benchmarkResource{}
+			return expected == next
+		}
 		if r.Copy == (benchmarkResource{}) {
 			expected.Copy = next.Copy
 		} else {
@@ -261,7 +271,7 @@ func (c client) advanceRustFSCopy(ctx context.Context, cm object, prior, next ru
 func (c client) beginRustFSCopy(ctx context.Context, prep rustFSCopyPreflight, run, source string) (rustFSCopyRecord, error) {
 	var zero rustFSCopyRecord
 	existing, err := c.get(ctx, "configmap", "longhorn-system", rustFSCopyJournalName, true)
-	if err != nil || existing != nil || c.context != "admin@prod" {
+	if err != nil || c.context != "admin@prod" {
 		return zero, errRustFSCopy
 	}
 	release, err := c.get(ctx, "helmrelease", rustFSNamespace, rustFSRelease, false)
@@ -279,9 +289,18 @@ func (c client) beginRustFSCopy(ctx context.Context, prep rustFSCopyPreflight, r
 	if err != nil || current != prep.Original {
 		return zero, errRustFSCopy
 	}
+	if existing != nil {
+		if err := c.archiveRustFSRolledBackCopy(ctx, existing, prep, source); err != nil {
+			return zero, err
+		}
+	}
+	reused, err := c.rustFSStageMayContainIncompleteCopy(ctx, prep)
+	if err != nil {
+		return zero, err
+	}
 	initial := rustFSCopyRecord{Run: run, Source: source, AttemptRun: run, AttemptSource: source,
 		StageID: prep.StageID, Service: prep.Service, Stage: prep.Stage, Original: prep.Original, ObjectWitness: prep.ObjectWitness, ReleaseSpec: releaseSpec,
-		Backup: prep.Backup, Phase: "qualified",
+		Backup: prep.Backup, ReusedStage: reused, Phase: "qualified",
 		ExplicitHelmSuspend: value(release, "spec", "suspend") != nil}
 	if !initial.valid() {
 		return zero, errRustFSCopy

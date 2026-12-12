@@ -81,6 +81,68 @@ func (c client) verifyRustFSServicePaused(ctx context.Context, r rustFSCopyRecor
 	return c.verifyRustFSCopyNoReadyEndpoint(ctx)
 }
 
+// Namespace-scoped service selectors cannot select Pods in another namespace.
+// Check every local selector and ready EndpointSlice for the exact writer,
+// including manually managed slices.
+func (c client) verifyRustFSClientRoutes(ctx context.Context, pod object, exposed bool) error {
+	services, err := c.list(ctx, "services", rustFSNamespace)
+	if err != nil {
+		return err
+	}
+	labels := valueObject(pod, "metadata", "labels")
+	matches := 0
+	for _, service := range services {
+		selector := valueObject(service, "spec", "selector")
+		if len(selector) == 0 {
+			continue
+		}
+		selected := true
+		for key, raw := range selector {
+			expected, valid := raw.(string)
+			if !valid {
+				return errRustFSCopy
+			}
+			if actual, ok := labels[key].(string); !ok || actual != expected {
+				selected = false
+				break
+			}
+		}
+		if selected {
+			if !exposed || text(service, "metadata", "name") != rustFSWorkload {
+				return errRustFSCopy
+			}
+			matches++
+		}
+	}
+	if exposed && matches != 1 {
+		return errRustFSCopy
+	}
+	slices, err := c.list(ctx, "endpointslices.discovery.k8s.io", rustFSNamespace)
+	if err != nil {
+		return err
+	}
+	id := benchmarkIdentity(pod)
+	address := text(pod, "status", "podIP")
+	for _, slice := range slices {
+		endpoints, _ := value(slice, "endpoints").([]any)
+		for _, raw := range endpoints {
+			endpoint, _ := raw.(object)
+			if value(endpoint, "conditions", "ready") == false {
+				continue
+			}
+			targetsWriter := text(endpoint, "targetRef", "uid") == id.UID
+			addresses, _ := value(endpoint, "addresses").([]any)
+			for _, entry := range addresses {
+				targetsWriter = targetsWriter || address != "" && entry == address
+			}
+			if targetsWriter && (!exposed || text(slice, "metadata", "labels", "kubernetes.io/service-name") != rustFSWorkload) {
+				return errRustFSCopy
+			}
+		}
+	}
+	return nil
+}
+
 func (c client) openRustFSService(ctx context.Context, r rustFSCopyRecord) error {
 	service, paused, err := c.observeRustFSService(ctx, r)
 	if err != nil || !paused {

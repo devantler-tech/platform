@@ -82,7 +82,7 @@ func (c client) rustFSCopyDataStep(ctx context.Context, cm object, r rustFSCopyR
 	if r.Phase != "copy-requested" {
 		return errRustFSCopy
 	}
-	desired, err := rustFSCopyPod(r.Stage, r.Run, r.Source)
+	desired, err := rustFSDataCopyPod(r)
 	if err != nil {
 		return err
 	}
@@ -100,6 +100,12 @@ func (c client) rustFSCopyDataStep(ctx context.Context, cm object, r rustFSCopyR
 		return err
 	}
 	next := r
+	if r.AttemptRun != r.Run && r.CopyRetryRun != r.AttemptRun {
+		restarted, err := c.scheduleRustFSDataCopyRetry(ctx, cm, r, desired)
+		if err != nil || restarted {
+			return err
+		}
+	}
 	if r.Copy == (benchmarkResource{}) {
 		pod, err := c.readRustFSDataCopy(ctx, r, desired)
 		if err != nil {
@@ -133,6 +139,9 @@ func (c client) rustFSCopyDataStep(ctx context.Context, cm object, r rustFSCopyR
 		if err := c.verifyRustFSStageDetached(ctx, r.Stage); err != nil {
 			return err
 		}
+		if err := c.verifyRustFSServicePaused(ctx, r); err != nil {
+			return err
+		}
 		next.Copy, err = c.createRustFSCopyWorkload(ctx, r, desired)
 		if err != nil {
 			return err
@@ -155,6 +164,39 @@ func (c client) rustFSCopyDataStep(ctx context.Context, cm object, r rustFSCopyR
 		next.Phase = "copy-verified"
 	}
 	return c.advanceRustFSCopy(ctx, cm, r, next)
+}
+
+func (c client) scheduleRustFSDataCopyRetry(ctx context.Context, cm object, r rustFSCopyRecord, desired object) (bool, error) {
+	if r.Phase != "copy-requested" || r.Restore.Requested || r.Digest != "" ||
+		r.AttemptRun == r.Run || r.CopyRetryRun == r.AttemptRun {
+		return false, errRustFSCopy
+	}
+	pod, err := c.readRustFSDataCopy(ctx, r, desired)
+	if err != nil {
+		return false, err
+	}
+	if pod != nil {
+		if text(pod, "status", "phase") != "Failed" {
+			return false, nil
+		}
+		if err := c.verifyRustFSCopyConsumers(ctx, r, benchmarkIdentity(pod)); err != nil {
+			return false, err
+		}
+		if err := c.verifyRustFSServicePaused(ctx, r); err != nil {
+			return false, err
+		}
+		if err := c.removeRustFSObservedWorkload(ctx, r.AttemptSource, pod); err != nil {
+			return false, err
+		}
+	}
+	if err := waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
+		return c.verifyRustFSActivationStorageDetached(ctx, r)
+	}); err != nil {
+		return false, err
+	}
+	next := r
+	next.Copy, next.CopyRetryRun = benchmarkResource{}, r.AttemptRun
+	return true, c.advanceRustFSCopy(ctx, cm, r, next)
 }
 
 func (c client) verifyRustFSCopyConsumers(ctx context.Context, r rustFSCopyRecord, copyID benchmarkResource) error {

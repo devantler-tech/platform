@@ -12,7 +12,7 @@ func (c client) retireRustFSCopyWorker(ctx context.Context, cm object, r rustFSC
 	if r.Phase != "copy-verified" || c.verifyRustFSCopyPaused(ctx, r) != nil {
 		return errRustFSCopy
 	}
-	desired, err := rustFSCopyPod(r.Stage, r.Run, r.Source)
+	desired, err := rustFSDataCopyPod(r)
 	if err != nil {
 		return err
 	}
@@ -157,6 +157,9 @@ func (c client) prepareRustFSV2ReplicaSet(ctx context.Context, cm object, r rust
 }
 
 func (c client) prepareRustFSV2Scale(ctx context.Context, r rustFSCopyRecord, deployment, policy object) ([]object, error) {
+	if err := c.verifyRustFSReplicaSetControllerMode(ctx); err != nil {
+		return nil, err
+	}
 	prior, err := rustFSCopyPolicies(r)
 	if err != nil {
 		return nil, err
