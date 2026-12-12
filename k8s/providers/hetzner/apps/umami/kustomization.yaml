@@ -31,3 +31,7 @@ resources:
   - website-ksail-docs.yaml
   - website-wedding.yaml
   - website-ascoachingogvaner.yaml
+
+# Keep the live identities while infrastructure adopts this configuration.
+commonAnnotations:
+  kustomize.toolkit.fluxcd.io/prune: disabled

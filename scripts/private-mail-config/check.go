@@ -18,6 +18,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/devantler-tech/platform/internal/maildrift"
 )
 
 // Exit statuses of the drift check. Both failures fail the scheduled Job.
@@ -27,9 +29,10 @@ const (
 	checkUnknown = 2
 )
 
+var errExerciseRegistration = errors.New("disposable mail exercise registration present")
+
 // checkCommand reads the serving configuration back and compares it with the
-// declared plan. It never writes: a drift returns to the declared value at the
-// next start, and this check reports it in between.
+// declared plan. It reports drift without writing to the server.
 func checkCommand(args []string, log io.Writer) int {
 	f := flag.NewFlagSet("check", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
@@ -75,6 +78,7 @@ func checkCommand(args []string, log io.Writer) int {
 	m := management{
 		client: &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		url:    *endpoint, user: v.Administrator + "@" + v.Domain, password: v.administratorPassword, apiKey: apiKey,
+		checkExerciseRegistration: v.RuntimeVersion == "1.2.1" && v.webmailHostname != "",
 	}
 	request, err := inventoryRequestFor(v.RuntimeVersion)
 	if err != nil {
@@ -109,6 +113,10 @@ func checkCommand(args []string, log io.Writer) int {
 		if ctx.Err() != nil {
 			return unknown("timed out")
 		}
+		if errors.Is(err, errExerciseRegistration) {
+			_, _ = fmt.Fprintln(log, maildrift.DetectedLog)
+			return checkDrift
+		}
 		// Readback does not separate a mismatch from an unreadable setting. The
 		// object name is not private; its values are never printed.
 		object := "a setting"
@@ -133,6 +141,11 @@ func checkCommand(args []string, log io.Writer) int {
 		if !matches {
 			_, _ = fmt.Fprintln(log, "Email sign-in drift: Stalwart is not serving the declared identity provider. Reload settings after the provider is available.")
 			return checkDrift
+		}
+	}
+	if m.checkExerciseRegistration {
+		if _, err := fmt.Fprintln(log, maildrift.CapabilityLog); err != nil {
+			return checkUnknown
 		}
 	}
 	if _, err := fmt.Fprintln(log, "Email configuration matches the declared configuration."); err != nil {

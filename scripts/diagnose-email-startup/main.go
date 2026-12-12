@@ -14,10 +14,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -671,6 +673,16 @@ func wait(ctx context.Context) error {
 
 // main gives the entire observation a finite five-minute lifetime.
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == driftOperation {
+		parent, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
+		writer := []byte(os.Getenv(driftWriterEnv))
+		_ = os.Unsetenv(driftWriterEnv)
+		code := runDriftEntry(ctx, os.Getenv, writer, execute, executeInput, wait, time.Now, os.Stdout)
+		cancel()
+		stop()
+		os.Exit(code)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	var code int
 	if os.Getenv("MAIL_INGRESS_CONFIRM") != "" {

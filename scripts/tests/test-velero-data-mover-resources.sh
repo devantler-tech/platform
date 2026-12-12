@@ -33,12 +33,12 @@ readonly memory_limit
 [[ "${memory_limit}" == '1Gi' ]] ||
   fail "Velero data-mover pods need a 1Gi memory limit; found ${memory_limit}"
 
-reload_target="$(yq -er '.spec.values.nodeAgent.annotations."configmap.reloader.stakater.com/reload"' "${helm_release}")" ||
-  fail 'the Velero node-agent must reload when its external ConfigMap changes'
-readonly reload_target
-
-[[ "${reload_target}" == 'node-agent-config' ]] ||
-  fail "the Velero node-agent must reload only node-agent-config; found ${reload_target}"
+yq -e '
+  .spec.values.nodeAgent.annotations."configmap.reloader.stakater.com/reload" == null and
+  .spec.values.nodeAgent.annotations."reloader.stakater.com/auto" != "true" and
+  .spec.values.nodeAgent.annotations."configmap.reloader.stakater.com/auto" != "true"
+' "${helm_release}" >/dev/null ||
+  fail 'the Velero node-agent must roll only from the ConfigMap generation in its Helm template'
 
 config_payload="$(yq -er '.data["node-agent-config.json"]' "${node_agent_config}")" ||
   fail 'the Velero node-agent configuration payload is missing'
@@ -553,22 +553,31 @@ readonly production_backup_class
 production_wffc_backup_class="$(yq -er '.data.velero_backup_wffc_pvc_storage_class // "longhorn-wffc"' "${root_dir}/k8s/clusters/prod/bootstrap/config-map.yaml")" ||
   fail 'the production WFFC backup storage setting could not be read'
 readonly production_wffc_backup_class
+production_v2_backup_class="$(yq -er '.data.velero_backup_v2_pvc_storage_class // "longhorn-v2"' "${root_dir}/k8s/clusters/prod/bootstrap/config-map.yaml")" ||
+  fail 'the production V2 backup storage setting could not be read'
+readonly production_v2_backup_class
 
 # Both source classes occur in production CSI uploads. Exercise each switch on
 # its own as well as together; opting in one must not change the other class.
-for mode in unset production longhorn wffc both; do
+for mode in unset production longhorn wffc both v2; do
   : >"${substitution_variables}"
   expected_longhorn='longhorn'
   expected_wffc='longhorn-wffc'
+  expected_v2='longhorn-v2|longhorn-v2-wffc'
   case "${mode}" in
     production)
-      printf 'velero_backup_pvc_storage_class\t%s\nvelero_backup_wffc_pvc_storage_class\t%s\n' \
-        "${production_backup_class}" "${production_wffc_backup_class}" >"${substitution_variables}"
+      printf 'velero_backup_pvc_storage_class\t%s\nvelero_backup_wffc_pvc_storage_class\t%s\nvelero_backup_v2_pvc_storage_class\t%s\n' \
+        "${production_backup_class}" "${production_wffc_backup_class}" "${production_v2_backup_class}" >"${substitution_variables}"
       expected_longhorn='longhorn-backup'
+      expected_v2='longhorn-backup-v2|longhorn-backup-v2'
       ;;
     longhorn | both)
       printf 'velero_backup_pvc_storage_class\tlonghorn-backup\n' >>"${substitution_variables}"
       expected_longhorn='longhorn-backup'
+      ;;
+    v2)
+      printf 'velero_backup_v2_pvc_storage_class\tlonghorn-backup-v2\n' >>"${substitution_variables}"
+      expected_v2='longhorn-backup-v2|longhorn-backup-v2'
       ;;
   esac
   if [[ "${mode}" == 'wffc' || "${mode}" == 'both' ]]; then
@@ -585,11 +594,32 @@ for mode in unset production longhorn wffc both; do
     select(.kind == "ConfigMap" and .metadata.namespace == "velero" and .metadata.name == "node-agent-config") |
     .data["node-agent-config.json"] | from_json | .backupPVC["longhorn-wffc"].storageClass
   ' "${rendered_effective}")" || fail 'the WFFC snapshot copy mapping is invalid'
+  actual_v2="$(yq -N -er '
+    select(.kind == "ConfigMap" and .metadata.namespace == "velero" and .metadata.name == "node-agent-config") |
+    .data["node-agent-config.json"] | from_json | .backupPVC |
+    .["longhorn-v2"].storageClass + "|" + .["longhorn-v2-wffc"].storageClass
+  ' "${rendered_effective}")" || fail 'the V2 snapshot copy mappings are invalid'
   [[ "${actual_longhorn}" == "${expected_longhorn}" ]] ||
     fail "${mode}: Longhorn copies need ${expected_longhorn}; found ${actual_longhorn}"
   [[ "${actual_wffc}" == "${expected_wffc}" ]] ||
     fail "${mode}: WFFC copies need ${expected_wffc}; found ${actual_wffc}"
+  [[ "${actual_v2}" == "${expected_v2}" ]] ||
+    fail "${mode}: V2 copies need ${expected_v2}; found ${actual_v2}"
 done
+
+v2_backup_storage_contract="$(yq -N -er '
+  select(.kind == "StorageClass" and .metadata.name == "longhorn-backup-v2") |
+  .provisioner + "|" + .parameters.dataEngine + "|" + .parameters.numberOfReplicas + "|" + .volumeBindingMode + "|" + .reclaimPolicy + "|" +
+  (.metadata.annotations."storageclass.kubernetes.io/is-default-class" // "false")
+' "${rendered_controllers}")" || fail 'the mapped V2 backup storage class must be deployed with the controllers'
+[[ "${v2_backup_storage_contract}" == 'driver.longhorn.io|v2|1|Immediate|Delete|false' ]] ||
+  fail "the V2 backup staging class must use one disposable V2 replica; found ${v2_backup_storage_contract}"
+v2_source_storage_contract="$(yq -N -er '
+  select(.kind == "StorageClass" and .metadata.name == "longhorn-v2") |
+  .parameters.dataEngine + "|" + .parameters.numberOfReplicas + "|" + .reclaimPolicy
+' "${rendered_controllers}")" || fail 'the V2 workload storage class is missing'
+[[ "${v2_source_storage_contract}" == 'v2|3|Retain' ]] ||
+  fail "V2 workload claims must retain three replicas; found ${v2_source_storage_contract}"
 
 # Opt in through the same postBuild variable, then follow the effective mapping
 # into the deployed StorageClass rather than testing an uncomposed fixture.

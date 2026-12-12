@@ -94,10 +94,16 @@ func main() {
 		_, authorization = authorizeLaneStoreBackup(os.Getenv, operation)
 	case observeOpenBaoAuditArchiveOperation:
 		authorization = authorizeOpenBaoAuditArchiveObservation(os.Getenv)
+	case observeOpenBaoAuditBackupOperation:
+		_, authorization = authorizeOpenBaoAuditBackupObservation(os.Getenv)
+	case backupOpenBaoAuditOperation:
+		_, authorization = authorizeOpenBaoAuditBackup(os.Getenv)
 	case fleetDMStageOperation:
 		_, authorization = authorizeFleetDMStage(os.Getenv)
 	case fleetDMCutoverOperation, fleetDMResumeOperation, fleetDMRestoreOperation:
 		_, authorization = authorizeFleetDMCutover(os.Getenv, operation)
+	case fleetDMTemplateAdoptOperation, fleetDMTemplateResumeOperation:
+		_, authorization = authorizeFleetDMTemplateAdoption(os.Getenv, operation)
 	case corootClickHouseStageOperation:
 		_, _, authorization = authorizeCorootClickHouseStage(os.Getenv)
 	case corootClickHouseCutoverOperation, corootClickHouseResumeOperation, corootClickHouseRollbackOperation:
@@ -174,6 +180,10 @@ func main() {
 		authorization = authorizeProviderVolumeFootprint(os.Getenv)
 	case runtimeInventoryOperation:
 		authorization = authorizeRuntimeInventory(os.Getenv)
+	case observeElasticEvacuationOperation:
+		_, authorization = authorizeElasticEvacuationObservation(os.Getenv)
+	case observeElasticEnrollmentOperation, recordElasticServiceBaselineOperation:
+		_, authorization = authorizeElasticStorageObservation(os.Getenv, operation)
 	default:
 		authorization = authorizeRefresh(os.Getenv)
 	}
@@ -183,6 +193,43 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 110*time.Minute)
 	defer cancel()
+	if operation == recordElasticServiceBaselineOperation {
+		target, err := authorizeElasticStorageObservation(os.Getenv, operation)
+		var recorded bool
+		if err == nil {
+			recorded, err = runElasticServiceBaseline(ctx, target, os.Getenv("GITHUB_SHA"), os.Getenv("HCLOUD_TOKEN"))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Elastic service baseline held:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("ELASTIC_V2_SERVICE_BASELINE=VERIFIED updated=%t providerProtection=RETAINED\n", recorded)
+		return
+	}
+	if operation == observeElasticEnrollmentOperation {
+		target, err := authorizeElasticStorageObservation(os.Getenv, operation)
+		if err == nil {
+			err = runElasticEnrollmentObservation(ctx, target, os.Getenv("GITHUB_SHA"), os.Getenv("HCLOUD_TOKEN"))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Elastic V2 enrollment observation held:", err)
+			os.Exit(1)
+		}
+		fmt.Println("ELASTIC_V2_ENROLLMENT=VERIFIED localRaw=true providerProtected=true writes=0")
+		return
+	}
+	if operation == observeElasticEvacuationOperation {
+		target, err := authorizeElasticEvacuationObservation(os.Getenv)
+		if err == nil {
+			err = runElasticEvacuationObservation(ctx, target, os.Getenv("GITHUB_SHA"), os.Getenv("HCLOUD_TOKEN"))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Elastic V2 evacuation observation held:", err)
+			os.Exit(1)
+		}
+		fmt.Println("ELASTIC_V2_EVACUATION=VERIFIED providerProtection=RETAINED writes=0")
+		return
+	}
 	if operation == observeCNPGProofRetirementOperation || operation == retireCNPGProofOperation {
 		target, digest, err := authorizeCNPGProofRetirement(os.Getenv, operation)
 		if err == nil {
@@ -190,7 +237,7 @@ func main() {
 			if operation == observeCNPGProofRetirementOperation {
 				c := client{run: cnpgProofRetirementReadCommand, context: "admin@prod"}
 				var phase string
-				digest, phase, err = observeCNPGProofRetirement(ctx, c, target, source, run)
+				digest, phase, err = observeCNPGProofRetirement(ctx, c, target, os.Getenv("LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE"), run)
 				if err == nil {
 					fmt.Printf("CNPG_PROOF_RETIREMENT=OBSERVED database=%s phase=%s digest=%s writes=0\n", target, phase, digest)
 					return
@@ -569,6 +616,22 @@ func main() {
 		}
 		return
 	}
+	if operation == observeOpenBaoAuditBackupOperation {
+		c := client{run: openBaoAuditBackupReadCommand, context: "admin@prod"}
+		if err := dispatchOpenBaoAuditBackupObservation(ctx, c); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if operation == backupOpenBaoAuditOperation {
+		c := client{run: execute, context: "admin@prod"}
+		if err := dispatchOpenBaoAuditBackup(ctx, c); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if operation == corootClickHouseExpandOperation || operation == corootClickHouseExpansionObservation {
 		token := os.Getenv("HCLOUD_TOKEN")
 		c := client{run: execute, context: "admin@prod"}
@@ -635,6 +698,27 @@ func main() {
 		} else {
 			fmt.Println("FLEETDM_MYSQL_V2=VERIFIED application=HEALTHY originalProvider=DETACHED_RETAINED")
 		}
+		return
+	}
+	if operation == fleetDMTemplateAdoptOperation || operation == fleetDMTemplateResumeOperation {
+		boundRun, err := authorizeFleetDMTemplateAdoption(os.Getenv, operation)
+		if err == nil {
+			token := os.Getenv("HCLOUD_TOKEN")
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
+				return readOpenBaoProviderVolume(ctx, nil, token, handle)
+			}
+			cutoverRun, previous := boundRun, ""
+			if operation == fleetDMTemplateResumeOperation {
+				cutoverRun, previous = "", boundRun
+			}
+			err = runFleetDMTemplateAdoption(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), cutoverRun, previous)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("FLEETDM_MYSQL_V2_TEMPLATE=ACTIVE application=HEALTHY servingPod=UNCHANGED fluxRelease=HELD")
 		return
 	}
 	if operation == corootClickHouseStageOperation {
