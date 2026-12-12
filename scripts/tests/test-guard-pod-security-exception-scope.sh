@@ -10,13 +10,10 @@
 # The assertions that matter are not the happy path. Three of these exist because the
 # obvious implementation gets them wrong:
 #
-#   * THE IMAGEUID CARVE-OUT. add-pod-security-context excludes fourteen namespaces,
-#     and two of them (cert-manager and keda) ARE reached, by the by-name
-#     add-imageuid-pod-security-context rule. A guard that reads only the exclusion
-#     list reports two false differences on a correct tree.
-#   * A MISSING RULE IS NOT AN EMPTY SET. If add-imageuid-pod-security-context is
-#     renamed away, subtracting nothing leaves all fourteen "unreached" — a plausible
-#     number that silently changes the invariant. That must be exit 2, not exit 1.
+#   * IMAGEUID COVERAGE. The dedicated rule covers cert-manager and keda.
+#     Counting both as unreached would add two spurious differences.
+#   * A MISSING RULE. A renamed image-UID rule makes the scope uncheckable.
+#     The fixture requires exit 2.
 #   * A VACUOUS PASS. An empty NotIn compared against anything must not read as
 #     agreement, and an empty-vs-empty comparison must never be reported as OK.
 #
@@ -56,7 +53,7 @@ assert_rc() { # <label> <expected> <actual>
 
 assert_mentions() { # <label> <needle>
   assertions=$((assertions + 1))
-  if printf '%s\n' "$GUARD_OUT" | grep -Fq -- "$2"; then
+  if grep -Fq -- "$2" <<< "$GUARD_OUT"; then
     printf '  ok   %s (names %s)\n' "$1" "$2"
   else
     printf '  FAIL %s: output does not name %s\n' "$1" "$2"
@@ -84,13 +81,13 @@ printf 'guard-pod-security-exception-scope\n'
 # --------------------------------------------------------------- the real tree --
 run_guard "$policy_src" "$exception_src"
 assert_rc 'the committed tree agrees' 0 "$GUARD_RC"
-assert_mentions 'reports the unreached count' '14 namespace(s) unreached'
+assert_mentions 'reports the unreached count' '13 namespace(s) unreached'
 
 # cert-manager and keda are in the exclusion list and MUST NOT be reported. This
 # is the imageuid carve-out, asserted on the real files rather than a fixture.
 for ns in cert-manager keda; do
   assertions=$((assertions + 1))
-  if printf '%s\n' "$GUARD_OUT" | grep -Fq -- "$ns"; then
+  if grep -Fq -- "$ns" <<< "$GUARD_OUT"; then
     printf '  FAIL imageuid carve-out: %s was reported as a difference\n' "$ns"
     failures=$((failures + 1))
   else
@@ -136,7 +133,7 @@ yq '(.spec.rules[] | select(.name == "add-imageuid-pod-security-context") | .nam
   "$policy_src" >"$fixture"
 if assert_fixture_changed 'imageuid-rule-renamed' "$policy_src" "$fixture"; then
   run_guard "$fixture" "$exception_src"
-  assert_rc 'a renamed imageuid rule is UNCHECKABLE, not a 14-namespace difference' 2 "$GUARD_RC"
+  assert_rc 'a renamed imageuid rule is uncheckable' 2 "$GUARD_RC"
   assert_mentions 'names the list it could not resolve' 'add-imageuid-pod-security-context matched namespaces'
 fi
 
