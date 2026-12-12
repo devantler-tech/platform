@@ -7,14 +7,11 @@ import (
 
 func runtimePublicationRoots() map[string]string {
 	return map[string]string{
-		"bootstrap": "clusters/prod/bootstrap", "flux-instance": "providers/hetzner/infrastructure/controllers/flux-instance",
+		"bootstrap":                  "clusters/prod/bootstrap",
 		"infrastructure-controllers": "providers/hetzner/infrastructure/controllers", "infrastructure": "providers/hetzner/infrastructure",
 		"infrastructure-tenants": "providers/hetzner/infrastructure/tenants",
-		"apps":                   "providers/hetzner/apps", "platform-health": "providers/hetzner/health",
-		"github-broker":                    "providers/hetzner/apps/github-broker/server",
-		"github-tokens":                    "providers/hetzner/github-tokens",
-		"testkube":                         "providers/hetzner/infrastructure/controllers/testkube",
-		"testkube-dependencies":            "providers/hetzner/infrastructure/controllers/testkube/dependencies",
+		"apps":                   "providers/hetzner/apps", "apps-platform-health": "providers/hetzner/health",
+		"apps-github-credentials":          "providers/hetzner/apps/github-credentials",
 		"bootstrap-tests":                  "clusters/prod/bootstrap/tests",
 		"infrastructure-controllers-tests": "providers/hetzner/infrastructure/controllers/tests",
 		"infrastructure-tests":             "providers/hetzner/infrastructure/tests",

@@ -21,7 +21,6 @@ spec:
     # The flux-instance layer installs Flux and its CRDs. This layer's apply
     # rejects a HelmRelease field a Flux upgrade adds until those CRDs are
     # live, so it waits for that layer at the same revision.
-    - name: flux-instance
   decryption:
     provider: sops
     secretRef:

@@ -16,6 +16,8 @@ resources:
   # third-party app, so production only (ADR 0016).
   - github-broker/
   - ../../../bases/apps/github-credentials/crossplane/
+  # Infrastructure waits for Testkube's authenticated database readiness Job.
+  - testkube/
   # Prod-only tenant: the Anthropic organization (workspaces, service accounts
   # and federation), declared in devantler-tech/anthropic and reconciled by
   # provider-anthropic, whose CRDs the infrastructure layer installs

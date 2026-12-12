@@ -3,8 +3,6 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../base
-  - flux-kustomization-infrastructure-controllers-testkube-dependencies.yaml
-  - flux-kustomization-infrastructure-controllers-testkube.yaml
   - flux-kustomization-bootstrap-tests.yaml
   - flux-kustomization-infrastructure-controllers-tests.yaml
   - flux-kustomization-infrastructure-tenants.yaml
@@ -12,12 +10,7 @@ resources:
   - flux-kustomization-apps-tests.yaml
   # Production-only leaf health signal; nothing depends on it (platform#6269).
   - flux-kustomization-apps-platform-health.yaml
-  # Production-only leaf that applies the GitHub token broker's pods, so a
-  # broker without its keys never gates `apps` (#6605).
-  - flux-kustomization-apps-github-broker.yaml
-  # Production-only leaf that keeps the workloads' GitHub tokens fresh, so a
-  # broker that gives none never gates `apps` (#6606).
-  - flux-kustomization-apps-github-tokens.yaml
+  - flux-kustomization-apps-github-credentials.yaml
 
 # Template inputs for this cluster. cluster-meta drives the replacements
 # below; it is annotated local-config and never applied to the cluster.
@@ -91,7 +84,7 @@ replacements:
           # not a __PROVIDER__ path, so exclude it from the provider rewrite.
           - name: bootstrap
           # Production-only test roots already point at a cluster or provider.
-          - name: (testkube|testkube-dependencies|.*-tests)
+          - name: .*-tests
         fieldPaths:
           - spec.path
         options:
