@@ -72,6 +72,11 @@ name: Prepare Longhorn V2 Migration
             observe-coroot-v2-application,
             stage-coroot-v2-application,
             recover-coroot-v2-application-stage,
+            observe-coroot-v2-application-cutover,
+            migrate-coroot-application-v2,
+            observe-coroot-v2-application-interruption,
+            resume-coroot-application-v2,
+            rollback-coroot-application-v2,
             migrate-coroot-keeper-v2,
             transfer-coroot-keeper-leadership-to-v2,
             observe-coroot-keeper-v2-template,
@@ -324,9 +329,17 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^copy-codex-sign-in-v2:[a-f0-9]{64}:prod-worker-[123]$ ]]
               ;;
-            stage-coroot-v2-application|recover-coroot-v2-application-stage)
+            stage-coroot-v2-application|recover-coroot-v2-application-stage|migrate-coroot-application-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:[01]:[a-f0-9]{64}$ ]]
+              ;;
+            observe-coroot-v2-application-cutover|observe-coroot-v2-application-interruption)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:[01]$ ]]
+              ;;
+            resume-coroot-application-v2|rollback-coroot-application-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:[01]:[a-f0-9]{64}:[1-9][0-9]{0,18}$ ]]
               ;;
             migrate-coroot-keeper-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
@@ -593,7 +606,11 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           # A code-only main can legitimately keep the previous signed artifact.
-          fetch-depth: ${{ (inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2') && 64 || 1 }}
+          fetch-depth: >-
+            ${{ (inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' ||
+                 inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' ||
+                 inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' ||
+                 inputs.operation == 'resume-coroot-application-v2' || inputs.operation == 'rollback-coroot-application-v2') && 64 || 1 }}
       - name: Require current main
         id: recovery-source
         shell: bash
@@ -706,7 +723,9 @@ jobs:
               inputs.operation != 'expand-coroot-v2-clickhouse-source' &&
               inputs.operation != 'observe-coroot-v2-clickhouse-expansion' &&
               inputs.operation != 'observe-coroot-v2-application' && inputs.operation != 'stage-coroot-v2-application' &&
-              inputs.operation != 'recover-coroot-v2-application-stage' &&
+              inputs.operation != 'recover-coroot-v2-application-stage' && inputs.operation != 'observe-coroot-v2-application-cutover' &&
+              inputs.operation != 'migrate-coroot-application-v2' && inputs.operation != 'observe-coroot-v2-application-interruption' &&
+              inputs.operation != 'resume-coroot-application-v2' && inputs.operation != 'rollback-coroot-application-v2' &&
               inputs.operation != 'replace-provider-cnpg-v2-standby' && inputs.operation != 'resume-retained-provider-cnpg-v2-standby' &&
               inputs.operation != 'recover-provider-cnpg-standby-name' && inputs.operation != 'switch-provider-cnpg-primary-to-v2' &&
               inputs.operation != 'migrate-openbao-v2-pair' && inputs.operation != 'resume-openbao-v2-pair' &&
@@ -805,6 +824,15 @@ jobs:
         run: go run ./scripts/migrate-longhorn-v2
       - name: Stage or recover storage for the confirmed Coroot application member
         if: ${{ inputs.operation == 'stage-coroot-v2-application' || inputs.operation == 'recover-coroot-v2-application-stage' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Verify or migrate the confirmed Coroot application member
+        if: >-
+          ${{ inputs.operation == 'observe-coroot-v2-application-cutover' || inputs.operation == 'migrate-coroot-application-v2' ||
+              inputs.operation == 'observe-coroot-v2-application-interruption' || inputs.operation == 'resume-coroot-application-v2' ||
+              inputs.operation == 'rollback-coroot-application-v2' }}
         env:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
