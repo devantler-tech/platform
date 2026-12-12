@@ -5,6 +5,18 @@ import (
 	"testing"
 )
 
+func TestCorootApplicationCutoverCannotStartTheSecondMemberEarly(t *testing.T) {
+	first := corootApplicationCutoverPlanFixture(t).Stage
+	if _, err := corootApplicationCutoverPeer(first, corootApplicationCutoverRecord{}); err == nil {
+		t.Fatal("ordinal zero was admitted before a verified earlier V2 member")
+	}
+	first.Ordinal = 1
+	peer, err := corootApplicationCutoverPeer(first, corootApplicationCutoverRecord{})
+	if err != nil || peer != first.Before.Members[0].Pod {
+		t.Fatal("the first member must preserve the untouched peer")
+	}
+}
+
 func TestCorootApplicationCutoverRequiresBothDetachedReservations(t *testing.T) {
 	first := corootApplicationCutoverPlanFixture(t).Stage
 	const ns = corootApplicationNamespace

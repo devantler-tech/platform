@@ -5,6 +5,94 @@ import (
 	"errors"
 )
 
+func corootApplicationCutoverPeer(stage corootApplicationStageRecord, prior corootApplicationCutoverRecord) (benchmarkResource, error) {
+	var zero benchmarkResource
+	switch stage.Ordinal {
+	case 1:
+		if prior == (corootApplicationCutoverRecord{}) {
+			return stage.Before.Members[0].Pod, nil
+		}
+	case 0:
+		if prior.valid() && prior.Phase == "serving-v2" && prior.Stage.Ordinal == 1 && stage.matchesSourceLineage(prior.Stage.Before) {
+			return prior.Serving, nil
+		}
+	}
+	return zero, errCorootApplicationCutover
+}
+
+func readCorootApplicationPreflight(ctx context.Context, c client, run, source string, ordinal int, disks []cnpgRecoveryDiskBinding) (corootApplicationCutoverRecord, error) {
+	var zero, prior corootApplicationCutoverRecord
+	if c.context != "admin@prod" || !validBenchmarkOwner(run, source) || (ordinal != 0 && ordinal != 1) {
+		return zero, errCorootApplicationCutover
+	}
+	var stage corootApplicationStageRecord
+	if ordinal == 1 {
+		stages, err := readCorootApplicationCutoverReservations(ctx, c, run, source, disks)
+		if err != nil {
+			return zero, err
+		}
+		stage = stages[ordinal]
+	} else {
+		name := (corootApplicationCutoverRecord{Stage: corootApplicationStageRecord{Ordinal: 1}}).name()
+		cm, err := c.get(ctx, "configmap", "longhorn-system", name, false)
+		if err != nil {
+			return zero, err
+		}
+		prior, err = readCorootApplicationCutoverRecord(cm, 1)
+		if err != nil || prior.Phase != "serving-v2" || prior.AttemptRun == run {
+			return zero, errors.Join(err, errCorootApplicationCutover)
+		}
+		if err := verifiedCorootApplicationRun(ctx, c, prior.AttemptRun, prior.AttemptSource); err != nil {
+			return zero, err
+		}
+		stageName := (corootApplicationStageRecord{Ordinal: 0}).name()
+		cm, err = c.get(ctx, "configmap", "longhorn-system", stageName, false)
+		if err != nil {
+			return zero, err
+		}
+		stage, err = readCorootApplicationStageRecord(cm, stageName)
+		if err != nil {
+			return zero, err
+		}
+		if err := verifiedCorootApplicationRun(ctx, c, stage.AttemptRun, stage.AttemptSource); err != nil {
+			return zero, err
+		}
+	}
+	peer, err := corootApplicationCutoverPeer(stage, prior)
+	if err != nil {
+		return zero, err
+	}
+	owner, err := c.get(ctx, "coroots.coroot.com", corootApplicationNamespace, "coroot", false)
+	if err != nil || !recoveredNativeObject(owner, "coroot.com/v1", "Coroot", corootApplicationNamespace) {
+		return zero, errors.Join(err, errCorootApplicationCutover)
+	}
+	executor, err := corootKeeperFenceUser(ctx, c)
+	if err != nil {
+		return zero, err
+	}
+	member := stage.Before.Members[ordinal]
+	pod, err := c.get(ctx, "pod", member.Pod.Namespace, member.Pod.Name, false)
+	if err != nil {
+		return zero, err
+	}
+	process, running := corootApplicationProcess(pod, member)
+	plan := corootApplicationCutoverRecord{Run: run, Source: source, AttemptRun: run, AttemptSource: source,
+		Phase: "planned", Executor: executor, Stage: stage, Owner: benchmarkIdentity(owner), Peer: peer, Process: process}
+	if !running || !plan.valid() || (ordinal == 0 && !corootApplicationV2PeerMatches(plan, prior)) {
+		return zero, errCorootApplicationCutover
+	}
+	return plan, nil
+}
+
+func verifiedCorootApplicationRun(ctx context.Context, c client, run, source string) error {
+	receipt, err := readFinishedMigrationRun(ctx, c, run, source)
+	if err != nil || receipt.Attempt != 1 || receipt.Conclusion != "success" ||
+		receipt.Path != ".github/workflows/prepare-longhorn-v2-node.yaml" {
+		return errors.Join(err, errCorootApplicationCutover)
+	}
+	return nil
+}
+
 func corootApplicationCutoverReservationsMatch(current corootApplicationSources, stages [2]corootApplicationStageRecord, run, source string) bool {
 	if stages[0].Run == stages[1].Run || stages[0].AttemptRun == stages[1].AttemptRun {
 		return false
@@ -60,10 +148,8 @@ func readCorootApplicationCutoverReservations(ctx context.Context, c client, run
 		return zero, errCorootApplicationCutover
 	}
 	for _, stage := range stages {
-		receipt, err := readFinishedMigrationRun(ctx, c, stage.AttemptRun, stage.AttemptSource)
-		if err != nil || receipt.Attempt != 1 || receipt.Conclusion != "success" ||
-			receipt.Path != ".github/workflows/prepare-longhorn-v2-node.yaml" {
-			return zero, errors.Join(err, errCorootApplicationCutover)
+		if err := verifiedCorootApplicationRun(ctx, c, stage.AttemptRun, stage.AttemptSource); err != nil {
+			return zero, err
 		}
 		reservation := corootApplicationStage{c: c, record: stage}
 		if err := reservation.verifyDetachedReservation(ctx, corootApplicationStageClaim(stage.Run, stage.Source), disks); err != nil {
