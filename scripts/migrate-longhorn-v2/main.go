@@ -102,6 +102,8 @@ func main() {
 		_, authorization = authorizeFleetDMStage(os.Getenv)
 	case fleetDMCutoverOperation, fleetDMResumeOperation, fleetDMRestoreOperation:
 		_, authorization = authorizeFleetDMCutover(os.Getenv, operation)
+	case fleetDMTemplateAdoptOperation, fleetDMTemplateResumeOperation:
+		_, authorization = authorizeFleetDMTemplateAdoption(os.Getenv, operation)
 	case corootClickHouseStageOperation:
 		_, _, authorization = authorizeCorootClickHouseStage(os.Getenv)
 	case corootClickHouseCutoverOperation, corootClickHouseResumeOperation, corootClickHouseRollbackOperation:
@@ -655,6 +657,27 @@ func main() {
 		} else {
 			fmt.Println("FLEETDM_MYSQL_V2=VERIFIED application=HEALTHY originalProvider=DETACHED_RETAINED")
 		}
+		return
+	}
+	if operation == fleetDMTemplateAdoptOperation || operation == fleetDMTemplateResumeOperation {
+		boundRun, err := authorizeFleetDMTemplateAdoption(os.Getenv, operation)
+		if err == nil {
+			token := os.Getenv("HCLOUD_TOKEN")
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
+				return readOpenBaoProviderVolume(ctx, nil, token, handle)
+			}
+			cutoverRun, previous := boundRun, ""
+			if operation == fleetDMTemplateResumeOperation {
+				cutoverRun, previous = "", boundRun
+			}
+			err = runFleetDMTemplateAdoption(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), cutoverRun, previous)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("FLEETDM_MYSQL_V2_TEMPLATE=ACTIVE application=HEALTHY servingPod=UNCHANGED fluxRelease=HELD")
 		return
 	}
 	if operation == corootClickHouseStageOperation {
