@@ -1,6 +1,8 @@
 package namespaceinventory
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -16,6 +18,8 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+
+	"github.com/devantler-tech/platform/internal/strictjson"
 )
 
 var credentialPath = regexp.MustCompile(`^/dev/shm/longhorn-namespace-inventory\.[A-Za-z0-9]+/kubeconfig$`)
@@ -409,7 +413,40 @@ func (peer directAPIPeer) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Method != http.MethodGet && (req.URL.RawQuery != "dryRun=All" || !allowed) {
 		return nil, errors.New("direct API client permits only observations and server dry-runs")
 	}
+	if remove {
+		bound, err := bindDirectDeleteDryRun(req)
+		if err != nil {
+			return nil, err
+		}
+		req = bound
+	}
 	return peer.transport.RoundTrip(req)
+}
+
+func bindDirectDeleteDryRun(req *http.Request) (*http.Request, error) {
+	const limit = 2048
+	refused := errors.New("direct DeleteOptions must include an exact dry-run directive")
+	if req.Body == nil {
+		return nil, refused
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(req.Body, limit+1))
+	closeErr := req.Body.Close()
+	var options struct {
+		Kind, APIVersion string
+		DryRun           []string
+	}
+	if readErr != nil || closeErr != nil || len(raw) > limit ||
+		strictjson.Validate(raw, map[string][]string{"": {"kind", "apiVersion", "dryRun"}}) != nil ||
+		json.Unmarshal(raw, &options) != nil || options.Kind != "DeleteOptions" || options.APIVersion != "v1" ||
+		len(options.DryRun) != 1 || options.DryRun[0] != "All" {
+		return nil, refused
+	}
+	// Send the validated bytes, including if the HTTP transport retries.
+	bound := req.Clone(req.Context())
+	bound.Body = io.NopCloser(bytes.NewReader(raw))
+	bound.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(raw)), nil }
+	bound.ContentLength = int64(len(raw))
+	return bound, nil
 }
 
 func (scope directCreateScope) permits(path string) bool {

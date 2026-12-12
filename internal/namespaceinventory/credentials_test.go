@@ -649,7 +649,11 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 			calls++
 			return &http.Response{StatusCode: http.StatusForbidden}, nil
 		})}
-		req, err := http.NewRequestWithContext(t.Context(), test.method, "https://"+host+test.path+test.query, nil)
+		var payload io.Reader
+		if test.method == http.MethodDelete {
+			payload = strings.NewReader(`{"apiVersion":"v1","kind":"DeleteOptions","dryRun":["All"]}`)
+		}
+		req, err := http.NewRequestWithContext(t.Context(), test.method, "https://"+host+test.path+test.query, payload)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -658,5 +662,43 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 		if (err == nil) != test.want || (calls == 1) != test.want {
 			t.Errorf("%s %s %s: calls=%d, error=%v", test.method, test.path, test.query, calls, err)
 		}
+	}
+}
+
+func TestDirectRustFSDeletePermitsOnlyTheExactDryRunBody(t *testing.T) {
+	const host = "203.0.113.10:6443"
+	const path = "/api/v1/namespaces/ate-system/pods/rustfs-6d55dbc5dc-8sntt?dryRun=All"
+	for _, tc := range []struct {
+		name, body string
+		want       bool
+	}{
+		{name: "dry run in the body", body: `{"kind":"DeleteOptions","apiVersion":"v1","dryRun":["All"]}`, want: true},
+		{name: "query alone"},
+		{name: "missing dry run", body: `{"kind":"DeleteOptions","apiVersion":"v1"}`},
+		{name: "no dry run in options", body: `{"kind":"DeleteOptions","apiVersion":"v1","dryRun":[]}`},
+		{name: "invalid field spelling", body: `{"kind":"DeleteOptions","apiVersion":"v1","DryRun":["All"]}`},
+		{name: "ambiguous options", body: `{"kind":"DeleteOptions","apiVersion":"v1","dryRun":["All"],"dryRun":[]}`},
+		{name: "over limit", body: `{"kind":"DeleteOptions","apiVersion":"v1","dryRun":["All"]}` + strings.Repeat(" ", 4096)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got string
+			peer := directAPIPeer{host: host, createScope: directRustFSCopy, transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+				raw, err := io.ReadAll(req.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got = string(raw)
+				return &http.Response{StatusCode: http.StatusOK}, nil
+			})}
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodDelete, "https://"+host+path, strings.NewReader(tc.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			_, err = peer.RoundTrip(req)
+			if tc.want && (err != nil || got != tc.body) || !tc.want && (err == nil || got != "") {
+				t.Fatalf("direct dry-run body authorization: forwarded=%t, error=%v", got != "", err)
+			}
+		})
 	}
 }

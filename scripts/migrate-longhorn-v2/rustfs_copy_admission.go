@@ -215,11 +215,13 @@ func probeRustFSShutdownAdmission(ctx context.Context, peer *http.Client, addres
 	path := "/api/v1/namespaces/" + rustFSNamespace + "/pods/" + r.Original.Pod.Name
 	name := text(policy, "metadata", "name")
 	ordinary := rustFSCopyPodDeleteOptions(pod, 30)
+	ordinary["dryRun"] = []string{"All"}
 	code, raw, err := benchmarkAdmissionRequest(ctx, peer, address, path, http.MethodDelete, "application/json", ordinary)
 	if err != nil || !benchmarkDenialMatches(code, raw, "", "pods", r.Original.Pod.Name, name, name, rustFSCopyShutdownMessage) {
 		return nativeReclaimProbeFailure("RustFS ordinary writer deletion", code)
 	}
 	longer := rustFSCopyPodDeleteOptions(pod, rustFSCopyShutdownGrace)
+	longer["dryRun"] = []string{"All"}
 	code, raw, err = benchmarkAdmissionRequest(ctx, peer, address, path, http.MethodDelete, "application/json", longer)
 	var observed object
 	if err != nil || code != http.StatusOK && code != http.StatusAccepted || json.Unmarshal(raw, &observed) != nil ||
