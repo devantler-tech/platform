@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -42,6 +44,36 @@ func corootApplicationEviction(pod object, member corootApplicationMember, previ
 		return nil, errCorootApplicationShutdown
 	}
 	return corootPodEviction(member.Pod, version, corootApplicationShutdownGrace), nil
+}
+
+// Re-read the original after a dry-run. A changed Pod or process never inherits
+// an earlier eviction request.
+func requestCorootApplicationEviction(ctx context.Context, c client, source string, member corootApplicationMember,
+	process corootClickHouseProcess, dry bool) error {
+	if c.context != "admin@prod" {
+		return errCorootApplicationShutdown
+	}
+	if err := sourceCurrent(ctx, c.run, source); err != nil {
+		return err
+	}
+	pod, err := c.get(ctx, "pod", corootApplicationNamespace, member.Pod.Name, false)
+	if err != nil {
+		return err
+	}
+	eviction, err := corootApplicationEviction(pod, member, process)
+	if err != nil {
+		return err
+	}
+	if dry {
+		valueObject(eviction, "deleteOptions")["dryRun"] = []any{"All"}
+	}
+	body, err := json.Marshal(eviction)
+	if err != nil {
+		return err
+	}
+	path := "/api/v1/namespaces/" + corootApplicationNamespace + "/pods/" + member.Pod.Name + "/eviction"
+	_, err = c.kubectl(ctx, body, "create", "--raw="+path, "--filename=/dev/stdin")
+	return err
 }
 
 func proveCorootApplicationShutdown(pod object, member corootApplicationMember, process corootClickHouseProcess,
