@@ -225,8 +225,13 @@ func uniqueOpenBaoObject(items []object, name string) object {
 
 func openBaoOriginalStorageMember(pod, stateful object) bool {
 	revision := text(stateful, "status", "updateRevision")
+	return revision != "" && text(pod, "metadata", "labels", "controller-revision-hash") == revision &&
+		openBaoRunningStorageMember(pod, stateful)
+}
+
+func openBaoRunningStorageMember(pod, stateful object) bool {
 	if !recoveredNativeObject(pod, "v1", "Pod", openBaoNamespace) || text(pod, "status", "phase") != "Running" ||
-		!ready(valueObject(pod, "status")) || revision == "" || text(pod, "metadata", "labels", "controller-revision-hash") != revision ||
+		!ready(valueObject(pod, "status")) ||
 		value(pod, "spec", "securityContext", "runAsUser") != float64(100) ||
 		value(pod, "spec", "securityContext", "runAsGroup") != float64(1000) ||
 		value(pod, "spec", "securityContext", "fsGroup") != float64(1000) {

@@ -1,0 +1,15 @@
+# The result of the nightly backup is recorded only on its Velero Backup
+# object, so this Role lists that single namespaced type.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: velero-backup-result-alert
+  namespace: velero
+rules:
+  - apiGroups:
+      - velero.io
+    resources:
+      - backups
+    verbs:
+      - list

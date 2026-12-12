@@ -1,0 +1,47 @@
+---
+# The workloads' GitHub token refreshers, kept from gating any deploy (#6606).
+#
+# A refresher is ready while it holds a token the token broker gave it lately.
+# The broker's own pods are applied by a leaf that depends on `apps`, so a
+# refresher in `apps` would wait for a broker that waits for `apps`: a rebuild
+# would never finish, and a fix for a broken broker would never be applied. So
+# this leaf applies the refreshers, the way platform-health is a leaf beside the
+# main platform layers:
+# - `apps` never applies or waits on it;
+# - nothing may `dependsOn` it;
+# - the deploy's `ksail workload reconcile` skips it (reconcile-exclude), and
+#   the DR rebuild waits only on the main platform layers.
+#
+# It waits on the refreshers themselves, so one without a fresh token shows up as
+# this Kustomization NotReady, which the Flux alerts report. It depends on `apps`
+# so the app consumers and the earlier infrastructure tenants have applied
+# the namespaces and Secrets the refreshers need.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: github-tokens
+  namespace: flux-system
+  annotations:
+    ksail.devantler.tech/reconcile-exclude: "true"
+spec:
+  interval: 10m
+  timeout: 5m
+  retryInterval: 2m
+  path: providers/__PROVIDER__/github-tokens
+  sourceRef:
+    kind: OCIRepository
+    name: flux-system
+  dependsOn:
+    - name: apps
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: variables-base
+      - kind: ConfigMap
+        name: variables-cluster
+  prune: true
+  # Preserve the refreshers when the shared GitHub credentials stage takes ownership.
+  deletionPolicy: Orphan
+  wait: true
+  # Platform Flux layers never force-recreate (persistence safety).
+  force: false

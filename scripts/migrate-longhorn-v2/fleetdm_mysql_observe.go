@@ -129,7 +129,11 @@ func readFleetDMMySQLCopySource(ctx context.Context, c client) error {
 }
 
 func readFleetDMMySQLIdentity(ctx context.Context, c client) (string, error) {
-	if c.context != "admin@prod" {
+	return readFleetDMMySQLIdentityAtVersion(ctx, c, "8.4.10")
+}
+
+func readFleetDMMySQLIdentityAtVersion(ctx context.Context, c client, version string) (string, error) {
+	if c.context != "admin@prod" || (version != "8.4.10" && version != "8.4.11") {
 		return "", errFleetDMMySQLSource
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -140,15 +144,15 @@ func readFleetDMMySQLIdentity(ctx context.Context, c client) (string, error) {
 	if err != nil {
 		return "", errFleetDMMySQLSource
 	}
-	return parseFleetDMMySQLIdentity(raw)
+	return parseFleetDMMySQLIdentity(raw, version)
 }
 
-func parseFleetDMMySQLIdentity(raw []byte) (string, error) {
+func parseFleetDMMySQLIdentity(raw []byte, version string) (string, error) {
 	if len(raw) > 160 {
 		return "", errFleetDMMySQLSource
 	}
 	fields := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\t")
-	if len(fields) != 6 || !isolationUID.MatchString(fields[0]) || fields[1] != "8.4.10" ||
+	if len(fields) != 6 || !isolationUID.MatchString(fields[0]) || fields[1] != version ||
 		fields[2] != "1" || fields[3] != "1" || fields[4] != "2" ||
 		strings.TrimSuffix(fields[5], "/") != fleetDMMySQLDataDirectory {
 		return "", errFleetDMMySQLSource

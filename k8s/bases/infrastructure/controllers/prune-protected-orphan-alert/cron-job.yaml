@@ -6,8 +6,8 @@
 # `kustomize.toolkit.fluxcd.io/prune: disabled` on every PVC, HelmRelease and
 # Namespace, and CloudNativePG Clusters carry it too, so retiring one is three
 # steps: deploy the protection, remove the manifest in a later PR, then delete
-# the leftover object by hand (AGENTS.md, "Persistence retirement is always
-# two-stage"). When step 3 is missed, Flux drops the object from its
+# the leftover object by hand (docs/production-lane.md, "Persistence retirement
+# is always two-stage"). When step 3 is missed, Flux drops the object from its
 # Kustomization's inventory and never touches it again: the workload keeps
 # running, can never be updated, and keeps its RBAC. That is what happened to
 # tofu-controller, unnoticed for 74 days (#3480). This makes a missed step 3
@@ -294,7 +294,7 @@ spec:
                   echo "Prune-protected resource(s) left behind for ${BOUND_SECONDS}s or longer:"
                   echo "$stale"
 
-                  text=$(printf '*A retirement left resources running*\n\n%s\n\n_These carry `kustomize.toolkit.fluxcd.io/prune: disabled` and Flux no longer manages them, so they will never be updated or removed. If nothing depends on them, delete them by hand (step 3 of "Persistence retirement is always two-stage" in the platform AGENTS.md); if the manifest was removed by mistake, restore it; if another controller adopted them on purpose, annotate them `platform.devantler.tech/prune-orphan: adopted`. See #3503._' \
+                  text=$(printf '*A retirement left resources running*\n\n%s\n\n_These carry `kustomize.toolkit.fluxcd.io/prune: disabled` and Flux no longer manages them, so they will never be updated or removed. If nothing depends on them, delete them by hand (step 3 of "Persistence retirement is always two-stage" in docs/production-lane.md of the platform repository); if the manifest was removed by mistake, restore it; if another controller adopted them on purpose, annotate them `platform.devantler.tech/prune-orphan: adopted`. See #3503._' \
                     "$stale")
                   jq -n --arg t "$text" '{text: $t}' >/tmp/payload.json
 

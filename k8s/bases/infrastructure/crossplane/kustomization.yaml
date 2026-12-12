@@ -1,0 +1,30 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - provider.yaml
+  - provider-family-aws.yaml
+  - provider-aws-iam.yaml
+  - provider-aws-sesv2.yaml
+  - provider-upjet-unifi.yaml
+  - provider-vault.yaml
+  - provider-umami.yaml
+  - provider-healthchecks.yaml
+  - provider-anthropic.yaml
+  - deployment-runtime-config.yaml
+  - deployment-runtime-config-family-aws.yaml
+  - deployment-runtime-config-aws-iam.yaml
+  - deployment-runtime-config-aws-sesv2.yaml
+  - deployment-runtime-config-upjet-unifi.yaml
+  - deployment-runtime-config-vault.yaml
+  - deployment-runtime-config-umami.yaml
+  - deployment-runtime-config-healthchecks.yaml
+  - deployment-runtime-config-anthropic.yaml
+  - managed-resource-activation-policy.yaml
+  - managed-resource-activation-policy-arc.yaml
+  - managed-resource-activation-policy-aws.yaml
+  - managed-resource-activation-policy-unifi.yaml
+  - managed-resource-activation-policy-vault.yaml
+  - managed-resource-activation-policy-umami.yaml
+  - managed-resource-activation-policy-healthchecks.yaml
+  - managed-resource-activation-policy-anthropic.yaml

@@ -10,17 +10,39 @@ refuse() {
 [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_EVENT_NAME:-}" == workflow_dispatch &&
   "${GITHUB_REF:-}" == refs/heads/main && "${GITHUB_REPOSITORY:-}" == devantler-tech/platform &&
   "${GITHUB_RUN_ATTEMPT:-}" == 1 &&
-  -z "${LONGHORN_V2_NODE:-}" && -z "${LONGHORN_V2_DATABASE:-}" && -n "${GH_TOKEN:-}" &&
+  -z "${LONGHORN_V2_NODE:-}" && -n "${GH_TOKEN:-}" &&
   -n "${GITHUB_WORKSPACE:-}" && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]] ||
   refuse 'the confirmed first-attempt main workflow is required'
 case "${LONGHORN_V2_OPERATION:-}" in
   inventory-v1-runtime | observe-fleetdm-mysql-v2)
-    [[ "${LONGHORN_V2_CONFIRM:-}" == "$LONGHORN_V2_OPERATION" ]] || refuse 'the exact observation confirmation is required'
-    capacity_config=''
-    [[ "$LONGHORN_V2_OPERATION" != observe-fleetdm-mysql-v2 ]] || capacity_config=ksail.prod.yaml
+    [[ -z "${LONGHORN_V2_DATABASE:-}" && "${LONGHORN_V2_CONFIRM:-}" == "$LONGHORN_V2_OPERATION" ]] ||
+      refuse 'the exact observation confirmation is required'
+    observation_input=''
+    [[ "$LONGHORN_V2_OPERATION" != observe-fleetdm-mysql-v2 ]] || observation_input=ksail.prod.yaml
+    ;;
+  observe-cnpg-proof-retirement)
+    [[ "${LONGHORN_V2_DATABASE:-}" =~ ^(customer-identity-db|umami-db|wedding-db)$ &&
+      "${LONGHORN_V2_CONFIRM:-}" == "$LONGHORN_V2_OPERATION:$LONGHORN_V2_DATABASE" ]] ||
+      refuse 'the exact database proof observation is required'
+    observation_input=scripts/resolve-prod-convergence
+    ;;
+  observe-rustfs-v2)
+    [[ -z "${LONGHORN_V2_NODE:-}" && -z "${LONGHORN_V2_DATABASE:-}" &&
+      "${LONGHORN_V2_CONFIRM:-}" == observe-rustfs-v2 ]] ||
+      refuse 'the exact RustFS observation confirmation is required'
+    ;;
+  stage-rustfs-v2)
+    [[ -z "${LONGHORN_V2_NODE:-}" && -z "${LONGHORN_V2_DATABASE:-}" &&
+      "${LONGHORN_V2_CONFIRM:-}" =~ ^stage-rustfs-v2:[0-9a-f]{64}$ ]] ||
+      refuse 'the exact RustFS observation digest is required'
+    ;;
+  resume-coroot-clickhouse-v2)
+    [[ -z "${LONGHORN_V2_DATABASE:-}" &&
+      "${LONGHORN_V2_CONFIRM:-}" =~ ^resume-coroot-clickhouse-v2:[01]:[0-9a-f]{64}:[1-9][0-9]{0,18}$ ]] ||
+      refuse 'the exact ClickHouse member, observation digest and interrupted run are required'
     ;;
   resume-fleetdm-mysql-v2)
-    [[ "${LONGHORN_V2_CONFIRM:-}" =~ ^resume-fleetdm-mysql-v2:[1-9][0-9]{0,18}$ ]] ||
+    [[ -z "${LONGHORN_V2_DATABASE:-}" && "${LONGHORN_V2_CONFIRM:-}" =~ ^resume-fleetdm-mysql-v2:[1-9][0-9]{0,18}$ ]] ||
       refuse 'the exact FleetDM recovery run is required'
     ;;
   *) refuse 'the operation cannot follow current main after dispatch' ;;
@@ -73,13 +95,28 @@ if [[ "$LONGHORN_V2_OPERATION" == resume-fleetdm-mysql-v2 ]]; then
     ':(exclude)scripts/tests/test-umami-provisioning-bootstrap.sh' ||
     refuse 'the tested FleetDM writer or production scope changed'
 else
+  storage_inputs=()
+  case "$LONGHORN_V2_OPERATION" in
+    stage-rustfs-v2 | observe-rustfs-v2)
+      storage_inputs=(scripts/resolve-prod-convergence ksail.prod.yaml
+        k8s/clusters/prod k8s/bases/infrastructure/substrate k8s/providers/hetzner/infrastructure)
+      ;;
+    resume-coroot-clickhouse-v2)
+      storage_inputs=(scripts/resolve-prod-convergence ksail.prod.yaml
+        k8s/clusters/base k8s/clusters/prod k8s/bases/infrastructure/cluster-policies
+        k8s/bases/infrastructure/coroot k8s/bases/infrastructure/controllers/coroot
+        k8s/bases/infrastructure/controllers/cilium k8s/bases/infrastructure/controllers/velero
+        k8s/bases/infrastructure/velero k8s/providers/hetzner/infrastructure)
+      ;;
+  esac
   checkout_git diff --quiet --no-ext-diff "$original" "$current" -- \
     .github/workflows/prepare-longhorn-v2-node.yaml \
     .github/scripts/select-longhorn-runtime-inventory-source.sh .github/scripts/setup-talosctl.sh .github/scripts/release-asset-download.sh \
     scripts/verify-prod-recovery-source.sh \
     scripts/use-prod-stable-api-endpoint.sh \
-    scripts/migrate-longhorn-v2 internal vendor go.mod go.sum go.work go.work.sum ${capacity_config:+"$capacity_config"} ||
-    refuse 'the current reader or its protected workflow differs from the tested revision'
+    scripts/migrate-longhorn-v2 internal vendor go.mod go.sum go.work go.work.sum ${observation_input:+"$observation_input"} \
+    ${storage_inputs[@]+"${storage_inputs[@]}"} ||
+    refuse 'the operation or its protected inputs differ from the tested revision'
 fi
 checkout_git switch --quiet --detach "$current" || refuse 'cannot bind the runner checkout to current main'
 printf '%s\n' "$current"

@@ -1,0 +1,24 @@
+# Connects upbound-provider-vault to the active OpenBao server. The managed
+# resources in this namespace reference it as {kind: ProviderConfig, name:
+# default}.
+#
+# skip_child_token: the minted token is already short-lived and not renewable.
+# Without it the provider would mint a child token on every Terraform run, which
+# needs a wider policy and leaves a token behind each time.
+apiVersion: vault.m.upbound.io/v1beta1
+kind: ProviderConfig
+metadata:
+  name: default
+  namespace: openbao
+  annotations:
+    # Keep this object while Flux transfers it to the infrastructure tenant stage.
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  address: http://openbao-active.openbao.svc.cluster.local:8200
+  skip_child_token: true
+  credentials:
+    source: Secret
+    secretRef:
+      namespace: openbao
+      name: crossplane-provider-vault
+      key: credentials

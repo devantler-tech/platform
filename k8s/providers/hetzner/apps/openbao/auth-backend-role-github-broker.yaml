@@ -1,0 +1,32 @@
+# Lets the GitHub token broker's own ServiceAccount (apps/github-broker/) read
+# its two App credentials, and nothing else.
+#
+# Moved out of the vault-config Job (monorepo#5328). The external name adopts
+# the role the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the role in OpenBao.
+apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
+kind: AuthBackendRole
+metadata:
+  name: github-broker
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: auth/kubernetes/role/github-broker
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    backend: kubernetes
+    roleName: github-broker
+    boundServiceAccountNames:
+      - github-broker
+    boundServiceAccountNamespaces:
+      - github-broker
+    tokenPolicies:
+      - infra-github-broker
+    tokenTtl: 3600
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

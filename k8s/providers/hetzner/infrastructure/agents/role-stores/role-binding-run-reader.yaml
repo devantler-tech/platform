@@ -1,0 +1,20 @@
+# The Agent Improver reads the lane's runs through the lane's read-only cluster
+# view, which runs as cluster-reader (claude-api/deployment-cluster-reader.yaml),
+# and the maintainer reads them directly. Every Agent that uses that view can
+# read both roles' runs (devantler-tech/monorepo#5335).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: run-reader
+  namespace: agentic-engineer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: run-reader
+subjects:
+  - kind: ServiceAccount
+    name: cluster-reader
+    namespace: agentic-engineer
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: "oidc:${admin_email}"

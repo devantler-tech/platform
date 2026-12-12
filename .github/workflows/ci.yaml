@@ -175,7 +175,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@3146fee278a4f503ef03ae0f7e4314abc8a7f0f3 # v26.7.0
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@c397bbc3bee9ec3fc5c87570ec957664f2a39df9 # v26.10.3
     with:
       apply-signed-fixes: false
       # Same measured eight-slot bound as the helper regression job above;
@@ -323,6 +323,12 @@ jobs:
               - '.github/workflows/lock-openbao-unseal-key.yaml'
               - 'scripts/lock-openbao-unseal-key.sh'
               - 'scripts/tests/test-lock-openbao-unseal-key.sh'
+              - '.github/workflows/change-openbao-keys.yaml'
+              - 'scripts/change-openbao-keys.sh'
+              - 'scripts/tests/test-change-openbao-keys.sh'
+              - '.github/workflows/sync-flux-sops-key.yaml'
+              - 'scripts/sync-flux-sops-key.sh'
+              - 'scripts/tests/test-sync-flux-sops-key.sh'
               - 'scripts/open-openbao-unseal-copy.sh'
               - 'scripts/tests/test-open-openbao-unseal-copy.sh'
               - 'scripts/seed-openbao-recovery-credential.sh'
@@ -513,26 +519,13 @@ jobs:
               # The probe re-checks its negative control with this script just
               # before the pull, so a change to it re-runs the probe's suite.
               - 'scripts/verify-image-unsigned.sh'
-              # The #2284 ipcache diagnostic, its test and its workflow are one
-              # contract: the test pins that the script stays read-only and prints
-              # no address into a public log, so a change to any of them re-runs it.
-              - 'scripts/diagnose-cilium-ext-authz-ipcache.sh'
-              - 'scripts/tests/test-diagnose-cilium-ext-authz-ipcache.sh'
-              - '.github/workflows/diagnose-cilium-ext-authz-ipcache.yaml'
               # The #2284 cross-node datapath probe, its test and its workflow are
-              # one contract for the same reason: the test pins what the probe may
+              # one contract: the test pins what the probe may
               # write to production, that it cleans up, and that no address reaches
               # the public log.
               - 'scripts/probe-cilium-externalauth-crossnode.sh'
               - 'scripts/tests/test-probe-cilium-externalauth-crossnode.sh'
               - '.github/workflows/probe-cilium-externalauth-crossnode.yaml'
-              # The #5448 denied-peer probe, its test and its workflow are one contract:
-              # the test pins what the probe may write to production, that it cleans
-              # up, and that no address reaches the public log.
-              - 'scripts/probe-gateway-denied-peer.sh'
-              - 'scripts/tests/test-probe-gateway-denied-peer.sh'
-              - 'scripts/tests/gateway-denied-peer-wire/**'
-              - '.github/workflows/probe-gateway-denied-peer.yaml'
               - 'scripts/generate-kubescape-exceptions/**'
               - 'scripts/tests/test-kubescape-self-hosted-scan-persistence.sh'
               - 'scripts/tests/test-kubescape-storage-hotfix.sh'
@@ -681,7 +674,7 @@ jobs:
               - 'scripts/tests/test-flux-strict-substitution.sh'
               - 'scripts/tests/test-codex-engineer-lane.sh'
               - 'scripts/tests/test-verify-agent-flux-handoff.sh'
-              - 'scripts/verify-agent-flux-handoff.sh'
+              - 'scripts/verify-flux-handoff.sh'
               - 'scripts/tests/test-codex-egress-proxy.sh'
               - 'scripts/tests/test-kagent-gateway-paths.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
@@ -697,6 +690,7 @@ jobs:
               - 'scripts/tests/test-velero-node-agent-priority.sh'
               - 'scripts/tests/test-coroot-reservation-refresh.sh'
               - 'scripts/tests/test-velero-maintenance-oom-alert.sh'
+              - 'scripts/tests/test-velero-backup-result-alert.sh'
               - 'scripts/tests/test-cronjob-failure-alert.sh'
               # That test also asserts the alerting runbook points at the alert's
               # manifest, so a runbook-only edit must still run it.
@@ -893,7 +887,7 @@ jobs:
     permissions: {}
     steps:
       - name: "\U0001F6E1️ Harden runner"
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
       - name: "\U0001F4D1 Download immutable recovery source"
@@ -1163,9 +1157,8 @@ jobs:
           go test ./scripts/validate-ksail-pins
           go run ./scripts/validate-ksail-pins
 
-      # The read-only shared-catalogue coverage proof still uses this evaluator.
-      - name: 💒 Validate Wedding backup catalogue evaluator
-        run: go test ./scripts/mirror-wedding-backup-catalogue
+      - name: 💒 Validate Wedding backup coverage evaluator
+        run: go test ./scripts/evaluate-wedding-backup-coverage
 
       - name: 💒 Validate isolated Wedding bootstrap proof
         run: go test ./scripts/verify-wedding-backup-bootstrap
@@ -1188,7 +1181,7 @@ jobs:
             | sha256sum --check
           tar --extract --gzip --file "$native_hubble/hubble.tar.gz" --directory "$native_hubble"
           export HUBBLE_TEST_BIN="$native_hubble/hubble"
-          go test -race ./internal/hubblepolicy ./scripts/verify-arc-transport ./scripts/diagnose-email-startup
+          go test -race ./internal/hubblepolicy ./scripts/verify-arc-transport
           shellcheck scripts/verify-arc-transport.sh scripts/tests/test-verify-arc-transport.sh
           bash scripts/tests/test-verify-arc-transport.sh
 
@@ -1247,11 +1240,6 @@ jobs:
         run: |
           shellcheck scripts/verify-wedding-shared-backup-coverage.sh scripts/verify-wedding-shared-backup-coverage-pod.sh scripts/tests/test-verify-wedding-shared-backup-coverage.sh
           bash scripts/tests/test-verify-wedding-shared-backup-coverage.sh
-
-      - name: Validate generated autoscaler cleanup
-        run: |
-          shellcheck scripts/cleanup-orphan-generated-vpas.sh scripts/tests/test-cleanup-orphan-generated-vpas.sh
-          bash scripts/tests/test-cleanup-orphan-generated-vpas.sh
 
       - name: 💾 Validate two-stage PVC retirement
         # A merge-group artifact is speculative, but a PVC deletion is not: its
@@ -1467,13 +1455,6 @@ jobs:
         run: |
           shellcheck scripts/tests/test-controller-helm-sdk-renovate-pin.sh
           bash scripts/tests/test-controller-helm-sdk-renovate-pin.sh
-
-      # The Kopia reader follows Velero's own fork pin, a pseudo-version that
-      # semver ranks below every older tag, so Renovate must not offer it.
-      - name: 📌 Validate the Velero Kopia Renovate pin
-        run: |
-          shellcheck scripts/tests/test-velero-kopia-renovate-pin.sh
-          bash scripts/tests/test-velero-kopia-renovate-pin.sh
 
       # The web-app compiler check requires the KRO Go module to match the
       # controller's chart tag, so Renovate must move both together (#5204).
@@ -2211,6 +2192,24 @@ jobs:
           shellcheck -x scripts/lock-openbao-unseal-key.sh scripts/tests/test-lock-openbao-unseal-key.sh
           bash scripts/tests/test-lock-openbao-unseal-key.sh
 
+      - name: 🔐 Validate changing the OpenBao keys
+        if: needs.changes.outputs.k8s == 'true'
+        # The new unseal key is stored before OpenBao uses it, a failed step is
+        # undone or reported as unconfirmed, the old root token must be refused
+        # afterwards, and no key or token is printed or passed as an argument.
+        run: |
+          shellcheck -x scripts/change-openbao-keys.sh scripts/tests/test-change-openbao-keys.sh
+          bash scripts/tests/test-change-openbao-keys.sh
+
+      - name: 🔐 Validate copying the SOPS key into the cluster
+        if: needs.changes.outputs.k8s == 'true'
+        # The copy writes nothing unless its keys open every production
+        # encrypted file, reads the Secret back, proves Flux decrypts, and never
+        # prints a key.
+        run: |
+          shellcheck -x scripts/sync-flux-sops-key.sh scripts/tests/test-sync-flux-sops-key.sh
+          bash scripts/tests/test-sync-flux-sops-key.sh
+
       - name: 🔐 Validate opening the locked OpenBao unseal key
         if: needs.changes.outputs.k8s == 'true'
         # A rebuild and the recovery proofs open the newest copy stored at or
@@ -2461,7 +2460,7 @@ jobs:
           shellcheck scripts/tests/test-arc-retirement-fence.sh
           bash scripts/tests/test-arc-retirement-fence.sh
 
-      - name: 🔒 Validate Umami provisioning serialization
+      - name: 🔒 Validate Umami admin password rotation
         if: needs.changes.outputs.k8s == 'true'
         timeout-minutes: 4
         env:
@@ -2553,20 +2552,9 @@ jobs:
           shellcheck scripts/probe-image-signature-enforcement.sh scripts/tests/test-probe-image-signature-enforcement.sh
           bash scripts/tests/test-probe-image-signature-enforcement.sh
 
-      - name: 🔎 Validate Cilium ExternalAuth ipcache diagnostic
-        if: needs.changes.outputs.k8s == 'true'
-        # The diagnostic needs prod and runs only on dispatch. Its test fakes
-        # kubectl from fixtures, and pins what makes dispatching it safe: only
-        # `get` plus one exact `exec cilium-dbg bpf ipcache list`, and no address
-        # in the public log. Both conclusive verdicts carry a one-fixture control.
-        run: |
-          shellcheck scripts/diagnose-cilium-ext-authz-ipcache.sh scripts/tests/test-diagnose-cilium-ext-authz-ipcache.sh
-          bash scripts/tests/test-diagnose-cilium-ext-authz-ipcache.sh
-
       - name: 🧪 Validate Cilium ExternalAuth cross-node probe
         if: needs.changes.outputs.k8s == 'true'
-        # The probe needs prod and runs only on dispatch, and unlike the ipcache
-        # diagnostic it WRITES while it runs. Its test fakes kubectl from fixtures
+        # The probe needs prod and writes while it runs. Its offline test fakes kubectl
         # and pins what makes dispatching it acceptable: no exec/patch and only
         # run-scoped deletes, cleanup whenever anything was created, nothing created
         # over leftovers, pods pinned to the right nodes, no address in the public
@@ -2574,15 +2562,6 @@ jobs:
         run: |
           shellcheck scripts/probe-cilium-externalauth-crossnode.sh scripts/tests/test-probe-cilium-externalauth-crossnode.sh
           bash scripts/tests/test-probe-cilium-externalauth-crossnode.sh
-
-      - name: 🚧 Validate Gateway denied-peer probe
-        if: needs.changes.outputs.k8s == 'true'
-        # The probe needs prod, runs only on dispatch and writes while it runs. Its
-        # test pins verdicts and cleanup, then executes both rendered transport modes with
-        # real curl and synthetic loopback HTTP/TLS peers.
-        run: |
-          shellcheck scripts/probe-gateway-denied-peer.sh scripts/tests/test-probe-gateway-denied-peer.sh
-          bash scripts/tests/test-probe-gateway-denied-peer.sh
 
       - name: 🔐 Validate Cilium mutual-auth policy scope
         if: needs.changes.outputs.k8s == 'true'
@@ -2894,7 +2873,7 @@ jobs:
         # checks its rendered limits: suspended, one run at a time, the sign-in out
         # of logs and transcripts, the named hosts only, and no per-token route.
         run: |
-          shellcheck scripts/tests/test-codex-engineer-lane.sh scripts/tests/test-verify-agent-flux-handoff.sh scripts/verify-agent-flux-handoff.sh
+          shellcheck scripts/tests/test-codex-engineer-lane.sh scripts/tests/test-verify-agent-flux-handoff.sh scripts/verify-flux-handoff.sh
           bash scripts/tests/test-codex-engineer-lane.sh
           bash scripts/tests/test-verify-agent-flux-handoff.sh
           shellcheck scripts/tests/test-codex-egress-proxy.sh
@@ -2931,6 +2910,14 @@ jobs:
         # Replays an OOMKilled attempt plus a later successful retry against the
         # manifest's real script so BackupRepository readiness cannot mask it.
         run: bash scripts/tests/test-velero-maintenance-oom-alert.sh
+
+      - name: 💾 Validate the nightly Velero backup result alert
+        if: needs.changes.outputs.k8s == 'true'
+        # Replays PartiallyFailed, Failed, running, missing and Completed backups
+        # against the manifest's real script, under bash and POSIX sh (#7335).
+        run: |
+          shellcheck scripts/tests/test-velero-backup-result-alert.sh
+          bash scripts/tests/test-velero-backup-result-alert.sh
 
       - name: 🔁 Validate the reconcile-CronJob failure alert
         if: needs.changes.outputs.k8s == 'true'
@@ -3325,8 +3312,9 @@ jobs:
 
       - name: Verify the Flux Testkube layers and trigger ownership
         run: |
-          shellcheck scripts/tests/test-testkube-gitops-wiring.sh
+          shellcheck scripts/tests/test-testkube-gitops-wiring.sh scripts/tests/test-github-broker-testkube.sh
           bash scripts/tests/test-testkube-gitops-wiring.sh
+          bash scripts/tests/test-github-broker-testkube.sh
 
       - name: ✉️ Prove the disabled mail service's preparation runtime
         if: needs.changes.outputs.k8s == 'true'
@@ -3848,7 +3836,7 @@ jobs:
       contents: read # checkout repository
     steps:
       - name: 🛡️ Harden runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -3859,7 +3847,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@3146fee278a4f503ef03ae0f7e4314abc8a7f0f3 # v26.7.0
+        uses: devantler-tech/.github/actions/validate-naming@c397bbc3bee9ec3fc5c87570ec957664f2a39df9 # v26.10.3
 
       - name: Confirm naming validation completed
         env:
@@ -4928,7 +4916,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@3146fee278a4f503ef03ae0f7e4314abc8a7f0f3 # v26.7.0
+        uses: devantler-tech/.github/actions/aggregate-job-checks@c397bbc3bee9ec3fc5c87570ec957664f2a39df9 # v26.10.3
         with:
           check-workflow-startup: "true"
           job-results: >-

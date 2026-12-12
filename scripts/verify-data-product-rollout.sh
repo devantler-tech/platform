@@ -699,7 +699,7 @@ check() {
 }
 
 # Read the same probe that Flux supplies to Testkube.
-probe_config="$root/k8s/bases/tests/data-product/config-map.yaml"
+probe_config="$root/k8s/bases/apps/tests/data-product/config-map.yaml"
 yq -er '.data["data-product-http.sh"] | select(tag == "!!str" and length > 0)' "$probe_config" \
   >"$scratch/data-product-http.sh" 2>/dev/null || fail invalid_public_probe
 # shellcheck source=/dev/null

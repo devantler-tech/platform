@@ -14,6 +14,7 @@ var errCorootClickHouseCutover = errors.New("the ClickHouse member cutover recor
 type corootClickHouseCutoverRecord struct {
 	Run, Source, Phase, FenceUser    string
 	AttemptRun, AttemptSource        string
+	AttemptDispatchSource            string `json:",omitempty"`
 	Rollback                         string `json:",omitempty"`
 	Creating                         string `json:",omitempty"`
 	Stage                            corootClickHouseStageRecord
@@ -59,6 +60,10 @@ func (r corootClickHouseCutoverRecord) validate() bool {
 	if err != nil || phase < 0 || r.Rebind != initial.Rebind || !validBenchmarkOwner(r.AttemptRun, r.AttemptSource) ||
 		(r.AttemptRun == r.Run && r.AttemptSource != r.Source) ||
 		r.AttemptRun == r.Stage.Run || r.AttemptRun == r.Stage.AttemptRun {
+		return false
+	}
+	if r.AttemptDispatchSource != "" && (r.AttemptRun == r.Run || r.AttemptDispatchSource == r.AttemptSource ||
+		!validBenchmarkOwner(r.AttemptRun, r.AttemptDispatchSource)) {
 		return false
 	}
 	if r.RecoveredPeer != (corootClickHouseSource{}) &&
@@ -147,6 +152,13 @@ func (r corootClickHouseCutoverRecord) matchesStagedPeerStorage(peer corootClick
 		kubeNamespace.MatchString(peer.Node) && peer.Node != r.Stage.Before.Members[r.Stage.Ordinal].Node &&
 		postgresContainerID.MatchString(peer.Process.Container) && err == nil && !started.IsZero() &&
 		providerRetentionDigest(peer.Volume) == providerRetentionDigest(staged.Volume)
+}
+
+func (r corootClickHouseCutoverRecord) attemptWorkflowSource() string {
+	if r.AttemptDispatchSource != "" {
+		return r.AttemptDispatchSource
+	}
+	return r.AttemptSource
 }
 
 func (r corootClickHouseCutoverRecord) withRecoveredPeer(peer corootClickHouseSource) (corootClickHouseCutoverRecord, error) {

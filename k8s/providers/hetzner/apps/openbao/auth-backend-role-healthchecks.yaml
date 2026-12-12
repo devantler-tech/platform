@@ -1,0 +1,32 @@
+# Lets the healthchecks tenant's own ServiceAccount (apps/healthchecks/) read
+# its Healthchecks.io API key, and nothing else.
+#
+# Created by Crossplane, never by the vault-config Job. Delete is left out of
+# the management policies, so removing this file leaves the role in OpenBao.
+apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
+kind: AuthBackendRole
+metadata:
+  name: healthchecks
+  namespace: openbao
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+    crossplane.io/external-name: auth/kubernetes/role/healthchecks
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    backend: kubernetes
+    roleName: healthchecks
+    boundServiceAccountNames:
+      - healthchecks
+    boundServiceAccountNamespaces:
+      - healthchecks
+    tokenPolicies:
+      - infra-healthchecks-readonly
+    tokenTtl: 3600
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

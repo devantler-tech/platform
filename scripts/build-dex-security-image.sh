@@ -6,7 +6,7 @@ source_dir="${1:?usage: build-dex-security-image.sh upstream-directory image-tag
 image="${2:?usage: build-dex-security-image.sh upstream-directory image-tag}"
 source_dir="$(cd "$source_dir" && pwd)"
 [[ $# == 2 && $(uname -s) == Linux && $(uname -m) == x86_64 ]]
-[[ $(go env GOVERSION) == go1.27.4 ]]
+[[ $(go env GOVERSION) == go1.27.5 ]]
 [[ $(git -C "$source_dir" rev-parse HEAD) == 75eb19238e10fc4750e7efb05a4031b254b04029 ]]
 [[ -z $(git -C "$source_dir" status --porcelain) ]]
 git -C "$source_dir" merge-base --is-ancestor 5bbdb4420254ba73b9c4df4775fe7bdacf233b17 HEAD
@@ -14,12 +14,12 @@ git -C "$source_dir" apply --check --unidiff-zero "$root/k8s/bases/infrastructur
 git -C "$source_dir" apply --unidiff-zero "$root/k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-network.patch"
 git -C "$source_dir" diff --check
 git -C "$source_dir" add -- go.mod go.sum
-[[ $(git -C "$source_dir" write-tree) == 072d81808a1d5f63e257d1574aacfcffcceff3b6 ]]
+[[ $(git -C "$source_dir" write-tree) == 6ea571d9e43b30677bcf1b37895edd2781397cb2 ]]
 mail_profile_patch="$root/k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-mail-administration.patch"
 git -C "$source_dir" apply --index --check --unidiff-zero "$mail_profile_patch"
 git -C "$source_dir" apply --index --unidiff-zero "$mail_profile_patch"
 git -C "$source_dir" diff --cached --check
-[[ $(git -C "$source_dir" write-tree) == 9ebce0f67efb4179e8d482e2927ca8c7b06dae27 ]]
+[[ $(git -C "$source_dir" write-tree) == 95a9e0845d8453c7a68fab12f94cf2d8bb6c7c1e ]]
 
 export GOTOOLCHAIN=local GOWORK=off
 export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOVCS='*:off'
@@ -47,7 +47,7 @@ mkdir "$source_dir/dist"
 CC=musl-gcc CGO_ENABLED=1 go -C "$source_dir" build -mod=readonly -trimpath -tags netgo,osusergo \
   -ldflags '-X main.version=v2.46.1-devantler.1 -linkmode external -extldflags "-static"' \
   -o "$source_dir/dist/dex" ./cmd/dex
-file "$source_dir/dist/dex" | grep -q 'statically linked'
+file "$source_dir/dist/dex" | grep 'statically linked' >/dev/null
 mkdir -p "${RUNNER_TEMP:?}/dex-tools"
 GOBIN="$RUNNER_TEMP/dex-tools" go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \

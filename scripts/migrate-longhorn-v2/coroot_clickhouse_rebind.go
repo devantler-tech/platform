@@ -95,6 +95,7 @@ func (r corootClickHouseRebind) matchesReplacementClaim(claim object) bool {
 	identity := benchmarkIdentity(claim)
 	return recoveredNativeObject(claim, "v1", "PersistentVolumeClaim", corootClickHouseNamespace) &&
 		identity.Name == r.OriginalClaim.Name && identity.UID != r.OriginalClaim.UID && identity.UID != r.StagedClaim.UID &&
+		text(claim, "metadata", "labels", corootClickHouseBackupExcludeLabel) != "true" &&
 		reflect.DeepEqual(value(claim, "spec"), value(desired, "spec")) &&
 		reflect.DeepEqual(value(claim, "metadata", "ownerReferences"), value(desired, "metadata", "ownerReferences")) &&
 		text(claim, "metadata", "annotations", corootClickHouseCopyOwner) == r.Run+":"+r.Source
