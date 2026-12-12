@@ -42,7 +42,8 @@ if [[ -z "$rendered" ]]; then
   # separately, so building clusters/prod alone yields no Provider objects.
   for layer in k8s/clusters/prod k8s/clusters/prod/bootstrap \
     k8s/providers/hetzner/infrastructure/controllers \
-    k8s/providers/hetzner/infrastructure k8s/providers/hetzner/apps; do
+    k8s/providers/hetzner/infrastructure k8s/providers/hetzner/infrastructure/tenants \
+    k8s/providers/hetzner/apps; do
     if ! kubectl kustomize "$layer" >>"$rendered"; then
       echo "UNKNOWN: could not render $layer" >&2
       exit 1

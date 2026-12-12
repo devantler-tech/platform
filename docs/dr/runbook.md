@@ -203,7 +203,7 @@ Flux reconciliation.
 > ./scripts/wait-for-platform-flux-revision.sh "${PLATFORM_MANIFEST_DIGEST}"
 >
 > # 5. Wait for Flux to settle
-> for k in bootstrap infrastructure-controllers infrastructure apps; do
+> for k in bootstrap infrastructure-controllers infrastructure infrastructure-tenants apps; do
 >   kubectl --context admin@prod -n flux-system wait "kustomization/${k}" \
 >     --for=condition=Ready --timeout=20m
 > done

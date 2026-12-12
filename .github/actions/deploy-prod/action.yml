@@ -210,11 +210,7 @@ runs:
 
     - name: 🧭 Validate GitHub bootstrap isolation
       shell: bash
-      run: |
-        bootstrap_render="$(mktemp)"
-        trap 'rm -f "$bootstrap_render"' EXIT
-        kubectl kustomize k8s/providers/hetzner/apps > "$bootstrap_render"
-        bash scripts/guard-github-bootstrap-isolation.sh "$bootstrap_render"
+      run: bash scripts/guard-github-bootstrap-isolation.sh
 
     - name: 💾 Validate live persistence retirement safety
       # A commit parent is not evidence that its protection reached production:
@@ -242,7 +238,12 @@ runs:
     - name: Verify agent handoff protection
       if: hashFiles('k8s/providers/hetzner/infrastructure/agents/annotations-transformer-flux-handoff.yaml') != ''
       shell: bash
-      run: bash scripts/verify-agent-flux-handoff.sh before-publish "${RUNNER_TEMP}/agent-handoff-uids"
+      run: bash scripts/verify-flux-handoff.sh before-publish "${RUNNER_TEMP}/agent-handoff-uids"
+
+    - name: Verify infrastructure tenant handoff protection
+      if: hashFiles('k8s/bases/infrastructure/tenants/annotations-transformer-flux-handoff.yaml') != ''
+      shell: bash
+      run: bash scripts/verify-flux-handoff.sh before-publish "${RUNNER_TEMP}/infrastructure-tenant-uids" infrastructure-tenants
 
     - name: 🛡️ Suspend autoscaling for gated Cilium rollout
       id: cilium_rollout_gate
@@ -356,7 +357,14 @@ runs:
       shell: bash
       env:
         PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
-      run: bash scripts/verify-agent-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/agent-handoff-uids"
+      run: bash scripts/verify-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/agent-handoff-uids"
+
+    - name: Verify infrastructure tenant ownership
+      if: hashFiles('k8s/bases/infrastructure/tenants/annotations-transformer-flux-handoff.yaml') != ''
+      shell: bash
+      env:
+        PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
+      run: bash scripts/verify-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/infrastructure-tenant-uids" infrastructure-tenants
 
     - name: 🧹 Fail when Flux could not prune a removed resource
       # Flux reports a refused delete as a PruneFailed event and still

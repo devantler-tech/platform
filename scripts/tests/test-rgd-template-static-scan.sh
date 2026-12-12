@@ -880,11 +880,11 @@ cp "$REPO_ROOT/$WEBAPP_INSTANCE" "$WORK/$WEBAPP_INSTANCE"
 # sufficient.
 # shellcheck disable=SC2016 # the Flux default-value expression must remain literal in the fixture
 yq -i '.spec.externalDns = "${ENABLE_EXTERNAL_DNS:=true}"' \
-  "$WORK/k8s/providers/docker/apps/tenant-ascoachingogvaner.yaml"
+  "$WORK/k8s/providers/docker/apps/tenants/ascoachingogvaner/tenant.yaml"
 expect_rejected "a generated Tenant with a substitutable graph option" \
   "generated instance must not contain Flux substitution expressions" "spec.externalDns"
-cp "$REPO_ROOT/k8s/providers/docker/apps/tenant-ascoachingogvaner.yaml" \
-  "$WORK/k8s/providers/docker/apps/tenant-ascoachingogvaner.yaml"
+cp "$REPO_ROOT/k8s/providers/docker/apps/tenants/ascoachingogvaner/tenant.yaml" \
+  "$WORK/k8s/providers/docker/apps/tenants/ascoachingogvaner/tenant.yaml"
 
 # A scalar spec has no descendant path for jq paths(scalars), but Flux can replace the scalar with a
 # complete mapping after the instance evidence is sealed.

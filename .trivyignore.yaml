@@ -38,7 +38,7 @@ misconfigurations:
   # Kubernetes file, so each file that is not a ResourceQuota fails it — the firing set is
   # 47 cilium-network-policy.yaml, 45 helm-release.yaml, 32 helm-repository.yaml,
   # 24 pod-disruption-budget.yaml, 15 oci-repository.yaml and so on. The one ResourceQuota on this
-  # tree, k8s/providers/hetzner/apps/world-at-ruin/resource-quota.yaml, sets all four hard fields and
+  # tree, k8s/bases/apps/tenants/world-at-ruin/resource-quota.yaml, sets all four hard fields and
   # passes. No per-file edit can satisfy the rest, so this is not a deferral either.
   #
   # ⚠️ The cost is the same as KSV-0039's: a ResourceQuota added later without the four hard fields is
@@ -565,7 +565,7 @@ misconfigurations:
       answer to a patch is the whole object.
   - id: KSV-0113
     paths:
-      - k8s/providers/hetzner/apps/github-config/role.yaml
+      - k8s/bases/apps/github-credentials/crossplane/role.yaml
     statement: >-
       This is a namespaced Role in the github-config namespace, bound to the
       github-config/github-token-refresher ServiceAccount that keeps Crossplane's GitHub token
@@ -884,7 +884,7 @@ misconfigurations:
   # write grant for this user.
   - id: KSV-0053
     paths:
-      - k8s/providers/hetzner/apps/world-at-ruin/role-operator.yaml
+      - k8s/bases/apps/tenants/world-at-ruin/role-operator.yaml
     statement: >-
       An owner-only, namespaced exception for the private zone trial, bound to the owner's OIDC user
       and retired before the zone holds player accounts, persistent state or production credentials.
