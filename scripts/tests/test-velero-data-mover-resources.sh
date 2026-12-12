@@ -33,12 +33,12 @@ readonly memory_limit
 [[ "${memory_limit}" == '1Gi' ]] ||
   fail "Velero data-mover pods need a 1Gi memory limit; found ${memory_limit}"
 
-reload_target="$(yq -er '.spec.values.nodeAgent.annotations."configmap.reloader.stakater.com/reload"' "${helm_release}")" ||
-  fail 'the Velero node-agent must reload when its external ConfigMap changes'
-readonly reload_target
-
-[[ "${reload_target}" == 'node-agent-config' ]] ||
-  fail "the Velero node-agent must reload only node-agent-config; found ${reload_target}"
+yq -e '
+  .spec.values.nodeAgent.annotations."configmap.reloader.stakater.com/reload" == null and
+  .spec.values.nodeAgent.annotations."reloader.stakater.com/auto" != "true" and
+  .spec.values.nodeAgent.annotations."configmap.reloader.stakater.com/auto" != "true"
+' "${helm_release}" >/dev/null ||
+  fail 'the Velero node-agent must roll only from the ConfigMap generation in its Helm template'
 
 config_payload="$(yq -er '.data["node-agent-config.json"]' "${node_agent_config}")" ||
   fail 'the Velero node-agent configuration payload is missing'
