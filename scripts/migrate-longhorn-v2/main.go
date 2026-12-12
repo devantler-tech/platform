@@ -579,7 +579,7 @@ func main() {
 	}
 	if operation == rustFSObserveOperation {
 		c := client{run: execute, context: "admin@prod"}
-		_, confirmation, err := observeRustFS(ctx, c, os.Getenv("GITHUB_SHA"))
+		_, confirmation, err := observeRustFS(ctx, c, os.Getenv("LONGHORN_RUSTFS_OBSERVATION_SOURCE"))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)

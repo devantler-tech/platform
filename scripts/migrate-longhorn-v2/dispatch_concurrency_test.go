@@ -100,6 +100,7 @@ if [[ "${LONGHORN_V2_OPERATION}" == inventory-v1-runtime ||
       "${LONGHORN_V2_OPERATION}" == observe-fleetdm-mysql-v2 ||
       "${LONGHORN_V2_OPERATION}" == observe-cnpg-proof-retirement ||
       "${LONGHORN_V2_OPERATION}" == stage-rustfs-v2 ||
+      "${LONGHORN_V2_OPERATION}" == observe-rustfs-v2 ||
       "${LONGHORN_V2_OPERATION}" == resume-fleetdm-mysql-v2 ]]; then
   source_sha="$(bash .github/scripts/select-longhorn-runtime-inventory-source.sh)"
   ./scripts/verify-prod-recovery-source.sh "${source_sha}"
@@ -110,6 +111,8 @@ if [[ "${LONGHORN_V2_OPERATION}" == inventory-v1-runtime ||
     printf 'LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
   elif [[ "${LONGHORN_V2_OPERATION}" == stage-rustfs-v2 ]]; then
     printf 'LONGHORN_RUSTFS_STAGE_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
+  elif [[ "${LONGHORN_V2_OPERATION}" == observe-rustfs-v2 ]]; then
+    printf 'LONGHORN_RUSTFS_OBSERVATION_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
   elif [[ "${LONGHORN_V2_OPERATION}" == resume-fleetdm-mysql-v2 ]]; then
     printf 'LONGHORN_FLEETDM_RESUME_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
   else
@@ -138,11 +141,11 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 			}
 		case "Checkout reviewed source":
 			if text(step, "with", "ref") != "${{ github.sha }}" || value(step, "with", "persist-credentials") != false ||
-				text(step, "with", "fetch-depth") != "${{ (inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'stage-rustfs-v2') && 64 || 1 }}" {
+				text(step, "with", "fetch-depth") != "${{ (inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2') && 64 || 1 }}" {
 				return errors.New("the dispatch must check out its original reviewed source")
 			}
 		case "Run the confirmed migration preparation":
-			for _, binding := range []string{"LONGHORN_RUNTIME_INVENTORY_SOURCE", "LONGHORN_FLEETDM_OBSERVATION_SOURCE", "LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE", "LONGHORN_RUSTFS_STAGE_SOURCE"} {
+			for _, binding := range []string{"LONGHORN_RUNTIME_INVENTORY_SOURCE", "LONGHORN_FLEETDM_OBSERVATION_SOURCE", "LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE", "LONGHORN_RUSTFS_STAGE_SOURCE", "LONGHORN_RUSTFS_OBSERVATION_SOURCE"} {
 				if text(step, "env", binding) != "${{ steps.recovery-source.outputs.sha }}" {
 					return errors.New("the operation must use the source selected by the freshness gate: " + binding)
 				}
@@ -152,7 +155,7 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 			}
 		case "Authenticate the active production artifact for the selected source":
 			if !migrationDispatchMustSucceed(step) || text(step, "id") != "recovery-release" ||
-				text(step, "if") != "${{ inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'stage-rustfs-v2' }}" ||
+				text(step, "if") != "${{ inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' }}" ||
 				text(step, "env", "ARTIFACT_SOURCE") != "${{ steps.recovery-source.outputs.sha }}" ||
 				!strings.Contains(text(step, "run"), `go run ./scripts/resolve-prod-convergence --digest "${digest}" --main-ref "${ARTIFACT_SOURCE}"`) {
 				return errors.New("the queued operation must authenticate the selected production release")
@@ -255,6 +258,7 @@ func TestMigrationDispatchRejectsUnboundReadersAndReboundWriters(t *testing.T) {
 		"observe-fleetdm-mysql-v2":      "resume-fleetdm-mysql-v2",
 		"observe-cnpg-proof-retirement": "retire-cnpg-proof",
 		"stage-rustfs-v2":               "migrate-fleetdm-mysql-v2",
+		"observe-rustfs-v2":             "migrate-rustfs-v2",
 	} {
 		gate["run"] = strings.Replace(migrationDispatchFreshness, reader, writer, 1)
 		if validateMigrationDispatchSourceSteps(workflow) == nil {
@@ -272,10 +276,14 @@ func TestMigrationDispatchRejectsUnboundReadersAndReboundWriters(t *testing.T) {
 	if validateMigrationDispatchSourceSteps(workflow) == nil {
 		t.Fatal("RustFS staging was allowed to skip checking the active artifact")
 	}
+	artifact["if"] = "${{ inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'stage-rustfs-v2' }}"
+	if validateMigrationDispatchSourceSteps(workflow) == nil {
+		t.Fatal("RustFS observation was allowed to skip checking the active artifact")
+	}
 	artifact["if"] = condition
 	run := migrationDispatchStep(t, prepare, "Run the confirmed migration preparation")
 	env := valueObject(run, "env")
-	for _, binding := range []string{"LONGHORN_RUNTIME_INVENTORY_SOURCE", "LONGHORN_FLEETDM_OBSERVATION_SOURCE", "LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE", "LONGHORN_RUSTFS_STAGE_SOURCE", "LONGHORN_RUSTFS_STAGE_DIGEST"} {
+	for _, binding := range []string{"LONGHORN_RUNTIME_INVENTORY_SOURCE", "LONGHORN_FLEETDM_OBSERVATION_SOURCE", "LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE", "LONGHORN_RUSTFS_STAGE_SOURCE", "LONGHORN_RUSTFS_OBSERVATION_SOURCE", "LONGHORN_RUSTFS_STAGE_DIGEST"} {
 		original := env[binding]
 		env[binding] = "${{ github.sha }}"
 		if validateMigrationDispatchSourceSteps(workflow) == nil {

@@ -26,8 +26,14 @@ case "${LONGHORN_V2_OPERATION:-}" in
       refuse 'the exact database proof observation is required'
     observation_input=scripts/resolve-prod-convergence
     ;;
+  observe-rustfs-v2)
+    [[ -z "${LONGHORN_V2_NODE:-}" && -z "${LONGHORN_V2_DATABASE:-}" &&
+      "${LONGHORN_V2_CONFIRM:-}" == observe-rustfs-v2 ]] ||
+      refuse 'the exact RustFS observation confirmation is required'
+    ;;
   stage-rustfs-v2)
-    [[ -z "${LONGHORN_V2_DATABASE:-}" && "${LONGHORN_V2_CONFIRM:-}" =~ ^stage-rustfs-v2:[0-9a-f]{64}$ ]] ||
+    [[ -z "${LONGHORN_V2_NODE:-}" && -z "${LONGHORN_V2_DATABASE:-}" &&
+      "${LONGHORN_V2_CONFIRM:-}" =~ ^stage-rustfs-v2:[0-9a-f]{64}$ ]] ||
       refuse 'the exact RustFS observation digest is required'
     ;;
   resume-fleetdm-mysql-v2)
@@ -91,7 +97,7 @@ else
     scripts/use-prod-stable-api-endpoint.sh \
     scripts/migrate-longhorn-v2 internal vendor go.mod go.sum go.work go.work.sum
   )
-  if [[ "$LONGHORN_V2_OPERATION" == stage-rustfs-v2 ]]; then
+  if [[ "$LONGHORN_V2_OPERATION" == stage-rustfs-v2 || "$LONGHORN_V2_OPERATION" == observe-rustfs-v2 ]]; then
     reviewed_inputs+=(scripts/resolve-prod-convergence ksail.prod.yaml
       k8s/clusters/prod k8s/bases/infrastructure/substrate k8s/providers/hetzner/infrastructure)
   fi

@@ -561,7 +561,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           # A code-only main can legitimately keep the previous signed artifact.
-          fetch-depth: ${{ (inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'stage-rustfs-v2') && 64 || 1 }}
+          fetch-depth: ${{ (inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2') && 64 || 1 }}
       - name: Require current main
         id: recovery-source
         shell: bash
@@ -573,6 +573,7 @@ jobs:
                 "${LONGHORN_V2_OPERATION}" == observe-fleetdm-mysql-v2 ||
                 "${LONGHORN_V2_OPERATION}" == observe-cnpg-proof-retirement ||
                 "${LONGHORN_V2_OPERATION}" == stage-rustfs-v2 ||
+                "${LONGHORN_V2_OPERATION}" == observe-rustfs-v2 ||
                 "${LONGHORN_V2_OPERATION}" == resume-fleetdm-mysql-v2 ]]; then
             source_sha="$(bash .github/scripts/select-longhorn-runtime-inventory-source.sh)"
             ./scripts/verify-prod-recovery-source.sh "${source_sha}"
@@ -583,6 +584,8 @@ jobs:
               printf 'LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
             elif [[ "${LONGHORN_V2_OPERATION}" == stage-rustfs-v2 ]]; then
               printf 'LONGHORN_RUSTFS_STAGE_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
+            elif [[ "${LONGHORN_V2_OPERATION}" == observe-rustfs-v2 ]]; then
+              printf 'LONGHORN_RUSTFS_OBSERVATION_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
             elif [[ "${LONGHORN_V2_OPERATION}" == resume-fleetdm-mysql-v2 ]]; then
               printf 'LONGHORN_FLEETDM_RESUME_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
             else
@@ -629,7 +632,7 @@ jobs:
         run: ./scripts/use-prod-stable-api-endpoint.sh
       - name: Authenticate the active production artifact for the selected source
         id: recovery-release
-        if: ${{ inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'stage-rustfs-v2' }}
+        if: ${{ inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -682,6 +685,7 @@ jobs:
           LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE: ${{ steps.recovery-source.outputs.sha }}
           LONGHORN_RUSTFS_STAGE_SOURCE: ${{ steps.recovery-source.outputs.sha }}
           LONGHORN_RUSTFS_STAGE_DIGEST: ${{ steps.recovery-release.outputs.digest }}
+          LONGHORN_RUSTFS_OBSERVATION_SOURCE: ${{ steps.recovery-source.outputs.sha }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Verify the confirmed orphaned SPIRE storage record
         if: ${{ inputs.operation == 'observe-orphaned-spire-storage' || inputs.operation == 'retire-orphaned-spire-storage' }}
