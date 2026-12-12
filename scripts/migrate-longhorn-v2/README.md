@@ -7,6 +7,20 @@ All boundary tests still run before production credentials
 are restored. The original dispatch source must remain current: the production
 lock does not lock Git refs, and a stale source still refuses the operation.
 
+## Historical Wedding volume archive
+
+Select `archive-released-wedding-v1` from reviewed main with
+`archive-released-wedding-v1:pvc-<original claim UID>:<source digest>:<worker>`.
+Use an `observe-detached-v1-source` receipt for the exact released 2 GiB Wedding
+volume. The operation initializes a retained V2 destination and temporarily
+binds the V1 volume inside an isolated namespace. The copy mounts the original
+read-only and verifies both content and filesystem metadata.
+
+After detachment, the operation restores the original PV's full claim reference
+and preserves the V2 archive. A new confirmed dispatch can recover a terminal
+attempt using the same volume, digest and worker. The protected journal records
+the current binding and the copy pod's network isolation before release.
+
 ## Codex sign-in copy
 
 Select `copy-codex-sign-in-v2` from reviewed main with
@@ -23,6 +37,58 @@ cleans up the owned transient copy resources before repeating verification.
 It preserves both volumes. A verified copy resumes at detachment and fence
 readback. A different source, credential generation, or resource owner blocks
 recovery.
+
+## Shared Agentic Engineer lane-store backup
+
+Run `observe-lane-store-v2` on protected main with the node and database
+inputs empty. The observation binds the running writer, reader and retained
+V1 claim through their native controller, process and volume identities.
+
+Use the confirmation in `backup-lane-store-v1:<digest>`. The backup selects
+the lane-store Pod and its persistent claim. It uses Kopia through the
+existing filesystem backup policy, which skips the Pod's scratch volume.
+A verified run has one complete transfer for the exact claim and source Pod
+and observes the original writer still serving. Independent V2 restore and
+the writer handoff are separate migration steps.
+
+## Back up one OpenBao audit member
+
+Run the protected **Prepare Longhorn V2 Migration** workflow from `main`
+with operation `observe-openbao-audit-backup` and confirmation
+`observe-openbao-audit-backup:openbao-0`, selecting the member you intend
+to back up. The read checks the serving audit claim and its current member
+and returns a `confirmation` value on the `OPENBAO_AUDIT_BACKUP_SOURCE=OBSERVED`
+line.
+
+Run the workflow again with operation `backup-openbao-audit` and use that
+entire confirmation value. If the member or its storage changed, obtain a
+fresh observation. A successful backup verifies one audit transfer. An
+isolated restore and data readback are required before retiring any source.
+
+## Retire a completed database recovery copy
+
+Select `customer-identity-db`, `umami-db` or `wedding-db` on protected
+main and leave the node input empty. Run `observe-cnpg-proof-retirement`
+with `observe-cnpg-proof-retirement:<database>`. It checks the completed
+replay, the retained backup, the serving V2 database and the exact recovery
+copy. If main advances while the observation waits for its production
+turn, it can read the new signed revision when its workflow and observation
+inputs are unchanged. The observation records both revisions and verifies
+that the active production artifact corresponds to the selected revision.
+
+Use the observation digest with `retire-cnpg-proof:<database>:<digest>`.
+The workflow hibernates the isolated restore and checks that its Pod and
+attachment are gone. It proves admission fences on every serving API
+server, enables CSI reclaim on the exact retained PV and deletes the
+isolated claim. It verifies removal of the V2 storage and the recovery
+Cluster while preserving the original proof and offsite archive. The
+namespace retains its isolation policy.
+
+After an interrupted run, observe its phase before a new first-attempt
+dispatch with the same digest. The new run verifies the previous owner is
+terminal and rebinds the exact resources. If a fence create response was
+lost before its UID reached the retirement journal, preserve the journal
+and inspect the exact policy and binding before proceeding.
 
 ## RustFS source observation
 
@@ -51,6 +117,11 @@ leave the node and database inputs empty. The stage operation rechecks the
 running application schema and source binding, reserves an independent empty
 20 GiB V2 volume, and verifies three replica domains. It retires its own
 destination-only probe and proves the volume is detached.
+
+The queued source observation may use a newer signed main revision when every
+tested reader input, including `ksail.prod.yaml`, and the protected workflow
+match the dispatch revision. Use the bound source reported by the workflow when
+checking the observation receipt.
 
 The stage record preserves the exact PVC, PV and Longhorn volume for the
 later cold copy. A terminal attempt can be resumed with the same verified
@@ -803,3 +874,42 @@ The workflow verifies the original binding and provider handle, changes
 only that PV's reclaim policy, and reads the same binding back. Keep the
 retained provider volume until the workload has passed its V2 recovery and
 application checks.
+
+## Retire metadata for a missing Hetzner disk
+
+The two fixed scopes are `spire` for the disabled SPIRE datastore and
+`openbao` for the superseded snapshot claim. Run
+`observe-absent-provider-metadata:<scope>` on current reviewed main. The
+observation checks the retained claim and PV, checks for consumers and
+attachments, and requires Hetzner to confirm the exact disk is absent.
+The OpenBao scope also checks the active V2 snapshot archive and its latest
+successful scheduled job.
+
+Use the observation digest with `retire-absent-provider-metadata:<scope>:<digest>`.
+The workflow preserves a checkpoint with the original identities, removes the
+unused claim, and confirms that the same PV is released with the Retain policy
+before removing its metadata. Each Kubernetes deletion uses a dry run and exact
+UID and resource version preconditions. Success requires provider absence, both
+metadata records gone and the original checkpoint still present.
+
+## Move the first Coroot ClickHouse member to V2
+
+1. Run `observe-coroot-v2-clickhouse` for the two serving provider-backed
+   members. Use the selected ordinal and its confirmation digest to run
+   `stage-coroot-clickhouse-v2:<ordinal>:<digest>`.
+2. After `COROOT_CLICKHOUSE_STAGE=VERIFIED`, dispatch
+   `migrate-coroot-clickhouse-v2:<ordinal>:<digest>` on current reviewed main.
+   The workflow keeps the other replica serving while it verifies clean
+   shutdown, copies the filesystem through an isolated pod, and binds the
+   retained V2 volume. It checks both SQL catalogs and all three V2 replicas
+   before releasing its last fence.
+3. Keep the original Hetzner PV and backend until application and backup
+   verification accepts the recovered member. The workflow records their
+   exact identities and verifies the provider backend is detached.
+
+For an interrupted attempt, use
+`resume-coroot-clickhouse-v2:<ordinal>:<digest>:<prior-run>` with the exact
+terminal run ID. When the original claim still has its exact bound provider
+PV, `rollback-coroot-clickhouse-v2:<ordinal>:<digest>:<prior-run>` can reopen
+that member on the preserved disk. The rollback keeps the staged volume for
+inspection. A later cutover requires a newly verified destination.

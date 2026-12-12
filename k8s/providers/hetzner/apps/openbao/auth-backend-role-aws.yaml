@@ -1,0 +1,32 @@
+# Lets the aws tenant's own ServiceAccount (apps/aws/) read its bootstrap IAM
+# access key, and nothing else.
+#
+# Moved out of the vault-config Job (monorepo#5328). The external name adopts
+# the role the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the role in OpenBao.
+apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
+kind: AuthBackendRole
+metadata:
+  name: aws
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: auth/kubernetes/role/aws
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    backend: kubernetes
+    roleName: aws
+    boundServiceAccountNames:
+      - aws
+    boundServiceAccountNamespaces:
+      - aws
+    tokenPolicies:
+      - infra-aws-readonly
+    tokenTtl: 3600
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

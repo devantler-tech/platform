@@ -51,3 +51,9 @@ spec:
     # provider-upjet-github release embedding terraform-provider-github >= 6.11.0;
     # the pinned v0.20.0 embeds 6.13.0.
     - repositorypermissions.actions.github.m.upbound.io
+    # Actions variables: their values and which repositories share them,
+    # declared in devantler-tech/.github deploy/actions-variables/. The names
+    # file there (.github/actions-secrets.yaml, monorepo ADR 0021) stays the
+    # census that a daily check compares with GitHub.
+    - actionsvariables.actions.github.m.upbound.io
+    - organizationactionsvariables.actions.github.m.upbound.io

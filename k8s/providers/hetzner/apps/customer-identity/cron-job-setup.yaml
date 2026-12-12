@@ -27,8 +27,10 @@
 #   after one password-and-MFA sign-in;
 # - the separate portal operator account, linked to the declared GitHub ID.
 #   It belongs to a different organization from the directory managed by the
-#   portal's invitation credential. Its shared GitHub provider is prepared
-#   separately from switching the live portal login to use it;
+#   portal's invitation credential. It signs in as its verified email; when
+#   that is still the administrator's username, he takes "ned" instead. Its
+#   shared GitHub provider is prepared separately from switching the live
+#   portal login to use it;
 # - the maintainer's administration roles: IAM_OWNER of the instance and owner
 #   of the Customers organization. The retired portalWorkspace Action is
 #   removed wherever a run finds it;
@@ -165,7 +167,7 @@ spec:
                   echo "sign-token: wrote a ${lifetime}s token for ${user}"
           containers:
             - name: setup
-              image: docker.io/alpine/k8s:1.37.2@sha256:7a82aeefea3d554a43a8676b137f2b88bae6c1fe11c13862b191b3a086cc28c0
+              image: docker.io/alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -273,9 +275,12 @@ spec:
                   portal_operators_org="Portal operators"
                   portal_operators_domain=portal-operators.accounts.devantler.tech
                   portal_operator_id=c3bc4cc5-443f-4c86-84ae-516e36296451
-                  # The verified email is shared with the existing administrator.
-                  # ZITADEL requires a distinct username across this instance.
-                  portal_operator_username="portal-operator-$portal_operator_id"
+                  # The portal operator signs in as its verified email, which it shares with
+                  # the administrator. ZITADEL requires a distinct username across this
+                  # instance, so the administrator takes the username FirstInstance gives
+                  # him on a new instance (helm-release-zitadel.yaml); he signs in only with GitHub.
+                  portal_operator_username=$ADMIN_EMAIL
+                  admin_username=ned
                   admin_github_id=26203420
                   project_name="Customer sign-in"
                   app_name="Customer Dex"
@@ -1262,7 +1267,7 @@ spec:
                   }
 
                   prepare_portal_operator() {
-                    local idp=$1 orgs operator_org query users profile response links
+                    local idp=$1 orgs operator_org query users profile response links holders
                     query=$(jq -nc --arg n "$portal_operators_org" \
                       '{queries:[{nameQuery:{name:$n,method:"TEXT_QUERY_METHOD_EQUALS"}}]}')
                     orgs=$(connect zitadel.org.v2.OrganizationService/ListOrganizations "$query")
@@ -1279,12 +1284,48 @@ spec:
 
                     query=$(jq -nc --arg u "$portal_operator_id" '{queries:[{inUserIdsQuery:{userIds:[$u]}}]}')
                     users=$(connect zitadel.user.v2.UserService/ListUsers "$query")
-                    if jq -e '(.result // []) == []' <<<"$users" >/dev/null; then
+                    # Everything but the sign-in name is proved before a run changes any name.
+                    if jq -e '(.result // []) != []' <<<"$users" >/dev/null; then
+                      jq -e --arg u "$portal_operator_id" --arg o "$operator_org" --arg e "$ADMIN_EMAIL" '
+                        .result | length == 1 and (.[0] | .userId == $u and .details.resourceOwner == $o and
+                          .state == "USER_STATE_ACTIVE" and .human.email.email == $e and .human.email.isVerified == true)' \
+                        <<<"$users" >/dev/null ||
+                        fail "the portal operator account does not match the declared identity"
+                      links=$(connect zitadel.user.v2.UserService/ListIDPLinks \
+                        "$(jq -nc --arg u "$portal_operator_id" '{userId:$u}')")
+                      jq -e --arg i "$idp" --arg g "$admin_github_id" '
+                        .result | length == 1 and (.[0] | .idpId == $i and .userId == $g)' <<<"$links" >/dev/null ||
+                        fail "the portal operator GitHub link does not match the declared identity"
+                    else
                       # This profile comes from the already linked, explicitly approved administrator.
                       profile=$(jq -ce --arg email "$ADMIN_EMAIL" '.result[0].human
                         | select(.email.email == $email and .email.isVerified == true)
                         | .profile | {givenName,familyName}' <<<"$admins") ||
                         fail "the existing administrator address is not verified"
+                    fi
+                    if ! jq -e --arg login "$portal_operator_username" '.result[0].username == $login' <<<"$users" >/dev/null; then
+                      # The operator signs in as its email, which can still be the administrator's
+                      # username. He signs in only with GitHub, so he takes $admin_username instead.
+                      # Any other account holding the name stops the run. For a new operator he is
+                      # renamed before CreateUser, so a creation that fails leaves him renamed and
+                      # later runs stop at that creation until its cause is fixed.
+                      response=$(connect zitadel.user.v2.UserService/ListUsers "$(jq -nc --arg n "$portal_operator_username" \
+                        '{queries:[{userNameQuery:{userName:$n,method:"TEXT_QUERY_METHOD_EQUALS_IGNORE_CASE"}}]}')")
+                      holders=$(jq -c '[.result // [] | .[].userId]' <<<"$response")
+                      if [[ $holders == "[\"$admin_id\"]" ]]; then
+                        connect zitadel.user.v2.UserService/UpdateUser "$(jq -nc --arg u "$admin_id" --arg n "$admin_username" \
+                          '{userId:$u,username:$n,human:{}}')" >/dev/null
+                        response=$(connect zitadel.user.v2.UserService/ListUsers "$(jq -nc --arg u "$admin_id" \
+                          '{queries:[{inUserIdsQuery:{userIds:[$u]}}]}')")
+                        jq -e --arg u "$admin_id" --arg n "$admin_username" \
+                          '.result | length == 1 and .[0].userId == $u and .[0].username == $n' <<<"$response" >/dev/null ||
+                          fail "the administrator did not take the sign-in name $admin_username"
+                        changes+=("gave the administrator the sign-in name $admin_username")
+                      elif [[ $holders != '[]' && $holders != "[\"$portal_operator_id\"]" ]]; then
+                        fail "another account already signs in as the portal operator's email address"
+                      fi
+                    fi
+                    if jq -e '(.result // []) == []' <<<"$users" >/dev/null; then
                       response=$(connect zitadel.user.v2.UserService/CreateUser "$(jq -nc \
                         --arg u "$portal_operator_id" --arg o "$operator_org" --arg e "$ADMIN_EMAIL" --argjson p "$profile" \
                         --arg login "$portal_operator_username" \
@@ -1295,6 +1336,11 @@ spec:
                         fail "the portal operator was created with an unexpected identity"
                       users=$(connect zitadel.user.v2.UserService/ListUsers "$query")
                       changes+=("prepared the portal operator account")
+                    elif ! jq -e --arg login "$portal_operator_username" '.result[0].username == $login' <<<"$users" >/dev/null; then
+                      connect zitadel.user.v2.UserService/UpdateUser "$(jq -nc --arg u "$portal_operator_id" \
+                        --arg n "$portal_operator_username" '{userId:$u,username:$n,human:{}}')" >/dev/null
+                      users=$(connect zitadel.user.v2.UserService/ListUsers "$query")
+                      changes+=("gave the portal operator its email address as sign-in name")
                     fi
                     jq -e --arg u "$portal_operator_id" --arg o "$operator_org" --arg e "$ADMIN_EMAIL" \
                       --arg login "$portal_operator_username" '
@@ -1473,9 +1519,8 @@ spec:
                   fi
 
                   # --- Languages and the customers' sign-in texts -------------------------------------
-                  # ZITADEL v4 has no Danish: it refuses custom texts in "da" (LANG-lg4DP). With every
-                  # language it has allowed, a Danish browser gets English text on a page tagged
-                  # lang="ar", the first language it lists. English is therefore its only language.
+                  # ZITADEL v4 refuses custom texts in "da" (LANG-lg4DP). Keep the supported English
+                  # locale and add Danish instructions beside the English in the native Login V1 text.
                   # The restrictions keep public organization registration off, as FirstInstance set it.
                   restrictions=$(api GET /admin/v1/restrictions |
                     jq -cS '{disallowPublicOrgRegistration: (.disallowPublicOrgRegistration // false),
@@ -1484,13 +1529,30 @@ spec:
                     api PUT /admin/v1/restrictions '{"disallowPublicOrgRegistration": true, "allowedLanguages": {"list": ["en"]}}' >/dev/null
                     changes+=("allowed only English and kept public organization registration off")
                   fi
+                  guidance=$(jq -cn '{
+                    selectAccountText: {description:
+                      "Choose an account or sign in with a different one. Vælg en konto, eller log ind med en anden."},
+                    passwordText: {description:
+                      "Enter your password or use the reset link. Indtast din adgangskode, eller brug linket til at nulstille den."},
+                    initPasswordText: {description:
+                      "Enter the code from your email and set a new password. Indtast koden fra din e-mail, og vælg en ny adgangskode."},
+                    passwordResetDoneText: {description:
+                      "Check your email for the link to reset your password. Tjek din e-mail for linket til at nulstille din adgangskode."},
+                    initMfaPromptText: {description:
+                      "Choose how to verify your sign-in. Vælg, hvordan du vil bekræfte dit login."},
+                    initMfaOtpText: {descriptionOtp:
+                      ("Scan the QR code in your authenticator app or enter the setup key manually. Enter the code the app generates. " +
+                       "Scan QR-koden i din godkendelsesapp, eller indtast opsætningsnøglen manuelt. Indtast derefter koden fra appen.")},
+                    verifyMfaOtpText: {description:
+                      "Enter the code from your authenticator app. Indtast koden fra din godkendelsesapp."}
+                  }')
                   # The Customers sign-in page shows the description and then the "must be a member"
                   # line, so the invitation-only sentence is split across the two. A write replaces
                   # every custom text of the language, so a console edit is undone. A read can lag a
                   # write by a moment; then the next run only writes the same texts again.
-                  desired_texts=$(jq -cS -n '{loginText: {
+                  desired_texts=$(jq -cS -n --argjson guidance "$guidance" '$guidance * {loginText: {
                     title: "Sign in to your client portal",
-                    description: "The portal is invitation-only.",
+                    description: "The portal is invitation-only. Log ind med e-mailen fra din invitation. Du har kun adgang med invitation.",
                     userMustBeMemberOfOrg: "Sign in with the account from your invitation email."},
                     footerText: {help: "Back to website (opens in a new tab)"}}')
                   texts=$(api_org=$customers_org_id api GET /management/v1/text/login/en |
@@ -1520,10 +1582,14 @@ spec:
                     changes+=("set the website link of $(org_label "$customers_org_id")")
                   fi
                   if [[ ${shared_portal_setup:-off} == on ]]; then
-                    shared_text=$(api GET /admin/v1/text/login/en | jq -ce '
+                    shared_text=$(api GET /admin/v1/text/login/en | jq -ceS '
                       .customText | select(type == "object") | del(.details,.isDefault,.language)') ||
                       fail "cannot read the shared sign-in text"
-                    desired_shared_text=$(jq -c '.loginText.title="Sign in to Devantler Tech" |
+                    desired_shared_text=$(jq -cS --argjson guidance "$guidance" '
+                      . * $guidance |
+                      .loginText.title="Sign in to Devantler Tech" |
+                      .loginText.description=("Sign in with the email from your invitation or your linked GitHub account. " +
+                        "Log ind med e-mailen fra din invitation eller din tilknyttede GitHub-konto.") |
                       .footerText.help="Back to website (opens in a new tab)"' <<<"$shared_text")
                     if [[ $shared_text != "$desired_shared_text" ]]; then
                       api PUT /admin/v1/text/login/en "$desired_shared_text" >/dev/null

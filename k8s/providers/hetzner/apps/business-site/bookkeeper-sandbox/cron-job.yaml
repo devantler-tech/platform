@@ -1,0 +1,77 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: bookkeeper
+  namespace: business-site-dev
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 1800
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: bookkeeper
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - collect-vouchers
+                - --mail-url=https://stalwart.platform.devantler.tech
+                - --mail-user-file=/run/secrets/bookkeeper/mail-user
+                - --mail-password-file=/run/secrets/bookkeeper/mail-password
+                - --numina-url=https://api.numina.app
+                - --numina-token-file=/run/secrets/bookkeeper/numina-api-key
+                - --folder=
+                - --limit=100
+                - --since-file=/run/secrets/bookkeeper/since
+              image: ghcr.io/devantler-tech/bookkeeper@sha256:2d5c3282c0859d6c8e2439c4ba41f89af09240436ebc60448e747f7063775cac
+              name: bookkeeper
+              resources:
+                limits:
+                  cpu: 200m
+                  memory: 128Mi
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+              volumeMounts:
+                - mountPath: /run/secrets/bookkeeper
+                  name: credentials
+                  readOnly: true
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 65532
+            runAsGroup: 65532
+            runAsNonRoot: true
+            runAsUser: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: credentials
+              secret:
+                defaultMode: 256
+                items:
+                  - key: mail-user
+                    path: mail-user
+                  - key: mail-password
+                    path: mail-password
+                  - key: numina-api-key
+                    path: numina-api-key
+                  - key: since
+                    path: since
+                secretName: bookkeeper
+  schedule: 30 6 * * *
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  suspend: true
+  timeZone: Europe/Copenhagen

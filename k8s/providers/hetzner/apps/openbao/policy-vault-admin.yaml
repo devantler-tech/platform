@@ -1,0 +1,31 @@
+# Full administration of OpenBao, for the maintainer's sign-in through Dex
+# (auth-backend-role-oidc-admin.yaml), the only role that grants it. The
+# provider already decides who signs in with it, so managing the policy here
+# gives it no reach it did not have.
+#
+# Moved out of the vault-config Job (monorepo#5328). The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao. The root token in the
+# `openbao-unseal` Secret stays the way in when this sign-in is unavailable.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: vault-admin
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: vault-admin
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: vault-admin
+    policy: |
+      path "*" {
+        capabilities = ["create", "read", "update", "delete", "list", "sudo"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

@@ -1,0 +1,30 @@
+# Read access to the federation settings of the anthropic ClusterProviderConfig
+# (the organization's ID and the org:admin federation rule's ID), for the
+# `anthropic` tenant's ExternalSecret (apps/anthropic/), through its OpenBao
+# role `anthropic`. Not bootstrap-critical: the Anthropic objects keep working
+# while the reconcile waits.
+#
+# Created by Crossplane, never by the vault-config Job. Delete is left out of
+# the management policies, so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: infra-anthropic-readonly
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: infra-anthropic-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: infra-anthropic-readonly
+    policy: |
+      path "secret/data/infrastructure/anthropic/*" {
+        capabilities = ["read"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

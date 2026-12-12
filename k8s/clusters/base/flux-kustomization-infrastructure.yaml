@@ -14,10 +14,6 @@ spec:
     name: flux-system
   dependsOn:
     - name: infrastructure-controllers
-  decryption:
-    provider: sops
-    secretRef:
-      name: sops-age
   postBuild:
     substituteFrom:
       # Per-Flux docs, later entries override earlier ones, so the base

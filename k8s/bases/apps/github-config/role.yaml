@@ -77,6 +77,8 @@ rules:
       - actions.github.m.upbound.io
     resources:
       - repositorypermissions
+      - actionsvariables
+      - organizationactionsvariables
     verbs:
       - get
       - list

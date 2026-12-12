@@ -2,12 +2,12 @@
 name: Diagnose Wedding Pause
 
 "on":
+  # Standby replacement runs the same package tests on shared code changes and
+  # merge candidates. Validate this workflow when its dispatch wiring changes.
   pull_request:
     branches: [main]
     paths:
       - .github/workflows/diagnose-wedding-pause.yaml
-      - scripts/replace-wedding-standby/**
-  merge_group:
   workflow_dispatch:
     inputs:
       confirm:

@@ -1,0 +1,29 @@
+# Read access to the Healthchecks.io API key, for the `healthchecks` tenant's
+# ExternalSecret (apps/healthchecks/), through its OpenBao role `healthchecks`.
+# Not bootstrap-critical: the checks keep running in Healthchecks while the
+# reconcile waits.
+#
+# Created by Crossplane, never by the vault-config Job. Delete is left out of
+# the management policies, so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: infra-healthchecks-readonly
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: infra-healthchecks-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: infra-healthchecks-readonly
+    policy: |
+      path "secret/data/infrastructure/healthchecks/*" {
+        capabilities = ["read"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

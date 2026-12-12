@@ -88,7 +88,7 @@ func TestFleetDMResumesAnInterruptedAssetCreationOnlyAfterTerminalOwnership(t *t
 				}
 				return nil, fmt.Errorf("unexpected command: %s %v", program, args)
 			}}
-			err = c.resumeFleetDMCutover(t.Context(), observed, retry, source, record.Run, trial.restore)
+			err = c.resumeFleetDMCutover(t.Context(), observed, retry, source, "", record.Run, trial.restore)
 			actual, readErr := readFleetDMCutoverRecord(observed)
 			if (err == nil) != trial.valid || readErr != nil {
 				t.Fatalf("unexpected resume result: %v, checkpoint read: %v", err, readErr)

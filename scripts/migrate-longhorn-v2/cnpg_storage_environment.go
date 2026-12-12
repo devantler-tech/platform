@@ -90,7 +90,10 @@ func (a temporaryV2Activation) observeRecoveryStorage(ctx context.Context, newCl
 	if err = verifyBudgetSettings(ctx, a.c); err != nil {
 		return result, err
 	}
-	s, err := v2Environment(ctx, a.c, a.pools)
+	readRuntime := func(ctx context.Context) (inventory, error) {
+		return v2Environment(ctx, a.c, a.pools)
+	}
+	s, err := waitForRecoveryRuntime(ctx, readRuntime)
 	if err != nil {
 		return result, err
 	}
@@ -144,8 +147,11 @@ func (a temporaryV2Activation) observeRecoveryStorage(ctx context.Context, newCl
 	// The native reads may take time. Rebind the complete runtime and allocation
 	// graph afterwards rather than charging capacity against the earlier snapshot.
 	phase = "runtime-continuity"
-	s, err = v2Environment(ctx, a.c, a.pools)
-	if err != nil || !recoveryJSONEqual(reserve, s.reserve) {
+	s, err = waitForRecoveryRuntime(ctx, readRuntime)
+	if err != nil {
+		return result, err
+	}
+	if !recoveryJSONEqual(reserve, s.reserve) {
 		return result, refused
 	}
 	nodes, err = indexed(s.nodes)
@@ -194,6 +200,28 @@ func (a temporaryV2Activation) observeRecoveryStorage(ctx context.Context, newCl
 		return result, refused
 	}
 	return result, nil
+}
+
+// A routine attach can span the volume, engine and replica reads. Retry only
+// that class of refusal and return evidence solely from a full strict pass.
+func waitForRecoveryRuntime(ctx context.Context, read func(context.Context) (inventory, error)) (inventory, error) {
+	var readyInventory inventory
+	err := waitReadyWithin(ctx, 75*time.Second, func(ctx context.Context) error {
+		snapshot, err := read(ctx)
+		if err == nil {
+			readyInventory = snapshot
+			return nil
+		}
+		var unsettled unsettledStorageState
+		if errors.As(err, &unsettled) {
+			return err
+		}
+		return errors.Join(errReadinessTerminal, err)
+	})
+	if err != nil {
+		return inventory{}, err
+	}
+	return readyInventory, nil
 }
 
 func (a temporaryV2Activation) verifyRecoveryAllocation(ctx context.Context, size string, s inventory, disks []cnpgRecoveryDiskBinding) error {

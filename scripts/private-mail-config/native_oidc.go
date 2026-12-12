@@ -40,7 +40,7 @@ func nativeOIDCPlan(v inputs) []map[string]any {
 	authentication["value"] = map[string]any{"directoryId": "#" + directoryRef}
 	directory := map[string]any{
 		"@type": "Oidc", "description": nativeOIDCDirectoryDescription, "issuerUrl": v.oidcIssuer,
-		"claimUsername": "email", "claimName": nil, "claimGroups": nil, "usernameDomain": nil,
+		"claimUsername": "mail_account", "claimName": nil, "claimGroups": nil, "usernameDomain": nil,
 		"acceptedAudiences": map[string]bool{nativeOIDCClientID: true, webmailOIDCClientID: true},
 		"allowInvalidCerts": false, "skipAudienceValidation": false, "allowIdTokenClaims": false,
 		"lenientIssuerMatch": false, "opaqueTokenValidation": "none", "unscopedTokens": "reject",

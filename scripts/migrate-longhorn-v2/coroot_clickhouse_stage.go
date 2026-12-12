@@ -162,6 +162,9 @@ func runCorootClickHouseStage(ctx context.Context, c client, run, source string,
 	}
 	stage := corootClickHouseStage{c: c, source: source, cm: cm}
 	if cm == nil {
+		if err := verifyCorootStageAllocation(ctx, c, name); err != nil {
+			return none, err
+		}
 		stage.record = corootClickHouseStageRecord{
 			Run: run, Source: source, Confirmation: confirmation, Phase: "claim-create-requested",
 			AttemptRun: run, AttemptSource: source, Before: before, Ordinal: ordinal, Budget: budget,
@@ -180,6 +183,12 @@ func runCorootClickHouseStage(ctx context.Context, c client, run, source string,
 	if err != nil || claim != nil && (cm == nil || !matchesCorootClickHouseStageClaim(claim, desiredClaim)) ||
 		stage.record.Claim.UID != "" && benchmarkIdentity(claim) != stage.record.Claim {
 		return none, errors.Join(err, errCorootClickHouseStage)
+	}
+	if claim != nil {
+		claim, err = stage.excludeClaimFromBackup(ctx, claim, desiredClaim)
+		if err != nil {
+			return none, err
+		}
 	}
 	var allocation *string
 	if claim == nil || text(claim, "spec", "volumeName") == "" {
@@ -244,7 +253,7 @@ func (s *corootClickHouseStage) prepareProbe(ctx context.Context, run, source, n
 				return err
 			}
 		}
-		if !matchesCorootClickHouseStageClaim(claim, desiredClaim) {
+		if !matchesCorootClickHouseStageClaim(claim, desiredClaim) || !corootClickHouseStageBackupExcluded(claim) {
 			return errCorootClickHouseStage
 		}
 		next.Claim = benchmarkIdentity(claim)
@@ -313,6 +322,7 @@ func (s *corootClickHouseStage) verifyProbe(ctx context.Context, node string, de
 		}
 		claim, err := s.c.get(ctx, "persistentvolumeclaim", corootClickHouseNamespace, next.Claim.Name, false)
 		if err != nil || benchmarkIdentity(claim) != next.Claim || !matchesCorootClickHouseStageClaim(claim, desiredClaim) ||
+			!corootClickHouseStageBackupExcluded(claim) ||
 			text(claim, "spec", "volumeName") != "pvc-"+next.Claim.UID {
 			return errors.Join(err, errCorootClickHouseStage)
 		}
@@ -346,6 +356,7 @@ func (s *corootClickHouseStage) finish(ctx context.Context, node string, desired
 	if err := waitReadyWithin(ctx, 3*time.Minute, func(ctx context.Context) error {
 		claim, err := s.c.get(ctx, "persistentvolumeclaim", corootClickHouseNamespace, r.Claim.Name, false)
 		if err != nil || benchmarkIdentity(claim) != r.Claim || !matchesCorootClickHouseStageClaim(claim, desiredClaim) ||
+			!corootClickHouseStageBackupExcluded(claim) ||
 			text(claim, "status", "phase") != "Bound" || text(claim, "spec", "volumeName") != r.PV.Name {
 			return errors.Join(err, errCorootClickHouseStage)
 		}

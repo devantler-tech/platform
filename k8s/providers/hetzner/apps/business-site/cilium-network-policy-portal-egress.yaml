@@ -2,7 +2,8 @@
 # their database, the customer Dex's public name (discovery, token exchange),
 # ZITADEL's public name (the operator page's service account, which creates and
 # deactivates customers) and the mail sender's SES SMTP endpoint (STARTTLS on
-# 587) for the portal's emails, and Google Calendar availability over HTTPS.
+# 587) for the portal's emails, Google Calendar availability and Stripe test
+# checkout over HTTPS.
 # The migration job has its own, narrower policy
 # (cilium-network-policy-portal-migration.yaml).
 apiVersion: cilium.io/v2
@@ -49,6 +50,12 @@ spec:
       toPorts:
         - ports:
             - port: "587"
+              protocol: TCP
+    - toFQDNs:
+        - matchName: api.stripe.com
+      toPorts:
+        - ports:
+            - port: "443"
               protocol: TCP
     - toEndpoints:
         - matchLabels:

@@ -1,0 +1,27 @@
+---
+name: Retire the Disabled Origin CA Release
+
+"on":
+  # checkov:skip=CKV_GHA_7:The typed confirmation selects only this fixed operation.
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly: retire-origin-ca-release"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  retire:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: retire-origin-ca-release
+      confirm: ${{ inputs.confirm }}
+      program: scripts/retire-origin-ca-release
+      timeout-minutes: 18

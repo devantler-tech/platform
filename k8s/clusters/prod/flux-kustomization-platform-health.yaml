@@ -43,6 +43,15 @@ spec:
   healthChecks:
     - apiVersion: pkg.crossplane.io/v1
       kind: Provider
+      name: devantler-tech-provider-anthropic
+    - apiVersion: pkg.crossplane.io/v1
+      kind: Provider
+      name: devantler-tech-provider-healthchecks
+    - apiVersion: pkg.crossplane.io/v1
+      kind: Provider
+      name: devantler-tech-provider-umami
+    - apiVersion: pkg.crossplane.io/v1
+      kind: Provider
       name: provider-aws-iam
     - apiVersion: pkg.crossplane.io/v1
       kind: Provider
@@ -56,6 +65,9 @@ spec:
     - apiVersion: pkg.crossplane.io/v1
       kind: Provider
       name: upbound-provider-family-aws
+    - apiVersion: pkg.crossplane.io/v1
+      kind: Provider
+      name: upbound-provider-vault
     - apiVersion: postgresql.cnpg.io/v1
       kind: Cluster
       name: coroot-db

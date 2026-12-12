@@ -285,14 +285,14 @@ func validateUnifiPruneExemption(document map[string]any, identity resourceIdent
 // role, admission policy and indirect authorization object. These core objects
 // stay pinned byte for byte, metadata included.
 var expectedRenderedHashes = map[resourceIdentity]string{
-	{apiVersion: "iam.aws.m.upbound.io/v1beta1", kind: "Role", namespace: "aws", name: "eks-ci"}:                       "3c472068dc4dc05ce8063bd35b1237e2ef2803b15997acffcc85805de50e7acf",
-	{apiVersion: "iam.aws.m.upbound.io/v1beta1", kind: "Policy", namespace: "aws", name: "eks-ci-smoke-boundary"}:      "9eb6e5e1b43a470a02cb292f8a449a51b7792e50220c7c3d5c08fe6b73e62f02",
-	{apiVersion: "rbac.authorization.k8s.io/v1", kind: "Role", namespace: "aws", name: "aws-managed-resources"}:        "aa3bf06e937983c375682b762ca1214d4597e43e325e311a18390ea0e5f28349",
-	{apiVersion: "rbac.authorization.k8s.io/v1", kind: "RoleBinding", namespace: "aws", name: "aws-managed-resources"}: "d846c8d9810dd7c0cba33612d2de63183403ccb07c4d5a5c90d0563a444cd714",
+	{apiVersion: "iam.aws.m.upbound.io/v1beta1", kind: "Role", namespace: "aws", name: "eks-ci"}:                       "12030144da5a43d5cd88118b34d88624491917c3d780b9d04237c45a9a9951c2",
+	{apiVersion: "iam.aws.m.upbound.io/v1beta1", kind: "Policy", namespace: "aws", name: "eks-ci-smoke-boundary"}:      "b4f7938fe62491ef307666e9abb3a416e80f50563b9e40b489fff7c36fa78a6a",
+	{apiVersion: "rbac.authorization.k8s.io/v1", kind: "Role", namespace: "aws", name: "aws-managed-resources"}:        "f1f8804fe42270951fb08e62910731ff7d42b564d0053b7fead24d44d52d6eb4",
+	{apiVersion: "rbac.authorization.k8s.io/v1", kind: "RoleBinding", namespace: "aws", name: "aws-managed-resources"}: "3a785bdc0e618ae6475ff9060c8427cc98a32f470ab01e3e43b9aa936911b95f",
 	{apiVersion: "rbac.authorization.k8s.io/v1", kind: "ClusterRole", name: "kro-tenant-rgd"}:                          "63e57d91d99abd5502413cbd9f3daff6de117265c611f523afda232d56e52ef3",
 	{apiVersion: "rbac.authorization.k8s.io/v1", kind: "ClusterRoleBinding", name: "oidc-cluster-reader"}:              "7d896404f02d6418c289065d73f9ad79345217d76c8d89eadca2c06e6066b487",
 	{apiVersion: "rbac.authorization.k8s.io/v1", kind: "ClusterRoleBinding", name: "oidc-view"}:                        "4d07ba3a995cfc139351b4227739efeba9348777f7fe47ac69b87d08e70bd45f",
-	{apiVersion: "kro.run/v1alpha1", kind: "ResourceGraphDefinition", name: "tenant.kro.run"}:                          "59109675ad29c24a84f75d11514d3ae3a873d410a0519ef0243f1427e90f72dd",
+	{apiVersion: "kro.run/v1alpha1", kind: "ResourceGraphDefinition", name: "tenant.kro.run"}:                          "605ae7ab2e5291fe4a52d1627bfa62f0cf113f47b4164b9657702ba5f603f77a",
 }
 
 // fingerprint returns the SHA-256 identity used for byte-exact source checks.

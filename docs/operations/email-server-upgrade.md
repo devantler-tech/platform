@@ -137,17 +137,25 @@ it. Looking at the queue in `/admin` right before queueing is the simpler half.
 
 ### Check the first backup
 
-The daily backup starts at 02:17 UTC. Afterwards, read-only:
+The daily backup starts at 02:17 UTC. Afterwards, read-only, with the name of the backup to
+check, as `kubectl -n velero get backups.velero.io` lists it:
 
 ```bash
+backup=<backup name>
 uid=$(kubectl --context oidc@prod -n private-mail get pvc email-data-encrypted-1x -o jsonpath='{.metadata.uid}')
-kubectl --context oidc@prod -n velero get podvolumebackups -l "velero.io/pvc-uid=$uid" \
-  --sort-by=.metadata.creationTimestamp \
-  -o custom-columns='VOLUME:.spec.volume,PHASE:.status.phase,DONE:.status.completionTimestamp,BYTES:.status.progress.bytesDone,TOTAL:.status.progress.totalBytes' | tail -n 2
+backup_uid=$(kubectl --context oidc@prod -n velero get backups.velero.io "$backup" -o jsonpath='{.metadata.uid}')
+kubectl --context oidc@prod -n velero get backups.velero.io "$backup" \
+  -o custom-columns='BACKUP:.metadata.name,LOCATION:.spec.storageLocation,PHASE:.status.phase,ERRORS:.status.errors'
+kubectl --context oidc@prod -n velero get podvolumebackups.velero.io \
+  -l "velero.io/pvc-uid=$uid,velero.io/backup-uid=$backup_uid" \
+  -o custom-columns='BACKUP:.spec.tags.backup,LOCATION:.spec.backupStorageLocation,VOLUME:.spec.volume,PHASE:.status.phase,DONE:.status.completionTimestamp,BYTES:.status.progress.bytesDone,TOTAL:.status.progress.totalBytes'
 ```
 
-The night needs one receipt, of volume `data-1x`, that is `Completed`, with `BYTES` equal
-to `TOTAL` and not zero. There is none of `v2-data`, and the recovery proof needs none.
+The backup itself must be at location `default` and `Completed`, with `ERRORS` `<none>` or
+`0`: a backup that only partly failed can still hold a completed receipt, and a rebuild
+does not use it. It then needs one receipt, of volume `data-1x` at location `default`, that is
+`Completed`, with `BYTES` equal to `TOTAL` and not zero. There is none of `v2-data`, and the
+recovery proof needs none.
 
 ### What the backups hold
 
@@ -164,8 +172,18 @@ Every backup expires 14 days after it was made:
 - `email-data-encrypted` and `private-mail-data`: in every night's backup up to the last one
   before this label was deployed, for 14 days from that one.
 
-After that the live claims, retained and protected from pruning, are the only copies of the
-earlier stores. If a live claim or its volume is lost, so is that copy.
+On 8 December 2026 Velero's backups moved to a new location. Every backup made before then,
+all of the above included, is listed under the read-only `previous` location: Velero restores
+its objects, but its volume data restores only by hand
+([velero-cnpg.md](../dr/velero-cnpg.md)). Velero deletes nothing there, so those backups stay
+past their expiry until they are removed on purpose. Velero restores volume data only from a
+backup at `default`: a scheduled nightly one from 9 December 2026 on, or one made by hand, such
+as the backup the recovery proof below makes. Before relying on one, check its
+[whole receipt](#check-the-first-backup).
+
+Once those earlier backups are removed, the live claims, retained and protected from pruning,
+are the only copies of the earlier stores. If a live claim or its volume is lost, so is that
+copy.
 
 ### After a rebuild
 
@@ -215,10 +233,12 @@ Each is a change of its own, and each removal of a claim takes two.
    backups of the old store expired, because it deletes no data: reverting it brings the
    containers back. With both marks in place they copy nothing. With one lost they keep the
    served copy or refuse, and never discard it.
-2. Later the migration's state, which holds settings and credentials, and the backups that
-   hold it expire by themselves. It may only go when no copy back to 0.16 is wanted, and
-   only after someone saw the served mark (`.private-mail-served`) on the claim: without
-   it, this state is all by which the setup accepts the store.
+2. Later the migration's state, which holds settings and credentials. It may only go when no
+   copy back to 0.16 is wanted, and only after someone saw the served mark
+   (`.private-mail-served`) on the claim: without it, this state is all by which the setup
+   accepts the store. Backups at `default` that hold it expire by themselves. Those at
+   `previous` hold every other workload too, so they are not removed for mail: they go only
+   with the whole location, in a change and on a decision of their own.
 3. 30 days after the switch: `email-data-encrypted` and `private-mail-data`, which is not
    encrypted, and after them `email-data-encrypted-v2`.
 4. Then the 0.16.27 profile, image, tests and `select-mail-store`. The 1.x pins move to the

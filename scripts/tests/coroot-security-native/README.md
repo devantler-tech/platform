@@ -1,9 +1,10 @@
 # Native Coroot dashboard evidence
 
-The hosted workflow runs `run.sh` against the signed checkpoint compatibility
-build of Coroot 1.28.1 pinned in the production resource, an
-ephemeral Prometheus and a loopback-only synthetic metrics server. It provisions
-the versioned dashboard definitions twice, checks persisted configurations and
+The hosted workflow starts the signed checkpoint compatibility build of
+Coroot 1.28.1 pinned in the production resource, an ephemeral Prometheus, and
+a synthetic metrics server. The
+[Testkube suite](../../../k8s/bases/infrastructure/tests/coroot-security)
+provisions the versioned dashboard definitions twice, checks persisted configurations and
 an unrelated dashboard, queries every panel through Coroot using the same
 five-minute relative time range as the browser, and captures all
 three real browser pages with the pinned Playwright CLI. HAR files verify the
@@ -33,7 +34,7 @@ at least two numeric observations before
 testing the panels. This accounts for Coroot truncating range endpoints to the
 refresh step. One-day net-change panels have no historical baseline
 in this short fixture and may show no data; every other panel must return chart
-series. No Kubernetes cluster or production credentials are used.
+series. The Testkube runner uses a disposable Kind cluster with synthetic data.
 
 Sources checked for the exact runtime contract:
 
@@ -48,12 +49,13 @@ Sources checked for the exact runtime contract:
 - [Playwright 1.56.1 CLI](https://github.com/microsoft/playwright/blob/v1.56.1/packages/playwright-core/src/cli/program.ts)
 - [Pinned Playwright registry metadata](https://registry.npmjs.org/playwright/1.56.1)
 
-Coroot listens on `127.0.0.1:18080`, Prometheus on `127.0.0.1:19090` and
-synthetic metrics on `127.0.0.1:18081`. Coroot usage statistics and update checks
-are disabled. Docker uses host networking only on the isolated hosted runner;
-no port is published or bound to a public interface. Cleanup removes only this
-invocation's named containers and temporary files, preserving diagnostic logs
-and screenshots as seven-day workflow artifacts.
+Coroot binds port `18080` on the disposable Kind Docker bridge. The
+TestWorkflow reaches it through a Service in the runner namespace.
+Prometheus and the synthetic metrics endpoint bind to the hosted runner's
+loopback. Coroot usage statistics and update checks are disabled. The workflow
+removes the fixture containers, temporary files, and cluster. It retains
+Testkube results and fixture logs for seven days, and a push to main reuses a
+completed report for the same merge-queue commit.
 
 The binary version in the real startup log must match the tag on the
 digest-pinned image. The compatibility publisher uses that same tag for the

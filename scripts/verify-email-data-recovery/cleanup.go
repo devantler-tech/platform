@@ -266,12 +266,6 @@ func (d *recoveryDriver) namespaceInventory(ctx context.Context) error {
 		if generatedLimit(o, namespace.uid) {
 			continue
 		}
-		if kind == "ConfigMap" && name == trustBundle {
-			bundle, found, e := d.lookup(ctx, "bundles.trust.cert-manager.io", trustBundle, "")
-			if e == nil && found && text(child(bundle, "metadata"), "name") == trustBundle && trustBundleConfigMap(o, text(child(bundle, "metadata"), "uid")) {
-				continue
-			}
-		}
 		ref, e := d.ref(kind, name, d.i.namespace)
 		if e != nil || text(m, "uid") != ref.uid || text(child(m, "labels"), recoveryLabel) != d.i.run {
 			return errors.New("foreign-namespace-resource")

@@ -47,7 +47,8 @@ copy_phase='destination-empty'
 foreign=$(find "$destination" -xdev -mindepth 1 -maxdepth 1 ! -name lost+found -printf x -quit)
 test -z "$foreign"
 copy_phase='source-ownership'
-fleet_copy_source_ownership "$original"
+issue=$(fleet_copy_source_ownership_issue "$original")
+test -z "$issue"
 
 copy_phase='capacity'
 need=$(du --apparent-size --one-file-system --summarize --block-size=1 --exclude=lost+found -- "$original" | cut -f1)
@@ -57,7 +58,8 @@ free=$(df -PB1 -- "$destination" | awk 'NR==2 {print $4}')
 
 archive() {
   local root=$1
-  find "$root" -xdev -mindepth 1 -maxdepth 1 ! -name lost+found -printf '%P\0' |
+  # The source gate verified the image-generated socket alias if present.
+  find "$root" -xdev -mindepth 1 -maxdepth 1 ! -name lost+found ! -path "$root/mysql.sock" -printf '%P\0' |
     sort -z |
     tar --directory="$root" --null --files-from=- --create --file=- --sort=name --format=posix \
       --pax-option='exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime' --numeric-owner --one-file-system

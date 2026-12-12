@@ -42,6 +42,9 @@ spec:
       - kind: ConfigMap
         name: variables-cluster
   prune: true
+  # Preserve the running broker when its Flux ownership moves to the shared
+  # GitHub credentials stage. Routine pruning still applies while this exists.
+  deletionPolicy: Orphan
   wait: true
   # Platform Flux layers never force-recreate (persistence safety).
   force: false

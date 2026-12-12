@@ -1,0 +1,49 @@
+# Signs the maintainer in to OpenBao through Dex, as `vault-admin`, for eight
+# hours. Both bound claims must match: the maintainer's email and GitHub team.
+#
+# Moved out of the vault-config Job (monorepo#5328). The external name adopts
+# the role the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the role in OpenBao.
+#
+# Each bound claim is one exact value, as the Job wrote it. Without
+# `disableBoundClaimsParsing` the provider would split a value at commas, so a
+# comma in the substituted email would accept a second address.
+apiVersion: jwt.vault.m.upbound.io/v1alpha1
+kind: AuthBackendRole
+metadata:
+  name: admin
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: auth/oidc/role/admin
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    backend: oidc
+    roleName: admin
+    roleType: oidc
+    boundAudiences:
+      - public-client
+    allowedRedirectUris:
+      - https://vault.${domain}/ui/vault/auth/oidc/oidc/callback
+      - http://localhost:8250/oidc/callback
+    userClaim: email
+    groupsClaim: groups
+    oidcScopes:
+      - openid
+      - email
+      - profile
+      - groups
+    boundClaims:
+      email: ${admin_email}
+      groups: devantler-tech:maintainers
+    disableBoundClaimsParsing: true
+    tokenPolicies:
+      - vault-admin
+    tokenTtl: 28800
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

@@ -1,0 +1,72 @@
+---
+apiVersion: builtin
+kind: AnnotationsTransformer
+metadata:
+  name: stalwart-flux-handoff
+annotations:
+  # Remove the temporary protection after verifying infrastructure ownership (#6997).
+  kustomize.toolkit.fluxcd.io/prune: disabled
+fieldSpecs:
+  - kind: Certificate
+    path: metadata/annotations
+    create: true
+  - kind: CiliumNetworkPolicy
+    path: metadata/annotations
+    create: true
+  - kind: ConfigMap
+    path: metadata/annotations
+    create: true
+  - kind: CronJob
+    path: metadata/annotations
+    create: true
+  - kind: Deployment
+    path: metadata/annotations
+    create: true
+  - kind: DNSEndpoint
+    path: metadata/annotations
+    create: true
+  - kind: ExternalSecret
+    path: metadata/annotations
+    create: true
+  - kind: HTTPRoute
+    path: metadata/annotations
+    create: true
+  - kind: Namespace
+    path: metadata/annotations
+    create: true
+  - kind: Password
+    path: metadata/annotations
+    create: true
+  - kind: PersistentVolumeClaim
+    path: metadata/annotations
+    create: true
+  - kind: PodDisruptionBudget
+    path: metadata/annotations
+    create: true
+  - kind: ReferenceGrant
+    path: metadata/annotations
+    create: true
+  - kind: Role
+    path: metadata/annotations
+    create: true
+  - kind: RoleBinding
+    path: metadata/annotations
+    create: true
+  - kind: Secret
+    path: metadata/annotations
+    create: true
+  - kind: SecretStore
+    path: metadata/annotations
+    create: true
+  - kind: Service
+    path: metadata/annotations
+    create: true
+  - kind: ServiceAccount
+    path: metadata/annotations
+    create: true
+  - kind: StatefulSet
+    path: metadata/annotations
+    create: true
+  - kind: StorageClass
+    path: metadata/annotations
+    create: true

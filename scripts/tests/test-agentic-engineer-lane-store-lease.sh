@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# Prove the kagent lane's single-writer lease holds on the store the lane runs against.
+# Prove the single-writer lease on a role's memory store holds.
 #
 # kagent starts each run whether or not the last one has finished, and a run has no time
 # limit, so two runs can overlap (devantler-tech/monorepo#4910). Before a run touches its memory it
-# takes an exclusive WebDAV LOCK on the lane store's memory/, writes there only with that lock's
-# token, and releases it when its memory is whole (job-schedule.yaml). This starts the store's own pinned rclone image
-# with the Deployment's own arguments, minus the credential the egress gateway adds, and proves:
+# takes an exclusive WebDAV LOCK on its role store's memory/, writes there only with that lock's
+# token, and releases it when its memory is whole (lane-state, in scripts/kagent-harness). This
+# starts the store's own pinned rclone image with the Deployment's own arguments, minus the
+# credential the egress gateway adds, and proves:
 # - a held lease refuses every other run, including many at once;
 # - the store fences memory/: it refuses a write there without the lease's token, and lets the
 #   holder's writes, and every write outside memory/, through;
 # - a refresh succeeds only with the holder's token and names the holder;
 # - only the holder's token releases the lease;
-# - a lease nobody releases lapses on its own after the time the run message asks for, a refresh
+# - a lease nobody releases lapses on its own after the time lane-state asks for, a refresh
 #   starts that time again, and a lapsed lease's former holder can write and release nothing;
 # - the refresh before the upload makes the lease endless, so a run cut off while it uploads, whose
 #   memory is half written, stops every later run instead of handing that memory on;
@@ -50,50 +51,22 @@ for tool in curl docker yq; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
 
-# The run message checks for memory/, takes the lease, checks its token against the clock,
-# downloads, refreshes, uploads one file at a time with the token, and releases the lease as soon as
-# its memory is whole, before it uploads its transcript: a run cut off there must not hold it.
-# The body this test locks with is the one the run message gives.
-prompt="$(yq '.spec.template.spec.containers[] | select(.name == "schedule") | .env[] |
-  select(.name == "PROMPT") | .value' "${root}/k8s/providers/hetzner/apps/agent-schedules/job-schedule.yaml")"
-# at <text>: how many characters of the run message come before text, or -1 when it is missing.
-at() {
-  local before="${prompt%%"$1"*}"
-  if [[ "${before}" == "${prompt}" ]]; then printf '%s' -1; else printf '%s' "${#before}"; fi
-}
-previous=-1
-for step in "dav PROPFIND memory/ -H 'Depth: 0'" 'Take the lease with' 'at least 60 below a reply' \
-  "dav PROPFIND memory/ -H 'Depth: 1'" 'download every file' 'however the run ended, refresh the lease' \
-  "dav LOCK memory/ -H 'Timeout: Infinite' -H 'If:" 'one file at a time' "dav UNLOCK memory/ -H 'Lock-Token:" "upload this session's"; do
-  position="$(at "${step}")"
-  [[ "${position}" -gt "${previous}" ]] || fail "the run message does not say, in order: ${step}"
-  previous="${position}"
-done
-for rule in 'A 423 means another run holds it' 'Never remove a lease you did not take' \
-  'its owner is yours' 'header on every PUT' 'of any folder inside' 'list each folder it shows the' \
-  'leave the lease alone' 'A 412' 'never UNLOCK it' 'wait out the difference' 'The lease lapses four' \
-  'at least every two hours' 'you lost it' 'no later run may take that for whole' \
-  'and the UNLOCK' 'send it again, three times at'; do
-  [[ "$(at "${rule}")" -ge 0 ]] || fail "the run message no longer says: ${rule}"
-done
-# The lease is finite until the upload, so that a run that dies does not stop every later run until
-# someone restarts the store, and endless from the upload on, when memory may be half written.
-timeouts="$(grep -oE 'Timeout: [A-Za-z0-9-]+' <<<"${prompt}" | tr '\n' ' ')"
-[[ "${timeouts}" == 'Timeout: Second-14400 Timeout: Second-14400 Timeout: Infinite ' ]] ||
-  fail "the run message's LOCKs do not ask for four hours, four hours and no end: ${timeouts}"
+# A role's run takes its store's lease through lane-state: an exclusive write lock on memory/ for
+# four hours, renewed while the run works, made endless before it saves, and released once its memory
+# is whole. The body and times this test locks with are the ones lane-state sends.
+client="${root}/scripts/kagent-harness/cmd/lane-state"
+grep -Fq 'stateFolder  = "/memory/"' "${client}/store.go" || fail 'lane-state no longer leases memory/'
+grep -Fq 'leaseLength  = 4 * time.Hour' "${client}/store.go" || fail 'lane-state no longer asks for a four-hour lease'
 lease='Second-14400'
-# Only the refresh before the upload is endless. Waiting out a fresh store's token is not that refresh.
-[[ "$(tr -s ' \n' ' ' <<<"${prompt}")" == *'then refresh the lease as in step b and check again.'* ]] ||
-  fail "the run message's wait for a safe token does not refresh the lease as step b does"
-# Only a run whose memory is whole releases the endless lease, and a reply that got lost does not keep it.
-[[ "$(tr -s ' \n' ' ' <<<"${prompt}")" == *"When every write under memory/ succeeded, release the lease at once with \`dav UNLOCK memory/ -H 'Lock-Token: <t>'\`, so that a run cut off after it stops no later run. When no status came back, or a 5xx, send it again, three times at most. Then upload this session's"* ]] ||
-  fail 'the run message does not release the lease exactly when the memory is whole'
-pattern='(<[?]xml [^`]*</D:lockinfo>)'
-[[ "${prompt}" =~ ${pattern} ]] || fail 'the run message gives no lock body'
-lockinfo="${BASH_REMATCH[1]}"
-for part in '<D:exclusive/>' '<D:write/>' '<D:owner>OWNER</D:owner>'; do
-  [[ "${lockinfo}" == *"${part}"* ]] || fail "the run message's lock body has no ${part}: ${lockinfo}"
-done
+grep -Fq 'lease.refresh(ctx, "Infinite")' "${client}/main.go" ||
+  fail 'lane-state no longer makes the lease endless before it saves'
+lockinfo='<lockinfo xmlns="DAV:"><lockscope><exclusive/></lockscope><locktype><write/></locktype><owner>OWNER</owner></lockinfo>'
+# shellcheck disable=SC2016 # The backticks are a literal Go string.
+grep -Fq "body := \`${lockinfo%%OWNER*}\` + lease.owner + \`${lockinfo#*OWNER}\`" "${client}/store.go" ||
+  fail "lane-state's lock body is not the one this test locks with"
+# A lease taken moments after the store started is refreshed once its token is safe, before it is used.
+grep -Fq 'safeAt := time.Unix(number, 0).Add(61 * time.Second)' "${client}/store.go" ||
+  fail 'lane-state no longer waits until its token is at least 60 below the store clock'
 
 # The store's image and arguments, without the credential: the egress gateway adds that, and it
 # has no part in the lease.
@@ -149,12 +122,12 @@ dav() {
   curl -sS -o "${work}/${name}.body" -D "${work}/${name}.headers" -w '%{http_code}' \
     -X "${method}" "$@" "${url}${path}"
 }
-# lock <name> <owner> [time]: takes the lease on memory/ with the run message's body, as owner.
+# lock <name> <owner> [time]: takes the lease on memory/ with lane-state's body, as owner.
 lock() {
   dav "$1" LOCK /memory/ -H "Timeout: ${3:-${lease}}" -H 'Content-Type: application/xml' \
     --data-binary "${lockinfo/OWNER/$2}"
 }
-# refresh <name> <token> [time]: refreshes the lease as the run message does, with no body.
+# refresh <name> <token> [time]: refreshes the lease as lane-state does, with no body.
 refresh() { dav "$1" LOCK /memory/ -H "Timeout: ${3:-${lease}}" -H "If: ($2)"; }
 # lasts <name> <time>: whether a lock reply grants that time.
 lasts() { grep -Fq ">$2<" "${work}/$1.body"; }
@@ -191,8 +164,8 @@ clock() {
 names() { grep -Fq ">$2<" "${work}/$1.body"; }
 # body <name>: the start of a reply's body, for a failure message.
 body() { tr -d '\r\n' <"${work}/$1.body" | head -c 400; }
-# owner <n>: a run's owner in the shape the run message gives.
-owner() { printf 'agentic-engineer 2026-11-11T05:15:%02dZ %016x' "$(($1 % 60))" "$1"; }
+# owner <n>: a run's owner in the shape lane-state gives.
+owner() { printf 'lane-%032x' "$1"; }
 
 # A MKCOL is no lease: the store answers 201 for a folder that already exists.
 [[ "$(dav mkcol-new MKCOL /runs/)" == 201 ]] || fail "the store refused a MKCOL: $(body mkcol-new)"
@@ -314,7 +287,7 @@ names "race-${winners[0]}" "$(owner "$((100 + winners[0]))")" || fail 'the winni
 [[ "$(unlock race-released "${winner}")" == 204 ]] || fail 'the winner could not release the lease'
 
 # A run that takes the lease moments after the store started holds a token that is not yet safe.
-# As the run message says, it never releases that token: it waits out the difference and
+# As lane-state does, it never releases that token: it waits out the difference and
 # refreshes, and the token is then at least 60 below the Date. A safe token outlives no restart
 # and is never handed out again: the restart frees the lease, the store refuses the former
 # holder's writes and release, and the next run's lease stands.

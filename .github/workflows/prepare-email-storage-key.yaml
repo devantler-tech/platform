@@ -50,11 +50,13 @@ jobs:
         shell: bash
         run: go build -o "$RUNNER_TEMP/verify-openbao-recovery" ./scripts/openbao-backup-recovery
 
-      - name: Install the repository-approved Kubernetes client
+      - name: Install the repository-approved Kubernetes client and age
         shell: bash
         env:
           KUBECTL_VERSION: v1.36.2
           KUBECTL_SHA256: 1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82
+          AGE_VERSION: v1.3.2
+          AGE_SHA256: cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
         run: |
           set -euo pipefail
           kubectl_path="$RUNNER_TEMP/email-custody-kubectl"
@@ -63,6 +65,15 @@ jobs:
           printf '%s  %s\n' "$KUBECTL_SHA256" "$kubectl_path" | sha256sum --check
           mkdir -p "$RUNNER_TEMP/email-custody-tools"
           install -m 0755 "$kubectl_path" "$RUNNER_TEMP/email-custody-tools/kubectl"
+          # age opens the locked copy of the unseal key and root token.
+          age_archive="$RUNNER_TEMP/email-custody-age.tar.gz"
+          curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-redirs 3 --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 \
+            "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz" -o "$age_archive"
+          printf '%s  %s\n' "$AGE_SHA256" "$age_archive" | sha256sum --check
+          tar -xzf "$age_archive" -C "$RUNNER_TEMP" age/age age/age-keygen
+          install -m 0755 "$RUNNER_TEMP/age/age" "$RUNNER_TEMP/email-custody-tools/age"
+          install -m 0755 "$RUNNER_TEMP/age/age-keygen" "$RUNNER_TEMP/email-custody-tools/age-keygen"
+          aws --version >/dev/null
           printf '%s\n' "$RUNNER_TEMP/email-custody-tools" >> "$GITHUB_PATH"
 
       - name: Prepare only after independent recovery succeeds
@@ -70,6 +81,9 @@ jobs:
         env:
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
+          RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
+          OPENBAO_RECOVERY_AGE_KEY: ${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}
           EMAIL_STORAGE_CONFIRM: ${{ inputs.confirm }}
         run: |
           set +x
@@ -99,6 +113,12 @@ jobs:
             fail
           fi
           unset HCLOUD_TOKEN
+          stage=unseal-copy
+          # The newest locked copy of the root token and unseal key goes into
+          # the private recovery handoff before collection reads with it.
+          if ! bash scripts/open-openbao-unseal-copy.sh "$proof_dir" "$(date -u +%Y%m%d-%H%M%S)" > "$private_dir/unseal-copy-result" 2>"$private_dir/unseal-copy.log"; then fail; fi
+          unset RECOVERY_R2_ACCESS_KEY_ID RECOVERY_R2_SECRET_ACCESS_KEY OPENBAO_RECOVERY_AGE_KEY
+          [[ $(cat "$private_dir/unseal-copy-result") =~ ^OPENBAO_UNSEAL_COPY=OPENED\ object=openbao-unseal/[0-9]{8}-[0-9]{6}\.age$ ]] || fail
           stage=live-connection
           kubectl --context=admin@prod -n openbao port-forward --address=127.0.0.1 service/openbao-active 38200:8200 > "$private_dir/forward.log" 2>&1 &
           forward_pid=$!

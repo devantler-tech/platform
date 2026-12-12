@@ -9,6 +9,18 @@ type pairedFixtureReplaySequenceInput struct {
 	JournalScope   string                      `json:"journalScopeSha256"`
 }
 
+// Rehearse on the restored pair and pass its verified receipt directly to the
+// sign-in probe. An operator never supplies a replacement post-replay result.
+func (k client) rehearsePairedFixtureRemoval(run, source, arch string, input pairedFixtureReplaySequenceInput,
+	archives, runner *os.Root, program []byte,
+) (pairedFixtureSignInVerification, error) {
+	verified, err := k.replayPairedFixtureRemoval(run, input, archives, runner)
+	if err != nil {
+		return pairedFixtureSignInVerification{}, err
+	}
+	return k.verifyRestoredFixtureSignIn(run, source, arch, verified, archives, program)
+}
+
 func (k client) replayPairedFixtureRemoval(run string, input pairedFixtureReplaySequenceInput, archives, runner *os.Root) (pairedFixturePostReplayEntryInput, error) {
 	imported := input.Entry.Import
 	binding := imported.Binding

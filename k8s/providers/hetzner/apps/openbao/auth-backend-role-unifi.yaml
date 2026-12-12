@@ -1,0 +1,32 @@
+# Lets the unifi tenant's own ServiceAccount (apps/unifi/) read its UniFi
+# controller credentials and WireGuard keys, and nothing else.
+#
+# Moved out of the vault-config Job (monorepo#5328). The external name adopts
+# the role the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the role in OpenBao.
+apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
+kind: AuthBackendRole
+metadata:
+  name: unifi
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: auth/kubernetes/role/unifi
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    backend: kubernetes
+    roleName: unifi
+    boundServiceAccountNames:
+      - unifi
+    boundServiceAccountNamespaces:
+      - unifi
+    tokenPolicies:
+      - infra-unifi-readonly
+    tokenTtl: 3600
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

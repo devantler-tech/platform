@@ -17,7 +17,6 @@ metadata:
 spec:
   name: business-site
   externalDns: false
-  sops: false
   webApp: true
   source:
     # Clear the legacy pin explicitly during server-side apply.

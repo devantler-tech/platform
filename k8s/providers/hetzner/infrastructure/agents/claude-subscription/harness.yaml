@@ -1,0 +1,18 @@
+# Claude Code on the subscription, for both roles. The image's `claude` wrapper
+# reads the sign-in from its store when a run starts, and only while the switch
+# issue is open (README.md). It finds each run's Agent in the identity kagent
+# stamps on it, and from LANE_MEMORY_STORE_BINDINGS that Agent's role and its
+# own state store.
+apiVersion: api.kagent.dev/v1alpha3
+kind: Harness
+metadata:
+  name: claude-subscription
+  namespace: agentic-engineer
+spec:
+  workload:
+    image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:eb730cb0ad7861d6fa54f1e71cb75b53bde072a52982930f214389eb5f2f8b2d
+  substrate:
+    workerPoolRef:
+      name: agent-workers
+    snapshotPolicy:
+      location: gs://ate-snapshots/claude-subscription/

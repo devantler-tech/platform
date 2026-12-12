@@ -1,14 +1,23 @@
-# Prepared alert publisher
+# Alert publisher
 
-This command prepares the publisher required by Platform #5291 and #4683. It is
-disabled by default. It accepts aggregate CNPG health and company mail check
-observations owned by the public Platform repository. Further detector routes
-require explicit ownership and public-message review.
+The company mail CronJob runs this publisher every 15 minutes. It collects the
+mail check result, obtains a short-lived GitHub token from the token broker and
+stores its incident journal on a persistent volume.
+[CronJob configuration](../../k8s/providers/hetzner/infrastructure/controllers/mail-alert-publisher/cron-job.yaml)
+
+The command accepts aggregate CNPG health and company mail check observations
+owned by the public Platform repository. Further detector routes require explicit
+ownership and public-message review (#4683).
 
 The caller supplies one JSON observation on standard input:
 
 ```json
-{"route":"cnpg-degraded","state":"firing","observedAt":"2026-10-24T20:00:00Z","complete":false}
+{
+  "route": "cnpg-degraded",
+  "state": "firing",
+  "observedAt": "2026-10-24T20:00:00Z",
+  "complete": false
+}
 ```
 
 States are `firing`, `healthy`, and `unknown`. A healthy observation requires
@@ -33,9 +42,9 @@ immutable identity, visibility, archival state and issue availability through
 GitHub. Only the two approved broker bot identities can confirm an incident
 receipt.
 
-The publisher reads the short-lived credential from a private projected file,
-once per invocation. The workload that refreshes it must confine the token to
-the publisher. The token must not appear in arguments, observations, logs or
+The publisher reads the short-lived credential from a private file once per
+invocation. The workload that supplies it must confine the token to the
+publisher. The token must not appear in arguments, observations, logs or
 detector environments. The deployment also needs private durable state and
 constrained GitHub egress.
 
@@ -46,10 +55,9 @@ alert-publisher --enabled --state-dir /state/alert-publisher \
   --token-file /credentials/github-token
 ```
 
-`--drain` processes persisted work without reading a new observation. Without
-`--enabled`, the command accesses neither credentials nor the network. No
-deployment, route, scheduler or existing notification consumer invokes this
-prepared command yet.
+`--drain` processes persisted work without reading a new observation. Credential
+and network access require `--enabled`. The company mail CronJob passes it with
+its observation, token and local journal paths.
 
 GoReleaser builds the Linux executable and the local snapshot image. The
 package workflow tests the image, archives it, and publishes those same bytes
@@ -87,15 +95,15 @@ Exit 0 means processing completed, including an initial healthy or duplicate
 observation that required no publication. Exit 2 means invalid input, deployment
 facts or storage; exit 3 retains deferred or unconfirmed work; exit 4 requires
 operator reconciliation. Only journaled object receipts prove GitHub delivery.
-Inbox and mobile delivery require the separate controlled proof in #2755.
 
-All existing alert routes, Alertmanager behavior and external heartbeat coverage
-remain active until their replacement is reviewed and demonstrated route by
-route. App or shared-credential retirement follows verified consumer migration.
+Keep existing alert routes, Alertmanager and external heartbeat coverage until
+their replacements are reviewed and pass the inbox, mobile and same-thread
+delivery checks in #2755. Retire shared credentials after their consumers have
+migrated.
 
-## Cluster-independent journal preparation
+## Cluster-independent journal
 
-The optional `r2` backend prepares the independent journal needed by #5328
+The optional `r2` backend supports the independent journal needed by #5328
 and #4683. It uses the maintained AWS S3 SDK with explicit static credentials,
 the configured account's global Cloudflare R2 S3 endpoint, region `auto`,
 bounded requests, no redirects and no automatic request retries. It does not
@@ -180,7 +188,7 @@ Missing or duplicate markers and incomplete reads remain quarantined. Never
 hand-edit the live object, initialize it again as a retry, or replay an old
 snapshot as if it established fresh state.
 
-This source is not live storage or route acceptance. Before activation, verify
+Before activating a route with this backend, verify
 the actual private bucket, retention and lifecycle rules, available least
 privilege and independent credential/state custody through the declarative
 Cloudflare owner. Keep the bootstrap credential out of the publisher; its

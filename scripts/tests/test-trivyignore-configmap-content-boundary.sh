@@ -67,6 +67,13 @@ readonly IMAGE_REF_VALUE_RE='^[[:space:]]*[A-Za-z0-9_.-]+:[[:space:]]*"?[a-z0-9-
 # "standard base64 starting with a slash" fixture below stays detected.
 readonly FILE_PATH_VALUE_RE='^[[:space:]]*[A-Za-z0-9_.-]+:[[:space:]]*"?(/[a-z0-9._-]+)+"?[[:space:]]*$'
 
+# An age recipient (`age1` and 58 lowercase bech32 characters) is a PUBLIC key: anyone may hold it,
+# and it can only lock data, never open it. The prod ConfigMap names the recovery recipient so the
+# lock and open scripts can check the GitHub-held key against it. Excluded by the exact format,
+# anchored at both ends: an age PRIVATE key starts `AGE-SECRET-KEY-1` in uppercase, so it can never
+# match, and the "age private key" and "overlong age recipient" fixtures below pin that.
+readonly AGE_RECIPIENT_VALUE_RE='^[[:space:]]*[A-Za-z0-9_.-]+:[[:space:]]*"?age1[02-9ac-hj-np-z]{58}"?[[:space:]]*$'
+
 # Credential-shaped lines in a file, minus image/registry references. Defined once so the file loop
 # and the self-test exercise the SAME composition — a self-test against a differently-composed
 # detector proves nothing about the one that runs.
@@ -96,8 +103,10 @@ opaque_value_hits() {
   esac
 
   # This stage filters an in-memory string, so there is nothing left to fail on a read and exit 1
-  # means every candidate was an image reference — a legitimate empty result.
-  printf '%s\n' "$candidates" | grep -vE -e "$IMAGE_REF_VALUE_RE" -e "$FILE_PATH_VALUE_RE" || true
+  # means every candidate was an image reference, a file path or an age recipient — a legitimate
+  # empty result.
+  printf '%s\n' "$candidates" |
+    grep -vE -e "$IMAGE_REF_VALUE_RE" -e "$FILE_PATH_VALUE_RE" -e "$AGE_RECIPIENT_VALUE_RE" || true
 }
 
 fail() {
@@ -272,6 +281,14 @@ check_fixture yes no "standard base64 containing a slash" 'QUJDREVGR0hJSktMTU5PU
 check_fixture no no "projected token file path" '/var/run/secrets/kubernetes.io/serviceaccount/token'
 check_fixture yes no "standard base64 starting with a slash" '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgK'
 
+# The age-recipient exclusion must clear a public recipient and nothing else: the private key that
+# opens it, and a value that merely begins like a recipient, must still be detected. The private
+# key is assembled from parts for the same reason as the issued tokens above.
+check_fixture no no "age recipient" 'age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsqx6jlm'
+check_fixture yes no "age private key" \
+  "$(mk 'AGE-SECRET-KEY' '-1QYQSZQGPQYQSZQGPQYQSZQGPQYQSZQGPQYQSZQGPQYQSZQGPQYQSQX6JLM')"
+check_fixture yes no "overlong age recipient" 'age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsqx6jlmq'
+
 # MUST NOT be detected by either — the real reviewed values these exceptions exist for.
 check_fixture no no "acme contact address" 'ned@devantler.tech'
 check_fixture no no "public domain" 'platform.devantler.tech'
@@ -299,7 +316,7 @@ rm -f "$selftest_probe"
 [ "$selftest_failures" -eq 0 ] || fail \
   "$selftest_failures detector self-test failure(s). The content-premise checks above cannot be \
 trusted until these pass — a detector that no longer matches reports success identically."
-echo "PASS(selftest): both content detectors pin their own coverage (10 credential fixtures, 6 cleared, 2 unreadable-input rejections)."
+echo "PASS(selftest): both content detectors pin their own coverage (13 credential fixtures, 7 cleared, 2 unreadable-input rejections)."
 
 # --- Layer 2: behavioural paired control. Needs trivy; skips (loudly) where it is unavailable.
 command -v trivy >/dev/null 2>&1 || {

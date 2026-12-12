@@ -1,4 +1,6 @@
-// Command check-business-disclosure-reader validates one rendered bootstrap payload.
+// Command check-business-disclosure-reader validates one rendered business site
+// OpenBao payload: a role from the vault-config Job, or a policy from its
+// Crossplane Policy resource.
 package main
 
 import (

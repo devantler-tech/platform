@@ -106,9 +106,8 @@ readonly CI_MEGALINTER_VERSION='10.2.0'
 # a major scanner bump adds and retires rules, which is indistinguishable from findings being fixed
 # unless the two versions are run against the same tree. Nobody has done that here.
 #
-# Every framework CI runs is now at zero. The three that were left are all dispositioned with
+# Every framework CI runs is now at zero. The two that are left are both dispositioned with
 # scoped, resource-level skips naming their reason:
-#   CKV_K8S_38  CronJob.umami.umami-provision-tenants         (SA token mounted)   #3198
 #   CKV_K8S_40  CronJob.openbao.vault-snapshot                (image-defined UID)  #3282
 #   CKV_K8S_40  Job.openbao.vault-snapshot-init               (image-defined UID)  #3282
 # The two CKV_K8S_40 skips are narrow permanent dispositions: each pod defaults to high UID 65532,

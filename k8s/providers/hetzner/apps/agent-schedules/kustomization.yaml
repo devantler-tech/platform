@@ -16,9 +16,8 @@ configMapGenerator:
           # failed call.
           PATH="/tools:$PATH"
           api=kagent-controller.kagent.svc.cluster.local:8083
-          # No X-User-Id: kagent's insecure auth gives a caller without one
-          # the kagent UI's default user, and the UI shows only its own
-          # user's schedules and sessions.
+          # kagent lists and deletes only the caller's own schedules, so every
+          # schedule here belongs to the caller this Job always uses.
           call() {
             grpcurl -plaintext -emit-defaults -max-time 30 -d @ \
               "$api" "kagent.api.v1.ScheduledRunService/$1"
@@ -48,9 +47,11 @@ configMapGenerator:
                     if $terminal != "unclassified" then $terminal
                     else (
                       # Claude Code also streams the error as assistant text. The
-                      # runtime may replace a long terminal message with a generic one.
+                      # runtime may replace the terminal message with a generic one.
+                      # Claude can report exhausted credits without the API error prefix.
                       [.artifacts[-1]?.parts[]?.text | strings] | join("") |
-                      select(startswith("API Error: 400 ")) | classify
+                      select(startswith("API Error: 400 ") or test("^\\s*Credit balance is too low[.]?\\s*$"; "i")) |
+                      classify
                     ) // "unclassified" end' 2>/dev/null
                 ) || category=unavailable
                 printf 'Scheduler task failure %s: %s\n' "$execution_id" "$category"
@@ -83,14 +84,7 @@ configMapGenerator:
               "\($verb) scheduled run \(.id): \(.config.schedule) \(.config.timeZone), paused \(.config.paused), next \(.nextExecutionTime // "none")"'
             report_receipts "$schedule_id"
           }
-          want=$(jq -n --arg name "$NAME" --arg schedule "$SCHEDULE" \
-            --arg timeZone "$TIME_ZONE" --arg prompt "$PROMPT" \
-            --argjson paused "$PAUSED" --arg timeout "$EXECUTION_TIMEOUT" \
-            '{name: $name, schedule: $schedule, timeZone: $timeZone,
-              prompt: $prompt, paused: $paused, executionTimeout: $timeout}')
-          agent=$(jq -n --arg namespace "$AGENT_NAMESPACE" --arg name "$AGENT_NAME" \
-            '{namespace: $namespace, name: $name}')
-          # Every schedule of that user, across pages.
+          # Every schedule of the caller, across pages.
           runs='[]'
           token=''
           while :; do
@@ -103,6 +97,29 @@ configMapGenerator:
           done
           matches=$(printf '%s' "$runs" | jq -c --arg name "$NAME" '[.[] | select(.config.name == $name)]')
           count=$(printf '%s' "$matches" | jq length)
+          # A retired schedule is deleted, whatever it targets: kagent keeps no
+          # schedule for an Agent that is gone.
+          if [ "$PAUSED" = absent ]; then
+            case "$count" in
+              0) printf 'absent scheduled run %s\n' "$NAME" ;;
+              1)
+                printf '%s' "$matches" | jq '{scheduledRunId: .[0].id}' | call DeleteScheduledRun >/dev/null
+                printf 'deleted scheduled run %s\n' "$NAME"
+                ;;
+              *)
+                echo "found $count scheduled runs named $NAME: delete all but one in the kagent UI" >&2
+                exit 1
+                ;;
+            esac
+            exit 0
+          fi
+          want=$(jq -n --arg name "$NAME" --arg schedule "$SCHEDULE" \
+            --arg timeZone "$TIME_ZONE" --arg prompt "$PROMPT" \
+            --argjson paused "$PAUSED" --arg timeout "$EXECUTION_TIMEOUT" \
+            '{name: $name, schedule: $schedule, timeZone: $timeZone,
+              prompt: $prompt, paused: $paused, executionTimeout: $timeout}')
+          agent=$(jq -n --arg namespace "$AGENT_NAMESPACE" --arg name "$AGENT_NAME" \
+            '{namespace: $namespace, name: $name}')
           case "$count" in
             0)
               created=$(jq -n --argjson agent "$agent" --arg id "$REQUEST_ID" --argjson config "$want" \
@@ -131,6 +148,4 @@ configMapGenerator:
 resources:
   - service-account-schedule.yaml
   - cilium-network-policy-schedule.yaml
-  - job-schedule.yaml
-  - job-schedule-claude.yaml
-  - job-verify-scheduler-identity.yaml
+  - job-schedule-agents.yaml

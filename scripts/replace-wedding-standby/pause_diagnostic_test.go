@@ -216,11 +216,17 @@ func TestPauseDiagnosticWorkflowIsSeparatelyProtected(t *testing.T) {
 		t.Fatal(err)
 	}
 	triggers := at(w, "on")
-	_, mergeGroup := triggers["merge_group"]
-	if len(triggers) != 3 || !mergeGroup || triggers["workflow_dispatch"] == nil || triggers["pull_request"] == nil || value(w, "permissions") == nil || len(at(w, "permissions")) != 0 {
-		t.Fatal("diagnostic trigger boundary changed")
+	if len(triggers) != 2 || triggers["workflow_dispatch"] == nil ||
+		!reflect.DeepEqual(value(triggers, "pull_request", "paths"), []any{".github/workflows/diagnose-wedding-pause.yaml"}) {
+		t.Fatal("the diagnostic should validate only its workflow changes and manual dispatches")
+	}
+	if value(w, "permissions") == nil || len(at(w, "permissions")) != 0 {
+		t.Fatal("diagnostic lost its workflow-level default-deny permissions")
 	}
 	j := at(w, "jobs", "diagnostic")
+	if str(j, "needs") != "tests" {
+		t.Fatal("diagnostic must pass its test job before dispatch")
+	}
 	if str(j, "environment") != "prod" || str(j, "concurrency", "group") != "prod-deploy" || value(j, "concurrency", "cancel-in-progress") != false || len(at(j, "permissions")) != 1 || str(j, "permissions", "contents") != "read" || str(j, "if") != "${{ github.event_name == 'workflow_dispatch' }}" {
 		t.Fatal("diagnostic lost protected dispatch-only least-privilege isolation")
 	}

@@ -142,7 +142,7 @@ spec:
       enabled: true
       image:
         repository: docker.io/library/mysql
-        tag: "8.4.10"
+        tag: "8.4.11"
       auth:
         # A fresh database uses the OpenBao KV credential. The retired static
         # role targets the old fleet user.

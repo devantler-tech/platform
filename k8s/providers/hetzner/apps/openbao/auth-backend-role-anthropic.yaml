@@ -1,0 +1,31 @@
+# Lets the anthropic tenant's own ServiceAccount (apps/anthropic/) read
+# the federation settings of its ClusterProviderConfig, and nothing else.
+#
+# Created by Crossplane, never by the vault-config Job. Delete is left out of
+# the management policies, so removing this file leaves the role in OpenBao.
+apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
+kind: AuthBackendRole
+metadata:
+  name: anthropic
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: auth/kubernetes/role/anthropic
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    backend: kubernetes
+    roleName: anthropic
+    boundServiceAccountNames:
+      - anthropic
+    boundServiceAccountNamespaces:
+      - anthropic
+    tokenPolicies:
+      - infra-anthropic-readonly
+    tokenTtl: 3600
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

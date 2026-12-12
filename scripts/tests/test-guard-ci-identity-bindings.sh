@@ -14,7 +14,7 @@ trap 'rm -rf "${work}"' EXIT
 }
 
 fresh_copy() {
-  rm -rf "${work}/root"
+  rm -rf "${work:?}/root"
   mkdir -p "${work}/root"
   cp -R "${repo}/k8s" "${work}/root/k8s"
 }
@@ -63,7 +63,7 @@ subjects:
     name: aws
     namespace: aws
 YAML
-printf '  - zz-widen.yaml\n' >>"${work}/root/${aws_dir}/kustomization.yaml"
+yq -i '.resources += ["zz-widen.yaml"]' "${work}/root/${aws_dir}/kustomization.yaml"
 expect_refused "a ClusterRoleBinding to aws/aws" policy
 
 # A RoleBinding in kube-system naming the identity by its username.
@@ -84,7 +84,7 @@ subjects:
     apiGroup: rbac.authorization.k8s.io
     name: system:serviceaccount:aws:aws
 YAML
-printf '  - zz-widen.yaml\n' >>"${work}/root/${aws_dir}/kustomization.yaml"
+yq -i '.resources += ["zz-widen.yaml"]' "${work}/root/${aws_dir}/kustomization.yaml"
 expect_refused "a kube-system RoleBinding to the identity's username" policy
 
 # The approved binding re-pointed at a stronger role.
@@ -95,8 +95,7 @@ expect_refused "the approved binding re-pointed at a ClusterRole" policy
 
 # A render without the approved binding must not pass vacuously.
 fresh_copy
-grep -v 'role-binding.yaml' "${work}/root/${aws_dir}/kustomization.yaml" >"${work}/k.yaml"
-cp "${work}/k.yaml" "${work}/root/${aws_dir}/kustomization.yaml"
+yq -i 'del(.resources[] | select(. == "role-binding.yaml"))' "${work}/root/${aws_dir}/kustomization.yaml"
 expect_refused "a render without the approved binding" missing
 
 echo "ok — the CI identity guard passes production and refuses four widening shapes"

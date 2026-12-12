@@ -51,6 +51,15 @@ func TestFleetDMRearmRequiresTheSameRestoredOriginalAndUntouchedStage(t *testing
 	if !interruptedCopy.valid() || fleetDMRearmEvidenceMatches(interruptedCopy, restored) {
 		t.Error("a prior copy Pod must prevent an automatic rearm")
 	}
+	released := interruptedCopy
+	released.Phase = "copy-release-requested"
+	if !released.valid() || !fleetDMRearmEvidenceMatches(released, restored) {
+		t.Error("rearm rejected the restored original after an interrupted copy release")
+	}
+	released.Phase = "copy-verified"
+	if !released.valid() || fleetDMRearmEvidenceMatches(released, restored) {
+		t.Error("an already verified copy must prevent a fresh cutover")
+	}
 	moved := restored
 	moved.Original.Node = "prod-worker-2"
 	if !fleetDMRearmEvidenceMatches(prior, moved) {

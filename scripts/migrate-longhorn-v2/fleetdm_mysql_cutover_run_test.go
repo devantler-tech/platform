@@ -33,6 +33,8 @@ func TestFleetDMWorkflowRequiresAnExactStageOrPreviousOwner(t *testing.T) {
 				"GITHUB_WORKFLOW_REF": "devantler-tech/platform/.github/workflows/prepare-longhorn-v2-node.yaml@refs/heads/main",
 				"GITHUB_SHA":          strings.Repeat("c", 40), "GITHUB_RUN_ID": "72003",
 				"LONGHORN_V2_CONFIRM": test.confirmation, "LONGHORN_V2_OPERATION": test.operation, "LONGHORN_V2_NODE": test.node,
+				"LONGHORN_FLEETDM_RESUME_SOURCE": strings.Repeat("d", 40),
+				"LONGHORN_FLEETDM_RESUME_DIGEST": "sha256:" + digest,
 			}
 			input, err := authorizeFleetDMCutover(func(key string) string { return env[key] }, test.operation)
 			if (err == nil) != test.valid {
@@ -44,6 +46,10 @@ func TestFleetDMWorkflowRequiresAnExactStageOrPreviousOwner(t *testing.T) {
 			if input.StageRun != test.stage || input.PreviousRun != test.previous || input.RestoreOriginal != test.restore ||
 				test.stage != "" && (input.StageSource != sha || input.Confirmation != digest) {
 				t.Fatal("the protected workflow accepted a different migration scope")
+			}
+			if test.operation == fleetDMResumeOperation &&
+				(input.DispatchSource != env["GITHUB_SHA"] || input.RuntimeSource != env["LONGHORN_FLEETDM_RESUME_SOURCE"]) {
+				t.Fatal("the queued recovery lost its dispatch or verified runtime revision")
 			}
 		})
 	}
@@ -78,5 +84,17 @@ func TestFleetDMOriginalRecoveryStopsAtTheClaimReleaseBoundary(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestFleetDMPreviousAttemptUsesItsDispatchRevision(t *testing.T) {
+	dispatched, observed := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	journal := fleetDMCutoverRecord{AttemptSource: observed, AttemptDispatchSource: dispatched}
+	if journal.workflowSource() != dispatched {
+		t.Fatal("the previous workflow must be authenticated at its dispatch SHA")
+	}
+	journal.AttemptDispatchSource = ""
+	if journal.workflowSource() != observed {
+		t.Fatal("a legacy journal must still authenticate its original workflow")
 	}
 }

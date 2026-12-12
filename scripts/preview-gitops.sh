@@ -24,6 +24,9 @@ case ${1:-} in
     ;;
 esac
 [[ $# -le 3 ]] || die 'expected a cluster and up to two Git refs'
+if [[ $# -ge 2 ]]; then
+  command -v ksail >/dev/null || die 'install KSail with experimental workload diff support'
+fi
 
 root_dir="$(git rev-parse --show-toplevel)" || die 'run from a Platform Git checkout'
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -61,18 +64,20 @@ archive_ref() {
 }
 
 redacted_yaml() {
-  jq 'walk(if type == "object" and .kind == "Secret" then
-    del(.data, .stringData, .sops, .metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"])
-    else . end)' "$@" |
+  jq '
+    def redact: del(.data, .stringData, .sops, .metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"]);
+    walk(if type == "object" and .kind == "Secret" then redact
+      elif type == "object" and .apiVersion == "v1" and .kind == "SecretList" and (.items | type) == "array" then
+        .items |= map(if type == "object" then redact else . end)
+      else . end)
+  ' "$@" |
     yq -p=json -o=yaml -P
 }
 
 head_tree="$root_dir/k8s"
-head_label=working-tree
 if [[ $# == 3 ]]; then
   archive_ref "$3" "$scratch/head"
   head_tree="$scratch/head/k8s"
-  head_label=$3
 fi
 if [[ $# -ge 2 ]]; then
   archive_ref "$2" "$scratch/base"
@@ -84,51 +89,29 @@ if [[ $# == 1 ]]; then
   exit 0
 fi
 
-# Match a resource across API versions within its group and reconciliation stage.
-jq -nc --slurpfile before "$scratch/base.json" --slurpfile after "$scratch/head.json" '
-  def resource_index:
-    [{key: "wiring", value: .wiring}] + (.stages | to_entries)
-    | map(.key as $stage | .value[] |
-      (.apiVersion | split("/") | .[0:-1] | join("/")) as $group |
-      {key: ([$stage, $group, .kind, .metadata.namespace,
-              (.metadata.name // .metadata.generateName // "<unnamed>")] | @json), value: .})
-    | group_by(.key) | map({key: .[0].key, value: map(.value)})
-    | from_entries;
-  def secret_content:
-    map({data, stringData, sops,
-         lastApplied: .metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"]});
-  ($before[0] | resource_index) as $base | ($after[0] | resource_index) as $head
-  | (($base | keys) + ($head | keys) | unique[]) as $key
-  | ($base[$key] // []) as $old | ($head[$key] // []) as $new
-  | select($old != $new)
-  | ($key | fromjson) as [$stage, $_group, $kind, $namespace, $name]
-  | {
-      heading: "## \($kind) \($namespace // "<unset>")/\($name) [\($stage)]",
-      before: $old, after: $new,
-      secretChanged: ($kind == "Secret" and ($old | length) > 0 and ($new | length) > 0
-                      and ($old | secret_content) != ($new | secret_content))
-    }' >"$scratch/changes.jsonl"
-
+# Keep Flux ownership visible even when the same identity appears in two stages.
+jq -nr --slurpfile before "$scratch/base.json" --slurpfile after "$scratch/head.json" '
+  (["wiring"] + (($before[0].stages | keys) + ($after[0].stages | keys) | unique))[]
+' >"$scratch/stages"
 result=0
-while IFS= read -r resource_change; do
-  jq -c '.before[]' <<<"$resource_change" | redacted_yaml >"$scratch/base.yaml"
-  jq -c '.after[]' <<<"$resource_change" | redacted_yaml >"$scratch/head.yaml"
+while IFS= read -r stage; do
+  for tree in base head; do
+    jq --arg stage "$stage" '
+      {apiVersion: "v1", kind: "List",
+       items: (if $stage == "wiring" then .wiring else .stages[$stage] // [] end)}
+    ' "$scratch/$tree.json" >"$scratch/$tree.stream.json"
+  done
   diff_status=0
-  diff -u -L "$2/$cluster" -L "$head_label/$cluster" "$scratch/base.yaml" "$scratch/head.yaml" \
-    >"$scratch/resource.diff" || diff_status=$?
-  [[ $diff_status -le 1 ]] || die 'cannot compare the rendered resource'
-  secret_changed="$(jq -r '.secretChanged' <<<"$resource_change")"
-  if [[ $diff_status == 0 && $secret_changed != true ]]; then
-    continue
-  fi
-  if [[ $result == 1 ]]; then
-    printf '\n'
-  fi
-  jq -r '.heading' <<<"$resource_change"
-  cat "$scratch/resource.diff"
-  if [[ $secret_changed == true ]]; then
-    printf 'Secret content changed\n'
-  fi
-  result=1
-done <"$scratch/changes.jsonl"
+  ksail --experimental workload diff --exit-code "$scratch/base.stream.json" "$scratch/head.stream.json" \
+    >"$scratch/stage.diff" 2>/dev/null || diff_status=$?
+  case $diff_status in
+    0) ;;
+    2)
+      awk -v stage="$stage" '/^## / { $0 = $0 " [" stage "]" } { print }' "$scratch/stage.diff"
+      result=1
+      ;;
+    *) die "KSail could not compare stage '$stage'. Check that your version supports experimental workload diff." ;;
+  esac
+done <"$scratch/stages" >"$scratch/preview.diff"
+cat "$scratch/preview.diff"
 exit "$result"

@@ -16,7 +16,10 @@ const mailOIDCEgressConfirm = "read-email-oidc-egress"
 
 var errOIDCEgress = errors.New("inconclusive OIDC egress evidence")
 
-type oidcEgressCounts struct{ PolicyDenied, OtherDrop, Proxy, Network, OtherForward int }
+type oidcEgressCounts struct {
+	PolicyDenied, OtherDrop, Proxy, Network, OtherForward int
+	proxyPort                                             uint16
+}
 
 // Match the exact node, workloads, resolver answers, protocol and time window.
 // Only counts of named outcomes leave the protected runner.
@@ -38,6 +41,7 @@ func classifyOIDCEgress(data []byte, source netip.Addr, destinations []netip.Add
 				Verdict   string    `json:"verdict"`
 				Reason    string    `json:"drop_reason_desc"`
 				Point     string    `json:"trace_observation_point"`
+				ProxyPort uint32    `json:"proxy_port"`
 				Source    struct {
 					Namespace string
 					Pod       string `json:"pod_name"`
@@ -66,6 +70,12 @@ func classifyOIDCEgress(data []byte, source netip.Addr, destinations []netip.Add
 		case flow.Verdict == "DROPPED":
 			counts.OtherDrop++
 		case flow.Verdict == "FORWARDED" && flow.Point == "TO_PROXY":
+			if counts.Proxy == 0 && flow.ProxyPort <= 65535 {
+				counts.proxyPort = uint16(flow.ProxyPort)
+			}
+			if uint32(counts.proxyPort) != flow.ProxyPort {
+				counts.proxyPort = 0
+			}
 			counts.Proxy++
 		case flow.Verdict == "FORWARDED" && flow.Point == "TO_NETWORK":
 			counts.Network++
@@ -76,6 +86,54 @@ func classifyOIDCEgress(data []byte, source netip.Addr, destinations []netip.Add
 		}
 	}
 	return oidcEgressCounts{}, errOIDCEgress
+}
+
+// Check the local addresses Envoy reports as listening, keeping the inventory
+// on the runner. The listener receipt does not prove that a packet arrived.
+func oidcProxyListenerStatus(raw []byte, port uint16) string {
+	if port == 0 || len(raw) > maxOutput || uniqueJSON(raw) != nil {
+		return "INCONCLUSIVE"
+	}
+	type address struct {
+		SocketAddress *struct {
+			Protocol  string
+			Address   netip.Addr
+			PortValue uint16 `json:"port_value"`
+		} `json:"socket_address"`
+		Pipe *struct{ Path string }
+	}
+	var inventory struct {
+		ListenerStatuses []struct {
+			Name                     string
+			LocalAddress             address   `json:"local_address"`
+			AdditionalLocalAddresses []address `json:"additional_local_addresses"`
+		} `json:"listener_statuses"`
+	}
+	if json.Unmarshal(raw, &inventory) != nil || len(inventory.ListenerStatuses) == 0 {
+		return "INCONCLUSIVE"
+	}
+	status := "MISSING"
+	for _, listener := range inventory.ListenerStatuses {
+		if listener.Name == "" {
+			return "INCONCLUSIVE"
+		}
+		for _, local := range append([]address{listener.LocalAddress}, listener.AdditionalLocalAddresses...) {
+			socket := local.SocketAddress
+			if socket == nil && local.Pipe != nil && local.Pipe.Path != "" {
+				continue
+			}
+			if socket == nil || local.Pipe != nil || !socket.Address.IsValid() || socket.PortValue == 0 {
+				return "INCONCLUSIVE"
+			}
+			if socket.Protocol != "" && socket.Protocol != "TCP" && socket.Protocol != "UDP" {
+				return "INCONCLUSIVE"
+			}
+			if socket.PortValue == port && socket.Protocol != "UDP" {
+				status = "LISTENING"
+			}
+		}
+	}
+	return status
 }
 
 type oidcFlowSource struct {
@@ -192,12 +250,24 @@ func observeMailOIDCEgress(ctx context.Context, run executor, out io.Writer) int
 	if err != nil {
 		return unverified("flow-receipt")
 	}
+	listener := "INCONCLUSIVE"
+	if counts.proxyPort != 0 {
+		sockets, err := request(ctx, run, "exec", "-n", "kube-system", before.Agent.Name, "-c", "cilium-agent",
+			"--", "cilium-dbg", "envoy", "admin", "listeners", "-o", "json")
+		if err == nil {
+			listener = oidcProxyListenerStatus(sockets, counts.proxyPort)
+		}
+		clear(sockets)
+	}
 	after, err := readOIDCFlowSource(ctx, run)
 	if err != nil || after != before {
 		return unverified("source-after")
 	}
 	if _, err := fmt.Fprintf(out, "MAIL_OIDC_EGRESS=OBSERVED policy_denied=%d other_drop=%d proxy=%d network=%d other_forward=%d\n",
 		counts.PolicyDenied, counts.OtherDrop, counts.Proxy, counts.Network, counts.OtherForward); err != nil {
+		return 3
+	}
+	if _, err := fmt.Fprintf(out, "MAIL_OIDC_PROXY_LISTENER=%s\n", listener); err != nil {
 		return 3
 	}
 	return code

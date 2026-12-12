@@ -136,19 +136,7 @@
     },
     {
       "customType": "regex",
-      "description": "Track the upstream commit the vendored origin-ca-issuer CRDs are fetched at, as a digest of the trunk branch — the ref the CRDs were rendered from before they were vendored. The flux manager's chart bumps never touch these vendored files. The datasource is github-digest, NOT git-refs: both resolve the branch head, but git-refs reports no release timestamp, and Renovate withholds an undated update whenever a release-age cooldown applies to it. The matching packageRule below turns that cooldown off for this source and says why. A commit-only bump fails CI until scripts/update-vendored-operators.sh --render-remotes has re-fetched both CRDs at the new commit.",
-      "managerFilePatterns": ["/^scripts/update-vendored-operators\\.sh$/"],
-      "matchStrings": [
-        "readonly origin_ca_issuer_commit='(?<currentDigest>[0-9a-f]{40})'"
-      ],
-      "currentValueTemplate": "trunk",
-      "datasourceTemplate": "github-digest",
-      "depNameTemplate": "cloudflare/origin-ca-issuer",
-      "packageNameTemplate": "cloudflare/origin-ca-issuer"
-    },
-    {
-      "customType": "regex",
-      "description": "Track the agent-plugins commit the kagent lane's harness image bakes the agentic-engineering plugin in at, as a digest of the main branch: only reviewed pull requests reach it, and the lane must not run an old brain (devantler-tech/monorepo#4868). The datasource is github-digest, NOT git-refs, for the same release-date reason as the origin-ca-issuer commit above; the matching packageRule below sets its cooldown.",
+      "description": "Track the agent-plugins commit the kagent lane's harness image bakes the agentic-engineering plugin in at, as a digest of the main branch: only reviewed pull requests reach it, and the lane must not run an old brain (devantler-tech/monorepo#4868). The github-digest datasource supplies a timestamp for the source commit, and the matching packageRule below sets its cooldown.",
       "managerFilePatterns": ["/^scripts/kagent-harness/Dockerfile$/"],
       "matchStrings": [
         "ARG AGENT_PLUGINS_COMMIT=(?<currentDigest>[0-9a-f]{40})"
@@ -326,10 +314,9 @@
       "automerge": false
     },
     {
-      "description": "Eight more ghcr.io dependencies get no release date from Renovate, the same cause as the flux-operator chart above: the Homepage and origin-ca-issuer charts (flux manager, read from their OCIRepository), the PostgreSQL operand image (the CloudNativePG custom manager), the Coroot server and cluster-agent upstream runtime bases (Dockerfile manager while compatibility builds are used) and the Umami image (kubernetes manager, in its CronJob). Every one had newer releases, yet none was proposed after the repository-wide wait began on 2026-05-04 (#5008). The ksail and Flux CLI images the kagent lane's harness image copies its binaries from (Dockerfile manager, scripts/kagent-harness/Dockerfile, devantler-tech/monorepo#4867) are ghcr.io images too, so the wait would hold them the same way. The curl-jq image the scheduled jobs and the Coroot security-progress workflow pin by digest alone is undated for a different reason: a digest with no version tag has no release to age against, so Renovate holds every digest update of it indefinitely under the wait (#5982). minimumReleaseAge is therefore 0 days. Raising the PR adopts nothing: automerge is off for every ordinary update, whatever its type, because with no wait nothing soaks an update before it merges, and several of these are minor or major versions behind, so each update is read against its release notes before merge. A vulnerability-fix PR is the one exception and keeps the repository-wide vulnerabilityAlerts policy above (no wait, automerge): Renovate applies that block after package rules, and this rule deliberately leaves the security fast path unchanged. Placed after the broad automerge rules so none of them can turn automerge back on; scripts/tests/oci-chart-sources checks each dependency's manager (all but the ksail and Flux CLI images, whose v-prefixed tags its Dockerfile extraction model does not read) and that every update of it resolves to both settings.",
+      "description": "The remaining OCI dependencies get no release date from Renovate, the same cause as the flux-operator chart above: the Homepage chart (flux manager, read from its OCIRepository), the PostgreSQL operand image (the CloudNativePG custom manager), the Coroot server and cluster-agent upstream runtime bases (Dockerfile manager while compatibility builds are used) and the Umami image (kubernetes manager, in its CronJob). Every one had newer releases, yet none was proposed after the repository-wide wait began on 2026-05-04 (#5008). The ksail and Flux CLI images the kagent lane's harness image copies its binaries from (Dockerfile manager, scripts/kagent-harness/Dockerfile, devantler-tech/monorepo#4867) are ghcr.io images too, so the wait would hold them the same way. The curl-jq image the scheduled jobs and the Coroot security-progress workflow pin by digest alone is undated for a different reason: a digest with no version tag has no release to age against, so Renovate holds every digest update of it indefinitely under the wait (#5982). minimumReleaseAge is therefore 0 days. Raising the PR adopts nothing: automerge is off for every ordinary update, whatever its type, because with no wait nothing soaks an update before it merges, and several of these are minor or major versions behind, so each update is read against its release notes before merge. A vulnerability-fix PR is the one exception and keeps the repository-wide vulnerabilityAlerts policy above (no wait, automerge): Renovate applies that block after package rules, and this rule deliberately leaves the security fast path unchanged. Placed after the broad automerge rules so none of them can turn automerge back on; scripts/tests/oci-chart-sources checks each dependency's manager (all but the ksail and Flux CLI images, whose v-prefixed tags its Dockerfile extraction model does not read) and that every update of it resolves to both settings.",
       "matchPackageNames": [
         "ghcr.io/m0nsterrr/helm-charts/homepage",
-        "ghcr.io/cloudflare/origin-ca-issuer-charts/origin-ca-issuer",
         "ghcr.io/cloudnative-pg/postgresql",
         "ghcr.io/coroot/coroot",
         "ghcr.io/coroot/coroot-cluster-agent",
@@ -404,17 +391,6 @@
       "addLabels": ["security/review-required"]
     },
     {
-      "description": "The origin-ca-issuer CRDs are vendored upstream bytes pinned by source commit and SHA-256 (custom manager above). Renovate can only move the commit: the update PR is the signal that upstream moved, and it stays red until the CRDs are re-fetched at that commit. Scoped to the github-digest datasource so the chart, which the flux manager tracks under its own name, keeps its normal updates. minimumReleaseAge is 0 days here because the age of a branch head is the age of its newest commit, so every upstream commit restarts the repository-wide cooldown and a branch that moves at least weekly would never be proposed at all. Nothing is adopted by raising the PR early, because it cannot merge without the reviewed re-fetch. Digest updates do not automerge by default here; automerge:false is explicit, and must stay the last word on this package, so a later automerge default cannot adopt a commit whose CRDs were never fetched.",
-      "matchDatasources": ["github-digest"],
-      "matchPackageNames": ["cloudflare/origin-ca-issuer"],
-      "minimumReleaseAge": "0 days",
-      "automerge": false,
-      "addLabels": ["vendored-manifest"],
-      "prBodyNotes": [
-        "**This PR cannot go green as opened.** It moves only `origin_ca_issuer_commit`. Run `scripts/update-vendored-operators.sh --render-remotes` on this branch and commit what it changes. If it stops on a CRD digest, review the upstream change to that CRD before recording the new digest."
-      ]
-    },
-    {
       "description": "The kagent lane's harness image bakes the agentic-engineering plugin in at an agent-plugins commit (custom manager above). minimumReleaseAge is 0 days because a branch head's age is its newest commit's, so a main branch that moves daily would never be proposed. Not automerged: the image publishes from main and a new plugin changes how the lane works, so each bump is read like any other plugin release, and the Harness only moves when its pinned digest is updated after publishing.",
       "matchDatasources": ["github-digest"],
       "matchPackageNames": ["devantler-tech/agent-plugins"],
@@ -470,6 +446,15 @@
       ]
     },
     {
+      "description": "The native harness lane (scripts/kagent-harness/lane) is tested here but compiled into kagent's own module at the harness image's KAGENT_SOURCE_REVISION, which pins the A2A SDK the image actually runs. Keep proposals visible, but adopt a different A2A SDK only together with the kagent source revision that pins it.",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["github.com/a2aproject/a2a-go/v2"],
+      "automerge": false,
+      "prBodyNotes": [
+        "The image builds the lane with the A2A SDK of kagent's go.mod at scripts/kagent-harness/Dockerfile's KAGENT_SOURCE_REVISION, not with this version. Move both in one reviewed change."
+      ]
+    },
+    {
       "description": "The feature-flag validator (scripts/validate-feature-flags) stays on the v2 YAML parser: v2 resolves plain on/off/yes/no as booleans exactly as Kubernetes does, while v3 reads them as strings and accepts a definition the cluster would decode differently (platform#4496). v2 and v3 are separately maintained module paths, and sigs.k8s.io/yaml itself depends on v2, so the major proposal is not an upgrade. Patch and minor updates of the v2 line stay enabled.",
       "matchManagers": ["gomod"],
       "matchPackageNames": ["go.yaml.in/yaml/v2"],
@@ -489,15 +474,6 @@
       "matchPackageNames": ["helm.sh/helm/v4"],
       "allowedVersions": "/^v?4\\.3\\.1$/",
       "automerge": false
-    },
-    {
-      "description": "The Kopia reader (internal/backupcatalogue) replaces github.com/kopia/kopia with the exact project-velero/kopia commit the deployed Velero's own go.mod pins, so it reads the backup format production writes. That fork is pinned by pseudo-version, and semver ranks every v0.0.0 pseudo-version below every tag, so Renovate offers the older v0.19.0-velero.1 (February 2025, 390 commits behind the pin, December 2025) as a minor update with automerge on. Only a compile error stops that downgrade. github.com/kopia/kopia is covered too: the replacement means its require version is never the code we build, and Velero carries v0.16.0 beside this same replacement, so a bump would change nothing we run and make go.mod say something untrue. The pin moves with Velero instead: when a Velero bump changes the fork commit in its go.mod, change it here in one reviewed change. scripts/tests/test-velero-kopia-renovate-pin.sh fails once the replacement is no longer a pseudo-version, which is when this rule can go.",
-      "matchManagers": ["gomod"],
-      "matchPackageNames": [
-        "github.com/kopia/kopia",
-        "github.com/project-velero/kopia"
-      ],
-      "enabled": false
     },
     {
       "description": "Offer only the modern v0.x family of k8s.io/client-go (#5813). client-go also carries legacy v1.x to v12.x tags from before Kubernetes moved its libraries to v0.x; Go reports the higher ones as v11.0.0+incompatible (or v12.0.0 when read from the source tags), which outranks every v0.x release, so Renovate proposed it as a major update that cannot build (#5812). Upstream keeps the major version at zero for Kubernetes v1 releases. Patch and minor updates within v0.x, and the grouped Kubernetes update, stay unchanged. scripts/tests/renovate-client-go checks this rule.",

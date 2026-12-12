@@ -1,0 +1,24 @@
+# The Database secrets engine, which rotates Umami's PostgreSQL logins.
+#
+# Moved out of the vault-config Job (monorepo#5328). The external name adopts
+# the mount the Job enabled, and Delete is left out of the management policies,
+# so removing this file leaves the mount, and every role in it, in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Mount
+metadata:
+  name: database
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: database
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    path: database
+    type: database
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

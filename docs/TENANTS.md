@@ -111,11 +111,16 @@ and workloads consume the values **from OpenBao via `ExternalSecret`s**.
   (`selector.generatorRef`, `refreshInterval: "0"`) that writes it once to
   `apps/<tenant>/*` → an `ExternalSecret` that reads it back into the Secret your
   app consumes. See `wedding-app`'s `deploy/admin-code-*.yaml`.
-- **Platform (one-time per such tenant)** — in
-  [the OpenBao configuration job](../k8s/bases/infrastructure/openbao/config/job.yaml) add
-  an `app-<tenant>` policy scoped to `secret/{data,metadata}/apps/<tenant>/*` (read
-  **+ write**, so the tenant can seed) and a dedicated `auth/kubernetes/role/<tenant>`
-  bound to the tenant SA (mirror `app-wedding-app` + the `wedding-app` role). The
+- **Platform (one-time per such tenant)** — add an `app-<tenant>` policy scoped to
+  `secret/{data,metadata}/apps/<tenant>/*` (read **+ write**, so the tenant can
+  seed) as a Crossplane `Policy` in
+  [`k8s/providers/hetzner/apps/openbao/`](../k8s/providers/hetzner/apps/openbao/)
+  (mirror `policy-app-wedding-app.yaml`), and grant its name to Crossplane in the
+  `openbao-crossplane` policy of
+  [the OpenBao configuration job](../k8s/bases/infrastructure/openbao/config/job.yaml).
+  Beside the policy, add a dedicated `AuthBackendRole` bound to the tenant SA
+  (mirror `auth-backend-role-wedding-app.yaml`), and grant its path
+  `auth/kubernetes/role/<tenant>` in the same `openbao-crossplane` policy. The
   tenant ships its own namespaced `secretstore.yaml` (`kind: SecretStore`, named
   `openbao`) in its `deploy/` — its `edit` RoleBinding aggregates
   `external-secrets-tenant-edit`, so it owns the store too. The store can never

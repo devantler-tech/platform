@@ -1,0 +1,34 @@
+# kagent's native harness for the Claude API's Agents, both roles, on the
+# platform's native image: kagent's own runtime with the portfolio's tools, the
+# read-only cluster view and the memory lane. The image resolves each Agent's
+# role from LANE_MEMORY_STORE_BINDINGS, puts the role's skill before the shared
+# context, and restores and saves the role's memory around every turn, in the
+# store every provider of the role shares (../role-stores/).
+#
+# GH_TOKEN is a placeholder, not a credential: gh sends it in the Authorization
+# header and Substrate's gateway replaces it with the role's GitHub token.
+apiVersion: api.kagent.dev/v1alpha3
+kind: Harness
+metadata:
+  name: claude-api
+  namespace: agentic-engineer
+spec:
+  kagent: {}
+  workload:
+    image: ghcr.io/devantler-tech/platform-kagent-native-harness@sha256:5ff8cb09ba1712f4b925b36557543402f808e443854131cca38738302e1a2407
+  substrate:
+    workerPoolRef:
+      name: agent-workers
+    snapshotPolicy:
+      location: gs://ate-snapshots/claude-api/
+  env:
+    - name: GH_TOKEN
+      value: kagent-credential-injected
+    - name: KUBECONFIG
+      value: /opt/kagent-lane/kubeconfig
+    - name: LANE_MEMORY_STORE_BINDINGS
+      value: >-
+        [
+          {"agent":"agentic-engineer/agentic-engineer-claude-api","role":"agentic-engineer","origin":"http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080"},
+          {"agent":"agentic-engineer/agent-improver-claude-api","role":"agent-improver","origin":"http://agent-improver-lane-store.agentic-engineer.svc.cluster.local:8080"}
+        ]

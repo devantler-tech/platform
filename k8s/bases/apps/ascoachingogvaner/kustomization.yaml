@@ -19,6 +19,12 @@ resources:
   # and the namespaced SecretStore now live in the tenant repo's deploy/.
   - role-binding-external-dns.yaml
   - role-binding-external-dns-kube-system.yaml
+  # DNSEndpoint rights for the tenant's mail records: applying them (its Flux
+  # identity) and reading them (its external-dns). Phase B must carry them over.
+  - role-dns-records.yaml
+  - role-binding-dns-records.yaml
+  - role-external-dns-records.yaml
+  - role-binding-external-dns-records.yaml
   - cluster-role-binding.yaml
   - namespace.yaml
   - network-policy.yaml

@@ -128,7 +128,7 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 		if err != nil {
 			return none, fmt.Errorf("invalid table response for member %d: %w", i, err)
 		}
-		replicas[i], err = c.readCorootClickHouseReplicas(ctx, member, names)
+		replicas[i], err = c.readCorootClickHouseReplicas(ctx, member, names, "")
 		if err != nil {
 			return none, fmt.Errorf("invalid replica response for member %d: %w", i, err)
 		}
@@ -164,9 +164,11 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 	return summary, nil
 }
 
-func (c client) readCorootClickHouseReplicas(ctx context.Context, member corootClickHouseSource, members [2]string) ([]corootClickHouseReplica, error) {
+func (c client) readCorootClickHouseReplicas(ctx context.Context, member corootClickHouseSource, members [2]string, servingOnly string) ([]corootClickHouseReplica, error) {
 	rows, err := c.readCorootClickHouseReplicaSnapshot(ctx, member)
-	if err != nil || !slices.ContainsFunc(rows, corootClickHouseReplica.needsQuietKeeperRead) {
+	if err != nil || !slices.ContainsFunc(rows, func(row corootClickHouseReplica) bool {
+		return row.needsQuietKeeperRead() || row.hasKeeperWorkToRecheck()
+	}) {
 		return rows, err
 	}
 	for range 3 {
@@ -177,9 +179,10 @@ func (c client) readCorootClickHouseReplicas(ctx context.Context, member corootC
 		retry, hardHold := false, false
 		for i := range confirmed {
 			if !confirmed[i].needsQuietKeeperRead() {
+				retry = retry || confirmed[i].hasKeeperWorkToRecheck()
 				continue
 			}
-			hold := quietClickHouseKeeperHold(rows[i], confirmed[i], members)
+			hold := quietClickHouseKeeperHold(rows[i], confirmed[i], members, servingOnly)
 			confirmed[i].quietKeeperHold = hold
 			confirmed[i].quietKeeperRead = hold == ""
 			switch hold {

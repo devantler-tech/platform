@@ -1,44 +1,66 @@
-# Platform tests in Testkube
+# Platform end-to-end tests
 
-The [Testkube workflow in GitHub Actions](../../.github/workflows/testkube.yaml)
-runs the [SMTP regression suite](workflows/smtp.yaml) when a pull request
-changes the suite, its runner setup, or the SMTP module. Use **Actions → Testkube
-→ Run workflow** to run it on a selected branch once the workflow is on main.
-The job starts a standalone Testkube runner in a disposable KSail cluster on a
-GitHub-hosted runner.
+Testkube exercises a running Platform component from a consumer entry point.
+GitHub Actions runs lint, manifest and policy validation, and Go and SMTP
+package tests in their repository CI jobs.
 
-Open the SMTP job log to see the revision check and Go test results. Download
-the `testkube-smtp-*` artifact to inspect the console output, tested commit,
-and Go JSON events. The job deliberately feeds the suite an incorrect expected
-commit once to verify that Actions receives a failed command. It then runs the
-suite on the event's checked-out commit and requires the passing test report.
+The [Coroot infrastructure suite](../../scripts/tests/coroot-security-native/README.md)
+exercises dashboard persistence, native panel queries, and Chromium rendering
+against the released Coroot image in a disposable fixture.
 
-## Suite locations and triggers
-
-Keep TestWorkflows under [`workflows/`](workflows) and keep tests in the
-directory where their tool discovers them. Use the table to find the workflow
-that selects a suite and the source it tests.
-
-| Suite | Test sources | GitHub Actions trigger |
+| Suite | Running system | Trigger |
 | --- | --- | --- |
-| SMTP protocol regressions | [SMTP Go module](../../third_party/go-smtp) | [Testkube](../../.github/workflows/testkube.yaml) path-filtered PR and manual runs. The required [CI](../../.github/workflows/ci.yaml) Go job also runs it on PRs and merge groups pending cutover. |
-| Go tools and module checks | Root Go module, [internal packages](../../internal), and [scripts](../../scripts) | [CI](../../.github/workflows/ci.yaml) full Go job on PRs and merge groups. Nested modules also run in their associated validation jobs. |
-| Repository, supply-chain and deployment contract regressions | [Shell regressions](../../scripts/tests), [scripts](../../scripts), and [workflow fixtures](../../.github/workflows) | [CI](../../.github/workflows/ci.yaml) guard, publication, matcher, release-recovery, and deployment-control jobs. |
-| Cluster policies and rendered manifests | [Policy fixtures](..), [shell regressions](../../scripts/tests), [Kubernetes manifests](../../k8s), and [Talos patches](../../talos) | [CI](../../.github/workflows/ci.yaml) path-selected manifest, policy, naming, and Talos jobs. The PR policy matrix covers fixtures, tenant, services, placement, storage, and observability. [Validate Main](../../.github/workflows/validate-main.yaml) also runs selected checks after a push to main. |
-| Native integration proofs | [Shell and tool-specific suites](../../scripts/tests) | [CI](../../.github/workflows/ci.yaml) WebApp compiler, native manifest regression, and render-validation jobs. Their container or tool setup is part of the proof. |
-| Live, recovery, and access verification | [Verification scripts](../../scripts) and [operating runbooks](../../docs/operations) | [GitHub workflows](../../.github/workflows) for post-merge observation, scheduled checks, and protected manual verification. The workflow that owns each test defines its authorization and evidence handling. |
+| [WebApp HTTP journey](../../k8s/bases/apps/tests/webapp) | A signed WebApp deployed by the real KRO controller in a disposable Kind cluster. The [HTTP suite](../e2e/webapp-smoke.sh) reaches the generated Kubernetes Service and opens the English and Danish company pages. It also checks the health response and the public app's refusal of the private path. | The WebApp job in [required CI](../../.github/workflows/ci.yaml). [Validate Main](../../.github/workflows/validate-main.yaml) reuses the successful report for the same merge-queue revision, and runs its own fixture when a report is unavailable. Run it independently from [WebApp End-to-End Tests](../../.github/workflows/testkube-webapp.yaml). |
+| [Public data product journey](../../k8s/providers/hetzner/apps/tests/data-product) | A client reads Harbour observations, the KSail release interface, and Publisher Review over the live public routes. The [public HTTP checks](../../k8s/bases/apps/tests/data-product/config-map.yaml) also run between the protected verifier's readiness observations. | The GitOps test layer submits the applied revision to Testkube once it is ready. Run it independently from [Public Data Product End-to-End Tests](../../.github/workflows/testkube.yaml). |
 
-[`ci.yaml`](../../.github/workflows/ci.yaml) defines path filters, required
-checks, and deployment prerequisites. For each cutover, compare both execution
-paths on the same revision and confirm their positive and negative results.
-Preserve the selected events, deadlines, permissions, and deployment
-dependencies. Keep production credentials and private evidence in the
-protected workflow that owns them.
+GitHub Actions verifies the fixture image and starts the disposable cluster.
+The TestWorkflow downloads the selected commit and checks the revision before
+calling the fixture Service. The image verification token stays in the hosted
+preparation step. The fixture deletes its cluster on exit.
 
-## Add a TestWorkflow
+Download `testkube-webapp-e2e-*` for the tested commit, HTTP verdicts, and
+Testkube output. The report contains verdicts and fixed fixture path names.
 
-Use descriptive step names, an immutable test image, resource requests, and a
-job deadline. Pass the event's commit SHA as configuration, verify the revision
-inside the workflow, and retain reports and diagnostics even on failure. Use a
-sparse Git checkout when the suite only needs part of the repository. See the
-[Test Workflow best practices](https://docs.testkube.io/articles/test-workflows-best-practices).
+Run the [GitHub Broker smoke suite](../../k8s/bases/apps/tests/github-broker)
+manually from its [GitHub Actions entry point](../../.github/workflows/github-broker-smoke.yaml).
+The schedule uses the existing smoke job while the Testkube trial is verified.
+The trial requests a short-lived GitHub OIDC token for the broker after it
+sets up a disposable Testkube runner. The TestWorkflow uses a read-only volume
+for that token, tests exchange and authorization against the live broker, and
+revokes the scoped installation token. The result retains only the checked
+commit and verdicts.
+
+## Flux test layers
+
+| Test Kustomization | Deployment dependency | Test overlay |
+| --- | --- | --- |
+| `bootstrap-tests` | `bootstrap` | [Production bootstrap tests](../../k8s/clusters/prod/bootstrap/tests) |
+| `infrastructure-controllers-tests` | `infrastructure-controllers` | [Hetzner controller tests](../../k8s/providers/hetzner/infrastructure/controllers/tests) |
+| `infrastructure-tests` | `infrastructure` | [Hetzner infrastructure tests](../../k8s/providers/hetzner/infrastructure/tests) |
+| `apps-tests` | `apps` | [Hetzner apps tests](../../k8s/providers/hetzner/apps/tests) |
+
+The [production cluster](../../k8s/clusters/prod) declares the Flux
+Kustomizations alongside the other production layers. All four depend on the
+[Testkube controller](../../k8s/providers/hetzner/infrastructure/controllers/testkube).
+Flux waits for an authenticated PostgreSQL query and the artifact storage
+credentials before starting the runner. The deployment layers keep their
+existing readiness gates.
+
+The production scheduler reads the ready `apps-tests` OCI revision on each
+pass. It submits a run only when Testkube has no execution tagged with that
+revision. Reading the applied state covers the first deployment and resumes
+after a scheduler outage. Both hosted Actions workflows support manual dispatch
+and workflow calls for an independent run. The data-product workflow applies
+the base suite to a disposable runner, supplies the feature flags from the
+selected checkout, and retains the tested commit and verdicts in
+`testkube-data-product-e2e-*`.
+
+## Add an end-to-end suite
+
+Put each suite in a component folder under its owning layer's `tests/`
+directory, such as [`k8s/bases/apps/tests/`](../../k8s/bases/apps/tests).
+The provider or cluster test Kustomization selects the suites it runs.
+Include production test content in the suite's manifests so it travels in the
+signed OCI artifact, and give automatic execution a single owner.
+Use pinned images, descriptive steps, requests, a deadline, and a retained
+result with the tested revision. [Test Workflow best practices](https://docs.testkube.io/articles/test-workflows-best-practices) · [Flux integration](https://docs.testkube.io/articles/flux-integration)

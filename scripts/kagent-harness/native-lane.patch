@@ -1,0 +1,38 @@
+diff --git a/go/adk/cmd/main.go b/go/adk/cmd/main.go
+index 8da1fd4..78604b2 100644
+--- a/go/adk/cmd/main.go
++++ b/go/adk/cmd/main.go
+@@ -12,6 +12,7 @@ import (
+ 
+ 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
+ 
++	"github.com/kagent-dev/kagent/go/adk/internal/lane"
+ 	"github.com/kagent-dev/kagent/go/adk/pkg/a2a"
+ 	"github.com/kagent-dev/kagent/go/adk/pkg/app"
+ 	"github.com/kagent-dev/kagent/go/adk/pkg/auth"
+@@ -108,6 +109,16 @@ func run(logLevel, host, port, configDir string) error {
+ 	runtimeTelemetry.Runtime = tracing.RuntimeADKGo
+ 	runtimeTelemetry.AgentName = serviceName
+ 	runtimeTelemetry.AgentNamespace = serviceNamespace
++
++	// Devantler Tech: an Agent bound to a role store runs as its role, with the
++	// role's memory held for each turn. See scripts/kagent-harness/lane in
++	// https://github.com/devantler-tech/platform.
++	role, err := lane.Bind(context.Background(), runtimeTelemetry.AgentID(), agentConfig.SkillsDirectory)
++	if err != nil {
++		return fmt.Errorf("bind the Agent's role: %w", err)
++	}
++	agentConfig.Instruction = role.Instruct(agentConfig.Instruction)
++
+ 	providers, err := telemetry.Init(context.Background(), runtimeTelemetry)
+ 	if err != nil {
+ 		logger.Error("failed to initialize ADK telemetry", "error", err)
+@@ -220,7 +231,7 @@ func run(logLevel, host, port, configDir string) error {
+ 		Agent:            runnerConfig.Agent,
+ 		Telemetry:        runtimeTelemetry,
+ 		Flush:            providers.ForceFlush,
+-	}, executor)
++	}, role.Wrap(executor, logger))
+ 	if err != nil {
+ 		return fmt.Errorf("create app: %w", err)
+ 	}

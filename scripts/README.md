@@ -28,8 +28,8 @@ CI runs for which paths.
 
 - [`render-helm-chart`](render-helm-chart/README.md) builds the Helm renderer
   that the post-renderer and disruption-budget guards use.
-- [`reconcile-talos-kernel-args`](reconcile-talos-kernel-args/README.md) is
-  part of the offline Talos configuration check.
+- [validate-talos-machine-configs.sh](validate-talos-machine-configs.sh) runs the
+  offline Talos gate with the production KSail release and the pinned talosctl.
 - [`tests/fixtures/cosign-verify-failures`](tests/fixtures/cosign-verify-failures/README.md)
   holds inputs for a diagnostic classifier.
 

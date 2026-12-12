@@ -24,19 +24,59 @@ if [ -z "${config_script}" ] || [ "${config_script}" = null ]; then
 fi
 sh -n <<<"${config_script}"
 
-extract_payload() {
-  local start="$1" end="$2"
-  awk -v start="${start}" -v end="${end}" '
-    $0 == start { count++; capture=1; next }
-    capture && $0 == end { complete++; capture=0; next }
-    capture { print }
-    END { if (count != 1 || complete != 1 || capture) exit 1 }
-  ' <<<"${config_script}"
+# The readers' policies are Crossplane Policy resources in the production apps
+# layer (platform#7304).
+crossplane_policies="$(
+  kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps" |
+    yq -o=json -I=0 'select(.apiVersion == "vault.vault.m.upbound.io/v1alpha1" and .kind == "Policy")' |
+    jq -cs '.'
+)"
+# Print the text of the one deployed policy named $1. Fail when it is missing or
+# declared twice, when its names disagree, or when the Job still writes it too.
+policy_text() {
+  local name="$1"
+  if grep -Eq "^[[:space:]]*bao policy write ${name}([[:space:]]|$)" <<<"${config_script}"; then
+    return 1
+  fi
+  jq -er --arg name "${name}" '
+    [.[] | select(.metadata.name == $name)] |
+    if length == 1 and .[0].metadata.namespace == "openbao" and
+      .[0].metadata.annotations["crossplane.io/external-name"] == $name and
+      .[0].spec.forProvider.name == $name
+    then .[0].spec.forProvider.policy else error("missing or duplicate policy") end
+  ' <<<"${crossplane_policies}"
 }
 
-stalwart_role="$(extract_payload "bao write auth/kubernetes/role/business-site-stalwart-calendar - <<'BUSINESS_SITE_STALWART_ROLE'" BUSINESS_SITE_STALWART_ROLE)" ||
+# The readers' Kubernetes sign-in roles are Crossplane AuthBackendRole resources
+# in the same layer (monorepo#5328). Print the one named $1 as the JSON the Job
+# used to write: every forProvider field, renamed to OpenBao's snake_case, so a
+# field the contract does not expect still fails the check. Fail when it is
+# missing or declared twice, when its names disagree, or when the Job still
+# writes it too.
+crossplane_roles="$(
+  kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps" |
+    yq -o=json -I=0 'select(.apiVersion == "kubernetes.vault.m.upbound.io/v1alpha1" and .kind == "AuthBackendRole")' |
+    jq -cs '.'
+)"
+role_payload() {
+  local name="$1"
+  if grep -Eq "^[[:space:]]*bao write \"?auth/kubernetes/role/${name}([[:space:]\"]|$)" <<<"${config_script}"; then
+    return 1
+  fi
+  jq -ec --arg name "${name}" '
+    [.[] | select(.metadata.name == $name)] |
+    if length == 1 and .[0].metadata.namespace == "openbao" and
+      .[0].metadata.annotations["crossplane.io/external-name"] == ("auth/kubernetes/role/" + $name) and
+      .[0].spec.forProvider.roleName == $name and .[0].spec.forProvider.backend == "kubernetes"
+    then .[0].spec.forProvider | del(.roleName, .backend) |
+      with_entries(.key |= gsub("(?<upper>[A-Z])"; "_\(.upper | ascii_downcase)"))
+    else error("missing or duplicate role") end
+  ' <<<"${crossplane_roles}"
+}
+
+stalwart_role="$(role_payload business-site-stalwart-calendar)" ||
   fail 'missing or duplicate Stalwart calendar reader role'
-stalwart_policy="$(extract_payload "bao policy write app-business-site-stalwart-calendar-readonly - <<'BUSINESS_SITE_STALWART_POLICY'" BUSINESS_SITE_STALWART_POLICY)" ||
+stalwart_policy="$(policy_text app-business-site-stalwart-calendar-readonly)" ||
   fail 'missing or duplicate Stalwart calendar reader policy'
 "${binary_dir}/check" stalwart-role <<<"${stalwart_role}" || fail 'incorrect Stalwart calendar role'
 "${binary_dir}/check" stalwart-policy <<<"${stalwart_policy}" || fail 'incorrect Stalwart calendar policy'
@@ -84,10 +124,10 @@ kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps/business-site" |
   ' >/dev/null || fail 'incorrect Stalwart reader wiring or nonempty production booking input'
 printf 'PASS: scoped Stalwart reader and 11 invalid role or policy controls\n'
 
-role="$(extract_payload "bao write auth/kubernetes/role/business-site - <<'BUSINESS_SITE_ROLE'" BUSINESS_SITE_ROLE)" ||
+role="$(role_payload business-site)" ||
   fail 'missing or duplicate dedicated typed role write'
-policy="$(extract_payload "bao policy write app-business-site-disclosure-readonly - <<'BUSINESS_SITE_POLICY'" BUSINESS_SITE_POLICY)" ||
-  fail 'missing or duplicate dedicated policy write'
+policy="$(policy_text app-business-site-disclosure-readonly)" ||
+  fail 'missing or duplicate dedicated policy'
 
 valid_role() {
   "${binary_dir}/check" role >/dev/null 2>&1 <<<"$1"
@@ -150,20 +190,26 @@ for change in \
 done
 
 check_preview_payload() {
-  local kind="$1" command="$2" end="$3" payload
-  payload="$(extract_payload "$command - <<'$end'" "$end")" ||
+  local kind="$1" name="$2" payload
+  payload="$(role_payload "$name")" ||
     fail "missing or duplicate $kind bootstrap payload"
   "${binary_dir}/check" "$kind" <<<"$payload" || fail "$kind exceeds its dedicated scope"
 }
 
-check_preview_payload preview-role 'bao write auth/kubernetes/role/business-site-preview' BUSINESS_SITE_PREVIEW_ROLE
-check_preview_payload preview-dex-role 'bao write auth/kubernetes/role/business-site-preview-dex' BUSINESS_SITE_PREVIEW_DEX_ROLE
-check_preview_payload preview-policy 'bao policy write app-business-site-preview-readonly' BUSINESS_SITE_PREVIEW_POLICY
-check_preview_payload preview-dex-policy 'bao policy write app-business-site-preview-dex-readonly' BUSINESS_SITE_PREVIEW_DEX_POLICY
+check_preview_policy() {
+  local kind="$1" name="$2" payload
+  payload="$(policy_text "$name")" || fail "missing or duplicate $kind policy"
+  "${binary_dir}/check" "$kind" <<<"$payload" || fail "$kind exceeds its dedicated scope"
+}
 
-icloud_role="$(extract_payload "bao write auth/kubernetes/role/business-site-icloud-calendar - <<'BUSINESS_SITE_ICLOUD_ROLE'" BUSINESS_SITE_ICLOUD_ROLE)" ||
+check_preview_payload preview-role business-site-preview
+check_preview_payload preview-dex-role business-site-preview-dex
+check_preview_policy preview-policy app-business-site-preview-readonly
+check_preview_policy preview-dex-policy app-business-site-preview-dex-readonly
+
+icloud_role="$(role_payload business-site-icloud-calendar)" ||
   fail 'missing or duplicate iCloud reader role'
-icloud_policy="$(extract_payload "bao policy write app-business-site-icloud-calendar-readonly - <<'BUSINESS_SITE_ICLOUD_POLICY'" BUSINESS_SITE_ICLOUD_POLICY)" ||
+icloud_policy="$(policy_text app-business-site-icloud-calendar-readonly)" ||
   fail 'missing or duplicate iCloud reader policy'
 "${binary_dir}/check" icloud-role <<<"${icloud_role}" || fail 'iCloud reader must use its dedicated identity and short-lived token'
 "${binary_dir}/check" icloud-policy <<<"${icloud_policy}" || fail 'iCloud reader may read only its selected calendar record'

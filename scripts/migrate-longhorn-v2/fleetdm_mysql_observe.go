@@ -37,10 +37,9 @@ SELECT @@server_uuid, SUBSTRING_INDEX(@@version, '-', 1),
 	fleetDMCopySourceObservation = `export LC_ALL=C
 if ! fleet_copy_source_layout "$1"; then
   printf '%s\n' source-layout
-elif ! fleet_copy_source_ownership "$1" 2>/dev/null; then
-  printf '%s\n' source-ownership
 else
-  printf '%s\n' qualified
+  issue=$(fleet_copy_source_ownership_issue "$1")
+  printf '%s\n' "${issue:-qualified}"
 fi`
 )
 
@@ -56,7 +55,8 @@ type fleetDMMySQLSource struct {
 
 func authorizeFleetDMMySQLObservation(getenv func(string) string) error {
 	if getenv("LONGHORN_V2_OPERATION") != fleetDMMySQLObservationOperation ||
-		getenv("LONGHORN_V2_NODE") != "" || getenv("LONGHORN_V2_DATABASE") != "" {
+		getenv("LONGHORN_V2_NODE") != "" || getenv("LONGHORN_V2_DATABASE") != "" ||
+		!validBenchmarkOwner(getenv("GITHUB_RUN_ID"), getenv("LONGHORN_FLEETDM_OBSERVATION_SOURCE")) {
 		return errFleetDMMySQLSource
 	}
 	return authorizeWorkflow(getenv, fleetDMMySQLObservationOperation)
@@ -121,7 +121,7 @@ func readFleetDMMySQLCopySource(ctx context.Context, c client) error {
 		switch string(raw) {
 		case "qualified\n":
 			return nil
-		case "source-layout\n", "source-ownership\n":
+		case "source-layout\n", "source-socket\n", "source-type\n", "source-owner\n", "source-group\n", "source-hardlink\n", "source-unreadable\n":
 			return fmt.Errorf("the Fleet MySQL copy source failed its %s check", strings.TrimSuffix(string(raw), "\n"))
 		}
 	}

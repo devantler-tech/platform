@@ -12,7 +12,7 @@ metadata:
     kustomize.toolkit.fluxcd.io/force: enabled
 spec:
   # A Failed Job never turns healthy for the apps layer's wait, so it keeps
-  # retrying instead (the same as agentic-engineer/job-schedule.yaml).
+  # retrying instead (the same as agent-schedules/job-schedule-agents.yaml).
   backoffLimit: 2147483647
   template:
     metadata:
@@ -20,7 +20,7 @@ spec:
         # Keeps the files out of backups (persistent-volume-claim.yaml).
         backup.velero.io/backup-volumes-excludes: sign-in
         # Raise it to run the checks again after a change to them or to the policy.
-        platform.devantler.tech/probe-revision: "2"
+        platform.devantler.tech/probe-revision: "3"
       labels:
         app.kubernetes.io/name: codex-engineer
     spec:
@@ -90,7 +90,7 @@ spec:
       volumes:
         - name: sign-in
           persistentVolumeClaim:
-            claimName: sign-in
+            claimName: sign-in-v2
         - name: scripts
           configMap:
             name: codex-engineer

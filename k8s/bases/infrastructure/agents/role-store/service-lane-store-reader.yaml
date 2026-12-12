@@ -1,0 +1,16 @@
+# The store's runs, read-only, which the maintainer and the lane's read-only
+# cluster view read through the Kubernetes API (run-reader in role-stores/). Its
+# one port is deliberately unnamed: a proxy path without a port,
+# .../services/<name>/proxy/, resolves only to an unnamed port.
+apiVersion: v1
+kind: Service
+metadata:
+  name: lane-store-reader
+  namespace: agentic-engineer
+spec:
+  selector:
+    app.kubernetes.io/name: lane-store
+  ports:
+    - port: 8081
+      targetPort: reader
+      protocol: TCP

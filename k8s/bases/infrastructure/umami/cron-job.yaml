@@ -1,0 +1,336 @@
+# Rotates Umami's default admin password to the OpenBao-managed value mounted
+# from the umami-admin Secret, so the publicly reachable admin login never stays
+# on the well-known default (`admin`/`umami`).
+#
+# This is the one part of Umami that is not declarative, and it stays a
+# bootstrap step on purpose: Umami creates its admin login with the default
+# password and offers no setting, environment variable or API to choose the
+# initial password instead. Everything else — teams, websites, the customer
+# login and its team membership — is managed by devantler-tech-provider-umami
+# (the Crossplane objects in providers/hetzner/apps/umami/), which logs in with
+# this managed password and so can manage nothing until this rotation has run.
+#
+# Each run first logs in with the managed password and stops there when that
+# works, so a steady-state run is one login and never sends the default. Only
+# when the default still works does it change the password, then it logs in with
+# the managed value to confirm. Two runs may overlap (the bootstrap Job in
+# job.yaml is a different controller from this CronJob): both can log in with
+# the default and both set the same value. A run whose change Umami refuses
+# because the default no longer works succeeds if the managed password does, so
+# the overlap needs no lock.
+#
+# Why a CronJob (not only the one-shot Job): it rotates against an EXTERNAL
+# system — the Umami HTTP API — that may be temporarily unavailable (Umami
+# rolling, or crashlooping after a DB password rotation/failover). A one-shot
+# Job fires once: if Umami is down in that window the run fails and is never
+# retried — which is exactly how Umami's admin password was once left at its
+# default. Running on a schedule makes the rotation self-healing: it converges
+# within one interval once Umami is reachable, and again if a recreated database
+# brings the default back. `concurrencyPolicy: Forbid` prevents scheduled runs
+# overlapping each other, and `failedJobsHistoryLimit` keeps recent failures
+# visible for debugging. The bootstrap Job runs the same pod template once,
+# straight away, and stays completed instead of using a TTL, so Flux cannot
+# recreate it on every reconciliation. The names still say "provision-tenants"
+# because the CronJob failure alert (components/coroot-cronjob-failure-alert/)
+# watches this CronJob by name.
+#
+# Reuses the Umami image (Node runtime, built-in fetch) so no extra image or
+# curl/jq dependency is needed; pinned by digest per platform convention.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: umami-provision-tenants
+  namespace: umami
+spec:
+  schedule: "*/15 * * * *"
+  # Never run two scheduled rotations at once; a slow run (e.g. waiting on a
+  # down Umami) simply skips the next tick and resumes on the one after.
+  concurrencyPolicy: Forbid
+  # Bounded look-back (< the 15m interval) so the controller never tries to
+  # back-fill a long backlog of missed runs after an outage / blocked layer.
+  startingDeadlineSeconds: 200
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # The */15 schedule IS the retry loop, so each run is a single attempt
+      # (backoffLimit 0 + restartPolicy Never below): a failed run surfaces the
+      # script's real error and the next tick retries it, instead of burning
+      # in-Job retries against the deadline.
+      backoffLimit: 0
+      # Backstop for a hung run only. The script stops itself after 20 minutes
+      # (its own deadline, which bounds every request and retry), so this
+      # leaves five minutes for the pod to report that error and exit.
+      activeDeadlineSeconds: 1500
+      template:
+        metadata:
+          labels:
+            app: umami-provision-tenants
+        spec:
+          # One attempt per scheduled run (paired with backoffLimit 0); the
+          # CronJob schedule provides retries. A failed Job's pod is retained
+          # (up to failedJobsHistoryLimit) for log inspection.
+          restartPolicy: Never
+          # Named explicitly so this field stays inside kustomize-controller's
+          # server-side-apply fieldset. SSA prunes only fields a manager owns, so
+          # an unowned `serviceAccountName` on the live CronJob is unreachable by
+          # reconciliation and pins every Job to whatever subject it names — if
+          # that account does not exist the controller cannot create the pod at
+          # all, and the run fails on `DeadlineExceeded` rather than on anything
+          # the script did. Declaring it keeps the value reconcilable.
+          serviceAccountName: umami-provision-tenants
+          # The script talks only to Umami's HTTP API, never to Kubernetes, so
+          # the pod gets no service-account token.
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            # Above the 10000 floor rather than at the image's baked file
+            # ownership, uid 1001 / gid 1001 (`nextjs:nodejs` — the nextjs
+            # account's own primary gid is 65533). That ownership constrains
+            # the umami Deployment, which writes /app/.next/cache (chowned nextjs:nodejs
+            # in the image) — but not this pod: the container below replaces
+            # the image entrypoint with `node -e` over HTTP, reads no
+            # image-owned path, and has readOnlyRootFilesystem with /tmp as its
+            # only writable mount. 65534 is `nobody` in the alpine base, so the
+            # uid still resolves to a real passwd entry.
+            #
+            # fsGroup moves in lockstep and must: kubelet owns secret-volume
+            # files root:fsGroup, and the credential mounted below is
+            # group-readable only (0440 / decimal 288), so a fsGroup that no
+            # longer matches runAsGroup makes it unreadable.
+            runAsUser: 65534
+            runAsGroup: 65534
+            fsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: provision
+              image: ghcr.io/umami-software/umami:3.5.1@sha256:3a7d6bc4a873db874c0674fd38cddb2507d416dc7beccacd19e2d196d02222a0
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                # Restated at container level even though the pod securityContext
+                # above already sets it: `validate-pod-security` judges this
+                # container path in the CronJob's pod template, while
+                # `add-security-context` has no autogen rules, so a CronJob
+                # template is validated but never mutated. Without this field the
+                # manifest is refused when Flux applies it, which wedges the
+                # infrastructure Kustomization.
+                runAsNonRoot: true
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              # The script reads one mounted file and otherwise talks HTTP, so
+              # /tmp is the sole writable path it could need, and the Node
+              # runtime gets it from an emptyDir rather than a writable root.
+              # The umami Deployment already runs this same image read-only with
+              # exactly this mount; it additionally mounts /app/.next/cache, which
+              # is the Next.js server's build cache and has no meaning here.
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+                # The managed admin password arrives as a file rather than an
+                # environment variable: an environment variable is readable by
+                # anything that can read the process environment and is
+                # routinely copied into crash dumps, child processes and
+                # diagnostic output, while a mounted file is not. The directory
+                # is named after the Secret, so the path itself says where the
+                # value came from.
+                - name: umami-admin
+                  mountPath: /secrets/umami-admin
+                  readOnly: true
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 64Mi
+                limits:
+                  # CPU limit for kubescape C-0270; generous so the rotation
+                  # job never throttles.
+                  cpu: 250m
+                  memory: 128Mi
+              env:
+                # Job pods receive this stable controller label from Kubernetes.
+                # The shared script uses it to make only the immediate bootstrap
+                # best-effort; scheduled failures must still surface and remain
+                # visible in the CronJob's failed history.
+                - name: UMAMI_PROVISION_JOB_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.labels['batch.kubernetes.io/job-name']
+                - name: UMAMI_BASE
+                  value: http://umami-umami.umami.svc.cluster.local
+              command:
+                - node
+                - -e
+                - |
+                  const fs = require('fs');
+                  const base = process.env.UMAMI_BASE;
+                  const bestEffortBootstrap = process.env.UMAMI_PROVISION_JOB_NAME === 'umami-provision-tenants-bootstrap';
+                  const provisioningFailureExitCode = bestEffortBootstrap ? 0 : 1;
+                  // Keep reading the password, every Umami retry and every
+                  // response-body read inside 20 minutes. That leaves the
+                  // scheduled Job five minutes before its controller deadline
+                  // and keeps the bootstrap inside Flux's 30-minute health wait.
+                  const umamiProvisioningDeadline = Date.now() + 1200000;
+                  const provisioningDeadlineExceeded = () => {
+                    const deadline = new Error('Umami provisioning deadline exceeded');
+                    deadline.umamiProvisioningDeadlineExceeded = true;
+                    return deadline;
+                  };
+                  (async () => {
+                  // The managed password is a mounted file (see volumeMounts),
+                  // and the only file this script reads.
+                  const adminPasswordFile = '/secrets/umami-admin/password';
+                  const newPw = fs.readFileSync(adminPasswordFile, 'utf8');
+                  if (!newPw) throw new Error('admin password file ' + adminPasswordFile + ' is empty; the umami-admin Secret is required');
+                  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+                  const H = (t) => ({ 'content-type': 'application/json', ...(t ? { authorization: 'Bearer ' + t } : {}) });
+                  // A short-lived pod can race endpoint readiness or transient CNI
+                  // convergence, so a one-shot fetch can intermittently throw
+                  // `TypeError: fetch failed`. Retry thrown errors; an HTTP error
+                  // RESPONSE is returned untouched so every caller's own status
+                  // handling is preserved. A per-attempt AbortSignal also bounds
+                  // response-body reads; every attempt shares the run's deadline
+                  // so retries cannot consume the Job controller's recovery margin.
+                  const umamiRequestTimeoutMilliseconds = 10000;
+                  const fetchOnce = async (u, o) => {
+                    const remainingRequestMilliseconds = umamiProvisioningDeadline - Date.now();
+                    if (remainingRequestMilliseconds <= 0) throw provisioningDeadlineExceeded();
+                    const requestOptions = {
+                      ...(o || {}),
+                      signal: AbortSignal.timeout(Math.min(umamiRequestTimeoutMilliseconds, remainingRequestMilliseconds)),
+                    };
+                    return await globalThis.fetch(u, requestOptions);
+                  };
+                  // A 5xx is retried too, but on its own longer clock. The weekly
+                  // database-credential rotation invalidates the old password at
+                  // once, and an Umami server pod still holding it answers 500
+                  // (Prisma P1000) until the rollout replaces it — about 80s,
+                  // measured on the 2026-09-23 rotation (platform#2915). Asking
+                  // the password change again is safe: once a change has landed,
+                  // Umami refuses the repeat because the default is no longer the
+                  // current password, and that refusal is handled below. The last
+                  // response is still returned untouched, so a 5xx that outlasts
+                  // the window keeps failing the run. Login opts out: the loop at
+                  // the end already retries a failed login for about five
+                  // minutes, and a window per attempt would stretch a real outage
+                  // to the deadline and skip the next scheduled run.
+                  const umamiServerErrorRetryWindowMilliseconds = 180000;
+                  const umamiServerErrorRetryIntervalMilliseconds = 5000;
+                  const fetchRetry = async (u, o, retryServerErrors = true) => {
+                    let serverErrorRetryUntil = null;
+                    for (let networkFailures = 0; ;) {
+                      let r;
+                      try { r = await fetchOnce(u, o); }
+                      catch (e) {
+                        if (e && e.umamiProvisioningDeadlineExceeded) throw e;
+                        if (Date.now() >= umamiProvisioningDeadline) {
+                          const deadline = provisioningDeadlineExceeded();
+                          deadline.cause = e;
+                          throw deadline;
+                        }
+                        if (networkFailures >= 4) throw e;
+                        networkFailures++;
+                        await sleep(Math.min(500 * networkFailures, Math.max(1, umamiProvisioningDeadline - Date.now())));
+                        continue;
+                      }
+                      if (r.status < 500 || !retryServerErrors) return r;
+                      if (serverErrorRetryUntil === null) serverErrorRetryUntil = Date.now() + umamiServerErrorRetryWindowMilliseconds;
+                      const retryUntil = Math.min(serverErrorRetryUntil, umamiProvisioningDeadline);
+                      if (Date.now() + umamiServerErrorRetryIntervalMilliseconds >= retryUntil) return r;
+                      console.log('umami answered HTTP ' + r.status + ' for ' + new URL(u).pathname + '; retrying');
+                      try { await r.body?.cancel(); } catch (e) { /* the response is discarded either way */ }
+                      await sleep(umamiServerErrorRetryIntervalMilliseconds);
+                    }
+                  };
+                  // Why each login attempt failed, for the retry-loop log line and the
+                  // final error. Distinguishing rejected credentials (401) from a broken
+                  // backend (500, e.g. Umami's DB password drifted -> Prisma P1000) from
+                  // network unreachability matters: during the 2026-06-09 incident every
+                  // run reported only 'could not authenticate after retries' while the
+                  // real failure was the app 500ing on a stale DB password.
+                  let lastLoginFailure = 'no attempt yet';
+                  async function login(pw) {
+                    try {
+                      const r = await fetchRetry(base + '/api/auth/login', { method: 'POST', headers: H(), body: JSON.stringify({ username: 'admin', password: pw }) }, false);
+                      if (r.ok) return (await r.json()).token;
+                      lastLoginFailure = r.status === 401
+                        ? 'HTTP 401 (credentials rejected)'
+                        : 'HTTP ' + r.status + ' ' + (await r.text()).slice(0, 120);
+                      return null;
+                    } catch (e) {
+                      if (e && e.umamiProvisioningDeadlineExceeded) throw e;
+                      if (Date.now() >= umamiProvisioningDeadline) {
+                        const deadline = provisioningDeadlineExceeded();
+                        deadline.cause = e;
+                        throw deadline;
+                      }
+                      lastLoginFailure = 'network: ' + String((e && e.cause) || e).slice(0, 120);
+                      return null;
+                    }
+                  }
+                  // True once the managed password works; null while Umami is
+                  // not ready or neither password is accepted yet.
+                  async function ensureManagedAdminPassword() {
+                    if (await login(newPw)) return true;
+                    const def = await login('umami');
+                    if (!def) return null; // not ready yet
+                    const r = await fetchRetry(base + '/api/me/password', { method: 'POST', headers: H(def), body: JSON.stringify({ currentPassword: 'umami', newPassword: newPw }) });
+                    if (r.ok) {
+                      console.log('rotated default admin password to the managed value');
+                      // Confirm the change; if this login fails, the loop retries.
+                      return (await login(newPw)) ? true : null;
+                    }
+                    const failure = 'admin password rotation failed: ' + r.status + ' ' + (await r.text());
+                    // An overlapping run may have changed the password between
+                    // this run's login and its request, so Umami refused the
+                    // default as the current password. Then the managed one works.
+                    if (await login(newPw)) {
+                      console.log('the admin password was already rotated to the managed value by another run');
+                      return true;
+                    }
+                    throw new Error(failure);
+                  }
+                    let managed = null;
+                    for (let i = 0; i < 60 && !managed; i++) {
+                      if (Date.now() >= umamiProvisioningDeadline) throw provisioningDeadlineExceeded();
+                      managed = await ensureManagedAdminPassword();
+                      if (!managed) {
+                        console.log('waiting for umami to be ready... (last login failure: ' + lastLoginFailure + ')');
+                        await sleep(Math.min(5000, Math.max(1, umamiProvisioningDeadline - Date.now())));
+                      }
+                    }
+                    if (!managed) throw new Error('could not authenticate to umami after retries; last login failure: ' + lastLoginFailure);
+                    console.log('umami admin password is the managed value');
+                  })().catch((e) => {
+                    console.error(String((e && e.stack) || e));
+                    if (bestEffortBootstrap) console.error('best-effort bootstrap failed; the scheduled run will retry');
+                    process.exit(provisioningFailureExitCode);
+                  });
+          volumes:
+            # Writable scratch for the Node runtime, so the container's own root
+            # filesystem can stay immutable (readOnlyRootFilesystem above).
+            # sizeLimit matches the umami Deployment's own /tmp (helm-release.yaml):
+            # an unbounded emptyDir draws on the node's ephemeral storage, and this
+            # pod holds no eviction-limiting ephemeral-storage request of its own.
+            - name: tmp
+              emptyDir:
+                sizeLimit: 128Mi
+            # 288 is 0440: readable by root and by the pod's fsGroup (65534, set
+            # above), rather than by anything else that lands in this pod. It
+            # must carry the GROUP bit: kubelet owns secret-volume files
+            # root:fsGroup, never uid:fsGroup, so an owner-only 0400 is
+            # unreadable by the container's own non-root user.
+            #
+            # Written in DECIMAL deliberately. An unquoted `0440` is read as
+            # octal 288 by Kubernetes' own parser (sigs.k8s.io/yaml, which is
+            # YAML 1.1) and as decimal 440 — mode 0670 — by every YAML 1.2
+            # reader, yq and kyaml included. The two disagree silently and
+            # nothing validates the difference, so the literal that means the
+            # same thing to both is the only safe one. Same convention as
+            # cron-job-cnpg-degraded-alert.yaml and the coredns Deployment.
+            - name: umami-admin
+              secret:
+                secretName: umami-admin
+                defaultMode: 288

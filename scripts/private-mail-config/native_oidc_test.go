@@ -35,7 +35,7 @@ func TestNativeOIDCPlanKeepsStrictDirectoryAndIndependentRecovery(t *testing.T) 
 		t.Fatal("the serving plan must bind the configured directory by its exact ID")
 	}
 	directory := plan["Directory"].Value["mail-oidc-directory"].(map[string]any)
-	if directory["issuerUrl"] != issuer || directory["claimUsername"] != "email" ||
+	if directory["issuerUrl"] != issuer || directory["claimUsername"] != "mail_account" ||
 		directory["allowInvalidCerts"] != false || directory["skipAudienceValidation"] != false ||
 		directory["allowIdTokenClaims"] != false || directory["opaqueTokenValidation"] != "none" || directory["unscopedTokens"] != "reject" ||
 		!policyMatches(map[string]any{client: true, "company-mail-webmail": true}, directory["acceptedAudiences"], "acceptedAudiences") {
