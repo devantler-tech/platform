@@ -91,10 +91,10 @@ if [[ "$LONGHORN_V2_OPERATION" == resume-fleetdm-mysql-v2 ]]; then
     refuse 'the tested FleetDM writer or production scope changed'
 else
   reviewed_inputs=(
-    .github/workflows/prepare-longhorn-v2-node.yaml \
-    .github/scripts/select-longhorn-runtime-inventory-source.sh .github/scripts/setup-talosctl.sh .github/scripts/release-asset-download.sh \
-    scripts/verify-prod-recovery-source.sh \
-    scripts/use-prod-stable-api-endpoint.sh \
+    .github/workflows/prepare-longhorn-v2-node.yaml
+    .github/scripts/select-longhorn-runtime-inventory-source.sh .github/scripts/setup-talosctl.sh .github/scripts/release-asset-download.sh
+    scripts/verify-prod-recovery-source.sh
+    scripts/use-prod-stable-api-endpoint.sh
     scripts/migrate-longhorn-v2 internal vendor go.mod go.sum go.work go.work.sum
   )
   if [[ "$LONGHORN_V2_OPERATION" == stage-rustfs-v2 || "$LONGHORN_V2_OPERATION" == observe-rustfs-v2 ]]; then
