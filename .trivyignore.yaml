@@ -850,7 +850,7 @@ misconfigurations:
   - id: KSV-0007
     paths:
       - k8s/providers/hetzner/infrastructure/agents/codex-subscription/cron-job.yaml
-      - k8s/providers/hetzner/infrastructure/agents/codex-subscription/probe/job.yaml
+      - k8s/providers/hetzner/infrastructure/agents/codex-subscription/job-probe.yaml
     statement: >-
       The hosts file is the lane's only name resolution, by design, and leads to its egress proxy.
 

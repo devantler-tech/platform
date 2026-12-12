@@ -387,8 +387,7 @@ spec:
   sourceRef:
     kind: OCIRepository
     name: platform
-# platform#6269: the leaf health signal may set wait: false only as
-# flux-system/platform-health with at least one health check.
+# The two platform health names are valid during the ownership handoff.
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
@@ -399,6 +398,25 @@ spec:
   interval: 10m
   timeout: 15m
   retryInterval: 5m
+  prune: true
+  wait: false
+  sourceRef:
+    kind: OCIRepository
+    name: flux-system
+  healthChecks:
+    - apiVersion: pkg.crossplane.io/v1
+      kind: Provider
+      name: provider-aws-iam
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: apps-platform-health
+  namespace: flux-system
+spec:
+  interval: 10m
+  timeout: 15m
+  retryInterval: 2m
   prune: true
   wait: false
   sourceRef:
