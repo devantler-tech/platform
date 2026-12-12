@@ -73,11 +73,8 @@ func readActualBudgetResidualStorage(ctx context.Context, c client, priorRun, pr
 	if err != nil || !actualBudgetResidualBinding(namespace, claim, pv, backend) {
 		return zero, errors.Join(err, errActualBudgetResidual)
 	}
-	serving, err := c.get(ctx, "persistentvolumeclaim", actualBudgetNamespace, actualBudgetClaim, false)
-	if err != nil || !recoveredNativeObject(serving, "v1", "PersistentVolumeClaim", actualBudgetNamespace) ||
-		text(serving, "metadata", "name") != actualBudgetClaim || text(serving, "status", "phase") != "Bound" ||
-		text(serving, "spec", "storageClassName") != "longhorn-v2" || !benchmarkDynamicVolume.MatchString(text(serving, "spec", "volumeName")) ||
-		text(serving, "spec", "volumeName") == name || benchmarkIdentity(serving).UID == benchmarkIdentity(claim).UID {
+	serving, err := readActualBudgetResidualServingClaim(ctx, c)
+	if err != nil || text(serving, "spec", "volumeName") == name || benchmarkIdentity(serving).UID == benchmarkIdentity(claim).UID {
 		return zero, errors.Join(err, errActualBudgetResidual)
 	}
 	if err := verifyActualBudgetResidualReferences(ctx, c, namespace, pv, backend); err != nil {
@@ -100,6 +97,49 @@ func readActualBudgetResidualStorage(ctx context.Context, c client, priorRun, pr
 	return actualBudgetResidualStorage{Run: priorRun, Source: priorSource, BackupUID: backupUID, FailedJob: failedJob, FailedLogDigest: failedLogDigest,
 		Namespace: benchmarkIdentity(ns), Claim: benchmarkIdentity(claim), PV: benchmarkIdentity(pv), Volume: benchmarkIdentity(backend),
 		Serving: benchmarkIdentity(serving), ClaimSpec: claimSpec, PVSpec: pvSpec, VolumeSpec: volumeSpec, Replicas: stopped}, nil
+}
+
+func readActualBudgetResidualServingClaim(ctx context.Context, c client) (object, error) {
+	const servingClaim = "actual-budget-data-v2"
+	claim, err := c.get(ctx, "persistentvolumeclaim", actualBudgetNamespace, servingClaim, false)
+	if err != nil || !recoveredNativeObject(claim, "v1", "PersistentVolumeClaim", actualBudgetNamespace) ||
+		text(claim, "metadata", "name") != servingClaim || text(claim, "status", "phase") != "Bound" || text(claim, "spec", "storageClassName") != "longhorn-v2" {
+		return nil, errors.Join(err, errActualBudgetResidual)
+	}
+	name := text(claim, "spec", "volumeName")
+	if !benchmarkDynamicVolume.MatchString(name) {
+		return nil, errActualBudgetResidual
+	}
+	pv, err := c.get(ctx, "persistentvolume", "", name, false)
+	if err != nil || text(pv, "status", "phase") != "Bound" ||
+		!retainedPVBinding(pv, benchmarkIdentity(pv), benchmarkIdentity(claim), actualBudgetNamespace, "longhorn-v2", "driver.longhorn.io", name) {
+		return nil, errors.Join(err, errActualBudgetResidual)
+	}
+	volume, err := c.get(ctx, "volumes.longhorn.io", "longhorn-system", name, false)
+	if err != nil || !recoveredNativeObject(volume, "longhorn.io/v1beta2", "Volume", "longhorn-system") ||
+		text(volume, "metadata", "name") != name || text(volume, "spec", "dataEngine") != "v2" || text(volume, "status", "state") != "attached" ||
+		text(volume, "status", "robustness") != "healthy" || value(volume, "spec", "numberOfReplicas") != float64(3) {
+		return nil, errors.Join(err, errActualBudgetResidual)
+	}
+	pods, err := c.list(ctx, "pods", actualBudgetNamespace)
+	if err != nil || !recoveredStorageInventory(pods, "v1", "Pod", actualBudgetNamespace) {
+		return nil, errors.Join(err, errActualBudgetResidual)
+	}
+	consumers := 0
+	for _, pod := range pods {
+		if !podReferencesClaim(pod, servingClaim) {
+			continue
+		}
+		consumers++
+		if value(pod, "metadata", "deletionTimestamp") != nil || !ready(valueObject(pod, "status")) ||
+			text(pod, "spec", "nodeName") != text(volume, "status", "currentNodeID") {
+			return nil, errActualBudgetResidual
+		}
+	}
+	if consumers != 1 {
+		return nil, errActualBudgetResidual
+	}
+	return claim, nil
 }
 
 func actualBudgetResidualBinding(namespace string, claim, pv, backend object) bool {

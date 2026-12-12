@@ -1103,6 +1103,15 @@ func main() {
 		fmt.Println("ACTUAL_BUDGET_V2_RESTORE=VERIFIED transfer=KOPIA replicas=3 source=RETAINED reader=RETIRED")
 		return
 	}
+	if operation == observeActualBudgetResidualOperation {
+		receipt, err := observeActualBudgetResidual(ctx, os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(receipt)
+		return
+	}
 	if operation == cnpgArchiveProofOperation || operation == umamiArchiveIsolationResumeOperation || operation == umamiArchiveDataResumeOperation {
 		runProof := runCNPGArchiveProof
 		switch operation {
