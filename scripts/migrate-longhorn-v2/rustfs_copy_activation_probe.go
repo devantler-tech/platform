@@ -11,12 +11,12 @@ func probeRustFSActivationAdmission(ctx context.Context, peer *http.Client, addr
 	r rustFSCopyRecord, policy object, allowWriter bool) error {
 	path := "/api/v1/namespaces/" + rustFSNamespace + "/pods"
 	name := text(policy, "metadata", "name")
-	copy, err := rustFSCopyPod(r.Stage, r.Run, r.Source)
+	copyPod, err := rustFSCopyPod(r.Stage, r.Run, r.Source)
 	if err != nil {
 		return err
 	}
-	code, raw, err := benchmarkAdmissionRequest(ctx, peer, address, path, http.MethodPost, "application/json", copy)
-	if err != nil || !benchmarkDenialMatches(code, raw, "", "pods", text(copy, "metadata", "name"), name, name, rustFSActivationFenceMessage) {
+	code, raw, err := benchmarkAdmissionRequest(ctx, peer, address, path, http.MethodPost, "application/json", copyPod)
+	if err != nil || !benchmarkDenialMatches(code, raw, "", "pods", text(copyPod, "metadata", "name"), name, name, rustFSActivationFenceMessage) {
 		return nativeReclaimProbeFailure("RustFS obsolete storage copier", code)
 	}
 	if !allowWriter {

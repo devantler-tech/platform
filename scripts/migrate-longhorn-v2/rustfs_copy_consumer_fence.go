@@ -18,7 +18,7 @@ func rustFSStorageConsumerMatch(original, destination string) string {
 }
 
 func rustFSCopyConsumerFence(r rustFSCopyRecord) (object, error) {
-	copy, err := rustFSCopyPod(r.Stage, r.Run, r.Source)
+	copyPod, err := rustFSCopyPod(r.Stage, r.Run, r.Source)
 	if !r.valid() || err != nil {
 		return nil, errRustFSCopy
 	}
@@ -31,7 +31,7 @@ func rustFSCopyConsumerFence(r rustFSCopyRecord) (object, error) {
 		"object.spec == oldObject.spec",
 	}, " && ")
 	worker := strings.Join([]string{
-		"object.metadata.name == " + quote(text(copy, "metadata", "name")),
+		"object.metadata.name == " + quote(text(copyPod, "metadata", "name")),
 		"has(object.metadata.annotations) && " + quote(rustFSCopyOwner) + " in object.metadata.annotations",
 		"object.metadata.annotations[" + quote(rustFSCopyOwner) + "] == " + quote(r.Run+":"+r.Source),
 		"has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken",
