@@ -85,6 +85,9 @@ func (c client) rustFSCopyRequestStop(ctx context.Context, cm object, r rustFSCo
 	if err := c.verifyRustFSServicePaused(ctx, r); err != nil {
 		return err
 	}
+	if err := c.verifyRustFSClientRoutes(ctx, pod, false); err != nil {
+		return err
+	}
 	next := r
 	next.Phase, next.StopRequested = "source-stop-requested", time.Now().Unix()
 	next.ObjectWitness = witness
@@ -137,6 +140,9 @@ func (c client) rustFSCopyStopStep(ctx context.Context, cm object, r rustFSCopyR
 			return err
 		}
 		if value(deployment, "spec", "replicas") != float64(0) {
+			if err := c.verifyRustFSClientRoutes(ctx, pod, false); err != nil {
+				return err
+			}
 			edits, err := rustFSStopDeploymentChanges(deployment, r.Original, r.Run, r.Source)
 			if err != nil {
 				return err
@@ -151,6 +157,9 @@ func (c client) rustFSCopyStopStep(ctx context.Context, cm object, r rustFSCopyR
 		if err != nil || !rustFSOwnsCopyExitHold(pod, r) || rustFSOriginalContainer(pod, r.Original) == nil ||
 			value(pod, "metadata", "deletionTimestamp") != nil {
 			return errors.Join(err, errRustFSCopy)
+		}
+		if err := c.verifyRustFSClientRoutes(ctx, pod, false); err != nil {
+			return err
 		}
 		body, err := json.Marshal(rustFSCopyPodDeleteOptions(pod, rustFSCopyShutdownGrace))
 		if err != nil {

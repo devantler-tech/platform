@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -45,5 +47,40 @@ func TestRustFSCopyArchiveAcceptsOnlyAnImmutableProvedRollback(t *testing.T) {
 				t.Fatal("an unsafe archive was accepted")
 			}
 		})
+	}
+}
+
+func TestRustFSStageCanBeRequalifiedWithoutChangingItsStorage(t *testing.T) {
+	_, archived := rustFSActivationFixture(t)
+	archived.Phase, archived.EarlyRestore = "original-serving", true
+	archived.StopRequested, archived.Exited, archived.Copy, archived.Digest = 0, 0, benchmarkResource{}, ""
+	raw, err := json.Marshal(archived)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cm := rustFSObject("v1", "ConfigMap", "longhorn-system", rustFSArchiveName(archived), 27, nil, nil)
+	cm["immutable"] = true
+	meta := valueObject(cm, "metadata")
+	meta["annotations"] = object{rustFSCopyOwner: archived.Run + ":" + archived.Source}
+	meta["labels"] = object{rustFSArchiveStage: archived.StageID.UID}
+	cm["data"] = object{"record": string(raw)}
+	c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+		want := "--context=admin@prod --request-timeout=20s get configmaps --namespace=longhorn-system --output=json --selector=" +
+			rustFSArchiveStage + "=" + archived.StageID.UID
+		if data != nil || program != "kubectl" || strings.Join(args, " ") != want {
+			t.Fatalf("unexpected request: %s %v", program, args)
+		}
+		return json.Marshal(object{"kind": "List", "items": []object{cm}})
+	}}
+	fresh := archived.Stage
+	fresh.AttemptRun, fresh.AttemptSource, fresh.Confirmation = "12345678909", strings.Repeat("b", 40), strings.Repeat("c", 64)
+	prep := rustFSCopyPreflight{StageID: archived.StageID, Stage: fresh}
+	incomplete, err := c.rustFSStageMayContainIncompleteCopy(t.Context(), prep)
+	if err != nil || incomplete {
+		t.Fatalf("the same empty backend must remain usable after a new observation: %v", err)
+	}
+	prep.Stage.Volume.UID = rustFSFixtureUID(30)
+	if _, err := c.rustFSStageMayContainIncompleteCopy(t.Context(), prep); err == nil {
+		t.Fatal("a different backend must not reuse the original stage identity")
 	}
 }

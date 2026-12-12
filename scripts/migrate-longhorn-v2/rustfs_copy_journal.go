@@ -231,6 +231,8 @@ func (r rustFSCopyRecord) accepts(next rustFSCopyRecord) bool {
 				return false
 			}
 			expected.RetainedClaimFence = next.RetainedClaimFence
+		} else if next.Phase == r.Phase {
+			expected.ServingPod = next.ServingPod
 		} else {
 			expected.Phase = "serving-v2"
 		}

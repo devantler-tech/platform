@@ -29,9 +29,8 @@ func (c client) confirmRustFSCopyCompletion(ctx context.Context, input rustFSCop
 		return false, err
 	}
 	if restoringOriginal {
-		original, err := c.proveRustFSOriginalRestored(ctx, r, false, false)
-		if err != nil || original.Pod != r.Restore.Pod {
-			return false, errors.Join(err, errRustFSCopy)
+		if _, err := c.proveRustFSOriginalRestored(ctx, r, false, false); err != nil {
+			return false, err
 		}
 	} else if err := c.confirmRustFSV2Serving(ctx, r, source); err != nil {
 		return false, err
@@ -50,14 +49,18 @@ func (c client) confirmRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, 
 	if err != nil {
 		return err
 	}
-	before, err := c.readRustFSV2Serving(ctx, r, storage.Disks, true)
-	if err != nil || before.Pod != r.ServingPod {
-		return errors.Join(err, errRustFSCopy)
-	}
-	if _, err := c.rustFSObjectWitness(ctx, before.Pod); err != nil {
+	return c.verifyRustFSExposedV2(ctx, r, storage.Disks)
+}
+
+func (c client) verifyRustFSExposedV2(ctx context.Context, r rustFSCopyRecord, disks []cnpgRecoveryDiskBinding) error {
+	before, err := c.readRustFSV2Serving(ctx, r, disks, true)
+	if err != nil {
 		return err
 	}
-	after, err := c.readRustFSV2Serving(ctx, r, storage.Disks, true)
+	if err := c.verifyRustFSObjectRead(ctx, before.Pod); err != nil {
+		return err
+	}
+	after, err := c.readRustFSV2Serving(ctx, r, disks, true)
 	if err != nil || after != before {
 		return errors.Join(err, errRustFSCopy)
 	}

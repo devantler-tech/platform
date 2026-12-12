@@ -31,6 +31,21 @@ func (c client) finishRustFSOriginalRestore(ctx context.Context, cm object, r ru
 	if err != nil || !rustFSRecordedRelease(release, r) {
 		return errors.Join(err, errRustFSCopy)
 	}
+	_, paused, err := c.observeRustFSService(ctx, r)
+	if err != nil {
+		return err
+	}
+	if paused {
+		if err := waitReadyWithin(ctx, 3*time.Minute, func(ctx context.Context) error {
+			original, err := c.proveRustFSOriginalRestored(ctx, r, true, true)
+			if err != nil || original.ReplicaSet != r.Restore.ReplicaSet {
+				return errors.Join(err, errRustFSCopy)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
 	if err := c.removeRustFSCopyFence(ctx, r, rustFSOriginalRestoreFence(r), r.Restore.Fence); err != nil {
 		return err
 	}
@@ -78,9 +93,13 @@ func (c client) proveRustFSOriginalRestored(ctx context.Context, r rustFSCopyRec
 	if err := c.verifyRustFSClientRoutes(ctx, pod, !requireMatchingWitness); err != nil {
 		return zero, err
 	}
-	witness, err := c.rustFSObjectWitness(ctx, before.Pod)
-	if err != nil || requireMatchingWitness && witness != r.ObjectWitness {
-		return zero, errors.Join(err, errRustFSObjectStore)
+	if requireMatchingWitness {
+		witness, err := c.rustFSObjectWitness(ctx, before.Pod)
+		if err != nil || witness != r.ObjectWitness {
+			return zero, errors.Join(err, errRustFSObjectStore)
+		}
+	} else if err := c.verifyRustFSObjectRead(ctx, before.Pod); err != nil {
+		return zero, err
 	}
 	after, err := readRustFSSourceWithRoute(ctx, c, releaseReady, !requireMatchingWitness)
 	if err != nil || after != before {

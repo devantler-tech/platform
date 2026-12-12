@@ -14,7 +14,7 @@ type rustFSV2Serving struct {
 
 func (c client) proveRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, disks []cnpgRecoveryDiskBinding) (rustFSV2Serving, error) {
 	var zero rustFSV2Serving
-	if c.context != "admin@prod" || !r.valid() || r.Phase != "v2-start-requested" {
+	if c.context != "admin@prod" || !r.valid() || (r.Phase != "v2-start-requested" && r.Phase != "v2-verified") {
 		return zero, errRustFSCopy
 	}
 	if err := sourceCurrent(ctx, c.run, r.AttemptSource); err != nil {

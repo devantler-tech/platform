@@ -81,6 +81,15 @@ func TestRustFSCopyJournalRequiresAnOwnedWriterBeforeV2Start(t *testing.T) {
 		!verified.accepts(retainedPolicy) || !retainedPolicy.accepts(retained) || !retained.accepts(serving) {
 		t.Fatal("start intent and verified data must both precede opening the Service")
 	}
+	replacement := retained
+	replacement.ServingPod = benchmarkResource{Name: "rustfs-new-template-replacement", UID: rustFSFixtureUID(32), Namespace: rustFSNamespace}
+	if verified.accepts(replacement) || !retained.accepts(replacement) {
+		t.Fatal("renewing the held writer proof requires the retained source fence")
+	}
+	replacement.Digest = strings.Repeat("f", 64)
+	if retained.accepts(replacement) {
+		t.Fatal("renewing the writer proof cannot change the verified copy")
+	}
 	restore := bound
 	restore.Restore.Requested = true
 	if !bound.accepts(restore) {

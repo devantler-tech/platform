@@ -24,26 +24,61 @@ type rustFSObjectSample struct {
 }
 
 func (c client) rustFSObjectWitness(ctx context.Context, pod benchmarkResource) (string, error) {
-	credentials, err := c.rustFSAteletCredentials(ctx)
-	if err != nil {
-		return "", err
-	}
 	var digest string
-	if err := withRustFSPodForward(ctx, pod, func(ctx context.Context, address string) error {
-		if err := verifyRustFSReadinessHTTP(ctx, address); err != nil {
-			return err
-		}
+	if err := c.readRustFSObjectStore(ctx, pod, func(ctx context.Context, address string, credentials aws.Credentials) error {
 		var readErr error
 		digest, readErr = sampleRustFSObjectStore(ctx, address, credentials)
 		return readErr
 	}); err != nil {
 		return "", err
 	}
-	after, err := c.rustFSAteletCredentials(ctx)
-	if err != nil || after != credentials || !retentionDigest.MatchString(digest) {
+	if !retentionDigest.MatchString(digest) {
 		return "", errRustFSObjectStore
 	}
 	return digest, nil
+}
+
+func (c client) verifyRustFSObjectRead(ctx context.Context, pod benchmarkResource) error {
+	return c.readRustFSObjectStore(ctx, pod, checkRustFSObjectStore)
+}
+
+func (c client) readRustFSObjectStore(ctx context.Context, pod benchmarkResource,
+	read func(context.Context, string, aws.Credentials) error) error {
+	credentials, err := c.rustFSAteletCredentials(ctx)
+	if err != nil {
+		return err
+	}
+	if err := withRustFSPodForward(ctx, pod, func(ctx context.Context, address string) error {
+		if err := verifyRustFSReadinessHTTP(ctx, address); err != nil {
+			return err
+		}
+		return read(ctx, address, credentials)
+	}); err != nil {
+		return err
+	}
+	after, err := c.rustFSAteletCredentials(ctx)
+	if err != nil || after != credentials {
+		return errRustFSObjectStore
+	}
+	return nil
+}
+
+func checkRustFSObjectStore(ctx context.Context, address string, credentials aws.Credentials) error {
+	client, closeClient, err := rustFSReadOnlyS3(address, credentials)
+	if err != nil {
+		return err
+	}
+	defer closeClient()
+	names, err := listRustFSBucketNames(ctx, client)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if _, err := listRustFSFirstObject(ctx, client, name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func sampleRustFSObjectStore(ctx context.Context, address string, credentials aws.Credentials) (string, error) {
@@ -52,29 +87,17 @@ func sampleRustFSObjectStore(ctx context.Context, address string, credentials aw
 		return "", err
 	}
 	defer closeClient()
-	buckets, err := s3Client.ListBuckets(ctx, &s3.ListBucketsInput{})
-	if err != nil || len(buckets.Buckets) == 0 || len(buckets.Buckets) > 16 || aws.ToString(buckets.ContinuationToken) != "" {
-		return "", errRustFSObjectStore
+	names, err := listRustFSBucketNames(ctx, s3Client)
+	if err != nil {
+		return "", err
 	}
-	names := make([]string, 0, len(buckets.Buckets))
-	for _, bucket := range buckets.Buckets {
-		name := aws.ToString(bucket.Name)
-		if !kubeName.MatchString(name) || slices.Contains(names, name) {
-			return "", errRustFSObjectStore
-		}
-		names = append(names, name)
-	}
-	slices.Sort(names)
 	witness := make([]string, 0, len(names))
 	for _, name := range names {
-		objects, err := s3Client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: &name, MaxKeys: aws.Int32(1)})
-		if err != nil || aws.ToString(objects.Name) != name || len(objects.Contents) > 1 {
-			return "", errRustFSObjectStore
+		objects, err := listRustFSFirstObject(ctx, s3Client, name)
+		if err != nil {
+			return "", err
 		}
 		if len(objects.Contents) == 0 {
-			if aws.ToBool(objects.IsTruncated) {
-				return "", errRustFSObjectStore
-			}
 			continue
 		}
 		first := objects.Contents[0]
@@ -99,6 +122,32 @@ func sampleRustFSObjectStore(ctx context.Context, address string, credentials aw
 		return "", errRustFSObjectStore
 	}
 	return fmt.Sprintf("%x", sha256.Sum256(body)), nil
+}
+
+func listRustFSBucketNames(ctx context.Context, client *s3.Client) ([]string, error) {
+	buckets, err := client.ListBuckets(ctx, &s3.ListBucketsInput{})
+	if err != nil || len(buckets.Buckets) > 16 || aws.ToString(buckets.ContinuationToken) != "" {
+		return nil, errRustFSObjectStore
+	}
+	names := make([]string, 0, len(buckets.Buckets))
+	for _, bucket := range buckets.Buckets {
+		name := aws.ToString(bucket.Name)
+		if !kubeName.MatchString(name) || slices.Contains(names, name) {
+			return nil, errRustFSObjectStore
+		}
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+func listRustFSFirstObject(ctx context.Context, client *s3.Client, bucket string) (*s3.ListObjectsV2Output, error) {
+	objects, err := client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: &bucket, MaxKeys: aws.Int32(1)})
+	if err != nil || aws.ToString(objects.Name) != bucket || len(objects.Contents) > 1 ||
+		(len(objects.Contents) == 0 && aws.ToBool(objects.IsTruncated)) {
+		return nil, errRustFSObjectStore
+	}
+	return objects, nil
 }
 
 func (s rustFSObjectSample) valid() bool {

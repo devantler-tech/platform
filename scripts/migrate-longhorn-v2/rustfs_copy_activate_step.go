@@ -266,21 +266,25 @@ func (c client) exposeRustFSVerifiedV2(ctx context.Context, cm object, r rustFSC
 		return err
 	}
 	if paused {
-		before, err := c.readRustFSV2Serving(ctx, r, storage.Disks, false)
-		if err != nil || before.Pod != r.ServingPod {
-			return errors.Join(err, errRustFSCopy)
+		var verified rustFSV2Serving
+		if err := waitReadyWithin(ctx, 3*time.Minute, func(ctx context.Context) error {
+			var err error
+			verified, err = c.proveRustFSV2Serving(ctx, r, storage.Disks)
+			return err
+		}); err != nil {
+			return err
+		}
+		if verified.Pod != r.ServingPod {
+			next := r
+			next.ServingPod = verified.Pod
+			return c.advanceRustFSCopy(ctx, cm, r, next)
 		}
 		if err := c.openRustFSService(ctx, r); err != nil {
 			return err
 		}
 	}
 	if err := waitReadyWithin(ctx, 3*time.Minute, func(ctx context.Context) error {
-		live, err := c.readRustFSV2Serving(ctx, r, storage.Disks, true)
-		if err != nil || live.Pod != r.ServingPod {
-			return errors.Join(err, errRustFSCopy)
-		}
-		_, err = c.rustFSObjectWitness(ctx, live.Pod)
-		return err
+		return c.verifyRustFSExposedV2(ctx, r, storage.Disks)
 	}); err != nil {
 		return err
 	}

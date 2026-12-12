@@ -38,15 +38,15 @@ func (c client) archiveRustFSRolledBackCopy(ctx context.Context, cm object, prep
 	prior, err := readRustFSCopyRecord(cm)
 	if err != nil || !rustFSRollbackRecorded(prior) || prep.Service != prior.Service ||
 		prep.Original.Claim != prior.Original.Claim || prep.Original.PV != prior.Original.PV ||
-		prep.Original.Volume != prior.Original.Volume || prep.Original.Deployment != prior.Original.Deployment {
+		prep.Original.Volume != prior.Original.Volume || prep.Original.Deployment != prior.Original.Deployment ||
+		prep.Original.Release != prior.Original.Release {
 		return errors.Join(err, errRustFSCopy)
 	}
-	wantPod := prior.Original.Pod
-	if prior.Restore.Pod != (benchmarkResource{}) {
-		wantPod = prior.Restore.Pod
-	}
-	if prep.Original.Pod != wantPod ||
-		(prep.Stage.Volume == prior.Stage.Volume && (prep.StageID != prior.StageID || prior.Digest != "")) {
+	if prep.StageID == prior.StageID {
+		if !sameRustFSStageStorage(prep.Stage, prior.Stage) || prior.Digest != "" {
+			return errRustFSCopy
+		}
+	} else if prep.Stage.Claim == prior.Stage.Claim || prep.Stage.PV == prior.Stage.PV || prep.Stage.Volume == prior.Stage.Volume {
 		return errRustFSCopy
 	}
 	_, held, err := c.observeRustFSService(ctx, prior)
@@ -141,10 +141,15 @@ func (c client) rustFSStageMayContainIncompleteCopy(ctx context.Context, prep ru
 	mayContain := false
 	for _, archive := range archives {
 		old, err := readRustFSArchivedCopy(archive)
-		if err != nil || old.StageID != prep.StageID || old.Stage != prep.Stage || old.Digest != "" {
+		if err != nil || old.StageID != prep.StageID || !sameRustFSStageStorage(old.Stage, prep.Stage) || old.Digest != "" {
 			return false, errors.Join(err, errRustFSCopy)
 		}
 		mayContain = mayContain || old.Phase == "copy-requested"
 	}
 	return mayContain, nil
+}
+
+func sameRustFSStageStorage(a, b rustFSStageRecord) bool {
+	return a.Original == b.Original && a.OriginalPV == b.OriginalPV && a.OriginalVolume == b.OriginalVolume &&
+		a.Claim == b.Claim && a.PV == b.PV && a.Volume == b.Volume
 }
