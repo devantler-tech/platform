@@ -214,9 +214,9 @@ inventory_owners() {
         def prior_apps_after_substage_failure($bridges):
           (map(select(.metadata.name == "apps")) | first) as $apps |
           $apps.status.lastAppliedRevision as $previous |
+          (["infrastructure"] + ($bridges | map(.metadata.name))) as $chain |
           $allow_apps_health_failure and $verified_production_source and prior_revision($previous) and
           all(.[] | select(.metadata.name != "apps"); current_production_stage) and
-          (["infrastructure"] + ($bridges | map(.metadata.name))) as $chain |
           any(range(0; $bridges | length); . as $index |
             all($bridges[:$index][]; current_production_stage) and
             ($bridges[$index] | production_stage and depends_on($chain[$index]) and
