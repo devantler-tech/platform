@@ -66,6 +66,10 @@ func openMemoryDirectory(path string) (*os.Root, error) {
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0o007 != 0 {
 		return nil, errors.New("the shared memory directory must deny access to other users")
 	}
+	// Flush the notes entry even if a previous startup created it before stopping.
+	if err := syncMemoryDirectory(parent); err != nil {
+		return nil, errors.New("cannot confirm the shared memory directory is durable")
+	}
 	directory, err := parent.OpenRoot(name)
 	if err != nil {
 		return nil, errors.New("cannot open the shared memory directory")
@@ -229,9 +233,16 @@ func writeMemory(directory *os.Root, receipt memoryReceipt) (memoryReceipt, erro
 		return memoryReceipt{}, errors.New("could not publish the shared memory note")
 	}
 	// Flush the directory entry formed by Link before reporting durable success.
-	dir, err := directory.Open(".")
-	if err != nil || errors.Join(dir.Sync(), dir.Close()) != nil {
+	if err := syncMemoryDirectory(directory); err != nil {
 		return memoryReceipt{}, errors.New("could not confirm the shared memory note is durable")
 	}
 	return receipt, nil
+}
+
+func syncMemoryDirectory(directory *os.Root) error {
+	dir, err := directory.Open(".")
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
 }
